@@ -37,9 +37,13 @@ pub struct Message {
     pub content: String,
     /// thinking 模式返回的推理内容；`None` 表示未提供，`Some("")` 需原样回传。
     pub reasoning: Option<String>,
+    /// Anthropic thinking block 的 signature；需与 reasoning 一起原样回传。
+    pub reasoning_signature: Option<String>,
     pub tool_calls: Vec<ToolCall>,
     pub tool_call_id: Option<String>,
     pub images: Vec<ImageInput>,
+    /// 延迟加载工具引用：tool result 或 system tool_addition 中加载的工具名。
+    pub tool_references: Vec<String>,
     /// 持久化到用户消息的受控结构化元数据（如 interaction_responses）；模型请求不读它。
     pub metadata: Option<Value>,
 }
@@ -51,9 +55,11 @@ impl Message {
             role,
             content: content.into(),
             reasoning: None,
+            reasoning_signature: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
             images: Vec::new(),
+            tool_references: Vec::new(),
             metadata: None,
         }
     }
@@ -79,9 +85,11 @@ impl Message {
             role: Role::Assistant,
             content: String::new(),
             reasoning: None,
+            reasoning_signature: None,
             tool_calls,
             tool_call_id: None,
             images: Vec::new(),
+            tool_references: Vec::new(),
             metadata: None,
         }
     }
@@ -92,9 +100,11 @@ impl Message {
             role: Role::User,
             content: content.into(),
             reasoning: None,
+            reasoning_signature: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
             images,
+            tool_references: Vec::new(),
             metadata: None,
         }
     }
@@ -105,9 +115,11 @@ impl Message {
             role: Role::Tool,
             content: content.into(),
             reasoning: None,
+            reasoning_signature: None,
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.into()),
             images: Vec::new(),
+            tool_references: Vec::new(),
             metadata: None,
         }
     }

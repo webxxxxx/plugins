@@ -104,6 +104,8 @@ impl std::fmt::Debug for ToolContext {
 pub struct ToolOutput {
     pub content: String,
     pub is_error: bool,
+    /// 延迟加载工具引用：工具结果需要加载的原生工具名。
+    pub tool_references: Vec<String>,
 }
 
 impl ToolOutput {
@@ -112,7 +114,14 @@ impl ToolOutput {
         Self {
             content: content.into(),
             is_error: false,
+            tool_references: Vec::new(),
         }
+    }
+
+    /// 附加需要延迟加载的工具引用。
+    pub fn with_tool_references(mut self, tool_references: Vec<String>) -> Self {
+        self.tool_references = tool_references;
+        self
     }
 }
 

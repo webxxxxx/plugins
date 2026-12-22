@@ -70,10 +70,12 @@ pub struct StoredMessage {
     pub content: StoredContent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub reasoning_signature: Option<String>,
     pub tool_calls: Vec<ToolCall>,
     pub tool_call_id: Option<String>,
     #[serde(default)]
     pub images: Vec<ImageInput>,
+    #[serde(default)] pub tool_references: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Value>,
 }
@@ -353,9 +355,11 @@ impl JsonlSessionStore {
                 role: message.role,
                 content,
                 reasoning: message.reasoning_content.clone(),
+                reasoning_signature: message.reasoning_signature.clone(),
                 tool_calls: message.tool_calls.clone(),
                 tool_call_id: message.tool_call_id.clone(),
                 images: message.images.clone(),
+                tool_references: message.tool_references.clone(),
                 metadata: message.metadata.clone(),
             });
         }

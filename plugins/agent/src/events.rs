@@ -303,9 +303,11 @@ mod tests {
             role: Role::Assistant,
             content: String::new(),
             reasoning: None,
+            reasoning_signature: None,
             tool_calls: vec![ToolCall::new("call-1", "exec", "{\"argv\":[\"echo\"]}")],
             tool_call_id: None,
             images: Vec::new(),
+            tool_references: Vec::new(),
             metadata: None,
         };
         let value = message_json(&message);

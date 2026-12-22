@@ -3159,6 +3159,7 @@ impl Tool for SilentErrorTool {
         Ok(ToolOutput {
             content: output,
             is_error: true,
+            tool_references: Vec::new(),
         })
     }
 }
@@ -3189,6 +3190,7 @@ impl Tool for VaryingBigTool {
             "error" => Ok(ToolOutput {
                 content: "A".repeat(40_000),
                 is_error: true,
+                tool_references: Vec::new(),
             }),
             _ => Ok(ToolOutput::success("A".repeat(20_000))),
         }

@@ -126,6 +126,8 @@ pub(crate) struct SessionInner {
     system_messages: Vec<Message>,
     /// 本会话解析后的宿主工具加载结果（true=全部前置）；首次解析后会话内固定。
     host_tool_upfront: StdMutex<Option<bool>>,
+    /// 是否按原生延迟工具协议声明全部宿主工具（defer_loading）。
+    native_deferred_tools: StdMutex<bool>,
     /// 当前会话上下文存储目录（spill/笔记），供只读工具访问。
     context_dir: Option<PathBuf>,
     /// 当前会话 spill 存储；未配置上下文存储时为 None。
@@ -191,6 +193,7 @@ struct ToolRunOutcome {
     is_error: bool,
     kind: &'static str,
     content: String,
+    tool_references: Vec<String>,
     duration_ms: u64,
     cancelled: bool,
 }
@@ -203,6 +206,7 @@ impl ToolRunOutcome {
             is_error: !success,
             kind,
             content,
+            tool_references: Vec::new(),
             duration_ms: 0,
             cancelled: false,
         }
@@ -215,6 +219,7 @@ impl ToolRunOutcome {
             is_error: true,
             kind: "cancelled",
             content: String::new(),
+            tool_references: Vec::new(),
             duration_ms,
             cancelled: true,
         }
@@ -320,6 +325,7 @@ async fn run_tool_call_future(
             is_error: output.is_error,
             kind: "ok",
             content: output.content,
+            tool_references: output.tool_references,
             duration_ms,
             cancelled: false,
         },
@@ -330,6 +336,7 @@ async fn run_tool_call_future(
             is_error: true,
             kind: "failed",
             content: error.to_string(),
+            tool_references: Vec::new(),
             duration_ms,
             cancelled: false,
         },
@@ -376,13 +383,25 @@ impl SessionInner {
             self.deps
                 .tools
                 .specs_for_access(&self.workspace, read_only, &self.deps.tool_groups);
-        if self.host_tools_upfront() {
+        if self.native_deferred_tools() {
+            for mut spec in self.deferred_tool_specs(&specs) {
+                spec.defer_loading = true;
+                specs.push(spec);
+            }
+        } else if self.host_tools_upfront() {
             for spec in self.deferred_tool_specs(&specs) {
                 specs.push(spec);
             }
         }
         specs.sort_by(|left, right| left.name.cmp(&right.name));
         specs
+    }
+
+    pub(super) fn native_deferred_tools(&self) -> bool {
+        *self
+            .native_deferred_tools
+            .lock()
+            .expect("native deferred tools lock poisoned")
     }
 
     /// 可延迟宿主工具定义：按当前会话工作区、只读与去重过滤，用于 token 估算和前置加载。
@@ -442,7 +461,7 @@ impl SessionInner {
 
     /// 前置加载模式下按名称查找可延迟宿主工具。
     pub(super) fn deferred_tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        if !self.host_tools_upfront() {
+        if !self.host_tools_upfront() && !self.native_deferred_tools() {
             return None;
         }
         self.deps

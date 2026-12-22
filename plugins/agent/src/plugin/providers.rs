@@ -67,7 +67,7 @@ impl ProviderProfile {
     }
 
     /// 模型目录缓存键：配置中的地址、默认模型与手动模型变化时自动失效。
-    fn cache_key(&self) -> String {
+    pub(super) fn cache_key(&self) -> String {
         let models = serde_json::to_string(&self.models).unwrap_or_default();
         format!("{}|{}|{}", self.base_url, self.default_model, models)
     }
@@ -92,7 +92,7 @@ pub(super) struct ProviderRegistry {
     data_dir: PathBuf,
     #[cfg(test)]
     fallback: FallbackConfig,
-    model_cache: StdMutex<HashMap<String, CachedModels>>,
+    pub(super) model_cache: StdMutex<HashMap<String, CachedModels>>,
 }
 
 impl ProviderRegistry {

@@ -55,9 +55,11 @@ impl SessionInner {
             role: message.role,
             content,
             reasoning_content,
+            reasoning_signature: message.reasoning_signature.clone(),
             tool_calls,
             tool_call_id: message.tool_call_id.clone(),
             images: message.images.clone(),
+            tool_references: message.tool_references.clone(),
             metadata,
         };
         self.deps
@@ -278,6 +280,7 @@ impl SessionInner {
         tool_call_id: &str,
         content: String,
         is_error: bool,
+        tool_references: Vec<String>,
         tx: Option<&mpsc::Sender<AgentEvent>>,
     ) -> Result<(), SessionStoreError> {
         let (content, action) = self
@@ -287,6 +290,7 @@ impl SessionInner {
             self.emit_context_maintenance(turn_id, tx, action).await?;
         }
         let mut message = Message::tool(tool_call_id, content);
+        message.tool_references = tool_references;
         if is_error {
             message.metadata = Some(serde_json::json!({"tool_error": true}));
         }
@@ -318,6 +322,7 @@ impl SessionInner {
                     &call_id,
                     "工具调用已中断，未返回结果（自动补齐）。".to_string(),
                     true,
+                    Vec::new(),
                     None,
                 )
                 .await;

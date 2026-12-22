@@ -386,12 +386,32 @@ impl SessionInner {
             )
         };
         let mut context = self.context_messages();
+        if self.native_deferred_tools() {
+            context.push(Message::system(
+                "宿主工具使用原生延迟加载：host_tools_search 命中工具会以 tool_reference 加载，下一步可直接调用这些工具；不要对已加载工具再次搜索或 describe。超过引用上限或需要兜底时使用 host_tools_call。",
+            ));
+        }
         context.extend(assemble_context(
             summary.as_deref(),
             active_state.as_deref(),
             &history,
             retained_from,
         ));
+        if self.native_deferred_tools() {
+            let mut references = Vec::new();
+            for message in &history {
+                for reference in &message.tool_references {
+                    if !references.contains(reference) {
+                        references.push(reference.clone());
+                    }
+                }
+            }
+            if !references.is_empty() {
+                let mut addition = Message::system("");
+                addition.tool_references = references;
+                context.push(addition);
+            }
+        }
         context
     }
 

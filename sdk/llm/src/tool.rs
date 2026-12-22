@@ -7,6 +7,8 @@ pub struct ToolSpec {
     pub name: String,
     pub description: String,
     pub parameters: Value,
+    /// 在支持延迟加载的协议里声明但暂不展示给模型。
+    pub defer_loading: bool,
 }
 
 impl ToolSpec {
@@ -16,7 +18,14 @@ impl ToolSpec {
             name: name.into(),
             description: description.into(),
             parameters,
+            defer_loading: false,
         }
+    }
+
+    /// 标记是否延迟加载。
+    pub fn with_defer_loading(mut self, defer_loading: bool) -> Self {
+        self.defer_loading = defer_loading;
+        self
     }
 }
 

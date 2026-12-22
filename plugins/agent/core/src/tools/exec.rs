@@ -391,6 +391,7 @@ fn format_exec_output(
     ToolOutput {
         content: output,
         is_error,
+        tool_references: Vec::new(),
     }
 }
 

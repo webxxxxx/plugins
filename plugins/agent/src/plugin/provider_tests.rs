@@ -131,6 +131,91 @@ fn host_tool_loading_prompt_guidance_matches_mode() {
 }
 
 #[test]
+fn anthropic_provider_routing_and_native_capability_fallback() {
+    use std::io::Write;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path().join("plugins").join("agent").join("data");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind anthropic server");
+    let address = listener.local_addr().expect("address");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        for stream in listener.incoming().take(1) {
+            let mut stream = stream.expect("accept");
+            let request = read_request(&mut stream);
+            let _ = sender.send(request);
+            let body = concat!(
+                "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\n",
+                "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n",
+                "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n",
+                "data: {\"type\":\"message_stop\"}\n\n"
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).expect("write response");
+            stream.flush().expect("flush");
+        }
+    });
+    write_openai_core_config(
+        temp.path(),
+        json!({
+            "api_key": "sk-test",
+            "base_url": format!("http://{address}/anthropic"),
+            "api_format": "anthropic_messages",
+            "default_model": "deepseek-flash",
+            "models": [
+                {"id": "deepseek-flash"},
+                {"id": "deepseek-v4-pro"},
+                {"id": "custom-native", "api_capabilities": {"anthropic_messages": {"deferred_tools": true}}},
+                {"id": "custom-off", "api_capabilities": {"anthropic_messages": false}}
+            ]
+        }),
+    );
+    let config = Config {
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, &data_dir, None).expect("plugin");
+    assert!(plugin
+        .providers
+        .supports_native_deferred(Some("default"), Some("deepseek-flash")));
+    assert!(!plugin
+        .providers
+        .supports_native_deferred(Some("default"), Some("deepseek-v4-pro")));
+    assert!(plugin
+        .providers
+        .supports_native_deferred(Some("default"), Some("custom-native")));
+    assert!(!plugin
+        .providers
+        .supports_native_deferred(Some("default"), Some("custom-off")));
+    let state = call_json(&mut plugin, "state", &json!({}));
+    let session_id = state["session_id"].as_str().expect("session").to_string();
+    call_json(
+        &mut plugin,
+        "session_set_options",
+        &json!({
+            "session_id": session_id,
+            "provider": "default",
+            "model": "deepseek-flash"
+        }),
+    );
+    call_json(&mut plugin, "chat", &json!({"prompt": "hello anthropic"}));
+    let _ = wait_idle(&mut plugin);
+    let request = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("anthropic request");
+    assert!(request.starts_with("POST /anthropic/v1/messages "), "{request}");
+    assert!(request.contains("\"model\":\"deepseek-flash\""), "{request}");
+    assert!(request.contains("\"system\""), "{request}");
+    assert!(request.contains("\"messages\""), "{request}");
+}
+
+#[test]
 fn model_catalog_metadata_persists_across_restart() {
     let temp = tempfile::tempdir().expect("tempdir");
     let data_dir = temp.path().join("plugins").join("agent").join("data");

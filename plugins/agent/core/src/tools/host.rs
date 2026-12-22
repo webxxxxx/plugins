@@ -7,6 +7,7 @@ use serde_json::{json, Map, Value};
 
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 use crate::tools::plugin::SvcdPluginClient;
+use super::host_refs::{append_reference_limit_hint, search_tool_references};
 
 const DEFAULT_SEARCH_LIMIT: usize = 10;
 const MAX_SEARCH_LIMIT: usize = 20;
@@ -442,7 +443,7 @@ impl Tool for HostToolsSearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "host_tools_search",
-            "搜索宿主工具目录（插件能力、flow、svcd 管理工具），返回 canonical/可读名、摘要与 input_schema（超出输出预算时标记 input_schema_omitted，改用 host_tools_describe）；调用统一使用 host_tools_call。生命周期、agent 自身能力与 mcp.call 不在此目录。",
+            "搜索宿主工具目录（插件能力、flow、svcd 管理工具），返回 canonical/可读名、摘要与 input_schema（超出输出预算时标记 input_schema_omitted，改用 host_tools_describe）；支持延迟加载时命中工具以 tool_reference 加载并在下一步可直接调用，其余情况使用 host_tools_call。生命周期、agent 自身能力与 mcp.call 不在此目录。",
             json!({
                 "type": "object",
                 "properties": {
@@ -596,6 +597,7 @@ impl Tool for HostToolsSearchTool {
             } else {
                 "命中工具已包含 input_schema；确认参数后用 host_tools_call 调用。"
             };
+            let hint = append_reference_limit_hint(hint, tools.len());
             json!({
                 "ok": true,
                 "query": query,
@@ -633,9 +635,10 @@ impl Tool for HostToolsSearchTool {
             }
             break;
         }
+        let tool_references = search_tool_references(&tools);
         let text = serde_json::to_string(&payload(&tools, truncated))
             .map_err(|error| ToolError::Failed(format!("搜索结果序列化失败：{error}")))?;
-        Ok(ToolOutput::success(text))
+        Ok(ToolOutput::success(text).with_tool_references(tool_references))
     }
 }
 

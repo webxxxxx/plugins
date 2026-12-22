@@ -4,12 +4,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::{
-    parse_model_list, ApiFormat, ChatCompletionsProvider, JsonClient, JsonClientConfig, ModelError,
-    ModelInfo, ModelProvider, ModelRequest, ModelStream, OpenAiProviderConfig,
+    parse_model_list, AnthropicMessagesProvider, ApiFormat, ChatCompletionsProvider, JsonClient,
+    JsonClientConfig, ModelError, ModelInfo, ModelProvider, ModelRequest, ModelStream,
+    OpenAiProviderConfig,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
 
 use super::providers::{ManualModel, ProviderProfile, ProviderRegistry};
 use super::AgentPlugin;
@@ -240,16 +242,11 @@ impl ModelProvider for AgentModelProvider {
             .registry
             .resolve(request.provider.as_deref())
             .map_err(ModelError::Provider)?;
-        if profile.api_format != ApiFormat::ChatCompletions {
-            return Err(ModelError::Provider(format!(
-                "provider {} 的 api_format={} 尚未支持流式调用",
-                profile.id, profile.api_format
-            )));
-        }
         request.model = Some(profile.model(request.model.as_deref()));
+        let api_format = profile.api_format;
         let api_key = profile.resolved_api_key().unwrap_or_default();
         let config = OpenAiProviderConfig {
-            api_format: ApiFormat::ChatCompletions,
+            api_format,
             base_url: profile.base_url,
             api_key,
             organization: profile.organization,
@@ -264,8 +261,91 @@ impl ModelProvider for AgentModelProvider {
             coalesce_max_chars: 256,
             coalesce_window: None,
         };
-        let provider = ChatCompletionsProvider::new(config)
-            .map_err(|error| ModelError::Provider(error.to_string()))?;
-        provider.stream(request).await
+        match api_format {
+            ApiFormat::ChatCompletions => {
+                let provider = ChatCompletionsProvider::new(config)
+                    .map_err(|error| ModelError::Provider(error.to_string()))?;
+                provider.stream(request).await
+            }
+            ApiFormat::AnthropicMessages => {
+                let provider = AnthropicMessagesProvider::new(config)
+                    .map_err(|error| ModelError::Provider(error.to_string()))?;
+                provider.stream(request).await
+            }
+            ApiFormat::Responses => Err(ModelError::Provider(format!(
+                "provider {} 的 api_format=responses 尚未支持流式调用",
+                request.provider.as_deref().unwrap_or("default")
+            ))),
+        }
+    }
+}
+
+impl ProviderRegistry {
+    /// 判断当前 provider/模型是否支持原生延迟工具加载；v4-pro/未声明能力的模型回落 meta/upfront。
+    pub(super) fn supports_native_deferred(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+    ) -> bool {
+        let Ok(profile) = self.resolve(provider) else {
+            return false;
+        };
+        if !matches!(
+            profile.api_format,
+            ApiFormat::AnthropicMessages | ApiFormat::Responses
+        ) {
+            return false;
+        }
+        let model_id = profile.model(model);
+        let normalized = model_id.to_ascii_lowercase();
+        if normalized.contains("deepseek-v4-pro") || normalized.starts_with("claude-opus") {
+            return false;
+        }
+        let capabilities = {
+            let cache = self.model_cache.lock().expect("model cache lock poisoned");
+            cache
+                .get(&profile.cache_key())
+                .and_then(|cached| cached.models.iter().find(|item| item.id == model_id))
+                .and_then(|item| item.api_capabilities.clone())
+        }
+        .or_else(|| {
+            profile
+                .models
+                .iter()
+                .find(|item| item.id == model_id)
+                .and_then(|item| item.api_capabilities.clone())
+        });
+        let key = match profile.api_format {
+            ApiFormat::AnthropicMessages => "anthropic_messages",
+            ApiFormat::Responses => "responses",
+            ApiFormat::ChatCompletions => return false,
+        };
+        if let Some(value) = capabilities.as_ref().and_then(|caps| caps.get(key)) {
+            if value == &Value::Bool(false) {
+                return false;
+            }
+            if let Some(object) = value.as_object() {
+                if object.get("deferred_tools") == Some(&Value::Bool(false))
+                    || object.get("tool_search") == Some(&Value::Bool(false))
+                {
+                    return false;
+                }
+                if object
+                    .get("deferred_tools")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                    || object.get("tool_search").and_then(Value::as_bool) == Some(true)
+                    || !object.is_empty()
+                {
+                    return true;
+                }
+            }
+            if value.as_bool() == Some(true) {
+                return true;
+            }
+        }
+        normalized.contains("deepseek-flash")
+            || normalized.starts_with("claude-haiku")
+            || normalized.starts_with("claude-sonnet")
     }
 }

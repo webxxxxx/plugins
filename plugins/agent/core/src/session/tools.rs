@@ -231,6 +231,7 @@ impl SessionInner {
                 &outcome.call.id,
                 content,
                 !outcome.success || outcome.is_error,
+                outcome.tool_references,
                 Some(tx),
             )
             .await

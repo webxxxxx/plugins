@@ -50,9 +50,11 @@ fn text_message(role: Role, content: &str) -> StoredMessage {
             text: content.to_string(),
         },
         reasoning_content: None,
+        reasoning_signature: None,
         tool_calls: Vec::new(),
         tool_call_id: None,
         images: Vec::new(),
+        tool_references: Vec::new(),
         metadata: None,
     }
 }
@@ -73,8 +75,10 @@ fn blob_record(turn: u64, tool_call_id: &str, blob_id: BlobRef, bytes: usize) ->
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.to_string()),
             images: Vec::new(),
+            tool_references: Vec::new(),
             metadata: None,
-        reasoning_content: None,},
+        reasoning_content: None,
+        reasoning_signature: None,},
     }
 }
 
@@ -471,9 +475,11 @@ async fn stored_messages_preserve_reasoning_content() {
                         text: "answer".to_string(),
                     },
                     reasoning_content: Some("thinking".to_string()),
+                    reasoning_signature: None,
                     tool_calls: Vec::new(),
                     tool_call_id: None,
                     images: Vec::new(),
+                    tool_references: Vec::new(),
                     metadata: None,
                 },
             },
@@ -975,8 +981,10 @@ async fn stored_messages_preserve_image_inputs() {
                     tool_calls: Vec::new(),
                     tool_call_id: None,
                     images: vec![ImageInput::new("image/png", data_url.clone())],
+                    tool_references: Vec::new(),
                     metadata: None,
-                reasoning_content: None,},
+                reasoning_content: None,
+                reasoning_signature: None,},
             },
         )
         .await

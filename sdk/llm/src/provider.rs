@@ -14,8 +14,10 @@ use crate::event::ModelEvent;
 use crate::message::{FinishReason, Message, Usage};
 use crate::tool::{ToolChoice, ToolSpec};
 
+mod anthropic;
 mod chat;
 
+pub use anthropic::AnthropicMessagesProvider;
 pub use chat::ChatCompletionsProvider;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);

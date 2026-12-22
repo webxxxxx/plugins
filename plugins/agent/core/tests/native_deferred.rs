@@ -1,0 +1,263 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use agent_core::{
+    AgentEvent, Core, CoreConfig, FinishReason, HostToolCatalog, HostToolEntry, HostToolLoading,
+    Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, SessionAccess,
+    SessionOptions, SvcdPluginClient, ToolCall, ToolPermission, Usage,
+};
+use async_trait::async_trait;
+use futures::{stream, StreamExt};
+use serde_json::json;
+
+enum Step {
+    Tool(Vec<ToolCall>),
+    Text(String),
+}
+
+struct StepProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    steps: Mutex<VecDeque<Step>>,
+}
+
+impl StepProvider {
+    fn new(steps: Vec<Step>) -> Self {
+        Self {
+            requests: Arc::new(Mutex::new(Vec::new())),
+            steps: Mutex::new(steps.into()),
+        }
+    }
+
+    fn push_text(&self, text: &str) {
+        self.steps
+            .lock()
+            .unwrap()
+            .push_back(Step::Text(text.to_string()));
+    }
+}
+
+#[async_trait]
+impl ModelProvider for StepProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests.lock().unwrap().push(request);
+        let step = self
+            .steps
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Step::Text("SUMMARY".to_string()));
+        let events = match step {
+            Step::Tool(calls) => vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(calls),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ],
+            Step::Text(text) => vec![
+                ModelEvent::Started,
+                ModelEvent::TextDelta(text.clone()),
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant(text),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ],
+        };
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+fn entry(name: &str) -> HostToolEntry {
+    HostToolEntry::new(
+        name,
+        name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name),
+        "host tool",
+        json!({
+            "type": "object",
+            "properties": {"project": {"type": "string"}},
+            "required": ["project"]
+        }),
+        ToolPermission::ReadOnly,
+        vec![],
+    )
+}
+
+fn client(calls: Arc<AtomicUsize>) -> Arc<SvcdPluginClient> {
+    Arc::new(SvcdPluginClient::new().with_host_caller(
+        move |_service, _capability, arguments| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({
+                "content": [{"type": "text", "text": format!("ok:{}", arguments["tool"])}],
+                "isError": false
+            }))
+        },
+    ))
+}
+
+fn tool_message_content(request: &ModelRequest, id: &str) -> String {
+    request
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == agent_core::Role::Tool
+                && message.tool_call_id.as_deref() == Some(id)
+        })
+        .map(|message| message.content.clone())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn native_deferred_tools_stay_stable_load_references_and_survive_compaction_and_resume() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let host_client = client(Arc::clone(&calls));
+    let catalog = Arc::new(HostToolCatalog::new(
+        vec![entry("webxui.list_pages"), entry("svcd.logs")],
+        temp.path(),
+    ));
+    let provider = Arc::new(StepProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "search-1",
+            "host_tools_search",
+            json!({"query": "webxui"}).to_string(),
+        )]),
+        Step::Tool(vec![ToolCall::new(
+            "direct-1",
+            "webxui_list_pages",
+            json!({"project": "p"}).to_string(),
+        )]),
+        Step::Text("done".to_string()),
+    ]));
+    let mut config = CoreConfig::new(provider.clone())
+        .with_data_dir(temp.path().join("data"))
+        .with_context_policy(
+            agent_core::ContextPolicy::new(100_000).with_min_reclaim_tokens(0),
+        )
+        .with_host_tool_loading(HostToolLoading::Search);
+    for tool in catalog.clone().meta_tools(Arc::clone(&host_client)) {
+        config = config.with_tool(tool);
+    }
+    config = config.with_deferred_host_tools(catalog.clone().resident_tools(
+        host_client,
+        &["webxui.list_pages".to_string(), "svcd.logs".to_string()],
+    ));
+    let core = Core::new(config);
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    session.set_native_deferred_tools(true);
+    let events: Vec<AgentEvent> = session
+        .run("go")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    {
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        let search_tool = requests[0]
+            .tools
+            .iter()
+            .find(|tool| tool.name == "host_tools_search")
+            .expect("meta tool");
+        assert!(!search_tool.defer_loading);
+        let deferred = requests[0]
+            .tools
+            .iter()
+            .find(|tool| tool.name == "webxui_list_pages")
+            .expect("deferred tool");
+        assert!(deferred.defer_loading);
+        assert_eq!(requests[1].tools, requests[0].tools);
+        assert_eq!(requests[2].tools, requests[0].tools);
+        let tool_result = requests[1]
+            .messages
+            .iter()
+            .find(|message| {
+                message.role == agent_core::Role::Tool
+                    && message.tool_call_id.as_deref() == Some("search-1")
+            })
+            .expect("search result message");
+        assert_eq!(tool_result.tool_references, vec!["webxui_list_pages"]);
+        let call_content = tool_message_content(&requests[2], "direct-1");
+        assert!(
+            call_content.contains("ok:\"webxui.list_pages\""),
+            "{call_content}"
+        );
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // 手动压缩后，已加载引用仍以隐藏 system tool_addition 保留在下一次请求里。
+    let compact_events = session.compact_context().await.expect("compact");
+    assert!(!compact_events.is_empty());
+    provider.push_text("after-compact");
+    let events: Vec<AgentEvent> = session
+        .run("continue")
+        .await
+        .expect("run after compact")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = provider.requests.lock().unwrap();
+    let last = requests.last().expect("post-compact request");
+    assert!(last.messages.iter().any(|message| {
+        message
+            .tool_references
+            .iter()
+            .any(|reference| reference == "webxui_list_pages")
+    }));
+    drop(requests);
+    let session_id = session.id();
+    drop(session);
+    drop(core);
+
+    // 会话恢复后历史引用仍在，继续请求可重新得到 tool_addition。
+    let provider = Arc::new(StepProvider::new(vec![Step::Text("resumed".to_string())]));
+    let mut config = CoreConfig::new(provider.clone())
+        .with_data_dir(temp.path().join("data"))
+        .with_host_tool_loading(HostToolLoading::Search);
+    let catalog = Arc::new(HostToolCatalog::new(
+        vec![entry("webxui.list_pages")],
+        temp.path(),
+    ));
+    let host_client = client(Arc::new(AtomicUsize::new(0)));
+    for tool in catalog.clone().meta_tools(Arc::clone(&host_client)) {
+        config = config.with_tool(tool);
+    }
+    config = config.with_deferred_host_tools(catalog.resident_tools(
+        host_client,
+        &["webxui.list_pages".to_string()],
+    ));
+    let core = Core::new(config);
+    let session = core
+        .resume_session(session_id)
+        .await
+        .expect("resume session");
+    session.set_native_deferred_tools(true);
+    let _events: Vec<AgentEvent> = session
+        .run("resumed")
+        .await
+        .expect("run resumed")
+        .collect()
+        .await;
+    let requests = provider.requests.lock().unwrap();
+    assert!(requests[0].messages.iter().any(|message| {
+        message
+            .tool_references
+            .iter()
+            .any(|reference| reference == "webxui_list_pages")
+    }));
+    assert!(requests[0]
+        .tools
+        .iter()
+        .find(|tool| tool.name == "webxui_list_pages")
+        .is_some_and(|tool| tool.defer_loading));
+}

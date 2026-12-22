@@ -23,9 +23,9 @@ pub use http::{JsonClient, JsonClientConfig};
 pub use message::{FinishReason, ImageInput, Message, Role, Usage};
 pub use models::parse_model_list;
 pub use provider::{
-    ApiFormat, ChatCompletionsProvider, GenerationOptions, ModelCatalog, ModelEffort, ModelInfo,
-    ModelProvider, ModelRequest, ModelResponse, ModelSelection, ModelStream, ProviderConfig,
-    StreamMetrics,
+    AnthropicMessagesProvider, ApiFormat, ChatCompletionsProvider, GenerationOptions, ModelCatalog,
+    ModelEffort, ModelInfo, ModelProvider, ModelRequest, ModelResponse, ModelSelection, ModelStream,
+    ProviderConfig, StreamMetrics,
 };
 pub use sse::SseParser;
 pub use tool::{ToolCall, ToolChoice, ToolSpec};

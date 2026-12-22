@@ -103,6 +103,7 @@ impl Session {
             steering_queue: StdMutex::new(Vec::new()),
             system_messages,
             host_tool_upfront: StdMutex::new(None),
+            native_deferred_tools: StdMutex::new(false),
             context_dir,
             spill,
             notes_path,
@@ -140,6 +141,15 @@ impl Session {
     /// 当前会话生效的上下文策略（供状态接口展示阈值、预算与回滚开关）。
     pub fn context_policy(&self) -> ContextPolicy {
         self.inner.context_policy()
+    }
+
+    /// 设置是否使用原生延迟工具协议（由 Agent 按 provider/模型能力计算）。
+    pub fn set_native_deferred_tools(&self, enabled: bool) {
+        *self
+            .inner
+            .native_deferred_tools
+            .lock()
+            .expect("native deferred tools lock poisoned") = enabled;
     }
 
     /// 更新当前会话的上下文策略（切换模型后按模型窗口刷新）。

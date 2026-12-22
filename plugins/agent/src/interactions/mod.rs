@@ -365,9 +365,11 @@ mod tests {
             role: Role::Assistant,
             content: "rate".into(),
             reasoning: None,
+            reasoning_signature: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
             images: Vec::new(),
+            tool_references: Vec::new(),
             metadata: None,
         }];
         registry

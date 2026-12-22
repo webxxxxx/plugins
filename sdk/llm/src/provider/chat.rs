@@ -1147,9 +1147,11 @@ impl ResponseState {
             role: Role::Assistant,
             content: self.content.clone(),
             reasoning: self.saw_reasoning.then(|| self.reasoning_content.clone()),
+            reasoning_signature: None,
             tool_calls,
             tool_call_id: None,
             images: Vec::new(),
+            tool_references: Vec::new(),
             metadata: None,
         };
         events.push(ModelEvent::Done {
