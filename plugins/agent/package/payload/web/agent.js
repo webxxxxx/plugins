@@ -7,7 +7,7 @@ import { createExtensionModuleRuntime } from './agent-extension-runtime.js';
 import { createInteractionSystem } from './agent-interactions.js';
 import { createPanelHost } from './agent-panel-host.js';
 import { renderExtensionSettings } from './agent-settings-extensions.js';
-import { createModelSelector } from './agent-model-selector.js';
+import { createModelSelector, formatEffortLabel } from './agent-model-selector.js';
 
 const ui = pluginUI();
 const extensionClient = createExtensionClient((name, args, options) =>
@@ -2672,7 +2672,7 @@ function updateChrome() {
   const providerLabel = view.modelSelection?.provider;
   const effortLabel = view.modelSelection?.reasoning_effort;
   const modelLine = view.model
-    ? `${providerLabel ? `${providerLabel} / ` : ''}${view.model}${effortLabel ? ` · ${effortLabel}` : ''}${view.apiKeySource === 'missing' ? ' · 未配置 Key' : ''}`
+    ? `${providerLabel ? `${providerLabel} / ` : ''}${view.model}${effortLabel ? ` · ${formatEffortLabel(effortLabel)}` : ''}${view.apiKeySource === 'missing' ? ' · 未配置 Key' : ''}`
     : '';
   setText('model_value', modelLine);
   if (view.usage) {
