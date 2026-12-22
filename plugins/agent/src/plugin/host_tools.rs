@@ -549,18 +549,25 @@ pub(super) fn load_host_tool_catalog_with_client(
     Some(HostToolCatalog::new(entries, workspace).with_alternatives(alternatives))
 }
 
-/// 计算常驻宿主工具名：只使用显式配置（默认仅 svcd.services），其余走加载策略。
-pub(super) fn resident_host_tool_names(config: &Config) -> Vec<String> {
-    config
+/// 计算常驻宿主工具名：预设显式配置优先，否则继承插件配置（默认仅 svcd.services）；其余走加载策略。
+pub(super) fn resident_host_tool_names(config: &Config, preset: &Preset) -> Vec<String> {
+    preset
         .resident_host_tools
+        .as_deref()
+        .unwrap_or(&config.resident_host_tools)
         .iter()
         .take(HOST_RESIDENT_TOOL_LIMIT)
         .cloned()
         .collect()
 }
 
-pub(super) fn host_resident_note(config: &Config) -> Option<String> {
-    (config.resident_host_tools.len() > HOST_RESIDENT_TOOL_LIMIT).then(|| {
+pub(super) fn host_resident_note(config: &Config, preset: &Preset) -> Option<String> {
+    let count = preset
+        .resident_host_tools
+        .as_deref()
+        .unwrap_or(&config.resident_host_tools)
+        .len();
+    (count > HOST_RESIDENT_TOOL_LIMIT).then(|| {
         format!(
             "常驻宿主工具超过上限 {HOST_RESIDENT_TOOL_LIMIT}，仅加载前 {HOST_RESIDENT_TOOL_LIMIT} 个；请启用工具组或使用 host_tools_search 调用其余工具。"
         )

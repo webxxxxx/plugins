@@ -9,19 +9,37 @@ impl AgentPlugin {
             state.active.clone()
         };
         let standard = standard_preset();
-        let mut presets = vec![json!({
-            "id": standard.id,
-            "name": standard.name,
-            "description": standard.description,
-            "builtin": true,
-            "active": active == "standard",
-            "system_prompt": null,
-            "skills_root": null,
-            "auto_approve": null,
-            "approval_timeout_secs": null,
-            "tool_groups": null,
-            "host_tools": null,
-        })];
+        let coding = coding_preset();
+        let mut presets = vec![
+            json!({
+                "id": standard.id,
+                "name": standard.name,
+                "description": standard.description,
+                "builtin": true,
+                "active": active == standard.id,
+                "system_prompt": null,
+                "skills_root": null,
+                "auto_approve": null,
+                "approval_timeout_secs": null,
+                "tool_groups": null,
+                "host_tools": null,
+                "resident_host_tools": null,
+            }),
+            json!({
+                "id": coding.id,
+                "name": coding.name,
+                "description": coding.description,
+                "builtin": true,
+                "active": active == coding.id,
+                "system_prompt": coding.system_prompt,
+                "skills_root": coding.skills_root,
+                "auto_approve": coding.auto_approve,
+                "approval_timeout_secs": coding.approval_timeout_secs,
+                "tool_groups": coding.tool_groups,
+                "host_tools": coding.host_tools,
+                "resident_host_tools": coding.resident_host_tools,
+            }),
+        ];
         for preset in &state.presets {
             presets.push(json!({
                 "id": preset.id,
@@ -35,6 +53,7 @@ impl AgentPlugin {
                 "approval_timeout_secs": preset.approval_timeout_secs,
                 "tool_groups": preset.tool_groups,
                 "host_tools": preset.host_tools,
+                "resident_host_tools": preset.resident_host_tools,
             }));
         }
         Ok(json!({
@@ -70,6 +89,7 @@ impl AgentPlugin {
                     | "approval_timeout_secs"
                     | "tool_groups"
                     | "host_tools"
+                    | "resident_host_tools"
             ) {
                 return Err(format!("unknown argument: {key}"));
             }
@@ -159,14 +179,23 @@ impl AgentPlugin {
         };
         let tool_groups = optional_string_list("tool_groups")?;
         let host_tools = optional_string_list("host_tools")?;
+        let resident_host_tools = optional_string_list("resident_host_tools")?;
+        if resident_host_tools
+            .as_ref()
+            .is_some_and(|items| items.len() > HOST_RESIDENT_TOOL_LIMIT)
+        {
+            return Err(format!(
+                "resident_host_tools 最多 {HOST_RESIDENT_TOOL_LIMIT} 项"
+            ));
+        }
         let requested_id = object
             .get("id")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string);
-        if requested_id.as_deref() == Some("standard") {
-            return Err("内置 standard 预设不能修改".to_string());
+        if matches!(requested_id.as_deref(), Some("standard") | Some(CODING_PRESET_ID)) {
+            return Err("内置预设不能修改".to_string());
         }
         let id = requested_id.unwrap_or_else(|| {
             format!(
@@ -194,6 +223,7 @@ impl AgentPlugin {
             approval_timeout_secs,
             tool_groups,
             host_tools,
+            resident_host_tools,
         };
         let mut state = self.presets.lock().expect("preset lock poisoned").clone();
         if let Some(existing) = state.presets.iter_mut().find(|item| item.id == id) {
@@ -312,8 +342,8 @@ impl AgentPlugin {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| "id must be a non-empty string".to_string())?;
-        if id == "standard" {
-            return Err("内置 standard 预设不能删除".to_string());
+        if matches!(id, "standard" | CODING_PRESET_ID) {
+            return Err("内置预设不能删除".to_string());
         }
         let mut state = self.presets.lock().expect("preset lock poisoned").clone();
         if state.active == id {

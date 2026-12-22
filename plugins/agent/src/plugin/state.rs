@@ -279,13 +279,47 @@ pub(super) fn standard_preset() -> Preset {
         approval_timeout_secs: None,
         tool_groups: None,
         host_tools: None,
+        resident_host_tools: None,
     }
 }
 
+pub(super) const CODING_PRESET_ID: &str = "coding";
+
+/// 内置编程模式：注册 Deck 任务面板工具为常驻宿主工具，固定启用全部宿主工具组。
+pub(super) fn coding_preset() -> Preset {
+    Preset {
+        id: CODING_PRESET_ID.to_string(),
+        name: "编程模式".to_string(),
+        description: "带 Deck 任务面板工具的编程预设：直接注册 deck_* 常驻宿主工具，适合需求讨论、拆票与代码实施".to_string(),
+        system_prompt: None,
+        skills_root: None,
+        auto_approve: None,
+        approval_timeout_secs: None,
+        tool_groups: Some(Vec::new()),
+        host_tools: None,
+        resident_host_tools: Some(vec![
+            "svcd.services".to_string(),
+            "deck_context".to_string(),
+            "deck_issue_list".to_string(),
+            "deck_issue_get".to_string(),
+            "deck_issue_create".to_string(),
+            "deck_issue_patch".to_string(),
+            "deck_issue_report".to_string(),
+            "deck_map_snapshot".to_string(),
+            "deck_map_link".to_string(),
+            "deck_map_plan_create".to_string(),
+            "deck_work_route".to_string(),
+            "deck_probe".to_string(),
+        ]),
+    }
+}
 
 pub(super) fn find_preset(state: &PresetState, id: &str) -> Option<Preset> {
     if id == "standard" {
         return Some(standard_preset());
+    }
+    if id == CODING_PRESET_ID {
+        return Some(coding_preset());
     }
     state.presets.iter().find(|preset| preset.id == id).cloned()
 }
@@ -318,7 +352,8 @@ pub(super) fn load_presets(data_dir: &Path) -> PresetState {
                         && preset.auto_approve.is_none()
                         && preset.approval_timeout_secs.is_none()
                         && preset.tool_groups.is_none()
-                        && preset.host_tools.is_none())
+                        && preset.host_tools.is_none()
+                        && preset.resident_host_tools.is_none())
                 });
                 let mut changed = state.presets.len() != before;
                 if find_preset(&state, &state.active).is_none() {

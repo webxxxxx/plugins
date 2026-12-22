@@ -9,14 +9,15 @@ use std::collections::HashSet;
         assert!(config.resident_host_tools.iter().any(|name| name == "svcd.services"));
         assert!(!config.resident_host_tools.iter().any(|name| name.starts_with("deck_")));
         assert!(config.resident_host_tools.len() <= HOST_RESIDENT_TOOL_LIMIT);
-        assert!(host_resident_note(&config).is_none());
+        let standard = standard_preset();
+        assert!(host_resident_note(&config, &standard).is_none());
         let many = Config {
             resident_host_tools: (0..=HOST_RESIDENT_TOOL_LIMIT)
                 .map(|index| format!("tool_{index}"))
                 .collect(),
             ..Config::default()
         };
-        let note = host_resident_note(&many).expect("over-limit note");
+        let note = host_resident_note(&many, &standard).expect("over-limit note");
         assert!(note.contains(&HOST_RESIDENT_TOOL_LIMIT.to_string()));
         assert!(note.contains("host_tools_search"));
         assert!(note.contains("工具组"));
@@ -25,9 +26,16 @@ use std::collections::HashSet;
     #[test]
     fn resident_host_tools_are_explicit_and_do_not_auto_add_extension_tools() {
         let config = Config::default();
-        let names = resident_host_tool_names(&config);
+        let standard = standard_preset();
+        let names = resident_host_tool_names(&config, &standard);
         assert_eq!(names, vec!["svcd.services".to_string()]);
         assert!(!names.iter().any(|name| name.starts_with("deck_")));
+        let coding = coding_preset();
+        let coding_names = resident_host_tool_names(&config, &coding);
+        assert!(coding_names.iter().any(|name| name == "deck_context"));
+        assert!(coding_names.iter().any(|name| name == "deck_issue_create"));
+        assert!(coding_names.iter().any(|name| name == "deck_probe"));
+        assert!(coding_names.len() <= HOST_RESIDENT_TOOL_LIMIT);
     }
 
     #[test]
