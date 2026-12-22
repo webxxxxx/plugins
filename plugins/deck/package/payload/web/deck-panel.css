@@ -110,6 +110,13 @@ html, body {
   line-height: 0;
 }
 .deck-inline-icon { width: 22px; height: 22px; }
+.deck-pin-button { width: 24px; height: 24px; margin-left: -4px; }
+.deck-pin-button svg { display: block; }
+.deck-pin-button.active {
+  border-color: var(--deck-primary);
+  background: var(--deck-primary-soft);
+  color: var(--deck-primary);
+}
 .deck-icon-button { width: 28px; height: 28px; }
 .deck-inline-icon:hover:not(:disabled), .deck-icon-button:hover:not(:disabled) {
   border-color: var(--deck-border);

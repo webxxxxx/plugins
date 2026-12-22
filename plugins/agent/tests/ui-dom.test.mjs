@@ -2626,7 +2626,9 @@ await runCheck(
     const entry = document.querySelector('[data-panel-extension="deck/board"]');
     const sidebarEntry = document.querySelector('[data-panel-extension="deck/sidebar"]');
     const drawerEntry = document.querySelector('[data-panel-extension="deck/drawer"]');
-    const composerEntry = document.querySelector('[data-panel-extension="deck/composer"]');
+    const composerEntry = document.querySelector(
+      '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
+    );
     const composerRegion = document.querySelector('.agent-panel-entries-composer');
     const emptyDrawerProbe = document.createElement('div');
     emptyDrawerProbe.className = 'agent-panel-drawer';
@@ -2748,7 +2750,9 @@ await runCheck(
       '.agent-composer-seg[data-composer-segment="environment"]',
     );
     const mapsSeg = document.querySelector('.agent-composer-seg[data-composer-segment="maps"]');
-    const entryButton = document.querySelector('[data-panel-extension="deck/composer"]');
+    const entryButton = document.querySelector(
+      '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
+    );
     const entryDuplicated = Boolean(
       document.querySelector('.agent-composer-seg[data-composer-segment="entry"]'),
     );
@@ -4232,7 +4236,7 @@ await runCheck(
     const manualClosed = Boolean(
       !document.querySelector('.agent-panel-overlay') &&
         !document.querySelector('.agent-panel-frame') &&
-        !document.querySelector(
+        document.querySelector(
           '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
         ) &&
         composer()?.querySelector(
@@ -5346,3 +5350,127 @@ await runCheck(
   4500,
 );
 console.log('ui-dom sidebar empty and collapse text alignment test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: statePanel, extensions: panelExtensions }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    const topEntry = () =>
+      document.querySelector(
+        '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
+      );
+    const composerEntry = () =>
+      document.querySelector(
+        '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
+      );
+    const input = () => document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const topbarWhenHidden = Boolean(topEntry() && composerEntry());
+    composerEntry()?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    let iframe = document.querySelector('.agent-panel-frame');
+    const opened = Boolean(document.querySelector('.agent-panel-overlay') && iframe);
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'pin',
+      pinned: true,
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    input()?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    input()?.focus();
+    await new Promise((r) => setTimeout(r, 180));
+    const pinnedStays = Boolean(document.querySelector('.agent-panel-overlay'));
+    const secondSession = [...document.querySelectorAll('.agent-session-row')].find((row) =>
+      row.textContent.includes('会话二'),
+    );
+    secondSession?.click();
+    await new Promise((r) => setTimeout(r, 400));
+    const pinnedAcrossSession = Boolean(document.querySelector('.agent-panel-overlay'));
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'pin',
+      pinned: false,
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    input()?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 180));
+    const unpinnedCloses = !document.querySelector('.agent-panel-overlay');
+    composerEntry()?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    iframe = document.querySelector('.agent-panel-frame');
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'pin',
+      pinned: true,
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'close',
+    });
+    await new Promise((r) => setTimeout(r, 180));
+    const closedHidden = Boolean(
+      !document.querySelector('.agent-panel-overlay') && topEntry() && composerEntry(),
+    );
+    topEntry()?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    const reopened = Boolean(document.querySelector('.agent-panel-overlay'));
+    input()?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 180));
+    const pinResetOnClose = Boolean(!document.querySelector('.agent-panel-overlay'));
+    body.dataset.panelpin = String(
+      topbarWhenHidden &&
+        opened &&
+        pinnedStays &&
+        pinnedAcrossSession &&
+        unpinnedCloses &&
+        closedHidden &&
+        reopened &&
+        pinResetOnClose,
+    );
+  }, 900);`,
+  { panelpin: 'true' },
+  8000,
+  '1200,800',
+);
+console.log('ui-dom panel pin stay and reset test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: statePanel,
+    extensions: {
+      ...panelExtensions,
+      extensions: panelExtensions.extensions.map((item) => ({
+        ...item,
+        enabled: false,
+        status: 'disabled',
+      })),
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 400));
+    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    input.focus();
+    input.value = 'deck 停用时仍可输入';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+    body.dataset.deckdisabled = String(
+      !document.querySelector('[data-panel-extension]') &&
+        !document.querySelector('.agent-panel-overlay') &&
+        !document.querySelector('.agent-panel-entries-composer .agent-panel-entry') &&
+        input.value === 'deck 停用时仍可输入' &&
+        !document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.disabled,
+    );
+  }, 700);`,
+  { deckdisabled: 'true' },
+  4000,
+  '1200,800',
+);
+console.log('ui-dom disabled deck leaves normal interaction untouched test passed');

@@ -18,6 +18,7 @@ const PANEL_MESSAGE_TYPES = new Set([
   'revealPath',
   'notify',
   'summary',
+  'pin',
   'close',
 ]);
 
@@ -38,6 +39,7 @@ const PANEL_SCHEMAS = {
   revealPath: { fields: ['path', 'workspace'], required: ['path'], permission: 'file.reveal' },
   notify: { fields: ['message', 'level'], required: ['message'], permission: null },
   summary: { fields: ['items'], required: ['items'], permission: 'context.read' },
+  pin: { fields: ['pinned'], required: ['pinned'], permission: null },
 };
 
 const ENVELOPE_KEYS = ['source', 'version', 'type'];
@@ -269,6 +271,12 @@ export function validatePanelMessage(raw, permissions = []) {
       });
     }
     return { ok: true, message: { type: 'summary', items } };
+  }
+  if (raw.type === 'pin') {
+    if (typeof raw.pinned !== 'boolean') {
+      return { ok: false, error: 'pin.pinned 必须是布尔值' };
+    }
+    return { ok: true, message: { type: 'pin', pinned: raw.pinned } };
   }
   if (raw.type === 'notify') {
     if (!validText(raw.message, PANEL_MAX_NOTIFY_CHARS)) {

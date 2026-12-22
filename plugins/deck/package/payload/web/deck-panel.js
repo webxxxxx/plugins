@@ -81,6 +81,7 @@ function createPanel() {
     },
     commentDraft: '',
     hosted: false,
+    pinned: false,
     pendingFilter: null,
     workRoute: null,
     snapshotJson: '',
@@ -2395,6 +2396,20 @@ function createPanel() {
     byId('refresh_button')?.addEventListener('click', () =>
       loadWorkspaceState({ resetSelection: false }),
     );
+    const pinButton = byId('pin_button');
+    const applyPinned = (pinned) => {
+      state.pinned = pinned;
+      if (!pinButton) return;
+      pinButton.classList.toggle('active', pinned);
+      pinButton.setAttribute('aria-pressed', String(pinned));
+      const label = pinned ? '取消常驻面板' : '常驻面板';
+      pinButton.title = label;
+      pinButton.setAttribute('aria-label', label);
+    };
+    pinButton?.addEventListener('click', () => {
+      applyPinned(!state.pinned);
+      sendToHost({ type: 'pin', pinned: state.pinned });
+    });
     byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
     byId('new_requirement_button')?.addEventListener('click', () => {
       state.chooserOpen = !state.chooserOpen;

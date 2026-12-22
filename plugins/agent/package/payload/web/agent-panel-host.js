@@ -370,6 +370,10 @@ export function createPanelHost({
       }
       return;
     }
+    if (message.type === 'pin') {
+      if (active === state) state.pinned = message.pinned === true;
+      return;
+    }
     if (message.type === 'close') {
       if (active === state) close('panel');
       return;
@@ -469,6 +473,7 @@ export function createPanelHost({
       ready: false,
       navigating: false,
       minimized: false,
+      pinned: false,
       token: null,
       sessionId: snapshot.sessionId ?? null,
       workspace: snapshot.workspace ?? '',
@@ -801,6 +806,22 @@ export function createPanelHost({
         else open(extension);
       });
       region.append(button);
+      if (
+        rawPlacement === 'composer' &&
+        placement === 'composer' &&
+        visibleActive?.extension?.id !== extension.id
+      ) {
+        const topButton = document.createElement('button');
+        topButton.type = 'button';
+        topButton.className = 'agent-header-action agent-panel-entry';
+        topButton.dataset.panelExtension = extension.id;
+        topButton.title = `打开面板 ${extension.title || extension.id}`;
+        topButton.setAttribute('aria-label', topButton.title);
+        if (renderIcon) topButton.append(renderIcon(extension.icon || 'layers', 14));
+        topButton.append(el('span', null, extension.title || extension.id));
+        topButton.addEventListener('click', () => open(extension));
+        lastTopbar?.append(topButton);
+      }
       if (placement === 'composer') {
         for (const item of summaryItems) {
           if (item.id === 'entry') continue;
@@ -841,10 +862,12 @@ export function createPanelHost({
     }
     if (kind === 'context') {
       if (active) {
-        if (snapshot.sessionId !== active.sessionId) {
+        const sessionChanged = snapshot.sessionId !== active.sessionId;
+        if (sessionChanged && !active.pinned) {
           close('session');
-        } else if (snapshot.workspace !== active.workspace) {
-          active.workspace = snapshot.workspace;
+        } else if (sessionChanged || snapshot.workspace !== active.workspace) {
+          active.sessionId = snapshot.sessionId ?? null;
+          active.workspace = snapshot.workspace ?? '';
           post(
             active,
             buildPanelMessage('context', snapshot, active.extension?.permissions ?? []),
@@ -888,6 +911,9 @@ export function createPanelHost({
     notifyPrompt,
     get activeId() {
       return active && !active.minimized ? active.extension?.id ?? null : null;
+    },
+    get pinned() {
+      return Boolean(active && !active.minimized && active.pinned);
     },
     get protocolVersion() {
       return PANEL_PROTOCOL_VERSION;

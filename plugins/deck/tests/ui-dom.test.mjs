@@ -2149,3 +2149,56 @@ await runCheck(
   4000,
 );
 console.log('deck panel workspace rename preference migration test passed');
+
+await runCheck(
+  browser,
+  `setTimeout(async () => {
+    const body = document.body;
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    const brand = document.querySelector('.deck-brand');
+    const title = brand?.querySelector('h1');
+    const pin = document.getElementById('pin_button');
+    const messages = () => JSON.parse(document.body.dataset.messages ?? '[]');
+    const afterTitle = Boolean(
+      title &&
+        pin &&
+        title.compareDocumentPosition(pin) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    const iconPath = pin?.querySelector('svg path')?.getAttribute('d');
+    pin?.click();
+    await new Promise((r) => setTimeout(r, 50));
+    const on = Boolean(
+      pin?.classList.contains('active') &&
+        pin.getAttribute('aria-pressed') === 'true' &&
+        messages().some((message) => message.type === 'pin' && message.pinned === true),
+    );
+    pin?.click();
+    await new Promise((r) => setTimeout(r, 50));
+    const off = Boolean(
+      !pin?.classList.contains('active') &&
+        pin.getAttribute('aria-pressed') === 'false' &&
+        messages().some((message) => message.type === 'pin' && message.pinned === false),
+    );
+    body.dataset.pinbutton = String(
+      afterTitle &&
+        iconPath === 'M9 3h6l1 6 3 3H5l3-3 1-6ZM12 12v9' &&
+        on &&
+        off,
+    );
+  }, 600);`,
+  { pinbutton: 'true' },
+  4000,
+);
+console.log('deck panel pin button test passed');

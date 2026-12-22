@@ -376,4 +376,22 @@ assert.equal(
   false,
 );
 
+const pinOn = validatePanelMessage(
+  { source: 'agent-panel', version: 1, type: 'pin', pinned: true },
+  [],
+);
+assert.equal(pinOn.ok, true);
+assert.equal(pinOn.message.pinned, true);
+assert.equal(
+  validatePanelMessage(
+    { source: 'agent-panel', version: 1, type: 'pin', pinned: 'yes' },
+    [],
+  ).ok,
+  false,
+);
+assert.equal(
+  validatePanelMessage({ source: 'agent-panel', version: 1, type: 'pin' }, []).ok,
+  false,
+);
+
 console.log('panel bridge tests passed');

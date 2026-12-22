@@ -42,7 +42,7 @@ const promptInput = () => byId('prompt_input')?.querySelector('textarea');
 if (typeof document !== 'undefined') {
   const closePanelForComposer = (event) => {
     const target = event?.target;
-    if (!panelHost.activeId) return;
+    if (!panelHost.activeId || panelHost.pinned) return;
     if (!(target instanceof Element)) return;
     if (
       !target.matches('textarea, input, [contenteditable="true"]') ||

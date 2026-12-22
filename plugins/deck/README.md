@@ -99,7 +99,9 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   `preferences_set` / `list_backends` / `list_directories` / `pick_directory`，展示 efforts、
   地图/规格、任务列表、详情、标签、阻塞关系（阻塞方未完成时高亮，点击跳转）、评论与本地 git
   摘要（分支/worktree/未提交状态）。
-- 面板头部只保留 logo、工具名称和新建需求/新建 Bug/刷新/关闭图标，不展示后端与位置文本；
+- 面板头部只保留 logo、工具名称、标题后的常驻 pin 图标和新建需求/新建 Bug/刷新/关闭图标，不展示后端与位置文本；
+  点击 pin 切换常驻（开启后 Agent 输入框聚焦不会关闭面板），主动关闭面板后常驻状态归零，再次打开需重新开启；
+  输入框上方胶囊的当前任务入口使用定位图标；
   新建需求弹出“探索地图 / 实施地图”两张卡，分别新开会话并填入 `/wayfinder` 或
   `/grill-with-docs` 提示词；新建 Bug 直接新开会话并填入 `/wayfinder` 新建 BUG 单提示词
   （带 `bug`、`needs-triage` 标签要求与四项澄清提示），与 DSH 行为一致。头部固定不随内容
@@ -158,8 +160,8 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 - 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“实施/继续地图”等模板填入
   Agent 输入框，`send:false`）、`newSession`（新建会话并填入提示词）、`openFile`（在文件页
   打开后由宿主最小化面板，不发送 `close`）、`revealPath`（都携带当前 tracker 工作区
-  `workspace`，即使 tracker 关联在 Agent 会话工作区之外也能打开文件）、`notify`、`summary`
-  与 `close`（手动关闭面板）；
+  `workspace`，即使 tracker 关联在 Agent 会话工作区之外也能打开文件）、`notify`、`summary`、
+  `pin`（`pinned` 切换常驻）与 `close`（手动关闭面板）；
   响应 `init` / `theme` / `context` / `filter` / `view`，支持 `init.view` 与 `view` 消息切换
   `environment` / `maps` / `task` 视图；主题跟随 Agent，收到 `init` 后回复 `ready`。除经安全白名单
   渲染的 Markdown 外，所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。
