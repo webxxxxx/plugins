@@ -194,7 +194,7 @@ pub(super) fn project_names(root: &Path) -> Result<Vec<String>, String> {
         let file_type = entry
             .file_type()
             .map_err(|error| format!("读取项目目录类型失败：{error}"))?;
-        if !file_type.is_dir() {
+        if !file_type.is_dir() || !entry.path().join(".scratch").is_dir() {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();

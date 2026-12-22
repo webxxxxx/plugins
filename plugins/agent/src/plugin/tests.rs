@@ -3995,8 +3995,8 @@
     fn mcp_allowed_workspaces_and_tool_names_follow_contract() {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path().join("workspace");
-        std::fs::create_dir_all(root.join("proj-a")).expect("proj a");
-        std::fs::create_dir_all(root.join("proj-b")).expect("proj b");
+        std::fs::create_dir_all(root.join("proj-a").join(".scratch")).expect("proj a");
+        std::fs::create_dir_all(root.join("proj-b").join(".scratch")).expect("proj b");
         let server = McpServer {
             id: "mcp-1".to_string(),
             name: "local".to_string(),

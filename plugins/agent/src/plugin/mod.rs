@@ -566,6 +566,9 @@ mod host_tool_tests;
 mod preset_tests;
 
 #[cfg(test)]
+mod project_tests;
+
+#[cfg(test)]
 mod provider_tests;
 
 #[cfg(test)]
