@@ -38,7 +38,7 @@ const panelHost = createPanelHost({
   },
 });
 interactionSystem.store.subscribe(() => updateSendButton());
-const byId = (id) => document.querySelector(`[data-a2ui-id="${id}"]`);
+const byId = (id) => document.querySelector(`[data-agent-id="${id}"]`);
 const promptInput = () => byId('prompt_input')?.querySelector('textarea');
 
 if (typeof document !== 'undefined') {
@@ -48,7 +48,7 @@ if (typeof document !== 'undefined') {
     if (!(target instanceof Element)) return;
     if (
       !target.matches('textarea, input, [contenteditable="true"]') ||
-      !target.closest('[data-a2ui-id="prompt_input"]')
+      !target.closest('[data-agent-id="prompt_input"]')
     ) {
       return;
     }
@@ -212,8 +212,7 @@ const projectController = createProjectController({
 function setText(id, text) {
   const el = byId(id);
   if (!el) return;
-  const target = el.querySelector('.wx-text-content') ?? el;
-  target.textContent = text ?? '';
+  el.textContent = text ?? '';
 }
 
 function escapeText(value) {
@@ -7769,9 +7768,6 @@ function applyTheme(theme, { persist = false } = {}) {
   const next = theme === 'dark' ? 'dark' : 'light';
   const root = document.documentElement;
   if (root.getAttribute('data-theme') !== next) root.setAttribute('data-theme', next);
-  document
-    .querySelectorAll('[data-wx-theme]')
-    .forEach((el) => el.setAttribute('data-wx-theme', next));
   extensionHost.update({ theme: next });
   if (persist) {
     try {
@@ -7800,7 +7796,7 @@ function setupThemeToggle() {
     button = document.createElement('button');
     button.type = 'button';
     button.className = 'agent-theme-toggle';
-    button.setAttribute('data-a2ui-id', 'theme_toggle');
+    button.setAttribute('data-agent-id', 'theme_toggle');
     row.append(button);
   }
   renderThemeToggle(button);
@@ -7825,13 +7821,12 @@ function setupBrand() {
   const icon = byId('brand_icon');
   const text = byId('brand_text');
   if (text) {
-    const content = text.querySelector('.wx-text-content') ?? text;
-    content.textContent = 'Webx Agent';
+    text.textContent = 'Webx Agent';
   }
   if (icon) {
     const mark = document.createElement('span');
     mark.className = 'agent-brand-mark';
-    mark.setAttribute('data-a2ui-id', 'brand_icon');
+    mark.setAttribute('data-agent-id', 'brand_icon');
     mark.setAttribute('aria-hidden', 'true');
     mark.innerHTML =
       '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><defs><linearGradient id="webxBrandGradient" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#6AA6FF"/><stop offset="1" stop-color="#3B7BEF"/></linearGradient></defs><rect x="1.5" y="1.5" width="21" height="21" rx="6.5" fill="url(#webxBrandGradient)"/><path d="M12 5.9l1.6 3.8 4 .35-3 2.65.9 3.9L12 14.45l-3.5 2.15.9-3.9-3-2.65 4-.35L12 5.9Z" fill="#fff" fill-opacity=".96"/><circle cx="18" cy="6.2" r="1.1" fill="#DCEBFF"/></svg>';
@@ -7853,19 +7848,10 @@ function setupToolbarIcons() {
     if (primary) button.classList.add('agent-toolbar-primary');
   };
   configure('send_button', 'send', '发送', true);
-  byId('cancel_button')?.remove();
   configure('compact_button', 'compact', '压缩上下文');
   configure('refresh_button', 'refresh', '刷新');
-  const newSession = byId('new_session');
-  if (newSession) {
-    newSession.textContent = '＋ 新建会话';
-    newSession.title = '新建会话';
-    newSession.setAttribute('aria-label', '新建会话');
-  }
   const input = promptInput();
   if (input) input.title = '输入指令，Enter 发送，Shift+Enter 换行';
-  byId('session_caption_wrap')?.remove();
-  byId('composer_footer')?.remove();
   ensureComposerToolbar();
   ensureMobileUi();
 }
