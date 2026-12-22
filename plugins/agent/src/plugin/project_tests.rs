@@ -471,6 +471,93 @@ fn ungrouped_active_session_does_not_report_selected_project() {
 }
 
 #[test]
+fn ungrouped_migrate_moves_legacy_workspaces_and_registers_projects() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace_one = temp.path().join("workspace-one");
+    let data_dir = temp.path().join("data");
+    let config_one = Config {
+        workspace: workspace_one.display().to_string(),
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut first = AgentPlugin::new(config_one, &data_dir, None).expect("first plugin");
+    call_json(&mut first, "project_create", &json!({"name": "legacy"}));
+    let session = call_json(
+        &mut first,
+        "session_new",
+        &json!({"project": "legacy"}),
+    );
+    let session_id = session["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let legacy_dir = workspace_one.join("legacy");
+    std::fs::write(legacy_dir.join("marker.txt"), "keep").expect("marker");
+    drop(first);
+    std::fs::remove_file(data_dir.join("projects.json")).expect("remove registry");
+
+    let config_two = Config {
+        workspace: temp.path().join("workspace-two").display().to_string(),
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut second = AgentPlugin::new(config_two, &data_dir, None).expect("second plugin");
+    let sessions = call_json(&mut second, "sessions_list", &json!({}));
+    let before = sessions["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|item| item["id"] == session_id)
+        .expect("legacy session");
+    assert!(before["project"].is_null());
+
+    let target_parent = temp.path().join("migrated");
+    let result = call_json(
+        &mut second,
+        "ungrouped_migrate",
+        &json!({"location": target_parent.display().to_string()}),
+    );
+    let target = target_parent.join("legacy");
+    assert!(target.join("marker.txt").is_file());
+    assert!(!legacy_dir.exists());
+    assert!(result["workspaces"]
+        .as_array()
+        .expect("workspaces")
+        .iter()
+        .any(|item| item["from"] == legacy_dir.display().to_string()
+            && item["to"] == target.display().to_string()));
+    assert!(result["projects"]
+        .as_array()
+        .expect("projects")
+        .iter()
+        .any(|item| item["name"] == "legacy"));
+
+    let sessions = call_json(&mut second, "sessions_list", &json!({}));
+    let after = sessions["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|item| item["id"] == session_id)
+        .expect("migrated session");
+    assert_eq!(after["project"], "legacy");
+    assert_eq!(
+        PathBuf::from(after["workspace"].as_str().expect("workspace")),
+        normalize_project_path(&target).expect("normalized target"),
+    );
+    let listed = call_json(&mut second, "projects_list", &json!({}));
+    let project = listed["projects"]
+        .as_array()
+        .expect("projects")
+        .iter()
+        .find(|item| item["name"] == "legacy")
+        .expect("registered project");
+    assert_eq!(project["session_count"], 1);
+    assert_eq!(listed["selected_project"], "legacy");
+}
+
+#[test]
 fn list_directories_only_lists_sorted_child_directories() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");

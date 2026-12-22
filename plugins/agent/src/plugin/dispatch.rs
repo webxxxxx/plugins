@@ -58,6 +58,7 @@ impl Plugin for AgentPlugin {
             "project_migrate" => self.project_migrate(arguments),
             "project_delete" => self.project_delete(arguments),
             "project_reveal" => self.project_reveal(arguments),
+            "ungrouped_migrate" => self.ungrouped_migrate(arguments),
             "sessions_list" => self.sessions_list_json(),
             "session_new" => self.session_new(arguments),
             "session_delete" => self.session_delete(arguments),

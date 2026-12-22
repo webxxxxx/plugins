@@ -900,6 +900,24 @@
       "effect": "read"
     },
     {
+      "name": "ungrouped_migrate",
+      "desc": "把未分组会话的遗留工作空间目录迁移到新的父位置（目标路径为 新位置/目录名），同步更新会话 workspace 路径；含 .scratch 的目录登记为项目；运行中拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "location"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
       "name": "sessions_list",
       "desc": "列出所有顶层会话的标题、所属项目、归档/活动/运行状态、子会话数与运行中子代理数",
       "inputSchema": {
