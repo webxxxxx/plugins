@@ -405,15 +405,37 @@ pub(super) fn subagent_title(name: Option<&str>, prompt: &str) -> String {
 
 
 pub(super) fn preview_text(text: &str, limit: usize) -> String {
-    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if normalized.chars().count() > limit {
-        let mut clipped: String = normalized.chars().take(limit.saturating_sub(1)).collect();
-        clipped = clipped.trim_end().to_string();
-        clipped.push('…');
-        clipped
-    } else {
-        normalized
+    // 只扫描到超过上限即可，避免为每条历史消息构造完整归一化字符串。
+    let mut collected = String::new();
+    let mut count = 0usize;
+    let mut exceeded = false;
+    let mut first = true;
+    'words: for word in text.split_whitespace() {
+        if !first {
+            if count >= limit {
+                exceeded = true;
+                break;
+            }
+            collected.push(' ');
+            count += 1;
+        }
+        first = false;
+        for character in word.chars() {
+            if count >= limit {
+                exceeded = true;
+                break 'words;
+            }
+            collected.push(character);
+            count += 1;
+        }
     }
+    if !exceeded {
+        return collected;
+    }
+    let mut clipped: String = collected.chars().take(limit.saturating_sub(1)).collect();
+    clipped = clipped.trim_end().to_string();
+    clipped.push('…');
+    clipped
 }
 
 
@@ -555,7 +577,7 @@ pub(super) async fn pump_run(
             }),
         );
     }
-    let loaded = match store.load_session(session_id).await {
+    let loaded = match store.load_session_shared(session_id).await {
         Ok(loaded) => loaded,
         Err(error) => {
             log_warn!("读取会话日志失败：{error}");
@@ -612,17 +634,19 @@ pub(super) async fn pump_run(
     } else {
         Vec::new()
     };
-    let turn_stats = turn_stats_json(&store, loaded.as_ref(), &turn_durations).await;
-    let messages = loaded
-        .as_ref()
-        .map(|loaded| messages_json(&loaded.messages))
-        .unwrap_or_else(|| json!([]));
-    let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
+    let turn_stats = turn_stats_json(&store, loaded.as_deref(), &turn_durations).await;
+    let (messages, messages_total, messages_offset, user_turns_before) =
+        match loaded.as_ref() {
+            Some(loaded) => {
+                let (messages, offset, before) = messages_json_for_frame(&loaded.messages);
+                (messages, loaded.messages.len(), offset, before)
+            }
+            None => (json!([]), 0, 0, 0),
+        };
     let question_ordinals = loaded
         .as_ref()
         .map(|loaded| crate::interactions::question::question_ordinals_json(&loaded.messages))
         .unwrap_or_else(|| json!([]));
-    let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
     let context = session.context_usage().await;
     emit(
         "notifications/message",

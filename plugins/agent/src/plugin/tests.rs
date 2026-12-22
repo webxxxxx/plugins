@@ -4371,6 +4371,37 @@
     }
 
     #[test]
+    fn messages_json_for_frame_matches_value_trim() {
+        let messages: Vec<Message> = (0..30)
+            .map(|index| {
+                let text = format!("{index:02}-{}", "x".repeat(10_000));
+                if index % 2 == 0 {
+                    Message::user(text)
+                } else {
+                    Message::assistant(text)
+                }
+            })
+            .collect();
+        let (from_messages, offset_a, turns_a) = messages_json_for_frame(&messages);
+        let (from_values, offset_b, turns_b) =
+            trim_messages_for_frame(messages_json(&messages));
+        assert_eq!(offset_a, offset_b);
+        assert_eq!(turns_a, turns_b);
+        assert_eq!(from_messages, from_values);
+        assert!(offset_a > 0);
+        assert_eq!(from_messages.as_array().map(Vec::len).unwrap_or(0) + offset_a, 30);
+    }
+
+    #[test]
+    fn preview_text_matches_full_normalization_semantics() {
+        assert_eq!(preview_text("  a\n\t b   c  ", 20), "a b c");
+        assert_eq!(preview_text("a\n\t b   c  ", 5), "a b c");
+        assert_eq!(preview_text("a b c d", 5), "a b…");
+        assert_eq!(preview_text("abc def", 3), "ab…");
+        assert_eq!(preview_text("   ", 5), "");
+    }
+
+    #[test]
     fn state_returns_newest_messages_under_frame_budget() {
         let temp = tempfile::tempdir().expect("tempdir");
         let config = Config {

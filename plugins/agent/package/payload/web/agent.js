@@ -1562,14 +1562,25 @@ function updateHeaderControls() {
   }
 }
 
-async function refreshHeaderData() {
+let headerRefreshCache = null;
+
+function refreshHeaderData() {
   const sessionId = view.sessionId;
   if (!sessionId) {
     view.subagents = { children: [], pending: [] };
     view.tasks = [];
     updateHeaderControls();
-    return;
+    return Promise.resolve();
   }
+  if (headerRefreshCache?.sessionId === sessionId) return headerRefreshCache.promise;
+  const promise = doRefreshHeaderData(sessionId).finally(() => {
+    if (headerRefreshCache?.promise === promise) headerRefreshCache = null;
+  });
+  headerRefreshCache = { sessionId, promise };
+  return promise;
+}
+
+async function doRefreshHeaderData(sessionId) {
   try {
     const [subRaw, taskRaw] = await Promise.all([
       ui.invoke('subagent_children', { session_id: sessionId }, { timeoutMs: 15000 }),

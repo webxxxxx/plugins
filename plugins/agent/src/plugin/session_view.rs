@@ -239,7 +239,8 @@ impl AgentPlugin {
             let end = limit
                 .map(|limit| (start + limit).min(message_total))
                 .unwrap_or(message_total);
-            let (messages, trimmed, _) = trim_messages_for_frame(messages_json(&loaded.messages[start..end]));
+            let (messages, trimmed, _) =
+                messages_json_for_frame(&loaded.messages[start..end]);
             let actual_start = start + trimmed;
             let user_turns_before = loaded.messages[..actual_start]
                 .iter()

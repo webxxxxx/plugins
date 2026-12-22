@@ -128,6 +128,9 @@ fn fence_opening(line: &str) -> Option<(&'static str, &str)> {
 
 /// 从 assistant 正文提取所有合法 question 围栏；畸形围栏忽略，重复 id 报错。
 pub fn parse_questions(content: &str) -> Result<Vec<QuestionDefinition>, String> {
+    if !content.contains("```") && !content.contains("~~~") {
+        return Ok(Vec::new());
+    }
     let mut definitions = Vec::new();
     let mut fence: Option<(&'static str, String, Vec<&str>)> = None;
     for line in content.lines() {
@@ -167,7 +170,7 @@ pub fn question_ordinals_json(messages: &[Message]) -> Value {
             ordinal = 0;
             continue;
         }
-        if message.role != Role::Assistant {
+        if message.role != Role::Assistant || !message.content.contains("question") {
             continue;
         }
         let Ok(definitions) = parse_questions(&message.content) else {

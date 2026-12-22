@@ -144,15 +144,18 @@ impl AgentPlugin {
         if let Some(entry) = self.cached_session_index_entry_for(meta.id, &fingerprint) {
             return (entry, false);
         }
-        let messages = match self.store.load_session(meta.id).await {
-            Ok(Some(loaded)) => loaded.messages,
-            Ok(None) => Vec::new(),
+        let loaded = match self.store.load_session_shared(meta.id).await {
+            Ok(loaded) => loaded,
             Err(error) => {
                 log_warn!("读取会话日志失败：{error}");
-                Vec::new()
+                None
             }
         };
-        (self.build_session_index_entry(meta, fingerprint, &messages), true)
+        let messages = loaded
+            .as_ref()
+            .map(|loaded| loaded.messages.as_slice())
+            .unwrap_or(&[]);
+        (self.build_session_index_entry(meta, fingerprint, messages), true)
     }
 
 

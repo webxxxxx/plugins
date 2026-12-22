@@ -51,6 +51,53 @@ pub(super) fn user_turn_count(items: &[Value]) -> usize {
 }
 
 
+/// 直接把消息列表裁剪成前端首屏帧，只序列化保留的最新后缀。
+/// 返回 (裁剪后的 messages, 丢弃消息数, 丢弃的 user turn 数)。
+///
+/// 与先 `messages_json` 再 `trim_messages_for_frame` 结果一致，但不会为
+/// 全部历史消息构造 JSON、截断大字段，避免大会话切换时重复复制整份日志。
+pub(super) fn messages_json_for_frame(messages: &[Message]) -> (Value, usize, usize) {
+    let total = messages.len();
+    if total == 0 {
+        return (Value::Array(Vec::new()), 0, 0);
+    }
+    let total_users = messages
+        .iter()
+        .filter(|message| message.role == Role::User)
+        .count();
+    let mut items: Vec<Value> = Vec::new();
+    let mut used = 2usize; // JSON 数组的 "[]"
+    let mut start = total;
+    let mut suffix_users = 0usize;
+    while start > 0 {
+        let message = &messages[start - 1];
+        let mut value = crate::events::message_json(message);
+        truncate_message_for_frame(&mut value);
+        let Ok(text) = serde_json::to_string(&value) else {
+            break;
+        };
+        let separator = usize::from(start < total);
+        let Some(next) = used
+            .checked_add(separator)
+            .and_then(|value| value.checked_add(text.len()))
+        else {
+            break;
+        };
+        if next > RESPONSE_MESSAGE_BUDGET_BYTES {
+            break;
+        }
+        used = next;
+        if message.role == Role::User {
+            suffix_users += 1;
+        }
+        items.push(value);
+        start -= 1;
+    }
+    items.reverse();
+    let user_turns_before = total_users.saturating_sub(suffix_users);
+    (Value::Array(items), start, user_turns_before)
+}
+
 /// 返回 (裁剪后的 messages, 丢弃消息数, 丢弃的 user turn 数)。
 pub(super) fn trim_messages_for_frame(messages: Value) -> (Value, usize, usize) {
     let Value::Array(mut items) = messages else {

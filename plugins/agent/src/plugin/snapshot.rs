@@ -125,7 +125,7 @@ impl AgentPlugin {
             let session = self.ensure_session().await?;
             let session_id = session.id();
             let transcript_fingerprint = self.transcript_fingerprint(session_id);
-            let loaded = match self.store.load_session(session_id).await {
+            let loaded = match self.store.load_session_shared(session_id).await {
                 Ok(loaded) => loaded,
                 Err(error) => {
                     log_warn!("读取会话日志失败：{error}");
@@ -147,21 +147,38 @@ impl AgentPlugin {
                     session_turn_started_at(&state, session_id),
                 )
             };
-            let (messages, compactions, context_maintenance, context_savings) =
-                match loaded.as_ref() {
-                    Some(loaded) => (
-                        messages_json(&loaded.messages),
+            let (
+                messages,
+                messages_total,
+                messages_offset,
+                user_turns_before,
+                compactions,
+                context_maintenance,
+                context_savings,
+            ) = match loaded.as_ref() {
+                Some(loaded) => {
+                    let (messages, messages_offset, user_turns_before) =
+                        messages_json_for_frame(&loaded.messages);
+                    (
+                        messages,
+                        loaded.messages.len(),
+                        messages_offset,
+                        user_turns_before,
                         compactions_json(&loaded.records),
                         context_maintenance_json(&loaded.records),
                         context_savings_json(&loaded.records),
-                    ),
-                    None => (
-                        json!([]),
-                        json!([]),
-                        json!([]),
-                        json!({"events": 0, "saved_tokens": 0, "saved_chars": 0}),
-                    ),
-                };
+                    )
+                }
+                None => (
+                    json!([]),
+                    0,
+                    0,
+                    0,
+                    json!([]),
+                    json!([]),
+                    json!({"events": 0, "saved_tokens": 0, "saved_chars": 0}),
+                ),
+            };
             let policy = session.context_policy();
             let question_ordinals = loaded
                 .as_ref()
@@ -169,8 +186,6 @@ impl AgentPlugin {
                     crate::interactions::question::question_ordinals_json(&loaded.messages)
                 })
                 .unwrap_or_else(|| json!([]));
-            let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
-            let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
             let pending_approvals = self.bridge.pending_for_session(session_id);
             let sessions = self
                 .sessions_json_with_preloaded(loaded.as_ref().map(|loaded| {
@@ -215,7 +230,7 @@ impl AgentPlugin {
                         .unwrap_or_default(),
                 )
             };
-            let turn_stats = turn_stats_json(&self.store, loaded.as_ref(), &turn_durations).await;
+            let turn_stats = turn_stats_json(&self.store, loaded.as_deref(), &turn_durations).await;
             let project_info = self.projects_json().await?;
             let active_project = project_info
                 .get("active_project")

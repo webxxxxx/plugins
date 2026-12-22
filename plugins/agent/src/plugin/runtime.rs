@@ -514,22 +514,19 @@ impl AgentPlugin {
     }
 
 
-    pub(super) async fn load_transcript(&self, session_id: SessionId) -> Value {
-        match self.store.load_session(session_id).await {
-            Ok(Some(loaded)) => messages_json(&loaded.messages),
-            Ok(None) => json!([]),
-            Err(error) => {
-                log_warn!("读取会话日志失败：{error}");
-                json!([])
-            }
-        }
-    }
-
-
     pub(super) async fn emit_transcript(&self, session_id: SessionId, usage: Usage) {
-        let messages = self.load_transcript(session_id).await;
-        let messages_total = messages.as_array().map(|items| items.len()).unwrap_or(0);
-        let (messages, messages_offset, user_turns_before) = trim_messages_for_frame(messages);
+        let (messages, messages_total, messages_offset, user_turns_before) =
+            match self.store.load_session_shared(session_id).await {
+                Ok(Some(loaded)) => {
+                    let (messages, offset, before) = messages_json_for_frame(&loaded.messages);
+                    (messages, loaded.messages.len(), offset, before)
+                }
+                Ok(None) => (json!([]), 0, 0, 0),
+                Err(error) => {
+                    log_warn!("读取会话日志失败：{error}");
+                    (json!([]), 0, 0, 0)
+                }
+            };
         emit(
             "notifications/message",
             json!({

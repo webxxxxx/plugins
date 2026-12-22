@@ -12,16 +12,16 @@ impl AgentPlugin {
             .into_iter()
             .map(|meta| (meta.id, meta))
             .collect();
-        let root_messages = self
+        let root_loaded = self
             .store
-            .load_session(root_id)
+            .load_session_shared(root_id)
             .await
             .map_err(|error| format!("读取会话失败：{error}"))?
-            .ok_or_else(|| format!("会话不存在：{root_id}"))?
-            .messages;
-        let (direct, pending_refs) = subagent_references(&root_messages);
+            .ok_or_else(|| format!("会话不存在：{root_id}"))?;
+        let root_messages = root_loaded.messages.as_slice();
+        let (direct, pending_refs) = subagent_references(root_messages);
         let parent_calls: HashMap<String, Option<String>> =
-            subagent_call_specs(&root_messages).into_iter().collect();
+            subagent_call_specs(root_messages).into_iter().collect();
         let running = {
             let state = self.state.lock().await;
             session_running(&state, root_id)
@@ -108,7 +108,7 @@ impl AgentPlugin {
             };
             let Some(loaded) = self
                 .store
-                .load_session(child_id)
+                .load_session_shared(child_id)
                 .await
                 .map_err(|error| format!("读取子会话失败：{error}"))?
             else {
@@ -182,7 +182,7 @@ impl AgentPlugin {
             };
             let status = match self
                 .store
-                .load_session(meta.id)
+                .load_session_shared(meta.id)
                 .await
                 .map_err(|error| format!("读取子会话失败：{error}"))?
             {

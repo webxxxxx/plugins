@@ -143,7 +143,7 @@ async fn descendant_usage(
         if !visited.insert(id) {
             continue;
         }
-        let loaded = match store.load_session(id).await {
+        let loaded = match store.load_session_shared(id).await {
             Ok(Some(loaded)) => loaded,
             Ok(None) => continue,
             Err(error) => {
