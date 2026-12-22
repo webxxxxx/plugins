@@ -546,7 +546,7 @@ export function createProjectController({
     const defaultLocation = view.workspace || '';
     const location = await picker.open({
       title: '迁移工作空间',
-      hint: `未分组会话的遗留工作空间：\n${workspaces.join('\n')}\n选择新的父位置，各工作空间会迁移到所选位置下的同名目录；含 .scratch 的目录会登记为项目。`,
+      hint: `未分组会话的遗留工作空间：\n${workspaces.join('\n')}\n选择新的父位置，各工作空间会迁移到所选位置下的同名目录；迁移后的目录都会登记为项目，缺少 .scratch 时自动创建。`,
       initialPath: defaultLocation,
       shortcutLabel: '默认位置',
       shortcutPath: defaultLocation,
@@ -561,7 +561,7 @@ export function createProjectController({
       .join('\n');
     const result = await openDialog({
       title: '迁移工作空间',
-      message: `迁移未分组会话的工作空间：\n${targets}\n\n会移动工作空间目录并同步更新未分组会话的 workspace 路径；含 .scratch 的目录会登记为项目并归组。`,
+      message: `迁移未分组会话的工作空间：\n${targets}\n\n会移动工作空间目录并同步更新未分组会话的 workspace 路径；每个迁移后的目录都会登记为项目并归组（缺少 .scratch 时自动创建）。`,
       confirmIcon: 'handoff',
       confirmTitle: '迁移',
     });
