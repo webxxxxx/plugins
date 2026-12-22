@@ -81,7 +81,7 @@
 | `history_turns` | 按轮次分页读取摘要（默认 20 轮；`before_turn` + `limit` 取更早一页），供右侧历史导航条使用 |
 | `slash_suggestions` | 返回斜杠补全候选（系统命令与当前有效技能目录），支持 query 过滤 |
 | `attachment_upload` | 上传附件到 Agent 插件 data 目录的 `attachments/<session_id>/`，返回相对路径/类型/大小 |
-| `session_set_options` | 设置会话级自动审批覆盖、Agent 模式（read_only/workspace_write/full_access）以及 provider/model/reasoning_effort（null 清除覆盖并跟随 openai core 默认；运行中的会话拒绝修改模型选择） |
+| `session_set_options` | 设置会话级自动审批覆盖、Agent 模式（read_only/workspace_write/full_access）以及 provider/model/reasoning_effort（null 清除覆盖并跟随 openai core 默认；运行中的会话拒绝修改模型选择）；响应返回最新模型选择与 `context_tokens`/`context_window`/`compaction_threshold`，页面据此立即刷新上下文用量 |
 | `provider_catalog` | 返回 openai core 配置的 provider、模型列表与推理等级；直接按配置的 `models` 数组生成，不请求 `/models`、不落盘缓存，API Key 不返回页面 |
 | `presets_list` / `preset_save` / `preset_delete` / `preset_activate` | Agent 预设列表、保存、删除与激活；内置 Standard 与编程模式，自定义预设包含 system_prompt/skills_root/auto_approve/approval_timeout_secs 及可选 tool_groups/host_tools/resident_host_tools（不含模型配置）；保存活动预设或激活预设后按当前预设与 openai core provider 配置重建核心 |
 | `mcp_list` / `mcp_save` / `mcp_delete` | MCP 服务器配置与项目分配管理（运行时常驻客户端接入见 #991） |

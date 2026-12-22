@@ -197,7 +197,17 @@ export function pluginUI() {
           reasoning_effort: args.reasoning_effort ?? null,
         };
         state.model = state.model_selection.model;
-        return JSON.stringify({ ok: true, model_selection: state.model_selection });
+        const modelWindows = { mock: 128000, 'mock-fast': 65536, 'mock-plain': 1000000 };
+        const contextWindow = (modelWindows[state.model] ?? Number(state.context_window)) || 0;
+        state.context_window = contextWindow;
+        state.compaction_threshold = Math.round(contextWindow * 0.75);
+        return JSON.stringify({
+          ok: true,
+          model_selection: state.model_selection,
+          context_tokens: Number(state.context_tokens) || 0,
+          context_window: state.context_window,
+          compaction_threshold: state.compaction_threshold,
+        });
       }
       if (name === 'presets_list') return JSON.stringify(presets ?? { ok: true, active: 'standard', model: 'mock', base_url: 'http://127.0.0.1:1/v1', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
       if (name === 'provider_catalog') {
@@ -3127,6 +3137,9 @@ await runCheck(
     state: {
       ...stateMarkdown,
       model: 'mock',
+      context_tokens: 22000,
+      context_window: 128000,
+      compaction_threshold: 96000,
       model_selection: {
         provider: 'default',
         model: 'mock',
@@ -3193,6 +3206,8 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 300));
     const args = (globalThis.__pluginArgs ?? []).filter((entry) => entry.name === 'session_set_options');
     const last = args[args.length - 1]?.args ?? {};
+    const usage = document.querySelector('.agent-composer-usage');
+    const fastUsageText = usage?.textContent ?? '';
     let effortHidden = false;
     if (modelSelect) {
       modelSelect.click();
@@ -3205,6 +3220,10 @@ await runCheck(
         effortSelect?.hidden && getComputedStyle(effortSelect).display === 'none',
       );
     }
+    const plainUsageText = usage?.textContent ?? '';
+    usage?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const usageModalText = document.querySelector('.agent-usage-dialog')?.textContent ?? '';
     body.dataset.modelselect = String(
       last.provider === 'default' &&
         last.model === 'mock-fast' &&
@@ -3213,8 +3232,14 @@ await runCheck(
         optionCount >= 2 &&
         effortHidden,
     );
+    body.dataset.contextsync = String(
+      fastUsageText.includes('22K/66K') &&
+        plainUsageText.includes('22K/1M') &&
+        usageModalText.includes('22K / 1M tokens') &&
+        usageModalText.includes('750K'),
+    );
   }, 1200);`,
-  { modelnav: 'true', modelselectors: 'true', modelselect: 'true' },
+  { modelnav: 'true', modelselectors: 'true', modelselect: 'true', contextsync: 'true' },
   4000,
 );
 console.log('ui-dom session model selector test passed');

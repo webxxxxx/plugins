@@ -489,7 +489,25 @@ fn session_model_selection_routes_requests_and_persists() {
         state["model_selection"]["extra"]["thinking"]["type"],
         "disabled"
     );
+    assert_eq!(saved["context_window"], 65536);
+    assert_eq!(saved["context_window"], state["context_window"]);
+    assert_eq!(saved["context_tokens"], state["context_tokens"]);
+    assert_eq!(saved["compaction_threshold"], state["compaction_threshold"]);
+    assert!(
+        saved["compaction_threshold"]
+            .as_u64()
+            .is_some_and(|threshold| threshold > 0),
+        "切换模型响应必须返回新的压缩阈值：{saved}"
+    );
     assert_eq!(state["context_window"], 65536);
+    assert_eq!(state["context_policy"]["context_window"], 65536);
+    assert_eq!(
+        state["context_policy"]["compaction_threshold"],
+        state["compaction_threshold"]
+    );
+    let status = call_json(&mut plugin, "status", &json!({}));
+    assert_eq!(status["context_window"], 65536);
+    assert_eq!(status["compaction_threshold"], state["compaction_threshold"]);
     call_json(&mut plugin, "chat", &json!({"prompt": "hello"}));
     let _ = wait_idle(&mut plugin);
     let mut chat_request = None;

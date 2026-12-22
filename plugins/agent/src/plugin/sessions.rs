@@ -529,14 +529,17 @@ impl AgentPlugin {
                             .map(|active| Arc::clone(&active.session))
                     })
             };
-            if let Some(session) = session {
+            let context = if let Some(session) = session {
                 self.apply_session_model(&session, session_id);
-            }
+                Some(session.context_usage().await)
+            } else {
+                None
+            };
             self.sync_session_policy(session_id);
             let selection = self.session_model_selection(session_id);
             let view = self.selection_view(&selection);
             let model_selection = view.to_json();
-            Ok(json!({
+            let mut response = json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "auto_approve": auto_approve,
@@ -545,8 +548,13 @@ impl AgentPlugin {
                 "model": model_selection["model"],
                 "reasoning_effort": model_selection["reasoning_effort"],
                 "model_selection": model_selection,
-            })
-            .to_string())
+            });
+            if let Some(context) = context {
+                response["context_tokens"] = json!(context.tokens);
+                response["context_window"] = json!(context.window);
+                response["compaction_threshold"] = json!(context.compaction_threshold);
+            }
+            Ok(response.to_string())
         })
     }
 
