@@ -28,15 +28,34 @@ function check(name, condition, detail) {
 }
 
 // The page's own address decides `restartSelf`'s target id.
+const replaced = [];
 globalThis.location = {
   href: 'http://nas:8080/plugin-ui/meow/abc123/',
   pathname: '/plugin-ui/meow/abc123/',
+  search: '',
+  hash: '',
+  replace(url) {
+    replaced.push(url);
+  },
 };
 
 let calls = [];
+let rpcUnauthorized = false;
 globalThis.fetch = async (url, init = {}) => {
   const target = String(url);
   calls.push({ url: target, init });
+  if (target.endsWith('/rpc') && rpcUnauthorized) {
+    return { ok: false, status: 401, json: async () => ({}), text: async () => '' };
+  }
+  if (target === '/api/v1/plugins/meow/ui-token') {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ token: 'new-token', url: '/plugin-ui/meow/new-token/', expiresIn: 3600 }),
+      text: async () => '',
+      blob: async () => ({}),
+    };
+  }
   const body = target.endsWith('/uploads')
     ? { uploadId: 'u-1' }
     : target.endsWith('/complete')
@@ -151,6 +170,31 @@ check(
   'the rpc bridge stays a plain POST',
   last()?.url?.endsWith('/rpc') && last()?.init?.method === 'POST' && headerOf(last(), CSRF) === undefined,
   last()?.url,
+);
+
+// An expired or daemon-restart-revoked UI token answers 401. The page must
+// ask the host for a fresh token and navigate to the new plugin URL (keeping
+// its query/hash) instead of leaving all state polling stuck on 401.
+reset();
+rpcUnauthorized = true;
+globalThis.location.href = 'http://nas:8080/plugin-ui/meow/old-token/?view=tasks#frag';
+globalThis.location.pathname = '/plugin-ui/meow/old-token/';
+globalThis.location.search = '?view=tasks';
+globalThis.location.hash = '#frag';
+const renewedUi = pluginUI();
+void renewedUi.invoke('state', {});
+await new Promise((resolve) => setTimeout(resolve, 20));
+rpcUnauthorized = false;
+const tokenCall = calls.find((call) => call.url === '/api/v1/plugins/meow/ui-token');
+check(
+  'a 401 renews the page token through the host API',
+  tokenCall?.init?.method === 'POST' && headerOf(tokenCall, CSRF) === '1',
+  tokenCall,
+);
+check(
+  'the renewed page keeps the plugin path, query and hash',
+  replaced[0] === 'http://nas:8080/plugin-ui/meow/new-token/?view=tasks#frag',
+  replaced,
 );
 
 if (failures === 0) console.log('\nall checks passed');

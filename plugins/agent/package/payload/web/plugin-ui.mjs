@@ -23,6 +23,11 @@
 // write those make carries the host's `X-Svcd-Csrf: 1` marker (`withCsrf`). A
 // capability hook is a short-lived process: it writes state and stops there,
 // because anything it started would be orphaned the moment it exits.
+//
+// The per-plugin UI token embedded in the page URL expires after an hour and is
+// revoked when the daemon restarts. A 401 from the UI endpoints therefore asks
+// the host for a fresh token and reloads the page at the new URL, instead of
+// leaving an already-open page stuck with stale local state and failed RPCs.
 
 const RPC = 'rpc';
 const EVENTS = 'events';
@@ -126,8 +131,48 @@ function saveBlob(blob, filename) {
 export function pluginUI(options = {}) {
   const base = new URL(options.base ?? './', baseHref());
   let sequence = 0;
+  let renewing = false;
 
   const url = (path) => new URL(path, base).toString();
+
+  /**
+   * 页面 URL 里的宿主 UI token 过期或随宿主重启失效后，重新申请 token 并把
+   * 当前页面切到新 token 的地址（保留查询串与 hash）。失败时返回 false，
+   * 调用方继续走原来的 HTTP 401 错误路径。
+   */
+  async function renewTokenOnUnauthorized() {
+    if (renewing) return false;
+    const id = pagePluginId();
+    if (!id || typeof globalThis.location?.replace !== 'function') return false;
+    renewing = true;
+    try {
+      const token = await jsonRequest(`/api/v1/plugins/${encodeURIComponent(id)}/ui-token`, {
+        method: 'POST',
+      });
+      const current = new URL(baseHref());
+      const next = new URL(typeof token?.url === 'string' ? token.url : '', current.origin);
+      const prefix = `/plugin-ui/${encodeURIComponent(id)}/`;
+      if (
+        next.origin !== current.origin ||
+        !next.pathname.startsWith(prefix) ||
+        !next.pathname.endsWith('/')
+      ) {
+        renewing = false;
+        return false;
+      }
+      const suffix = current.pathname.startsWith(base.pathname)
+        ? current.pathname.slice(base.pathname.length)
+        : '';
+      next.pathname = `${next.pathname}${suffix}`;
+      next.search = current.search;
+      next.hash = current.hash;
+      globalThis.location.replace(next.toString());
+      return true;
+    } catch {
+      renewing = false;
+      return false;
+    }
+  }
 
   /**
    * Call a capability and return the whole result, not just its text.
@@ -152,6 +197,9 @@ export function pluginUI(options = {}) {
         }),
         signal: controller.signal,
       });
+      if (response.status === 401 && (await renewTokenOnUnauthorized())) {
+        return new Promise(() => {});
+      }
       if (!response.ok) {
         throw new PluginRpcError(-32000, `HTTP ${response.status}`);
       }
