@@ -139,7 +139,7 @@ impl SessionInner {
         if matches!(tool_name, "read_file" | "Skill") {
             return (content, None);
         }
-        let policy = self.deps.context_policy;
+        let policy = self.context_policy();
         let content = self.deps.redactor.redact_text(&content);
         let before_chars = content.chars().count();
         let threshold = effective_threshold(policy.spill_threshold_chars, &content, is_error);

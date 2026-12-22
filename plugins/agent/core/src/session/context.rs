@@ -9,7 +9,7 @@ impl SessionInner {
         total_usage: &mut Option<Usage>,
         trigger: CompactionTrigger,
     ) -> ToolLoopControl {
-        let policy = self.deps.context_policy;
+        let policy = self.context_policy();
         if trigger == CompactionTrigger::Manual && !policy.compaction_enabled {
             let _ = tx
                 .send(AgentEvent::Error {
@@ -256,7 +256,7 @@ impl SessionInner {
                 budget_divisor,
                 &tool_specs,
             );
-            let mut summary_request = ModelRequest::new(summary_messages, cancel.clone());
+            let mut summary_request = self.model_request(summary_messages, cancel.clone());
             if !tool_specs.is_empty() {
                 summary_request = summary_request.with_tools(tool_specs.clone());
             }

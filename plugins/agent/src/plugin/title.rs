@@ -12,12 +12,22 @@ impl AgentPlugin {
         if prompt.is_empty() {
             return;
         }
-        let base_url = self.effective_base_url();
-        let model = self.effective_model();
-        let api_key = self.config.resolved_api_key();
-        if api_key.trim().is_empty() {
+        let selection = self.session_model_selection(session_id);
+        let profile = match self.providers.resolve(selection.provider.as_deref()) {
+            Ok(profile) => profile,
+            Err(_) => return,
+        };
+        if profile.api_format != agent_core::ApiFormat::ChatCompletions
+            || profile.api_key.trim().is_empty()
+        {
             return;
         }
+        let base_url = profile.base_url;
+        let api_key = profile.api_key;
+        let model = selection
+            .model
+            .filter(|model| !model.trim().is_empty())
+            .unwrap_or(profile.default_model);
         let session_overrides = Arc::clone(&self.session_overrides);
         let store = Arc::clone(&self.store);
         let data_dir = self.data_dir.clone();

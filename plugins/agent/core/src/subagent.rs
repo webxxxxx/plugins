@@ -12,6 +12,7 @@ use crate::error::CoreError;
 use crate::event::{AgentEvent, ModelEvent};
 use crate::ids::SessionId;
 use crate::message::Usage;
+use crate::provider::ModelSelection;
 use crate::registry::{paths_overlap, SessionKind};
 use crate::session::SessionDeps;
 
@@ -127,6 +128,7 @@ pub(crate) struct SessionSubagentSpawner {
     deps: Arc<SessionDeps>,
     parent_workspace: PathBuf,
     root_session_id: SessionId,
+    model_selection: ModelSelection,
 }
 
 impl SessionSubagentSpawner {
@@ -134,11 +136,13 @@ impl SessionSubagentSpawner {
         deps: Arc<SessionDeps>,
         parent_workspace: PathBuf,
         root_session_id: SessionId,
+        model_selection: ModelSelection,
     ) -> Self {
         Self {
             deps,
             parent_workspace,
             root_session_id,
+            model_selection,
         }
     }
 }
@@ -150,6 +154,7 @@ impl SubagentSpawner for SessionSubagentSpawner {
             Arc::clone(&self.deps),
             &self.parent_workspace,
             self.root_session_id,
+            self.model_selection.clone(),
             spec,
         )
         .await
@@ -160,6 +165,7 @@ pub(crate) async fn spawn(
     deps: Arc<SessionDeps>,
     parent_workspace: &Path,
     root_session_id: SessionId,
+    model_selection: ModelSelection,
     spec: SubagentSpec,
 ) -> Result<SubagentHandle, CoreError> {
     let parent = canonical_workspace(parent_workspace)?;
@@ -209,7 +215,7 @@ pub(crate) async fn spawn(
     };
     let child = open_session_with_kind(
         deps,
-        SessionOptions::new(workspace, spec.access),
+        SessionOptions::new(workspace, spec.access).with_model_selection(model_selection),
         SessionKind::Subagent,
         Some(root_session_id),
     )

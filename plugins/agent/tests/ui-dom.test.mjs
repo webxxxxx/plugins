@@ -176,7 +176,24 @@ export function pluginUI() {
       }
       if (name === 'jobs_output') return JSON.stringify({ ok: true, job: { output: jobsOutput } });
       if (name === 'presets_list') return JSON.stringify(presets ?? { ok: true, active: 'standard', model: 'mock', base_url: 'http://127.0.0.1:1/v1', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
-      if (name === 'model_save') return JSON.stringify({ ok: true });
+      if (name === 'provider_catalog') {
+        return JSON.stringify({
+          ok: true,
+          default_provider: 'default',
+          default_model: 'mock',
+          providers: [{
+            id: 'default',
+            api_format: 'chat_completions',
+            base_url: 'http://127.0.0.1:1/v1',
+            default_model: 'mock',
+            has_api_key: true,
+            models: [
+              { id: 'mock', name: 'Mock', effort_levels: ['low', 'high'], default_effort: 'high', source: 'manual' },
+              { id: 'mock-fast', name: 'Mock Fast', effort_levels: ['high'], default_effort: 'high', source: 'manual' },
+            ],
+          }],
+        });
+      }
       if (name === 'chat' && chatError) throw new Error(chatError);
       if (name === 'mcp_list') return JSON.stringify(mcpList);
       if (name === 'extensions_list' || name === 'extensions_refresh') {
@@ -3027,13 +3044,22 @@ console.log('ui-dom panel host error test passed');
 await runCheck(
   browser,
   makeStub({
-    state: stateMarkdown,
+    state: {
+      ...stateMarkdown,
+      model: 'mock',
+      model_selection: {
+        provider: 'default',
+        model: 'mock',
+        reasoning_effort: null,
+        base_url: 'http://127.0.0.1:1/v1',
+        api_key: 'config',
+      },
+    },
     presets: {
       ok: true,
       active: 'standard',
-      model: 'deepseek-flash',
+      model: 'mock',
       base_url: 'http://127.0.0.1:1/v1',
-      model_config: { model: 'deepseek-flash', base_url: null },
       presets: [
         {
           id: 'standard',
@@ -3048,8 +3074,8 @@ await runCheck(
         },
       ],
       defaults: {
-        model: 'deepseek-chat',
-        base_url: 'https://api.deepseek.com/v1',
+        model: 'mock',
+        base_url: 'http://127.0.0.1:1/v1',
         skills_root: '',
         auto_approve: false,
         approval_timeout_secs: 300,
@@ -3061,25 +3087,27 @@ await runCheck(
     document.querySelector('.agent-settings-entry')?.click();
     await new Promise((r) => setTimeout(r, 180));
     const nav = [...document.querySelectorAll('.agent-settings-nav-item')];
-    nav.find((node) => node.textContent.includes('模型配置'))?.click();
+    body.dataset.modelnav = String(!nav.some((node) => node.textContent.includes('模型配置')));
+    document.querySelector('.agent-settings-close')?.click();
     await new Promise((r) => setTimeout(r, 120));
-    const labels = [...document.querySelectorAll('.agent-settings-field .agent-settings-label')].map(
-      (node) => node.textContent,
-    );
-    const inputs = [...document.querySelectorAll('.agent-settings-form input')];
-    body.dataset.modeltab = String(
-      labels.length === 2 && labels[0] === '模型' && labels[1] === 'Base URL' && inputs[0]?.value === 'deepseek-flash',
-    );
-    document.querySelector('.agent-settings-primary')?.click();
-    await new Promise((r) => setTimeout(r, 250));
-    const calls = globalThis.__pluginCalls ?? [];
-    body.dataset.modelsave = String(
-      calls.includes('model_save') && !calls.includes('preset_save') && !calls.includes('preset_activate'),
+    const modelSelect = document.querySelector('.agent-model-select');
+    const effortSelect = document.querySelector('.agent-effort-select');
+    body.dataset.modelselectors = String(Boolean(modelSelect) && Boolean(effortSelect));
+    if (modelSelect) {
+      modelSelect.value = ['default', 'mock-fast'].join('\\u001f');
+      modelSelect.dispatchEvent(new Event('change'));
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    const args = (globalThis.__pluginArgs ?? []).filter((entry) => entry.name === 'session_set_options');
+    const last = args[args.length - 1]?.args ?? {};
+    body.dataset.modelselect = String(
+      last.provider === 'default' && last.model === 'mock-fast' && modelSelect?.options.length >= 2,
     );
   }, 1200);`,
-  { modeltab: 'true', modelsave: 'true' },
+  { modelnav: 'true', modelselectors: 'true', modelselect: 'true' },
+  4000,
 );
-console.log('ui-dom model config separation test passed');
+console.log('ui-dom session model selector test passed');
 
 await runCheck(
   browser,

@@ -31,12 +31,29 @@ impl AgentPlugin {
                 }
             });
         let policy = policy.unwrap_or_else(|| context_policy_from_config(&self.config));
+        let selection = session_id
+            .map(|id| self.session_model_selection(id))
+            .unwrap_or_default();
+        let (provider_id, model, reasoning_effort, base_url, api_key_source) =
+            self.selection_view(&selection);
+        let model_selection = json!({
+            "provider": provider_id,
+            "model": model,
+            "reasoning_effort": reasoning_effort,
+            "extra": selection.extra,
+            "base_url": base_url.unwrap_or_default(),
+            "api_key": api_key_source,
+        });
+        let model_text = model_selection["model"].clone();
+        let base_url_text = model_selection["base_url"].clone();
+        let api_key_text = model_selection["api_key"].clone();
         Ok(json!({
             "ok": true,
             "workspace": self.workspace.to_string_lossy(),
-            "model": self.effective_model(),
-            "base_url": self.effective_base_url(),
-            "api_key": self.config.api_key_source(),
+            "model": model_text,
+            "base_url": base_url_text,
+            "model_selection": model_selection,
+            "api_key": api_key_text,
             "auto_approve": self.effective_auto_approve(),
             "active_preset": self.current_preset().id,
             "skills_root": self.effective_skills_root().map(|path| path.to_string_lossy().to_string()),
@@ -222,6 +239,20 @@ impl AgentPlugin {
                 .cloned()
                 .unwrap_or_else(|| json!([]));
             let context = session.context_usage().await;
+            let selection = session.model_selection();
+            let (provider_id, model, reasoning_effort, base_url, api_key_source) =
+                self.selection_view(&selection);
+            let model_selection = json!({
+                "provider": provider_id,
+                "model": model,
+                "reasoning_effort": reasoning_effort,
+                "extra": selection.extra,
+                "base_url": base_url.unwrap_or_default(),
+                "api_key": api_key_source,
+            });
+            let model_text = model_selection["model"].clone();
+            let base_url_text = model_selection["base_url"].clone();
+            let api_key_text = model_selection["api_key"].clone();
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
@@ -229,9 +260,10 @@ impl AgentPlugin {
                 "project": active_project,
                 "selected_project": selected_project,
                 "projects": projects,
-                "model": self.effective_model(),
-                "base_url": self.effective_base_url(),
-                "api_key": self.config.api_key_source(),
+                "model": model_text,
+                "base_url": base_url_text,
+                "model_selection": model_selection,
+                "api_key": api_key_text,
                 "auto_approve": self.effective_auto_approve(),
                 "active_preset": self.current_preset().id,
                 "skills_root": self.effective_skills_root().map(|path| path.to_string_lossy().to_string()),

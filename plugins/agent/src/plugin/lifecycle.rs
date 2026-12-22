@@ -3,6 +3,9 @@ use super::*;
 impl AgentPlugin {
     pub(super) fn redact_plugin_value(&self, value: &mut Value) {
         let mut redactor = Redactor::new();
+        for secret in self.providers.secrets() {
+            redactor = redactor.with_secret(secret);
+        }
         if !self.config.api_key.is_empty() {
             redactor = redactor.with_secret(self.config.api_key.clone());
         }
@@ -58,7 +61,7 @@ impl AgentPlugin {
         let workspace = config.workspace_path(data_dir);
         let store = Arc::new(JsonlSessionStore::new(data_dir.join("sessions")));
         let preset_state = load_presets(data_dir);
-        let model_config = load_model_config(data_dir);
+        let providers = ProviderRegistry::new(&config, data_dir);
         let active = active_preset_from(&preset_state);
         let auto_approve = active.auto_approve.unwrap_or(config.auto_approve);
         let timeout_secs = active
@@ -113,7 +116,7 @@ impl AgentPlugin {
             data_dir,
             &skills_root,
             &active,
-            &model_config,
+            &providers,
             &CoreBuildContext {
                 store: Arc::clone(&store),
                 bridge: Arc::clone(&bridge),
@@ -141,7 +144,7 @@ impl AgentPlugin {
             })),
             session_overrides: Arc::new(StdMutex::new(session_overrides)),
             presets: StdMutex::new(preset_state),
-            model_config: StdMutex::new(model_config),
+            providers,
             mcp: StdMutex::new(mcp),
             session_index,
             jobs,

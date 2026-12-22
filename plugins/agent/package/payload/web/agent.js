@@ -72,6 +72,9 @@ const view = {
   model: '',
   baseUrl: '',
   apiKeySource: 'missing',
+  modelSelection: null,
+  modelCatalog: null,
+  modelCatalogLoading: false,
   usage: null,
   contextTokens: 0,
   contextWindow: 0,
@@ -2663,8 +2666,10 @@ function updateChrome() {
       '子会话'
     : '';
   setText('workspace_value', view.workspace || '（未配置）');
+  const providerLabel = view.modelSelection?.provider;
+  const effortLabel = view.modelSelection?.reasoning_effort;
   const modelLine = view.model
-    ? `${view.model}${view.apiKeySource === 'missing' ? ' · 未配置 Key' : ''}`
+    ? `${providerLabel ? `${providerLabel} / ` : ''}${view.model}${effortLabel ? ` · ${effortLabel}` : ''}${view.apiKeySource === 'missing' ? ' · 未配置 Key' : ''}`
     : '';
   setText('model_value', modelLine);
   if (view.usage) {
@@ -6487,7 +6492,6 @@ function renderSettingsNav() {
   const entries = [
     { id: 'general', icon: 'settings', label: '通用' },
     { id: 'presets', icon: 'settings', label: 'Agent 预设' },
-    { id: 'model', icon: 'sparkles', label: '模型配置' },
     { id: 'mcp', icon: 'layers', label: 'MCP 管理' },
     { id: 'extensions', icon: 'layers', label: '扩展' },
     { id: 'projects', icon: 'folder', label: '项目管理' },
@@ -6698,52 +6702,6 @@ function renderPresetsTab(dom) {
     list.append(card);
   }
   dom.content.append(list);
-}
-
-function renderModelTab(dom) {
-  const data = settingsState.presets;
-  if (!data) return;
-  const defaults = data.defaults ?? {};
-  dom.content.append(
-    settingsHeader(
-      '模型配置',
-      '全局模型与 Base URL；保存后立即应用到当前空闲会话和新会话，不会创建或切换 Agent 预设。',
-      [],
-    ),
-  );
-  const form = document.createElement('div');
-  form.className = 'agent-settings-form';
-  const model = settingsInput(data.model ?? defaults.model ?? '', `继承：${defaults.model ?? ''}`);
-  const baseUrl = settingsInput(
-    data.base_url ?? defaults.base_url ?? '',
-    `继承：${defaults.base_url ?? ''}`,
-  );
-  form.append(
-    settingsField('模型', model, `插件默认：${defaults.model ?? ''}；留空继承插件配置`),
-    settingsField('Base URL', baseUrl, `插件默认：${defaults.base_url ?? ''}；留空继承插件配置`),
-  );
-  const save = document.createElement('button');
-  save.type = 'button';
-  save.className = 'agent-settings-primary';
-  save.append(iconSvg('check', 14), document.createTextNode('保存并应用'));
-  save.title = '保存模型配置并应用';
-  save.setAttribute('aria-label', save.title);
-  save.addEventListener('click', async () => {
-    const args = {
-      model: model.value.trim() || null,
-      base_url: baseUrl.value.trim() || null,
-    };
-    try {
-      await ui.invoke('model_save', args, { timeoutMs: 30000 });
-      showToast('模型配置已保存并应用', 3000);
-      await refresh();
-      await loadSettingsData();
-    } catch (error) {
-      showToast(`保存模型配置失败：${error.message ?? error}`, 6000);
-    }
-  });
-  form.append(save);
-  dom.content.append(form);
 }
 
 function renderMcpForm(dom, editing) {
@@ -7290,7 +7248,6 @@ function renderSettings() {
   }
   if (settingsState.tab === 'general') renderGeneralTab(dom);
   else if (settingsState.tab === 'presets') renderPresetsTab(dom);
-  else if (settingsState.tab === 'model') renderModelTab(dom);
   else if (settingsState.tab === 'mcp') renderMcpTab(dom);
   else if (settingsState.tab === 'extensions') renderExtensionsTab(dom);
   else renderProjectsTab(dom);
@@ -7552,6 +7509,88 @@ function updateSendButton() {
   send.setAttribute('aria-label', title);
 }
 
+function findCatalogModel(providerId, modelId) {
+  const provider = (view.modelCatalog?.providers ?? []).find((item) => item.id === providerId);
+  return provider?.models?.find((item) => item.id === modelId) ?? null;
+}
+
+async function loadModelCatalog(refresh = false) {
+  if (view.modelCatalogLoading) return;
+  view.modelCatalogLoading = true;
+  try {
+    const raw = await ui.invoke(
+      'provider_catalog',
+      refresh ? { refresh: true } : {},
+      { timeoutMs: 30000 },
+    );
+    view.modelCatalog = JSON.parse(raw);
+    renderComposerToolbar();
+  } catch (error) {
+    view.modelCatalog = view.modelCatalog ?? { providers: [] };
+    showError(`读取模型列表失败：${error.message ?? error}`);
+  } finally {
+    view.modelCatalogLoading = false;
+  }
+}
+
+function renderSessionModelSelectors(ui, readonly) {
+  const selection = view.modelSelection ?? {};
+  const providers = view.modelCatalog?.providers ?? [];
+  if (ui.modelSelect) {
+    ui.modelSelect.replaceChildren();
+    ui.modelSelect.disabled = readonly || view.running;
+    const currentProvider = selection.provider ?? view.modelCatalog?.default_provider ?? '';
+    const currentModel = selection.model ?? view.model ?? '';
+    let selected = false;
+    for (const provider of providers) {
+      const group = document.createElement('optgroup');
+      group.label = provider.id;
+      const models = Array.isArray(provider.models) && provider.models.length > 0
+        ? provider.models
+        : [{ id: provider.default_model, name: provider.default_model, effort_levels: [] }];
+      for (const model of models) {
+        const option = document.createElement('option');
+        option.value = `${provider.id}\u001f${model.id}`;
+        option.textContent = `${model.name || model.id}${providers.length > 1 ? ` · ${provider.id}` : ''}`;
+        if (provider.id === currentProvider && model.id === currentModel) {
+          option.selected = true;
+          selected = true;
+        }
+        group.append(option);
+      }
+      ui.modelSelect.append(group);
+    }
+    if (!selected && currentModel) {
+      const option = document.createElement('option');
+      option.value = `${currentProvider || 'default'}\u001f${currentModel}`;
+      option.textContent = currentProvider ? `${currentModel} · ${currentProvider}` : currentModel;
+      option.selected = true;
+      ui.modelSelect.append(option);
+    }
+  }
+  if (ui.effortSelect) {
+    ui.effortSelect.replaceChildren();
+    ui.effortSelect.disabled = readonly || view.running;
+    const currentProvider = selection.provider ?? view.modelCatalog?.default_provider ?? '';
+    const currentModel = selection.model ?? view.model ?? '';
+    const model = findCatalogModel(currentProvider, currentModel) ?? findCatalogModel('', currentModel);
+    const levels = Array.isArray(model?.effort_levels) ? model.effort_levels : [];
+    const defaultOption = document.createElement('option');
+    defaultOption.value = '';
+    defaultOption.textContent = model?.default_effort ? `默认 (${model.default_effort})` : '默认';
+    ui.effortSelect.append(defaultOption);
+    for (const level of levels) {
+      const option = document.createElement('option');
+      option.value = level;
+      option.textContent = level;
+      ui.effortSelect.append(option);
+    }
+    const currentEffort = selection.reasoning_effort ?? '';
+    ui.effortSelect.value = levels.includes(currentEffort) ? currentEffort : '';
+    ui.effortSelect.hidden = levels.length === 0 && !currentEffort;
+  }
+}
+
 function renderComposerToolbar() {
   const ui = view.composerUi;
   if (!ui) return;
@@ -7577,6 +7616,7 @@ function renderComposerToolbar() {
   if (ui.at) ui.at.disabled = readonly;
   ui.preset.disabled = readonly || view.running;
   ui.mode.disabled = readonly;
+  renderSessionModelSelectors(ui, readonly);
   ui.chips.replaceChildren();
   ui.chips.hidden = view.pendingAttachments.length === 0;
   for (const attachment of view.pendingAttachments) {
@@ -7665,10 +7705,38 @@ function ensureComposerToolbar() {
     event.stopPropagation();
     toggleModeMenu();
   });
+  const modelSelect = document.createElement('select');
+  modelSelect.className = 'agent-model-select';
+  modelSelect.title = '本会话模型（来自 openai provider 配置）';
+  modelSelect.setAttribute('aria-label', '本会话模型');
+  modelSelect.addEventListener('change', async () => {
+    const value = modelSelect.value;
+    if (!value) return;
+    const separator = value.indexOf('\u001f');
+    if (separator < 0) return;
+    const provider = value.slice(0, separator);
+    const model = value.slice(separator + 1);
+    const option = findCatalogModel(provider, model);
+    let effort = view.modelSelection?.reasoning_effort ?? null;
+    if (effort && !(option?.effort_levels ?? []).includes(effort)) effort = null;
+    await updateSessionOptions({ provider, model, reasoning_effort: effort });
+  });
+  const effortSelect = document.createElement('select');
+  effortSelect.className = 'agent-effort-select';
+  effortSelect.title = '本会话推理等级';
+  effortSelect.setAttribute('aria-label', '本会话推理等级');
+  effortSelect.addEventListener('change', async () => {
+    const selection = view.modelSelection ?? {};
+    await updateSessionOptions({
+      provider: selection.provider ?? null,
+      model: selection.model ?? null,
+      reasoning_effort: effortSelect.value || null,
+    });
+  });
   const chips = document.createElement('div');
   chips.className = 'agent-attachment-chips';
   chips.hidden = true;
-  root.append(fileInput, attach, at, preset, mode, chips);
+  root.append(fileInput, attach, at, preset, mode, modelSelect, effortSelect, chips);
   const box = document.createElement('div');
   box.className = 'agent-composer-box';
   composer.insertBefore(box, inputRow);
@@ -7691,7 +7759,7 @@ function ensureComposerToolbar() {
   statsRow.className = 'agent-composer-stats';
   statsRow.append(sessionStats, usage);
   composer.append(statsRow);
-  view.composerUi = { root, fileInput, attach, at, preset, presetLabel, mode, modeIcon, modeLabel, chips, sessionStats, usage, statsRow };
+  view.composerUi = { root, fileInput, attach, at, preset, presetLabel, mode, modeIcon, modeLabel, modelSelect, effortSelect, chips, sessionStats, usage, statsRow };
   renderComposerToolbar();
   return view.composerUi;
 }
@@ -7765,7 +7833,10 @@ async function updateSessionOptions(patch) {
     const data = JSON.parse(raw);
     view.sessionAutoApprove = data.auto_approve === undefined ? null : data.auto_approve;
     view.agentMode = data.mode || 'workspace_write';
+    if (data.model_selection) view.modelSelection = data.model_selection;
+    if (data.model !== undefined) view.model = data.model || view.model;
     renderComposerToolbar();
+    updateChrome();
   } catch (error) {
     showError(`更新会话设置失败：${error.message ?? error}`);
   }
@@ -8341,6 +8412,7 @@ function applyState(data) {
   view.model = data.model ?? '';
   view.baseUrl = data.base_url ?? '';
   view.apiKeySource = data.api_key ?? 'missing';
+  view.modelSelection = data.model_selection ?? null;
   view.revealSupported = Boolean(data.reveal_supported);
   if (data.version) {
     view.version = String(data.version);
@@ -8456,6 +8528,7 @@ async function refresh({ skipStatic = false } = {}) {
     const tasks = [loadTurnRail({ reset: true }), refreshHeaderData()];
     if (!skipStatic || !view.slashData) tasks.push(loadSlashSuggestions());
     if (!skipStatic || !view.presetsCache) tasks.push(loadPresetsCache(true));
+    if (!view.modelCatalog) tasks.push(loadModelCatalog(false));
     if (!extensionClient.state.loaded) tasks.push(extensionClient.load().catch(() => {}));
     await Promise.allSettled(tasks);
   } catch (error) {
@@ -8485,7 +8558,16 @@ async function handleLocalSlash(text) {
       return true;
     }
     if (command === 'model') {
-      await openSettings();
+      await loadModelCatalog(false);
+      const select = view.composerUi?.modelSelect;
+      if (select) {
+        select.focus();
+        if (typeof select.showPicker === 'function') {
+          try {
+            select.showPicker();
+          } catch {}
+        }
+      }
       return true;
     }
     if (command === 'export') {

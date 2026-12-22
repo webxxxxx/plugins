@@ -1,0 +1,194 @@
+#![cfg(test)]
+
+use super::tests::{call_json, read_request, start_text_model_capture, wait_idle};
+use super::*;
+use std::io::Write;
+use std::net::TcpListener;
+use std::thread;
+use std::time::Duration;
+
+fn write_openai_core_config(root: &std::path::Path, config: Value) {
+    let dir = root.join("cores").join("openai");
+    std::fs::create_dir_all(&dir).expect("openai core config dir");
+    std::fs::write(
+        dir.join("config"),
+        serde_json::to_string_pretty(&config).expect("openai config json"),
+    )
+    .expect("write openai config");
+}
+
+#[test]
+fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path().join("plugins").join("agent").join("data");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind models server");
+    let address = listener.local_addr().expect("address");
+    thread::spawn(move || {
+        for stream in listener.incoming().take(2) {
+            let mut stream = stream.expect("accept");
+            let _ = read_request(&mut stream);
+            let body = json!({
+                "object": "list",
+                "data": [{
+                    "id": "deepseek-flash",
+                    "name": "DeepSeek Flash",
+                    "context_window": 1048576,
+                    "max_output_tokens": 393216,
+                    "input_modalities": ["text", "image"],
+                    "effort": {"supported_levels": ["low", "high", "max"], "default_level": "high"},
+                    "api_capabilities": {"anthropic_messages": {"tool_update": "addition-only"}}
+                }]
+            })
+            .to_string();
+            let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write response");
+            stream.flush().expect("flush");
+        }
+    });
+    let base_url = format!("http://{address}/v1");
+    write_openai_core_config(
+        temp.path(),
+        json!({
+            "api_key": "sk-flat",
+            "base_url": base_url,
+            "api_format": "chat_completions",
+            "default_model": "deepseek-flash",
+            "models": [
+                {"id": "deepseek-flash", "name": "Flash 手动"},
+                {"id": "manual-model", "context_window": 65536, "effort_levels": ["low", "high"], "default_effort": "high"}
+            ],
+            "apis": [
+                {"id": "alt", "base_url": base_url, "api_key": "sk-alt", "default_model": "alt-model"}
+            ],
+            "default_api": "default"
+        }),
+    );
+    let config = Config {
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, &data_dir, None).expect("plugin");
+    let catalog = call_json(&mut plugin, "provider_catalog", &json!({}));
+    assert_eq!(catalog["default_provider"], "default");
+    assert_eq!(catalog["default_model"], "deepseek-flash");
+    let providers = catalog["providers"].as_array().expect("providers");
+    assert_eq!(providers.len(), 2);
+    let default_provider = providers
+        .iter()
+        .find(|provider| provider["id"] == "default")
+        .expect("default provider");
+    let models = default_provider["models"].as_array().expect("models");
+    let flash = models
+        .iter()
+        .find(|model| model["id"] == "deepseek-flash")
+        .expect("flash");
+    assert_eq!(flash["name"], "Flash 手动");
+    assert_eq!(flash["source"], "merged");
+    assert_eq!(flash["effort_levels"][2], "max");
+    assert_eq!(flash["default_effort"], "high");
+    let manual = models
+        .iter()
+        .find(|model| model["id"] == "manual-model")
+        .expect("manual model");
+    assert_eq!(manual["source"], "manual");
+    assert_eq!(manual["default_effort"], "high");
+    let text = catalog.to_string();
+    assert!(!text.contains("sk-flat") && !text.contains("sk-alt"));
+}
+
+#[test]
+fn session_model_selection_routes_requests_and_persists() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path().join("plugins").join("agent").join("data");
+    let (base_url, requests) = start_text_model_capture(3);
+    write_openai_core_config(
+        temp.path(),
+        json!({
+            "api_key": "sk-test",
+            "base_url": base_url,
+            "default_model": "base-model",
+            "models": [
+                {"id": "base-model", "context_window": 128000, "effort_levels": ["low", "high"], "default_effort": "high"},
+                {"id": "chosen-model", "context_window": 65536, "effort_levels": ["low", "high"], "default_effort": "high"}
+            ]
+        }),
+    );
+    let config = Config {
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config.clone(), &data_dir, None).expect("plugin");
+    // 加载模型目录（GET /models 由 mock 以 SSE 响应，解析失败时回退手动模型信息）。
+    let _ = call_json(&mut plugin, "provider_catalog", &json!({}));
+    let state = call_json(&mut plugin, "state", &json!({}));
+    let session_id = state["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let saved = call_json(
+        &mut plugin,
+        "session_set_options",
+        &json!({
+            "session_id": session_id,
+            "provider": "default",
+            "model": "chosen-model",
+            "reasoning_effort": "high",
+            "extra": {"thinking": {"type": "disabled"}}
+        }),
+    );
+    assert_eq!(saved["model"], "chosen-model");
+    assert_eq!(saved["reasoning_effort"], "high");
+    let state = call_json(&mut plugin, "state", &json!({}));
+    assert_eq!(state["model_selection"]["provider"], "default");
+    assert_eq!(state["model_selection"]["model"], "chosen-model");
+    assert_eq!(state["model_selection"]["reasoning_effort"], "high");
+    assert_eq!(
+        state["model_selection"]["extra"]["thinking"]["type"],
+        "disabled"
+    );
+    assert_eq!(state["context_window"], 65536);
+    call_json(&mut plugin, "chat", &json!({"prompt": "hello"}));
+    let _ = wait_idle(&mut plugin);
+    let mut chat_request = None;
+    for _ in 0..3 {
+        let request = requests
+            .recv_timeout(Duration::from_secs(5))
+            .expect("model request");
+        if request.contains("POST /v1/chat/completions") && request.contains("hello") {
+            chat_request = Some(request);
+        }
+    }
+    let chat_request = chat_request.expect("chat request");
+    assert!(
+        chat_request.contains("\"model\":\"chosen-model\""),
+        "{chat_request}"
+    );
+    assert!(
+        chat_request.contains("\"reasoning_effort\":\"high\""),
+        "{chat_request}"
+    );
+    assert!(
+        chat_request.contains("\"thinking\":{\"type\":\"disabled\"}"),
+        "{chat_request}"
+    );
+    drop(plugin);
+
+    let mut restored = AgentPlugin::new(config, &data_dir, None).expect("restored");
+    let status = call_json(&mut restored, "status", &json!({}));
+    assert_eq!(status["model"], "chosen-model");
+    assert_eq!(status["model_selection"]["reasoning_effort"], "high");
+    assert_eq!(
+        status["model_selection"]["extra"]["thinking"]["type"],
+        "disabled"
+    );
+    let state = call_json(&mut restored, "state", &json!({}));
+    assert_eq!(state["session_id"], session_id);
+    assert_eq!(state["context_window"], 65536);
+}

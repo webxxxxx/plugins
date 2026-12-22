@@ -8,11 +8,6 @@ impl AgentPlugin {
         } else {
             state.active.clone()
         };
-        let model_config = self
-            .model_config
-            .lock()
-            .expect("model config lock poisoned")
-            .clone();
         let standard = standard_preset();
         let mut presets = vec![json!({
             "id": standard.id,
@@ -45,16 +40,12 @@ impl AgentPlugin {
         Ok(json!({
             "ok": true,
             "active": active,
-            "model": model_config_effective_model(&self.config, &model_config),
-            "base_url": model_config_effective_base_url(&self.config, &model_config),
-            "model_config": {
-                "model": model_config.model,
-                "base_url": model_config.base_url,
-            },
+            "model": self.effective_model(),
+            "base_url": self.effective_base_url(),
             "presets": presets,
             "defaults": {
-                "model": self.config.model.trim(),
-                "base_url": self.config.base_url.trim(),
+                "model": self.effective_model(),
+                "base_url": self.effective_base_url(),
                 "skills_root": self.skills_root.as_ref().map(|path| path.to_string_lossy().to_string()),
                 "auto_approve": self.config.auto_approve,
                 "approval_timeout_secs": self.config.approval_timeout_secs,
@@ -213,11 +204,6 @@ impl AgentPlugin {
         let is_active = state.active == id;
         if is_active {
             let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
-            let model_config = self
-                .model_config
-                .lock()
-                .expect("model config lock poisoned")
-                .clone();
             let extension_prompt = self.extension_prompt();
             let active_extension_plugins = self.active_extension_plugins();
             let new_core = build_core(
@@ -225,7 +211,7 @@ impl AgentPlugin {
                 &self.data_dir,
                 &self.skills_root,
                 &preset,
-                &model_config,
+                &self.providers,
                 &CoreBuildContext {
                     store: Arc::clone(&self.store),
                     bridge: Arc::clone(&self.bridge),
@@ -244,69 +230,6 @@ impl AgentPlugin {
             *self.presets.lock().expect("preset lock poisoned") = state;
         }
         Ok(json!({"ok": true, "preset": preset}).to_string())
-    }
-
-
-    pub(super) fn model_save(&self, arguments: &Value) -> Result<String, String> {
-        let object = arguments
-            .as_object()
-            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-        for key in object.keys() {
-            if !matches!(key.as_str(), "model" | "base_url") {
-                return Err(format!("unknown argument: {key}"));
-            }
-        }
-        let model = object
-            .get("model")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        let base_url = object
-            .get("base_url")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        if let Some(url) = &base_url {
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return Err("base_url 必须以 http:// 或 https:// 开头".to_string());
-            }
-        }
-        let next = ModelConfig { model, base_url };
-        let preset = self.current_preset();
-        let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
-        let extension_prompt = self.extension_prompt();
-        let active_extension_plugins = self.active_extension_plugins();
-        let core = build_core(
-            &self.config,
-            &self.data_dir,
-            &self.skills_root,
-            &preset,
-            &next,
-            &CoreBuildContext {
-                store: Arc::clone(&self.store),
-                bridge: Arc::clone(&self.bridge),
-                jobs: Arc::clone(&self.jobs),
-                runtime: &self.runtime,
-                mcp: &mcp_state,
-                workspace: &self.workspace,
-                host_client: Arc::clone(&self.host_client),
-                extension_prompt: &extension_prompt,
-                active_extension_plugins: &active_extension_plugins,
-            },
-        )?;
-        self.replace_core_and_resume_active(core, "保存模型配置后恢复当前会话失败：")?;
-        save_model_config(&self.data_dir, &next)?;
-        *self.model_config.lock().expect("model config lock poisoned") = next.clone();
-        Ok(json!({
-            "ok": true,
-            "active_preset": preset.id,
-            "model": model_config_effective_model(&self.config, &next),
-            "base_url": model_config_effective_base_url(&self.config, &next),
-            "model_config": next,
-        })
-        .to_string())
     }
 
 
@@ -353,11 +276,6 @@ impl AgentPlugin {
         let mut state = self.presets.lock().expect("preset lock poisoned").clone();
         let preset = find_preset(&state, id).ok_or_else(|| format!("预设不存在：{id}"))?;
         let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
-        let model_config = self
-            .model_config
-            .lock()
-            .expect("model config lock poisoned")
-            .clone();
         let extension_prompt = self.extension_prompt();
         let active_extension_plugins = self.active_extension_plugins();
         let core = build_core(
@@ -365,7 +283,7 @@ impl AgentPlugin {
             &self.data_dir,
             &self.skills_root,
             &preset,
-            &model_config,
+            &self.providers,
             &CoreBuildContext {
                 store: Arc::clone(&self.store),
                 bridge: Arc::clone(&self.bridge),

@@ -28,7 +28,7 @@ impl Plugin for AgentPlugin {
             "attachment_upload" => self.attachment_upload(arguments),
             "session_set_options" => self.session_set_options(arguments),
             "presets_list" => self.presets_list_json(),
-            "model_save" => self.model_save(arguments),
+            "provider_catalog" => self.provider_catalog(arguments),
             "preset_save" => self.preset_save(arguments),
             "preset_delete" => self.preset_delete(arguments),
             "preset_activate" => self.preset_activate(arguments),

@@ -10,7 +10,8 @@
 - 亮/暗主题：品牌行主题按钮切换并保存到 `localStorage`，未手动选择时跟随系统偏好；首屏绘制前应用主题避免闪白，暗色样式覆盖聊天、工具卡片、侧栏、设置与移动端控件。
 - 输入任务后会调用 agent-core 的流式模型 provider；文本增量、工具调用、压缩、usage、错误与完成事件通过插件的 SSE 事件流实时推到页面。
 - 项目管理：工作空间根目录（配置 `workspace`）下的直接子文件夹即项目；侧栏按项目分组展示会话，分组可展开/折叠（本地持久化），可创建项目（安全文件夹名校验）、选择项目并在该项目下新建会话；根目录遗留会话归入“未分组”；活动项目持久化；设置页支持项目重命名/删除。
-- 设置页：侧栏底部改为设置图标与上下文 token 计量（原工作区/模型状态块已移除）；设置弹框包含 Agent 预设管理（内置 Standard + 自定义预设：附加系统提示词/技能目录/审批策略，对新建与切换后的会话生效）、独立的全局「模型配置」（model/base_url 保存到 data/model-config.json，应用到当前空闲会话与新会话，修改模型不会创建或切换预设）、MCP 管理（服务器命令/参数/环境变量与项目分配）和项目管理（重命名/删除）；所有会话/项目重命名、删除、新建使用自定义弹框，不再使用浏览器原生 prompt/confirm。
+- 设置页：侧栏底部改为设置图标与上下文 token 计量（原工作区/模型状态块已移除）；设置弹框包含 Agent 预设管理（内置 Standard + 自定义预设：附加系统提示词/技能目录/审批策略，对新建与切换后的会话生效）、MCP 管理（服务器命令/参数/环境变量与项目分配）和项目管理（重命名/删除）；模型与 provider 配置统一由 `openai` 系统组件管理，Agent 设置页不再提供全局模型配置；所有会话/项目重命名、删除、新建使用自定义弹框，不再使用浏览器原生 prompt/confirm。
+- 会话模型选择：输入框工具栏提供模型与推理等级选择器，可选项来自 `openai` core 配置的 provider、各 provider `/models` 返回的模型元数据与手动模型覆盖；本会话选择 provider/model/reasoning_effort 持久化到会话元数据，重启、切换会话与子代理继承，切换模型时按模型窗口更新上下文策略；`provider_catalog` 负责拉取/缓存模型目录，不向页面暴露 API Key。
 - 子会话与后台活动：顶栏提供“子会话”与“后台任务”入口；子会话弹窗只展示子代理会话树/运行中子代理；后台任务弹窗只展示主会话运行状态与后台命令 job，不再混入子会话数据；解析父会话 subagent 工具结果展示子会话树/运行中子代理，子会话从顶层列表隐藏；subagent 支持可选 `name` 简短任务名，标题优先显示 name（无 name 时从 prompt 生成短标题；评审类子代理按系统提示与工具说明必须把被评审票号/任务号写进 name，如 `Standards 审查 #1 4315321`；旧评审标题缺票号时从 prompt 或同一评审对象的另一轴标题补齐），子会话列表按父会话 spawn 顺序稳定排序（pending 与 children 合并排序，不再随轮询换位），副标题显示 access 与任务摘要；点击子会话在聊天框顶部独立只读 tab 中查看（可关闭、定时刷新；轮询时消息未变化不重绘，消息变化重绘会保留已展开的思考过程/工具详情与滚动位置）；会话行显示运行中/子会话运行中状态点与子会话数。子会话弹窗支持删除已结束子会话（含下级子会话日志）与清空已结束项，运行中/待开始子会话保留；删除只清理会话日志，不删除 workspace/worktree 文件。
 - 多会话管理：会话列表、新建、切换、重命名、归档/取消归档与删除；活动会话与标题、最近一次用户输入时间元数据保存在插件 data，重启插件后可恢复并 resume；活动会话运行中时拒绝切换/新建/归档/删除，避免并发工作区 lease 冲突；删除活动会话会在同项目自动新建活动会话；侧栏会话行显示最近一次用户输入时间，不显示 session id。
 - 空会话复用：新建会话（侧栏/面板/斜杠命令等所有入口统一走 session_new）在目标项目已存在空会话（无消息、未归档、未运行）时直接复用并切换，不再创建重复空会话；运行中的当前会话不可删除，非运行中的当前活动会话允许删除，删除后优先切换到同项目下一个既有会话（按侧栏顺序，跳过已归档），同项目没有其它会话时才创建替代会话。新建或复用后继承原活动会话的 mode 与 auto_approve 覆盖（原先未设置则不写入），避免从完全权限会话新建会话后突然失去外部工作区文件访问权限。
@@ -55,7 +56,7 @@
 - 审批中断恢复：会话恢复时若发现 assistant tool_calls 缺少对应 tool 结果，agent-core 会为缺失调用补齐中断说明的合成 tool 结果（不修改 JSONL、多次恢复幂等），避免后续模型请求因消息序列非法而报错；模型/回合错误在重渲染后保持可见，直到发送下一条任务或切换/新建会话。
 - 输入框斜杠自动补全：输入 `/` 或前缀时在输入框上方显示系统命令（`/clear`、`/compact`）与技能候选，显示图标/类型/描述/参数提示；ArrowUp/ArrowDown 选择、Enter/Tab 接受、Esc 关闭，鼠标可点击/悬停；只替换当前 token 并追加空格，不自动发送；只读标签页禁用，加载失败静默降级。
 - 输入框工具栏：回形针上传附件（多选）、粘贴截图；图片附件在输入框和用户消息中显示圆角缩略图（右上角移除按钮），点击打开全屏放大层；普通文件显示文件 chips；发送时附件保存到当前会话 workspace 的 `attachments/<session_id>/`，原文与附件清单持久化，模型可见附件路径/类型/大小。
-- Agent 预设与模式：按 DSH 作用拆分，Agent 预设定义 Agent 组合（附加系统提示词、技能目录、默认审批策略/超时、可选宿主工具组与宿主工具白名单），模型与 Base URL 由全局模型配置单独管理；输入框工具栏提供 Agent 预设选择器（显示当前预设名，菜单切换预设并应用到当前空闲会话，运行中拒绝，失败时不改动预设状态，且不改变模型配置）和 Agent 模式选择（仅可查看 `read_only`、工作区内修改 `workspace_write`、完全权限 `full_access`）；本会话自动审批（跟随默认/开启/关闭）位于预设菜单内；设置按会话持久化，插件重启与切换预设后重新同步到审批桥，审批桥按会话策略执行。子代理会话继承父会话的 mode、auto_approve 与已记住工具，审批卡片与待审批列表归属父会话；`read` 子代理共享父 workspace、`write` 子代理使用独立 workspace，两者写/执行权限均由父会话策略决定（父会话 read_only 时拒绝，full_access/自动审批时放行）。`read_only` 始终拒绝写/执行工具；`workspace_write` 与 `full_access` 的差异在审批策略（前者按自动审批/人工审批，后者始终批准），`workspace_write` 不是文件系统沙箱，`exec` 命令不受工作区路径限制；文件读写工具本身只接受工作区相对路径。
+- Agent 预设与模式：按 DSH 作用拆分，Agent 预设定义 Agent 组合（附加系统提示词、技能目录、默认审批策略/超时、可选宿主工具组与宿主工具白名单），模型与 provider 由 `openai` core 统一配置、按会话选择；输入框工具栏提供 Agent 预设选择器（显示当前预设名，菜单切换预设并应用到当前空闲会话，运行中拒绝，失败时不改动预设状态，且不改变模型选择）和 Agent 模式选择（仅可查看 `read_only`、工作区内修改 `workspace_write`、完全权限 `full_access`）；模型选择按会话持久化，子代理继承父会话 provider/model/reasoning_effort；本会话自动审批（跟随默认/开启/关闭）位于预设菜单内；设置按会话持久化，插件重启与切换预设后重新同步到审批桥，审批桥按会话策略执行。子代理会话继承父会话的 mode、auto_approve 与已记住工具，审批卡片与待审批列表归属父会话；`read` 子代理共享父 workspace、`write` 子代理使用独立 workspace，两者写/执行权限均由父会话策略决定（父会话 read_only 时拒绝，full_access/自动审批时放行）。`read_only` 始终拒绝写/执行工具；`workspace_write` 与 `full_access` 的差异在审批策略（前者按自动审批/人工审批，后者始终批准），`workspace_write` 不是文件系统沙箱，`exec` 命令不受工作区路径限制；文件读写工具本身只接受工作区相对路径。
 - 资源管理器定位：状态返回 `reveal_supported`；GUI 版在文件名/预览弹窗中显示定位图标，点击调用 `reveal_path`（Windows `explorer /select`、macOS `open -R`、Linux `xdg-open`）。
 - agent-core 内置工具（`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`subagent`、`session_note`、`suggest_next_steps` 与可配置 Skills 的 `Skill` 工具）可用；`read_file` 支持 `offset`/`limit` 分段读取并限制单次 128KB，`grep` 限制匹配行长度与总输出；写文件与命令执行默认进入审批，页面显示批准/拒绝卡片。`exec` 默认超时 120 秒并支持每调用 `timeout_ms`（1–600000，非法值执行前拒绝）；子进程注入 `NO_COLOR=1`、`TERM=dumb`、`PAGER=cat`、`GIT_PAGER=cat`、`LC_MESSAGES=C` 并保留 LC_CTYPE 语义；长脚本或含 heredoc/引号/中文的命令应先写入脚本文件再以 argv 启动，避免工具参数多层转义。`exec` 的 `description` 在 schema 中仍是建议字段，但后端不做强制校验以避免模型因缺少字段重试产生额外 token；界面优先显示模型提供的 `description`，历史/旧记录或模型省略时前端按命令内容推断用途标题（读取/修改文件、清理临时文件、查看 git 状态等），不直接显示原始命令。
 - Web 工具：`web_tools=true` 时注册 `web_search` / `web_fetch`，分别调用本机 svcd 的 `web-search.search` / `web-fetch.fetch`（需先安装对应 SPK 插件）；两者按只读工具自动放行，不进入审批，只读会话与 read 子代理也可调用；不可用时工具返回明确错误，不阻塞基本对话。
@@ -79,9 +80,9 @@
 | `history_turns` | 按轮次分页读取摘要（默认 20 轮；`before_turn` + `limit` 取更早一页），供右侧历史导航条使用 |
 | `slash_suggestions` | 返回斜杠补全候选（系统命令与当前有效技能目录），支持 query 过滤 |
 | `attachment_upload` | 上传附件到当前会话 workspace 的 attachments 目录，返回相对路径/类型/大小 |
-| `session_set_options` | 设置会话级自动审批覆盖与 Agent 模式（read_only/workspace_write/full_access） |
-| `presets_list` / `preset_save` / `preset_delete` / `preset_activate` | Agent 预设列表、保存、删除与激活；预设包含 system_prompt/skills_root/auto_approve/approval_timeout_secs 及可选 tool_groups/host_tools（不含模型配置）；保存活动预设或激活预设后按当前预设与全局模型配置重建核心 |
-| `model_save` | 保存全局模型配置（model/base_url）到 data/model-config.json，应用到当前空闲会话与新会话；不创建或切换 Agent 预设 |
+| `session_set_options` | 设置会话级自动审批覆盖、Agent 模式（read_only/workspace_write/full_access）以及 provider/model/reasoning_effort（null 清除覆盖并跟随 openai core 默认；运行中的会话拒绝修改模型选择） |
+| `provider_catalog` | 返回 openai core 配置的 provider、模型列表与推理等级；合并 `/models` 元数据与手动模型，API Key 不返回页面；`refresh=true` 忽略缓存重新拉取 |
+| `presets_list` / `preset_save` / `preset_delete` / `preset_activate` | Agent 预设列表、保存、删除与激活；预设包含 system_prompt/skills_root/auto_approve/approval_timeout_secs 及可选 tool_groups/host_tools（不含模型配置）；保存活动预设或激活预设后按当前预设与 openai core provider 配置重建核心 |
 | `mcp_list` / `mcp_save` / `mcp_delete` | MCP 服务器配置与项目分配管理（运行时常驻客户端接入见 #991） |
 | `subagent_children` | 解析 subagent 工具结果，返回子会话树与运行中子代理 |
 | `session_view` | 按会话 id 读取只读 transcript/标题/项目/运行状态，供子会话 tab 使用 |
@@ -112,11 +113,10 @@
 
 配置模板在 `package/config/config.json`，配置页可修改：
 
+模型的 provider、API Key、默认模型、模型元数据与推理等级统一在 `openai` 系统组件配置（`openai` 插件 README 的 provider 配置），Agent 不重复保存；仅在找不到 `openai` core 配置的独立测试/极简运行环境回退到旧 `base_url` / `api_key` / `model` 配置字段。
+
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `base_url` | `https://api.deepseek.com/v1` | OpenAI-compatible Chat Completions 地址 |
-| `api_key` | 空 | 模型 API Key；留空回退 `DEEPSEEK_API_KEY`；支持 `${secret:组.项}` |
-| `model` | `deepseek-chat` | 默认模型 |
 | `workspace` | 空 | 工作区目录；空为插件 `data/workspace`，相对路径相对 data 目录 |
 | `skills_root` | 空 | Skills 根目录；空为随包 `payload/skills`（递归加载其中 SKILL.md） |
 | `web_tools` | `true` | 向模型注册 `web_search` / `web_fetch`，通过本机 svcd 调用已安装的 web-search / web-fetch 插件 |
@@ -201,7 +201,7 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/call \
 
 插件单测：`cargo test --bin agent`（配置解析/路径、事件 JSON 映射、会话列表/切换/重命名/归档/重启恢复、显式技能隐藏正文注入、轮次摘要与 20/10 分页、扩展清单/状态机/启用持久化/模型语法预算、交互响应校验/过期/fork/rewind/裁剪，以及用本地 OpenAI SSE mock 跑通 `state` → `chat` → `write_file` 工具 → 完整 transcript 的闭环）；Markdown 组件测试：`node tests/markdown.test.mjs`；产出文件与内容扩展运行时测试：`node tests/content.test.mjs`；扩展客户端/上下文测试：`node tests/extensions.test.mjs`；交互状态持久化测试：`node tests/interaction-store.test.mjs`；面板消息桥纯协议测试：`node tests/panel-bridge.test.mjs`；UI DOM 回归（含 Mermaid 正常渲染/错误回退/主题切换/流式不增强、question 原位置渲染/选择恢复/仅选择提交/错误回滚/重载已答、panel 入口/打开/主题/insertPrompt/openFile 自动最小化与顶部图标原地还原/revealPath/notify/手动关闭/会话切换清理及令牌失败降级）：`node tests/ui-dom.test.mjs`。
 
-端到端闭环可在仓库外准备一个本地 OpenAI SSE mock，设置 `base_url`/`model`/`auto_approve` 后调用：`agent.chat` 启动回合 → `agent.state` 读取完整消息 → 检查工作区文件；`auto_approve=false` 时在 SSE `approval_request` 之后调用 `agent.approve`。当前实现用该方式在本机 svcd 上验证过纯文本回合、工具写入回合与人工审批回合。
+端到端闭环可在仓库外准备一个本地 OpenAI SSE mock，在 `openai` core 配置 provider 与默认模型（或独立测试时设置旧 `base_url`/`model`）、设置 `auto_approve` 后调用：`agent.chat` 启动回合 → `agent.state` 读取完整消息 → 检查工作区文件；`auto_approve=false` 时在 SSE `approval_request` 之后调用 `agent.approve`。当前实现用该方式在本机 svcd 上验证过纯文本回合、工具写入回合与人工审批回合。
 
 
 ## 测试与部署

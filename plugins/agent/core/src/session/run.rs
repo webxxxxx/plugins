@@ -39,7 +39,7 @@ impl SessionInner {
         }
         let mut total_usage = None;
         let mut overflow_retries = 0_usize;
-        let overflow_retry_limit = self.deps.context_policy.overflow_retries;
+        let overflow_retry_limit = self.context_policy().overflow_retries;
 
         'turn: loop {
             if let Err(error) = self.deliver_steering(turn_id, &tx).await {
@@ -61,7 +61,7 @@ impl SessionInner {
             let context_messages = self.model_context().await;
             let specs = self.available_specs();
             let request_estimate = estimate_request_tokens(&context_messages, &specs);
-            let mut request = ModelRequest::new(context_messages, cancel.clone());
+            let mut request = self.model_request(context_messages, cancel.clone());
             if !specs.is_empty() {
                 request = request.with_tools(specs);
             }
@@ -80,7 +80,7 @@ impl SessionInner {
                         send_cancelled(&tx, turn_id).await;
                     } else if error.is_context_window_exceeded()
                         && overflow_retries < overflow_retry_limit
-                        && self.deps.context_policy.compaction_enabled
+                        && self.context_policy().compaction_enabled
                     {
                         overflow_retries += 1;
                         if let ToolLoopControl::Continue = self
@@ -193,7 +193,7 @@ impl SessionInner {
                     Some(ModelEvent::Error(error)) => {
                         if error.is_context_window_exceeded()
                             && overflow_retries < overflow_retry_limit
-                            && self.deps.context_policy.compaction_enabled
+                            && self.context_policy().compaction_enabled
                         {
                             overflow_retries += 1;
                             if let ToolLoopControl::Continue = self

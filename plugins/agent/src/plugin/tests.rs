@@ -5,7 +5,7 @@
     use std::thread;
     use std::time::Duration;
 
-    fn read_request(stream: &mut TcpStream) -> String {
+    pub(super) fn read_request(stream: &mut TcpStream) -> String {
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .expect("read timeout");
@@ -158,7 +158,7 @@
         format!("http://{address}/v1")
     }
 
-    fn start_text_model_capture(
+    pub(super) fn start_text_model_capture(
         count: usize,
     ) -> (String, std::sync::mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
@@ -237,14 +237,14 @@
         format!("http://{address}/v1")
     }
 
-    fn call_json(plugin: &mut AgentPlugin, name: &str, arguments: &Value) -> Value {
+    pub(super) fn call_json(plugin: &mut AgentPlugin, name: &str, arguments: &Value) -> Value {
         let ToolOutcome::Text(text) = plugin.call(name, arguments) else {
             panic!("{name} should return text");
         };
         serde_json::from_str(&text).expect("json result")
     }
 
-    fn wait_idle(plugin: &mut AgentPlugin) -> Value {
+    pub(super) fn wait_idle(plugin: &mut AgentPlugin) -> Value {
         for _ in 0..100 {
             thread::sleep(Duration::from_millis(50));
             let state = call_json(plugin, "state", &json!({}));
@@ -2051,20 +2051,18 @@
         assert_eq!(status["auto_approve"], true);
         let saved_model = call_json(
             &mut plugin,
-            "model_save",
-            &json!({
-                "model": "mock-fast",
-                "base_url": "http://127.0.0.1:1/v2"
-            }),
+            "session_set_options",
+            &json!({"provider": "default", "model": "mock-fast", "reasoning_effort": "high"}),
         );
-        assert_eq!(saved_model["active_preset"], preset_id);
+        assert_eq!(saved_model["model"], "mock-fast");
+        assert_eq!(saved_model["reasoning_effort"], "high");
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["model"], "mock-fast");
-        assert_eq!(status["base_url"], "http://127.0.0.1:1/v2");
+        assert_eq!(status["base_url"], "http://127.0.0.1:1/v1");
         let listed = call_json(&mut plugin, "presets_list", &json!({}));
         assert_eq!(listed["active"], preset_id);
-        assert_eq!(listed["model"], "mock-fast");
-        assert_eq!(listed["base_url"], "http://127.0.0.1:1/v2");
+        assert_eq!(listed["model"], "mock-model");
+        assert_eq!(listed["base_url"], "http://127.0.0.1:1/v1");
         let saved_preset = listed["presets"]
             .as_array()
             .expect("presets")
@@ -2199,8 +2197,15 @@
         let mut restored = AgentPlugin::new(config, temp.path(), None).expect("restored plugin");
         let status = call_json(&mut restored, "status", &json!({}));
         assert_eq!(status["active_preset"], preset_id);
-        assert_eq!(status["model"], "mock-fast");
+        assert_eq!(status["model"], "mock-model", "project session has its own default");
         assert_eq!(status["auto_approve"], true);
+        call_json(
+            &mut restored,
+            "session_switch",
+            &json!({"session_id": default_session}),
+        );
+        let status = call_json(&mut restored, "status", &json!({}));
+        assert_eq!(status["model"], "mock-fast");
         call_json(&mut restored, "preset_activate", &json!({"id": "standard"}));
         let status = call_json(&mut restored, "status", &json!({}));
         assert_eq!(status["active_preset"], "standard");
@@ -2261,24 +2266,18 @@
             .filter_map(|preset| preset["id"].as_str())
             .collect();
         assert_eq!(ids, vec!["standard", "custom-2"]);
-        let saved = call_json(
-            &mut plugin,
-            "model_save",
-            &json!({"model": "deepseek-flash", "base_url": "http://127.0.0.1:1/v9"}),
-        );
-        assert_eq!(saved["active_preset"], "standard");
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["active_preset"], "standard");
-        assert_eq!(status["model"], "deepseek-flash");
-        assert_eq!(status["base_url"], "http://127.0.0.1:1/v9");
+        assert_eq!(status["model"], "mock-model");
+        assert_eq!(status["base_url"], "http://127.0.0.1:1/v1");
         let listed = call_json(&mut plugin, "presets_list", &json!({}));
         assert_eq!(listed["presets"].as_array().expect("presets").len(), 2);
         drop(plugin);
 
         let mut restored = AgentPlugin::new(config, temp.path(), None).expect("restored");
         let status = call_json(&mut restored, "status", &json!({}));
-        assert_eq!(status["model"], "deepseek-flash");
-        assert_eq!(status["base_url"], "http://127.0.0.1:1/v9");
+        assert_eq!(status["model"], "mock-model");
+        assert_eq!(status["base_url"], "http://127.0.0.1:1/v1");
         assert_eq!(
             call_json(&mut restored, "presets_list", &json!({}))["active"],
             "standard"

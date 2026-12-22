@@ -8,7 +8,7 @@ use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
     HostMcpTool, HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule, ImageInput,
     JobManager, JsonlSessionStore, Message, ModelEvent, ModelProvider, ModelRequest,
-    OpenAiProvider, OpenAiProviderConfig, Role, Run, host_tool_allowed,
+    ModelSelection, OpenAiProvider, OpenAiProviderConfig, Role, Run, host_tool_allowed,
     readable_host_tool_name, Redactor,
     Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
     ContextPolicy, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
@@ -46,6 +46,9 @@ mod mcp;
 use mcp::*;
 mod presets;
 use presets::*;
+mod provider_models;
+mod providers;
+use providers::*;
 mod projects;
 use projects::*;
 mod prompt;
@@ -97,10 +100,10 @@ pub const CAPABILITIES: &[&str] = &[
     "file_download",
     "reveal_path",
     "presets_list",
-    "model_save",
     "preset_save",
     "preset_delete",
     "preset_activate",
+    "provider_catalog",
     "mcp_list",
     "mcp_save",
     "mcp_delete",
@@ -252,6 +255,9 @@ struct SessionOverride {
     forked_from: Option<String>,
     #[serde(default)]
     approved_tools: Vec<String>,
+    /// 本会话的 provider / 模型 / 推理等级选择；None 跟随 provider 默认。
+    #[serde(default)]
+    model: Option<ModelSelection>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -274,14 +280,6 @@ struct Preset {
     /// 可选：宿主工具白名单（canonical 或可读名）；None 不限制。
     #[serde(default)]
     host_tools: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct ModelConfig {
-    #[serde(default)]
-    model: Option<String>,
-    #[serde(default)]
-    base_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -475,7 +473,7 @@ pub struct AgentPlugin {
     state: Arc<Mutex<InnerState>>,
     session_overrides: Arc<StdMutex<SessionOverrides>>,
     presets: StdMutex<PresetState>,
-    model_config: StdMutex<ModelConfig>,
+    providers: Arc<ProviderRegistry>,
     mcp: StdMutex<McpState>,
     session_index: StdMutex<HashMap<String, SessionIndexEntry>>,
     jobs: Arc<JobManager>,
@@ -556,6 +554,9 @@ struct SubagentReference {
 
 
 
+
+#[cfg(test)]
+mod provider_tests;
 
 #[cfg(test)]
 mod tests;

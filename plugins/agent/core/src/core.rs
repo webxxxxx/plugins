@@ -255,6 +255,8 @@ pub enum SessionAccess {
 pub struct SessionOptions {
     pub workspace: PathBuf,
     pub access: SessionAccess,
+    /// 会话级 provider/模型/推理等级选择；默认跟随 provider 路由的默认项。
+    pub model_selection: crate::provider::ModelSelection,
 }
 
 impl SessionOptions {
@@ -263,7 +265,14 @@ impl SessionOptions {
         Self {
             workspace: workspace.into(),
             access,
+            model_selection: crate::provider::ModelSelection::default(),
         }
+    }
+
+    /// 指定会话级模型选择。
+    pub fn with_model_selection(mut self, selection: crate::provider::ModelSelection) -> Self {
+        self.model_selection = selection;
+        self
     }
 }
 
@@ -463,12 +472,15 @@ pub(crate) async fn open_session_with_kind(
         access: options.access,
         root_session_id,
     };
+    let model_selection = options.model_selection;
     deps.store
         .create_session(meta.clone())
         .await
         .map_err(CoreError::from)?;
     reservation.committed = true;
-    Ok(Session::new(meta, deps, registration, root_session_id))
+    let session = Session::new(meta, deps, registration, root_session_id);
+    session.set_model_selection(model_selection);
+    Ok(session)
 }
 
 struct ReservationGuard {

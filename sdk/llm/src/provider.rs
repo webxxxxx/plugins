@@ -200,6 +200,39 @@ impl ProviderConfig {
     }
 }
 
+/// 会话级模型选择：provider / 模型 / 推理等级及额外生成参数。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelSelection {
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    /// provider 特有的额外生成参数（合并进请求体，不能覆盖协议关键字段）。
+    #[serde(default)]
+    pub extra: Map<String, Value>,
+}
+
+impl ModelSelection {
+    /// 全部字段都为空时表示跟随 provider/服务端默认。
+    pub fn is_empty(&self) -> bool {
+        self.provider.is_none()
+            && self.model.is_none()
+            && self.reasoning_effort.is_none()
+            && self.extra.is_empty()
+    }
+
+    /// 转换成这次请求使用的生成选项。
+    pub fn generation_options(&self) -> GenerationOptions {
+        GenerationOptions {
+            reasoning_effort: self.reasoning_effort.clone(),
+            extra: self.extra.clone(),
+            ..GenerationOptions::default()
+        }
+    }
+}
+
 /// 一次模型流的事件队列观测值，供基准与测试使用。
 #[derive(Clone)]
 pub struct StreamMetrics {
@@ -246,6 +279,7 @@ pub struct ModelRequest {
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSpec>,
     pub tool_choice: Option<ToolChoice>,
+    pub provider: Option<String>,
     pub model: Option<String>,
     pub options: GenerationOptions,
     pub cancel: CancelToken,
@@ -258,10 +292,17 @@ impl ModelRequest {
             messages,
             tools: Vec::new(),
             tool_choice: None,
+            provider: None,
             model: None,
             options: GenerationOptions::default(),
             cancel,
         }
+    }
+
+    /// 指定 provider 路由键。
+    pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
+        self.provider = Some(provider.into());
+        self
     }
 
     /// 附加可调用工具定义。

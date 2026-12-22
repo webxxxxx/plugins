@@ -180,6 +180,8 @@ impl AgentPlugin {
                 .resume_session(fork_id)
                 .await
                 .map_err(|error| format!("恢复分叉会话失败：{error}"))?;
+            let fork_selection = self.session_model_selection(source_id);
+            self.apply_model_selection(&session, fork_selection);
             let usage = session.usage();
             let session = Arc::new(session);
             let generation = state.next_generation;
@@ -347,6 +349,7 @@ impl AgentPlugin {
                     .resume_session(session_id)
                     .await
                     .map_err(|error| format!("回退后恢复会话失败：{error}"))?;
+                self.apply_session_model(&session, session_id);
                 let usage = session.usage();
                 let session = Arc::new(session);
                 let generation = state.next_generation;

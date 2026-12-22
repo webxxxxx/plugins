@@ -165,7 +165,7 @@ impl SessionInner {
         if let Some(context_dir) = &self.context_dir {
             read_roots.push(context_dir.clone());
         }
-        let policy = self.deps.context_policy;
+        let policy = self.context_policy();
         ToolContext {
             workspace: self.workspace.clone(),
             cancel,
@@ -173,6 +173,7 @@ impl SessionInner {
                 Arc::clone(&self.deps),
                 self.workspace.clone(),
                 self.root_session_id.unwrap_or(self.id),
+                self.model_selection(),
             ))),
             event_tx: Some(tx.clone()),
             read_roots,

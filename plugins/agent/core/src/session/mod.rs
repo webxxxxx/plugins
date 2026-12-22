@@ -28,7 +28,7 @@ use crate::event::{AgentEvent, ModelEvent};
 use crate::ids::{SessionId, TurnId};
 use crate::jobs::JobManager;
 use crate::message::{FinishReason, ImageInput, Message, Role, Usage};
-use crate::provider::{ModelProvider, ModelRequest};
+use crate::provider::{ModelProvider, ModelRequest, ModelSelection};
 use crate::redact::Redactor;
 use crate::registry::CoreRegistry;
 use crate::skills::{truncate_skill_body, SkillCatalogSource};
@@ -113,6 +113,10 @@ pub(crate) struct SessionInner {
     run_state: StdMutex<SessionRunState>,
     turn_lock: Mutex<()>,
     context: StdMutex<ContextState>,
+    /// 本会话生效的 provider/模型/推理等级选择；不持久化到核心存储，由 Agent 插件按会话元数据设置。
+    model_selection: StdMutex<ModelSelection>,
+    /// 本会话生效的上下文策略；切换模型时按模型窗口更新。
+    context_policy: StdMutex<ContextPolicy>,
     session_usage: StdMutex<Usage>,
     request_anchor: StdMutex<Option<RequestAnchor>>,
     steering_queue: StdMutex<Vec<Message>>,
@@ -368,6 +372,36 @@ async fn run_tool_call_future(
 }
 
 impl SessionInner {
+    pub(super) fn context_policy(&self) -> ContextPolicy {
+        *self
+            .context_policy
+            .lock()
+            .expect("context policy lock poisoned")
+    }
+
+    pub(super) fn model_selection(&self) -> ModelSelection {
+        self.model_selection
+            .lock()
+            .expect("model selection lock poisoned")
+            .clone()
+    }
+
+    /// 构造携带当前会话 provider/模型/推理等级选择的模型请求。
+    pub(super) fn model_request(
+        &self,
+        messages: Vec<Message>,
+        cancel: CancelToken,
+    ) -> ModelRequest {
+        let selection = self.model_selection();
+        let mut request = ModelRequest::new(messages, cancel);
+        request.provider = selection.provider.clone();
+        if let Some(model) = selection.model.clone() {
+            request.model = Some(model);
+        }
+        request.options = selection.generation_options();
+        request
+    }
+
     fn available_specs(&self) -> Vec<ToolSpec> {
         let read_only = self.effective_read_only();
         let mut specs =

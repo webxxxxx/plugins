@@ -96,6 +96,8 @@ impl Session {
             }),
             turn_lock: Mutex::new(()),
             context: StdMutex::new(restored.context),
+            model_selection: StdMutex::new(ModelSelection::default()),
+            context_policy: StdMutex::new(deps.context_policy),
             session_usage: StdMutex::new(restored.session_usage),
             request_anchor: StdMutex::new(None),
             steering_queue: StdMutex::new(Vec::new()),
@@ -146,14 +148,37 @@ impl Session {
 
     /// 当前会话生效的上下文策略（供状态接口展示阈值、预算与回滚开关）。
     pub fn context_policy(&self) -> ContextPolicy {
-        self.inner.deps.context_policy
+        self.inner.context_policy()
+    }
+
+    /// 更新当前会话的上下文策略（切换模型后按模型窗口刷新）。
+    pub fn set_context_policy(&self, policy: ContextPolicy) {
+        *self
+            .inner
+            .context_policy
+            .lock()
+            .expect("context policy lock poisoned") = policy;
+    }
+
+    /// 当前会话的模型选择。
+    pub fn model_selection(&self) -> ModelSelection {
+        self.inner.model_selection()
+    }
+
+    /// 更新当前会话的模型选择（下一次模型请求生效）。
+    pub fn set_model_selection(&self, selection: ModelSelection) {
+        *self
+            .inner
+            .model_selection
+            .lock()
+            .expect("model selection lock poisoned") = selection;
     }
 
     /// 当前上下文占用（提供方 prompt tokens 锚定 + 表面启发式增量），用于占用显示与压缩判断。
     pub async fn context_usage(&self) -> ContextUsage {
         let messages = self.inner.model_context().await;
         let estimate = estimate_request_tokens(&messages, &self.inner.available_specs());
-        let policy = self.inner.deps.context_policy;
+        let policy = self.inner.context_policy();
         ContextUsage {
             tokens: self.inner.anchored_context_tokens(estimate),
             window: policy.context_window,
@@ -203,7 +228,7 @@ impl Session {
                     let skill = catalog.skill(&invocation.skill_name)?;
                     let hidden = vec![Message::system(render_skill_content(
                         skill,
-                        self.inner.deps.context_policy.skill_max_chars,
+                        self.inner.context_policy().skill_max_chars,
                     ))];
                     {
                         let mut loaded = self
@@ -394,6 +419,7 @@ impl Session {
             Arc::clone(&self.inner.deps),
             &self.inner.workspace,
             root_session_id,
+            self.inner.model_selection(),
             spec,
         )
         .await

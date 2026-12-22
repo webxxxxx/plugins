@@ -1,7 +1,11 @@
 use super::*;
 
 pub(super) fn context_policy_from_config(config: &Config) -> ContextPolicy {
-    let mut context_policy = ContextPolicy::new(config.context_window)
+    context_policy_for_window(config, config.context_window)
+}
+
+pub(super) fn context_policy_for_window(config: &Config, context_window: u64) -> ContextPolicy {
+    let mut context_policy = ContextPolicy::new(context_window)
         .with_overflow_retries(config.overflow_retries)
         .with_skill_limits(config.skill_max_chars, config.skill_reload_budget_chars)
         .with_session_notes_max_chars(config.session_notes_max_chars)
@@ -101,7 +105,7 @@ pub(super) fn build_core(
     data_dir: &Path,
     base_skills_root: &Option<PathBuf>,
     preset: &Preset,
-    model_config: &ModelConfig,
+    providers: &Arc<ProviderRegistry>,
     context: &CoreBuildContext<'_>,
 ) -> Result<Core, String> {
     let store = Arc::clone(&context.store);
@@ -111,17 +115,13 @@ pub(super) fn build_core(
     let mcp = context.mcp;
     let workspace = context.workspace;
     let host_client = Arc::clone(&context.host_client);
-    let base_url = model_config_effective_base_url(config, model_config);
-    let model = model_config_effective_model(config, model_config);
-    let api_key = config.resolved_api_key();
     let skills_root = preset_effective_skills_root(base_skills_root, data_dir, preset);
     if let Some(root) = &skills_root {
         if !root.is_dir() {
             return Err(format!("skills_root 不存在或不是目录：{}", root.display()));
         }
     }
-    let provider = OpenAiProvider::new(OpenAiProviderConfig::new(base_url, api_key.clone(), model))
-        .map_err(|error| format!("模型 provider 配置无效：{error}"))?;
+    let provider = AgentModelProvider::new(Arc::clone(providers));
     let effective_groups = preset
         .tool_groups
         .clone()
@@ -135,8 +135,8 @@ pub(super) fn build_core(
     if let Some(root) = &skills_root {
         core_config = core_config.with_skill_root(root.clone());
     }
-    if !api_key.is_empty() {
-        core_config = core_config.with_secret(api_key);
+    for secret in providers.secrets() {
+        core_config = core_config.with_secret(secret);
     }
     if config.web_tools {
         core_config = core_config.with_web_plugin_tools(Arc::clone(&host_client));

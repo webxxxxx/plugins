@@ -2,7 +2,7 @@ use super::*;
 
 impl SessionInner {
     pub(super) fn build_active_state(&self, messages: &[Message]) -> String {
-        let policy = self.deps.context_policy;
+        let policy = self.context_policy();
         let mut out = String::new();
         out.push_str(ACTIVE_STATE_PREFIX);
         out.push('\n');

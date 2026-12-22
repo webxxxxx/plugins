@@ -338,6 +338,7 @@ impl AgentPlugin {
                     self.bridge.clear_pending_for_session(closed_id);
                 }
             }
+            self.apply_active_session_model(id).await;
             self.persist_active(id);
             if let Some(project) = project {
                 self.persist_project(&project);
@@ -353,7 +354,16 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if !matches!(key.as_str(), "session_id" | "auto_approve" | "mode") {
+            if !matches!(
+                key.as_str(),
+                "session_id"
+                    | "auto_approve"
+                    | "mode"
+                    | "provider"
+                    | "model"
+                    | "reasoning_effort"
+                    | "extra"
+            ) {
                 return Err(format!("unknown argument: {key}"));
             }
         }
@@ -380,6 +390,45 @@ impl AgentPlugin {
                 Some(Some(mode.to_string()))
             }
         };
+        let optional_string_patch = |key: &str| -> Result<Option<Option<String>>, String> {
+            match object.get(key) {
+                None => Ok(None),
+                Some(Value::Null) => Ok(Some(None)),
+                Some(Value::String(value)) => Ok(Some(Some(value.trim().to_string()))),
+                Some(_) => Err(format!("{key} must be a string or null")),
+            }
+        };
+        let provider_patch = optional_string_patch("provider")?;
+        let model_patch = optional_string_patch("model")?;
+        let effort_patch = optional_string_patch("reasoning_effort")?;
+        let extra_patch = match object.get("extra") {
+            None => None,
+            Some(Value::Null) => Some(serde_json::Map::new()),
+            Some(Value::Object(map)) => Some(map.clone()),
+            Some(_) => return Err("extra must be an object or null".to_string()),
+        };
+        if let Some(Some(provider)) = &provider_patch {
+            if provider.is_empty() {
+                return Err("provider 不能为空".to_string());
+            }
+            self.providers
+                .resolve(Some(provider))
+                .map_err(|error| format!("provider 无效：{error}"))?;
+        }
+        if let Some(Some(model)) = &model_patch {
+            if model.is_empty() {
+                return Err("model 不能为空".to_string());
+            }
+        }
+        if let Some(Some(effort)) = &effort_patch {
+            if effort.is_empty() {
+                return Err("reasoning_effort 不能为空".to_string());
+            }
+        }
+        let model_patch_present = provider_patch.is_some()
+            || model_patch.is_some()
+            || effort_patch.is_some()
+            || extra_patch.is_some();
         self.runtime.block_on(async {
             let session_id = match requested {
                 Some(id) => {
@@ -395,6 +444,20 @@ impl AgentPlugin {
                 }
                 None => self.ensure_session().await?.id(),
             };
+            if model_patch_present {
+                let state = self.state.lock().await;
+                let running = state
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.id == session_id && active.running)
+                    || state
+                        .background
+                        .get(&session_id)
+                        .is_some_and(|active| active.running);
+                if running {
+                    return Err("当前会话正在运行，请先停止或等待完成".to_string());
+                }
+            }
             let (auto_approve, mode) = {
                 let mut overrides = self
                     .session_overrides
@@ -410,6 +473,33 @@ impl AgentPlugin {
                 if let Some(value) = mode_patch {
                     entry.mode = value;
                 }
+                if model_patch_present {
+                    let mut selection = entry.model.clone().unwrap_or_default();
+                    if let Some(provider) = provider_patch {
+                        if provider.is_some() && model_patch.is_none() {
+                            selection.model = None;
+                            selection.reasoning_effort = None;
+                        }
+                        selection.provider = provider;
+                    }
+                    if let Some(model) = model_patch {
+                        selection.model = model;
+                        if selection.model.is_none() {
+                            selection.reasoning_effort = None;
+                        }
+                    }
+                    if let Some(effort) = effort_patch {
+                        selection.reasoning_effort = effort;
+                    }
+                    if let Some(extra) = extra_patch {
+                        selection.extra = extra;
+                    }
+                    entry.model = if selection.is_empty() {
+                        None
+                    } else {
+                        Some(selection)
+                    };
+                }
                 (
                     entry.auto_approve,
                     entry
@@ -419,17 +509,39 @@ impl AgentPlugin {
                 )
             };
             self.save_session_overrides()?;
+            let session = {
+                let state = self.state.lock().await;
+                state
+                    .active
+                    .as_ref()
+                    .filter(|active| active.id == session_id)
+                    .map(|active| Arc::clone(&active.session))
+                    .or_else(|| {
+                        state
+                            .background
+                            .get(&session_id)
+                            .map(|active| Arc::clone(&active.session))
+                    })
+            };
+            if let Some(session) = session {
+                self.apply_session_model(&session, session_id);
+            }
             self.sync_session_policy(session_id);
+            let selection = self.session_model_selection(session_id);
+            let (provider_id, model, reasoning_effort, _, _) = self.selection_view(&selection);
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "auto_approve": auto_approve,
                 "mode": mode,
+                "provider": provider_id,
+                "model": model,
+                "reasoning_effort": reasoning_effort,
+                "model_selection": selection,
             })
             .to_string())
         })
     }
-
 
     pub(super) fn session_pin(&self, arguments: &Value) -> Result<String, String> {
         let id = parse_session_argument(arguments, &["session_id", "pinned"])?;

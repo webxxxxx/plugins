@@ -361,33 +361,6 @@ pub(super) fn save_presets(data_dir: &Path, state: &PresetState) -> Result<(), S
 }
 
 
-pub(super) fn load_model_config(data_dir: &Path) -> ModelConfig {
-    let path = data_dir.join("model-config.json");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => match serde_json::from_str::<ModelConfig>(&text) {
-            Ok(config) => config,
-            Err(error) => {
-                log_warn!("模型配置文件格式无效，按默认处理：{error}");
-                ModelConfig::default()
-            }
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ModelConfig::default(),
-        Err(error) => {
-            log_warn!("读取模型配置文件失败：{error}");
-            ModelConfig::default()
-        }
-    }
-}
-
-
-pub(super) fn save_model_config(data_dir: &Path, model_config: &ModelConfig) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(model_config)
-        .map_err(|error| format!("序列化模型配置失败：{error}"))?;
-    std::fs::write(data_dir.join("model-config.json"), text)
-        .map_err(|error| format!("保存模型配置失败：{error}"))
-}
-
-
 pub(super) fn load_mcp(data_dir: &Path) -> McpState {
     let path = data_dir.join("mcp.json");
     match std::fs::read_to_string(&path) {
@@ -412,28 +385,6 @@ pub(super) fn save_mcp(data_dir: &Path, state: &McpState) -> Result<(), String> 
         .map_err(|error| format!("序列化 MCP 配置失败：{error}"))?;
     std::fs::write(data_dir.join("mcp.json"), text)
         .map_err(|error| format!("保存 MCP 配置失败：{error}"))
-}
-
-
-pub(super) fn model_config_effective_model(config: &Config, model_config: &ModelConfig) -> String {
-    model_config
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| config.model.trim().to_string())
-}
-
-
-pub(super) fn model_config_effective_base_url(config: &Config, model_config: &ModelConfig) -> String {
-    model_config
-        .base_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| config.base_url.trim().to_string())
 }
 
 

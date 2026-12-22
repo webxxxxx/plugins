@@ -4,27 +4,6 @@
   "format": "json",
   "fields": [
     {
-      "key": "base_url",
-      "label": "模型 Base URL",
-      "type": "string",
-      "default": "https://api.deepseek.com/v1",
-      "description": "OpenAI-compatible Chat Completions 基础地址；调用时追加 /chat/completions。"
-    },
-    {
-      "key": "api_key",
-      "label": "模型 API Key",
-      "type": "string",
-      "secret": true,
-      "description": "模型服务的 API Key；留空则回退到环境变量 DEEPSEEK_API_KEY。可写 ${secret:组.项} 从 secret 组件取值。"
-    },
-    {
-      "key": "model",
-      "label": "模型",
-      "type": "string",
-      "default": "deepseek-chat",
-      "description": "默认模型名；需与 base_url 指向的服务兼容。"
-    },
-    {
       "key": "workspace",
       "label": "工作区目录",
       "type": "string",

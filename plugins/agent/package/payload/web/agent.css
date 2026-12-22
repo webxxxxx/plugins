@@ -2720,3 +2720,29 @@ html[data-theme="dark"] .agent-session-row.active:hover {
   background: #1c2c4a !important;
   box-shadow: none !important;
 }
+
+.agent-model-select,
+.agent-effort-select {
+  max-width: 230px;
+  border: 1px solid #d9dfe8;
+  background: #ffffff;
+  color: #374151;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.agent-effort-select { max-width: 110px; }
+.agent-model-select:hover:not(:disabled),
+.agent-effort-select:hover:not(:disabled) { background: #f1f5f9; color: #1d4ed8; }
+html[data-theme="dark"] .agent-model-select,
+html[data-theme="dark"] .agent-effort-select {
+  border: 1px solid #2b3648;
+  background: #111827;
+  color: #cbd5e1;
+}
+html[data-theme="dark"] .agent-model-select:hover:not(:disabled),
+html[data-theme="dark"] .agent-effort-select:hover:not(:disabled) {
+  background: #1c2634;
+  color: #7db0ff;
+}

@@ -8,20 +8,99 @@ impl AgentPlugin {
 
 
     pub(super) fn effective_model(&self) -> String {
-        let model_config = self
-            .model_config
-            .lock()
-            .expect("model config lock poisoned");
-        model_config_effective_model(&self.config, &model_config)
+        self.providers
+            .resolve(None)
+            .map(|profile| profile.default_model)
+            .unwrap_or_default()
     }
 
 
     pub(super) fn effective_base_url(&self) -> String {
-        let model_config = self
-            .model_config
+        self.providers
+            .resolve(None)
+            .map(|profile| profile.base_url)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn session_model_selection(&self, session_id: SessionId) -> ModelSelection {
+        let overrides = self
+            .session_overrides
             .lock()
-            .expect("model config lock poisoned");
-        model_config_effective_base_url(&self.config, &model_config)
+            .expect("session override lock poisoned");
+        overrides
+            .sessions
+            .get(&session_id.to_string())
+            .and_then(|entry| entry.model.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn apply_model_selection(&self, session: &Session, selection: ModelSelection) {
+        let profile = self.providers.resolve(selection.provider.as_deref()).ok();
+        let model = selection
+            .model
+            .clone()
+            .or_else(|| profile.as_ref().map(|profile| profile.default_model.clone()));
+        let context_window = self
+            .providers
+            .model_context_window(selection.provider.as_deref(), model.as_deref())
+            .unwrap_or(self.config.context_window);
+        let policy = context_policy_for_window(&self.config, context_window);
+        session.set_model_selection(selection);
+        session.set_context_policy(policy);
+    }
+
+    pub(super) fn apply_session_model(&self, session: &Session, session_id: SessionId) {
+        let selection = self.session_model_selection(session_id);
+        self.apply_model_selection(session, selection);
+    }
+
+    pub(super) fn selection_view(
+        &self,
+        selection: &ModelSelection,
+    ) -> (Option<String>, String, Option<String>, Option<String>, String) {
+        let profile = self.providers.resolve(selection.provider.as_deref()).ok();
+        let provider_id = selection
+            .provider
+            .clone()
+            .or_else(|| profile.as_ref().map(|profile| profile.id.clone()));
+        let model = selection
+            .model
+            .clone()
+            .or_else(|| profile.as_ref().map(|profile| profile.default_model.clone()))
+            .unwrap_or_default();
+        let reasoning_effort = selection.reasoning_effort.clone().or_else(|| {
+            self.providers
+                .model_default_effort(selection.provider.as_deref(), Some(model.as_str()))
+        });
+        let base_url = profile
+            .as_ref()
+            .map(|profile| profile.base_url.clone())
+            .unwrap_or_default();
+        let has_key = profile
+            .as_ref()
+            .is_some_and(|profile| !profile.api_key.trim().is_empty());
+        let api_key_source = if has_key { "configured" } else { "missing" }.to_string();
+        (
+            provider_id,
+            model,
+            reasoning_effort,
+            Some(base_url),
+            api_key_source,
+        )
+    }
+
+    pub(super) async fn apply_active_session_model(&self, session_id: SessionId) {
+        let session = {
+            let state = self.state.lock().await;
+            state
+                .active
+                .as_ref()
+                .filter(|active| active.id == session_id)
+                .map(|active| Arc::clone(&active.session))
+        };
+        if let Some(session) = session {
+            self.apply_session_model(&session, session_id);
+        }
     }
 
 
@@ -157,6 +236,7 @@ impl AgentPlugin {
         if let Some(closed_id) = closed {
             self.bridge.clear_pending_for_session(closed_id);
         }
+        self.apply_session_model(&session, id);
         self.persist_active(id);
         self.persist_project(&project);
         self.sync_session_policy(id);
@@ -211,6 +291,7 @@ impl AgentPlugin {
                 self.bridge.clear_pending_for_session(closed_id);
             }
         }
+        self.apply_active_session_model(id).await;
         self.persist_active(id);
         if let Some(project) = &project {
             self.persist_project(project);
@@ -316,6 +397,7 @@ impl AgentPlugin {
                 let session = Arc::clone(&active.session);
                 let id = active.id;
                 drop(state);
+                self.apply_session_model(&session, id);
                 self.sync_session_policy(id);
                 return Ok(session);
             }
@@ -325,6 +407,7 @@ impl AgentPlugin {
             let session = Arc::clone(&active.session);
             let id = active.id;
             drop(state);
+            self.apply_session_model(&session, id);
             self.sync_session_policy(id);
             return Ok(session);
         }
@@ -343,6 +426,7 @@ impl AgentPlugin {
                         _core_guard: state.core.clone(),
                     });
                     drop(state);
+                    self.apply_session_model(&session, id);
                     self.sync_session_policy(id);
                     return Ok(session);
                 }
@@ -416,9 +500,11 @@ impl AgentPlugin {
                 inner.core = core;
                 inner.next_generation = inner.next_generation.wrapping_add(1);
                 let generation = inner.next_generation;
+                let session = Arc::new(session);
+                self.apply_session_model(&session, session_id);
                 inner.active = Some(ActiveSession {
                     id: session_id,
-                    session: Arc::new(session),
+                    session,
                     running: false,
                     turn_started_at_ms: None,
                     generation,
@@ -434,11 +520,6 @@ impl AgentPlugin {
 
     pub(super) fn rebuild_core_for_new_sessions(&self) -> Result<(), String> {
         let preset = self.current_preset();
-        let model_config = self
-            .model_config
-            .lock()
-            .expect("model config lock poisoned")
-            .clone();
         let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let extension_prompt = self.extension_prompt();
         let active_extension_plugins = self.active_extension_plugins();
@@ -447,7 +528,7 @@ impl AgentPlugin {
             &self.data_dir,
             &self.skills_root,
             &preset,
-            &model_config,
+            &self.providers,
             &CoreBuildContext {
                 store: Arc::clone(&self.store),
                 bridge: Arc::clone(&self.bridge),
