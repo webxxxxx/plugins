@@ -100,9 +100,9 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   地图/规格、任务列表、详情、标签、阻塞关系（阻塞方未完成时高亮，点击跳转）、评论与本地 git
   摘要（分支/worktree/未提交状态）。
 - 面板头部只保留 logo、工具名称、标题后的常驻 pin 图标和新建需求/新建 Bug/刷新/关闭图标，不展示后端与位置文本；
-  点击 pin 切换常驻，开启时立即展示输入框上方胶囊面板（即使此前关闭）；
-  关闭抽屉（Esc/遮罩焦点/抽屉右上角关闭 X/切换会话）不影响 pin，重新打开抽屉仍为常驻；
-  只有输入框上方胶囊右侧关闭 X 才会清除 pin 状态；输入框上方胶囊的当前任务入口使用地图定位图标；
+  pin 状态与输入框上方胶囊面板显示状态一致（显示为开启、隐藏为关闭）：点击 pin 开启立即展示胶囊面板，关闭立即隐藏；
+  关闭抽屉（获得输入框焦点/Esc/遮罩/抽屉右上角关闭 X/切换会话/打开文件到 tab）不影响 pin 与胶囊面板显示；
+  输入框上方胶囊右侧关闭 X 隐藏面板并同步关闭 pin；当前任务入口使用地图定位图标；
   新建需求弹出“探索地图 / 实施地图”两张卡，分别新开会话并填入 `/wayfinder` 或
   `/grill-with-docs` 提示词；新建 Bug 直接新开会话并填入 `/wayfinder` 新建 BUG 单提示词
   （带 `bug`、`needs-triage` 标签要求与四项澄清提示），与 DSH 行为一致。头部固定不随内容
@@ -136,7 +136,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   已完成任务在列表和详情中显示绿色对勾，状态文案统一为“已完成”，状态 pill 不换行。
 - 地图/规格详情卡只在标题区域展示标题、状态、标签、子票统计与进度，标题下方直接进入任务列表；
   正文与分段不内联展示，统一通过“查看地图详情”“查看规格正文”在 Agent 文件页（tab）打开对应
-  map.md / spec.md，打开后由 Agent 面板宿主自动最小化到顶部图标，点击图标还原到原页面与滚动位置；打开地图/定位地图按钮已移除。统计文案区分「本图 N 张
+  map.md / spec.md，打开后由 Agent 面板宿主只关闭抽屉，不影响输入框上方胶囊面板与 pin；打开地图/定位地图按钮已移除。统计文案区分「本图 N 张
   子票」与「本规格 N 张实施票」。
 - 提示词统一使用 DSH Deck 同款中文模板（`deck-prompts.js`）：任务详情“实施/新会话”按任务标签
   选择 DSH 的 `/implement`、`/triage`、`/wayfinder` 等完整模板；地图/规格容器使用 DSH 的
@@ -160,9 +160,9 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   同一白名单实现，渲染结果再通过 `innerHTML` 写入，所有文本先转义、拒绝原始 HTML。
 - 面板动作通过 Agent 面板消息桥协议 v1 发给宿主：`insertPrompt`（“实施/继续地图”等模板填入
   Agent 输入框，`send:false`）、`newSession`（新建会话并填入提示词）、`openFile`（在文件页
-  打开后由宿主最小化面板，不发送 `close`）、`revealPath`（都携带当前 tracker 工作区
+  打开后由宿主只关闭抽屉、不影响面板显示与 pin，不发送 `close`）、`revealPath`（都携带当前 tracker 工作区
   `workspace`，即使 tracker 关联在 Agent 会话工作区之外也能打开文件）、`notify`、`summary`、
-  `pin`（`pinned` 切换常驻）与 `close`（手动关闭面板）；
+  `pin`（`pinned` 切换胶囊面板显示状态）与 `close`（手动关闭抽屉）；
   响应 `init` / `theme` / `context` / `filter` / `view`，支持 `init.view` 与 `view` 消息切换
   `environment` / `maps` / `task` 视图；主题跟随 Agent，收到 `init` 后回复 `ready`。除经安全白名单
   渲染的 Markdown 外，所有文本用 `textContent` 写入，避免把任务内容当 HTML 执行。

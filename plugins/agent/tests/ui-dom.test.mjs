@@ -2902,6 +2902,9 @@ await runCheck(
           call.args.workspace === 'D:\\\\work\\\\other',
       ),
     );
+    document.querySelector('[data-panel-extension="deck/board"]')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    iframe = document.querySelector('.agent-panel-frame');
     const fileRevealButton = [...document.querySelectorAll('.agent-file-page-actions button')].find(
       (node) => node.title === '在资源管理器中定位',
     );
@@ -4186,33 +4189,31 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
-    const composer = () => document.querySelector('.agent-panel-entries-composer');
-    const tokenRequests = () =>
-      (globalThis.__hostRequests ?? []).filter(
-        (call) => call.path === '/api/v1/plugins/deck/ui-token',
-      ).length;
+    const topEntry = () =>
+      document.querySelector(
+        '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
+      );
+    const composerEntry = () =>
+      document.querySelector(
+        '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
+      );
+    const initPinned = () => {
+      try {
+        const received = JSON.parse(
+          document.querySelector('.agent-panel-frame')?.contentDocument?.body?.dataset
+            .received ?? '[]',
+        );
+        return received.filter((item) => item.type === 'init').at(-1)?.pinned;
+      } catch {
+        return null;
+      }
+    };
     await new Promise((r) => setTimeout(r, 500));
-    document
-      .querySelector('.agent-panel-entry-composer[data-panel-extension="deck/composer"]')
-      ?.click();
+    composerEntry()?.click();
     await new Promise((r) => setTimeout(r, 650));
     const iframe = document.querySelector('.agent-panel-frame');
     const opened = Boolean(document.querySelector('.agent-panel-overlay')) && Boolean(iframe);
-    const doc = iframe?.contentDocument;
-    let beforeScroll = -1;
-    if (doc) {
-      doc.body.style.margin = '0';
-      const marker = doc.createElement('div');
-      marker.id = 'page-marker';
-      marker.textContent = 'map-page';
-      doc.body.append(marker);
-      const spacer = doc.createElement('div');
-      spacer.style.height = '2400px';
-      doc.body.append(spacer);
-      doc.scrollingElement.scrollTop = 260;
-      beforeScroll = doc.scrollingElement.scrollTop;
-    }
-    const tokensBefore = tokenRequests();
+    const pinBefore = initPinned();
     iframe?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
       version: 1,
@@ -4220,72 +4221,32 @@ await runCheck(
       path: 'docs/map.md',
     });
     await new Promise((r) => setTimeout(r, 300));
-    const minimizedOverlay = document.querySelector('.agent-panel-overlay');
-    const minimizedIcon = document.querySelector(
-      '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
-    );
-    const minimized = Boolean(
-      opened &&
-        minimizedOverlay &&
-        minimizedOverlay.classList.contains('is-minimized') &&
-        getComputedStyle(minimizedOverlay).visibility === 'hidden' &&
-        getComputedStyle(minimizedOverlay).pointerEvents === 'none' &&
-        document.querySelector('.agent-panel-frame') === iframe &&
-        minimizedIcon &&
-        minimizedIcon.dataset.panelMinimized === 'true' &&
-        getComputedStyle(minimizedIcon).display !== 'none' &&
-        !composer()?.querySelector('.agent-panel-entry') &&
-        (globalThis.__pluginArgs ?? []).some(
-          (call) => call.name === 'file_preview' && call.args.path === 'docs/map.md',
-        ),
-    );
-    minimizedIcon?.click();
-    await new Promise((r) => setTimeout(r, 200));
-    const restoredOverlay = document.querySelector('.agent-panel-overlay');
-    const restoredIframe = document.querySelector('.agent-panel-frame');
-    const restoredDoc = restoredIframe?.contentDocument;
-    const restored = Boolean(
-      restoredOverlay &&
-        !restoredOverlay.classList.contains('is-minimized') &&
-        getComputedStyle(restoredOverlay).visibility !== 'hidden' &&
-        restoredIframe === iframe &&
-        restoredDoc?.getElementById('page-marker')?.textContent === 'map-page' &&
-        (restoredDoc?.scrollingElement?.scrollTop ?? -1) === beforeScroll &&
-        tokenRequests() === tokensBefore &&
-        !document.querySelector(
-          '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
-        ) &&
-        Boolean(
-          composer()?.querySelector(
-            '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
-          ),
-        ),
-    );
-    restoredIframe?.contentWindow?.__sendPanelMessage?.({
-      source: 'agent-panel',
-      version: 1,
-      type: 'close',
-    });
-    await new Promise((r) => setTimeout(r, 160));
-    const manualClosed = Boolean(
+    const drawerClosed = Boolean(
       !document.querySelector('.agent-panel-overlay') &&
         !document.querySelector('.agent-panel-frame') &&
-        !document.querySelector(
-          '.agent-panel-entries-topbar [data-panel-extension="deck/composer"]',
-        ) &&
-        composer()?.querySelector(
-          '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
-        ),
+        composerEntry() &&
+        !topEntry(),
     );
-    body.dataset.fileminimize = String(opened && minimized);
-    body.dataset.filerestore = String(restored);
-    body.dataset.filemanualclose = String(manualClosed);
+    const fileOpened = (globalThis.__pluginArgs ?? []).some(
+      (call) => call.name === 'file_preview' && call.args.path === 'docs/map.md',
+    );
+    composerEntry()?.click();
+    await new Promise((r) => setTimeout(r, 650));
+    const pinAfter = initPinned();
+    body.dataset.fileopen = String(
+      opened &&
+        pinBefore === true &&
+        drawerClosed &&
+        fileOpened &&
+        Boolean(document.querySelector('.agent-panel-overlay')) &&
+        pinAfter === true,
+    );
   }, 900);`,
-  { fileminimize: 'true', filerestore: 'true', filemanualclose: 'true' },
+  { fileopen: 'true' },
   6000,
   '1200,800',
 );
-console.log('ui-dom panel file open minimize restore test passed');
+console.log('ui-dom panel file open only closes drawer test passed');
 
 await runCheck(
   browser,
@@ -5524,6 +5485,13 @@ await runCheck(
         return null;
       }
     };
+    const sendPin = (pinned) =>
+      document.querySelector('.agent-panel-frame')?.contentWindow?.__sendPanelMessage?.({
+        source: 'agent-panel',
+        version: 1,
+        type: 'pin',
+        pinned,
+      });
     const panelVisible = Boolean(
       composerEntry() &&
         document.querySelector('.agent-panel-summary-frame') &&
@@ -5534,17 +5502,22 @@ await runCheck(
     const drawerOpened = Boolean(
       document.querySelector('.agent-panel-overlay') &&
         document.querySelector('.agent-panel-frame') &&
-        composerEntry(),
+        composerEntry() &&
+        initPinned() === true,
     );
-    document.querySelector('.agent-panel-frame')?.contentWindow?.__sendPanelMessage?.({
-      source: 'agent-panel',
-      version: 1,
-      type: 'pin',
-      pinned: true,
-    });
-    await new Promise((r) => setTimeout(r, 100));
-    const pinKeepsPanel = Boolean(
-      document.querySelector('.agent-panel-overlay') && composerEntry() && !topEntry(),
+    sendPin(false);
+    await new Promise((r) => setTimeout(r, 120));
+    const pinFalseHidesPanel = Boolean(
+      document.querySelector('.agent-panel-overlay') &&
+        !composerEntry() &&
+        topEntry(),
+    );
+    sendPin(true);
+    await new Promise((r) => setTimeout(r, 120));
+    const pinTrueShowsPanel = Boolean(
+      document.querySelector('.agent-panel-overlay') &&
+        composerEntry() &&
+        !topEntry(),
     );
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await new Promise((r) => setTimeout(r, 180));
@@ -5573,28 +5546,32 @@ await runCheck(
     );
     document.querySelector('.agent-panel-composer-close')?.click();
     await new Promise((r) => setTimeout(r, 180));
-    const panelCloseClearsPin = Boolean(
+    const panelCloseHidesPanel = Boolean(
       !document.querySelector('.agent-panel-overlay') &&
         !composerEntry() &&
         topEntry(),
     );
     topEntry()?.click();
     await new Promise((r) => setTimeout(r, 650));
-    const reopenedFromTop = Boolean(
+    const hiddenPanelHasPinFalse = Boolean(
       document.querySelector('.agent-panel-overlay') && initPinned() === false,
     );
-    document.querySelector('.agent-panel-frame')?.contentWindow?.__sendPanelMessage?.({
-      source: 'agent-panel',
-      version: 1,
-      type: 'pin',
-      pinned: true,
-    });
+    sendPin(true);
     await new Promise((r) => setTimeout(r, 120));
-    const pinShowsPanelImmediately = Boolean(
+    const pinRevealsPanel = Boolean(
       document.querySelector('.agent-panel-overlay') &&
         composerEntry() &&
         !topEntry(),
     );
+    sendPin(false);
+    await new Promise((r) => setTimeout(r, 120));
+    const pinOffHidesAgain = Boolean(
+      document.querySelector('.agent-panel-overlay') &&
+        !composerEntry() &&
+        topEntry(),
+    );
+    sendPin(true);
+    await new Promise((r) => setTimeout(r, 120));
     document.querySelector('.agent-panel-frame')?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
       version: 1,
@@ -5614,14 +5591,16 @@ await runCheck(
     body.dataset.panelpin = String(
       panelVisible &&
         drawerOpened &&
-        pinKeepsPanel &&
+        pinFalseHidesPanel &&
+        pinTrueShowsPanel &&
         drawerClosedKeepsPanel &&
         pinSurvivesDrawerClose &&
         focusClosesDrawer &&
         pinSurvivesFocus &&
-        panelCloseClearsPin &&
-        reopenedFromTop &&
-        pinShowsPanelImmediately &&
+        panelCloseHidesPanel &&
+        hiddenPanelHasPinFalse &&
+        pinRevealsPanel &&
+        pinOffHidesAgain &&
         drawerXKeepsPanel &&
         drawerXKeepsPin,
     );
@@ -5630,7 +5609,7 @@ await runCheck(
   12000,
   '1200,800',
 );
-console.log('ui-dom panel pin stays above input and drawer close keeps it test passed');
+console.log('ui-dom panel pin matches panel visibility and drawer close keeps it test passed');
 
 await runCheck(
   browser,

@@ -71,7 +71,6 @@ export function createPanelHost({
   const composerStates = new Map();
   const composerSummaries = new Map();
   const collapsedComposer = new Set();
-  const pinnedExtensions = new Set();
   let lastTopbar = null;
   let lastSidebar = null;
   let lastDrawer = null;
@@ -99,7 +98,6 @@ export function createPanelHost({
     current.overlay?.remove();
     current.token = null;
     current.extension = null;
-    current.minimized = false;
   }
 
   function close(reason = 'manual', options = {}) {
@@ -120,35 +118,10 @@ export function createPanelHost({
     }
   }
 
-  function minimize(reason = 'manual') {
-    if (!active || active.minimized) return;
-    active.minimized = true;
-    active.overlay.classList.add('is-minimized');
-    active.overlay.setAttribute('aria-hidden', 'true');
-    active.overlay.setAttribute('inert', '');
-    lastSignature = null;
-    sync();
-    void reason;
-  }
-
-  function restore(extension = null) {
-    if (!active || !active.minimized) return false;
-    if (extension && active.extension?.id !== extension.id) return false;
-    active.minimized = false;
-    active.overlay.classList.remove('is-minimized');
-    active.overlay.removeAttribute('aria-hidden');
-    active.overlay.removeAttribute('inert');
-    lastSignature = null;
-    sync();
-    active.iframe?.focus?.();
-    return true;
-  }
-
   function collapseComposerExtensions() {
     let changed = false;
     for (const panel of activePanels(extensionClient)) {
       if (panelPlacement(panel.placement) !== 'composer') continue;
-      pinnedExtensions.delete(panel.id);
       if (!collapsedComposer.has(panel.id)) {
         collapsedComposer.add(panel.id);
         changed = true;
@@ -376,14 +349,10 @@ export function createPanelHost({
       if (active !== state) return;
       const id = state.extension?.id;
       if (!id) return;
-      if (message.pinned) {
-        pinnedExtensions.add(id);
-        collapsedComposer.delete(id);
-        lastSignature = null;
-        sync();
-      } else {
-        pinnedExtensions.delete(id);
-      }
+      if (message.pinned) collapsedComposer.delete(id);
+      else collapsedComposer.add(id);
+      lastSignature = null;
+      sync();
       return;
     }
     if (message.type === 'close') {
@@ -408,7 +377,7 @@ export function createPanelHost({
       Promise.resolve()
         .then(() => actions.openFile(message.path, { workspace: message.workspace }))
         .then(() => {
-          if (active === requester) minimize('file-open');
+          if (active === requester) close('file-open');
         })
         .catch((error) => console.warn('面板打开文件失败', error));
       return;
@@ -484,7 +453,6 @@ export function createPanelHost({
       loaded: false,
       ready: false,
       navigating: false,
-      minimized: false,
       token: null,
       sessionId: snapshot.sessionId ?? null,
       workspace: snapshot.workspace ?? '',
@@ -496,7 +464,7 @@ export function createPanelHost({
     lastSignature = null;
     sync();
     const keydown = (event) => {
-      if (event.key === 'Escape' && active === state && !state.minimized) {
+      if (event.key === 'Escape' && active === state) {
         event.preventDefault();
         close('manual');
       }
@@ -559,8 +527,7 @@ export function createPanelHost({
         state.timers.expiry = globalThis.setTimeout(
           () => {
             if (active !== state) return;
-            if (state.minimized) close('token');
-            else fail(state, '面板令牌已过期，请重新打开。');
+            fail(state, '面板令牌已过期，请重新打开。');
           },
           Math.min(token.expiresIn * 1000, 2_147_483_647),
         );
@@ -587,7 +554,11 @@ export function createPanelHost({
       workspace: state.workspace,
       theme: extensionHost.theme,
       locale: extensionHost.locale ?? state.locale,
-      pinned: pinnedExtensions.has(state.extension?.id),
+      pinned: Boolean(
+        state.extension &&
+          panelPlacement(state.extension.placement) === 'composer' &&
+          !collapsedComposer.has(state.extension.id),
+      ),
       ...(state.initialFilter ? { filter: state.initialFilter } : {}),
       ...(state.initialView ? { view: state.initialView } : {}),
     };
@@ -750,16 +721,12 @@ export function createPanelHost({
     if (lastSidebar) lastSidebar.replaceChildren();
     if (lastDrawer) lastDrawer.replaceChildren();
     if (lastComposer) lastComposer.replaceChildren();
-    const visibleActive = active && !active.minimized ? active : null;
+    const visibleActive = active;
     for (const extension of panels) {
       const rawPlacement = panelPlacement(extension.placement);
-      const isMinimized = Boolean(
-        active?.minimized && active.extension?.id === extension.id,
-      );
       const collapsed =
-        rawPlacement === 'composer' &&
-        (collapsedComposer.has(extension.id) || isMinimized);
-      const placement = isMinimized || collapsed ? 'topbar' : rawPlacement;
+        rawPlacement === 'composer' && collapsedComposer.has(extension.id);
+      const placement = collapsed ? 'topbar' : rawPlacement;
       const region =
         placement === 'sidebar'
           ? lastSidebar
@@ -790,10 +757,6 @@ export function createPanelHost({
         button.dataset.composerCollapsed = 'true';
         button.classList.add('is-collapsed');
       }
-      if (isMinimized) {
-        button.dataset.panelMinimized = 'true';
-        button.classList.add('is-minimized');
-      }
       if (entryItem) button.dataset.composerEntry = 'true';
       button.title = entryItem?.title || `打开面板 ${extension.title || extension.id}`;
       button.setAttribute(
@@ -810,7 +773,6 @@ export function createPanelHost({
       button.append(label);
       button.addEventListener('click', () => {
         if (entryItem?.action) runSummaryAction(extension, entryItem.action);
-        else if (isMinimized) restore(extension);
         else if (active?.extension?.id === extension.id) close('manual');
         else open(extension);
       });
@@ -901,7 +863,7 @@ export function createPanelHost({
     notifyWorkspaceRenamed,
     notifyPrompt,
     get activeId() {
-      return active && !active.minimized ? active.extension?.id ?? null : null;
+      return active ? active.extension?.id ?? null : null;
     },
     get protocolVersion() {
       return PANEL_PROTOCOL_VERSION;
