@@ -5299,3 +5299,50 @@ await runCheck(
   '1400,900',
 );
 console.log('ui-dom turn rail click lands at user message start test passed');
+
+const stateSidebarAlign = {
+  ...stateBase,
+  running: false,
+  projects: [
+    { name: 'empty-proj', path: 'D:\\\\work\\\\empty-proj', session_count: 0 },
+    { name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 6 },
+  ],
+  sessions: Array.from({ length: 6 }, (_, index) => ({
+    ...stateBase.sessions[0],
+    id: `session-${index + 1}`,
+    title: `会话 ${index + 1}`,
+    active: index === 0,
+    pinned: false,
+    running: false,
+    running_subagents: 0,
+  })),
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateSidebarAlign }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('.agent-expand-toggle')?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const empty = document.querySelector('.agent-project-empty');
+    const expand = document.querySelector('.agent-expand-toggle');
+    const title = document.querySelector('.agent-session-title');
+    const textLeft = (node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getBoundingClientRect().left;
+    };
+    const titleLeft = title ? textLeft(title) : NaN;
+    body.dataset.sidebaralign = String(
+      empty?.textContent === '暂无会话' &&
+        expand?.textContent === '收起会话' &&
+        Boolean(title) &&
+        Math.abs(textLeft(empty) - titleLeft) <= 1 &&
+        Math.abs(textLeft(expand) - titleLeft) <= 1,
+    );
+  }, 900);`,
+  { sidebaralign: 'true' },
+  4500,
+);
+console.log('ui-dom sidebar empty and collapse text alignment test passed');

@@ -325,7 +325,8 @@ body {
 .agent-project-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-project-count { flex: 0 0 auto; font-size: 10px; color: #8a909a; font-weight: 500; }
 .agent-project-sessions { padding-left: 8px; margin-left: 8px; border-left: 1px solid #e8ecf2; }
-.agent-project-empty { color: #9aa3b2; font-size: 11px; padding: 5px 10px 7px; }
+/* 会话标题左缘（行内 12px + 状态列 14px + 间距 9px） */
+.agent-project-empty { color: #9aa3b2; font-size: 11px; padding: 5px 10px 7px 35px; }
 
 /* 写入文件高亮、预览弹窗与定位 */
 .agent-file-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; vertical-align: baseline; }
@@ -1360,7 +1361,8 @@ body {
   color: #9ca3af;
   font-size: 12px;
   padding: 5px 6px;
-  margin: 4px 0 2px 12px;
+  /* 与会话标题左缘（行内 12px + 状态列 14px + 间距 9px）对齐 */
+  margin: 4px 0 2px 29px;
   border-radius: 6px;
   cursor: pointer;
   text-align: left;
