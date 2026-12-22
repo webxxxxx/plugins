@@ -6077,6 +6077,12 @@ await runCheck(
 
     const calls = (name) => (globalThis.__pluginArgs ?? []).filter((call) => call.name === name);
     const migrateButton = document.querySelector('.agent-project-row.legacy [title="迁移工作空间"]');
+    const migrateActions = migrateButton?.closest('.agent-project-actions');
+    body.dataset.ungroupedmigratevisible = String(
+      Boolean(migrateButton) &&
+        getComputedStyle(migrateActions).visibility === 'visible' &&
+        getComputedStyle(migrateActions).opacity === '1',
+    );
     migrateButton?.click();
     const migratePicker = await waitFor(() => document.querySelector('.agent-picker-backdrop'));
     const migrateEntry = await waitFor(() =>
@@ -6105,7 +6111,7 @@ await runCheck(
         !document.querySelector('.agent-dialog'),
     );
   }, 1200);`,
-  { ungroupedhighlight: 'true', ungroupedmigrate: 'true' },
+  { ungroupedhighlight: 'true', ungroupedmigratevisible: 'true', ungroupedmigrate: 'true' },
   6500,
 );
 console.log('ui-dom ungrouped session highlight and migration test passed');
