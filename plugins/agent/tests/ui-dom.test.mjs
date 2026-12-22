@@ -5370,7 +5370,9 @@ await runCheck(
     composerEntry()?.click();
     await new Promise((r) => setTimeout(r, 650));
     let iframe = document.querySelector('.agent-panel-frame');
-    const opened = Boolean(document.querySelector('.agent-panel-overlay') && iframe);
+    const opened = Boolean(
+      document.querySelector('.agent-panel-overlay') && iframe && !topEntry(),
+    );
     iframe?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
       version: 1,

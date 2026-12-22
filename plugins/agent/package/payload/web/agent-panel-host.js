@@ -482,11 +482,8 @@ export function createPanelHost({
       initialView: options.view ?? null,
     };
     active = state;
-    for (const button of globalThis.document.querySelectorAll('.agent-panel-entry')) {
-      const isCurrent = button.dataset.panelExtension === extension.id;
-      button.classList.toggle('is-active', isCurrent);
-      button.setAttribute('aria-pressed', String(isCurrent));
-    }
+    lastSignature = null;
+    sync();
     const keydown = (event) => {
       if (event.key === 'Escape' && active === state && !state.minimized) {
         event.preventDefault();
