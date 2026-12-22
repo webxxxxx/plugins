@@ -140,14 +140,14 @@ const generated = [
   },
 ];
 
-function newestMtime(path) {
+function newestMtime(path, sourcePattern = /\.(ts|svelte)$/) {
   const info = statSync(path);
   if (!info.isDirectory()) return info.mtimeMs;
   let newest = 0;
   for (const entry of readdirSync(path, { withFileTypes: true })) {
     const child = join(path, entry.name);
-    if (entry.isDirectory()) newest = Math.max(newest, newestMtime(child));
-    else if (/\.(ts|svelte)$/.test(entry.name)) newest = Math.max(newest, statSync(child).mtimeMs);
+    if (entry.isDirectory()) newest = Math.max(newest, newestMtime(child, sourcePattern));
+    else if (sourcePattern.test(entry.name)) newest = Math.max(newest, statSync(child).mtimeMs);
   }
   return newest;
 }
@@ -169,6 +169,20 @@ for (const item of generated) {
   cpSync(item.source, item.target);
 }
 
+const sourceKitTarget = join(plugin, "package", "payload", "web", "source-kit.json");
+const sourceKitSource = join(webxui, ".scratch", "source-kit.json");
+const sourceKitWatchers = ["src/a2ui", "src/components", "src/forms", "src/runtime", "src/shared", "src/styles"];
+const sourceKitMtime = Math.max(
+  ...sourceKitWatchers.map((dir) => newestMtime(join(webxui, dir), /\.(ts|svelte|css)$/)),
+);
+if (!existsSync(sourceKitSource) || statSync(sourceKitSource).mtimeMs < sourceKitMtime) {
+  console.error(
+    `[sync-editor] 缺少或过期的 ${sourceKitSource}\n  先跑：cd ${webxui} && pnpm source-kit`,
+  );
+  process.exit(1);
+}
+cpSync(sourceKitSource, sourceKitTarget);
+
 const componentsSource = join(webxui, "src", "components");
 const componentsTarget = join(plugin, "package", "payload", "web", "components");
 rmSync(componentsTarget, { recursive: true, force: true });
@@ -179,3 +193,4 @@ cpSync(componentsSource, componentsTarget, {
 
 console.log(`editor  -> ${editorTarget}`);
 console.log(`components -> ${componentsTarget}`);
+console.log(`source-kit -> ${sourceKitTarget}`);

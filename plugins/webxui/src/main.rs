@@ -28,6 +28,7 @@ mod files;
 mod pages;
 mod preview;
 mod publish;
+mod source_export;
 mod refine_config;
 mod refine_sessions;
 mod snippets;
@@ -92,6 +93,7 @@ const CAPABILITIES: &[&str] = &[
     "publish_project",
     "publish_app",
     "export_project_source",
+    "export_svelte_project",
     "project_create",
     "page_add",
     "table_add",
@@ -341,6 +343,10 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "export_project_source" => match self.export_project_source(arguments) {
+                Ok(output) => output,
+                Err(error) => ToolOutcome::error(error),
+            },
+            "export_svelte_project" => match self.export_svelte_project(arguments) {
                 Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
@@ -1526,6 +1532,17 @@ impl Webui {
         }
         preview_cache_store(cache_key, &bytes);
         write_png_blob(temp, &page_name, &bytes)
+    }
+
+    /// 导出可读的 SvelteKit 源码工程；标准工程结构，adapter-static 构建为静态页面。
+    fn export_svelte_project(&self, arguments: &Value) -> Result<ToolOutcome, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "export_svelte_project 需要 id".to_string())?;
+        let entries = source_export::build_entries(&self.paths, &self.engine, id)?;
+        let bytes = crate::export_zip::build_zip(&entries)?;
+        self.write_blob(&bytes, "webxui-source.zip", "application/zip")
     }
 
     /// 导出可继续开发的 spk 源码工程：标准插件目录 + webxui 源 + aot/runtime 目标。

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.87",
+  "version": "0.3.88",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -1622,6 +1622,23 @@
           "outDir": {
             "type": "string",
             "description": "绝对路径输出目录；省略返回 zip blob"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "export_svelte_project",
+      "effect": "read",
+      "desc": "导出可读的 SvelteKit 源码工程（标准工程结构：页面 Svelte 组件、组件库、样式、资源与配置；adapter-static 构建为静态 AOT 页面），返回 zip blob",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
           }
         },
         "required": [

@@ -1,6 +1,6 @@
 # WebXUI 能力参考
 
-对应 `webxui` 插件 manifest（版本 `0.3.87`）。能力地址为 `webxui.<name>`，参数是 JSON 对象；带有“必填”的能力必须传对应字段。
+对应 `webxui` 插件 manifest（版本 `0.3.88`）。能力地址为 `webxui.<name>`，参数是 JSON 对象；带有“必填”的能力必须传对应字段。
 
 ## 创建页面最常用
 
@@ -25,6 +25,7 @@
 | `page_preview_image` | 渲染当前页面（文件或草稿）并返回 PNG 预览图；优先桌面 WebView2，回退 Obscura 插件截图，都没有则返回 skipped 状态，不阻塞编辑 | id | editId, page, width, height |
 | `page_export` | 导出页面：svelte（Svelte 组件源码 + 初始 dataModel）、json（快照 + 响应式 sidecar）、aot（静态 HTML）、runtime（JSON + A2UI runtime 预览站点 zip blob，内置组件页面） | id | editId, page, format |
 | `export_project_source` | 导出可继续开发的 spk 源码工程（标准插件目录 + webxui 项目源 + AOT/runtime 目标 + build.sh 双目标构建）；可写目录或返回 zip blob | id | app, outDir |
+| `export_svelte_project` | 导出可编辑的 SvelteKit 源码工程（页面/组件 Svelte 源码、样式、资源、静态构建配置）；返回 zip blob | id | — |
 | `publish_plan` | 发布前检查：从页面动作与宿主描述符算依赖闭包、平台交集、缺项与可选完整/精简包；带 target 时向 store 解析发布目标、已有版本和下一版本 | id | app, descriptors, target |
 | `publish_project` | 导出应用工程：完整/精简包（可选，默认精简），依赖 .spk 优先从本机已安装版本导出、缺平台走商城；可写目录或返回 zip blob | id | mode, outDir, build, app, descriptors, flowDefinitions, packages |
 | `publish_app` | 发布应用闭环：store 解析目标与下一版本 -> 更新应用元数据 -> template core 构建未签名包 -> store 本地签名/更新 catalog 或远程提交/PR；返回版本、目标与结果 | id, target | mode, app, descriptors, flowDefinitions, packages, readme, notes |
