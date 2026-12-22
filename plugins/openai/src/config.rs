@@ -1,8 +1,9 @@
 //! openai 包配置：provider、模型元数据、推理档位映射与调用超时。
 //!
 //! 文件是 JSON。`headers` 接受对象或 JSON 对象字符串，因为宿主 config schema v2
-//! 用单行文本框编辑它。每个 provider 的模型列表既可覆盖 `/models` 返回的条目，
-//! 也可补充 API 不提供的模型；`reasoning_efforts` 把会话可选档位映射成协议实际发送的参数值。
+//! 用单行文本框编辑它。每个 provider 的 `models` 是模型数组，可添加多个；排在第一的
+//! 模型是默认模型（调用未传 `model` 时和 Agent 新会话使用），`reasoning_efforts`
+//! 把会话可选档位映射成协议实际发送的参数值。
 
 use std::collections::BTreeMap;
 use std::env;
@@ -21,9 +22,6 @@ pub const DEFAULT_IMAGE_MODEL: &str = "gpt-image-1";
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 pub const MAX_TIMEOUT_MS: u64 = 300_000;
 
-/// 会话可选推理档位，顺序与 DSH 的 thinking levels 一致。
-pub use svcd_llm::REASONING_LEVELS;
-
 const ALLOWED_KEYS: &[&str] = &["providers", "default_provider"];
 const ALLOWED_PROVIDER_KEYS: &[&str] = &[
     "id",
@@ -35,7 +33,6 @@ const ALLOWED_PROVIDER_KEYS: &[&str] = &[
     "project",
     "headers",
     "timeout_ms",
-    "default_model",
     "reasoning",
     "embedding_model",
     "image_model",
@@ -71,7 +68,7 @@ pub struct ReasoningEffort {
     pub value: String,
 }
 
-/// 手动添加或覆盖的模型元数据；`None` 字段沿用 `/models` 返回的元数据。
+/// provider 配置的一个模型；`None` 字段沿用 `/models` 返回的元数据。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ManualModel {
     pub id: String,
@@ -84,7 +81,7 @@ pub struct ManualModel {
     pub api_capabilities: Option<Value>,
 }
 
-/// 一个 provider：连接信息、默认模型、默认推理档位与模型目录覆盖。
+/// 一个 provider：连接信息、模型数组、默认推理档位；`default_model` 恒为模型数组第一项。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Provider {
     pub id: String,
@@ -129,7 +126,15 @@ impl Provider {
             reasoning: None,
             embedding_model: DEFAULT_EMBEDDING_MODEL.to_string(),
             image_model: DEFAULT_IMAGE_MODEL.to_string(),
-            models: Vec::new(),
+            models: vec![ManualModel {
+                id: DEFAULT_MODEL.to_string(),
+                name: None,
+                context_window: None,
+                max_output_tokens: None,
+                input_modalities: None,
+                reasoning_efforts: None,
+                api_capabilities: None,
+            }],
         }
     }
 }
@@ -257,14 +262,14 @@ fn parse_providers(value: Option<&Value>) -> Result<Vec<Provider>, String> {
             Some(value) => parse_headers(value, &format!("{path}.headers"))?,
         };
         let reasoning = non_empty(optional_string(root, "reasoning")?);
-        if let Some(level) = reasoning.as_deref() {
-            if !REASONING_LEVELS.contains(&level) {
-                return Err(format!(
-                    "{path}.reasoning must be one of {}: got {level:?}",
-                    REASONING_LEVELS.join(", ")
-                ));
-            }
+        let models = parse_manual_models(root.get("models"), &format!("{path}.models"))?
+            .unwrap_or_default();
+        if models.is_empty() {
+            return Err(format!(
+                "{path}.models 至少包含一个模型；排在第一的模型作为默认模型"
+            ));
         }
+        let default_model = models[0].id.clone();
         providers.push(Provider {
             id,
             name: non_empty(optional_string(root, "name")?),
@@ -275,12 +280,11 @@ fn parse_providers(value: Option<&Value>) -> Result<Vec<Provider>, String> {
             project: non_empty(optional_string(root, "project")?),
             headers,
             timeout_ms: timeout(root.get("timeout_ms"), &format!("{path}.timeout_ms"))?,
-            default_model: model_name(root, "default_model", DEFAULT_MODEL, &path)?,
+            default_model,
             reasoning,
             embedding_model: model_name(root, "embedding_model", DEFAULT_EMBEDDING_MODEL, &path)?,
             image_model: model_name(root, "image_model", DEFAULT_IMAGE_MODEL, &path)?,
-            models: parse_manual_models(root.get("models"), &format!("{path}.models"))?
-                .unwrap_or_default(),
+            models,
         });
     }
     Ok(providers)
@@ -514,12 +518,6 @@ fn parse_reasoning_efforts(
             .map(str::trim)
             .filter(|level| !level.is_empty())
             .ok_or_else(|| format!("{item_path}.level must be a non-empty string"))?;
-        if !REASONING_LEVELS.contains(&level) {
-            return Err(format!(
-                "{item_path}.level must be one of {}: got {level:?}",
-                REASONING_LEVELS.join(", ")
-            ));
-        }
         if efforts.iter().any(|entry| entry.level == level) {
             return Err(format!("{item_path}.level {level:?} is duplicated"));
         }
@@ -720,7 +718,11 @@ mod tests {
     }
 
     fn provider(id: &str) -> Value {
-        json!({"id": id, "base_url": "https://example.com/v1"})
+        json!({
+            "id": id,
+            "base_url": "https://example.com/v1",
+            "models": [{"id": "gpt-4o-mini"}]
+        })
     }
 
     #[test]
@@ -732,6 +734,9 @@ mod tests {
         assert_eq!(provider.id, DEFAULT_PROVIDER_ID);
         assert_eq!(provider.base_url, DEFAULT_BASE_URL);
         assert_eq!(provider.default_model, DEFAULT_MODEL);
+        assert_eq!(provider.models[0].id, DEFAULT_MODEL);
+        assert_eq!(provider.models[0].context_window, Some(128_000));
+        assert_eq!(provider.models[0].max_output_tokens, Some(16_384));
         assert_eq!(provider.embedding_model, DEFAULT_EMBEDDING_MODEL);
         assert_eq!(provider.timeout_ms, DEFAULT_TIMEOUT_MS);
         assert!(provider.api_key.is_empty());
@@ -764,46 +769,69 @@ mod tests {
     #[test]
     fn provider_base_url_is_required_and_keeps_no_trailing_slash() {
         let config =
-            parsed(json!({"providers": [{"id": "p", "base_url": "https://example.com/v1/"}]}))
+            parsed(json!({"providers": [{"id": "p", "base_url": "https://example.com/v1/",
+                 "models": [{"id": "m"}]}]}))
                 .expect("url");
         assert_eq!(
             config.provider(Some("p")).expect("p").base_url,
             "https://example.com/v1"
         );
 
-        let missing = parsed(json!({"providers": [{"id": "p"}]})).expect_err("missing url");
+        let missing = parsed(json!({"providers": [{"id": "p", "models": [{"id": "m"}]}]}))
+            .expect_err("missing url");
         assert!(missing.contains("base_url"), "{missing}");
-        let error = parsed(json!({"providers": [{"id": "p", "base_url": "example.com"}]}))
-            .expect_err("scheme");
+        let error = parsed(json!({"providers": [{"id": "p", "base_url": "example.com",
+            "models": [{"id": "m"}]}]}))
+        .expect_err("scheme");
         assert!(error.contains("http://"), "{error}");
     }
 
     #[test]
     fn timeout_is_bounded() {
-        let config = parsed(json!({"providers": [
-            {"id": "p", "base_url": "https://example.com/v1", "timeout_ms": 1}
-        ]}))
-        .expect("min");
+        let provider = json!({"id": "p", "base_url": "https://example.com/v1",
+            "models": [{"id": "m"}]});
+        let mut min = provider.clone();
+        min["timeout_ms"] = json!(1);
+        let config = parsed(json!({"providers": [min]})).expect("min");
         assert_eq!(config.provider(Some("p")).expect("p").timeout_ms, 1);
-        let error = parsed(json!({"providers": [
-            {"id": "p", "base_url": "https://example.com/v1", "timeout_ms": 0}
-        ]}))
-        .expect_err("zero");
+        let mut zero = provider.clone();
+        zero["timeout_ms"] = json!(0);
+        let error = parsed(json!({"providers": [zero]})).expect_err("zero");
         assert!(error.contains("between 1"), "{error}");
-        let error = parsed(json!({"providers": [
-            {"id": "p", "base_url": "https://example.com/v1", "timeout_ms": MAX_TIMEOUT_MS + 1}
-        ]}))
-        .expect_err("max");
+        let mut too_large = provider;
+        too_large["timeout_ms"] = json!(MAX_TIMEOUT_MS + 1);
+        let error = parsed(json!({"providers": [too_large]})).expect_err("max");
         assert!(error.contains("between 1"), "{error}");
+    }
+
+    #[test]
+    fn models_array_is_required_and_the_first_model_is_the_default() {
+        let error = parsed(json!({"providers": [{"id": "p", "base_url": "https://x/v1"}]}))
+            .expect_err("missing models");
+        assert!(error.contains("models"), "{error}");
+        let error = parsed(json!({"providers": [{"id": "p", "base_url": "https://x/v1",
+            "models": []}]}))
+        .expect_err("empty models");
+        assert!(error.contains("至少包含一个模型"), "{error}");
+        let error = parsed(json!({"providers": [{"id": "p", "base_url": "https://x/v1",
+            "default_model": "m", "models": [{"id": "m"}]}]}))
+        .expect_err("old default_model key");
+        assert!(error.contains("unknown key default_model"), "{error}");
+        let config = parsed(json!({"providers": [{"id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "first"}, {"id": "second"}]}]}))
+        .expect("models array");
+        assert_eq!(config.providers[0].default_model, "first");
+        assert_eq!(config.providers[0].models.len(), 2);
     }
 
     fn two_providers() -> Config {
         parsed(json!({
             "providers": [
-                {"id": "ds", "base_url": "https://a.example/v1", "api_key": "sk-a", "default_model": "a-model",
+                {"id": "ds", "base_url": "https://a.example/v1", "api_key": "sk-a",
                  "api_format": "anthropic_messages", "reasoning": "high",
                  "models": [{"id": "a-model", "context_window": 131072}]},
-                {"id": "oai", "base_url": "https://b.example/v1/", "api_key": "sk-b", "image_model": "b-image"}
+                {"id": "oai", "base_url": "https://b.example/v1/", "api_key": "sk-b", "image_model": "b-image",
+                 "models": [{"id": "b-model"}]}
             ]
         }))
         .expect("config")
@@ -817,7 +845,7 @@ mod tests {
         assert_eq!(b.base_url, "https://b.example/v1", "trailing slash trimmed");
         assert_eq!(b.api_key, "sk-b");
         assert_eq!(b.image_model, "b-image");
-        assert_eq!(b.default_model, DEFAULT_MODEL);
+        assert_eq!(b.default_model, "b-model");
 
         let a = config.provider(Some("ds")).expect("a");
         assert_eq!(a.api_format, ApiFormat::AnthropicMessages);
@@ -883,7 +911,8 @@ mod tests {
     #[test]
     fn headers_accept_an_object_or_the_form_text() {
         let object = parsed(json!({"providers": [
-            {"id": "p", "base_url": "https://x/v1", "headers": {"X-Test": "a"}}
+            {"id": "p", "base_url": "https://x/v1", "headers": {"X-Test": "a"},
+             "models": [{"id": "m"}]}
         ]}))
         .expect("object");
         assert_eq!(
@@ -895,7 +924,8 @@ mod tests {
         );
 
         let text = parsed(json!({"providers": [
-            {"id": "p", "base_url": "https://x/v1", "headers": "{\"X-Test\":\"b\"}"}
+            {"id": "p", "base_url": "https://x/v1", "headers": "{\"X-Test\":\"b\"}",
+             "models": [{"id": "m"}]}
         ]}))
         .expect("text");
         assert_eq!(
@@ -904,7 +934,8 @@ mod tests {
         );
 
         let error = parsed(json!({"providers": [
-            {"id": "p", "base_url": "https://x/v1", "headers": {"X-Test": 1}}
+            {"id": "p", "base_url": "https://x/v1", "headers": {"X-Test": 1},
+             "models": [{"id": "m"}]}
         ]}))
         .expect_err("value");
         assert!(error.contains("strings"), "{error}");
@@ -915,7 +946,6 @@ mod tests {
         let config = parsed(json!({
             "providers": [
                 {"id": "ds", "base_url": "https://api.deepseek.com/anthropic", "api_format": "anthropic_messages",
-                 "default_model": "deepseek-flash",
                  "models": [
                     {"id": "deepseek-flash", "name": "Flash", "context_window": 1048576,
                      "max_output_tokens": 131072, "input_modalities": ["text", "image"],
@@ -964,12 +994,26 @@ mod tests {
             "{unknown_key}"
         );
 
-        let bad_level = parsed(json!({"providers": [{
+        let empty_level = parsed(json!({"providers": [{
+            "id": "p", "base_url": "https://x/v1",
+            "models": [{"id": "m", "reasoning_efforts": [{"level": "", "value": "x"}]}]
+        }]}))
+        .expect_err("empty level");
+        assert!(empty_level.contains("non-empty string"), "{empty_level}");
+
+        let custom = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",
             "models": [{"id": "m", "reasoning_efforts": [{"level": "turbo", "value": "x"}]}]
         }]}))
-        .expect_err("bad level");
-        assert!(bad_level.contains("must be one of"), "{bad_level}");
+        .expect("custom level is editable");
+        assert_eq!(
+            custom.providers[0].models[0]
+                .reasoning_efforts
+                .as_ref()
+                .expect("efforts")[0]
+                .level,
+            "turbo"
+        );
 
         let empty_value = parsed(json!({"providers": [{
             "id": "p", "base_url": "https://x/v1",

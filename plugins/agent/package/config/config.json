@@ -12,7 +12,6 @@
   "system_prompt": "",
   "workspace_instructions": true,
   "max_concurrent_sessions": 4,
-  "context_window": 128000,
   "compaction_threshold": 0,
   "keep_recent_messages": 0,
   "keep_recent_tokens": 0,

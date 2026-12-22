@@ -67,7 +67,7 @@ impl AgentPlugin {
         let context_window = self
             .providers
             .model_context_window(selection.provider.as_deref(), model.as_deref())
-            .unwrap_or(self.config.context_window);
+            .unwrap_or(DEFAULT_CONTEXT_WINDOW);
         let native_deferred = !matches!(self.config.host_tool_loading, HostToolLoading::Upfront)
             && self
                 .providers

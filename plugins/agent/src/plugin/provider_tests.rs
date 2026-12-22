@@ -61,7 +61,6 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
                     "api_key": "sk-flat",
                     "base_url": base_url,
                     "api_format": "chat_completions",
-                    "default_model": "deepseek-flash",
                     "reasoning": "high",
                     "models": [
                         {"id": "deepseek-flash", "name": "Flash 手动"},
@@ -75,7 +74,7 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
                     "id": "alt",
                     "base_url": base_url,
                     "api_key": "sk-alt",
-                    "default_model": "alt-model"
+                    "models": [{"id": "alt-model"}]
                 }
             ],
             "default_provider": "default"
@@ -98,6 +97,16 @@ fn provider_catalog_reads_openai_core_config_and_merges_manual_models() {
         .expect("default provider");
     assert_eq!(default_provider["name"], "Main");
     let models = default_provider["models"].as_array().expect("models");
+    assert_eq!(models.len(), 2, "聊天框只列配置里的模型，不把 /models 的其它条目塞进来");
+    assert_eq!(models[0]["id"], "deepseek-flash", "按模型数组顺序列出");
+    assert_eq!(models[1]["id"], "manual-model");
+    let alt = providers
+        .iter()
+        .find(|provider| provider["id"] == "alt")
+        .expect("alt provider");
+    let alt_models = alt["models"].as_array().expect("alt models");
+    assert_eq!(alt_models.len(), 1);
+    assert_eq!(alt_models[0]["id"], "alt-model");
     let flash = models
         .iter()
         .find(|model| model["id"] == "deepseek-flash")
@@ -182,7 +191,6 @@ fn anthropic_provider_routing_and_native_capability_fallback() {
                 "api_key": "sk-test",
                 "base_url": format!("http://{address}/anthropic"),
                 "api_format": "anthropic_messages",
-                "default_model": "deepseek-flash",
                 "models": [
                     {"id": "deepseek-flash"},
                     {"id": "deepseek-v4-pro"},
@@ -268,7 +276,6 @@ fn responses_provider_routing_and_native_capability_fallback() {
                 "api_key": "sk-test",
                 "base_url": format!("http://{address}"),
                 "api_format": "responses",
-                "default_model": "deepseek-flash",
                 "models": [
                     {"id": "deepseek-flash"},
                     {"id": "deepseek-v4-pro"},
@@ -355,7 +362,7 @@ fn model_catalog_metadata_persists_across_restart() {
                 "id": "default",
                 "api_key": "sk-test",
                 "base_url": format!("http://{address}/v1"),
-                "default_model": "deepseek-flash"
+                "models": [{"id": "deepseek-flash"}]
             }],
             "default_provider": "default"
         }),
@@ -390,7 +397,6 @@ fn session_model_selection_routes_requests_and_persists() {
                 "id": "default",
                 "api_key": "sk-test",
                 "base_url": base_url,
-                "default_model": "base-model",
                 "reasoning": "high",
                 "models": [
                     {"id": "base-model", "context_window": 128000, "reasoning_efforts": [
@@ -491,7 +497,6 @@ fn reasoning_effort_maps_tiers_to_wire_values_and_validates_session_choice() {
                 "id": "default",
                 "api_key": "sk-test",
                 "base_url": "http://127.0.0.1:1/v1",
-                "default_model": "model-a",
                 "reasoning": "high",
                 "models": [
                     {"id": "model-a", "reasoning_efforts": [

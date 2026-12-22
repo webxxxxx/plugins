@@ -3,11 +3,11 @@
 //! 配置形状以 openai core 的 configCheck 为准；这里读取 provider、模型与
 //! 推理档位映射，供 Agent 的目录、路由与会话选择使用。
 
-use agent_core::{ApiFormat, REASONING_LEVELS};
+use agent_core::ApiFormat;
 use serde_json::{Map, Value};
 
 use super::providers::{
-    ManualModel, ProviderProfile, ReasoningEffort, DEFAULT_OPENAI_MODEL, DEFAULT_OPENAI_TIMEOUT_MS,
+    ManualModel, ProviderProfile, ReasoningEffort, DEFAULT_OPENAI_TIMEOUT_MS,
 };
 
 #[derive(Debug, Clone)]
@@ -102,18 +102,8 @@ fn parse_profile_fields(entry: &Map<String, Value>) -> Result<ProviderProfile, S
         None | Some(Value::Null) => Vec::new(),
         Some(value) => parse_headers(value)?,
     };
-    let default_model =
-        get_str("default_model").unwrap_or_else(|| DEFAULT_OPENAI_MODEL.to_string());
     let name = get_str("name");
     let reasoning = get_str("reasoning");
-    if let Some(level) = reasoning.as_deref() {
-        if !REASONING_LEVELS.contains(&level) {
-            return Err(format!(
-                "openai provider {id} reasoning 必须是 {}：收到 {level}",
-                REASONING_LEVELS.join("、")
-            ));
-        }
-    }
     let timeout_ms = entry
         .get("timeout_ms")
         .and_then(Value::as_u64)
@@ -124,6 +114,12 @@ fn parse_profile_fields(entry: &Map<String, Value>) -> Result<ProviderProfile, S
         Some(Value::Array(items)) => parse_manual_models(items)?,
         Some(_) => return Err("openai provider models 必须是数组".to_string()),
     };
+    if models.is_empty() {
+        return Err(format!(
+            "openai provider {id} 的 models 至少包含一个模型；排在第一的模型作为默认模型"
+        ));
+    }
+    let default_model = models[0].id.clone();
     Ok(ProviderProfile {
         id,
         name,
@@ -240,12 +236,6 @@ fn parse_reasoning_efforts(value: &Value, path: &str) -> Result<Vec<ReasoningEff
             .filter(|level| !level.is_empty())
             .ok_or_else(|| format!("openai {path}[{index}].level 必须是非空字符串"))?
             .to_string();
-        if !REASONING_LEVELS.contains(&level.as_str()) {
-            return Err(format!(
-                "openai {path}[{index}].level 必须是 {}：收到 {level}",
-                REASONING_LEVELS.join("、")
-            ));
-        }
         if efforts.iter().any(|effort| effort.level == level) {
             return Err(format!("openai {path}[{index}].level 重复：{level}"));
         }

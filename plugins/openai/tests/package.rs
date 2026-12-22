@@ -91,7 +91,6 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
         "project",
         "headers",
         "timeout_ms",
-        "default_model",
         "reasoning",
         "embedding_model",
         "image_model",
@@ -102,6 +101,14 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
             "provider schema is missing {key}"
         );
     }
+    assert!(
+        !provider_fields.contains_key("default_model"),
+        "默认模型由模型数组第一项决定，不再有独立的 default_model 字段"
+    );
+    assert_eq!(provider_fields["models"]["type"], "array");
+    assert_eq!(provider_fields["models"]["minItems"], 1);
+    assert_eq!(provider_fields["models"]["label"], "模型");
+    assert_eq!(provider_fields["reasoning"]["type"], "string");
     let model_fields = field_list(&provider_fields["models"]["items"]);
     for key in [
         "id",
@@ -113,10 +120,13 @@ fn the_config_template_parses_and_the_form_covers_every_key() {
     ] {
         assert!(model_fields.contains_key(key), "model schema is missing {key}");
     }
+    assert_eq!(model_fields["reasoning_efforts"]["type"], "array");
     let effort_fields = field_list(&model_fields["reasoning_efforts"]["items"]);
     for key in ["level", "value"] {
         assert!(effort_fields.contains_key(key), "effort schema is missing {key}");
     }
+    assert_eq!(effort_fields["level"]["type"], "string");
+    assert_eq!(effort_fields["value"]["type"], "string");
     let provider = &config.providers[0];
     assert_eq!(provider.id, "openai");
     assert_eq!(provider.base_url, "https://api.openai.com/v1");
