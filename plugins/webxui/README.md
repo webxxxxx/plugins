@@ -93,7 +93,8 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 出错统一走右下角红色 toast；输入用应用内 `<dialog>`（新建/重命名/存版本/恢复版本），
   不再弹浏览器原生 prompt；
 - 「存版本」/「历史」：命名版本与恢复（恢复前自动落 `before-restore-<n>`）；
-- 「AOT 导出」：下载**交互站点** zip（HTML + 岛 chunk + CSS + 运行时，`file://` 直接打开）；菜单可选 **导出源码**（当前页的 Svelte 组件源码，下载为 `<组件名>.svelte`）、**导出 MPA**（默认整页跳转）或 **导出 SPA**（`soft-document` 软导航：每页仍是完整 HTML，HTTP 下站内链接无刷新切换，`file://` 自动退回 MPA）；「AOT 预览」在插件编辑器内嵌 iframe 里看同一份产物（仍可点「新标签打开」）；页面有响应式覆盖时，sidecar 的 `@media` CSS 与 `data-wx-r` 标记会一起进产物（编辑器把当前 profile 作为 `export_site.responsive` 传入，插件只透传）；导出/AOT 产物写到宿主临时目录（`svcd.conf` 的临时根，由宿主按 `temp_retention_secs` 定时回收），下载 zip 在响应完成后立即删除；
+- 「导出」：菜单可导出**页面快照** JSON，或**项目源码**（可继续开发的 spk 源码工程 zip：`webxui/project.json`、项目资源、AOT/runtime 目标与 `build.sh`；导出前先保存当前文件，需要项目已配置应用元数据）；
+- 「AOT 导出」：下载**交互站点** zip（HTML + 岛 chunk + CSS + 运行时，`file://` 直接打开）；菜单可选 **导出 MPA**（默认整页跳转）或 **导出 SPA**（`soft-document` 软导航：每页仍是完整 HTML，HTTP 下站内链接无刷新切换，`file://` 自动退回 MPA）；「AOT 预览」在插件编辑器内嵌 iframe 里看同一份产物（仍可点「新标签打开」）；页面有响应式覆盖时，sidecar 的 `@media` CSS 与 `data-wx-r` 标记会一起进产物（编辑器把当前 profile 作为 `export_site.responsive` 传入，插件只透传）；导出/AOT 产物写到宿主临时目录（`svcd.conf` 的临时根，由宿主按 `temp_retention_secs` 定时回收），下载 zip 在响应完成后立即删除；
 - 顶栏最右侧「返回」回项目工作台；所有动作按钮统一有边框。
 
 ## 预览与登录（手机/局域网）
