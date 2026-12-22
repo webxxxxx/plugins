@@ -11,6 +11,32 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const webDir = path.join(root, 'package/payload/web');
 
+const homeHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+const homeSources = {
+  'index.html': homeHtml,
+  'agent.css': fs.readFileSync(path.join(webDir, 'agent.css'), 'utf8'),
+  'agent.js': fs.readFileSync(path.join(webDir, 'agent.js'), 'utf8'),
+};
+for (const id of [
+  'root', 'shell', 'sidebar', 'brand_row', 'brand_icon', 'brand_text', 'new_session',
+  'session_list', 'sidebar_footer', 'sidebar_divider', 'main', 'header', 'title_col',
+  'session_title', 'status_text', 'header_actions', 'compact_button', 'refresh_button',
+  'header_divider', 'messages_scroll', 'messages', 'composer', 'input_row', 'prompt_input',
+  'send_button',
+]) {
+  assert.ok(homeHtml.includes(`data-agent-id="${id}"`), `index.html 缺少首页钩子 ${id}`);
+}
+assert.ok(homeHtml.includes('href="agent.css"'), 'index.html 未加载 agent.css');
+assert.ok(homeHtml.includes('src="agent.js"'), 'index.html 未加载 agent.js');
+for (const [name, source] of Object.entries(homeSources)) {
+  assert.doesNotMatch(
+    source,
+    /data-a2ui-id|data-wx-theme|wx-text-content|svelte-/,
+    `${name} 仍含 WebXUI 生成物或适配代码`,
+  );
+}
+assert.doesNotMatch(homeHtml, /WebXUI|class="[^"]*\bwx-/, 'index.html 仍依赖 WebXUI');
+
 function findBrowser() {
   const candidates = [
     process.env.BROWSER,
@@ -683,10 +709,10 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     body.dataset.waiting = String(Boolean(document.querySelector('.agent-session-waiting .agent-session-spinner')));
-    const sendButton = document.querySelector('[data-a2ui-id="send_button"]');
+    const sendButton = document.querySelector('[data-agent-id="send_button"]');
     body.dataset.send = String(!sendButton?.disabled);
     body.dataset.sendstop = String(sendButton?.dataset.agentAction === 'stop' && !sendButton?.disabled && sendButton?.title === '停止');
-    body.dataset.cancelremoved = String(!document.querySelector('[data-a2ui-id="cancel_button"]'));
+    body.dataset.cancelremoved = String(!document.querySelector('[data-agent-id="cancel_button"]'));
     document.querySelector('[title="查看子会话"]')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const rows = [...document.querySelectorAll('.agent-popover-row.agent-popover-clickable')];
@@ -703,22 +729,22 @@ await runCheck(
     body.dataset.pin = String(Boolean(document.querySelector('.agent-session-menu-item.active svg')));
     body.dataset.brand = String(
       Boolean(
-        document.querySelector('[data-a2ui-id="brand_text"]')?.textContent?.includes('Webx Agent') &&
+        document.querySelector('[data-agent-id="brand_text"]')?.textContent?.includes('Webx Agent') &&
           document.querySelector('.agent-brand-mark svg'),
       ),
     );
     document.querySelector('.agent-chat-tab')?.click();
     await new Promise((r) => setTimeout(r, 250));
-    const textarea = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const textarea = document.querySelector('[data-agent-id="prompt_input"] textarea');
     if (textarea) {
       textarea.value = '插话消息';
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
-      const typedSend = document.querySelector('[data-a2ui-id="send_button"]');
+      const typedSend = document.querySelector('[data-agent-id="send_button"]');
       body.dataset.sendsend = String(typedSend?.dataset.agentAction === 'send' && !typedSend?.disabled);
       typedSend?.click();
     }
     await new Promise((r) => setTimeout(r, 250));
-    const resetSend = document.querySelector('[data-a2ui-id="send_button"]');
+    const resetSend = document.querySelector('[data-agent-id="send_button"]');
     body.dataset.sendreset = String(resetSend?.dataset.agentAction === 'stop' && !resetSend?.disabled);
     const queueRow = document.querySelector('.agent-queue-row');
     const steerButton = queueRow?.querySelector('.agent-queue-steer');
@@ -745,7 +771,7 @@ await runCheck(
   makeStub({ state: stateBase, subagentChildren: { ok: true, children: [], pending: [] } }),
   `setTimeout(async () => {
     const body = document.body;
-    const send = document.querySelector('[data-a2ui-id="send_button"]');
+    const send = document.querySelector('[data-agent-id="send_button"]');
     const before = send?.dataset.agentAction === 'stop' && !send?.disabled;
     send?.click();
     await new Promise((r) => setTimeout(r, 120));
@@ -762,7 +788,7 @@ await runCheck(
     const body = document.body;
     const footer = document.querySelector('.agent-sidebar-footer');
     const children = [...(footer?.children ?? [])];
-    const composer = document.querySelector('[data-a2ui-id="composer"]');
+    const composer = document.querySelector('[data-agent-id="composer"]');
     const usage = composer?.querySelector('.agent-composer-usage');
     const tokenStats = composer?.querySelector('.agent-session-token-stats');
     const composerOrder = [...(composer?.children ?? [])];
@@ -848,7 +874,7 @@ await runCheck(
       title: 'AI 生成的会话标题',
     });
     setTimeout(() => {
-      const title = document.querySelector('[data-a2ui-id="session_title"]');
+      const title = document.querySelector('[data-agent-id="session_title"]');
       document.body.dataset.titleevent = String(
         title?.textContent === 'AI 生成的会话标题',
       );
@@ -925,9 +951,9 @@ await runCheck(
   makeStub({ state: stateBase, status: { running: false, session_id: null } }),
   `setTimeout(async () => {
     const body = document.body;
-    const initial = document.querySelector('[data-a2ui-id="send_button"]')?.dataset.agentAction;
+    const initial = document.querySelector('[data-agent-id="send_button"]')?.dataset.agentAction;
     await new Promise((r) => setTimeout(r, 2300));
-    const send = document.querySelector('[data-a2ui-id="send_button"]');
+    const send = document.querySelector('[data-agent-id="send_button"]');
     body.dataset.runstate = String(
       initial === 'stop' && send?.dataset.agentAction === 'send' && send?.disabled === true,
     );
@@ -1238,7 +1264,7 @@ await runCheck(
     body.dataset.subdeletecleanup = String(
       document.querySelector('.agent-chat-tabs')?.hidden === true &&
         !document.querySelector('.agent-chat-tab.active') &&
-        document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.disabled === false,
+        document.querySelector('[data-agent-id="prompt_input"] textarea')?.disabled === false,
     );
   }, 1200);`,
   { subbuttons: 'true', subdialog: 'true', subdeletecalls: 'true', subdeletecleanup: 'true' },
@@ -1535,7 +1561,7 @@ await runCheck(
   makeStub({ state: stateTall }),
   `setTimeout(async () => {
     const body = document.body;
-    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const scroller = document.querySelector('[data-agent-id="messages_scroll"]');
     const findButton = () => document.querySelector('.agent-scroll-bottom');
     body.dataset.scrollinit = String(Boolean(scroller) && Boolean(findButton()) && findButton().hidden === true);
     if (scroller) {
@@ -1599,7 +1625,7 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
-    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const scroller = document.querySelector('[data-agent-id="messages_scroll"]');
     body.dataset.historybefore = String(
       scroller &&
         ![...document.querySelectorAll('.agent-user')].some((node) =>
@@ -1671,7 +1697,7 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
-    const textarea = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const textarea = document.querySelector('[data-agent-id="prompt_input"] textarea');
     if (textarea) {
       textarea.value = '@file-1';
       textarea.setSelectionRange(7, 7);
@@ -1715,7 +1741,7 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
-    const textarea = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const textarea = document.querySelector('[data-agent-id="prompt_input"] textarea');
     if (textarea) {
       textarea.value = '/';
       textarea.setSelectionRange(1, 1);
@@ -1848,7 +1874,7 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
-    const idleSend = document.querySelector('[data-a2ui-id="send_button"]');
+    const idleSend = document.querySelector('[data-agent-id="send_button"]');
     const userMeta = document.querySelector('.agent-user-meta');
     const userMetaButtons = [...(userMeta?.querySelectorAll('button') ?? [])];
     body.dataset.useractions = String(
@@ -1865,7 +1891,7 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 800));
     body.dataset.md = String(Boolean(document.querySelector('.agent-file-markdown h1')));
     body.dataset.raw = String(Boolean(document.querySelector('.agent-file-preview-text')));
-    const composer = document.querySelector('[data-a2ui-id="composer"]');
+    const composer = document.querySelector('[data-agent-id="composer"]');
     body.dataset.filehidescomposer = String(
       Boolean(composer) &&
         getComputedStyle(composer).display === 'none' &&
@@ -2286,11 +2312,11 @@ await runCheck(
     secondInputs[0]?.click();
     secondInputs[2]?.click();
     await new Promise((r) => setTimeout(r, 60));
-    const send = document.querySelector('[data-a2ui-id="send_button"]');
+    const send = document.querySelector('[data-agent-id="send_button"]');
     body.dataset.qsend = String(Boolean(send && !send.disabled));
 
     // 刷新会重画虚拟列表；选择应通过 store 恢复。
-    document.querySelector('[data-a2ui-id="refresh_button"]')?.click();
+    document.querySelector('[data-agent-id="refresh_button"]')?.click();
     await new Promise((r) => setTimeout(r, 500));
     const restored = [...document.querySelectorAll('.agent-question')];
     const restoredFirst = restored[0] ? [...restored[0].querySelectorAll('input')] : [];
@@ -2303,7 +2329,7 @@ await runCheck(
         restoredSecond[2]?.checked === true,
     );
 
-    document.querySelector('[data-a2ui-id="send_button"]')?.click();
+    document.querySelector('[data-agent-id="send_button"]')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const chat = (globalThis.__pluginArgs ?? []).find((call) => call.name === 'chat');
     const responses = chat?.args?.interaction_responses;
@@ -2391,7 +2417,7 @@ await runCheck(
     widgets[0]?.querySelector('input')?.click();
     widgets[1]?.querySelector('input')?.click();
     await new Promise((r) => setTimeout(r, 80));
-    document.querySelector('[data-a2ui-id="send_button"]')?.click();
+    document.querySelector('[data-agent-id="send_button"]')?.click();
     await new Promise((r) => setTimeout(r, 250));
     const summaries = [...document.querySelectorAll('.agent-user-interaction-summary')]
       .map((node) => node.textContent)
@@ -2474,10 +2500,10 @@ await runCheck(
     const input = document.querySelector('.agent-question input');
     input?.click();
     await new Promise((r) => setTimeout(r, 60));
-    document.querySelector('[data-a2ui-id="send_button"]')?.click();
+    document.querySelector('[data-agent-id="send_button"]')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const after = document.querySelector('.agent-question input');
-    const send = document.querySelector('[data-a2ui-id="send_button"]');
+    const send = document.querySelector('[data-agent-id="send_button"]');
     body.dataset.qrollback = String(
       after?.checked === true &&
         after?.disabled === false &&
@@ -2687,7 +2713,7 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     await new Promise((r) => setTimeout(r, 400));
-    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const input = document.querySelector('[data-agent-id="prompt_input"] textarea');
     const row = (name) =>
       [...document.querySelectorAll('.agent-session-row')].find((item) =>
         item.textContent.includes(name),
@@ -2750,9 +2776,9 @@ await runCheck(
     body.dataset.panelentry = String(
       emptyDrawerHidden &&
         Boolean(entry) &&
-        Boolean(entry.closest('[data-a2ui-id="header_actions"]')) &&
+        Boolean(entry.closest('[data-agent-id="header_actions"]')) &&
         Boolean(sidebarEntry) &&
-        Boolean(sidebarEntry.closest('[data-a2ui-id="sidebar_footer"]')) &&
+        Boolean(sidebarEntry.closest('[data-agent-id="sidebar_footer"]')) &&
         Boolean(drawerEntry) &&
         Boolean(drawerEntry.closest('.agent-panel-drawer')) &&
         Boolean(composerEntry) &&
@@ -2890,7 +2916,7 @@ await runCheck(
         Boolean(overlay) &&
         summaryFilterInit?.filter?.group === 'takeable' &&
         envViewMessage &&
-        document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.value ===
+        document.querySelector('[data-agent-id="prompt_input"] textarea')?.value ===
           '请沉淀结论',
     );
     iframe?.contentWindow?.__sendPanelMessage?.({
@@ -2922,7 +2948,7 @@ await runCheck(
     });
     await new Promise((r) => setTimeout(r, 120));
     body.dataset.panelfill = String(
-      document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.value === '继续任务',
+      document.querySelector('[data-agent-id="prompt_input"] textarea')?.value === '继续任务',
     );
     iframe?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
@@ -2933,7 +2959,7 @@ await runCheck(
     });
     await new Promise((r) => setTimeout(r, 450));
     body.dataset.panelsession = String(
-      document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.value === '新会话任务' &&
+      document.querySelector('[data-agent-id="prompt_input"] textarea')?.value === '新会话任务' &&
         (globalThis.__pluginArgs ?? []).some(
           (call) =>
             call.name === 'session_new' && call.args?.title === '修复 PDF 编辑权限',
@@ -3048,7 +3074,7 @@ await runCheck(
     document.querySelector('[data-panel-extension="deck/board"]')?.click();
     await new Promise((r) => setTimeout(r, 600));
     const reopenedForFocus = Boolean(document.querySelector('.agent-panel-overlay'));
-    const chatInput = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const chatInput = document.querySelector('[data-agent-id="prompt_input"] textarea');
     chatInput?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     chatInput?.focus();
     await new Promise((r) => setTimeout(r, 180));
@@ -3488,9 +3514,9 @@ await runCheck(
   makeStub({ state: stateMarkdown }),
   `setTimeout(async () => {
     const body = document.body;
-    const sidebar = document.querySelector('[data-a2ui-id="sidebar"]');
-    const main = document.querySelector('[data-a2ui-id="main"]');
-    const composer = document.querySelector('[data-a2ui-id="composer"]');
+    const sidebar = document.querySelector('[data-agent-id="sidebar"]');
+    const main = document.querySelector('[data-agent-id="main"]');
+    const composer = document.querySelector('[data-agent-id="composer"]');
     const toggle = document.querySelector('.agent-mobile-sidebar-toggle');
     const start = document.querySelector('.agent-mobile-composer-trigger');
     const style = (node) => (node ? getComputedStyle(node) : null);
@@ -3520,7 +3546,7 @@ await runCheck(
     );
     start?.click();
     await new Promise((r) => setTimeout(r, 150));
-    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const input = document.querySelector('[data-agent-id="prompt_input"] textarea');
     body.dataset.mobilecomposer = String(
       body.classList.contains('agent-mobile-composer-open') &&
         style(composer)?.display === 'flex' &&
@@ -3529,8 +3555,8 @@ await runCheck(
     );
     const more = document.querySelector('.agent-header-more');
     const taskButton = document.querySelector('.agent-header-tasks');
-    const compact = document.querySelector('[data-a2ui-id="compact_button"]');
-    const refresh = document.querySelector('[data-a2ui-id="refresh_button"]');
+    const compact = document.querySelector('[data-agent-id="compact_button"]');
+    const refresh = document.querySelector('[data-agent-id="refresh_button"]');
     body.dataset.mobileheader = String(
       style(more)?.display !== 'none' &&
         style(taskButton)?.display === 'none' &&
@@ -3608,7 +3634,7 @@ await runCheck(
   makeStub({ state: stateTall }),
   `setTimeout(async () => {
     const body = document.body;
-    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const scroller = document.querySelector('[data-agent-id="messages_scroll"]');
     const findButton = () => document.querySelector('.agent-scroll-bottom');
     if (scroller) {
       scroller.scrollTop = 0;
@@ -3639,8 +3665,8 @@ await runCheck(
     );
     document.querySelector('.agent-mobile-composer-trigger')?.click();
     await new Promise((r) => setTimeout(r, 100));
-    const composer = document.querySelector('[data-a2ui-id="composer"]');
-    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const composer = document.querySelector('[data-agent-id="composer"]');
+    const input = document.querySelector('[data-agent-id="prompt_input"] textarea');
     if (input) {
       input.value = 'draft 草稿';
       input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -3739,7 +3765,7 @@ await runCheck(
     );
     reopened[0]?.click();
     await new Promise((r) => setTimeout(r, 80));
-    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const input = document.querySelector('[data-agent-id="prompt_input"] textarea');
     body.dataset.suggestfill = String(
       input?.value === '/review 先看结论' && Boolean(host) && host.hidden === true,
     );
@@ -3901,7 +3927,7 @@ await runCheck(
   makeStub({ state: stateTall, extensions: panelExtensions }),
   `setTimeout(async () => {
     const body = document.body;
-    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const scroller = document.querySelector('[data-agent-id="messages_scroll"]');
     await new Promise((r) => setTimeout(r, 450));
     if (scroller) {
       scroller.scrollTop = 0;
@@ -4205,7 +4231,7 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     const handler = globalThis.__agentHandlers?.[0];
-    document.querySelector('[data-a2ui-id="refresh_button"]')?.click();
+    document.querySelector('[data-agent-id="refresh_button"]')?.click();
     await new Promise((r) => setTimeout(r, 450));
     handler?.onMessage?.('notifications/message', {
       type: 'agent_event',
@@ -4242,10 +4268,10 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     await new Promise((r) => setTimeout(r, 1000));
-    const scroll = document.querySelector('[data-a2ui-id="messages_scroll"]');
-    const messages = document.querySelector('[data-a2ui-id="messages"]');
-    const composer = document.querySelector('[data-a2ui-id="composer"]');
-    const main = document.querySelector('[data-a2ui-id="main"]');
+    const scroll = document.querySelector('[data-agent-id="messages_scroll"]');
+    const messages = document.querySelector('[data-agent-id="messages"]');
+    const composer = document.querySelector('[data-agent-id="composer"]');
+    const main = document.querySelector('[data-agent-id="main"]');
     const style = getComputedStyle(scroll);
     const mainRect = main?.getBoundingClientRect();
     const compRect = composer?.getBoundingClientRect();
@@ -4286,7 +4312,7 @@ await runCheck(
     const topIcon = icon();
     const iconVisible = Boolean(
       topIcon &&
-        topIcon.closest('[data-a2ui-id="header_actions"]') &&
+        topIcon.closest('[data-agent-id="header_actions"]') &&
         topIcon.dataset.composerCollapsed === 'true' &&
         getComputedStyle(topIcon).display !== 'none' &&
         topIcon.getBoundingClientRect().width > 0 &&
@@ -4447,7 +4473,7 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
-    const scroller = () => document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const scroller = () => document.querySelector('[data-agent-id="messages_scroll"]');
     document.querySelector('.agent-turn-file-open')?.click();
     await new Promise((r) => setTimeout(r, 700));
     const first = scroller();
@@ -4550,7 +4576,7 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
-    const scroller = () => document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const scroller = () => document.querySelector('[data-agent-id="messages_scroll"]');
     await new Promise((r) => setTimeout(r, 800));
     let first = scroller();
     const maxScroll = first ? first.scrollHeight - first.clientHeight : 0;
@@ -4753,7 +4779,7 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 150));
     document.querySelector('.agent-popover-row.agent-popover-clickable')?.click();
     await new Promise((r) => setTimeout(r, 400));
-    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const scroller = document.querySelector('[data-agent-id="messages_scroll"]');
     scroller.scrollTop = 120;
     const details = document.querySelector('.agent-process');
     const summary = details?.querySelector('.agent-process-summary');
@@ -4844,7 +4870,7 @@ await runCheck(
       },
     });
     await new Promise((r) => setTimeout(r, 250));
-    const visibleText = document.querySelector('[data-a2ui-id="messages_scroll"]')?.textContent ?? '';
+    const visibleText = document.querySelector('[data-agent-id="messages_scroll"]')?.textContent ?? '';
     body.dataset.childliveclear = String(
       !document.querySelector('.agent-process') &&
         !document.querySelector('.agent-tool-card') &&
@@ -5093,12 +5119,12 @@ await runCheck(
     const body = document.body;
     await new Promise((r) => setTimeout(r, 800));
     const summaryFrame = document.querySelector('.agent-panel-summary-frame');
-    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const input = document.querySelector('[data-agent-id="prompt_input"] textarea');
     if (input) {
       input.value = '/implement #7';
       input.dispatchEvent(new Event('input', { bubbles: true }));
     }
-    document.querySelector('[data-a2ui-id="send_button"]')?.click();
+    document.querySelector('[data-agent-id="send_button"]')?.click();
     await new Promise((r) => setTimeout(r, 500));
     let received = [];
     try {
@@ -5240,7 +5266,7 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     await new Promise((r) => setTimeout(r, 500));
-    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const scroller = document.querySelector('[data-agent-id="messages_scroll"]');
     const fitsViewport = Boolean(scroller) && scroller.scrollHeight <= scroller.clientHeight + 1;
     scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
     await new Promise((r) => setTimeout(r, 500));
@@ -5377,7 +5403,7 @@ await runCheck(
       return mark ? mark.dataset.turn : '';
     };
     const atBottom = activeTurn();
-    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const scroller = document.querySelector('[data-agent-id="messages_scroll"]');
     scroller.scrollTop = 0;
     scroller.dispatchEvent(new Event('scroll'));
     await new Promise((r) => setTimeout(r, 250));
@@ -5442,7 +5468,7 @@ await runCheck(
     const mark = document.querySelector('.agent-turn-mark[data-turn="12"]');
     mark?.click();
     await new Promise((r) => setTimeout(r, 1100));
-    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const scroller = document.querySelector('[data-agent-id="messages_scroll"]');
     const user = document.querySelector('[data-agent-turn="12"]');
     const offset =
       scroller && user
@@ -5532,7 +5558,7 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     await new Promise((r) => setTimeout(r, 800));
-    const scroller = document.querySelector('[data-a2ui-id="messages_scroll"]');
+    const scroller = document.querySelector('[data-agent-id="messages_scroll"]');
     const mark = document.querySelector('.agent-turn-mark[data-turn="5"]');
     mark?.click();
     await new Promise((r) => setTimeout(r, 180));
@@ -5627,7 +5653,7 @@ await runCheck(
     const isNone = (node) => Boolean(node) && getComputedStyle(node).userSelect === 'none';
     const projectTitle = document.querySelector('.agent-project-title');
     const sessionTitle = document.querySelector('.agent-session-title');
-    const headerTitle = document.querySelector('[data-a2ui-id="session_title"]');
+    const headerTitle = document.querySelector('[data-agent-id="session_title"]');
     const meta = document.querySelector('.agent-session-meta');
     body.dataset.titleselect = String(
       isNone(projectTitle) && isNone(sessionTitle) && isNone(headerTitle) && Boolean(meta) && !isNone(meta),
@@ -5652,7 +5678,7 @@ await runCheck(
       document.querySelector(
         '.agent-panel-entry-composer[data-panel-extension="deck/composer"]',
       );
-    const input = () => document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const input = () => document.querySelector('[data-agent-id="prompt_input"] textarea');
     const initPinned = () => {
       try {
         const received = JSON.parse(
@@ -5806,7 +5832,7 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     await new Promise((r) => setTimeout(r, 400));
-    const input = document.querySelector('[data-a2ui-id="prompt_input"] textarea');
+    const input = document.querySelector('[data-agent-id="prompt_input"] textarea');
     input.focus();
     input.value = 'deck 停用时仍可输入';
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -5816,7 +5842,7 @@ await runCheck(
         !document.querySelector('.agent-panel-overlay') &&
         !document.querySelector('.agent-panel-entries-composer .agent-panel-entry') &&
         input.value === 'deck 停用时仍可输入' &&
-        !document.querySelector('[data-a2ui-id="prompt_input"] textarea')?.disabled,
+        !document.querySelector('[data-agent-id="prompt_input"] textarea')?.disabled,
     );
   }, 700);`,
   { deckdisabled: 'true' },
