@@ -229,7 +229,7 @@ fn find_issue<'a>(
     scope: Option<&str>,
 ) -> Option<&'a IssueSummary> {
     let normalized = key.trim().trim_start_matches('#');
-    let (scope_prefix, bare) = match normalized.split_once('/') {
+    let (scope_prefix, bare) = match normalized.rsplit_once('/') {
         Some((left, right)) => (Some(left), right),
         None => (None, normalized),
     };

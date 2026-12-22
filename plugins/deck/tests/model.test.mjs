@@ -59,6 +59,10 @@ assert.deepEqual(promptTicketRef('/implement\n09\n\n按 /implement 技能实施�
 });
 assert.deepEqual(promptTicketRef('/triage 12 先看看'), { key: '12', effort: '' });
 assert.deepEqual(promptTicketRef('/implement #pdf-edit/09'), { key: '9', effort: 'pdf-edit' });
+assert.deepEqual(promptTicketRef('/implement #pdf-edit/zh-font-edit/4'), {
+  key: '4',
+  effort: 'pdf-edit/zh-font-edit',
+});
 assert.equal(promptTicketRef('/implement 说明里提到 09'), null);
 assert.equal(promptTicketRef('看看 09'), null);
 

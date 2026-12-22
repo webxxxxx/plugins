@@ -56,6 +56,10 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
       02-second.md
 ```
 
+- 需求目录也可以嵌套在已有需求目录下（例如 `.scratch/pdf-edit/zh-font-edit/spec.md`）；
+  扫描会跳过隐藏目录、`issues/` 与指向工作区外的符号链接/联接，嵌套目录的 effort 以相对
+  tracker 根的路径作为 slug（如 `pdf-edit/zh-font-edit`），其票的读写、评论与阻塞解析仍按
+  该目录下的 `issues/` 工作。
 - `map.md` / `spec.md` / issue 支持 YAML 风格 frontmatter：
   `id`、`title`、`status`、`type`、`labels`、`blocked_by`、`part_of`、`progress` 等；
   未知 frontmatter 字段在更新时原样保留。

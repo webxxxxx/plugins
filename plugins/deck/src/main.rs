@@ -860,6 +860,64 @@ mod tests {
     }
 
     #[test]
+    fn nested_requirement_is_in_snapshot_and_scoped_keys_resolve() {
+        let workspace = temp_workspace("nested-tools");
+        let nested = workspace.join(".scratch/pdf-edit/zh-font-edit");
+        fs::create_dir_all(nested.join("issues")).expect("nested dirs");
+        fs::write(
+            nested.join("spec.md"),
+            "# 中文文字字体路径\n\nStatus: open\n",
+        )
+        .expect("nested spec");
+        fs::write(
+            nested.join("issues/01-first.md"),
+            "---\ntitle: 嵌套票\nstatus: open\n---\n\n# 嵌套票\n",
+        )
+        .expect("nested issue");
+        let data_dir = temp_workspace("nested-tools-data");
+        let mut config = Config::default();
+        config.workspace = Some(workspace.clone());
+        let mut deck = Deck::new(config).with_paths(None, Some(&data_dir));
+
+        let snapshot = call_json(&mut deck, SNAPSHOT, &json!({}));
+        let nested_effort = snapshot["efforts"]
+            .as_array()
+            .expect("efforts")
+            .iter()
+            .find(|effort| effort["slug"] == "pdf-edit/zh-font-edit")
+            .expect("nested effort in snapshot");
+        assert_eq!(nested_effort["spec"]["title"], "中文文字字体路径");
+
+        let map = call_json(
+            &mut deck,
+            MAP_TICKETS,
+            &json!({"effort": "pdf-edit/zh-font-edit"}),
+        );
+        assert_eq!(map["title"], "中文文字字体路径");
+        assert_eq!(
+            map["tickets"][0]["id"],
+            ".scratch/pdf-edit/zh-font-edit/issues/01-first.md"
+        );
+
+        let got = call_json(
+            &mut deck,
+            ISSUE_GET,
+            &json!({"key": "pdf-edit/zh-font-edit/1"}),
+        );
+        assert_eq!(got["status"], "ok");
+        assert_eq!(got["data"]["title"], "嵌套票");
+        let reported = call_json(
+            &mut deck,
+            ISSUE_REPORT,
+            &json!({"key": "pdf-edit/zh-font-edit/1", "sessionId": "s1"}),
+        );
+        assert_eq!(reported["status"], "ok");
+
+        let _ = fs::remove_dir_all(workspace);
+        let _ = fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
     fn preferences_are_shared_through_plugin_data() {
         let data_dir = temp_workspace("preferences-data");
         let mut deck = Deck::new(Config::default()).with_paths(None, Some(&data_dir));
