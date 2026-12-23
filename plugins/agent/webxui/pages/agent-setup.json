@@ -1,0 +1,96 @@
+{
+  "surfaceId": "agent-setup",
+  "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+  "dataModel": {
+    "projects": [],
+    "preferenceNote": "",
+    "ready": false
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "gap": 12,
+      "children": [
+        "heading",
+        "projectsCard",
+        "preferenceCard",
+        "refresh"
+      ]
+    },
+    {
+      "id": "heading",
+      "component": "Text",
+      "text": "Agent 设置"
+    },
+    {
+      "id": "projectsCard",
+      "component": "Card",
+      "child": "projectsBody"
+    },
+    {
+      "id": "projectsBody",
+      "component": "Column",
+      "gap": 8,
+      "children": [
+        "projectsTitle",
+        "projectsHint"
+      ]
+    },
+    {
+      "id": "projectsTitle",
+      "component": "Text",
+      "text": "项目"
+    },
+    {
+      "id": "projectsHint",
+      "component": "Text",
+      "text": "在 Agent 会话中打开项目后，可在这里快速进入。",
+      "variant": "caption"
+    },
+    {
+      "id": "preferenceCard",
+      "component": "Card",
+      "child": "preferenceBody"
+    },
+    {
+      "id": "preferenceBody",
+      "component": "Column",
+      "gap": 8,
+      "children": [
+        "preferenceTitle",
+        "preferenceField"
+      ]
+    },
+    {
+      "id": "preferenceTitle",
+      "component": "Text",
+      "text": "偏好"
+    },
+    {
+      "id": "preferenceField",
+      "component": "TextField",
+      "label": "备注",
+      "value": {
+        "path": "/preferenceNote"
+      },
+      "placeholder": "可选"
+    },
+    {
+      "id": "refresh",
+      "component": "Button",
+      "variant": "primary",
+      "action": {
+        "event": {
+          "name": "projectsRefresh"
+        }
+      },
+      "child": "refreshLabel"
+    },
+    {
+      "id": "refreshLabel",
+      "component": "Text",
+      "text": "刷新项目"
+    }
+  ]
+}
