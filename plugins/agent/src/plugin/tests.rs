@@ -4591,6 +4591,44 @@
     }
 
     #[test]
+    fn catalog_revision_advances_across_mutations() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_id = state["session_id"].as_str().expect("session id").to_string();
+        let initial = call_json(&mut plugin, "sessions_list", &json!({}));
+        let revision = initial["revision"].as_u64().expect("revision");
+        call_json(&mut plugin, "project_create", &json!({"name": "proj-revision"}));
+        let projects = call_json(&mut plugin, "projects_list", &json!({}));
+        let after_project = projects["revision"].as_u64().expect("project revision");
+        assert!(after_project > revision);
+        call_json(&mut plugin, "session_new", &json!({"project": "proj-revision"}));
+        let after_new = call_json(&mut plugin, "sessions_list", &json!({}));
+        let after_new_revision = after_new["revision"].as_u64().expect("new revision");
+        assert!(after_new_revision > after_project);
+        call_json(
+            &mut plugin,
+            "session_rename",
+            &json!({"session_id": session_id, "title": "改个名字"}),
+        );
+        let after_rename = call_json(&mut plugin, "sessions_list", &json!({}));
+        let rename_revision = after_rename["revision"].as_u64().expect("rename revision");
+        assert!(rename_revision > after_new_revision);
+        call_json(
+            &mut plugin,
+            "session_pin",
+            &json!({"session_id": session_id, "pinned": true}),
+        );
+        let after_pin = call_json(&mut plugin, "sessions_list", &json!({}));
+        assert!(after_pin["revision"].as_u64().expect("pin revision") > rename_revision);
+    }
+
+    #[test]
     fn catalog_persists_snapshot_and_recovers_after_interrupted_change() {
         let temp = tempfile::tempdir().expect("tempdir");
         let config = Config {

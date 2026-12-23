@@ -163,6 +163,7 @@ impl AgentPlugin {
             let mut value = self.projects_json().await?;
             if let Some(object) = value.as_object_mut() {
                 object.insert("ok".to_string(), json!(true));
+                object.insert("revision".to_string(), json!(self.catalog.revision()));
             }
             Ok(value.to_string())
         })
@@ -410,6 +411,7 @@ impl AgentPlugin {
             self.catalog.upsert(&updated);
         }
         self.catalog.persist();
+        self.catalog.emit_event("sessions_moved", None);
         Ok(())
     }
 

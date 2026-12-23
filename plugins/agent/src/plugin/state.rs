@@ -177,6 +177,7 @@ impl AgentPlugin {
         if let Err(error) = write_text_atomic(&self.active_path(), &id.to_string()) {
             log_warn!("写入活动会话失败：{error}");
         }
+        self.notify_catalog_change("session_switched", Some(id));
     }
 
 
