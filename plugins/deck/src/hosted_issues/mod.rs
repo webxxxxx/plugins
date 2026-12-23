@@ -836,12 +836,22 @@ impl TrackerBackend for HostedIssuesBackend {
         if page == 0 {
             return Err("page 必须是正整数".to_string());
         }
-        let result = self.api.list_issues_page(page, ISSUE_PAGE_SIZE)?;
-        let mut snapshot = self.build_model(result.issues).snapshot;
+        let all = self.api.list_issues_page(page, ISSUE_PAGE_SIZE)?;
+        let open = self.api.list_open_issues_page(page, ISSUE_PAGE_SIZE)?;
+        // 远端默认按更新时间倒序，旧但未关闭的票可能排在很多已完成票之后。
+        // 每页额外并入同一页序的未关闭票，保证「可接」不会被历史已完成票淹没。
+        let mut seen = HashSet::new();
+        let mut issues = Vec::new();
+        for issue in open.issues.into_iter().chain(all.issues.into_iter()) {
+            if seen.insert(issue.key.to_ascii_lowercase()) {
+                issues.push(issue);
+            }
+        }
+        let mut snapshot = self.build_model(issues).snapshot;
         snapshot.pagination = Some(SnapshotPagination {
             page,
             page_size: ISSUE_PAGE_SIZE,
-            has_more: result.has_more,
+            has_more: all.has_more,
         });
         Ok(snapshot)
     }
