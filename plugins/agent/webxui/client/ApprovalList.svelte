@@ -1,9 +1,11 @@
 <script lang="ts">
   interface Approval {
     readonly tool_call_id?: unknown;
+    readonly tool_name?: unknown;
     readonly tool?: unknown;
     readonly prompt?: unknown;
     readonly description?: unknown;
+    readonly arguments?: unknown;
   }
 
   let {
@@ -21,8 +23,8 @@
 <section class="agent-approvals" aria-label="待审批">
   {#each Array.isArray(approvals) ? approvals : [] as approval (String(approval.tool_call_id ?? ""))}
     <article class="agent-approval" data-approval-id={String(approval.tool_call_id ?? "")}>
-      <strong>{String(approval.tool ?? approval.tool_call_id ?? "tool")}</strong>
-      <p>{String(approval.description ?? approval.prompt ?? "")}</p>
+      <strong>{String(approval.tool ?? approval.tool_name ?? approval.tool_call_id ?? "tool")}</strong>
+      <p>{String(approval.description ?? approval.prompt ?? (approval.arguments === undefined ? "" : JSON.stringify(approval.arguments)))}</p>
       <div class="agent-approval-actions">
         <button
           type="button"
