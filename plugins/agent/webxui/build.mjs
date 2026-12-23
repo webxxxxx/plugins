@@ -103,6 +103,14 @@ await build({
         replacement: join(webxuiRoot, "src/sdk/host.ts"),
       },
       {
+        find: "@webxxxxx/webxui/host-light",
+        replacement: join(webxuiRoot, "src/sdk/host-light.ts"),
+      },
+      {
+        find: /^@webxxxxx\/webxui\/adapter\/(.+)$/,
+        replacement: join(webxuiRoot, "src/runtime/components/$1"),
+      },
+      {
         find: "@webxxxxx/webxui/runtime",
         replacement: join(webxuiRoot, "src/sdk/runtime.ts"),
       },

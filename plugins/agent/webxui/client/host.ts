@@ -2,7 +2,9 @@
 import "@webxxxxx/webxui/styles/tokens.css";
 import "./agent-app.css";
 import { createCapabilityRuntime, parseAppManifest } from "@webxxxxx/webxui/app";
-import { createWebAppRuntime } from "@webxxxxx/webxui/host";
+import { createWebAppRuntimeWithAdapters } from "@webxxxxx/webxui/host-light";
+import ColumnAdapter from "@webxxxxx/webxui/adapter/ColumnAdapter.svelte";
+import RowAdapter from "@webxxxxx/webxui/adapter/RowAdapter.svelte";
 import { pluginUI } from "../../package/payload/web/plugin-ui.mjs";
 import { registerCompletionProvider } from "./conversation/completion";
 import {
@@ -163,9 +165,10 @@ export async function bootAgentApp(options: {
   const unsubscribeExtensionChanges = extensionBridge.subscribe(() => {
     refreshMarkdownEnhancers();
   });
-  const runtime = await createWebAppRuntime({
+  const runtime = await createWebAppRuntimeWithAdapters({
     build: build as never,
     catalog: catalog as never,
+    builtinAdapters: { Row: RowAdapter, Column: ColumnAdapter },
     effects: effects as never,
     resolveUrl: (path) => new URL(path, base).href,
     loadDocument: async (url: string) => {

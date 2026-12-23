@@ -36,7 +36,8 @@
 - 集成测试 catalog 去重：`plugins/agent/webxui/catalog-spec.json` 为 build.mjs 与 webxui 集成测试共享的组件 catalog 源；`tests/agent-web-app.test.ts` 增加 payload `catalog.json`、`webxui-app-build.json.manifest` 与源清单/模块文件存在性的新鲜度断言。
 - `client/theme.mjs` + `agent-app.css` + `build.mjs`：主题初始化（读取系统偏好或 localStorage）、头部亮/暗切换、WebXUI tokens CSS 链接注入（host CSS 随 index.html 加载）。
 - `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。
-- `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（22 项）；`tests/extensions-bridge.test.mjs`、`content.test.mjs`、`extensions.test.mjs`、`interaction-store.test.mjs`、`panel-bridge.test.mjs` 覆盖扩展桥与协议。
+- host 按 catalog 注入内置适配器（#163）：host 改用 `@webxxxxx/webxui/host-light` 的 `createWebAppRuntimeWithAdapters`，只注入 catalog 使用的 `Row`/`Column` 适配组件；Vite alias 直接解析 `src/runtime/components/*Adapter.svelte`，未使用的内置 adapter chunk 不再产出。payload 从约 1.5MB/215 文件降到约 516KB/43 文件（预算上限 700KB/60 文件，由 `tests/agent-payload.test.mjs` 校验）；webxui 集成测试同时覆盖轻量注入入口与默认入口。
+- `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（22 项）；`tests/agent-payload.test.mjs` 校验 payload 预算与内置适配器裁剪；`tests/extensions-bridge.test.mjs`、`content.test.mjs`、`extensions.test.mjs`、`interaction-store.test.mjs`、`panel-bridge.test.mjs` 覆盖扩展桥与协议。
 - 跨仓测试（webxui 仓）：
   - `tests/agent-web-app.test.ts`：构建并加载 app，state/发送/流式/审批集成，并校验 payload catalog/manifest 新鲜度；
   - `tests/agent-web-app-browser-*.test.ts`（core/runtime/settings/extensions 四个文件）+ `tests/helpers/agent-web-app-*.ts`：fake `/rpc`+SSE Chromium 冒烟（侧栏/头部、项目树与工作区选择、主题初始化/切换、输入工具栏、子会话标签与历史轮次导航、跨轮队列与插话、斜杠命令、取消事件顺序与队列隔离、附件缩略图/大图与文件预览下载定位、上下文用量、推理/工具折叠、后台任务、长会话分页与 2000 条虚拟滚动、移动端布局、新建/切换会话、重开恢复、发送/流式、审批、取消、settings 偏好/预设/MCP/扩展/项目管理、设置表单失败草稿保留、扩展桥 mermaid/公式/question/外部扩展/panel 热更新）；
@@ -44,5 +45,4 @@
 - `sync-conversation-kit.mjs`：从 `WEBXUI_ROOT/src/kit/conversation` 同步 vendored 快照；`node plugins/agent/webxui/sync-conversation-kit.mjs --check` 作为一致性门。
 
 已拆分的后续工作：
-- App runtime host 按 catalog 注入内置适配器、避免打包未使用的 adapter chunk：[webxui#163](https://github.com/webxxxxx/webxui/issues/163)。
 - panel summary/pin 常驻胶囊与内容扩展 turn 增强挂载：[plugins#113](https://github.com/webxxxxx/plugins/issues/113)。

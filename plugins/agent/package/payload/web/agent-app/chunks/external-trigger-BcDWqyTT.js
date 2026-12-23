@@ -1,1 +1,0 @@
-function e(e,t){if(!(e instanceof Element))return!1;let n=e;for(;n!==null;){if(n.getAttribute(`data-a2ui-id`)===t)return!0;n=n.parentElement}return!1}function t(t,n,r=()=>!0){let i=i=>{r()&&e(i.target,t)&&n()};return document.addEventListener(`click`,i,!0),()=>document.removeEventListener(`click`,i,!0)}export{t};

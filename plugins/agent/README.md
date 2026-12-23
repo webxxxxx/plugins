@@ -206,7 +206,7 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/call \
 
 ## 本地验证
 
-插件单测：`cargo test --bin agent`（配置解析/路径、事件 JSON 映射、会话列表/切换/重命名/归档/重启恢复、显式技能隐藏正文注入、轮次摘要与 20/10 分页、扩展清单/状态机/启用持久化/模型语法预算、交互响应校验/过期/fork/rewind/裁剪，以及用本地 OpenAI SSE mock 跑通 `state` → `chat` → `write_file` 工具 → 完整 transcript 的闭环）；内容扩展运行时测试：`node tests/content.test.mjs`；扩展桥加载/卸载测试：`node tests/extensions-bridge.test.mjs`；扩展客户端/上下文测试：`node tests/extensions.test.mjs`；交互状态持久化测试：`node tests/interaction-store.test.mjs`；面板消息桥纯协议测试：`node tests/panel-bridge.test.mjs`；controller 回归：`node tests/webxui-app-controller.test.mjs`。
+插件单测：`cargo test --bin agent`（配置解析/路径、事件 JSON 映射、会话列表/切换/重命名/归档/重启恢复、显式技能隐藏正文注入、轮次摘要与 20/10 分页、扩展清单/状态机/启用持久化/模型语法预算、交互响应校验/过期/fork/rewind/裁剪，以及用本地 OpenAI SSE mock 跑通 `state` → `chat` → `write_file` 工具 → 完整 transcript 的闭环）；内容扩展运行时测试：`node tests/content.test.mjs`；扩展桥加载/卸载测试：`node tests/extensions-bridge.test.mjs`；payload 预算与内置适配器裁剪测试：`node tests/agent-payload.test.mjs`；扩展客户端/上下文测试：`node tests/extensions.test.mjs`；交互状态持久化测试：`node tests/interaction-store.test.mjs`；面板消息桥纯协议测试：`node tests/panel-bridge.test.mjs`；controller 回归：`node tests/webxui-app-controller.test.mjs`。
 
 端到端闭环可在仓库外准备一个本地 OpenAI SSE mock，在 `openai` core 配置 provider 与默认模型、设置 `auto_approve` 后调用：`agent.chat` 启动回合 → `agent.state` 读取完整消息 → 检查工作区文件；`auto_approve=false` 时在 SSE `approval_request` 之后调用 `agent.approve`。当前实现用该方式在本机 svcd 上验证过纯文本回合、工具写入回合与人工审批回合。
 
