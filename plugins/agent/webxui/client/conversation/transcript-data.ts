@@ -1,3 +1,8 @@
+export interface TranscriptToolCallView {
+  readonly name: string;
+  readonly arguments: string;
+}
+
 export interface TranscriptAttachmentView {
   readonly name: string;
   readonly path: string;
@@ -12,6 +17,8 @@ export interface TranscriptMessageView {
   readonly content: string;
   readonly status: "complete" | "streaming" | "error";
   readonly turn?: number;
+  readonly reasoning?: string;
+  readonly toolCalls?: readonly TranscriptToolCallView[];
   readonly attachments?: readonly TranscriptAttachmentView[];
 }
 
@@ -22,6 +29,9 @@ export interface TranscriptMessageInput {
   readonly text?: unknown;
   readonly status?: unknown;
   readonly turn?: unknown;
+  readonly reasoning?: unknown;
+  readonly toolCalls?: unknown;
+  readonly tool_calls?: unknown;
   readonly attachments?: unknown;
 }
 
@@ -52,6 +62,30 @@ export function normalizeTranscriptMessages(
         ? message.status
         : "complete";
     const turnValue = Number(message.turn);
+    let reasoning = "";
+    if (Array.isArray(message.reasoning)) {
+      reasoning = message.reasoning.map((item) => text(item)).join("\n").trim();
+    } else if (typeof message.reasoning === "string") {
+      reasoning = message.reasoning.trim();
+    }
+    const rawToolCalls = Array.isArray(message.toolCalls)
+      ? message.toolCalls
+      : Array.isArray(message.tool_calls)
+        ? message.tool_calls
+        : [];
+    const toolCalls = rawToolCalls.flatMap((raw) => {
+      if (raw === null || typeof raw !== "object") return [];
+      const item = raw as Record<string, unknown>;
+      const name = text(item.name);
+      if (name === "") return [];
+      const args = item.arguments;
+      return [
+        {
+          name,
+          arguments: typeof args === "string" ? args : args === undefined || args === null ? "" : JSON.stringify(args),
+        },
+      ];
+    });
     const attachments = Array.isArray(message.attachments)
       ? message.attachments.flatMap((raw) => {
           if (raw === null || typeof raw !== "object") return [];
@@ -75,6 +109,8 @@ export function normalizeTranscriptMessages(
       content,
       status,
       ...(Number.isFinite(turnValue) && turnValue >= 1 ? { turn: Math.floor(turnValue) } : {}),
+      ...(reasoning === "" ? {} : { reasoning }),
+      ...(toolCalls.length === 0 ? {} : { toolCalls }),
       ...(attachments.length > 0 ? { attachments } : {}),
     };
   });

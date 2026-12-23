@@ -313,6 +313,28 @@
                 aria-label={`复制消息 ${row.id}`}
               >复制</button>
             </div>
+            {#if message.reasoning !== undefined && message.reasoning.trim() !== ""}
+              <details class="wx-transcript-process">
+                <summary>思考过程</summary>
+                <Markdown
+                  content={message.reasoning}
+                  messageId={message.id}
+                  onCopy={(text) => handleCopy(text, message.id)}
+                  onDownload={(text, filename) => handleDownload(text, filename, message.id)}
+                />
+              </details>
+            {/if}
+            {#if message.toolCalls !== undefined && message.toolCalls.length > 0}
+              <details class="wx-transcript-process">
+                <summary>工具调用（{message.toolCalls.length}）</summary>
+                {#each message.toolCalls as call, index (`${call.name}-${index}`)}
+                  <div class="wx-transcript-tool">
+                    <strong>{call.name}</strong>
+                    {#if call.arguments !== ""}<pre>{call.arguments}</pre>{/if}
+                  </div>
+                {/each}
+              </details>
+            {/if}
             <Markdown
               content={message.content}
               messageId={message.id}
@@ -372,6 +394,10 @@
     border: 0; background: transparent; color: var(--wx-color-primary, #2563eb); cursor: pointer;
   }
   .wx-transcript-message { padding: 10px 12px; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
+  .wx-transcript-process { margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--wx-color-border, #e5e7eb); }
+  .wx-transcript-process summary { cursor: pointer; color: var(--wx-color-muted, #64748b); font-size: var(--wx-font-size-xs, 12px); }
+  .wx-transcript-tool { margin-top: 4px; font-size: var(--wx-font-size-xs, 12px); }
+  .wx-transcript-tool pre { margin: 2px 0; white-space: pre-wrap; word-break: break-word; }
   .wx-transcript-attachments { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
   .wx-transcript-attachment { border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; padding: 2px 6px; background: var(--wx-color-surface, #fff); color: var(--wx-color-primary, #2563eb); cursor: pointer; font-size: var(--wx-font-size-xs, 12px); }
   .wx-transcript-message.is-error { border-left: 3px solid var(--wx-color-danger, #b91c1c); }

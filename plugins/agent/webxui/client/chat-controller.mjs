@@ -15,24 +15,36 @@ function textOf(value) {
   return typeof value === "string" ? value : value === null || value === undefined ? "" : String(value);
 }
 
-function messageText(message) {
-  if (message === null || typeof message !== "object") return textOf(message);
-  const parts = [];
-  if (Array.isArray(message.reasoning) && message.reasoning.length > 0) {
-    parts.push(`> 思考\n\n${message.reasoning.join("\n")}`);
+function messageParts(message) {
+  if (message === null || typeof message !== "object") {
+    return { content: textOf(message), reasoning: "", toolCalls: [] };
   }
-  if (typeof message.content === "string" && message.content !== "") parts.push(message.content);
-  if (Array.isArray(message.tool_calls)) {
-    for (const call of message.tool_calls) {
-      if (call === null || typeof call !== "object") continue;
-      const args = typeof call.arguments === "string" ? call.arguments : JSON.stringify(call.arguments ?? {});
-      parts.push(`\`\`\`tool\n${textOf(call.name)} ${args}\n\`\`\``);
-    }
-  }
-  if (parts.length === 0 && message.tool_call_id !== undefined) {
-    parts.push(textOf(message.content ?? "[tool result]"));
-  }
-  return parts.join("\n\n");
+  const content =
+    typeof message.content === "string"
+      ? message.content
+      : message.tool_call_id !== undefined
+        ? textOf(message.content ?? "[tool result]")
+        : "";
+  const reasoning = Array.isArray(message.reasoning)
+    ? message.reasoning.map(textOf).join("\n")
+    : textOf(message.reasoning);
+  const toolCalls = Array.isArray(message.tool_calls)
+    ? message.tool_calls.flatMap((call) => {
+        if (call === null || typeof call !== "object") return [];
+        const name = textOf(call.name);
+        if (name === "") return [];
+        return [
+          {
+            name,
+            arguments:
+              typeof call.arguments === "string"
+                ? call.arguments
+                : JSON.stringify(call.arguments ?? {}),
+          },
+        ];
+      })
+    : [];
+  return { content, reasoning, toolCalls };
 }
 
 function transcriptAttachments(value) {
@@ -68,11 +80,14 @@ function toTranscriptMessages(messages, offset = 0, userTurnsBefore = 0, userAtt
         Array.isArray(userAttachments) ? userAttachments[turn - 1] : undefined,
       );
     }
+    const parts = messageParts(record);
     return {
       id,
       role,
-      content: messageText(record),
+      content: parts.content,
       ...(turn > 0 ? { turn } : {}),
+      ...(parts.reasoning === "" ? {} : { reasoning: parts.reasoning }),
+      ...(parts.toolCalls.length === 0 ? {} : { toolCalls: parts.toolCalls }),
       ...(attachments.length > 0 ? { attachments } : {}),
     };
   });
@@ -109,6 +124,7 @@ export async function createChatController(context) {
   let streamingId = null;
   let streamingReasoning = "";
   let streamingText = "";
+  let streamingTools = [];
   let streamSeq = 0;
   let refreshVersion = 0;
   let sessionId = "";
@@ -330,13 +346,6 @@ export async function createChatController(context) {
     return loadSettings();
   }
 
-  function combinedStreamingContent() {
-    const parts = [];
-    if (streamingReasoning !== "") parts.push(`> 思考\n\n${streamingReasoning}`);
-    if (streamingText !== "") parts.push(streamingText);
-    return parts.join("\n\n");
-  }
-
   function appendLocalMessage(role, content, status) {
     const id = `local-${role}-${++streamSeq}`;
     messages = [...messages, { id, role, content, ...(status === undefined ? {} : { status }) }];
@@ -344,19 +353,26 @@ export async function createChatController(context) {
       streamingId = id;
       streamingReasoning = "";
       streamingText = "";
+      streamingTools = [];
     }
     publish();
     return id;
   }
 
-  function updateStreaming(content) {
+  function updateStreaming() {
     if (streamingId === null) {
-      appendLocalMessage("assistant", content, "streaming");
+      appendLocalMessage("assistant", streamingText, "streaming");
       return;
     }
-    messages = messages.map((message) =>
-      message.id === streamingId ? { ...message, content } : message,
-    );
+    messages = messages.map((message) => {
+      if (message.id !== streamingId) return message;
+      return {
+        ...message,
+        content: streamingText,
+        ...(streamingReasoning === "" ? {} : { reasoning: streamingReasoning }),
+        ...(streamingTools.length === 0 ? {} : { toolCalls: streamingTools }),
+      };
+    });
     publish();
   }
 
@@ -370,6 +386,7 @@ export async function createChatController(context) {
     streamingId = null;
     streamingReasoning = "";
     streamingText = "";
+    streamingTools = [];
     publish();
   }
 
@@ -383,6 +400,7 @@ export async function createChatController(context) {
     streamingId = null;
     streamingReasoning = "";
     streamingText = "";
+    streamingTools = [];
   }
 
   function drainQueue() {
@@ -413,6 +431,7 @@ export async function createChatController(context) {
         streamingId = null;
         streamingReasoning = "";
         streamingText = "";
+        streamingTools = [];
       }
       publish();
       return;
@@ -441,6 +460,7 @@ export async function createChatController(context) {
       streamingId = null;
       streamingReasoning = "";
       streamingText = "";
+      streamingTools = [];
       publish();
       void refresh().catch(reportError);
       drainQueue();
@@ -452,20 +472,29 @@ export async function createChatController(context) {
       if (inner.type === "text_delta") {
         if (streamingId === null) appendLocalMessage("assistant", "", "streaming");
         streamingText += textOf(inner.delta);
-        updateStreaming(combinedStreamingContent());
+        updateStreaming();
         return;
       }
       if (inner.type === "reasoning_delta") {
         if (streamingId === null) appendLocalMessage("assistant", "", "streaming");
         streamingReasoning += textOf(inner.delta);
-        updateStreaming(combinedStreamingContent());
+        updateStreaming();
+        return;
+      }
+      if (inner.type === "tool_call_finished") {
+        if (streamingId === null) appendLocalMessage("assistant", "", "streaming");
+        const name = textOf(inner.name ?? inner.tool_name) || "tool";
+        const args =
+          typeof inner.arguments === "string"
+            ? inner.arguments
+            : JSON.stringify(inner.arguments ?? {});
+        streamingTools = [...streamingTools, { name, arguments: args }];
+        updateStreaming();
         return;
       }
       if (inner.type === "tool_call_started" || inner.type === "tool_call_completed") {
         if (streamingId === null) appendLocalMessage("assistant", "", "streaming");
-        const label = textOf(inner.tool_name ?? inner.name) || "tool";
-        streamingText += `${streamingText === "" ? "" : "\n\n"}> 工具：${label}`;
-        updateStreaming(combinedStreamingContent());
+        updateStreaming();
         return;
       }
       if (inner.type === "turn_done" || inner.type === "cancelled") {
@@ -485,6 +514,7 @@ export async function createChatController(context) {
         streamingId = null;
         streamingReasoning = "";
         streamingText = "";
+        streamingTools = [];
         publish();
         void refresh().catch(reportError);
         drainQueue();

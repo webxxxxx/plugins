@@ -166,12 +166,14 @@ test("message.send：上传附件 + chat，流式 delta/tool/turn_done 更新 vi
   effects.emit({
     type: "agent_event",
     session_id: "s1",
-    event: { type: "tool_call_completed", tool_name: "read_file" },
+    event: { type: "tool_call_finished", name: "read_file", arguments: '{"path":"a.txt"}' },
   });
-  assert.ok(viewModel.values.messages.at(-1).content.includes("流式"));
-  assert.ok(viewModel.values.messages.at(-1).content.includes("思考"));
-  assert.ok(viewModel.values.messages.at(-1).content.includes("先读文件"));
-  assert.ok(viewModel.values.messages.at(-1).content.includes("工具：read_file"));
+  const streamingMessage = viewModel.values.messages.at(-1);
+  assert.equal(streamingMessage.content, "流式");
+  assert.equal(streamingMessage.reasoning, "先读文件");
+  assert.deepEqual(streamingMessage.toolCalls, [
+    { name: "read_file", arguments: '{"path":"a.txt"}' },
+  ]);
   effects.emit({
     type: "agent_event",
     session_id: "s1",
