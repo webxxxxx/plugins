@@ -55,6 +55,22 @@ impl Config {
         }
     }
 
+    /// 服务运行时的活动配置路径：宿主有显式给 `SVCD_CONFIG` 就用它，
+    /// 否则回退到插件安装目录下的 `config`。`SVCD_CONFIG` 只在配置校验时
+    /// 保证存在，正常服务进程必须能从插件目录读到用户编辑过的活动副本。
+    pub fn runtime_path(config_path: Option<&Path>, plugin_dir: Option<&Path>) -> Option<PathBuf> {
+        config_path
+            .map(Path::to_path_buf)
+            .or_else(|| plugin_dir.map(|dir| dir.join("config")))
+    }
+
+    pub fn load_runtime(
+        config_path: Option<&Path>,
+        plugin_dir: Option<&Path>,
+    ) -> Result<Self, String> {
+        Self::load(Self::runtime_path(config_path, plugin_dir).as_deref())
+    }
+
     pub fn check(path: &Path) -> Result<Self, String> {
         let text =
             fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -235,6 +251,32 @@ mod tests {
         assert!(Config::parse(r#"{"backend":"GitHub"}"#, Path::new("c")).is_err());
         assert!(Config::parse(r#"{"read_only":"yes"}"#, Path::new("c")).is_err());
         assert!(Config::parse(r#"{"issues_api_base":"ftp://example"}"#, Path::new("c")).is_err());
+    }
+
+    #[test]
+    fn runtime_config_falls_back_to_plugin_dir_config() {
+        let dir = std::env::temp_dir().join(format!(
+            "deck-config-runtime-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).expect("temp dir");
+        fs::write(dir.join("config"), r#"{"github_token":"gh-runtime"}"#).expect("write config");
+        let config = Config::load_runtime(None, Some(&dir)).expect("runtime config");
+        assert_eq!(config.github_token.as_deref(), Some("gh-runtime"));
+
+        let explicit = dir.join("explicit.json");
+        fs::write(&explicit, r#"{"github_token":"gh-explicit"}"#).expect("write explicit");
+        let config = Config::load_runtime(Some(&explicit), Some(&dir)).expect("explicit config");
+        assert_eq!(config.github_token.as_deref(), Some("gh-explicit"));
+        assert!(Config::load_runtime(None, None)
+            .expect("default")
+            .github_token
+            .is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
