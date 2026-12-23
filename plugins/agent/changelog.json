@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.109",
+      "date": "2026-12-24",
+      "changes": [
+        "修复 Agent 首页白屏：svcd 以插件 UI token 根目录作为页面 base，嵌套在 agent-app/ 下的 AOT 页面资源改为带 agent-app/ 前缀；capabilities.json 改从页面资源目录加载。"
+      ]
+    },
+    {
       "version": "0.41.108",
       "date": "2026-12-24",
       "changes": [

@@ -38,6 +38,11 @@ assert.ok(totalBytes <= 700 * 1024, `payload 体积超出预算：${totalBytes}`
 assert.ok(names.includes('index.html'));
 assert.ok(names.includes('agent-chat.html'));
 assert.ok(names.includes('agent-setup.html'));
+for (const page of ['index.html', 'agent-chat.html', 'agent-setup.html']) {
+  const html = await readFile(join(root, page), 'utf8');
+  assert.match(html, /(?:src|href)="\.\/agent-app\/assets\//, `${page} 资源未带 agent-app/ 前缀`);
+  assert.doesNotMatch(html, /(?:src|href)="\.\/(?:assets|svcd)\//, `${page} 资源相对路径会落在 token 根目录`);
+}
 assert.ok(names.includes('capabilities.json'));
 assert.ok(names.includes('manifest.json'), '缺少 Agent UI Pack manifest');
 assert.ok(names.includes('entry.ts'), '缺少 Agent UI Pack entry');
