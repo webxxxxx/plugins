@@ -151,9 +151,11 @@ export async function createChatController(context) {
 
   function settleStreaming() {
     if (streamingId === null) return;
-    messages = messages.map((message) =>
-      message.id === streamingId ? { ...message, status: undefined } : message,
-    );
+    messages = messages.map((message) => {
+      if (message.id !== streamingId) return message;
+      const { status: _status, ...rest } = message;
+      return rest;
+    });
     streamingId = null;
     publish();
   }
@@ -184,11 +186,15 @@ export async function createChatController(context) {
         running = false;
         const last = messages.at(-1);
         if (last?.role === "assistant") {
-          messages = messages.map((message) =>
-            message.id === last.id
-              ? { ...message, content: message.content === "" ? textOf(inner.message?.content ?? "") : message.content, status: undefined }
-              : message,
-          );
+          messages = messages.map((message) => {
+            if (message.id !== last.id) return message;
+            const { status: _status, ...rest } = message;
+            return {
+              ...rest,
+              content:
+                rest.content === "" ? textOf(inner.message?.content ?? "") : rest.content,
+            };
+          });
         }
         streamingId = null;
         publish();
