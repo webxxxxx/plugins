@@ -5,17 +5,42 @@ pub(super) fn is_project_dir(path: &Path) -> bool {
     path.is_dir() && path.join(".scratch").is_dir()
 }
 
-/// 项目目录除 `.scratch` 外是否还有其它文件或目录。
+/// Deck 把远端 Issues 的页与详情缓存写到工作区 `.deck-cache/`；删除项目时一并清理。
+const DECK_CACHE_DIR: &str = ".deck-cache";
+
+/// 项目目录除 `.scratch` 与 `.deck-cache` 外是否还有其它文件或目录。
 fn project_has_other_entries(path: &Path) -> Result<bool, String> {
     let entries = std::fs::read_dir(path)
         .map_err(|error| format!("读取项目目录失败 {}：{error}", path.display()))?;
     for entry in entries {
         let entry = entry.map_err(|error| format!("读取项目目录失败 {}：{error}", path.display()))?;
-        if entry.file_name() != ".scratch" {
+        let name = entry.file_name();
+        if name != ".scratch" && name != DECK_CACHE_DIR {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// 删除 `.deck-cache` 目录或同名文件；不存在时视为成功。
+fn remove_deck_cache(path: &Path) -> Result<(), String> {
+    let cache = path.join(DECK_CACHE_DIR);
+    let metadata = match std::fs::symlink_metadata(&cache) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(format!(
+                "读取项目 .deck-cache 目录失败 {}：{error}",
+                cache.display()
+            ))
+        }
+    };
+    let result = if metadata.is_dir() {
+        std::fs::remove_dir_all(&cache)
+    } else {
+        std::fs::remove_file(&cache)
+    };
+    result.map_err(|error| format!("删除项目 .deck-cache 目录失败 {}：{error}", cache.display()))
 }
 
 /// 确保目录包含 `.scratch` 项目标记；返回本次是否新建。
@@ -648,6 +673,7 @@ impl AgentPlugin {
                 std::fs::remove_dir_all(&marker).map_err(|error| {
                     format!("删除项目 .scratch 目录失败 {}：{error}", marker.display())
                 })?;
+                remove_deck_cache(&path)?;
             } else {
                 std::fs::remove_dir_all(&path)
                     .map_err(|error| format!("删除项目目录失败：{error}"))?;

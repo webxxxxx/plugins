@@ -26,6 +26,12 @@ fn project_delete_preserves_project_files_and_removes_scratch() {
     std::fs::write(&data_file, "keep me").expect("project data file");
     let marker_file = project_path.join(".scratch").join("notes.md");
     std::fs::write(&marker_file, "scratch data").expect("scratch data file");
+    let cache_file = project_path
+        .join(".deck-cache")
+        .join("hosted-issues")
+        .join("page.json");
+    std::fs::create_dir_all(cache_file.parent().expect("cache parent")).expect("cache dir");
+    std::fs::write(&cache_file, "{}").expect("cache file");
     let session = call_json(
         &mut plugin,
         "session_new",
@@ -41,6 +47,7 @@ fn project_delete_preserves_project_files_and_removes_scratch() {
     assert_eq!(deleted["deleted"], true);
     assert!(data_file.is_file());
     assert!(!project_path.join(".scratch").exists());
+    assert!(!project_path.join(".deck-cache").exists());
     let projects = call_json(&mut plugin, "projects_list", &json!({}));
     assert!(projects["projects"]
         .as_array()
@@ -70,6 +77,12 @@ fn project_delete_removes_empty_project_with_sessions() {
             .as_str()
             .expect("project path"),
     );
+    let cache_file = project_path
+        .join(".deck-cache")
+        .join("hosted-issues")
+        .join("page.json");
+    std::fs::create_dir_all(cache_file.parent().expect("cache parent")).expect("cache dir");
+    std::fs::write(&cache_file, "{}").expect("cache file");
     let session = call_json(
         &mut plugin,
         "session_new",
