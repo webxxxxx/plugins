@@ -259,18 +259,20 @@ export async function createChatController(context) {
   }
 
   async function handle(intent, payload) {
-    if (intent === "message.send") return send(payload);
+    if (intent === "message.send" || intent === "send") return send(payload);
     try {
-      if (intent === "run.cancel") {
+      if (intent === "run.cancel" || intent === "stop") {
         await invoke("cancel", {});
         return { accepted: true };
       }
-      if (intent === "approval.respond") {
+      if (intent === "approval.respond" || intent === "approve" || intent === "deny") {
         const toolCallId = textOf(payload.tool_call_id);
+        const decision =
+          intent === "deny" || textOf(payload.decision) === "deny" ? "deny" : "approve";
         const response = {
           tool_call_id: toolCallId,
           session_id: textOf(payload.session_id) || sessionId,
-          decision: textOf(payload.decision) === "deny" ? "deny" : "approve",
+          decision,
           ...(payload.remember === true ? { remember: true } : {}),
         };
         await invoke("approve", response);
@@ -278,20 +280,23 @@ export async function createChatController(context) {
         publish();
         return { accepted: true };
       }
-      if (intent === "session.select") {
+      if (intent === "session.select" || intent === "sessionSelect") {
         await invoke("session_switch", { session_id: textOf(payload.session_id) });
         streamingId = null;
         await refresh();
         return { accepted: true };
       }
-      if (intent === "session.new") {
+      if (intent === "session.new" || intent === "sessionNew") {
         await invoke("session_new", payload.project ? { project: textOf(payload.project) } : {});
         streamingId = null;
         await refresh();
         return { accepted: true };
       }
-      if (intent === "state.refresh") {
+      if (intent === "state.refresh" || intent === "stateRefresh") {
         await refresh();
+        return { accepted: true };
+      }
+      if (["quote", "complete", "change", "attach", "attachError", "removeAttachment", "cancelUpload", "retryUpload"].includes(intent)) {
         return { accepted: true };
       }
       return { accepted: false, reason: "unknown-intent" };

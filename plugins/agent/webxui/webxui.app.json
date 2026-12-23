@@ -1,0 +1,279 @@
+{
+  "format": "webxui-app/1",
+  "id": "agent-web-session",
+  "version": "0.1.0",
+  "name": "Agent Web Session",
+  "targets": [
+    "web"
+  ],
+  "versions": {
+    "a2ui": "webxui-a2ui/1",
+    "surfaceIr": "surface-ir/2",
+    "intents": "webxui-intent/1",
+    "capabilities": "webxui-capability/1"
+  },
+  "catalog": {
+    "id": "https://example.test/catalogs/agent-webxui/v1",
+    "version": "0.1.0"
+  },
+  "pages": [
+    {
+      "id": "chat",
+      "document": "plugins/agent/webxui/pages/chat.json",
+      "route": "/",
+      "title": "Agent 会话",
+      "controller": "chat",
+      "scope": "session",
+      "platforms": [
+        "web"
+      ],
+      "intents": [
+        "send",
+        "stop",
+        "quote",
+        "complete",
+        "change",
+        "attach",
+        "attachError",
+        "removeAttachment",
+        "cancelUpload",
+        "retryUpload",
+        "approve",
+        "deny",
+        "sessionSelect",
+        "sessionNew",
+        "stateRefresh"
+      ]
+    }
+  ],
+  "controllers": {
+    "chat": {
+      "description": "Agent 会话 controller",
+      "scope": "session",
+      "platforms": [
+        "web"
+      ],
+      "viewModel": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "pendingApprovals": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "ready": {
+            "type": "boolean"
+          }
+        }
+      },
+      "intents": {
+        "send": {
+          "description": "发送消息并上传附件",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "stop": {
+          "description": "停止当前运行"
+        },
+        "quote": {
+          "description": "引用选区"
+        },
+        "complete": {
+          "description": "补全选择"
+        },
+        "change": {
+          "description": "草稿变更"
+        },
+        "attach": {
+          "description": "附件读取完成"
+        },
+        "attachError": {
+          "description": "附件读取/校验错误"
+        },
+        "removeAttachment": {
+          "description": "移除附件"
+        },
+        "cancelUpload": {
+          "description": "取消上传"
+        },
+        "retryUpload": {
+          "description": "重试上传"
+        },
+        "approve": {
+          "description": "批准工具调用",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "tool_call_id": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "deny": {
+          "description": "拒绝工具调用",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "tool_call_id": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "sessionSelect": {
+          "description": "切换会话",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "sessionNew": {
+          "description": "新建会话",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "project": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "stateRefresh": {
+          "description": "重新读取状态"
+        }
+      },
+      "resources": {
+        "messages": {
+          "capability": "agent.events",
+          "scope": "session"
+        }
+      },
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/chat-controller.mjs",
+          "export": "createChatController"
+        }
+      }
+    }
+  },
+  "components": {
+    "Transcript": {
+      "description": "Conversation Kit Transcript",
+      "platforms": [
+        "web"
+      ],
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/conversation/Transcript.svelte"
+        }
+      }
+    },
+    "Composer": {
+      "description": "Conversation Kit Composer",
+      "platforms": [
+        "web"
+      ],
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/conversation/Composer.svelte"
+        }
+      }
+    },
+    "ApprovalList": {
+      "description": "Agent 审批卡片列表",
+      "platforms": [
+        "web"
+      ],
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/ApprovalList.svelte"
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "state": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "chat": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "attachment_upload": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "cancel": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "approve": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "session_switch": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "session_new": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "agent.events": {
+      "kind": "stream",
+      "version": "1.0.0"
+    }
+  }
+}

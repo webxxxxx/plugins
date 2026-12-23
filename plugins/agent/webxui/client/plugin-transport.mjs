@@ -83,8 +83,3 @@ export function createPluginUiTransport(ui, options = {}) {
     },
   };
 }
-
-/** 测试/无 SSE 环境可注入不订阅的 transport；页面真实使用 createPluginUiTransport。 */
-export function createPluginCapabilityTransport(ui, options = {}) {
-  return createPluginUiTransport(ui, options);
-}
