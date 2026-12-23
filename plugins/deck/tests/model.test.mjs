@@ -192,6 +192,7 @@ assert.deepEqual(
   ],
 );
 assert.equal(summary[0].id, 'maps');
+assert.equal(summary[0].label, '需求');
 assert.deepEqual(summary[0].action, { type: 'open', view: 'maps' });
 assert.deepEqual(summary[3].action, {
   type: 'filter',
@@ -210,6 +211,7 @@ assert.deepEqual(summary[4].action, {
   text: fixatePrompt(),
 });
 assert.equal(summary[6].id, 'environment');
+assert.equal(summary[6].label, '设置');
 assert.deepEqual(summary[6].action, { type: 'open', view: 'environment' });
 assert.deepEqual(summary[6], environmentSummaryItem());
 const routed = summaryItems(

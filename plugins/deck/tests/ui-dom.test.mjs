@@ -2201,7 +2201,7 @@ await runCheck(
     post({ type: 'view', view: 'environment' });
     await wait(150);
     const envVisible =
-      document.querySelector('.deck-card-title')?.textContent === '环境配置' &&
+      document.querySelector('.deck-card-title')?.textContent === '设置' &&
       document.getElementById('env_backend_button')?.disabled === false &&
       document.getElementById('env_location_button')?.disabled === false;
     body.dataset.errorstateenv = String(envOnlySummary && errorVisible && envVisible);

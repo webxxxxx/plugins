@@ -2980,6 +2980,10 @@ await runCheck(
         entryButton?.textContent.includes('#42') &&
         entryButton?.querySelector('svg path')?.getAttribute('d') ===
           'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0ZM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z' &&
+        getComputedStyle(entryButton).fontSize === '11px' &&
+        getComputedStyle(entryButton).fontWeight === '400' &&
+        getComputedStyle(mapsSeg).fontSize === '11px' &&
+        getComputedStyle(mapsSeg).fontWeight === '400' &&
         !entryDuplicated &&
         mapsSeg?.textContent.includes('需求列表') &&
         envSeg?.textContent.includes('环境配置'),
