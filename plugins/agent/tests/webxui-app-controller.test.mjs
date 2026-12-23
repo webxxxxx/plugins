@@ -283,6 +283,37 @@ test("审批、取消、会话切换/新建与错误路径走语义 intent", asy
 
 test("settings：读取预设/偏好，保存偏好与预设增改切换删除", async () => {
   let preferences = { suggestionsEnabled: true };
+  let mcpState = {
+    ok: true,
+    servers: [
+      {
+        id: "m1",
+        name: "docs",
+        description: "旧说明",
+        projects: ["proj"],
+        all_projects: false,
+        enabled: true,
+        allow_tools: [],
+        deny_tools: [],
+      },
+    ],
+    core_servers: [{ name: "docs", transport: "stdio", reserved: false }],
+    projects: ["proj"],
+    host_tools: true,
+  };
+  let diagnostics = {
+    ok: true,
+    servers: [
+      {
+        name: "docs",
+        assigned: true,
+        tools: [
+          { name: "search", allowed: true },
+          { name: "write", allowed: false },
+        ],
+      },
+    ],
+  };
   let presetData = {
     ok: true,
     active: "standard",
@@ -321,6 +352,27 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
     },
     preset_delete: (input) => {
       presetData.presets = presetData.presets.filter((preset) => preset.id !== input.id);
+      return { ok: true };
+    },
+    mcp_list: () => structuredClone(mcpState),
+    mcp_save: (input) => {
+      const existing = mcpState.servers.find((server) => server.id === input.id);
+      if (existing === undefined) {
+        mcpState.servers.push({ ...input, id: "m2" });
+      } else {
+        Object.assign(existing, input);
+      }
+      return { ok: true };
+    },
+    mcp_delete: (input) => {
+      mcpState.servers = mcpState.servers.filter((server) => server.id !== input.id);
+      return { ok: true };
+    },
+    mcp_diagnostics: () => structuredClone(diagnostics),
+    mcp_toggle_tool: (input) => {
+      const target = diagnostics.servers.find((server) => server.name === input.server);
+      const tool = target?.tools.find((item) => item.name === input.tool);
+      if (tool !== undefined) tool.allowed = input.allowed;
       return { ok: true };
     },
   });
@@ -365,6 +417,37 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
       .every((call) => call.input.id === undefined),
     true,
   );
+  assert.equal(viewModel.values.settings.mcp.servers[0].name, "docs");
+  await controller.handle("settingsMcpSave", {
+    name: "web",
+    description: "网页读取",
+    all_projects: true,
+    enabled: true,
+    projects: [],
+    allow_tools: ["read*"],
+    deny_tools: [],
+  });
+  assert.equal(viewModel.values.settings.mcp.servers.length, 2);
+  const mcpSave = effects.calls.filter((call) => call.capability === "mcp_save").at(-1);
+  assert.deepEqual(mcpSave.input, {
+    name: "web",
+    description: "网页读取",
+    all_projects: true,
+    enabled: true,
+    projects: [],
+    allow_tools: ["read*"],
+    deny_tools: [],
+  });
+  await controller.handle("settingsMcpDiagnostics", {});
+  assert.equal(viewModel.values.settings.mcpDiagnostics.servers[0].tools[0].allowed, true);
+  await controller.handle("settingsMcpToggleTool", {
+    server: "docs",
+    tool: "search",
+    allowed: false,
+  });
+  assert.equal(viewModel.values.settings.mcpDiagnostics.servers[0].tools[0].allowed, false);
+  await controller.handle("settingsMcpDelete", { id: "m2" });
+  assert.equal(viewModel.values.settings.mcp.servers.length, 1);
   await controller.handle("settingsClose", {});
   assert.equal(viewModel.values.settingsOpen, false);
   await controller.dispose();

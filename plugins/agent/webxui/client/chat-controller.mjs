@@ -91,6 +91,8 @@ export async function createChatController(context) {
     error: "",
     preferences: null,
     presets: null,
+    mcp: null,
+    mcpDiagnostics: null,
   };
   let settingsVersion = 0;
   let disposed = false;
@@ -131,9 +133,10 @@ export async function createChatController(context) {
     settings = { ...settings, loading: true, error: "" };
     publish();
     try {
-      const [presets, preferences] = await Promise.all([
+      const [presets, preferences, mcp] = await Promise.all([
         invoke("presets_list", {}),
         invoke("preferences_get", {}),
+        invoke("mcp_list", {}),
       ]);
       if (disposed || version !== settingsVersion) return "";
       settings = {
@@ -142,6 +145,8 @@ export async function createChatController(context) {
         error: "",
         preferences,
         presets,
+        mcp,
+        mcpDiagnostics: settings.mcpDiagnostics,
       };
       publish();
       return "";
@@ -538,6 +543,54 @@ export async function createChatController(context) {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: settingsFail("缺少预设 id") };
         await invoke("preset_delete", { id });
+        const message = await loadSettings();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.mcpSave" || intent === "settingsMcpSave") {
+        const input = {};
+        for (const key of [
+          "id",
+          "name",
+          "description",
+          "projects",
+          "all_projects",
+          "enabled",
+          "allow_tools",
+          "deny_tools",
+        ]) {
+          if (payload !== null && typeof payload === "object" && key in payload) {
+            input[key] = payload[key];
+          }
+        }
+        if (typeof input.name !== "string" || input.name.trim() === "") {
+          return { accepted: false, error: settingsFail("缺少 MCP server 名称") };
+        }
+        await invoke("mcp_save", input);
+        const message = await loadSettings();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.mcpDelete" || intent === "settingsMcpDelete") {
+        const id = textOf(payload?.id);
+        if (id === "") return { accepted: false, error: settingsFail("缺少 MCP 分配 id") };
+        await invoke("mcp_delete", { id });
+        const message = await loadSettings();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.mcpDiagnostics" || intent === "settingsMcpDiagnostics") {
+        const diagnostics = await invoke("mcp_diagnostics", {});
+        settings = { ...settings, mcpDiagnostics: diagnostics };
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "settings.mcpToggleTool" || intent === "settingsMcpToggleTool") {
+        const server = textOf(payload?.server);
+        const tool = textOf(payload?.tool);
+        if (server === "" || tool === "" || typeof payload?.allowed !== "boolean") {
+          return { accepted: false, error: settingsFail("缺少 MCP 工具切换参数") };
+        }
+        await invoke("mcp_toggle_tool", { server, tool, allowed: payload.allowed });
+        const diagnostics = await invoke("mcp_diagnostics", {});
+        settings = { ...settings, mcpDiagnostics: diagnostics };
         const message = await loadSettings();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }

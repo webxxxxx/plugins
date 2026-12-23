@@ -1,0 +1,1 @@
+import{Y as e,it as t,n,ot as r,r as i,st as a}from"./client-D6krLBhO.js";import{t as o}from"./AudioPlayer-COADUv5C.js";import{t as s}from"./adapter-props-6o11YIaL.js";var c=new Set([`$$slots`,`$$events`,`$$legacy`]);function l(l,u){a(u,!0);let d=n(u,c),f=t(()=>s(d));o(l,i(()=>e(f).attributes,()=>e(f).props)),r()}export{l as default};

@@ -474,7 +474,11 @@
         "settingsSetPreference",
         "settingsPresetSave",
         "settingsPresetActivate",
-        "settingsPresetDelete"
+        "settingsPresetDelete",
+        "settingsMcpSave",
+        "settingsMcpDelete",
+        "settingsMcpDiagnostics",
+        "settingsMcpToggleTool"
       ],
       "platforms": [
         "web"
@@ -484,5 +488,5 @@
       }
     }
   },
-  "hash": "c053024a"
+  "hash": "84d76eb2"
 }

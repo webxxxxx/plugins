@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SettingsMcp from "./SettingsMcp.svelte";
   import SettingsPresets from "./SettingsPresets.svelte";
 
   let {
@@ -15,6 +16,10 @@
       settingsPresetSave?: (payload: Record<string, unknown>) => void;
       settingsPresetActivate?: (payload: Record<string, unknown>) => void;
       settingsPresetDelete?: (payload: Record<string, unknown>) => void;
+      settingsMcpSave?: (payload: Record<string, unknown>) => void;
+      settingsMcpDelete?: (payload: Record<string, unknown>) => void;
+      settingsMcpDiagnostics?: (payload?: Record<string, unknown>) => void;
+      settingsMcpToggleTool?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
   let tab = $state("general");
@@ -50,6 +55,12 @@
             aria-current={tab === "presets" ? "page" : undefined}
             onclick={() => (tab = "presets")}
           >Agent 预设</button>
+          <button
+            type="button"
+            class:is-active={tab === "mcp"}
+            aria-current={tab === "mcp" ? "page" : undefined}
+            onclick={() => (tab = "mcp")}
+          >MCP 管理</button>
         </nav>
         <div class="agent-settings-content">
           {#if settings.error}
@@ -69,13 +80,24 @@
                   actions.settingsSetPreference?.({ suggestionsEnabled: !suggestionsEnabled })}
               >{suggestionsEnabled ? "开启" : "关闭"}</button>
             </div>
-          {:else}
+          {:else if tab === "presets"}
             <SettingsPresets
               data={settings.presets ?? null}
               actions={{
                 presetSave: actions.settingsPresetSave,
                 presetActivate: actions.settingsPresetActivate,
                 presetDelete: actions.settingsPresetDelete,
+              }}
+            />
+          {:else}
+            <SettingsMcp
+              data={settings.mcp ?? null}
+              diagnostics={settings.mcpDiagnostics ?? null}
+              actions={{
+                settingsMcpSave: actions.settingsMcpSave,
+                settingsMcpDelete: actions.settingsMcpDelete,
+                settingsMcpDiagnostics: actions.settingsMcpDiagnostics,
+                settingsMcpToggleTool: actions.settingsMcpToggleTool,
               }}
             />
           {/if}
@@ -115,4 +137,10 @@
   :global(.agent-settings-form input), :global(.agent-settings-form textarea), :global(.agent-settings-form select) { padding: 6px 8px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; background: var(--wx-color-surface, #fff); }
   :global(.agent-settings-form textarea) { min-height: 72px; }
   :global(.agent-settings-form-actions) { display: flex; gap: 8px; }
+  :global(.agent-settings-check) { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  :global(.agent-settings-section) { margin-top: 16px; }
+  :global(.agent-settings-section h3) { margin: 0 0 8px; font-size: 14px; }
+  :global(.agent-settings-warning) { color: #b45309; font-size: 13px; }
+  :global(.agent-settings-empty) { color: var(--wx-color-muted, #64748b); font-size: 13px; }
+  :global(fieldset) { border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; padding: 8px; margin: 0; }
 </style>

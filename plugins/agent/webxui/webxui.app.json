@@ -55,7 +55,11 @@
         "settingsSetPreference",
         "settingsPresetSave",
         "settingsPresetActivate",
-        "settingsPresetDelete"
+        "settingsPresetDelete",
+        "settingsMcpSave",
+        "settingsMcpDelete",
+        "settingsMcpDiagnostics",
+        "settingsMcpToggleTool"
       ]
     }
   ],
@@ -320,6 +324,45 @@
               "id": { "type": "string" }
             }
           }
+        },
+        "settingsMcpSave": {
+          "description": "新增或更新 MCP 项目分配",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "description": { "type": "string" },
+              "projects": { "type": "array", "items": { "type": "string" } },
+              "all_projects": { "type": "boolean" },
+              "enabled": { "type": "boolean" },
+              "allow_tools": { "type": "array", "items": { "type": "string" } },
+              "deny_tools": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "settingsMcpDelete": {
+          "description": "移除 MCP 项目分配",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" }
+            }
+          }
+        },
+        "settingsMcpDiagnostics": {
+          "description": "读取 MCP 诊断信息"
+        },
+        "settingsMcpToggleTool": {
+          "description": "切换 MCP 工具启用状态",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "server": { "type": "string" },
+              "tool": { "type": "string" },
+              "allowed": { "type": "boolean" }
+            }
+          }
         }
       },
       "resources": {
@@ -482,6 +525,26 @@
       "version": "1.0.0"
     },
     "preferences_set": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "mcp_list": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "mcp_save": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "mcp_delete": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "mcp_diagnostics": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "mcp_toggle_tool": {
       "kind": "request",
       "version": "1.0.0"
     },

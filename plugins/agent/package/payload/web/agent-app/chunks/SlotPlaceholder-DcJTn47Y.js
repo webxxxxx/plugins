@@ -1,1 +1,0 @@
-import{F as e,G as t,N as n,Q as r,j as i,t as a,u as o}from"./client-DT_qaEOG.js";var s=e(`<span class="wx-slot-placeholder svelte-1h2lyez" data-slot-empty="true" aria-hidden="true"> </span>`);function c(e,c){let l=a(c,`label`,3,`拖组件到这里`);var u=s(),d=t(u,!0);r(()=>{o(u,`data-wx-slot`,c.slot),i(d,l())}),n(e,u)}export{c as t};
