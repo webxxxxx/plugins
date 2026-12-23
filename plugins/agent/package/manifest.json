@@ -1469,6 +1469,7 @@
       "name": "agent.events",
       "desc": "订阅 Agent 会话事件流（transcript/state/turn_done/agent_event 等）",
       "kind": "stream",
+      "effect": "read",
       "inputSchema": {
         "type": "object",
         "properties": {},
