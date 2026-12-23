@@ -2573,3 +2573,142 @@ await runCheck(
   7000,
 );
 console.log('deck panel remote detail cache and links test passed');
+
+await runCheck(
+  browser,
+  `const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const mapDoc = {
+    path: '#1',
+    title: '远端地图',
+    status: 'open',
+    labels: ['wayfinder:map'],
+    body: '## 目的\\n\\n地图正文',
+    progress: null,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/1' },
+    frontmatter: {},
+  };
+  const specDoc = {
+    path: '#2',
+    title: '远端规格',
+    status: 'open',
+    labels: ['wayfinder:spec'],
+    body: '## 范围\\n\\n规格正文',
+    progress: null,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/2' },
+    frontmatter: {},
+  };
+  globalThis.__panelSnapshot = {
+    backend: 'github-issues',
+    workspace: 'D:\\\\work\\\\proj',
+    trackerRoot: 'github-issues:o/r',
+    writable: true,
+    capabilities: {
+      read: true,
+      write: true,
+      comments: true,
+      labels: true,
+      create: true,
+      blockedBy: true,
+    },
+    efforts: [
+      {
+        slug: 'alpha',
+        title: '远端需求',
+        path: '#alpha',
+        open: { kind: 'url', url: 'https://github.com/o/r' },
+        map: mapDoc,
+        spec: specDoc,
+        issues: [],
+      },
+    ],
+    warnings: [],
+  };
+  globalThis.__panelDetails = {
+    '#1': {
+      ...mapDoc,
+      id: '#1',
+      path: '#1',
+      effort: 'alpha',
+      number: 1,
+      slug: '1',
+      issueType: 'map',
+      isOpen: true,
+      blockedBy: [],
+      blockedByIds: [],
+      commentsCount: 0,
+      comments: [],
+    },
+    '#2': {
+      ...specDoc,
+      id: '#2',
+      path: '#2',
+      effort: 'alpha',
+      number: 2,
+      slug: '2',
+      issueType: 'spec',
+      isOpen: true,
+      blockedBy: [],
+      blockedByIds: [],
+      commentsCount: 0,
+      comments: [],
+    },
+  };
+  globalThis.__opened = [];
+  globalThis.open = (...args) => {
+    globalThis.__opened.push(args);
+    return null;
+  };
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await wait(400);
+    const calls = () => globalThis.__panelCalls ?? [];
+    document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]')?.click();
+    await wait(250);
+    [...document.querySelectorAll('.deck-map-card button')]
+      .find((node) => node.textContent.trim() === '查看地图详情')
+      ?.click();
+    await wait(350);
+    const mapDetail = document.querySelector('.deck-detail-card')?.textContent ?? '';
+    const beforeSnapshots = calls().filter((call) => call.name === 'snapshot').length;
+    const beforeDetails = calls().filter((call) => call.name === 'issue_detail').length;
+    document.getElementById('refresh_button')?.click();
+    await wait(400);
+    const detailCalls = calls()
+      .filter((call) => call.name === 'issue_detail')
+      .slice(beforeDetails);
+    const mapRefresh =
+      detailCalls.length === 1 &&
+      detailCalls[0].args.refresh === true &&
+      detailCalls[0].args.id === '#1' &&
+      calls().filter((call) => call.name === 'snapshot').length === beforeSnapshots;
+    [...document.querySelectorAll('.deck-back-bar button')]
+      .find((node) => node.textContent.trim() === '返回')
+      ?.click();
+    await wait(250);
+    [...document.querySelectorAll('.deck-map-card button')]
+      .find((node) => node.textContent.trim() === '查看规格正文')
+      ?.click();
+    await wait(350);
+    const specDetail = document.querySelector('.deck-detail-card')?.textContent ?? '';
+    document.body.dataset.containerdetail = String(
+      mapDetail.includes('地图正文') &&
+        specDetail.includes('规格正文') &&
+        mapRefresh &&
+        globalThis.__opened.length === 0,
+    );
+  }, 300);`,
+  { containerdetail: 'true' },
+  7000,
+);
+console.log('deck panel remote container detail test passed');

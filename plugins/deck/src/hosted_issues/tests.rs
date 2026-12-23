@@ -529,6 +529,38 @@ fn issue_detail_does_not_fetch_every_issue_page() {
 }
 
 #[test]
+fn map_and_spec_containers_have_detail_and_refresh() {
+    let backend = backend(
+        Provider::GitHub,
+        vec![
+            remote(
+                "1",
+                "地图",
+                "Effort: alpha\nKind: map\n\n## 目的\n\n地图正文\n",
+                &["wayfinder:map"],
+                true,
+            ),
+            remote(
+                "2",
+                "规格",
+                "Effort: alpha\nKind: spec\n\n## 范围\n\n规格正文\n",
+                &["wayfinder:spec"],
+                true,
+            ),
+        ],
+    );
+    let map = backend.issue_detail("#1").expect("map detail");
+    assert_eq!(map.summary.issue_type.as_deref(), Some("map"));
+    assert_eq!(map.summary.effort, "alpha");
+    assert!(map.body.contains("地图正文"));
+    let spec = backend
+        .issue_detail_page("#2", true)
+        .expect("spec detail refresh");
+    assert_eq!(spec.summary.issue_type.as_deref(), Some("spec"));
+    assert!(spec.body.contains("规格正文"));
+}
+
+#[test]
 fn issue_detail_is_cached_until_refresh() {
     let issues = vec![remote("1", "任务", "Effort: alpha\n\n正文\n", &[], true)];
     let (backend, _list_calls, get_calls) = backend_with_counter(Provider::GitHub, issues);

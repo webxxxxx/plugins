@@ -515,6 +515,56 @@ impl HostedIssuesBackend {
             .get(&normalized)
             .cloned()
             .or_else(|| {
+                let role = root_parsed.role.as_deref()?;
+                let effort_slug = model
+                    .map_keys
+                    .iter()
+                    .find(|(_, key)| key.as_str() == root.key)
+                    .map(|(slug, _)| slug.clone())
+                    .or_else(|| {
+                        model
+                            .spec_keys
+                            .iter()
+                            .find(|(_, key)| key.as_str() == root.key)
+                            .map(|(slug, _)| slug.clone())
+                    })
+                    .or_else(|| root_parsed.effort.clone())
+                    .unwrap_or_else(|| format!("{role}-{}", root.key));
+                Some(IssueDetail {
+                    summary: IssueSummary {
+                        id: normalized.clone(),
+                        path: normalized.clone(),
+                        effort: effort_slug,
+                        number: root.key.parse::<u32>().ok(),
+                        slug: root.key.clone(),
+                        title: root.title.clone(),
+                        status: root_parsed.status.clone(),
+                        progress: root_parsed.progress,
+                        is_open: root_parsed.is_open,
+                        issue_type: root_parsed
+                            .issue_type
+                            .clone()
+                            .or_else(|| Some(role.to_string())),
+                        labels: root_parsed.labels.clone(),
+                        assignees: root_parsed.assignees.clone(),
+                        blocked_by: root_parsed.blocked_by.clone(),
+                        blocked_by_ids: Vec::new(),
+                        part_of: root_parsed.part_of.clone(),
+                        comments_count: root.comments_count,
+                        created_at: None,
+                        updated_at: root.updated_at,
+                        open: OpenInfo {
+                            kind: "url".to_string(),
+                            path: None,
+                            url: Some(root.url.clone()),
+                        },
+                    },
+                    body: root_parsed.body.clone(),
+                    frontmatter: root_parsed.parsed.frontmatter.clone(),
+                    comments: Vec::new(),
+                })
+            })
+            .or_else(|| {
                 model
                     .details
                     .values()
