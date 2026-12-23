@@ -63,6 +63,7 @@ const messagesEl = () => byId('messages');
 const UNREAD_DONE_KEY = 'agent.unreadDoneSessions';
 const UNREAD_INTERRUPTED_KEY = 'agent.unreadInterruptedSessions';
 const UNREAD_FAILED_KEY = 'agent.unreadFailedSessions';
+const SESSION_GROUP_LIMIT = 5;
 
 const view = {
   sessionId: null,
@@ -666,6 +667,34 @@ function saveCollapsedProjects() {
   } catch {
     // 存储不可用时只保留当前会话内折叠状态。
   }
+}
+
+function revealProjectSession(projectName, sessionId) {
+  if (!projectName) return false;
+  let changed = view.collapsedProjects.delete(projectName);
+  const sessions = view.sessions.filter(
+    (session) =>
+      session.project === projectName && (view.showArchived || !session.archived),
+  );
+  const index = sessions.findIndex(
+    (session) => String(session.id) === String(sessionId),
+  );
+  if (index >= SESSION_GROUP_LIMIT && !view.expandedProjects.has(projectName)) {
+    view.expandedProjects.add(projectName);
+    saveExpandedProjects();
+    changed = true;
+  }
+  if (changed) saveCollapsedProjects();
+  return changed;
+}
+
+function revealSelectedProjectSession() {
+  if (!view.sessionId || !view.selectedProject) return false;
+  const active = view.sessions.find(
+    (session) => String(session.id) === String(view.sessionId),
+  );
+  if (!active || active.project !== view.selectedProject) return false;
+  return revealProjectSession(view.selectedProject, view.sessionId);
 }
 
 function loadUnreadSessionSet(key) {
@@ -3452,9 +3481,10 @@ function renderSessions() {
         toggleGroup();
         return;
       }
-      if (view.selectedProject === group.name) return;
-      view.selectedProject = group.name;
-      renderSessions();
+      const wasSelected = view.selectedProject === group.name;
+      if (!wasSelected) view.selectedProject = group.name;
+      const revealed = revealSelectedProjectSession();
+      if (!wasSelected || revealed) renderSessions();
     });
     groupsBox.append(header);
     if (collapsed) continue;
@@ -3463,7 +3493,6 @@ function renderSessions() {
     rows.className = 'agent-project-sessions';
     const groupKey = group.name ?? '\u0000ungrouped';
     const expanded = view.expandedProjects.has(groupKey);
-    const SESSION_GROUP_LIMIT = 5;
     const shownSessions = expanded
       ? group.sessions
       : group.sessions.slice(0, SESSION_GROUP_LIMIT);
@@ -8246,6 +8275,7 @@ function extensionWorkspaceForState(data) {
 
 function applyState(data) {
   const previousSession = view.sessionId;
+  const previousSelectedProject = view.selectedProject;
   if (previousSession) cacheInputDraft(previousSession);
   view.sessionId = data.session_id ?? null;
   const sessionChanged = previousSession !== view.sessionId;
@@ -8358,6 +8388,9 @@ function applyState(data) {
     !view.projects.some((project) => project.name === view.selectedProject)
   ) {
     view.selectedProject = null;
+  }
+  if (sessionChanged || previousSelectedProject !== view.selectedProject) {
+    revealSelectedProjectSession();
   }
   updateChrome();
   if (sessionChanged) applyInputDraft();
@@ -8814,6 +8847,7 @@ async function createNewSession(title = '') {
   view.stream = null;
   view.usage = null;
   await refresh();
+  if (revealSelectedProjectSession()) renderSessions();
 }
 
 async function newSession() {
