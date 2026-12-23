@@ -107,7 +107,15 @@ pub trait TrackerBackend: Send + Sync {
 
     fn capabilities(&self) -> Capabilities;
 
+    /// 当前后端绑定的工作区显示路径；供不依赖完整快照的工具（如在办表）使用。
+    fn workspace(&self) -> String;
+
     fn snapshot(&self) -> Result<Snapshot, String>;
+
+    /// 展示用快照；远端 Issues 后端按页拉取，本地后端忽略页码并返回完整快照。
+    fn snapshot_page(&self, _page: usize) -> Result<Snapshot, String> {
+        self.snapshot()
+    }
 
     fn issue_detail(&self, id: &str) -> Result<IssueDetail, String>;
 
@@ -299,6 +307,9 @@ mod tests {
             }
             fn capabilities(&self) -> Capabilities {
                 Capabilities::read_only()
+            }
+            fn workspace(&self) -> String {
+                ".".to_string()
             }
             fn snapshot(&self) -> Result<Snapshot, String> {
                 Err("not used".into())

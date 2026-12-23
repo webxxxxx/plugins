@@ -7,11 +7,12 @@ use serde_json::{json, Map, Value};
 
 use crate::domain::Comment;
 
-use super::api::{IssuesApi, Provider, RemoteDraft, RemoteIssue, RemotePatch};
+use super::api::{
+    IssuesApi, Provider, RemoteDraft, RemoteIssue, RemoteIssuePage, RemotePatch, ISSUE_PAGE_SIZE,
+};
 use super::conventions::comment_from_api;
 use super::transport::{HttpRequest, HttpTransport};
 
-const PAGE_SIZE: usize = 100;
 const MAX_PAGES: usize = 50;
 const MAX_ERROR_CHARS: usize = 500;
 
@@ -115,7 +116,7 @@ impl HttpIssuesApi {
         let mut items = Vec::new();
         for page in 1..=MAX_PAGES {
             let mut query = base_query.to_vec();
-            query.push(("per_page", PAGE_SIZE.to_string()));
+            query.push(("per_page", ISSUE_PAGE_SIZE.to_string()));
             query.push(("page", page.to_string()));
             let value = self.get_page(path, &query)?;
             let Some(array) = value.as_array() else {
@@ -123,14 +124,14 @@ impl HttpIssuesApi {
             };
             let count = array.len();
             items.extend(array.iter().cloned());
-            if count < PAGE_SIZE {
+            if count < ISSUE_PAGE_SIZE {
                 break;
             }
             if page == MAX_PAGES {
                 return Err(format!(
                     "{} Issues 超过 {} 条，已停止分页读取",
                     self.provider.label(),
-                    PAGE_SIZE * MAX_PAGES
+                    ISSUE_PAGE_SIZE * MAX_PAGES
                 ));
             }
         }
@@ -509,7 +510,13 @@ impl HttpIssuesApi {
 }
 
 impl IssuesApi for HttpIssuesApi {
-    fn list_issues(&self) -> Result<Vec<RemoteIssue>, String> {
+    fn list_issues_page(&self, page: usize, per_page: usize) -> Result<RemoteIssuePage, String> {
+        if page == 0 {
+            return Err("page 必须是正整数".to_string());
+        }
+        if per_page == 0 || per_page > 100 {
+            return Err("per_page 必须在 1..=100 之间".to_string());
+        }
         let path = self.list_issue_path();
         let mut query: Vec<(&str, String)> = match self.provider {
             Provider::GitHub => vec![
@@ -525,8 +532,14 @@ impl IssuesApi for HttpIssuesApi {
             query.push(("order_by", "updated_at".into()));
             query.push(("sort", "desc".into()));
         }
-        let items = self.list_pages(&path, &query)?;
-        Ok(items
+        query.push(("per_page", per_page.to_string()));
+        query.push(("page", page.to_string()));
+        let value = self.get_page(&path, &query)?;
+        let Some(array) = value.as_array() else {
+            return Err(format!("{} API 列表响应不是数组", self.provider.label()));
+        };
+        let raw_count = array.len();
+        let issues = array
             .iter()
             .filter(|item| {
                 // GitHub /issues 同时返回 PR，Deck 只处理 issue。
@@ -534,7 +547,11 @@ impl IssuesApi for HttpIssuesApi {
             })
             .map(|item| self.parse_issue(item))
             .filter(|issue| !issue.key.is_empty())
-            .collect())
+            .collect();
+        Ok(RemoteIssuePage {
+            issues,
+            has_more: raw_count >= per_page,
+        })
     }
 
     fn get_issue(&self, key: &str) -> Result<RemoteIssue, String> {
@@ -918,17 +935,55 @@ mod tests {
         let requests = shared.requests();
         assert_eq!(
             requests[0].url,
-            "https://api.github.com/repos/o/r/issues?state=all&sort=updated&direction=desc&per_page=100&page=1"
+            "https://api.github.com/repos/o/r/issues?state=all&sort=updated&direction=desc&per_page=50&page=1"
         );
         assert_eq!(
             requests[1].url,
-            "https://api.github.com/repos/o/r/issues/2/comments?per_page=100&page=1"
+            "https://api.github.com/repos/o/r/issues/2/comments?per_page=50&page=1"
         );
         assert!(!requests[0].url.contains("secret"));
         assert!(requests[0]
             .headers
             .iter()
             .any(|(name, value)| name == "Authorization" && value == "Bearer secret"));
+    }
+
+    #[test]
+    fn github_issue_pages_use_page_size_50_and_report_more() {
+        let first_page: Vec<Value> = (1..=ISSUE_PAGE_SIZE)
+            .map(|number| {
+                json!({
+                    "number": number,
+                    "title": format!("t{number}"),
+                    "body": "",
+                    "state": "open",
+                    "labels": [],
+                })
+            })
+            .collect();
+        let shared = Arc::new(FakeTransport::new(vec![
+            json_response(Value::Array(first_page)),
+            json_response(json!([
+                {"number": 51, "title": "t51", "body": "", "state": "open", "labels": []}
+            ])),
+        ]));
+        let api = HttpIssuesApi::new(
+            Provider::GitHub,
+            "o/r".into(),
+            "secret".into(),
+            "https://api.github.com".into(),
+            "https://github.com/o/r".into(),
+            Box::new(shared.clone()),
+        );
+        let first = api.list_issues_page(1, ISSUE_PAGE_SIZE).expect("page 1");
+        assert_eq!(first.issues.len(), ISSUE_PAGE_SIZE);
+        assert!(first.has_more);
+        let second = api.list_issues_page(2, ISSUE_PAGE_SIZE).expect("page 2");
+        assert_eq!(second.issues.len(), 1);
+        assert!(!second.has_more);
+        let requests = shared.requests();
+        assert!(requests[0].url.ends_with("per_page=50&page=1"));
+        assert!(requests[1].url.ends_with("per_page=50&page=2"));
     }
 
     #[test]
@@ -992,7 +1047,7 @@ mod tests {
         let requests = shared.requests();
         assert_eq!(
             requests[0].url,
-            "https://gitee.com/api/v5/repos/o/r/issues?state=all&per_page=100&page=1"
+            "https://gitee.com/api/v5/repos/o/r/issues?state=all&per_page=50&page=1"
         );
         assert!(!requests[0].url.contains("secret"));
         assert!(requests[0]

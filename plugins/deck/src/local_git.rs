@@ -165,6 +165,10 @@ impl TrackerBackend for LocalGitBackend {
         "local-git"
     }
 
+    fn workspace(&self) -> String {
+        self.workspace.display()
+    }
+
     fn capabilities(&self) -> Capabilities {
         let mut capabilities = self.inner.capabilities();
         capabilities.git = true;

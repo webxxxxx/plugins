@@ -200,7 +200,19 @@ pub struct Snapshot {
     pub efforts: Vec<Effort>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub git: Option<GitContext>,
+    /// 远端 Issues 后端按页返回时标记页码与是否还有下一页；本地后端不返回。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pagination: Option<SnapshotPagination>,
     pub warnings: Vec<String>,
+}
+
+/// 远端 Issues 快照分页信息。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotPagination {
+    pub page: usize,
+    pub page_size: usize,
+    pub has_more: bool,
 }
 
 /// 单票评论列表响应。

@@ -125,8 +125,39 @@ pub struct RemotePatch {
     pub closed: Option<bool>,
 }
 
+/// 远端 issue 列表一页；`has_more` 由平台原始页大小判断，不受 PR 过滤影响。
+#[derive(Debug, Clone)]
+pub struct RemoteIssuePage {
+    pub issues: Vec<RemoteIssue>,
+    pub has_more: bool,
+}
+
+/// 展示层按页拉取的固定大小；本地 Markdown 不走这个分页。
+pub(crate) const ISSUE_PAGE_SIZE: usize = 50;
+const MAX_ISSUE_PAGES: usize = 100;
+
 pub trait IssuesApi: Send + Sync {
-    fn list_issues(&self) -> Result<Vec<RemoteIssue>, String>;
+    fn list_issues_page(&self, page: usize, per_page: usize) -> Result<RemoteIssuePage, String>;
+
+    /// 需要完整模型时逐页拉取；展示快照按 `list_issues_page` 一页一页取。
+    fn list_issues(&self) -> Result<Vec<RemoteIssue>, String> {
+        let mut issues = Vec::new();
+        for page in 1..=MAX_ISSUE_PAGES {
+            let item = self.list_issues_page(page, ISSUE_PAGE_SIZE)?;
+            issues.extend(item.issues);
+            if !item.has_more {
+                return Ok(issues);
+            }
+            if page == MAX_ISSUE_PAGES {
+                return Err(format!(
+                    "Issues 超过 {} 条，已停止分页读取",
+                    ISSUE_PAGE_SIZE * MAX_ISSUE_PAGES
+                ));
+            }
+        }
+        Ok(issues)
+    }
+
     fn get_issue(&self, key: &str) -> Result<RemoteIssue, String>;
     fn create_issue(&self, draft: &RemoteDraft) -> Result<RemoteIssue, String>;
     fn update_issue(&self, key: &str, patch: &RemotePatch) -> Result<RemoteIssue, String>;

@@ -569,9 +569,9 @@ fn record_work_route_for_write(
     let Some(session_id) = string_arg(object, "sessionId") else {
         return Ok(());
     };
-    let snapshot = backend.snapshot()?;
+    let workspace = backend.workspace();
     let data = result.get("data").unwrap_or(&Value::Null);
-    let mut tickets: Vec<(String, String, String, String)> = Vec::new();
+    let mut tickets: Vec<(String, String, String)> = Vec::new();
     match tool {
         ISSUE_CREATE | ISSUE_PATCH => {
             if let Some(row) = data.get("issue").filter(|row| row.is_object()).or_else(|| {
@@ -592,10 +592,6 @@ fn record_work_route_for_write(
                         row.get("state")
                             .and_then(Value::as_str)
                             .unwrap_or("open")
-                            .to_string(),
-                        row.get("effortId")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
                             .to_string(),
                     ));
                 }
@@ -618,20 +614,11 @@ fn record_work_route_for_write(
                             .and_then(Value::as_str)
                             .unwrap_or("open")
                             .to_string(),
-                        row.get("effortId")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string(),
                     ));
                 }
             }
         }
         MAP_PLAN_CREATE => {
-            let effort = data
-                .get("map")
-                .and_then(|row| row.get("effortId"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
             if let Some(children) = data.get("children").and_then(Value::as_array) {
                 for child in children {
                     let key = child.get("key").and_then(Value::as_str).unwrap_or("");
@@ -646,33 +633,16 @@ fn record_work_route_for_write(
                             .unwrap_or("")
                             .to_string(),
                         "open".to_string(),
-                        effort.to_string(),
                     ));
                 }
             }
         }
         _ => {}
     }
-    for (key, title, state, effort) in tickets {
-        let resolved = find_issue(
-            &snapshot,
-            &key,
-            if effort.is_empty() {
-                None
-            } else {
-                Some(effort.as_str())
-            },
-        );
-        let (title, state) = match resolved {
-            Some(issue) => (
-                issue.title.clone(),
-                if issue.is_open { "open" } else { "closed" }.to_string(),
-            ),
-            None => (title, state),
-        };
+    for (key, title, state) in tickets {
         work_route::record(
             data_dir,
-            &snapshot.workspace,
+            &workspace,
             &session_id,
             &key,
             &title,
@@ -1825,53 +1795,79 @@ fn issue_report(
     object: &Map<String, Value>,
     data_dir: Option<&Path>,
 ) -> Result<Value, String> {
-    let snapshot = backend.snapshot()?;
     let key = string_arg(object, "key").ok_or_else(|| "缺 key".to_string())?;
     let (scope_e, scope_f) = scope_of(object)?;
     let scope = scope_e.or(scope_f);
-    let target = resolve_target(&snapshot, &key, scope.as_deref(), object)?;
-    let (ticket_key, title, state, effort_id) = match &target {
-        Target::Issue(issue) => (
-            issue_key(issue),
-            issue.title.clone(),
+    let workspace = backend.workspace();
+    let backend_id = backend.id();
+    // 面板上报的是任务票；远端后端直接取单票详情，避免为了写一条在办记录读取整库。
+    let remote_detail = if matches!(
+        backend_id,
+        "github-issues" | "gitlab-issues" | "gitee-issues"
+    ) {
+        let id = if key.starts_with('#') {
+            key.clone()
+        } else {
+            format!("#{}", key.trim())
+        };
+        backend.issue_detail(&id).ok()
+    } else {
+        None
+    };
+    let (ticket_key, title, state, effort_id) = if let Some(detail) = remote_detail {
+        let issue = detail.summary;
+        (
+            issue_key(&issue),
+            issue.title,
             if issue.is_open { "open" } else { "closed" }.to_string(),
-            issue.effort.clone(),
-        ),
-        Target::Map(slug) | Target::Spec(slug) => {
-            let effort = snapshot
-                .efforts
-                .iter()
-                .find(|item| &item.slug == slug)
-                .ok_or_else(|| format!("找不到工作单元：{slug}"))?;
-            let doc = match &target {
-                Target::Map(_) => effort.map.as_ref(),
-                _ => effort.spec.as_ref(),
+            issue.effort,
+        )
+    } else {
+        let snapshot = backend.snapshot()?;
+        let target = resolve_target(&snapshot, &key, scope.as_deref(), object)?;
+        match &target {
+            Target::Issue(issue) => (
+                issue_key(issue),
+                issue.title.clone(),
+                if issue.is_open { "open" } else { "closed" }.to_string(),
+                issue.effort.clone(),
+            ),
+            Target::Map(slug) | Target::Spec(slug) => {
+                let effort = snapshot
+                    .efforts
+                    .iter()
+                    .find(|item| &item.slug == slug)
+                    .ok_or_else(|| format!("找不到工作单元：{slug}"))?;
+                let doc = match &target {
+                    Target::Map(_) => effort.map.as_ref(),
+                    _ => effort.spec.as_ref(),
+                }
+                .ok_or_else(|| "文档不存在".to_string())?;
+                (
+                    if matches!(target, Target::Map(_)) {
+                        slug.clone()
+                    } else {
+                        format!("{slug}/spec")
+                    },
+                    doc.title.clone(),
+                    if doc_is_open(doc) { "open" } else { "closed" }.to_string(),
+                    slug.clone(),
+                )
             }
-            .ok_or_else(|| "文档不存在".to_string())?;
-            (
-                if matches!(target, Target::Map(_)) {
-                    slug.clone()
-                } else {
-                    format!("{slug}/spec")
-                },
-                doc.title.clone(),
-                if doc_is_open(doc) { "open" } else { "closed" }.to_string(),
-                slug.clone(),
-            )
         }
     };
     let session_id = string_arg(object, "sessionId").unwrap_or_else(|| "unknown".to_string());
     let note = string_arg(object, "note").unwrap_or_default();
     if bool_arg(object, "release") {
-        work_route::release(data_dir, &snapshot.workspace, &session_id, &ticket_key)?;
+        work_route::release(data_dir, &workspace, &session_id, &ticket_key)?;
         return Ok(ok(
             format!("票 {ticket_key} 已从本会话在办表释放。"),
-            json!({"key": ticket_key, "title": title, "state": state, "backendId": snapshot.backend, "effortId": effort_id, "note": note, "release": true}),
+            json!({"key": ticket_key, "title": title, "state": state, "backendId": backend_id, "effortId": effort_id, "note": note, "release": true}),
         ));
     }
     work_route::report(
         data_dir,
-        &snapshot.workspace,
+        &workspace,
         &session_id,
         &ticket_key,
         &title,
@@ -1880,7 +1876,7 @@ fn issue_report(
     )?;
     Ok(ok(
         format!("票 {ticket_key} 已上报（{title}）。"),
-        json!({"key": ticket_key, "title": title, "state": state, "backendId": snapshot.backend, "effortId": effort_id, "note": note}),
+        json!({"key": ticket_key, "title": title, "state": state, "backendId": backend_id, "effortId": effort_id, "note": note}),
     ))
 }
 
@@ -1889,7 +1885,7 @@ fn work_route_tool(
     object: &Map<String, Value>,
     data_dir: Option<&Path>,
 ) -> Result<Value, String> {
-    let snapshot = backend.snapshot()?;
+    let workspace = backend.workspace();
     let include_stale = bool_arg(object, "includeStale");
     let limit = object
         .get("limit")
@@ -1899,7 +1895,7 @@ fn work_route_tool(
     let session_id = string_arg(object, "sessionId").unwrap_or_default();
     let readout = work_route::read(
         data_dir,
-        &snapshot.workspace,
+        &workspace,
         &session_id,
         include_stale,
         limit,

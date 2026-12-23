@@ -20,6 +20,8 @@ import {
   LIST_PAGE_SIZE,
   locationArgs,
   mapPrompt,
+  mapViewFromSnapshot,
+  mergeRemoteSnapshot,
   normalizeLocalPath,
   normalizeTheme,
   paginateList,
@@ -53,6 +55,8 @@ function createPanel() {
     listLimit: LIST_PAGE_SIZE,
     hasMore: false,
     loadingMore: false,
+    remotePage: 0,
+    remoteHasMore: false,
     chooserOpen: false,
     chooserCurrentSession: false,
     detailBackStack: [],
@@ -112,6 +116,12 @@ function createPanel() {
   function resetListLimit() {
     state.listLimit = LIST_PAGE_SIZE;
     state.hasMore = false;
+  }
+
+  function loadMoreLabel(page) {
+    return state.remoteHasMore
+      ? `已显示 ${page.items.length} 条，滚动到底加载更多`
+      : `已显示 ${page.items.length} / ${page.total} 条，滚动到底加载更多`;
   }
 
   function sendToHost(message) {
@@ -614,11 +624,18 @@ function createPanel() {
     await loadSnapshot({ resetSelection: true });
   }
 
-  async function loadSnapshot({
-    resetSelection = false,
-    silent = false,
-    prefetched = null,
-  } = {}) {
+  async function fetchSnapshotPages(pageCount = 1) {
+    const count = Math.max(1, Math.trunc(Number(pageCount)) || 1);
+    let merged = null;
+    for (let page = 1; page <= count; page += 1) {
+      const part = await rpc('snapshot', { page });
+      merged = merged ? mergeRemoteSnapshot(merged, part) : part;
+      if (!part?.pagination || !part.pagination.hasMore) break;
+    }
+    return merged;
+  }
+
+  async function loadSnapshot({ resetSelection = false, silent = false } = {}) {
     if (!silent) {
       state.loading = true;
       state.error = '';
@@ -628,7 +645,8 @@ function createPanel() {
     state.pendingFilter = null;
     let changed = true;
     try {
-      const snapshot = prefetched ?? (await rpc('snapshot', {}));
+      const pages = resetSelection ? 1 : Math.max(1, state.remotePage || 1);
+      const snapshot = await fetchSnapshotPages(pages);
       const serialized = JSON.stringify(snapshot);
       if (silent && serialized === state.snapshotJson) {
         changed = false;
@@ -639,8 +657,12 @@ function createPanel() {
       }
       state.snapshot = snapshot;
       state.snapshotJson = serialized;
+      const pagination = snapshot?.pagination;
       if (resetSelection) {
         resetListLimit();
+        state.remotePage = pagination ? Number(pagination.page ?? 1) : 0;
+        state.remoteHasMore = Boolean(pagination?.hasMore);
+        state.loadingMore = false;
         state.detailBackStack = [];
         state.activeEffort = null;
         state.activeContainer = '';
@@ -653,6 +675,12 @@ function createPanel() {
           state.filter = 'all';
           state.labelFilter = '';
         }
+      } else if (pagination) {
+        state.remotePage = Number(pagination.page ?? 0) || 0;
+        state.remoteHasMore = Boolean(pagination.hasMore);
+      } else {
+        state.remotePage = 0;
+        state.remoteHasMore = false;
       }
       const efforts = Array.isArray(snapshot.efforts) ? snapshot.efforts : [];
       if (
@@ -720,17 +748,41 @@ function createPanel() {
       return;
     }
     try {
-      const snapshot = await rpc('snapshot', {});
-      await loadSnapshot({ resetSelection: false, silent: true, prefetched: snapshot });
+      await loadSnapshot({ resetSelection: false, silent: true });
     } catch {
       // 事件刷新失败不打断当前界面；下一次事件或手动刷新再重试。
+    }
+  }
+
+  async function loadMoreRemotePage() {
+    const next = Math.max(1, state.remotePage || 1) + 1;
+    state.loadingMore = true;
+    try {
+      const part = await rpc('snapshot', { page: next });
+      state.snapshot = mergeRemoteSnapshot(state.snapshot, part);
+      state.snapshotJson = JSON.stringify(state.snapshot);
+      state.remotePage = part?.pagination ? next : 0;
+      state.remoteHasMore = Boolean(part?.pagination?.hasMore);
+      if (!state.global && state.activeEffort) {
+        const view = mapViewFromSnapshot(state.snapshot, state.activeEffort);
+        if (view) state.mapView = view;
+      }
+      state.listLimit += LIST_PAGE_SIZE;
+      render();
+    } catch (error) {
+      showNotice(`加载下一页失败：${error.message ?? error}`);
+    } finally {
+      state.loadingMore = false;
     }
   }
 
   async function loadEffort(slug, { keepIssue = true } = {}) {
     state.activeEffort = slug;
     try {
-      const view = await rpc('map_tickets', { effort: slug });
+      const view = !isLocalBackend(state.snapshot?.backend)
+        ? mapViewFromSnapshot(state.snapshot, slug)
+        : await rpc('map_tickets', { effort: slug });
+      if (!view) throw new Error(`找不到需求：${slug}`);
       state.mapView = view;
       if (state.activeContainer === 'spec' && view.spec) state.activeContainer = 'spec';
       else if (state.activeContainer === 'map' && view.map) state.activeContainer = 'map';
@@ -1755,7 +1807,7 @@ function createPanel() {
     }
     const allItems = prepared.flatMap((group) => group.items);
     const page = paginateList(allItems, state.listLimit);
-    state.hasMore = page.hasMore;
+    state.hasMore = page.hasMore || state.remoteHasMore;
     let rendered = 0;
     let offset = 0;
     for (const group of prepared) {
@@ -1773,13 +1825,7 @@ function createPanel() {
     if (rendered === 0) {
       container.append(el('div', 'deck-empty', '没有符合筛选条件的任务。'));
     } else if (state.hasMore) {
-      container.append(
-        el(
-          'div',
-          'deck-load-more',
-          `已显示 ${page.items.length} / ${page.total} 条，滚动到底加载更多`,
-        ),
-      );
+      container.append(el('div', 'deck-load-more', loadMoreLabel(page)));
     } else if (page.total > LIST_PAGE_SIZE) {
       container.append(el('div', 'deck-load-more', `已显示全部 ${page.total} 条`));
     }
@@ -1827,7 +1873,7 @@ function createPanel() {
         { group: 'all', sort: 'updated' },
       );
       const page = paginateList(allMaps, state.listLimit);
-      state.hasMore = page.hasMore;
+      state.hasMore = page.hasMore || state.remoteHasMore;
       const section = el('section', 'deck-ticket-group is-map-list');
       section.append(el('h3', 'deck-section-title', `需求列表（${allMaps.length}）`));
       const list = el('div', 'deck-ticket-list');
@@ -1837,13 +1883,7 @@ function createPanel() {
       if (allMaps.length === 0) {
         container.append(el('div', 'deck-empty', '当前 tracker 还没有地图。'));
       } else if (state.hasMore) {
-        container.append(
-          el(
-            'div',
-            'deck-load-more',
-            `已显示 ${page.items.length} / ${page.total} 条，滚动到底加载更多`,
-          ),
-        );
+        container.append(el('div', 'deck-load-more', loadMoreLabel(page)));
       } else if (page.total > LIST_PAGE_SIZE) {
         container.append(el('div', 'deck-load-more', `已显示全部 ${page.total} 条`));
       }
@@ -2442,6 +2482,14 @@ function createPanel() {
     mainArea?.addEventListener('scroll', () => {
       if (!state.hasMore || state.loadingMore) return;
       if (mainArea.scrollTop + mainArea.clientHeight < mainArea.scrollHeight - 80) return;
+      if (state.remoteHasMore) {
+        const top = mainArea.scrollTop;
+        void loadMoreRemotePage().then(() => {
+          const nextMain = byId('main_area');
+          if (nextMain) nextMain.scrollTop = top;
+        });
+        return;
+      }
       state.loadingMore = true;
       const top = mainArea.scrollTop;
       state.listLimit += LIST_PAGE_SIZE;
