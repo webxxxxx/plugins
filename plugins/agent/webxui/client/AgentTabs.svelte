@@ -33,7 +33,6 @@
   }
 </script>
 
-{#if childTabs.length > 0 || subagentCount > 0}
 <div class="agent-tabs">
   <div class="agent-tabs-bar">
     {#if childTabs.length > 0}
@@ -94,7 +93,6 @@
     </div>
   {/if}
 </div>
-{/if}
 
 <style>
   .agent-tabs { display: flex; flex-direction: column; gap: 6px; padding: 6px 12px; }

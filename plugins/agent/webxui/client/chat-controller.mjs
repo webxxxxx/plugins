@@ -14,7 +14,6 @@ import { createFileController } from "./controller/files.mjs";
 import { createPanelController } from "./controller/panel.mjs";
 import { createQueueController } from "./controller/queue.mjs";
 import { createSettingsController } from "./controller/settings.mjs";
-import { latestSuggestionCall } from "./suggestions.mjs";
 import { createTasksController } from "./controller/tasks.mjs";
 
 /**
@@ -159,7 +158,6 @@ export async function createChatController(context) {
     write("/subagentChildren", subagentChildren);
     write("/subagentPending", subagentPending);
     write("/historyTurns", historyTurns);
-    write("/suggestions", latestSuggestionCall(rawMessages));
     write("/queuedPrompts", queueController.displayList());
     write("/filePreview", fileController.snapshot());
     write("/usage", usage);

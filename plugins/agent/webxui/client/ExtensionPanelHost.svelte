@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { buildPanelMessage, validatePanelMessage } from "./extensions/panel-bridge.ts";
-  import { getTheme } from "./theme.ts";
+  import { buildPanelMessage, validatePanelMessage } from "./extensions/panel-bridge.mjs";
+  import { getTheme } from "./theme.mjs";
 
   let {
     panel = null,

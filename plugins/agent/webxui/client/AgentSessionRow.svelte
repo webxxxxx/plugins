@@ -115,11 +115,11 @@
 </div>
 
 <style>
-  .agent-session-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 0; border-radius: 8px; }
+  .agent-session-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px 0; border-radius: 6px; }
+  .agent-session-row.is-active { background: var(--wx-color-surface, #fff); }
   .agent-session-row button { text-align: left; border: 0; background: transparent; cursor: pointer; padding: 6px 4px; border-radius: 6px; }
-  .agent-session-open { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
-  .agent-session-row.is-active .agent-session-open { background: #e8f0ff; color: #1d4ed8; font-weight: 500; }
+  .agent-session-open { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-session-open.is-active { font-weight: 600; }
   .agent-session-title-input { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; }
-  .agent-session-action { display: none; font-size: 12px; padding: 2px 4px; color: #64748b; }
-  .agent-session-row:hover .agent-session-action, .agent-session-row:focus-within .agent-session-action { display: inline-block; }
+  .agent-session-action { font-size: var(--wx-font-size-xs, 12px); padding: 2px 4px; color: var(--wx-color-muted, #64748b); }
 </style>

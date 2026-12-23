@@ -38,7 +38,7 @@ function messageParts(message) {
     ? message.tool_calls.flatMap((call) => {
         if (call === null || typeof call !== "object") return [];
         const name = textOf(call.name);
-        if (name === "" || name === "suggest_next_steps") return [];
+        if (name === "") return [];
         return [
           {
             name,
@@ -128,20 +128,9 @@ export function toTranscriptMessages(
   if (!Array.isArray(messages)) return [];
   const base = Number.isFinite(offset) ? Number(offset) : 0;
   let turn = Number.isFinite(Number(userTurnsBefore)) ? Number(userTurnsBefore) : 0;
-  const suggestionToolIds = new Set();
-  for (const message of messages) {
-    if (message === null || typeof message !== "object" || message.role !== "assistant") continue;
-    if (!Array.isArray(message.tool_calls)) continue;
-    for (const call of message.tool_calls) {
-      if (call?.name === "suggest_next_steps" && call.id !== undefined) {
-        suggestionToolIds.add(textOf(call.id));
-      }
-    }
-  }
   return messages.map((message, index) => {
     const record = message !== null && typeof message === "object" ? message : {};
     const role = textOf(record.role) || "assistant";
-    if (role === "tool" && suggestionToolIds.has(textOf(record.tool_call_id))) return null;
     const id = `${textOf(record.id) || `message-${base + index}`}`;
     let attachments = [];
     if (role === "user") {
@@ -151,15 +140,6 @@ export function toTranscriptMessages(
       );
     }
     const parts = messageParts(record);
-    if (
-      role === "assistant" &&
-      parts.content.trim() === "" &&
-      parts.reasoning.trim() === "" &&
-      parts.toolCalls.length === 0 &&
-      parts.producedFiles.length === 0
-    ) {
-      return null;
-    }
     return {
       id,
       role,
@@ -174,7 +154,7 @@ export function toTranscriptMessages(
       ...(parts.producedFiles.length === 0 ? {} : { producedFiles: parts.producedFiles }),
       ...(attachments.length > 0 ? { attachments } : {}),
     };
-  }).filter((item) => item !== null);
+  });
 }
 
 export function normalizeAttachments(value) {

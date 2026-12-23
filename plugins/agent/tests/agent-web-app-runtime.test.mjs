@@ -43,41 +43,6 @@ const initialState = {
       content:
         '请选择\n```question\n{"id":"deploy","title":"选择部署方式","options":[{"id":"docker","label":"Docker"},{"id":"native","label":"Native"}]}\n```',
     },
-    {
-      role: 'assistant',
-      content: '',
-      tool_calls: [
-        {
-          id: 'call-suggest',
-          name: 'suggest_next_steps',
-          arguments: JSON.stringify({
-            items: [
-              {
-                intro: '继续下一步',
-                prompt: '继续处理下一步',
-                reason: '当前已有结果',
-                gain: '更快推进',
-                cost: '多一次确认',
-                priority: 9,
-              },
-              {
-                intro: '检查问题',
-                prompt: '检查当前问题',
-                reason: '先确认细节',
-                gain: '减少返工',
-                cost: '多一次往返',
-                priority: 7,
-              },
-            ],
-          }),
-        },
-      ],
-    },
-    {
-      role: 'tool',
-      tool_call_id: 'call-suggest',
-      content: '{"accepted":true}',
-    },
   ],
   messages_offset: 2,
   messages_total: 2,
@@ -137,7 +102,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
                       status: 'active',
                       placement: 'composer',
                       entry: 'board.html',
-                      permissions: ['composer.insert'],
+                      permissions: [],
                       source: { kind: 'plugin', pluginId: 'deck' },
                     },
                   ],
@@ -171,15 +136,15 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
           '<!doctype html><button id="insert">插入</button><button id="close">关闭</button><script>' +
             'window.addEventListener("message", (event) => {' +
             '  const data = event.data;' +
-            '  if (data && data.source === "agent-host" && data.type === "init") {' +
-            '    parent.postMessage({ source: "agent-panel", version: 1, type: "ready" }, "*");' +
+            '  if (data && data.source === "webxui-host" && data.type === "init") {' +
+            '    parent.postMessage({ source: "webxui-panel", version: 1, type: "ready" }, "*");' +
             '  }' +
             '});' +
             'document.getElementById("close").addEventListener("click", () => {' +
-            '  parent.postMessage({ source: "agent-panel", version: 1, type: "close" }, "*");' +
+            '  parent.postMessage({ source: "webxui-panel", version: 1, type: "close" }, "*");' +
             '});' +
             'document.getElementById("insert").addEventListener("click", () => {' +
-            '  parent.postMessage({ source: "agent-panel", version: 1, type: "insertPrompt", text: "面板插入" }, "*");' +
+            '  parent.postMessage({ source: "webxui-panel", version: 1, type: "insertPrompt", text: "面板插入" }, "*");' +
             '});' +
             '<\/script>',
         );
@@ -258,18 +223,6 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     });
     assert.equal(errors.length, 0, errors.join('\n'));
     assert.ok((await page.locator('textarea').count()) > 0, 'Composer 未渲染');
-    assert.match(await page.locator('.agent-sidebar').innerText(), /proj/);
-    const suggestion = page.locator('.agent-suggestion-pill').first();
-    await suggestion.waitFor();
-    await suggestion.click();
-    await page.waitForFunction(
-      () => document.querySelector('textarea')?.value?.includes('继续处理下一步') === true,
-    );
-    await page.locator('.agent-sidebar-settings').click();
-    await page.waitForSelector('.agent-settings-overlay');
-    assert.ok(await page.locator('.agent-settings-dialog').isVisible(), '设置面板未打开');
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.querySelector('.agent-settings-overlay'));
     await page.waitForSelector('[data-interaction-id="deploy"]');
     await page.locator('input[value="docker"]').check();
     await page.locator('[data-interaction-submit]').click();
@@ -283,10 +236,9 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
       ),
       '提交选择后应携带 interaction_responses：' + JSON.stringify(calls),
     );
-    const panelEntry = page.locator('.agent-panel-bar[data-placement="composer"] button');
-    await panelEntry.waitFor();
-    assert.match(await panelEntry.first().textContent(), /Deck 看板/);
-    await panelEntry.first().click();
+    await page.waitForSelector('.wx-panel-dock-entry');
+    assert.match(await page.locator('.wx-panel-dock-entry').textContent(), /Deck 看板/);
+    await page.locator('.wx-panel-dock-entry').click();
     await page.waitForSelector('iframe');
     assert.match(
       (await page.locator('iframe').getAttribute('src')) ?? '',
