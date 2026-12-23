@@ -1872,7 +1872,7 @@ function createPanel() {
   function renderEffortView(container) {
     const bar = el('div', 'deck-back-bar');
     bar.append(
-      actionButton(state.mapsOnly ? '← 需求列表' : '← 全部任务', () => {
+      actionButton(state.mapsOnly ? '← 需求' : '← 全部任务', () => {
         state.global = true;
         state.activeEffort = null;
         state.activeContainer = '';
@@ -1913,7 +1913,7 @@ function createPanel() {
       const page = paginateList(allMaps, state.listLimit);
       state.hasMore = page.hasMore || state.remoteHasMore;
       const section = el('section', 'deck-ticket-group is-map-list');
-      section.append(el('h3', 'deck-section-title', `需求列表（${allMaps.length}）`));
+      section.append(el('h3', 'deck-section-title', `需求（${allMaps.length}）`));
       const list = el('div', 'deck-ticket-list');
       for (const map of page.items) list.append(renderTicketRow(map, allMaps));
       section.append(list);
@@ -1946,7 +1946,7 @@ function createPanel() {
     );
     container.append(bar);
     const head = el('section', 'deck-card deck-env-head');
-    head.append(el('div', 'deck-card-title', '环境配置'));
+    head.append(el('div', 'deck-card-title', '设置'));
     head.append(
       el(
         'div',
