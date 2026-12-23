@@ -67,7 +67,11 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
             ? initialState
             : name === 'extensions_list' || name === 'extensions_refresh'
               ? { extensions: [] }
-              : null;
+              : name === 'projects_list'
+                ? { ok: true, projects: [{ name: 'alpha', path: 'C:/work/alpha' }] }
+                : name === 'preferences_get'
+                  ? { suggestionsEnabled: true }
+                  : null;
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -143,6 +147,13 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     });
     assert.equal(errors.length, 0, errors.join('\n'));
     assert.ok((await page.locator('textarea').count()) > 0, 'Composer 未渲染');
+    await page.goto(`http://127.0.0.1:${port}/index.html?page=setup`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => document.body.textContent?.includes('alpha'), null, {
+      timeout: 15_000,
+    });
+    assert.equal(await page.locator('input[type="checkbox"]').isChecked(), true);
   } catch (error) {
     console.error('Agent browser smoke failed:', error);
     if (page !== undefined) {

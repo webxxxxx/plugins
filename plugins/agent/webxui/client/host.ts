@@ -20,6 +20,7 @@ import PanelHostAdapter from "@webxxxxx/webxui/adapter/PanelHostAdapter.svelte";
 import CardAdapter from "@webxxxxx/webxui/adapter/CardAdapter.svelte";
 import TextFieldAdapter from "@webxxxxx/webxui/adapter/TextFieldAdapter.svelte";
 import ButtonAdapter from "@webxxxxx/webxui/adapter/ButtonAdapter.svelte";
+import SwitchAdapter from "@webxxxxx/webxui/adapter/SwitchAdapter.svelte";
 import {
   createServiceScope,
   installCapabilityRuntime,
@@ -63,12 +64,10 @@ export async function bootAgentApp(options: {
   if (target === null || target === undefined) throw new Error("缺少 #app 容器");
   const base = options.base ?? new URL("./", import.meta.url);
   const ui = options.ui ?? pluginUI({ base: new URL("../", import.meta.url).href });
+  const requestedPageId =
+    options.pageId ?? new URLSearchParams(location.search).get("page") ?? "chat";
   const pageId: AgentPageId =
-    options.pageId === "setup" || options.pageId === "agent-setup"
-      ? "setup"
-      : options.pageId === "chat" || options.pageId === "agent-chat" || options.pageId === undefined
-        ? "chat"
-        : (new URLSearchParams(location.search).get("page") === "setup" ? "setup" : "chat");
+    requestedPageId === "setup" || requestedPageId === "agent-setup" ? "setup" : "chat";
   const pageFile = pageId === "setup" ? "agent-setup.json" : "agent-chat.json";
 
   const [capabilitiesJson, pageJson] = await Promise.all([
@@ -242,15 +241,68 @@ export async function bootAgentApp(options: {
     Card: CardAdapter,
     TextField: TextFieldAdapter,
     Button: ButtonAdapter,
+    Switch: SwitchAdapter,
   };
   const bundle = createRuntimeCatalogFromAdapters(webxuiCatalog, adapters, [], {
     only: new Set(Object.keys(adapters)),
   });
+  let firstProjectPath = "";
+  async function loadSetup(): Promise<void> {
+    try {
+      const [preferences, projectState] = await Promise.all([
+        capabilityRuntime.request("preferences_get", {}),
+        capabilityRuntime.request("projects_list", {}),
+      ]);
+      const rawProjects = projectState as { projects?: unknown } | unknown[] | null;
+      const projects = Array.isArray(rawProjects)
+        ? rawProjects
+        : Array.isArray(rawProjects?.projects)
+          ? rawProjects.projects
+          : [];
+      const names = projects.map((project) =>
+        typeof project === "object" && project !== null
+          ? String((project as { name?: unknown }).name ?? "")
+          : String(project),
+      ).filter((name) => name !== "");
+      firstProjectPath =
+        projects.length > 0 && typeof projects[0] === "object" && projects[0] !== null
+          ? String((projects[0] as { path?: unknown }).path ?? "")
+          : "";
+      viewModel.set("/projectsSummary", names.length === 0 ? "暂无项目" : names.join("、"));
+      viewModel.set("/firstProjectName", names[0] ?? "");
+      viewModel.set(
+        "/suggestionsEnabled",
+        typeof preferences === "object" &&
+          preferences !== null &&
+          (preferences as { suggestionsEnabled?: unknown }).suggestionsEnabled === true,
+      );
+    } catch (error) {
+      viewModel.set("/projectsSummary", "加载项目失败");
+      console.error("Agent 设置加载失败", error);
+    }
+  }
   runtime = renderSurfaceWithCatalog(pageSnapshot, bundle, {
     target,
     serviceScope: pageScope,
     onAction(name, context, source) {
-      const intent = actionIntent(name, source?.sourceComponentId);
+      const componentId = source?.sourceComponentId;
+      if (componentId === "preferenceSwitch") {
+        void controller.handle("settingsSetPreference", {
+          suggestionsEnabled: Boolean((context as { checked?: unknown } | undefined)?.checked),
+        });
+        return;
+      }
+      if (componentId === "openProject") {
+        if (firstProjectPath !== "") {
+          void controller.handle("settingsProjectOpen", { directory: firstProjectPath });
+        }
+        return;
+      }
+      if (componentId === "refresh") {
+        void loadSetup();
+        return;
+      }
+      const intent = actionIntent(name, componentId);
       if (intent === undefined) return;
       void controller.handle(intent, context);
     },
@@ -259,6 +311,7 @@ export async function bootAgentApp(options: {
     },
   });
   for (const [path, value] of pending) runtime.setData(path, value);
+  if (pageId === "setup") void loadSetup();
 
   let disposed = false;
   return {
@@ -298,7 +351,6 @@ function actionIntent(name: string, componentId: string | undefined): string | u
     return undefined;
   }
   if (name === "copy" || name === "retry" || name === "ready" || name === "error") return undefined;
-  if (name === "projectsRefresh") return "stateRefresh";
   return name;
 }
 

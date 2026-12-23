@@ -2,9 +2,9 @@
   "surfaceId": "agent-setup",
   "catalogId": "https://webxui.dev/catalogs/webxui/v1",
   "dataModel": {
-    "projects": [],
-    "preferenceNote": "",
-    "ready": false
+    "projectsSummary": "正在加载项目…",
+    "firstProjectName": "",
+    "suggestionsEnabled": false
   },
   "components": [
     {
@@ -14,8 +14,7 @@
       "children": [
         "heading",
         "projectsCard",
-        "preferenceCard",
-        "refresh"
+        "preferenceCard"
       ]
     },
     {
@@ -34,7 +33,8 @@
       "gap": 8,
       "children": [
         "projectsTitle",
-        "projectsHint"
+        "projectsSummary",
+        "projectActions"
       ]
     },
     {
@@ -43,10 +43,51 @@
       "text": "项目"
     },
     {
-      "id": "projectsHint",
+      "id": "projectsSummary",
       "component": "Text",
-      "text": "在 Agent 会话中打开项目后，可在这里快速进入。",
-      "variant": "caption"
+      "text": {
+        "path": "/projectsSummary"
+      }
+    },
+    {
+      "id": "projectActions",
+      "component": "Row",
+      "gap": 8,
+      "children": [
+        "openProject",
+        "refresh"
+      ]
+    },
+    {
+      "id": "openProject",
+      "component": "Button",
+      "variant": "primary",
+      "action": {
+        "event": {
+          "name": "projectOpen"
+        }
+      },
+      "child": "openLabel"
+    },
+    {
+      "id": "openLabel",
+      "component": "Text",
+      "text": "打开第一个项目"
+    },
+    {
+      "id": "refresh",
+      "component": "Button",
+      "action": {
+        "event": {
+          "name": "projectsRefresh"
+        }
+      },
+      "child": "refreshLabel"
+    },
+    {
+      "id": "refreshLabel",
+      "component": "Text",
+      "text": "刷新"
     },
     {
       "id": "preferenceCard",
@@ -59,7 +100,8 @@
       "gap": 8,
       "children": [
         "preferenceTitle",
-        "preferenceField"
+        "preferenceSwitch",
+        "preferenceHint"
       ]
     },
     {
@@ -68,29 +110,18 @@
       "text": "偏好"
     },
     {
-      "id": "preferenceField",
-      "component": "TextField",
-      "label": "备注",
-      "value": {
-        "path": "/preferenceNote"
+      "id": "preferenceSwitch",
+      "component": "Switch",
+      "checked": {
+        "path": "/suggestionsEnabled"
       },
-      "placeholder": "可选"
+      "label": "显示下一步建议"
     },
     {
-      "id": "refresh",
-      "component": "Button",
-      "variant": "primary",
-      "action": {
-        "event": {
-          "name": "projectsRefresh"
-        }
-      },
-      "child": "refreshLabel"
-    },
-    {
-      "id": "refreshLabel",
+      "id": "preferenceHint",
       "component": "Text",
-      "text": "刷新项目"
+      "text": "切换后立即保存",
+      "variant": "caption"
     }
   ]
 }

@@ -12,6 +12,7 @@ import PanelHostAdapter from "@webxxxxx/webxui/adapter/PanelHostAdapter.svelte";
 import CardAdapter from "@webxxxxx/webxui/adapter/CardAdapter.svelte";
 import TextFieldAdapter from "@webxxxxx/webxui/adapter/TextFieldAdapter.svelte";
 import ButtonAdapter from "@webxxxxx/webxui/adapter/ButtonAdapter.svelte";
+import SwitchAdapter from "@webxxxxx/webxui/adapter/SwitchAdapter.svelte";
 
 export type AdapterModule = { readonly default: CatalogEntry["component"] };
 const moduleOf = (component: CatalogEntry["component"]): (() => Promise<AdapterModule>) =>
@@ -31,4 +32,5 @@ export const ADAPTER_LOADERS: Record<string, () => Promise<AdapterModule>> = {
   Card: moduleOf(CardAdapter),
   TextField: moduleOf(TextFieldAdapter),
   Button: moduleOf(ButtonAdapter),
+  Switch: moduleOf(SwitchAdapter),
 };
