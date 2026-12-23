@@ -36,6 +36,7 @@
   }
 </script>
 
+{#if total > 0}
 <div class="agent-tasks">
   <button
     type="button"
@@ -107,6 +108,7 @@
     </section>
   {/if}
 </div>
+{/if}
 
 <style>
   .agent-tasks { padding: 0 8px; font-size: var(--wx-font-size-xs, 12px); }

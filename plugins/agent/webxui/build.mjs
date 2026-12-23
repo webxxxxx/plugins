@@ -89,6 +89,10 @@ const capabilities = Object.fromEntries(
   ]),
 );
 await writeFile(join(outDir, "capabilities.json"), `${JSON.stringify(capabilities, null, 2)}\n`);
+await writeFile(
+  join(outDir, "meta.json"),
+  `${JSON.stringify({ name: agentManifest.name, version: agentManifest.version }, null, 2)}\n`,
+);
 await rm(aotOutDir, { recursive: true, force: true });
 await rm(workDir, { recursive: true, force: true });
 console.log(`Agent WebXUI AOT app 已输出到 ${outDir}`);

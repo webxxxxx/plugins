@@ -1,6 +1,7 @@
 <script lang="ts">
   import AgentSessionRow from "./AgentSessionRow.svelte";
   import ExtensionPanelBar from "./ExtensionPanelBar.svelte";
+  import { getTheme, toggleTheme } from "./theme.ts";
 
   type Session = Record<string, unknown>;
   type Project = Record<string, unknown>;
@@ -11,6 +12,7 @@
     sessionId = "",
     selectedProject = "",
     panels = [],
+    version = "",
     actions = {},
   }: {
     sessions?: readonly Session[];
@@ -18,6 +20,7 @@
     sessionId?: string;
     selectedProject?: string;
     panels?: readonly Record<string, unknown>[];
+    version?: string;
     actions?: {
       sessionSelect?: (payload: Record<string, unknown>) => void;
       sessionNew?: (payload: Record<string, unknown>) => void;
@@ -40,6 +43,7 @@
   let renamingProject = $state("");
   let projectRenameValue = $state("");
   let deletingProject = $state("");
+  let theme = $state(getTheme());
 
   const matchingSessions = $derived.by(() => {
     const keyword = query.trim().toLowerCase();
@@ -97,25 +101,36 @@
 
 <aside class="agent-sidebar" aria-label="会话侧栏">
   <div class="agent-sidebar-head">
-    <strong>Agent</strong>
-    <div class="agent-sidebar-head-actions">
+    <div class="agent-sidebar-brand">
+      <span class="agent-sidebar-brand-icon" aria-hidden="true">★</span>
+      <strong>Webx Agent</strong>
       <button
         type="button"
-        aria-label="项目管理"
-        onclick={() => actions.settingsOpen?.({ tab: "projects" })}
-      >项目管理</button>
-      <button
-        type="button"
-        onclick={() =>
-          actions.sessionNew?.(selectedProject === "" ? {} : { project: selectedProject })}
-      >新建会话</button>
+        class="agent-sidebar-theme"
+        aria-label={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"}
+        aria-pressed={theme === "dark"}
+        onclick={() => (theme = toggleTheme())}
+      >{theme === "dark" ? "☀" : "☾"}</button>
     </div>
+    <button
+      type="button"
+      class="agent-sidebar-new"
+      onclick={() =>
+        actions.sessionNew?.(selectedProject === "" ? {} : { project: selectedProject })}
+    >＋ 新建会话</button>
   </div>
   <ExtensionPanelBar
     {panels}
     placement="sidebar"
     actions={actions.panelOpen === undefined ? {} : { panelOpen: actions.panelOpen }}
   />
+  <div class="agent-sidebar-label">
+    <span>工作区</span>
+    <button
+      type="button"
+      onclick={() => actions.settingsOpen?.({ tab: "projects" })}
+    >项目管理</button>
+  </div>
   <input
     type="search"
     aria-label="搜索会话"
@@ -215,28 +230,51 @@
       <p class="agent-sidebar-empty">{searching ? "无匹配会话" : "暂无会话"}</p>
     {/if}
   </nav>
+  <div class="agent-sidebar-footer">
+    <button
+      type="button"
+      class="agent-sidebar-settings"
+      aria-label="设置"
+      onclick={() => actions.settingsOpen?.({})}
+    >⚙</button>
+    {#if version !== ""}<span class="agent-sidebar-version">v{version}</span>{/if}
+  </div>
 </aside>
 
 <style>
-  .agent-sidebar { display: flex; flex-direction: column; gap: 8px; width: 240px; padding: 10px; border-right: 1px solid var(--wx-color-border, #e5e7eb); background: var(--wx-color-surface-2, #f8fafc); }
-  .agent-sidebar-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-  .agent-sidebar-head-actions { display: flex; gap: 4px; }
-  .agent-sidebar button { text-align: left; border: 0; background: transparent; cursor: pointer; padding: 4px; border-radius: 6px; }
-  .agent-sidebar-head button { padding: 6px; background: var(--wx-color-surface, #fff); }
-  nav { display: flex; flex-direction: column; gap: 4px; }
-  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; background: var(--wx-color-surface, #fff); }
-  .agent-project-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px 0; border-radius: 6px; }
-  .agent-project-row.is-active { background: var(--wx-color-surface, #fff); }
+  .agent-sidebar { display: flex; flex-direction: column; width: 280px; min-width: 260px; max-width: 300px; height: 100%; min-height: 0; flex: 0 0 280px; background: #f7f8fa; color: #1b1b1c; }
+  .agent-sidebar button { border: 0; background: transparent; cursor: pointer; font: inherit; color: inherit; border-radius: 8px; }
+  .agent-sidebar-head { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 14px 16px 8px; }
+  .agent-sidebar-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .agent-sidebar-brand-icon { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: 0 0 auto; border-radius: 7px; background: linear-gradient(135deg, #4f8df7, #2563eb); color: #ffffff; font-size: 13px; line-height: 1; }
+  .agent-sidebar-brand strong { flex: 1 1 0; min-width: 0; font-size: 15px; font-weight: 600; white-space: nowrap; }
+  .agent-sidebar-theme { width: 28px; height: 28px; padding: 0; color: #64748b; font-size: 16px; }
+  .agent-sidebar-theme:hover { background: #e8f0ff; color: #1d4ed8; }
+  .agent-sidebar-new { width: 100%; height: 38px; padding: 0 12px; border: 1px solid #4f8df7 !important; border-radius: 12px; background: #4f8df7; color: #ffffff; font-size: 14px; font-weight: 500; line-height: 1; white-space: nowrap; }
+  .agent-sidebar-new:hover { background: #3b7bea; border-color: #3b7bea; }
+  .agent-sidebar-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 16px 2px; color: #6b7280; font-size: 12px; }
+  .agent-sidebar-label button { padding: 2px 4px; color: #6b7280; font-size: 12px; }
+  .agent-sidebar-label button:hover { background: #e8f0ff; color: #1d4ed8; }
+  .agent-sidebar > input { width: calc(100% - 32px); height: 30px; margin: 0 16px 4px; box-sizing: border-box; padding: 0 8px; border: 1px solid #e1e6ee; border-radius: 8px; background: #ffffff; font-size: 12px; }
+  nav { display: flex; flex-direction: column; gap: 4px; flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 4px 8px 10px; }
+  .agent-project-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 8px; }
+  .agent-project-row:hover, .agent-project-row:focus-within { background: #eef4ff; }
+  .agent-project-row.is-active { background: #ffffff; }
   .agent-project-toggle { width: 20px; padding: 0; text-align: center; }
-  .agent-project-select { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .agent-project-select[aria-current="true"] { color: #2563eb; }
-  .agent-project-title { flex: 1; min-width: 0; font-weight: 600; color: var(--wx-color-muted, #64748b); }
-  .agent-project-count { font-size: var(--wx-font-size-xs, 12px); color: var(--wx-color-muted, #64748b); }
-  .agent-project-action { font-size: var(--wx-font-size-xs, 12px); padding: 2px 4px; color: var(--wx-color-muted, #64748b); }
-  .agent-project-rename { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; }
-  .agent-project-sessions { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; }
-  .agent-sidebar-empty { margin: 4px 0; color: var(--wx-color-muted, #64748b); font-size: var(--wx-font-size-xs, 12px); }
+  .agent-project-select { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-project-select[aria-current="true"] { color: #1d4ed8; }
+  .agent-project-title { flex: 1; min-width: 0; font-weight: 500; color: #64748b; }
+  .agent-project-count { font-size: 12px; color: #64748b; }
+  .agent-project-action { display: none; font-size: 12px; padding: 2px 4px; color: #64748b; }
+  .agent-project-row:hover .agent-project-action, .agent-project-row:focus-within .agent-project-action { display: inline-block; }
+  .agent-project-rename { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid #e1e6ee; border-radius: 6px; }
+  .agent-project-sessions { display: flex; flex-direction: column; gap: 2px; padding-left: 8px; }
+  .agent-sidebar-empty { margin: 4px 0; color: #64748b; font-size: 12px; }
+  .agent-sidebar-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-top: 1px solid #e5e7eb; color: #64748b; font-size: 12px; }
+  .agent-sidebar-settings { width: 32px; height: 32px; padding: 0; border: 1px solid #d9dfe8 !important; background: #ffffff !important; color: #4b5563 !important; font-size: 15px; }
+  .agent-sidebar-settings:hover { background: #e8f0ff !important; color: #1d4ed8 !important; }
+  .agent-sidebar-version { white-space: nowrap; }
   @media (max-width: 767px) {
-    .agent-sidebar { width: auto; max-height: 42vh; overflow-y: auto; border-right: 0; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
+    .agent-sidebar { width: auto; max-width: none; max-height: 42vh; overflow-y: auto; }
   }
 </style>

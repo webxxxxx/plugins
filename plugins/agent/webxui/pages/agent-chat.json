@@ -2,63 +2,202 @@
   "surfaceId": "agent-chat",
   "catalogId": "https://webxui.dev/catalogs/webxui/v1",
   "dataModel": {
-    "displayMessages": [],
-    "pendingApprovals": [],
-    "draft": "",
+    "sessions": [],
+    "projects": [],
+    "sessionId": "",
+    "workspace": "",
+    "selectedProject": "",
+    "model": "",
+    "modelSelection": {},
+    "activePreset": "",
+    "agentMode": "default",
+    "modelCatalog": null,
+    "presetOptions": [],
     "running": false,
-    "hasPendingSelections": false,
-    "filePreview": null,
+    "draft": "",
+    "displayMessages": [],
+    "displayTurns": [],
+    "hasMoreMessages": false,
+    "loadingOlder": false,
+    "pendingApprovals": [],
     "currentQuestion": null,
     "questionSelected": [],
     "questionMessageId": "",
-    "hasQuestion": false
+    "hasQuestion": false,
+    "panelExtensions": [],
+    "panel": null,
+    "notice": "",
+    "activeTab": "main",
+    "childTabs": [],
+    "subagentChildren": [],
+    "subagentPending": [],
+    "toolbarMenu": null,
+    "tabReadOnly": false,
+    "hasPendingSelections": false,
+    "queuedPrompts": [],
+    "filePreview": null,
+    "download": null,
+    "settingsOpen": false,
+    "settings": {},
+    "usage": null,
+    "contextTokens": 0,
+    "contextWindow": 0,
+    "compactionThreshold": 0,
+    "contextPolicy": null,
+    "compactions": [],
+    "contextMaintenance": [],
+    "contextSavings": null,
+    "backgroundTasks": [],
+    "backgroundJobs": [],
+    "backgroundRunningCount": 0,
+    "jobOutputs": {},
+    "appVersion": "",
+    "sessionTitle": "",
+    "suggestions": null,
+    "suggestionsEnabled": true
   },
   "components": [
     {
       "id": "root",
-      "component": "ExtensionHost",
+      "component": "Row",
+      "gap": 0,
+      "responsive": "stack",
       "children": [
-        "page"
+        "sidebar",
+        "main"
       ]
     },
     {
-      "id": "page",
+      "id": "sidebar",
+      "component": "AgentSidebar",
+      "sessions": {
+        "path": "/sessions"
+      },
+      "projects": {
+        "path": "/projects"
+      },
+      "sessionId": {
+        "path": "/sessionId"
+      },
+      "selectedProject": {
+        "path": "/selectedProject"
+      },
+      "panels": {
+        "path": "/panelExtensions"
+      },
+      "version": {
+        "path": "/appVersion"
+      }
+    },
+    {
+      "id": "main",
       "component": "Column",
       "gap": 12,
       "children": [
         "header",
+        "tabs",
+        "drawerPanels",
+        "background",
         "transcript",
         "approvals",
         "question",
-        "composerDock",
+        "toolbar",
+        "suggestions",
+        "composerPanels",
+        "queued",
         "composer",
+        "context",
+        "settings",
         "filePreview",
+        "download",
         "panelHost"
-      ],
-      "padding": 16
+      ]
     },
     {
       "id": "header",
-      "component": "Row",
-      "gap": 8,
-      "children": [
-        "title",
-        "status"
-      ],
-      "align": "center",
-      "justify": "space-between"
-    },
-    {
-      "id": "title",
-      "component": "Text",
-      "text": "Agent"
-    },
-    {
-      "id": "status",
-      "component": "Text",
-      "variant": "caption",
-      "text": {
+      "component": "AgentHeader",
+      "model": {
+        "path": "/model"
+      },
+      "workspace": {
         "path": "/workspace"
+      },
+      "sessionId": {
+        "path": "/sessionId"
+      },
+      "panels": {
+        "path": "/panelExtensions"
+      },
+      "notice": {
+        "path": "/notice"
+      },
+      "title": {
+        "path": "/sessionTitle"
+      }
+    },
+    {
+      "id": "tabs",
+      "component": "AgentTabs",
+      "subagentChildren": {
+        "path": "/subagentChildren"
+      },
+      "subagentPending": {
+        "path": "/subagentPending"
+      },
+      "childTabs": {
+        "path": "/childTabs"
+      },
+      "activeTab": {
+        "path": "/activeTab"
+      }
+    },
+    {
+      "id": "drawerPanels",
+      "component": "ExtensionPanelBar",
+      "panels": {
+        "path": "/panelExtensions"
+      },
+      "placement": "drawer"
+    },
+    {
+      "id": "context",
+      "component": "ContextUsage",
+      "usage": {
+        "path": "/usage"
+      },
+      "contextTokens": {
+        "path": "/contextTokens"
+      },
+      "contextWindow": {
+        "path": "/contextWindow"
+      },
+      "compactionThreshold": {
+        "path": "/compactionThreshold"
+      },
+      "contextPolicy": {
+        "path": "/contextPolicy"
+      },
+      "compactions": {
+        "path": "/compactions"
+      },
+      "contextMaintenance": {
+        "path": "/contextMaintenance"
+      },
+      "contextSavings": {
+        "path": "/contextSavings"
+      }
+    },
+    {
+      "id": "background",
+      "component": "BackgroundTasks",
+      "tasks": {
+        "path": "/backgroundTasks"
+      },
+      "jobs": {
+        "path": "/backgroundJobs"
+      },
+      "jobOutputs": {
+        "path": "/jobOutputs"
       }
     },
     {
@@ -67,25 +206,24 @@
       "messages": {
         "path": "/displayMessages"
       },
+      "turns": {
+        "path": "/displayTurns"
+      },
+      "hasMore": {
+        "path": "/hasMoreMessages"
+      },
+      "loadingMore": {
+        "path": "/loadingOlder"
+      },
       "ariaLabel": "会话记录",
       "height": 520,
       "estimateHeight": 72
     },
     {
       "id": "approvals",
-      "component": "ApprovalList",
-      "items": {
+      "component": "AgentApprovalList",
+      "approvals": {
         "path": "/pendingApprovals"
-      },
-      "approve": {
-        "event": {
-          "name": "approve"
-        }
-      },
-      "deny": {
-        "event": {
-          "name": "deny"
-        }
       }
     },
     {
@@ -115,51 +253,113 @@
       }
     },
     {
-      "id": "composerDock",
-      "component": "PanelDock",
+      "id": "toolbar",
+      "component": "ComposerToolbar",
+      "modelSelection": {
+        "path": "/modelSelection"
+      },
+      "modelCatalog": {
+        "path": "/modelCatalog"
+      },
+      "activePreset": {
+        "path": "/activePreset"
+      },
+      "agentMode": {
+        "path": "/agentMode"
+      },
+      "presetOptions": {
+        "path": "/presetOptions"
+      },
+      "running": {
+        "path": "/running"
+      },
+      "disabled": {
+        "path": "/tabReadOnly"
+      },
+      "menu": {
+        "path": "/toolbarMenu"
+      }
+    },
+    {
+      "id": "suggestions",
+      "component": "AgentSuggestions",
+      "group": {
+        "path": "/suggestions"
+      },
+      "enabled": {
+        "path": "/suggestionsEnabled"
+      }
+    },
+    {
+      "id": "composerPanels",
+      "component": "ExtensionPanelBar",
+      "panels": {
+        "path": "/panelExtensions"
+      },
       "placement": "composer"
+    },
+    {
+      "id": "queued",
+      "component": "QueuedPrompts",
+      "prompts": {
+        "path": "/queuedPrompts"
+      }
     },
     {
       "id": "composer",
       "component": "Composer",
+      "placeholder": "输入消息…",
       "value": {
         "path": "/draft"
       },
       "running": {
         "path": "/running"
       },
+      "disabled": {
+        "path": "/tabReadOnly"
+      },
       "allowQueue": true,
       "hasPendingSelections": {
         "path": "/hasPendingSelections"
       },
-      "placeholder": "输入消息…",
       "ariaLabel": "消息输入"
     },
     {
+      "id": "settings",
+      "component": "SettingsPanel",
+      "open": {
+        "path": "/settingsOpen"
+      },
+      "settings": {
+        "path": "/settings"
+      }
+    },
+    {
       "id": "filePreview",
-      "component": "FilePreview",
+      "component": "AgentFilePreview",
       "preview": {
         "path": "/filePreview"
-      },
-      "close": {
-        "event": {
-          "name": "close"
-        }
-      },
+      }
+    },
+    {
+      "id": "download",
+      "component": "DownloadTrigger",
       "download": {
-        "event": {
-          "name": "download"
-        }
-      },
-      "reveal": {
-        "event": {
-          "name": "reveal"
-        }
+        "path": "/download"
       }
     },
     {
       "id": "panelHost",
-      "component": "PanelHost"
+      "component": "ExtensionPanelHost",
+      "panel": {
+        "path": "/panel"
+      },
+      "sessionId": {
+        "path": "/sessionId"
+      },
+      "workspace": {
+        "path": "/workspace"
+      }
     }
   ]
 }

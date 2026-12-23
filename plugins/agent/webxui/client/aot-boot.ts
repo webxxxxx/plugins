@@ -1,4 +1,6 @@
 // Agent AOT client boot：在 AOT 页面挂载前准备 live capability、扩展桥与 controller。
+import "./agent-app.css";
+import "./agent-test.css";
 import { createCapabilityRuntime, type CapabilityDescriptor } from "@webxxxxx/webxui/service";
 import { AOT_MOUNTED_EVENT, AOT_SET_DATA_EVENT } from "@webxxxxx/webxui/host/aot";
 import { setAotHostServices } from "@webxxxxx/webxui/host/aot-services";
@@ -21,6 +23,11 @@ const ready = (async () => {
     const capabilitiesResponse = await fetch(new URL("./capabilities.json", appBase));
     if (!capabilitiesResponse.ok) throw new Error("加载 capabilities 失败");
     const capabilities = (await capabilitiesResponse.json()) as Record<string, CapabilityDescriptor>;
+    const metaResponse = await fetch(new URL("./meta.json", appBase));
+    const meta = metaResponse.ok
+      ? ((await metaResponse.json()) as { version?: unknown })
+      : ({} as { version?: unknown });
+    const appVersion = typeof meta.version === "string" ? meta.version : "";
     const capabilityRuntime = createCapabilityRuntime({
       capabilities,
       transport: createPluginUiTransport(ui),
@@ -84,7 +91,10 @@ const ready = (async () => {
     const pendingActions: { name: string; context?: Record<string, unknown>; componentId?: string }[] = [];
     let firstProjectPath = "";
     let latestMessages: Record<string, unknown>[] = [];
+    let currentSessions: Record<string, unknown>[] = [];
+    let currentSessionTitle = "";
     let activeSessionId = "";
+    let suggestionsEnabled = true;
     let currentQuestion: {
       readonly query: {
         readonly sessionId: string;
@@ -210,14 +220,43 @@ const ready = (async () => {
         if (path === "/messages") {
           latestMessages = Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
           scheduleQuestionRefresh();
+        } else if (path === "/settings") {
+          const preferences =
+            value !== null && typeof value === "object"
+              ? (value as Record<string, unknown>)["preferences"]
+              : null;
+          if (preferences !== null && typeof preferences === "object") {
+            setSuggestionsEnabled(
+              (preferences as { suggestionsEnabled?: unknown }).suggestionsEnabled !== false,
+            );
+          }
+        } else if (path === "/sessions") {
+          currentSessions = Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
+          updateSessionTitle();
         } else if (path === "/sessionId") {
           activeSessionId = typeof value === "string" ? value : "";
+          updateSessionTitle();
           scheduleQuestionRefresh();
         }
         if (mounted) applyData(path, value);
         else pending.set(path, value);
       },
     };
+    function setSuggestionsEnabled(enabled: boolean): void {
+      if (enabled === suggestionsEnabled) return;
+      suggestionsEnabled = enabled;
+      viewModel.set("/suggestionsEnabled", enabled);
+    }
+    function updateSessionTitle(): void {
+      const found = currentSessions.find(
+        (session) => session !== null && typeof session === "object" && String(session["id"] ?? "") === activeSessionId,
+      );
+      const title = found === undefined ? "" : String(found["title"] ?? "");
+      if (title === currentSessionTitle) return;
+      currentSessionTitle = title;
+      viewModel.set("/sessionTitle", title);
+    }
+    if (appVersion !== "") viewModel.set("/appVersion", appVersion);
     async function loadSetup(): Promise<void> {
       try {
         const [preferences, projectState] = await Promise.all([
@@ -298,6 +337,12 @@ const ready = (async () => {
         void loadSetup();
         return;
       }
+      if (componentId === "suggestions") {
+        if (name === "select" && typeof context["prompt"] === "string" && context["prompt"] !== "") {
+          void runAction("change", { text: context["prompt"] });
+        }
+        return;
+      }
       if (componentId === "question") {
         if (name === "change") {
           applyQuestionSelection(context);
@@ -320,10 +365,17 @@ const ready = (async () => {
       }
       let intent = name;
       if (componentId === "filePreview") {
-        intent =
-          name === "close" ? "filePreviewClose" : name === "download" ? "fileDownload" : name === "reveal" ? "fileReveal" : "";
+        const fileIntents: Record<string, string> = {
+          close: "filePreviewClose",
+          filePreviewClose: "filePreviewClose",
+          download: "fileDownload",
+          fileDownload: "fileDownload",
+          reveal: "fileReveal",
+          fileReveal: "fileReveal",
+        };
+        intent = fileIntents[name] ?? "";
       } else if (componentId === "panelHost") {
-        intent = name === "close" ? "panelClose" : name === "notify" ? "panelNotify" : "";
+        intent = name === "close" ? "panelClose" : name === "notify" ? "panelNotify" : name;
       } else if (["copy", "retry", "ready", "error"].includes(name)) {
         intent = "";
       }
@@ -351,6 +403,16 @@ const ready = (async () => {
       },
     });
     for (const action of pendingActions.splice(0)) handleAction(action.name, action.context, action.componentId);
+    void capabilityRuntime
+      .request("preferences_get", {})
+      .then((preferences) => {
+        if (preferences !== null && typeof preferences === "object") {
+          setSuggestionsEnabled(
+            (preferences as { suggestionsEnabled?: unknown }).suggestionsEnabled !== false,
+          );
+        }
+      })
+      .catch(() => {});
     (globalThis as Record<string, unknown>)["__agentPanelMessage"] = (message: unknown) => {
       const record = typeof message === "object" && message !== null ? (message as Record<string, unknown>) : {};
       const type = String(record.type ?? "");

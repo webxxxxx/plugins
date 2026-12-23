@@ -1,8 +1,9 @@
 <script lang="ts">
   import ExtensionPanelBar from "./ExtensionPanelBar.svelte";
-  import { getTheme, toggleTheme } from "./theme.mjs";
+  import { getTheme, toggleTheme } from "./theme.ts";
 
   let {
+    title = "",
     model = "",
     workspace = "",
     sessionId = "",
@@ -10,6 +11,7 @@
     notice = "",
     actions = {},
   }: {
+    title?: string;
     model?: string;
     workspace?: string;
     sessionId?: string;
@@ -26,7 +28,7 @@
 </script>
 
 <header class="agent-header" aria-label="会话头部">
-  <strong>Agent 会话</strong>
+  <strong>{title === "" ? "Agent 会话" : title}</strong>
   <span class="agent-header-meta">{model}{sessionId === "" ? "" : ` · ${sessionId}`}</span>
   {#if workspace !== ""}<span class="agent-header-workspace" title={workspace}>{workspace}</span>{/if}
   {#if notice !== ""}<span class="agent-header-notice" role="status">{notice}</span>{/if}
