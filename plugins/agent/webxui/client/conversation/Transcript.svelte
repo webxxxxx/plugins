@@ -14,6 +14,7 @@
     retry?: (payload: Record<string, unknown>) => void;
     atBottom?: (payload: Record<string, unknown>) => void;
     attachmentOpen?: (payload: Record<string, unknown>) => void;
+    loadMore?: (payload: Record<string, unknown>) => void;
   }
 
   let {
@@ -27,6 +28,8 @@
     follow = true,
     ariaLabel = "会话记录",
     turns = [],
+    hasMore = false,
+    loadingMore = false,
     actions = {},
   }: {
     messages?: unknown;
@@ -39,6 +42,8 @@
     follow?: boolean;
     ariaLabel?: string;
     turns?: unknown;
+    hasMore?: boolean;
+    loadingMore?: boolean;
     actions?: TranscriptActions;
   } = $props();
 
@@ -54,6 +59,7 @@
   let scrolledOnce = false;
   let activeTurn = $state<number | null>(null);
   let previousTurnKey = "";
+  let loadRequested = false;
 
   const normalized = $derived(normalizeTranscriptMessages(messages, localStreams));
   const ids = $derived(normalized.map((message) => message.id));
@@ -106,6 +112,10 @@
     const appended =
       current.length > previousIds.length &&
       previousIds.every((id, index) => id === current[index]);
+    const prepended =
+      !appended &&
+      current.length > previousIds.length &&
+      previousIds.every((id, index) => id === current[index + current.length - previousIds.length]);
     if (appended) {
       const added = current.length - previousIds.length;
       if (follow && atBottom) {
@@ -113,7 +123,15 @@
       } else if (!atBottom) {
         unread += added;
       }
+    } else if (prepended) {
+      const added = current.length - previousIds.length;
+      if (scroller !== undefined) {
+        scroller.scrollTop += added * estimateHeight;
+        scrollTop = scroller.scrollTop;
+      }
+      loadRequested = false;
     }
+    if (current.length !== previousIds.length) loadRequested = false;
     previousIds = [...current];
   });
 
@@ -193,6 +211,10 @@
     const changed = nearBottom !== atBottom;
     atBottom = nearBottom;
     syncActiveTurn();
+    if (scrollTop <= 12 && hasMore && !loadingMore && !loadRequested) {
+      loadRequested = true;
+      actions.loadMore?.({});
+    }
     if (nearBottom) {
       unread = 0;
       if (changed) actions.atBottom?.({ atBottom: true });
@@ -261,6 +283,19 @@
       <span>加载失败：{error}</span>
       <button type="button" onclick={() => actions.retry?.({ error })}>重试</button>
     </div>
+  {/if}
+  {#if hasMore}
+    <button
+      type="button"
+      class="wx-transcript-more"
+      aria-label="加载更早消息"
+      disabled={loadingMore}
+      onclick={() => {
+        if (loadingMore) return;
+        loadRequested = true;
+        actions.loadMore?.({});
+      }}
+    >{loadingMore ? "加载中…" : "加载更早消息"}</button>
   {/if}
   {#if turnList.length >= 2}
     <nav class="wx-transcript-turns" aria-label="对话历史导航">
@@ -384,6 +419,8 @@
 
 <style>
   .wx-transcript { position: relative; display: flex; flex-direction: column; min-width: 0; }
+  .wx-transcript-more { align-self: center; margin: 4px 0; padding: 4px 10px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 999px; background: var(--wx-color-surface, #fff); color: var(--wx-color-primary, #2563eb); cursor: pointer; font-size: var(--wx-font-size-xs, 12px); }
+  .wx-transcript-more:disabled { opacity: 0.6; cursor: default; }
   .wx-transcript-turns { position: absolute; top: 12px; right: 4px; bottom: 12px; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; overflow-y: auto; padding: 4px; border-radius: 999px; background: color-mix(in srgb, var(--wx-color-surface, #ffffff) 80%, transparent); }
   .wx-transcript-turn { width: 10px; height: 16px; flex: 0 0 auto; padding: 0; border: 0; border-radius: 999px; background: var(--wx-color-border, #e5e7eb); cursor: pointer; }
   .wx-transcript-turn.is-active { background: var(--wx-color-primary, #2563eb); }

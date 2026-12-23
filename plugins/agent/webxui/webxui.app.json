@@ -81,6 +81,7 @@
         "subagentOpen",
         "subagentClose",
         "tabSelect",
+        "loadMore",
         "queueRemove",
         "queueEdit",
         "queueSteer",
@@ -179,6 +180,12 @@
             "type": "string"
           },
           "tabReadOnly": {
+            "type": "boolean"
+          },
+          "hasMoreMessages": {
+            "type": "boolean"
+          },
+          "loadingOlder": {
             "type": "boolean"
           },
           "childTabs": {
@@ -709,6 +716,9 @@
               "tab": { "type": "string" }
             }
           }
+        },
+        "loadMore": {
+          "description": "加载更早一页会话消息"
         },
         "queueRemove": {
           "description": "移除排队消息",

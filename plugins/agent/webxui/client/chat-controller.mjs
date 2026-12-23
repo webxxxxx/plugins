@@ -144,6 +144,9 @@ export async function createChatController(context) {
   let childMessages = {};
   let queuedPrompts = [];
   let queueSeq = 0;
+  let messagesOffset = 0;
+  let messagesTotal = 0;
+  let loadingOlder = false;
   let filePreview = null;
   let usage = null;
   let contextTokens = 0;
@@ -186,6 +189,8 @@ export async function createChatController(context) {
     write("/messages", messages);
     write("/displayMessages", displayMessages);
     write("/displayTurns", displayTurns);
+    write("/hasMoreMessages", activeTab === "main" && messagesOffset > 0);
+    write("/loadingOlder", loadingOlder);
     write("/activeTab", activeTab);
     write("/tabReadOnly", activeTab !== "main");
     write("/childTabs", childTabs);
@@ -299,6 +304,8 @@ export async function createChatController(context) {
         data.user_attachments,
       );
     }
+    if (data.messages_offset !== undefined) messagesOffset = Number(data.messages_offset) || 0;
+    if (data.messages_total !== undefined) messagesTotal = Number(data.messages_total) || 0;
     if (Array.isArray(data.sessions)) sessions = data.sessions;
     if (Array.isArray(data.projects)) projects = data.projects;
     if (typeof data.session_id === "string") sessionId = data.session_id;
@@ -443,6 +450,10 @@ export async function createChatController(context) {
           event.user_turns_before,
           event.user_attachments,
         );
+        if (event.messages_offset !== undefined) {
+          messagesOffset = Number(event.messages_offset) || 0;
+        }
+        if (event.messages_total !== undefined) messagesTotal = Number(event.messages_total) || 0;
         streamingId = null;
         streamingReasoning = "";
         streamingText = "";
@@ -469,6 +480,10 @@ export async function createChatController(context) {
           event.user_turns_before,
           event.user_attachments,
         );
+        if (event.messages_offset !== undefined) {
+          messagesOffset = Number(event.messages_offset) || 0;
+        }
+        if (event.messages_total !== undefined) messagesTotal = Number(event.messages_total) || 0;
       } else {
         settleStreamingWithoutPublish();
       }
@@ -732,6 +747,42 @@ export async function createChatController(context) {
       if (intent === "state.refresh" || intent === "stateRefresh") {
         await refresh();
         return { accepted: true };
+      }
+      if (
+        intent === "loadMore" ||
+        intent === "history.loadOlder" ||
+        intent === "loadOlderMessages"
+      ) {
+        if (loadingOlder || messagesOffset <= 0 || sessionId === "") {
+          return { accepted: false, reason: "no-more" };
+        }
+        loadingOlder = true;
+        publish();
+        try {
+          const start = Math.max(0, messagesOffset - 80);
+          const data = await invoke("session_view", {
+            session_id: sessionId,
+            offset: start,
+            limit: messagesOffset - start,
+          });
+          const older = toTranscriptMessages(
+            Array.isArray(data?.messages) ? data.messages : [],
+            data?.messages_offset,
+            data?.user_turns_before,
+            data?.user_attachments,
+          );
+          const nextOffset = Number(data?.messages_offset ?? start);
+          messages = [...older, ...messages];
+          messagesOffset = Number.isFinite(nextOffset) ? nextOffset : start;
+          if (typeof data?.messages_total === "number") messagesTotal = data.messages_total;
+          loadingOlder = false;
+          publish();
+          return { accepted: true };
+        } catch (cause) {
+          loadingOlder = false;
+          publish();
+          return { accepted: false, error: fail(cause) };
+        }
       }
       if (intent === "jobs.refresh" || intent === "jobsRefresh") {
         const data = await invoke("jobs_list", {

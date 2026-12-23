@@ -323,6 +323,14 @@
         "turns": {
           "type": "json",
           "description": "历史轮次：[{ turn, prompt?, response? }]，按消息 turn 字段跳转"
+        },
+        "hasMore": {
+          "type": "boolean",
+          "description": "是否还有更早消息可分页加载"
+        },
+        "loadingMore": {
+          "type": "boolean",
+          "description": "更早消息加载中"
         }
       },
       "events": [
@@ -330,7 +338,8 @@
         "download",
         "retry",
         "atBottom",
-        "attachmentOpen"
+        "attachmentOpen",
+        "loadMore"
       ],
       "platforms": [
         "web"
@@ -675,5 +684,5 @@
       }
     }
   },
-  "hash": "85def871"
+  "hash": "2eca9bb9"
 }

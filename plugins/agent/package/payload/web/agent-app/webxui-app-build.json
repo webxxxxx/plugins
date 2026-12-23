@@ -92,6 +92,7 @@
           "subagentOpen",
           "subagentClose",
           "tabSelect",
+          "loadMore",
           "queueRemove",
           "queueEdit",
           "queueSteer",
@@ -196,6 +197,12 @@
               "type": "string"
             },
             "tabReadOnly": {
+              "type": "boolean"
+            },
+            "hasMoreMessages": {
+              "type": "boolean"
+            },
+            "loadingOlder": {
               "type": "boolean"
             },
             "childTabs": {
@@ -907,6 +914,9 @@
               }
             }
           },
+          "loadMore": {
+            "description": "加载更早一页会话消息"
+          },
           "queueRemove": {
             "description": "移除排队消息",
             "payloadSchema": {
@@ -1374,7 +1384,7 @@
       "Transcript": {
         "entry": "component-Transcript.js",
         "css": [
-          "assets/component-Transcript-BYxzaf5W.css"
+          "assets/component-Transcript-Sm44oieO.css"
         ]
       },
       "Composer": {

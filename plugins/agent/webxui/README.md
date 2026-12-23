@@ -23,16 +23,17 @@
 - `client/ContextUsage.svelte` + controller：上下文用量浮层，展示占用/阈值/累计用量/缓存命中、历史压缩卡片与上下文维护记录，并消费 `usage`/`compaction`/`context_maintenance` SSE 事件。
 - 推理/工具过程：controller 将消息拆为正文、`reasoning` 与 `toolCalls`，流式期间按结构化字段更新；Conversation Kit `Transcript` 用折叠块展示思考过程与工具调用。
 - `client/BackgroundTasks.svelte` + controller：后台任务列表、运行中/已结束命令、查看输出、停止/移除/清空，并展示主会话/子会话运行任务；经 `jobs_*` / `background_tasks_clear` capability。
+- 长会话分页：Transcript 支持 `hasMore`/`loadingMore` 与“加载更早消息”入口（滚动到顶部或点击触发），controller 经 `session_view` 前置更早消息并保持滚动位置。
 - `client/theme.mjs` + `agent-app.css` + `build.mjs`：主题初始化（读取系统偏好或 localStorage）、头部亮/暗切换、WebXUI tokens CSS 链接注入（host CSS 随 index.html 加载）。
 - `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。
 - `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（11 项）。
 - 跨仓测试（webxui 仓）：
   - `tests/agent-web-app.test.ts`：构建并加载 app，state/发送/流式/审批集成；
-  - `tests/agent-web-app-browser.test.ts`：fake `/rpc`+SSE Chromium 冒烟（侧栏/头部、项目树与工作区选择、主题初始化/切换、输入工具栏、子会话标签与历史轮次导航、跨轮队列与插话、附件缩略图/大图与文件预览下载定位、上下文用量、推理/工具折叠、后台任务、新建/切换会话、重开恢复、发送/流式、审批、取消、长会话 2000 条虚拟滚动、设置页偏好/预设/MCP/扩展/项目管理）；
+  - `tests/agent-web-app-browser.test.ts`：fake `/rpc`+SSE Chromium 冒烟（侧栏/头部、项目树与工作区选择、主题初始化/切换、输入工具栏、子会话标签与历史轮次导航、跨轮队列与插话、附件缩略图/大图与文件预览下载定位、上下文用量、推理/工具折叠、后台任务、长会话分页与 2000 条虚拟滚动、新建/切换会话、重开恢复、发送/流式、审批、取消、设置页偏好/预设/MCP/扩展/项目管理）；
   - `tests/agent-web-app-live.test.ts`（`SVCD_LIVE=1`）：真实 svcd/agent 后端 Chromium 冒烟（新建会话、发送/流式、重开恢复、取消、工具审批→批准完成、长会话虚拟滚动）。
 - `sync-conversation-kit.mjs`：从 `WEBXUI_ROOT/src/kit/conversation` 同步 vendored 快照；`node plugins/agent/webxui/sync-conversation-kit.mjs --check` 作为一致性门。
 
 未迁移功能清单（后续票 [#110](https://github.com/webxxxxx/plugins/issues/110)）：
 - 运行过程增强剩余（扩展面板与产出文件链接；子会话、上下文用量/压缩维护、推理/工具折叠、文件预览/下载/定位与后台任务已迁移）；
-- 长会话分页/滚动性能、移动端布局；
+- 移动端布局；
 - 旧扩展运行时（agent-content/markdown/panel/settings 扩展）与新 App 组件的桥接；旧 UI 残留模块清理。

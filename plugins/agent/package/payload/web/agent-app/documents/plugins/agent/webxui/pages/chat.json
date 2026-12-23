@@ -61,6 +61,8 @@
       "component": "Transcript",
       "messages": { "path": "/vm/displayMessages" },
       "turns": { "path": "/vm/displayTurns" },
+      "hasMore": { "path": "/vm/hasMoreMessages" },
+      "loadingMore": { "path": "/vm/loadingOlder" },
       "ariaLabel": "会话记录",
       "height": 520
     },

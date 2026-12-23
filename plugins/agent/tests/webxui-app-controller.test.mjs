@@ -1024,6 +1024,58 @@ test("后台任务：列表、输出、停止、移除与清空", async () => {
   await controller.dispose();
 });
 
+test("长会话分页：加载更早消息后前置并更新 hasMore", async () => {
+  const state = {
+    ...initialState,
+    messages: [
+      { role: "user", content: "第十轮问题" },
+      { role: "assistant", content: "第十轮回答" },
+    ],
+    messages_offset: 20,
+    messages_total: 30,
+    user_turns_before: 9,
+  };
+  const effects = createEffects(state, {
+    session_view: (input) => ({
+      ok: true,
+      session_id: input.session_id,
+      title: "会话一",
+      messages: [
+        { role: "user", content: "更早问题" },
+        { role: "assistant", content: "更早回答" },
+      ],
+      messages_offset: 0,
+      messages_total: 30,
+      user_turns_before: 0,
+      user_attachments: [],
+    }),
+  });
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  assert.equal(viewModel.values.hasMoreMessages, true);
+  assert.equal(viewModel.values.messages.length, 2);
+  assert.equal(viewModel.values.messages[0].turn, 10);
+  const result = await controller.handle("loadMore", {});
+  assert.equal(result.accepted, true);
+  const call = effects.calls.filter((entry) => entry.capability === "session_view").at(-1);
+  assert.deepEqual(call.input, { session_id: "s1", offset: 0, limit: 20 });
+  assert.equal(viewModel.values.messages.length, 4);
+  assert.equal(viewModel.values.messages[0].content, "更早问题");
+  assert.equal(viewModel.values.messages[0].turn, 1);
+  assert.equal(viewModel.values.hasMoreMessages, false);
+  const again = await controller.handle("loadMore", {});
+  assert.equal(again.accepted, false);
+  assert.equal(again.reason, "no-more");
+  await controller.dispose();
+});
+
 test("pluginUI transport：request 解析 structuredContent/text，subscribe 映射 SSE 并释放", async () => {
   const calls = [];
   let subscribed = null;
