@@ -83,6 +83,11 @@ export async function createChatController(context) {
   let workspace = "";
   let selectedProject = "";
   let model = "";
+  let modelSelection = { provider: null, model: "", reasoning_effort: null };
+  let activePreset = "";
+  let agentMode = "workspace_write";
+  let modelCatalog = null;
+  let presetOptions = null;
   let error = "";
   let pendingApprovals = [];
   let settingsOpen = false;
@@ -114,6 +119,11 @@ export async function createChatController(context) {
     write("/workspace", workspace);
     write("/selectedProject", selectedProject);
     write("/model", model);
+    write("/modelSelection", modelSelection);
+    write("/activePreset", activePreset);
+    write("/agentMode", agentMode);
+    write("/modelCatalog", modelCatalog);
+    write("/presetOptions", presetOptions);
     write("/error", error);
     write("/pendingApprovals", pendingApprovals);
     write("/settingsOpen", settingsOpen);
@@ -192,6 +202,13 @@ export async function createChatController(context) {
       selectedProject = data.project;
     }
     if (typeof data.model === "string") model = data.model;
+    if (data.model_selection !== null && typeof data.model_selection === "object") {
+      modelSelection = data.model_selection;
+    } else {
+      modelSelection = { ...modelSelection, model };
+    }
+    if (typeof data.active_preset === "string") activePreset = data.active_preset;
+    if (typeof data.agent_mode === "string") agentMode = data.agent_mode;
     if (typeof data.running === "boolean") running = data.running;
     if (Array.isArray(data.pending_approvals)) pendingApprovals = data.pending_approvals;
     if (running) {
@@ -495,6 +512,56 @@ export async function createChatController(context) {
         return { accepted: true };
       }
       if (intent === "state.refresh" || intent === "stateRefresh") {
+        await refresh();
+        return { accepted: true };
+      }
+      if (intent === "options.load" || intent === "optionsLoad") {
+        const [catalog, presetsData] = await Promise.all([
+          invoke("provider_catalog", {}),
+          invoke("presets_list", {}),
+        ]);
+        modelCatalog = catalog;
+        presetOptions =
+          presetsData !== null &&
+          typeof presetsData === "object" &&
+          Array.isArray(presetsData.presets)
+            ? presetsData.presets
+            : [];
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "session.setOptions" || intent === "sessionSetOptions") {
+        const patch = {};
+        for (const key of [
+          "auto_approve",
+          "mode",
+          "provider",
+          "model",
+          "reasoning_effort",
+        ]) {
+          if (payload !== null && typeof payload === "object" && key in payload) {
+            patch[key] = payload[key];
+          }
+        }
+        const response = await invoke("session_set_options", {
+          ...(sessionId === "" ? {} : { session_id: sessionId }),
+          ...patch,
+        });
+        if (response !== null && typeof response === "object") {
+          if (response.model_selection !== null && typeof response.model_selection === "object") {
+            modelSelection = response.model_selection;
+          }
+          if (typeof response.model === "string") model = response.model;
+          if (typeof response.mode === "string") agentMode = response.mode;
+        }
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "preset.activate" || intent === "presetActivate") {
+        const id = textOf(payload?.id);
+        if (id === "") return { accepted: false, error: fail("缺少预设 id") };
+        await invoke("preset_activate", { id });
+        activePreset = id;
         await refresh();
         return { accepted: true };
       }

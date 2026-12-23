@@ -16,19 +16,20 @@
 - `client/ApprovalList.svelte`：审批卡片（批准/本会话始终允许/拒绝，显示 tool_name/arguments/permission/requires_write）。
 - `client/SettingsPanel.svelte` + `SettingsPresets.svelte` + `SettingsMcp.svelte` + `SettingsExtensions.svelte` + `SettingsProjects.svelte`：设置面板已迁移通用界面偏好（下一步建议胶囊）、Agent 预设管理（新建、编辑、激活、删除）、MCP 项目分配（列表、新增/编辑、二次确认移除、诊断、工具开关）、扩展启用状态（刷新列表、启用/停用）与项目管理（打开/新建/重命名/迁移/删除/定位），经 controller intent 调用 `presets_*` / `preferences_*` / `mcp_*` / `extensions_*` / `project_*` capability。
 - `client/AgentSidebar.svelte` + `AgentSessionRow.svelte`：按项目分组展示会话树（可折叠/展开）、选择项目作为新会话工作区、项目定位/重命名/二次确认删除，以及“项目管理”入口直接打开设置的项目页签。
+- `client/ComposerToolbar.svelte`：输入工具栏已迁移本会话模型/推理等级、Agent 预设与审批模式选择，分别调用 `session_set_options` / `preset_activate`，选项通过 `provider_catalog` / `presets_list` 按需加载。
+- `client/theme.mjs` + `agent-app.css` + `build.mjs`：主题初始化（读取系统偏好或 localStorage）、头部亮/暗切换、WebXUI tokens CSS 链接注入（host CSS 随 index.html 加载）。
 - `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。
 - `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（6 项）。
 - 跨仓测试（webxui 仓）：
   - `tests/agent-web-app.test.ts`：构建并加载 app，state/发送/流式/审批集成；
-  - `tests/agent-web-app-browser.test.ts`：fake `/rpc`+SSE Chromium 冒烟（侧栏/头部、项目树与工作区选择、新建/切换会话、重开恢复、发送/流式、审批、取消、长会话 2000 条虚拟滚动、设置页偏好/预设/MCP/扩展/项目管理）；
+  - `tests/agent-web-app-browser.test.ts`：fake `/rpc`+SSE Chromium 冒烟（侧栏/头部、项目树与工作区选择、主题初始化/切换、输入工具栏、新建/切换会话、重开恢复、发送/流式、审批、取消、长会话 2000 条虚拟滚动、设置页偏好/预设/MCP/扩展/项目管理）；
   - `tests/agent-web-app-live.test.ts`（`SVCD_LIVE=1`）：真实 svcd/agent 后端 Chromium 冒烟（新建会话、发送/流式、重开恢复、取消、工具审批→批准完成、长会话虚拟滚动）。
 - `sync-conversation-kit.mjs`：从 `WEBXUI_ROOT/src/kit/conversation` 同步 vendored 快照；`node plugins/agent/webxui/sync-conversation-kit.mjs --check` 作为一致性门。
 
 未迁移功能清单（后续票 [#110](https://github.com/webxxxxx/plugins/issues/110)）：
-- 设置页剩余部分（模型/预设选择器、主题切换）；
 - 项目治理剩余部分（未分组会话迁移工作空间、图形化目录选择器）；
 - 会话高级操作（子会话 tab、历史轮次导航；搜索/归档/置顶/重命名/分支已迁移）；
-- 输入增强（附件缩略图与大图查看、模式/预设选择器、跨轮队列；斜杠命令/技能补全已迁移）；
+- 输入增强（附件缩略图与大图查看、跨轮队列；斜杠命令/技能补全与模型/推理等级/预设/模式选择已迁移）；
 - 运行过程增强（推理/工具过程折叠、上下文维护/压缩卡片、文件预览/下载/定位、后台 jobs、子代理、扩展面板与产出文件链接）；
 - 长会话分页/滚动性能、移动端布局与主题初始化；
 - 旧扩展运行时（agent-content/markdown/panel/settings 扩展）与新 App 组件的桥接；旧 UI 残留模块清理。

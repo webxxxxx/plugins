@@ -89,6 +89,19 @@ const catalog = defineCatalog({
       platforms: ["web"],
       implementation: { web: "AgentHeader" },
     },
+    ComposerToolbar: {
+      props: {
+        modelSelection: { type: "json" },
+        modelCatalog: { type: "json" },
+        activePreset: { type: "string" },
+        agentMode: { type: "string" },
+        presetOptions: { type: "json" },
+        running: { type: "boolean" },
+      },
+      events: ["optionsLoad", "sessionSetOptions", "presetActivate"],
+      platforms: ["web"],
+      implementation: { web: "ComposerToolbar" },
+    },
     SettingsPanel: {
       props: {
         open: { type: "boolean" },
@@ -134,6 +147,7 @@ const inputs = {
   "component-AgentSidebar": "plugins/agent/webxui/client/AgentSidebar.svelte",
   "component-AgentHeader": "plugins/agent/webxui/client/AgentHeader.svelte",
   "component-SettingsPanel": "plugins/agent/webxui/client/SettingsPanel.svelte",
+  "component-ComposerToolbar": "plugins/agent/webxui/client/ComposerToolbar.svelte",
 };
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
@@ -166,6 +180,10 @@ await build({
       {
         find: "@webxxxxx/webxui/a2ui",
         replacement: join(webxuiRoot, "src/sdk/a2ui.ts"),
+      },
+      {
+        find: "@webxxxxx/webxui/styles/tokens.css",
+        replacement: join(webxuiRoot, "src/styles/tokens.generated.css"),
       },
     ],
   },
@@ -229,12 +247,17 @@ const buildManifest = {
       AgentSidebar: moduleOf("component-AgentSidebar"),
       AgentHeader: moduleOf("component-AgentHeader"),
       SettingsPanel: moduleOf("component-SettingsPanel"),
+      ComposerToolbar: moduleOf("component-ComposerToolbar"),
     },
   },
   pages: { chat: { document: documentRelative } },
 };
 await writeFile(join(outDir, "webxui-app-build.json"), `${JSON.stringify(buildManifest, null, 2)}\n`);
 await writeFile(join(outDir, "catalog.json"), `${JSON.stringify(catalog, null, 2)}\n`);
+const hostCss = entryOf("host").css ?? [];
+const hostStyleLinks = hostCss
+  .map((file) => `    <link rel="stylesheet" href="./${file}" />`)
+  .join("\n");
 await writeFile(
   join(outDir, "index.html"),
   `<!doctype html>
@@ -243,7 +266,7 @@ await writeFile(
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Agent WebXUI</title>
-  </head>
+${hostStyleLinks === "" ? "" : `${hostStyleLinks}\n`}  </head>
   <body>
     <div id="app"></div>
     <script type="module" src="./host.js"></script>

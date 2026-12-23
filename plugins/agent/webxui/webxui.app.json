@@ -72,7 +72,10 @@
         "settingsProjectRename",
         "settingsProjectMigrate",
         "settingsProjectDelete",
-        "settingsProjectReveal"
+        "settingsProjectReveal",
+        "optionsLoad",
+        "sessionSetOptions",
+        "presetActivate"
       ]
     }
   ],
@@ -118,6 +121,24 @@
           },
           "model": {
             "type": "string"
+          },
+          "modelSelection": {
+            "type": "object"
+          },
+          "activePreset": {
+            "type": "string"
+          },
+          "agentMode": {
+            "type": "string"
+          },
+          "modelCatalog": {
+            "type": ["object", "null"]
+          },
+          "presetOptions": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "object"
+            }
           },
           "error": {
             "type": "string"
@@ -501,6 +522,31 @@
               "name": { "type": "string" }
             }
           }
+        },
+        "optionsLoad": {
+          "description": "读取模型目录与预设列表"
+        },
+        "sessionSetOptions": {
+          "description": "更新当前会话模型、推理等级或审批模式",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "auto_approve": { "type": ["boolean", "null"] },
+              "mode": { "type": "string" },
+              "provider": { "type": ["string", "null"] },
+              "model": { "type": ["string", "null"] },
+              "reasoning_effort": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "presetActivate": {
+          "description": "从输入工具栏切换 Agent 预设",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" }
+            }
+          }
         }
       },
       "resources": {
@@ -581,6 +627,17 @@
       "implementations": {
         "web": {
           "module": "plugins/agent/webxui/client/SettingsPanel.svelte"
+        }
+      }
+    },
+    "ComposerToolbar": {
+      "description": "Agent 输入工具栏（模型/推理等级/预设/审批模式）",
+      "platforms": [
+        "web"
+      ],
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/ComposerToolbar.svelte"
         }
       }
     }
@@ -723,6 +780,14 @@
       "version": "1.0.0"
     },
     "project_reveal": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "provider_catalog": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "session_set_options": {
       "kind": "request",
       "version": "1.0.0"
     },

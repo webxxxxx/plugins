@@ -20,7 +20,7 @@
       "id": "main",
       "component": "Column",
       "gap": 12,
-      "children": ["header", "transcript", "approvals", "composer", "settings"]
+      "children": ["header", "transcript", "approvals", "toolbar", "composer", "settings"]
     },
     {
       "id": "header",
@@ -40,6 +40,16 @@
       "id": "approvals",
       "component": "ApprovalList",
       "approvals": { "path": "/vm/pendingApprovals" }
+    },
+    {
+      "id": "toolbar",
+      "component": "ComposerToolbar",
+      "modelSelection": { "path": "/vm/modelSelection" },
+      "modelCatalog": { "path": "/vm/modelCatalog" },
+      "activePreset": { "path": "/vm/activePreset" },
+      "agentMode": { "path": "/vm/agentMode" },
+      "presetOptions": { "path": "/vm/presetOptions" },
+      "running": { "path": "/vm/running" }
     },
     {
       "id": "composer",

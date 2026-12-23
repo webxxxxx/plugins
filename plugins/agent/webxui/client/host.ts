@@ -1,9 +1,12 @@
 // Agent WebXUI app 的浏览器宿主：把 pluginUI 接到 #154 CapabilityRuntime 与 #156 App Runtime。
+import "@webxxxxx/webxui/styles/tokens.css";
+import "./agent-app.css";
 import { createCapabilityRuntime, parseAppManifest } from "@webxxxxx/webxui/app";
 import { createWebAppRuntime } from "@webxxxxx/webxui/host";
 import { pluginUI } from "../../package/payload/web/plugin-ui.mjs";
 import { registerCompletionProvider } from "./conversation/completion";
 import { createPluginUiTransport } from "./plugin-transport.mjs";
+import { initTheme } from "./theme.mjs";
 
 async function fetchJson(url: string): Promise<unknown> {
   const response = await fetch(url);
@@ -18,6 +21,7 @@ export async function bootAgentApp(options: {
   sessionKey?: string;
   ui?: ReturnType<typeof pluginUI>;
 } = {}) {
+  initTheme();
   const target = options.target ?? document.getElementById("app");
   if (target === null || target === undefined) throw new Error("缺少 #app 容器");
   const base = options.base ?? new URL("./", import.meta.url);

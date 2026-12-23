@@ -467,6 +467,39 @@
         "web": "AgentHeader"
       }
     },
+    "ComposerToolbar": {
+      "props": {
+        "modelSelection": {
+          "type": "json"
+        },
+        "modelCatalog": {
+          "type": "json"
+        },
+        "activePreset": {
+          "type": "string"
+        },
+        "agentMode": {
+          "type": "string"
+        },
+        "presetOptions": {
+          "type": "json"
+        },
+        "running": {
+          "type": "boolean"
+        }
+      },
+      "events": [
+        "optionsLoad",
+        "sessionSetOptions",
+        "presetActivate"
+      ],
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "ComposerToolbar"
+      }
+    },
     "SettingsPanel": {
       "props": {
         "open": {
@@ -505,5 +538,5 @@
       }
     }
   },
-  "hash": "532c3ec9"
+  "hash": "d71eeb66"
 }

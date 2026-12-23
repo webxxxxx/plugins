@@ -314,6 +314,14 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
       },
     ],
   };
+  let modelSelection = {
+    provider: "default",
+    model: "m1",
+    reasoning_effort: null,
+    base_url: "http://127.0.0.1:1/v1",
+    api_key: "configured",
+  };
+  let agentMode = "workspace_write";
   let projectState = {
     ok: true,
     root: "C:/work",
@@ -446,6 +454,38 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
       return { ok: true };
     },
     project_reveal: () => ({ ok: true }),
+    provider_catalog: () => ({
+      ok: true,
+      default_provider: "default",
+      default_model: "m1",
+      providers: [
+        {
+          id: "default",
+          name: "Default",
+          models: [
+            { id: "m1", name: "Model One", effort_levels: ["low", "high"], default_effort: "low" },
+            { id: "m2", name: "Model Two", effort_levels: [] },
+          ],
+        },
+      ],
+    }),
+    session_set_options: (input) => {
+      if (typeof input.mode === "string") agentMode = input.mode;
+      if (typeof input.model === "string") {
+        modelSelection = {
+          ...modelSelection,
+          provider: input.provider ?? modelSelection.provider,
+          model: input.model,
+          reasoning_effort: input.reasoning_effort ?? null,
+        };
+      }
+      return {
+        ok: true,
+        mode: agentMode,
+        model_selection: structuredClone(modelSelection),
+        model: modelSelection.model,
+      };
+    },
   });
   const viewModel = createViewModel();
   const controller = await createChatController({
@@ -462,6 +502,25 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
   assert.equal(viewModel.values.settings.tab, "general");
   await controller.handle("settingsTabSelect", { tab: "mcp" });
   assert.equal(viewModel.values.settings.tab, "mcp");
+  await controller.handle("optionsLoad", {});
+  assert.equal(viewModel.values.modelCatalog.providers[0].models.length, 2);
+  assert.equal(viewModel.values.presetOptions.length, 2);
+  await controller.handle("sessionSetOptions", { mode: "full_access" });
+  assert.equal(viewModel.values.agentMode, "full_access");
+  await controller.handle("sessionSetOptions", {
+    provider: "default",
+    model: "m1",
+    reasoning_effort: "high",
+  });
+  assert.equal(viewModel.values.modelSelection.model, "m1");
+  assert.equal(viewModel.values.modelSelection.reasoning_effort, "high");
+  assert.equal(viewModel.values.model, "m1");
+  await controller.handle("presetActivate", { id: "custom" });
+  assert.equal(viewModel.values.activePreset, "custom");
+  assert.equal(
+    effects.calls.filter((call) => call.capability === "preset_activate").at(-1).input.id,
+    "custom",
+  );
   assert.equal(viewModel.values.settings.presets.active, "standard");
   assert.deepEqual(viewModel.values.settings.preferences, { suggestionsEnabled: true });
   await controller.handle("settingsSetPreference", { suggestionsEnabled: false });

@@ -1,0 +1,12 @@
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--wx-color-bg, #fbfcfd);
+  color: var(--wx-color-text, #111827);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+#app {
+  min-height: 100vh;
+}
