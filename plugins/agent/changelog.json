@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.108",
+      "date": "2026-12-24",
+      "changes": [
+        "合入 origin/main 的 WebXUI Agent 首页与 UI Pack；修正 UI Pack 声明路径为 `payload/web/agent-app/agent-ui-pack/manifest.json`，并补齐 `agent.events` 流能力声明，使构建与能力清单一致。"
+      ]
+    },
+    {
       "version": "0.41.107",
       "date": "2026-12-24",
       "changes": [
