@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentIcon from "./AgentIcon.svelte";
   import DirectoryPicker from "./DirectoryPicker.svelte";
 
   type Project = Record<string, unknown>;
@@ -88,7 +89,7 @@
   }
 </script>
 
-<div class="agent-settings-head">
+<div class="agent-settings-tab-head">
   <div>
     <h3>项目管理</h3>
     <p>
@@ -98,8 +99,20 @@
     </p>
   </div>
   <div class="agent-settings-actions">
-    <button type="button" onclick={() => (mode = mode === "open" ? "" : "open")}>打开项目</button>
-    <button type="button" onclick={() => (mode = mode === "create" ? "" : "create")}>新建项目</button>
+    <button
+      type="button"
+      class="agent-settings-action"
+      aria-label="打开项目"
+      title="打开项目"
+      onclick={() => (mode = mode === "open" ? "" : "open")}
+    ><AgentIcon name="folderOpen" size={16} /></button>
+    <button
+      type="button"
+      class="agent-settings-action"
+      aria-label="新建项目"
+      title="新建项目"
+      onclick={() => (mode = mode === "create" ? "" : "create")}
+    ><AgentIcon name="folderPlus" size={16} /></button>
   </div>
 </div>
 
@@ -174,39 +187,51 @@
   <div class="agent-settings-list">
     {#each projects as project (String(project.name ?? ""))}
       {@const name = String(project.name ?? "")}
-      <article class="agent-settings-card" class:is-active={name === selected} data-project={name}>
-        <h4>{name}{name === selected ? "（当前项目）" : ""}</h4>
-        <p>{String(project.path ?? "")}</p>
-        <p class="agent-settings-meta">{String(project.session_count ?? 0)} 个会话</p>
+      <article class="agent-settings-card agent-settings-project-card" data-project={name}>
+        <div class="agent-settings-card-info">
+          <div class="agent-settings-card-title">{name}</div>
+          <div class="agent-settings-card-desc">{String(project.path ?? "")}</div>
+          <div class="agent-settings-card-meta">
+            {String(project.session_count ?? 0)} 个会话
+          </div>
+        </div>
         <div class="agent-settings-actions">
           <button
             type="button"
+            class="agent-settings-action"
             aria-label={`打开项目文件夹 ${name}`}
+            title="打开文件夹"
             onclick={() => actions.settingsProjectReveal?.({ name })}
-          >打开文件夹</button>
+          ><AgentIcon name="folderOpen" size={16} /></button>
           <button
             type="button"
+            class="agent-settings-action"
             aria-label={`重命名项目 ${name}`}
+            title="重命名"
             onclick={() => {
               migratingName = "";
               deletingName = "";
               renamingName = name;
               renameValue = name;
             }}
-          >重命名</button>
+          ><AgentIcon name="edit" size={16} /></button>
           <button
             type="button"
+            class="agent-settings-action"
             aria-label={`迁移工作空间 ${name}`}
+            title="迁移工作空间"
             onclick={() => {
               renamingName = "";
               deletingName = "";
               migratingName = name;
               migrateLocation = "";
             }}
-          >迁移</button>
+          ><AgentIcon name="handoff" size={16} /></button>
           <button
             type="button"
+            class="agent-settings-action"
             aria-label={deletingName === name ? `确认删除项目 ${name}` : `删除项目 ${name}`}
+            title={deletingName === name ? "确认删除" : "删除项目"}
             onclick={() => {
               if (deletingName === name) {
                 actions.settingsProjectDelete?.({ name });
@@ -217,7 +242,7 @@
                 deletingName = name;
               }
             }}
-          >{deletingName === name ? "确认删除" : "删除"}</button>
+          ><AgentIcon name={deletingName === name ? "check" : "trash"} size={16} /></button>
         </div>
         {#if renamingName === name}
           <form

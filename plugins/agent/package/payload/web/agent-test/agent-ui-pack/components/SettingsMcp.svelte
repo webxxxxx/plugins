@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentIcon from "./AgentIcon.svelte";
   import SettingsMcpDiagnostics from "./SettingsMcpDiagnostics.svelte";
   import SettingsMcpForm from "./SettingsMcpForm.svelte";
 
@@ -85,24 +86,31 @@
     />
   {/key}
 {:else}
-  <div class="agent-settings-head">
+  <div class="agent-settings-tab-head">
     <div>
       <h3>MCP 管理</h3>
-      <p>复用系统组件 MCP 出站客户端；这里只配置哪些项目可以使用，传输与凭据在系统组件配置中维护。</p>
+      <p>
+        复用系统组件 MCP 出站客户端的 server；这里只配置哪些项目可以使用，具体传输/凭据在系统组件配置中维护。宿主桥接 local server 由配置项 host_tools 控制，不按项目分配。
+      </p>
     </div>
     <div class="agent-settings-actions">
       <button
         type="button"
+        class="agent-settings-action"
+        aria-label="MCP 诊断"
+        title="MCP 诊断"
         onclick={() => actions.settingsMcpDiagnostics?.({})}
-      >MCP 诊断</button>
+      ><AgentIcon name="search" size={16} /></button>
       <button
         type="button"
+        class="agent-settings-action"
         aria-label="新增 MCP 项目分配"
+        title="新增 MCP 项目分配"
         onclick={() => {
           pendingSave = false;
           editing = { isNew: true, server: { name: "" } };
         }}
-      >新增分配</button>
+      ><AgentIcon name="plus" size={16} /></button>
     </div>
   </div>
   {#if data?.core_error}
@@ -115,34 +123,38 @@
       {@const reserved = core.reserved === true || name === "local"}
       {@const hostToolsOn = reserved && name === "local" && data?.host_tools !== false}
       <article class="agent-settings-card" data-mcp-server={name}>
-        <h4>
-          {reserved
-            ? name === "local"
-              ? `local（宿主工具桥接，${hostToolsOn ? "已启用" : "已关闭"}）`
-              : `${name}（宿主桥接保留，已禁用）`
-            : name}
-        </h4>
-        <p>
-          {reserved
-            ? name === "local"
+        <div class="agent-settings-card-info">
+          <div class="agent-settings-card-title">
+            {reserved
+              ? name === "local"
+                ? `local（宿主工具桥接，${hostToolsOn ? "已启用" : "已关闭"}）`
+                : `${name}（宿主桥接保留，已禁用）`
+              : name}
+          </div>
+          <div class="agent-settings-card-desc">
+            {reserved
+              ? name === "local"
+                ? hostToolsOn
+                  ? "由配置项 host_tools 控制，全部项目可用；按 host_tool_loading（search/upfront/auto:N%）加载宿主工具，通过 host_tools_search / host_tools_describe / host_tools_call 目录调用宿主插件能力、flow 与 svcd 管理工具，排除 agent 自身、*.start、svcd 生命周期与 mcp.call，不能按项目分配。"
+                  : "宿主工具已在配置中关闭（host_tools=false）；关闭后不会向模型加载任何宿主 local 工具。"
+                : "宿主桥接 server 不会暴露给 agent，也不能分配给项目。"
+              : `${String(core.transport ?? "未知传输")}${server?.description ? ` · ${String(server.description)}` : ""}`}
+          </div>
+          <div class="agent-settings-card-meta">
+            {reserved
               ? hostToolsOn
-                ? "由配置项 host_tools 控制，全部项目可用；不能按项目分配。"
-                : "宿主工具已在配置中关闭（host_tools=false）。"
-              : "宿主桥接 server 不会暴露给 agent，也不能分配给项目。"
-            : `${String(core.transport ?? "未知传输")}${server?.description ? ` · ${String(server.description)}` : ""}`}
-        </p>
-        <p class="agent-settings-meta">
-          {reserved
-            ? hostToolsOn
-              ? "全部项目可用 · host_tools 已启用"
-              : "已关闭 · 不可分配"
-            : `${scopeOf(server)} · ${server?.enabled === false ? "已停用" : "已启用"}${policyOf(server) ? ` · ${policyOf(server)}` : ""}`}
-        </p>
+                ? "全部项目可用 · host_tools 已启用"
+                : "已关闭 · host_tools=false"
+              : `${scopeOf(server)} · ${server?.enabled === false ? "已停用" : "已启用"}${policyOf(server) ? ` · ${policyOf(server)}` : ""}`}
+          </div>
+        </div>
         <div class="agent-settings-actions">
           {#if !reserved}
             <button
               type="button"
+              class="agent-settings-action"
               aria-label={`编辑 MCP 项目分配 ${name}`}
+              title="编辑 MCP 项目分配"
               onclick={() => {
                 pendingSave = false;
                 editing = {
@@ -150,14 +162,16 @@
                   server: server ?? { name, description: String(core.transport ?? "") },
                 };
               }}
-            >编辑</button>
+            ><AgentIcon name="edit" size={16} /></button>
           {/if}
           {#if server !== undefined}
             <button
               type="button"
+              class="agent-settings-action"
               aria-label={deletingId === String(server.id)
                 ? `确认移除 MCP 项目分配 ${name}`
                 : `移除 MCP 项目分配 ${name}`}
+              title={deletingId === String(server.id) ? "确认移除" : "移除 MCP 项目分配"}
               onclick={() => {
                 if (deletingId === String(server.id)) {
                   deletingId = "";
@@ -166,7 +180,7 @@
                   deletingId = String(server.id);
                 }
               }}
-            >{deletingId === String(server.id) ? "确认移除" : "移除"}</button>
+            ><AgentIcon name={deletingId === String(server.id) ? "check" : "trash"} size={16} /></button>
           {/if}
         </div>
       </article>
@@ -174,25 +188,31 @@
     {#each assignments.filter((server) => !coreServers.some((core) => core.name === server.name)) as server (String(server.id ?? server.name ?? ""))}
       {@const name = String(server.name ?? "")}
       <article class="agent-settings-card" data-mcp-server={name}>
-        <h4>{name}</h4>
-        <p>项目分配存在，但宿主 MCP 核心当前未报告该 server</p>
-        <p class="agent-settings-meta">
-          {scopeOf(server)} · {server.enabled === false ? "已停用" : "已启用"}
-        </p>
+        <div class="agent-settings-card-info">
+          <div class="agent-settings-card-title">{name}</div>
+          <div class="agent-settings-card-desc">项目分配存在，但宿主 MCP 核心当前未报告该 server</div>
+          <div class="agent-settings-card-meta">
+            {scopeOf(server)} · {server.enabled === false ? "已停用" : "已启用"}
+          </div>
+        </div>
         <div class="agent-settings-actions">
           <button
             type="button"
+            class="agent-settings-action"
             aria-label={`编辑 MCP 项目分配 ${name}`}
+            title="编辑 MCP 项目分配"
             onclick={() => {
               pendingSave = false;
               editing = { isNew: false, server };
             }}
-          >编辑</button>
+          ><AgentIcon name="edit" size={16} /></button>
           <button
             type="button"
+            class="agent-settings-action"
             aria-label={deletingId === String(server.id)
               ? `确认移除 MCP 项目分配 ${name}`
               : `移除 MCP 项目分配 ${name}`}
+            title={deletingId === String(server.id) ? "确认移除" : "移除 MCP 项目分配"}
             onclick={() => {
               if (deletingId === String(server.id)) {
                 deletingId = "";
@@ -201,7 +221,7 @@
                 deletingId = String(server.id);
               }
             }}
-          >{deletingId === String(server.id) ? "确认移除" : "移除"}</button>
+          ><AgentIcon name={deletingId === String(server.id) ? "check" : "trash"} size={16} /></button>
         </div>
       </article>
     {/each}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import AgentIcon from "./AgentIcon.svelte";
+
   type Preset = Record<string, unknown>;
 
   let {
@@ -181,7 +183,7 @@
       />
     </label>
     <div class="agent-settings-form-actions">
-      <button type="submit">保存预设</button>
+      <button type="submit" class="agent-settings-primary">保存预设</button>
       <button
         type="button"
         onclick={() => {
@@ -192,12 +194,20 @@
     </div>
   </form>
 {:else}
-  <div class="agent-settings-head">
+  <div class="agent-settings-tab-head">
     <div>
       <h3>Agent 预设</h3>
-      <p>预设定义 Agent 的组合；切换预设只改变 Agent 能力，不改变会话模型选择。</p>
+      <p>预设定义 Agent 的组合（技能目录、附加系统提示词、审批行为与宿主工具）；切换预设只改变 Agent 能力，不改变会话模型选择。</p>
     </div>
-    <button type="button" aria-label="新建预设" onclick={beginNew}>新建预设</button>
+    <div class="agent-settings-actions">
+      <button
+        type="button"
+        class="agent-settings-action"
+        aria-label="新建预设"
+        title="新建预设"
+        onclick={beginNew}
+      ><AgentIcon name="plus" size={16} /></button>
+    </div>
   </div>
   <div class="agent-settings-list">
     {#each presets as preset (String(preset.id ?? ""))}
@@ -205,34 +215,59 @@
       {@const name = String(preset.name ?? id)}
       {@const active = preset.active === true}
       {@const builtin = preset.builtin === true}
-      <article class="agent-settings-card" class:is-active={active}>
-        <h4>{name} <code>{id}</code></h4>
-        <p>{String(preset.description ?? "") || "（无描述）"}</p>
-        <p class="agent-settings-meta">
-          {builtin ? "内置" : "自定义"}{active ? " · 使用中" : ""}
-          {preset.system_prompt ? " · 附加提示词" : ""}
-          {preset.skills_root ? " · 自定义技能" : ""}
-        </p>
+      <article class="agent-settings-card" class:active={active}>
+        <div class="agent-settings-card-info">
+          <div class="agent-settings-card-title">{name} <code>{id}</code></div>
+          <div class="agent-settings-card-desc">
+            {String(preset.description ?? "") || "（无描述）"}
+          </div>
+          <div class="agent-settings-card-meta">
+            {builtin ? "内置" : "自定义"}{active ? " · 使用中" : ""}
+            {preset.system_prompt ? " · 附加提示词" : ""}
+            {preset.skills_root ? " · 自定义技能" : ""}
+            {preset.auto_approve === true ? " · 自动审批" : ""}
+            {preset.auto_approve === false ? " · 人工审批" : ""}
+            {Array.isArray(preset.tool_groups)
+              ? ` · 工具组 ${preset.tool_groups.length ? preset.tool_groups.join("、") : "（空）"}`
+              : ""}
+            {Array.isArray(preset.host_tools) ? " · 宿主工具白名单" : ""}
+            {Array.isArray(preset.resident_host_tools)
+              ? ` · 常驻宿主工具 ${preset.resident_host_tools.length} 个`
+              : ""}
+          </div>
+        </div>
         <div class="agent-settings-actions">
           {#if !active}
             <button
               type="button"
+              class="agent-settings-action"
               aria-label={`设为默认预设 ${name}`}
+              title="设为默认预设"
               onclick={() => actions.presetActivate?.({ id })}
-            >设为默认</button>
+            ><AgentIcon name="check" size={16} /></button>
           {/if}
           {#if !builtin}
             <button
               type="button"
+              class="agent-settings-action"
               aria-label={`编辑预设 ${name}`}
+              title="编辑预设"
               onclick={() => beginEdit(preset)}
-            >编辑</button>
+            ><AgentIcon name="edit" size={16} /></button>
             {#if active}
-              <button type="button" disabled aria-label={`删除预设 ${name}`}>当前预设不能删除</button>
+              <button
+                type="button"
+                class="agent-settings-action"
+                disabled
+                aria-label={`删除预设 ${name}`}
+                title="当前预设不能删除"
+              ><AgentIcon name="trash" size={16} /></button>
             {:else}
               <button
                 type="button"
+                class="agent-settings-action"
                 aria-label={deletingId === id ? `确认删除预设 ${name}` : `删除预设 ${name}`}
+                title={deletingId === id ? "确认删除预设" : "删除预设"}
                 onclick={() => {
                   if (deletingId === id) {
                     deletingId = "";
@@ -241,7 +276,7 @@
                     deletingId = id;
                   }
                 }}
-              >{deletingId === id ? "确认删除" : "删除"}</button>
+              ><AgentIcon name={deletingId === id ? "check" : "trash"} size={16} /></button>
             {/if}
           {/if}
         </div>

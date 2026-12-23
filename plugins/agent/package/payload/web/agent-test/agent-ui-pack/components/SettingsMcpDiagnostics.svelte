@@ -18,7 +18,7 @@
   {#each servers as server (String(server.name ?? ""))}
     {@const serverName = String(server.name ?? "")}
     {@const tools = Array.isArray(server.tools) ? (server.tools as Record<string, unknown>[]) : []}
-    <article class="agent-settings-card" data-mcp-diagnostic={serverName}>
+    <article class="agent-settings-card agent-settings-diagnostic-card" data-mcp-diagnostic={serverName}>
       <h4>{serverName}{server.reserved === true ? "（保留）" : ""}</h4>
       <p class="agent-settings-meta">
         {server.error

@@ -11,9 +11,19 @@ import { createExtensionBridge, setExtensionBridge } from "./extensions/bridge.m
 import { resolvePanelEntryUrl, validatePanelToken } from "./extensions/panel-bridge.mjs";
 import { getTheme, initTheme } from "./theme.mjs";
 import { installProcessGroups } from "./process-groups.mjs";
+import { installMobileShell } from "./mobile-shell.mjs";
 
 const EVENT_SET_DATA = AOT_SET_DATA_EVENT;
 const EVENT_MOUNTED = AOT_MOUNTED_EVENT;
+
+// 设置页样式复用旧版工作台的完整规则；不进入 agent-test payload 预算。
+if (!document.querySelector("link[data-agent-settings-style]")) {
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.dataset.agentSettingsStyle = "true";
+  link.href = new URL("agent-settings.css", document.baseURI).href;
+  document.head.append(link);
+}
 
 const ready = (async () => {
   try {
@@ -88,6 +98,7 @@ const ready = (async () => {
 
     let mounted = false;
     let stopProcessGroups: (() => void) | undefined;
+    let stopMobileShell: (() => void) | undefined;
     let controller: { handle(intent: string, payload?: Record<string, unknown>): Promise<unknown>; dispose(): Promise<void> } | undefined;
     const pending = new Map<string, unknown>();
     const pendingActions: { name: string; context?: Record<string, unknown>; componentId?: string }[] = [];
@@ -410,6 +421,7 @@ const ready = (async () => {
     window.addEventListener(EVENT_MOUNTED, () => {
       mounted = true;
       stopProcessGroups = installProcessGroups(document);
+      stopMobileShell = installMobileShell();
       for (const [path, value] of pending) applyData(path, value);
       pending.clear();
       for (const action of pendingActions.splice(0)) handleAction(action.name, action.context, action.componentId);
@@ -454,6 +466,7 @@ const ready = (async () => {
     };
     window.addEventListener("beforeunload", () => {
       stopProcessGroups?.();
+      stopMobileShell?.();
       delete (globalThis as Record<string, unknown>)["__agentPanelMessage"];
       abort.abort();
       void controller?.dispose();

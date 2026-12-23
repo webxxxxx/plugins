@@ -189,6 +189,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
         pathname === '/agent-panel-host.js' ||
         pathname === '/agent-panel-resize.js' ||
         pathname === '/agent-panel-bridge.js' ||
+        pathname === '/agent-settings.css' ||
         pathname.startsWith('/extensions/')
       ) {
         const body = await readFile(join(payload, '..', pathname.slice(1)));
