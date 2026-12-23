@@ -500,7 +500,7 @@ html[data-theme="dark"] .agent-create-session-button:hover { background: #1d4ed8
 .agent-dialog-confirm:hover { background: #1d4ed8; color: #ffffff; }
 .agent-dialog.danger .agent-dialog-confirm { background: #dc2626; border-color: #dc2626; color: #ffffff; }
 .agent-dialog.danger .agent-dialog-confirm:hover { background: #b91c1c; color: #ffffff; }
-.agent-sidebar-footer { padding: 10px 12px !important; background: transparent !important; align-items: flex-start !important; }
+.agent-sidebar-footer { padding: 10px 12px 0 !important; background: transparent !important; align-items: flex-start !important; }
 .agent-settings-entry { width: 34px; height: 34px; border: 1px solid #d9dfe8; background: #ffffff; color: #4b5563; border-radius: 9px; }
 .agent-settings-entry:hover { background: #eef4ff; border-color: #b9cdf3; color: #1d4ed8; }
 .agent-settings-overlay { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(15, 23, 42, .38); }
@@ -781,7 +781,7 @@ html[data-theme="dark"] .agent-create-session-button:hover { background: #1d4ed8
   width: calc(100% - 80px);
   max-width: 900px;
   margin: 0 auto;
-  padding: 10px 0 18px !important;
+  padding: 10px 0 9px !important;
   gap: 0 !important;
   background: transparent !important;
   box-sizing: border-box;
@@ -1486,7 +1486,7 @@ html[data-theme="dark"] .agent-create-session-button:hover { background: #1d4ed8
   align-items: baseline;
   flex-wrap: wrap;
   gap: 2px 10px;
-  margin: 5px 2px 0;
+  margin: 9px 2px 0;
   padding: 0 2px;
   min-width: 0;
 }

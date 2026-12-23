@@ -884,6 +884,22 @@ await runCheck(
     const versionEl = footer?.querySelector('.agent-sidebar-version');
     const versionRect = versionEl?.getBoundingClientRect();
     const gearRect = footer?.querySelector('.agent-settings-entry')?.getBoundingClientRect();
+    const boxRect = composer?.querySelector('.agent-composer-box')?.getBoundingClientRect();
+    const statsRect = statsRow?.getBoundingClientRect();
+    const composerRect = composer?.getBoundingClientRect();
+    const tokenGapTop = boxRect && statsRect ? statsRect.top - boxRect.bottom : Infinity;
+    const tokenGapBottom = statsRect && composerRect ? composerRect.bottom - statsRect.bottom : Infinity;
+    const tokenCenter = statsRect ? (statsRect.top + statsRect.bottom) / 2 : NaN;
+    const gearCenter = gearRect ? (gearRect.top + gearRect.bottom) / 2 : NaN;
+    const versionCenter = versionRect ? (versionRect.top + versionRect.bottom) / 2 : NaN;
+    const layoutOk =
+      Math.abs(tokenGapTop - tokenGapBottom) <= 1 &&
+      Math.abs(tokenCenter - gearCenter) <= 1 &&
+      Math.abs(tokenCenter - versionCenter) <= 1 &&
+      tokenGapBottom <= 12;
+    body.dataset.tokenlayout = layoutOk
+      ? 'true'
+      : JSON.stringify({ tokenGapTop, tokenGapBottom, tokenCenter, gearCenter, versionCenter });
     body.dataset.versionright = String(
       Boolean(footerRect && versionRect && gearRect) &&
         versionRect.right >= footerRect.right - 20 &&
@@ -945,7 +961,7 @@ await runCheck(
         !(globalThis.__pluginCalls ?? []).includes('chat'),
     );
   }, 1200);`,
-  { tokenpos: 'true', versionright: 'true', tokentext: 'true', tokenmodal: 'true', tokenclick: 'true', maintlive: 'true' },
+  { tokenpos: 'true', tokenlayout: 'true', versionright: 'true', tokentext: 'true', tokenmodal: 'true', tokenclick: 'true', maintlive: 'true' },
   3500,
   '1400,900',
 );
