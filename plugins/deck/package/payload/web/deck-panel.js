@@ -394,9 +394,9 @@ function createPanel() {
     }
   }
 
-  async function loadWorkspaceState({ resetSelection = false } = {}) {
+  async function loadWorkspaceState({ resetSelection = false, refresh = false } = {}) {
     await loadPreferences(state.host.workspace || '');
-    await loadSnapshot({ resetSelection });
+    await loadSnapshot({ resetSelection, refresh });
   }
 
   async function rememberLocation(location) {
@@ -624,18 +624,18 @@ function createPanel() {
     await loadSnapshot({ resetSelection: true });
   }
 
-  async function fetchSnapshotPages(pageCount = 1) {
+  async function fetchSnapshotPages(pageCount = 1, { refresh = false } = {}) {
     const count = Math.max(1, Math.trunc(Number(pageCount)) || 1);
     let merged = null;
     for (let page = 1; page <= count; page += 1) {
-      const part = await rpc('snapshot', { page });
+      const part = await rpc('snapshot', refresh ? { page, refresh: true } : { page });
       merged = merged ? mergeRemoteSnapshot(merged, part) : part;
       if (!part?.pagination || !part.pagination.hasMore) break;
     }
     return merged;
   }
 
-  async function loadSnapshot({ resetSelection = false, silent = false } = {}) {
+  async function loadSnapshot({ resetSelection = false, silent = false, refresh = false } = {}) {
     if (!silent) {
       state.loading = true;
       state.error = '';
@@ -646,7 +646,7 @@ function createPanel() {
     let changed = true;
     try {
       const pages = resetSelection ? 1 : Math.max(1, state.remotePage || 1);
-      const snapshot = await fetchSnapshotPages(pages);
+      const snapshot = await fetchSnapshotPages(pages, { refresh });
       const serialized = JSON.stringify(snapshot);
       if (silent && serialized === state.snapshotJson) {
         changed = false;
@@ -2459,7 +2459,7 @@ function createPanel() {
 
   function bind() {
     byId('refresh_button')?.addEventListener('click', () =>
-      loadWorkspaceState({ resetSelection: false }),
+      loadWorkspaceState({ resetSelection: false, refresh: true }),
     );
     const pinButton = byId('pin_button');
     pinButton?.addEventListener('click', () => {

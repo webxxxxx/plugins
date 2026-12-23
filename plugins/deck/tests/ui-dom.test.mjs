@@ -2423,6 +2423,11 @@ await runCheck(
     const mapCalls = (globalThis.__panelCalls ?? []).filter(
       (call) => call.name === 'map_tickets',
     ).length;
+    document.getElementById('refresh_button')?.click();
+    await wait(700);
+    const refreshPages = (globalThis.__panelCalls ?? [])
+      .filter((call) => call.name === 'snapshot' && call.args.refresh === true)
+      .map((call) => call.args.page);
     document.body.dataset.remotepagination = String(
       first === 50 &&
         initialPages.length === 1 &&
@@ -2432,7 +2437,10 @@ await runCheck(
         afterPages.length === 2 &&
         afterPages[1] === 2 &&
         secondHint.includes('已显示全部 60 条') &&
-        mapCalls === 0,
+        mapCalls === 0 &&
+        refreshPages.length === 2 &&
+        refreshPages[0] === 1 &&
+        refreshPages[1] === 2,
     );
   }, 300);`,
   { remotepagination: 'true' },

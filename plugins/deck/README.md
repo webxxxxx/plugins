@@ -9,7 +9,7 @@
 
 | 能力 | 作用 |
 | --- | --- |
-| `snapshot` | 读取当前 tracker 的 efforts、地图/规格、issues、阻塞引用、评论数与后端能力/只读状态；远端 Issues 后端支持 `page` 按页读取（每页 50 条，返回 `pagination`），本地后端返回完整快照 |
+| `snapshot` | 读取当前 tracker 的 efforts、地图/规格、issues、阻塞引用、评论数与后端能力/只读状态；远端 Issues 后端支持 `page` 按页读取（每页 50 条，返回 `pagination`）和 `refresh: true` 绕过缓存同步当前查询页，本地后端返回完整快照 |
 | `issue_detail` | 按 `id` 读取单票摘要、正文、frontmatter、评论与 `open` 打开信息（本地为文件，远端为 issue URL） |
 | `map_tickets` | 读取一个 effort 的 map/spec 文档、全部子票与阻塞边（含阻塞方是否仍未完成） |
 | `issue_comments` | 读取单票评论列表 |
@@ -95,7 +95,16 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 带 `page` 请求下一页并在本地合并，返回的 `pagination` 为 `{ page, pageSize, hasMore }`。每页
 额外并入同页序的未关闭 issue、`wayfinder:map` 与 `wayfinder:spec` 容器并去重，避免旧但未完成的
 「可接」票或地图/规格被大量已完成票挤到后面，需求列表也能首屏显示。本地
-Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远端单票详情只取该票及其
+Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。
+
+远端列表页（含状态/标签查询与 GitHub 原生子票）在插件进程内做内存缓存（上限 128 页）；
+面板打开、切换、写工具事件刷新与重新获得焦点都优先用缓存，写操作会自动使当前仓库缓存失效。
+只有抽屉里的手动刷新按钮会带 `refresh: true`，按当前工作区/后端/已加载页等查询条件实时向平台
+重新同步并更新缓存；远端平台上其他人直接修改 issue 也不需要每次打开面板都打网络请求。
+
+GitHub 原生 sub-issues 会作为 `Part of` 父子关系读取：当前页加载到地图/规格容器时，额外拉取其
+原生子票并归入同一 effort，因此需求列表的「子票/已完成」计数和地图详情不再显示 0。GitLab /
+Gitee 仍按正文约定（`Part of` / `Effort`）解析父子关系。远端单票详情只取该票及其
 父引用、阻塞项与评论，在办表与写后路线不再依赖完整快照。仓库从配置 `issues_repo` 或当前工作区
 `git remote`（优先 `origin`）推断；访问令牌
 依次取配置里的 `github_token` / `gitlab_token` / `gitee_token`，再取环境变量 `GITHUB_TOKEN` /
@@ -110,8 +119,8 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远�
 - `Effort: <slug>`：所属 effort；任务可据此归组。
 - `Kind: map|spec`：地图/规格容器；也兼容识别 `wayfinder:map` / `wayfinder:spec` 标签。
 - `Type: ...`、`Status: ...`：类型与更细的状态；issue 关闭时仍以平台关闭状态为准。
-- `Part of: #<issue>`、`Blocked by: #<issue>, #<issue>`：父子与阻塞关系；统一用正文约定，不依赖
-  各平台不同的原生子票/依赖 API。
+- `Part of: #<issue>`、`Blocked by: #<issue>, #<issue>`：父子与阻塞关系；正文约定为主，
+  GitHub 同时读取原生 sub-issues 作为父子关系（原生子票优先于正文 `Part of`）。
 - `## 进度` 与 `## 维护者原话`：与本地 Markdown 完全相同的进度和维护者原话区。
 
 读取时没有 `Effort`/`Part of` 的 issue 归入 `inbox`（面板显示「未分组」）；`wayfinder:map` 或
@@ -223,9 +232,9 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远�
   `tool_call_completed` 成功后经现有面板 postMessage 桥发 `refresh`（本地
   `deck_*`/`write_file`/`edit_file`/`exec`/`host_tools_call`），Deck 面板消抖后直接重读
   `snapshot`；隐藏摘要 iframe 同样收到 `refresh`，胶囊立即更新。窗口获得焦点、页面重新可见与
-  手动刷新按钮也走同一刷新入口；因此不需要轮询，也不会在没有事件时每 5 秒打一次远端 API。
-  远端平台上其他人直接修改 issue 不会产生本地事件，切回窗口或手动刷新即可看到；`revision`
-  能力已随轮询一起移除。
+  写工具事件刷新复用远端缓存，只有手动刷新按钮会带 `refresh: true` 按当前查询条件实时同步；
+  因此不需要轮询，也不会在没有事件时每 5 秒打一次远端 API。远端平台上其他人直接修改 issue
+  不会产生本地事件，点抽屉刷新按钮即可同步；`revision` 能力已随轮询一起移除。
 - 所有任务列表（跨 effort 统一列表、需求列表、地图/规格详情里的任务列表）默认只渲染 50 条；
   滚动到主内容区底部时按 50 条续载并保留滚动位置，底部提示「已显示 N / 总数 条」或「已显示全部」。
   切换筛选/排序/标签、进入/返回地图或视图时重置为 50 条。
@@ -322,7 +331,7 @@ node tests/markdown.test.mjs
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.25-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.28-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、

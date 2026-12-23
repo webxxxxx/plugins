@@ -111,7 +111,8 @@ pub trait TrackerBackend: Send + Sync {
     fn snapshot(&self) -> Result<Snapshot, String>;
 
     /// 展示用快照；远端 Issues 后端按页拉取，本地后端忽略页码并返回完整快照。
-    fn snapshot_page(&self, _page: usize) -> Result<Snapshot, String> {
+    /// `refresh` 只对远端缓存生效：手动刷新时绕过缓存重新同步当前查询。
+    fn snapshot_page(&self, _page: usize, _refresh: bool) -> Result<Snapshot, String> {
         self.snapshot()
     }
 

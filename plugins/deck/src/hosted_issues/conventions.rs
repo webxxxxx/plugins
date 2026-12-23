@@ -66,7 +66,7 @@ impl ParsedRemote {
                 .find(|label| label.eq_ignore_ascii_case("bug"))
                 .cloned()
         });
-        let part_of = parsed.part_of();
+        let part_of = issue.native_parent.clone().or_else(|| parsed.part_of());
         let blocked_by = parsed.blocked_by();
         let body = parsed.body.clone();
         Self {
@@ -170,6 +170,7 @@ mod tests {
             url: "https://example.test/issues/12".into(),
             updated_at: None,
             comments_count: 0,
+            native_parent: None,
         }
     }
 

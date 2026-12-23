@@ -3,6 +3,8 @@
 //! 平台差异收敛在这里：编号类型（Gitee 是字母数字串）、标签/认领字段名、
 //! 评论作者字段、API 路径与分页。
 
+use std::sync::Arc;
+
 use serde_json::{json, Map, Value};
 
 use crate::domain::Comment;
@@ -10,6 +12,7 @@ use crate::domain::Comment;
 use super::api::{
     IssuesApi, Provider, RemoteDraft, RemoteIssue, RemoteIssuePage, RemotePatch, ISSUE_PAGE_SIZE,
 };
+use super::cache::IssueCache;
 use super::conventions::comment_from_api;
 use super::transport::{HttpRequest, HttpTransport};
 
@@ -23,6 +26,7 @@ pub struct HttpIssuesApi {
     api_base: String,
     web_base: String,
     transport: Box<dyn HttpTransport>,
+    cache: Option<Arc<IssueCache>>,
 }
 
 impl HttpIssuesApi {
@@ -41,6 +45,18 @@ impl HttpIssuesApi {
             api_base,
             web_base,
             transport,
+            cache: None,
+        }
+    }
+
+    pub fn with_cache(mut self, cache: Arc<IssueCache>) -> Self {
+        self.cache = Some(cache);
+        self
+    }
+
+    fn invalidate_cache(&self) {
+        if let Some(cache) = &self.cache {
+            cache.invalidate_repo(self.provider, &self.api_base, &self.repo);
         }
     }
 
@@ -118,6 +134,7 @@ impl HttpIssuesApi {
         per_page: usize,
         open_only: bool,
         label: Option<&str>,
+        refresh: bool,
     ) -> Result<RemoteIssuePage, String> {
         if page == 0 {
             return Err("page 必须是正整数".to_string());
@@ -130,6 +147,21 @@ impl HttpIssuesApi {
             (_, true) => "open",
             (_, false) => "all",
         };
+        if !refresh {
+            if let Some(cache) = &self.cache {
+                if let Some(cached) = cache.get(
+                    self.provider,
+                    &self.api_base,
+                    &self.repo,
+                    state,
+                    label,
+                    page,
+                    per_page,
+                ) {
+                    return Ok(cached);
+                }
+            }
+        }
         let path = self.list_issue_path();
         let mut query: Vec<(&str, String)> = match self.provider {
             Provider::GitHub => vec![
@@ -164,10 +196,26 @@ impl HttpIssuesApi {
             .map(|item| self.parse_issue(item))
             .filter(|issue| !issue.key.is_empty())
             .collect();
-        Ok(RemoteIssuePage {
+        let result = RemoteIssuePage {
             issues,
             has_more: raw_count >= per_page,
-        })
+        };
+        if let Some(cache) = &self.cache {
+            cache.put(
+                self.provider,
+                &self.api_base,
+                &self.repo,
+                state,
+                label,
+                page,
+                per_page,
+                RemoteIssuePage {
+                    issues: result.issues.clone(),
+                    has_more: result.has_more,
+                },
+            );
+        }
+        Ok(result)
     }
 
     fn list_pages(&self, path: &str, base_query: &[(&str, String)]) -> Result<Vec<Value>, String> {
@@ -233,6 +281,7 @@ impl HttpIssuesApi {
                 .and_then(Value::as_str)
                 .and_then(parse_rfc3339),
             comments_count: value.get("comments").and_then(Value::as_u64).unwrap_or(0) as usize,
+            native_parent: None,
         }
     }
 
@@ -278,6 +327,7 @@ impl HttpIssuesApi {
                 .get("user_notes_count")
                 .and_then(Value::as_u64)
                 .unwrap_or(0) as usize,
+            native_parent: None,
         }
     }
 
@@ -343,6 +393,7 @@ impl HttpIssuesApi {
                 .and_then(Value::as_u64)
                 .or_else(|| value.get("comments").and_then(Value::as_u64))
                 .unwrap_or(0) as usize,
+            native_parent: None,
         }
     }
 
@@ -568,16 +619,22 @@ impl HttpIssuesApi {
 }
 
 impl IssuesApi for HttpIssuesApi {
-    fn list_issues_page(&self, page: usize, per_page: usize) -> Result<RemoteIssuePage, String> {
-        self.list_issue_page(page, per_page, false, None)
+    fn list_issues_page(
+        &self,
+        page: usize,
+        per_page: usize,
+        refresh: bool,
+    ) -> Result<RemoteIssuePage, String> {
+        self.list_issue_page(page, per_page, false, None, refresh)
     }
 
     fn list_open_issues_page(
         &self,
         page: usize,
         per_page: usize,
+        refresh: bool,
     ) -> Result<RemoteIssuePage, String> {
-        self.list_issue_page(page, per_page, true, None)
+        self.list_issue_page(page, per_page, true, None, refresh)
     }
 
     fn list_labeled_issues_page(
@@ -585,8 +642,63 @@ impl IssuesApi for HttpIssuesApi {
         label: &str,
         page: usize,
         per_page: usize,
+        refresh: bool,
     ) -> Result<RemoteIssuePage, String> {
-        self.list_issue_page(page, per_page, false, Some(label))
+        self.list_issue_page(page, per_page, false, Some(label), refresh)
+    }
+
+    fn list_sub_issues(&self, key: &str, refresh: bool) -> Result<Vec<RemoteIssue>, String> {
+        if self.provider != Provider::GitHub {
+            return Ok(Vec::new());
+        }
+        let key = key.trim().trim_start_matches('#');
+        if key.is_empty() {
+            return Err("缺少父 issue key".to_string());
+        }
+        // 子票按整体列表缓存（per_page=0 只是缓存键的一部分，不参与请求）。
+        if !refresh {
+            if let Some(cache) = &self.cache {
+                if let Some(cached) = cache.get(
+                    self.provider,
+                    &self.api_base,
+                    &self.repo,
+                    "sub_issues",
+                    Some(key),
+                    1,
+                    0,
+                ) {
+                    return Ok(cached.issues);
+                }
+            }
+        }
+        let path = format!("{}/sub_issues", self.issue_path(key));
+        let items = self.list_pages(&path, &[])?;
+        let children: Vec<RemoteIssue> = items
+            .iter()
+            .filter(|item| item.get("pull_request").is_none())
+            .map(|item| {
+                let mut issue = self.parse_github_issue(item);
+                issue.native_parent = Some(key.to_string());
+                issue
+            })
+            .filter(|issue| !issue.key.is_empty())
+            .collect();
+        if let Some(cache) = &self.cache {
+            cache.put(
+                self.provider,
+                &self.api_base,
+                &self.repo,
+                "sub_issues",
+                Some(key),
+                1,
+                0,
+                RemoteIssuePage {
+                    issues: children.clone(),
+                    has_more: false,
+                },
+            );
+        }
+        Ok(children)
     }
 
     fn get_issue(&self, key: &str) -> Result<RemoteIssue, String> {
@@ -597,6 +709,7 @@ impl IssuesApi for HttpIssuesApi {
     fn create_issue(&self, draft: &RemoteDraft) -> Result<RemoteIssue, String> {
         let body = self.create_body(draft)?;
         let value = self.request("POST", &self.create_issue_path()?, &[], Some(body))?;
+        self.invalidate_cache();
         let mut issue = self.parse_issue(&value);
         if draft.closed && issue.is_open {
             issue = self.update_issue(
@@ -630,6 +743,7 @@ impl IssuesApi for HttpIssuesApi {
             "PATCH"
         };
         let value = self.request(method, &self.write_issue_path(key)?, &[], Some(body))?;
+        self.invalidate_cache();
         Ok(self.parse_issue(&value))
     }
 
@@ -657,6 +771,7 @@ impl IssuesApi for HttpIssuesApi {
             &[],
             Some(json!({ "body": body })),
         )?;
+        self.invalidate_cache();
         Ok(self.parse_comment(&value))
     }
 }
@@ -1010,10 +1125,14 @@ mod tests {
             "https://github.com/o/r".into(),
             Box::new(shared.clone()),
         );
-        let first = api.list_issues_page(1, ISSUE_PAGE_SIZE).expect("page 1");
+        let first = api
+            .list_issues_page(1, ISSUE_PAGE_SIZE, false)
+            .expect("page 1");
         assert_eq!(first.issues.len(), ISSUE_PAGE_SIZE);
         assert!(first.has_more);
-        let second = api.list_issues_page(2, ISSUE_PAGE_SIZE).expect("page 2");
+        let second = api
+            .list_issues_page(2, ISSUE_PAGE_SIZE, false)
+            .expect("page 2");
         assert_eq!(second.issues.len(), 1);
         assert!(!second.has_more);
         let requests = shared.requests();
@@ -1053,7 +1172,7 @@ mod tests {
                 Box::new(shared.clone()),
             );
             let page = api
-                .list_open_issues_page(1, ISSUE_PAGE_SIZE)
+                .list_open_issues_page(1, ISSUE_PAGE_SIZE, false)
                 .expect("open page");
             assert!(!page.has_more);
             let requests = shared.requests();
@@ -1078,7 +1197,7 @@ mod tests {
             Box::new(shared.clone()),
         );
         let page = api
-            .list_labeled_issues_page("wayfinder:map", 1, ISSUE_PAGE_SIZE)
+            .list_labeled_issues_page("wayfinder:map", 1, ISSUE_PAGE_SIZE, false)
             .expect("labeled page");
         assert!(!page.has_more);
         let requests = shared.requests();
@@ -1088,6 +1207,88 @@ mod tests {
             requests[0].url
         );
         assert!(requests[0].url.ends_with("per_page=50&page=1"));
+    }
+
+    #[test]
+    fn pages_are_cached_until_refresh_and_invalidated_on_write() {
+        let cache = Arc::new(IssueCache::new(8));
+        let shared = Arc::new(FakeTransport::new(vec![
+            json_response(json!([
+                {"number": 1, "title": "旧", "body": "", "state": "open", "labels": []}
+            ])),
+            json_response(json!([
+                {"number": 1, "title": "新", "body": "", "state": "open", "labels": []}
+            ])),
+            json_response(json!(
+                {"number": 1, "title": "写", "body": "", "state": "open", "labels": []}
+            )),
+            json_response(json!([
+                {"number": 1, "title": "更新后", "body": "", "state": "open", "labels": []}
+            ])),
+        ]));
+        let api = HttpIssuesApi::new(
+            Provider::GitHub,
+            "o/r".into(),
+            "secret".into(),
+            "https://api.github.com".into(),
+            "https://github.com/o/r".into(),
+            Box::new(shared.clone()),
+        )
+        .with_cache(cache);
+        let first = api
+            .list_issues_page(1, ISSUE_PAGE_SIZE, false)
+            .expect("first");
+        assert_eq!(first.issues[0].title, "旧");
+        let cached = api
+            .list_issues_page(1, ISSUE_PAGE_SIZE, false)
+            .expect("cached");
+        assert_eq!(cached.issues[0].title, "旧");
+        assert_eq!(shared.requests().len(), 1);
+
+        let refreshed = api
+            .list_issues_page(1, ISSUE_PAGE_SIZE, true)
+            .expect("refresh");
+        assert_eq!(refreshed.issues[0].title, "新");
+        assert_eq!(shared.requests().len(), 2);
+
+        api.update_issue(
+            "1",
+            &RemotePatch {
+                title: Some("写".into()),
+                ..RemotePatch::default()
+            },
+        )
+        .expect("update");
+        assert_eq!(shared.requests().len(), 3);
+        let after = api
+            .list_issues_page(1, ISSUE_PAGE_SIZE, false)
+            .expect("after write");
+        assert_eq!(after.issues[0].title, "更新后");
+        assert_eq!(shared.requests().len(), 4);
+    }
+
+    #[test]
+    fn github_sub_issues_are_parsed_as_children() {
+        let shared = Arc::new(FakeTransport::new(vec![json_response(json!([
+            {"number": 2, "title": "子票", "body": "## Parent\n\n- #1", "state": "closed", "labels": []}
+        ]))]));
+        let api = HttpIssuesApi::new(
+            Provider::GitHub,
+            "o/r".into(),
+            "secret".into(),
+            "https://api.github.com".into(),
+            "https://github.com/o/r".into(),
+            Box::new(shared.clone()),
+        );
+        let children = api.list_sub_issues("1", false).expect("sub issues");
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].key, "2");
+        assert_eq!(children[0].native_parent.as_deref(), Some("1"));
+        let requests = shared.requests();
+        assert_eq!(
+            requests[0].url,
+            "https://api.github.com/repos/o/r/issues/1/sub_issues?per_page=50&page=1"
+        );
     }
 
     #[test]

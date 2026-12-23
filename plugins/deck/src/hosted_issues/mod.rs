@@ -5,6 +5,7 @@
 //! 后端保持不变。
 
 mod api;
+mod cache;
 mod conventions;
 mod provider;
 mod transport;
@@ -61,14 +62,17 @@ fn open(
     let api_base = provider.api_base(host.as_deref(), config.issues_api_base.as_deref());
     let web_base = provider.web_base(host.as_deref(), &repo);
     let transport = transport.unwrap_or_else(|| Box::new(UreqTransport::new()));
-    let api: Box<dyn IssuesApi> = Box::new(HttpIssuesApi::new(
-        provider,
-        repo.clone(),
-        token,
-        api_base,
-        web_base.clone(),
-        transport,
-    ));
+    let api: Box<dyn IssuesApi> = Box::new(
+        HttpIssuesApi::new(
+            provider,
+            repo.clone(),
+            token,
+            api_base,
+            web_base.clone(),
+            transport,
+        )
+        .with_cache(cache::global_cache()),
+    );
     Ok(Box::new(HostedIssuesBackend {
         workspace: request.workspace.clone(),
         read_only: request.read_only,
@@ -583,12 +587,26 @@ impl HostedIssuesBackend {
         let body = validate_body(request.body.as_deref().unwrap_or(""))?;
         let labels = validate_labels(&request.labels)?;
         let assignees = validate_refs(&request.assignees)?;
-        let model = self.load_model()?;
+        let needs_model = request.part_of.is_some() || !request.blocked_by.is_empty();
+        let model = if needs_model {
+            Some(self.load_model()?)
+        } else {
+            None
+        };
         let part_of = match request.part_of.as_deref() {
-            Some(raw) => self.resolve_parent_ref(&model, raw)?,
+            Some(raw) => {
+                self.resolve_parent_ref(model.as_ref().expect("model for part_of"), raw)?
+            }
             None => None,
         };
-        let blockers = self.resolve_blockers(&model, &request.blocked_by)?;
+        let blockers = if request.blocked_by.is_empty() {
+            Vec::new()
+        } else {
+            self.resolve_blockers(
+                model.as_ref().expect("model for blockers"),
+                &request.blocked_by,
+            )?
+        };
         let status = request
             .status
             .as_deref()
@@ -628,8 +646,7 @@ impl HostedIssuesBackend {
             closed,
         })?;
         let key = created.key.clone();
-        let model = self.load_model()?;
-        let summary = Self::find_summary(&model, &key)?.clone();
+        let summary = self.load_detail(&format!("#{key}"))?.summary;
         Ok((key, summary))
     }
 }
@@ -826,22 +843,24 @@ impl TrackerBackend for HostedIssuesBackend {
         Ok(self.load_model()?.snapshot)
     }
 
-    fn snapshot_page(&self, page: usize) -> Result<Snapshot, String> {
+    fn snapshot_page(&self, page: usize, refresh: bool) -> Result<Snapshot, String> {
         if page == 0 {
             return Err("page 必须是正整数".to_string());
         }
-        let all = self.api.list_issues_page(page, ISSUE_PAGE_SIZE)?;
-        let open = self.api.list_open_issues_page(page, ISSUE_PAGE_SIZE)?;
+        let all = self.api.list_issues_page(page, ISSUE_PAGE_SIZE, refresh)?;
+        let open = self
+            .api
+            .list_open_issues_page(page, ISSUE_PAGE_SIZE, refresh)?;
         let maps = self
             .api
-            .list_labeled_issues_page(MAP_LABEL, page, ISSUE_PAGE_SIZE)?;
-        let specs = self
-            .api
-            .list_labeled_issues_page(SPEC_LABEL, page, ISSUE_PAGE_SIZE)?;
+            .list_labeled_issues_page(MAP_LABEL, page, ISSUE_PAGE_SIZE, refresh)?;
+        let specs =
+            self.api
+                .list_labeled_issues_page(SPEC_LABEL, page, ISSUE_PAGE_SIZE, refresh)?;
         // 远端默认按更新时间倒序，旧但未关闭的票或地图/规格容器可能排在很多已完成票之后。
         // 每页额外并入同一页序的未关闭票与地图/规格容器，保证「可接」和需求列表不被历史淹没。
-        let mut seen = HashSet::new();
-        let mut issues = Vec::new();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut issues: Vec<RemoteIssue> = Vec::new();
         for issue in open
             .issues
             .into_iter()
@@ -849,8 +868,60 @@ impl TrackerBackend for HostedIssuesBackend {
             .chain(specs.issues.into_iter())
             .chain(all.issues.into_iter())
         {
-            if seen.insert(issue.key.to_ascii_lowercase()) {
+            let key = issue.key.to_ascii_lowercase();
+            if !index.contains_key(&key) {
+                index.insert(key, issues.len());
                 issues.push(issue);
+            }
+        }
+        // GitHub 原生 sub-issues 是仓库约定的父子关系；把当前页地图/规格的子票一并带入，
+        // 需求列表的「子票/已完成」计数与地图详情不再显示 0。
+        let container_keys: Vec<String> = issues
+            .iter()
+            .filter(|issue| ParsedRemote::from_issue(issue).role.is_some())
+            .map(|issue| issue.key.clone())
+            .collect();
+        // 每个地图/规格一次子票请求；按批并发，避免首屏为多张地图串行等待。
+        let fetched = std::thread::scope(|scope| -> Result<Vec<_>, String> {
+            let api = self.api.as_ref();
+            let handles: Vec<_> = container_keys
+                .chunks(4)
+                .map(|chunk| {
+                    let chunk: Vec<String> = chunk.to_vec();
+                    scope.spawn(move || {
+                        chunk
+                            .into_iter()
+                            .map(|key| {
+                                let result = api.list_sub_issues(&key, refresh);
+                                (key, result)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            let mut all = Vec::new();
+            for handle in handles {
+                let items = handle
+                    .join()
+                    .map_err(|_| "读取地图子票失败：工作线程异常退出".to_string())?;
+                all.extend(items);
+            }
+            Ok(all)
+        })?;
+        for (container_key, children) in fetched {
+            for mut child in children? {
+                if child.native_parent.is_none() {
+                    child.native_parent = Some(container_key.clone());
+                }
+                let lower = child.key.to_ascii_lowercase();
+                if let Some(&existing) = index.get(&lower) {
+                    if issues[existing].native_parent.is_none() {
+                        issues[existing].native_parent = child.native_parent;
+                    }
+                } else {
+                    index.insert(lower, issues.len());
+                    issues.push(child);
+                }
             }
         }
         let mut snapshot = self.build_model(issues).snapshot;
