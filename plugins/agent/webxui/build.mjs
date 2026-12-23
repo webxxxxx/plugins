@@ -175,6 +175,8 @@ const catalog = defineCatalog({
         "settingsProjectMigrate",
         "settingsProjectDelete",
         "settingsProjectReveal",
+        "settingsUngroupedMigrate",
+        "settingsDirectoryList",
       ],
       platforms: ["web"],
       implementation: { web: "SettingsPanel" },

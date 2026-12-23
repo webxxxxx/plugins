@@ -171,6 +171,7 @@ export async function createChatController(context) {
     extensions: null,
     extensionsLoading: false,
     projects: null,
+    directoryListing: null,
     tab: "general",
   };
   let settingsVersion = 0;
@@ -268,6 +269,7 @@ export async function createChatController(context) {
         extensions,
         extensionsLoading: false,
         projects,
+        directoryListing: settings.directoryListing,
         tab: settings.tab,
       };
       publish();
@@ -1022,6 +1024,44 @@ export async function createChatController(context) {
         await invoke("project_delete", { name });
         await refreshProjectState();
         return { accepted: true };
+      }
+      if (intent === "settings.directoryList" || intent === "settingsDirectoryList") {
+        const directory = textOf(payload?.directory).trim();
+        try {
+          const listing = await invoke(
+            "list_directories",
+            directory === "" ? {} : { path: directory },
+          );
+          settings = {
+            ...settings,
+            directoryListing:
+              listing !== null && typeof listing === "object"
+                ? { ...listing, error: "" }
+                : { path: "", parent: null, entries: [], truncated: false, error: "" },
+          };
+          publish();
+          return { accepted: true };
+        } catch (cause) {
+          const message = cause instanceof Error ? cause.message : String(cause);
+          settings = {
+            ...settings,
+            directoryListing: {
+              ...(settings.directoryListing ?? {}),
+              error: message,
+            },
+          };
+          publish();
+          return { accepted: false, error: message };
+        }
+      }
+      if (intent === "settings.ungroupedMigrate" || intent === "settingsUngroupedMigrate") {
+        const location = textOf(payload?.location).trim();
+        if (location === "") {
+          return { accepted: false, error: settingsFail("缺少迁移位置") };
+        }
+        await invoke("ungrouped_migrate", { location });
+        const message = await refreshProjectState();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
       if (intent === "settings.projectOpen" || intent === "settingsProjectOpen") {
         const path = textOf(payload?.directory).trim();

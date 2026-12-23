@@ -456,6 +456,17 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
       return { ok: true };
     },
     project_reveal: () => ({ ok: true }),
+    list_directories: (input) => ({
+      path: input.path ?? "C:/work",
+      parent: input.path ? "C:/work" : "",
+      entries: input.path ? [] : [{ name: "alpha", path: "C:/work/alpha" }],
+      truncated: false,
+    }),
+    ungrouped_migrate: (input) => ({
+      ok: true,
+      workspaces: [input.location],
+      projects: [],
+    }),
     provider_catalog: () => ({
       ok: true,
       default_provider: "default",
@@ -622,6 +633,16 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
   assert.equal(
     viewModel.values.settings.projects.projects.some((project) => project.name === "existing"),
     true,
+  );
+  await controller.handle("settingsDirectoryList", {});
+  assert.equal(viewModel.values.settings.directoryListing.path, "C:/work");
+  assert.equal(viewModel.values.settings.directoryListing.entries[0].name, "alpha");
+  await controller.handle("settingsDirectoryList", { directory: "C:/work/alpha" });
+  assert.equal(viewModel.values.settings.directoryListing.path, "C:/work/alpha");
+  await controller.handle("settingsUngroupedMigrate", { location: "D:/space" });
+  assert.equal(
+    effects.calls.filter((call) => call.capability === "ungrouped_migrate").at(-1).input.location,
+    "D:/space",
   );
   await controller.handle("projectSelect", { name: "alpha" });
   assert.equal(viewModel.values.selectedProject, "alpha");

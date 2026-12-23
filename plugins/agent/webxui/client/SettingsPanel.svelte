@@ -31,6 +31,8 @@
       settingsProjectMigrate?: (payload: Record<string, unknown>) => void;
       settingsProjectDelete?: (payload: Record<string, unknown>) => void;
       settingsProjectReveal?: (payload: Record<string, unknown>) => void;
+      settingsUngroupedMigrate?: (payload: Record<string, unknown>) => void;
+      settingsDirectoryList?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
   const tab = $derived(typeof settings.tab === "string" ? settings.tab : "general");
@@ -135,6 +137,7 @@
           {:else}
             <SettingsProjects
               data={settings.projects ?? null}
+              directoryListing={settings.directoryListing ?? null}
               actions={{
                 settingsProjectOpen: actions.settingsProjectOpen,
                 settingsProjectCreate: actions.settingsProjectCreate,
@@ -142,6 +145,8 @@
                 settingsProjectMigrate: actions.settingsProjectMigrate,
                 settingsProjectDelete: actions.settingsProjectDelete,
                 settingsProjectReveal: actions.settingsProjectReveal,
+                settingsUngroupedMigrate: actions.settingsUngroupedMigrate,
+                settingsDirectoryList: actions.settingsDirectoryList,
               }}
             />
           {/if}

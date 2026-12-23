@@ -663,7 +663,9 @@
         "settingsProjectRename",
         "settingsProjectMigrate",
         "settingsProjectDelete",
-        "settingsProjectReveal"
+        "settingsProjectReveal",
+        "settingsUngroupedMigrate",
+        "settingsDirectoryList"
       ],
       "platforms": [
         "web"
@@ -673,5 +675,5 @@
       }
     }
   },
-  "hash": "fc4b4e96"
+  "hash": "85def871"
 }

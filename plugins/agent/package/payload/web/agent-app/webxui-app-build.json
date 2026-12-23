@@ -84,6 +84,8 @@
           "settingsProjectMigrate",
           "settingsProjectDelete",
           "settingsProjectReveal",
+          "settingsUngroupedMigrate",
+          "settingsDirectoryList",
           "optionsLoad",
           "sessionSetOptions",
           "presetActivate",
@@ -798,6 +800,28 @@
               }
             }
           },
+          "settingsUngroupedMigrate": {
+            "description": "迁移未分组会话工作空间",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "location": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "settingsDirectoryList": {
+            "description": "读取目录列表用于目录选择器",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "optionsLoad": {
             "description": "读取模型目录与预设列表"
           },
@@ -1280,6 +1304,14 @@
         "kind": "request",
         "version": "1.0.0"
       },
+      "ungrouped_migrate": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "list_directories": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
       "provider_catalog": {
         "kind": "request",
         "version": "1.0.0"
@@ -1372,7 +1404,7 @@
       "SettingsPanel": {
         "entry": "component-SettingsPanel.js",
         "css": [
-          "assets/component-SettingsPanel-B2538QZZ.css"
+          "assets/component-SettingsPanel-CutxCPQH.css"
         ]
       },
       "ComposerToolbar": {

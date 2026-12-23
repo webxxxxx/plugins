@@ -14,7 +14,7 @@
 - `client/AgentSidebar.svelte`：会话侧栏含本地会话搜索/空态、置顶、重命名、归档/恢复、分支、二次确认删除；项目与会话列表来自 viewModel。
 - `client/host.ts`：启动时经 `slash_suggestions` capability 预取斜杠命令/技能，并注册 Conversation Kit 补全 provider（`/` 与 `/skill:`）。
 - `client/ApprovalList.svelte`：审批卡片（批准/本会话始终允许/拒绝，显示 tool_name/arguments/permission/requires_write）。
-- `client/SettingsPanel.svelte` + `SettingsPresets.svelte` + `SettingsMcp.svelte` + `SettingsExtensions.svelte` + `SettingsProjects.svelte`：设置面板已迁移通用界面偏好（下一步建议胶囊）、Agent 预设管理（新建、编辑、激活、删除）、MCP 项目分配（列表、新增/编辑、二次确认移除、诊断、工具开关）、扩展启用状态（刷新列表、启用/停用）与项目管理（打开/新建/重命名/迁移/删除/定位），经 controller intent 调用 `presets_*` / `preferences_*` / `mcp_*` / `extensions_*` / `project_*` capability。
+- `client/SettingsPanel.svelte` + `SettingsPresets.svelte` + `SettingsMcp.svelte` + `SettingsExtensions.svelte` + `SettingsProjects.svelte` + `DirectoryPicker.svelte`：设置面板已迁移通用界面偏好（下一步建议胶囊）、Agent 预设管理（新建、编辑、激活、删除）、MCP 项目分配（列表、新增/编辑、二次确认移除、诊断、工具开关）、扩展启用状态（刷新列表、启用/停用）与项目管理（打开/新建/重命名/迁移/删除/定位、图形化目录选择、未分组会话工作空间迁移），经 controller intent 调用 `presets_*` / `preferences_*` / `mcp_*` / `extensions_*` / `project_*` / `ungrouped_migrate` / `list_directories` capability。
 - `client/AgentSidebar.svelte` + `AgentSessionRow.svelte`：按项目分组展示会话树（可折叠/展开）、选择项目作为新会话工作区、项目定位/重命名/二次确认删除，以及“项目管理”入口直接打开设置的项目页签。
 - `client/ComposerToolbar.svelte`：输入工具栏已迁移本会话模型/推理等级、Agent 预设与审批模式选择，分别调用 `session_set_options` / `preset_activate`，选项通过 `provider_catalog` / `presets_list` 按需加载。
 - `client/AgentTabs.svelte` + controller：子会话标签（查看子会话列表、打开/切换/关闭标签、子会话只读输入），历史轮次来自 `history_turns`；Conversation Kit `Transcript` 增加 `turns` 轮次导航（点击轮次跳转并高亮）。
@@ -33,7 +33,6 @@
 - `sync-conversation-kit.mjs`：从 `WEBXUI_ROOT/src/kit/conversation` 同步 vendored 快照；`node plugins/agent/webxui/sync-conversation-kit.mjs --check` 作为一致性门。
 
 未迁移功能清单（后续票 [#110](https://github.com/webxxxxx/plugins/issues/110)）：
-- 项目治理剩余部分（未分组会话迁移工作空间、图形化目录选择器）；
 - 运行过程增强剩余（扩展面板与产出文件链接；子会话、上下文用量/压缩维护、推理/工具折叠、文件预览/下载/定位与后台任务已迁移）；
-- 长会话分页/滚动性能、移动端布局与主题初始化；
+- 长会话分页/滚动性能、移动端布局；
 - 旧扩展运行时（agent-content/markdown/panel/settings 扩展）与新 App 组件的桥接；旧 UI 残留模块清理。
