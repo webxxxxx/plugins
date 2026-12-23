@@ -587,7 +587,7 @@ export function createProjectController({
     if (view.running) return;
     const result = await openDialog({
       title: '删除项目',
-      message: `删除项目“${project.name}”及其所有会话与文件夹？此操作不可恢复。`,
+      message: `删除项目“${project.name}”及其所有会话与文件夹？仅空项目（目录中除 .scratch 外没有文件）会被删除；包含数据的项目会拒绝删除。此操作不可恢复。`,
       confirmIcon: 'trash',
       confirmTitle: '删除项目',
       danger: true,

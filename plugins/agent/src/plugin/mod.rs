@@ -588,6 +588,9 @@ mod host_tool_tests;
 mod preset_tests;
 
 #[cfg(test)]
+mod project_delete_tests;
+
+#[cfg(test)]
 mod project_tests;
 
 #[cfg(test)]
