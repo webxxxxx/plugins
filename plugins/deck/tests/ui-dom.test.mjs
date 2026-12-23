@@ -2632,6 +2632,7 @@ await runCheck(
       number: 1,
       slug: '1',
       issueType: 'map',
+      type: 'map',
       isOpen: true,
       blockedBy: [],
       blockedByIds: [],
@@ -2646,6 +2647,7 @@ await runCheck(
       number: 2,
       slug: '2',
       issueType: 'spec',
+      type: 'spec',
       isOpen: true,
       blockedBy: [],
       blockedByIds: [],
@@ -2703,6 +2705,8 @@ await runCheck(
     const specDetail = document.querySelector('.deck-detail-card')?.textContent ?? '';
     document.body.dataset.containerdetail = String(
       mapDetail.includes('地图正文') &&
+        mapDetail.includes('map') &&
+        !mapDetail.includes('新会话') &&
         specDetail.includes('规格正文') &&
         mapRefresh &&
         globalThis.__opened.length === 0,

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "deck",
   "name": "任务面板",
-  "version": "0.2.30",
+  "version": "0.2.31",
   "desc": "本地 Markdown / GitHub / GitLab / Gitee Issues 统一 tracker 后端：本地继续读写工作区 Markdown；远端只做托管 Issues，用统一标签与正文约定承载 effort、地图/规格、父子与阻塞关系",
   "category": "tools",
   "author": {
