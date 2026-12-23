@@ -394,9 +394,9 @@ function createPanel() {
     }
   }
 
-  async function loadWorkspaceState({ resetSelection = false } = {}) {
+  async function loadWorkspaceState({ resetSelection = false, refresh = false } = {}) {
     await loadPreferences(state.host.workspace || '');
-    await loadSnapshot({ resetSelection });
+    await loadSnapshot({ resetSelection, refresh });
   }
 
   async function rememberLocation(location) {
@@ -624,18 +624,18 @@ function createPanel() {
     await loadSnapshot({ resetSelection: true });
   }
 
-  async function fetchSnapshotPages(pageCount = 1) {
+  async function fetchSnapshotPages(pageCount = 1, { refresh = false } = {}) {
     const count = Math.max(1, Math.trunc(Number(pageCount)) || 1);
     let merged = null;
     for (let page = 1; page <= count; page += 1) {
-      const part = await rpc('snapshot', { page });
+      const part = await rpc('snapshot', refresh ? { page, refresh: true } : { page });
       merged = merged ? mergeRemoteSnapshot(merged, part) : part;
       if (!part?.pagination || !part.pagination.hasMore) break;
     }
     return merged;
   }
 
-  async function loadSnapshot({ resetSelection = false, silent = false } = {}) {
+  async function loadSnapshot({ resetSelection = false, silent = false, refresh = false } = {}) {
     if (!silent) {
       state.loading = true;
       state.error = '';
@@ -646,7 +646,7 @@ function createPanel() {
     let changed = true;
     try {
       const pages = resetSelection ? 1 : Math.max(1, state.remotePage || 1);
-      const snapshot = await fetchSnapshotPages(pages);
+      const snapshot = await fetchSnapshotPages(pages, { refresh });
       const serialized = JSON.stringify(snapshot);
       if (silent && serialized === state.snapshotJson) {
         changed = false;
@@ -802,14 +802,33 @@ function createPanel() {
     }
   }
 
-  async function loadDetail(id) {
+  async function loadDetail(id, { refresh = false } = {}) {
     state.activeIssueId = id;
     try {
-      state.detail = await rpc('issue_detail', { id });
+      state.detail = await rpc(
+        'issue_detail',
+        refresh ? { id, refresh: true } : { id },
+      );
     } catch (error) {
       state.error = `读取任务详情失败：${error.message ?? error}`;
       state.detail = null;
     }
+  }
+
+  async function refreshCurrentView() {
+    if (state.activeIssueId) {
+      state.loading = true;
+      state.error = '';
+      render();
+      try {
+        await loadDetail(state.activeIssueId, { refresh: true });
+      } finally {
+        state.loading = false;
+        render();
+      }
+      return;
+    }
+    await loadWorkspaceState({ resetSelection: false, refresh: true });
   }
 
   async function selectEffort(slug, containerKind = '') {
@@ -1078,6 +1097,14 @@ function createPanel() {
 
   function openOriginal(item) {
     openTarget(item?.open, item?.path);
+  }
+
+  function openContainerDetail(doc) {
+    if (!isLocalBackend(state.snapshot?.backend) && String(doc?.path ?? '').startsWith('#')) {
+      void selectIssue(doc.path);
+      return;
+    }
+    openTarget(doc?.open, doc?.path);
   }
 
   function promptMap(mode) {
@@ -1361,6 +1388,16 @@ function createPanel() {
     return button;
   }
 
+  function actionIconButton(label, svg, onClick, title = '') {
+    const button = el('button', 'deck-button deck-action-button');
+    button.type = 'button';
+    button.title = title || label;
+    button.innerHTML = `${svg}<span></span>`;
+    button.querySelector('span').textContent = label;
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
   function iconActionButton(label, icon, onClick, title = '') {
     const button = el('button', 'deck-button deck-primary deck-action-button');
     button.type = 'button';
@@ -1477,16 +1514,12 @@ function createPanel() {
     }
     if (view.map?.open?.url || view.map?.open?.path || view.map?.path) {
       actions.append(
-        actionButton('查看地图详情', () =>
-          openTarget(view.map.open, view.map.path),
-        ),
+        actionButton('查看地图详情', () => openContainerDetail(view.map)),
       );
     }
     if (view.spec?.open?.url || view.spec?.open?.path || view.spec?.path) {
       actions.append(
-        actionButton('查看规格正文', () =>
-          openTarget(view.spec.open, view.spec.path),
-        ),
+        actionButton('查看规格正文', () => openContainerDetail(view.spec)),
       );
     }
     if (actions.childElementCount) head.append(actions);
@@ -1710,8 +1743,8 @@ function createPanel() {
     if (!issue.mapItem && Array.isArray(issue.blockedBy) && issue.blockedBy.length && !blockerRow(issue, tickets)) {
       row.append(el('div', 'deck-blockers', `阻塞引用：${issue.blockedBy.join('、')}`));
     }
+    const actions = el('div', 'deck-ticket-actions');
     if (issue.isOpen !== false) {
-      const actions = el('div', 'deck-ticket-actions');
       if (!blocked) {
         const actionMeta = issue.mapItem
           ? containerActionMeta(issue.containerKind, containerStateOf(issue.stats))
@@ -1733,9 +1766,14 @@ function createPanel() {
           '在新会话中打开并填入提示词',
         ),
       );
-      actions.append(rowIconButton('打开原票', ACTION_OPEN_ICON, () => openOriginal(issue)));
-      row.append(actions);
     }
+    const canOpen =
+      Boolean(issue.open?.url) ||
+      (issue.isOpen !== false && Boolean(issue.open?.path || issue.path));
+    if (canOpen) {
+      actions.append(rowIconButton('打开原票', ACTION_OPEN_ICON, () => openOriginal(issue)));
+    }
+    if (actions.childElementCount) row.append(actions);
     const activate = () =>
       issue.mapItem && issue.effort
         ? selectEffort(issue.effort, issue.containerKind)
@@ -1834,7 +1872,7 @@ function createPanel() {
   function renderEffortView(container) {
     const bar = el('div', 'deck-back-bar');
     bar.append(
-      actionButton(state.mapsOnly ? '← 需求列表' : '← 全部任务', () => {
+      actionButton(state.mapsOnly ? '← 需求' : '← 全部任务', () => {
         state.global = true;
         state.activeEffort = null;
         state.activeContainer = '';
@@ -1875,7 +1913,7 @@ function createPanel() {
       const page = paginateList(allMaps, state.listLimit);
       state.hasMore = page.hasMore || state.remoteHasMore;
       const section = el('section', 'deck-ticket-group is-map-list');
-      section.append(el('h3', 'deck-section-title', `需求列表（${allMaps.length}）`));
+      section.append(el('h3', 'deck-section-title', `需求（${allMaps.length}）`));
       const list = el('div', 'deck-ticket-list');
       for (const map of page.items) list.append(renderTicketRow(map, allMaps));
       section.append(list);
@@ -1908,7 +1946,7 @@ function createPanel() {
     );
     container.append(bar);
     const head = el('section', 'deck-card deck-env-head');
-    head.append(el('div', 'deck-card-title', '环境配置'));
+    head.append(el('div', 'deck-card-title', '设置'));
     head.append(
       el(
         'div',
@@ -1997,12 +2035,13 @@ function createPanel() {
       el(
         'div',
         'deck-card-meta',
-        [detail.path, detail.effort, detail.issueType].filter(Boolean).join(' · '),
+        [detail.path, detail.effort, detail.type].filter(Boolean).join(' · '),
       ),
     );
     head.append(titleBox);
     const actions = el('div', 'deck-actions');
-    if (detail.isOpen !== false) {
+    const containerDetail = detail.type === 'map' || detail.type === 'spec';
+    if (detail.isOpen !== false && !containerDetail) {
       const actionMeta = issueActionMeta(detail);
       const mainAction = iconActionButton(
         actionMeta.label,
@@ -2023,13 +2062,20 @@ function createPanel() {
       );
     }
     if (detail.open?.url || detail.open?.path || detail.path) {
-      actions.append(
-        actionButton(
-          '打开原票',
-          () => openOriginal(detail),
-          detail.open?.url ? '在浏览器打开远端 issue' : '打开原票文件',
-        ),
-      );
+      if (detail.open?.url) {
+        actions.append(
+          actionIconButton(
+            '打开原票',
+            ACTION_OPEN_ICON,
+            () => openOriginal(detail),
+            '在浏览器打开远端 issue',
+          ),
+        );
+      } else {
+        actions.append(
+          actionButton('打开原票', () => openOriginal(detail), '打开原票文件'),
+        );
+      }
     }
     if (actions.childElementCount) head.append(actions);
     card.append(head);
@@ -2458,9 +2504,9 @@ function createPanel() {
   }
 
   function bind() {
-    byId('refresh_button')?.addEventListener('click', () =>
-      loadWorkspaceState({ resetSelection: false }),
-    );
+    byId('refresh_button')?.addEventListener('click', () => {
+      void refreshCurrentView();
+    });
     const pinButton = byId('pin_button');
     pinButton?.addEventListener('click', () => {
       applyPinned(!state.pinned);

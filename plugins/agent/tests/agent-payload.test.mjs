@@ -1,11 +1,12 @@
 // Agent WebXUI payload 预算与内置适配器裁剪回归（#163）。
 import assert from 'node:assert/strict';
-import { readdir, stat } from 'node:fs/promises';
+import { access, readFile, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, '..', 'package', 'payload', 'web', 'agent-app');
+const packageRoot = join(here, '..', 'package');
+const root = join(packageRoot, 'payload', 'web', 'agent-app');
 
 async function walk(dir) {
   const out = [];
@@ -44,4 +45,17 @@ for (const page of ['agent-chat.json', 'agent-setup.json']) {
   assert.ok(names.includes(page), `缺少页面快照：${page}`);
 }
 assert.ok(!names.includes('webxui-app-build.json'), 'payload 不应再包含 App Runtime 构建清单');
+const agentManifest = JSON.parse(await readFile(join(packageRoot, 'manifest.json'), 'utf8'));
+for (const capability of agentManifest.capabilities ?? []) {
+  assert.ok(
+    capability.effect === 'read' || capability.effect === 'write',
+    `能力 ${capability.name} 缺少有效 effect`,
+  );
+}
+for (const pack of agentManifest.uiPacks ?? []) {
+  await access(join(packageRoot, pack));
+}
+const uiEntry = agentManifest.ui?.entry ?? '';
+assert.ok(uiEntry, '缺少 ui.entry');
+await access(join(packageRoot, 'payload', 'web', uiEntry));
 console.log('agent payload tests passed');

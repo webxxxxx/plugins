@@ -5,17 +5,42 @@ pub(super) fn is_project_dir(path: &Path) -> bool {
     path.is_dir() && path.join(".scratch").is_dir()
 }
 
-/// 项目目录除 `.scratch` 外是否还有其它文件或目录。
+/// Deck 把远端 Issues 的页与详情缓存写到工作区 `.deck-cache/`；删除项目时一并清理。
+const DECK_CACHE_DIR: &str = ".deck-cache";
+
+/// 项目目录除 `.scratch` 与 `.deck-cache` 外是否还有其它文件或目录。
 fn project_has_other_entries(path: &Path) -> Result<bool, String> {
     let entries = std::fs::read_dir(path)
         .map_err(|error| format!("读取项目目录失败 {}：{error}", path.display()))?;
     for entry in entries {
         let entry = entry.map_err(|error| format!("读取项目目录失败 {}：{error}", path.display()))?;
-        if entry.file_name() != ".scratch" {
+        let name = entry.file_name();
+        if name != ".scratch" && name != DECK_CACHE_DIR {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// 删除 `.deck-cache` 目录或同名文件；不存在时视为成功。
+fn remove_deck_cache(path: &Path) -> Result<(), String> {
+    let cache = path.join(DECK_CACHE_DIR);
+    let metadata = match std::fs::symlink_metadata(&cache) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(format!(
+                "读取项目 .deck-cache 目录失败 {}：{error}",
+                cache.display()
+            ))
+        }
+    };
+    let result = if metadata.is_dir() {
+        std::fs::remove_dir_all(&cache)
+    } else {
+        std::fs::remove_file(&cache)
+    };
+    result.map_err(|error| format!("删除项目 .deck-cache 目录失败 {}：{error}", cache.display()))
 }
 
 /// 确保目录包含 `.scratch` 项目标记；返回本次是否新建。
@@ -601,7 +626,8 @@ impl AgentPlugin {
             .read_active_project()
             .is_some_and(|active| active.eq_ignore_ascii_case(&name));
         self.runtime.block_on(async {
-            self.close_project_sessions_for_move(&name, &self.project_snapshot())
+            let active_in_project = self
+                .close_project_sessions_for_move(&name, &self.project_snapshot())
                 .await?;
             let mut removed_sessions = Vec::new();
             for meta in self.catalog.sessions_in_project(&name) {
@@ -611,10 +637,6 @@ impl AgentPlugin {
                     .map_err(|error| format!("删除项目内会话失败：{error}"))?;
                 removed_sessions.push(meta.id);
             }
-            let removed_ids: Vec<String> = removed_sessions
-                .iter()
-                .map(ToString::to_string)
-                .collect();
             let removed_attachments: Vec<(SessionId, Vec<String>)> = {
                 let mut overrides = self
                     .session_overrides
@@ -644,21 +666,15 @@ impl AgentPlugin {
                 self.cleanup_session_attachments(id, &paths);
                 self.cleanup_session_context(id);
             }
-            {
-                let mut index = self
-                    .session_index
-                    .lock()
-                    .expect("session index lock poisoned");
-                for id in &removed_ids {
-                    index.remove(id);
-                }
+            for id in &removed_sessions {
+                self.remove_session_index_entry(*id);
             }
-            self.save_session_index();
             if has_other_entries {
                 let marker = path.join(".scratch");
                 std::fs::remove_dir_all(&marker).map_err(|error| {
                     format!("删除项目 .scratch 目录失败 {}：{error}", marker.display())
                 })?;
+                remove_deck_cache(&path)?;
             } else {
                 std::fs::remove_dir_all(&path)
                     .map_err(|error| format!("删除项目目录失败：{error}"))?;
@@ -671,6 +687,14 @@ impl AgentPlugin {
             self.commit_projects(next)?;
             if selected_project {
                 let _ = std::fs::remove_file(self.project_file());
+            }
+            // 活动会话随项目删除后，优先切回剩余既有会话，避免状态下一次刷新时
+            // 自动在另一个项目里新建空会话，看起来像空会话被转移过去。
+            if active_in_project {
+                if let Some(existing) = self.next_remaining_session(None, None).await? {
+                    self.switch_to_existing_session(existing).await?;
+                    self.emit_transcript(existing, Usage::default()).await;
+                }
             }
             Ok(json!({"ok": true, "deleted": true, "project": name}).to_string())
         })

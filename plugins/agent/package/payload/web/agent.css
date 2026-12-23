@@ -2491,7 +2491,7 @@ html[data-theme="dark"] .agent-interaction.is-answered { border: 0; background: 
 .agent-panel-entry.is-active { border-color: #93b4ef; background: #e8f0ff; color: #1d4ed8; }
 .agent-panel-entry svg { flex: none; }
 .agent-panel-entries-composer { position: relative; width: fit-content; max-width: 100%; box-sizing: border-box; display: flex; flex-wrap: nowrap; align-items: center; gap: 2px 6px; margin: 0 auto 8px; padding: 3px 6px; border: 1px solid #dbe1ea; border-radius: 8px; background: #ffffff; overflow: hidden; }
-.agent-panel-entry-composer { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 999px; background: transparent; color: #4b5563; padding: 2px 8px; font-size: 12px; font-weight: 600; line-height: 1.5; cursor: pointer; white-space: nowrap; }
+.agent-panel-entry-composer { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 999px; background: transparent; color: #4b5563; padding: 2px 8px; font-size: 11px; font-weight: 400; line-height: 1.5; cursor: pointer; white-space: nowrap; }
 .agent-panel-entry-composer:hover { background: #f2f6ff; color: #1d4ed8; }
 .agent-panel-entry-composer.is-active { background: #e8f0ff; color: #1d4ed8; }
 .agent-panel-entry-composer.is-blue { color: #2563eb; }
@@ -2501,7 +2501,7 @@ html[data-theme="dark"] .agent-interaction.is-answered { border: 0; background: 
 .agent-panel-entries-topbar .agent-panel-entry span { display: none; }
 .agent-panel-entries-composer:empty { display: none; }
 .agent-panel-summary-frame { display: none !important; }
-.agent-composer-seg { border: 0; border-radius: 999px; background: transparent; color: #4b5563; padding: 2px 8px; font-size: 12px; font-weight: 600; line-height: 1.5; cursor: pointer; white-space: nowrap; }
+.agent-composer-seg { border: 0; border-radius: 999px; background: transparent; color: #4b5563; padding: 2px 8px; font-size: 11px; font-weight: 400; line-height: 1.5; cursor: pointer; white-space: nowrap; }
 .agent-composer-seg .agent-composer-seg-count { font-variant-numeric: tabular-nums; }
 .agent-composer-seg.is-green { color: #16a34a; }
 .agent-composer-seg.is-red { color: #dc2626; }

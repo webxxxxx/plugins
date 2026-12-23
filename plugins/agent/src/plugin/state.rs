@@ -17,39 +17,17 @@ impl AgentPlugin {
 
 
     pub(super) fn transcript_fingerprint(&self, session_id: SessionId) -> String {
-        let path = self
-            .store
-            .root()
-            .join("sessions")
-            .join(session_id.to_string())
-            .join("transcript.jsonl");
-        match std::fs::metadata(&path) {
-            Ok(meta) => {
-                let modified = meta
-                    .modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                    .map(|duration| duration.as_nanos())
-                    .unwrap_or(0);
-                format!("{}:{modified}", meta.len())
-            }
-            Err(_) => "missing".to_string(),
-        }
+        transcript_fingerprint_at(self.store.root(), session_id)
     }
 
 
-    pub(super) fn save_session_index(&self) {
-        let entries = self
-            .session_index
+    pub(super) fn remove_session_index_entry(&self, session_id: SessionId) {
+        let id = session_id.to_string();
+        self.session_index
             .lock()
             .expect("session index lock poisoned")
-            .clone();
-        if let Ok(text) = serde_json::to_string_pretty(&entries) {
-            let path = session_index_path(&self.data_dir);
-            if let Err(error) = write_text_atomic(&path, &text) {
-                log_warn!("写入会话索引失败：{error}");
-            }
-        }
+            .remove(&id);
+        remove_session_index_entry_file(&self.data_dir, &id);
     }
 
 
@@ -58,14 +36,31 @@ impl AgentPlugin {
         session_id: SessionId,
         fingerprint: &str,
     ) -> Option<SessionIndexEntry> {
+        let id = session_id.to_string();
+        {
+            let mut cache = self
+                .session_index
+                .lock()
+                .expect("session index lock poisoned");
+            if let Some(entry) = cache.get(&id) {
+                if entry.fingerprint == fingerprint && entry.index_version == SESSION_INDEX_VERSION
+                {
+                    return Some(entry.clone());
+                }
+                cache.remove(&id);
+            }
+        }
+        let entry = load_session_index_entry(&self.data_dir, &id)?;
+        if entry.fingerprint != fingerprint || entry.index_version != SESSION_INDEX_VERSION {
+            return None;
+        }
         self.session_index
             .lock()
             .expect("session index lock poisoned")
-            .get(&session_id.to_string())
-            .filter(|entry| {
-                entry.fingerprint == fingerprint && entry.index_version == SESSION_INDEX_VERSION
-            })
-            .cloned()
+            .insert(id, entry.clone());
+        self.catalog
+            .note_first_prompt(session_id, &entry.first_user_prompt);
+        Some(entry)
     }
 
 
@@ -75,60 +70,34 @@ impl AgentPlugin {
         fingerprint: String,
         messages: &[Message],
     ) -> SessionIndexEntry {
-        let (children, pending) = subagent_references(messages);
-        let child_ids = children
-            .iter()
-            .filter_map(|reference| reference.id.as_deref())
-            .filter_map(|child_id| parse_session_id(child_id).ok())
-            .map(|id| id.to_string())
-            .collect();
-        let mut search_text = String::new();
-        for message in messages {
-            if message.role == Role::System {
-                continue;
-            }
-            let lower = message.content.to_lowercase();
-            if !lower.is_empty() {
-                search_text.push_str(&lower);
-                search_text.push('\n');
-                if search_text.len() >= 64 * 1024 {
-                    search_text.truncate(
-                        (0..=64 * 1024)
-                            .rev()
-                            .find(|index| search_text.is_char_boundary(*index))
-                            .unwrap_or(0),
-                    );
-                    break;
-                }
-            }
-        }
-        let first_user_prompt = messages
-            .iter()
-            .find(|message| message.role == Role::User)
-            .map(|message| message.content.trim().to_string())
-            .unwrap_or_default();
-        let subagent_prompts = subagent_call_specs(messages)
-            .into_iter()
-            .map(|(prompt, _)| prompt)
-            .collect();
-        let entry = SessionIndexEntry {
-            index_version: SESSION_INDEX_VERSION,
-            fingerprint,
-            title: session_title_from_messages(messages),
-            subagent_count: children.len(),
-            pending_subagents: pending.len(),
-            child_ids,
-            search_text,
-            first_user_prompt,
-            subagent_prompts,
-        };
+        let entry = build_session_index_entry_data(fingerprint, messages);
         self.session_index
             .lock()
             .expect("session index lock poisoned")
             .insert(meta.id.to_string(), entry.clone());
         self.catalog
             .note_first_prompt(meta.id, &entry.first_user_prompt);
+        write_session_index_entry(&self.data_dir, &meta.id.to_string(), &entry);
         entry
+    }
+
+    pub(super) async fn refresh_session_index(&self, session_id: SessionId) {
+        let Some(meta) = self.catalog.meta(session_id) else {
+            return;
+        };
+        let fingerprint = self.transcript_fingerprint(session_id);
+        let loaded = match self.store.load_session_shared(session_id).await {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                log_warn!("读取会话日志失败：{error}");
+                None
+            }
+        };
+        let messages = loaded
+            .as_ref()
+            .map(|loaded| loaded.messages.as_slice())
+            .unwrap_or(&[]);
+        self.build_session_index_entry(&meta, fingerprint, messages);
     }
 
 
@@ -275,17 +244,140 @@ impl AgentPlugin {
 
 }
 
-pub(super) fn session_index_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("session-index.json")
+const MAX_SESSION_INDEX_SEARCH_BYTES: usize = 64 * 1024;
+const MAX_SESSION_INDEX_PROMPT_BYTES: usize = 16 * 1024;
+const MAX_SESSION_INDEX_SUBAGENT_PROMPTS_BYTES: usize = 64 * 1024;
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_string()
 }
 
-
-pub(super) fn load_session_index(data_dir: &Path) -> HashMap<String, SessionIndexEntry> {
-    std::fs::read_to_string(session_index_path(data_dir))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+pub(super) fn transcript_fingerprint_at(store_root: &Path, session_id: SessionId) -> String {
+    let path = store_root
+        .join("sessions")
+        .join(session_id.to_string())
+        .join("transcript.jsonl");
+    match std::fs::metadata(&path) {
+        Ok(meta) => {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0);
+            format!("{}:{modified}", meta.len())
+        }
+        Err(_) => "missing".to_string(),
+    }
 }
+
+pub(super) fn build_session_index_entry_data(
+    fingerprint: String,
+    messages: &[Message],
+) -> SessionIndexEntry {
+    let (children, pending) = subagent_references(messages);
+    let child_ids = children
+        .iter()
+        .filter_map(|reference| reference.id.as_deref())
+        .filter_map(|child_id| parse_session_id(child_id).ok())
+        .map(|id| id.to_string())
+        .collect();
+    let mut search_text = String::new();
+    for message in messages {
+        if message.role == Role::System {
+            continue;
+        }
+        let lower = message.content.to_lowercase();
+        if !lower.is_empty() {
+            search_text.push_str(&lower);
+            search_text.push('\n');
+            if search_text.len() >= MAX_SESSION_INDEX_SEARCH_BYTES {
+                break;
+            }
+        }
+    }
+    let search_text = truncate_utf8(&search_text, MAX_SESSION_INDEX_SEARCH_BYTES);
+    let first_user_prompt = messages
+        .iter()
+        .find(|message| message.role == Role::User)
+        .map(|message| truncate_utf8(message.content.trim(), MAX_SESSION_INDEX_PROMPT_BYTES))
+        .unwrap_or_default();
+    let mut subagent_prompts = Vec::new();
+    let mut subagent_prompt_bytes = 0usize;
+    for (prompt, _) in subagent_call_specs(messages) {
+        let prompt = truncate_utf8(&prompt, MAX_SESSION_INDEX_PROMPT_BYTES);
+        if !subagent_prompts.is_empty()
+            && subagent_prompt_bytes.saturating_add(prompt.len())
+                > MAX_SESSION_INDEX_SUBAGENT_PROMPTS_BYTES
+        {
+            break;
+        }
+        subagent_prompt_bytes += prompt.len();
+        subagent_prompts.push(prompt);
+    }
+    SessionIndexEntry {
+        index_version: SESSION_INDEX_VERSION,
+        fingerprint,
+        title: session_title_from_messages(messages),
+        subagent_count: children.len(),
+        pending_subagents: pending.len(),
+        child_ids,
+        search_text,
+        first_user_prompt,
+        subagent_prompts,
+    }
+}
+
+pub(super) fn session_index_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("session-index")
+}
+
+fn session_index_entry_path(data_dir: &Path, session_id: &str) -> PathBuf {
+    session_index_dir(data_dir).join(format!("{session_id}.json"))
+}
+
+pub(super) fn load_session_index_entry(
+    data_dir: &Path,
+    session_id: &str,
+) -> Option<SessionIndexEntry> {
+    let text = std::fs::read_to_string(session_index_entry_path(data_dir, session_id)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub(super) fn write_session_index_entry(
+    data_dir: &Path,
+    session_id: &str,
+    entry: &SessionIndexEntry,
+) {
+    let dir = session_index_dir(data_dir);
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        log_warn!("创建会话索引目录失败：{error}");
+        return;
+    }
+    let Ok(text) = serde_json::to_string(entry) else {
+        return;
+    };
+    let path = session_index_entry_path(data_dir, session_id);
+    if let Err(error) = write_text_atomic(&path, &text) {
+        log_warn!("写入会话索引失败：{error}");
+    }
+}
+
+pub(super) fn remove_session_index_entry_file(data_dir: &Path, session_id: &str) {
+    match std::fs::remove_file(session_index_entry_path(data_dir, session_id)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => log_warn!("删除会话索引失败：{error}"),
+    }
+}
+
 
 
 pub(super) fn standard_preset() -> Preset {

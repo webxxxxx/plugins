@@ -374,6 +374,7 @@ export function unifiedListItems(snapshot = {}) {
       items.push({
         id,
         path: container.path || effort.path,
+        open: container.open || effort.open || null,
         effort: effort.slug,
         number: null,
         slug: effort.slug,
@@ -603,10 +604,10 @@ export function summaryCounts(snapshot = {}) {
 export function environmentSummaryItem() {
   return {
     id: 'environment',
-    label: '环境配置',
+    label: '设置',
     tone: 'gray',
     icon: 'settings',
-    title: '环境配置：切换后端与 Tracker 位置',
+    title: '设置：切换后端与 Tracker 位置',
     action: { type: 'open', view: 'environment' },
   };
 }
@@ -616,10 +617,10 @@ export function summaryItems(snapshot = {}, workRoute = null) {
   const items = [
     {
       id: 'maps',
-      label: '需求列表',
+      label: '需求',
       tone: 'purple',
       icon: 'map',
-      title: '按最近活动时间倒序查看需求列表',
+      title: '按最近活动时间倒序查看需求',
       action: { type: 'open', view: 'maps' },
     },
     {

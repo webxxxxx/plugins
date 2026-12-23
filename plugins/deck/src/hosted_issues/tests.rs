@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::api::{RemoteIssuePage, ISSUE_PAGE_SIZE};
+use super::cache::IssueCache;
 use super::*;
 use crate::backend::{OriginalWords, ProgressUpdate};
 use crate::config::Config;
@@ -15,6 +16,7 @@ struct FakeApi {
     comments: Mutex<HashMap<String, Vec<Comment>>>,
     next: AtomicU32,
     list_calls: Arc<AtomicU32>,
+    get_calls: Arc<AtomicU32>,
 }
 
 impl FakeApi {
@@ -31,6 +33,7 @@ impl FakeApi {
             comments: Mutex::new(HashMap::new()),
             next: AtomicU32::new(next),
             list_calls: Arc::new(AtomicU32::new(0)),
+            get_calls: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -47,7 +50,12 @@ impl FakeApi {
 }
 
 impl IssuesApi for FakeApi {
-    fn list_issues_page(&self, page: usize, per_page: usize) -> Result<RemoteIssuePage, String> {
+    fn list_issues_page(
+        &self,
+        page: usize,
+        per_page: usize,
+        _refresh: bool,
+    ) -> Result<RemoteIssuePage, String> {
         self.list_calls.fetch_add(1, Ordering::Relaxed);
         fake_page(self.issues.lock().expect("lock").clone(), page, per_page)
     }
@@ -56,6 +64,7 @@ impl IssuesApi for FakeApi {
         &self,
         page: usize,
         per_page: usize,
+        _refresh: bool,
     ) -> Result<RemoteIssuePage, String> {
         self.list_calls.fetch_add(1, Ordering::Relaxed);
         let open: Vec<RemoteIssue> = self
@@ -74,6 +83,7 @@ impl IssuesApi for FakeApi {
         label: &str,
         page: usize,
         per_page: usize,
+        _refresh: bool,
     ) -> Result<RemoteIssuePage, String> {
         self.list_calls.fetch_add(1, Ordering::Relaxed);
         let matched: Vec<RemoteIssue> = self
@@ -92,7 +102,21 @@ impl IssuesApi for FakeApi {
         fake_page(matched, page, per_page)
     }
 
+    fn list_sub_issues(&self, key: &str, _refresh: bool) -> Result<Vec<RemoteIssue>, String> {
+        self.list_calls.fetch_add(1, Ordering::Relaxed);
+        let key = key.trim().trim_start_matches('#');
+        Ok(self
+            .issues
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|issue| issue.native_parent.as_deref() == Some(key))
+            .cloned()
+            .collect())
+    }
+
     fn get_issue(&self, key: &str) -> Result<RemoteIssue, String> {
+        self.get_calls.fetch_add(1, Ordering::Relaxed);
         self.issues
             .lock()
             .expect("lock")
@@ -116,6 +140,7 @@ impl IssuesApi for FakeApi {
                 url: String::new(),
                 updated_at: Some(1),
                 comments_count: 0,
+                native_parent: None,
             },
         );
         self.issues.lock().expect("lock").push(issue.clone());
@@ -190,6 +215,7 @@ fn remote(key: &str, title: &str, body: &str, labels: &[&str], is_open: bool) ->
         url: String::new(),
         updated_at: Some(1),
         comments_count: 0,
+        native_parent: None,
     }
 }
 
@@ -221,7 +247,7 @@ fn backend(provider: Provider, issues: Vec<RemoteIssue>) -> HostedIssuesBackend 
 fn backend_with_counter(
     provider: Provider,
     issues: Vec<RemoteIssue>,
-) -> (HostedIssuesBackend, Arc<AtomicU32>) {
+) -> (HostedIssuesBackend, Arc<AtomicU32>, Arc<AtomicU32>) {
     let mut api = FakeApi::new(
         provider,
         issues
@@ -230,7 +256,9 @@ fn backend_with_counter(
             .collect(),
     );
     let list_calls = Arc::new(AtomicU32::new(0));
+    let get_calls = Arc::new(AtomicU32::new(0));
     api.list_calls = list_calls.clone();
+    api.get_calls = get_calls.clone();
     (
         HostedIssuesBackend {
             workspace: Workspace::open(env!("CARGO_MANIFEST_DIR")).expect("workspace"),
@@ -239,8 +267,11 @@ fn backend_with_counter(
             provider,
             repo: "owner/repo".into(),
             web_base: "https://example.test/owner/repo".into(),
+            api_base: "https://example.test/api".into(),
+            cache: Some(Arc::new(IssueCache::new(64))),
         },
         list_calls,
+        get_calls,
     )
 }
 
@@ -324,7 +355,7 @@ fn snapshot_page_fetches_50_at_a_time_and_marks_more() {
         .collect();
     let backend = backend(Provider::GitHub, issues);
 
-    let first = backend.snapshot_page(1).expect("page 1");
+    let first = backend.snapshot_page(1, false).expect("page 1");
     let first_page = first.pagination.as_ref().expect("pagination");
     assert_eq!(first_page.page, 1);
     assert_eq!(first_page.page_size, ISSUE_PAGE_SIZE);
@@ -332,13 +363,13 @@ fn snapshot_page_fetches_50_at_a_time_and_marks_more() {
     let first_count: usize = first.efforts.iter().map(|effort| effort.issues.len()).sum();
     assert_eq!(first_count, 50);
 
-    let third = backend.snapshot_page(3).expect("page 3");
+    let third = backend.snapshot_page(3, false).expect("page 3");
     let third_page = third.pagination.as_ref().expect("pagination");
     assert_eq!(third_page.page, 3);
     assert!(!third_page.has_more);
     let third_count: usize = third.efforts.iter().map(|effort| effort.issues.len()).sum();
     assert_eq!(third_count, 20);
-    assert!(backend.snapshot_page(0).is_err());
+    assert!(backend.snapshot_page(0, false).is_err());
 }
 
 #[test]
@@ -364,7 +395,7 @@ fn snapshot_page_prioritizes_open_issues_even_when_all_page_is_closed() {
         )
     }));
     let backend = backend(Provider::GitHub, issues);
-    let page = backend.snapshot_page(1).expect("page 1");
+    let page = backend.snapshot_page(1, false).expect("page 1");
     let summaries: Vec<_> = page
         .efforts
         .iter()
@@ -405,7 +436,7 @@ fn snapshot_page_includes_map_containers_behind_long_closed_history() {
         ),
     ]);
     let backend = backend(Provider::GitHub, issues);
-    let page = backend.snapshot_page(1).expect("page 1");
+    let page = backend.snapshot_page(1, false).expect("page 1");
     let maps: Vec<_> = page
         .efforts
         .iter()
@@ -423,6 +454,61 @@ fn snapshot_page_includes_map_containers_behind_long_closed_history() {
 }
 
 #[test]
+fn snapshot_page_includes_native_sub_issues_for_maps() {
+    let mut issues: Vec<RemoteIssue> = (1..=60)
+        .map(|number| {
+            remote(
+                &number.to_string(),
+                &format!("已完成 {number}"),
+                "Effort: alpha\n\n正文\n",
+                &[],
+                false,
+            )
+        })
+        .collect();
+    issues.push(remote(
+        "100",
+        "旧地图",
+        "Effort: req\nKind: map\n\n## 目的\n\n地图\n",
+        &["wayfinder:map"],
+        false,
+    ));
+    for (key, title) in [("201", "子票甲"), ("202", "子票乙")] {
+        let mut child = remote(
+            key,
+            title,
+            &format!("<!-- DSH-ISSUE-KIND: ticket -->\n## Parent\n\n- #100 旧地图\n"),
+            &["ready-for-agent"],
+            false,
+        );
+        child.native_parent = Some("100".into());
+        issues.push(child);
+    }
+    let backend = backend(Provider::GitHub, issues);
+    let page = backend.snapshot_page(1, false).expect("page 1");
+    let effort = page
+        .efforts
+        .iter()
+        .find(|effort| effort.slug == "req")
+        .expect("map effort");
+    assert!(effort.map.is_some());
+    assert_eq!(effort.issues.len(), 2);
+    assert!(effort.issues.iter().all(|issue| !issue.is_open));
+    assert!(effort
+        .issues
+        .iter()
+        .all(|issue| issue.part_of.as_deref() == Some("req")));
+    assert_eq!(
+        effort
+            .issues
+            .iter()
+            .map(|issue| issue.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["#201", "#202"]
+    );
+}
+
+#[test]
 fn issue_detail_does_not_fetch_every_issue_page() {
     let issues: Vec<RemoteIssue> = (1..=120)
         .map(|number| {
@@ -435,11 +521,59 @@ fn issue_detail_does_not_fetch_every_issue_page() {
             )
         })
         .collect();
-    let (backend, list_calls) = backend_with_counter(Provider::GitHub, issues);
+    let (backend, list_calls, _get_calls) = backend_with_counter(Provider::GitHub, issues);
     let detail = backend.issue_detail("#60").expect("detail");
     assert_eq!(detail.summary.id, "#60");
     assert_eq!(detail.summary.effort, "alpha");
     assert_eq!(list_calls.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn map_and_spec_containers_have_detail_and_refresh() {
+    let backend = backend(
+        Provider::GitHub,
+        vec![
+            remote(
+                "1",
+                "地图",
+                "Effort: alpha\nKind: map\n\n## 目的\n\n地图正文\n",
+                &["wayfinder:map"],
+                true,
+            ),
+            remote(
+                "2",
+                "规格",
+                "Effort: alpha\nKind: spec\n\n## 范围\n\n规格正文\n",
+                &["wayfinder:spec"],
+                true,
+            ),
+        ],
+    );
+    let map = backend.issue_detail("#1").expect("map detail");
+    assert_eq!(map.summary.issue_type.as_deref(), Some("map"));
+    assert_eq!(map.summary.effort, "alpha");
+    assert!(map.body.contains("地图正文"));
+    let spec = backend
+        .issue_detail_page("#2", true)
+        .expect("spec detail refresh");
+    assert_eq!(spec.summary.issue_type.as_deref(), Some("spec"));
+    assert!(spec.body.contains("规格正文"));
+}
+
+#[test]
+fn issue_detail_is_cached_until_refresh() {
+    let issues = vec![remote("1", "任务", "Effort: alpha\n\n正文\n", &[], true)];
+    let (backend, _list_calls, get_calls) = backend_with_counter(Provider::GitHub, issues);
+    let first = backend.issue_detail("#1").expect("first detail");
+    assert_eq!(first.summary.title, "任务");
+    let second = backend.issue_detail("#1").expect("cached detail");
+    assert_eq!(second.summary.title, "任务");
+    assert_eq!(get_calls.load(Ordering::Relaxed), 1);
+    let fresh = backend
+        .issue_detail_page("#1", true)
+        .expect("refresh detail");
+    assert_eq!(fresh.summary.title, "任务");
+    assert_eq!(get_calls.load(Ordering::Relaxed), 2);
 }
 
 #[test]

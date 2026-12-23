@@ -603,6 +603,11 @@ pub(super) async fn pump_run(
             None
         }
     };
+    if let Some(loaded) = loaded.as_ref() {
+        let fingerprint = transcript_fingerprint_at(store.root(), session_id);
+        let entry = build_session_index_entry_data(fingerprint, &loaded.messages);
+        write_session_index_entry(&data_dir, &session_id.to_string(), &entry);
+    }
     let duration_ms = now_ms().saturating_sub(turn_started_at_ms);
     let turn_durations = if let Some(loaded) = loaded.as_ref() {
         let touches_turn = loaded.records.iter().any(|record| {

@@ -95,6 +95,7 @@ mod lifecycle;
 use lifecycle::*;
 
 pub const CAPABILITIES: &[&str] = &[
+    "agent.events",
     "status",
     "state",
     "session_state",
@@ -370,7 +371,7 @@ struct SessionOverrides {
     sessions: HashMap<String, SessionOverride>,
 }
 
-const SESSION_INDEX_VERSION: u8 = 1;
+const SESSION_INDEX_VERSION: u8 = 3;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct SessionIndexEntry {

@@ -2201,7 +2201,7 @@ await runCheck(
     post({ type: 'view', view: 'environment' });
     await wait(150);
     const envVisible =
-      document.querySelector('.deck-card-title')?.textContent === '环境配置' &&
+      document.querySelector('.deck-card-title')?.textContent === '设置' &&
       document.getElementById('env_backend_button')?.disabled === false &&
       document.getElementById('env_location_button')?.disabled === false;
     body.dataset.errorstateenv = String(envOnlySummary && errorVisible && envVisible);
@@ -2423,6 +2423,11 @@ await runCheck(
     const mapCalls = (globalThis.__panelCalls ?? []).filter(
       (call) => call.name === 'map_tickets',
     ).length;
+    document.getElementById('refresh_button')?.click();
+    await wait(700);
+    const refreshPages = (globalThis.__panelCalls ?? [])
+      .filter((call) => call.name === 'snapshot' && call.args.refresh === true)
+      .map((call) => call.args.page);
     document.body.dataset.remotepagination = String(
       first === 50 &&
         initialPages.length === 1 &&
@@ -2432,10 +2437,282 @@ await runCheck(
         afterPages.length === 2 &&
         afterPages[1] === 2 &&
         secondHint.includes('已显示全部 60 条') &&
-        mapCalls === 0,
+        mapCalls === 0 &&
+        refreshPages.length === 2 &&
+        refreshPages[0] === 1 &&
+        refreshPages[1] === 2,
     );
   }, 300);`,
   { remotepagination: 'true' },
   7000,
 );
 console.log('deck panel remote pagination test passed');
+
+await runCheck(
+  browser,
+  `const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const closedIssue = {
+    id: '#3',
+    path: '#3',
+    effort: 'alpha',
+    number: 3,
+    slug: '3',
+    title: '远端已完成任务',
+    status: 'closed',
+    isOpen: false,
+    labels: [],
+    blockedBy: [],
+    blockedByIds: [],
+    commentsCount: 0,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/3' },
+  };
+  const mapDoc = {
+    path: '#1',
+    title: '远端地图',
+    status: 'closed',
+    labels: ['wayfinder:map'],
+    body: '## 目的',
+    progress: null,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/1' },
+    frontmatter: {},
+  };
+  globalThis.__panelSnapshot = {
+    backend: 'github-issues',
+    workspace: 'D:\\\\work\\\\proj',
+    trackerRoot: 'github-issues:o/r',
+    writable: true,
+    capabilities: {
+      read: true,
+      write: true,
+      comments: true,
+      labels: true,
+      create: true,
+      blockedBy: true,
+    },
+    efforts: [
+      {
+        slug: 'alpha',
+        title: '远端需求',
+        path: '#alpha',
+        open: { kind: 'url', url: 'https://github.com/o/r' },
+        map: mapDoc,
+        spec: null,
+        issues: [closedIssue],
+      },
+    ],
+    warnings: [],
+  };
+  globalThis.__panelDetails = {
+    '#3': { ...closedIssue, body: '远端正文', frontmatter: {}, comments: [] },
+  };
+  globalThis.__opened = [];
+  globalThis.open = (...args) => {
+    globalThis.__opened.push(args);
+    return null;
+  };
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await wait(400);
+    const calls = () => globalThis.__panelCalls ?? [];
+    const mapRow = document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]');
+    const issueRow = document.querySelector('.deck-ticket[data-issue-id="#3"]');
+    const listIcons =
+      Boolean(mapRow?.querySelector('[title="打开原票"]')) &&
+      Boolean(issueRow?.querySelector('[title="打开原票"]'));
+    issueRow?.click();
+    await wait(300);
+    const detailButton = document.querySelector(
+      '.deck-detail-card button[title="在浏览器打开远端 issue"]',
+    );
+    const detailIcon =
+      Boolean(detailButton?.querySelector('svg')) &&
+      detailButton?.textContent.includes('打开原票');
+    const beforeSnapshots = calls().filter((call) => call.name === 'snapshot').length;
+    const beforeDetails = calls().filter((call) => call.name === 'issue_detail').length;
+    document.getElementById('refresh_button')?.click();
+    await wait(450);
+    const detailCalls = calls()
+      .filter((call) => call.name === 'issue_detail')
+      .slice(beforeDetails);
+    const detailSynced =
+      detailCalls.length === 1 &&
+      detailCalls[0].args.refresh === true &&
+      detailCalls[0].args.id === '#3' &&
+      calls().filter((call) => call.name === 'snapshot').length === beforeSnapshots;
+    [...document.querySelectorAll('.deck-back-bar button')]
+      .find((node) => node.textContent.trim() === '返回')
+      ?.click();
+    await wait(220);
+    const beforeListDetails = calls().filter((call) => call.name === 'issue_detail').length;
+    document.getElementById('refresh_button')?.click();
+    await wait(450);
+    const listRefresh = calls()
+      .filter((call) => call.name === 'snapshot')
+      .slice(beforeSnapshots);
+    const listSynced =
+      listRefresh.some(
+        (call) => call.args.refresh === true && call.args.page === 1,
+      ) &&
+      calls().filter((call) => call.name === 'issue_detail').length === beforeListDetails;
+    document.body.dataset.remotedetail = String(
+      listIcons && detailIcon && detailSynced && listSynced && globalThis.__opened.length === 0,
+    );
+  }, 300);`,
+  { remotedetail: 'true' },
+  7000,
+);
+console.log('deck panel remote detail cache and links test passed');
+
+await runCheck(
+  browser,
+  `const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const mapDoc = {
+    path: '#1',
+    title: '远端地图',
+    status: 'open',
+    labels: ['wayfinder:map'],
+    body: '## 目的\\n\\n地图正文',
+    progress: null,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/1' },
+    frontmatter: {},
+  };
+  const specDoc = {
+    path: '#2',
+    title: '远端规格',
+    status: 'open',
+    labels: ['wayfinder:spec'],
+    body: '## 范围\\n\\n规格正文',
+    progress: null,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/2' },
+    frontmatter: {},
+  };
+  globalThis.__panelSnapshot = {
+    backend: 'github-issues',
+    workspace: 'D:\\\\work\\\\proj',
+    trackerRoot: 'github-issues:o/r',
+    writable: true,
+    capabilities: {
+      read: true,
+      write: true,
+      comments: true,
+      labels: true,
+      create: true,
+      blockedBy: true,
+    },
+    efforts: [
+      {
+        slug: 'alpha',
+        title: '远端需求',
+        path: '#alpha',
+        open: { kind: 'url', url: 'https://github.com/o/r' },
+        map: mapDoc,
+        spec: specDoc,
+        issues: [],
+      },
+    ],
+    warnings: [],
+  };
+  globalThis.__panelDetails = {
+    '#1': {
+      ...mapDoc,
+      id: '#1',
+      path: '#1',
+      effort: 'alpha',
+      number: 1,
+      slug: '1',
+      issueType: 'map',
+      type: 'map',
+      isOpen: true,
+      blockedBy: [],
+      blockedByIds: [],
+      commentsCount: 0,
+      comments: [],
+    },
+    '#2': {
+      ...specDoc,
+      id: '#2',
+      path: '#2',
+      effort: 'alpha',
+      number: 2,
+      slug: '2',
+      issueType: 'spec',
+      type: 'spec',
+      isOpen: true,
+      blockedBy: [],
+      blockedByIds: [],
+      commentsCount: 0,
+      comments: [],
+    },
+  };
+  globalThis.__opened = [];
+  globalThis.open = (...args) => {
+    globalThis.__opened.push(args);
+    return null;
+  };
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await wait(400);
+    const calls = () => globalThis.__panelCalls ?? [];
+    document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]')?.click();
+    await wait(250);
+    [...document.querySelectorAll('.deck-map-card button')]
+      .find((node) => node.textContent.trim() === '查看地图详情')
+      ?.click();
+    await wait(350);
+    const mapDetail = document.querySelector('.deck-detail-card')?.textContent ?? '';
+    const beforeSnapshots = calls().filter((call) => call.name === 'snapshot').length;
+    const beforeDetails = calls().filter((call) => call.name === 'issue_detail').length;
+    document.getElementById('refresh_button')?.click();
+    await wait(400);
+    const detailCalls = calls()
+      .filter((call) => call.name === 'issue_detail')
+      .slice(beforeDetails);
+    const mapRefresh =
+      detailCalls.length === 1 &&
+      detailCalls[0].args.refresh === true &&
+      detailCalls[0].args.id === '#1' &&
+      calls().filter((call) => call.name === 'snapshot').length === beforeSnapshots;
+    [...document.querySelectorAll('.deck-back-bar button')]
+      .find((node) => node.textContent.trim() === '返回')
+      ?.click();
+    await wait(250);
+    [...document.querySelectorAll('.deck-map-card button')]
+      .find((node) => node.textContent.trim() === '查看规格正文')
+      ?.click();
+    await wait(350);
+    const specDetail = document.querySelector('.deck-detail-card')?.textContent ?? '';
+    document.body.dataset.containerdetail = String(
+      mapDetail.includes('地图正文') &&
+        mapDetail.includes('map') &&
+        !mapDetail.includes('新会话') &&
+        specDetail.includes('规格正文') &&
+        mapRefresh &&
+        globalThis.__opened.length === 0,
+    );
+  }, 300);`,
+  { containerdetail: 'true' },
+  7000,
+);
+console.log('deck panel remote container detail test passed');

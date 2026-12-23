@@ -9,8 +9,8 @@
 
 | 能力 | 作用 |
 | --- | --- |
-| `snapshot` | 读取当前 tracker 的 efforts、地图/规格、issues、阻塞引用、评论数与后端能力/只读状态；远端 Issues 后端支持 `page` 按页读取（每页 50 条，返回 `pagination`），本地后端返回完整快照 |
-| `issue_detail` | 按 `id` 读取单票摘要、正文、frontmatter、评论与 `open` 打开信息（本地为文件，远端为 issue URL） |
+| `snapshot` | 读取当前 tracker 的 efforts、地图/规格、issues、阻塞引用、评论数与后端能力/只读状态；远端 Issues 后端支持 `page` 按页读取（每页 50 条，返回 `pagination`）和 `refresh: true` 绕过缓存同步当前查询页，本地后端返回完整快照 |
+| `issue_detail` | 按 `id` 读取单票摘要、正文、frontmatter、评论与 `open` 打开信息（本地为文件，远端为 issue URL）；远端支持 `refresh: true` 绕过详情缓存 |
 | `map_tickets` | 读取一个 effort 的 map/spec 文档、全部子票与阻塞边（含阻塞方是否仍未完成） |
 | `issue_comments` | 读取单票评论列表 |
 | `issue_create` | 本地在 effort 下创建 `NN-slug.md`（全局递增编号、frontmatter、原子写入）；远端创建托管 issue 并写 `Effort` / `Type` / `Part of` / `Blocked by` 约定 |
@@ -77,7 +77,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   顶部元数据行、首个 H1 与评论节。
 - 评论位于 `## Comments` 或 `## 评论` 下，每条以 `### 作者` / `### comment N` 开头；
   `comment_add` 追加到该节末尾（或文末新建）。
-- 偏好按 Agent 工作区保存 Tracker 位置与后端，并记录最近一次保存的位置/后端作为无显式覆盖工作区的回退；Agent 切换项目目录（如从 `workspace/default` 到 `workspace/pdf-edit`）后 Deck 不会丢失原有 tracker 数据。项目重命名时接收 `workspaceRenamed` 广播，把偏好键从旧项目路径迁移到新路径并清理旧键；偏好键统一 `/` 分隔并去掉尾斜杠。
+- 偏好只按 Agent 工作区保存 Tracker 位置与后端，不继承其它项目的最近位置/后端；没有显式覆盖的工作区跟随当前会话工作区，避免例如 Gitee 项目继承 GitHub 项目位置后出现主机不匹配。项目重命名时接收 `workspaceRenamed` 广播，把偏好键从旧项目路径迁移到新路径并清理旧键；偏好键统一 `/` 分隔并去掉尾斜杠。
 - `blocked_by` 引用支持 `01`、`#01`、`02-slug`、`effort/01`；同一 effort 内会解析成 issue id
   放进 `blockedByIds`，原始引用保留在 `blockedBy`；`map_tickets.edges` 给出 `blockerOpen`。
 - 状态 `done/closed/resolved/cancelled/wontfix/completed/fixed/archived` 等视为已关闭，其余视为 open；
@@ -94,8 +94,19 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 远端 git 操作。列表读取按平台分页，一页 50 条；面板的 `snapshot` 初始只请求第 1 页，滚动到底时
 带 `page` 请求下一页并在本地合并，返回的 `pagination` 为 `{ page, pageSize, hasMore }`。每页
 额外并入同页序的未关闭 issue、`wayfinder:map` 与 `wayfinder:spec` 容器并去重，避免旧但未完成的
-「可接」票或地图/规格被大量已完成票挤到后面，需求列表也能首屏显示。本地
-Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远端单票详情只取该票及其
+「可接」票或地图/规格被大量已完成票挤到后面，需求也能首屏显示。本地
+Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。
+
+远端列表页（含状态/标签查询与 GitHub 原生子票）与单票详情（含评论）都以工作区隐藏目录下的
+独立 JSON 文件为准，不驻留内存：列表页读取
+`<workspace>/.deck-cache/hosted-issues/<provider>/<repo>/pages/`，详情读取同级 `details/`；
+未命中才实时拉取并写回对应文件。手动刷新按钮在列表页覆盖当前查询页文件、在详情页覆盖该单票
+文件，两者互不触发对方请求；写操作会清理当前仓库对应磁盘缓存。该缓存目录自带 `*` 的
+`.gitignore`，页与详情的磁盘条目数分别受限；重启插件后仍可离线命中。
+
+GitHub 原生 sub-issues 会作为 `Part of` 父子关系读取：当前页加载到地图/规格容器时，额外拉取其
+原生子票并归入同一 effort，因此需求的「子票/已完成」计数和地图详情不再显示 0。GitLab /
+Gitee 仍按正文约定（`Part of` / `Effort`）解析父子关系。远端单票详情只取该票及其
 父引用、阻塞项与评论，在办表与写后路线不再依赖完整快照。仓库从配置 `issues_repo` 或当前工作区
 `git remote`（优先 `origin`）推断；访问令牌
 依次取配置里的 `github_token` / `gitlab_token` / `gitee_token`，再取环境变量 `GITHUB_TOKEN` /
@@ -110,8 +121,8 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远�
 - `Effort: <slug>`：所属 effort；任务可据此归组。
 - `Kind: map|spec`：地图/规格容器；也兼容识别 `wayfinder:map` / `wayfinder:spec` 标签。
 - `Type: ...`、`Status: ...`：类型与更细的状态；issue 关闭时仍以平台关闭状态为准。
-- `Part of: #<issue>`、`Blocked by: #<issue>, #<issue>`：父子与阻塞关系；统一用正文约定，不依赖
-  各平台不同的原生子票/依赖 API。
+- `Part of: #<issue>`、`Blocked by: #<issue>, #<issue>`：父子与阻塞关系；正文约定为主，
+  GitHub 同时读取原生 sub-issues 作为父子关系（原生子票优先于正文 `Part of`）。
 - `## 进度` 与 `## 维护者原话`：与本地 Markdown 完全相同的进度和维护者原话区。
 
 读取时没有 `Effort`/`Part of` 的 issue 归入 `inbox`（面板显示「未分组」）；`wayfinder:map` 或
@@ -132,6 +143,10 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远�
   `comment_add` / `init_tracker` / `work_route` / `preferences_get` /
   `preferences_set` / `list_backends` / `list_directories` / `pick_directory`，展示 efforts、
   地图/规格、任务列表、详情、标签、阻塞关系（阻塞方未完成时高亮，点击跳转）与评论。
+  远端后端（`open.url` 存在）的任务行（包括已完成的地图/任务）与详情页都显示打开原票链接图标；
+  详情页图标按钮同时带「打开原票」文字。远端后端的「查看地图详情」/「查看规格正文」也在面板内
+  打开同样的详情页（正文 Markdown 与评论），复用 `issue_detail` 缓存并按详情页刷新；本地
+  Markdown 仍保持打开工作区文件的行为。
 - 面板头部只保留 logo、工具名称、标题后的常驻 pin 图标和新建需求/新建 Bug/刷新/关闭图标，不展示后端与位置文本；
   pin 状态与输入框上方胶囊面板显示状态一致（显示为开启、隐藏为关闭）：点击 pin 开启立即展示胶囊面板，关闭立即隐藏；
   关闭抽屉（获得输入框焦点/Esc/遮罩/抽屉右上角关闭 X/切换会话/打开文件到 tab）不影响 pin 与胶囊面板显示；
@@ -140,9 +155,9 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远�
   `/grill-with-docs` 提示词；新建 Bug 直接新开会话并填入 `/wayfinder` 新建 BUG 单提示词
   （带 `bug`、`needs-triage` 标签要求与四项澄清提示），与 DSH 行为一致。头部固定不随内容
   滚动，整个面板高度锁定在视口内，只有主内容区滚动。
-- 后端与 Tracker 位置设置移到环境配置视图（由胶囊条的「环境配置」/ `open` 动作的
+- 后端与 Tracker 位置设置移到设置视图（由胶囊条的「设置」/ `open` 动作的
   `view=environment` 打开，也可从面板内返回列表）。后端列表包含本地 Markdown 与
-  GitHub/GitLab/Gitee Issues；Tracker 位置只对本地后端显示，远端后端在环境配置里显示当前
+  GitHub/GitLab/Gitee Issues；Tracker 位置只对本地后端显示，远端后端在设置里显示当前
   `trackerRoot`（如 `github-issues:owner/repo`）。后端切换与位置选择继续保存在插件
   `data/preferences.json`，桌面版/Web 版共享，未选择时跟随插件配置。
 - Tracker 位置优先调用 `pick_directory` 打开系统文件夹选择器（Windows 系统文件夹选择
@@ -155,10 +170,10 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远�
 - 内容区不再保留 efforts 侧栏和地图摘要卡：顶部只显示筛选条件（全部/Open/已关闭/阻塞/可接/
   诊断，更新/创建/编号↓/标题排序，以及彩色 label 筛选），下面是统一的跨 effort 列表。
   本地 Markdown 新票号在每个 tracker 内全局递增（创建时跨该 tracker 下所有 effort 的 issues 目录取最大编号 +1）；历史数据已有的跨 effort 重号不做迁移；列表、详情、胶囊当前任务和注入提示词统一显示短 `#票号`（不再带 effort 前缀），跨 effort 归属由行内 effort 标签与元信息展示；若本地 Markdown 票面标题自带相同编号前缀（如 `14: …`、`02: …`，允许前导零），展示时去掉重复前缀；列表项包含所有任务票和地图/规格容器本身；一个 effort 同时有 `map.md` 与 `spec.md` 时两者
-  各自作为容器项出现在列表和需求列表里（地图行 id 为 `effort:<slug>`，规格行 id 为
+  各自作为容器项出现在列表和需求里（地图行 id 为 `effort:<slug>`，规格行 id 为
   `effort:<slug>:spec`），只有地图容器固定带 `wayfinder:map` 标签；规格容器只使用 `spec.md`
   自己的 labels（本地规格没有 labels 时不生成标签，行首类型显示「规格」），点击后进入该
-  effort 对应容器详情与相关票（带返回按钮）。需求列表视图（`view=maps`）列出所有地图与
+  effort 对应容器详情与相关票（带返回按钮）。需求视图（`view=maps`）列出所有地图与
   规格容器，按最近活动时间（子票 `updatedAt`）倒序排列。
 - 容器主操作按 DSH 三态显示：规格无实施票时为「拆票」、有实施票时为「执行」、全部关闭时为
   「完成」；地图无子票时为「检查」、有未关闭子票时为「执行」、全部关闭时为「完成」。容器行
@@ -166,7 +181,7 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远�
   `closed/done/resolved/completed/cancelled/wontfix/fixed/archived` 等状态不显示主操作。
   列表每行的主操作、新会话与打开原票都在行内直接给出；被阻塞的任务不显示主操作，仍可新会话或
   打开原票。规格注入的提示词引用规范 key `#<effort>/spec`。
-- 任务详情页的描述完整展开、不在卡片内部滚动（仅整页滚动）；顶部为「返回」，按进入路径返回上一页（列表/需求列表/地图或规格详情/上一个任务详情/环境配置），并恢复返回前列表的滚动位置；
+- 任务详情页的描述完整展开、不在卡片内部滚动（仅整页滚动）；顶部为「返回」，按进入路径返回上一页（列表/需求/地图或规格详情/上一个任务详情/设置），并恢复返回前列表的滚动位置；
   正文、阻塞跳转、动作按钮、评论列表与发送评论。详情顶部始终提供「打开原票」：本地按工作区解析为
   绝对路径交给 Agent 文件页，远端在浏览器打开 issue 的 `open.url`；未完成任务还提供按标签选择的
   主动作与「新会话」。
@@ -209,10 +224,10 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远�
   - `entry`：当前会话在办表中按 `actionAt` 最新的一条任务，显示短 `#票号`；已完成（`state`
     为 closed/done 等）用灰色、未完成用蓝色，点击打开对应任务详情（`open` + `view=task`）；
     不同 effort 存在相同票号时按标题匹配所属票，避免把刚开始的同号任务误判成已完成；点击任务行/详情主操作向当前会话注入提示词时会先自动上报 `issue_report`，胶囊条立即显示该票，注入的提示词也提醒 Agent 开工先调用 `deck_issue_report`；
-  - `maps`：需求列表，点击打开需求列表视图（含地图与规格容器）、按最近活动时间倒序（`open` + `view=maps`）；
+  - `maps`：需求，点击打开需求视图（含地图与规格容器）、按最近活动时间倒序（`open` + `view=maps`）；
   - `takeable`/`bug`/`triage`：打开面板并应用对应筛选；
   - `fixate`/`handoff`：把提示词填入 Agent 输入框；
-  - `environment`：打开环境配置视图（`open` + `view=environment`），修改后端与 Tracker 位置。快照读取失败（如工作区不可读）时胶囊仍只发送这一个入口，面板也允许在无快照状态进入环境配置并切换后端/Tracker 位置后重试，避免错误状态把恢复入口一起藏掉。
+  - `environment`：打开设置视图（`open` + `view=environment`），修改后端与 Tracker 位置。快照读取失败（如工作区不可读）时胶囊仍只发送这一个入口，面板也允许在无快照状态进入设置并切换后端/Tracker 位置后重试，避免错误状态把恢复入口一起藏掉。
   Agent 在主面板与隐藏摘要 iframe 两处都接收摘要，所以面板未打开时胶囊也能显示实时数量。用户发送的提示词由 Agent 以 `userPrompt` 转发给面板；Deck 识别 `/implement #3`、`/triage #3`、`/wayfinder #3` 等开头的票号后立即上报到当前会话工作路线并刷新胶囊，不需要等模型调用 deck 写工具。
 - 从胶囊摘要进入“可接/故障/诊断”筛选时，面板切到统一列表，筛选与列表都按整个快照计算，
   数量与列表一致；诊断筛选显示所有未完成且无标签或带 `needs-triage` 的任务。每个任务行显示
@@ -223,10 +238,11 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远�
   `tool_call_completed` 成功后经现有面板 postMessage 桥发 `refresh`（本地
   `deck_*`/`write_file`/`edit_file`/`exec`/`host_tools_call`），Deck 面板消抖后直接重读
   `snapshot`；隐藏摘要 iframe 同样收到 `refresh`，胶囊立即更新。窗口获得焦点、页面重新可见与
-  手动刷新按钮也走同一刷新入口；因此不需要轮询，也不会在没有事件时每 5 秒打一次远端 API。
-  远端平台上其他人直接修改 issue 不会产生本地事件，切回窗口或手动刷新即可看到；`revision`
-  能力已随轮询一起移除。
-- 所有任务列表（跨 effort 统一列表、需求列表、地图/规格详情里的任务列表）默认只渲染 50 条；
+  写工具事件刷新复用远端缓存；只有手动刷新按钮会带 `refresh: true`，并按当前页面选择接口：
+  列表页同步列表快照，详情页同步单票详情，互不触发对方请求。因此不需要轮询，也不会在没有事件
+  时每 5 秒打一次远端 API。远端平台上其他人直接修改 issue 不会产生本地事件，点抽屉刷新按钮
+  即可同步；`revision` 能力已随轮询一起移除。
+- 所有任务列表（跨 effort 统一列表、需求、地图/规格详情里的任务列表）默认只渲染 50 条；
   滚动到主内容区底部时按 50 条续载并保留滚动位置，底部提示「已显示 N / 总数 条」或「已显示全部」。
   切换筛选/排序/标签、进入/返回地图或视图时重置为 50 条。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
@@ -322,7 +338,7 @@ node tests/markdown.test.mjs
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.25-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.36-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、

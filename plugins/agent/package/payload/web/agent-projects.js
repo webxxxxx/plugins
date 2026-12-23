@@ -384,6 +384,7 @@ export function createProjectController({
   showError,
   refresh,
   renderSessions,
+  renderSelectedProjectContent,
   reloadSettings,
   settingsHeader,
   settingsActionButton,
@@ -419,6 +420,7 @@ export function createProjectController({
         if (data?.project?.name) {
           view.selectedProject = data.project.name;
           renderSessions();
+          renderSelectedProjectContent();
         }
         await reloadSettings?.();
       },
@@ -446,6 +448,7 @@ export function createProjectController({
       if (data?.project?.name) {
         view.selectedProject = data.project.name;
         renderSessions();
+        renderSelectedProjectContent();
       }
       await reloadSettings?.();
     } catch (error) {

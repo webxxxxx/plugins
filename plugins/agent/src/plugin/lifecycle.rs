@@ -76,15 +76,25 @@ impl AgentPlugin {
             .build()
             .map_err(|error| format!("创建 tokio runtime 失败：{error}"))?;
         let session_overrides = load_session_overrides(data_dir);
-        let session_index_map = load_session_index(data_dir);
+        let first_prompts: HashMap<String, String> = session_overrides
+            .sessions
+            .iter()
+            .filter_map(|(id, entry)| {
+                entry
+                    .user_prompts
+                    .first()
+                    .cloned()
+                    .map(|prompt| (id.clone(), prompt))
+            })
+            .collect();
         let catalog = Arc::new(SessionCatalog::load(
             data_dir,
             &projects,
-            &session_index_map,
+            &first_prompts,
             &store,
         ));
         store.set_meta_observer(Arc::new(CatalogObserver::new(Arc::clone(&catalog))));
-        let session_index = StdMutex::new(session_index_map);
+        let session_index = StdMutex::new(HashMap::new());
         let cleanup_store = Arc::clone(&store);
         runtime.spawn(async move {
             if let Err(error) = cleanup_store.cleanup_orphaned_blobs().await {

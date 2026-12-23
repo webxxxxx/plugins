@@ -366,10 +366,21 @@ export function pluginUI() {
       }
       if (name === 'project_open') {
         const projectPath = String(args.path ?? '');
-        const parts = projectPath.split(/[\\\\/]/).filter(Boolean);
+        const parts = projectPath.split(/[\\/]/).filter(Boolean);
+        const name = parts.at(-1) ?? 'opened';
+        const existing = (state.projects ?? []).some((project) => project.name === name);
+        if (!existing) {
+          state.projects = [
+            ...(state.projects ?? []),
+            { name, path: projectPath, session_count: 0 },
+          ];
+        }
+        state.selected_project = name;
+        projectsListValue.projects = state.projects;
+        projectsListValue.selected_project = name;
         return JSON.stringify({
           ok: true,
-          project: { name: parts.at(-1) ?? 'opened', path: projectPath },
+          project: { name, path: projectPath },
         });
       }
       if (name === 'project_migrate') {
@@ -2969,6 +2980,10 @@ await runCheck(
         entryButton?.textContent.includes('#42') &&
         entryButton?.querySelector('svg path')?.getAttribute('d') ===
           'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0ZM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z' &&
+        getComputedStyle(entryButton).fontSize === '11px' &&
+        getComputedStyle(entryButton).fontWeight === '400' &&
+        getComputedStyle(mapsSeg).fontSize === '11px' &&
+        getComputedStyle(mapsSeg).fontWeight === '400' &&
         !entryDuplicated &&
         mapsSeg?.textContent.includes('需求列表') &&
         envSeg?.textContent.includes('环境配置'),
@@ -6677,3 +6692,179 @@ await runCheck(
   '1280,800',
 );
 console.log('ui-dom long turn error stays inside border test passed');
+
+const stateOpenEmptyProject = {
+  ...stateBase,
+  workspace: 'D:/work',
+  running: false,
+  selected_project: 'proj-a',
+  project: 'proj-a',
+  projects: [{ name: 'proj-a', path: 'D:/work/proj-a', session_count: 1 }],
+  sessions: [
+    {
+      ...stateBase.sessions[0],
+      running: false,
+      running_subagents: 0,
+    },
+  ],
+  messages: [
+    {
+      role: 'user',
+      content: '旧项目的消息',
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ],
+};
+const openEmptyDirectories = {
+  'D:/work': {
+    path: 'D:/work',
+    parent: 'D:/',
+    entries: [{ name: 'empty', path: 'D:/work/empty' }],
+    truncated: false,
+  },
+  'D:/work/empty': {
+    path: 'D:/work/empty',
+    parent: 'D:/work',
+    entries: [],
+    truncated: false,
+  },
+};
+await runCheck(
+  browser,
+  makeStub({ state: stateOpenEmptyProject, directoryListings: openEmptyDirectories }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const waitFor = async (check, timeout = 1500) => {
+      const started = Date.now();
+      while (Date.now() - started < timeout) {
+        const value = check();
+        if (value) return value;
+        await wait(60);
+      }
+      return null;
+    };
+    await wait(700);
+    document.querySelector('.agent-workspace-actions [title="打开项目"]')?.click();
+    const picker = await waitFor(() => document.querySelector('.agent-picker-backdrop'));
+    const entry = await waitFor(() =>
+      picker?.querySelector('.agent-picker-entry[title="D:/work/empty"]'),
+    );
+    entry?.click();
+    await waitFor(() => {
+      const text = picker?.querySelector('.agent-picker-current')?.textContent ?? '';
+      return text.includes('D:/work/empty');
+    });
+    const confirm = picker?.querySelector('.agent-picker-actions .agent-picker-button.primary');
+    await waitFor(() => confirm && !confirm.disabled);
+    confirm?.click();
+    const createView = await waitFor(() => document.querySelector('.agent-create-session'));
+    await wait(200);
+    const openedReady = Boolean(
+      createView?.textContent.includes('empty') &&
+        !document.querySelector('[data-agent-id="messages"]')?.textContent.includes('旧项目的消息') &&
+        document.querySelectorAll('.agent-session-row.active').length === 0,
+    );
+    body.dataset.emptyopened = String(openedReady);
+    const projectName = [...document.querySelectorAll('.agent-project-title')].find(
+      (node) => node.textContent === 'empty',
+    );
+    projectName?.click();
+    await wait(200);
+    body.dataset.emptyclicked = String(
+      Boolean(document.querySelector('.agent-create-session')) &&
+        !document.querySelector('[data-agent-id="messages"]')?.textContent.includes('旧项目的消息'),
+    );
+    body.dataset.emptycreated = String(
+      openedReady &&
+        Boolean(document.querySelector('.agent-create-session')) &&
+        !document.querySelector('[data-agent-id="messages"]')?.textContent.includes('旧项目的消息'),
+    );
+  }, 1200);`,
+  { emptyopened: 'true', emptyclicked: 'true', emptycreated: 'true' },
+  14000,
+  '1280,800',
+);
+console.log('ui-dom open empty project shows create session test passed');
+
+const stateOpenStaleProject = {
+  ...stateBase,
+  workspace: 'D:/work',
+  running: false,
+  selected_project: 'proj-a',
+  project: 'proj-a',
+  projects: [{ name: 'proj-a', path: 'D:/work/proj-a', session_count: 1 }],
+  sessions: [
+    {
+      ...stateBase.sessions[0],
+      running: false,
+      running_subagents: 0,
+    },
+  ],
+  messages: [
+    {
+      role: 'user',
+      content: '旧项目的消息',
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ],
+};
+const openStaleDirectories = {
+  'D:/work': {
+    path: 'D:/work',
+    parent: 'D:/',
+    entries: [{ name: 'stale', path: 'D:/work/stale' }],
+    truncated: false,
+  },
+  'D:/work/stale': {
+    path: 'D:/work/stale',
+    parent: 'D:/work',
+    entries: [],
+    truncated: false,
+  },
+};
+await runCheck(
+  browser,
+  makeStub({ state: stateOpenStaleProject, directoryListings: openStaleDirectories }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const waitFor = async (check, timeout = 1500) => {
+      const started = Date.now();
+      while (Date.now() - started < timeout) {
+        const value = check();
+        if (value) return value;
+        await wait(60);
+      }
+      return null;
+    };
+    await wait(700);
+    document.querySelector('.agent-workspace-actions [title="打开项目"]')?.click();
+    const picker = await waitFor(() => document.querySelector('.agent-picker-backdrop'));
+    const entry = await waitFor(() =>
+      picker?.querySelector('.agent-picker-entry[title="D:/work/stale"]'),
+    );
+    entry?.click();
+    await waitFor(() => {
+      const text = picker?.querySelector('.agent-picker-current')?.textContent ?? '';
+      return text.includes('D:/work/stale');
+    });
+    const confirm = picker?.querySelector('.agent-picker-actions .agent-picker-button.primary');
+    await waitFor(() => confirm && !confirm.disabled);
+    confirm?.click();
+    const createView = await waitFor(() => document.querySelector('.agent-create-session'));
+    await wait(200);
+    body.dataset.stalecreated = String(
+      createView?.textContent.includes('stale') &&
+        !document.querySelector('[data-agent-id="messages"]')?.textContent.includes('旧项目的消息'),
+    );
+  }, 1200);`,
+  { stalecreated: 'true' },
+  25000,
+  '1280,800',
+);
+console.log('ui-dom opened project response renders create session test passed');

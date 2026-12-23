@@ -202,6 +202,7 @@ const projectController = createProjectController({
   showError,
   refresh,
   renderSessions,
+  renderSelectedProjectContent,
   reloadSettings: async () => {
     if (settingsDom && !settingsDom.overlay.hidden) await loadSettingsData();
   },
@@ -3576,6 +3577,7 @@ function renderSessions() {
         selectProject(group.name);
         return;
       }
+      if (showsCreateSessionView()) renderSelectedProjectContent();
       toggleGroup();
     });
     groupsBox.append(header);

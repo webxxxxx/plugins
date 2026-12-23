@@ -1,6 +1,6 @@
 [package]
 name = "deck"
-version = "0.2.27"
+version = "0.2.37"
 edition = "2021"
 publish = false
 

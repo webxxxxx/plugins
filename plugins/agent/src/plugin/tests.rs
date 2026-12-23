@@ -615,7 +615,12 @@
             .as_str()
             .expect("filename")
             .ends_with(".md"));
-        assert!(temp.path().join("session-index.json").is_file());
+        let session_id = state["session_id"].as_str().expect("session id");
+        assert!(temp
+            .path()
+            .join("session-index")
+            .join(format!("{session_id}.json"))
+            .is_file());
         let attachment_dir = temp
             .path()
             .join("workspace")
@@ -4690,6 +4695,54 @@
         let plugin = AgentPlugin::new(config, temp.path(), None).expect("rebuild catalog");
         assert!(!plugin.catalog.contains(child_id));
         assert!(!dirty.exists());
+    }
+
+    #[test]
+    fn session_index_files_are_per_session() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let entry = SessionIndexEntry {
+            index_version: SESSION_INDEX_VERSION,
+            fingerprint: "1:1".into(),
+            title: "标题".into(),
+            search_text: "搜索".into(),
+            first_user_prompt: "首条".into(),
+            ..Default::default()
+        };
+        write_session_index_entry(temp.path(), "session-a", &entry);
+        write_session_index_entry(temp.path(), "session-b", &entry);
+        let loaded = load_session_index_entry(temp.path(), "session-a").expect("entry");
+        assert_eq!(loaded.fingerprint, "1:1");
+        assert_eq!(loaded.first_user_prompt, "首条");
+        remove_session_index_entry_file(temp.path(), "session-a");
+        assert!(!temp
+            .path()
+            .join("session-index")
+            .join("session-a.json")
+            .exists());
+        assert!(temp
+            .path()
+            .join("session-index")
+            .join("session-b.json")
+            .is_file());
+    }
+
+    #[test]
+    fn session_index_startup_does_not_scan_or_delete_files() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(temp.path().join("session-index.json"), "legacy").expect("legacy file");
+        let entry = SessionIndexEntry {
+            index_version: SESSION_INDEX_VERSION,
+            ..Default::default()
+        };
+        write_session_index_entry(temp.path(), "session-ghost", &entry);
+        let plugin = AgentPlugin::new(Config::default(), temp.path(), None).expect("plugin");
+        drop(plugin);
+        assert!(temp.path().join("session-index.json").is_file());
+        assert!(temp
+            .path()
+            .join("session-index")
+            .join("session-ghost.json")
+            .is_file());
     }
 
     #[test]
