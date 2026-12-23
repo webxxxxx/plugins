@@ -97,12 +97,12 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 「可接」票或地图/规格被大量已完成票挤到后面，需求列表也能首屏显示。本地
 Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。
 
-远端列表页（含状态/标签查询与 GitHub 原生子票）在插件进程内做内存缓存并同步写入工作区隐藏
-目录；单票详情（含评论）不驻留内存，点击进入详情时优先读取
-`<workspace>/.deck-cache/hosted-issues/<provider>/<repo>/details/` 下的单票 JSON 文件，未命中
-才实时拉取并写回文件；手动刷新按钮在详情页会绕过文件缓存重新请求并覆盖该文件。列表页与详情
-页刷新互不触发对方请求；写操作会清理当前仓库对应磁盘缓存。该缓存目录自带 `*` 的 `.gitignore`，
-每条缓存独立 JSON 文件，页与详情的磁盘条目数分别受限；重启插件后仍可离线命中。
+远端列表页（含状态/标签查询与 GitHub 原生子票）与单票详情（含评论）都以工作区隐藏目录下的
+独立 JSON 文件为准，不驻留内存：列表页读取
+`<workspace>/.deck-cache/hosted-issues/<provider>/<repo>/pages/`，详情读取同级 `details/`；
+未命中才实时拉取并写回对应文件。手动刷新按钮在列表页覆盖当前查询页文件、在详情页覆盖该单票
+文件，两者互不触发对方请求；写操作会清理当前仓库对应磁盘缓存。该缓存目录自带 `*` 的
+`.gitignore`，页与详情的磁盘条目数分别受限；重启插件后仍可离线命中。
 
 GitHub 原生 sub-issues 会作为 `Part of` 父子关系读取：当前页加载到地图/规格容器时，额外拉取其
 原生子票并归入同一 effort，因此需求列表的「子票/已完成」计数和地图详情不再显示 0。GitLab /
@@ -338,7 +338,7 @@ node tests/markdown.test.mjs
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.34-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.35-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、
