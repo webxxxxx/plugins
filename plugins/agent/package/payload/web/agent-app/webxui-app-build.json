@@ -53,6 +53,10 @@
           "deny",
           "sessionSelect",
           "sessionNew",
+          "sessionPin",
+          "sessionRename",
+          "sessionArchive",
+          "sessionUnarchive",
           "stateRefresh"
         ]
       }
@@ -189,6 +193,56 @@
               }
             }
           },
+          "sessionPin": {
+            "description": "置顶或取消置顶会话",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "session_id": {
+                  "type": "string"
+                },
+                "pinned": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "sessionRename": {
+            "description": "重命名会话",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "session_id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "sessionArchive": {
+            "description": "归档会话",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "session_id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "sessionUnarchive": {
+            "description": "恢复归档会话",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "session_id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "sessionNew": {
             "description": "新建会话",
             "payloadSchema": {
@@ -304,6 +358,22 @@
         "kind": "request",
         "version": "1.0.0"
       },
+      "session_pin": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "session_rename": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "session_archive": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "session_unarchive": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
       "agent.events": {
         "kind": "stream",
         "version": "1.0.0"
@@ -340,7 +410,7 @@
       "AgentSidebar": {
         "entry": "component-AgentSidebar.js",
         "css": [
-          "assets/component-AgentSidebar-CZEFbdtS.css"
+          "assets/component-AgentSidebar-DNxAIWr5.css"
         ]
       },
       "AgentHeader": {

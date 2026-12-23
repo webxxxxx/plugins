@@ -55,7 +55,18 @@ function createEffects(initialState, overrides = {}) {
           },
         };
       }
-      if (capability === "approve" || capability === "cancel" || capability === "session_switch" || capability === "session_new") {
+      if (
+        [
+          "approve",
+          "cancel",
+          "session_switch",
+          "session_new",
+          "session_pin",
+          "session_rename",
+          "session_archive",
+          "session_unarchive",
+        ].includes(capability)
+      ) {
         return { ok: true };
       }
       throw new Error(`unexpected capability ${capability}`);
@@ -166,6 +177,48 @@ test("message.send：上传附件 + chat，流式 delta/tool/turn_done 更新 vi
   });
   assert.equal(viewModel.values.running, false);
   assert.equal(viewModel.values.messages.at(-1).status, undefined);
+});
+
+test("会话置顶/重命名/归档/恢复走语义 intent 并刷新状态", async () => {
+  const effects = createEffects(initialState);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  assert.deepEqual(await controller.handle("sessionPin", { session_id: "s1", pinned: true }), {
+    accepted: true,
+  });
+  assert.deepEqual(
+    effects.calls.find((call) => call.capability === "session_pin").input,
+    { session_id: "s1", pinned: true },
+  );
+  assert.deepEqual(
+    await controller.handle("sessionRename", { session_id: "s1", title: "  新标题  " }),
+    { accepted: true },
+  );
+  assert.deepEqual(
+    effects.calls.find((call) => call.capability === "session_rename").input,
+    { session_id: "s1", title: "新标题" },
+  );
+  await controller.handle("sessionArchive", { session_id: "s1" });
+  await controller.handle("sessionUnarchive", { session_id: "s1" });
+  assert.equal(
+    effects.calls.filter((call) => call.capability === "session_archive").length,
+    1,
+  );
+  assert.equal(
+    effects.calls.filter((call) => call.capability === "session_unarchive").length,
+    1,
+  );
+  assert.equal(
+    (await controller.handle("sessionRename", { session_id: "s1", title: "  " })).accepted,
+    false,
+  );
 });
 
 test("审批、取消、会话切换/新建与错误路径走语义 intent", async () => {

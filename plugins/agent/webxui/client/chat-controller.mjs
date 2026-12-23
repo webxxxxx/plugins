@@ -375,6 +375,37 @@ export async function createChatController(context) {
         await refresh();
         return { accepted: true };
       }
+      if (intent === "session.pin" || intent === "sessionPin") {
+        const target = textOf(payload?.session_id);
+        if (target === "") return { accepted: false, error: fail("缺少 session_id") };
+        await invoke("session_pin", { session_id: target, pinned: payload?.pinned === true });
+        await refresh();
+        return { accepted: true };
+      }
+      if (intent === "session.rename" || intent === "sessionRename") {
+        const target = textOf(payload?.session_id);
+        const title = textOf(payload?.title).trim();
+        if (target === "" || title === "") {
+          return { accepted: false, error: fail("缺少 session_id 或标题") };
+        }
+        await invoke("session_rename", { session_id: target, title });
+        await refresh();
+        return { accepted: true };
+      }
+      if (intent === "session.archive" || intent === "sessionArchive") {
+        const target = textOf(payload?.session_id);
+        if (target === "") return { accepted: false, error: fail("缺少 session_id") };
+        await invoke("session_archive", { session_id: target });
+        await refresh();
+        return { accepted: true };
+      }
+      if (intent === "session.unarchive" || intent === "sessionUnarchive") {
+        const target = textOf(payload?.session_id);
+        if (target === "") return { accepted: false, error: fail("缺少 session_id") };
+        await invoke("session_unarchive", { session_id: target });
+        await refresh();
+        return { accepted: true };
+      }
       if (intent === "state.refresh" || intent === "stateRefresh") {
         await refresh();
         return { accepted: true };

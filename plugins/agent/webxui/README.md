@@ -11,7 +11,7 @@
   - `stop`、`sessionSelect`、`sessionNew`、`stateRefresh`；refresh 版本号防旧响应覆盖，dispose 释放请求/订阅。
 - `webxui.app.json` + `pages/chat.json`：页面壳（侧栏/头部/Transcript/ApprovalList/Composer）绑定 controller `chat`，intent 白名单显式声明；catalog 按需只含页面使用组件。
 - `client/conversation/`：从 webxui 仓 `src/kit/conversation/` vendored 的 Conversation Kit 快照；`sync-conversation-kit.mjs --check` 校验一致性。
-- `client/AgentSidebar.svelte`：会话侧栏含本地会话搜索/空态，项目与会话列表来自 viewModel。
+- `client/AgentSidebar.svelte`：会话侧栏含本地会话搜索/空态、置顶、重命名、归档/恢复；项目与会话列表来自 viewModel。
 - `client/ApprovalList.svelte`：审批卡片（批准/本会话始终允许/拒绝，显示 tool_name/arguments/permission/requires_write）。
 - `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。
 - `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（4 项）。
@@ -24,7 +24,7 @@
 未迁移功能清单（后续票 [#110](https://github.com/webxxxxx/plugins/issues/110)）：
 - 设置页（模型/预设/Agent 预设、MCP、项目分配、工具组、主题切换）；
 - 项目治理（项目创建/重命名/删除/定位、项目树、工作区选择）；
-- 会话高级操作（搜索、归档/取消归档、置顶、重命名、fork、子会话 tab、历史轮次导航）；
+- 会话高级操作（fork、子会话 tab、历史轮次导航；搜索/归档/置顶/重命名已迁移）；
 - 输入增强（斜杠命令/技能补全、附件缩略图与大图查看、模式/预设选择器、跨轮队列）；
 - 运行过程增强（推理/工具过程折叠、上下文维护/压缩卡片、文件预览/下载/定位、后台 jobs、子代理、扩展面板与产出文件链接）；
 - 长会话分页/滚动性能、移动端布局与主题初始化；

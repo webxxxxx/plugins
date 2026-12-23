@@ -11,18 +11,44 @@
     actions?: {
       sessionSelect?: (payload: Record<string, unknown>) => void;
       sessionNew?: (payload: Record<string, unknown>) => void;
+      sessionPin?: (payload: Record<string, unknown>) => void;
+      sessionRename?: (payload: Record<string, unknown>) => void;
+      sessionArchive?: (payload: Record<string, unknown>) => void;
+      sessionUnarchive?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
   let query = $state("");
+  let editingId = $state("");
+  let draftTitle = $state("");
   const filtered = $derived(
-    sessions.filter((session) => {
-      const keyword = query.trim().toLowerCase();
-      if (keyword === "") return true;
-      return `${String(session.title ?? "")} ${String(session.id ?? "")}`
-        .toLowerCase()
-        .includes(keyword);
-    }),
+    sessions
+      .filter((session) => {
+        const keyword = query.trim().toLowerCase();
+        if (keyword === "") return true;
+        return `${String(session.title ?? "")} ${String(session.id ?? "")}`
+          .toLowerCase()
+          .includes(keyword);
+      })
+      .slice()
+      .sort(
+        (left, right) =>
+          Number(right.pinned === true) - Number(left.pinned === true) ||
+          Number(right.active === true) - Number(left.active === true),
+      ),
   );
+  const beginRename = (session: Record<string, unknown>) => {
+    editingId = String(session.id ?? "");
+    draftTitle = String(session.title ?? editingId);
+  };
+  const commitRename = () => {
+    const title = draftTitle.trim();
+    if (editingId === "" || title === "") {
+      editingId = "";
+      return;
+    }
+    actions.sessionRename?.({ session_id: editingId, title });
+    editingId = "";
+  };
 </script>
 
 <aside class="agent-sidebar" aria-label="会话侧栏">
@@ -46,12 +72,62 @@
   <nav aria-label="会话列表">
     {#each filtered as session (String(session.id ?? ""))}
       {@const id = String(session.id ?? "")}
-      <button
-        type="button"
-        class:is-active={id === sessionId}
-        aria-current={id === sessionId ? "true" : undefined}
-        onclick={() => actions.sessionSelect?.({ session_id: id })}
-      >{String(session.title ?? id)}</button>
+      {@const title = String(session.title ?? id)}
+      {@const pinned = session.pinned === true}
+      {@const archived = session.archived === true}
+      <div class="agent-session-row" class:is-active={id === sessionId}>
+        {#if editingId === id}
+          <input
+            class="agent-session-title-input"
+            aria-label="会话标题"
+            bind:value={draftTitle}
+            onkeydown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commitRename();
+              } else if (event.key === "Escape") {
+                editingId = "";
+              }
+            }}
+          />
+          <button type="button" onclick={commitRename}>保存</button>
+        {:else}
+          <button
+            type="button"
+            class="agent-session-open"
+            class:is-active={id === sessionId}
+            aria-current={id === sessionId ? "true" : undefined}
+            onclick={() => actions.sessionSelect?.({ session_id: id })}
+          >{pinned ? "★ " : ""}{title}{archived ? "（已归档）" : ""}</button>
+          <button
+            type="button"
+            class="agent-session-action"
+            aria-label={`${pinned ? "取消置顶" : "置顶"} ${title}`}
+            onclick={() => actions.sessionPin?.({ session_id: id, pinned: !pinned })}
+          >{pinned ? "取消置顶" : "置顶"}</button>
+          <button
+            type="button"
+            class="agent-session-action"
+            aria-label={`重命名 ${title}`}
+            onclick={() => beginRename(session)}
+          >重命名</button>
+          {#if archived}
+            <button
+              type="button"
+              class="agent-session-action"
+              aria-label={`恢复 ${title}`}
+              onclick={() => actions.sessionUnarchive?.({ session_id: id })}
+            >恢复</button>
+          {:else}
+            <button
+              type="button"
+              class="agent-session-action"
+              aria-label={`归档 ${title}`}
+              onclick={() => actions.sessionArchive?.({ session_id: id })}
+            >归档</button>
+          {/if}
+        {/if}
+      </div>
     {/each}
     {#if filtered.length === 0}
       <p class="agent-sidebar-empty">无匹配会话</p>
@@ -67,5 +143,10 @@
   .agent-projects { display: flex; gap: 6px; flex-wrap: wrap; font-size: var(--wx-font-size-xs, 12px); color: var(--wx-color-muted, #64748b); }
   nav { display: flex; flex-direction: column; gap: 2px; }
   input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; background: var(--wx-color-surface, #fff); }
+  .agent-session-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px 0; border-radius: 6px; }
+  .agent-session-row.is-active { background: var(--wx-color-surface, #fff); }
+  .agent-session-open { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-session-title-input { flex: 1; min-width: 0; }
+  .agent-session-action { font-size: var(--wx-font-size-xs, 12px); padding: 2px 4px; color: var(--wx-color-muted, #64748b); }
   .agent-sidebar-empty { margin: 4px 0; color: var(--wx-color-muted, #64748b); font-size: var(--wx-font-size-xs, 12px); }
 </style>

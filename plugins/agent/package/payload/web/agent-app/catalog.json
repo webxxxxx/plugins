@@ -422,7 +422,11 @@
       },
       "events": [
         "sessionSelect",
-        "sessionNew"
+        "sessionNew",
+        "sessionPin",
+        "sessionRename",
+        "sessionArchive",
+        "sessionUnarchive"
       ],
       "platforms": [
         "web"
@@ -451,5 +455,5 @@
       }
     }
   },
-  "hash": "a292926b"
+  "hash": "f8fd401d"
 }
