@@ -1,9 +1,11 @@
 //! Issues 托管平台适配层的公共类型：provider 标识、远端 issue 记录与 API 契约。
 
+use serde::{Deserialize, Serialize};
+
 use crate::config::Config;
 use crate::domain::Comment;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Provider {
     GitHub,
     GitLab,
@@ -91,7 +93,7 @@ impl Provider {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteIssue {
     /// 平台侧 issue 编号；GitHub/GitLab 是数字串，Gitee 是字母数字串。
     pub key: String,
@@ -128,7 +130,7 @@ pub struct RemotePatch {
 }
 
 /// 远端 issue 列表一页；`has_more` 由平台原始页大小判断，不受 PR 过滤影响。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteIssuePage {
     pub issues: Vec<RemoteIssue>,
     pub has_more: bool,

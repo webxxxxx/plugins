@@ -105,7 +105,9 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。
 接口，两者互不触发对方的请求；刷新按当前工作区/后端/查询条件更新缓存。进入远端地图/规格
 列表时面板会调用 `prefetch_details` 在后台预热当前容器与子票详情缓存（最多 50 条），因此从
 该列表点进详情不再每次走实时请求；远端平台上其他人直接修改 issue 也不需要每次打开面板都打
-网络请求。
+网络请求。远端页与详情同时按 `provider/api_base/repo/查询条件` 写入工作区隐藏目录
+`<workspace>/.deck-cache/hosted-issues/`，该目录自带 `*` 的 `.gitignore`，重启插件后可离线
+命中；每个条目独立一个 JSON 文件，内存与磁盘都限制条目数，写操作会清理对应仓库的磁盘缓存。
 
 GitHub 原生 sub-issues 会作为 `Part of` 父子关系读取：当前页加载到地图/规格容器时，额外拉取其
 原生子票并归入同一 effort，因此需求列表的「子票/已完成」计数和地图详情不再显示 0。GitLab /
@@ -341,7 +343,7 @@ node tests/markdown.test.mjs
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.32-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.33-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、
