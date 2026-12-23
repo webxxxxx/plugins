@@ -210,6 +210,16 @@ const pluginUiStub = `export function pluginUI() {
           backend: backend || data.backend,
           workspace: globalThis.__panelSnapshotWorkspace ?? (ws || data.workspace),
         });
+        if (Array.isArray(globalThis.__panelSnapshotPages)) {
+          const page = Math.max(1, Number(args.page ?? 1) || 1);
+          const data = globalThis.__panelSnapshotPages[page - 1] ?? {
+            ...globalThis.__panelSnapshot,
+            efforts: [],
+            warnings: [],
+            pagination: { page, pageSize: 50, hasMore: false },
+          };
+          return JSON.stringify(withBackend(data));
+        }
         if (ws.includes('other') && ws.endsWith('.scratch') && !tr) {
           return JSON.stringify(withBackend({
             ...globalThis.__panelSnapshot,
@@ -2344,3 +2354,100 @@ await runCheck(
   5000,
 );
 console.log('deck panel remote issues test passed');
+
+await runCheck(
+  browser,
+  `const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const makeIssue = (number) => ({
+    id: '#' + number,
+    path: '#' + number,
+    effort: 'alpha',
+    number,
+    slug: String(number),
+    title: '远端任务 ' + number,
+    status: 'open',
+    isOpen: true,
+    labels: [],
+    blockedBy: [],
+    blockedByIds: [],
+    commentsCount: 0,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/' + number },
+  });
+  const makePage = (page, count, offset, hasMore) => ({
+    backend: 'github-issues',
+    workspace: 'D:\\\\work\\\\proj',
+    trackerRoot: 'github-issues:o/r',
+    writable: true,
+    capabilities: {
+      read: true,
+      write: true,
+      comments: true,
+      labels: true,
+      create: true,
+      blockedBy: true,
+      git: false,
+    },
+    efforts: [
+      {
+        slug: 'alpha',
+        title: '远端需求',
+        path: '#alpha',
+        open: { kind: 'url', url: 'https://github.com/o/r' },
+        map: null,
+        spec: null,
+        issues: Array.from({ length: count }, (_, index) => makeIssue(offset + index + 1)),
+      },
+    ],
+    warnings: [],
+    pagination: { page, pageSize: 50, hasMore },
+  });
+  globalThis.__panelSnapshotPages = [makePage(1, 50, 0, true), makePage(2, 10, 50, false)];
+  globalThis.__panelSnapshot = globalThis.__panelSnapshotPages[0];
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await wait(500);
+    const rows = () => document.querySelectorAll('.deck-ticket').length;
+    const snapshotPages = () =>
+      (globalThis.__panelCalls ?? [])
+        .filter((call) => call.name === 'snapshot')
+        .map((call) => call.args.page);
+    const first = rows();
+    const initialPages = snapshotPages();
+    const firstHint = document.querySelector('.deck-load-more')?.textContent ?? '';
+    const main = document.querySelector('.deck-main');
+    main.scrollTop = main.scrollHeight;
+    main.dispatchEvent(new Event('scroll'));
+    await wait(600);
+    const second = rows();
+    const afterPages = snapshotPages();
+    const secondHint = document.querySelector('.deck-load-more')?.textContent ?? '';
+    const mapCalls = (globalThis.__panelCalls ?? []).filter(
+      (call) => call.name === 'map_tickets',
+    ).length;
+    document.body.dataset.remotepagination = String(
+      first === 50 &&
+        initialPages.length === 1 &&
+        initialPages[0] === 1 &&
+        firstHint.includes('已显示 50 条') &&
+        second === 60 &&
+        afterPages.length === 2 &&
+        afterPages[1] === 2 &&
+        secondHint.includes('已显示全部 60 条') &&
+        mapCalls === 0,
+    );
+  }, 300);`,
+  { remotepagination: 'true' },
+  7000,
+);
+console.log('deck panel remote pagination test passed');

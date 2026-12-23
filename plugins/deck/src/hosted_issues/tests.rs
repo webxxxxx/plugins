@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use super::api::{RemoteIssuePage, ISSUE_PAGE_SIZE};
 use super::*;
 use crate::backend::{OriginalWords, ProgressUpdate};
 use crate::config::Config;
@@ -13,6 +14,7 @@ struct FakeApi {
     issues: Mutex<Vec<RemoteIssue>>,
     comments: Mutex<HashMap<String, Vec<Comment>>>,
     next: AtomicU32,
+    list_calls: Arc<AtomicU32>,
 }
 
 impl FakeApi {
@@ -28,6 +30,7 @@ impl FakeApi {
             issues: Mutex::new(issues),
             comments: Mutex::new(HashMap::new()),
             next: AtomicU32::new(next),
+            list_calls: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -44,8 +47,23 @@ impl FakeApi {
 }
 
 impl IssuesApi for FakeApi {
-    fn list_issues(&self) -> Result<Vec<RemoteIssue>, String> {
-        Ok(self.issues.lock().expect("lock").clone())
+    fn list_issues_page(&self, page: usize, per_page: usize) -> Result<RemoteIssuePage, String> {
+        if page == 0 || per_page == 0 {
+            return Err("分页参数必须为正整数".into());
+        }
+        self.list_calls.fetch_add(1, Ordering::Relaxed);
+        let issues = self.issues.lock().expect("lock");
+        let start = (page - 1).saturating_mul(per_page);
+        let end = start.saturating_add(per_page).min(issues.len());
+        let slice = if start >= issues.len() {
+            Vec::new()
+        } else {
+            issues[start..end].to_vec()
+        };
+        Ok(RemoteIssuePage {
+            has_more: end < issues.len(),
+            issues: slice,
+        })
     }
 
     fn get_issue(&self, key: &str) -> Result<RemoteIssue, String> {
@@ -150,21 +168,33 @@ fn remote(key: &str, title: &str, body: &str, labels: &[&str], is_open: bool) ->
 }
 
 fn backend(provider: Provider, issues: Vec<RemoteIssue>) -> HostedIssuesBackend {
-    let api = FakeApi::new(
+    backend_with_counter(provider, issues).0
+}
+
+fn backend_with_counter(
+    provider: Provider,
+    issues: Vec<RemoteIssue>,
+) -> (HostedIssuesBackend, Arc<AtomicU32>) {
+    let mut api = FakeApi::new(
         provider,
         issues
             .into_iter()
             .map(|issue| FakeApi::issue(provider, issue))
             .collect(),
     );
-    HostedIssuesBackend {
-        workspace: Workspace::open(env!("CARGO_MANIFEST_DIR")).expect("workspace"),
-        read_only: false,
-        api: Box::new(api),
-        provider,
-        repo: "owner/repo".into(),
-        web_base: "https://example.test/owner/repo".into(),
-    }
+    let list_calls = Arc::new(AtomicU32::new(0));
+    api.list_calls = list_calls.clone();
+    (
+        HostedIssuesBackend {
+            workspace: Workspace::open(env!("CARGO_MANIFEST_DIR")).expect("workspace"),
+            read_only: false,
+            api: Box::new(api),
+            provider,
+            repo: "owner/repo".into(),
+            web_base: "https://example.test/owner/repo".into(),
+        },
+        list_calls,
+    )
 }
 
 #[test]
@@ -230,6 +260,58 @@ fn snapshot_groups_efforts_and_resolves_unified_conventions() {
         .expect("inbox");
     assert_eq!(inbox.title, "未分组");
     assert_eq!(inbox.issues.len(), 1);
+}
+
+#[test]
+fn snapshot_page_fetches_50_at_a_time_and_marks_more() {
+    let issues: Vec<RemoteIssue> = (1..=120)
+        .map(|number| {
+            remote(
+                &number.to_string(),
+                &format!("任务 {number}"),
+                "没有顶部约定\n",
+                &[],
+                true,
+            )
+        })
+        .collect();
+    let backend = backend(Provider::GitHub, issues);
+
+    let first = backend.snapshot_page(1).expect("page 1");
+    let first_page = first.pagination.as_ref().expect("pagination");
+    assert_eq!(first_page.page, 1);
+    assert_eq!(first_page.page_size, ISSUE_PAGE_SIZE);
+    assert!(first_page.has_more);
+    let first_count: usize = first.efforts.iter().map(|effort| effort.issues.len()).sum();
+    assert_eq!(first_count, 50);
+
+    let third = backend.snapshot_page(3).expect("page 3");
+    let third_page = third.pagination.as_ref().expect("pagination");
+    assert_eq!(third_page.page, 3);
+    assert!(!third_page.has_more);
+    let third_count: usize = third.efforts.iter().map(|effort| effort.issues.len()).sum();
+    assert_eq!(third_count, 20);
+    assert!(backend.snapshot_page(0).is_err());
+}
+
+#[test]
+fn issue_detail_does_not_fetch_every_issue_page() {
+    let issues: Vec<RemoteIssue> = (1..=120)
+        .map(|number| {
+            remote(
+                &number.to_string(),
+                &format!("任务 {number}"),
+                "Effort: alpha\n\n正文\n",
+                &[],
+                true,
+            )
+        })
+        .collect();
+    let (backend, list_calls) = backend_with_counter(Provider::GitHub, issues);
+    let detail = backend.issue_detail("#60").expect("detail");
+    assert_eq!(detail.summary.id, "#60");
+    assert_eq!(detail.summary.effort, "alpha");
+    assert_eq!(list_calls.load(Ordering::Relaxed), 0);
 }
 
 #[test]

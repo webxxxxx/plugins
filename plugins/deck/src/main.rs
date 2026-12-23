@@ -150,8 +150,9 @@ impl Deck {
         let backend = self.select_backend(object)?;
         let result = match name {
             SNAPSHOT => {
-                allow_position_keys(object, &[])?;
-                serde_json::to_value(backend.snapshot()?)
+                allow_position_keys(object, &["page"])?;
+                let page = snapshot_page_argument(object)?;
+                serde_json::to_value(backend.snapshot_page(page)?)
             }
             ISSUE_DETAIL => {
                 allow_position_keys(object, &["id"])?;
@@ -349,6 +350,18 @@ fn preferences_backend_argument(
             }
         }
         Some(_) => Err("backend 必须是字符串或 null".to_string()),
+    }
+}
+
+fn snapshot_page_argument(object: &serde_json::Map<String, Value>) -> Result<usize, String> {
+    match object.get("page") {
+        None | Some(Value::Null) => Ok(1),
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .filter(|value| (1..=100_000).contains(value))
+            .map(|value| value as usize)
+            .ok_or_else(|| "page 必须是正整数".to_string()),
+        Some(_) => Err("page 必须是正整数".to_string()),
     }
 }
 

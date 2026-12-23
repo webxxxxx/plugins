@@ -35,6 +35,96 @@ export function paginateList(items = [], limit = LIST_PAGE_SIZE) {
   return { items: visible, total: list.length, hasMore: list.length > visible.length };
 }
 
+function mergeEffort(existing, incoming) {
+  if (!existing) return incoming;
+  const existingIssues = Array.isArray(existing.issues) ? existing.issues : [];
+  const incomingIssues = Array.isArray(incoming.issues) ? incoming.issues : [];
+  const byId = new Map();
+  for (const issue of existingIssues) byId.set(issue.id, issue);
+  for (const issue of incomingIssues) byId.set(issue.id, issue);
+  const issues = [];
+  const seen = new Set();
+  for (const issue of [...existingIssues, ...incomingIssues]) {
+    if (seen.has(issue.id)) continue;
+    seen.add(issue.id);
+    issues.push(byId.get(issue.id));
+  }
+  const hasContainer = Boolean(incoming.map || incoming.spec);
+  const hadContainer = Boolean(existing.map || existing.spec);
+  const useIncomingMeta = hasContainer || !hadContainer;
+  return {
+    ...existing,
+    ...incoming,
+    title: useIncomingMeta ? (incoming.title ?? existing.title) : existing.title,
+    path: useIncomingMeta ? (incoming.path ?? existing.path) : existing.path,
+    open: useIncomingMeta ? (incoming.open ?? existing.open) : existing.open,
+    map: incoming.map ?? existing.map ?? null,
+    spec: incoming.spec ?? existing.spec ?? null,
+    issues,
+  };
+}
+
+// 远端 Issues 快照按页拉取时，在本地把已加载的多页合并成同一份视图。
+export function mergeRemoteSnapshot(base, incoming) {
+  if (!base) return incoming ?? null;
+  if (!incoming) return base;
+  const bySlug = new Map();
+  const order = [];
+  for (const list of [base.efforts ?? [], incoming.efforts ?? []]) {
+    for (const effort of list) {
+      if (!effort?.slug) continue;
+      if (bySlug.has(effort.slug)) {
+        bySlug.set(effort.slug, mergeEffort(bySlug.get(effort.slug), effort));
+      } else {
+        bySlug.set(effort.slug, mergeEffort(null, effort));
+        order.push(effort.slug);
+      }
+    }
+  }
+  const warnings = [
+    ...new Set([...(base.warnings ?? []), ...(incoming.warnings ?? [])]),
+  ];
+  return {
+    ...base,
+    ...incoming,
+    efforts: order.map((slug) => bySlug.get(slug)),
+    warnings,
+    pagination: incoming.pagination ?? base.pagination,
+  };
+}
+
+// 远端分页快照不会整库拉取；进入某个 effort 时直接从已加载的快照构造地图视图，
+// 避免再触发一次全量拉取。未加载到的阻塞项 blockerOpen 为 null。
+export function mapViewFromSnapshot(snapshot, slug) {
+  const efforts = Array.isArray(snapshot?.efforts) ? snapshot.efforts : [];
+  const effort = efforts.find((item) => item?.slug === slug);
+  if (!effort) return null;
+  const allIssues = efforts.flatMap((item) =>
+    Array.isArray(item?.issues) ? item.issues : [],
+  );
+  const byId = new Map(allIssues.map((issue) => [issue.id, issue]));
+  const tickets = Array.isArray(effort.issues) ? effort.issues : [];
+  const edges = [];
+  for (const issue of tickets) {
+    for (const id of Array.isArray(issue?.blockedByIds) ? issue.blockedByIds : []) {
+      const target = byId.get(id);
+      edges.push({
+        from: issue.id,
+        to: id,
+        blockerOpen: target ? target.isOpen !== false : null,
+      });
+    }
+  }
+  return {
+    effort: effort.slug,
+    title: effort.title,
+    map: effort.map ?? null,
+    spec: effort.spec ?? null,
+    tickets,
+    edges,
+  };
+}
+
 import { fixateText, handoffText, issueActionPrompt, mapActionPrompt } from './deck-prompts.js';
 
 export function normalizeTheme(theme) {

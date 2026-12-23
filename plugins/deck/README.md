@@ -9,7 +9,7 @@
 
 | 能力 | 作用 |
 | --- | --- |
-| `snapshot` | 读取当前 tracker 的 efforts、地图/规格、issues、阻塞引用、评论数与后端能力/只读状态；`local-git` 还带仓库根、分支、worktree 与工作区状态 |
+| `snapshot` | 读取当前 tracker 的 efforts、地图/规格、issues、阻塞引用、评论数与后端能力/只读状态；远端 Issues 后端支持 `page` 按页读取（每页 50 条，返回 `pagination`），本地后端返回完整快照；`local-git` 还带仓库根、分支、worktree 与工作区状态 |
 | `issue_detail` | 按 `id` 读取单票摘要、正文、frontmatter、评论与 `open` 打开信息（本地为文件，远端为 issue URL） |
 | `map_tickets` | 读取一个 effort 的 map/spec 文档、全部子票与阻塞边（含阻塞方是否仍未完成） |
 | `issue_comments` | 读取单票评论列表 |
@@ -106,7 +106,11 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 ## Issues 托管后端
 
 `github-issues` / `gitlab-issues` / `gitee-issues` 只读写托管平台的 Issues，不浏览仓库文件、不做
-远端 git 操作。仓库从配置 `issues_repo` 或当前工作区 `git remote`（优先 `origin`）推断；访问令牌
+远端 git 操作。列表读取按平台分页，一页 50 条；面板的 `snapshot` 初始只请求第 1 页，滚动到底时
+带 `page` 请求下一页并在本地合并，返回的 `pagination` 为 `{ page, pageSize, hasMore }`。本地
+Markdown 与 `local-git` 仍返回完整快照，由面板按 50 条做本地分页。远端单票详情只取该票及其
+父引用、阻塞项与评论，在办表与写后路线不再依赖完整快照。仓库从配置 `issues_repo` 或当前工作区
+`git remote`（优先 `origin`）推断；访问令牌
 依次取配置里的 `github_token` / `gitlab_token` / `gitee_token`，再取环境变量 `GITHUB_TOKEN` /
 `GH_TOKEN`、`GITLAB_TOKEN` / `GL_TOKEN`、`GITEE_TOKEN`。`issues_api_base` 可覆盖 API 根地址，
 用于自建 GitLab/GitHub Enterprise 或代理；未配置时按 provider 与 remote 主机推导。

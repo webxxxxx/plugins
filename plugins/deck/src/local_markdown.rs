@@ -723,6 +723,10 @@ impl TrackerBackend for LocalMarkdownBackend {
         "local-markdown"
     }
 
+    fn workspace(&self) -> String {
+        self.workspace.display()
+    }
+
     fn capabilities(&self) -> Capabilities {
         self.compute_capabilities()
     }
@@ -787,6 +791,7 @@ impl TrackerBackend for LocalMarkdownBackend {
             capabilities: self.compute_capabilities(),
             efforts,
             git: None,
+            pagination: None,
             warnings,
         })
     }

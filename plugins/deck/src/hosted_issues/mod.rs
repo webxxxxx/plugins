@@ -18,13 +18,13 @@ use crate::backend::{
 use crate::config::Config;
 use crate::domain::{
     BlockEdge, Capabilities, Comment, CommentList, Document, Effort, IssueDetail, IssueSummary,
-    MapView, OpenInfo, Snapshot,
+    MapView, OpenInfo, Snapshot, SnapshotPagination,
 };
 use crate::markdown::is_open_status;
 use crate::markdown_write::{add_original_words, add_progress, replace_body, FieldValue};
 use crate::workspace::Workspace;
 
-use api::{IssuesApi, Provider, RemoteDraft, RemoteIssue, RemotePatch};
+use api::{IssuesApi, Provider, RemoteDraft, RemoteIssue, RemotePatch, ISSUE_PAGE_SIZE};
 use conventions::{apply_fields, format_ref, normalize_ref, ref_list, ParsedRemote};
 use provider::HttpIssuesApi;
 use transport::UreqTransport;
@@ -436,6 +436,7 @@ impl HostedIssuesBackend {
                 capabilities,
                 efforts,
                 git: None,
+                pagination: None,
                 warnings,
             },
             details,
@@ -447,12 +448,45 @@ impl HostedIssuesBackend {
     }
 
     fn load_detail(&self, id: &str) -> Result<IssueDetail, String> {
-        let model = self.load_model()?;
-        let normalized = if id.starts_with('#') {
-            id.to_string()
-        } else {
-            format!("#{}", id.trim())
-        };
+        let key = id.trim().trim_start_matches('#');
+        if key.is_empty() {
+            return Err("找不到远端 issue：id 为空".to_string());
+        }
+        let root = self.api.get_issue(key)?;
+        let root_parsed = ParsedRemote::from_issue(&root);
+        let mut related = vec![root.clone()];
+        let mut seen = HashSet::new();
+        seen.insert(root.key.to_ascii_lowercase());
+
+        // 单票详情只补拉父引用链和直接阻塞项，用于还原 effort / part_of / blocked_by；
+        // 不为一张票拉取整个仓库的 issue 列表。
+        let mut parent_ref = root_parsed.part_of.clone();
+        for _ in 0..8 {
+            let Some(raw) = parent_ref.take() else {
+                break;
+            };
+            let parent_key = normalize_ref(&raw);
+            if parent_key.is_empty() || !seen.insert(parent_key.to_ascii_lowercase()) {
+                break;
+            }
+            let Ok(parent) = self.api.get_issue(&parent_key) else {
+                break;
+            };
+            parent_ref = ParsedRemote::from_issue(&parent).part_of;
+            related.push(parent);
+        }
+        for raw in &root_parsed.blocked_by {
+            let target_key = normalize_ref(raw);
+            if target_key.is_empty() || !seen.insert(target_key.to_ascii_lowercase()) {
+                continue;
+            }
+            if let Ok(blocker) = self.api.get_issue(&target_key) {
+                related.push(blocker);
+            }
+        }
+
+        let model = self.build_model(related);
+        let normalized = format!("#{}", root.key);
         let mut detail = model
             .details
             .get(&normalized)
@@ -461,12 +495,11 @@ impl HostedIssuesBackend {
                 model
                     .details
                     .values()
-                    .find(|item| item.summary.id == id)
+                    .find(|item| item.summary.id == normalized)
                     .cloned()
             })
             .ok_or_else(|| format!("找不到远端 issue：{id}"))?;
-        let key = detail.summary.id.trim_start_matches('#').to_string();
-        let comments = self.api.list_comments(&key)?;
+        let comments = self.api.list_comments(&root.key)?;
         detail.summary.comments_count = comments.len();
         detail.comments = comments;
         Ok(detail)
@@ -791,8 +824,26 @@ impl TrackerBackend for HostedIssuesBackend {
         self.capabilities()
     }
 
+    fn workspace(&self) -> String {
+        self.workspace.display()
+    }
+
     fn snapshot(&self) -> Result<Snapshot, String> {
         Ok(self.load_model()?.snapshot)
+    }
+
+    fn snapshot_page(&self, page: usize) -> Result<Snapshot, String> {
+        if page == 0 {
+            return Err("page 必须是正整数".to_string());
+        }
+        let result = self.api.list_issues_page(page, ISSUE_PAGE_SIZE)?;
+        let mut snapshot = self.build_model(result.issues).snapshot;
+        snapshot.pagination = Some(SnapshotPagination {
+            page,
+            page_size: ISSUE_PAGE_SIZE,
+            has_more: result.has_more,
+        });
+        Ok(snapshot)
     }
 
     fn issue_detail(&self, id: &str) -> Result<IssueDetail, String> {
@@ -1043,10 +1094,12 @@ impl TrackerBackend for HostedIssuesBackend {
 
     fn issue_patch(&self, request: &IssuePatch) -> Result<IssueDetail, String> {
         self.ensure_writable()?;
-        let model = self.load_model()?;
-        let summary = Self::find_summary(&model, &request.id)?.clone();
-        let key = summary.id.trim_start_matches('#').to_string();
+        let key = request.id.trim().trim_start_matches('#').to_string();
+        if key.is_empty() {
+            return Err("缺少 issue id".to_string());
+        }
         let current = self.api.get_issue(&key)?;
+        let current_parsed = ParsedRemote::from_issue(&current);
         let mut raw_body = current.body.clone();
         let mut body_changed = false;
         let title = match &request.title {
@@ -1055,7 +1108,7 @@ impl TrackerBackend for HostedIssuesBackend {
         };
         let mut labels = None;
         if !request.add_labels.is_empty() || !request.remove_labels.is_empty() {
-            let mut next = summary.labels.clone();
+            let mut next = current_parsed.labels.clone();
             next.retain(|label| !request.remove_labels.contains(label));
             for label in &request.add_labels {
                 if !next.contains(label) {
