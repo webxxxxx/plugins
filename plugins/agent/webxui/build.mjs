@@ -1,4 +1,4 @@
-// 构建 Agent WebXUI AOT 页面、AOT boot 与 Agent UI Pack，输出到 payload/web/agent-app。
+// 构建 Agent WebXUI AOT 页面、AOT boot 与 Agent UI Pack，作为独立测试页面输出到 payload/web/agent-test。
 // 运行：WEBXUI_ROOT=/path/to/webxui node --import <webxui>/node_modules/tsx/dist/loader.mjs plugins/agent/webxui/build.mjs
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -27,7 +27,7 @@ const { buildPages } = await import(pathToFileURL(join(webxuiRoot, "src/build/bu
 const agentManifest = JSON.parse(
   await readFile(join(repoRoot, "plugins/agent/package/manifest.json"), "utf8"),
 );
-const outDir = join(repoRoot, "plugins/agent/package/payload/web/agent-app");
+const outDir = join(repoRoot, "plugins/agent/package/payload/web/agent-test");
 const workDir = join(webxuiRoot, ".webxui-agent-work");
 const aotOutDir = join(appDir, ".aot-out");
 const manifestPath = join(appDir, "agent.pages.json");
@@ -60,7 +60,7 @@ await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
 await cp(aotOutDir, outDir, { recursive: true });
 // svcd 用 token 根目录（而不是 ui.entry 所在目录）作为页面 base，
-// 因此嵌套发布的 AOT 页面资源必须显式带上 agent-app/ 前缀。
+// 因此嵌套发布的 AOT 页面资源必须显式带上 agent-test/ 前缀。
 const appBase = `./${basename(outDir)}/`;
 for (const name of await readdir(outDir)) {
   if (!name.endsWith(".html")) continue;

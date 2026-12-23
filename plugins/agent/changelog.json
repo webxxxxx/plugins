@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.110",
+      "date": "2026-12-24",
+      "changes": [
+        "Agent 首页恢复为旧版手写页面（ui.entry 回到 `index.html`）；新的 WebXUI AOT 页面保留为独立测试页，产物目录与访问路径改为 `payload/web/agent-test/`。"
+      ]
+    },
+    {
       "version": "0.41.109",
       "date": "2026-12-24",
       "changes": [

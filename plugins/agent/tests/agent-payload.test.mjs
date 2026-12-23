@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const packageRoot = join(here, '..', 'package');
-const root = join(packageRoot, 'payload', 'web', 'agent-app');
+const root = join(packageRoot, 'payload', 'web', 'agent-test');
 
 async function walk(dir) {
   const out = [];
@@ -40,7 +40,7 @@ assert.ok(names.includes('agent-chat.html'));
 assert.ok(names.includes('agent-setup.html'));
 for (const page of ['index.html', 'agent-chat.html', 'agent-setup.html']) {
   const html = await readFile(join(root, page), 'utf8');
-  assert.match(html, /(?:src|href)="\.\/agent-app\/assets\//, `${page} 资源未带 agent-app/ 前缀`);
+  assert.match(html, /(?:src|href)="\.\/agent-test\/assets\//, `${page} 资源未带 agent-test/ 前缀`);
   assert.doesNotMatch(html, /(?:src|href)="\.\/(?:assets|svcd)\//, `${page} 资源相对路径会落在 token 根目录`);
 }
 assert.ok(names.includes('capabilities.json'));

@@ -1,6 +1,6 @@
 # Agent WebXUI 会话页（#109）
 
-本目录承载 Agent UI 从原生 `agent.js` 迁移到 WebXUI App Runtime 的会话页垂直切片。首页入口（`ui.entry`）为 `package/payload/web/agent-app/index.html`。
+本目录承载 Agent UI 从原生 `agent.js` 迁移到 WebXUI App Runtime 的会话页垂直切片。当前首页入口仍是旧版手写页面（`package/payload/web/index.html`）；WebXUI AOT 页面构建在 `package/payload/web/agent-test/`，作为独立测试页保留。
 
 已完成：
 - `client/plugin-transport.mjs`：`pluginUI` → WebXUI #154 `CapabilityTransport` 适配：request/blob 透传 AbortSignal；SSE `notifications/message` 映射、取消、断线重连刷新（EventSource 自动带 `Last-Event-ID`）。

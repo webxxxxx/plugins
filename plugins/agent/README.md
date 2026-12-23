@@ -1,5 +1,5 @@
 # agent
-> 当前首页入口为 WebXUI App（`payload/web/agent-app/`），会话页功能与测试状态见 `plugins/agent/webxui/README.md`。旧手写页面文件保留作兼容参考，不是当前入口；扩展桥实现位于 `plugins/agent/webxui/client/extensions/`。
+> 当前首页入口为旧版手写页面（`payload/web/index.html`）；新的 WebXUI AOT 页面作为独立测试页保留在 `payload/web/agent-test/`，功能与测试状态见 `plugins/agent/webxui/README.md`。扩展桥实现位于 `plugins/agent/webxui/client/extensions/`。
 
 
 `agent` 是编程 agent 的 SPK 插件壳：把 `plugins/agent/core` 的 `agent-core` 库接到 svcd 宿主上，并提供参考 DSH 的原生网页工作台。它补齐了“插件壳 + 前端 + 会话闭环”，而不是另起一套运行时。
@@ -71,7 +71,7 @@
 - thinking 模式推理内容：assistant 消息的 `reasoning_content`（包括空字符串）会翻译进 `Message.reasoning`、JSONL 持久化和模型请求，下一轮及 `/compact` 摘要请求原样回传；旧 transcript 缺失该字段时在收到 DeepSeek thinking 模式特定 400 后自动补空字符串重试一次。`/retry` 原地重试上一回合失败/中断的模型步骤：不新增 user 消息、不重复用户气泡，前端清掉错误并刷新当前回合；同一过程组内的思考/工具会继续追加，不再凭空拆成两条“思考过程”。
 - 隐藏系统上下文：Core 在模型请求前注入系统提示、运行时上下文（工作区路径、访问模式、预设/审批/Web 工具与工具组/常驻宿主工具信息）和工作区规则（`AGENTS.md` / `GLAD.md`）；内置提示包含工具/审批/模式约束，可用技能目录统一由 `Skill` 工具描述提供（只列模型可调用技能，仅允许用户手动调用的技能不进入模型上下文）；这些消息不写入会话 JSONL，也不显示为聊天记录，压缩/恢复后保持稳定且不重复。
 - 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。会话索引按会话拆成 `session-index/<session_id>.json` 单文件，启动不扫描、不加载、不清理索引；新建/分叉/回合结束/回退时同步写入对应会话索引，删除会话/项目时同步删除对应文件；真正访问缺失索引时才按需重建，外部删除留下的残留文件由当前会话目录在查询时过滤。搜索文本按 64KiB、首条 prompt 与单条子代理 prompt 按 16KiB、子代理 prompt 总量按 64KiB 截断。
-- 首页入口（`ui.entry`）为 `package/payload/web/agent-app/index.html`：WebXUI App Runtime 会话页切片（插件 `webxui/` 源码经 `build.mjs` 构建），通过 `pluginUI` → `#154 CapabilityTransport` 调 agent 能力；控制器在 `plugins/agent/webxui/client/chat-controller.mjs`。旧手写页面文件（`payload/web/index.html`、`agent.js`、`agent.css` 等）保留作兼容参考，不是当前入口。
+- 首页入口（`ui.entry`）为 `payload/web/index.html`（旧版手写工作台）。新的 WebXUI AOT 页面构建在 `package/payload/web/agent-test/`，通过 `pluginUI` → `#154 CapabilityTransport` 调 agent 能力；控制器在 `plugins/agent/webxui/client/chat-controller.mjs`，构建脚本为 `plugins/agent/webxui/build.mjs`。
 
 ## 能力
 

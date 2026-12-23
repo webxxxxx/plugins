@@ -10,7 +10,7 @@ import test from 'node:test';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '../../..');
-const payload = join(here, '..', 'package', 'payload', 'web', 'agent-app');
+const payload = join(here, '..', 'package', 'payload', 'web', 'agent-test');
 const EDGE = process.env.BROWSER_PATH ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const TOKEN_PATH = '/plugin-ui/agent/tok/';
 const TOKEN_PREFIX = TOKEN_PATH.slice(0, -1);
@@ -166,8 +166,8 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
       const rel =
         pathname === '/' || pathname === '/index.html'
           ? 'index.html'
-          : pathname.startsWith('/agent-app/')
-            ? pathname.slice('/agent-app/'.length)
+          : pathname.startsWith('/agent-test/')
+            ? pathname.slice('/agent-test/'.length)
             : pathname.startsWith('/pages/')
               ? pathname.slice(1)
               : pathname === '/capabilities.json'
@@ -250,7 +250,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     );
     await page.frameLocator('iframe').locator('#close').click();
     await page.waitForFunction(() => document.querySelectorAll('iframe').length === 0);
-    await page.goto(`http://127.0.0.1:${port}${TOKEN_PATH}agent-app/agent-setup.html`, {
+    await page.goto(`http://127.0.0.1:${port}${TOKEN_PATH}agent-test/agent-setup.html`, {
       waitUntil: 'domcontentloaded',
     });
     await page.waitForFunction(() => document.body.textContent?.includes('alpha'), null, {
