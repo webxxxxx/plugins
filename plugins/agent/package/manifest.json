@@ -32,7 +32,7 @@
   },
   "ui": {
     "type": "web",
-    "entry": "index.html"
+    "entry": "agent-app/index.html"
   },
   "capabilities": [
     {
