@@ -5,22 +5,6 @@ impl AgentPlugin {
         &self,
         root_id: SessionId,
     ) -> Result<(Vec<Value>, Vec<Value>), String> {
-        let metas = self
-            .store
-            .list_sessions()
-            .map_err(|error| format!("读取会话列表失败：{error}"))?;
-        self.collect_subagent_children_with_metas(root_id, &metas).await
-    }
-
-    pub(super) async fn collect_subagent_children_with_metas(
-        &self,
-        root_id: SessionId,
-        metas: &[SessionMeta],
-    ) -> Result<(Vec<Value>, Vec<Value>), String> {
-        let metas: HashMap<SessionId, &SessionMeta> = metas
-            .iter()
-            .map(|meta| (meta.id, meta))
-            .collect();
         let root_loaded = self
             .store
             .load_session_shared(root_id)
@@ -39,14 +23,14 @@ impl AgentPlugin {
             let state = self.state.lock().await;
             session_running(&state, root_id)
         };
+        let root_children = self.catalog.children_of_root(root_id);
         let mut live_child_by_prompt: HashMap<String, SessionId> = HashMap::new();
         if running {
-            for meta in metas.values() {
-                if meta.id == root_id || meta.root_session_id != Some(root_id) {
+            for meta in &root_children {
+                if meta.id == root_id {
                     continue;
                 }
-                let (entry, _) = self.session_index_entry(meta).await;
-                let prompt = entry.first_user_prompt.clone();
+                let prompt = self.first_prompt_for(meta).await;
                 if prompt.is_empty() {
                     continue;
                 }
@@ -119,7 +103,7 @@ impl AgentPlugin {
             let Ok(child_id) = parse_session_id(&id_text) else {
                 continue;
             };
-            let Some(meta) = metas.get(&child_id) else {
+            let Some(meta) = self.catalog.meta(child_id) else {
                 continue;
             };
             let Some(loaded) = self
@@ -164,44 +148,51 @@ impl AgentPlugin {
                 ));
             }
         }
-        for meta in metas.values().copied() {
-            if meta.id == root_id || seen.contains(&meta.id.to_string()) {
+        let mut candidates: Vec<(SessionMeta, String)> = Vec::new();
+        for meta in root_children {
+            let id_text = meta.id.to_string();
+            if meta.id == root_id || seen.contains(&id_text) {
                 continue;
             }
-            if meta.root_session_id.is_some() && meta.root_session_id != Some(root_id) {
-                continue;
+            let prompt = self.first_prompt_for(&meta).await;
+            if !prompt.is_empty() {
+                candidates.push((meta, prompt));
             }
-            let is_root_link = meta.root_session_id == Some(root_id);
-            if !is_root_link && parent_calls.is_empty() {
-                continue;
-            }
-            let prompt = if is_root_link {
-                match self.cached_first_user_prompt(meta.id) {
-                    Some(prompt) => prompt,
-                    None => self.session_index_entry(meta).await.0.first_user_prompt,
-                }
-            } else {
-                let cached = self.cached_first_user_prompt(meta.id);
-                if let Some(prompt) = cached.as_ref() {
-                    if !parent_calls.contains_key(prompt) {
+        }
+        // 兼容没有写入 root_session_id 的旧孤儿子会话：只查提示词反向索引命中的会话，
+        // 不再遍历项目或全量会话元数据。
+        if !parent_calls.is_empty() {
+            for prompt in parent_calls.keys() {
+                for meta in self.catalog.unlinked_sessions_with_prompt(prompt) {
+                    let id_text = meta.id.to_string();
+                    if meta.id == root_id || seen.contains(&id_text) {
                         continue;
                     }
-                } else if !in_root_scope(&meta.workspace) {
+                    if !in_root_scope(&meta.workspace) {
+                        continue;
+                    }
+                    candidates.push((meta, prompt.clone()));
+                }
+            }
+            for meta in self.catalog.unlinked_sessions_missing_prompt() {
+                let id_text = meta.id.to_string();
+                if meta.id == root_id || seen.contains(&id_text) {
                     continue;
                 }
                 if !in_root_scope(&meta.workspace) {
                     continue;
                 }
-                if let Some(prompt) = cached {
-                    prompt
-                } else {
-                    let (entry, _) = self.session_index_entry(meta).await;
-                    if !parent_calls.contains_key(&entry.first_user_prompt) {
-                        continue;
-                    }
-                    entry.first_user_prompt
+                let prompt = self.first_prompt_for(&meta).await;
+                if parent_calls.contains_key(&prompt) {
+                    candidates.push((meta, prompt));
                 }
-            };
+            }
+        }
+        for (meta, prompt) in candidates {
+            let id_text = meta.id.to_string();
+            if meta.id == root_id || !seen.insert(id_text.clone()) {
+                continue;
+            }
             if prompt.is_empty() {
                 continue;
             }
@@ -239,13 +230,20 @@ impl AgentPlugin {
                 "status": status,
                 "order": 9_000_000_000u64 + children.len() as u64,
             }));
-            seen.insert(meta.id.to_string());
         }
         let mut children = dedupe_subagent_children(children);
         children.sort_by_key(|item| item["order"].as_u64().unwrap_or(u64::MAX));
         Ok((children, pending))
     }
 
+    async fn first_prompt_for(&self, meta: &SessionMeta) -> String {
+        if let Some(prompt) = self.catalog.first_prompt(meta.id) {
+            if !prompt.is_empty() {
+                return prompt;
+            }
+        }
+        self.session_index_entry(meta).await.0.first_user_prompt
+    }
 
     pub(super) fn subagent_children(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments

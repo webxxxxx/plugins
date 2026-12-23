@@ -2,10 +2,7 @@ use super::*;
 
 impl AgentPlugin {
     pub(super) async fn sessions_json(&self) -> Result<Value, String> {
-        let metas = self
-            .store
-            .list_sessions()
-            .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        let metas = self.catalog.metas();
         self.sessions_json_with_metas(&metas, None).await
     }
 
@@ -66,8 +63,6 @@ impl AgentPlugin {
         if index_changed {
             self.save_session_index();
         }
-        let projects_snapshot = self.project_snapshot();
-        let project_matcher = ProjectMatcher::new(&projects_snapshot);
         let mut sessions = Vec::with_capacity(metas.len());
         for meta in metas {
             if child_ids.contains(&meta.id) {
@@ -122,7 +117,7 @@ impl AgentPlugin {
                 "subagent_count": subagent_count,
                 "last_user_at": last_user_at,
                 "workspace": meta.workspace.display().to_string(),
-                "project": project_matcher.project_for_workspace(&meta.workspace),
+                "project": self.catalog.project_for_session(meta.id),
             }));
         }
         sessions.sort_by(|left, right| {
@@ -204,7 +199,8 @@ impl AgentPlugin {
                     .filter(|active| {
                         !active.running
                             && self
-                                .project_for_workspace_name(active.session.workspace())
+                                .catalog
+                                .project_for_session(active.id)
                                 .as_deref()
                                 == Some(project.as_str())
                     })
@@ -298,13 +294,7 @@ impl AgentPlugin {
             Some(Value::Bool(value)) => *value,
             Some(_) => return Err("include_state must be a boolean".to_string()),
         };
-        let meta_path = self
-            .store
-            .root()
-            .join("sessions")
-            .join(id.to_string())
-            .join("meta.json");
-        if !meta_path.is_file() {
+        if !self.catalog.contains(id) {
             return Err(format!("会话不存在：{id}"));
         }
         self.runtime.block_on(async {
@@ -319,7 +309,10 @@ impl AgentPlugin {
             }
             let project;
             if let Some(target) = state.background.remove(&id) {
-                project = self.project_for_workspace_name(target.session.workspace());
+                project = self
+                    .catalog
+                    .project_for_session(id)
+                    .or_else(|| self.project_for_workspace_name(target.session.workspace()));
                 let closed = retire_active(&mut state);
                 state.active = Some(target);
                 drop(state);
@@ -333,7 +326,10 @@ impl AgentPlugin {
                     .resume_session(id)
                     .await
                     .map_err(|error| format!("切换会话失败：{error}"))?;
-                project = self.project_for_workspace_name(session.workspace());
+                project = self
+                    .catalog
+                    .project_for_session(id)
+                    .or_else(|| self.project_for_workspace_name(session.workspace()));
                 let session = Arc::new(session);
                 let generation = state.next_generation;
                 state.next_generation = state.next_generation.wrapping_add(1);

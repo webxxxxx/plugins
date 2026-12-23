@@ -4522,3 +4522,109 @@
             .as_str()
             .is_some_and(|content| content.starts_with("user-01-")));
     }
+
+    #[test]
+    fn catalog_tracks_store_creates_and_deletes_incrementally() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let parent_id = parse_session_id(state["session_id"].as_str().expect("parent"))
+            .expect("parse parent");
+        let project = state["project"].as_str().expect("project").to_string();
+        let workspace = PathBuf::from(state["session_workspace"].as_str().expect("workspace"));
+        let child_id = SessionId::from(9101);
+        plugin.runtime.block_on(async {
+            plugin
+                .store
+                .create_session(SessionMeta {
+                    id: child_id,
+                    workspace,
+                    access: SessionAccess::ReadOnly,
+                    root_session_id: Some(parent_id),
+                })
+                .await
+                .expect("create child");
+        });
+        assert!(plugin.catalog.contains(child_id));
+        assert_eq!(
+            plugin.catalog.project_for_session(child_id).as_deref(),
+            Some(project.as_str())
+        );
+        assert!(plugin
+            .catalog
+            .children_of_root(parent_id)
+            .iter()
+            .any(|meta| meta.id == child_id));
+        assert_eq!(
+            plugin.catalog.project_counts().get(&project).copied(),
+            Some(2)
+        );
+        plugin.runtime.block_on(async {
+            plugin
+                .store
+                .delete_session(child_id)
+                .await
+                .expect("delete child");
+        });
+        assert!(!plugin.catalog.contains(child_id));
+        assert!(!plugin
+            .catalog
+            .children_of_root(parent_id)
+            .iter()
+            .any(|meta| meta.id == child_id));
+        assert_eq!(
+            plugin.catalog.project_counts().get(&project).copied(),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn catalog_persists_snapshot_and_recovers_after_interrupted_change() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
+        call_json(&mut plugin, "state", &json!({}));
+        let child_id = SessionId::from(9201);
+        plugin.runtime.block_on(async {
+            plugin
+                .store
+                .create_session(SessionMeta {
+                    id: child_id,
+                    workspace: temp.path().join("workspace").join("default"),
+                    access: SessionAccess::ReadOnly,
+                    root_session_id: None,
+                })
+                .await
+                .expect("create session");
+        });
+        let snapshot = temp.path().join("session-catalog.json");
+        let dirty = temp.path().join("session-catalog.dirty");
+        assert!(snapshot.is_file());
+        assert!(!dirty.exists());
+        let child_meta = plugin
+            .store
+            .root()
+            .join("sessions")
+            .join(child_id.to_string())
+            .join("meta.json");
+        drop(plugin);
+        // 正常启动直接读快照：即使会话目录里的 meta 不在，目录仍保留快照条目。
+        std::fs::remove_file(child_meta).expect("remove meta");
+        let plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("reload snapshot");
+        assert!(plugin.catalog.contains(child_id));
+        drop(plugin);
+        // 遗留 dirty 标记表示上次写入可能中断，启动时从 meta 重建并清标记。
+        std::fs::write(&dirty, "dirty\n").expect("write dirty marker");
+        let plugin = AgentPlugin::new(config, temp.path(), None).expect("rebuild catalog");
+        assert!(!plugin.catalog.contains(child_id));
+        assert!(!dirty.exists());
+    }

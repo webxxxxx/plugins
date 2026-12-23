@@ -323,7 +323,10 @@ impl AgentPlugin {
         let mut state = self.state.lock().await;
         if let Some(active) = &state.active {
             if active.id == id {
-                let project = self.project_for_workspace_name(active.session.workspace());
+                let project = self
+                .catalog
+                .project_for_session(active.id)
+                .or_else(|| self.project_for_workspace_name(active.session.workspace()));
                 drop(state);
                 self.persist_active(id);
                 if let Some(project) = &project {
@@ -335,7 +338,10 @@ impl AgentPlugin {
         }
         let project;
         if let Some(target) = state.background.remove(&id) {
-            project = self.project_for_workspace_name(target.session.workspace());
+            project = self
+                .catalog
+                .project_for_session(id)
+                .or_else(|| self.project_for_workspace_name(target.session.workspace()));
             let closed = retire_active(&mut state);
             state.active = Some(target);
             drop(state);
@@ -349,7 +355,10 @@ impl AgentPlugin {
                 .resume_session(id)
                 .await
                 .map_err(|error| format!("切换会话失败：{error}"))?;
-            project = self.project_for_workspace_name(session.workspace());
+            project = self
+                .catalog
+                .project_for_session(id)
+                .or_else(|| self.project_for_workspace_name(session.workspace()));
             let session = Arc::new(session);
             let generation = state.next_generation;
             state.next_generation = state.next_generation.wrapping_add(1);
@@ -380,10 +389,7 @@ impl AgentPlugin {
         &self,
         project: &str,
     ) -> Result<Option<SessionId>, String> {
-        let metas = self
-            .store
-            .list_sessions()
-            .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        let metas = self.catalog.sessions_in_project(project);
         let archived_ids: HashSet<String> = {
             let overrides = self
                 .session_overrides
@@ -411,13 +417,8 @@ impl AgentPlugin {
             }
             ids
         };
-        let projects = self.project_snapshot();
-        let project_matcher = ProjectMatcher::new(&projects);
         for meta in metas {
             if meta.root_session_id.is_some() {
-                continue;
-            }
-            if project_matcher.project_for_workspace(&meta.workspace).as_deref() != Some(project) {
                 continue;
             }
             if archived_ids.contains(&meta.id.to_string()) || running_ids.contains(&meta.id) {

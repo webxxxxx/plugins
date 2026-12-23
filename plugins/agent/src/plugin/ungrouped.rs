@@ -73,10 +73,7 @@ impl AgentPlugin {
         let location_raw = required_str(object, "location")?;
         let requested_location = normalize_custom_location(location_raw, "迁移目标位置")?;
         let projects = self.project_snapshot();
-        let metas = self
-            .store
-            .list_sessions()
-            .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        let metas = self.catalog.metas();
         let roots = collect_ungrouped_roots(&projects, &metas)?;
         if roots.is_empty() {
             return Err("没有可迁移的未分组工作空间目录".to_string());
