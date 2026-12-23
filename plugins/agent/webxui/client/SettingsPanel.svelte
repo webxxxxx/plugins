@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SettingsExtensions from "./SettingsExtensions.svelte";
   import SettingsMcp from "./SettingsMcp.svelte";
   import SettingsPresets from "./SettingsPresets.svelte";
 
@@ -20,6 +21,8 @@
       settingsMcpDelete?: (payload: Record<string, unknown>) => void;
       settingsMcpDiagnostics?: (payload?: Record<string, unknown>) => void;
       settingsMcpToggleTool?: (payload: Record<string, unknown>) => void;
+      settingsExtensionsRefresh?: (payload?: Record<string, unknown>) => void;
+      settingsExtensionsSetEnabled?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
   let tab = $state("general");
@@ -61,6 +64,12 @@
             aria-current={tab === "mcp" ? "page" : undefined}
             onclick={() => (tab = "mcp")}
           >MCP 管理</button>
+          <button
+            type="button"
+            class:is-active={tab === "extensions"}
+            aria-current={tab === "extensions" ? "page" : undefined}
+            onclick={() => (tab = "extensions")}
+          >扩展</button>
         </nav>
         <div class="agent-settings-content">
           {#if settings.error}
@@ -89,7 +98,7 @@
                 presetDelete: actions.settingsPresetDelete,
               }}
             />
-          {:else}
+          {:else if tab === "mcp"}
             <SettingsMcp
               data={settings.mcp ?? null}
               diagnostics={settings.mcpDiagnostics ?? null}
@@ -98,6 +107,15 @@
                 settingsMcpDelete: actions.settingsMcpDelete,
                 settingsMcpDiagnostics: actions.settingsMcpDiagnostics,
                 settingsMcpToggleTool: actions.settingsMcpToggleTool,
+              }}
+            />
+          {:else}
+            <SettingsExtensions
+              data={settings.extensions ?? null}
+              loading={settings.extensionsLoading === true}
+              actions={{
+                settingsExtensionsRefresh: actions.settingsExtensionsRefresh,
+                settingsExtensionsSetEnabled: actions.settingsExtensionsSetEnabled,
               }}
             />
           {/if}

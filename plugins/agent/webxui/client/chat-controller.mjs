@@ -93,6 +93,8 @@ export async function createChatController(context) {
     presets: null,
     mcp: null,
     mcpDiagnostics: null,
+    extensions: null,
+    extensionsLoading: false,
   };
   let settingsVersion = 0;
   let disposed = false;
@@ -133,10 +135,11 @@ export async function createChatController(context) {
     settings = { ...settings, loading: true, error: "" };
     publish();
     try {
-      const [presets, preferences, mcp] = await Promise.all([
+      const [presets, preferences, mcp, extensions] = await Promise.all([
         invoke("presets_list", {}),
         invoke("preferences_get", {}),
         invoke("mcp_list", {}),
+        invoke("extensions_list", {}),
       ]);
       if (disposed || version !== settingsVersion) return "";
       settings = {
@@ -147,6 +150,8 @@ export async function createChatController(context) {
         presets,
         mcp,
         mcpDiagnostics: settings.mcpDiagnostics,
+        extensions,
+        extensionsLoading: false,
       };
       publish();
       return "";
@@ -593,6 +598,30 @@ export async function createChatController(context) {
         settings = { ...settings, mcpDiagnostics: diagnostics };
         const message = await loadSettings();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.extensionsRefresh" || intent === "settingsExtensionsRefresh") {
+        settings = { ...settings, extensionsLoading: true, error: "" };
+        publish();
+        const extensions = await invoke("extensions_refresh", {});
+        settings = { ...settings, extensions, extensionsLoading: false };
+        publish();
+        return { accepted: true };
+      }
+      if (
+        intent === "settings.extensionsSetEnabled" ||
+        intent === "settingsExtensionsSetEnabled"
+      ) {
+        const id = textOf(payload?.id);
+        if (id === "" || typeof payload?.enabled !== "boolean") {
+          return { accepted: false, error: settingsFail("缺少扩展 id 或启用状态") };
+        }
+        const extensions = await invoke("extensions_set_enabled", {
+          id,
+          enabled: payload.enabled,
+        });
+        settings = { ...settings, extensions };
+        publish();
+        return { accepted: true };
       }
       if (["quote", "complete", "change", "attach", "attachError", "removeAttachment", "cancelUpload", "retryUpload"].includes(intent)) {
         return { accepted: true };

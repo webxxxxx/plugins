@@ -59,7 +59,9 @@
         "settingsMcpSave",
         "settingsMcpDelete",
         "settingsMcpDiagnostics",
-        "settingsMcpToggleTool"
+        "settingsMcpToggleTool",
+        "settingsExtensionsRefresh",
+        "settingsExtensionsSetEnabled"
       ]
     }
   ],
@@ -363,6 +365,19 @@
               "allowed": { "type": "boolean" }
             }
           }
+        },
+        "settingsExtensionsRefresh": {
+          "description": "重新发现扩展列表"
+        },
+        "settingsExtensionsSetEnabled": {
+          "description": "启用或停用扩展",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "enabled": { "type": "boolean" }
+            }
+          }
         }
       },
       "resources": {
@@ -545,6 +560,18 @@
       "version": "1.0.0"
     },
     "mcp_toggle_tool": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "extensions_list": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "extensions_refresh": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "extensions_set_enabled": {
       "kind": "request",
       "version": "1.0.0"
     },

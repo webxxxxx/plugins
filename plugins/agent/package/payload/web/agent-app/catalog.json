@@ -478,7 +478,9 @@
         "settingsMcpSave",
         "settingsMcpDelete",
         "settingsMcpDiagnostics",
-        "settingsMcpToggleTool"
+        "settingsMcpToggleTool",
+        "settingsExtensionsRefresh",
+        "settingsExtensionsSetEnabled"
       ],
       "platforms": [
         "web"
@@ -488,5 +490,5 @@
       }
     }
   },
-  "hash": "84d76eb2"
+  "hash": "47a44390"
 }

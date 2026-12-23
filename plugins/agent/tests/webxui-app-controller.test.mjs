@@ -314,6 +314,23 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
       },
     ],
   };
+  let extensionState = {
+    ok: true,
+    types: [],
+    warnings: [],
+    extensions: [
+      {
+        id: "agent/mermaid",
+        title: "Mermaid",
+        description: "渲染 Mermaid 图表",
+        type: "content",
+        typeLabel: "内容",
+        enabled: true,
+        status: "active",
+        source: { kind: "builtin", version: "1" },
+      },
+    ],
+  };
   let presetData = {
     ok: true,
     active: "standard",
@@ -374,6 +391,23 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
       const tool = target?.tools.find((item) => item.name === input.tool);
       if (tool !== undefined) tool.allowed = input.allowed;
       return { ok: true };
+    },
+    extensions_list: () => structuredClone(extensionState),
+    extensions_refresh: () => structuredClone(extensionState),
+    extensions_set_enabled: (input) => {
+      extensionState = {
+        ...extensionState,
+        extensions: extensionState.extensions.map((extension) =>
+          extension.id === input.id
+            ? {
+                ...extension,
+                enabled: input.enabled,
+                status: input.enabled ? "active" : "disabled",
+              }
+            : extension,
+        ),
+      };
+      return structuredClone(extensionState);
     },
   });
   const viewModel = createViewModel();
@@ -448,6 +482,18 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
   assert.equal(viewModel.values.settings.mcpDiagnostics.servers[0].tools[0].allowed, false);
   await controller.handle("settingsMcpDelete", { id: "m2" });
   assert.equal(viewModel.values.settings.mcp.servers.length, 1);
+  assert.equal(viewModel.values.settings.extensions.extensions[0].enabled, true);
+  await controller.handle("settingsExtensionsSetEnabled", {
+    id: "agent/mermaid",
+    enabled: false,
+  });
+  assert.equal(viewModel.values.settings.extensions.extensions[0].enabled, false);
+  assert.equal(viewModel.values.settings.extensions.extensions[0].status, "disabled");
+  await controller.handle("settingsExtensionsRefresh", {});
+  assert.equal(
+    effects.calls.filter((call) => call.capability === "extensions_refresh").length,
+    1,
+  );
   await controller.handle("settingsClose", {});
   assert.equal(viewModel.values.settingsOpen, false);
   await controller.dispose();

@@ -90,6 +90,8 @@ const catalog = defineCatalog({
         "settingsMcpDelete",
         "settingsMcpDiagnostics",
         "settingsMcpToggleTool",
+        "settingsExtensionsRefresh",
+        "settingsExtensionsSetEnabled",
       ],
       platforms: ["web"],
       implementation: { web: "SettingsPanel" },
