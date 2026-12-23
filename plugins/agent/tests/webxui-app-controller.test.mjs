@@ -1,0 +1,258 @@
+// WebXUI Agent 会话页 controller/transport 回归（#109）。
+// 运行：node --test plugins/agent/tests/webxui-app-controller.test.mjs
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createChatController } from "../webxui/client/chat-controller.mjs";
+import { createPluginUiTransport } from "../webxui/client/plugin-transport.mjs";
+
+function createViewModel() {
+  const values = {};
+  return {
+    values,
+    get(path) {
+      if (path === undefined || path === "/") return structuredClone(values);
+      return structuredClone(values[path.slice(1)]);
+    },
+    set(path, value) {
+      values[path.slice(1)] = structuredClone(value);
+    },
+    replace(value) {
+      for (const key of Object.keys(values)) delete values[key];
+      for (const [key, item] of Object.entries(value)) values[key] = structuredClone(item);
+    },
+  };
+}
+
+function createEffects(initialState, overrides = {}) {
+  const calls = [];
+  let listener = null;
+  let disposed = false;
+  let state = initialState;
+  return {
+    calls,
+    emit(event) {
+      listener?.(event);
+    },
+    subscriptionDisposed() {
+      return disposed;
+    },
+    setState(next) {
+      state = next;
+    },
+    async invoke(capability, input) {
+      calls.push({ capability, input });
+      if (capability === "state") return structuredClone(state);
+      if (overrides[capability] !== undefined) return overrides[capability](input);
+      if (capability === "chat") return { session_id: state.session_id, accepted: true };
+      if (capability === "attachment_upload") {
+        return {
+          attachment: {
+            name: input.name,
+            path: `workspace/default/attachments/${input.name}`,
+            mime: input.mime,
+            kind: "file",
+            size: input.data_base64.length,
+          },
+        };
+      }
+      if (capability === "approve" || capability === "cancel" || capability === "session_switch" || capability === "session_new") {
+        return { ok: true };
+      }
+      throw new Error(`unexpected capability ${capability}`);
+    },
+    subscribe(capability, input, nextListener) {
+      calls.push({ capability, input, subscribe: true });
+      listener = nextListener;
+      return {
+        dispose() {
+          disposed = true;
+          listener = null;
+        },
+      };
+    },
+  };
+}
+
+const initialState = {
+  ok: true,
+  session_id: "s1",
+  workspace: "C:/work/proj",
+  model: "deepseek",
+  running: false,
+  messages: [
+    { role: "user", content: "旧问题" },
+    { role: "assistant", content: "旧回答" },
+  ],
+  messages_offset: 3,
+  messages_total: 5,
+  sessions: [{ id: "s1", title: "会话一" }],
+  projects: [{ name: "proj" }],
+  pending_approvals: [],
+};
+
+test("controller 初始化：state → viewModel，订阅 agent.events，dispose 释放", async () => {
+  const effects = createEffects(initialState);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  assert.equal(viewModel.values.sessionId, "s1");
+  assert.equal(viewModel.values.running, false);
+  assert.equal(viewModel.values.workspace, "C:/work/proj");
+  assert.equal(viewModel.values.ready, true);
+  assert.deepEqual(viewModel.values.sessions, [{ id: "s1", title: "会话一" }]);
+  assert.deepEqual(viewModel.values.messages.map((item) => item.id), ["message-3", "message-4"]);
+  assert.equal(viewModel.values.messages[0].content, "旧问题");
+  assert.ok(effects.calls.some((call) => call.capability === "agent.events" && call.subscribe === true));
+  await controller.dispose();
+  assert.equal(effects.subscriptionDisposed(), true);
+});
+
+test("message.send：上传附件 + chat，流式 delta/tool/turn_done 更新 viewModel", async () => {
+  const effects = createEffects(initialState);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  const result = await controller.handle("message.send", {
+    text: "新问题",
+    attachments: [{ id: "a1", name: "note.txt", size: 5, type: "text/plain", dataBase64: "aGVsbG8=" }],
+  });
+  assert.deepEqual(result, { accepted: true });
+  const upload = effects.calls.find((call) => call.capability === "attachment_upload");
+  assert.equal(upload.input.session_id, "s1");
+  assert.equal(upload.input.name, "note.txt");
+  assert.equal(upload.input.data_base64, "aGVsbG8=");
+  const chat = effects.calls.find((call) => call.capability === "chat");
+  assert.equal(chat.input.prompt, "新问题");
+  assert.equal(chat.input.attachments[0].path, "workspace/default/attachments/note.txt");
+  assert.equal(viewModel.values.running, true);
+  assert.equal(viewModel.values.messages.at(-2).role, "user");
+  assert.equal(viewModel.values.messages.at(-1).status, "streaming");
+
+  effects.emit({
+    type: "agent_event",
+    session_id: "s1",
+    event: { type: "text_delta", delta: "流式" },
+  });
+  effects.emit({
+    type: "agent_event",
+    session_id: "s1",
+    event: { type: "tool_call_completed", name: "read_file" },
+  });
+  assert.ok(viewModel.values.messages.at(-1).content.includes("流式"));
+  assert.ok(viewModel.values.messages.at(-1).content.includes("工具：read_file"));
+  effects.emit({
+    type: "agent_event",
+    session_id: "s1",
+    event: { type: "turn_done", message: { content: "完成" } },
+  });
+  assert.equal(viewModel.values.running, false);
+  assert.equal(viewModel.values.messages.at(-1).status, undefined);
+});
+
+test("审批、取消、会话切换/新建与错误路径走语义 intent", async () => {
+  const effects = createEffects(initialState, {
+    cancel: () => ({ ok: true }),
+    approve: () => ({ ok: true }),
+    session_switch: () => ({ ok: true }),
+    session_new: () => ({ ok: true }),
+  });
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  effects.emit({
+    type: "approval_request",
+    session_id: "s1",
+    request: { tool_call_id: "t1", tool: "exec", prompt: "运行命令" },
+  });
+  assert.deepEqual(viewModel.values.pendingApprovals.map((item) => item.tool_call_id), ["t1"]);
+  await controller.handle("approval.respond", { tool_call_id: "t1", decision: "approve", remember: true });
+  const approve = effects.calls.find((call) => call.capability === "approve");
+  assert.deepEqual(approve.input, {
+    tool_call_id: "t1",
+    session_id: "s1",
+    decision: "approve",
+    remember: true,
+  });
+  assert.equal(viewModel.values.pendingApprovals.length, 0);
+  await controller.handle("run.cancel", {});
+  assert.ok(effects.calls.some((call) => call.capability === "cancel"));
+  await controller.handle("session.select", { session_id: "s2" });
+  assert.equal(effects.calls.find((call) => call.capability === "session_switch").input.session_id, "s2");
+  await controller.handle("session.new", { project: "proj" });
+  assert.equal(effects.calls.find((call) => call.capability === "session_new").input.project, "proj");
+
+  effects.emit({
+    type: "agent_event",
+    session_id: "s1",
+    event: { type: "error", message: "模型断开" },
+  });
+  assert.equal(viewModel.values.running, false);
+  assert.equal(viewModel.values.error, "模型断开");
+  await controller.dispose();
+});
+
+test("pluginUI transport：request 解析 structuredContent/text，subscribe 映射 SSE 并释放", async () => {
+  const calls = [];
+  let subscribed = null;
+  const ui = {
+    async invokeResult(name, input) {
+      calls.push({ name, input });
+      if (name === "structured") return { structuredContent: { ok: true }, text: "" };
+      return { text: JSON.stringify({ ok: true, echoed: input.x }), structuredContent: null };
+    },
+    subscribe(handlers) {
+      subscribed = handlers;
+      return {
+        close() {
+          subscribed.closed = true;
+        },
+      };
+    },
+  };
+  const transport = createPluginUiTransport(ui);
+  assert.deepEqual(
+    await transport.request("structured", {}, { signal: new AbortController().signal }),
+    { ok: true },
+  );
+  assert.deepEqual(
+    await transport.request("text", { x: 1 }, { signal: new AbortController().signal }),
+    { ok: true, echoed: 1 },
+  );
+  const received = [];
+  const stream = transport.subscribe("agent.events", undefined, {
+    signal: new AbortController().signal,
+  });
+  const unsubscribe = stream.onEvent((event) => received.push(event));
+  subscribed.onMessage("notifications/message", { type: "agent_event", event: { type: "turn_done" } });
+  subscribed.onMessage("ignored/method", { type: "agent_event" });
+  subscribed.onReset({});
+  assert.deepEqual(received, [
+    { type: "agent_event", event: { type: "turn_done" } },
+    { type: "transport_reset" },
+  ]);
+  unsubscribe();
+  stream.cancel();
+  assert.equal(subscribed.closed, true);
+  await assert.rejects(
+    transport.request("text", {}, { signal: AbortSignal.abort(new Error("停止")) }),
+    /停止/,
+  );
+});

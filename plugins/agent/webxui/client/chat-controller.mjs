@@ -1,0 +1,317 @@
+// Agent 会话页 controller（WebXUI App Runtime）。
+// 规则：页面只通过 controller intent 发送操作；会话/运行状态在 viewModel；
+// 真实 RPC/SSE 只经 #154 capability transport，不在页面模块监听 DOM/RPC。
+
+function parseJson(value) {
+  if (typeof value !== "string") return value ?? null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+function textOf(value) {
+  return typeof value === "string" ? value : value === null || value === undefined ? "" : String(value);
+}
+
+function messageText(message) {
+  if (message === null || typeof message !== "object") return textOf(message);
+  const parts = [];
+  if (Array.isArray(message.reasoning) && message.reasoning.length > 0) {
+    parts.push(`> 思考\n\n${message.reasoning.join("\n")}`);
+  }
+  if (typeof message.content === "string" && message.content !== "") parts.push(message.content);
+  if (Array.isArray(message.tool_calls)) {
+    for (const call of message.tool_calls) {
+      if (call === null || typeof call !== "object") continue;
+      const args = typeof call.arguments === "string" ? call.arguments : JSON.stringify(call.arguments ?? {});
+      parts.push(`\`\`\`tool\n${textOf(call.name)} ${args}\n\`\`\``);
+    }
+  }
+  if (parts.length === 0 && message.tool_call_id !== undefined) {
+    parts.push(textOf(message.content ?? "[tool result]"));
+  }
+  return parts.join("\n\n");
+}
+
+function toTranscriptMessages(messages, offset = 0) {
+  if (!Array.isArray(messages)) return [];
+  const base = Number.isFinite(offset) ? Number(offset) : 0;
+  return messages.map((message, index) => {
+    const record = message !== null && typeof message === "object" ? message : {};
+    const role = textOf(record.role) || "assistant";
+    const id = `${textOf(record.id) || `message-${base + index}`}`;
+    return { id, role, content: messageText(record) };
+  });
+}
+
+function normalizeAttachments(value) {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (item === null || typeof item !== "object") return [];
+    const name = textOf(item.name);
+    if (name === "") return [];
+    return [
+      {
+        id: textOf(item.id) || name,
+        name,
+        size: Number.isFinite(Number(item.size)) ? Number(item.size) : 0,
+        type: textOf(item.type || item.mime),
+        status: "uploading",
+      },
+    ];
+  });
+}
+
+/**
+ * 创建会话 controller。
+ * effects 由 App Runtime 注入（真实实现走 #154 CapabilityRuntime + pluginUI transport）。
+ */
+export async function createChatController(context) {
+  const { viewModel, effects, signal, reportError } = context;
+  let messages = [];
+  let sessions = [];
+  let projects = [];
+  let running = false;
+  let streamingId = null;
+  let streamSeq = 0;
+  let sessionId = "";
+  let workspace = "";
+  let model = "";
+  let error = "";
+  let pendingApprovals = [];
+  let disposed = false;
+  let subscription = null;
+
+  const write = (path, value) => viewModel.set(path, value);
+  const publish = () => {
+    write("/messages", messages);
+    write("/sessions", sessions);
+    write("/projects", projects);
+    write("/running", running);
+    write("/sessionId", sessionId);
+    write("/workspace", workspace);
+    write("/model", model);
+    write("/error", error);
+    write("/pendingApprovals", pendingApprovals);
+  };
+
+  function fail(cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    error = message;
+    publish();
+    return message;
+  }
+
+  async function invoke(name, input) {
+    return parseJson(await effects.invoke(name, input));
+  }
+
+  async function refresh() {
+    const data = await invoke("state", {});
+    if (data === null || typeof data !== "object") {
+      throw new Error("state capability 返回格式错误");
+    }
+    if (Array.isArray(data.messages)) {
+      messages = toTranscriptMessages(data.messages, data.messages_offset);
+    }
+    if (Array.isArray(data.sessions)) sessions = data.sessions;
+    if (Array.isArray(data.projects)) projects = data.projects;
+    if (typeof data.session_id === "string") sessionId = data.session_id;
+    if (typeof data.workspace === "string") workspace = data.workspace;
+    if (typeof data.model === "string") model = data.model;
+    if (typeof data.running === "boolean") running = data.running;
+    if (Array.isArray(data.pending_approvals)) pendingApprovals = data.pending_approvals;
+    if (running) {
+      streamingId = messages.at(-1)?.role === "assistant" ? messages.at(-1).id : streamingId;
+    }
+    error = "";
+    publish();
+  }
+
+  function appendLocalMessage(role, content, status) {
+    const id = `local-${role}-${++streamSeq}`;
+    messages = [...messages, { id, role, content, ...(status === undefined ? {} : { status }) }];
+    if (role === "assistant" && status === "streaming") streamingId = id;
+    publish();
+    return id;
+  }
+
+  function updateStreaming(content) {
+    if (streamingId === null) {
+      appendLocalMessage("assistant", content, "streaming");
+      return;
+    }
+    messages = messages.map((message) =>
+      message.id === streamingId ? { ...message, content } : message,
+    );
+    publish();
+  }
+
+  function settleStreaming() {
+    if (streamingId === null) return;
+    messages = messages.map((message) =>
+      message.id === streamingId ? { ...message, status: undefined } : message,
+    );
+    streamingId = null;
+    publish();
+  }
+
+  function handleEvent(event) {
+    if (disposed || event === null || typeof event !== "object") return;
+    if (event.type === "transport_reset") {
+      void refresh().catch(reportError);
+      return;
+    }
+    if (event.type === "agent_event") {
+      if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
+      const inner = event.event ?? {};
+      if (inner.type === "text_delta") {
+        const current = messages.find((message) => message.id === streamingId)?.content ?? "";
+        const delta = textOf(inner.delta);
+        if (streamingId === null) appendLocalMessage("assistant", delta, "streaming");
+        else updateStreaming(current + delta);
+        return;
+      }
+      if (inner.type === "tool_call_started" || inner.type === "tool_call_completed") {
+        const current = messages.find((message) => message.id === streamingId)?.content ?? "";
+        const label = textOf(inner.name) || "tool";
+        updateStreaming(`${current}${current === "" ? "" : "\n\n"}> 工具：${label}`);
+        return;
+      }
+      if (inner.type === "turn_done" || inner.type === "cancelled") {
+        running = false;
+        const last = messages.at(-1);
+        if (last?.role === "assistant") {
+          messages = messages.map((message) =>
+            message.id === last.id
+              ? { ...message, content: message.content === "" ? textOf(inner.message?.content ?? "") : message.content, status: undefined }
+              : message,
+          );
+        }
+        streamingId = null;
+        publish();
+        void refresh().catch(reportError);
+        return;
+      }
+      if (inner.type === "error" || inner.type === "model_error") {
+        running = false;
+        settleStreaming();
+        fail(textOf(inner.message || inner.error) || "运行失败");
+        return;
+      }
+      if (inner.type === "usage" || inner.type === "model_done") return;
+      return;
+    }
+    if (event.type === "approval_request") {
+      if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
+      const request = event.request ?? event;
+      const toolCallId = textOf(request.tool_call_id);
+      if (toolCallId === "" || pendingApprovals.some((item) => textOf(item.tool_call_id) === toolCallId)) return;
+      pendingApprovals = [...pendingApprovals, request];
+      publish();
+      return;
+    }
+    if (event.type === "approval_timeout") {
+      const toolCallId = textOf(event.tool_call_id);
+      pendingApprovals = pendingApprovals.filter((item) => textOf(item.tool_call_id) !== toolCallId);
+      publish();
+    }
+  }
+
+  async function send(payload) {
+    if (running) return { accepted: false, reason: "running" };
+    const text = textOf(payload.text);
+    const attachments = normalizeAttachments(payload.attachments);
+    if (text.trim() === "" && attachments.length === 0) return { accepted: false, reason: "empty" };
+    running = true;
+    error = "";
+    publish();
+    appendLocalMessage("user", text);
+    appendLocalMessage("assistant", "", "streaming");
+    try {
+      if (sessionId === "") await refresh();
+      const uploaded = [];
+      for (const attachment of attachments) {
+        const file = Array.isArray(payload.attachments)
+          ? payload.attachments.find((item) => item && item.id === attachment.id)
+          : undefined;
+        const result = await invoke("attachment_upload", {
+          session_id: sessionId,
+          name: attachment.name,
+          mime: attachment.type,
+          data_base64: typeof file?.dataBase64 === "string" ? file.dataBase64 : "",
+        });
+        if (result?.attachment !== undefined) uploaded.push(result.attachment);
+      }
+      await invoke("chat", {
+        prompt: text,
+        ...(uploaded.length === 0 ? {} : { attachments: uploaded }),
+      });
+      return { accepted: true };
+    } catch (cause) {
+      running = false;
+      settleStreaming();
+      const message = fail(cause);
+      return { accepted: false, error: message };
+    }
+  }
+
+  async function handle(intent, payload) {
+    if (intent === "message.send") return send(payload);
+    try {
+      if (intent === "run.cancel") {
+        await invoke("cancel", {});
+        return { accepted: true };
+      }
+      if (intent === "approval.respond") {
+        const toolCallId = textOf(payload.tool_call_id);
+        const response = {
+          tool_call_id: toolCallId,
+          session_id: textOf(payload.session_id) || sessionId,
+          decision: textOf(payload.decision) === "deny" ? "deny" : "approve",
+          ...(payload.remember === true ? { remember: true } : {}),
+        };
+        await invoke("approve", response);
+        pendingApprovals = pendingApprovals.filter((item) => textOf(item.tool_call_id) !== toolCallId);
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "session.select") {
+        await invoke("session_switch", { session_id: textOf(payload.session_id) });
+        streamingId = null;
+        await refresh();
+        return { accepted: true };
+      }
+      if (intent === "session.new") {
+        await invoke("session_new", payload.project ? { project: textOf(payload.project) } : {});
+        streamingId = null;
+        await refresh();
+        return { accepted: true };
+      }
+      if (intent === "state.refresh") {
+        await refresh();
+        return { accepted: true };
+      }
+      return { accepted: false, reason: "unknown-intent" };
+    } catch (cause) {
+      return { accepted: false, error: fail(cause) };
+    }
+  }
+
+  publish();
+  await refresh();
+  subscription = effects.subscribe("agent.events", undefined, handleEvent, { signal });
+  write("/ready", true);
+  return {
+    async handle(intent, payload) {
+      return handle(intent, payload);
+    },
+    async dispose() {
+      disposed = true;
+      await subscription?.dispose?.();
+      subscription = null;
+    },
+  };
+}
