@@ -51,7 +51,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings, sessionNew }) {
   const sessionSearchValue = sessionSearch ?? null;
   const preferencesValue = preferences ?? { suggestionsEnabled: true };
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
@@ -161,7 +161,9 @@ const panelToken = ${JSON.stringify(panelTokenValue)};
 const panelTokenError = ${JSON.stringify(panelTokenError ?? null)};
 const projectsListValue = ${JSON.stringify(projectsListValue)};
 const directoryListingsValue = ${JSON.stringify(directoryListingsValue)};
+const sessionNewEnabled = ${JSON.stringify(Boolean(sessionNew))};
 let backgroundCleared = false;
+let sessionNewSeq = 0;
 export function pluginUI() {
   return {
     async invoke(name, args = {}) {
@@ -189,6 +191,45 @@ export function pluginUI() {
         }));
         state.running = false;
         return JSON.stringify({ ok: true, session_id: args.session_id });
+      }
+      if (name === 'session_new') {
+        if (!sessionNewEnabled) return JSON.stringify({ ok: true });
+        sessionNewSeq += 1;
+        const id = 'session-new-' + sessionNewSeq;
+        const project = args.project ?? state.selected_project ?? state.project ?? null;
+        const workspace =
+          (state.projects ?? []).find((item) => item.name === project)?.path ??
+          state.workspace ??
+          '';
+        state.sessions = [
+          ...(state.sessions ?? []).map((session) => ({ ...session, active: false })),
+          {
+            id,
+            title: args.title || '',
+            archived: false,
+            pinned: false,
+            active: true,
+            running: false,
+            running_subagents: 0,
+            subagent_count: 0,
+            last_user_at: Date.now(),
+            workspace,
+            project,
+          },
+        ];
+        state.session_id = id;
+        state.project = project;
+        state.selected_project = project;
+        state.session_workspace = workspace;
+        state.messages = [];
+        state.running = false;
+        return JSON.stringify({
+          ok: true,
+          session_id: id,
+          project,
+          workspace,
+          reused: false,
+        });
       }
       if (name === 'session_state') {
         const { sessions, projects, ...lightweightState } = state;
@@ -6289,3 +6330,92 @@ await runCheck(
   4000,
 );
 console.log('ui-dom lightweight switch state test passed');
+
+const stateProjectExpand = {
+  ...stateBase,
+  running: false,
+  project: 'proj-a',
+  selected_project: 'proj-a',
+  projects: [
+    { name: 'proj-a', path: 'D:\\work\\proj-a', session_count: 1 },
+    { name: 'proj-b', path: 'D:\\work\\proj-b', session_count: 1 },
+  ],
+  sessions: [
+    {
+      id: 'session-1',
+      title: '项目会话',
+      archived: false,
+      pinned: false,
+      active: true,
+      running: false,
+      running_subagents: 0,
+      subagent_count: 0,
+      last_user_at: Date.now(),
+      workspace: 'D:\\work\\proj-a',
+      project: 'proj-a',
+    },
+    {
+      id: 'session-2',
+      title: '其他会话',
+      archived: false,
+      pinned: false,
+      active: false,
+      running: false,
+      running_subagents: 0,
+      subagent_count: 0,
+      last_user_at: Date.now() - 1000,
+      workspace: 'D:\\work\\proj-b',
+      project: 'proj-b',
+    },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateProjectExpand, sessionNew: true }),
+  `localStorage.setItem('agent.collapsedProjects', JSON.stringify(['proj-a']));
+  setTimeout(async () => {
+    const body = document.body;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const projectRow = (name) =>
+      [...document.querySelectorAll('.agent-project-row')].find((row) =>
+        row.textContent.includes(name),
+      );
+    const projectToggle = (name) => projectRow(name)?.querySelector('.agent-project-toggle');
+    const visibleSessions = () =>
+      document.querySelectorAll('.agent-project-sessions .agent-session-row').length;
+    await wait(900);
+    body.dataset.initialexpanded = String(
+      projectToggle('proj-a')?.getAttribute('aria-expanded') === 'true' &&
+        visibleSessions() === 2,
+    );
+    projectToggle('proj-a')?.click();
+    await wait(120);
+    const collapsed = projectToggle('proj-a')?.getAttribute('aria-expanded') === 'false';
+    body.dataset.collapsed = String(collapsed);
+    projectRow('proj-a')?.click();
+    await wait(120);
+    body.dataset.headerexpanded = String(
+      collapsed &&
+        projectToggle('proj-a')?.getAttribute('aria-expanded') === 'true' &&
+        visibleSessions() === 2,
+    );
+    projectToggle('proj-a')?.click();
+    await wait(120);
+    document.querySelector('[data-agent-id="new_session"]')?.click();
+    await wait(400);
+    body.dataset.newsessionexpanded = String(
+      projectToggle('proj-a')?.getAttribute('aria-expanded') === 'true' &&
+        visibleSessions() === 3 &&
+        !JSON.parse(localStorage.getItem('agent.collapsedProjects') || '[]').includes('proj-a'),
+    );
+  }, 1200);`,
+  {
+    initialexpanded: 'true',
+    collapsed: 'true',
+    headerexpanded: 'true',
+    newsessionexpanded: 'true',
+  },
+  5000,
+);
+console.log('ui-dom selected project session and new session expand project test passed');
