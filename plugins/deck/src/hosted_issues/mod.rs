@@ -11,6 +11,7 @@ mod provider;
 mod transport;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::backend::{
     BackendRequest, CommentAdd, DocumentCreate, DocumentUpdate, IssueCreate, IssuePatch,
@@ -62,16 +63,17 @@ fn open(
     let api_base = provider.api_base(host.as_deref(), config.issues_api_base.as_deref());
     let web_base = provider.web_base(host.as_deref(), &repo);
     let transport = transport.unwrap_or_else(|| Box::new(UreqTransport::new()));
+    let cache = cache::global_cache();
     let api: Box<dyn IssuesApi> = Box::new(
         HttpIssuesApi::new(
             provider,
             repo.clone(),
             token,
-            api_base,
+            api_base.clone(),
             web_base.clone(),
             transport,
         )
-        .with_cache(cache::global_cache()),
+        .with_cache(cache.clone()),
     );
     Ok(Box::new(HostedIssuesBackend {
         workspace: request.workspace.clone(),
@@ -80,6 +82,8 @@ fn open(
         provider,
         repo,
         web_base,
+        api_base,
+        cache: Some(cache),
     }))
 }
 
@@ -247,6 +251,8 @@ struct HostedIssuesBackend {
     provider: Provider,
     repo: String,
     web_base: String,
+    api_base: String,
+    cache: Option<Arc<cache::IssueCache>>,
 }
 
 struct RemoteModel {
@@ -278,6 +284,12 @@ impl HostedIssuesBackend {
             Err("当前 Deck 配置为只读，远端 Issues 后端拒绝写入".to_string())
         } else {
             Ok(())
+        }
+    }
+
+    fn invalidate_cache(&self) {
+        if let Some(cache) = &self.cache {
+            cache.invalidate_repo(self.provider, &self.api_base, &self.repo);
         }
     }
 
@@ -449,10 +461,19 @@ impl HostedIssuesBackend {
         }
     }
 
-    fn load_detail(&self, id: &str) -> Result<IssueDetail, String> {
+    fn load_detail(&self, id: &str, refresh: bool) -> Result<IssueDetail, String> {
         let key = id.trim().trim_start_matches('#');
         if key.is_empty() {
             return Err("找不到远端 issue：id 为空".to_string());
+        }
+        if !refresh {
+            if let Some(cache) = &self.cache {
+                if let Some(detail) =
+                    cache.get_detail(self.provider, &self.api_base, &self.repo, key)
+                {
+                    return Ok(detail);
+                }
+            }
         }
         let root = self.api.get_issue(key)?;
         let root_parsed = ParsedRemote::from_issue(&root);
@@ -504,6 +525,15 @@ impl HostedIssuesBackend {
         let comments = self.api.list_comments(&root.key)?;
         detail.summary.comments_count = comments.len();
         detail.comments = comments;
+        if let Some(cache) = &self.cache {
+            cache.put_detail(
+                self.provider,
+                &self.api_base,
+                &self.repo,
+                &root.key,
+                detail.clone(),
+            );
+        }
         Ok(detail)
     }
 
@@ -582,6 +612,7 @@ impl HostedIssuesBackend {
         request: &IssueCreate,
     ) -> Result<(String, IssueSummary), String> {
         self.ensure_writable()?;
+        self.invalidate_cache();
         let effort = validate_required(request.effort.trim(), "effort", 128)?;
         let title = validate_required(request.title.trim(), "title", MAX_TITLE_CHARS)?;
         let body = validate_body(request.body.as_deref().unwrap_or(""))?;
@@ -646,7 +677,7 @@ impl HostedIssuesBackend {
             closed,
         })?;
         let key = created.key.clone();
-        let summary = self.load_detail(&format!("#{key}"))?.summary;
+        let summary = self.load_detail(&format!("#{key}"), false)?.summary;
         Ok((key, summary))
     }
 }
@@ -934,7 +965,11 @@ impl TrackerBackend for HostedIssuesBackend {
     }
 
     fn issue_detail(&self, id: &str) -> Result<IssueDetail, String> {
-        self.load_detail(id)
+        self.load_detail(id, false)
+    }
+
+    fn issue_detail_page(&self, id: &str, refresh: bool) -> Result<IssueDetail, String> {
+        self.load_detail(id, refresh)
     }
 
     fn map_tickets(&self, effort_slug: &str) -> Result<MapView, String> {
@@ -986,6 +1021,7 @@ impl TrackerBackend for HostedIssuesBackend {
 
     fn issue_update(&self, request: &IssueUpdate) -> Result<IssueDetail, String> {
         self.ensure_writable()?;
+        self.invalidate_cache();
         let model = self.load_model()?;
         let summary = Self::find_summary(&model, &request.id)?;
         let key = summary.id.trim_start_matches('#').to_string();
@@ -1062,11 +1098,12 @@ impl TrackerBackend for HostedIssuesBackend {
             closed,
         };
         self.api.update_issue(&key, &patch)?;
-        self.load_detail(&format!("#{key}"))
+        self.load_detail(&format!("#{key}"), false)
     }
 
     fn comment_add(&self, request: &CommentAdd) -> Result<Comment, String> {
         self.ensure_writable()?;
+        self.invalidate_cache();
         let body = validate_body(&request.body)?;
         if body.trim().is_empty() {
             return Err("comment body 不能为空".to_string());
@@ -1077,6 +1114,7 @@ impl TrackerBackend for HostedIssuesBackend {
 
     fn create_document(&self, request: &DocumentCreate) -> Result<Document, String> {
         self.ensure_writable()?;
+        self.invalidate_cache();
         let kind = request.kind.trim().to_ascii_lowercase();
         if kind != "map" && kind != "spec" {
             return Err(format!("文档类型只认 map 或 spec：{}", request.kind));
@@ -1127,6 +1165,7 @@ impl TrackerBackend for HostedIssuesBackend {
 
     fn update_document(&self, request: &DocumentUpdate) -> Result<Document, String> {
         self.ensure_writable()?;
+        self.invalidate_cache();
         let kind = request.kind.trim().to_ascii_lowercase();
         if kind != "map" && kind != "spec" {
             return Err(format!("文档类型只认 map 或 spec：{}", request.kind));
@@ -1181,6 +1220,7 @@ impl TrackerBackend for HostedIssuesBackend {
 
     fn issue_patch(&self, request: &IssuePatch) -> Result<IssueDetail, String> {
         self.ensure_writable()?;
+        self.invalidate_cache();
         let key = request.id.trim().trim_start_matches('#').to_string();
         if key.is_empty() {
             return Err("缺少 issue id".to_string());
@@ -1257,7 +1297,7 @@ impl TrackerBackend for HostedIssuesBackend {
                 },
             )?;
         }
-        self.load_detail(&format!("#{key}"))
+        self.load_detail(&format!("#{key}"), false)
     }
 }
 

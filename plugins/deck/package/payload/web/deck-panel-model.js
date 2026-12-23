@@ -374,6 +374,7 @@ export function unifiedListItems(snapshot = {}) {
       items.push({
         id,
         path: container.path || effort.path,
+        open: container.open || effort.open || null,
         effort: effort.slug,
         number: null,
         slug: effort.slug,

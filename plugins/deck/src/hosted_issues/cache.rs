@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::api::{Provider, RemoteIssuePage};
+use crate::domain::IssueDetail;
 
 const MAX_CACHED_PAGES: usize = 128;
 
@@ -28,9 +29,23 @@ struct CacheEntry {
     used: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct DetailKey {
+    provider: Provider,
+    api_base: String,
+    repo: String,
+    key: String,
+}
+
+struct DetailEntry {
+    detail: IssueDetail,
+    used: u64,
+}
+
 pub struct IssueCache {
     limit: usize,
     entries: Mutex<HashMap<CacheKey, CacheEntry>>,
+    details: Mutex<HashMap<DetailKey, DetailEntry>>,
     tick: AtomicU64,
 }
 
@@ -39,6 +54,7 @@ impl IssueCache {
         Self {
             limit,
             entries: Mutex::new(HashMap::new()),
+            details: Mutex::new(HashMap::new()),
             tick: AtomicU64::new(0),
         }
     }
@@ -126,13 +142,76 @@ impl IssueCache {
         );
     }
 
-    pub fn invalidate_repo(&self, provider: Provider, api_base: &str, repo: &str) {
-        let Ok(mut entries) = self.entries.lock() else {
+    pub fn get_detail(
+        &self,
+        provider: Provider,
+        api_base: &str,
+        repo: &str,
+        key: &str,
+    ) -> Option<IssueDetail> {
+        let key = DetailKey {
+            provider,
+            api_base: api_base.to_string(),
+            repo: repo.to_string(),
+            key: key.to_string(),
+        };
+        let mut details = self.details.lock().ok()?;
+        let tick = self.tick.fetch_add(1, Ordering::Relaxed);
+        let entry = details.get_mut(&key)?;
+        entry.used = tick;
+        Some(entry.detail.clone())
+    }
+
+    pub fn put_detail(
+        &self,
+        provider: Provider,
+        api_base: &str,
+        repo: &str,
+        key: &str,
+        detail: IssueDetail,
+    ) {
+        if self.limit == 0 {
+            return;
+        }
+        let key = DetailKey {
+            provider,
+            api_base: api_base.to_string(),
+            repo: repo.to_string(),
+            key: key.to_string(),
+        };
+        let Ok(mut details) = self.details.lock() else {
             return;
         };
-        entries.retain(|key, _| {
-            key.provider != provider || key.api_base != api_base || key.repo != repo
-        });
+        let tick = self.tick.fetch_add(1, Ordering::Relaxed);
+        if let Some(entry) = details.get_mut(&key) {
+            entry.detail = detail;
+            entry.used = tick;
+            return;
+        }
+        while details.len() >= self.limit {
+            let Some(oldest) = details
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            details.remove(&oldest);
+        }
+        details.insert(key, DetailEntry { detail, used: tick });
+    }
+
+    pub fn invalidate_repo(&self, provider: Provider, api_base: &str, repo: &str) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.retain(|key, _| {
+                key.provider != provider || key.api_base != api_base || key.repo != repo
+            });
+        }
+        if let Ok(mut details) = self.details.lock() {
+            details.retain(|key, _| {
+                key.provider != provider || key.api_base != api_base || key.repo != repo
+            });
+        }
     }
 }
 

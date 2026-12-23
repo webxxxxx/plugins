@@ -118,6 +118,11 @@ pub trait TrackerBackend: Send + Sync {
 
     fn issue_detail(&self, id: &str) -> Result<IssueDetail, String>;
 
+    /// 详情页读取；远端后端按 `refresh` 决定是否绕过详情缓存，本地后端忽略。
+    fn issue_detail_page(&self, id: &str, _refresh: bool) -> Result<IssueDetail, String> {
+        self.issue_detail(id)
+    }
+
     fn map_tickets(&self, effort: &str) -> Result<MapView, String>;
 
     fn issue_comments(&self, id: &str) -> Result<CommentList, String> {

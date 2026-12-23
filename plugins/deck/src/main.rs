@@ -152,13 +152,14 @@ impl Deck {
             SNAPSHOT => {
                 allow_position_keys(object, &["page", "refresh"])?;
                 let page = snapshot_page_argument(object)?;
-                let refresh = snapshot_refresh_argument(object)?;
+                let refresh = refresh_argument(object)?;
                 serde_json::to_value(backend.snapshot_page(page, refresh)?)
             }
             ISSUE_DETAIL => {
-                allow_position_keys(object, &["id"])?;
+                allow_position_keys(object, &["id", "refresh"])?;
                 let id = required_string(object, "id", MAX_ARG_CHARS)?;
-                serde_json::to_value(backend.issue_detail(&id)?)
+                let refresh = refresh_argument(object)?;
+                serde_json::to_value(backend.issue_detail_page(&id, refresh)?)
             }
             MAP_TICKETS => {
                 allow_position_keys(object, &["effort"])?;
@@ -365,7 +366,7 @@ fn snapshot_page_argument(object: &serde_json::Map<String, Value>) -> Result<usi
     }
 }
 
-fn snapshot_refresh_argument(object: &serde_json::Map<String, Value>) -> Result<bool, String> {
+fn refresh_argument(object: &serde_json::Map<String, Value>) -> Result<bool, String> {
     match object.get("refresh") {
         None | Some(Value::Null) => Ok(false),
         Some(Value::Bool(value)) => Ok(*value),
