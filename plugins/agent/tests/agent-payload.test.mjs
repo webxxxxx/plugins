@@ -46,6 +46,12 @@ for (const page of ['agent-chat.json', 'agent-setup.json']) {
 }
 assert.ok(!names.includes('webxui-app-build.json'), 'payload 不应再包含 App Runtime 构建清单');
 const agentManifest = JSON.parse(await readFile(join(packageRoot, 'manifest.json'), 'utf8'));
+for (const capability of agentManifest.capabilities ?? []) {
+  assert.ok(
+    capability.effect === 'read' || capability.effect === 'write',
+    `能力 ${capability.name} 缺少有效 effect`,
+  );
+}
 for (const pack of agentManifest.uiPacks ?? []) {
   await access(join(packageRoot, pack));
 }
