@@ -181,8 +181,11 @@ export function pluginUI(options = {}) {
    * `resource_link`, and the text alone would drop that; use this form when the
    * result shape matters (`invoke` is the text-only convenience).
    */
-  async function invokeResult(name, args = {}, { timeoutMs = 30000 } = {}) {
+  async function invokeResult(name, args = {}, { timeoutMs = 30000, signal } = {}) {
     const controller = new AbortController();
+    const onAbort = () => controller.abort(signal?.reason);
+    if (signal?.aborted) controller.abort(signal.reason);
+    signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(url(RPC), {
@@ -221,6 +224,7 @@ export function pluginUI(options = {}) {
       };
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 

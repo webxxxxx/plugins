@@ -1,7 +1,6 @@
 {
   "surfaceId": "chat",
   "catalogId": "https://example.test/catalogs/agent-webxui/v1",
-  "dataModel": { "draft": "" },
   "components": [
     {
       "id": "root",

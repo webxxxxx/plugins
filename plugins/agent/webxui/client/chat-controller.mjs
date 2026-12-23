@@ -75,7 +75,10 @@ export async function createChatController(context) {
   let projects = [];
   let running = false;
   let streamingId = null;
+  let streamingReasoning = "";
+  let streamingText = "";
   let streamSeq = 0;
+  let refreshVersion = 0;
   let sessionId = "";
   let workspace = "";
   let model = "";
@@ -86,6 +89,7 @@ export async function createChatController(context) {
 
   const write = (path, value) => viewModel.set(path, value);
   const publish = () => {
+    if (disposed) return;
     write("/messages", messages);
     write("/sessions", sessions);
     write("/projects", projects);
@@ -105,11 +109,13 @@ export async function createChatController(context) {
   }
 
   async function invoke(name, input) {
-    return parseJson(await effects.invoke(name, input));
+    return parseJson(await effects.invoke(name, input, { signal }));
   }
 
   async function refresh() {
+    const version = ++refreshVersion;
     const data = await invoke("state", {});
+    if (disposed || version !== refreshVersion) return;
     if (data === null || typeof data !== "object") {
       throw new Error("state capability 返回格式错误");
     }
@@ -130,10 +136,21 @@ export async function createChatController(context) {
     publish();
   }
 
+  function combinedStreamingContent() {
+    const parts = [];
+    if (streamingReasoning !== "") parts.push(`> 思考\n\n${streamingReasoning}`);
+    if (streamingText !== "") parts.push(streamingText);
+    return parts.join("\n\n");
+  }
+
   function appendLocalMessage(role, content, status) {
     const id = `local-${role}-${++streamSeq}`;
     messages = [...messages, { id, role, content, ...(status === undefined ? {} : { status }) }];
-    if (role === "assistant" && status === "streaming") streamingId = id;
+    if (role === "assistant" && status === "streaming") {
+      streamingId = id;
+      streamingReasoning = "";
+      streamingText = "";
+    }
     publish();
     return id;
   }
@@ -157,6 +174,8 @@ export async function createChatController(context) {
       return rest;
     });
     streamingId = null;
+    streamingReasoning = "";
+    streamingText = "";
     publish();
   }
 
@@ -168,6 +187,8 @@ export async function createChatController(context) {
       return rest;
     });
     streamingId = null;
+    streamingReasoning = "";
+    streamingText = "";
   }
 
   function handleEvent(event) {
@@ -183,6 +204,8 @@ export async function createChatController(context) {
       if (Array.isArray(event.messages)) {
         messages = toTranscriptMessages(event.messages, event.messages_offset);
         streamingId = null;
+        streamingReasoning = "";
+        streamingText = "";
       }
       publish();
       return;
@@ -204,6 +227,8 @@ export async function createChatController(context) {
         settleStreamingWithoutPublish();
       }
       streamingId = null;
+      streamingReasoning = "";
+      streamingText = "";
       publish();
       void refresh().catch(reportError);
       return;
@@ -212,16 +237,22 @@ export async function createChatController(context) {
       if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
       const inner = event.event ?? {};
       if (inner.type === "text_delta") {
-        const current = messages.find((message) => message.id === streamingId)?.content ?? "";
-        const delta = textOf(inner.delta);
-        if (streamingId === null) appendLocalMessage("assistant", delta, "streaming");
-        else updateStreaming(current + delta);
+        if (streamingId === null) appendLocalMessage("assistant", "", "streaming");
+        streamingText += textOf(inner.delta);
+        updateStreaming(combinedStreamingContent());
+        return;
+      }
+      if (inner.type === "reasoning_delta") {
+        if (streamingId === null) appendLocalMessage("assistant", "", "streaming");
+        streamingReasoning += textOf(inner.delta);
+        updateStreaming(combinedStreamingContent());
         return;
       }
       if (inner.type === "tool_call_started" || inner.type === "tool_call_completed") {
-        const current = messages.find((message) => message.id === streamingId)?.content ?? "";
-        const label = textOf(inner.name) || "tool";
-        updateStreaming(`${current}${current === "" ? "" : "\n\n"}> 工具：${label}`);
+        if (streamingId === null) appendLocalMessage("assistant", "", "streaming");
+        const label = textOf(inner.tool_name ?? inner.name) || "tool";
+        streamingText += `${streamingText === "" ? "" : "\n\n"}> 工具：${label}`;
+        updateStreaming(combinedStreamingContent());
         return;
       }
       if (inner.type === "turn_done" || inner.type === "cancelled") {
@@ -239,6 +270,8 @@ export async function createChatController(context) {
           });
         }
         streamingId = null;
+        streamingReasoning = "";
+        streamingText = "";
         publish();
         void refresh().catch(reportError);
         return;
@@ -262,6 +295,7 @@ export async function createChatController(context) {
       return;
     }
     if (event.type === "approval_timeout") {
+      if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
       const toolCallId = textOf(event.tool_call_id);
       pendingApprovals = pendingApprovals.filter((item) => textOf(item.tool_call_id) !== toolCallId);
       publish();
@@ -270,7 +304,8 @@ export async function createChatController(context) {
 
   async function send(payload) {
     if (running) return { accepted: false, reason: "running" };
-    const text = textOf(payload.text);
+    refreshVersion += 1;
+    const text = textOf(payload?.text);
     const attachments = normalizeAttachments(payload.attachments);
     if (text.trim() === "" && attachments.length === 0) return { accepted: false, reason: "empty" };
     running = true;

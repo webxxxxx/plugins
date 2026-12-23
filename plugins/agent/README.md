@@ -71,7 +71,7 @@
 - 隐藏系统上下文：Core 在模型请求前注入系统提示、运行时上下文（工作区路径、访问模式、预设/审批/Web 工具与工具组/常驻宿主工具信息）和工作区规则（`AGENTS.md` / `GLAD.md`）；内置提示包含工具/审批/模式约束，可用技能目录统一由 `Skill` 工具描述提供（只列模型可调用技能，仅允许用户手动调用的技能不进入模型上下文）；这些消息不写入会话 JSONL，也不显示为聊天记录，压缩/恢复后保持稳定且不重复。
 - 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。
 - 首页入口（`ui.entry`）为 `package/payload/web/agent-app/index.html`：WebXUI App Runtime 会话页切片（插件 `webxui/` 源码经 `build.mjs` 构建），通过 `pluginUI` → `#154 CapabilityTransport` 调 agent 能力；控制器在 `plugins/agent/webxui/client/chat-controller.mjs`。
-- 旧手写原生页面保留在 `package/payload/web/index.html` + `agent.js` / `agent.css` 作为迁移过渡参考；未迁移功能清单见 `plugins/agent/webxui/README.md`，后续票完成后删除旧页面与旧 DOM 测试。
+- 旧手写首页 `payload/web/index.html`、`agent.js`、`agent.css` 与旧 DOM 测试已删除；未迁移功能清单与后续迁移见 [plugins#110](https://github.com/webxxxxx/plugins/issues/110) 和 `plugins/agent/webxui/README.md`。
 
 ## 能力
 

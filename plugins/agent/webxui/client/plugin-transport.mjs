@@ -28,7 +28,10 @@ export function createPluginUiTransport(ui, options = {}) {
   return {
     async request(capability, input, context) {
       if (context.signal?.aborted === true) throw abortError(context.signal);
-      const raw = await ui.invokeResult(capability, input ?? {}, { timeoutMs });
+      const raw = await ui.invokeResult(capability, input ?? {}, {
+        timeoutMs,
+        ...(context.signal === undefined ? {} : { signal: context.signal }),
+      });
       if (context.signal?.aborted === true) throw abortError(context.signal);
       return parseResult(raw);
     },
@@ -49,13 +52,12 @@ export function createPluginUiTransport(ui, options = {}) {
             listener(params ?? {});
           },
           onReset() {
+            // EventSource 自动带 Last-Event-ID 重连；重连后刷新权威状态。
             if (listener !== null) listener({ type: "transport_reset" });
           },
           onError(error) {
-            errorListener?.(error);
-          },
-          onClose() {
-            closeListener?.();
+            // 暂态断线由 EventSource 自动重连；仅在流被显式取消后上报错误。
+            if (closed) errorListener?.(error);
           },
         });
       };
@@ -78,6 +80,7 @@ export function createPluginUiTransport(ui, options = {}) {
           closed = true;
           connection?.close();
           connection = null;
+          closeListener?.();
         },
       };
     },

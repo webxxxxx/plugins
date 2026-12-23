@@ -44,8 +44,10 @@ const catalog = defineCatalog({
   version: "0.1.0",
   description: "Agent Web 会话页 catalog",
   components: {
-    ...webxuiCatalog.components,
-    ...conversationKitComponents,
+    Column: webxuiCatalog.components.Column,
+    Row: webxuiCatalog.components.Row,
+    Transcript: conversationKitComponents.Transcript,
+    Composer: conversationKitComponents.Composer,
     ApprovalList: {
       props: { approvals: { type: "json" } },
       events: ["approve", "deny"],
