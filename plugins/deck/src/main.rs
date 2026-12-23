@@ -1,11 +1,13 @@
-//! Deck：独立 SPK 的本地优先 tracker 后端。
-//! 领域模型与能力层不绑定 GitHub；本地 Markdown/git 适配器通过 TrackerBackend 接缝接入。
+//! Deck：独立 SPK 的 tracker 后端。
+//! 领域模型与能力层不绑定平台；本地 Markdown/git 与 GitHub/GitLab/Gitee Issues 适配器
+//! 都通过 TrackerBackend 接缝接入。
 
 mod agent_tools;
 mod backend;
 mod browse;
 mod config;
 mod domain;
+mod hosted_issues;
 mod local_git;
 mod local_markdown;
 mod markdown;
@@ -46,7 +48,6 @@ const MAP_LINK: &str = "map_link";
 const MAP_PLAN_CREATE: &str = "map_plan_create";
 const WORK_ROUTE: &str = "work_route";
 const PROBE: &str = "probe";
-const REVISION: &str = "revision";
 
 const CAPABILITIES: &[&str] = &[
     SNAPSHOT,
@@ -72,7 +73,6 @@ const CAPABILITIES: &[&str] = &[
     MAP_PLAN_CREATE,
     WORK_ROUTE,
     PROBE,
-    REVISION,
 ];
 
 const MAX_ARG_CHARS: usize = 4096;
@@ -172,14 +172,6 @@ impl Deck {
             | MAP_SNAPSHOT | MAP_LINK | MAP_PLAN_CREATE | WORK_ROUTE | PROBE => Ok(
                 agent_tools::dispatch(name, object, backend.as_ref(), self.data_dir.as_deref())?,
             ),
-            REVISION => {
-                allow_position_keys(object, &[])?;
-                let backend_revision = backend.revision()?;
-                let route_revision = work_route::revision(self.data_dir.as_deref())?;
-                Ok(serde_json::json!({
-                    "revision": format!("{backend_revision}:{route_revision}")
-                }))
-            }
             ISSUE_UPDATE => {
                 allow_position_keys(
                     object,
@@ -251,6 +243,9 @@ impl Deck {
                 let label = match id.as_str() {
                     "local-markdown" => "本地 Markdown",
                     "local-git" => "本地 Git",
+                    "github-issues" => "GitHub Issues",
+                    "gitlab-issues" => "GitLab Issues",
+                    "gitee-issues" => "Gitee Issues",
                     _ => id.as_str(),
                 };
                 serde_json::json!({"id": id, "label": label})
@@ -599,7 +594,16 @@ mod tests {
             .iter()
             .map(|item| item["id"].as_str().expect("backend id"))
             .collect();
-        assert_eq!(backend_ids, ["local-markdown", "local-git"]);
+        assert_eq!(
+            backend_ids,
+            [
+                "local-markdown",
+                "gitee-issues",
+                "github-issues",
+                "gitlab-issues",
+                "local-git"
+            ]
+        );
         let directories = call_json(
             &mut deck,
             LIST_DIRECTORIES,
@@ -800,18 +804,12 @@ mod tests {
             .iter()
             .any(|v| v == "backend"));
 
-        let revision_before = call_json(&mut deck, REVISION, &json!({}));
         let reported = call_json(
             &mut deck,
             ISSUE_REPORT,
             &json!({"key": child_key, "sessionId": "s1", "note": "处理中"}),
         );
         assert_eq!(reported["status"], "ok");
-        let revision_after = call_json(&mut deck, REVISION, &json!({}));
-        assert_ne!(
-            revision_before["revision"], revision_after["revision"],
-            "在办表变化应改变 revision"
-        );
         let route = call_json(&mut deck, WORK_ROUTE, &json!({"sessionId": "s1"}));
         assert_eq!(route["data"]["total"], 1);
         assert_eq!(route["data"]["groups"][0]["currentSession"], true);

@@ -91,6 +91,9 @@ pub struct IssueSummary {
     pub slug: String,
     pub title: String,
     pub status: Option<String>,
+    /// 0..100 的进度；来自 frontmatter/正文约定或远端正文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u8>,
     /// open = 未完成；状态词按常见 tracker 词表归类。
     pub is_open: bool,
     #[serde(rename = "type")]

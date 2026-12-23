@@ -18,6 +18,8 @@ pub struct ParsedMarkdown {
 const TOP_FIELDS: &[(&str, &str)] = &[
     ("status", "status"),
     ("type", "type"),
+    ("kind", "kind"),
+    ("effort", "effort"),
     ("label", "labels"),
     ("labels", "labels"),
     ("blocked by", "blocked_by"),

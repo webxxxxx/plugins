@@ -6,14 +6,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::backend::{BackendRequest, CommentAdd, IssueCreate, IssueUpdate, TrackerBackend};
+use crate::backend::{
+    BackendRequest, CommentAdd, DocumentCreate, DocumentUpdate, IssueCreate, IssuePatch,
+    IssueUpdate, TrackerBackend,
+};
 use crate::domain::{
     BlockEdge, Capabilities, Comment, Document, Effort, IssueDetail, IssueSummary, MapView,
     OpenInfo, Snapshot, TrackerInit, TrackerInitResult,
 };
 use crate::markdown::{is_open_status, parse_markdown, ParsedMarkdown};
 use crate::markdown_write::{
-    append_comment, apply_metadata, new_issue_text, FieldUpdate, FieldValue,
+    add_original_words, add_progress, append_comment, apply_metadata, new_issue_text, replace_body,
+    FieldUpdate, FieldValue,
 };
 use crate::workspace::{display_path, Workspace};
 
@@ -308,6 +312,7 @@ fn read_issue(workspace: &Workspace, effort_slug: &str, path: &Path) -> Result<R
         title: parsed.title.clone(),
         is_open: is_open_status(status.as_deref()),
         status,
+        progress: parsed.progress(),
         issue_type: parsed.issue_type(),
         labels: parsed.labels(),
         assignees: parsed
@@ -609,6 +614,10 @@ impl LocalMarkdownBackend {
             .find(|effort| effort.slug == slug)
             .ok_or_else(|| format!("effort 不存在：{slug}"))
     }
+}
+
+fn quote_yaml(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 fn validate_text(value: &str, field: &str, max_chars: usize) -> Result<String, String> {
@@ -1030,6 +1039,208 @@ impl TrackerBackend for LocalMarkdownBackend {
         self.issue_detail_from_path(&effort, &path)
     }
 
+    fn create_document(&self, request: &DocumentCreate) -> Result<Document, String> {
+        self.ensure_writable()?;
+        let kind = request.kind.trim().to_ascii_lowercase();
+        if kind != "map" && kind != "spec" {
+            return Err(format!("文档类型只认 map 或 spec：{}", request.kind));
+        }
+        let effort = validate_effort_slug(&request.effort)?;
+        let title = validate_text(&request.title, "title", MAX_TITLE_CHARS)?;
+        let labels = validate_labels(&request.labels)?;
+        let file = if kind == "map" { "map.md" } else { "spec.md" };
+        let target = self.tracker_root.join(&effort).join(file);
+        let workspace_relative = PathBuf::from(self.workspace.relative(&target)?);
+        if self.workspace.root().join(&workspace_relative).exists() {
+            return Err(format!(
+                "{} 已存在：{effort}",
+                if kind == "map" { "地图" } else { "规格" }
+            ));
+        }
+        let default_body = if kind == "map" {
+            "## 目的\n\n## Notes\n\n## Decisions so far\n\n## Not yet specified\n\n## Out of scope"
+        } else {
+            "## 背景\n\n## 范围\n\n## 验收"
+        };
+        let body_text = request
+            .body
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(default_body);
+        let mut all_labels = Vec::new();
+        if kind == "map" {
+            all_labels.push("wayfinder:map".to_string());
+        } else if !labels.iter().any(|label| label == "ready-for-agent") {
+            all_labels.push("ready-for-agent".to_string());
+        }
+        all_labels.extend(labels);
+        all_labels.dedup();
+        let status = if kind == "map" { "active" } else { "open" };
+        let text = format!(
+            "---\ntitle: {}\nstatus: {}\nlabels: [{}]\n---\n\n# {}\n\n{}\n",
+            quote_yaml(&title),
+            status,
+            all_labels
+                .iter()
+                .map(|label| quote_yaml(label))
+                .collect::<Vec<_>>()
+                .join(", "),
+            title,
+            body_text
+        );
+        self.workspace.create_dir_all(
+            &workspace_relative
+                .parent()
+                .unwrap_or(Path::new("."))
+                .join("issues"),
+        )?;
+        self.workspace.write_atomic(&workspace_relative, &text)?;
+        read_document(&self.workspace, &target)?
+            .ok_or_else(|| format!("创建 {} 后未能读回", workspace_relative.display()))
+    }
+
+    fn update_document(&self, request: &DocumentUpdate) -> Result<Document, String> {
+        self.ensure_writable()?;
+        let kind = request.kind.trim().to_ascii_lowercase();
+        if kind != "map" && kind != "spec" {
+            return Err(format!("文档类型只认 map 或 spec：{}", request.kind));
+        }
+        let effort = validate_effort_slug(&request.effort)?;
+        let file = if kind == "map" { "map.md" } else { "spec.md" };
+        let target = self.tracker_root.join(&effort).join(file);
+        let (path, mut text) = self.workspace.read_existing(&target)?;
+        let mut changed = false;
+        if let Some(title) = &request.title {
+            let title = validate_text(title, "title", MAX_TITLE_CHARS)?;
+            text = apply_metadata(
+                &text,
+                &[FieldUpdate {
+                    key: "title",
+                    label: "Title",
+                    value: Some(FieldValue::Text(title)),
+                }],
+            );
+            changed = true;
+        }
+        if let Some(comment) = &request.comment {
+            text = append_comment(&text, comment, None);
+            changed = true;
+        }
+        if let Some(reason) = &request.close_reason {
+            if Some(reason.as_str()) != request.comment.as_deref() {
+                text = append_comment(&text, reason, None);
+                changed = true;
+            }
+        }
+        if request.close {
+            text = apply_metadata(
+                &text,
+                &[FieldUpdate {
+                    key: "status",
+                    label: "Status",
+                    value: Some(FieldValue::Text("closed".to_string())),
+                }],
+            );
+            changed = true;
+        }
+        if let Some(body) = &request.body {
+            text = replace_body(&text, body);
+            changed = true;
+        }
+        if changed {
+            self.workspace.write_atomic(&path, &text)?;
+        }
+        let relative = self.workspace.relative(&path)?;
+        read_document(&self.workspace, &path)?.ok_or_else(|| format!("更新 {relative} 后未能读回"))
+    }
+
+    fn issue_patch(&self, request: &IssuePatch) -> Result<IssueDetail, String> {
+        self.ensure_writable()?;
+        let (effort, path) = self.resolve_issue_id(&request.id)?;
+        let detail = self.issue_detail_from_path(&effort, &path)?;
+        let (_, mut text) = self.workspace.read_existing(&path)?;
+        let mut changed = false;
+        if let Some(title) = &request.title {
+            let title = validate_text(title, "title", MAX_TITLE_CHARS)?;
+            text = apply_metadata(
+                &text,
+                &[FieldUpdate {
+                    key: "title",
+                    label: "Title",
+                    value: Some(FieldValue::Text(title)),
+                }],
+            );
+            changed = true;
+        }
+        if !request.add_labels.is_empty() || !request.remove_labels.is_empty() {
+            let mut labels = detail.summary.labels.clone();
+            labels.retain(|label| !request.remove_labels.contains(label));
+            for label in &request.add_labels {
+                if !labels.contains(label) {
+                    labels.push(label.clone());
+                }
+            }
+            let labels = validate_labels(&labels)?;
+            text = apply_metadata(
+                &text,
+                &[FieldUpdate {
+                    key: "labels",
+                    label: "Labels",
+                    value: Some(FieldValue::List(labels)),
+                }],
+            );
+            changed = true;
+        }
+        if let Some(assignees) = &request.assignees {
+            let assignees = validate_refs(assignees)?;
+            text = apply_metadata(
+                &text,
+                &[FieldUpdate {
+                    key: "assignees",
+                    label: "Assignees",
+                    value: Some(FieldValue::List(assignees)),
+                }],
+            );
+            changed = true;
+        }
+        if request.close {
+            text = apply_metadata(
+                &text,
+                &[FieldUpdate {
+                    key: "status",
+                    label: "Status",
+                    value: Some(FieldValue::Text("closed".to_string())),
+                }],
+            );
+            changed = true;
+            if let Some(reason) = &request.close_reason {
+                text = append_comment(&text, reason, None);
+                changed = true;
+            }
+        }
+        if let Some(body) = &request.body {
+            text = replace_body(&text, body);
+            changed = true;
+        }
+        if let Some(progress) = &request.progress {
+            text = add_progress(&text, progress.percent, &progress.note);
+            changed = true;
+        }
+        if let Some(words) = &request.original_words {
+            text = add_original_words(&text, &words.source, &words.text);
+            changed = true;
+        }
+        if let Some(comment) = &request.comment {
+            text = append_comment(&text, comment, None);
+            changed = true;
+        }
+        if changed {
+            self.workspace.write_atomic(&path, &text)?;
+        }
+        self.issue_detail_from_path(&effort, &path)
+    }
+
     fn initialize_tracker(&self, request: &TrackerInit) -> Result<TrackerInitResult, String> {
         self.ensure_writable()?;
         let effort = validate_effort_slug(&request.effort)?;
@@ -1059,76 +1270,6 @@ impl TrackerBackend for LocalMarkdownBackend {
             title,
             path: self.workspace.relative(&effort_dir)?,
         })
-    }
-
-    fn revision(&self) -> Result<String, String> {
-        fn record(
-            root: &Path,
-            path: &Path,
-            entries: &mut Vec<(String, u64, u64)>,
-            limit: usize,
-        ) {
-            if entries.len() >= limit {
-                return;
-            }
-            let Ok(metadata) = fs::symlink_metadata(path) else {
-                return;
-            };
-            if !metadata.file_type().is_file() {
-                return;
-            }
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(path)
-                .to_string_lossy()
-                .to_string();
-            let mtime = metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map(|duration| duration.as_nanos() as u64)
-                .unwrap_or(0);
-            entries.push((relative, metadata.len(), mtime));
-        }
-
-        // 与 snapshot 读取的文件保持一致：只统计 map.md、spec.md 和 issues/*.md，
-        // 避免每 5 秒把附件、图片等非 tracker 文件也递归扫一遍。
-        let mut entries = Vec::new();
-        let root = self
-            .tracker_root
-            .canonicalize()
-            .unwrap_or_else(|_| self.tracker_root.clone());
-        for effort in effort_dirs(&self.workspace, &self.tracker_root)? {
-            record(&root, &effort.path.join("map.md"), &mut entries, 5000);
-            record(&root, &effort.path.join("spec.md"), &mut entries, 5000);
-            let issues_dir = effort.path.join("issues");
-            let Ok(read) = fs::read_dir(&issues_dir) else {
-                continue;
-            };
-            for entry in read.flatten() {
-                if entries.len() >= 5000 {
-                    break;
-                }
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') || !name.ends_with(".md") {
-                    continue;
-                }
-                record(&root, &entry.path(), &mut entries, 5000);
-            }
-        }
-        entries.sort();
-        let mut hash: u64 = 0xcbf29ce484222325;
-        for (path, size, mtime) in entries {
-            for byte in path.as_bytes() {
-                hash ^= u64::from(*byte);
-                hash = hash.wrapping_mul(0x100000001b3);
-            }
-            hash ^= size;
-            hash = hash.wrapping_mul(0x100000001b3);
-            hash ^= mtime;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-        Ok(format!("{hash:016x}"))
     }
 
     fn comment_add(&self, request: &CommentAdd) -> Result<Comment, String> {
@@ -1201,6 +1342,7 @@ mod tests {
                 workspace: Workspace::open(&self.path.to_string_lossy()).expect("workspace"),
                 tracker_root: None,
                 read_only,
+                config: crate::config::Config::default(),
             };
             open(&request).expect("backend")
         }
@@ -1790,39 +1932,5 @@ mod tests {
             .err()
             .expect("unknown backend");
         assert!(error.contains("未知 deck 后端"), "{error}");
-    }
-
-    #[test]
-    fn revision_only_tracks_tracker_markdown_files() {
-        let workspace = fixture();
-        let backend = workspace.backend(false);
-        let baseline = backend.revision().expect("revision");
-
-        workspace.write(".scratch/alpha/assets/photo.png", "not markdown");
-        workspace.write(".scratch/alpha/issues/readme.txt", "not markdown");
-        workspace.write(".scratch/notes.md", "# 非 effort 目录文件");
-        assert_eq!(
-            backend.revision().expect("revision"),
-            baseline,
-            "附件、说明文本和非 tracker Markdown 不应改变 revision"
-        );
-
-        workspace.write(
-            ".scratch/alpha/issues/01-first.md",
-            "# First\n\nStatus: open\n\n新增内容\n",
-        );
-        let modified = backend.revision().expect("revision");
-        assert_ne!(modified, baseline, "issue Markdown 修改应改变 revision");
-
-        workspace.write(".scratch/alpha/map.md", "# Alpha 地图\n\n## 目的\n\n更新后的目的\n");
-        let map_changed = backend.revision().expect("revision");
-        assert_ne!(map_changed, modified, "map.md 修改应改变 revision");
-
-        fs::remove_file(workspace.path.join(".scratch/alpha/issues/03-done.md")).expect("remove");
-        let removed = backend.revision().expect("revision");
-        assert_ne!(
-            removed, map_changed,
-            "issue Markdown 删除应改变 revision"
-        );
     }
 }

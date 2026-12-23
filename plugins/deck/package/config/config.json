@@ -1,6 +1,11 @@
 {
-  "backend": "auto",
+  "backend": "local-markdown",
   "workspace": "",
   "tracker_root": "",
-  "read_only": false
+  "read_only": false,
+  "issues_repo": "",
+  "issues_api_base": "",
+  "github_token": "",
+  "gitlab_token": "",
+  "gitee_token": ""
 }
