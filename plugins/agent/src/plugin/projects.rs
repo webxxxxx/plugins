@@ -626,7 +626,8 @@ impl AgentPlugin {
             .read_active_project()
             .is_some_and(|active| active.eq_ignore_ascii_case(&name));
         self.runtime.block_on(async {
-            self.close_project_sessions_for_move(&name, &self.project_snapshot())
+            let active_in_project = self
+                .close_project_sessions_for_move(&name, &self.project_snapshot())
                 .await?;
             let mut removed_sessions = Vec::new();
             for meta in self.catalog.sessions_in_project(&name) {
@@ -686,6 +687,14 @@ impl AgentPlugin {
             self.commit_projects(next)?;
             if selected_project {
                 let _ = std::fs::remove_file(self.project_file());
+            }
+            // 活动会话随项目删除后，优先切回剩余既有会话，避免状态下一次刷新时
+            // 自动在另一个项目里新建空会话，看起来像空会话被转移过去。
+            if active_in_project {
+                if let Some(existing) = self.next_remaining_session(None, None).await? {
+                    self.switch_to_existing_session(existing).await?;
+                    self.emit_transcript(existing, Usage::default()).await;
+                }
             }
             Ok(json!({"ok": true, "deleted": true, "project": name}).to_string())
         })

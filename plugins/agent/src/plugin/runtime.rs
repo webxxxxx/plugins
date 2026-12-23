@@ -442,18 +442,21 @@ impl AgentPlugin {
     }
 
 
-    pub(super) async fn next_remaining_session_in_project(
+    /// 按侧栏顺序查找下一个未归档会话；`project` 为空时不限制项目。
+    pub(super) async fn next_remaining_session(
         &self,
-        project: &str,
-        exclude: SessionId,
+        project: Option<&str>,
+        exclude: Option<SessionId>,
     ) -> Result<Option<SessionId>, String> {
         let sessions = self.sessions_json().await?;
         let Some(items) = sessions.as_array() else {
             return Ok(None);
         };
         for item in items {
-            if item.get("project").and_then(Value::as_str) != Some(project) {
-                continue;
+            if let Some(project) = project {
+                if item.get("project").and_then(Value::as_str) != Some(project) {
+                    continue;
+                }
             }
             if item.get("archived").and_then(Value::as_bool).unwrap_or(false) {
                 continue;
@@ -465,7 +468,7 @@ impl AgentPlugin {
             else {
                 continue;
             };
-            if id == exclude {
+            if exclude == Some(id) {
                 continue;
             }
             return Ok(Some(id));
