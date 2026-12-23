@@ -38,22 +38,13 @@ impl AgentPlugin {
     }
 
 
-    pub(super) fn save_session_index(&self) {
-        let existing: HashSet<String> = self
-            .catalog
-            .metas()
-            .into_iter()
-            .map(|meta| meta.id.to_string())
-            .collect();
-        let entries = {
-            let mut index = self
-                .session_index
-                .lock()
-                .expect("session index lock poisoned");
-            prune_session_index_entries(&mut index, &existing);
-            index.clone()
-        };
-        write_session_index_file(&self.data_dir, &entries);
+    pub(super) fn remove_session_index_entry(&self, session_id: SessionId) {
+        let id = session_id.to_string();
+        self.session_index
+            .lock()
+            .expect("session index lock poisoned")
+            .remove(&id);
+        remove_session_index_entry_file(&self.data_dir, &id);
     }
 
 
@@ -62,14 +53,31 @@ impl AgentPlugin {
         session_id: SessionId,
         fingerprint: &str,
     ) -> Option<SessionIndexEntry> {
+        let id = session_id.to_string();
+        {
+            let mut cache = self
+                .session_index
+                .lock()
+                .expect("session index lock poisoned");
+            if let Some(entry) = cache.get(&id) {
+                if entry.fingerprint == fingerprint && entry.index_version == SESSION_INDEX_VERSION
+                {
+                    return Some(entry.clone());
+                }
+                cache.remove(&id);
+            }
+        }
+        let entry = load_session_index_entry(&self.data_dir, &id)?;
+        if entry.fingerprint != fingerprint || entry.index_version != SESSION_INDEX_VERSION {
+            return None;
+        }
         self.session_index
             .lock()
             .expect("session index lock poisoned")
-            .get(&session_id.to_string())
-            .filter(|entry| {
-                entry.fingerprint == fingerprint && entry.index_version == SESSION_INDEX_VERSION
-            })
-            .cloned()
+            .insert(id, entry.clone());
+        self.catalog
+            .note_first_prompt(session_id, &entry.first_user_prompt);
+        Some(entry)
     }
 
 
@@ -95,26 +103,32 @@ impl AgentPlugin {
             if !lower.is_empty() {
                 search_text.push_str(&lower);
                 search_text.push('\n');
-                if search_text.len() >= 64 * 1024 {
-                    search_text.truncate(
-                        (0..=64 * 1024)
-                            .rev()
-                            .find(|index| search_text.is_char_boundary(*index))
-                            .unwrap_or(0),
-                    );
+                if search_text.len() >= MAX_SESSION_INDEX_SEARCH_BYTES {
                     break;
                 }
             }
         }
+        let search_text = truncate_utf8(&search_text, MAX_SESSION_INDEX_SEARCH_BYTES);
         let first_user_prompt = messages
             .iter()
             .find(|message| message.role == Role::User)
-            .map(|message| message.content.trim().to_string())
+            .map(|message| {
+                truncate_utf8(message.content.trim(), MAX_SESSION_INDEX_PROMPT_BYTES)
+            })
             .unwrap_or_default();
-        let subagent_prompts = subagent_call_specs(messages)
-            .into_iter()
-            .map(|(prompt, _)| prompt)
-            .collect();
+        let mut subagent_prompts = Vec::new();
+        let mut subagent_prompt_bytes = 0usize;
+        for (prompt, _) in subagent_call_specs(messages) {
+            let prompt = truncate_utf8(&prompt, MAX_SESSION_INDEX_PROMPT_BYTES);
+            if !subagent_prompts.is_empty()
+                && subagent_prompt_bytes.saturating_add(prompt.len())
+                    > MAX_SESSION_INDEX_SUBAGENT_PROMPTS_BYTES
+            {
+                break;
+            }
+            subagent_prompt_bytes += prompt.len();
+            subagent_prompts.push(prompt);
+        }
         let entry = SessionIndexEntry {
             index_version: SESSION_INDEX_VERSION,
             fingerprint,
@@ -132,6 +146,7 @@ impl AgentPlugin {
             .insert(meta.id.to_string(), entry.clone());
         self.catalog
             .note_first_prompt(meta.id, &entry.first_user_prompt);
+        write_session_index_entry(&self.data_dir, &meta.id.to_string(), &entry);
         entry
     }
 
@@ -279,38 +294,92 @@ impl AgentPlugin {
 
 }
 
-pub(super) fn session_index_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("session-index.json")
+const MAX_SESSION_INDEX_SEARCH_BYTES: usize = 64 * 1024;
+const MAX_SESSION_INDEX_PROMPT_BYTES: usize = 16 * 1024;
+const MAX_SESSION_INDEX_SUBAGENT_PROMPTS_BYTES: usize = 64 * 1024;
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_string()
 }
 
-
-pub(super) fn load_session_index(data_dir: &Path) -> HashMap<String, SessionIndexEntry> {
-    std::fs::read_to_string(session_index_path(data_dir))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+pub(super) fn session_index_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("session-index")
 }
 
-/// 删除已不存在的会话条目与旧版本索引；返回是否发生了变化。
-pub(super) fn prune_session_index_entries(
-    entries: &mut HashMap<String, SessionIndexEntry>,
-    existing: &HashSet<String>,
-) -> bool {
-    let before = entries.len();
-    entries.retain(|id, entry| {
-        existing.contains(id) && entry.index_version == SESSION_INDEX_VERSION
-    });
-    entries.len() != before
+fn session_index_entry_path(data_dir: &Path, session_id: &str) -> PathBuf {
+    session_index_dir(data_dir).join(format!("{session_id}.json"))
 }
 
-pub(super) fn write_session_index_file(
+pub(super) fn load_session_index_entry(
     data_dir: &Path,
-    entries: &HashMap<String, SessionIndexEntry>,
+    session_id: &str,
+) -> Option<SessionIndexEntry> {
+    let text = std::fs::read_to_string(session_index_entry_path(data_dir, session_id)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub(super) fn write_session_index_entry(
+    data_dir: &Path,
+    session_id: &str,
+    entry: &SessionIndexEntry,
 ) {
-    if let Ok(text) = serde_json::to_string_pretty(entries) {
-        let path = session_index_path(data_dir);
-        if let Err(error) = write_text_atomic(&path, &text) {
-            log_warn!("写入会话索引失败：{error}");
+    let dir = session_index_dir(data_dir);
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        log_warn!("创建会话索引目录失败：{error}");
+        return;
+    }
+    let Ok(text) = serde_json::to_string(entry) else {
+        return;
+    };
+    let path = session_index_entry_path(data_dir, session_id);
+    if let Err(error) = write_text_atomic(&path, &text) {
+        log_warn!("写入会话索引失败：{error}");
+    }
+}
+
+pub(super) fn remove_session_index_entry_file(data_dir: &Path, session_id: &str) {
+    match std::fs::remove_file(session_index_entry_path(data_dir, session_id)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => log_warn!("删除会话索引失败：{error}"),
+    }
+}
+
+/// 删除旧版单文件索引与会话目录中已不存在会话的索引文件；只列目录不解析内容。
+pub(super) fn prune_session_index_dir(data_dir: &Path, existing: &HashSet<String>) {
+    let legacy = data_dir.join("session-index.json");
+    match std::fs::remove_file(&legacy) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => log_warn!("清理旧版会话索引失败：{error}"),
+    }
+    let dir = session_index_dir(data_dir);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file()
+            || path.extension().and_then(|value| value.to_str()) != Some("json")
+        {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if !existing.contains(stem) {
+            if let Err(error) = std::fs::remove_file(&path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    log_warn!("清理会话索引文件失败：{error}");
+                }
+            }
         }
     }
 }

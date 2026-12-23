@@ -370,7 +370,7 @@ struct SessionOverrides {
     sessions: HashMap<String, SessionOverride>,
 }
 
-const SESSION_INDEX_VERSION: u8 = 2;
+const SESSION_INDEX_VERSION: u8 = 3;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct SessionIndexEntry {

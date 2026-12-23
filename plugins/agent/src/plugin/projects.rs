@@ -611,10 +611,6 @@ impl AgentPlugin {
                     .map_err(|error| format!("删除项目内会话失败：{error}"))?;
                 removed_sessions.push(meta.id);
             }
-            let removed_ids: Vec<String> = removed_sessions
-                .iter()
-                .map(ToString::to_string)
-                .collect();
             let removed_attachments: Vec<(SessionId, Vec<String>)> = {
                 let mut overrides = self
                     .session_overrides
@@ -644,16 +640,9 @@ impl AgentPlugin {
                 self.cleanup_session_attachments(id, &paths);
                 self.cleanup_session_context(id);
             }
-            {
-                let mut index = self
-                    .session_index
-                    .lock()
-                    .expect("session index lock poisoned");
-                for id in &removed_ids {
-                    index.remove(id);
-                }
+            for id in &removed_sessions {
+                self.remove_session_index_entry(*id);
             }
-            self.save_session_index();
             if has_other_entries {
                 let marker = path.join(".scratch");
                 std::fs::remove_dir_all(&marker).map_err(|error| {

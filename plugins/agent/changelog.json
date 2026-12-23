@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.102",
+      "date": "2026-12-24",
+      "changes": [
+        "会话索引改为按会话拆分的单文件 session-index/<session_id>.json，启动不再加载全量索引，只清理旧版 session-index.json 与不存在会话的孤儿文件；每会话重建只写自己的文件，删除会话/项目只删对应文件。首条 prompt 与子代理 prompt 增加 16KiB/64KiB 截断上限，索引版本升到 3。"
+      ]
+    },
+    {
       "version": "0.41.101",
       "date": "2026-12-24",
       "changes": [

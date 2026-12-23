@@ -33,10 +33,9 @@ impl AgentPlugin {
             .expect("session override lock poisoned")
             .clone();
         let mut entries: HashMap<SessionId, SessionIndexEntry> = HashMap::new();
-        let mut index_changed = false;
         for meta in metas {
             let fingerprint = self.transcript_fingerprint(meta.id);
-            let (entry, changed) =
+            let (entry, _changed) =
                 if let Some(entry) = self.cached_session_index_entry_for(meta.id, &fingerprint) {
                     (entry, false)
                 } else if let Some((_, preloaded_fingerprint, messages)) =
@@ -54,15 +53,11 @@ impl AgentPlugin {
                     self.session_index_entry_with_fingerprint(meta, fingerprint)
                         .await
                 };
-            index_changed |= changed;
             entries.insert(meta.id, entry);
         }
         let child_ids = hidden_child_session_ids(metas, &entries);
         let existing_session_ids: std::collections::HashSet<SessionId> =
             metas.iter().map(|meta| meta.id).collect();
-        if index_changed {
-            self.save_session_index();
-        }
         let mut sessions = Vec::with_capacity(metas.len());
         for meta in metas {
             if child_ids.contains(&meta.id) {
