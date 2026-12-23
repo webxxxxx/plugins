@@ -7,7 +7,7 @@ import {
   resolvePanelEntryUrl,
   validatePanelMessage,
   validatePanelToken,
-} from '../package/payload/web/agent-panel-bridge.js';
+} from '../webxui/client/extensions/panel-bridge.mjs';
 
 const allPermissions = [
   'context.read',

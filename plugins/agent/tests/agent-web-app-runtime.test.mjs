@@ -1,0 +1,260 @@
+// Agent WebXUI core-runtime host 浏览器冒烟：真实浏览器加载 payload，fake pluginUI RPC/SSE。
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import http from 'node:http';
+import { dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import test from 'node:test';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, '../../..');
+const payload = join(here, '..', 'package', 'payload', 'web', 'agent-app');
+const EDGE = process.env.BROWSER_PATH ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+
+function findWebxuiRoot() {
+  if (process.env.WEBXUI_ROOT) return resolve(process.env.WEBXUI_ROOT);
+  let cursor = repoRoot;
+  for (let depth = 0; depth < 8; depth += 1) {
+    for (const candidate of [join(cursor, 'webxui'), join(cursor, '..', 'webxui')]) {
+      if (existsSync(join(candidate, 'package.json'))) return resolve(candidate);
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  return null;
+}
+
+const initialState = {
+  ok: true,
+  session_id: 's1',
+  workspace: 'C:/work/proj',
+  model: 'deepseek',
+  running: false,
+  messages: [
+    { role: 'user', content: '旧问题' },
+    { role: 'assistant', content: '旧回答' },
+    {
+      role: 'assistant',
+      content:
+        '请选择\n```question\n{"id":"deploy","title":"选择部署方式","options":[{"id":"docker","label":"Docker"},{"id":"native","label":"Native"}]}\n```',
+    },
+  ],
+  messages_offset: 2,
+  messages_total: 2,
+  sessions: [{ id: 's1', title: '会话一' }],
+  projects: [{ name: 'proj' }],
+  pending_approvals: [],
+};
+
+test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
+  const webxuiRoot = findWebxuiRoot();
+  if (!existsSync(EDGE) || webxuiRoot === null || !existsSync(join(payload, 'agent-chat.html'))) {
+    t.skip('缺少 Edge、WEBXUI_ROOT 或 Agent payload');
+    return;
+  }
+  const requireFromWebxui = createRequire(join(webxuiRoot, 'package.json'));
+  const playwright = await import(pathToFileURL(requireFromWebxui.resolve('playwright-core')).href);
+  const chromium = playwright.chromium ?? playwright.default?.chromium;
+  const sse = new Set();
+  const calls = [];
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (url.pathname === '/rpc' && req.method === 'POST') {
+        let raw = '';
+        for await (const chunk of req) raw += chunk;
+        const message = JSON.parse(raw);
+        const name = message?.params?.name;
+        calls.push({ name, input: message?.params?.arguments });
+        const result =
+          name === 'chat'
+            ? { ok: true, session_id: 's1', accepted: true }
+            : name === 'state'
+            ? initialState
+            : name === 'extensions_list' || name === 'extensions_refresh'
+              ? {
+                  protocol: 1,
+                  revision: 1,
+                  types: [],
+                  extensions: [
+                    {
+                      id: 'question',
+                      title: '提问选项',
+                      type: 'interactive',
+                      status: 'active',
+                      entry: 'extensions/question/index.js',
+                      permissions: [],
+                    },
+                    {
+                      id: 'deck/board',
+                      title: 'Deck 看板',
+                      type: 'panel',
+                      status: 'active',
+                      placement: 'composer',
+                      entry: 'board.html',
+                      permissions: [],
+                      source: { kind: 'plugin', pluginId: 'deck' },
+                    },
+                  ],
+                }
+              : name === 'projects_list'
+                ? { ok: true, projects: [{ name: 'alpha', path: 'C:/work/alpha' }] }
+                : name === 'preferences_get'
+                  ? { suggestionsEnabled: true }
+                  : null;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: message?.id,
+            result: {
+              content: [{ type: 'text', text: JSON.stringify(result) }],
+              structuredContent: result,
+            },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === '/api/v1/plugins/deck/ui-token' && req.method === 'POST') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ token: 'tok', url: '/plugin-ui/deck/tok/', expiresIn: 3600 }));
+        return;
+      }
+      if (url.pathname === '/plugin-ui/deck/tok/board.html') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(
+          '<!doctype html><button id="insert">插入</button><button id="close">关闭</button><script>' +
+            'window.addEventListener("message", (event) => {' +
+            '  const data = event.data;' +
+            '  if (data && data.source === "webxui-host" && data.type === "init") {' +
+            '    parent.postMessage({ source: "webxui-panel", version: 1, type: "ready" }, "*");' +
+            '  }' +
+            '});' +
+            'document.getElementById("close").addEventListener("click", () => {' +
+            '  parent.postMessage({ source: "webxui-panel", version: 1, type: "close" }, "*");' +
+            '});' +
+            'document.getElementById("insert").addEventListener("click", () => {' +
+            '  parent.postMessage({ source: "webxui-panel", version: 1, type: "insertPrompt", text: "面板插入" }, "*");' +
+            '});' +
+            '<\/script>',
+        );
+        return;
+      }
+      if (url.pathname.startsWith('/extensions/')) {
+        const body = await readFile(join(payload, '..', url.pathname.slice(1)));
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+        res.end(body);
+        return;
+      }
+      if (url.pathname === '/events') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+        res.write(': connected\n\n');
+        sse.add(res);
+        res.on('close', () => sse.delete(res));
+        return;
+      }
+      const rel =
+        url.pathname === '/' || url.pathname === '/index.html'
+          ? 'index.html'
+          : url.pathname.startsWith('/agent-app/')
+            ? url.pathname.slice('/agent-app/'.length)
+            : url.pathname.startsWith('/pages/')
+              ? url.pathname.slice(1)
+              : url.pathname === '/capabilities.json'
+                ? 'capabilities.json'
+                : url.pathname.slice(1);
+      const file = join(payload, rel);
+      if (!resolve(file).startsWith(resolve(payload))) {
+        res.writeHead(403).end();
+        return;
+      }
+      const info = await stat(file);
+      if (!info.isFile()) {
+        res.writeHead(404).end();
+        return;
+      }
+      const body = await readFile(file);
+      const mime =
+        extname(file) === '.html'
+          ? 'text/html; charset=utf-8'
+          : extname(file) === '.js'
+            ? 'text/javascript; charset=utf-8'
+            : extname(file) === '.css'
+              ? 'text/css; charset=utf-8'
+              : 'application/json; charset=utf-8';
+      res.writeHead(200, { 'content-type': mime });
+      res.end(body);
+    } catch (error) {
+      res.writeHead(500, { 'content-type': 'text/plain' });
+      res.end(String(error));
+    }
+  });
+  const port = await new Promise((resolvePort) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      resolvePort(typeof address === 'object' && address !== null ? address.port : 0);
+    });
+  });
+  let browser;
+  let page;
+  try {
+    browser = await chromium.launch({ executablePath: EDGE, headless: true });
+    page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.body.textContent?.includes('旧回答'), null, {
+      timeout: 15_000,
+    });
+    assert.equal(errors.length, 0, errors.join('\n'));
+    assert.ok((await page.locator('textarea').count()) > 0, 'Composer 未渲染');
+    await page.waitForSelector('[data-interaction-id="deploy"]');
+    await page.locator('input[value="docker"]').check();
+    await page.locator('[data-interaction-submit]').click();
+    await page.waitForTimeout(300);
+    assert.ok(
+      calls.some(
+        (call) =>
+          call.name === 'chat' &&
+          Array.isArray(call.input?.interaction_responses) &&
+          call.input.interaction_responses.length === 1,
+      ),
+      '提交选择后应携带 interaction_responses：' + JSON.stringify(calls),
+    );
+    await page.waitForSelector('.wx-panel-dock-entry');
+    assert.match(await page.locator('.wx-panel-dock-entry').textContent(), /Deck 看板/);
+    await page.locator('.wx-panel-dock-entry').click();
+    await page.waitForSelector('iframe');
+    assert.match(
+      (await page.locator('iframe').getAttribute('src')) ?? '',
+      /\/plugin-ui\/deck\/tok\/board\.html/,
+    );
+    await page.frameLocator('iframe').locator('#insert').click();
+    await page.waitForFunction(
+      () => document.querySelector('textarea')?.value?.includes('面板插入') === true,
+    );
+    await page.frameLocator('iframe').locator('#close').click();
+    await page.waitForFunction(() => document.querySelectorAll('iframe').length === 0);
+    await page.goto(`http://127.0.0.1:${port}/agent-setup.html`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => document.body.textContent?.includes('alpha'), null, {
+      timeout: 15_000,
+    });
+    assert.equal(await page.locator('input[type="checkbox"]').isChecked(), true);
+  } catch (error) {
+    console.error('Agent browser smoke failed:', error);
+    if (page !== undefined) {
+      console.error('BODY:', await page.locator('body').textContent().catch(() => ''));
+    }
+    throw error;
+  } finally {
+    await browser?.close();
+    for (const response of sse) response.destroy();
+    server.closeAllConnections?.();
+    await new Promise((resolveClose) => server.close(() => resolveClose()));
+  }
+});

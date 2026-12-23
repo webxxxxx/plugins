@@ -1,0 +1,165 @@
+{
+  "surfaceId": "agent-chat",
+  "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+  "dataModel": {
+    "displayMessages": [],
+    "pendingApprovals": [],
+    "draft": "",
+    "running": false,
+    "hasPendingSelections": false,
+    "filePreview": null,
+    "currentQuestion": null,
+    "questionSelected": [],
+    "questionMessageId": "",
+    "hasQuestion": false
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "ExtensionHost",
+      "children": [
+        "page"
+      ]
+    },
+    {
+      "id": "page",
+      "component": "Column",
+      "gap": 12,
+      "children": [
+        "header",
+        "transcript",
+        "approvals",
+        "question",
+        "composerDock",
+        "composer",
+        "filePreview",
+        "panelHost"
+      ],
+      "padding": 16
+    },
+    {
+      "id": "header",
+      "component": "Row",
+      "gap": 8,
+      "children": [
+        "title",
+        "status"
+      ],
+      "align": "center",
+      "justify": "space-between"
+    },
+    {
+      "id": "title",
+      "component": "Text",
+      "text": "Agent"
+    },
+    {
+      "id": "status",
+      "component": "Text",
+      "variant": "caption",
+      "text": {
+        "path": "/workspace"
+      }
+    },
+    {
+      "id": "transcript",
+      "component": "Transcript",
+      "messages": {
+        "path": "/displayMessages"
+      },
+      "ariaLabel": "会话记录",
+      "height": 520,
+      "estimateHeight": 72
+    },
+    {
+      "id": "approvals",
+      "component": "ApprovalList",
+      "items": {
+        "path": "/pendingApprovals"
+      },
+      "approve": {
+        "event": {
+          "name": "approve"
+        }
+      },
+      "deny": {
+        "event": {
+          "name": "deny"
+        }
+      }
+    },
+    {
+      "id": "question",
+      "component": "QuestionInteraction",
+      "interaction": {
+        "path": "/currentQuestion"
+      },
+      "selected": {
+        "path": "/questionSelected"
+      },
+      "messageId": {
+        "path": "/questionMessageId"
+      },
+      "visible": {
+        "path": "/hasQuestion"
+      },
+      "submit": {
+        "event": {
+          "name": "submit"
+        }
+      },
+      "cancel": {
+        "event": {
+          "name": "cancel"
+        }
+      }
+    },
+    {
+      "id": "composerDock",
+      "component": "PanelDock",
+      "placement": "composer"
+    },
+    {
+      "id": "composer",
+      "component": "Composer",
+      "value": {
+        "path": "/draft"
+      },
+      "running": {
+        "path": "/running"
+      },
+      "allowQueue": true,
+      "hasPendingSelections": {
+        "path": "/hasPendingSelections"
+      },
+      "placeholder": "输入消息…",
+      "ariaLabel": "消息输入"
+    },
+    {
+      "id": "filePreview",
+      "component": "FilePreview",
+      "preview": {
+        "path": "/filePreview"
+      },
+      "close": {
+        "event": {
+          "name": "close"
+        }
+      },
+      "download": {
+        "event": {
+          "name": "download"
+        }
+      },
+      "reveal": {
+        "event": {
+          "name": "reveal"
+        }
+      }
+    },
+    {
+      "id": "panelHost",
+      "component": "PanelHost"
+    }
+  ]
+}

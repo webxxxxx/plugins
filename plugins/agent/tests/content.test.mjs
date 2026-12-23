@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { turnFilesFromCalls } from '../package/payload/web/extensions/produced-files/index.js';
-import { createExtensionModuleRuntime } from '../package/payload/web/agent-extension-runtime.js';
-import { createExtensionHostContext } from '../package/payload/web/agent-extensions-context.js';
+import { createExtensionModuleRuntime } from '../webxui/client/extensions/extension-runtime.mjs';
+import { createExtensionHostContext } from '../webxui/client/extensions/extension-host.mjs';
 
 assert.deepEqual(
   turnFilesFromCalls([

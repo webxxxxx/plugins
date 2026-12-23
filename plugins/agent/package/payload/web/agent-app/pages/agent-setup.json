@@ -1,0 +1,136 @@
+{
+  "surfaceId": "agent-setup",
+  "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+  "dataModel": {
+    "projectsSummary": "正在加载项目…",
+    "firstProjectName": "",
+    "suggestionsEnabled": false
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "gap": 16,
+      "children": [
+        "heading",
+        "projectsCard",
+        "preferenceCard"
+      ],
+      "padding": 24
+    },
+    {
+      "id": "heading",
+      "component": "Text",
+      "text": "Agent 设置",
+      "style": {
+        "fontSize": 20,
+        "fontWeight": "bold"
+      }
+    },
+    {
+      "id": "projectsCard",
+      "component": "Card",
+      "child": "projectsBody",
+      "variant": "outlined",
+      "padding": 16
+    },
+    {
+      "id": "projectsBody",
+      "component": "Column",
+      "gap": 8,
+      "children": [
+        "projectsTitle",
+        "projectsSummary",
+        "projectActions"
+      ]
+    },
+    {
+      "id": "projectsTitle",
+      "component": "Text",
+      "text": "项目"
+    },
+    {
+      "id": "projectsSummary",
+      "component": "Text",
+      "text": {
+        "path": "/projectsSummary"
+      }
+    },
+    {
+      "id": "projectActions",
+      "component": "Row",
+      "gap": 8,
+      "children": [
+        "openProject",
+        "refresh"
+      ]
+    },
+    {
+      "id": "openProject",
+      "component": "Button",
+      "variant": "primary",
+      "action": {
+        "event": {
+          "name": "projectOpen"
+        }
+      },
+      "child": "openLabel"
+    },
+    {
+      "id": "openLabel",
+      "component": "Text",
+      "text": "打开第一个项目"
+    },
+    {
+      "id": "refresh",
+      "component": "Button",
+      "action": {
+        "event": {
+          "name": "projectsRefresh"
+        }
+      },
+      "child": "refreshLabel"
+    },
+    {
+      "id": "refreshLabel",
+      "component": "Text",
+      "text": "刷新"
+    },
+    {
+      "id": "preferenceCard",
+      "component": "Card",
+      "child": "preferenceBody",
+      "variant": "outlined",
+      "padding": 16
+    },
+    {
+      "id": "preferenceBody",
+      "component": "Column",
+      "gap": 8,
+      "children": [
+        "preferenceTitle",
+        "preferenceSwitch",
+        "preferenceHint"
+      ]
+    },
+    {
+      "id": "preferenceTitle",
+      "component": "Text",
+      "text": "偏好"
+    },
+    {
+      "id": "preferenceSwitch",
+      "component": "Switch",
+      "checked": {
+        "path": "/suggestionsEnabled"
+      },
+      "label": "显示下一步建议"
+    },
+    {
+      "id": "preferenceHint",
+      "component": "Text",
+      "text": "切换后立即保存",
+      "variant": "caption"
+    }
+  ]
+}
