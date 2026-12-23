@@ -93,12 +93,6 @@ impl AgentPlugin {
             &first_prompts,
             &store,
         ));
-        let existing_session_ids: HashSet<String> = catalog
-            .metas()
-            .into_iter()
-            .map(|meta| meta.id.to_string())
-            .collect();
-        prune_session_index_dir(data_dir, &existing_session_ids);
         store.set_meta_observer(Arc::new(CatalogObserver::new(Arc::clone(&catalog))));
         let session_index = StdMutex::new(HashMap::new());
         let cleanup_store = Arc::clone(&store);

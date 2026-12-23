@@ -4698,7 +4698,7 @@
     }
 
     #[test]
-    fn session_index_files_are_per_session_and_pruned() {
+    fn session_index_files_are_per_session() {
         let temp = tempfile::tempdir().expect("tempdir");
         let entry = SessionIndexEntry {
             index_version: SESSION_INDEX_VERSION,
@@ -4710,32 +4710,24 @@
         };
         write_session_index_entry(temp.path(), "session-a", &entry);
         write_session_index_entry(temp.path(), "session-b", &entry);
-        std::fs::write(temp.path().join("session-index.json"), "legacy").expect("legacy file");
-        assert!(temp
-            .path()
-            .join("session-index")
-            .join("session-a.json")
-            .is_file());
-        let existing = std::collections::HashSet::from(["session-a".to_string()]);
-        prune_session_index_dir(temp.path(), &existing);
-        assert!(!temp.path().join("session-index.json").exists());
-        assert!(temp
-            .path()
-            .join("session-index")
-            .join("session-a.json")
-            .is_file());
-        assert!(!temp
-            .path()
-            .join("session-index")
-            .join("session-b.json")
-            .exists());
         let loaded = load_session_index_entry(temp.path(), "session-a").expect("entry");
         assert_eq!(loaded.fingerprint, "1:1");
         assert_eq!(loaded.first_user_prompt, "首条");
+        remove_session_index_entry_file(temp.path(), "session-a");
+        assert!(!temp
+            .path()
+            .join("session-index")
+            .join("session-a.json")
+            .exists());
+        assert!(temp
+            .path()
+            .join("session-index")
+            .join("session-b.json")
+            .is_file());
     }
 
     #[test]
-    fn session_index_legacy_and_orphan_files_are_removed_on_startup() {
+    fn session_index_startup_does_not_scan_or_delete_files() {
         let temp = tempfile::tempdir().expect("tempdir");
         std::fs::write(temp.path().join("session-index.json"), "legacy").expect("legacy file");
         let entry = SessionIndexEntry {
@@ -4745,12 +4737,12 @@
         write_session_index_entry(temp.path(), "session-ghost", &entry);
         let plugin = AgentPlugin::new(Config::default(), temp.path(), None).expect("plugin");
         drop(plugin);
-        assert!(!temp.path().join("session-index.json").exists());
-        assert!(!temp
+        assert!(temp.path().join("session-index.json").is_file());
+        assert!(temp
             .path()
             .join("session-index")
             .join("session-ghost.json")
-            .exists());
+            .is_file());
     }
 
     #[test]

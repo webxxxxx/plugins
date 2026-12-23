@@ -227,6 +227,7 @@ impl AgentPlugin {
                 self.clear_project_file();
             }
             self.sync_session_policy(fork_id);
+            self.refresh_session_index(fork_id).await;
             self.emit_transcript(fork_id, usage).await;
             Ok(json!({
                 "ok": true,
@@ -377,6 +378,7 @@ impl AgentPlugin {
                 self.sync_session_policy(session_id);
                 self.emit_transcript(session_id, usage).await;
             }
+            self.refresh_session_index(session_id).await;
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
