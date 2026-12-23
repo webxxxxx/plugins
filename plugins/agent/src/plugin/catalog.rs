@@ -195,7 +195,7 @@ impl SessionCatalog {
     pub(super) fn load(
         data_dir: &Path,
         projects: &[Project],
-        session_index: &HashMap<String, SessionIndexEntry>,
+        first_prompts: &HashMap<String, String>,
         store: &JsonlSessionStore,
     ) -> Self {
         let snapshot_path = data_dir.join("session-catalog.json");
@@ -225,7 +225,7 @@ impl SessionCatalog {
         let catalog = Self::from_metas(
             &metas,
             projects,
-            session_index,
+            first_prompts,
             revision,
             snapshot_path,
             dirty_path,
@@ -239,7 +239,7 @@ impl SessionCatalog {
     fn from_metas(
         metas: &[SessionMeta],
         projects: &[Project],
-        session_index: &HashMap<String, SessionIndexEntry>,
+        first_prompts: &HashMap<String, String>,
         revision: u64,
         snapshot_path: PathBuf,
         dirty_path: PathBuf,
@@ -252,9 +252,7 @@ impl SessionCatalog {
         let mut ordered = metas.to_vec();
         ordered.sort_by_key(|meta| std::cmp::Reverse(meta.id.get()));
         for meta in ordered {
-            let prompt = session_index
-                .get(&meta.id.to_string())
-                .map(|entry| entry.first_user_prompt.clone());
+            let prompt = first_prompts.get(&meta.id.to_string()).cloned();
             inner.insert_entry(meta, prompt);
         }
         Self {

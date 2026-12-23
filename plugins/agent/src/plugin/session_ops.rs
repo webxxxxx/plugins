@@ -64,14 +64,7 @@ impl AgentPlugin {
             self.save_session_overrides()?;
             self.cleanup_session_attachments(id, &deleted_attachments);
             self.cleanup_session_context(id);
-            {
-                let mut index = self
-                    .session_index
-                    .lock()
-                    .expect("session index lock poisoned");
-                index.remove(&id.to_string());
-            }
-            self.save_session_index();
+            self.remove_session_index_entry(id);
             if is_active {
                 {
                     let mut state = self.state.lock().await;
@@ -438,16 +431,11 @@ impl AgentPlugin {
                 .expect("session override lock poisoned")
                 .clone();
             let mut entries: HashMap<SessionId, SessionIndexEntry> = HashMap::new();
-            let mut index_changed = false;
             for meta in &metas {
-                let (entry, changed) = self.session_index_entry(meta).await;
-                index_changed |= changed;
+                let (entry, _changed) = self.session_index_entry(meta).await;
                 entries.insert(meta.id, entry);
             }
             let child_ids = hidden_child_session_ids(&metas, &entries);
-            if index_changed {
-                self.save_session_index();
-            }
             let mut results = Vec::new();
             for meta in metas {
                 if child_ids.contains(&meta.id) {
