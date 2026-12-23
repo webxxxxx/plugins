@@ -30,12 +30,6 @@ struct Preferences {
     locations: BTreeMap<String, TrackerLocation>,
     #[serde(default)]
     backends: BTreeMap<String, String>,
-    /// 最近一次保存的 Tracker 位置；当前工作区没有显式覆盖时使用。
-    #[serde(default)]
-    last_location: Option<TrackerLocation>,
-    /// 最近一次保存的后端；当前工作区没有显式覆盖时使用。
-    #[serde(default)]
-    last_backend: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -123,14 +117,10 @@ pub fn set(
         match location {
             Some(location) => {
                 let location = validate_location(&location)?;
-                preferences.locations.insert(key.clone(), location.clone());
-                preferences.last_location = Some(location);
+                preferences.locations.insert(key.clone(), location);
             }
             None => {
-                let removed = preferences.locations.remove(&key);
-                if removed.is_some() && preferences.last_location == removed {
-                    preferences.last_location = preferences.locations.values().next_back().cloned();
-                }
+                preferences.locations.remove(&key);
             }
         }
     }
@@ -138,14 +128,10 @@ pub fn set(
         match backend {
             Some(backend) => {
                 let backend = validate_backend(&backend)?;
-                preferences.backends.insert(key.clone(), backend.clone());
-                preferences.last_backend = Some(backend);
+                preferences.backends.insert(key.clone(), backend);
             }
             None => {
-                let removed = preferences.backends.remove(&key);
-                if removed.is_some() && preferences.last_backend == removed {
-                    preferences.last_backend = preferences.backends.values().next_back().cloned();
-                }
+                preferences.backends.remove(&key);
             }
         }
     }
@@ -161,16 +147,8 @@ pub fn get(data_dir: Option<&Path>, workspace_key: &str) -> Result<WorkspacePref
     let key = normalize_workspace_key(workspace_key)?;
     let preferences = load(&dir)?;
     Ok(WorkspacePreferences {
-        location: preferences
-            .locations
-            .get(&key)
-            .cloned()
-            .or_else(|| preferences.last_location.clone()),
-        backend: preferences
-            .backends
-            .get(&key)
-            .cloned()
-            .or_else(|| preferences.last_backend.clone()),
+        location: preferences.locations.get(&key).cloned(),
+        backend: preferences.backends.get(&key).cloned(),
     })
 }
 
@@ -190,13 +168,6 @@ fn load(dir: &Path) -> Result<Preferences, String> {
             for (key, value) in backends {
                 let normalized = normalize_workspace_key(&key).unwrap_or(key);
                 preferences.backends.insert(normalized, value);
-            }
-            // 兼容旧 preferences.json（没有 lastLocation/lastBackend）：取最后保存的条目作为回退。
-            if preferences.last_location.is_none() {
-                preferences.last_location = preferences.locations.values().next_back().cloned();
-            }
-            if preferences.last_backend.is_none() {
-                preferences.last_backend = preferences.backends.values().next_back().cloned();
             }
             Ok(preferences)
         }
@@ -265,12 +236,12 @@ mod tests {
         assert_eq!(saved.backend.as_deref(), Some("github-issues"));
         let loaded = get(Some(&dir.0), key).expect("reload");
         assert_eq!(loaded, saved);
-        // 没有显式覆盖的其它工作区回退到最近保存的位置与后端，避免切换项目后数据“消失”。
+        // 没有显式覆盖的其它工作区跟随自身工作区，不继承其它项目的 tracker 位置与后端。
         assert_eq!(
             get(Some(&dir.0), "D:\\work\\other").expect("other"),
             WorkspacePreferences {
-                location: Some(location.clone()),
-                backend: Some("github-issues".into())
+                location: None,
+                backend: None
             }
         );
         let cleared = set(Some(&dir.0), key, Some(None), Some(None)).expect("clear");
