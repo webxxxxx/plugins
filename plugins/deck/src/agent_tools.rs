@@ -36,7 +36,7 @@ const HOWTO: &str = "写票前先调 deck_context 确认工作区与后端。建
 const LOCAL_HOWTO_SUFFIX: &str = "本地 Markdown 建票契约：每个 effort 一个目录（嵌套时写相对路径，如 pdf-edit/zh-font-edit）；规格在 .scratch/<effort>/spec.md，地图在 .scratch/<effort>/map.md，实施票/地图子票/普通票在 .scratch/<effort>/issues/<NN>-<slug>.md。规格的规范引用是 <effort>/spec（也接受 spec.md 路径、<目录 basename>/spec 旧写法，以及带 effort/feature 的 00）。建票一律走 deck_issue_create：kind=spec/map 建顶层容器，kind=spec-ticket 必须带 parentKey 指向规格，kind=map-ticket 必须带 parentKey 与 label，kind=bug/issue 建普通票；编号、frontmatter 与 part_of 由工具写入并归一化为规范 key，不要手写 .scratch 下的票文件。补边用 deck_map_link；改票/认领/关票用 deck_issue_patch；规格下没有实施票或实施票未全部关闭时不能关闭，关规格必须在同一次调用里带 comment。本地 Markdown 的目录归属是父子关系的事实来源，手写票也会归到所在 effort 的规格/地图，但推荐始终用 deck 工具建票。";
 
 fn howto_for(backend_id: &str) -> String {
-    if matches!(backend_id, "local-markdown" | "local-git") {
+    if backend_id == "local-markdown" {
         format!("{HOWTO}{LOCAL_HOWTO_SUFFIX}")
     } else {
         HOWTO.to_string()

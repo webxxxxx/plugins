@@ -1045,9 +1045,7 @@ mod tests {
             assert!(!page.has_more);
             let requests = shared.requests();
             assert!(
-                requests[0]
-                    .url
-                    .contains(&format!("state={expected_state}")),
+                requests[0].url.contains(&format!("state={expected_state}")),
                 "{}",
                 requests[0].url
             );

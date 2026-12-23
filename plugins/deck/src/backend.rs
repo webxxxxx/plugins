@@ -176,9 +176,6 @@ impl BackendRegistry {
             .register("local-markdown", crate::local_markdown::open)
             .expect("内置 local-markdown 后端 id 唯一");
         registry
-            .register("local-git", crate::local_git::open)
-            .expect("内置 local-git 后端 id 唯一");
-        registry
             .register("github-issues", crate::hosted_issues::open_github)
             .expect("内置 github-issues 后端 id 唯一");
         registry

@@ -7,8 +7,8 @@ mod backend;
 mod browse;
 mod config;
 mod domain;
+mod git;
 mod hosted_issues;
-mod local_git;
 mod local_markdown;
 mod markdown;
 mod markdown_write;
@@ -243,7 +243,6 @@ impl Deck {
             .map(|id| {
                 let label = match id.as_str() {
                     "local-markdown" => "本地 Markdown",
-                    "local-git" => "本地 Git",
                     "github-issues" => "GitHub Issues",
                     "gitlab-issues" => "GitLab Issues",
                     "gitee-issues" => "Gitee Issues",
@@ -613,8 +612,7 @@ mod tests {
                 "local-markdown",
                 "gitee-issues",
                 "github-issues",
-                "gitlab-issues",
-                "local-git"
+                "gitlab-issues"
             ]
         );
         let directories = call_json(
@@ -1062,11 +1060,11 @@ mod tests {
                     "trackerRoot": ".scratch",
                     "label": "D:/work/other/.scratch"
                 },
-                "backend": "local-git"
+                "backend": "github-issues"
             }),
         );
         assert_eq!(saved["location"]["workspace"], "D:/work/other");
-        assert_eq!(saved["backend"], "local-git");
+        assert_eq!(saved["backend"], "github-issues");
         let mut second_client = Deck::new(Config::default()).with_paths(None, Some(&data_dir));
         let loaded = call_json(
             &mut second_client,
@@ -1074,7 +1072,7 @@ mod tests {
             &json!({"workspace": "D:\\work\\proj"}),
         );
         assert_eq!(loaded["location"]["trackerRoot"], ".scratch");
-        assert_eq!(loaded["backend"], "local-git");
+        assert_eq!(loaded["backend"], "github-issues");
         assert!(matches!(
             second_client.call(
                 PREFERENCES_SET,
@@ -1107,7 +1105,12 @@ mod tests {
         let auto = Config::parse(r#"{"backend":"auto"}"#, &path).expect("slug accepted");
         let error = validate_backend_config(&auto).expect_err("auto rejected");
         assert!(error.contains("未知 deck 后端"), "{error}");
-        for backend in ["local-markdown", "local-git"] {
+        for backend in [
+            "local-markdown",
+            "github-issues",
+            "gitlab-issues",
+            "gitee-issues",
+        ] {
             let config = Config::parse(&format!(r#"{{"backend":"{backend}"}}"#), &path)
                 .expect("known backend");
             validate_backend_config(&config).expect("registered backend allowed");

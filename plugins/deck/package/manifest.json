@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "deck",
   "name": "任务面板",
-  "version": "0.2.24",
-  "desc": "本地 Markdown / 本地 Git / GitHub / GitLab / Gitee Issues 统一 tracker 后端：本地继续读写工作区 Markdown；远端只做托管 Issues，用统一标签与正文约定承载 effort、地图/规格、父子与阻塞关系",
+  "version": "0.2.25",
+  "desc": "本地 Markdown / GitHub / GitLab / Gitee Issues 统一 tracker 后端：本地继续读写工作区 Markdown；远端只做托管 Issues，用统一标签与正文约定承载 effort、地图/规格、父子与阻塞关系",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -42,7 +42,7 @@
     {
       "name": "snapshot",
       "effect": "read",
-      "desc": "读取当前 tracker 的快照：efforts（map/spec/issues）、阻塞引用、评论数、能力/只读状态；本地后端返回完整快照，托管 Issues 后端支持 page 按页读取（每页 50 条，返回 pagination）；local-git 另带本地 git 上下文，托管 Issues 后端按统一标签 + 正文约定读取远端 issue",
+      "desc": "读取当前 tracker 的快照：efforts（map/spec/issues）、阻塞引用、评论数、能力/只读状态；本地后端返回完整快照，托管 Issues 后端支持 page 按页读取（每页 50 条，返回 pagination），并按统一标签 + 正文约定读取远端 issue",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -59,7 +59,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           }
         },
         "additionalProperties": false
@@ -73,7 +73,6 @@
           "writable": { "type": "boolean" },
           "capabilities": { "type": "object" },
           "efforts": { "type": "array", "items": { "type": "object" } },
-          "git": { "type": "object" },
           "warnings": { "type": "array", "items": { "type": "string" } }
         },
         "required": [
@@ -101,7 +100,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "trackerRoot": {
             "type": "string",
@@ -156,7 +155,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "effort": {
             "type": "string",
@@ -200,7 +199,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",
@@ -376,7 +375,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",
@@ -555,7 +554,7 @@
     {
       "name": "list_backends",
       "effect": "read",
-      "desc": "列出可切换的 Deck 后端适配器（本地 Markdown、本地 Git、GitHub/GitLab/Gitee Issues 等已注册后端）",
+      "desc": "列出可切换的 Deck 后端适配器（本地 Markdown、GitHub/GitLab/Gitee Issues 等已注册后端）",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -598,7 +597,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "effort": {
             "type": "string",
@@ -642,7 +641,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",

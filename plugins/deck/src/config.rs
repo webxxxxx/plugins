@@ -235,11 +235,11 @@ mod tests {
     #[test]
     fn parses_backend_workspace_and_read_only() {
         let config = Config::parse(
-            r#"{"backend":"local-git","workspace":"D:/work/a","tracker_root":".scratch","read_only":true}"#,
+            r#"{"backend":"github-issues","workspace":"D:/work/a","tracker_root":".scratch","read_only":true}"#,
             Path::new("config.json"),
         )
         .expect("config");
-        assert_eq!(config.backend, "local-git");
+        assert_eq!(config.backend, "github-issues");
         assert_eq!(config.workspace.as_deref(), Some(Path::new("D:/work/a")));
         assert_eq!(config.tracker_root.as_deref(), Some(Path::new(".scratch")));
         assert!(config.read_only);

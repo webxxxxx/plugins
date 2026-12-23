@@ -714,8 +714,6 @@ export function summaryLine(snapshot) {
   const parts = [];
   parts.push(`后端 ${snapshot.backend ?? '未知'}`);
   parts.push(`tracker ${snapshot.trackerRoot ?? '.'}`);
-  if (snapshot.git?.branch) parts.push(`分支 ${snapshot.git.branch}`);
-  if (snapshot.git?.worktrees?.length) parts.push(`worktree ${snapshot.git.worktrees.length}`);
   return parts.join(' · ');
 }
 
