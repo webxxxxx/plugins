@@ -1099,6 +1099,14 @@ function createPanel() {
     openTarget(item?.open, item?.path);
   }
 
+  function openContainerDetail(doc) {
+    if (!isLocalBackend(state.snapshot?.backend) && String(doc?.path ?? '').startsWith('#')) {
+      void selectIssue(doc.path);
+      return;
+    }
+    openTarget(doc?.open, doc?.path);
+  }
+
   function promptMap(mode) {
     if (!state.activeEffort || !state.mapView) return;
     const kind =
@@ -1506,16 +1514,12 @@ function createPanel() {
     }
     if (view.map?.open?.url || view.map?.open?.path || view.map?.path) {
       actions.append(
-        actionButton('查看地图详情', () =>
-          openTarget(view.map.open, view.map.path),
-        ),
+        actionButton('查看地图详情', () => openContainerDetail(view.map)),
       );
     }
     if (view.spec?.open?.url || view.spec?.open?.path || view.spec?.path) {
       actions.append(
-        actionButton('查看规格正文', () =>
-          openTarget(view.spec.open, view.spec.path),
-        ),
+        actionButton('查看规格正文', () => openContainerDetail(view.spec)),
       );
     }
     if (actions.childElementCount) head.append(actions);
@@ -2036,7 +2040,8 @@ function createPanel() {
     );
     head.append(titleBox);
     const actions = el('div', 'deck-actions');
-    if (detail.isOpen !== false) {
+    const containerDetail = detail.issueType === 'map' || detail.issueType === 'spec';
+    if (detail.isOpen !== false && !containerDetail) {
       const actionMeta = issueActionMeta(detail);
       const mainAction = iconActionButton(
         actionMeta.label,
