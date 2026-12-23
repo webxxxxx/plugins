@@ -449,13 +449,40 @@
           "type": "string"
         }
       },
+      "events": [
+        "settingsOpen"
+      ],
       "platforms": [
         "web"
       ],
       "implementation": {
         "web": "AgentHeader"
       }
+    },
+    "SettingsPanel": {
+      "props": {
+        "open": {
+          "type": "boolean"
+        },
+        "settings": {
+          "type": "json"
+        }
+      },
+      "events": [
+        "settingsClose",
+        "settingsRefresh",
+        "settingsSetPreference",
+        "settingsPresetSave",
+        "settingsPresetActivate",
+        "settingsPresetDelete"
+      ],
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "SettingsPanel"
+      }
     }
   },
-  "hash": "6c5475f0"
+  "hash": "c053024a"
 }

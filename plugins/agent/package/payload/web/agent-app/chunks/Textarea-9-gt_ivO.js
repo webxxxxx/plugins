@@ -1,0 +1,1 @@
+import{at as e,n as t,ot as n,r,t as i}from"./client-DT_qaEOG.js";import{t as a}from"./TextField-DSTIQMPZ.js";var o=new Set([`$$slots`,`$$events`,`$$legacy`,`value`,`rows`]);function s(s,c){n(c,!0);let l=i(c,`value`,15,``),u=i(c,`rows`,3,3),d=t(c,o);a(s,r(()=>d,{multiline:!0,get rows(){return u()},get value(){return l()},set value(e){l(e)}})),e()}export{s as t};

@@ -1,0 +1,1 @@
+import{it as e}from"./client-DT_qaEOG.js";var t=Symbol.for(`webxui.design-mode`);function n(){return e(t)}export{n as t};

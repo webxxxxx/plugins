@@ -19,7 +19,7 @@
       "id": "main",
       "component": "Column",
       "gap": 12,
-      "children": ["header", "transcript", "approvals", "composer"]
+      "children": ["header", "transcript", "approvals", "composer", "settings"]
     },
     {
       "id": "header",
@@ -46,6 +46,12 @@
       "placeholder": "输入消息…",
       "running": { "path": "/vm/running" },
       "ariaLabel": "消息输入"
+    },
+    {
+      "id": "settings",
+      "component": "SettingsPanel",
+      "open": { "path": "/vm/settingsOpen" },
+      "settings": { "path": "/vm/settings" }
     }
   ]
 }

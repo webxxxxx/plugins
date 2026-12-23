@@ -1,0 +1,118 @@
+<script lang="ts">
+  import SettingsPresets from "./SettingsPresets.svelte";
+
+  let {
+    open = false,
+    settings = {},
+    actions = {},
+  }: {
+    open?: boolean;
+    settings?: Record<string, unknown>;
+    actions?: {
+      settingsClose?: (payload?: Record<string, unknown>) => void;
+      settingsRefresh?: (payload?: Record<string, unknown>) => void;
+      settingsSetPreference?: (payload: Record<string, unknown>) => void;
+      settingsPresetSave?: (payload: Record<string, unknown>) => void;
+      settingsPresetActivate?: (payload: Record<string, unknown>) => void;
+      settingsPresetDelete?: (payload: Record<string, unknown>) => void;
+    };
+  } = $props();
+  let tab = $state("general");
+  const preferences = $derived(
+    settings.preferences !== null && typeof settings.preferences === "object"
+      ? (settings.preferences as Record<string, unknown>)
+      : {},
+  );
+  const suggestionsEnabled = $derived(preferences.suggestionsEnabled !== false);
+</script>
+
+{#if open}
+  <div class="agent-settings-overlay">
+    <div class="agent-settings-dialog" role="dialog" aria-modal="true" aria-label="设置">
+      <header class="agent-settings-header">
+        <h2>设置</h2>
+        <div class="agent-settings-header-actions">
+          <button type="button" onclick={() => actions.settingsRefresh?.({})}>刷新</button>
+          <button type="button" aria-label="关闭设置" onclick={() => actions.settingsClose?.({})}>关闭</button>
+        </div>
+      </header>
+      <div class="agent-settings-body">
+        <nav aria-label="设置导航">
+          <button
+            type="button"
+            class:is-active={tab === "general"}
+            aria-current={tab === "general" ? "page" : undefined}
+            onclick={() => (tab = "general")}
+          >通用</button>
+          <button
+            type="button"
+            class:is-active={tab === "presets"}
+            aria-current={tab === "presets" ? "page" : undefined}
+            onclick={() => (tab = "presets")}
+          >Agent 预设</button>
+        </nav>
+        <div class="agent-settings-content">
+          {#if settings.error}
+            <p class="agent-settings-error" role="alert">{String(settings.error)}</p>
+          {:else if settings.loading}
+            <p class="agent-settings-loading">正在读取设置…</p>
+          {:else if tab === "general"}
+            <div class="agent-settings-card">
+              <h3>下一步建议胶囊</h3>
+              <p>在输入框上方显示下一步建议；关闭只隐藏界面，工具仍正常注册与调用。</p>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={suggestionsEnabled}
+                aria-label="下一步建议胶囊"
+                onclick={() =>
+                  actions.settingsSetPreference?.({ suggestionsEnabled: !suggestionsEnabled })}
+              >{suggestionsEnabled ? "开启" : "关闭"}</button>
+            </div>
+          {:else}
+            <SettingsPresets
+              data={settings.presets ?? null}
+              actions={{
+                presetSave: actions.settingsPresetSave,
+                presetActivate: actions.settingsPresetActivate,
+                presetDelete: actions.settingsPresetDelete,
+              }}
+            />
+          {/if}
+        </div>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .agent-settings-overlay { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.35); }
+  .agent-settings-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; border-radius: 10px; background: var(--wx-color-surface, #fff); box-shadow: 0 18px 48px rgba(15, 23, 42, 0.25); }
+  .agent-settings-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
+  .agent-settings-header h2 { margin: 0; font-size: 16px; }
+  .agent-settings-header-actions { display: flex; gap: 8px; }
+  .agent-settings-body { display: flex; gap: 16px; padding: 16px; }
+  .agent-settings-body nav { display: flex; flex-direction: column; gap: 4px; min-width: 120px; }
+  .agent-settings-body nav button { text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+  .agent-settings-body nav button.is-active { background: var(--wx-color-surface-2, #f1f5f9); font-weight: 600; }
+  .agent-settings-content { flex: 1; min-width: 0; }
+  .agent-settings-card { border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 8px; padding: 12px; }
+  .agent-settings-card h3 { margin: 0 0 6px; font-size: 14px; }
+  .agent-settings-card p { margin: 4px 0; font-size: 13px; color: var(--wx-color-muted, #64748b); }
+  .agent-settings-error { color: #b91c1c; }
+  :global(.agent-settings-head) { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  :global(.agent-settings-head h3) { margin: 0 0 4px; font-size: 14px; }
+  :global(.agent-settings-head p) { margin: 0 0 12px; font-size: 13px; color: var(--wx-color-muted, #64748b); }
+  :global(.agent-settings-list) { display: flex; flex-direction: column; gap: 8px; }
+  :global(.agent-settings-card.is-active) { border-color: #2563eb; }
+  :global(.agent-settings-card h4) { margin: 0 0 4px; font-size: 14px; }
+  :global(.agent-settings-card code) { font-size: 12px; color: var(--wx-color-muted, #64748b); }
+  :global(.agent-settings-meta) { font-size: 12px; color: var(--wx-color-muted, #64748b); }
+  :global(.agent-settings-actions) { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  :global(.agent-settings-form) { display: flex; flex-direction: column; gap: 8px; }
+  :global(.agent-settings-form h3) { margin: 0; font-size: 14px; }
+  :global(.agent-settings-form label) { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  :global(.agent-settings-form input), :global(.agent-settings-form textarea), :global(.agent-settings-form select) { padding: 6px 8px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; background: var(--wx-color-surface, #fff); }
+  :global(.agent-settings-form textarea) { min-height: 72px; }
+  :global(.agent-settings-form-actions) { display: flex; gap: 8px; }
+</style>

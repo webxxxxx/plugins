@@ -281,6 +281,95 @@ test("审批、取消、会话切换/新建与错误路径走语义 intent", asy
   await controller.dispose();
 });
 
+test("settings：读取预设/偏好，保存偏好与预设增改切换删除", async () => {
+  let preferences = { suggestionsEnabled: true };
+  let presetData = {
+    ok: true,
+    active: "standard",
+    presets: [
+      { id: "standard", name: "标准", description: "默认", builtin: true, active: true },
+      { id: "custom", name: "自定义", description: "旧说明", builtin: false, active: false },
+    ],
+    defaults: { approval_timeout_secs: 60 },
+  };
+  const effects = createEffects(initialState, {
+    presets_list: () => structuredClone(presetData),
+    preferences_get: () => structuredClone(preferences),
+    preferences_set: (input) => {
+      preferences = { suggestionsEnabled: input.suggestionsEnabled };
+      return structuredClone(preferences);
+    },
+    preset_save: (input) => {
+      const existing = presetData.presets.find((preset) => preset.id === input.id);
+      if (existing === undefined) {
+        presetData.presets.push({ ...input, id: "new-preset", builtin: false, active: false });
+      } else {
+        Object.assign(existing, input);
+      }
+      return { ok: true };
+    },
+    preset_activate: (input) => {
+      presetData = {
+        ...presetData,
+        active: input.id,
+        presets: presetData.presets.map((preset) => ({
+          ...preset,
+          active: preset.id === input.id,
+        })),
+      };
+      return { ok: true, active: input.id };
+    },
+    preset_delete: (input) => {
+      presetData.presets = presetData.presets.filter((preset) => preset.id !== input.id);
+      return { ok: true };
+    },
+  });
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  await controller.handle("settingsOpen", {});
+  assert.equal(viewModel.values.settingsOpen, true);
+  assert.equal(viewModel.values.settings.loaded, true);
+  assert.equal(viewModel.values.settings.presets.active, "standard");
+  assert.deepEqual(viewModel.values.settings.preferences, { suggestionsEnabled: true });
+  await controller.handle("settingsSetPreference", { suggestionsEnabled: false });
+  assert.equal(effects.calls.at(-1).capability, "preferences_set");
+  assert.deepEqual(viewModel.values.settings.preferences, { suggestionsEnabled: false });
+  await controller.handle("settingsPresetSave", {
+    name: "新预设",
+    description: "说明",
+    auto_approve: false,
+    tool_groups: [],
+  });
+  const saved = effects.calls.filter((call) => call.capability === "preset_save").at(-1);
+  assert.deepEqual(saved.input, {
+    name: "新预设",
+    description: "说明",
+    auto_approve: false,
+    tool_groups: [],
+  });
+  assert.equal(viewModel.values.settings.presets.presets.length, 3);
+  await controller.handle("settingsPresetActivate", { id: "new-preset" });
+  assert.equal(viewModel.values.settings.presets.active, "new-preset");
+  await controller.handle("settingsPresetDelete", { id: "custom" });
+  assert.equal(viewModel.values.settings.presets.presets.length, 2);
+  assert.equal(
+    effects.calls
+      .filter((call) => call.capability === "preset_save")
+      .every((call) => call.input.id === undefined),
+    true,
+  );
+  await controller.handle("settingsClose", {});
+  assert.equal(viewModel.values.settingsOpen, false);
+  await controller.dispose();
+});
+
 test("pluginUI transport：request 解析 structuredContent/text，subscribe 映射 SSE 并释放", async () => {
   const calls = [];
   let subscribed = null;

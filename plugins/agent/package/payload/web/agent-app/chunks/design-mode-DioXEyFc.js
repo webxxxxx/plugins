@@ -1,1 +1,0 @@
-import{rt as e}from"./client-B96X7rwA.js";var t=Symbol.for(`webxui.design-mode`);function n(){return e(t)}export{n as t};

@@ -84,6 +84,15 @@ export async function createChatController(context) {
   let model = "";
   let error = "";
   let pendingApprovals = [];
+  let settingsOpen = false;
+  let settings = {
+    loaded: false,
+    loading: false,
+    error: "",
+    preferences: null,
+    presets: null,
+  };
+  let settingsVersion = 0;
   let disposed = false;
   let subscription = null;
 
@@ -99,6 +108,8 @@ export async function createChatController(context) {
     write("/model", model);
     write("/error", error);
     write("/pendingApprovals", pendingApprovals);
+    write("/settingsOpen", settingsOpen);
+    write("/settings", settings);
   };
 
   function fail(cause) {
@@ -106,6 +117,38 @@ export async function createChatController(context) {
     error = message;
     publish();
     return message;
+  }
+
+  function settingsFail(cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    settings = { ...settings, loading: false, error: message };
+    publish();
+    return message;
+  }
+
+  async function loadSettings() {
+    const version = ++settingsVersion;
+    settings = { ...settings, loading: true, error: "" };
+    publish();
+    try {
+      const [presets, preferences] = await Promise.all([
+        invoke("presets_list", {}),
+        invoke("preferences_get", {}),
+      ]);
+      if (disposed || version !== settingsVersion) return "";
+      settings = {
+        loaded: true,
+        loading: false,
+        error: "",
+        preferences,
+        presets,
+      };
+      publish();
+      return "";
+    } catch (cause) {
+      if (disposed || version !== settingsVersion) return "";
+      return settingsFail(cause);
+    }
   }
 
   async function invoke(name, input) {
@@ -426,12 +469,85 @@ export async function createChatController(context) {
         await refresh();
         return { accepted: true };
       }
+      if (intent === "settings.open" || intent === "settingsOpen") {
+        settingsOpen = true;
+        publish();
+        const message = await loadSettings();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.close" || intent === "settingsClose") {
+        settingsOpen = false;
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "settings.refresh" || intent === "settingsRefresh") {
+        const message = await loadSettings();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.setPreference" || intent === "settingsSetPreference") {
+        const enabled = payload?.suggestionsEnabled;
+        if (typeof enabled !== "boolean") {
+          return { accepted: false, error: settingsFail("suggestionsEnabled 必须是布尔值") };
+        }
+        const preferences = await invoke("preferences_set", { suggestionsEnabled: enabled });
+        settings = {
+          ...settings,
+          preferences:
+            preferences !== null && typeof preferences === "object"
+              ? preferences
+              : { suggestionsEnabled: enabled },
+          error: "",
+        };
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "settings.presetSave" || intent === "settingsPresetSave") {
+        const input = {};
+        for (const key of [
+          "id",
+          "name",
+          "description",
+          "system_prompt",
+          "skills_root",
+          "auto_approve",
+          "approval_timeout_secs",
+          "tool_groups",
+          "host_tools",
+          "resident_host_tools",
+        ]) {
+          if (payload !== null && typeof payload === "object" && key in payload) {
+            input[key] = payload[key];
+          }
+        }
+        if (typeof input.name !== "string" || input.name.trim() === "") {
+          return { accepted: false, error: settingsFail("缺少预设名称") };
+        }
+        await invoke("preset_save", input);
+        const message = await loadSettings();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.presetActivate" || intent === "settingsPresetActivate") {
+        const id = textOf(payload?.id);
+        if (id === "") return { accepted: false, error: settingsFail("缺少预设 id") };
+        await invoke("preset_activate", { id });
+        await refresh();
+        const message = await loadSettings();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.presetDelete" || intent === "settingsPresetDelete") {
+        const id = textOf(payload?.id);
+        if (id === "") return { accepted: false, error: settingsFail("缺少预设 id") };
+        await invoke("preset_delete", { id });
+        const message = await loadSettings();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
       if (["quote", "complete", "change", "attach", "attachError", "removeAttachment", "cancelUpload", "retryUpload"].includes(intent)) {
         return { accepted: true };
       }
       return { accepted: false, reason: "unknown-intent" };
     } catch (cause) {
-      return { accepted: false, error: fail(cause) };
+      const message = intent.startsWith("settings") ? settingsFail(cause) : fail(cause);
+      return { accepted: false, error: message };
     }
   }
 

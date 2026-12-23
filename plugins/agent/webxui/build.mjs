@@ -70,8 +70,25 @@ const catalog = defineCatalog({
         workspace: { type: "string" },
         sessionId: { type: "string" },
       },
+      events: ["settingsOpen"],
       platforms: ["web"],
       implementation: { web: "AgentHeader" },
+    },
+    SettingsPanel: {
+      props: {
+        open: { type: "boolean" },
+        settings: { type: "json" },
+      },
+      events: [
+        "settingsClose",
+        "settingsRefresh",
+        "settingsSetPreference",
+        "settingsPresetSave",
+        "settingsPresetActivate",
+        "settingsPresetDelete",
+      ],
+      platforms: ["web"],
+      implementation: { web: "SettingsPanel" },
     },
   },
 });
@@ -88,6 +105,7 @@ const inputs = {
   "component-ApprovalList": "plugins/agent/webxui/client/ApprovalList.svelte",
   "component-AgentSidebar": "plugins/agent/webxui/client/AgentSidebar.svelte",
   "component-AgentHeader": "plugins/agent/webxui/client/AgentHeader.svelte",
+  "component-SettingsPanel": "plugins/agent/webxui/client/SettingsPanel.svelte",
 };
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
@@ -182,6 +200,7 @@ const buildManifest = {
       ApprovalList: moduleOf("component-ApprovalList"),
       AgentSidebar: moduleOf("component-AgentSidebar"),
       AgentHeader: moduleOf("component-AgentHeader"),
+      SettingsPanel: moduleOf("component-SettingsPanel"),
     },
   },
   pages: { chat: { document: documentRelative } },

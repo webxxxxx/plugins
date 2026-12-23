@@ -59,7 +59,14 @@
           "sessionUnarchive",
           "sessionFork",
           "sessionDelete",
-          "stateRefresh"
+          "stateRefresh",
+          "settingsOpen",
+          "settingsClose",
+          "settingsRefresh",
+          "settingsSetPreference",
+          "settingsPresetSave",
+          "settingsPresetActivate",
+          "settingsPresetDelete"
         ]
       }
     ],
@@ -114,6 +121,12 @@
             },
             "ready": {
               "type": "boolean"
+            },
+            "settingsOpen": {
+              "type": "boolean"
+            },
+            "settings": {
+              "type": "object"
             }
           }
         },
@@ -280,6 +293,107 @@
           },
           "stateRefresh": {
             "description": "重新读取状态"
+          },
+          "settingsOpen": {
+            "description": "打开设置并读取设置数据"
+          },
+          "settingsClose": {
+            "description": "关闭设置"
+          },
+          "settingsRefresh": {
+            "description": "重新读取设置数据"
+          },
+          "settingsSetPreference": {
+            "description": "保存界面偏好",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "suggestionsEnabled": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "settingsPresetSave": {
+            "description": "新建或更新 Agent 预设",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "system_prompt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "skills_root": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "auto_approve": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "approval_timeout_secs": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "tool_groups": {
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "host_tools": {
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "resident_host_tools": {
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "settingsPresetActivate": {
+            "description": "激活 Agent 预设",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "settingsPresetDelete": {
+            "description": "删除 Agent 预设",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "resources": {
@@ -351,6 +465,17 @@
             "module": "plugins/agent/webxui/client/AgentHeader.svelte"
           }
         }
+      },
+      "SettingsPanel": {
+        "description": "Agent 设置面板",
+        "platforms": [
+          "web"
+        ],
+        "implementations": {
+          "web": {
+            "module": "plugins/agent/webxui/client/SettingsPanel.svelte"
+          }
+        }
       }
     },
     "capabilities": {
@@ -410,6 +535,30 @@
         "kind": "request",
         "version": "1.0.0"
       },
+      "presets_list": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "preset_save": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "preset_activate": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "preset_delete": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "preferences_get": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "preferences_set": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
       "agent.events": {
         "kind": "stream",
         "version": "1.0.0"
@@ -452,7 +601,13 @@
       "AgentHeader": {
         "entry": "component-AgentHeader.js",
         "css": [
-          "assets/component-AgentHeader-UdWXrM7a.css"
+          "assets/component-AgentHeader-B4GN3bx-.css"
+        ]
+      },
+      "SettingsPanel": {
+        "entry": "component-SettingsPanel.js",
+        "css": [
+          "assets/component-SettingsPanel-fo0s-nNj.css"
         ]
       }
     }

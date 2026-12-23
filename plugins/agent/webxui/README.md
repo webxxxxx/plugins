@@ -14,6 +14,7 @@
 - `client/AgentSidebar.svelte`：会话侧栏含本地会话搜索/空态、置顶、重命名、归档/恢复、分支、二次确认删除；项目与会话列表来自 viewModel。
 - `client/host.ts`：启动时经 `slash_suggestions` capability 预取斜杠命令/技能，并注册 Conversation Kit 补全 provider（`/` 与 `/skill:`）。
 - `client/ApprovalList.svelte`：审批卡片（批准/本会话始终允许/拒绝，显示 tool_name/arguments/permission/requires_write）。
+- `client/SettingsPanel.svelte` + `client/SettingsPresets.svelte`：设置面板已迁移通用界面偏好（下一步建议胶囊）与 Agent 预设管理（新建、编辑、激活、删除），经 controller intent 调用 `presets_list` / `preset_save` / `preset_activate` / `preset_delete` / `preferences_get` / `preferences_set`。
 - `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。
 - `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（4 项）。
 - 跨仓测试（webxui 仓）：
@@ -23,7 +24,7 @@
 - `sync-conversation-kit.mjs`：从 `WEBXUI_ROOT/src/kit/conversation` 同步 vendored 快照；`node plugins/agent/webxui/sync-conversation-kit.mjs --check` 作为一致性门。
 
 未迁移功能清单（后续票 [#110](https://github.com/webxxxxx/plugins/issues/110)）：
-- 设置页（模型/预设/Agent 预设、MCP、项目分配、工具组、主题切换）；
+- 设置页剩余部分（模型/预设选择器、MCP 管理、扩展管理、项目分配、工具组、主题切换）；
 - 项目治理（项目创建/重命名/删除/定位、项目树、工作区选择）；
 - 会话高级操作（子会话 tab、历史轮次导航；搜索/归档/置顶/重命名/分支已迁移）；
 - 输入增强（附件缩略图与大图查看、模式/预设选择器、跨轮队列；斜杠命令/技能补全已迁移）；
