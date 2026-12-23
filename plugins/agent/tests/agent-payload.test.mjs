@@ -36,6 +36,8 @@ assert.ok(totalBytes <= 700 * 1024, `payload 体积超出预算：${totalBytes}`
 
 assert.ok(names.includes('host.js'));
 assert.ok(names.includes('capabilities.json'));
+assert.ok(names.includes('manifest.json'), '缺少 Agent UI Pack manifest');
+assert.ok(names.includes('entry.ts'), '缺少 Agent UI Pack entry');
 for (const page of ['agent-chat.json', 'agent-setup.json']) {
   assert.ok(names.includes(page), `缺少页面快照：${page}`);
 }

@@ -36,13 +36,8 @@ import { pluginUI } from "../../package/payload/web/plugin-ui.mjs";
 import { createPluginUiTransport } from "./plugin-transport.mjs";
 import { createChatController } from "./chat-controller.mjs";
 import { createExtensionBridge, setExtensionBridge } from "./extensions/bridge.mjs";
-import {
-  panelPlacement,
-  resolvePanelEntryUrl,
-  validatePanelToken,
-} from "./extensions/panel-bridge.mjs";
-import ExtensionFence from "./ExtensionFence.svelte";
-import ExtensionMath from "./ExtensionMath.svelte";
+import { resolvePanelEntryUrl, validatePanelToken } from "./extensions/panel-bridge.mjs";
+import { activate as activateAgentPack } from "../agent-ui-pack/entry.ts";
 import { getTheme, initTheme } from "./theme.mjs";
 
 async function fetchJson<T>(url: string): Promise<T> {
@@ -103,10 +98,10 @@ export async function bootAgentApp(options: {
     transport,
     host: { allowedCapabilities: Object.keys(capabilities) },
   });
-  const contentRenderers = installContentRenderers(root);
+  installContentRenderers(root);
   installCompletionProviders(root);
   installInteractions(root);
-  const panelProviders = installPanelProviders(root);
+  installPanelProviders(root);
   const pageScope = root.fork();
 
   const pending = new Map<string, unknown>();
@@ -148,76 +143,8 @@ export async function bootAgentApp(options: {
   });
   setExtensionBridge(extensionBridge);
   extensionBridge.updateContext({ theme: getTheme(), locale });
-  let unregisterFence = contentRenderers.registerRenderer({
-    id: "agent-extension-fence",
-    match: () => true,
-    component: ExtensionFence,
-  });
-  let unregisterMath = contentRenderers.registerMathRenderer({
-    id: "agent-extension-math",
-    component: ExtensionMath,
-  });
-  const unregisterMarkdownEnhancer = contentRenderers.registerMarkdownEnhancer({
-    id: "agent-text-extensions",
-    enhance(root, context) {
-      const stop = new AbortController();
-      void extensionBridge.enhanceText(root, {
-        signal: stop.signal,
-        root,
-        messageId: context.messageId,
-        sourceMessageIndex: context.messageIndex ?? -1,
-      });
-      return () => stop.abort();
-    },
-  });
-  const unsubscribeBridge = extensionBridge.subscribe(() => {
-    unregisterFence();
-    unregisterMath();
-    unregisterFence = contentRenderers.registerRenderer({
-      id: "agent-extension-fence",
-      match: () => true,
-      component: ExtensionFence,
-    });
-    unregisterMath = contentRenderers.registerMathRenderer({
-      id: "agent-extension-math",
-      component: ExtensionMath,
-    });
-  });
-  const panelStops: (() => void)[] = [];
-  const refreshPanelProviders = (): void => {
-    for (const stop of panelStops.splice(0)) stop();
-    for (const record of extensionBridge.activeExtensions("panel")) {
-      const pluginId =
-        record.source?.kind === "plugin" ? String(record.source.pluginId ?? record.pluginId ?? "") : "";
-      if (pluginId === "" || typeof record.entry !== "string" || record.entry === "") continue;
-      const providerId = `agent-panel-${String(record.id)}`;
-      panelStops.push(
-        panelProviders.register({
-          id: providerId,
-          active: () => {
-            const current = extensionBridge
-              .activeExtensions("panel")
-              .find((item) => String(item.id) === String(record.id));
-            if (current === undefined) return undefined;
-            return {
-              providerId,
-              id: String(current.id),
-              pluginId,
-              entry: String(current.entry ?? ""),
-              title: String(current.title ?? current.id),
-              placement: panelPlacement(current.placement),
-              ...(Array.isArray(current.permissions) && current.permissions.length > 0
-                ? { permissions: current.permissions.map(String) }
-                : {}),
-            };
-          },
-        }),
-      );
-    }
-  };
-  const unsubscribePanelProviders = extensionBridge.subscribe(refreshPanelProviders);
-  refreshPanelProviders();
   await extensionBridge.start();
+  await activateAgentPack({ scope: root as never });
   const controller = await createChatController({
     viewModel,
     effects,
@@ -324,16 +251,10 @@ export async function bootAgentApp(options: {
       abort.abort();
       runtime?.destroy();
       await controller.dispose();
-      unsubscribeBridge();
-      unsubscribePanelProviders();
-      for (const stop of panelStops.splice(0)) stop();
-      unregisterFence();
-      unregisterMath();
-      unregisterMarkdownEnhancer();
-      extensionBridge.dispose();
-      setExtensionBridge(null);
       await pageScope.dispose();
       await root.dispose();
+      extensionBridge.dispose();
+      setExtensionBridge(null);
       cleanupTheme();
     },
   };

@@ -134,6 +134,7 @@ await mkdir(pagesDir, { recursive: true });
 for (const page of ["agent-chat.json", "agent-setup.json"]) {
   await cp(join(appDir, "pages", page), join(pagesDir, page));
 }
+await cp(join(appDir, "agent-ui-pack"), join(outDir, "agent-ui-pack"), { recursive: true });
 const capabilities = Object.fromEntries(
   agentManifest.capabilities.map((capability) => [
     capability.name,

@@ -34,6 +34,9 @@
     "type": "web",
     "entry": "agent-app/index.html"
   },
+  "uiPacks": [
+    "payload/web/agent-ui-pack/manifest.json"
+  ],
   "capabilities": [
     {
       "name": "status",
