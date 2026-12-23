@@ -18,6 +18,17 @@
 - webxui 仓 `tests/agent-web-app-browser.test.ts`：真实 Chromium 打开构建后的 `agent-app/index.html`，用 fake `/rpc` + SSE 验证 state→Transcript、Enter→chat、SSE 流式回复、approval→ApprovalList→approve。
 
 后续（本票尚未完成）：
-- 用 App 页替换现有首页会话交互（含侧栏/头部，当前 `index.html` 尚未切换，避免双轨过渡期丢失未迁移功能）；
+- 用 App 页替换现有首页会话交互（当前已有侧栏/头部/消息/输入/审批，但 `index.html` 尚未切换，避免双轨过渡期丢失未迁移功能）；
 - 真实 agent 后端联调浏览器冒烟（发送、流式、取消、审批、长会话滚动/性能）；
-- 记录未迁移功能清单与后续票；为 vendored Conversation Kit 添加快照同步或 kit 包化。
+- 为 vendored Conversation Kit 添加快照同步或 kit 包化。
+
+## 尚未迁移功能清单（后续票）
+
+当前旧 `index.html` + `agent.js` 仍包含以下未迁移能力，切换首页前需确认去向或拆后续票：
+- 设置页（模型/预设/Agent 预设、MCP、项目分配、工具组、主题切换）；
+- 项目治理（项目创建/重命名/删除/定位、项目树、工作区选择）；
+- 会话高级操作（搜索、归档/取消归档、置顶、重命名、fork、子会话 tab、历史轮次导航）；
+- 输入增强（斜杠命令/技能补全、附件缩略图与大图查看、模式/预设选择器、跨轮队列）；
+- 运行过程增强（推理/工具过程折叠、上下文维护/压缩卡片、文件预览/下载/定位、后台 jobs、子代理、扩展面板与产出文件链接）；
+- 长会话分页/滚动性能、移动端布局与主题初始化；
+- 旧扩展运行时（agent-content/markdown/panel/settings 扩展）与新 App 组件的桥接。
