@@ -2,6 +2,7 @@
 import ExtensionFence from "./ExtensionFence.svelte";
 import ExtensionMath from "./ExtensionMath.svelte";
 import HiddenFence from "./HiddenFence.svelte";
+import QuestionProvider from "./QuestionProvider.svelte";
 import { getExtensionBridge } from "./bridge.ts";
 
 interface PackScope {
@@ -28,6 +29,10 @@ interface PanelProviders {
   register(provider: PanelProvider): () => void;
 }
 
+interface InteractionsProviders {
+  registerProvider(provider: { id: string; kind: string; component: unknown }): () => void;
+}
+
 function placementOf(value: unknown): string {
   return ["topbar", "sidebar", "drawer", "composer"].includes(String(value))
     ? String(value)
@@ -41,12 +46,18 @@ export async function activate(api: PackApi): Promise<void> {
   if (bridge === null) return;
   const renderers = api.scope.get("contentRenderers") as ContentRenderers | undefined;
   const panels = api.scope.get("panelProviders") as PanelProviders | undefined;
+  const interactions = api.scope.get("interactions") as InteractionsProviders | undefined;
   if (renderers === undefined) return;
   api.scope.effect(() => {
     let unregisterFence = renderers.registerRenderer({
       id: "agent-extension-fence",
       match: (block: { language: string }) => block.language !== "question",
       component: ExtensionFence,
+    });
+    const unregisterQuestionProvider = interactions?.registerProvider({
+      id: "agent-question",
+      kind: "question",
+      component: QuestionProvider,
     });
     const unregisterQuestionFence = renderers.registerRenderer({
       id: "agent-question-fence",
