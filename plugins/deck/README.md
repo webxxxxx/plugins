@@ -97,10 +97,12 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 「可接」票或地图/规格被大量已完成票挤到后面，需求列表也能首屏显示。本地
 Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。
 
-远端列表页（含状态/标签查询与 GitHub 原生子票）在插件进程内做内存缓存（上限 128 页）；
-面板打开、切换、写工具事件刷新与重新获得焦点都优先用缓存，写操作会自动使当前仓库缓存失效。
-只有抽屉里的手动刷新按钮会带 `refresh: true`，按当前工作区/后端/已加载页等查询条件实时向平台
-重新同步并更新缓存；远端平台上其他人直接修改 issue 也不需要每次打开面板都打网络请求。
+远端列表页（含状态/标签查询与 GitHub 原生子票）与单票详情（含评论）在插件进程内分别做内存
+缓存（各上限 128 项）；面板打开、切换、写工具事件刷新与重新获得焦点都优先用缓存，写操作会
+自动使当前仓库的列表和详情缓存失效。只有抽屉里的手动刷新按钮会带 `refresh: true`：在列表页
+只重新同步当前已加载的列表页，在详情页只重新请求当前单票详情接口，两者互不触发对方的请求；
+刷新按当前工作区/后端/查询条件更新缓存。远端平台上其他人直接修改 issue 也不需要每次打开面板
+都打网络请求。
 
 GitHub 原生 sub-issues 会作为 `Part of` 父子关系读取：当前页加载到地图/规格容器时，额外拉取其
 原生子票并归入同一 effort，因此需求列表的「子票/已完成」计数和地图详情不再显示 0。GitLab /
@@ -141,6 +143,8 @@ Gitee 仍按正文约定（`Part of` / `Effort`）解析父子关系。远端单
   `comment_add` / `init_tracker` / `work_route` / `preferences_get` /
   `preferences_set` / `list_backends` / `list_directories` / `pick_directory`，展示 efforts、
   地图/规格、任务列表、详情、标签、阻塞关系（阻塞方未完成时高亮，点击跳转）与评论。
+  远端后端（`open.url` 存在）的任务行（包括已完成的地图/任务）与详情页都显示打开原票链接图标；
+  详情页图标按钮同时带「打开原票」文字。
 - 面板头部只保留 logo、工具名称、标题后的常驻 pin 图标和新建需求/新建 Bug/刷新/关闭图标，不展示后端与位置文本；
   pin 状态与输入框上方胶囊面板显示状态一致（显示为开启、隐藏为关闭）：点击 pin 开启立即展示胶囊面板，关闭立即隐藏；
   关闭抽屉（获得输入框焦点/Esc/遮罩/抽屉右上角关闭 X/切换会话/打开文件到 tab）不影响 pin 与胶囊面板显示；
@@ -232,9 +236,10 @@ Gitee 仍按正文约定（`Part of` / `Effort`）解析父子关系。远端单
   `tool_call_completed` 成功后经现有面板 postMessage 桥发 `refresh`（本地
   `deck_*`/`write_file`/`edit_file`/`exec`/`host_tools_call`），Deck 面板消抖后直接重读
   `snapshot`；隐藏摘要 iframe 同样收到 `refresh`，胶囊立即更新。窗口获得焦点、页面重新可见与
-  写工具事件刷新复用远端缓存，只有手动刷新按钮会带 `refresh: true` 按当前查询条件实时同步；
-  因此不需要轮询，也不会在没有事件时每 5 秒打一次远端 API。远端平台上其他人直接修改 issue
-  不会产生本地事件，点抽屉刷新按钮即可同步；`revision` 能力已随轮询一起移除。
+  写工具事件刷新复用远端缓存；只有手动刷新按钮会带 `refresh: true`，并按当前页面选择接口：
+  列表页同步列表快照，详情页同步单票详情，互不触发对方请求。因此不需要轮询，也不会在没有事件
+  时每 5 秒打一次远端 API。远端平台上其他人直接修改 issue 不会产生本地事件，点抽屉刷新按钮
+  即可同步；`revision` 能力已随轮询一起移除。
 - 所有任务列表（跨 effort 统一列表、需求列表、地图/规格详情里的任务列表）默认只渲染 50 条；
   滚动到主内容区底部时按 50 条续载并保留滚动位置，底部提示「已显示 N / 总数 条」或「已显示全部」。
   切换筛选/排序/标签、进入/返回地图或视图时重置为 50 条。
@@ -331,7 +336,7 @@ node tests/markdown.test.mjs
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.28-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.29-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、

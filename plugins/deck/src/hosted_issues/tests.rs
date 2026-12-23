@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::api::{RemoteIssuePage, ISSUE_PAGE_SIZE};
+use super::cache::IssueCache;
 use super::*;
 use crate::backend::{OriginalWords, ProgressUpdate};
 use crate::config::Config;
@@ -15,6 +16,7 @@ struct FakeApi {
     comments: Mutex<HashMap<String, Vec<Comment>>>,
     next: AtomicU32,
     list_calls: Arc<AtomicU32>,
+    get_calls: Arc<AtomicU32>,
 }
 
 impl FakeApi {
@@ -31,6 +33,7 @@ impl FakeApi {
             comments: Mutex::new(HashMap::new()),
             next: AtomicU32::new(next),
             list_calls: Arc::new(AtomicU32::new(0)),
+            get_calls: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -113,6 +116,7 @@ impl IssuesApi for FakeApi {
     }
 
     fn get_issue(&self, key: &str) -> Result<RemoteIssue, String> {
+        self.get_calls.fetch_add(1, Ordering::Relaxed);
         self.issues
             .lock()
             .expect("lock")
@@ -243,7 +247,7 @@ fn backend(provider: Provider, issues: Vec<RemoteIssue>) -> HostedIssuesBackend 
 fn backend_with_counter(
     provider: Provider,
     issues: Vec<RemoteIssue>,
-) -> (HostedIssuesBackend, Arc<AtomicU32>) {
+) -> (HostedIssuesBackend, Arc<AtomicU32>, Arc<AtomicU32>) {
     let mut api = FakeApi::new(
         provider,
         issues
@@ -252,7 +256,9 @@ fn backend_with_counter(
             .collect(),
     );
     let list_calls = Arc::new(AtomicU32::new(0));
+    let get_calls = Arc::new(AtomicU32::new(0));
     api.list_calls = list_calls.clone();
+    api.get_calls = get_calls.clone();
     (
         HostedIssuesBackend {
             workspace: Workspace::open(env!("CARGO_MANIFEST_DIR")).expect("workspace"),
@@ -261,8 +267,11 @@ fn backend_with_counter(
             provider,
             repo: "owner/repo".into(),
             web_base: "https://example.test/owner/repo".into(),
+            api_base: "https://example.test/api".into(),
+            cache: Some(Arc::new(IssueCache::new(64))),
         },
         list_calls,
+        get_calls,
     )
 }
 
@@ -512,11 +521,27 @@ fn issue_detail_does_not_fetch_every_issue_page() {
             )
         })
         .collect();
-    let (backend, list_calls) = backend_with_counter(Provider::GitHub, issues);
+    let (backend, list_calls, _get_calls) = backend_with_counter(Provider::GitHub, issues);
     let detail = backend.issue_detail("#60").expect("detail");
     assert_eq!(detail.summary.id, "#60");
     assert_eq!(detail.summary.effort, "alpha");
     assert_eq!(list_calls.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn issue_detail_is_cached_until_refresh() {
+    let issues = vec![remote("1", "任务", "Effort: alpha\n\n正文\n", &[], true)];
+    let (backend, _list_calls, get_calls) = backend_with_counter(Provider::GitHub, issues);
+    let first = backend.issue_detail("#1").expect("first detail");
+    assert_eq!(first.summary.title, "任务");
+    let second = backend.issue_detail("#1").expect("cached detail");
+    assert_eq!(second.summary.title, "任务");
+    assert_eq!(get_calls.load(Ordering::Relaxed), 1);
+    let fresh = backend
+        .issue_detail_page("#1", true)
+        .expect("refresh detail");
+    assert_eq!(fresh.summary.title, "任务");
+    assert_eq!(get_calls.load(Ordering::Relaxed), 2);
 }
 
 #[test]

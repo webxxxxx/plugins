@@ -2447,3 +2447,129 @@ await runCheck(
   7000,
 );
 console.log('deck panel remote pagination test passed');
+
+await runCheck(
+  browser,
+  `const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const closedIssue = {
+    id: '#3',
+    path: '#3',
+    effort: 'alpha',
+    number: 3,
+    slug: '3',
+    title: '远端已完成任务',
+    status: 'closed',
+    isOpen: false,
+    labels: [],
+    blockedBy: [],
+    blockedByIds: [],
+    commentsCount: 0,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/3' },
+  };
+  const mapDoc = {
+    path: '#1',
+    title: '远端地图',
+    status: 'closed',
+    labels: ['wayfinder:map'],
+    body: '## 目的',
+    progress: null,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/1' },
+    frontmatter: {},
+  };
+  globalThis.__panelSnapshot = {
+    backend: 'github-issues',
+    workspace: 'D:\\\\work\\\\proj',
+    trackerRoot: 'github-issues:o/r',
+    writable: true,
+    capabilities: {
+      read: true,
+      write: true,
+      comments: true,
+      labels: true,
+      create: true,
+      blockedBy: true,
+    },
+    efforts: [
+      {
+        slug: 'alpha',
+        title: '远端需求',
+        path: '#alpha',
+        open: { kind: 'url', url: 'https://github.com/o/r' },
+        map: mapDoc,
+        spec: null,
+        issues: [closedIssue],
+      },
+    ],
+    warnings: [],
+  };
+  globalThis.__panelDetails = {
+    '#3': { ...closedIssue, body: '远端正文', frontmatter: {}, comments: [] },
+  };
+  globalThis.__opened = [];
+  globalThis.open = (...args) => {
+    globalThis.__opened.push(args);
+    return null;
+  };
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await wait(400);
+    const calls = () => globalThis.__panelCalls ?? [];
+    const mapRow = document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]');
+    const issueRow = document.querySelector('.deck-ticket[data-issue-id="#3"]');
+    const listIcons =
+      Boolean(mapRow?.querySelector('[title="打开原票"]')) &&
+      Boolean(issueRow?.querySelector('[title="打开原票"]'));
+    issueRow?.click();
+    await wait(300);
+    const detailButton = document.querySelector(
+      '.deck-detail-card button[title="在浏览器打开远端 issue"]',
+    );
+    const detailIcon =
+      Boolean(detailButton?.querySelector('svg')) &&
+      detailButton?.textContent.includes('打开原票');
+    const beforeSnapshots = calls().filter((call) => call.name === 'snapshot').length;
+    const beforeDetails = calls().filter((call) => call.name === 'issue_detail').length;
+    document.getElementById('refresh_button')?.click();
+    await wait(450);
+    const detailCalls = calls()
+      .filter((call) => call.name === 'issue_detail')
+      .slice(beforeDetails);
+    const detailSynced =
+      detailCalls.length === 1 &&
+      detailCalls[0].args.refresh === true &&
+      detailCalls[0].args.id === '#3' &&
+      calls().filter((call) => call.name === 'snapshot').length === beforeSnapshots;
+    [...document.querySelectorAll('.deck-back-bar button')]
+      .find((node) => node.textContent.trim() === '返回')
+      ?.click();
+    await wait(220);
+    const beforeListDetails = calls().filter((call) => call.name === 'issue_detail').length;
+    document.getElementById('refresh_button')?.click();
+    await wait(450);
+    const listRefresh = calls()
+      .filter((call) => call.name === 'snapshot')
+      .slice(beforeSnapshots);
+    const listSynced =
+      listRefresh.some(
+        (call) => call.args.refresh === true && call.args.page === 1,
+      ) &&
+      calls().filter((call) => call.name === 'issue_detail').length === beforeListDetails;
+    document.body.dataset.remotedetail = String(
+      listIcons && detailIcon && detailSynced && listSynced && globalThis.__opened.length === 0,
+    );
+  }, 300);`,
+  { remotedetail: 'true' },
+  7000,
+);
+console.log('deck panel remote detail cache and links test passed');
