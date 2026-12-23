@@ -1215,6 +1215,7 @@ function createPanel() {
     state.chooserCurrentSession = false;
     render();
     sendToHost({ type: 'insertPrompt', text, send: false });
+    sendToHost({ type: 'close' });
     showNotice(notice);
   }
 

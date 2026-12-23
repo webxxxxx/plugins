@@ -889,6 +889,7 @@ await runCheck(
         newSessionCount === 0 &&
         insertedPrompt?.send === false &&
         insertedPrompt?.text?.includes('/grill-with-docs') &&
+        messages.some((message) => message.type === 'close') &&
         Boolean(document.querySelector('.deck-ticket')) &&
         !document.getElementById('empty_create_requirement_button'),
     );
