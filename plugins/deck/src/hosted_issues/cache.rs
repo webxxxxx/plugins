@@ -1,9 +1,9 @@
-//! 远端 Issues 列表页与单票详情的内存 + 工作区文件缓存。
+//! 远端 Issues 列表页与单票详情的工作区文件缓存。
 //!
-//! 内存缓存复用已拉取的 50 条页数据与详情；进程重启后从工作区隐藏目录
-//! `.deck-cache/hosted-issues/` 按需读取，便于离线查看上一次同步结果。只有手动刷新
+//! 生产路径下页与详情都以 `.deck-cache/hosted-issues/` 下的独立 JSON 文件为准，
+//! 不驻留内存；没有工作区的实例（测试/无持久化场景）仍使用内存缓存。只有手动刷新
 //! （`refresh: true`）或写操作使缓存失效后才重新请求平台。缓存按仓库与查询
-//! 条件（状态/标签/页码）区分，并限制内存与磁盘条目数，避免长期运行无限增长。
+//! 条件（状态/标签/页码）区分，并限制磁盘条目数，避免长期运行无限增长。
 
 use std::collections::HashMap;
 use std::fs;
@@ -291,6 +291,9 @@ impl IssueCache {
             return None;
         }
         let key = Self::key(provider, api_base, repo, state, label, page, per_page);
+        if self.workspace.is_some() {
+            return self.read_page_disk(&key);
+        }
         if let Ok(mut entries) = self.entries.lock() {
             let tick = self.tick.fetch_add(1, Ordering::Relaxed);
             if let Some(entry) = entries.get_mut(&key) {
@@ -298,9 +301,7 @@ impl IssueCache {
                 return Some(entry.page.clone());
             }
         }
-        let page = self.read_page_disk(&key)?;
-        self.insert_page_memory(key, page.clone());
-        Some(page)
+        None
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -319,8 +320,11 @@ impl IssueCache {
             return;
         }
         let key = Self::key(provider, api_base, repo, state, label, page, per_page);
-        self.insert_page_memory(key.clone(), value.clone());
-        self.write_page_disk(&key, &value);
+        if self.workspace.is_some() {
+            self.write_page_disk(&key, &value);
+            return;
+        }
+        self.insert_page_memory(key, value);
     }
 
     pub fn get_detail(
@@ -634,6 +638,7 @@ mod tests {
                 "#1",
                 detail(),
             );
+            assert!(cache.entries.lock().expect("entries").is_empty());
             assert!(cache.details.lock().expect("details").is_empty());
         }
         assert!(root.join(".deck-cache/.gitignore").is_file());
