@@ -34,6 +34,14 @@ import {
 import { pluginUI } from "../../package/payload/web/plugin-ui.mjs";
 import { createPluginUiTransport } from "./plugin-transport.mjs";
 import { createChatController } from "./chat-controller.mjs";
+import { createExtensionBridge, setExtensionBridge } from "./extensions/bridge.mjs";
+import {
+  panelPlacement,
+  resolvePanelEntryUrl,
+  validatePanelToken,
+} from "./extensions/panel-bridge.mjs";
+import ExtensionFence from "./ExtensionFence.svelte";
+import ExtensionMath from "./ExtensionMath.svelte";
 import { getTheme, initTheme } from "./theme.mjs";
 
 async function fetchJson<T>(url: string): Promise<T> {
@@ -83,17 +91,11 @@ export async function bootAgentApp(options: {
     async resolvePanel(input) {
       const pluginId = input.pluginId;
       if (!/^[a-z0-9][a-z0-9_-]*$/.test(pluginId)) throw new Error("面板来源插件 id 非法");
-      const raw = (await ui.hostRequest(`/api/v1/plugins/${encodeURIComponent(pluginId)}/ui-token`, {
+      const raw = await ui.hostRequest(`/api/v1/plugins/${encodeURIComponent(pluginId)}/ui-token`, {
         method: "POST",
-      })) as { token?: unknown } | string | null;
-      const token =
-        typeof raw === "string"
-          ? raw
-          : typeof raw === "object" && raw !== null && typeof raw.token === "string"
-            ? raw.token
-            : "";
-      if (token === "") throw new Error("面板宿主未返回 ui-token");
-      return { url: new URL(`../plugin-ui/${encodeURIComponent(pluginId)}/${encodeURIComponent(token)}/${input.entry}`, import.meta.url).href };
+      });
+      const validated = validatePanelToken(raw, pluginId, location.href);
+      return { url: resolvePanelEntryUrl(input.entry, validated.baseUrl) };
     },
   };
   root.provide("host", hostService);
@@ -102,10 +104,10 @@ export async function bootAgentApp(options: {
     transport,
     host: { allowedCapabilities: Object.keys(capabilities) },
   });
-  installContentRenderers(root);
+  const contentRenderers = installContentRenderers(root);
   installCompletionProviders(root);
   installInteractions(root);
-  installPanelProviders(root);
+  const panelProviders = installPanelProviders(root);
   const pageScope = root.fork();
 
   const pending = new Map<string, unknown>();
@@ -140,6 +142,83 @@ export async function bootAgentApp(options: {
       });
     },
   };
+  const extensionBridge = createExtensionBridge({
+    invoke: (name: string, args?: Record<string, unknown>) => effects.invoke(name, args),
+    ui,
+    webRoot: new URL("../", import.meta.url),
+  });
+  setExtensionBridge(extensionBridge);
+  extensionBridge.updateContext({ theme: getTheme(), locale });
+  let unregisterFence = contentRenderers.registerRenderer({
+    id: "agent-extensions",
+    match: () => true,
+    component: ExtensionFence,
+  });
+  let unregisterMath = contentRenderers.registerMathRenderer({
+    id: "agent-extensions",
+    component: ExtensionMath,
+  });
+  const unregisterMarkdownEnhancer = contentRenderers.registerMarkdownEnhancer({
+    id: "agent-text-extensions",
+    enhance(root, context) {
+      const stop = new AbortController();
+      void extensionBridge.enhanceText(root, {
+        signal: stop.signal,
+        root,
+        messageId: context.messageId,
+        sourceMessageIndex: context.messageIndex ?? -1,
+      });
+      return () => stop.abort();
+    },
+  });
+  const unsubscribeBridge = extensionBridge.subscribe(() => {
+    unregisterFence();
+    unregisterMath();
+    unregisterFence = contentRenderers.registerRenderer({
+      id: "agent-extensions",
+      match: () => true,
+      component: ExtensionFence,
+    });
+    unregisterMath = contentRenderers.registerMathRenderer({
+      id: "agent-extensions",
+      component: ExtensionMath,
+    });
+  });
+  const panelStops: (() => void)[] = [];
+  const refreshPanelProviders = (): void => {
+    for (const stop of panelStops.splice(0)) stop();
+    for (const record of extensionBridge.activeExtensions("panel")) {
+      const pluginId =
+        record.source?.kind === "plugin" ? String(record.source.pluginId ?? record.pluginId ?? "") : "";
+      if (pluginId === "" || typeof record.entry !== "string" || record.entry === "") continue;
+      const providerId = `agent-panel-${String(record.id)}`;
+      panelStops.push(
+        panelProviders.register({
+          id: providerId,
+          active: () => {
+            const current = extensionBridge
+              .activeExtensions("panel")
+              .find((item) => String(item.id) === String(record.id));
+            if (current === undefined) return undefined;
+            return {
+              providerId,
+              id: String(current.id),
+              pluginId,
+              entry: String(current.entry ?? ""),
+              title: String(current.title ?? current.id),
+              placement: panelPlacement(current.placement),
+              ...(Array.isArray(current.permissions) && current.permissions.length > 0
+                ? { permissions: current.permissions.map(String) }
+                : {}),
+            };
+          },
+        }),
+      );
+    }
+  };
+  const unsubscribePanelProviders = extensionBridge.subscribe(refreshPanelProviders);
+  refreshPanelProviders();
+  await extensionBridge.start();
   const controller = await createChatController({
     viewModel,
     effects,
@@ -192,6 +271,14 @@ export async function bootAgentApp(options: {
       abort.abort();
       runtime?.destroy();
       await controller.dispose();
+      unsubscribeBridge();
+      unsubscribePanelProviders();
+      for (const stop of panelStops.splice(0)) stop();
+      unregisterFence();
+      unregisterMath();
+      unregisterMarkdownEnhancer();
+      extensionBridge.dispose();
+      setExtensionBridge(null);
       await pageScope.dispose();
       await root.dispose();
       cleanupTheme();
