@@ -7,7 +7,11 @@
     "draft": "",
     "running": false,
     "hasPendingSelections": false,
-    "filePreview": null
+    "filePreview": null,
+    "currentQuestion": null,
+    "questionSelected": [],
+    "questionMessageId": "",
+    "hasQuestion": false
   },
   "components": [
     {
@@ -25,6 +29,7 @@
         "header",
         "transcript",
         "approvals",
+        "question",
         "composerDock",
         "composer",
         "filePreview",
@@ -76,6 +81,32 @@
       "deny": {
         "event": {
           "name": "deny"
+        }
+      }
+    },
+    {
+      "id": "question",
+      "component": "QuestionInteraction",
+      "interaction": {
+        "path": "/currentQuestion"
+      },
+      "selected": {
+        "path": "/questionSelected"
+      },
+      "messageId": {
+        "path": "/questionMessageId"
+      },
+      "visible": {
+        "path": "/hasQuestion"
+      },
+      "submit": {
+        "event": {
+          "name": "submit"
+        }
+      },
+      "cancel": {
+        "event": {
+          "name": "cancel"
         }
       }
     },

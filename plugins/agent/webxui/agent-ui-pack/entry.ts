@@ -1,6 +1,7 @@
 /** Agent UI Pack entry：把 Agent 扩展桥注册到 WebXUI 服务。 */
 import ExtensionFence from "./ExtensionFence.svelte";
 import ExtensionMath from "./ExtensionMath.svelte";
+import HiddenFence from "./HiddenFence.svelte";
 import { getExtensionBridge } from "./bridge.ts";
 
 interface PackScope {
@@ -44,25 +45,17 @@ export async function activate(api: PackApi): Promise<void> {
   api.scope.effect(() => {
     let unregisterFence = renderers.registerRenderer({
       id: "agent-extension-fence",
-      match: () => true,
+      match: (block: { language: string }) => block.language !== "question",
       component: ExtensionFence,
+    });
+    const unregisterQuestionFence = renderers.registerRenderer({
+      id: "agent-question-fence",
+      languages: ["question"],
+      component: HiddenFence,
     });
     let unregisterMath = renderers.registerMathRenderer({
       id: "agent-extension-math",
       component: ExtensionMath,
-    });
-    const unregisterMarkdown = renderers.registerMarkdownEnhancer({
-      id: "agent-text-extensions",
-      enhance(root: Element, context: Record<string, unknown>) {
-        const stop = new AbortController();
-        void bridge.enhanceText(root, {
-          signal: stop.signal,
-          root,
-          messageId: context.messageId,
-          sourceMessageIndex: context.messageIndex ?? -1,
-        });
-        return () => stop.abort();
-      },
     });
     const panelStops: (() => void)[] = [];
     const refreshPanels = (): void => {
@@ -109,7 +102,7 @@ export async function activate(api: PackApi): Promise<void> {
       unregisterMath();
       unregisterFence = renderers.registerRenderer({
         id: "agent-extension-fence",
-        match: () => true,
+        match: (block: { language: string }) => block.language !== "question",
         component: ExtensionFence,
       });
       unregisterMath = renderers.registerMathRenderer({
@@ -123,7 +116,6 @@ export async function activate(api: PackApi): Promise<void> {
       for (const stop of panelStops.splice(0)) stop();
       unregisterFence();
       unregisterMath();
-      unregisterMarkdown();
     };
   });
 }

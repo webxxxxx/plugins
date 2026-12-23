@@ -36,6 +36,11 @@ const initialState = {
   messages: [
     { role: 'user', content: '旧问题' },
     { role: 'assistant', content: '旧回答' },
+    {
+      role: 'assistant',
+      content:
+        '请选择\n```question\n{"id":"deploy","title":"选择部署方式","options":[{"id":"docker","label":"Docker"},{"id":"native","label":"Native"}]}\n```',
+    },
   ],
   messages_offset: 2,
   messages_total: 2,
@@ -54,6 +59,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
   const playwright = await import(pathToFileURL(requireFromWebxui.resolve('playwright-core')).href);
   const chromium = playwright.chromium ?? playwright.default?.chromium;
   const sse = new Set();
+  const calls = [];
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -62,8 +68,11 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
         for await (const chunk of req) raw += chunk;
         const message = JSON.parse(raw);
         const name = message?.params?.name;
+        calls.push({ name, input: message?.params?.arguments });
         const result =
-          name === 'state'
+          name === 'chat'
+            ? { ok: true, session_id: 's1', accepted: true }
+            : name === 'state'
             ? initialState
             : name === 'extensions_list' || name === 'extensions_refresh'
               ? {
@@ -71,6 +80,14 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
                   revision: 1,
                   types: [],
                   extensions: [
+                    {
+                      id: 'question',
+                      title: '提问选项',
+                      type: 'interactive',
+                      status: 'active',
+                      entry: 'extensions/question/index.js',
+                      permissions: [],
+                    },
                     {
                       id: 'deck/board',
                       title: 'Deck 看板',
@@ -124,6 +141,12 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
             '});' +
             '<\/script>',
         );
+        return;
+      }
+      if (url.pathname.startsWith('/extensions/')) {
+        const body = await readFile(join(payload, '..', url.pathname.slice(1)));
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+        res.end(body);
         return;
       }
       if (url.pathname === '/events') {
@@ -188,6 +211,19 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     });
     assert.equal(errors.length, 0, errors.join('\n'));
     assert.ok((await page.locator('textarea').count()) > 0, 'Composer 未渲染');
+    await page.waitForSelector('[data-interaction-id="deploy"]');
+    await page.locator('input[value="docker"]').check();
+    await page.locator('[data-interaction-submit]').click();
+    await page.waitForTimeout(300);
+    assert.ok(
+      calls.some(
+        (call) =>
+          call.name === 'chat' &&
+          Array.isArray(call.input?.interaction_responses) &&
+          call.input.interaction_responses.length === 1,
+      ),
+      '提交选择后应携带 interaction_responses：' + JSON.stringify(calls),
+    );
     await page.waitForSelector('.wx-panel-dock-entry');
     assert.match(await page.locator('.wx-panel-dock-entry').textContent(), /Deck 看板/);
     await page.locator('.wx-panel-dock-entry').click();
