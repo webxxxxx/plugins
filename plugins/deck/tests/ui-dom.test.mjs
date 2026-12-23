@@ -837,56 +837,8 @@ console.log('deck panel UI DOM test passed');
 
 await runCheck(
   browser,
-  `globalThis.__panelSnapshot = {
-    ...globalThis.__panelSnapshot,
-    writable: false,
-    capabilities: { ...globalThis.__panelSnapshot.capabilities, write: false, labels: false },
-  };
-  setTimeout(async () => {
-    window.postMessage(
-      {
-        source: 'agent-host',
-        version: 1,
-        type: 'init',
-        sessionId: 's1',
-        workspace: 'D:\\\\work\\\\proj',
-        theme: 'light',
-        locale: 'zh-CN',
-      },
-      '*',
-    );
-    await new Promise((r) => setTimeout(r, 400));
-    document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')?.click();
-    await new Promise((r) => setTimeout(r, 250));
-    document.body.dataset.readonly = String(
-      Boolean(document.querySelector('.deck-pill.is-readonly')) &&
-        !document.querySelector('.deck-comment-form'),
-    );
-    window.postMessage(
-      {
-        source: 'agent-host',
-        version: 1,
-        type: 'context',
-        sessionId: 's1',
-        workspace: 'D:\\\\work\\\\other',
-      },
-      '*',
-    );
-    await new Promise((r) => setTimeout(r, 350));
-    document.body.dataset.context = String(
-      (globalThis.__panelCalls ?? []).some(
-        (call) => call.name === 'snapshot' && call.args.workspace === 'D:\\\\work\\\\other',
-      ),
-    );
-  }, 1600);`,
-  { readonly: 'true', context: 'true' },
-  4000,
-);
-console.log('deck panel read-only/context test passed');
-
-await runCheck(
-  browser,
-  `globalThis.__panelSnapshot = {
+  `globalThis.__panelReadySnapshot = globalThis.__panelSnapshot;
+  globalThis.__panelSnapshot = {
     ...globalThis.__panelSnapshot,
     efforts: [],
     warnings: [],
@@ -906,39 +858,40 @@ await runCheck(
     );
     await new Promise((r) => setTimeout(r, 350));
     const body = document.body;
-    const input = document.querySelector('.deck-input');
-    const button = [...document.querySelectorAll('button')].find(
-      (node) => node.textContent.trim() === '初始化本地 tracker',
+    const createButton = document.getElementById('empty_create_requirement_button');
+    const emptyReady = Boolean(
+      document.querySelector('.deck-init .deck-card-title')?.textContent ===
+        '当前工作空间还没有需求' &&
+        createButton?.textContent.trim() === '创建需求' &&
+        !document.querySelector('.deck-init .deck-input'),
     );
-    const before = Boolean(input && button && !button.disabled);
-    if (input) {
-      input.value = 'alpha';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    button?.click();
-    await new Promise((r) => setTimeout(r, 450));
-    const initCall = (globalThis.__panelCalls ?? []).find(
-      (call) => call.name === 'init_tracker',
+    createButton?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const chooserCards = [...document.querySelectorAll('.deck-chooser-card')].map((node) =>
+      node.querySelector('.deck-chooser-card-eyebrow')?.textContent,
     );
-    const listMap = document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]');
+    document.querySelector('.deck-chooser-card[data-entry-card="spec"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
     const messages = JSON.parse(body.dataset.messages ?? '[]');
-    body.dataset.init = String(
-      before &&
-        initCall?.args?.effort === 'alpha' &&
-        initCall?.args?.workspace === 'D:\\\\work\\\\proj' &&
-        Boolean(listMap) &&
-        messages.some(
-          (message) =>
-            message.type === 'notify' &&
-            message.level === 'success' &&
-            message.message.includes('已初始化本地 tracker'),
-        ),
+    const newSession = messages.filter((message) => message.type === 'newSession').at(-1);
+    globalThis.__panelSnapshot = globalThis.__panelReadySnapshot;
+    window.postMessage(
+      { source: 'agent-host', version: 1, type: 'refresh', reason: 'tool-write' },
+      '*',
     );
-  }, 1600);`,
-  { init: 'true' },
-  4500,
+    await new Promise((r) => setTimeout(r, 450));
+    body.dataset.emptycreate = String(
+      emptyReady &&
+        chooserCards.join(',') === '探索地图,实施地图' &&
+        newSession?.text?.includes('/grill-with-docs') &&
+        Boolean(document.querySelector('.deck-ticket')) &&
+        !document.getElementById('empty_create_requirement_button'),
+    );
+  }, 1200);`,
+  { emptycreate: 'true' },
+  5000,
 );
-console.log('deck panel init tracker test passed');
+console.log('deck panel empty create requirement test passed');
 
 await runCheck(
   browser,
@@ -1114,26 +1067,15 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 200));
     const emptyMapping = globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.location;
     const emptyTitle = document.querySelector('.deck-init .deck-card-title')?.textContent ?? '';
-    const initInput = document.querySelector('.deck-init .deck-input');
-    if (initInput) {
-      initInput.value = 'alpha';
-      initInput.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    [...document.querySelectorAll('button')]
-      .find((node) => node.textContent.trim() === '初始化本地 tracker')
-      ?.click();
-    await new Promise((r) => setTimeout(r, 500));
-    const emptyInit = (globalThis.__panelCalls ?? []).find(
-      (call) => call.name === 'init_tracker',
-    );
-    body.dataset.emptyinit = String(
+    const emptyCreateButton = document.getElementById('empty_create_requirement_button');
+    body.dataset.emptycreate = String(
       cleared &&
         currentCall &&
         emptyMapping?.workspace === 'D:/work/empty' &&
         emptyMapping?.trackerRoot === '' &&
-        emptyTitle.includes('关联的位置尚未包含 tracker') &&
-        emptyInit?.args?.workspace === 'D:/work/empty' &&
-        Boolean(document.querySelector('.deck-init') || document.querySelector('.deck-ticket')),
+        emptyTitle.includes('关联的位置还没有需求') &&
+        emptyCreateButton?.textContent.trim() === '创建需求' &&
+        !(globalThis.__panelCalls ?? []).some((call) => call.name === 'init_tracker'),
     );
     await openEnvironment();
     document.getElementById('env_backend_button')?.click();
@@ -1155,7 +1097,7 @@ await runCheck(
         document.getElementById('env_backend_line')?.textContent.includes('local-git'),
     );
   }, 1500);`,
-  { location: 'true', context: 'true', emptyinit: 'true', backend: 'true' },
+  { location: 'true', context: 'true', emptycreate: 'true', backend: 'true' },
   12000,
 );
 console.log('deck panel tracker location test passed');

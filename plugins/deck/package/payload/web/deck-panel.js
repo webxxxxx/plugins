@@ -58,7 +58,6 @@ function createPanel() {
     pendingView: null,
     error: '',
     notice: '',
-    initEffort: 'default',
     filter: 'all',
     labelFilter: '',
     sort: 'number',
@@ -782,32 +781,6 @@ function createPanel() {
     } catch (error) {
       state.error = `读取任务详情失败：${error.message ?? error}`;
       state.detail = null;
-    }
-  }
-
-  async function initializeTracker(name) {
-    if (!state.snapshot?.writable) {
-      state.error = '当前后端为只读，不能初始化本地 tracker';
-      render();
-      return;
-    }
-    const effort = String(name ?? '').trim() || 'default';
-    state.loading = true;
-    state.error = '';
-    render();
-    try {
-      const result = await rpc('init_tracker', { effort });
-      sendToHost({
-        type: 'notify',
-        message: `已初始化本地 tracker：${result.path}`,
-        level: 'success',
-      });
-      await loadSnapshot({ resetSelection: true });
-    } catch (error) {
-      state.error = `初始化本地 tracker 失败：${error.message ?? error}`;
-    } finally {
-      state.loading = false;
-      render();
     }
   }
 
@@ -2322,7 +2295,7 @@ function createPanel() {
         el(
           'div',
           'deck-card-title',
-          hasOverride ? '关联的位置尚未包含 tracker' : '当前工作空间尚未初始化 tracker',
+          hasOverride ? '关联的位置还没有需求' : '当前工作空间还没有需求',
         ),
       );
       init.append(
@@ -2330,30 +2303,20 @@ function createPanel() {
           'div',
           'deck-empty',
           hasOverride
-            ? '该位置还没有 .scratch/<effort>/；可以改选其它位置，或直接在这里初始化。'
-            : '关联已有的 tracker 位置，或直接在下方创建 .scratch/<effort>/ 的 map.md、spec.md 与 issues 目录骨架。',
+            ? '可以改选其它位置，或在这里创建第一个需求。'
+            : '创建需求后，需求地图或规格会出现在这里。',
         ),
       );
       const row = el('div', 'deck-init-row');
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'deck-input';
-      input.placeholder = 'effort 名称（默认 default）';
-      input.value = state.initEffort || 'default';
-      input.setAttribute('aria-label', 'effort 名称');
-      input.addEventListener('input', () => {
-        state.initEffort = input.value;
+      const createButton = actionButton('创建需求', () => {
+        state.chooserOpen = true;
+        render();
       });
-      const initButton = actionButton('初始化本地 tracker', () =>
-        initializeTracker(input.value),
-      );
-      initButton.classList.add('deck-primary');
-      initButton.disabled = !state.snapshot.writable || state.loading;
-      row.append(input, initButton);
+      createButton.id = 'empty_create_requirement_button';
+      createButton.classList.add('deck-primary');
+      createButton.disabled = state.loading;
+      row.append(createButton);
       init.append(row);
-      if (!state.snapshot.writable) {
-        init.append(el('div', 'deck-empty', '当前后端只读，无法初始化本地 tracker。'));
-      }
       main.append(init);
       renderOverlays();
       return;
