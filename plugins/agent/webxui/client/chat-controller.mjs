@@ -144,7 +144,7 @@ export async function createChatController(context) {
   let childMessages = {};
   let queuedPrompts = [];
   let queueSeq = 0;
-  let imagePreview = null;
+  let filePreview = null;
   let usage = null;
   let contextTokens = 0;
   let contextWindow = 0;
@@ -195,7 +195,7 @@ export async function createChatController(context) {
         attachmentCount: item.attachments.length,
       })),
     );
-    write("/imagePreview", imagePreview);
+    write("/filePreview", filePreview);
     write("/usage", usage);
     write("/contextTokens", contextTokens);
     write("/contextWindow", contextWindow);
@@ -730,24 +730,60 @@ export async function createChatController(context) {
           ...(sessionId === "" ? {} : { session_id: sessionId }),
           path: target,
         });
-        if (
-          preview === null ||
-          typeof preview !== "object" ||
-          preview.kind !== "image" ||
-          typeof preview.data_url !== "string"
-        ) {
-          return { accepted: false, error: fail("该附件暂不支持图片预览") };
+        if (preview === null || typeof preview !== "object") {
+          return { accepted: false, error: fail("文件预览返回格式错误") };
         }
-        imagePreview = {
-          name: textOf(preview.name) || name || "图片附件",
-          url: preview.data_url,
+        filePreview = {
+          name: textOf(preview.name) || name || "文件",
+          path: textOf(preview.path) || target,
+          mime: textOf(preview.mime),
+          kind: textOf(preview.kind),
+          size: Number.isFinite(Number(preview.size)) ? Number(preview.size) : 0,
+          revealSupported: preview.reveal_supported !== false,
+          ...(typeof preview.data_url === "string" ? { url: preview.data_url } : {}),
+          ...(typeof preview.text === "string" ? { text: preview.text } : {}),
+          downloadBase64: "",
         };
         publish();
         return { accepted: true };
       }
-      if (intent === "imagePreview.close" || intent === "imagePreviewClose") {
-        imagePreview = null;
+      if (
+        intent === "filePreview.close" ||
+        intent === "filePreviewClose" ||
+        intent === "imagePreviewClose"
+      ) {
+        filePreview = null;
         publish();
+        return { accepted: true };
+      }
+      if (intent === "filePreview.download" || intent === "fileDownload") {
+        if (filePreview === null) return { accepted: false, error: fail("没有打开的文件预览") };
+        const downloaded = await invoke("file_download", {
+          ...(sessionId === "" ? {} : { session_id: sessionId }),
+          path: filePreview.path,
+        });
+        if (
+          downloaded === null ||
+          typeof downloaded !== "object" ||
+          typeof downloaded.base64 !== "string"
+        ) {
+          return { accepted: false, error: fail("文件下载返回格式错误") };
+        }
+        filePreview = {
+          ...filePreview,
+          downloadBase64: downloaded.base64,
+          downloadName: textOf(downloaded.name) || filePreview.name,
+          downloadMime: textOf(downloaded.mime) || filePreview.mime,
+        };
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "filePreview.reveal" || intent === "fileReveal") {
+        if (filePreview === null) return { accepted: false, error: fail("没有打开的文件预览") };
+        await invoke("reveal_path", {
+          ...(sessionId === "" ? {} : { session_id: sessionId }),
+          path: filePreview.path,
+        });
         return { accepted: true };
       }
       if (intent === "queue.remove" || intent === "queueRemove") {

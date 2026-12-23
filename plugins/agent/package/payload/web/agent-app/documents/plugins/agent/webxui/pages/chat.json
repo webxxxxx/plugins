@@ -20,7 +20,7 @@
       "id": "main",
       "component": "Column",
       "gap": 12,
-      "children": ["header", "tabs", "context", "transcript", "approvals", "toolbar", "queued", "composer", "settings", "imageViewer"]
+      "children": ["header", "tabs", "context", "transcript", "approvals", "toolbar", "queued", "composer", "settings", "filePreview"]
     },
     {
       "id": "header",
@@ -94,9 +94,9 @@
       "settings": { "path": "/vm/settings" }
     },
     {
-      "id": "imageViewer",
-      "component": "ImageViewer",
-      "preview": { "path": "/vm/imagePreview" }
+      "id": "filePreview",
+      "component": "FilePreview",
+      "preview": { "path": "/vm/filePreview" }
     }
   ]
 }

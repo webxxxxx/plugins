@@ -94,7 +94,9 @@
           "queueEdit",
           "queueSteer",
           "attachmentOpen",
-          "imagePreviewClose"
+          "filePreviewClose",
+          "fileDownload",
+          "fileReveal"
         ]
       }
     ],
@@ -213,7 +215,7 @@
                 "type": "object"
               }
             },
-            "imagePreview": {
+            "filePreview": {
               "type": [
                 "object",
                 "null"
@@ -917,8 +919,14 @@
               }
             }
           },
-          "imagePreviewClose": {
-            "description": "关闭图片预览"
+          "filePreviewClose": {
+            "description": "关闭文件预览"
+          },
+          "fileDownload": {
+            "description": "下载当前预览文件"
+          },
+          "fileReveal": {
+            "description": "在文件管理器中定位当前预览文件"
           }
         },
         "resources": {
@@ -1035,14 +1043,14 @@
           }
         }
       },
-      "ImageViewer": {
-        "description": "Agent 图片附件预览",
+      "FilePreview": {
+        "description": "Agent 文件预览/下载/定位",
         "platforms": [
           "web"
         ],
         "implementations": {
           "web": {
-            "module": "plugins/agent/webxui/client/ImageViewer.svelte"
+            "module": "plugins/agent/webxui/client/FilePreview.svelte"
           }
         }
       },
@@ -1215,6 +1223,14 @@
         "kind": "request",
         "version": "1.0.0"
       },
+      "file_download": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "reveal_path": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
       "agent.events": {
         "kind": "stream",
         "version": "1.0.0"
@@ -1284,10 +1300,10 @@
           "assets/component-QueuedPrompts-ADTYghgH.css"
         ]
       },
-      "ImageViewer": {
-        "entry": "component-ImageViewer.js",
+      "FilePreview": {
+        "entry": "component-FilePreview.js",
         "css": [
-          "assets/component-ImageViewer-Dv7zRDdQ.css"
+          "assets/component-FilePreview-CNURaQiJ.css"
         ]
       },
       "ContextUsage": {

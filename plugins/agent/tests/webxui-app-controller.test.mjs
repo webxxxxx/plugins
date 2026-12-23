@@ -813,8 +813,19 @@ test("消息附件：按用户轮次映射附件并打开图片预览", async ()
       kind: "image",
       name: "pic.png",
       path: input.path,
+      mime: "image/png",
+      size: 10,
+      reveal_supported: true,
       data_url: "data:image/png;base64,AAAA",
     }),
+    file_download: (input) => ({
+      ok: true,
+      name: "pic.png",
+      path: input.path,
+      mime: "image/png",
+      base64: "AAAA",
+    }),
+    reveal_path: () => ({ ok: true }),
   });
   const viewModel = createViewModel();
   const controller = await createChatController({
@@ -827,7 +838,7 @@ test("消息附件：按用户轮次映射附件并打开图片预览", async ()
   });
   assert.equal(viewModel.values.messages[0].attachments[0].name, "pic.png");
   assert.equal(viewModel.values.messages[1].attachments, undefined);
-  assert.equal(viewModel.values.imagePreview, null);
+  assert.equal(viewModel.values.filePreview, null);
   await controller.handle("attachmentOpen", {
     name: "pic.png",
     filePath: "attachments/s1/pic.png",
@@ -837,12 +848,22 @@ test("消息附件：按用户轮次映射附件并打开图片预览", async ()
   });
   const previewCall = effects.calls.filter((call) => call.capability === "file_preview").at(-1);
   assert.equal(previewCall.input.path, "attachments/s1/pic.png");
-  assert.deepEqual(viewModel.values.imagePreview, {
-    name: "pic.png",
-    url: "data:image/png;base64,AAAA",
-  });
-  await controller.handle("imagePreviewClose", {});
-  assert.equal(viewModel.values.imagePreview, null);
+  assert.equal(viewModel.values.filePreview.name, "pic.png");
+  assert.equal(viewModel.values.filePreview.url, "data:image/png;base64,AAAA");
+  assert.equal(viewModel.values.filePreview.revealSupported, true);
+  await controller.handle("fileDownload", {});
+  assert.equal(
+    effects.calls.filter((call) => call.capability === "file_download").at(-1).input.path,
+    "attachments/s1/pic.png",
+  );
+  assert.equal(viewModel.values.filePreview.downloadBase64, "AAAA");
+  await controller.handle("fileReveal", {});
+  assert.equal(
+    effects.calls.filter((call) => call.capability === "reveal_path").at(-1).input.path,
+    "attachments/s1/pic.png",
+  );
+  await controller.handle("filePreviewClose", {});
+  assert.equal(viewModel.values.filePreview, null);
   await controller.dispose();
 });
 

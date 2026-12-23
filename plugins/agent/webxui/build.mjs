@@ -120,11 +120,11 @@ const catalog = defineCatalog({
       platforms: ["web"],
       implementation: { web: "QueuedPrompts" },
     },
-    ImageViewer: {
+    FilePreview: {
       props: { preview: { type: "json" } },
-      events: ["imagePreviewClose"],
+      events: ["filePreviewClose", "fileDownload", "fileReveal"],
       platforms: ["web"],
-      implementation: { web: "ImageViewer" },
+      implementation: { web: "FilePreview" },
     },
     ContextUsage: {
       props: {
@@ -188,7 +188,7 @@ const inputs = {
   "component-ComposerToolbar": "plugins/agent/webxui/client/ComposerToolbar.svelte",
   "component-AgentTabs": "plugins/agent/webxui/client/AgentTabs.svelte",
   "component-QueuedPrompts": "plugins/agent/webxui/client/QueuedPrompts.svelte",
-  "component-ImageViewer": "plugins/agent/webxui/client/ImageViewer.svelte",
+  "component-FilePreview": "plugins/agent/webxui/client/FilePreview.svelte",
   "component-ContextUsage": "plugins/agent/webxui/client/ContextUsage.svelte",
 };
 await rm(outDir, { recursive: true, force: true });
@@ -292,7 +292,7 @@ const buildManifest = {
       ComposerToolbar: moduleOf("component-ComposerToolbar"),
       AgentTabs: moduleOf("component-AgentTabs"),
       QueuedPrompts: moduleOf("component-QueuedPrompts"),
-      ImageViewer: moduleOf("component-ImageViewer"),
+      FilePreview: moduleOf("component-FilePreview"),
       ContextUsage: moduleOf("component-ContextUsage"),
     },
   },

@@ -557,20 +557,22 @@
         "web": "QueuedPrompts"
       }
     },
-    "ImageViewer": {
+    "FilePreview": {
       "props": {
         "preview": {
           "type": "json"
         }
       },
       "events": [
-        "imagePreviewClose"
+        "filePreviewClose",
+        "fileDownload",
+        "fileReveal"
       ],
       "platforms": [
         "web"
       ],
       "implementation": {
-        "web": "ImageViewer"
+        "web": "FilePreview"
       }
     },
     "ContextUsage": {
@@ -645,5 +647,5 @@
       }
     }
   },
-  "hash": "f28cdac6"
+  "hash": "90669ef8"
 }
