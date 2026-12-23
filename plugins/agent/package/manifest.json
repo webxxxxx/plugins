@@ -56,6 +56,16 @@
       "effect": "write"
     },
     {
+      "name": "session_state",
+      "desc": "读取当前活动会话的轻量状态（不包含 sessions/projects 列表），供切换会话后按需刷新",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
       "name": "presets_list",
       "desc": "列出 Agent 预设（含内置 Standard 与编程模式）、active 预设与当前默认模型展示信息（模型配置统一由 openai core 管理）",
       "inputSchema": {
@@ -963,7 +973,7 @@
     },
     {
       "name": "session_switch",
-      "desc": "切换到指定会话（恢复其 JSONL 历史并成为活动会话）；当前会话运行中时拒绝",
+      "desc": "只激活指定会话并恢复其 JSONL 历史，返回最小确认；不返回聚合状态",
       "inputSchema": {
         "type": "object",
         "properties": {
