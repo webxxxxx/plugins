@@ -26,7 +26,7 @@ pub(super) fn normalize_project_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// 路径比较键：尽量解析符号链接、junction 与大小写。
-fn compare_key(path: &Path) -> PathBuf {
+pub(super) fn compare_key(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let canonical = std::fs::canonicalize(&absolute).unwrap_or(absolute);
     reveal_display_path(&canonical)
@@ -254,7 +254,8 @@ impl AgentPlugin {
         *self
             .projects
             .lock()
-            .expect("project registry lock poisoned") = projects;
+            .expect("project registry lock poisoned") = projects.clone();
+        self.catalog.resync_projects(&projects);
         Ok(())
     }
 }

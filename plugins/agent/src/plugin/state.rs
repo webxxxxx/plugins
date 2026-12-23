@@ -53,15 +53,6 @@ impl AgentPlugin {
     }
 
 
-    pub(super) fn cached_first_user_prompt(&self, session_id: SessionId) -> Option<String> {
-        self.session_index
-            .lock()
-            .expect("session index lock poisoned")
-            .get(&session_id.to_string())
-            .map(|entry| entry.first_user_prompt.clone())
-    }
-
-
     pub(super) fn cached_session_index_entry_for(
         &self,
         session_id: SessionId,
@@ -135,6 +126,8 @@ impl AgentPlugin {
             .lock()
             .expect("session index lock poisoned")
             .insert(meta.id.to_string(), entry.clone());
+        self.catalog
+            .note_first_prompt(meta.id, &entry.first_user_prompt);
         entry
     }
 
@@ -227,10 +220,11 @@ impl AgentPlugin {
 
 
     pub(super) fn active_project_from_state(&self, state: &InnerState) -> Option<String> {
-        state
-            .active
-            .as_ref()
-            .and_then(|active| self.project_for_workspace_name(active.session.workspace()))
+        state.active.as_ref().and_then(|active| {
+            self.catalog
+                .project_for_session(active.id)
+                .or_else(|| self.project_for_workspace_name(active.session.workspace()))
+        })
     }
 
 

@@ -55,6 +55,18 @@ pub struct SessionMeta {
     pub root_session_id: Option<SessionId>,
 }
 
+/// 会话元数据写入监听器；由上层在存储创建/删除会话后增量维护目录索引。
+pub trait SessionMetaObserver: Send + Sync {
+    /// 即将修改会话元数据；用于在持久索引上标记待恢复状态。
+    fn session_change_started(&self) {}
+    /// 新会话元数据已提交。
+    fn session_created(&self, meta: &SessionMeta);
+    /// 会话已删除。
+    fn session_deleted(&self, session_id: SessionId);
+    /// 本次元数据变更已通知完毕；上层可落盘索引快照。
+    fn session_change_finished(&self) {}
+}
+
 /// 持久化消息中的内容引用。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -226,6 +238,8 @@ pub struct JsonlSessionStore {
     loaded_cache: StdMutex<LoadedSessionCache>,
     /// 会话 meta 列表缓存；meta 只在创建/删除/项目迁移时变化，由对应操作维护。
     session_metas: StdMutex<Option<Vec<SessionMeta>>>,
+    /// 创建/删除会话后的增量通知；不参与读取路径。
+    meta_observer: StdMutex<Option<Arc<dyn SessionMetaObserver>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,7 +286,25 @@ impl JsonlSessionStore {
             inflight_blobs: StdMutex::new(HashMap::new()),
             loaded_cache: StdMutex::new(LoadedSessionCache::default()),
             session_metas: StdMutex::new(None),
+            meta_observer: StdMutex::new(None),
         }
+    }
+
+    /// 安装会话元数据观察者；覆盖本存储之后的所有创建/删除。
+    pub fn set_meta_observer(&self, observer: Arc<dyn SessionMetaObserver>) {
+        *self
+            .meta_observer
+            .lock()
+            .expect("session meta observer lock poisoned") = Some(observer);
+    }
+
+    /// 用已加载的目录快照预热元数据缓存，避免启动时再次扫描会话目录。
+    pub fn prime_session_metas(&self, mut metas: Vec<SessionMeta>) {
+        metas.sort_by_key(|meta| std::cmp::Reverse(meta.id.get()));
+        *self
+            .session_metas
+            .lock()
+            .expect("session meta cache lock poisoned") = Some(metas);
     }
 
     /// 加载会话并返回共享引用；transcript 未变化时复用上次解析结果，
@@ -567,21 +599,34 @@ impl SessionStore for JsonlSessionStore {
         if tokio::fs::try_exists(&dir).await.map_err(io_error)? {
             return Err(SessionStoreError::SessionExists(meta.id));
         }
+        let observer = self
+            .meta_observer
+            .lock()
+            .expect("session meta observer lock poisoned")
+            .clone();
+        if let Some(observer) = &observer {
+            observer.session_change_started();
+        }
         tokio::fs::create_dir_all(&dir).await.map_err(io_error)?;
-        let bytes = serde_json::to_vec_pretty(&meta)
-            .map_err(|error| SessionStoreError::InvalidRecord(error.to_string()))?;
-        write_atomic(&self.meta_path(meta.id), &bytes).await?;
+        // 先写日志文件、最后写 meta；meta 落盘成功即视为会话创建提交。
         tokio::fs::write(self.transcript_path(meta.id), [])
             .await
             .map_err(io_error)?;
+        let bytes = serde_json::to_vec_pretty(&meta)
+            .map_err(|error| SessionStoreError::InvalidRecord(error.to_string()))?;
+        write_atomic(&self.meta_path(meta.id), &bytes).await?;
         if let Some(cache) = self
             .session_metas
             .lock()
             .expect("session meta cache lock poisoned")
             .as_mut()
         {
-            cache.push(meta);
+            cache.push(meta.clone());
             cache.sort_by_key(|meta| std::cmp::Reverse(meta.id.get()));
+        }
+        if let Some(observer) = observer {
+            observer.session_created(&meta);
+            observer.session_change_finished();
         }
         Ok(())
     }
@@ -696,6 +741,14 @@ impl SessionStore for JsonlSessionStore {
             .expect("loaded session cache lock poisoned")
             .entries
             .remove(&session_id);
+        let observer = self
+            .meta_observer
+            .lock()
+            .expect("session meta observer lock poisoned")
+            .clone();
+        if let Some(observer) = &observer {
+            observer.session_change_started();
+        }
         let dir = self.session_dir(session_id);
         let existed = match tokio::fs::remove_dir_all(&dir).await {
             Ok(()) => true,
@@ -711,6 +764,12 @@ impl SessionStore for JsonlSessionStore {
             {
                 cache.retain(|meta| meta.id != session_id);
             }
+        }
+        if let Some(observer) = &observer {
+            if existed {
+                observer.session_deleted(session_id);
+            }
+            observer.session_change_finished();
         }
         self.delete_orphaned_blobs(false).await?;
         Ok(existed)

@@ -60,6 +60,8 @@ mod ungrouped;
 use ungrouped::*;
 mod project_registry;
 use project_registry::*;
+mod catalog;
+use catalog::*;
 mod prompt;
 use prompt::*;
 mod reveal;
@@ -485,6 +487,8 @@ pub struct AgentPlugin {
     /// 默认项目位置（配置 `workspace`）；不再限制项目必须位于其直接子目录。
     workspace: PathBuf,
     projects: StdMutex<Vec<Project>>,
+    /// 会话元数据的唯一内存目录索引；查询只读它，写路径增量维护。
+    catalog: Arc<SessionCatalog>,
     skills_root: Option<PathBuf>,
     store: Arc<JsonlSessionStore>,
     bridge: Arc<ApprovalBridge>,

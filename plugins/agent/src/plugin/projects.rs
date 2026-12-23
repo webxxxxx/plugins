@@ -119,17 +119,6 @@ pub(super) fn move_project_directory(old_path: &Path, new_path: &Path) -> Result
 
 impl AgentPlugin {
     pub(super) async fn projects_json(&self) -> Result<Value, String> {
-        let metas = self
-            .store
-            .list_sessions()
-            .map_err(|error| format!("读取会话列表失败：{error}"))?;
-        self.projects_json_with_metas(&metas).await
-    }
-
-    pub(super) async fn projects_json_with_metas(
-        &self,
-        metas: &[SessionMeta],
-    ) -> Result<Value, String> {
         let projects = self.project_snapshot();
         let (active_project, has_active_session) = {
             let state = self.state.lock().await;
@@ -144,13 +133,7 @@ impl AgentPlugin {
         } else {
             self.read_active_project()
         };
-        let matcher = ProjectMatcher::new(&projects);
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        for meta in metas {
-            if let Some(name) = matcher.project_for_workspace(&meta.workspace) {
-                *counts.entry(name).or_insert(0) += 1;
-            }
-        }
+        let counts = self.catalog.project_counts();
         let mut items: Vec<Value> = projects
             .iter()
             .map(|project| {
@@ -386,11 +369,9 @@ impl AgentPlugin {
     }
 
     pub(super) fn update_session_workspace_paths(&self, old_path: &Path, new_path: &Path) -> Result<(), String> {
-        let metas = self
-            .store
-            .list_sessions()
-            .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        let metas = self.catalog.metas();
         self.store.invalidate_session_metas();
+        self.catalog.begin_change();
         let old_canonical = std::fs::canonicalize(old_path).ok();
         for meta in metas {
             let relative = meta
@@ -426,7 +407,9 @@ impl AgentPlugin {
                 .map_err(|error| format!("序列化会话元数据失败：{error}"))?;
             write_text_atomic(&meta_path, &text)
                 .map_err(|error| format!("更新会话工作区失败：{error}"))?;
+            self.catalog.upsert(&updated);
         }
+        self.catalog.persist();
         Ok(())
     }
 
@@ -597,21 +580,13 @@ impl AgentPlugin {
         self.runtime.block_on(async {
             self.close_project_sessions_for_move(&name, &self.project_snapshot())
                 .await?;
-            let projects = self.project_snapshot();
-            let matcher = ProjectMatcher::new(&projects);
-            let metas = self
-                .store
-                .list_sessions()
-                .map_err(|error| format!("读取会话列表失败：{error}"))?;
             let mut removed_ids = Vec::new();
-            for meta in metas {
-                if matcher.project_for_workspace(&meta.workspace).as_deref() == Some(name.as_str()) {
-                    self.store
-                        .delete_session(meta.id)
-                        .await
-                        .map_err(|error| format!("删除项目内会话失败：{error}"))?;
-                    removed_ids.push(meta.id.to_string());
-                }
+            for meta in self.catalog.sessions_in_project(&name) {
+                self.store
+                    .delete_session(meta.id)
+                    .await
+                    .map_err(|error| format!("删除项目内会话失败：{error}"))?;
+                removed_ids.push(meta.id.to_string());
             }
             {
                 let mut overrides = self

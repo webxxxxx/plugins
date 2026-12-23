@@ -203,15 +203,7 @@ impl AgentPlugin {
                 })
                 .unwrap_or_else(|| json!([]));
             let pending_approvals = self.bridge.pending_for_session(session_id);
-            let session_metas = if include_lists {
-                Some(
-                    self.store
-                        .list_sessions()
-                        .map_err(|error| format!("读取会话列表失败：{error}"))?,
-                )
-            } else {
-                None
-            };
+            let session_metas = include_lists.then(|| self.catalog.metas());
             let sessions = if let Some(session_metas) = session_metas.as_deref() {
                 Some(
                     self.sessions_json_with_metas(
@@ -264,29 +256,31 @@ impl AgentPlugin {
                 )
             };
             let turn_stats = turn_stats_json(&self.store, loaded.as_deref(), &turn_durations).await;
-            let (active_project, selected_project, projects) =
-                if let Some(session_metas) = session_metas.as_deref() {
-                    let project_info = self.projects_json_with_metas(session_metas).await?;
-                    (
+            let (active_project, selected_project, projects) = if include_lists {
+                let project_info = self.projects_json().await?;
+                (
+                    project_info
+                        .get("active_project")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                    project_info
+                        .get("selected_project")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                    Some(
                         project_info
-                            .get("active_project")
+                            .get("projects")
                             .cloned()
-                            .unwrap_or(Value::Null),
-                        project_info
-                            .get("selected_project")
-                            .cloned()
-                            .unwrap_or(Value::Null),
-                        Some(
-                            project_info
-                                .get("projects")
-                                .cloned()
-                                .unwrap_or_else(|| json!([])),
-                        ),
-                    )
-                } else {
-                    let project = self.project_for_workspace_name(session.workspace());
-                    (json!(project), json!(project), None)
-                };
+                            .unwrap_or_else(|| json!([])),
+                    ),
+                )
+            } else {
+                let project = self
+                    .catalog
+                    .project_for_session(session_id)
+                    .or_else(|| self.project_for_workspace_name(session.workspace()));
+                (json!(project), json!(project), None)
+            };
             let history_turns = match loaded.as_ref() {
                 Some(loaded) => {
                     let turns = collect_turns(&loaded.messages);
@@ -307,12 +301,7 @@ impl AgentPlugin {
                     "limit": DEFAULT_TURN_PAGE_SIZE,
                 }),
             };
-            let subagent_children = match if let Some(session_metas) = session_metas.as_deref() {
-                self.collect_subagent_children_with_metas(session_id, session_metas)
-                    .await
-            } else {
-                self.collect_subagent_children(session_id).await
-            } {
+            let subagent_children = match self.collect_subagent_children(session_id).await {
                 Ok((children, pending)) => json!({
                     "ok": true,
                     "session_id": session_id.to_string(),

@@ -10,11 +10,8 @@ impl AgentPlugin {
         let (session_workspace, policy_session_id, root_session_id) = match session_id {
             Some(id) => {
                 let meta = self
-                    .store
-                    .list_sessions()
-                    .map_err(|error| format!("读取会话列表失败：{error}"))?
-                    .into_iter()
-                    .find(|meta| meta.id == id)
+                    .catalog
+                    .meta(id)
                     .ok_or_else(|| format!("会话不存在：{id}"))?;
                 (meta.workspace, id, meta.root_session_id)
             }
@@ -404,12 +401,9 @@ impl AgentPlugin {
         self.runtime.block_on(async {
             let session_id = match requested {
                 Some(id) => {
-                    self.store
-                        .list_sessions()
-                        .map_err(|error| format!("读取会话列表失败：{error}"))?
-                        .into_iter()
-                        .find(|meta| meta.id == id)
-                        .ok_or_else(|| format!("会话不存在：{id}"))?;
+                    if !self.catalog.contains(id) {
+                        return Err(format!("会话不存在：{id}"));
+                    }
                     id
                 }
                 None => self.ensure_session().await?.id(),
