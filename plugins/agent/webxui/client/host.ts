@@ -158,6 +158,21 @@ export async function bootAgentApp(options: {
     },
   });
 
+  (globalThis as Record<string, unknown>)["__agentPanelMessage"] = (message: unknown) => {
+    const record = typeof message === "object" && message !== null ? (message as Record<string, unknown>) : {};
+    const type = String(record.type ?? "");
+    const intents: Record<string, string> = {
+      insertPrompt: "panelInsertPrompt",
+      newSession: "panelNewSession",
+      openFile: "panelOpenFile",
+      revealPath: "panelRevealPath",
+      notify: "panelNotify",
+      close: "panelClose",
+    };
+    const intent = intents[type];
+    if (intent === undefined) return;
+    void controller.handle(intent, record);
+  };
   const adapters = {
     ExtensionHost: ExtensionHostAdapter,
     Column: ColumnAdapter,
@@ -259,6 +274,7 @@ export async function bootAgentApp(options: {
       await root.dispose();
       extensionBridge.dispose();
       setExtensionBridge(null);
+      delete (globalThis as Record<string, unknown>)["__agentPanelMessage"];
       cleanupTheme();
     },
   };

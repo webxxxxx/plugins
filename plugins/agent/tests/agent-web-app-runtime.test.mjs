@@ -66,7 +66,23 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
           name === 'state'
             ? initialState
             : name === 'extensions_list' || name === 'extensions_refresh'
-              ? { extensions: [] }
+              ? {
+                  protocol: 1,
+                  revision: 1,
+                  types: [],
+                  extensions: [
+                    {
+                      id: 'deck/board',
+                      title: 'Deck 看板',
+                      type: 'panel',
+                      status: 'active',
+                      placement: 'composer',
+                      entry: 'board.html',
+                      permissions: [],
+                      source: { kind: 'plugin', pluginId: 'deck' },
+                    },
+                  ],
+                }
               : name === 'projects_list'
                 ? { ok: true, projects: [{ name: 'alpha', path: 'C:/work/alpha' }] }
                 : name === 'preferences_get'
@@ -82,6 +98,31 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
               structuredContent: result,
             },
           }),
+        );
+        return;
+      }
+      if (url.pathname === '/api/v1/plugins/deck/ui-token' && req.method === 'POST') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ token: 'tok', url: '/plugin-ui/deck/tok/', expiresIn: 3600 }));
+        return;
+      }
+      if (url.pathname === '/plugin-ui/deck/tok/board.html') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(
+          '<!doctype html><button id="insert">插入</button><button id="close">关闭</button><script>' +
+            'window.addEventListener("message", (event) => {' +
+            '  const data = event.data;' +
+            '  if (data && data.source === "webxui-host" && data.type === "init") {' +
+            '    parent.postMessage({ source: "webxui-panel", version: 1, type: "ready" }, "*");' +
+            '  }' +
+            '});' +
+            'document.getElementById("close").addEventListener("click", () => {' +
+            '  parent.postMessage({ source: "webxui-panel", version: 1, type: "close" }, "*");' +
+            '});' +
+            'document.getElementById("insert").addEventListener("click", () => {' +
+            '  parent.postMessage({ source: "webxui-panel", version: 1, type: "insertPrompt", text: "面板插入" }, "*");' +
+            '});' +
+            '<\/script>',
         );
         return;
       }
@@ -147,6 +188,20 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     });
     assert.equal(errors.length, 0, errors.join('\n'));
     assert.ok((await page.locator('textarea').count()) > 0, 'Composer 未渲染');
+    await page.waitForSelector('.wx-panel-dock-entry');
+    assert.match(await page.locator('.wx-panel-dock-entry').textContent(), /Deck 看板/);
+    await page.locator('.wx-panel-dock-entry').click();
+    await page.waitForSelector('iframe');
+    assert.match(
+      (await page.locator('iframe').getAttribute('src')) ?? '',
+      /\/plugin-ui\/deck\/tok\/board\.html/,
+    );
+    await page.frameLocator('iframe').locator('#insert').click();
+    await page.waitForFunction(
+      () => document.querySelector('textarea')?.value?.includes('面板插入') === true,
+    );
+    await page.frameLocator('iframe').locator('#close').click();
+    await page.waitForFunction(() => document.querySelectorAll('iframe').length === 0);
     await page.goto(`http://127.0.0.1:${port}/index.html?page=setup`, {
       waitUntil: 'domcontentloaded',
     });

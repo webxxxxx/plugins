@@ -71,7 +71,7 @@ export async function activate(api: PackApi): Promise<void> {
         const pluginId =
           source?.kind === "plugin" ? String(source.pluginId ?? record.pluginId ?? "") : "";
         if (pluginId === "" || typeof record.entry !== "string" || record.entry === "") continue;
-        const providerId = `agent-panel-${String(record.id)}`;
+        const providerId = `agent-panel-${String(record.id).replace(/[^a-zA-Z0-9_-]/g, "-")}`;
         panelStops.push(
           panels.register({
             id: providerId,
@@ -91,6 +91,10 @@ export async function activate(api: PackApi): Promise<void> {
                   ? { permissions: current.permissions.map(String) }
                   : {}),
               };
+            },
+            onMessage(message: unknown) {
+              const handler = (globalThis as Record<string, unknown>)["__agentPanelMessage"];
+              if (typeof handler === "function") (handler as (value: unknown) => void)(message);
             },
           }),
         );
