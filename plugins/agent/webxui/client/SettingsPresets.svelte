@@ -3,9 +3,13 @@
 
   let {
     data = null,
+    actionSeq = 0,
+    actionAccepted = false,
     actions = {},
   }: {
     data?: Record<string, unknown> | null;
+    actionSeq?: number;
+    actionAccepted?: boolean;
     actions?: {
       presetSave?: (payload: Record<string, unknown>) => void;
       presetActivate?: (payload: Record<string, unknown>) => void;
@@ -15,6 +19,8 @@
 
   let editingId = $state<string | null>(null);
   let deletingId = $state("");
+  let pendingSave = $state(false);
+  let startSeq = 0;
   let form = $state({
     name: "",
     description: "",
@@ -49,6 +55,7 @@
   }
 
   function beginNew() {
+    pendingSave = false;
     editingId = "";
     form = {
       name: "",
@@ -64,6 +71,7 @@
   }
 
   function beginEdit(preset: Preset) {
+    pendingSave = false;
     editingId = String(preset.id ?? "");
     form = {
       name: String(preset.name ?? ""),
@@ -94,9 +102,17 @@
       resident_host_tools: listArg(form.resident_host_tools),
     };
     if (editingId !== "") payload.id = editingId;
+    pendingSave = true;
+    startSeq = actionSeq;
     actions.presetSave?.(payload);
-    editingId = null;
   }
+
+  $effect(() => {
+    if (!pendingSave) return;
+    if (actionSeq === startSeq) return;
+    pendingSave = false;
+    if (actionAccepted) editingId = null;
+  });
 </script>
 
 {#if editingId !== null}
@@ -166,7 +182,13 @@
     </label>
     <div class="agent-settings-form-actions">
       <button type="submit">保存预设</button>
-      <button type="button" onclick={() => (editingId = null)}>取消</button>
+      <button
+        type="button"
+        onclick={() => {
+          pendingSave = false;
+          editingId = null;
+        }}
+      >取消</button>
     </div>
   </form>
 {:else}

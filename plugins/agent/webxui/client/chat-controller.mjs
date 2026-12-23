@@ -3,177 +3,18 @@
 // 真实 RPC/SSE 只经 #154 capability transport，不在页面模块监听 DOM/RPC。
 import { getExtensionBridge } from "./extensions/bridge.mjs";
 import {
-  panelPlacement,
-  resolvePanelEntryUrl,
-  validatePanelToken,
-} from "./extensions/panel-bridge.mjs";
-
-function parseJson(value) {
-  if (typeof value !== "string") return value ?? null;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-}
-
-function textOf(value) {
-  return typeof value === "string" ? value : value === null || value === undefined ? "" : String(value);
-}
-
-function messageParts(message) {
-  if (message === null || typeof message !== "object") {
-    return { content: textOf(message), reasoning: "", toolCalls: [], producedFiles: [] };
-  }
-  const content =
-    typeof message.content === "string"
-      ? message.content
-      : message.tool_call_id !== undefined
-        ? textOf(message.content ?? "[tool result]")
-        : "";
-  const reasoning = Array.isArray(message.reasoning)
-    ? message.reasoning.map(textOf).join("\n")
-    : textOf(message.reasoning);
-  const toolCalls = Array.isArray(message.tool_calls)
-    ? message.tool_calls.flatMap((call) => {
-        if (call === null || typeof call !== "object") return [];
-        const name = textOf(call.name);
-        if (name === "") return [];
-        return [
-          {
-            name,
-            arguments:
-              typeof call.arguments === "string"
-                ? call.arguments
-                : JSON.stringify(call.arguments ?? {}),
-          },
-        ];
-      })
-    : [];
-  const producedFiles = [];
-  for (const call of toolCalls) {
-    if (call.name !== "write_file" && call.name !== "edit_file") continue;
-    try {
-      const args = JSON.parse(call.arguments);
-      const path = typeof args?.path === "string" ? args.path.trim() : "";
-      if (path === "" || producedFiles.some((item) => item.path === path)) continue;
-      const parts = path.replaceAll("\\", "/").split("/");
-      producedFiles.push({ name: parts.at(-1) || path, path });
-    } catch {
-      // 工具参数不是合法 JSON 时无法提取产出文件，保留工具调用展示即可。
-    }
-  }
-  return { content, reasoning, toolCalls, producedFiles };
-}
-
-function transcriptAttachments(value) {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
-    if (item === null || typeof item !== "object") return [];
-    const name = textOf(item.name);
-    if (name === "") return [];
-    return [
-      {
-        name,
-        path: textOf(item.path),
-        mime: textOf(item.mime),
-        kind: textOf(item.kind),
-        size: Number.isFinite(Number(item.size)) ? Number(item.size) : 0,
-      },
-    ];
-  });
-}
-
-function userDisplayContent(record, rawContent, turn, userPrompts, messages, offset) {
-  const responses = Array.isArray(record.interaction_responses)
-    ? record.interaction_responses
-    : [];
-  if (responses.length === 0) return rawContent;
-  let summary = "";
-  const bridge = getExtensionBridge();
-  if (bridge !== null) {
-    try {
-      summary = bridge.interactions
-        .describeResponses(responses, messages, offset)
-        .map((item) => textOf(item.summary))
-        .filter((item) => item !== "")
-        .join("；");
-    } catch {
-      summary = "";
-    }
-  }
-  if (summary === "") {
-    summary = responses
-      .map((response) =>
-        Array.isArray(response?.selected)
-          ? response.selected.map((item) => textOf(item)).join("、")
-          : "",
-      )
-      .filter((item) => item !== "")
-      .join("；");
-  }
-  const original = textOf(Array.isArray(userPrompts) ? userPrompts[turn - 1] : "").trim();
-  const chosen = original !== "" && !original.startsWith("[交互选择]") ? original : "";
-  if (chosen !== "") return summary === "" ? chosen : `${chosen}\n[交互选择] ${summary}`;
-  return summary === "" ? "[交互选择]" : `[交互选择] ${summary}`;
-}
-
-function toTranscriptMessages(
-  messages,
-  offset = 0,
-  userTurnsBefore = 0,
-  userAttachments = [],
-  userPrompts = [],
-) {
-  if (!Array.isArray(messages)) return [];
-  const base = Number.isFinite(offset) ? Number(offset) : 0;
-  let turn = Number.isFinite(Number(userTurnsBefore)) ? Number(userTurnsBefore) : 0;
-  return messages.map((message, index) => {
-    const record = message !== null && typeof message === "object" ? message : {};
-    const role = textOf(record.role) || "assistant";
-    const id = `${textOf(record.id) || `message-${base + index}`}`;
-    let attachments = [];
-    if (role === "user") {
-      turn += 1;
-      attachments = transcriptAttachments(
-        Array.isArray(userAttachments) ? userAttachments[turn - 1] : undefined,
-      );
-    }
-    const parts = messageParts(record);
-    return {
-      id,
-      role,
-      content:
-        role === "user"
-          ? userDisplayContent(record, parts.content, turn, userPrompts, messages, base)
-          : parts.content,
-      sourceIndex: base + index,
-      ...(turn > 0 ? { turn } : {}),
-      ...(parts.reasoning === "" ? {} : { reasoning: parts.reasoning }),
-      ...(parts.toolCalls.length === 0 ? {} : { toolCalls: parts.toolCalls }),
-      ...(parts.producedFiles.length === 0 ? {} : { producedFiles: parts.producedFiles }),
-      ...(attachments.length > 0 ? { attachments } : {}),
-    };
-  });
-}
-
-function normalizeAttachments(value) {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
-    if (item === null || typeof item !== "object") return [];
-    const name = textOf(item.name);
-    if (name === "") return [];
-    return [
-      {
-        id: textOf(item.id) || name,
-        name,
-        size: Number.isFinite(Number(item.size)) ? Number(item.size) : 0,
-        type: textOf(item.type || item.mime),
-        status: "uploading",
-      },
-    ];
-  });
-}
+  errorMessage,
+  normalizeAttachments,
+  parseJson,
+  parseLocalCommand,
+  textOf,
+  toTranscriptMessages,
+} from "./controller/message-view.mjs";
+import { createFileController } from "./controller/files.mjs";
+import { createPanelController } from "./controller/panel.mjs";
+import { createQueueController } from "./controller/queue.mjs";
+import { createSettingsController } from "./controller/settings.mjs";
+import { createTasksController } from "./controller/tasks.mjs";
 
 /**
  * 创建会话 controller。
@@ -206,10 +47,6 @@ export async function createChatController(context) {
   let childTabs = [];
   let activeTab = "main";
   let childMessages = {};
-  let queuedPrompts = [];
-  let queueSeq = 0;
-  let queueDrainTimer = null;
-  let drainPending = false;
   let stopRequested = false;
   let runSeq = 0;
   let runDoneSeq = 0;
@@ -221,16 +58,11 @@ export async function createChatController(context) {
   let mainUserPrompts = [];
   let draft = "";
   let hasPendingSelections = false;
-  let panel = null;
-  let panelSeq = 0;
-  let panelRequestSeq = 0;
-  let notice = "";
   let historyHasMore = false;
   let historyLoading = false;
   let download = null;
   let downloadSeq = 0;
   let toolbarMenu = { name: "", seq: 0 };
-  let filePreview = null;
   let usage = null;
   let contextTokens = 0;
   let contextWindow = 0;
@@ -239,32 +71,58 @@ export async function createChatController(context) {
   let compactions = [];
   let contextMaintenance = [];
   let contextSavings = null;
-  let backgroundTasks = [];
-  let backgroundJobs = [];
-  let backgroundRunningCount = 0;
-  let jobOutputs = {};
   let error = "";
   let pendingApprovals = [];
-  let settingsOpen = false;
-  let settings = {
-    loaded: false,
-    loading: false,
-    error: "",
-    preferences: null,
-    presets: null,
-    mcp: null,
-    mcpDiagnostics: null,
-    extensions: null,
-    extensionsLoading: false,
-    projects: null,
-    directoryListing: null,
-    tab: "general",
-  };
-  let settingsVersion = 0;
   let disposed = false;
   let subscription = null;
 
   const write = (path, value) => viewModel.set(path, value);
+  const fileController = createFileController({
+    invoke: (name, input) => invoke(name, input),
+    publish: () => publish(),
+    fail: (cause) => fail(cause),
+    getSessionId: () => sessionId,
+  });
+  const tasksController = createTasksController({
+    invoke: (name, input) => invoke(name, input),
+    publish: () => publish(),
+    fail: (cause) => fail(cause),
+    getSessionId: () => sessionId,
+    refresh: () => refresh(),
+  });
+  const queueController = createQueueController({
+    invoke: (name, input) => invoke(name, input),
+    publish: () => publish(),
+    isDisposed: () => disposed,
+    fail: (cause) => fail(cause),
+    sendPrompt: (payload, options) => send(payload, options),
+    appendLocalMessage: (role, content) => appendLocalMessage(role, content),
+    getRunning: () => running,
+  });
+  const panelController = createPanelController({
+    invoke: (name, input) => invoke(name, input),
+    publish: () => publish(),
+    isDisposed: () => disposed,
+    reportError: (cause) => fail(cause),
+    sendPrompt: (payload, options) => send(payload, options),
+    getSelectedProject: () => selectedProject,
+    getSessionId: () => sessionId,
+    setDraft: (value) => {
+      draft = value;
+    },
+    setFilePreview: (value) => fileController.setFilePreview(value),
+    resetSessionView: () => resetSessionView(),
+    refresh: () => refresh(),
+  });
+  const settingsController = createSettingsController({
+    invoke: (name, input) => invoke(name, input),
+    publish: () => publish(),
+    isDisposed: () => disposed,
+    refresh: () => refresh(),
+    refreshProjectState: () => refreshProjectState(),
+    onExtensionsChanged: () => panelController.dropInactivePanel(),
+    setExtensionState: (extensions) => getExtensionBridge()?.setExtensionState(extensions),
+  });
   const publish = () => {
     if (disposed) return;
     const bridge = getExtensionBridge();
@@ -288,9 +146,9 @@ export async function createChatController(context) {
     write("/loadingOlder", loadingOlder);
     write("/draft", draft);
     write("/hasPendingSelections", hasPendingSelections);
-    write("/panelExtensions", panelExtensionsList());
-    write("/panel", panel);
-    write("/notice", notice);
+    write("/panelExtensions", panelController.extensionsList());
+    write("/panel", panelController.snapshot());
+    write("/notice", panelController.noticeText());
     write("/download", download);
     write("/toolbarMenu", toolbarMenu);
     write("/activeTab", activeTab);
@@ -299,15 +157,8 @@ export async function createChatController(context) {
     write("/subagentChildren", subagentChildren);
     write("/subagentPending", subagentPending);
     write("/historyTurns", historyTurns);
-    write(
-      "/queuedPrompts",
-      queuedPrompts.map((item) => ({
-        id: item.id,
-        text: item.text,
-        attachmentCount: item.attachments.length,
-      })),
-    );
-    write("/filePreview", filePreview);
+    write("/queuedPrompts", queueController.displayList());
+    write("/filePreview", fileController.snapshot());
     write("/usage", usage);
     write("/contextTokens", contextTokens);
     write("/contextWindow", contextWindow);
@@ -316,10 +167,11 @@ export async function createChatController(context) {
     write("/compactions", compactions);
     write("/contextMaintenance", contextMaintenance);
     write("/contextSavings", contextSavings);
-    write("/backgroundTasks", backgroundTasks);
-    write("/backgroundJobs", backgroundJobs);
-    write("/backgroundRunningCount", backgroundRunningCount);
-    write("/jobOutputs", jobOutputs);
+    const tasksSnapshot = tasksController.snapshot();
+    write("/backgroundTasks", tasksSnapshot.backgroundTasks);
+    write("/backgroundJobs", tasksSnapshot.backgroundJobs);
+    write("/backgroundRunningCount", tasksSnapshot.backgroundRunningCount);
+    write("/jobOutputs", tasksSnapshot.jobOutputs);
     write("/sessions", sessions);
     write("/projects", projects);
     write("/running", running);
@@ -334,34 +186,14 @@ export async function createChatController(context) {
     write("/presetOptions", presetOptions);
     write("/error", error);
     write("/pendingApprovals", pendingApprovals);
-    write("/settingsOpen", settingsOpen);
-    write("/settings", settings);
+    write("/settingsOpen", settingsController.isOpen());
+    write("/settings", settingsController.snapshot());
     bridge?.updateContext({
       sessionId: activeTab === "main" ? sessionId : activeTab,
       workspace,
       readOnly: activeTab !== "main",
     });
   };
-
-  function panelExtensionsList() {
-    const bridge = getExtensionBridge();
-    if (bridge === null) return [];
-    return bridge.activeExtensions("panel").map((record) => ({
-      id: record.id,
-      title: record.title || record.id,
-      placement: panelPlacement(record.placement),
-      icon: record.icon ?? null,
-      permissions: Array.isArray(record.permissions) ? record.permissions : [],
-    }));
-  }
-
-  function dropInactivePanel() {
-    if (panel === null) return;
-    if (!panelExtensionsList().some((item) => item.id === panel.id)) {
-      panel = null;
-      panelRequestSeq += 1;
-    }
-  }
 
   function applyInteractionMessages(targetSession, list, offset, ordinals = null) {
     const bridge = getExtensionBridge();
@@ -375,75 +207,14 @@ export async function createChatController(context) {
   }
 
   function fail(cause) {
-    const message = cause instanceof Error ? cause.message : String(cause);
+    const message = errorMessage(cause);
     error = message;
     publish();
     return message;
   }
 
-  function settingsFail(cause) {
-    const message = cause instanceof Error ? cause.message : String(cause);
-    settings = { ...settings, loading: false, extensionsLoading: false, error: message };
-    publish();
-    return message;
-  }
-
-  async function loadSettings() {
-    const version = ++settingsVersion;
-    settings = { ...settings, loading: true, error: "" };
-    publish();
-    try {
-      const [presets, preferences, mcp, extensions, projects] = await Promise.all([
-        invoke("presets_list", {}),
-        invoke("preferences_get", {}),
-        invoke("mcp_list", {}),
-        invoke("extensions_list", {}),
-        invoke("projects_list", {}),
-      ]);
-      if (disposed || version !== settingsVersion) return "";
-      settings = {
-        loaded: true,
-        loading: false,
-        error: "",
-        preferences,
-        presets,
-        mcp,
-        mcpDiagnostics: settings.mcpDiagnostics,
-        extensions,
-        extensionsLoading: false,
-        projects,
-        directoryListing: settings.directoryListing,
-        tab: settings.tab,
-      };
-      publish();
-      return "";
-    } catch (cause) {
-      if (disposed || version !== settingsVersion) return "";
-      return settingsFail(cause);
-    }
-  }
-
   async function invoke(name, input) {
     return parseJson(await effects.invoke(name, input, { signal }));
-  }
-
-  function clearQueueDrain() {
-    if (queueDrainTimer !== null) {
-      clearTimeout(queueDrainTimer);
-      queueDrainTimer = null;
-    }
-    drainPending = false;
-  }
-
-  function scheduleQueueDrain() {
-    if (disposed || queuedPrompts.length === 0) return;
-    clearQueueDrain();
-    drainPending = true;
-    queueDrainTimer = setTimeout(() => {
-      queueDrainTimer = null;
-      drainPending = false;
-      void drainQueue();
-    }, 300);
   }
 
   function resetSessionView() {
@@ -457,8 +228,7 @@ export async function createChatController(context) {
     pendingApprovals = [];
     loadingOlder = false;
     stopRequested = false;
-    queuedPrompts = [];
-    clearQueueDrain();
+    queueController.reset();
     historyHasMore = false;
     historyLoading = false;
     rawMessages = [];
@@ -587,11 +357,7 @@ export async function createChatController(context) {
     if (data.context_savings !== null && typeof data.context_savings === "object") {
       contextSavings = data.context_savings;
     }
-    if (data.background_tasks !== null && typeof data.background_tasks === "object") {
-      backgroundTasks = Array.isArray(data.background_tasks.tasks) ? data.background_tasks.tasks : [];
-      backgroundJobs = Array.isArray(data.background_tasks.jobs) ? data.background_tasks.jobs : [];
-      backgroundRunningCount = Number(data.background_tasks.running_count) || 0;
-    }
+    tasksController.applyState(data.background_tasks);
     if (running) {
       streamingId = messages.at(-1)?.role === "assistant" ? messages.at(-1).id : streamingId;
     }
@@ -603,8 +369,7 @@ export async function createChatController(context) {
 
   async function refreshProjectState() {
     await refresh();
-    if (!settingsOpen) return "";
-    return loadSettings();
+    return settingsController.refreshIfOpen();
   }
 
   function appendLocalMessage(role, content, status) {
@@ -662,30 +427,6 @@ export async function createChatController(context) {
     streamingReasoning = "";
     streamingText = "";
     streamingTools = [];
-  }
-
-  async function drainQueue() {
-    if (disposed || running || queuedPrompts.length === 0) return;
-    const next = queuedPrompts[0];
-    queuedPrompts = queuedPrompts.slice(1);
-    publish();
-    const result = await send(
-      { text: next.text, attachments: next.attachments },
-      { fromQueue: true },
-    );
-    if (result?.accepted !== true) {
-      // 发送失败（如后端仍短暂处于运行态）时把消息放回队首，避免用户输入丢失。
-      queuedPrompts = [next, ...queuedPrompts];
-      publish();
-    }
-  }
-
-  function parseLocalCommand(text) {
-    const match = /^\/([A-Za-z]+)(?:\s+([\s\S]*))?$/.exec(String(text ?? "").trim());
-    if (match === null) return null;
-    const name = match[1];
-    if (!["new", "retry", "rewind", "export", "model", "help"].includes(name)) return null;
-    return { name, arg: (match[2] ?? "").trim() };
   }
 
   async function executeLocalCommand(command, rawText) {
@@ -800,10 +541,7 @@ export async function createChatController(context) {
           running = false;
           publish();
         }
-        if (drainPending) {
-          clearQueueDrain();
-          void drainQueue();
-        }
+        queueController.drainIfPending();
         return;
       }
       if (typeof event.running === "boolean") {
@@ -826,10 +564,7 @@ export async function createChatController(context) {
       if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
       const job = event.job;
       if (job !== null && typeof job === "object") {
-        const id = textOf(job.id);
-        backgroundJobs = backgroundJobs.some((item) => textOf(item?.id) === id)
-          ? backgroundJobs.map((item) => (textOf(item?.id) === id ? job : item))
-          : [...backgroundJobs, job];
+        tasksController.applySettledJob(job);
         publish();
       }
       return;
@@ -869,7 +604,7 @@ export async function createChatController(context) {
       streamingTools = [];
       publish();
       void refresh().catch(reportError);
-      if (!stoppedByUser) scheduleQueueDrain();
+      if (!stoppedByUser) queueController.scheduleDrain();
       return;
     }
     if (event.type === "agent_event") {
@@ -1036,10 +771,7 @@ export async function createChatController(context) {
       if (text.trim() === "" && rawAttachments.length === 0) {
         return { accepted: false, reason: "empty" };
       }
-      queuedPrompts = [
-        ...queuedPrompts,
-        { id: `queue-${++queueSeq}`, text, attachments: rawAttachments },
-      ];
+      queueController.enqueue(text, rawAttachments);
       if (options.fromQueue !== true) clearDraftIf(text);
       publish();
       return { accepted: true, queued: true };
@@ -1101,6 +833,16 @@ export async function createChatController(context) {
   async function handle(intent, payload) {
     if (intent === "send") return send(payload);
     try {
+      const settingsResult = await settingsController.handle(intent, payload);
+      if (settingsResult !== null) return settingsResult;
+      const panelResult = await panelController.handle(intent, payload);
+      if (panelResult !== null) return panelResult;
+      const fileResult = await fileController.handle(intent, payload);
+      if (fileResult !== null) return fileResult;
+      const tasksResult = await tasksController.handle(intent, payload);
+      if (tasksResult !== null) return tasksResult;
+      const queueResult = await queueController.handle(intent, payload);
+      if (queueResult !== null) return queueResult;
       if (intent === "stop") {
         stopRequested = true;
         try {
@@ -1251,169 +993,6 @@ export async function createChatController(context) {
           return { accepted: true };
         } catch (cause) {
           loadingOlder = false;
-          publish();
-          return { accepted: false, error: fail(cause) };
-        }
-      }
-      if (intent === "jobsRefresh") {
-        const data = await invoke("jobs_list", {
-          ...(sessionId === "" ? {} : { session_id: sessionId }),
-        });
-        if (data !== null && typeof data === "object" && Array.isArray(data.jobs)) {
-          backgroundJobs = data.jobs;
-          publish();
-        }
-        return { accepted: true };
-      }
-      if (intent === "jobOutput") {
-        const id = textOf(payload?.id);
-        if (id === "") return { accepted: false, error: fail("缺少后台任务 id") };
-        const data = await invoke("jobs_output", { id });
-        const output = textOf(data?.job?.output ?? data?.output ?? "");
-        jobOutputs = { ...jobOutputs, [id]: output };
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "jobKill") {
-        const id = textOf(payload?.id);
-        if (id === "") return { accepted: false, error: fail("缺少后台任务 id") };
-        await invoke("jobs_kill", { id });
-        await refresh();
-        return { accepted: true };
-      }
-      if (intent === "jobRemove") {
-        const id = textOf(payload?.id);
-        if (id === "") return { accepted: false, error: fail("缺少后台任务 id") };
-        await invoke("jobs_remove", { id });
-        const next = { ...jobOutputs };
-        delete next[id];
-        jobOutputs = next;
-        await refresh();
-        return { accepted: true };
-      }
-      if (intent === "tasksClear") {
-        await invoke("background_tasks_clear", {
-          ...(sessionId === "" ? {} : { session_id: sessionId }),
-        });
-        jobOutputs = {};
-        await refresh();
-        return { accepted: true };
-      }
-      if (intent === "attachmentOpen") {
-        const attachment =
-          payload?.attachment !== null && typeof payload?.attachment === "object"
-            ? payload.attachment
-            : payload;
-        const target = textOf(attachment?.filePath ?? attachment?.path);
-        const name = textOf(attachment?.name);
-        if (target === "") return { accepted: false, error: fail("缺少附件路径") };
-        const preview = await invoke("file_preview", {
-          ...(sessionId === "" ? {} : { session_id: sessionId }),
-          path: target,
-        });
-        if (preview === null || typeof preview !== "object") {
-          return { accepted: false, error: fail("文件预览返回格式错误") };
-        }
-        filePreview = {
-          name: textOf(preview.name) || name || "文件",
-          path: textOf(preview.path) || target,
-          mime: textOf(preview.mime),
-          kind: textOf(preview.kind),
-          size: Number.isFinite(Number(preview.size)) ? Number(preview.size) : 0,
-          revealSupported: preview.reveal_supported !== false,
-          ...(typeof preview.data_url === "string" ? { url: preview.data_url } : {}),
-          ...(typeof preview.text === "string" ? { text: preview.text } : {}),
-          downloadBase64: "",
-        };
-        publish();
-        return { accepted: true };
-      }
-      if (
-        intent === "filePreviewClose"
-      ) {
-        filePreview = null;
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "fileDownload") {
-        if (filePreview === null) return { accepted: false, error: fail("没有打开的文件预览") };
-        const downloaded = await invoke("file_download", {
-          ...(sessionId === "" ? {} : { session_id: sessionId }),
-          path: filePreview.path,
-          ...(typeof filePreview.workspace === "string" && filePreview.workspace !== ""
-            ? { workspace: filePreview.workspace }
-            : {}),
-        });
-        if (
-          downloaded === null ||
-          typeof downloaded !== "object" ||
-          typeof downloaded.base64 !== "string"
-        ) {
-          return { accepted: false, error: fail("文件下载返回格式错误") };
-        }
-        filePreview = {
-          ...filePreview,
-          downloadBase64: downloaded.base64,
-          downloadSeq: ++downloadSeq,
-          downloadName: textOf(downloaded.name) || filePreview.name,
-          downloadMime: textOf(downloaded.mime) || filePreview.mime,
-        };
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "fileReveal") {
-        if (filePreview === null) return { accepted: false, error: fail("没有打开的文件预览") };
-        await invoke("reveal_path", {
-          ...(sessionId === "" ? {} : { session_id: sessionId }),
-          path: filePreview.path,
-          ...(typeof filePreview.workspace === "string" && filePreview.workspace !== ""
-            ? { workspace: filePreview.workspace }
-            : {}),
-        });
-        return { accepted: true };
-      }
-      if (intent === "queueRemove") {
-        const id = textOf(payload?.id);
-        if (id === "") return { accepted: false, error: fail("缺少排队消息 id") };
-        queuedPrompts = queuedPrompts.filter((item) => item.id !== id);
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "queueEdit") {
-        const id = textOf(payload?.id);
-        const text = textOf(payload?.text).trim();
-        const existing = queuedPrompts.find((item) => item.id === id);
-        if (existing === undefined) return { accepted: false, error: fail("排队消息不存在") };
-        if (text === "" && existing.attachments.length === 0) {
-          return { accepted: false, error: fail("消息内容不能为空") };
-        }
-        queuedPrompts = queuedPrompts.map((item) =>
-          item.id === id ? { ...item, text } : item,
-        );
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "queueSteer") {
-        const id = textOf(payload?.id);
-        const item = queuedPrompts.find((entry) => entry.id === id);
-        if (item === undefined) return { accepted: false, error: fail("排队消息不存在") };
-        if (item.attachments.length > 0) {
-          return {
-            accepted: false,
-            error: fail("运行中插话暂不支持附件，请等待当前回合结束或先停止"),
-          };
-        }
-        queuedPrompts = queuedPrompts.filter((entry) => entry.id !== id);
-        publish();
-        if (!running) {
-          return send({ text: item.text, attachments: [] }, { fromQueue: true });
-        }
-        try {
-          await invoke("chat", { prompt: item.text, attachments: [], steer: true });
-          appendLocalMessage("user", item.text);
-          return { accepted: true };
-        } catch (cause) {
-          queuedPrompts = [item, ...queuedPrompts];
           publish();
           return { accepted: false, error: fail(cause) };
         }
@@ -1572,363 +1151,6 @@ export async function createChatController(context) {
         await refreshProjectState();
         return { accepted: true };
       }
-      if (intent === "settingsDirectoryList") {
-        const directory = textOf(payload?.directory).trim();
-        try {
-          const listing = await invoke(
-            "list_directories",
-            directory === "" ? {} : { path: directory },
-          );
-          settings = {
-            ...settings,
-            directoryListing:
-              listing !== null && typeof listing === "object"
-                ? { ...listing, error: "" }
-                : { path: "", parent: null, entries: [], truncated: false, error: "" },
-          };
-          publish();
-          return { accepted: true };
-        } catch (cause) {
-          const message = cause instanceof Error ? cause.message : String(cause);
-          settings = {
-            ...settings,
-            directoryListing: {
-              ...(settings.directoryListing ?? {}),
-              error: message,
-            },
-          };
-          publish();
-          return { accepted: false, error: message };
-        }
-      }
-      if (intent === "settingsUngroupedMigrate") {
-        const location = textOf(payload?.location).trim();
-        if (location === "") {
-          return { accepted: false, error: settingsFail("缺少迁移位置") };
-        }
-        await invoke("ungrouped_migrate", { location });
-        const message = await refreshProjectState();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsProjectOpen") {
-        const path = textOf(payload?.directory).trim();
-        if (path === "") return { accepted: false, error: settingsFail("缺少项目目录") };
-        await invoke("project_open", { path });
-        const message = await refreshProjectState();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsProjectCreate") {
-        const name = textOf(payload?.name).trim();
-        if (name === "") return { accepted: false, error: settingsFail("缺少项目名称") };
-        const location = textOf(payload?.location).trim();
-        await invoke("project_create", location === "" ? { name } : { name, location });
-        const message = await refreshProjectState();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsProjectRename") {
-        const name = textOf(payload?.name);
-        const newName = textOf(payload?.new_name).trim();
-        if (name === "" || newName === "") {
-          return { accepted: false, error: settingsFail("缺少项目名称") };
-        }
-        await invoke("project_rename", { name, new_name: newName });
-        const message = await refreshProjectState();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsProjectMigrate") {
-        const name = textOf(payload?.name);
-        const location = textOf(payload?.location).trim();
-        if (name === "" || location === "") {
-          return { accepted: false, error: settingsFail("缺少项目名称或迁移位置") };
-        }
-        await invoke("project_migrate", { name, location });
-        const message = await refreshProjectState();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsProjectDelete") {
-        const name = textOf(payload?.name);
-        if (name === "") return { accepted: false, error: settingsFail("缺少项目名称") };
-        await invoke("project_delete", { name });
-        const message = await refreshProjectState();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsProjectReveal") {
-        const name = textOf(payload?.name);
-        if (name === "") return { accepted: false, error: settingsFail("缺少项目名称") };
-        await invoke("project_reveal", { name });
-        return { accepted: true };
-      }
-      if (intent === "settingsOpen") {
-        settingsOpen = true;
-        const tab = textOf(payload?.tab);
-        if (["general", "presets", "mcp", "extensions", "projects"].includes(tab)) {
-          settings = { ...settings, tab };
-        }
-        publish();
-        const message = await loadSettings();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsTabSelect") {
-        const tab = textOf(payload?.tab);
-        if (!["general", "presets", "mcp", "extensions", "projects"].includes(tab)) {
-          return { accepted: false, error: settingsFail("未知设置页签") };
-        }
-        settings = { ...settings, tab };
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "settingsClose") {
-        settingsOpen = false;
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "settingsRefresh") {
-        const message = await loadSettings();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsSetPreference") {
-        const enabled = payload?.suggestionsEnabled;
-        if (typeof enabled !== "boolean") {
-          return { accepted: false, error: settingsFail("suggestionsEnabled 必须是布尔值") };
-        }
-        const preferences = await invoke("preferences_set", { suggestionsEnabled: enabled });
-        settings = {
-          ...settings,
-          preferences:
-            preferences !== null && typeof preferences === "object"
-              ? preferences
-              : { suggestionsEnabled: enabled },
-          error: "",
-        };
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "settingsPresetSave") {
-        const input = {};
-        for (const key of [
-          "id",
-          "name",
-          "description",
-          "system_prompt",
-          "skills_root",
-          "auto_approve",
-          "approval_timeout_secs",
-          "tool_groups",
-          "host_tools",
-          "resident_host_tools",
-        ]) {
-          if (payload !== null && typeof payload === "object" && key in payload) {
-            input[key] = payload[key];
-          }
-        }
-        if (typeof input.name !== "string" || input.name.trim() === "") {
-          return { accepted: false, error: settingsFail("缺少预设名称") };
-        }
-        await invoke("preset_save", input);
-        const message = await loadSettings();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsPresetActivate") {
-        const id = textOf(payload?.id);
-        if (id === "") return { accepted: false, error: settingsFail("缺少预设 id") };
-        await invoke("preset_activate", { id });
-        await refresh();
-        const message = await loadSettings();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsPresetDelete") {
-        const id = textOf(payload?.id);
-        if (id === "") return { accepted: false, error: settingsFail("缺少预设 id") };
-        await invoke("preset_delete", { id });
-        const message = await loadSettings();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsMcpSave") {
-        const input = {};
-        for (const key of [
-          "id",
-          "name",
-          "description",
-          "projects",
-          "all_projects",
-          "enabled",
-          "allow_tools",
-          "deny_tools",
-        ]) {
-          if (payload !== null && typeof payload === "object" && key in payload) {
-            input[key] = payload[key];
-          }
-        }
-        if (typeof input.name !== "string" || input.name.trim() === "") {
-          return { accepted: false, error: settingsFail("缺少 MCP server 名称") };
-        }
-        await invoke("mcp_save", input);
-        const message = await loadSettings();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsMcpDelete") {
-        const id = textOf(payload?.id);
-        if (id === "") return { accepted: false, error: settingsFail("缺少 MCP 分配 id") };
-        await invoke("mcp_delete", { id });
-        const message = await loadSettings();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsMcpDiagnostics") {
-        const diagnostics = await invoke("mcp_diagnostics", {});
-        settings = { ...settings, mcpDiagnostics: diagnostics };
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "settingsMcpToggleTool") {
-        const server = textOf(payload?.server);
-        const tool = textOf(payload?.tool);
-        if (server === "" || tool === "" || typeof payload?.allowed !== "boolean") {
-          return { accepted: false, error: settingsFail("缺少 MCP 工具切换参数") };
-        }
-        await invoke("mcp_toggle_tool", { server, tool, allowed: payload.allowed });
-        const diagnostics = await invoke("mcp_diagnostics", {});
-        settings = { ...settings, mcpDiagnostics: diagnostics };
-        const message = await loadSettings();
-        return message === "" ? { accepted: true } : { accepted: false, error: message };
-      }
-      if (intent === "settingsExtensionsRefresh") {
-        settings = { ...settings, extensionsLoading: true, error: "" };
-        publish();
-        try {
-          const extensions = await invoke("extensions_refresh", {});
-          settings = { ...settings, extensions, extensionsLoading: false };
-          await getExtensionBridge()?.setExtensionState(extensions);
-          dropInactivePanel();
-          publish();
-          return { accepted: true };
-        } catch (cause) {
-          const message = settingsFail(cause);
-          return { accepted: false, error: message };
-        }
-      }
-      if (
-        intent === "settingsExtensionsSetEnabled"
-      ) {
-        const id = textOf(payload?.id);
-        if (id === "" || typeof payload?.enabled !== "boolean") {
-          return { accepted: false, error: settingsFail("缺少扩展 id 或启用状态") };
-        }
-        const extensions = await invoke("extensions_set_enabled", {
-          id,
-          enabled: payload.enabled,
-        });
-        settings = { ...settings, extensions };
-        await getExtensionBridge()?.setExtensionState(extensions);
-        dropInactivePanel();
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "panelOpen") {
-        const id = textOf(payload?.id);
-        const bridge = getExtensionBridge();
-        const record = bridge?.activeExtensions("panel").find((item) => item.id === id);
-        if (!record) return { accepted: false, error: fail("面板扩展不存在或未启用") };
-        const pluginId =
-          record.source?.kind === "plugin"
-            ? textOf(record.source.pluginId || record.pluginId)
-            : "";
-        if (pluginId === "") {
-          return { accepted: false, error: fail("内置 panel 扩展暂不支持 iframe 宿主") };
-        }
-        const requestSeq = ++panelRequestSeq;
-        const token = await invoke("panel_token", { plugin_id: pluginId });
-        if (disposed || requestSeq !== panelRequestSeq) {
-          return { accepted: false, reason: "stale" };
-        }
-        const validated = validatePanelToken(
-          token,
-          pluginId,
-          globalThis.location?.href ?? "http://localhost/",
-        );
-        const entryUrl = resolvePanelEntryUrl(record.entry, validated.baseUrl);
-        panel = {
-          seq: ++panelSeq,
-          id: record.id,
-          title: textOf(record.title) || record.id,
-          placement: panelPlacement(record.placement),
-          entryUrl,
-          permissions: Array.isArray(record.permissions) ? record.permissions : [],
-          pluginId,
-          expiresAt: Date.now() + validated.expiresIn * 1000,
-        };
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "panelClose") {
-        panelRequestSeq += 1;
-        panel = null;
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "panelInsertPrompt") {
-        const text = textOf(payload?.text);
-        draft = text;
-        if (payload?.send === true) return send({ text, attachments: [] });
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "panelNewSession") {
-        const text = textOf(payload?.text);
-        const title = textOf(payload?.title).trim();
-        const project = selectedProject;
-        await invoke("session_new", {
-          ...(project === "" ? {} : { project }),
-          ...(title === "" ? {} : { title }),
-        });
-        resetSessionView();
-        draft = text;
-        await refresh();
-        return { accepted: true };
-      }
-      if (intent === "panelOpenFile") {
-        const path = textOf(payload?.filePath ?? payload?.path).trim();
-        const panelWorkspace = textOf(payload?.workspace).trim();
-        if (path === "") return { accepted: false, error: fail("缺少文件路径") };
-        const preview = await invoke("file_preview", {
-          ...(sessionId === "" ? {} : { session_id: sessionId }),
-          path,
-          ...(panelWorkspace === "" ? {} : { workspace: panelWorkspace }),
-        });
-        if (preview === null || typeof preview !== "object") {
-          return { accepted: false, error: fail("文件预览返回格式错误") };
-        }
-        filePreview = {
-          name: textOf(preview.name) || path,
-          path: textOf(preview.path) || path,
-          mime: textOf(preview.mime),
-          kind: textOf(preview.kind),
-          size: Number.isFinite(Number(preview.size)) ? Number(preview.size) : 0,
-          revealSupported: preview.reveal_supported !== false,
-          ...(typeof preview.data_url === "string" ? { url: preview.data_url } : {}),
-          ...(typeof preview.text === "string" ? { text: preview.text } : {}),
-          ...(panelWorkspace === "" ? {} : { workspace: panelWorkspace }),
-          downloadBase64: "",
-        };
-        panel = null;
-        publish();
-        return { accepted: true };
-      }
-      if (intent === "panelRevealPath") {
-        const path = textOf(payload?.filePath ?? payload?.path).trim();
-        const panelWorkspace = textOf(payload?.workspace).trim();
-        if (path === "") return { accepted: false, error: fail("缺少文件路径") };
-        await invoke("reveal_path", {
-          ...(sessionId === "" ? {} : { session_id: sessionId }),
-          path,
-          ...(panelWorkspace === "" ? {} : { workspace: panelWorkspace }),
-        });
-        return { accepted: true };
-      }
-      if (intent === "panelNotify") {
-        notice = textOf(payload?.message);
-        publish();
-        return { accepted: true };
-      }
       if (intent === "change") {
         draft = textOf(payload?.text);
         publish();
@@ -1939,7 +1161,7 @@ export async function createChatController(context) {
       }
       return { accepted: false, reason: "unknown-intent" };
     } catch (cause) {
-      const message = intent.startsWith("settings") ? settingsFail(cause) : fail(cause);
+      const message = intent.startsWith("settings") ? settingsController.fail(cause) : fail(cause);
       return { accepted: false, error: message };
     }
   }
@@ -1965,7 +1187,7 @@ export async function createChatController(context) {
     },
     async dispose() {
       disposed = true;
-      clearQueueDrain();
+      queueController.clearDrain();
       interactionUnsubscribe?.();
       await subscription?.dispose?.();
       subscription = null;

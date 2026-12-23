@@ -5,10 +5,14 @@
 
   let {
     data = null,
+    actionSeq = 0,
+    actionAccepted = false,
     directoryListing = null,
     actions = {},
   }: {
     data?: Record<string, unknown> | null;
+    actionSeq?: number;
+    actionAccepted?: boolean;
     directoryListing?: Record<string, unknown> | null;
     actions?: {
       settingsProjectOpen?: (payload: Record<string, unknown>) => void;
@@ -33,6 +37,8 @@
   let ungroupedLocation = $state("");
   let pickerTarget = $state<"" | "open" | "create" | "migrate" | "ungrouped">("");
   let pickerName = $state("");
+  let pendingAction = $state<"" | "open" | "create" | "rename" | "migrate" | "ungrouped">("");
+  let startSeq = 0;
   const projects = $derived(Array.isArray(data?.projects) ? (data.projects as Project[]) : []);
   const root = $derived(String(data?.root ?? ""));
   const selected = $derived(String(data?.selected_project ?? ""));
@@ -43,6 +49,29 @@
     migratingName = "";
     deletingName = "";
   }
+
+  $effect(() => {
+    if (pendingAction === "") return;
+    if (actionSeq === startSeq) return;
+    const action = pendingAction;
+    const accepted = actionAccepted;
+    pendingAction = "";
+    if (!accepted) return;
+    if (action === "open") {
+      mode = "";
+      openPath = "";
+    } else if (action === "create") {
+      mode = "";
+      newName = "";
+      newLocation = "";
+    } else if (action === "rename") {
+      renamingName = "";
+    } else if (action === "migrate") {
+      migratingName = "";
+    } else if (action === "ungrouped") {
+      ungroupedLocation = "";
+    }
+  });
 
   function openPicker(target: "open" | "create" | "migrate" | "ungrouped", name = "") {
     pickerTarget = target;
@@ -82,9 +111,9 @@
       event.preventDefault();
       const path = openPath.trim();
       if (path === "") return;
+      pendingAction = "open";
+      startSeq = actionSeq;
       actions.settingsProjectOpen?.({ directory: path });
-      resetForms();
-      openPath = "";
     }}
   >
     <h3>打开项目</h3>
@@ -101,7 +130,7 @@
     </label>
     <div class="agent-settings-form-actions">
       <button type="submit">打开此项目</button>
-      <button type="button" onclick={() => (mode = "")}>取消</button>
+      <button type="button" onclick={() => { pendingAction = ""; mode = ""; }}>取消</button>
     </div>
   </form>
 {:else if mode === "create"}
@@ -114,10 +143,9 @@
       if (name === "") return;
       const payload: Record<string, unknown> = { name };
       if (newLocation.trim() !== "") payload.location = newLocation.trim();
+      pendingAction = "create";
+      startSeq = actionSeq;
       actions.settingsProjectCreate?.(payload);
-      resetForms();
-      newName = "";
-      newLocation = "";
     }}
   >
     <h3>新建项目</h3>
@@ -139,7 +167,7 @@
     <p class="agent-settings-meta">项目目录是所选位置下的同名文件夹，创建时自动初始化 .scratch 目录。</p>
     <div class="agent-settings-form-actions">
       <button type="submit">创建项目</button>
-      <button type="button" onclick={() => (mode = "")}>取消</button>
+      <button type="button" onclick={() => { pendingAction = ""; mode = ""; }}>取消</button>
     </div>
   </form>
 {:else}
@@ -199,13 +227,14 @@
               event.preventDefault();
               const next = renameValue.trim();
               if (next === "" || next === name) return;
+              pendingAction = "rename";
+              startSeq = actionSeq;
               actions.settingsProjectRename?.({ name, new_name: next });
-              renamingName = "";
             }}
           >
             <input aria-label={`项目新名称 ${name}`} bind:value={renameValue} />
             <button type="submit" aria-label={`保存项目名称 ${name}`}>保存</button>
-            <button type="button" onclick={() => (renamingName = "")}>取消</button>
+            <button type="button" onclick={() => { pendingAction = ""; renamingName = ""; }}>取消</button>
           </form>
         {/if}
         {#if migratingName === name}
@@ -216,8 +245,9 @@
               event.preventDefault();
               const location = migrateLocation.trim();
               if (location === "") return;
+              pendingAction = "migrate";
+              startSeq = actionSeq;
               actions.settingsProjectMigrate?.({ name, location });
-              migratingName = "";
             }}
           >
             <input
@@ -227,7 +257,7 @@
             />
             <button type="button" aria-label={`浏览迁移位置 ${name}`} onclick={() => openPicker("migrate", name)}>浏览</button>
             <button type="submit" aria-label={`确认迁移项目 ${name}`}>迁移</button>
-            <button type="button" onclick={() => (migratingName = "")}>取消</button>
+            <button type="button" onclick={() => { pendingAction = ""; migratingName = ""; }}>取消</button>
           </form>
         {/if}
       </article>
@@ -246,8 +276,9 @@
         event.preventDefault();
         const location = ungroupedLocation.trim();
         if (location === "") return;
+        pendingAction = "ungrouped";
+        startSeq = actionSeq;
         actions.settingsUngroupedMigrate?.({ location });
-        ungroupedLocation = "";
       }}
     >
       <input

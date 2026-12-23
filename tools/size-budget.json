@@ -1,5 +1,5 @@
 {
-  "$comment": "plugins/agent 存量超预算文件白名单；值只能降不能升。新文件生产 ≤700 行、总行数 ≤1200；外置 tests.rs 生产按 0 计。",
+  "$comment": "plugins/agent 存量超预算文件白名单；值只能降不能升。新文件生产 ≤700 行、总行数 ≤1200；外置 tests.rs 生产按 0 计；webxui/client/** 脚本与组件同门禁。",
   "files": {
     "core/src/tools/host.rs": {
       "production": 1248,
@@ -16,6 +16,10 @@
     "src/plugin/tests.rs": {
       "production": 0,
       "total": 3936
+    },
+    "webxui/client/chat-controller.mjs": {
+      "production": 1196,
+      "total": 1196
     }
   }
 }

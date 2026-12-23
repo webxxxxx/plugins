@@ -2,8 +2,8 @@
 // size-lint: 文件预算棘轮（#239）。
 //
 // 规则：
-//   - 统计 src/**/*.rs 的生产行数（扣掉 \`#[cfg(test)] mod tests\` 及其后内容）
-//     与总行数；
+//   - 统计 src/**/*.rs（扣掉内联测试）、package/payload/web/**/*.js 与
+//     webxui/client/** 脚本/组件源文件的生产行数与总行数；
 //   - 新文件生产 ≤ 700 行且总行数 ≤ 1,200 行；
 //   - 存量超预算文件登记在 tools/size-budget.json，记录当前值，只许降不许升；
 //   - 未登记文件超预算、或白名单文件变大 → 退出 1；--report 只打印，退出 0。
@@ -183,6 +183,12 @@ function collectSources(srcDir) {
         out.push(full);
       } else if (norm.includes("/package/payload/web/") && entry.name.endsWith(".js")) {
         out.push(full);
+      } else if (
+        norm.includes("/webxui/client/") &&
+        !norm.includes("/tests/") &&
+        /\.(?:js|mjs|ts|svelte)$/.test(entry.name)
+      ) {
+        out.push(full);
       }
     }
   };
@@ -212,7 +218,10 @@ function evaluate(srcDir, budget) {
     if (sources.has(target)) testOnly.add(target);
   }
   for (const [file, text] of sources) {
-    const { production, total } = measureSource(text, testOnly.has(file), file.endsWith(".js"));
+    const scriptFile =
+      file.endsWith(".js") ||
+      (file.includes("webxui/client/") && /\.(?:mjs|ts|svelte)$/.test(file));
+    const { production, total } = measureSource(text, testOnly.has(file), scriptFile);
     const allowed = budget.files.get(file) ?? null;
     const values = { production, total };
     if (allowed) {
@@ -384,6 +393,27 @@ function selftest() {
     writeFixture(root, { "src/wide.rs": syntheticSource(600, 500) }, {});
     result = evaluate(srcDir, loadBudget(budgetPath));
     check("总行数降到 1,103 -> 绿", result.violations.length === 0, JSON.stringify(result.violations));
+
+    // 3b) webxui/client 源文件也纳入同一预算门。
+    writeFixture(root, { "src/webxui/client/big.mjs": "// x\n".repeat(701) }, {});
+    result = evaluate(srcDir, loadBudget(budgetPath));
+    check(
+      "webxui/client 新脚本 701 行 -> 红",
+      result.violations.some(
+        (v) =>
+          v.file === "src/webxui/client/big.mjs" &&
+          v.kind === "over-budget" &&
+          v.metric === "production",
+      ),
+      JSON.stringify(result.violations),
+    );
+    writeFixture(root, { "src/webxui/client/big.mjs": "// x\n".repeat(700) }, {});
+    result = evaluate(srcDir, loadBudget(budgetPath));
+    check(
+      "webxui/client 新脚本 700 行 -> 绿",
+      result.violations.length === 0,
+      JSON.stringify(result.violations),
+    );
 
     // 4) 内联测试模块不计生产行，但仍计入总行数。
     writeFixture(root, { "src/unit.rs": syntheticSource(700, 400) }, {});

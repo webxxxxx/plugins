@@ -6,10 +6,14 @@
 
   let {
     data = null,
+    actionSeq = 0,
+    actionAccepted = false,
     diagnostics = null,
     actions = {},
   }: {
     data?: Record<string, unknown> | null;
+    actionSeq?: number;
+    actionAccepted?: boolean;
     diagnostics?: Record<string, unknown> | null;
     actions?: {
       settingsMcpSave?: (payload: Record<string, unknown>) => void;
@@ -20,6 +24,15 @@
   } = $props();
   let editing = $state<{ isNew: boolean; server: Server } | null>(null);
   let deletingId = $state("");
+  let pendingSave = $state(false);
+  let startSeq = 0;
+
+  $effect(() => {
+    if (!pendingSave) return;
+    if (actionSeq === startSeq) return;
+    pendingSave = false;
+    if (actionAccepted) editing = null;
+  });
   const coreServers = $derived(
     Array.isArray(data?.core_servers) ? (data.core_servers as Server[]) : [],
   );
@@ -61,10 +74,14 @@
       coreServers={coreServers}
       projects={projects}
       onSave={(payload) => {
-        editing = null;
+        pendingSave = true;
+        startSeq = actionSeq;
         actions.settingsMcpSave?.(payload);
       }}
-      onCancel={() => (editing = null)}
+      onCancel={() => {
+        pendingSave = false;
+        editing = null;
+      }}
     />
   {/key}
 {:else}
@@ -81,7 +98,10 @@
       <button
         type="button"
         aria-label="新增 MCP 项目分配"
-        onclick={() => (editing = { isNew: true, server: { name: "" } })}
+        onclick={() => {
+          pendingSave = false;
+          editing = { isNew: true, server: { name: "" } };
+        }}
       >新增分配</button>
     </div>
   </div>
@@ -123,11 +143,13 @@
             <button
               type="button"
               aria-label={`编辑 MCP 项目分配 ${name}`}
-              onclick={() =>
-                (editing = {
+              onclick={() => {
+                pendingSave = false;
+                editing = {
                   isNew: server === undefined,
                   server: server ?? { name, description: String(core.transport ?? "") },
-                })}
+                };
+              }}
             >编辑</button>
           {/if}
           {#if server !== undefined}
@@ -161,7 +183,10 @@
           <button
             type="button"
             aria-label={`编辑 MCP 项目分配 ${name}`}
-            onclick={() => (editing = { isNew: false, server })}
+            onclick={() => {
+              pendingSave = false;
+              editing = { isNew: false, server };
+            }}
           >编辑</button>
           <button
             type="button"

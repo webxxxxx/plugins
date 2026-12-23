@@ -149,9 +149,11 @@
         <div class="agent-settings-content">
           {#if settings.error}
             <p class="agent-settings-error" role="alert">{String(settings.error)}</p>
-          {:else if settings.loading}
+          {/if}
+          {#if settings.loading}
             <p class="agent-settings-loading">正在读取设置…</p>
-          {:else if tab === "general"}
+          {/if}
+          {#if tab === "general"}
             <div class="agent-settings-card">
               <h3>下一步建议胶囊</h3>
               <p>在输入框上方显示下一步建议；关闭只隐藏界面，工具仍正常注册与调用。</p>
@@ -167,6 +169,8 @@
           {:else if tab === "presets"}
             <SettingsPresets
               data={settings.presets ?? null}
+              actionSeq={Number(settings.actionSeq) || 0}
+              actionAccepted={settings.actionAccepted === true}
               actions={{
                 presetSave: actions.settingsPresetSave,
                 presetActivate: actions.settingsPresetActivate,
@@ -176,6 +180,8 @@
           {:else if tab === "mcp"}
             <SettingsMcp
               data={settings.mcp ?? null}
+              actionSeq={Number(settings.actionSeq) || 0}
+              actionAccepted={settings.actionAccepted === true}
               diagnostics={settings.mcpDiagnostics ?? null}
               actions={{
                 settingsMcpSave: actions.settingsMcpSave,
@@ -196,6 +202,8 @@
           {:else}
             <SettingsProjects
               data={settings.projects ?? null}
+              actionSeq={Number(settings.actionSeq) || 0}
+              actionAccepted={settings.actionAccepted === true}
               directoryListing={settings.directoryListing ?? null}
               actions={{
                 settingsProjectOpen: actions.settingsProjectOpen,
