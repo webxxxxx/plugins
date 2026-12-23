@@ -77,7 +77,8 @@
 | 能力 | 作用 |
 | --- | --- |
 | `status` | 工作区、模型、Key 来源、skills 根、活动会话、运行状态、上下文 token 占用与工具调用指标 `tool_metrics` |
-| `state` | 读取当前会话最近一段消息（首屏预算 256 KiB，超长历史从最旧消息截断并返回 `messages_offset`/`messages_total`，滚动到顶继续按页加载）、会话列表、项目列表、累计 usage 与上下文 token 占用；没有活动会话时恢复或新建 |
+| `state` | 首屏/外部聚合入口：读取当前会话最近一段消息（首屏预算 256 KiB，超长历史从最旧消息截断并返回 `messages_offset`/`messages_total`，滚动到顶继续按页加载）、会话列表、项目列表、累计 usage 与上下文 token 占用；没有活动会话时恢复或新建 |
+| `session_state` | 读取当前活动会话的轻量状态（不包含 `sessions`/`projects` 列表），供切换会话后按需刷新 |
 | `history_turns` | 按轮次分页读取摘要（默认 20 轮；`before_turn` + `limit` 取更早一页），供右侧历史导航条使用 |
 | `slash_suggestions` | 返回斜杠补全候选（系统命令与当前有效技能目录），支持 query 过滤 |
 | `attachment_upload` | 上传附件到 Agent 插件 data 目录的 `attachments/<session_id>/`，返回相对路径/类型/大小 |
@@ -102,7 +103,7 @@
 | `sessions_list` | 列出所有会话的标题、所属项目、归档/活动/运行状态 |
 | `session_new` | 关闭当前会话、清理待审批、在指定/当前/默认项目下新建会话 |
 | `session_delete` | 永久删除会话日志与元数据并清理无引用的孤儿 blob；当前活动会话删除后切换到同项目下一个既有会话，没有才新建 |
-| `session_switch` | 切换到指定会话并恢复其 JSONL 历史；`include_state=true` 时返回当前会话的轻量状态（不包含全量 `sessions`/`projects` 列表，前端沿用已有列表并更新活动项） |
+| `session_switch` | 只激活指定会话并恢复其 JSONL 历史，返回最小确认；不再接受 `include_state`、不返回聚合状态；前端随后单独调用 `session_state` 读取当前会话 |
 | `session_rename` | 重命名会话并持久化标题 |
 | `session_archive` / `session_unarchive` | 归档/取消归档（保留日志，仅从默认列表隐藏） |
 | `extensions_list` | 列出内置与外部 SPK 扩展、类型、权限、来源、启用状态与不可用原因 |

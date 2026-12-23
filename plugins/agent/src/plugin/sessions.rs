@@ -288,24 +288,14 @@ impl AgentPlugin {
 
 
     pub(super) fn session_switch(&self, arguments: &Value) -> Result<String, String> {
-        let id = parse_session_argument(arguments, &["session_id", "include_state"])?;
-        let include_state = match arguments.get("include_state") {
-            None => false,
-            Some(Value::Bool(value)) => *value,
-            Some(_) => return Err("include_state must be a boolean".to_string()),
-        };
+        let id = parse_session_argument(arguments, &["session_id"])?;
         if !self.catalog.contains(id) {
             return Err(format!("会话不存在：{id}"));
         }
         self.runtime.block_on(async {
             let mut state = self.state.lock().await;
             if state.active.as_ref().is_some_and(|active| active.id == id) {
-                drop(state);
-                let mut response = json!({"ok": true, "session_id": id.to_string()});
-                if include_state {
-                    response["state"] = self.switch_state_value().await?;
-                }
-                return Ok(response.to_string());
+                return Ok(json!({"ok": true, "session_id": id.to_string()}).to_string());
             }
             let project;
             if let Some(target) = state.background.remove(&id) {
@@ -352,11 +342,7 @@ impl AgentPlugin {
                 self.persist_project(&project);
             }
             self.sync_session_policy(id);
-            let mut response = json!({"ok": true, "session_id": id.to_string()});
-            if include_state {
-                response["state"] = self.switch_state_value().await?;
-            }
-            Ok(response.to_string())
+            Ok(json!({"ok": true, "session_id": id.to_string()}).to_string())
         })
     }
 

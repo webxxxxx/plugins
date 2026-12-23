@@ -126,14 +126,28 @@ impl AgentPlugin {
         })
     }
 
-    pub(super) async fn state_value(&self) -> Result<Value, String> {
-        self.state_value_with_lists(true).await
+    /// 读取当前会话状态；不包含会话/项目列表，供切换会话后独立调用。
+    pub(super) async fn session_state_value(&self) -> Result<Value, String> {
+        self.state_value_with_lists(false).await
     }
 
-    /// 切换会话只需要当前会话的数据；会话/项目列表由前端沿用已有快照，
-    /// 避免每次切换都扫描全部项目的会话。
-    pub(super) async fn switch_state_value(&self) -> Result<Value, String> {
-        self.state_value_with_lists(false).await
+    /// 读取当前会话状态 JSON。
+    pub(super) fn session_state_json(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        if let Some(key) = object.keys().next() {
+            return Err(format!("unknown argument: {key}"));
+        }
+        self.runtime.block_on(async {
+            self.session_state_value()
+                .await
+                .map(|value| value.to_string())
+        })
+    }
+
+    pub(super) async fn state_value(&self) -> Result<Value, String> {
+        self.state_value_with_lists(true).await
     }
 
     async fn state_value_with_lists(&self, include_lists: bool) -> Result<Value, String> {
