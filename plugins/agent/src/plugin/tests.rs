@@ -665,6 +665,8 @@
         let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
         let state = call_json(&mut plugin, "state", &json!({}));
         let session_id = state["session_id"].as_str().expect("session").to_string();
+        let blob_path = temp.path().join("pixel.png.blob");
+        std::fs::write(&blob_path, [1_u8, 2, 3, 4]).expect("blob file");
         let upload = call_json(
             &mut plugin,
             "attachment_upload",
@@ -672,7 +674,11 @@
                 "session_id": session_id,
                 "name": "pixel.png",
                 "mime": "image/png",
-                "data_base64": base64::engine::general_purpose::STANDARD.encode([1_u8, 2, 3, 4])
+                "blob": {
+                    "$blob": "sha256:pixel",
+                    "path": blob_path.to_string_lossy(),
+                    "size": 4
+                }
             }),
         );
         assert_eq!(upload["attachment"]["kind"], "image");
@@ -2014,6 +2020,8 @@
         let state = call_json(&mut plugin, "state", &json!({}));
         let session_a = state["session_id"].as_str().expect("session").to_string();
         let upload = |plugin: &mut AgentPlugin, session: &str, name: &str, text: &str| {
+            let blob_path = temp.path().join(format!("blob-{name}"));
+            std::fs::write(&blob_path, text).expect("blob file");
             call_json(
                 plugin,
                 "attachment_upload",
@@ -2021,7 +2029,11 @@
                     "session_id": session,
                     "name": name,
                     "mime": "text/plain",
-                    "data_base64": base64::engine::general_purpose::STANDARD.encode(text),
+                    "blob": {
+                        "$blob": format!("sha256:{name}"),
+                        "path": blob_path.to_string_lossy(),
+                        "size": text.len()
+                    },
                 }),
             )
         };
@@ -2490,6 +2502,8 @@
         let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
         let state = call_json(&mut plugin, "state", &json!({}));
         let session_id = state["session_id"].as_str().expect("session").to_string();
+        let blob_path = temp.path().join("blob-note.txt");
+        std::fs::write(&blob_path, "hello").expect("blob file");
         let upload = call_json(
             &mut plugin,
             "attachment_upload",
@@ -2497,7 +2511,11 @@
                 "session_id": session_id,
                 "name": "note.txt",
                 "mime": "text/plain",
-                "data_base64": base64::engine::general_purpose::STANDARD.encode("hello")
+                "blob": {
+                    "$blob": "sha256:note",
+                    "path": blob_path.to_string_lossy(),
+                    "size": 5
+                }
             }),
         );
         let attachment = upload["attachment"].clone();
@@ -2518,9 +2536,9 @@
         assert_eq!(preview["text"], "hello");
         let ToolOutcome::Error(_) = plugin.call(
             "attachment_upload",
-            &json!({"name": "bad.txt", "data_base64": "***"}),
+            &json!({"name": "bad.txt", "blob": {"$blob": "sha256:bad"}}),
         ) else {
-            panic!("invalid base64 should fail");
+            panic!("blob without a resolved path should fail");
         };
 
         let read_only = call_json(

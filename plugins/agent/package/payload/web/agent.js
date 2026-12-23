@@ -507,21 +507,25 @@ function followBottom() {
 function appendErrorNode(container, message) {
   const node = document.createElement('div');
   node.className = 'agent-error';
-  node.textContent = escapeText(message);
+  node.textContent = String(message ?? '');
   container.append(node);
 }
 
-function showError(message) {
+function appendTurnError(message) {
   const container = transientContainer();
   if (!container) return;
-  const text = escapeText(message);
+  const text = String(message ?? '');
   const duplicate = [...container.querySelectorAll('.agent-error')].some(
     (node) => node.textContent === text,
   );
   if (!duplicate) {
-    appendErrorNode(container, message);
+    appendErrorNode(container, text);
   }
   followBottom();
+}
+
+function showError(message) {
+  showToast(String(message ?? ''), 6000, { tone: 'error' });
 }
 
 function ensurePanelRegions() {
@@ -591,26 +595,42 @@ function panelInsertPrompt(text, { send = false } = {}) {
   return true;
 }
 
-function showToast(message, duration = 4000) {
+function showToast(message, duration = 4000, { tone = '' } = {}) {
   if (view.toast?.isConnected) view.toast.remove();
   if (view.toastTimer) window.clearTimeout(view.toastTimer);
   const toast = document.createElement('div');
-  toast.className = 'agent-toast';
-  toast.setAttribute('role', 'status');
-  toast.textContent = message;
+  toast.className = `agent-toast${tone ? ` agent-toast-${tone}` : ''}`;
+  toast.setAttribute('role', tone === 'error' ? 'alert' : 'status');
   toast.title = message;
+  const text = document.createElement('span');
+  text.className = 'agent-toast-text';
+  text.textContent = message;
+  const close = setIconButton(document.createElement('button'), 'close', '关闭提示');
+  close.classList.add('agent-toast-close');
+  const dismiss = () => {
+    if (view.toastTimer) {
+      window.clearTimeout(view.toastTimer);
+      view.toastTimer = null;
+    }
+    if (view.toast === toast) view.toast = null;
+    toast.remove();
+  };
+  close.addEventListener('click', dismiss);
+  toast.append(text, close);
   document.body.append(toast);
   view.toast = toast;
   view.toastTimer = window.setTimeout(() => {
-    if (view.toast === toast) view.toast = null;
-    view.toastTimer = null;
+    if (view.toast === toast) {
+      view.toast = null;
+      view.toastTimer = null;
+    }
     toast.remove();
   }, duration);
 }
 
 function showTurnError(message) {
   view.lastTurnError = message;
-  if (view.activeTab === 'main') showError(message);
+  if (view.activeTab === 'main') appendTurnError(message);
 }
 
 function parseCommand(content) {
@@ -7796,22 +7816,15 @@ async function uploadFiles(files) {
       continue;
     }
     try {
-      const dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result ?? ''));
-        reader.onerror = () => reject(reader.error || new Error('读取附件失败'));
-        reader.readAsDataURL(file);
-      });
-      const comma = dataUrl.indexOf(',');
-      const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
       const name = file.name || `screenshot-${Date.now()}.png`;
+      const blob = await ui.uploadBlob(file);
       const raw = await ui.invoke(
         'attachment_upload',
         {
           session_id: view.sessionId,
           name,
           mime: file.type || 'application/octet-stream',
-          data_base64: base64,
+          blob: ui.blobArg(blob.id),
         },
         { timeoutMs: 60000 },
       );
