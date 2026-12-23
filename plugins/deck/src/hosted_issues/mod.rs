@@ -25,7 +25,9 @@ use crate::markdown_write::{add_original_words, add_progress, replace_body, Fiel
 use crate::workspace::Workspace;
 
 use api::{IssuesApi, Provider, RemoteDraft, RemoteIssue, RemotePatch, ISSUE_PAGE_SIZE};
-use conventions::{apply_fields, format_ref, normalize_ref, ref_list, ParsedRemote};
+use conventions::{
+    apply_fields, format_ref, normalize_ref, ref_list, ParsedRemote, MAP_LABEL, SPEC_LABEL,
+};
 use provider::HttpIssuesApi;
 use transport::UreqTransport;
 
@@ -830,11 +832,23 @@ impl TrackerBackend for HostedIssuesBackend {
         }
         let all = self.api.list_issues_page(page, ISSUE_PAGE_SIZE)?;
         let open = self.api.list_open_issues_page(page, ISSUE_PAGE_SIZE)?;
-        // 远端默认按更新时间倒序，旧但未关闭的票可能排在很多已完成票之后。
-        // 每页额外并入同一页序的未关闭票，保证「可接」不会被历史已完成票淹没。
+        let maps = self
+            .api
+            .list_labeled_issues_page(MAP_LABEL, page, ISSUE_PAGE_SIZE)?;
+        let specs = self
+            .api
+            .list_labeled_issues_page(SPEC_LABEL, page, ISSUE_PAGE_SIZE)?;
+        // 远端默认按更新时间倒序，旧但未关闭的票或地图/规格容器可能排在很多已完成票之后。
+        // 每页额外并入同一页序的未关闭票与地图/规格容器，保证「可接」和需求列表不被历史淹没。
         let mut seen = HashSet::new();
         let mut issues = Vec::new();
-        for issue in open.issues.into_iter().chain(all.issues.into_iter()) {
+        for issue in open
+            .issues
+            .into_iter()
+            .chain(maps.issues.into_iter())
+            .chain(specs.issues.into_iter())
+            .chain(all.issues.into_iter())
+        {
             if seen.insert(issue.key.to_ascii_lowercase()) {
                 issues.push(issue);
             }

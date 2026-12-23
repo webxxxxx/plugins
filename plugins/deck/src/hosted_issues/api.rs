@@ -146,6 +146,14 @@ pub trait IssuesApi: Send + Sync {
         per_page: usize,
     ) -> Result<RemoteIssuePage, String>;
 
+    /// 按单个标签过滤的分页；展示快照用 wayfinder:map / wayfinder:spec 优先带进需求容器。
+    fn list_labeled_issues_page(
+        &self,
+        label: &str,
+        page: usize,
+        per_page: usize,
+    ) -> Result<RemoteIssuePage, String>;
+
     /// 需要完整模型时逐页拉取；展示快照按 `list_issues_page` 一页一页取。
     fn list_issues(&self) -> Result<Vec<RemoteIssue>, String> {
         let mut issues = Vec::new();
