@@ -1,0 +1,158 @@
+// Agent WebXUI core-runtime host 浏览器冒烟：真实浏览器加载 payload，fake pluginUI RPC/SSE。
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import http from 'node:http';
+import { dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import test from 'node:test';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, '../../..');
+const payload = join(here, '..', 'package', 'payload', 'web', 'agent-app');
+const EDGE = process.env.BROWSER_PATH ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+
+function findWebxuiRoot() {
+  if (process.env.WEBXUI_ROOT) return resolve(process.env.WEBXUI_ROOT);
+  let cursor = repoRoot;
+  for (let depth = 0; depth < 8; depth += 1) {
+    for (const candidate of [join(cursor, 'webxui'), join(cursor, '..', 'webxui')]) {
+      if (existsSync(join(candidate, 'package.json'))) return resolve(candidate);
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  return null;
+}
+
+const initialState = {
+  ok: true,
+  session_id: 's1',
+  workspace: 'C:/work/proj',
+  model: 'deepseek',
+  running: false,
+  messages: [
+    { role: 'user', content: '旧问题' },
+    { role: 'assistant', content: '旧回答' },
+  ],
+  messages_offset: 2,
+  messages_total: 2,
+  sessions: [{ id: 's1', title: '会话一' }],
+  projects: [{ name: 'proj' }],
+  pending_approvals: [],
+};
+
+test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
+  const webxuiRoot = findWebxuiRoot();
+  if (!existsSync(EDGE) || webxuiRoot === null || !existsSync(join(payload, 'host.js'))) {
+    t.skip('缺少 Edge、WEBXUI_ROOT 或 Agent payload');
+    return;
+  }
+  const requireFromWebxui = createRequire(join(webxuiRoot, 'package.json'));
+  const playwright = await import(pathToFileURL(requireFromWebxui.resolve('playwright-core')).href);
+  const chromium = playwright.chromium ?? playwright.default?.chromium;
+  const sse = new Set();
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (url.pathname === '/rpc' && req.method === 'POST') {
+        let raw = '';
+        for await (const chunk of req) raw += chunk;
+        const message = JSON.parse(raw);
+        const name = message?.params?.name;
+        const result =
+          name === 'state'
+            ? initialState
+            : name === 'extensions_list' || name === 'extensions_refresh'
+              ? { extensions: [] }
+              : null;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: message?.id,
+            result: {
+              content: [{ type: 'text', text: JSON.stringify(result) }],
+              structuredContent: result,
+            },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === '/events') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+        res.write(': connected\n\n');
+        sse.add(res);
+        res.on('close', () => sse.delete(res));
+        return;
+      }
+      const rel =
+        url.pathname === '/' || url.pathname === '/index.html'
+          ? 'index.html'
+          : url.pathname.startsWith('/agent-app/')
+            ? url.pathname.slice('/agent-app/'.length)
+            : url.pathname.startsWith('/pages/')
+              ? url.pathname.slice(1)
+              : url.pathname === '/capabilities.json'
+                ? 'capabilities.json'
+                : url.pathname.slice(1);
+      const file = join(payload, rel);
+      if (!resolve(file).startsWith(resolve(payload))) {
+        res.writeHead(403).end();
+        return;
+      }
+      const info = await stat(file);
+      if (!info.isFile()) {
+        res.writeHead(404).end();
+        return;
+      }
+      const body = await readFile(file);
+      const mime =
+        extname(file) === '.html'
+          ? 'text/html; charset=utf-8'
+          : extname(file) === '.js'
+            ? 'text/javascript; charset=utf-8'
+            : extname(file) === '.css'
+              ? 'text/css; charset=utf-8'
+              : 'application/json; charset=utf-8';
+      res.writeHead(200, { 'content-type': mime });
+      res.end(body);
+    } catch (error) {
+      res.writeHead(500, { 'content-type': 'text/plain' });
+      res.end(String(error));
+    }
+  });
+  const port = await new Promise((resolvePort) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      resolvePort(typeof address === 'object' && address !== null ? address.port : 0);
+    });
+  });
+  let browser;
+  let page;
+  try {
+    browser = await chromium.launch({ executablePath: EDGE, headless: true });
+    page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.body.textContent?.includes('旧回答'), null, {
+      timeout: 15_000,
+    });
+    assert.equal(errors.length, 0, errors.join('\n'));
+    assert.ok((await page.locator('textarea').count()) > 0, 'Composer 未渲染');
+  } catch (error) {
+    console.error('Agent browser smoke failed:', error);
+    if (page !== undefined) {
+      console.error('BODY:', await page.locator('body').textContent().catch(() => ''));
+    }
+    throw error;
+  } finally {
+    await browser?.close();
+    for (const response of sse) response.destroy();
+    server.closeAllConnections?.();
+    await new Promise((resolveClose) => server.close(() => resolveClose()));
+  }
+});

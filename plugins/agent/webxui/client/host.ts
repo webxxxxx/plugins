@@ -122,12 +122,12 @@ export async function bootAgentApp(options: {
   const abort = new AbortController();
   const effects = {
     invoke(capability: string, input?: unknown, call?: { signal?: AbortSignal }) {
-      return capabilityRuntime.request(capability, input as never, {
+      return capabilityRuntime.request(capability, (input ?? {}) as never, {
         signal: call?.signal ?? abort.signal,
       });
     },
     blob(capability: string, input?: unknown, call?: { signal?: AbortSignal }) {
-      return capabilityRuntime.blob(capability, input as never, {
+      return capabilityRuntime.blob(capability, (input ?? {}) as never, {
         signal: call?.signal ?? abort.signal,
       });
     },
@@ -137,7 +137,7 @@ export async function bootAgentApp(options: {
       listener: (event: unknown) => void,
       call?: { signal?: AbortSignal },
     ) {
-      return capabilityRuntime.subscribe(capability, input as never, listener as never, {
+      return capabilityRuntime.subscribe(capability, (input ?? {}) as never, listener as never, {
         signal: call?.signal ?? abort.signal,
       });
     },
@@ -150,12 +150,12 @@ export async function bootAgentApp(options: {
   setExtensionBridge(extensionBridge);
   extensionBridge.updateContext({ theme: getTheme(), locale });
   let unregisterFence = contentRenderers.registerRenderer({
-    id: "agent-extensions",
+    id: "agent-extension-fence",
     match: () => true,
     component: ExtensionFence,
   });
   let unregisterMath = contentRenderers.registerMathRenderer({
-    id: "agent-extensions",
+    id: "agent-extension-math",
     component: ExtensionMath,
   });
   const unregisterMarkdownEnhancer = contentRenderers.registerMarkdownEnhancer({
@@ -175,12 +175,12 @@ export async function bootAgentApp(options: {
     unregisterFence();
     unregisterMath();
     unregisterFence = contentRenderers.registerRenderer({
-      id: "agent-extensions",
+      id: "agent-extension-fence",
       match: () => true,
       component: ExtensionFence,
     });
     unregisterMath = contentRenderers.registerMathRenderer({
-      id: "agent-extensions",
+      id: "agent-extension-math",
       component: ExtensionMath,
     });
   });
