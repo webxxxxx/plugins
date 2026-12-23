@@ -1,12 +1,14 @@
-//! Deck：独立 SPK 的本地优先 tracker 后端。
-//! 领域模型与能力层不绑定 GitHub；本地 Markdown/git 适配器通过 TrackerBackend 接缝接入。
+//! Deck：独立 SPK 的 tracker 后端。
+//! 领域模型与能力层不绑定平台；本地 Markdown/git 与 GitHub/GitLab/Gitee Issues 适配器
+//! 都通过 TrackerBackend 接缝接入。
 
 mod agent_tools;
 mod backend;
 mod browse;
 mod config;
 mod domain;
-mod local_git;
+mod git;
+mod hosted_issues;
 mod local_markdown;
 mod markdown;
 mod markdown_write;
@@ -46,7 +48,6 @@ const MAP_LINK: &str = "map_link";
 const MAP_PLAN_CREATE: &str = "map_plan_create";
 const WORK_ROUTE: &str = "work_route";
 const PROBE: &str = "probe";
-const REVISION: &str = "revision";
 
 const CAPABILITIES: &[&str] = &[
     SNAPSHOT,
@@ -72,7 +73,6 @@ const CAPABILITIES: &[&str] = &[
     MAP_PLAN_CREATE,
     WORK_ROUTE,
     PROBE,
-    REVISION,
 ];
 
 const MAX_ARG_CHARS: usize = 4096;
@@ -150,8 +150,9 @@ impl Deck {
         let backend = self.select_backend(object)?;
         let result = match name {
             SNAPSHOT => {
-                allow_position_keys(object, &[])?;
-                serde_json::to_value(backend.snapshot()?)
+                allow_position_keys(object, &["page"])?;
+                let page = snapshot_page_argument(object)?;
+                serde_json::to_value(backend.snapshot_page(page)?)
             }
             ISSUE_DETAIL => {
                 allow_position_keys(object, &["id"])?;
@@ -172,14 +173,6 @@ impl Deck {
             | MAP_SNAPSHOT | MAP_LINK | MAP_PLAN_CREATE | WORK_ROUTE | PROBE => Ok(
                 agent_tools::dispatch(name, object, backend.as_ref(), self.data_dir.as_deref())?,
             ),
-            REVISION => {
-                allow_position_keys(object, &[])?;
-                let backend_revision = backend.revision()?;
-                let route_revision = work_route::revision(self.data_dir.as_deref())?;
-                Ok(serde_json::json!({
-                    "revision": format!("{backend_revision}:{route_revision}")
-                }))
-            }
             ISSUE_UPDATE => {
                 allow_position_keys(
                     object,
@@ -250,7 +243,9 @@ impl Deck {
             .map(|id| {
                 let label = match id.as_str() {
                     "local-markdown" => "本地 Markdown",
-                    "local-git" => "本地 Git",
+                    "github-issues" => "GitHub Issues",
+                    "gitlab-issues" => "GitLab Issues",
+                    "gitee-issues" => "Gitee Issues",
                     _ => id.as_str(),
                 };
                 serde_json::json!({"id": id, "label": label})
@@ -354,6 +349,18 @@ fn preferences_backend_argument(
             }
         }
         Some(_) => Err("backend 必须是字符串或 null".to_string()),
+    }
+}
+
+fn snapshot_page_argument(object: &serde_json::Map<String, Value>) -> Result<usize, String> {
+    match object.get("page") {
+        None | Some(Value::Null) => Ok(1),
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .filter(|value| (1..=100_000).contains(value))
+            .map(|value| value as usize)
+            .ok_or_else(|| "page 必须是正整数".to_string()),
+        Some(_) => Err("page 必须是正整数".to_string()),
     }
 }
 
@@ -504,7 +511,7 @@ fn main() -> ExitCode {
         return check_config();
     }
     let context = Context::from_env();
-    let config = match Config::load(context.config_path()) {
+    let config = match Config::load_runtime(context.config_path(), context.plugin_dir()) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("deck: {error}");
@@ -599,7 +606,15 @@ mod tests {
             .iter()
             .map(|item| item["id"].as_str().expect("backend id"))
             .collect();
-        assert_eq!(backend_ids, ["local-markdown", "local-git"]);
+        assert_eq!(
+            backend_ids,
+            [
+                "local-markdown",
+                "gitee-issues",
+                "github-issues",
+                "gitlab-issues"
+            ]
+        );
         let directories = call_json(
             &mut deck,
             LIST_DIRECTORIES,
@@ -800,18 +815,12 @@ mod tests {
             .iter()
             .any(|v| v == "backend"));
 
-        let revision_before = call_json(&mut deck, REVISION, &json!({}));
         let reported = call_json(
             &mut deck,
             ISSUE_REPORT,
             &json!({"key": child_key, "sessionId": "s1", "note": "处理中"}),
         );
         assert_eq!(reported["status"], "ok");
-        let revision_after = call_json(&mut deck, REVISION, &json!({}));
-        assert_ne!(
-            revision_before["revision"], revision_after["revision"],
-            "在办表变化应改变 revision"
-        );
         let route = call_json(&mut deck, WORK_ROUTE, &json!({"sessionId": "s1"}));
         assert_eq!(route["data"]["total"], 1);
         assert_eq!(route["data"]["groups"][0]["currentSession"], true);
@@ -1051,11 +1060,11 @@ mod tests {
                     "trackerRoot": ".scratch",
                     "label": "D:/work/other/.scratch"
                 },
-                "backend": "local-git"
+                "backend": "github-issues"
             }),
         );
         assert_eq!(saved["location"]["workspace"], "D:/work/other");
-        assert_eq!(saved["backend"], "local-git");
+        assert_eq!(saved["backend"], "github-issues");
         let mut second_client = Deck::new(Config::default()).with_paths(None, Some(&data_dir));
         let loaded = call_json(
             &mut second_client,
@@ -1063,7 +1072,7 @@ mod tests {
             &json!({"workspace": "D:\\work\\proj"}),
         );
         assert_eq!(loaded["location"]["trackerRoot"], ".scratch");
-        assert_eq!(loaded["backend"], "local-git");
+        assert_eq!(loaded["backend"], "github-issues");
         assert!(matches!(
             second_client.call(
                 PREFERENCES_SET,
@@ -1096,7 +1105,12 @@ mod tests {
         let auto = Config::parse(r#"{"backend":"auto"}"#, &path).expect("slug accepted");
         let error = validate_backend_config(&auto).expect_err("auto rejected");
         assert!(error.contains("未知 deck 后端"), "{error}");
-        for backend in ["local-markdown", "local-git"] {
+        for backend in [
+            "local-markdown",
+            "github-issues",
+            "gitlab-issues",
+            "gitee-issues",
+        ] {
             let config = Config::parse(&format!(r#"{{"backend":"{backend}"}}"#), &path)
                 .expect("known backend");
             validate_backend_config(&config).expect("registered backend allowed");

@@ -126,6 +126,8 @@ impl AgentPlugin {
             .lock()
             .expect("session index lock poisoned")
             .insert(meta.id.to_string(), entry.clone());
+        self.catalog
+            .note_first_prompt(meta.id, &entry.first_user_prompt);
         entry
     }
 
@@ -175,6 +177,7 @@ impl AgentPlugin {
         if let Err(error) = write_text_atomic(&self.active_path(), &id.to_string()) {
             log_warn!("写入活动会话失败：{error}");
         }
+        self.notify_catalog_change("session_switched", Some(id));
     }
 
 
@@ -217,11 +220,21 @@ impl AgentPlugin {
     }
 
 
+    pub(super) fn clear_project_file(&self) {
+        match std::fs::remove_file(self.project_file()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => log_warn!("清理活动项目文件失败：{error}"),
+        }
+    }
+
+
     pub(super) fn active_project_from_state(&self, state: &InnerState) -> Option<String> {
-        state
-            .active
-            .as_ref()
-            .and_then(|active| self.project_for_workspace_name(active.session.workspace()))
+        state.active.as_ref().and_then(|active| {
+            self.catalog
+                .project_for_session(active.id)
+                .or_else(|| self.project_for_workspace_name(active.session.workspace()))
+        })
     }
 
 

@@ -1,12 +1,12 @@
 //! TrackerBackend 接缝与后端注册表：领域模型/能力层只认这个接口，
-//! 本地 Markdown、本地 git 与后续 GitHub/GitLab 适配器都通过注册接入。
+//! 本地 Markdown 与 GitHub/GitLab/Gitee Issues 托管后端都通过注册接入。
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::config::Config;
 use crate::domain::{
-    Capabilities, Comment, CommentList, IssueDetail, IssueSummary, MapView, Snapshot, TrackerInit,
+    Comment, CommentList, Document, IssueDetail, IssueSummary, MapView, Snapshot, TrackerInit,
     TrackerInitResult,
 };
 use crate::workspace::Workspace;
@@ -16,6 +16,8 @@ pub struct BackendRequest {
     pub workspace: Workspace,
     pub tracker_root: Option<PathBuf>,
     pub read_only: bool,
+    /// 完整插件配置；远端 Issues 后端从中读取仓库与凭据设置。
+    pub config: Config,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -49,12 +51,69 @@ pub struct CommentAdd {
     pub author: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct DocumentCreate {
+    /// `map` 或 `spec`。
+    pub kind: String,
+    pub effort: String,
+    pub title: String,
+    pub body: Option<String>,
+    pub labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DocumentUpdate {
+    /// `map` 或 `spec`。
+    pub kind: String,
+    pub effort: String,
+    pub title: Option<String>,
+    pub close: bool,
+    pub comment: Option<String>,
+    pub close_reason: Option<String>,
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgressUpdate {
+    pub percent: u8,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OriginalWords {
+    pub text: String,
+    pub source: String,
+}
+
+/// Agent 工具 `issue_patch` 的统一写请求；本地后端写 Markdown，远端后端走平台 API
+/// 与统一正文约定，不再由工具层直接改文件。
+#[derive(Debug, Clone, Default)]
+pub struct IssuePatch {
+    pub id: String,
+    pub title: Option<String>,
+    pub add_labels: Vec<String>,
+    pub remove_labels: Vec<String>,
+    pub assignees: Option<Vec<String>>,
+    pub close: bool,
+    pub close_reason: Option<String>,
+    pub body: Option<String>,
+    pub progress: Option<ProgressUpdate>,
+    pub original_words: Option<OriginalWords>,
+    pub comment: Option<String>,
+}
+
 pub trait TrackerBackend: Send + Sync {
     fn id(&self) -> &'static str;
 
-    fn capabilities(&self) -> Capabilities;
+    /// 当前后端绑定的工作区显示路径；供不依赖完整快照的工具（如在办表）使用。
+    fn workspace(&self) -> String;
 
     fn snapshot(&self) -> Result<Snapshot, String>;
+
+    /// 展示用快照；远端 Issues 后端按页拉取，本地后端忽略页码并返回完整快照。
+    fn snapshot_page(&self, _page: usize) -> Result<Snapshot, String> {
+        self.snapshot()
+    }
 
     fn issue_detail(&self, id: &str) -> Result<IssueDetail, String>;
 
@@ -80,13 +139,23 @@ pub trait TrackerBackend: Send + Sync {
         Err(format!("后端 {} 不支持评论", self.id()))
     }
 
-    fn initialize_tracker(&self, _request: &TrackerInit) -> Result<TrackerInitResult, String> {
-        Err(format!("后端 {} 不支持初始化本地 tracker", self.id()))
+    /// 创建地图/规格容器文档。远端后端把它落成带统一约定的 issue。
+    fn create_document(&self, _request: &DocumentCreate) -> Result<Document, String> {
+        Err(format!("后端 {} 不支持创建地图/规格", self.id()))
     }
 
-    /// 轻量变更探针：返回一个随 tracker 文件变化而变化的指纹。
-    fn revision(&self) -> Result<String, String> {
-        Err(format!("后端 {} 不支持 revision", self.id()))
+    /// 更新地图/规格容器文档（标题、关闭、正文）。
+    fn update_document(&self, _request: &DocumentUpdate) -> Result<Document, String> {
+        Err(format!("后端 {} 不支持更新地图/规格", self.id()))
+    }
+
+    /// 统一的 Agent 改票写路径：标题、标签、认领、关闭、正文、进度、原话与评论。
+    fn issue_patch(&self, _request: &IssuePatch) -> Result<IssueDetail, String> {
+        Err(format!("后端 {} 不支持 patch issue", self.id()))
+    }
+
+    fn initialize_tracker(&self, _request: &TrackerInit) -> Result<TrackerInitResult, String> {
+        Err(format!("后端 {} 不支持初始化本地 tracker", self.id()))
     }
 }
 
@@ -105,8 +174,14 @@ impl BackendRegistry {
             .register("local-markdown", crate::local_markdown::open)
             .expect("内置 local-markdown 后端 id 唯一");
         registry
-            .register("local-git", crate::local_git::open)
-            .expect("内置 local-git 后端 id 唯一");
+            .register("github-issues", crate::hosted_issues::open_github)
+            .expect("内置 github-issues 后端 id 唯一");
+        registry
+            .register("gitlab-issues", crate::hosted_issues::open_gitlab)
+            .expect("内置 gitlab-issues 后端 id 唯一");
+        registry
+            .register("gitee-issues", crate::hosted_issues::open_gitee)
+            .expect("内置 gitee-issues 后端 id 唯一");
         registry
     }
 
@@ -194,6 +269,7 @@ impl BackendRegistry {
             workspace,
             tracker_root,
             read_only: config.read_only,
+            config: config.clone(),
         };
         self.select_named(id, &request)
     }
@@ -224,8 +300,8 @@ mod tests {
             fn id(&self) -> &'static str {
                 "fake"
             }
-            fn capabilities(&self) -> Capabilities {
-                Capabilities::read_only()
+            fn workspace(&self) -> String {
+                ".".to_string()
             }
             fn snapshot(&self) -> Result<Snapshot, String> {
                 Err("not used".into())
@@ -248,6 +324,7 @@ mod tests {
             workspace: Workspace::open(env!("CARGO_MANIFEST_DIR")).expect("workspace"),
             tracker_root: None,
             read_only: false,
+            config: Config::default(),
         };
         let backend = registry.select_named("fake", &request).expect("fake");
         assert_eq!(backend.id(), "fake");

@@ -10,6 +10,7 @@ import {
   containerActionMeta,
   containerStateOf,
   currentRouteItem,
+  environmentSummaryItem,
   filterAndSortTickets,
   isAbsoluteLocalPath,
   isClosedStatus,
@@ -19,6 +20,8 @@ import {
   LIST_PAGE_SIZE,
   locationArgs,
   mapPrompt,
+  mapViewFromSnapshot,
+  mergeRemoteSnapshot,
   normalizeLocalPath,
   normalizeTheme,
   paginateList,
@@ -52,12 +55,14 @@ function createPanel() {
     listLimit: LIST_PAGE_SIZE,
     hasMore: false,
     loadingMore: false,
+    remotePage: 0,
+    remoteHasMore: false,
     chooserOpen: false,
+    chooserCurrentSession: false,
     detailBackStack: [],
     pendingView: null,
     error: '',
     notice: '',
-    initEffort: 'default',
     filter: 'all',
     labelFilter: '',
     sort: 'number',
@@ -93,13 +98,9 @@ function createPanel() {
     },
   };
   let noticeTimer = null;
-  let polling = false;
-  let probeAgain = false;
-  let probeQueued = false;
-  let lastRevision = null;
-  let lastFocusProbeAt = 0;
-  const PROBE_INTERVAL_MS = 5000;
-  const FOCUS_PROBE_MIN_MS = 60000;
+  let refreshTimer = null;
+  let lastFocusRefreshAt = 0;
+  const FOCUS_REFRESH_MIN_MS = 5000;
 
   const byId = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
@@ -115,6 +116,12 @@ function createPanel() {
   function resetListLimit() {
     state.listLimit = LIST_PAGE_SIZE;
     state.hasMore = false;
+  }
+
+  function loadMoreLabel(page) {
+    return state.remoteHasMore
+      ? `已显示 ${page.items.length} 条，滚动到底加载更多`
+      : `已显示 ${page.items.length} / ${page.total} 条，滚动到底加载更多`;
   }
 
   function sendToHost(message) {
@@ -288,8 +295,11 @@ function createPanel() {
   }
 
   function sendSummary() {
-    if (!state.hosted || !state.snapshot) return;
-    sendToHost({ type: 'summary', items: summaryItems(state.snapshot, state.workRoute) });
+    if (!state.hosted) return;
+    const items = state.snapshot
+      ? summaryItems(state.snapshot, state.workRoute)
+      : [environmentSummaryItem()];
+    sendToHost({ type: 'summary', items });
   }
 
   async function fetchWorkRoute() {
@@ -299,6 +309,11 @@ function createPanel() {
     } catch {
       state.workRoute = null;
     }
+  }
+
+  function isLocalBackend(id) {
+    const value = String(id ?? '').trim();
+    return !value || value === 'local-markdown';
   }
 
   function currentLocation() {
@@ -609,11 +624,18 @@ function createPanel() {
     await loadSnapshot({ resetSelection: true });
   }
 
-  async function loadSnapshot({
-    resetSelection = false,
-    silent = false,
-    prefetched = null,
-  } = {}) {
+  async function fetchSnapshotPages(pageCount = 1) {
+    const count = Math.max(1, Math.trunc(Number(pageCount)) || 1);
+    let merged = null;
+    for (let page = 1; page <= count; page += 1) {
+      const part = await rpc('snapshot', { page });
+      merged = merged ? mergeRemoteSnapshot(merged, part) : part;
+      if (!part?.pagination || !part.pagination.hasMore) break;
+    }
+    return merged;
+  }
+
+  async function loadSnapshot({ resetSelection = false, silent = false } = {}) {
     if (!silent) {
       state.loading = true;
       state.error = '';
@@ -623,7 +645,8 @@ function createPanel() {
     state.pendingFilter = null;
     let changed = true;
     try {
-      const snapshot = prefetched ?? (await rpc('snapshot', {}));
+      const pages = resetSelection ? 1 : Math.max(1, state.remotePage || 1);
+      const snapshot = await fetchSnapshotPages(pages);
       const serialized = JSON.stringify(snapshot);
       if (silent && serialized === state.snapshotJson) {
         changed = false;
@@ -634,8 +657,12 @@ function createPanel() {
       }
       state.snapshot = snapshot;
       state.snapshotJson = serialized;
+      const pagination = snapshot?.pagination;
       if (resetSelection) {
         resetListLimit();
+        state.remotePage = pagination ? Number(pagination.page ?? 1) : 0;
+        state.remoteHasMore = Boolean(pagination?.hasMore);
+        state.loadingMore = false;
         state.detailBackStack = [];
         state.activeEffort = null;
         state.activeContainer = '';
@@ -648,6 +675,12 @@ function createPanel() {
           state.filter = 'all';
           state.labelFilter = '';
         }
+      } else if (pagination) {
+        state.remotePage = Number(pagination.page ?? 0) || 0;
+        state.remoteHasMore = Boolean(pagination.hasMore);
+      } else {
+        state.remotePage = 0;
+        state.remoteHasMore = false;
       }
       const efforts = Array.isArray(snapshot.efforts) ? snapshot.efforts : [];
       if (
@@ -683,38 +716,28 @@ function createPanel() {
         await openCurrentTask();
       }
       sendSummary();
-      if (!silent) await refreshRevision();
     } catch (error) {
-      if (!silent) state.error = `读取 Deck 数据失败：${error.message ?? error}`;
+      if (!silent) {
+        state.error = `读取 Deck 数据失败：${error.message ?? error}`;
+        state.snapshot = null;
+        state.snapshotJson = '';
+        sendSummary();
+      }
     } finally {
       if (!silent) state.loading = false;
       if (!silent || changed) render();
     }
   }
 
-  async function refreshRevision() {
-    try {
-      const result = await rpc('revision', {});
-      if (typeof result?.revision === 'string') lastRevision = result.revision;
-    } catch {
-      // 拿不到指纹时下一轮探针会走全量快照刷新。
-    }
-  }
-
   function scheduleRefresh() {
-    if (probeQueued) return;
-    probeQueued = true;
-    globalThis.setTimeout(() => {
-      probeQueued = false;
-      void pollRefresh();
-    }, 60);
+    if (refreshTimer) return;
+    refreshTimer = globalThis.setTimeout(() => {
+      refreshTimer = null;
+      void refreshFromEvent();
+    }, 120);
   }
 
-  async function pollRefresh() {
-    if (polling) {
-      probeAgain = true;
-      return;
-    }
+  async function refreshFromEvent() {
     if (
       !state.hosted ||
       state.loading ||
@@ -724,29 +747,42 @@ function createPanel() {
     ) {
       return;
     }
-    polling = true;
     try {
-      const result = await rpc('revision', {});
-      const revision = typeof result?.revision === 'string' ? result.revision : '';
-      if (revision && revision === lastRevision) return;
-      lastRevision = revision;
-      const snapshot = await rpc('snapshot', {});
-      await loadSnapshot({ resetSelection: false, silent: true, prefetched: snapshot });
+      await loadSnapshot({ resetSelection: false, silent: true });
     } catch {
-      // 探针失败不打断当前界面，等下一次刷新。
-    } finally {
-      polling = false;
-      if (probeAgain) {
-        probeAgain = false;
-        void pollRefresh();
+      // 事件刷新失败不打断当前界面；下一次事件或手动刷新再重试。
+    }
+  }
+
+  async function loadMoreRemotePage() {
+    const next = Math.max(1, state.remotePage || 1) + 1;
+    state.loadingMore = true;
+    try {
+      const part = await rpc('snapshot', { page: next });
+      state.snapshot = mergeRemoteSnapshot(state.snapshot, part);
+      state.snapshotJson = JSON.stringify(state.snapshot);
+      state.remotePage = part?.pagination ? next : 0;
+      state.remoteHasMore = Boolean(part?.pagination?.hasMore);
+      if (!state.global && state.activeEffort) {
+        const view = mapViewFromSnapshot(state.snapshot, state.activeEffort);
+        if (view) state.mapView = view;
       }
+      state.listLimit += LIST_PAGE_SIZE;
+      render();
+    } catch (error) {
+      showNotice(`加载下一页失败：${error.message ?? error}`);
+    } finally {
+      state.loadingMore = false;
     }
   }
 
   async function loadEffort(slug, { keepIssue = true } = {}) {
     state.activeEffort = slug;
     try {
-      const view = await rpc('map_tickets', { effort: slug });
+      const view = !isLocalBackend(state.snapshot?.backend)
+        ? mapViewFromSnapshot(state.snapshot, slug)
+        : await rpc('map_tickets', { effort: slug });
+      if (!view) throw new Error(`找不到需求：${slug}`);
       state.mapView = view;
       if (state.activeContainer === 'spec' && view.spec) state.activeContainer = 'spec';
       else if (state.activeContainer === 'map' && view.map) state.activeContainer = 'map';
@@ -773,32 +809,6 @@ function createPanel() {
     } catch (error) {
       state.error = `读取任务详情失败：${error.message ?? error}`;
       state.detail = null;
-    }
-  }
-
-  async function initializeTracker(name) {
-    if (!state.snapshot?.writable) {
-      state.error = '当前后端为只读，不能初始化本地 tracker';
-      render();
-      return;
-    }
-    const effort = String(name ?? '').trim() || 'default';
-    state.loading = true;
-    state.error = '';
-    render();
-    try {
-      const result = await rpc('init_tracker', { effort });
-      sendToHost({
-        type: 'notify',
-        message: `已初始化本地 tracker：${result.path}`,
-        level: 'success',
-      });
-      await loadSnapshot({ resetSelection: true });
-    } catch (error) {
-      state.error = `初始化本地 tracker 失败：${error.message ?? error}`;
-    } finally {
-      state.loading = false;
-      render();
     }
   }
 
@@ -1057,10 +1067,17 @@ function createPanel() {
     showNotice('已在新会话中打开并填入提示词');
   }
 
+  function openTarget(open, path) {
+    if (open?.url) {
+      globalThis.open(open.url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const localPath = open?.path || path;
+    if (localPath) openFile(localPath);
+  }
+
   function openOriginal(item) {
-    const path = item?.open?.path || item?.path;
-    if (!path) return;
-    openFile(path);
+    openTarget(item?.open, item?.path);
   }
 
   function promptMap(mode) {
@@ -1221,14 +1238,32 @@ function createPanel() {
 
   function openNewSessionWithText(text, notice) {
     state.chooserOpen = false;
+    state.chooserCurrentSession = false;
     render();
     sendToHost({ type: 'newSession', text });
     showNotice(notice);
   }
 
-  function promptNewRequirement(kind) {
+  function insertCurrentSessionWithText(text, notice) {
+    state.chooserOpen = false;
+    state.chooserCurrentSession = false;
+    render();
+    sendToHost({ type: 'insertPrompt', text, send: false });
+    sendToHost({ type: 'close' });
+    showNotice(notice);
+  }
+
+  function promptNewRequirement(kind, currentSession = false) {
+    const text = newRequirementPrompt(kind);
+    if (currentSession) {
+      insertCurrentSessionWithText(
+        text,
+        kind === 'spec' ? '已把实施地图提示词填入当前输入框' : '已把探索地图提示词填入当前输入框',
+      );
+      return;
+    }
     openNewSessionWithText(
-      newRequirementPrompt(kind),
+      text,
       kind === 'spec' ? '已在新会话中填入实施地图提示词' : '已在新会话中填入探索地图提示词',
     );
   }
@@ -1313,8 +1348,9 @@ function createPanel() {
 
   // 每个 tracker 内票号全局递增，展示与注入统一用短票号 `#票号`（不再带 effort 前缀）。
   function issueNumberLabel(issue, fallback = '#') {
-    if (issue?.number == null) return fallback;
-    return `#${issue.number}`;
+    if (issue?.number != null) return `#${issue.number}`;
+    const key = String(issue?.slug ?? '').trim();
+    return key ? `#${key}` : fallback;
   }
 
   function actionButton(label, onClick, title = '') {
@@ -1439,17 +1475,17 @@ function createPanel() {
       primary.dataset.containerAction = kind;
       actions.append(primary);
     }
-    if (view.map?.open?.path || view.map?.path) {
+    if (view.map?.open?.url || view.map?.open?.path || view.map?.path) {
       actions.append(
         actionButton('查看地图详情', () =>
-          openFile(view.map.open?.path || view.map.path),
+          openTarget(view.map.open, view.map.path),
         ),
       );
     }
-    if (view.spec?.open?.path || view.spec?.path) {
+    if (view.spec?.open?.url || view.spec?.open?.path || view.spec?.path) {
       actions.append(
         actionButton('查看规格正文', () =>
-          openFile(view.spec.open?.path || view.spec.path),
+          openTarget(view.spec.open, view.spec.path),
         ),
       );
     }
@@ -1771,7 +1807,7 @@ function createPanel() {
     }
     const allItems = prepared.flatMap((group) => group.items);
     const page = paginateList(allItems, state.listLimit);
-    state.hasMore = page.hasMore;
+    state.hasMore = page.hasMore || state.remoteHasMore;
     let rendered = 0;
     let offset = 0;
     for (const group of prepared) {
@@ -1789,13 +1825,7 @@ function createPanel() {
     if (rendered === 0) {
       container.append(el('div', 'deck-empty', '没有符合筛选条件的任务。'));
     } else if (state.hasMore) {
-      container.append(
-        el(
-          'div',
-          'deck-load-more',
-          `已显示 ${page.items.length} / ${page.total} 条，滚动到底加载更多`,
-        ),
-      );
+      container.append(el('div', 'deck-load-more', loadMoreLabel(page)));
     } else if (page.total > LIST_PAGE_SIZE) {
       container.append(el('div', 'deck-load-more', `已显示全部 ${page.total} 条`));
     }
@@ -1843,7 +1873,7 @@ function createPanel() {
         { group: 'all', sort: 'updated' },
       );
       const page = paginateList(allMaps, state.listLimit);
-      state.hasMore = page.hasMore;
+      state.hasMore = page.hasMore || state.remoteHasMore;
       const section = el('section', 'deck-ticket-group is-map-list');
       section.append(el('h3', 'deck-section-title', `需求列表（${allMaps.length}）`));
       const list = el('div', 'deck-ticket-list');
@@ -1853,13 +1883,7 @@ function createPanel() {
       if (allMaps.length === 0) {
         container.append(el('div', 'deck-empty', '当前 tracker 还没有地图。'));
       } else if (state.hasMore) {
-        container.append(
-          el(
-            'div',
-            'deck-load-more',
-            `已显示 ${page.items.length} / ${page.total} 条，滚动到底加载更多`,
-          ),
-        );
+        container.append(el('div', 'deck-load-more', loadMoreLabel(page)));
       } else if (page.total > LIST_PAGE_SIZE) {
         container.append(el('div', 'deck-load-more', `已显示全部 ${page.total} 条`));
       }
@@ -1908,19 +1932,23 @@ function createPanel() {
     );
     backendLine.id = 'env_backend_line';
     backendCard.append(backendLine);
+    const remoteBackend = !isLocalBackend(state.snapshot?.backend);
     backendCard.append(
       el(
         'div',
         'deck-card-meta',
-        '切换本地 Markdown 或本地 Git 后端；选择按当前工作区保存。',
+        remoteBackend
+          ? `远端仓库：${state.snapshot?.trackerRoot || ''}；选择按当前工作区保存。`
+          : '切换本地 Markdown 或托管 Issues 后端；选择按当前工作区保存。',
       ),
     );
     const backendButton = actionButton('切换后端', openBackendPicker);
     backendButton.id = 'env_backend_button';
     backendButton.classList.add('deck-primary');
-    backendButton.disabled = state.loading || !state.snapshot;
+    backendButton.disabled = state.loading || !state.host.workspace;
     backendCard.append(backendButton);
     container.append(backendCard);
+    if (remoteBackend) return;
 
     const locationCard = el('section', 'deck-card deck-env-card');
     locationCard.append(el('div', 'deck-env-label', 'Tracker 位置'));
@@ -1961,7 +1989,7 @@ function createPanel() {
     const titleBox = el('div');
     const titleLine = el('div', 'deck-card-title');
     titleLine.append(
-      el('span', 'deck-detail-number', detail.number != null ? `${issueNumberLabel(detail)} ` : ''),
+      el('span', 'deck-detail-number', issueNumberLabel(detail, '') ? `${issueNumberLabel(detail)} ` : ''),
       document.createTextNode(issueDisplayTitle(detail)),
     );
     titleBox.append(titleLine);
@@ -1994,12 +2022,12 @@ function createPanel() {
         ),
       );
     }
-    if (detail.open?.path || detail.path) {
+    if (detail.open?.url || detail.open?.path || detail.path) {
       actions.append(
         actionButton(
           '打开原票',
           () => openOriginal(detail),
-          '打开原票文件',
+          detail.open?.url ? '在浏览器打开远端 issue' : '打开原票文件',
         ),
       );
     }
@@ -2283,6 +2311,11 @@ function createPanel() {
     if (!main) return;
     clear(main);
     if (!state.snapshot) {
+      if (state.environment) {
+        renderEnvironmentView(main);
+        renderOverlays();
+        return;
+      }
       if (state.loading) main.append(el('div', 'deck-empty', '正在读取本地 tracker…'));
       else if (!state.error) main.append(el('div', 'deck-empty', '等待 Agent 面板上下文…'));
       renderOverlays();
@@ -2302,13 +2335,27 @@ function createPanel() {
       return;
     }
     if (!Array.isArray(state.snapshot.efforts) || state.snapshot.efforts.length === 0) {
+      if (!isLocalBackend(state.snapshot.backend)) {
+        const empty = el('section', 'deck-card deck-init');
+        empty.append(el('div', 'deck-card-title', '远端仓库还没有可显示的 issue'));
+        empty.append(
+          el(
+            'div',
+            'deck-empty',
+            `当前后端 ${state.snapshot.backend} 读取 ${state.snapshot.trackerRoot || '远端仓库'} 没有拿到地图/规格或任务票。检查仓库路径、访问令牌与 issue 状态后，点刷新或切回本地后端。`,
+          ),
+        );
+        main.append(empty);
+        renderOverlays();
+        return;
+      }
       const hasOverride = Boolean(state.locations[state.host.workspace || '']);
       const init = el('section', 'deck-card deck-init');
       init.append(
         el(
           'div',
           'deck-card-title',
-          hasOverride ? '关联的位置尚未包含 tracker' : '当前工作空间尚未初始化 tracker',
+          hasOverride ? '关联的位置还没有需求' : '当前工作空间还没有需求',
         ),
       );
       init.append(
@@ -2316,30 +2363,21 @@ function createPanel() {
           'div',
           'deck-empty',
           hasOverride
-            ? '该位置还没有 .scratch/<effort>/；可以改选其它位置，或直接在这里初始化。'
-            : '关联已有的 tracker 位置，或直接在下方创建 .scratch/<effort>/ 的 map.md、spec.md 与 issues 目录骨架。',
+            ? '可以改选其它位置，或在这里创建第一个需求。'
+            : '创建需求后，需求地图或规格会出现在这里。',
         ),
       );
       const row = el('div', 'deck-init-row');
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'deck-input';
-      input.placeholder = 'effort 名称（默认 default）';
-      input.value = state.initEffort || 'default';
-      input.setAttribute('aria-label', 'effort 名称');
-      input.addEventListener('input', () => {
-        state.initEffort = input.value;
+      const createButton = actionButton('创建需求', () => {
+        state.chooserOpen = true;
+        state.chooserCurrentSession = true;
+        render();
       });
-      const initButton = actionButton('初始化本地 tracker', () =>
-        initializeTracker(input.value),
-      );
-      initButton.classList.add('deck-primary');
-      initButton.disabled = !state.snapshot.writable || state.loading;
-      row.append(input, initButton);
+      createButton.id = 'empty_create_requirement_button';
+      createButton.classList.add('deck-primary');
+      createButton.disabled = state.loading;
+      row.append(createButton);
       init.append(row);
-      if (!state.snapshot.writable) {
-        init.append(el('div', 'deck-empty', '当前后端只读，无法初始化本地 tracker。'));
-      }
       main.append(init);
       renderOverlays();
       return;
@@ -2356,6 +2394,7 @@ function createPanel() {
     backdrop.addEventListener('click', (event) => {
       if (event.target === backdrop) {
         state.chooserOpen = false;
+        state.chooserCurrentSession = false;
         render();
       }
     });
@@ -2370,6 +2409,7 @@ function createPanel() {
     close.setAttribute('aria-label', '关闭');
     close.addEventListener('click', () => {
       state.chooserOpen = false;
+      state.chooserCurrentSession = false;
       render();
     });
     head.append(close);
@@ -2400,7 +2440,9 @@ function createPanel() {
       cardHead.append(el('span', 'deck-chooser-card-state', card.state));
       button.append(cardHead);
       button.append(el('div', 'deck-chooser-card-body', card.body));
-      button.addEventListener('click', () => promptNewRequirement(card.kind));
+      button.addEventListener('click', () =>
+        promptNewRequirement(card.kind, state.chooserCurrentSession),
+      );
       chooser.append(button);
     }
     backdrop.append(chooser);
@@ -2427,10 +2469,12 @@ function createPanel() {
     byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
     byId('new_requirement_button')?.addEventListener('click', () => {
       state.chooserOpen = !state.chooserOpen;
+      state.chooserCurrentSession = false;
       render();
     });
     byId('new_bug_button')?.addEventListener('click', () => {
       state.chooserOpen = false;
+      state.chooserCurrentSession = false;
       promptNewBug();
     });
     globalThis.addEventListener('message', (event) => applyHostMessage(event.data));
@@ -2438,6 +2482,14 @@ function createPanel() {
     mainArea?.addEventListener('scroll', () => {
       if (!state.hasMore || state.loadingMore) return;
       if (mainArea.scrollTop + mainArea.clientHeight < mainArea.scrollHeight - 80) return;
+      if (state.remoteHasMore) {
+        const top = mainArea.scrollTop;
+        void loadMoreRemotePage().then(() => {
+          const nextMain = byId('main_area');
+          if (nextMain) nextMain.scrollTop = top;
+        });
+        return;
+      }
       state.loadingMore = true;
       const top = mainArea.scrollTop;
       state.listLimit += LIST_PAGE_SIZE;
@@ -2464,22 +2516,20 @@ function createPanel() {
       if (event.key !== 'Escape') return;
       if (state.chooserOpen) {
         state.chooserOpen = false;
+        state.chooserCurrentSession = false;
         render();
       } else if (state.picker.open) closeLocationPicker();
       else if (state.backendPicker.open) closeBackendPicker();
     });
-    globalThis.setInterval(() => {
-      void pollRefresh();
-    }, PROBE_INTERVAL_MS);
-    const focusProbe = () => {
+    const refreshOnFocus = () => {
       const now = Date.now();
-      if (now - lastFocusProbeAt < FOCUS_PROBE_MIN_MS) return;
-      lastFocusProbeAt = now;
-      void pollRefresh();
+      if (now - lastFocusRefreshAt < FOCUS_REFRESH_MIN_MS) return;
+      lastFocusRefreshAt = now;
+      scheduleRefresh();
     };
-    globalThis.addEventListener('focus', focusProbe);
+    globalThis.addEventListener('focus', refreshOnFocus);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') focusProbe();
+      if (document.visibilityState === 'visible') refreshOnFocus();
     });
   }
 

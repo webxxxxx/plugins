@@ -5,6 +5,19 @@ pub(super) fn is_project_dir(path: &Path) -> bool {
     path.is_dir() && path.join(".scratch").is_dir()
 }
 
+/// 项目目录除 `.scratch` 外是否还有其它文件或目录。
+fn project_has_other_entries(path: &Path) -> Result<bool, String> {
+    let entries = std::fs::read_dir(path)
+        .map_err(|error| format!("读取项目目录失败 {}：{error}", path.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("读取项目目录失败 {}：{error}", path.display()))?;
+        if entry.file_name() != ".scratch" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// 确保目录包含 `.scratch` 项目标记；返回本次是否新建。
 pub(super) fn ensure_scratch_marker(path: &Path) -> Result<bool, String> {
     let marker = path.join(".scratch");
@@ -119,46 +132,25 @@ pub(super) fn move_project_directory(old_path: &Path, new_path: &Path) -> Result
 
 impl AgentPlugin {
     pub(super) async fn projects_json(&self) -> Result<Value, String> {
-        let metas = self
-            .store
-            .list_sessions()
-            .map_err(|error| format!("读取会话列表失败：{error}"))?;
-        self.projects_json_with_metas(&metas).await
-    }
-
-    pub(super) async fn projects_json_with_metas(
-        &self,
-        metas: &[SessionMeta],
-    ) -> Result<Value, String> {
         let projects = self.project_snapshot();
-        let (active_project, has_active_session) = {
+        let active_project = {
             let state = self.state.lock().await;
-            (
-                self.active_project_from_state(&state),
-                state.active.is_some(),
-            )
+            self.active_project_from_state(&state)
         };
-        // 当前会话所属项目决定项目高亮；未分组的活动会话不应沿用之前选中的项目。
-        let selected_project = if has_active_session {
-            active_project.clone()
-        } else {
-            self.read_active_project()
-        };
-        let mut items = Vec::with_capacity(projects.len());
-        for project in &projects {
-            let count = metas
-                .iter()
-                .filter(|meta| {
-                    project_for_workspace(&projects, &meta.workspace).as_deref()
-                        == Some(project.name.as_str())
+        // 选中项目独立于活动会话持久化，选中空项目时不会沿用活动会话所属项目；
+        // 没有显式选中记录时回退到活动会话所属项目。
+        let selected_project = self.read_active_project().or_else(|| active_project.clone());
+        let counts = self.catalog.project_counts();
+        let mut items: Vec<Value> = projects
+            .iter()
+            .map(|project| {
+                json!({
+                    "name": project.name,
+                    "path": project.path.display().to_string(),
+                    "session_count": counts.get(&project.name).copied().unwrap_or(0),
                 })
-                .count();
-            items.push(json!({
-                "name": project.name,
-                "path": project.path.display().to_string(),
-                "session_count": count,
-            }));
-        }
+            })
+            .collect();
         items.sort_by(|left, right| {
             left["name"]
                 .as_str()
@@ -178,6 +170,7 @@ impl AgentPlugin {
             let mut value = self.projects_json().await?;
             if let Some(object) = value.as_object_mut() {
                 object.insert("ok".to_string(), json!(true));
+                object.insert("revision".to_string(), json!(self.catalog.revision()));
             }
             Ok(value.to_string())
         })
@@ -235,6 +228,19 @@ impl AgentPlugin {
             return Err(error);
         }
         Ok(project)
+    }
+
+    pub(super) fn project_select(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments_object(arguments, &["name"])?;
+        let name = validate_project_name(required_str(object, "name")?)?;
+        let project = self
+            .project_named(&name)
+            .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?;
+        if !is_project_dir(&project.path) {
+            return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
+        }
+        self.persist_project(&project.name);
+        Ok(json!({"ok": true, "project": project.name}).to_string())
     }
 
     pub(super) fn project_create(&self, arguments: &Value) -> Result<String, String> {
@@ -384,10 +390,9 @@ impl AgentPlugin {
     }
 
     pub(super) fn update_session_workspace_paths(&self, old_path: &Path, new_path: &Path) -> Result<(), String> {
-        let metas = self
-            .store
-            .list_sessions()
-            .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        let metas = self.catalog.metas();
+        self.store.invalidate_session_metas();
+        self.catalog.begin_change();
         let old_canonical = std::fs::canonicalize(old_path).ok();
         for meta in metas {
             let relative = meta
@@ -423,7 +428,10 @@ impl AgentPlugin {
                 .map_err(|error| format!("序列化会话元数据失败：{error}"))?;
             write_text_atomic(&meta_path, &text)
                 .map_err(|error| format!("更新会话工作区失败：{error}"))?;
+            self.catalog.upsert(&updated);
         }
+        self.catalog.persist();
+        self.catalog.emit_event("sessions_moved", None);
         Ok(())
     }
 
@@ -588,38 +596,54 @@ impl AgentPlugin {
             }
             project.path
         };
+        let has_other_entries = project_has_other_entries(&path)?;
         let selected_project = self
             .read_active_project()
             .is_some_and(|active| active.eq_ignore_ascii_case(&name));
         self.runtime.block_on(async {
             self.close_project_sessions_for_move(&name, &self.project_snapshot())
                 .await?;
-            let projects = self.project_snapshot();
-            let metas = self
-                .store
-                .list_sessions()
-                .map_err(|error| format!("读取会话列表失败：{error}"))?;
-            let mut removed_ids = Vec::new();
-            for meta in metas {
-                if project_for_workspace(&projects, &meta.workspace).as_deref() == Some(name.as_str())
-                {
-                    self.store
-                        .delete_session(meta.id)
-                        .await
-                        .map_err(|error| format!("删除项目内会话失败：{error}"))?;
-                    removed_ids.push(meta.id.to_string());
-                }
+            let mut removed_sessions = Vec::new();
+            for meta in self.catalog.sessions_in_project(&name) {
+                self.store
+                    .delete_session(meta.id)
+                    .await
+                    .map_err(|error| format!("删除项目内会话失败：{error}"))?;
+                removed_sessions.push(meta.id);
             }
-            {
+            let removed_ids: Vec<String> = removed_sessions
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            let removed_attachments: Vec<(SessionId, Vec<String>)> = {
                 let mut overrides = self
                     .session_overrides
                     .lock()
                     .expect("session override lock poisoned");
-                for id in &removed_ids {
-                    overrides.sessions.remove(id);
-                }
-            }
+                removed_sessions
+                    .iter()
+                    .map(|id| {
+                        let paths = overrides
+                            .sessions
+                            .remove(&id.to_string())
+                            .map(|entry| {
+                                entry
+                                    .user_attachments
+                                    .iter()
+                                    .flatten()
+                                    .map(|attachment| attachment.path.clone())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        (*id, paths)
+                    })
+                    .collect()
+            };
             self.save_session_overrides()?;
+            for (id, paths) in removed_attachments {
+                self.cleanup_session_attachments(id, &paths);
+                self.cleanup_session_context(id);
+            }
             {
                 let mut index = self
                     .session_index
@@ -630,8 +654,15 @@ impl AgentPlugin {
                 }
             }
             self.save_session_index();
-            std::fs::remove_dir_all(&path)
-                .map_err(|error| format!("删除项目目录失败：{error}"))?;
+            if has_other_entries {
+                let marker = path.join(".scratch");
+                std::fs::remove_dir_all(&marker).map_err(|error| {
+                    format!("删除项目 .scratch 目录失败 {}：{error}", marker.display())
+                })?;
+            } else {
+                std::fs::remove_dir_all(&path)
+                    .map_err(|error| format!("删除项目目录失败：{error}"))?;
+            }
             let next: Vec<Project> = self
                 .project_snapshot()
                 .into_iter()

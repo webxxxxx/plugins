@@ -60,6 +60,8 @@ mod ungrouped;
 use ungrouped::*;
 mod project_registry;
 use project_registry::*;
+mod catalog;
+use catalog::*;
 mod prompt;
 use prompt::*;
 mod reveal;
@@ -95,6 +97,7 @@ use lifecycle::*;
 pub const CAPABILITIES: &[&str] = &[
     "status",
     "state",
+    "session_state",
     "history_turns",
     "subagent_children",
     "session_view",
@@ -125,6 +128,7 @@ pub const CAPABILITIES: &[&str] = &[
     "projects_list",
     "project_create",
     "project_open",
+    "project_select",
     "project_rename",
     "project_migrate",
     "project_delete",
@@ -485,6 +489,8 @@ pub struct AgentPlugin {
     /// 默认项目位置（配置 `workspace`）；不再限制项目必须位于其直接子目录。
     workspace: PathBuf,
     projects: StdMutex<Vec<Project>>,
+    /// 会话元数据的唯一内存目录索引；查询只读它，写路径增量维护。
+    catalog: Arc<SessionCatalog>,
     skills_root: Option<PathBuf>,
     store: Arc<JsonlSessionStore>,
     bridge: Arc<ApprovalBridge>,
@@ -574,10 +580,16 @@ struct SubagentReference {
 
 
 #[cfg(test)]
+mod attachment_tests;
+
+#[cfg(test)]
 mod host_tool_tests;
 
 #[cfg(test)]
 mod preset_tests;
+
+#[cfg(test)]
+mod project_delete_tests;
 
 #[cfg(test)]
 mod project_tests;

@@ -59,6 +59,16 @@
       "effect": "write"
     },
     {
+      "name": "session_state",
+      "desc": "读取当前活动会话的轻量状态（不包含 sessions/projects 列表），供切换会话后按需刷新",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
       "name": "presets_list",
       "desc": "列出 Agent 预设（含内置 Standard 与编程模式）、active 预设与当前默认模型展示信息（模型配置统一由 openai core 管理）",
       "inputSchema": {
@@ -536,7 +546,7 @@
     },
     {
       "name": "attachment_upload",
-      "desc": "上传附件到当前会话 workspace 的 attachments/<session_id>/ 目录；返回相对路径/类型/大小",
+      "desc": "把宿主 blob 存为当前会话附件（≤20MB），落到 Agent 插件 data 目录的 attachments/<session_id>/；返回相对路径/类型/大小",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -549,13 +559,14 @@
           "mime": {
             "type": "string"
           },
-          "data_base64": {
-            "type": "string"
+          "blob": {
+            "type": "object",
+            "description": "$blob：网页端先 uploadBlob 上传原始文件，再传 blobArg(id)，宿主解析为 { $blob, path, size }"
           }
         },
         "required": [
           "name",
-          "data_base64"
+          "blob"
         ],
         "additionalProperties": false
       },
@@ -825,6 +836,24 @@
       "effect": "write"
     },
     {
+      "name": "project_select",
+      "desc": "选中并持久化指定项目，不切换当前活动会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
       "name": "project_rename",
       "desc": "重命名包含 .scratch 的项目文件夹并更新项目注册表、项目内会话工作区元数据；运行中拒绝",
       "inputSchema": {
@@ -966,7 +995,7 @@
     },
     {
       "name": "session_switch",
-      "desc": "切换到指定会话（恢复其 JSONL 历史并成为活动会话）；当前会话运行中时拒绝",
+      "desc": "只激活指定会话并恢复其 JSONL 历史，返回最小确认；不返回聚合状态",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -11,12 +11,12 @@
 - 打开插件 UI（`/plugin-ui/agent/`）就是 DSH 风格工作台：左侧会话列表/工作区信息，中间消息流，底部输入框。
 - 亮/暗主题：品牌行主题按钮切换并保存到 `localStorage`，未手动选择时跟随系统偏好；首屏绘制前应用主题避免闪白，暗色样式覆盖聊天、工具卡片、侧栏、设置与移动端控件。
 - 输入任务后会调用 agent-core 的流式模型 provider；文本增量、工具调用、压缩、usage、错误与完成事件通过插件的 SSE 事件流实时推到页面。
-- 项目管理：配置 `workspace` 只是**默认项目位置**，新建项目可选择任意父位置（不选则使用默认位置），在 `<位置>/<名称>` 创建目录并初始化 `.scratch`；项目以插件 data 下的 `projects.json` 注册表为准（名称唯一，目录必须包含 `.scratch`，首次启用注册表时纳入默认位置下已有的直接子项目），支持通过内置目录选择器打开任意项目文件夹并登记（缺少 `.scratch` 时自动创建，不移动或复制文件，已有会话按 workspace 路径自动归组）；侧栏按项目分组展示会话，分组可展开/折叠（本地持久化），选择项目并在该项目下新建会话；根目录或未登记路径的会话归入“未分组”；活动项目持久化；设置页和侧栏项目标题操作支持重命名、迁移工作空间（移动项目目录到新的父位置，同步项目注册表、会话 `meta.workspace`、活动状态并通知面板迁移 Deck 偏好）与删除；侧栏「未分组」也提供迁移工作空间操作，将其遗留工作空间目录迁移到新的父位置，缺少 `.scratch` 时自动创建并全部登记为项目、自动归组；目录选择只读枚举子目录（`list_directories`），不读取文件内容。
+- 项目管理：配置 `workspace` 只是**默认项目位置**，新建项目可选择任意父位置（不选则使用默认位置），在 `<位置>/<名称>` 创建目录并初始化 `.scratch`；项目以插件 data 下的 `projects.json` 注册表为准（名称唯一，目录必须包含 `.scratch`，首次启用注册表时纳入默认位置下已有的直接子项目），支持通过内置目录选择器打开任意项目文件夹并登记（缺少 `.scratch` 时自动创建，不移动或复制文件，已有会话按 workspace 路径自动归组）；侧栏按项目分组展示会话，分组可展开/折叠（本地持久化，单击文件夹图标或已选项目标题即可切换），点击项目即选中并持久化，活动会话只有在属于选中项目时才显示为选中会话；选中项目没有选中会话（例如空项目）时主区域显示“创建会话”入口并隐藏输入区，点击后在该项目下新建或复用空会话；选中的项目包含当前选中会话或新建会话时自动展开该分组并展示新会话；根目录或未登记路径的会话归入“未分组”；活动项目持久化；设置页和侧栏项目标题操作支持重命名、迁移工作空间（移动项目目录到新的父位置，同步项目注册表、会话 `meta.workspace`、活动状态并通知面板迁移 Deck 偏好）与删除；删除项目时移除登记与会话；空项目（除 `.scratch` 外无其它内容）删除整个项目目录，项目目录包含其它文件或目录时只删除 `.scratch` 并保留项目文件；侧栏「未分组」也提供迁移工作空间操作，将其遗留工作空间目录迁移到新的父位置，缺少 `.scratch` 时自动创建并全部登记为项目、自动归组；目录选择只读枚举子目录（`list_directories`），不读取文件内容。
 - 设置页：侧栏底部改为设置图标与上下文 token 计量（原工作区/模型状态块已移除）；设置弹框包含 Agent 预设管理（内置 Standard 与编程模式 + 自定义预设：附加系统提示词/技能目录/审批策略/宿主工具组/宿主工具白名单/常驻宿主工具，对新建与切换后的会话生效）、MCP 管理（服务器命令/参数/环境变量与项目分配）和项目管理（打开/新建/重命名/迁移工作空间/删除，复用 Deck 风格的内置目录选择器）；模型与 provider 配置统一由 `openai` 系统组件管理，Agent 设置页不再提供全局模型配置；所有会话/项目对话框使用自定义弹框，不再使用浏览器原生 prompt/confirm。
 - 会话模型选择：输入框工具栏提供模型与推理等级选择器，模型列表、`context_window`、最大输出、输入类型、协议能力、推理等级与请求参数全部直接来自 `openai` core 配置的 provider 内 `models` 数组（按数组顺序列出，标记 `default: true` 的模型是默认模型），不请求各 provider 的 `/models`；可选的推理等级只来自每个模型的 `reasoning_efforts` 数组（档位名、API 参数值与档位参数都可增删改），未配置或空数组时不显示推理等级、不发送推理参数。本会话保存/展示的是 provider/model/推理档位，持久化到会话元数据，重启、切换会话与子代理继承；发起请求前按模型映射把档位换成 API 参数值（`off` 或空值不发送），并合并模型的 `params` 与选中档位的 `reasoning_efforts[].params` 到请求体（键名任意、值保持 JSON 类型，会话级 `extra` 可覆盖；协议关键字段由共享 SDK 拒绝覆盖），未选择档位时不发送推理参数，不在模型档位内的 `reasoning_effort` 在 `session_set_options` 被拒绝；切换模型时按模型 `context_window` 更新上下文策略（未配置时为内置回退值 128000）；`provider_catalog` 直接转换配置，不向页面暴露 API Key。
 - Provider 协议与原生延迟工具：按会话选择的 provider `api_format` 路由到 `svcd-llm` 的 Chat Completions、Anthropic Messages 或 Responses provider；Anthropic Messages 适配 thinking block + signature、图片、usage/cache、tool_use/tool_result 与 defer_loading，Responses 适配 input items、function_call/function_call_output、reasoning item、客户端 tool_search/tool_search_call/tool_search_output、SSE 与 usage/cache。`deepseek-flash` 或模型元数据 `api_capabilities.anthropic_messages` / `api_capabilities.responses` 声明支持时，宿主工具按原生协议加载（Anthropic 用 `defer_loading` + `tool_reference`/`tool_addition`，Responses 用客户端 `tool_search` + `tool_search_output` 重放）；`host_tools_search` 结果的 `tool_references` 持久化到消息 JSONL，压缩/恢复后保持可调用，下一步可直接调用已加载工具；`deepseek-v4-pro`、显式禁用能力的模型或 Chat 格式自动回落 `host_tool_loading` 的 meta/upfront 路径；工具结果引用上限 8 个，超出提示走 `host_tools_call`。
 - 子会话与后台活动：顶栏提供“子会话”与“后台任务”入口；子会话弹窗只展示子代理会话树/运行中子代理；后台任务弹窗只展示主会话运行状态与后台命令 job，不再混入子会话数据；解析父会话 subagent 工具结果展示子会话树/运行中子代理，子会话从顶层列表隐藏；subagent 支持可选 `name` 简短任务名，标题优先显示 name（无 name 时从 prompt 生成短标题；评审类子代理按系统提示与工具说明必须把被评审票号/任务号写进 name，如 `Standards 审查 #1 4315321`；旧评审标题缺票号时从 prompt 或同一评审对象的另一轴标题补齐），子会话列表按父会话 spawn 顺序稳定排序（pending 与 children 合并排序，不再随轮询换位），副标题显示 access 与任务摘要；点击子会话在聊天框顶部独立只读 tab 中查看（可关闭、定时刷新；轮询时消息未变化不重绘，消息变化重绘会保留已展开的思考过程/工具详情与滚动位置）；会话行显示运行中/子会话运行中状态点与子会话数。子会话弹窗支持删除已结束子会话（含下级子会话日志）与清空已结束项，运行中/待开始子会话保留；删除只清理会话日志，不删除 workspace/worktree 文件。
-- 多会话管理：会话列表、新建、切换、重命名、归档/取消归档与删除；活动会话与标题、最近一次用户输入时间元数据保存在插件 data，重启插件后可恢复并 resume；活动会话运行中时拒绝切换/新建/归档/删除，避免并发工作区 lease 冲突；删除活动会话会在同项目自动新建活动会话；侧栏会话行显示最近一次用户输入时间，不显示 session id。
+- 多会话管理：会话列表、新建、切换、重命名、归档/取消归档与删除；活动会话与标题、最近一次用户输入时间元数据保存在插件 data，重启插件后可恢复并 resume；活动会话运行中时拒绝切换/新建/归档/删除，避免并发工作区 lease 冲突；删除活动会话会在同项目自动新建活动会话；侧栏会话行显示最近一次用户输入时间，不显示 session id。会话目录索引快照保存在插件 data 的 `session-catalog.json`（不写入用户项目目录），正常启动读取快照，只有快照损坏或上次会话元数据变更未完成时才扫描会话 `meta.json` 重建；项目归属、会话计数与子会话关系由内存目录直接查询，切换会话不再遍历全量会话或重复规范化项目路径。目录维护单调递增的 `revision`，`sessions_list` / `projects_list` 响应携带该版本；会话创建/删除、重命名、归档/置顶、项目变更和活动会话切换后广播 `session_catalog_changed` 事件，前端据事件防抖刷新列表（项目类变化同时刷新项目列表），不重新读取当前会话详情。
 - 空会话复用：新建会话（侧栏/面板/斜杠命令等所有入口统一走 session_new）在目标项目已存在空会话（无消息、未归档、未运行）时直接复用并切换，不再创建重复空会话；运行中的当前会话不可删除，非运行中的当前活动会话允许删除，删除后优先切换到同项目下一个既有会话（按侧栏顺序，跳过已归档），同项目没有其它会话时才创建替代会话。新建或复用后继承原活动会话的 mode 与 auto_approve 覆盖（原先未设置则不写入），避免从完全权限会话新建会话后突然失去外部工作区文件访问权限。
 - 子代理回传瘦身：`subagent` 工具只回传有界最终输出（超过 8000 字符时写入父会话 spill 文件并在输出预览中返回路径与头尾预览，spill 不可用时截断并明确标注）、`session_id`、`workspace`、`access`、`usage`、`status` 与统计（事件数、工具调用数、压缩次数、是否被取消）；最终输出按 DSH 规则取最后一条非空 assistant 消息，没有非空消息时回退流式文本；系统提示与 `suggest_next_steps` 说明要求子代理把完整结果放在最终回答里，避免先写完整汇报再调用工具后只留一句收尾。不再回传 Debug 事件数组，完整事件留在子会话日志，失败仍以工具失败回传并持久化错误。
 - 子代理会话隔离：子代理创建时把 root_session_id 持久化到会话 meta；左侧会话列表排除所有子会话（meta 关联、父 transcript subagent 结果、以及旧数据中首条用户消息与父会话 subagent prompt 精确匹配的孤儿子会话），孤儿子会话仍会在主会话的子会话弹窗中显示并可打开只读 tab。
@@ -57,7 +57,7 @@
 - 审批与压缩恢复：`state` 返回 `pending_approvals` 与 `compactions`；刷新/重连后待审批卡片自动恢复并按 tool_call_id 去重，审批超时/处理后清理；JSONL 中的压缩摘要恢复为可折叠“上下文已压缩”卡片。
 - 审批中断恢复：会话恢复时若发现 assistant tool_calls 缺少对应 tool 结果，agent-core 会为缺失调用补齐中断说明的合成 tool 结果（不修改 JSONL、多次恢复幂等），避免后续模型请求因消息序列非法而报错；模型/回合错误在重渲染后保持可见，直到发送下一条任务或切换/新建会话。
 - 输入框斜杠自动补全：输入 `/` 或前缀时在输入框上方显示系统命令（`/clear`、`/compact`）与技能候选，显示图标/类型/描述/参数提示；ArrowUp/ArrowDown 选择、Enter/Tab 接受、Esc 关闭，鼠标可点击/悬停；只替换当前 token 并追加空格，不自动发送；只读标签页禁用，加载失败静默降级。
-- 输入框工具栏：回形针上传附件（多选）、粘贴截图；图片附件在输入框和用户消息中显示圆角缩略图（右上角移除按钮），点击打开全屏放大层；普通文件显示文件 chips；发送时附件保存到 Agent 插件 data 目录的 `attachments/<session_id>/`（不随项目工作区清理丢失），`file_preview` 与 chat 共用该位置解析，原文与附件清单持久化，模型可见附件路径/类型/大小；图片文件缺失时 `file_preview` 回退会话 transcript 中该条用户消息的 `images[].data_url`，仍可放大；前端在文件和 transcript 都没有图片时提示“图片文件已被清理”，不再回退成“打开文件失败”。删除会话时清理其附件文件与空目录；仍被分叉会话等剩余会话引用的附件保留，最后一个引用会话删除时一并清理。
+- 输入框工具栏：回形针上传附件（多选）、粘贴截图；附件先经宿主 `uploadBlob` 上传原始文件，再把 `$blob` 交给 `attachment_upload` 落到 Agent 插件 data 目录的 `attachments/<session_id>/`，不受插件 JSON-RPC 单帧 1MB 限制，单个附件上限 20MB。图片附件在输入框和用户消息中显示圆角缩略图（右上角移除按钮），点击打开全屏放大层；普通文件显示文件 chips；发送时原文与附件清单持久化，模型可见附件路径/类型/大小；图片文件缺失时 `file_preview` 回退会话 transcript 中该条用户消息的 `images[].data_url`，仍可放大；前端在文件和 transcript 都没有图片时提示“图片文件已被清理”，不再回退成“打开文件失败”。上传失败与其他操作失败一样显示为可关闭、会自动消失的短暂提示，错误文本按边框自动换行；对话中的回合错误仍保留在消息流里。删除会话或项目时清理其附件文件与空目录、上下文会话目录；仍被分叉会话等剩余会话引用的附件保留，最后一个引用会话删除时一并清理。
 - Agent 预设与模式：按 DSH 作用拆分，Agent 预设定义 Agent 组合（附加系统提示词、技能目录、默认审批策略/超时、可选宿主工具组、宿主工具白名单与常驻宿主工具），模型与 provider 由 `openai` core 统一配置、按会话选择；内置 `standard` 继承插件配置，内置 `coding`（「编程模式」）固定启用全部宿主工具组并把 `svcd.services` 与 Deck 的 `deck_context` / `deck_issue_*` / `deck_map_*` / `deck_work_route` / `deck_probe` 直接注册为常驻宿主工具，方便代码库里的需求讨论、规格拆票与实施；输入框工具栏提供 Agent 预设选择器（显示当前预设名，菜单切换预设并应用到当前空闲会话，运行中拒绝，失败时不改动预设状态，且不改变模型选择）和 Agent 模式选择（仅可查看 `read_only`、工作区内修改 `workspace_write`、完全权限 `full_access`）；模型选择按会话持久化，子代理继承父会话 provider/model/reasoning_effort；本会话自动审批（跟随默认/开启/关闭）位于预设菜单内；设置按会话持久化，插件重启与切换预设后重新同步到审批桥，审批桥按会话策略执行。子代理会话继承父会话的 mode、auto_approve 与已记住工具，审批卡片与待审批列表归属父会话；`read` 子代理共享父 workspace、`write` 子代理使用独立 workspace，两者写/执行权限均由父会话策略决定（父会话 read_only 时拒绝，full_access/自动审批时放行）。`read_only` 始终拒绝写/执行工具；`workspace_write` 与 `full_access` 的差异在审批策略（前者按自动审批/人工审批，后者始终批准），`workspace_write` 不是文件系统沙箱，`exec` 命令不受工作区路径限制；文件读写工具本身只接受工作区相对路径。
 - 资源管理器定位：状态返回 `reveal_supported`；GUI 版在文件名/预览弹窗中显示定位图标，点击调用 `reveal_path`（Windows `explorer /select`、macOS `open -R`、Linux `xdg-open`）。
 - agent-core 内置工具（`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`subagent`、`session_note`、`suggest_next_steps` 与可配置 Skills 的 `Skill` 工具）可用；`read_file` 支持 `offset`/`limit` 分段读取并限制单次 128KB，`grep` 限制匹配行长度与总输出；写文件与命令执行默认进入审批，页面显示批准/拒绝卡片。`exec` 默认超时 120 秒并支持每调用 `timeout_ms`（1–600000，非法值执行前拒绝）；子进程注入 `NO_COLOR=1`、`TERM=dumb`、`PAGER=cat`、`GIT_PAGER=cat`、`LC_MESSAGES=C` 并保留 LC_CTYPE 语义；长脚本或含 heredoc/引号/中文的命令应先写入脚本文件再以 argv 启动，避免工具参数多层转义。`exec` 的 `description` 在 schema 中仍是建议字段，但后端不做强制校验以避免模型因缺少字段重试产生额外 token；界面优先显示模型提供的 `description`，历史/旧记录或模型省略时前端按命令内容推断用途标题（读取/修改文件、清理临时文件、查看 git 状态等），不直接显示原始命令。
@@ -79,10 +79,11 @@
 | 能力 | 作用 |
 | --- | --- |
 | `status` | 工作区、模型、Key 来源、skills 根、活动会话、运行状态、上下文 token 占用与工具调用指标 `tool_metrics` |
-| `state` | 读取当前会话最近一段消息（首屏预算 256 KiB，超长历史从最旧消息截断并返回 `messages_offset`/`messages_total`，滚动到顶继续按页加载）、会话列表、项目列表、累计 usage 与上下文 token 占用；没有活动会话时恢复或新建 |
+| `state` | 首屏/外部聚合入口：读取当前会话最近一段消息（首屏预算 256 KiB，超长历史从最旧消息截断并返回 `messages_offset`/`messages_total`，滚动到顶继续按页加载）、会话列表、项目列表、累计 usage 与上下文 token 占用；没有活动会话时恢复或新建 |
+| `session_state` | 读取当前活动会话的轻量状态（不包含 `sessions`/`projects` 列表），供切换会话后按需刷新 |
 | `history_turns` | 按轮次分页读取摘要（默认 20 轮；`before_turn` + `limit` 取更早一页），供右侧历史导航条使用 |
 | `slash_suggestions` | 返回斜杠补全候选（系统命令与当前有效技能目录），支持 query 过滤 |
-| `attachment_upload` | 上传附件到 Agent 插件 data 目录的 `attachments/<session_id>/`，返回相对路径/类型/大小 |
+| `attachment_upload` | 把宿主 blob（网页端先 `uploadBlob` 再传 `blobArg`）保存为附件到 Agent 插件 data 目录的 `attachments/<session_id>/`（≤20MB），返回相对路径/类型/大小 |
 | `session_set_options` | 设置会话级自动审批覆盖、Agent 模式（read_only/workspace_write/full_access）以及 provider/model/reasoning_effort（null 清除覆盖并跟随 openai core 默认；运行中的会话拒绝修改模型选择）；响应返回最新模型选择与 `context_tokens`/`context_window`/`compaction_threshold`，页面据此立即刷新上下文用量 |
 | `provider_catalog` | 返回 openai core 配置的 provider、模型列表与推理等级；直接按配置的 `models` 数组生成，不请求 `/models`、不落盘缓存，API Key 不返回页面 |
 | `presets_list` / `preset_save` / `preset_delete` / `preset_activate` | Agent 预设列表、保存、删除与激活；内置 Standard 与编程模式，自定义预设包含 system_prompt/skills_root/auto_approve/approval_timeout_secs 及可选 tool_groups/host_tools/resident_host_tools（不含模型配置）；保存活动预设或激活预设后按当前预设与 openai core provider 配置重建核心 |
@@ -98,13 +99,14 @@
 | `projects_list` | 列出已登记项目的名称、绝对路径、会话数与选中/活动项目，并返回默认项目位置 `root` |
 | `project_create` | 在指定父位置（缺省默认位置）创建 `<名称>` 项目目录并初始化 `.scratch`（名称全局唯一，拒绝非法字符与 Windows 保留名） |
 | `project_open` | 登记已有项目目录，缺少 `.scratch` 时自动创建；不移动/复制文件，已有会话按 workspace 路径归组 |
+| `project_select` | 选中并持久化指定项目，不切换当前活动会话；活动会话切换或新建时同步更新选中项目，未分组会话清空选中项目 |
 | `project_migrate` | 将项目目录迁移到新的父位置（目标 `<新位置>/<项目名>`），同步项目注册表、会话工作区元数据与活动状态；运行中拒绝 |
 | `ungrouped_migrate` | 将未分组会话的遗留工作空间目录迁移到新的父位置（目标 `<新位置>/<目录名>`），同步会话 `workspace` 路径；缺少 `.scratch` 时自动创建并登记为项目；运行中拒绝 |
 | `project_rename` / `project_delete` | 重命名/删除包含 `.scratch` 的项目并同步项目注册表、会话元数据与日志 |
 | `sessions_list` | 列出所有会话的标题、所属项目、归档/活动/运行状态 |
 | `session_new` | 关闭当前会话、清理待审批、在指定/当前/默认项目下新建会话 |
 | `session_delete` | 永久删除会话日志与元数据并清理无引用的孤儿 blob；当前活动会话删除后切换到同项目下一个既有会话，没有才新建 |
-| `session_switch` | 切换到指定会话并恢复其 JSONL 历史 |
+| `session_switch` | 只激活指定会话并恢复其 JSONL 历史，返回最小确认；不再接受 `include_state`、不返回聚合状态；前端随后单独调用 `session_state` 读取当前会话 |
 | `session_rename` | 重命名会话并持久化标题 |
 | `session_archive` / `session_unarchive` | 归档/取消归档（保留日志，仅从默认列表隐藏） |
 | `extensions_list` | 列出内置与外部 SPK 扩展、类型、权限、来源、启用状态与不可用原因 |
@@ -175,7 +177,7 @@
 | 项目、任务、MCP、预设与扩展能力 | `src/plugin/projects.rs`、`src/plugin/project_registry.rs`、`src/plugin/browse.rs`、`src/plugin/jobs.rs`、`src/plugin/mcp.rs`、`src/plugin/presets.rs`、`src/plugin/extensions.rs` |
 | Provider 配置读取、模型目录与请求路由 | `src/plugin/providers.rs`、`src/plugin/provider_config.rs`、`src/plugin/provider_models.rs` |
 | 宿主工具目录与 MCP 工具加载 | `src/plugin/host_tools.rs` |
-| 会话持久化索引/活动状态 | `src/plugin/state.rs`、`src/plugin/runtime.rs` |
+| 会话持久化索引/活动状态 | `src/plugin/state.rs`、`src/plugin/runtime.rs`、`src/plugin/catalog.rs` |
 | 提示词与共享辅助 | `src/plugin/prompt.rs`、`src/plugin/helpers.rs`、`src/plugin/util.rs` |
 | 插件测试 | `src/plugin/tests.rs`、`src/plugin/provider_tests.rs`（外置测试，生产行按 0 计） |
 | Core 会话状态与生命周期 | `core/src/session/mod.rs`、`core/src/session/handle.rs` |

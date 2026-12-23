@@ -1,6 +1,59 @@
 {
   "versions": [
     {
+      "version": "0.2.27",
+      "date": "2026-12-24",
+      "changes": [
+        "修复远端需求列表首屏为空：每页额外并入 wayfinder:map 与 wayfinder:spec 标签的容器 issue 并去重，旧地图/规格不再被大量已完成历史挡住。"
+      ]
+    },
+    {
+      "version": "0.2.26",
+      "date": "2026-12-24",
+      "changes": [
+        "清理移除 local-git 后不再使用的 TrackerBackend::capabilities 接口；能力信息继续随 snapshot 返回。"
+      ]
+    },
+    {
+      "version": "0.2.25",
+      "date": "2026-12-24",
+      "changes": [
+        "修复远端分页后旧但未关闭的 issue 被大量已完成历史挡住：每页额外并入同页序的未关闭 issue 并去重，打开面板即可看到「可接」票。",
+        "移除不再使用的 local-git 后端及快照里的 git 上下文（分支、worktree、工作区状态）；本地 git 命令只保留给远端 Issues 后端推断仓库地址并带 safe.directory 覆盖。破坏性变更：配置或偏好里的 local-git 不再被识别。"
+      ]
+    },
+    {
+      "version": "0.2.24",
+      "date": "2026-12-24",
+      "changes": [
+        "Issues 托管后端改为按页拉取，GitHub/GitLab/Gitee 每页 50 条：面板初始只请求第一页，滚动到底再请求下一页并合并，不再一次拉完整个仓库。",
+        "远端单票详情只取该票及其父引用、阻塞项与评论，在办表与写后路线不再依赖完整快照；远端地图视图从已加载快照构造。本地 Markdown 与 local-git 仍返回完整快照。"
+      ]
+    },
+    {
+      "version": "0.2.23",
+      "date": "2026-12-24",
+      "changes": [
+        "修复 GitHub/GitLab/Gitee Issues 后端 API 地址重复拼接：列表、详情、评论与写入请求改用相对路径，避免请求 URL 出现两份 api base。"
+      ]
+    },
+    {
+      "version": "0.2.22",
+      "date": "2026-12-24",
+      "changes": [
+        "修复运行中的 Deck 服务未读取插件目录活动配置的问题：宿主未提供 SVCD_CONFIG 时回退读取 <插件目录>/config，GitHub/GitLab/Gitee token 与 Issues 配置无需额外环境变量即可生效。"
+      ]
+    },
+    {
+      "version": "0.2.21",
+      "date": "2026-12-24",
+      "changes": [
+        "新增 GitHub / GitLab / Gitee Issues 托管 tracker 后端：本地 Markdown 与本地 Git 保持不变；远端通过 issue 原生标题、标签、开关、认领与评论，加上统一的 Effort/Kind/Part of/Blocked by 正文约定与进度/维护者原话区工作。",
+        "Deck 面板移除每 5 秒 revision 轮询，改为 Agent 写工具完成事件、窗口获得焦点/重新可见与手动刷新驱动；面板可打开远端 issue 的原生网页。",
+        "新增 Issues 仓库、API 地址覆盖与 GitHub/GitLab/Gitee token 配置；token 也可从 GITHUB_TOKEN/GH_TOKEN、GITLAB_TOKEN/GL_TOKEN、GITEE_TOKEN 读取。"
+      ]
+    },
+    {
       "version": "0.2.20",
       "date": "2026-12-22",
       "changes": [

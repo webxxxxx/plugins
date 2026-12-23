@@ -63,6 +63,7 @@ impl AgentPlugin {
             };
             self.save_session_overrides()?;
             self.cleanup_session_attachments(id, &deleted_attachments);
+            self.cleanup_session_context(id);
             {
                 let mut index = self
                     .session_index
@@ -229,6 +230,8 @@ impl AgentPlugin {
             self.persist_active(fork_id);
             if let Some(project) = self.project_for_workspace_name(&source_meta.workspace) {
                 self.persist_project(&project);
+            } else {
+                self.clear_project_file();
             }
             self.sync_session_policy(fork_id);
             self.emit_transcript(fork_id, usage).await;
@@ -428,10 +431,7 @@ impl AgentPlugin {
             .to_string();
         let needle = query.to_lowercase();
         self.runtime.block_on(async {
-            let metas = self
-                .store
-                .list_sessions()
-                .map_err(|error| format!("读取会话列表失败：{error}"))?;
+            let metas = self.catalog.metas();
             let overrides = self
                 .session_overrides
                 .lock()
@@ -500,7 +500,7 @@ impl AgentPlugin {
                     "snippet": snippet,
                     "matched_in": matched_in,
                     "turn": turn,
-                    "project": self.project_for_workspace_name(&meta.workspace),
+                    "project": self.catalog.project_for_session(meta.id),
                     "workspace": meta.workspace.display().to_string(),
                     "archived": entry.is_some_and(|entry| entry.archived),
                     "pinned": entry.is_some_and(|entry| entry.pinned),

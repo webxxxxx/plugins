@@ -26,7 +26,7 @@ function findBrowser() {
 }
 
 const snapshot = {
-  backend: 'local-git',
+  backend: 'local-markdown',
   workspace: 'D:\\work\\proj',
   trackerRoot: '.scratch',
   writable: true,
@@ -37,7 +37,6 @@ const snapshot = {
     labels: true,
     create: true,
     blockedBy: true,
-    git: true,
   },
   efforts: [
     {
@@ -68,16 +67,6 @@ const snapshot = {
       issues: [],
     },
   ],
-  git: {
-    repoRoot: 'D:\\work\\proj',
-    branch: 'main',
-    worktrees: [
-      { path: 'D:\\work\\proj', branch: 'main', current: true },
-      { path: 'D:\\work\\wt', branch: 'wt', current: false },
-    ],
-    status: [{ path: '.scratch/alpha/issues/01-first.md', status: '??' }],
-    statusTruncated: false,
-  },
   warnings: [],
 };
 
@@ -199,6 +188,9 @@ const pluginUiStub = `export function pluginUI() {
       globalThis.__panelCalls.push({ name, args });
       document.body.dataset.calls = JSON.stringify(globalThis.__panelCalls);
       if (name === 'snapshot') {
+        if (globalThis.__panelSnapshotError) {
+          throw new Error(globalThis.__panelSnapshotError);
+        }
         const ws = String(args.workspace ?? '');
         const tr = String(args.trackerRoot ?? '');
         const backend = args.backend === 'auto' ? 'local-markdown' : args.backend;
@@ -207,6 +199,16 @@ const pluginUiStub = `export function pluginUI() {
           backend: backend || data.backend,
           workspace: globalThis.__panelSnapshotWorkspace ?? (ws || data.workspace),
         });
+        if (Array.isArray(globalThis.__panelSnapshotPages)) {
+          const page = Math.max(1, Number(args.page ?? 1) || 1);
+          const data = globalThis.__panelSnapshotPages[page - 1] ?? {
+            ...globalThis.__panelSnapshot,
+            efforts: [],
+            warnings: [],
+            pagination: { page, pageSize: 50, hasMore: false },
+          };
+          return JSON.stringify(withBackend(data));
+        }
         if (ws.includes('other') && ws.endsWith('.scratch') && !tr) {
           return JSON.stringify(withBackend({
             ...globalThis.__panelSnapshot,
@@ -259,11 +261,6 @@ const pluginUiStub = `export function pluginUI() {
         }
         throw new Error('unsupported');
       }
-      if (name === 'revision') {
-        return JSON.stringify({
-          revision: JSON.stringify(globalThis.__panelSnapshot ?? null),
-        });
-      }
       if (name === 'work_route') {
         return JSON.stringify(
           globalThis.__panelRouteBySession?.[args.sessionId] ??
@@ -278,7 +275,9 @@ const pluginUiStub = `export function pluginUI() {
         return JSON.stringify({
           backends: [
             { id: 'local-markdown', label: '本地 Markdown' },
-            { id: 'local-git', label: '本地 Git' },
+            { id: 'github-issues', label: 'GitHub Issues' },
+            { id: 'gitlab-issues', label: 'GitLab Issues' },
+            { id: 'gitee-issues', label: 'Gitee Issues' },
           ],
         });
       }
@@ -834,56 +833,8 @@ console.log('deck panel UI DOM test passed');
 
 await runCheck(
   browser,
-  `globalThis.__panelSnapshot = {
-    ...globalThis.__panelSnapshot,
-    writable: false,
-    capabilities: { ...globalThis.__panelSnapshot.capabilities, write: false, labels: false },
-  };
-  setTimeout(async () => {
-    window.postMessage(
-      {
-        source: 'agent-host',
-        version: 1,
-        type: 'init',
-        sessionId: 's1',
-        workspace: 'D:\\\\work\\\\proj',
-        theme: 'light',
-        locale: 'zh-CN',
-      },
-      '*',
-    );
-    await new Promise((r) => setTimeout(r, 400));
-    document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')?.click();
-    await new Promise((r) => setTimeout(r, 250));
-    document.body.dataset.readonly = String(
-      Boolean(document.querySelector('.deck-pill.is-readonly')) &&
-        !document.querySelector('.deck-comment-form'),
-    );
-    window.postMessage(
-      {
-        source: 'agent-host',
-        version: 1,
-        type: 'context',
-        sessionId: 's1',
-        workspace: 'D:\\\\work\\\\other',
-      },
-      '*',
-    );
-    await new Promise((r) => setTimeout(r, 350));
-    document.body.dataset.context = String(
-      (globalThis.__panelCalls ?? []).some(
-        (call) => call.name === 'snapshot' && call.args.workspace === 'D:\\\\work\\\\other',
-      ),
-    );
-  }, 1600);`,
-  { readonly: 'true', context: 'true' },
-  4000,
-);
-console.log('deck panel read-only/context test passed');
-
-await runCheck(
-  browser,
-  `globalThis.__panelSnapshot = {
+  `globalThis.__panelReadySnapshot = globalThis.__panelSnapshot;
+  globalThis.__panelSnapshot = {
     ...globalThis.__panelSnapshot,
     efforts: [],
     warnings: [],
@@ -903,39 +854,46 @@ await runCheck(
     );
     await new Promise((r) => setTimeout(r, 350));
     const body = document.body;
-    const input = document.querySelector('.deck-input');
-    const button = [...document.querySelectorAll('button')].find(
-      (node) => node.textContent.trim() === '初始化本地 tracker',
+    const createButton = document.getElementById('empty_create_requirement_button');
+    const emptyReady = Boolean(
+      document.querySelector('.deck-init .deck-card-title')?.textContent ===
+        '当前工作空间还没有需求' &&
+        createButton?.textContent.trim() === '创建需求' &&
+        !document.querySelector('.deck-init .deck-input'),
     );
-    const before = Boolean(input && button && !button.disabled);
-    if (input) {
-      input.value = 'alpha';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    button?.click();
-    await new Promise((r) => setTimeout(r, 450));
-    const initCall = (globalThis.__panelCalls ?? []).find(
-      (call) => call.name === 'init_tracker',
+    createButton?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const chooserCards = [...document.querySelectorAll('.deck-chooser-card')].map((node) =>
+      node.querySelector('.deck-chooser-card-eyebrow')?.textContent,
     );
-    const listMap = document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]');
+    document.querySelector('.deck-chooser-card[data-entry-card="spec"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
     const messages = JSON.parse(body.dataset.messages ?? '[]');
-    body.dataset.init = String(
-      before &&
-        initCall?.args?.effort === 'alpha' &&
-        initCall?.args?.workspace === 'D:\\\\work\\\\proj' &&
-        Boolean(listMap) &&
-        messages.some(
-          (message) =>
-            message.type === 'notify' &&
-            message.level === 'success' &&
-            message.message.includes('已初始化本地 tracker'),
-        ),
+    const newSessionCount = messages.filter((message) => message.type === 'newSession').length;
+    const insertedPrompt = messages
+      .filter((message) => message.type === 'insertPrompt')
+      .at(-1);
+    globalThis.__panelSnapshot = globalThis.__panelReadySnapshot;
+    window.postMessage(
+      { source: 'agent-host', version: 1, type: 'refresh', reason: 'tool-write' },
+      '*',
     );
-  }, 1600);`,
-  { init: 'true' },
-  4500,
+    await new Promise((r) => setTimeout(r, 450));
+    body.dataset.emptycreate = String(
+      emptyReady &&
+        chooserCards.join(',') === '探索地图,实施地图' &&
+        newSessionCount === 0 &&
+        insertedPrompt?.send === false &&
+        insertedPrompt?.text?.includes('/grill-with-docs') &&
+        messages.some((message) => message.type === 'close') &&
+        Boolean(document.querySelector('.deck-ticket')) &&
+        !document.getElementById('empty_create_requirement_button'),
+    );
+  }, 1200);`,
+  { emptycreate: 'true' },
+  5000,
 );
-console.log('deck panel init tracker test passed');
+console.log('deck panel empty create requirement test passed');
 
 await runCheck(
   browser,
@@ -1111,26 +1069,15 @@ await runCheck(
     await new Promise((r) => setTimeout(r, 200));
     const emptyMapping = globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.location;
     const emptyTitle = document.querySelector('.deck-init .deck-card-title')?.textContent ?? '';
-    const initInput = document.querySelector('.deck-init .deck-input');
-    if (initInput) {
-      initInput.value = 'alpha';
-      initInput.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    [...document.querySelectorAll('button')]
-      .find((node) => node.textContent.trim() === '初始化本地 tracker')
-      ?.click();
-    await new Promise((r) => setTimeout(r, 500));
-    const emptyInit = (globalThis.__panelCalls ?? []).find(
-      (call) => call.name === 'init_tracker',
-    );
-    body.dataset.emptyinit = String(
+    const emptyCreateButton = document.getElementById('empty_create_requirement_button');
+    body.dataset.emptycreate = String(
       cleared &&
         currentCall &&
         emptyMapping?.workspace === 'D:/work/empty' &&
         emptyMapping?.trackerRoot === '' &&
-        emptyTitle.includes('关联的位置尚未包含 tracker') &&
-        emptyInit?.args?.workspace === 'D:/work/empty' &&
-        Boolean(document.querySelector('.deck-init') || document.querySelector('.deck-ticket')),
+        emptyTitle.includes('关联的位置还没有需求') &&
+        emptyCreateButton?.textContent.trim() === '创建需求' &&
+        !(globalThis.__panelCalls ?? []).some((call) => call.name === 'init_tracker'),
     );
     await openEnvironment();
     document.getElementById('env_backend_button')?.click();
@@ -1139,20 +1086,23 @@ await runCheck(
     const backendLabels = [...backendOptions].map((node) =>
       node.querySelector('.deck-backend-name')?.textContent.trim(),
     );
-    const gitOption = [...backendOptions].find((node) => node.textContent.includes('本地 Git'));
-    gitOption?.click();
+    const githubOption = [...backendOptions].find((node) =>
+      node.textContent.includes('GitHub Issues'),
+    );
+    githubOption?.click();
     await new Promise((r) => setTimeout(r, 450));
     body.dataset.backend = String(
-      backendOptions.length === 3 &&
-        backendLabels.join(',') === '跟随插件配置,本地 Markdown,本地 Git' &&
-        globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.backend === 'local-git' &&
+      backendOptions.length === 5 &&
+        backendLabels.join(',') ===
+          '跟随插件配置,本地 Markdown,GitHub Issues,GitLab Issues,Gitee Issues' &&
+        globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.backend === 'github-issues' &&
         (globalThis.__panelCalls ?? []).some(
-          (call) => call.name === 'snapshot' && call.args.backend === 'local-git',
+          (call) => call.name === 'snapshot' && call.args.backend === 'github-issues',
         ) &&
-        document.getElementById('env_backend_line')?.textContent.includes('local-git'),
+        document.getElementById('env_backend_line')?.textContent.includes('github-issues'),
     );
   }, 1500);`,
-  { location: 'true', context: 'true', emptyinit: 'true', backend: 'true' },
+  { location: 'true', context: 'true', emptycreate: 'true', backend: 'true' },
   12000,
 );
 console.log('deck panel tracker location test passed');
@@ -2217,3 +2167,275 @@ await runCheck(
   4000,
 );
 console.log('deck panel pin button test passed');
+
+await runCheck(
+  browser,
+  `globalThis.__panelSnapshotError = '读取失败：program not found';
+  setTimeout(async () => {
+    const post = (message) =>
+      window.postMessage({ source: 'agent-host', version: 1, ...message }, '*');
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const hostMessages = () => JSON.parse(document.body.dataset.messages ?? '[]');
+    const body = document.body;
+    post({
+      type: 'init',
+      sessionId: 's1',
+      workspace: 'D:\\\\\\\\work\\\\\\\\proj',
+      theme: 'light',
+      locale: 'zh-CN',
+    });
+    await wait(350);
+    const summary = hostMessages()
+      .filter((message) => message.type === 'summary')
+      .at(-1);
+    const errorBox = document.getElementById('error_box');
+    const envOnlySummary =
+      summary?.items?.length === 1 &&
+      summary.items[0]?.id === 'environment' &&
+      summary.items[0]?.action?.type === 'open' &&
+      summary.items[0]?.action?.view === 'environment';
+    const errorVisible =
+      errorBox?.hidden === false &&
+      errorBox.textContent.includes('读取 Deck 数据失败') &&
+      errorBox.textContent.includes('program not found');
+    post({ type: 'view', view: 'environment' });
+    await wait(150);
+    const envVisible =
+      document.querySelector('.deck-card-title')?.textContent === '环境配置' &&
+      document.getElementById('env_backend_button')?.disabled === false &&
+      document.getElementById('env_location_button')?.disabled === false;
+    body.dataset.errorstateenv = String(envOnlySummary && errorVisible && envVisible);
+    globalThis.__panelSnapshotError = '';
+    document.getElementById('env_backend_button')?.click();
+    await wait(150);
+    const pickerOpened = Boolean(document.getElementById('deck_backend_picker'));
+    const markdownOption = [...document.querySelectorAll('.deck-backend-option')].find(
+      (button) =>
+        button.querySelector('.deck-backend-name')?.textContent === '本地 Markdown',
+    );
+    markdownOption?.click();
+    await wait(500);
+    const calls = globalThis.__panelCalls ?? [];
+    const prefsSaved = calls.some(
+      (call) =>
+        call.name === 'preferences_set' &&
+        call.args.workspace === 'D:\\\\\\\\work\\\\\\\\proj' &&
+        call.args.backend === 'local-markdown',
+    );
+    const retried = calls.some(
+      (call) =>
+        call.name === 'snapshot' &&
+        call.args.workspace === 'D:\\\\\\\\work\\\\\\\\proj' &&
+        call.args.backend === 'local-markdown',
+    );
+    const backendLine = document.getElementById('env_backend_line')?.textContent ?? '';
+    body.dataset.recoveredfromerror = String(
+      pickerOpened &&
+        prefsSaved &&
+        retried &&
+        document.getElementById('error_box')?.hidden === true &&
+        backendLine.includes('local-markdown'),
+    );
+  }, 500);`,
+  { errorstateenv: 'true', recoveredfromerror: 'true' },
+  5000,
+);
+console.log('deck panel error environment entry test passed');
+
+await runCheck(
+  browser,
+  `const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const remoteIssue = {
+    id: '#3',
+    path: '#3',
+    effort: 'alpha',
+    number: 3,
+    slug: '3',
+    title: '远端任务',
+    status: 'open',
+    isOpen: true,
+    labels: ['ready-for-agent'],
+    blockedBy: [],
+    blockedByIds: [],
+    commentsCount: 0,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/3' },
+  };
+  const emptyRemote = {
+    backend: 'github-issues',
+    workspace: 'D:\\\\work\\\\proj',
+    trackerRoot: 'github-issues:o/r',
+    writable: true,
+    capabilities: {
+      read: true,
+      write: true,
+      comments: true,
+      labels: true,
+      create: true,
+      blockedBy: true,
+    },
+    efforts: [],
+    warnings: [],
+  };
+  globalThis.__panelSnapshot = emptyRemote;
+  globalThis.__panelDetails = { '#3': { ...remoteIssue, body: '远端正文', comments: [] } };
+  globalThis.__opened = [];
+  globalThis.open = (...args) => {
+    globalThis.__opened.push(args);
+    return null;
+  };
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await wait(400);
+    const body = document.body;
+    const emptyTitle = document.querySelector('.deck-init .deck-card-title')?.textContent ?? '';
+    const hasInitInput = Boolean(document.querySelector('.deck-init .deck-input'));
+    const revisionCalls = (globalThis.__panelCalls ?? []).filter((call) => call.name === 'revision').length;
+    globalThis.__panelSnapshot = {
+      ...emptyRemote,
+      efforts: [
+        {
+          slug: 'alpha',
+          title: '远端需求',
+          path: '#alpha',
+          open: { kind: 'url', url: 'https://github.com/o/r' },
+          map: null,
+          spec: null,
+          issues: [remoteIssue],
+        },
+      ],
+    };
+    window.postMessage(
+      { source: 'agent-host', version: 1, type: 'refresh', reason: 'tool-write' },
+      '*',
+    );
+    await wait(500);
+    const row = document.querySelector('.deck-ticket[data-issue-id="#3"]');
+    const refreshed = Boolean(row) && row.textContent.includes('远端任务');
+    row?.click();
+    await wait(350);
+    const openButton = [...document.querySelectorAll('.deck-detail-card button')].find(
+      (node) => node.textContent.trim() === '打开原票',
+    );
+    openButton?.click();
+    await wait(120);
+    const messages = JSON.parse(body.dataset.messages ?? '[]');
+    body.dataset.remoteissues = String(
+      emptyTitle === '远端仓库还没有可显示的 issue' &&
+        !hasInitInput &&
+        revisionCalls === 0 &&
+        refreshed &&
+        globalThis.__opened[0]?.[0] === 'https://github.com/o/r/issues/3' &&
+        !messages.some((message) => message.type === 'openFile'),
+    );
+  }, 300);`,
+  { remoteissues: 'true' },
+  5000,
+);
+console.log('deck panel remote issues test passed');
+
+await runCheck(
+  browser,
+  `const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const makeIssue = (number) => ({
+    id: '#' + number,
+    path: '#' + number,
+    effort: 'alpha',
+    number,
+    slug: String(number),
+    title: '远端任务 ' + number,
+    status: 'open',
+    isOpen: true,
+    labels: [],
+    blockedBy: [],
+    blockedByIds: [],
+    commentsCount: 0,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/' + number },
+  });
+  const makePage = (page, count, offset, hasMore) => ({
+    backend: 'github-issues',
+    workspace: 'D:\\\\work\\\\proj',
+    trackerRoot: 'github-issues:o/r',
+    writable: true,
+    capabilities: {
+      read: true,
+      write: true,
+      comments: true,
+      labels: true,
+      create: true,
+      blockedBy: true,
+    },
+    efforts: [
+      {
+        slug: 'alpha',
+        title: '远端需求',
+        path: '#alpha',
+        open: { kind: 'url', url: 'https://github.com/o/r' },
+        map: null,
+        spec: null,
+        issues: Array.from({ length: count }, (_, index) => makeIssue(offset + index + 1)),
+      },
+    ],
+    warnings: [],
+    pagination: { page, pageSize: 50, hasMore },
+  });
+  globalThis.__panelSnapshotPages = [makePage(1, 50, 0, true), makePage(2, 10, 50, false)];
+  globalThis.__panelSnapshot = globalThis.__panelSnapshotPages[0];
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await wait(500);
+    const rows = () => document.querySelectorAll('.deck-ticket').length;
+    const snapshotPages = () =>
+      (globalThis.__panelCalls ?? [])
+        .filter((call) => call.name === 'snapshot')
+        .map((call) => call.args.page);
+    const first = rows();
+    const initialPages = snapshotPages();
+    const firstHint = document.querySelector('.deck-load-more')?.textContent ?? '';
+    const main = document.querySelector('.deck-main');
+    main.scrollTop = main.scrollHeight;
+    main.dispatchEvent(new Event('scroll'));
+    await wait(600);
+    const second = rows();
+    const afterPages = snapshotPages();
+    const secondHint = document.querySelector('.deck-load-more')?.textContent ?? '';
+    const mapCalls = (globalThis.__panelCalls ?? []).filter(
+      (call) => call.name === 'map_tickets',
+    ).length;
+    document.body.dataset.remotepagination = String(
+      first === 50 &&
+        initialPages.length === 1 &&
+        initialPages[0] === 1 &&
+        firstHint.includes('已显示 50 条') &&
+        second === 60 &&
+        afterPages.length === 2 &&
+        afterPages[1] === 2 &&
+        secondHint.includes('已显示全部 60 条') &&
+        mapCalls === 0,
+    );
+  }, 300);`,
+  { remotepagination: 'true' },
+  7000,
+);
+console.log('deck panel remote pagination test passed');

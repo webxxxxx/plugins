@@ -102,14 +102,7 @@ pub fn report(
     now_ms: u64,
 ) -> Result<(), String> {
     record(
-        data_dir,
-        workspace,
-        session_id,
-        ticket_key,
-        title,
-        state,
-        "report",
-        now_ms,
+        data_dir, workspace, session_id, ticket_key, title, state, "report", now_ms,
     )
 }
 
@@ -130,23 +123,6 @@ pub fn release(
         save(data_dir, &store)?;
     }
     Ok(())
-}
-
-pub fn revision(data_dir: Option<&Path>) -> Result<String, String> {
-    let path = store_path(data_dir)?;
-    match fs::metadata(&path) {
-        Ok(metadata) => {
-            let mtime = metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|duration| duration.as_nanos() as u64)
-                .unwrap_or(0);
-            Ok(format!("{}:{}:{}", metadata.len(), mtime, path.display()))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok("none".to_string()),
-        Err(error) => Err(format!("读取在办表元数据失败：{error}")),
-    }
 }
 
 pub fn read(

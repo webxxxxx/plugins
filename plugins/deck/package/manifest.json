@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "deck",
   "name": "任务面板",
-  "version": "0.2.20",
-  "desc": "本地优先的 tracker 后端：读取与写入工作区 Markdown（.scratch 的 map/spec/issues 与 docs 显式目录），可附带本地 git 仓库/分支/worktree/状态上下文；不依赖 GitHub 或网络",
+  "version": "0.2.27",
+  "desc": "本地 Markdown / GitHub / GitLab / Gitee Issues 统一 tracker 后端：本地继续读写工作区 Markdown；远端只做托管 Issues，用统一标签与正文约定承载 effort、地图/规格、父子与阻塞关系",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -42,7 +42,7 @@
     {
       "name": "snapshot",
       "effect": "read",
-      "desc": "读取当前工作区的完整 tracker 快照：efforts（map/spec/issues）、阻塞引用、评论数、能力/只读状态与可选的本地 git 上下文",
+      "desc": "读取当前 tracker 的快照：efforts（map/spec/issues）、阻塞引用、评论数、能力/只读状态；本地后端返回完整快照，托管 Issues 后端支持 page 按页读取（每页 50 条，返回 pagination），并按统一标签 + 正文约定读取远端 issue",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -59,7 +59,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           }
         },
         "additionalProperties": false
@@ -73,7 +73,6 @@
           "writable": { "type": "boolean" },
           "capabilities": { "type": "object" },
           "efforts": { "type": "array", "items": { "type": "object" } },
-          "git": { "type": "object" },
           "warnings": { "type": "array", "items": { "type": "string" } }
         },
         "required": [
@@ -90,7 +89,7 @@
     {
       "name": "issue_detail",
       "effect": "read",
-      "desc": "读取单票详情：规范字段、正文、frontmatter、评论与本地文件打开信息；id 来自 snapshot/map_tickets 的工作区相对路径",
+      "desc": "读取单票详情：规范字段、正文、frontmatter、评论与打开信息；本地 id 是工作区相对路径，远端 id 是 #<issue 编号>，open.url 为远端 issue 链接",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -101,7 +100,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "trackerRoot": {
             "type": "string",
@@ -156,7 +155,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "effort": {
             "type": "string",
@@ -200,7 +199,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",
@@ -223,7 +222,7 @@
     {
       "name": "issue_create",
       "effect": "write",
-      "desc": "建一张票：kind=map/spec/map-ticket/spec-ticket/bug/issue；map/spec 是容器，工单用 parentKey；地图工单必须给 label；本地后端按 .scratch/<effort>/ 布局写 Markdown 文件；parentKey/partOf 支持规范 <effort>/spec、路径与别名，写入时归一化为规范父票并读回校验；兼容旧的 effort/title/body/labels 调用",
+      "desc": "建一张票：kind=map/spec/map-ticket/spec-ticket/bug/issue；map/spec 是容器，工单用 parentKey；地图工单必须给 label；本地后端按 .scratch/<effort>/ 布局写 Markdown 文件，托管 Issues 后端创建平台 issue 并写 Effort/Kind/Type/Part of/Blocked by 约定；parentKey/partOf 写入后读回校验；兼容 effort/title/body/labels 调用",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -360,7 +359,7 @@
     {
       "name": "issue_update",
       "effect": "write",
-      "desc": "更新单票的 title/status/labels/blockedBy/type/partOf（保留未知 frontmatter 与正文，原子写入）；只读后端拒绝",
+      "desc": "更新单票的 title/status/labels/blockedBy/type/partOf；本地后端保留未知 frontmatter 与正文并原子写入，远端后端走平台原生字段与正文约定；只读后端拒绝",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -376,7 +375,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",
@@ -555,7 +554,7 @@
     {
       "name": "list_backends",
       "effect": "read",
-      "desc": "列出可切换的 Deck 后端适配器（本地 Markdown、本地 Git 等已注册后端）",
+      "desc": "列出可切换的 Deck 后端适配器（本地 Markdown、GitHub/GitLab/Gitee Issues 等已注册后端）",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -598,7 +597,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "effort": {
             "type": "string",
@@ -626,7 +625,7 @@
     {
       "name": "comment_add",
       "effect": "write",
-      "desc": "在单票 ## Comments 节追加一条评论（不存在则创建该节，原子写入）；只读后端拒绝",
+      "desc": "给单票加评论：本地后端追加到 ## Comments 节（不存在则创建该节，原子写入），托管 Issues 后端发布为平台 issue 评论；只读后端拒绝",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -642,7 +641,7 @@
           "backend": {
             "type": "string",
             "maxLength": 64,
-            "description": "可选后端覆盖（local-markdown/local-git 或已注册适配器）；面板按当前工作区记住用户选择"
+            "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
           },
           "id": {
             "type": "string",
@@ -1529,44 +1528,6 @@
         "required": [
           "status",
           "text"
-        ]
-      }
-    },
-    {
-      "name": "revision",
-      "effect": "read",
-      "desc": "轻量变更探针：返回 tracker 文件与在办表指纹，面板据此决定是否重新读取快照（不读正文）",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "workspace": {
-            "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入"
-          },
-          "trackerRoot": {
-            "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录"
-          },
-          "backend": {
-            "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
-          }
-        },
-        "required": [],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "revision": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "revision"
         ]
       }
     }

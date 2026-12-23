@@ -2,10 +2,7 @@ use super::*;
 
 impl AgentPlugin {
     pub(super) async fn sessions_json(&self) -> Result<Value, String> {
-        let metas = self
-            .store
-            .list_sessions()
-            .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        let metas = self.catalog.metas();
         self.sessions_json_with_metas(&metas, None).await
     }
 
@@ -66,7 +63,6 @@ impl AgentPlugin {
         if index_changed {
             self.save_session_index();
         }
-        let projects_snapshot = self.project_snapshot();
         let mut sessions = Vec::with_capacity(metas.len());
         for meta in metas {
             if child_ids.contains(&meta.id) {
@@ -121,7 +117,7 @@ impl AgentPlugin {
                 "subagent_count": subagent_count,
                 "last_user_at": last_user_at,
                 "workspace": meta.workspace.display().to_string(),
-                "project": project_for_workspace(&projects_snapshot, &meta.workspace),
+                "project": self.catalog.project_for_session(meta.id),
             }));
         }
         sessions.sort_by(|left, right| {
@@ -147,6 +143,7 @@ impl AgentPlugin {
             };
             Ok(json!({
                 "ok": true,
+                "revision": self.catalog.revision(),
                 "active_id": active_id,
                 "sessions": sessions,
             })
@@ -203,7 +200,8 @@ impl AgentPlugin {
                     .filter(|active| {
                         !active.running
                             && self
-                                .project_for_workspace_name(active.session.workspace())
+                                .catalog
+                                .project_for_session(active.id)
                                 .as_deref()
                                 == Some(project.as_str())
                     })
@@ -291,34 +289,32 @@ impl AgentPlugin {
 
 
     pub(super) fn session_switch(&self, arguments: &Value) -> Result<String, String> {
-        let id = parse_session_argument(arguments, &["session_id", "include_state"])?;
-        let include_state = match arguments.get("include_state") {
-            None => false,
-            Some(Value::Bool(value)) => *value,
-            Some(_) => return Err("include_state must be a boolean".to_string()),
-        };
-        let meta_path = self
-            .store
-            .root()
-            .join("sessions")
-            .join(id.to_string())
-            .join("meta.json");
-        if !meta_path.is_file() {
+        let id = parse_session_argument(arguments, &["session_id"])?;
+        if !self.catalog.contains(id) {
             return Err(format!("会话不存在：{id}"));
         }
         self.runtime.block_on(async {
             let mut state = self.state.lock().await;
             if state.active.as_ref().is_some_and(|active| active.id == id) {
+                let project = state.active.as_ref().and_then(|active| {
+                    self.catalog
+                        .project_for_session(id)
+                        .or_else(|| self.project_for_workspace_name(active.session.workspace()))
+                });
                 drop(state);
-                let mut response = json!({"ok": true, "session_id": id.to_string()});
-                if include_state {
-                    response["state"] = self.state_value().await?;
+                if let Some(project) = project {
+                    self.persist_project(&project);
+                } else {
+                    self.clear_project_file();
                 }
-                return Ok(response.to_string());
+                return Ok(json!({"ok": true, "session_id": id.to_string()}).to_string());
             }
             let project;
             if let Some(target) = state.background.remove(&id) {
-                project = self.project_for_workspace_name(target.session.workspace());
+                project = self
+                    .catalog
+                    .project_for_session(id)
+                    .or_else(|| self.project_for_workspace_name(target.session.workspace()));
                 let closed = retire_active(&mut state);
                 state.active = Some(target);
                 drop(state);
@@ -332,7 +328,10 @@ impl AgentPlugin {
                     .resume_session(id)
                     .await
                     .map_err(|error| format!("切换会话失败：{error}"))?;
-                project = self.project_for_workspace_name(session.workspace());
+                project = self
+                    .catalog
+                    .project_for_session(id)
+                    .or_else(|| self.project_for_workspace_name(session.workspace()));
                 let session = Arc::new(session);
                 let generation = state.next_generation;
                 state.next_generation = state.next_generation.wrapping_add(1);
@@ -353,13 +352,11 @@ impl AgentPlugin {
             self.persist_active(id);
             if let Some(project) = project {
                 self.persist_project(&project);
+            } else {
+                self.clear_project_file();
             }
             self.sync_session_policy(id);
-            let mut response = json!({"ok": true, "session_id": id.to_string()});
-            if include_state {
-                response["state"] = self.state_value().await?;
-            }
-            Ok(response.to_string())
+            Ok(json!({"ok": true, "session_id": id.to_string()}).to_string())
         })
     }
 
@@ -598,6 +595,7 @@ impl AgentPlugin {
                 overrides.sessions.entry(id.to_string()).or_default().pinned = pinned;
             }
             self.save_session_overrides()?;
+            self.notify_catalog_change("session_pin_changed", Some(id));
             Ok(json!({"ok": true, "session_id": id.to_string(), "pinned": pinned}).to_string())
         })
     }
@@ -632,6 +630,7 @@ impl AgentPlugin {
                 overrides.sessions.entry(id.to_string()).or_default().title = Some(title);
             }
             self.save_session_overrides()?;
+            self.notify_catalog_change("session_renamed", Some(id));
             Ok(json!({"ok": true}).to_string())
         })
     }
@@ -671,6 +670,14 @@ impl AgentPlugin {
                     .archived = archived;
             }
             self.save_session_overrides()?;
+            self.notify_catalog_change(
+                if archived {
+                    "session_archived"
+                } else {
+                    "session_unarchived"
+                },
+                Some(id),
+            );
             Ok(json!({"ok": true}).to_string())
         })
     }

@@ -5,6 +5,7 @@ import {
   canEdit,
   containerActionMeta,
   containerStateOf,
+  environmentSummaryItem,
   filterAndSortTickets,
   fixatePrompt,
   isClosedStatus,
@@ -16,6 +17,8 @@ import {
   joinLocalPath,
   locationArgs,
   mapPrompt,
+  mapViewFromSnapshot,
+  mergeRemoteSnapshot,
   nextStatus,
   normalizeLocalPath,
   normalizeTheme,
@@ -208,6 +211,7 @@ assert.deepEqual(summary[4].action, {
 });
 assert.equal(summary[6].id, 'environment');
 assert.deepEqual(summary[6].action, { type: 'open', view: 'environment' });
+assert.deepEqual(summary[6], environmentSummaryItem());
 const routed = summaryItems(
   { efforts: [] },
   {
@@ -538,13 +542,12 @@ assert.deepEqual(
 );
 assert.equal(nextStatus({ isOpen: true }), 'done');
 assert.equal(nextStatus({ isOpen: false }), 'open');
-assert.match(
+assert.equal(
   summaryLine({
-    backend: 'local-git',
+    backend: 'local-markdown',
     trackerRoot: '.scratch',
-    git: { branch: 'main', worktrees: [{}, {}] },
   }),
-  /后端 local-git · tracker \.scratch · 分支 main · worktree 2/,
+  '后端 local-markdown · tracker .scratch',
 );
 
 assert.equal(ticketGroupOf(tickets[1], tickets), 'closed');
@@ -620,9 +623,9 @@ assert.deepEqual(
   ],
 );
 assert.deepEqual(parseDocumentSections('只有导语'), [{ title: '', content: '只有导语' }]);
-assert.deepEqual(summaryParts({ backend: 'local-git', trackerRoot: '.scratch', git: { branch: 'main' } }), {
-  backendLine: '后端 local-git',
-  details: '· tracker .scratch · 分支 main',
+assert.deepEqual(summaryParts({ backend: 'local-markdown', trackerRoot: '.scratch' }), {
+  backendLine: '后端 local-markdown',
+  details: '· tracker .scratch',
 });
 assert.equal(canComment({ writable: true, capabilities: { comments: true } }), true);
 assert.equal(canComment({ writable: false, capabilities: { comments: true } }), false);
@@ -641,5 +644,79 @@ assert.equal(fallbackLabelFor({ labels: ['frontend'] }), 'wayfinder:task');
 assert.equal(fallbackLabelFor({ labels: ['wayfinder:grilling'] }), '');
 assert.equal(fallbackLabelFor({ labels: ['needs-triage', 'bug'] }), '');
 assert.equal(fallbackLabelFor({ labels: ['ready-for-agent'] }), '');
+
+const pageOne = {
+  backend: 'github-issues',
+  efforts: [
+    {
+      slug: 'alpha',
+      title: 'alpha',
+      path: '#alpha',
+      open: { kind: 'url', url: 'https://github.com/o/r' },
+      map: null,
+      spec: null,
+      issues: [
+        {
+          id: '#1',
+          title: '任务一',
+          effort: 'alpha',
+          isOpen: true,
+          blockedByIds: ['#2', '#99'],
+        },
+      ],
+    },
+  ],
+  warnings: ['旧警告'],
+  pagination: { page: 1, pageSize: 50, hasMore: true },
+};
+const pageTwo = {
+  backend: 'github-issues',
+  efforts: [
+    {
+      slug: 'alpha',
+      title: 'Alpha 地图',
+      path: '#10',
+      open: { kind: 'url', url: 'https://github.com/o/r/issues/10' },
+      map: { path: '#10', title: 'Alpha 地图' },
+      spec: null,
+      issues: [
+        { id: '#2', title: '任务二', effort: 'alpha', isOpen: false, blockedByIds: [] },
+        { id: '#1', title: '任务一（更新）', effort: 'alpha', isOpen: true, blockedByIds: ['#2', '#99'] },
+      ],
+    },
+    {
+      slug: 'beta',
+      title: 'beta',
+      path: '#beta',
+      open: { kind: 'url', url: 'https://github.com/o/r' },
+      map: null,
+      spec: null,
+      issues: [],
+    },
+  ],
+  warnings: ['新警告'],
+  pagination: { page: 2, pageSize: 50, hasMore: false },
+};
+const merged = mergeRemoteSnapshot(pageOne, pageTwo);
+assert.equal(merged.efforts.length, 2);
+const alpha = merged.efforts.find((effort) => effort.slug === 'alpha');
+assert.equal(alpha.map.path, '#10');
+assert.equal(alpha.title, 'Alpha 地图');
+assert.deepEqual(alpha.issues.map((issue) => issue.id), ['#1', '#2']);
+assert.equal(alpha.issues[0].title, '任务一（更新）');
+assert.deepEqual(merged.warnings, ['旧警告', '新警告']);
+assert.equal(merged.pagination.page, 2);
+assert.equal(merged.pagination.hasMore, false);
+assert.equal(mergeRemoteSnapshot(null, pageOne), pageOne);
+
+const alphaView = mapViewFromSnapshot(merged, 'alpha');
+assert.equal(alphaView.effort, 'alpha');
+assert.equal(alphaView.map.path, '#10');
+assert.deepEqual(alphaView.tickets.map((issue) => issue.id), ['#1', '#2']);
+assert.deepEqual(alphaView.edges, [
+  { from: '#1', to: '#2', blockerOpen: false },
+  { from: '#1', to: '#99', blockerOpen: null },
+]);
+assert.equal(mapViewFromSnapshot(merged, 'missing'), null);
 
 console.log('deck panel model tests passed');

@@ -665,6 +665,8 @@
         let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
         let state = call_json(&mut plugin, "state", &json!({}));
         let session_id = state["session_id"].as_str().expect("session").to_string();
+        let blob_path = temp.path().join("pixel.png.blob");
+        std::fs::write(&blob_path, [1_u8, 2, 3, 4]).expect("blob file");
         let upload = call_json(
             &mut plugin,
             "attachment_upload",
@@ -672,7 +674,11 @@
                 "session_id": session_id,
                 "name": "pixel.png",
                 "mime": "image/png",
-                "data_base64": base64::engine::general_purpose::STANDARD.encode([1_u8, 2, 3, 4])
+                "blob": {
+                    "$blob": "sha256:pixel",
+                    "path": blob_path.to_string_lossy(),
+                    "size": 4
+                }
             }),
         );
         assert_eq!(upload["attachment"]["kind"], "image");
@@ -2014,6 +2020,8 @@
         let state = call_json(&mut plugin, "state", &json!({}));
         let session_a = state["session_id"].as_str().expect("session").to_string();
         let upload = |plugin: &mut AgentPlugin, session: &str, name: &str, text: &str| {
+            let blob_path = temp.path().join(format!("blob-{name}"));
+            std::fs::write(&blob_path, text).expect("blob file");
             call_json(
                 plugin,
                 "attachment_upload",
@@ -2021,7 +2029,11 @@
                     "session_id": session,
                     "name": name,
                     "mime": "text/plain",
-                    "data_base64": base64::engine::general_purpose::STANDARD.encode(text),
+                    "blob": {
+                        "$blob": format!("sha256:{name}"),
+                        "path": blob_path.to_string_lossy(),
+                        "size": text.len()
+                    },
                 }),
             )
         };
@@ -2490,6 +2502,8 @@
         let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
         let state = call_json(&mut plugin, "state", &json!({}));
         let session_id = state["session_id"].as_str().expect("session").to_string();
+        let blob_path = temp.path().join("blob-note.txt");
+        std::fs::write(&blob_path, "hello").expect("blob file");
         let upload = call_json(
             &mut plugin,
             "attachment_upload",
@@ -2497,7 +2511,11 @@
                 "session_id": session_id,
                 "name": "note.txt",
                 "mime": "text/plain",
-                "data_base64": base64::engine::general_purpose::STANDARD.encode("hello")
+                "blob": {
+                    "$blob": "sha256:note",
+                    "path": blob_path.to_string_lossy(),
+                    "size": 5
+                }
             }),
         );
         let attachment = upload["attachment"].clone();
@@ -2518,9 +2536,9 @@
         assert_eq!(preview["text"], "hello");
         let ToolOutcome::Error(_) = plugin.call(
             "attachment_upload",
-            &json!({"name": "bad.txt", "data_base64": "***"}),
+            &json!({"name": "bad.txt", "blob": {"$blob": "sha256:bad"}}),
         ) else {
-            panic!("invalid base64 should fail");
+            panic!("blob without a resolved path should fail");
         };
 
         let read_only = call_json(
@@ -4424,14 +4442,29 @@
         let other = call_json(&mut plugin, "session_new", &json!({"project": "proj-switch"}));
         let other_id = other["session_id"].as_str().expect("other id").to_string();
         assert_ne!(other_id, first_id);
-        let switched = call_json(
-            &mut plugin,
+        let rejected = plugin.call(
             "session_switch",
             &json!({"session_id": first_id, "include_state": true}),
         );
+        assert!(matches!(rejected, ToolOutcome::Error(_)));
+        let switched = call_json(
+            &mut plugin,
+            "session_switch",
+            &json!({"session_id": first_id}),
+        );
         assert_eq!(switched["ok"], true);
-        assert_eq!(switched["state"]["session_id"], first_id);
-        assert!(switched["state"]["history_turns"]["turns"].is_array());
+        assert_eq!(switched["session_id"], first_id);
+        assert!(switched.get("state").is_none());
+        let session_state = call_json(&mut plugin, "session_state", &json!({}));
+        assert_eq!(session_state["session_id"], first_id);
+        assert!(session_state["history_turns"]["turns"].is_array());
+        assert!(session_state["subagent_children"]["children"].is_array());
+        assert!(session_state["background_tasks"]["tasks"].is_array());
+        assert_eq!(session_state["project"], state["project"]);
+        assert_eq!(session_state["selected_project"], state["project"]);
+        assert!(session_state["session_workspace"].as_str().is_some());
+        assert!(session_state.get("sessions").is_none());
+        assert!(session_state.get("projects").is_none());
     }
 
     #[test]
@@ -4513,4 +4546,175 @@
         assert!(older["messages"][0]["content"]
             .as_str()
             .is_some_and(|content| content.starts_with("user-01-")));
+    }
+
+    #[test]
+    fn catalog_tracks_store_creates_and_deletes_incrementally() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let parent_id = parse_session_id(state["session_id"].as_str().expect("parent"))
+            .expect("parse parent");
+        let project = state["project"].as_str().expect("project").to_string();
+        let workspace = PathBuf::from(state["session_workspace"].as_str().expect("workspace"));
+        let child_id = SessionId::from(9101);
+        plugin.runtime.block_on(async {
+            plugin
+                .store
+                .create_session(SessionMeta {
+                    id: child_id,
+                    workspace,
+                    access: SessionAccess::ReadOnly,
+                    root_session_id: Some(parent_id),
+                })
+                .await
+                .expect("create child");
+        });
+        assert!(plugin.catalog.contains(child_id));
+        assert_eq!(
+            plugin.catalog.project_for_session(child_id).as_deref(),
+            Some(project.as_str())
+        );
+        assert!(plugin
+            .catalog
+            .children_of_root(parent_id)
+            .iter()
+            .any(|meta| meta.id == child_id));
+        assert_eq!(
+            plugin.catalog.project_counts().get(&project).copied(),
+            Some(2)
+        );
+        plugin.runtime.block_on(async {
+            plugin
+                .store
+                .delete_session(child_id)
+                .await
+                .expect("delete child");
+        });
+        assert!(!plugin.catalog.contains(child_id));
+        assert!(!plugin
+            .catalog
+            .children_of_root(parent_id)
+            .iter()
+            .any(|meta| meta.id == child_id));
+        assert_eq!(
+            plugin.catalog.project_counts().get(&project).copied(),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn catalog_revision_advances_across_mutations() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_id = state["session_id"].as_str().expect("session id").to_string();
+        let initial = call_json(&mut plugin, "sessions_list", &json!({}));
+        let revision = initial["revision"].as_u64().expect("revision");
+        call_json(&mut plugin, "project_create", &json!({"name": "proj-revision"}));
+        let projects = call_json(&mut plugin, "projects_list", &json!({}));
+        let after_project = projects["revision"].as_u64().expect("project revision");
+        assert!(after_project > revision);
+        call_json(&mut plugin, "session_new", &json!({"project": "proj-revision"}));
+        let after_new = call_json(&mut plugin, "sessions_list", &json!({}));
+        let after_new_revision = after_new["revision"].as_u64().expect("new revision");
+        assert!(after_new_revision > after_project);
+        call_json(
+            &mut plugin,
+            "session_rename",
+            &json!({"session_id": session_id, "title": "改个名字"}),
+        );
+        let after_rename = call_json(&mut plugin, "sessions_list", &json!({}));
+        let rename_revision = after_rename["revision"].as_u64().expect("rename revision");
+        assert!(rename_revision > after_new_revision);
+        call_json(
+            &mut plugin,
+            "session_pin",
+            &json!({"session_id": session_id, "pinned": true}),
+        );
+        let after_pin = call_json(&mut plugin, "sessions_list", &json!({}));
+        assert!(after_pin["revision"].as_u64().expect("pin revision") > rename_revision);
+    }
+
+    #[test]
+    fn catalog_persists_snapshot_and_recovers_after_interrupted_change() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("plugin");
+        call_json(&mut plugin, "state", &json!({}));
+        let child_id = SessionId::from(9201);
+        plugin.runtime.block_on(async {
+            plugin
+                .store
+                .create_session(SessionMeta {
+                    id: child_id,
+                    workspace: temp.path().join("workspace").join("default"),
+                    access: SessionAccess::ReadOnly,
+                    root_session_id: None,
+                })
+                .await
+                .expect("create session");
+        });
+        let snapshot = temp.path().join("session-catalog.json");
+        let dirty = temp.path().join("session-catalog.dirty");
+        assert!(snapshot.is_file());
+        assert!(!dirty.exists());
+        let child_meta = plugin
+            .store
+            .root()
+            .join("sessions")
+            .join(child_id.to_string())
+            .join("meta.json");
+        drop(plugin);
+        // 正常启动直接读快照：即使会话目录里的 meta 不在，目录仍保留快照条目。
+        std::fs::remove_file(child_meta).expect("remove meta");
+        let plugin = AgentPlugin::new(config.clone(), temp.path(), None).expect("reload snapshot");
+        assert!(plugin.catalog.contains(child_id));
+        drop(plugin);
+        // 遗留 dirty 标记表示上次写入可能中断，启动时从 meta 重建并清标记。
+        std::fs::write(&dirty, "dirty\n").expect("write dirty marker");
+        let plugin = AgentPlugin::new(config, temp.path(), None).expect("rebuild catalog");
+        assert!(!plugin.catalog.contains(child_id));
+        assert!(!dirty.exists());
+    }
+
+    #[test]
+    fn manifest_capabilities_match_plugin_capabilities() {
+        let manifest: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/package/manifest.json"
+        )))
+        .expect("manifest json");
+        let capabilities = manifest["capabilities"]
+            .as_array()
+            .expect("manifest capabilities");
+        let declared: std::collections::BTreeSet<&str> = capabilities
+            .iter()
+            .filter_map(|capability| capability["name"].as_str())
+            .collect();
+        let implemented: std::collections::BTreeSet<&str> =
+            CAPABILITIES.iter().copied().collect();
+        assert_eq!(
+            declared, implemented,
+            "package/manifest.json 的 capabilities 与 CAPABILITIES 不一致"
+        );
+        assert_eq!(
+            capabilities.len(),
+            CAPABILITIES.len(),
+            "package/manifest.json 的 capabilities 有重复项"
+        );
     }

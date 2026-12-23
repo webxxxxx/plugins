@@ -14,7 +14,6 @@ pub struct Capabilities {
     pub labels: bool,
     pub create: bool,
     pub blocked_by: bool,
-    pub git: bool,
 }
 
 impl Capabilities {
@@ -91,6 +90,9 @@ pub struct IssueSummary {
     pub slug: String,
     pub title: String,
     pub status: Option<String>,
+    /// 0..100 的进度；来自 frontmatter/正文约定或远端正文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u8>,
     /// open = 未完成；状态词按常见 tracker 词表归类。
     pub is_open: bool,
     #[serde(rename = "type")]
@@ -157,34 +159,6 @@ pub struct MapView {
     pub edges: Vec<BlockEdge>,
 }
 
-/// 本地 git 上下文；探测过程不访问远程。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct GitWorktree {
-    pub path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    pub current: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct GitStatusEntry {
-    pub path: String,
-    pub status: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct GitContext {
-    pub repo_root: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    pub worktrees: Vec<GitWorktree>,
-    pub status: Vec<GitStatusEntry>,
-    pub status_truncated: bool,
-}
-
 /// 面板主快照。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -195,9 +169,19 @@ pub struct Snapshot {
     pub writable: bool,
     pub capabilities: Capabilities,
     pub efforts: Vec<Effort>,
+    /// 远端 Issues 后端按页返回时标记页码与是否还有下一页；本地后端不返回。
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub git: Option<GitContext>,
+    pub pagination: Option<SnapshotPagination>,
     pub warnings: Vec<String>,
+}
+
+/// 远端 Issues 快照分页信息。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotPagination {
+    pub page: usize,
+    pub page_size: usize,
+    pub has_more: bool,
 }
 
 /// 单票评论列表响应。

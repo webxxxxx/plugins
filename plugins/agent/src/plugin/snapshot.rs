@@ -126,7 +126,31 @@ impl AgentPlugin {
         })
     }
 
+    /// 读取当前会话状态；不包含会话/项目列表，供切换会话后独立调用。
+    pub(super) async fn session_state_value(&self) -> Result<Value, String> {
+        self.state_value_with_lists(false).await
+    }
+
+    /// 读取当前会话状态 JSON。
+    pub(super) fn session_state_json(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        if let Some(key) = object.keys().next() {
+            return Err(format!("unknown argument: {key}"));
+        }
+        self.runtime.block_on(async {
+            self.session_state_value()
+                .await
+                .map(|value| value.to_string())
+        })
+    }
+
     pub(super) async fn state_value(&self) -> Result<Value, String> {
+        self.state_value_with_lists(true).await
+    }
+
+    async fn state_value_with_lists(&self, include_lists: bool) -> Result<Value, String> {
         {
             let session = self.ensure_session().await?;
             let session_id = session.id();
@@ -193,22 +217,24 @@ impl AgentPlugin {
                 })
                 .unwrap_or_else(|| json!([]));
             let pending_approvals = self.bridge.pending_for_session(session_id);
-            let session_metas = self
-                .store
-                .list_sessions()
-                .map_err(|error| format!("读取会话列表失败：{error}"))?;
-            let sessions = self
-                .sessions_json_with_metas(
-                    &session_metas,
-                    loaded.as_ref().map(|loaded| {
-                        (
-                            session_id,
-                            transcript_fingerprint.as_str(),
-                            loaded.messages.as_slice(),
-                        )
-                    }),
+            let session_metas = include_lists.then(|| self.catalog.metas());
+            let sessions = if let Some(session_metas) = session_metas.as_deref() {
+                Some(
+                    self.sessions_json_with_metas(
+                        session_metas,
+                        loaded.as_ref().map(|loaded| {
+                            (
+                                session_id,
+                                transcript_fingerprint.as_str(),
+                                loaded.messages.as_slice(),
+                            )
+                        }),
+                    )
+                    .await?,
                 )
-                .await?;
+            } else {
+                None
+            };
             let (
                 last_user_at,
                 user_message_times,
@@ -244,19 +270,31 @@ impl AgentPlugin {
                 )
             };
             let turn_stats = turn_stats_json(&self.store, loaded.as_deref(), &turn_durations).await;
-            let project_info = self.projects_json_with_metas(&session_metas).await?;
-            let active_project = project_info
-                .get("active_project")
-                .cloned()
-                .unwrap_or(Value::Null);
-            let selected_project = project_info
-                .get("selected_project")
-                .cloned()
-                .unwrap_or(Value::Null);
-            let projects = project_info
-                .get("projects")
-                .cloned()
-                .unwrap_or_else(|| json!([]));
+            let (active_project, selected_project, projects) = if include_lists {
+                let project_info = self.projects_json().await?;
+                (
+                    project_info
+                        .get("active_project")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                    project_info
+                        .get("selected_project")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                    Some(
+                        project_info
+                            .get("projects")
+                            .cloned()
+                            .unwrap_or_else(|| json!([])),
+                    ),
+                )
+            } else {
+                let project = self
+                    .catalog
+                    .project_for_session(session_id)
+                    .or_else(|| self.project_for_workspace_name(session.workspace()));
+                (json!(project), json!(project), None)
+            };
             let history_turns = match loaded.as_ref() {
                 Some(loaded) => {
                     let turns = collect_turns(&loaded.messages);
@@ -277,10 +315,7 @@ impl AgentPlugin {
                     "limit": DEFAULT_TURN_PAGE_SIZE,
                 }),
             };
-            let subagent_children = match self
-                .collect_subagent_children_with_metas(session_id, &session_metas)
-                .await
-            {
+            let subagent_children = match self.collect_subagent_children(session_id).await {
                 Ok((children, pending)) => json!({
                     "ok": true,
                     "session_id": session_id.to_string(),
@@ -313,9 +348,9 @@ impl AgentPlugin {
                 "ok": true,
                 "session_id": session_id.to_string(),
                 "workspace": self.workspace.to_string_lossy(),
+                "session_workspace": session.workspace().display().to_string(),
                 "project": active_project,
                 "selected_project": selected_project,
-                "projects": projects,
                 "model": model_text,
                 "base_url": base_url_text,
                 "model_selection": model_selection,
@@ -337,7 +372,6 @@ impl AgentPlugin {
                 "context_savings": context_savings,
                 "context_policy": context_policy_json(&policy),
                 "pending_approvals": pending_approvals,
-                "sessions": sessions,
                 "last_user_at": last_user_at,
                 "user_message_times": user_message_times,
                 "session_auto_approve": session_auto_approve,
@@ -353,6 +387,12 @@ impl AgentPlugin {
             });
             let mut value = value;
             if let Some(object) = value.as_object_mut() {
+                if let Some(projects) = projects {
+                    object.insert("projects".to_string(), projects);
+                }
+                if let Some(sessions) = sessions {
+                    object.insert("sessions".to_string(), sessions);
+                }
                 object.insert("history_turns".to_string(), history_turns);
                 object.insert("subagent_children".to_string(), subagent_children);
                 object.insert("background_tasks".to_string(), background_tasks);
