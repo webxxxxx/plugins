@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.2.32",
+      "date": "2026-12-24",
+      "changes": [
+        "远端地图/规格列表进入时后台预取当前容器与子票详情缓存（最多 50 条），修复列表中未打开过的票首次点击仍走实时请求导致的快慢不稳定；补全 manifest 中 snapshot/issue_detail 的 page/refresh 入参声明。"
+      ]
+    },
+    {
       "version": "0.2.31",
       "date": "2026-12-24",
       "changes": [

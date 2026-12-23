@@ -123,6 +123,9 @@ pub trait TrackerBackend: Send + Sync {
         self.issue_detail(id)
     }
 
+    /// 后台预热单票详情缓存；默认无操作（本地读取足够快）。
+    fn prefetch_details(&self, _ids: &[String]) {}
+
     fn map_tickets(&self, effort: &str) -> Result<MapView, String>;
 
     fn issue_comments(&self, id: &str) -> Result<CommentList, String> {

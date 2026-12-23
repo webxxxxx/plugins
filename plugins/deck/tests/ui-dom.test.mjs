@@ -288,6 +288,9 @@ const pluginUiStub = `export function pluginUI() {
           data: { key: args.key, effortId: args.effort },
         });
       }
+      if (name === 'prefetch_details') {
+        return JSON.stringify({ status: 'ok', ids: (args.ids ?? []).length });
+      }
       if (name === 'comment_add') {
         const detail = globalThis.__panelDetails[args.id];
         if (!detail) throw new Error('missing detail');
@@ -2677,6 +2680,9 @@ await runCheck(
     const calls = () => globalThis.__panelCalls ?? [];
     document.querySelector('.deck-ticket[data-issue-id="effort:alpha"]')?.click();
     await wait(250);
+    const prefetched = calls()
+      .filter((call) => call.name === 'prefetch_details')
+      .flatMap((call) => call.args.ids ?? []);
     [...document.querySelectorAll('.deck-map-card button')]
       .find((node) => node.textContent.trim() === '查看地图详情')
       ?.click();
@@ -2709,6 +2715,8 @@ await runCheck(
         !mapDetail.includes('新会话') &&
         specDetail.includes('规格正文') &&
         mapRefresh &&
+        prefetched.includes('#1') &&
+        prefetched.includes('#2') &&
         globalThis.__opened.length === 0,
     );
   }, 300);`,
