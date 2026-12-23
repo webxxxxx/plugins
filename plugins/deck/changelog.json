@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.2.22",
+      "date": "2026-12-24",
+      "changes": [
+        "修复运行中的 Deck 服务未读取插件目录活动配置的问题：宿主未提供 SVCD_CONFIG 时回退读取 <插件目录>/config，GitHub/GitLab/Gitee token 与 Issues 配置无需额外环境变量即可生效。"
+      ]
+    },
+    {
       "version": "0.2.21",
       "date": "2026-12-24",
       "changes": [

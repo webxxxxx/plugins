@@ -499,7 +499,7 @@ fn main() -> ExitCode {
         return check_config();
     }
     let context = Context::from_env();
-    let config = match Config::load(context.config_path()) {
+    let config = match Config::load_runtime(context.config_path(), context.plugin_dir()) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("deck: {error}");

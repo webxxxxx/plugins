@@ -304,6 +304,8 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   `--check-config` 摘要都不会输出 token 值。
 
 所有字段在 `package/config.schema.json` 中有表单定义，保存前由 `--check-config` 校验。
+运行中的服务优先读取宿主提供的 `SVCD_CONFIG`，没有时回退读取 `<插件目录>/config`
+（安装时从模板复制的活动副本），因此直接修改配置里的 token 与 Issues 字段即可生效。
 
 ## 领域模型与适配器接缝
 
