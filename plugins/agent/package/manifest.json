@@ -1432,6 +1432,42 @@
         ]
       },
       "effect": "write"
+    },
+    {
+      "name": "agent.events",
+      "desc": "订阅 Agent 会话事件流（transcript/state/turn_done/agent_event 等）",
+      "kind": "stream",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "transcript",
+              "state",
+              "session_title",
+              "turn_done",
+              "agent_event",
+              "approval_request",
+              "approval_timeout",
+              "cancelled",
+              "usage",
+              "compaction",
+              "context_maintenance",
+              "job_settled",
+              "subagent_started",
+              "refusal"
+            ]
+          }
+        },
+        "required": ["type"],
+        "additionalProperties": true
+      }
     }
   ]
 }

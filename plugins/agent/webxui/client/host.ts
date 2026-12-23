@@ -1,208 +1,218 @@
-// Agent WebXUI app 的浏览器宿主：把 pluginUI 接到 #154 CapabilityRuntime 与 #156 App Runtime。
+// Agent WebXUI app 的浏览器宿主：WebXUI core runtime + A2UI 页面 + ServiceScope/capability runtime。
 import "@webxxxxx/webxui/styles/tokens.css";
 import "./agent-app.css";
-import { createCapabilityRuntime, parseAppManifest } from "@webxxxxx/webxui/app";
-import { createWebAppRuntimeWithAdapters } from "@webxxxxx/webxui/host-light";
+import { parseSnapshot, webxuiCatalog } from "@webxxxxx/webxui/a2ui";
+import {
+  renderSurfaceWithCatalog,
+  type SurfaceRuntimeHandle,
+} from "@webxxxxx/webxui/runtime/render";
+import { createRuntimeCatalogFromAdapters } from "@webxxxxx/webxui/runtime/catalog";
+import ExtensionHostAdapter from "@webxxxxx/webxui/adapter/ExtensionHostAdapter.svelte";
 import ColumnAdapter from "@webxxxxx/webxui/adapter/ColumnAdapter.svelte";
 import RowAdapter from "@webxxxxx/webxui/adapter/RowAdapter.svelte";
-import { pluginUI } from "../../package/payload/web/plugin-ui.mjs";
-import { registerCompletionProvider } from "./conversation/completion";
+import TextAdapter from "@webxxxxx/webxui/adapter/TextAdapter.svelte";
+import TranscriptAdapter from "@webxxxxx/webxui/adapter/TranscriptAdapter.svelte";
+import ApprovalListAdapter from "@webxxxxx/webxui/adapter/ApprovalListAdapter.svelte";
+import PanelDockAdapter from "@webxxxxx/webxui/adapter/PanelDockAdapter.svelte";
+import ComposerAdapter from "@webxxxxx/webxui/adapter/ComposerAdapter.svelte";
+import FilePreviewAdapter from "@webxxxxx/webxui/adapter/FilePreviewAdapter.svelte";
+import PanelHostAdapter from "@webxxxxx/webxui/adapter/PanelHostAdapter.svelte";
+import CardAdapter from "@webxxxxx/webxui/adapter/CardAdapter.svelte";
+import TextFieldAdapter from "@webxxxxx/webxui/adapter/TextFieldAdapter.svelte";
+import ButtonAdapter from "@webxxxxx/webxui/adapter/ButtonAdapter.svelte";
 import {
-  refreshMarkdownEnhancers,
-  registerContentRenderer,
-  registerMarkdownEnhancer,
-  registerMathRenderer,
-} from "./conversation/content-registry";
-import ExtensionFence from "./ExtensionFence.svelte";
-import ExtensionMath from "./ExtensionMath.svelte";
+  createServiceScope,
+  installCapabilityRuntime,
+  installCompletionProviders,
+  installContentRenderers,
+  installInteractions,
+  installPanelProviders,
+  type CapabilityDescriptor,
+  type CapabilityRuntime,
+  type HostService,
+} from "@webxxxxx/webxui/service";
+import { pluginUI } from "../../package/payload/web/plugin-ui.mjs";
 import { createPluginUiTransport } from "./plugin-transport.mjs";
-import { createExtensionBridge, setExtensionBridge } from "./extensions/bridge.mjs";
+import { createChatController } from "./chat-controller.mjs";
 import { getTheme, initTheme } from "./theme.mjs";
 
-async function fetchJson(url: string): Promise<unknown> {
+async function fetchJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`加载 ${url} 失败：HTTP ${response.status}`);
-  return response.json();
+  return response.json() as Promise<T>;
 }
+
+type AgentPageId = "chat" | "setup";
 
 export async function bootAgentApp(options: {
   target?: HTMLElement | null;
   base?: URL;
-  pageId?: string;
-  sessionKey?: string;
+  pageId?: AgentPageId | string;
   ui?: ReturnType<typeof pluginUI>;
 } = {}) {
   const cleanupTheme = initTheme();
   const target = options.target ?? document.getElementById("app");
   if (target === null || target === undefined) throw new Error("缺少 #app 容器");
   const base = options.base ?? new URL("./", import.meta.url);
-  const [build, catalog] = (await Promise.all([
-    fetchJson(new URL("webxui-app-build.json", base).href),
-    fetchJson(new URL("catalog.json", base).href),
-  ])) as [Record<string, unknown>, Record<string, unknown> & { id: string; version: string }];
-  const manifest = parseAppManifest(build["manifest"], {
-    catalog: { id: catalog.id, version: catalog.version },
-  });
   const ui = options.ui ?? pluginUI({ base: new URL("../", import.meta.url).href });
-  const capabilityRuntime = createCapabilityRuntime({
-    manifest,
-    transport: createPluginUiTransport(ui),
-    host: { allowedCapabilities: Object.keys(manifest.capabilities ?? {}) },
+  const pageId: AgentPageId =
+    options.pageId === "setup" || options.pageId === "agent-setup"
+      ? "setup"
+      : options.pageId === "chat" || options.pageId === "agent-chat" || options.pageId === undefined
+        ? "chat"
+        : (new URLSearchParams(location.search).get("page") === "setup" ? "setup" : "chat");
+  const pageFile = pageId === "setup" ? "agent-setup.json" : "agent-chat.json";
+
+  const [capabilitiesJson, pageJson] = await Promise.all([
+    fetchJson<Record<string, CapabilityDescriptor>>(new URL("capabilities.json", base).href),
+    fetchJson<unknown>(new URL(`pages/${pageFile}`, base).href),
+  ]);
+  const pageSnapshot = parseSnapshot(pageJson);
+  const capabilities = capabilitiesJson;
+
+  const transport = createPluginUiTransport(ui);
+  const root = createServiceScope();
+  const locale = document.documentElement.lang || navigator.language || "zh-CN";
+  const hostService: HostService = {
+    get theme() {
+      return getTheme();
+    },
+    get locale() {
+      return locale;
+    },
+    async resolvePanel(input) {
+      const pluginId = input.pluginId;
+      if (!/^[a-z0-9][a-z0-9_-]*$/.test(pluginId)) throw new Error("面板来源插件 id 非法");
+      const raw = (await ui.hostRequest(`/api/v1/plugins/${encodeURIComponent(pluginId)}/ui-token`, {
+        method: "POST",
+      })) as { token?: unknown } | string | null;
+      const token =
+        typeof raw === "string"
+          ? raw
+          : typeof raw === "object" && raw !== null && typeof raw.token === "string"
+            ? raw.token
+            : "";
+      if (token === "") throw new Error("面板宿主未返回 ui-token");
+      return { url: new URL(`../plugin-ui/${encodeURIComponent(pluginId)}/${encodeURIComponent(token)}/${input.entry}`, import.meta.url).href };
+    },
+  };
+  root.provide("host", hostService);
+  const capabilityRuntime: CapabilityRuntime = installCapabilityRuntime(root, {
+    capabilities,
+    transport,
+    host: { allowedCapabilities: Object.keys(capabilities) },
   });
+  installContentRenderers(root);
+  installCompletionProviders(root);
+  installInteractions(root);
+  installPanelProviders(root);
+  const pageScope = root.fork();
+
+  const pending = new Map<string, unknown>();
+  let runtime: SurfaceRuntimeHandle | undefined;
+  const viewModel = {
+    set(path: string, value: unknown): void {
+      const next = value === undefined ? null : value;
+      pending.set(path, next);
+      runtime?.setData(path, next);
+    },
+  };
+  const abort = new AbortController();
   const effects = {
-    invoke(capability: string, input?: unknown, call?: { signal?: AbortSignal; userActivated?: boolean }) {
-      if (capability === "panel_token") {
-        const pluginId = String((input as { plugin_id?: unknown } | undefined)?.plugin_id ?? "");
-        if (!/^[a-z0-9][a-z0-9_-]*$/.test(pluginId)) {
-          return Promise.reject(new Error("面板来源插件 id 非法"));
-        }
-        return ui.hostRequest(`/api/v1/plugins/${encodeURIComponent(pluginId)}/ui-token`, {
-          method: "POST",
-          ...(call?.signal === undefined ? {} : { signal: call.signal }),
-        });
-      }
+    invoke(capability: string, input?: unknown, call?: { signal?: AbortSignal }) {
       return capabilityRuntime.request(capability, input as never, {
-        caller: "controller",
-        ...(call?.signal === undefined ? {} : { signal: call.signal }),
-        ...(call?.userActivated === undefined ? {} : { userActivated: call.userActivated }),
+        signal: call?.signal ?? abort.signal,
+      });
+    },
+    blob(capability: string, input?: unknown, call?: { signal?: AbortSignal }) {
+      return capabilityRuntime.blob(capability, input as never, {
+        signal: call?.signal ?? abort.signal,
       });
     },
     subscribe(
       capability: string,
       input: unknown,
       listener: (event: unknown) => void,
-      call?: { signal?: AbortSignal; userActivated?: boolean },
+      call?: { signal?: AbortSignal },
     ) {
       return capabilityRuntime.subscribe(capability, input as never, listener as never, {
-        caller: "controller",
-        ...(call?.signal === undefined ? {} : { signal: call.signal }),
-        ...(call?.userActivated === undefined ? {} : { userActivated: call.userActivated }),
-      });
-    },
-    blob(capability: string, input?: unknown, call?: { signal?: AbortSignal; userActivated?: boolean }) {
-      return capabilityRuntime.blob(capability, input as never, {
-        caller: "controller",
-        ...(call?.signal === undefined ? {} : { signal: call.signal }),
-        ...(call?.userActivated === undefined ? {} : { userActivated: call.userActivated }),
+        signal: call?.signal ?? abort.signal,
       });
     },
   };
-  type SlashItem = Record<string, unknown>;
-  let slashData: { commands: SlashItem[]; skills: SlashItem[] } = { commands: [], skills: [] };
-  try {
-    const raw = await effects.invoke("slash_suggestions", {});
-    const parsed = typeof raw === "string" ? (JSON.parse(raw) as Record<string, unknown>) : (raw as Record<string, unknown>);
-    slashData = {
-      commands: Array.isArray(parsed?.commands) ? (parsed.commands as SlashItem[]) : [],
-      skills: Array.isArray(parsed?.skills) ? (parsed.skills as SlashItem[]) : [],
-    };
-  } catch {
-    // 补全数据读取失败时静默降级，不阻塞页面加载。
-  }
-  const unregisterCompletion = registerCompletionProvider({
-    id: "agent-slash",
-    triggers: ["/"],
-    candidates(context) {
-      if (context.trigger !== "/") return [];
-      const query = context.query.toLowerCase();
-      const skillMode = query === "skill" || query.startsWith("skill:");
-      const prefix =
-        query === "skill" ? "" : skillMode ? query.slice("skill:".length) : query;
-      const source = skillMode ? slashData.skills : [...slashData.commands, ...slashData.skills];
-      return source
-        .filter((item) => String(item.name ?? "").toLowerCase().startsWith(prefix))
-        .map((item, index) => {
-          const token = String(item.token ?? item.name ?? "");
-          const insert = skillMode
-            ? String(item.skill_insert ?? token)
-            : String(item.insert ?? token);
-          return {
-            id: `${String(item.kind ?? "slash")}:${String(item.name ?? index)}`,
-            label: token,
-            insert: `${insert} `,
-            description: String(item.description ?? ""),
-          };
-        });
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: abort.signal,
+    reportError: (cause: unknown) => {
+      console.error("Agent 会话刷新失败", cause);
     },
   });
-  const extensionBridge = createExtensionBridge({
-    invoke: (name: string, args?: Record<string, unknown>) => effects.invoke(name, args),
-    ui,
-    webRoot: new URL("../", import.meta.url),
-  });
-  setExtensionBridge(extensionBridge);
-  extensionBridge.updateContext({
-    theme: getTheme(),
-    locale: document.documentElement.lang || navigator.language || "zh-CN",
-  });
-  const unregisterFence = registerContentRenderer({
-    id: "agent-extensions",
-    match: () => true,
-    component: ExtensionFence,
-  });
-  const unregisterMath = registerMathRenderer({
-    id: "agent-extensions",
-    component: ExtensionMath,
-  });
-  const onThemeChange = (): void => {
-    extensionBridge.updateContext({ theme: getTheme() });
+
+  const adapters = {
+    ExtensionHost: ExtensionHostAdapter,
+    Column: ColumnAdapter,
+    Row: RowAdapter,
+    Text: TextAdapter,
+    Transcript: TranscriptAdapter,
+    ApprovalList: ApprovalListAdapter,
+    PanelDock: PanelDockAdapter,
+    Composer: ComposerAdapter,
+    FilePreview: FilePreviewAdapter,
+    PanelHost: PanelHostAdapter,
+    Card: CardAdapter,
+    TextField: TextFieldAdapter,
+    Button: ButtonAdapter,
   };
-  window.addEventListener("agent-theme-change", onThemeChange);
-  await extensionBridge.start();
-  const unregisterMarkdownEnhancer = registerMarkdownEnhancer({
-    id: "agent-text-extensions",
-    enhance(root, context) {
-      const abort = new AbortController();
-      void extensionBridge.enhanceText(root, {
-        signal: abort.signal,
-        root,
-        messageId: context.messageId,
-        sourceMessageIndex: context.messageIndex ?? -1,
-      });
-      return () => abort.abort();
-    },
+  const bundle = createRuntimeCatalogFromAdapters(webxuiCatalog, adapters, [], {
+    only: new Set(Object.keys(adapters)),
   });
-  const unsubscribeExtensionChanges = extensionBridge.subscribe(() => {
-    refreshMarkdownEnhancers();
-  });
-  const runtime = await createWebAppRuntimeWithAdapters({
-    build: build as never,
-    catalog: catalog as never,
-    builtinAdapters: { Row: RowAdapter, Column: ColumnAdapter },
-    effects: effects as never,
-    resolveUrl: (path) => new URL(path, base).href,
-    loadDocument: async (url: string) => {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`加载页面文档失败：HTTP ${response.status}`);
-      return response.json() as Promise<unknown>;
-    },
-  });
-  const page = await runtime.renderPage(options.pageId ?? "chat", {
+  runtime = renderSurfaceWithCatalog(pageSnapshot, bundle, {
     target,
-    sessionKey: options.sessionKey ?? "agent-session",
+    serviceScope: pageScope,
+    onAction(name, context, source) {
+      const intent = actionIntent(name, source?.sourceComponentId);
+      if (intent === undefined) return;
+      void controller.handle(intent, context);
+    },
+    onError(error) {
+      console.error("Agent 页面渲染错误", error);
+    },
   });
+  for (const [path, value] of pending) runtime.setData(path, value);
+
   let disposed = false;
   return {
     runtime,
-    page,
     capabilityRuntime,
+    page: { dispose: async () => {} },
     async dispose() {
       if (disposed) return;
       disposed = true;
-      unregisterCompletion();
-      unregisterFence();
-      unregisterMath();
-      unregisterMarkdownEnhancer();
-      unsubscribeExtensionChanges();
-      window.removeEventListener("agent-theme-change", onThemeChange);
-      extensionBridge.dispose();
-      setExtensionBridge(null);
+      abort.abort();
+      runtime?.destroy();
+      await controller.dispose();
+      await pageScope.dispose();
+      await root.dispose();
       cleanupTheme();
-      await page.dispose();
-      await runtime.dispose();
-      await capabilityRuntime.dispose();
     },
   };
+}
+
+function actionIntent(name: string, componentId: string | undefined): string | undefined {
+  if (componentId === "filePreview") {
+    if (name === "close") return "filePreviewClose";
+    if (name === "download") return "fileDownload";
+    if (name === "reveal") return "fileReveal";
+  }
+  if (componentId === "panelHost") {
+    if (name === "close") return "panelClose";
+    if (name === "notify") return "panelNotify";
+    return undefined;
+  }
+  if (name === "copy" || name === "retry" || name === "ready" || name === "error") return undefined;
+  if (name === "projectsRefresh") return "stateRefresh";
+  return name;
 }
 
 if (typeof document !== "undefined" && document.getElementById("app") !== null) {

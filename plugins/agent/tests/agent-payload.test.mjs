@@ -1,6 +1,6 @@
 // Agent WebXUI payload 预算与内置适配器裁剪回归（#163）。
 import assert from 'node:assert/strict';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,14 +34,10 @@ const totalBytes = sizes.reduce((sum, info) => sum + info.size, 0);
 assert.ok(files.length <= 60, `payload 文件数超出预算：${files.length}`);
 assert.ok(totalBytes <= 700 * 1024, `payload 体积超出预算：${totalBytes}`);
 
-const build = JSON.parse(await readFile(join(root, 'webxui-app-build.json'), 'utf8'));
-for (const module of [
-  build.modules.controllers.chat,
-  ...Object.values(build.modules.components),
-]) {
-  const full = join(root, module.entry);
-  assert.ok((await stat(full)).isFile(), `缺少构建模块：${module.entry}`);
-}
-assert.ok(names.includes('catalog.json'));
 assert.ok(names.includes('host.js'));
+assert.ok(names.includes('capabilities.json'));
+for (const page of ['agent-chat.json', 'agent-setup.json']) {
+  assert.ok(names.includes(page), `缺少页面快照：${page}`);
+}
+assert.ok(!names.includes('webxui-app-build.json'), 'payload 不应再包含 App Runtime 构建清单');
 console.log('agent payload tests passed');
