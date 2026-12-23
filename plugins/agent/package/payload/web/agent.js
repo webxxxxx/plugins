@@ -3495,11 +3495,7 @@ function renderSessions() {
     const name = document.createElement('span');
     name.className = 'agent-project-title';
     name.textContent = group.name || '未分组';
-    name.title = `${group.path || '未分组'} · ${group.count} 个会话（双击展开/折叠会话列表）`;
-    name.addEventListener('dblclick', (event) => {
-      event.stopPropagation();
-      toggleGroup();
-    });
+    name.title = `${group.path || '未分组'} · ${group.count} 个会话（单击展开/折叠会话列表）`;
     header.append(toggle, name);
     if (!group.legacy && group.archivedCount > 0) {
       const archiveTitle = view.showArchived
@@ -3553,10 +3549,14 @@ function renderSessions() {
         return;
       }
       if (view.selectedProject !== group.name) {
+        if (view.collapsedProjects.has(collapseKey)) {
+          view.collapsedProjects.delete(collapseKey);
+          saveCollapsedProjects();
+        }
         selectProject(group.name);
         return;
       }
-      if (revealSelectedProjectSession()) renderSessions();
+      toggleGroup();
     });
     groupsBox.append(header);
     if (collapsed) continue;

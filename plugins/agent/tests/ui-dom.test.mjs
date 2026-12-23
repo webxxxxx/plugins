@@ -6393,19 +6393,24 @@ await runCheck(
       projectToggle('proj-a')?.getAttribute('aria-expanded') === 'true' &&
         visibleSessions() === 2,
     );
-    projectToggle('proj-a')?.click();
+    projectRow('proj-a')?.click();
     await wait(120);
-    const collapsed = projectToggle('proj-a')?.getAttribute('aria-expanded') === 'false';
-    body.dataset.collapsed = String(collapsed);
+    const singleClickCollapsed =
+      projectToggle('proj-a')?.getAttribute('aria-expanded') === 'false' &&
+      visibleSessions() === 1;
+    body.dataset.singleclickcollapse = String(singleClickCollapsed);
     projectRow('proj-a')?.click();
     await wait(120);
     body.dataset.headerexpanded = String(
-      collapsed &&
+      singleClickCollapsed &&
         projectToggle('proj-a')?.getAttribute('aria-expanded') === 'true' &&
         visibleSessions() === 2,
     );
     projectToggle('proj-a')?.click();
     await wait(120);
+    body.dataset.collapsed = String(
+      projectToggle('proj-a')?.getAttribute('aria-expanded') === 'false',
+    );
     document.querySelector('[data-agent-id="new_session"]')?.click();
     await wait(400);
     body.dataset.newsessionexpanded = String(
@@ -6416,6 +6421,7 @@ await runCheck(
   }, 1200);`,
   {
     initialexpanded: 'true',
+    singleclickcollapse: 'true',
     collapsed: 'true',
     headerexpanded: 'true',
     newsessionexpanded: 'true',
