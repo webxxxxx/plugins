@@ -293,6 +293,20 @@ export class MarkdownStreamParser {
   private tail: MarkdownBlock[] = [];
   private scanOffset = 0;
   private inFence = false;
+  private mathClose = "";
+
+  private updateMathState(line: string): void {
+    const trimmed = line.trim();
+    if (this.mathClose !== "") {
+      if (line.includes(this.mathClose)) this.mathClose = "";
+      return;
+    }
+    if (trimmed.startsWith("$$")) {
+      if (!trimmed.slice(2).includes("$$")) this.mathClose = "$$";
+    } else if (trimmed.startsWith("\\[")) {
+      if (!trimmed.slice(2).includes("\\]")) this.mathClose = "\\]";
+    }
+  }
 
   push(chunk: string): readonly MarkdownBlock[] {
     this.source += chunk;
@@ -303,8 +317,12 @@ export class MarkdownStreamParser {
       if (newline < 0) break;
       const line = this.pending.slice(cursor, newline);
       cursor = newline + 1;
-      if (FENCE_OPEN.test(line) || FENCE_CLOSE.test(line)) this.inFence = !this.inFence;
-      if (!this.inFence && line.trim() === "") {
+      if (FENCE_OPEN.test(line) || FENCE_CLOSE.test(line)) {
+        this.inFence = !this.inFence;
+      } else if (!this.inFence) {
+        this.updateMathState(line);
+      }
+      if (!this.inFence && this.mathClose === "" && line.trim() === "") {
         this.committed.push(...parseMarkdown(this.pending.slice(0, cursor)));
         this.pending = this.pending.slice(cursor);
         cursor = 0;
@@ -323,6 +341,7 @@ export class MarkdownStreamParser {
     }
     this.scanOffset = 0;
     this.inFence = false;
+    this.mathClose = "";
     this.tail = [];
     return [...this.committed];
   }

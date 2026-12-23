@@ -874,7 +874,8 @@
           "payloadSchema": {
             "type": "object",
             "properties": {
-              "filePath": { "type": "string" }
+              "filePath": { "type": "string" },
+              "workspace": { "type": "string" }
             }
           }
         },
@@ -883,7 +884,8 @@
           "payloadSchema": {
             "type": "object",
             "properties": {
-              "filePath": { "type": "string" }
+              "filePath": { "type": "string" },
+              "workspace": { "type": "string" }
             }
           }
         },

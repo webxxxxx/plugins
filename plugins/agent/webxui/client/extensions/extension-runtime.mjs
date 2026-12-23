@@ -5,6 +5,7 @@
 import { registerContentEnhancer } from './content-runtime.mjs';
 
 const MODULE_TYPES = new Set(['content', 'interactive']);
+const NATIVE_EXTENSIONS = new Set(['agent/produced-files']);
 
 function signature(record) {
   return [
@@ -160,7 +161,10 @@ export function createExtensionModuleRuntime({
       }
     }
     const active = extensionClient.state.extensions.filter(
-      (record) => record.status === 'active' && MODULE_TYPES.has(record.type),
+      (record) =>
+        record.status === 'active' &&
+        MODULE_TYPES.has(record.type) &&
+        !NATIVE_EXTENSIONS.has(record.id),
     );
     const desired = new Map(active.map((record) => [record.id, record]));
     for (const [id, state] of [...loaded]) {

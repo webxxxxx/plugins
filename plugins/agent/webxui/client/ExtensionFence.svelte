@@ -55,7 +55,7 @@
           signal: abort.signal,
           messageId,
           sourceMessageIndex: Number.isInteger(messageIndex) ? messageIndex : -1,
-          readOnly: streaming,
+          ...(streaming ? { readOnly: true } : {}),
           root: container,
         },
       )

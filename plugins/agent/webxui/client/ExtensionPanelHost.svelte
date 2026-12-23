@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { buildPanelMessage, validatePanelMessage } from "./extensions/panel-bridge.mjs";
   import { getTheme } from "./theme.mjs";
 
@@ -27,6 +28,18 @@
   let initializedSeq = 0;
   let lastTheme = getTheme();
   let lastContext = "";
+  const focusableSelector =
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
+
+  function dialogFocusable(): HTMLElement[] {
+    return dialogElement === undefined
+      ? []
+      : [...dialogElement.querySelectorAll<HTMLElement>(focusableSelector)];
+  }
+
+  onDestroy(() => {
+    if (wasOpen) previousFocus?.focus?.();
+  });
 
   function title(): string {
     return String(panel?.title ?? panel?.id ?? "扩展面板");
@@ -92,11 +105,21 @@
       return;
     }
     if (message.type === "openFile") {
-      actions.panelOpenFile?.({ filePath: String(message.path ?? "") });
+      actions.panelOpenFile?.({
+        filePath: String(message.path ?? ""),
+        ...(typeof message.workspace === "string" && message.workspace !== ""
+          ? { workspace: message.workspace }
+          : {}),
+      });
       return;
     }
     if (message.type === "revealPath") {
-      actions.panelRevealPath?.({ filePath: String(message.path ?? "") });
+      actions.panelRevealPath?.({
+        filePath: String(message.path ?? ""),
+        ...(typeof message.workspace === "string" && message.workspace !== ""
+          ? { workspace: message.workspace }
+          : {}),
+      });
       return;
     }
     if (message.type === "notify") {
@@ -126,8 +149,32 @@
     window.addEventListener("message", onMessage);
     const onKeydown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        const active = document.activeElement;
+        if (dialogElement !== undefined && active instanceof Node && dialogElement.contains(active)) {
+          event.preventDefault();
+          actions.panelClose?.({});
+        }
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = dialogFocusable();
+      if (items.length === 0) {
         event.preventDefault();
-        actions.panelClose?.({});
+        dialogElement?.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const activeInside =
+        dialogElement !== undefined && document.activeElement instanceof Node
+          ? dialogElement.contains(document.activeElement)
+          : false;
+      if (event.shiftKey && (!activeInside || document.activeElement === first)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (!activeInside || document.activeElement === last)) {
+        event.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener("keydown", onKeydown);
@@ -182,6 +229,8 @@
         <h3>{title()}</h3>
         <button type="button" aria-label="关闭面板" onclick={() => actions.panelClose?.({})}>关闭</button>
       </header>
+      <!-- 面板需要与宿主同源才能带 cookie/UI token 调来源插件 RPC；sandbox
+           不是同源插件的安全边界，入口与令牌由 panel-bridge 校验。 -->
       <iframe
         bind:this={iframe}
         src={String(panel.entryUrl ?? "")}

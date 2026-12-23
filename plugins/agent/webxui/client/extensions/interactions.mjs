@@ -113,10 +113,6 @@ export function createInteractionSystem() {
     return ordinalMap.get(ordinalKey(kind, Number(sourceIndex), interactionId)) ?? null;
   }
 
-  function currentTurnOrdinal(kind) {
-    return currentTurnCounts.get(kind) || 0;
-  }
-
   function registerKind(definition) {
     if (!definition || !validKind(definition.kind)) {
       throw new Error('交互 kind 必须匹配 [a-z0-9][a-z0-9_-]{0,63}');
@@ -183,60 +179,6 @@ export function createInteractionSystem() {
         });
       },
     });
-  }
-
-  /**
-   * 在已渲染的 Markdown 容器内同步替换完整的交互围栏（流式预览用）。
-   * 只处理已经闭合且可解析的围栏；不改变消息记录，也不写入交互状态。
-   */
-  function renderFences(root, context = {}) {
-    if (!root || root.nodeType !== 1) return 0;
-    let changed = 0;
-    const base = Number(context.ordinalBase) || 0;
-    const localCounts = new Map();
-    for (const block of [...root.querySelectorAll('.md-code-block')]) {
-      const lang = (block.querySelector('.md-code-lang')?.textContent ?? '')
-        .trim()
-        .toLowerCase();
-      if (!lang) continue;
-      const code = block.querySelector('pre code')?.textContent ?? '';
-      const unit = { kind: 'fence', lang, code };
-      for (const kind of kinds.values()) {
-        let matches = false;
-        try {
-          matches = Boolean(kind.matches(unit));
-        } catch (error) {
-          console.warn(`交互 ${kind.kind} matches 失败`, error);
-        }
-        if (!matches) continue;
-        let parsed = null;
-        try {
-          parsed = kind.parse(unit.code, unit);
-        } catch (error) {
-          console.warn(`交互 ${kind.kind} 解析失败`, error);
-        }
-        if (!parsed) continue;
-        let rendered = null;
-        const localCount = (localCounts.get(kind.kind) || 0) + 1;
-        localCounts.set(kind.kind, localCount);
-        try {
-          rendered = kind.render(parsed, {
-            ...context,
-            root,
-            ordinal: base + localCount,
-            match: { kind: kind.kind, definition: parsed, raw: code, unit },
-          });
-        } catch (error) {
-          console.warn(`交互 ${kind.kind} 渲染失败`, error);
-        }
-        if (rendered instanceof Node) {
-          block.replaceWith(rendered);
-          changed += 1;
-        }
-        break;
-      }
-    }
-    return changed;
   }
 
   function parseMessageDefinitions(content) {
@@ -338,15 +280,15 @@ export function createInteractionSystem() {
     store,
     registerKind,
     parseMessageDefinitions,
-    renderFences,
     describeResponses,
     applyMessages: (sessionId, messages, offset, questionOrdinals = null) => {
       applyOrdinals(messages, offset, questionOrdinals);
       store.applyMessages(sessionId, messages, offset);
     },
-    currentTurnOrdinal,
-    collectResponses: (sessionId) => store.collectResponses(sessionId),
-    hasPendingSelections: (sessionId) => store.hasPendingSelections(sessionId),
+    collectResponses: (sessionId) =>
+      store.collectResponses(sessionId).filter((item) => kinds.has(item.kind)),
+    hasPendingSelections: (sessionId) =>
+      store.collectResponses(sessionId).some((item) => kinds.has(item.kind)),
     markAnswered: (sessionId, responses) => store.markAnswered(sessionId, responses),
     /** 给扩展入口的稳定接口。 */
     forExtensions() {

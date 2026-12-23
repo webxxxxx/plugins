@@ -23,6 +23,7 @@ export function createExtensionHostContext() {
     workspace: '',
     theme: 'light',
     locale: currentLocale(),
+    readOnly: false,
   };
   let lifecycle = new AbortController();
   const listeners = new Set();
@@ -43,6 +44,7 @@ export function createExtensionHostContext() {
       workspace: state.workspace,
       theme: state.theme,
       locale: state.locale,
+      readOnly: state.readOnly,
       signal: lifecycle.signal,
     };
   }
@@ -54,6 +56,7 @@ export function createExtensionHostContext() {
       workspace: patch.workspace === undefined ? state.workspace : patch.workspace,
       theme: patch.theme === undefined ? state.theme : patch.theme === 'dark' ? 'dark' : 'light',
       locale: patch.locale === undefined ? state.locale : String(patch.locale || 'zh-CN'),
+      readOnly: patch.readOnly === undefined ? state.readOnly : Boolean(patch.readOnly),
     };
     const sessionChanged = next.sessionId !== previous.sessionId;
     const workspaceChanged = next.workspace !== previous.workspace;
@@ -64,7 +67,11 @@ export function createExtensionHostContext() {
       emit('lifecycle', snapshot());
     }
     if (next.theme !== previous.theme) emit('theme', snapshot());
-    if (next.sessionId !== previous.sessionId || next.workspace !== previous.workspace) {
+    if (
+      next.sessionId !== previous.sessionId ||
+      next.workspace !== previous.workspace ||
+      next.readOnly !== previous.readOnly
+    ) {
       emit('context', snapshot());
     }
   }
@@ -98,6 +105,9 @@ export function createExtensionHostContext() {
     },
     get locale() {
       return state.locale;
+    },
+    get readOnly() {
+      return state.readOnly;
     },
   };
 }

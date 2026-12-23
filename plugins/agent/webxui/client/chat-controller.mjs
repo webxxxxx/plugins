@@ -84,7 +84,47 @@ function transcriptAttachments(value) {
   });
 }
 
-function toTranscriptMessages(messages, offset = 0, userTurnsBefore = 0, userAttachments = []) {
+function userDisplayContent(record, rawContent, turn, userPrompts, messages, offset) {
+  const responses = Array.isArray(record.interaction_responses)
+    ? record.interaction_responses
+    : [];
+  if (responses.length === 0) return rawContent;
+  let summary = "";
+  const bridge = getExtensionBridge();
+  if (bridge !== null) {
+    try {
+      summary = bridge.interactions
+        .describeResponses(responses, messages, offset)
+        .map((item) => textOf(item.summary))
+        .filter((item) => item !== "")
+        .join("；");
+    } catch {
+      summary = "";
+    }
+  }
+  if (summary === "") {
+    summary = responses
+      .map((response) =>
+        Array.isArray(response?.selected)
+          ? response.selected.map((item) => textOf(item)).join("、")
+          : "",
+      )
+      .filter((item) => item !== "")
+      .join("；");
+  }
+  const original = textOf(Array.isArray(userPrompts) ? userPrompts[turn - 1] : "").trim();
+  const chosen = original !== "" && !original.startsWith("[交互选择]") ? original : "";
+  if (chosen !== "") return summary === "" ? chosen : `${chosen}\n[交互选择] ${summary}`;
+  return summary === "" ? "[交互选择]" : `[交互选择] ${summary}`;
+}
+
+function toTranscriptMessages(
+  messages,
+  offset = 0,
+  userTurnsBefore = 0,
+  userAttachments = [],
+  userPrompts = [],
+) {
   if (!Array.isArray(messages)) return [];
   const base = Number.isFinite(offset) ? Number(offset) : 0;
   let turn = Number.isFinite(Number(userTurnsBefore)) ? Number(userTurnsBefore) : 0;
@@ -103,7 +143,10 @@ function toTranscriptMessages(messages, offset = 0, userTurnsBefore = 0, userAtt
     return {
       id,
       role,
-      content: parts.content,
+      content:
+        role === "user"
+          ? userDisplayContent(record, parts.content, turn, userPrompts, messages, base)
+          : parts.content,
       sourceIndex: base + index,
       ...(turn > 0 ? { turn } : {}),
       ...(parts.reasoning === "" ? {} : { reasoning: parts.reasoning }),
@@ -175,10 +218,12 @@ export async function createChatController(context) {
   let loadingOlder = false;
   let rawMessages = [];
   let mainQuestionOrdinals = [];
+  let mainUserPrompts = [];
   let draft = "";
   let hasPendingSelections = false;
   let panel = null;
   let panelSeq = 0;
+  let panelRequestSeq = 0;
   let notice = "";
   let historyHasMore = false;
   let historyLoading = false;
@@ -294,6 +339,7 @@ export async function createChatController(context) {
     bridge?.updateContext({
       sessionId: activeTab === "main" ? sessionId : activeTab,
       workspace,
+      readOnly: activeTab !== "main",
     });
   };
 
@@ -307,6 +353,14 @@ export async function createChatController(context) {
       icon: record.icon ?? null,
       permissions: Array.isArray(record.permissions) ? record.permissions : [],
     }));
+  }
+
+  function dropInactivePanel() {
+    if (panel === null) return;
+    if (!panelExtensionsList().some((item) => item.id === panel.id)) {
+      panel = null;
+      panelRequestSeq += 1;
+    }
   }
 
   function applyInteractionMessages(targetSession, list, offset, ordinals = null) {
@@ -409,6 +463,7 @@ export async function createChatController(context) {
     historyLoading = false;
     rawMessages = [];
     mainQuestionOrdinals = [];
+    mainUserPrompts = [];
     hasPendingSelections = false;
   }
 
@@ -474,11 +529,13 @@ export async function createChatController(context) {
     }
     if (Array.isArray(data.messages)) {
       rawMessages = data.messages;
+      if (Array.isArray(data.user_prompts)) mainUserPrompts = data.user_prompts;
       messages = toTranscriptMessages(
         data.messages,
         data.messages_offset,
         data.user_turns_before,
         data.user_attachments,
+        mainUserPrompts,
       );
     }
     if (data.messages_offset !== undefined) messagesOffset = Number(data.messages_offset) || 0;
@@ -515,12 +572,7 @@ export async function createChatController(context) {
       historyHasMore = data.history_turns.has_more === true;
     }
     if (Array.isArray(data.question_ordinals)) mainQuestionOrdinals = data.question_ordinals;
-    applyInteractionMessages(
-      activeTab === "main" ? sessionId : activeTab,
-      rawMessages,
-      messagesOffset,
-      mainQuestionOrdinals,
-    );
+    applyInteractionMessages(sessionId, rawMessages, messagesOffset, mainQuestionOrdinals);
     if (data.usage !== null && typeof data.usage === "object") usage = data.usage;
     if (data.context_tokens !== undefined) contextTokens = Number(data.context_tokens) || 0;
     if (data.context_window !== undefined) contextWindow = Number(data.context_window) || 0;
@@ -724,6 +776,7 @@ export async function createChatController(context) {
           event.messages_offset,
           event.user_turns_before,
           event.user_attachments,
+          mainUserPrompts,
         );
         if (event.messages_offset !== undefined) {
           messagesOffset = Number(event.messages_offset) || 0;
@@ -794,6 +847,7 @@ export async function createChatController(context) {
           event.messages_offset,
           event.user_turns_before,
           event.user_attachments,
+          mainUserPrompts,
         );
         if (event.messages_offset !== undefined) {
           messagesOffset = Number(event.messages_offset) || 0;
@@ -944,6 +998,10 @@ export async function createChatController(context) {
     }
   }
 
+  function clearDraftIf(text) {
+    if (draft.trim() !== "" && draft.trim() === text.trim()) draft = "";
+  }
+
   async function send(payload, options = {}) {
     if (activeTab !== "main" && options.fromQueue !== true) {
       return { accepted: false, reason: "tab-readonly" };
@@ -955,7 +1013,7 @@ export async function createChatController(context) {
       if (command !== null) {
         try {
           await executeLocalCommand(command, text);
-          draft = "";
+          clearDraftIf(text);
           publish();
           return { accepted: true };
         } catch (cause) {
@@ -982,7 +1040,7 @@ export async function createChatController(context) {
         ...queuedPrompts,
         { id: `queue-${++queueSeq}`, text, attachments: rawAttachments },
       ];
-      draft = "";
+      if (options.fromQueue !== true) clearDraftIf(text);
       publish();
       return { accepted: true, queued: true };
     }
@@ -998,7 +1056,6 @@ export async function createChatController(context) {
     running = true;
     runSeq += 1;
     error = "";
-    draft = "";
     publish();
     appendLocalMessage("user", text.trim() === "" && interactionResponses.length > 0 ? "[交互选择]" : text);
     appendLocalMessage("assistant", "", "streaming");
@@ -1024,9 +1081,12 @@ export async function createChatController(context) {
           ? {}
           : { interaction_responses: interactionResponses }),
       });
+      if (options.fromQueue !== true) clearDraftIf(text);
       if (interactionResponses.length > 0 && interactionSystem !== null) {
         interactionSystem.markAnswered(sessionId, interactionResponses);
         hasPendingSelections = interactionSystem.hasPendingSelections(sessionId);
+        publish();
+      } else {
         publish();
       }
       return { accepted: true };
@@ -1162,14 +1222,16 @@ export async function createChatController(context) {
             publish();
             return { accepted: false, reason: "stale" };
           }
+          const olderRaw = Array.isArray(data?.messages) ? data.messages : [];
+          if (Array.isArray(data?.user_prompts)) mainUserPrompts = data.user_prompts;
           const older = toTranscriptMessages(
-            Array.isArray(data?.messages) ? data.messages : [],
+            olderRaw,
             data?.messages_offset,
             data?.user_turns_before,
             data?.user_attachments,
+            mainUserPrompts,
           );
           const nextOffset = Number(data?.messages_offset ?? start);
-          const olderRaw = Array.isArray(data?.messages) ? data.messages : [];
           messages = [...older, ...messages];
           rawMessages = [...olderRaw, ...rawMessages];
           messagesOffset = Number.isFinite(nextOffset) ? nextOffset : start;
@@ -1278,6 +1340,9 @@ export async function createChatController(context) {
         const downloaded = await invoke("file_download", {
           ...(sessionId === "" ? {} : { session_id: sessionId }),
           path: filePreview.path,
+          ...(typeof filePreview.workspace === "string" && filePreview.workspace !== ""
+            ? { workspace: filePreview.workspace }
+            : {}),
         });
         if (
           downloaded === null ||
@@ -1301,6 +1366,9 @@ export async function createChatController(context) {
         await invoke("reveal_path", {
           ...(sessionId === "" ? {} : { session_id: sessionId }),
           path: filePreview.path,
+          ...(typeof filePreview.workspace === "string" && filePreview.workspace !== ""
+            ? { workspace: filePreview.workspace }
+            : {}),
         });
         return { accepted: true };
       }
@@ -1361,8 +1429,15 @@ export async function createChatController(context) {
             data?.messages_offset,
             data?.user_turns_before,
             data?.user_attachments,
+            data?.user_prompts,
           ),
         };
+        applyInteractionMessages(
+          id,
+          Array.isArray(data?.messages) ? data.messages : [],
+          Number(data?.messages_offset) || 0,
+          data?.question_ordinals ?? null,
+        );
         const title = textOf(payload?.title) || textOf(data?.title) || id;
         childTabs = childTabs.some((tab) => tab.id === id)
           ? childTabs.map((tab) => (tab.id === id ? { ...tab, title } : tab))
@@ -1386,6 +1461,12 @@ export async function createChatController(context) {
         const tab = textOf(payload?.tab);
         if (tab === "main") {
           activeTab = "main";
+          applyInteractionMessages(
+            sessionId,
+            rawMessages,
+            messagesOffset,
+            mainQuestionOrdinals,
+          );
           publish();
           return { accepted: true };
         }
@@ -1400,8 +1481,15 @@ export async function createChatController(context) {
             data?.messages_offset,
             data?.user_turns_before,
             data?.user_attachments,
+            data?.user_prompts,
           ),
         };
+        applyInteractionMessages(
+          tab,
+          Array.isArray(data?.messages) ? data.messages : [],
+          Number(data?.messages_offset) || 0,
+          data?.question_ordinals ?? null,
+        );
         activeTab = tab;
         publish();
         return { accepted: true };
@@ -1710,6 +1798,7 @@ export async function createChatController(context) {
           const extensions = await invoke("extensions_refresh", {});
           settings = { ...settings, extensions, extensionsLoading: false };
           await getExtensionBridge()?.setExtensionState(extensions);
+          dropInactivePanel();
           publish();
           return { accepted: true };
         } catch (cause) {
@@ -1730,6 +1819,7 @@ export async function createChatController(context) {
         });
         settings = { ...settings, extensions };
         await getExtensionBridge()?.setExtensionState(extensions);
+        dropInactivePanel();
         publish();
         return { accepted: true };
       }
@@ -1745,7 +1835,11 @@ export async function createChatController(context) {
         if (pluginId === "") {
           return { accepted: false, error: fail("内置 panel 扩展暂不支持 iframe 宿主") };
         }
+        const requestSeq = ++panelRequestSeq;
         const token = await invoke("panel_token", { plugin_id: pluginId });
+        if (disposed || requestSeq !== panelRequestSeq) {
+          return { accepted: false, reason: "stale" };
+        }
         const validated = validatePanelToken(
           token,
           pluginId,
@@ -1766,6 +1860,7 @@ export async function createChatController(context) {
         return { accepted: true };
       }
       if (intent === "panelClose") {
+        panelRequestSeq += 1;
         panel = null;
         publish();
         return { accepted: true };
@@ -1792,10 +1887,12 @@ export async function createChatController(context) {
       }
       if (intent === "panelOpenFile") {
         const path = textOf(payload?.filePath ?? payload?.path).trim();
+        const panelWorkspace = textOf(payload?.workspace).trim();
         if (path === "") return { accepted: false, error: fail("缺少文件路径") };
         const preview = await invoke("file_preview", {
           ...(sessionId === "" ? {} : { session_id: sessionId }),
           path,
+          ...(panelWorkspace === "" ? {} : { workspace: panelWorkspace }),
         });
         if (preview === null || typeof preview !== "object") {
           return { accepted: false, error: fail("文件预览返回格式错误") };
@@ -1809,6 +1906,7 @@ export async function createChatController(context) {
           revealSupported: preview.reveal_supported !== false,
           ...(typeof preview.data_url === "string" ? { url: preview.data_url } : {}),
           ...(typeof preview.text === "string" ? { text: preview.text } : {}),
+          ...(panelWorkspace === "" ? {} : { workspace: panelWorkspace }),
           downloadBase64: "",
         };
         panel = null;
@@ -1817,10 +1915,12 @@ export async function createChatController(context) {
       }
       if (intent === "panelRevealPath") {
         const path = textOf(payload?.filePath ?? payload?.path).trim();
+        const panelWorkspace = textOf(payload?.workspace).trim();
         if (path === "") return { accepted: false, error: fail("缺少文件路径") };
         await invoke("reveal_path", {
           ...(sessionId === "" ? {} : { session_id: sessionId }),
           path,
+          ...(panelWorkspace === "" ? {} : { workspace: panelWorkspace }),
         });
         return { accepted: true };
       }

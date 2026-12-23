@@ -153,7 +153,8 @@
   function submit(): void {
     if (disabled || readonly || (running && !allowQueue)) return;
     if (staged.some((item) => item.status === "reading")) return;
-    if (draft.trim() === "" && staged.length === 0 && !hasPendingSelections) return;
+    const canSubmitSelection = hasPendingSelections && !running;
+    if (draft.trim() === "" && staged.length === 0 && !canSubmitSelection) return;
     const ready = staged
       .filter((item) => item.status === "staged")
       .map(({ id, name, size, type, dataBase64 }) => ({ id, name, size, type, dataBase64 }));

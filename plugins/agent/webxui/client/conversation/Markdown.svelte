@@ -118,7 +118,7 @@
   {/each}
 {/snippet}
 
-{#key enhancerRevision}
+{#key streaming ? enhancerRevision : `${enhancerRevision}:${content}`}
 <div class="wx-markdown" bind:this={rootElement}>
   {#each blocks as block}
     {#if block.type === "paragraph"}

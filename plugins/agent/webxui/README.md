@@ -29,7 +29,7 @@
 - 斜杠命令：`/help` `/new` `/model` `/export [json]` `/rewind` `/retry` 在 controller 本地执行（导出经 `session_export` + `DownloadTrigger`）；`/clear` `/compact` 与 `/skill:<name>` 继续交给后端 chat。
 - 取消与运行态：真实 `cancelled` → `turn_done` → `state` 顺序下不提前 drain、不丢队列；用户停止后不自动发送；迟到 `state(false)` 不覆盖新回合运行态；context 压缩实时摘要读取 `summary`。
 - 扩展桥：`client/extensions/` 接入 WebXUI App；`bridge.mjs` 在 host 启动时加载 active content/interactive 扩展，内置 Mermaid/公式/question 与外部插件扩展（`ui-token`）共用同一协议；`ExtensionFence`/`ExtensionMath` 与 Conversation Kit 的 math renderer / Markdown DOM 增强器负责挂载渲染，主题/会话上下文同步，扩展停用/替换热卸载并回退代码块/原文。
-- 面板扩展：`ExtensionPanelBar` + `ExtensionPanelHost` 按 `placement` 渲染 topbar/sidebar/drawer/composer 入口，右侧抽屉 iframe 接收 `init`/`theme`/`context`，`insertPrompt`/`newSession`/`openFile`/`revealPath`/`notify`/`close` 映射到 controller intent；`panel_token` capability 由 host 拦截到宿主 `ui-token` 接口。
+- 面板扩展：`ExtensionPanelBar` + `ExtensionPanelHost` 按 `placement` 渲染 topbar/sidebar/drawer/composer 入口，右侧抽屉 iframe 接收 `init`/`theme`/`context`，`insertPrompt`/`newSession`/`openFile`/`revealPath`/`notify`/`close` 映射到 controller intent（`openFile`/`revealPath` 携带 `workspace` 并透传到预览/下载/定位）；`panel_token` capability 由 host 拦截到宿主 `ui-token` 接口，扩展停用/刷新会关闭已打开面板；旧版 pin/摘要胶囊跟踪 [#113](https://github.com/webxxxxx/plugins/issues/113)。
 - question 交互：`interaction-store.mjs` 恢复待选/重放已答；controller 发送时携带 `interaction_responses`，Composer 支持有待提交选择时无文字提交，扩展状态热更新后重启渲染。
 - `client/theme.mjs` + `agent-app.css` + `build.mjs`：主题初始化（读取系统偏好或 localStorage）、头部亮/暗切换、WebXUI tokens CSS 链接注入（host CSS 随 index.html 加载）。
 - `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。
@@ -43,3 +43,4 @@
 已拆分的后续工作：
 - App runtime host 按 catalog 注入内置适配器、避免打包未使用的 adapter chunk：[webxui#163](https://github.com/webxxxxx/webxui/issues/163)。
 - 评审剩余技术债（controller 拆分、设置表单失败草稿保持、集成测试 catalog 去重）：[plugins#112](https://github.com/webxxxxx/plugins/issues/112)。
+- panel summary/pin 常驻胶囊与内容扩展 turn 增强挂载：[plugins#113](https://github.com/webxxxxx/plugins/issues/113)。

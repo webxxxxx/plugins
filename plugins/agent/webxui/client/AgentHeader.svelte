@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ExtensionPanelBar from "./ExtensionPanelBar.svelte";
   import { getTheme, toggleTheme } from "./theme.mjs";
 
   let {
@@ -20,9 +21,7 @@
       panelOpen?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
-  const topbarPanels = $derived(
-    panels.filter((panel) => String(panel.placement ?? "topbar") === "topbar"),
-  );
+
   let theme = $state(getTheme());
 </script>
 
@@ -31,15 +30,11 @@
   <span class="agent-header-meta">{model}{sessionId === "" ? "" : ` · ${sessionId}`}</span>
   {#if workspace !== ""}<span class="agent-header-workspace" title={workspace}>{workspace}</span>{/if}
   {#if notice !== ""}<span class="agent-header-notice" role="status">{notice}</span>{/if}
-  {#each topbarPanels as panel (String(panel.id ?? ""))}
-    {@const id = String(panel.id ?? "")}
-    {@const title = String(panel.title ?? id)}
-    <button
-      type="button"
-      aria-label={`打开面板 ${title}`}
-      onclick={() => actions.panelOpen?.({ id })}
-    >{title}</button>
-  {/each}
+  <ExtensionPanelBar
+    {panels}
+    placement="topbar"
+    actions={actions.panelOpen === undefined ? {} : { panelOpen: actions.panelOpen }}
+  />
   <button
     type="button"
     class="agent-header-refresh"

@@ -4,7 +4,7 @@ import { createExtensionClient } from "./extension-client.mjs";
 import { createExtensionHostContext } from "./extension-host.mjs";
 import { createExtensionModuleRuntime } from "./extension-runtime.mjs";
 import { createInteractionSystem } from "./interactions.mjs";
-import { renderUnit, enhanceTurn, enhanceContent } from "./content-runtime.mjs";
+import { renderUnit, enhanceContent } from "./content-runtime.mjs";
 
 const GLOBAL_KEY = "__agentWebxuiExtensionBridge";
 
@@ -22,6 +22,7 @@ export function createExtensionBridge({ invoke, ui, webRoot }) {
   const listeners = new Set();
   let revision = 0;
   let startPromise = null;
+  let syncChain = Promise.resolve();
   let disposed = false;
 
   function emit() {
@@ -42,8 +43,10 @@ export function createExtensionBridge({ invoke, ui, webRoot }) {
   }
 
   async function syncModules() {
+    const run = syncChain.then(() => extensionRuntime.sync());
+    syncChain = run.catch(() => {});
     try {
-      await extensionRuntime.sync();
+      await run;
     } catch (error) {
       console.warn("同步扩展模块失败", error);
     }
@@ -77,7 +80,8 @@ export function createExtensionBridge({ invoke, ui, webRoot }) {
       before.sessionId !== after.sessionId ||
       before.workspace !== after.workspace ||
       before.theme !== after.theme ||
-      before.locale !== after.locale
+      before.locale !== after.locale ||
+      before.readOnly !== after.readOnly
     ) {
       emit();
     }
@@ -89,6 +93,7 @@ export function createExtensionBridge({ invoke, ui, webRoot }) {
       locale: extensionHost.locale,
       sessionId: extensionHost.sessionId,
       workspace: extensionHost.workspace,
+      readOnly: extensionHost.readOnly,
       ...extra,
     };
   }
@@ -109,11 +114,6 @@ export function createExtensionBridge({ invoke, ui, webRoot }) {
       { kind: "math", code: String(unit.code ?? ""), display: Boolean(unit.display) },
       context,
     );
-  }
-
-  function renderTurn(root, extra = {}) {
-    if (disposed) return Promise.resolve();
-    return enhanceTurn(root, renderContext(extra));
   }
 
   function enhanceText(root, extra = {}) {
@@ -145,7 +145,6 @@ export function createExtensionBridge({ invoke, ui, webRoot }) {
     updateContext,
     renderFence,
     renderMath,
-    renderTurn,
     enhanceText,
     isExtensionActive,
     activeExtensions,

@@ -56,6 +56,7 @@ export async function bootAgentApp(options: {
         }
         return ui.hostRequest(`/api/v1/plugins/${encodeURIComponent(pluginId)}/ui-token`, {
           method: "POST",
+          ...(call?.signal === undefined ? {} : { signal: call.signal }),
         });
       }
       return capabilityRuntime.request(capability, input as never, {
@@ -159,15 +160,7 @@ export async function bootAgentApp(options: {
       return () => abort.abort();
     },
   });
-  let extensionSignature = extensionBridge.activeExtensions()
-    .map((record) => `${record.id}:${record.type}:${record.status}`)
-    .join("|");
   const unsubscribeExtensionChanges = extensionBridge.subscribe(() => {
-    const next = extensionBridge.activeExtensions()
-      .map((record) => `${record.id}:${record.type}:${record.status}`)
-      .join("|");
-    if (next === extensionSignature) return;
-    extensionSignature = next;
     refreshMarkdownEnhancers();
   });
   const runtime = await createWebAppRuntime({

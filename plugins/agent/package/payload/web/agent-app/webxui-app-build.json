@@ -1113,6 +1113,9 @@
               "properties": {
                 "filePath": {
                   "type": "string"
+                },
+                "workspace": {
+                  "type": "string"
                 }
               }
             }
@@ -1123,6 +1126,9 @@
               "type": "object",
               "properties": {
                 "filePath": {
+                  "type": "string"
+                },
+                "workspace": {
                   "type": "string"
                 }
               }

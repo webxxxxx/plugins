@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createChatController } from "../webxui/client/chat-controller.mjs";
 import { createPluginUiTransport } from "../webxui/client/plugin-transport.mjs";
+import { setExtensionBridge } from "../webxui/client/extensions/bridge.mjs";
 
 function createViewModel() {
   const values = {};
@@ -1065,6 +1066,200 @@ test("真实事件：会话标题、后台任务结束、子代理启动、拒�
   });
   assert.equal(viewModel.values.compactions.at(-1).summary, "摘要");
   await controller.dispose();
+});
+
+test("队列自动续发不覆盖用户正在输入的新草稿", async () => {
+  const effects = createEffects(initialState);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  await controller.handle("send", { text: "第一轮" });
+  await controller.handle("send", { text: "队列消息" });
+  await controller.handle("change", { text: "用户新草稿" });
+  effects.emit({
+    type: "turn_done",
+    session_id: "s1",
+    messages: initialState.messages,
+    messages_offset: 0,
+    user_turns_before: 0,
+  });
+  effects.emit({ type: "state", session_id: "s1", running: false });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(
+    effects.calls.filter(
+      (call) => call.capability === "chat" && call.input.prompt === "队列消息",
+    ).length,
+    1,
+  );
+  assert.equal(viewModel.values.draft, "用户新草稿");
+  await controller.dispose();
+});
+
+test("question 提交气泡显示原文与人类摘要，不暴露协议 JSON", async () => {
+  const state = {
+    ...initialState,
+    messages: [
+      { role: "user", content: "请选择部署方式" },
+      {
+        role: "assistant",
+        content:
+          '```question\n{"id":"q1","title":"部署方式","options":[{"id":"a","label":"Docker"}]}\n```',
+      },
+      {
+        role: "user",
+        content:
+          '[交互选择]\n{"kind":"question","interactionId":"q1","selected":["a"]}',
+        interaction_responses: [
+          {
+            kind: "question",
+            interactionId: "q1",
+            sourceMessageIndex: 1,
+            selected: ["a"],
+          },
+        ],
+      },
+    ],
+    user_prompts: ["请选择部署方式", ""],
+    user_turns_before: 0,
+  };
+  const effects = createEffects(state);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  assert.equal(viewModel.values.messages[0].content, "请选择部署方式");
+  const user = viewModel.values.messages.at(-1);
+  assert.equal(user.role, "user");
+  assert.match(user.content, /交互选择/);
+  assert.match(user.content, /a/);
+  assert.ok(!user.content.includes("interactionId"));
+  assert.ok(!user.content.includes("{"));
+  await controller.dispose();
+});
+
+test("panel intents：打开/插入/发送/打开文件/定位/通知/新建会话与工作区透传", async () => {
+  const bridge = {
+    activeExtensions(type) {
+      if (type !== "panel") return [];
+      return [
+        {
+          id: "deck/board",
+          title: "Deck 看板",
+          type: "panel",
+          placement: "topbar",
+          entry: "panel.html",
+          permissions: ["file.open", "file.reveal", "composer.insert"],
+          source: { kind: "plugin", pluginId: "deck" },
+        },
+      ];
+    },
+    isExtensionActive: () => true,
+    updateContext() {},
+    interactions: {
+      store: { subscribe: () => () => {} },
+      applyMessages() {},
+      collectResponses: () => [],
+      hasPendingSelections: () => false,
+      describeResponses: () => [],
+    },
+  };
+  setExtensionBridge(bridge);
+  try {
+    const effects = createEffects(initialState, {
+      panel_token: () => ({
+        token: "tok",
+        url: "/plugin-ui/deck/tok/",
+        expiresIn: 3600,
+      }),
+      file_preview: (input) => ({
+        ok: true,
+        kind: "text",
+        name: "a.txt",
+        path: input.path,
+        mime: "text/plain",
+        size: 1,
+        text: "x",
+        reveal_supported: true,
+      }),
+      reveal_path: () => ({ ok: true }),
+      session_new: () => ({ ok: true }),
+    });
+    const viewModel = createViewModel();
+    const controller = await createChatController({
+      viewModel,
+      effects,
+      signal: new AbortController().signal,
+      reportError(error) {
+        throw error;
+      },
+    });
+    assert.equal(viewModel.values.panelExtensions.length, 1);
+    await controller.handle("panelOpen", { id: "deck/board" });
+    assert.equal(
+      viewModel.values.panel.entryUrl,
+      "http://localhost/plugin-ui/deck/tok/panel.html",
+    );
+    await controller.handle("panelInsertPrompt", { text: "面板插入", send: false });
+    assert.equal(viewModel.values.draft, "面板插入");
+    await controller.handle("panelInsertPrompt", { text: "面板发送", send: true });
+    assert.equal(
+      effects.calls.filter(
+        (call) => call.capability === "chat" && call.input.prompt === "面板发送",
+      ).length,
+      1,
+    );
+    await controller.handle("panelInsertPrompt", { text: "再次插入", send: false });
+    await controller.handle("panelOpenFile", {
+      filePath: "C:/other/a.txt",
+      workspace: "C:/other",
+    });
+    assert.deepEqual(
+      effects.calls.filter((call) => call.capability === "file_preview").at(-1).input,
+      { session_id: "s1", path: "C:/other/a.txt", workspace: "C:/other" },
+    );
+    assert.equal(viewModel.values.filePreview.workspace, "C:/other");
+    assert.equal(viewModel.values.panel, null);
+    await controller.handle("fileDownload", {});
+    assert.deepEqual(
+      effects.calls.filter((call) => call.capability === "file_download").at(-1).input,
+      { session_id: "s1", path: "C:/other/a.txt", workspace: "C:/other" },
+    );
+    await controller.handle("fileReveal", {});
+    assert.deepEqual(
+      effects.calls.filter((call) => call.capability === "reveal_path").at(-1).input,
+      { session_id: "s1", path: "C:/other/a.txt", workspace: "C:/other" },
+    );
+    await controller.handle("panelRevealPath", {
+      filePath: "C:/other/a.txt",
+      workspace: "C:/other",
+    });
+    assert.deepEqual(
+      effects.calls.filter((call) => call.capability === "reveal_path").at(-1).input,
+      { session_id: "s1", path: "C:/other/a.txt", workspace: "C:/other" },
+    );
+    await controller.handle("panelNotify", { message: "面板通知", level: "info" });
+    assert.equal(viewModel.values.notice, "面板通知");
+    await controller.handle("panelNewSession", { text: "新会话提示", title: "面板新会话" });
+    assert.deepEqual(
+      effects.calls.filter((call) => call.capability === "session_new").at(-1).input,
+      { title: "面板新会话" },
+    );
+    assert.equal(viewModel.values.draft, "新会话提示");
+    await controller.dispose();
+  } finally {
+    setExtensionBridge(null);
+  }
 });
 
 test("消息附件：按用户轮次映射附件并打开图片预览", async () => {
