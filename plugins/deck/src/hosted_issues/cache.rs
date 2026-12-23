@@ -339,6 +339,9 @@ impl IssueCache {
             repo: repo.to_string(),
             key: key.to_string(),
         };
+        if self.workspace.is_some() {
+            return self.read_detail_disk(&key);
+        }
         if let Ok(mut details) = self.details.lock() {
             let tick = self.tick.fetch_add(1, Ordering::Relaxed);
             if let Some(entry) = details.get_mut(&key) {
@@ -346,9 +349,7 @@ impl IssueCache {
                 return Some(entry.detail.clone());
             }
         }
-        let detail = self.read_detail_disk(&key)?;
-        self.insert_detail_memory(key, detail.clone());
-        Some(detail)
+        None
     }
 
     pub fn put_detail(
@@ -368,8 +369,11 @@ impl IssueCache {
             repo: repo.to_string(),
             key: key.to_string(),
         };
-        self.insert_detail_memory(key.clone(), detail.clone());
-        self.write_detail_disk(&key, &detail);
+        if self.workspace.is_some() {
+            self.write_detail_disk(&key, &detail);
+            return;
+        }
+        self.insert_detail_memory(key, detail);
     }
 
     pub fn invalidate_repo(&self, provider: Provider, api_base: &str, repo: &str) {
@@ -630,6 +634,7 @@ mod tests {
                 "#1",
                 detail(),
             );
+            assert!(cache.details.lock().expect("details").is_empty());
         }
         assert!(root.join(".deck-cache/.gitignore").is_file());
         assert!(root.join(".deck-cache/hosted-issues").is_dir());

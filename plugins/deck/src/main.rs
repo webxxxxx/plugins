@@ -48,12 +48,10 @@ const MAP_LINK: &str = "map_link";
 const MAP_PLAN_CREATE: &str = "map_plan_create";
 const WORK_ROUTE: &str = "work_route";
 const PROBE: &str = "probe";
-const PREFETCH_DETAILS: &str = "prefetch_details";
 
 const CAPABILITIES: &[&str] = &[
     SNAPSHOT,
     ISSUE_DETAIL,
-    PREFETCH_DETAILS,
     MAP_TICKETS,
     ISSUE_COMMENTS,
     ISSUE_CREATE,
@@ -162,12 +160,6 @@ impl Deck {
                 let id = required_string(object, "id", MAX_ARG_CHARS)?;
                 let refresh = refresh_argument(object)?;
                 serde_json::to_value(backend.issue_detail_page(&id, refresh)?)
-            }
-            PREFETCH_DETAILS => {
-                allow_position_keys(object, &["ids"])?;
-                let ids = optional_string_list_option(object, "ids")?.unwrap_or_default();
-                backend.prefetch_details(&ids);
-                Ok(serde_json::json!({"status": "ok", "ids": ids.len()}))
             }
             MAP_TICKETS => {
                 allow_position_keys(object, &["effort"])?;
