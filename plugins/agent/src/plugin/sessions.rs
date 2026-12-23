@@ -296,6 +296,17 @@ impl AgentPlugin {
         self.runtime.block_on(async {
             let mut state = self.state.lock().await;
             if state.active.as_ref().is_some_and(|active| active.id == id) {
+                let project = state.active.as_ref().and_then(|active| {
+                    self.catalog
+                        .project_for_session(id)
+                        .or_else(|| self.project_for_workspace_name(active.session.workspace()))
+                });
+                drop(state);
+                if let Some(project) = project {
+                    self.persist_project(&project);
+                } else {
+                    self.clear_project_file();
+                }
                 return Ok(json!({"ok": true, "session_id": id.to_string()}).to_string());
             }
             let project;
@@ -341,6 +352,8 @@ impl AgentPlugin {
             self.persist_active(id);
             if let Some(project) = project {
                 self.persist_project(&project);
+            } else {
+                self.clear_project_file();
             }
             self.sync_session_policy(id);
             Ok(json!({"ok": true, "session_id": id.to_string()}).to_string())

@@ -318,6 +318,10 @@ export function pluginUI() {
         return JSON.stringify(extensionsState);
       }
       if (name === 'projects_list') return JSON.stringify(projectsListValue);
+      if (name === 'project_select') {
+        state.selected_project = args.name ?? null;
+        return JSON.stringify({ ok: true, project: state.selected_project });
+      }
       if (name === 'list_directories') {
         const key = typeof args.path === 'string' ? args.path : '';
         const listing = directoryListingsValue[key] ?? directoryListingsValue[''] ?? {
@@ -6419,3 +6423,121 @@ await runCheck(
   5000,
 );
 console.log('ui-dom selected project session and new session expand project test passed');
+
+const stateEmptyProjectSelected = {
+  ...stateBase,
+  running: false,
+  project: 'proj-a',
+  selected_project: 'proj-a',
+  projects: [
+    { name: 'proj-a', path: 'D:\\\\work\\\\proj-a', session_count: 1 },
+    { name: 'proj-b', path: 'D:\\\\work\\\\proj-b', session_count: 0 },
+  ],
+  sessions: [
+    {
+      id: 'session-1',
+      title: '新会话',
+      archived: false,
+      pinned: false,
+      active: true,
+      running: false,
+      running_subagents: 0,
+      subagent_count: 0,
+      last_user_at: Date.now(),
+      workspace: 'D:\\\\work\\\\proj-a',
+      project: 'proj-a',
+    },
+  ],
+  messages: [
+    {
+      role: 'user',
+      content: '旧项目的消息',
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateEmptyProjectSelected, sessionNew: true }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const waitFor = async (check, timeout = 2500) => {
+      const started = Date.now();
+      while (Date.now() - started < timeout) {
+        const value = check();
+        if (value) return value;
+        await wait(60);
+      }
+      return null;
+    };
+    const calls = (name) => (globalThis.__pluginArgs ?? []).filter((call) => call.name === name);
+    const projectRow = (name) =>
+      [...document.querySelectorAll('.agent-project-row')].find((row) =>
+        row.textContent.includes(name),
+      );
+    const createButton = () => document.querySelector('.agent-create-session-button');
+    const composerHidden = () =>
+      getComputedStyle(document.querySelector('[data-agent-id="composer"]')).display === 'none';
+    await wait(900);
+    body.dataset.initialactive = String(
+      document.querySelectorAll('.agent-session-row.active').length === 1 &&
+        document.querySelector('[data-agent-id="messages"]')?.textContent.includes('旧项目的消息'),
+    );
+    projectRow('proj-b')?.click();
+    await waitFor(() => createButton());
+    await wait(150);
+    body.dataset.emptyselected = String(
+      [...document.querySelectorAll('.agent-project-row.active')].some((row) =>
+        row.textContent.includes('proj-b'),
+      ) &&
+        document.querySelectorAll('.agent-session-row.active').length === 0 &&
+        !document.querySelector('[data-agent-id="messages"]')?.textContent.includes('旧项目的消息') &&
+        createButton()?.textContent === '创建会话' &&
+        composerHidden() &&
+        calls('project_select').at(-1)?.args?.name === 'proj-b',
+    );
+    const oldSessionRow = [...document.querySelectorAll('.agent-session-row')].find((row) =>
+      row.textContent.includes('新会话'),
+    );
+    oldSessionRow?.click();
+    await waitFor(
+      () =>
+        document.querySelectorAll('.agent-session-row.active').length === 1 &&
+        !createButton() &&
+        document.querySelector('[data-agent-id="messages"]')?.textContent.includes('旧项目的消息'),
+    );
+    await wait(100);
+    body.dataset.reselectsession = String(
+      document.querySelectorAll('.agent-session-row.active').length === 1 &&
+        !createButton() &&
+        document.querySelector('[data-agent-id="messages"]')?.textContent.includes('旧项目的消息') &&
+        !composerHidden(),
+    );
+    projectRow('proj-b')?.click();
+    await waitFor(() => createButton());
+    createButton()?.click();
+    await waitFor(() => calls('session_new').length > 0 && document.querySelectorAll('.agent-session-row').length === 2);
+    await wait(300);
+    body.dataset.createfromempty = String(
+      calls('session_new').at(-1)?.args?.project === 'proj-b' &&
+        !createButton() &&
+        document.querySelectorAll('.agent-session-row.active').length === 1 &&
+        [...document.querySelectorAll('.agent-session-row.active')].some((row) =>
+          row.textContent.includes('新会话'),
+        ),
+    );
+  }, 1200);`,
+  {
+    initialactive: 'true',
+    emptyselected: 'true',
+    reselectsession: 'true',
+    createfromempty: 'true',
+  },
+  6500,
+  '1280,800',
+);
+console.log('ui-dom empty project selection shows create session test passed');

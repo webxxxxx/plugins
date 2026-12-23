@@ -331,6 +331,8 @@ impl AgentPlugin {
                 self.persist_active(id);
                 if let Some(project) = &project {
                     self.persist_project(project);
+                } else {
+                    self.clear_project_file();
                 }
                 self.sync_session_policy(id);
                 return Ok(project);
@@ -379,6 +381,8 @@ impl AgentPlugin {
         self.persist_active(id);
         if let Some(project) = &project {
             self.persist_project(project);
+        } else {
+            self.clear_project_file();
         }
         self.sync_session_policy(id);
         Ok(project)

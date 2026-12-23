@@ -101,6 +101,15 @@ button, textarea { font: inherit; }
 [data-agent-id="session_list"]::-webkit-scrollbar-thumb { background: #d6dae2; border-radius: 999px; }
 
 .agent-empty { padding: 56px 0 24px; text-align: center; color: #8a909a; font-size: 14px; line-height: 1.6; }
+.agent-create-session { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 80px 0 24px; text-align: center; }
+.agent-create-session-title { color: #1f2937; font-size: 18px; font-weight: 600; }
+.agent-create-session-hint { color: #8a909a; font-size: 13px; line-height: 1.6; }
+.agent-create-session-button { border: 1px solid #2563eb; border-radius: 8px; padding: 8px 16px; background: #2563eb; color: #ffffff; font-size: 14px; cursor: pointer; }
+.agent-create-session-button:hover { background: #1d4ed8; }
+html[data-theme="dark"] .agent-create-session-title { color: #e5edf7; }
+html[data-theme="dark"] .agent-create-session-hint { color: #8994a6; }
+html[data-theme="dark"] .agent-create-session-button { border-color: #3b82f6; background: #2563eb; color: #ffffff; }
+html[data-theme="dark"] .agent-create-session-button:hover { background: #1d4ed8; }
 .agent-msg { display: flex; flex-direction: column; gap: 6px; line-height: 1.65; font-size: 15px; min-width: 0; }
 .agent-user {
   align-self: flex-end;
@@ -2311,6 +2320,13 @@ html[data-theme="dark"] [data-agent-id="sidebar_footer"] { background: transpare
 body.agent-file-tab-active [data-agent-id="composer"],
 body.agent-file-tab-active .agent-queue-panel,
 body.agent-file-tab-active .agent-mobile-composer-bar {
+  display: none !important;
+}
+
+/* 选中项目下没有选中会话时，主区域只显示创建会话入口 */
+body.agent-create-session-active [data-agent-id="composer"],
+body.agent-create-session-active .agent-queue-panel,
+body.agent-create-session-active .agent-mobile-composer-bar {
   display: none !important;
 }
 
