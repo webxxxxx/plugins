@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.2.23",
+      "date": "2026-12-24",
+      "changes": [
+        "修复 GitHub/GitLab/Gitee Issues 后端 API 地址重复拼接：列表、详情、评论与写入请求改用相对路径，避免请求 URL 出现两份 api base。"
+      ]
+    },
+    {
       "version": "0.2.22",
       "date": "2026-12-24",
       "changes": [
