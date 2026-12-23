@@ -26,7 +26,7 @@ function findBrowser() {
 }
 
 const snapshot = {
-  backend: 'local-git',
+  backend: 'local-markdown',
   workspace: 'D:\\work\\proj',
   trackerRoot: '.scratch',
   writable: true,
@@ -37,7 +37,6 @@ const snapshot = {
     labels: true,
     create: true,
     blockedBy: true,
-    git: true,
   },
   efforts: [
     {
@@ -68,16 +67,6 @@ const snapshot = {
       issues: [],
     },
   ],
-  git: {
-    repoRoot: 'D:\\work\\proj',
-    branch: 'main',
-    worktrees: [
-      { path: 'D:\\work\\proj', branch: 'main', current: true },
-      { path: 'D:\\work\\wt', branch: 'wt', current: false },
-    ],
-    status: [{ path: '.scratch/alpha/issues/01-first.md', status: '??' }],
-    statusTruncated: false,
-  },
   warnings: [],
 };
 
@@ -286,7 +275,6 @@ const pluginUiStub = `export function pluginUI() {
         return JSON.stringify({
           backends: [
             { id: 'local-markdown', label: '本地 Markdown' },
-            { id: 'local-git', label: '本地 Git' },
             { id: 'github-issues', label: 'GitHub Issues' },
             { id: 'gitlab-issues', label: 'GitLab Issues' },
             { id: 'gitee-issues', label: 'Gitee Issues' },
@@ -1098,18 +1086,20 @@ await runCheck(
     const backendLabels = [...backendOptions].map((node) =>
       node.querySelector('.deck-backend-name')?.textContent.trim(),
     );
-    const gitOption = [...backendOptions].find((node) => node.textContent.includes('本地 Git'));
-    gitOption?.click();
+    const githubOption = [...backendOptions].find((node) =>
+      node.textContent.includes('GitHub Issues'),
+    );
+    githubOption?.click();
     await new Promise((r) => setTimeout(r, 450));
     body.dataset.backend = String(
-      backendOptions.length === 6 &&
+      backendOptions.length === 5 &&
         backendLabels.join(',') ===
-          '跟随插件配置,本地 Markdown,本地 Git,GitHub Issues,GitLab Issues,Gitee Issues' &&
-        globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.backend === 'local-git' &&
+          '跟随插件配置,本地 Markdown,GitHub Issues,GitLab Issues,Gitee Issues' &&
+        globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.backend === 'github-issues' &&
         (globalThis.__panelCalls ?? []).some(
-          (call) => call.name === 'snapshot' && call.args.backend === 'local-git',
+          (call) => call.name === 'snapshot' && call.args.backend === 'github-issues',
         ) &&
-        document.getElementById('env_backend_line')?.textContent.includes('local-git'),
+        document.getElementById('env_backend_line')?.textContent.includes('github-issues'),
     );
   }, 1500);`,
   { location: 'true', context: 'true', emptycreate: 'true', backend: 'true' },
@@ -2180,7 +2170,7 @@ console.log('deck panel pin button test passed');
 
 await runCheck(
   browser,
-  `globalThis.__panelSnapshotError = '当前工作区不是 git 仓库：无法执行 git: program not found';
+  `globalThis.__panelSnapshotError = '读取失败：program not found';
   setTimeout(async () => {
     const post = (message) =>
       window.postMessage({ source: 'agent-host', version: 1, ...message }, '*');
@@ -2282,7 +2272,6 @@ await runCheck(
       labels: true,
       create: true,
       blockedBy: true,
-      git: false,
     },
     efforts: [],
     warnings: [],
@@ -2385,7 +2374,6 @@ await runCheck(
       labels: true,
       create: true,
       blockedBy: true,
-      git: false,
     },
     efforts: [
       {

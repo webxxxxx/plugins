@@ -48,22 +48,25 @@ impl FakeApi {
 
 impl IssuesApi for FakeApi {
     fn list_issues_page(&self, page: usize, per_page: usize) -> Result<RemoteIssuePage, String> {
-        if page == 0 || per_page == 0 {
-            return Err("分页参数必须为正整数".into());
-        }
         self.list_calls.fetch_add(1, Ordering::Relaxed);
-        let issues = self.issues.lock().expect("lock");
-        let start = (page - 1).saturating_mul(per_page);
-        let end = start.saturating_add(per_page).min(issues.len());
-        let slice = if start >= issues.len() {
-            Vec::new()
-        } else {
-            issues[start..end].to_vec()
-        };
-        Ok(RemoteIssuePage {
-            has_more: end < issues.len(),
-            issues: slice,
-        })
+        fake_page(self.issues.lock().expect("lock").clone(), page, per_page)
+    }
+
+    fn list_open_issues_page(
+        &self,
+        page: usize,
+        per_page: usize,
+    ) -> Result<RemoteIssuePage, String> {
+        self.list_calls.fetch_add(1, Ordering::Relaxed);
+        let open: Vec<RemoteIssue> = self
+            .issues
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|issue| issue.is_open)
+            .cloned()
+            .collect();
+        fake_page(open, page, per_page)
     }
 
     fn get_issue(&self, key: &str) -> Result<RemoteIssue, String> {
@@ -165,6 +168,27 @@ fn remote(key: &str, title: &str, body: &str, labels: &[&str], is_open: bool) ->
         updated_at: Some(1),
         comments_count: 0,
     }
+}
+
+fn fake_page(
+    issues: Vec<RemoteIssue>,
+    page: usize,
+    per_page: usize,
+) -> Result<RemoteIssuePage, String> {
+    if page == 0 || per_page == 0 {
+        return Err("分页参数必须为正整数".into());
+    }
+    let start = (page - 1).saturating_mul(per_page);
+    let end = start.saturating_add(per_page).min(issues.len());
+    let slice = if start >= issues.len() {
+        Vec::new()
+    } else {
+        issues[start..end].to_vec()
+    };
+    Ok(RemoteIssuePage {
+        has_more: end < issues.len(),
+        issues: slice,
+    })
 }
 
 fn backend(provider: Provider, issues: Vec<RemoteIssue>) -> HostedIssuesBackend {
@@ -292,6 +316,40 @@ fn snapshot_page_fetches_50_at_a_time_and_marks_more() {
     let third_count: usize = third.efforts.iter().map(|effort| effort.issues.len()).sum();
     assert_eq!(third_count, 20);
     assert!(backend.snapshot_page(0).is_err());
+}
+
+#[test]
+fn snapshot_page_prioritizes_open_issues_even_when_all_page_is_closed() {
+    let mut issues: Vec<RemoteIssue> = (1..=120)
+        .map(|number| {
+            remote(
+                &number.to_string(),
+                &format!("已完成 {number}"),
+                "Effort: alpha\n\n正文\n",
+                &[],
+                false,
+            )
+        })
+        .collect();
+    issues.extend((121..=123).map(|number| {
+        remote(
+            &number.to_string(),
+            &format!("可接 {number}"),
+            "Effort: alpha\n\n正文\n",
+            &[],
+            true,
+        )
+    }));
+    let backend = backend(Provider::GitHub, issues);
+    let page = backend.snapshot_page(1).expect("page 1");
+    let summaries: Vec<_> = page
+        .efforts
+        .iter()
+        .flat_map(|effort| effort.issues.iter())
+        .collect();
+    assert_eq!(summaries.len(), 53);
+    assert_eq!(summaries.iter().filter(|issue| issue.is_open).count(), 3);
+    assert!(page.pagination.as_ref().expect("pagination").has_more);
 }
 
 #[test]

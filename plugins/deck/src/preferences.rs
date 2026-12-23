@@ -258,11 +258,11 @@ mod tests {
             Some(&dir.0),
             key,
             Some(Some(location.clone())),
-            Some(Some("local-git".into())),
+            Some(Some("github-issues".into())),
         )
         .expect("save");
         assert_eq!(saved.location.as_ref(), Some(&location));
-        assert_eq!(saved.backend.as_deref(), Some("local-git"));
+        assert_eq!(saved.backend.as_deref(), Some("github-issues"));
         let loaded = get(Some(&dir.0), key).expect("reload");
         assert_eq!(loaded, saved);
         // 没有显式覆盖的其它工作区回退到最近保存的位置与后端，避免切换项目后数据“消失”。
@@ -270,7 +270,7 @@ mod tests {
             get(Some(&dir.0), "D:\\work\\other").expect("other"),
             WorkspacePreferences {
                 location: Some(location.clone()),
-                backend: Some("local-git".into())
+                backend: Some("github-issues".into())
             }
         );
         let cleared = set(Some(&dir.0), key, Some(None), Some(None)).expect("clear");

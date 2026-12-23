@@ -542,13 +542,12 @@ assert.deepEqual(
 );
 assert.equal(nextStatus({ isOpen: true }), 'done');
 assert.equal(nextStatus({ isOpen: false }), 'open');
-assert.match(
+assert.equal(
   summaryLine({
-    backend: 'local-git',
+    backend: 'local-markdown',
     trackerRoot: '.scratch',
-    git: { branch: 'main', worktrees: [{}, {}] },
   }),
-  /后端 local-git · tracker \.scratch · 分支 main · worktree 2/,
+  '后端 local-markdown · tracker .scratch',
 );
 
 assert.equal(ticketGroupOf(tickets[1], tickets), 'closed');
@@ -624,9 +623,9 @@ assert.deepEqual(
   ],
 );
 assert.deepEqual(parseDocumentSections('只有导语'), [{ title: '', content: '只有导语' }]);
-assert.deepEqual(summaryParts({ backend: 'local-git', trackerRoot: '.scratch', git: { branch: 'main' } }), {
-  backendLine: '后端 local-git',
-  details: '· tracker .scratch · 分支 main',
+assert.deepEqual(summaryParts({ backend: 'local-markdown', trackerRoot: '.scratch' }), {
+  backendLine: '后端 local-markdown',
+  details: '· tracker .scratch',
 });
 assert.equal(canComment({ writable: true, capabilities: { comments: true } }), true);
 assert.equal(canComment({ writable: false, capabilities: { comments: true } }), false);

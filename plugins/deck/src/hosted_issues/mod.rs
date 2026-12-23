@@ -1,8 +1,8 @@
 //! GitHub / GitLab / Gitee Issues 托管 tracker 后端。
 //!
 //! 远端平台只作为 issue 存储；Deck 的 effort、地图/规格角色、父子与阻塞关系、
-//! 进度与原话统一通过 `conventions` 里的标签 + 正文约定表达。本地 Markdown 与
-//! 本地 Git 后端保持不变。
+//! 进度与原话统一通过 `conventions` 里的标签 + 正文约定表达。本地 Markdown
+//! 后端保持不变。
 
 mod api;
 mod conventions;
@@ -113,17 +113,15 @@ struct GitRemote {
 
 fn remote_from_git(workspace: &Workspace) -> Option<GitRemote> {
     for remote in ["origin"] {
-        if let Ok(url) = crate::local_git::run_git(workspace.root(), &["remote", "get-url", remote])
-        {
+        if let Ok(url) = crate::git::run_git(workspace.root(), &["remote", "get-url", remote]) {
             if let Some(parsed) = parse_remote_url(url.trim()) {
                 return Some(parsed);
             }
         }
     }
-    let remotes = crate::local_git::run_git(workspace.root(), &["remote"]).ok()?;
+    let remotes = crate::git::run_git(workspace.root(), &["remote"]).ok()?;
     for remote in remotes.split_whitespace() {
-        if let Ok(url) = crate::local_git::run_git(workspace.root(), &["remote", "get-url", remote])
-        {
+        if let Ok(url) = crate::git::run_git(workspace.root(), &["remote", "get-url", remote]) {
             if let Some(parsed) = parse_remote_url(url.trim()) {
                 return Some(parsed);
             }
@@ -266,7 +264,6 @@ impl HostedIssuesBackend {
             labels: true,
             create: true,
             blocked_by: true,
-            git: false,
         }
     }
 
@@ -435,7 +432,6 @@ impl HostedIssuesBackend {
                 writable: !self.read_only,
                 capabilities,
                 efforts,
-                git: None,
                 pagination: None,
                 warnings,
             },
@@ -836,12 +832,22 @@ impl TrackerBackend for HostedIssuesBackend {
         if page == 0 {
             return Err("page 必须是正整数".to_string());
         }
-        let result = self.api.list_issues_page(page, ISSUE_PAGE_SIZE)?;
-        let mut snapshot = self.build_model(result.issues).snapshot;
+        let all = self.api.list_issues_page(page, ISSUE_PAGE_SIZE)?;
+        let open = self.api.list_open_issues_page(page, ISSUE_PAGE_SIZE)?;
+        // 远端默认按更新时间倒序，旧但未关闭的票可能排在很多已完成票之后。
+        // 每页额外并入同一页序的未关闭票，保证「可接」不会被历史已完成票淹没。
+        let mut seen = HashSet::new();
+        let mut issues = Vec::new();
+        for issue in open.issues.into_iter().chain(all.issues.into_iter()) {
+            if seen.insert(issue.key.to_ascii_lowercase()) {
+                issues.push(issue);
+            }
+        }
+        let mut snapshot = self.build_model(issues).snapshot;
         snapshot.pagination = Some(SnapshotPagination {
             page,
             page_size: ISSUE_PAGE_SIZE,
-            has_more: result.has_more,
+            has_more: all.has_more,
         });
         Ok(snapshot)
     }

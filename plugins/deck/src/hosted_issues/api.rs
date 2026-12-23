@@ -139,6 +139,13 @@ const MAX_ISSUE_PAGES: usize = 100;
 pub trait IssuesApi: Send + Sync {
     fn list_issues_page(&self, page: usize, per_page: usize) -> Result<RemoteIssuePage, String>;
 
+    /// 仅未关闭 issue 的分页；展示快照用它把「可接」票优先带进第一页。
+    fn list_open_issues_page(
+        &self,
+        page: usize,
+        per_page: usize,
+    ) -> Result<RemoteIssuePage, String>;
+
     /// 需要完整模型时逐页拉取；展示快照按 `list_issues_page` 一页一页取。
     fn list_issues(&self) -> Result<Vec<RemoteIssue>, String> {
         let mut issues = Vec::new();

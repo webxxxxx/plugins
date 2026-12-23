@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.25",
+      "date": "2026-12-24",
+      "changes": [
+        "修复远端分页后旧但未关闭的 issue 被大量已完成历史挡住：每页额外并入同页序的未关闭 issue 并去重，打开面板即可看到「可接」票。",
+        "移除不再使用的 local-git 后端及快照里的 git 上下文（分支、worktree、工作区状态）；本地 git 命令只保留给远端 Issues 后端推断仓库地址并带 safe.directory 覆盖。破坏性变更：配置或偏好里的 local-git 不再被识别。"
+      ]
+    },
+    {
       "version": "0.2.24",
       "date": "2026-12-24",
       "changes": [

@@ -112,6 +112,60 @@ impl HttpIssuesApi {
         self.request("GET", path, base_query, None)
     }
 
+    fn list_issue_page(
+        &self,
+        page: usize,
+        per_page: usize,
+        open_only: bool,
+    ) -> Result<RemoteIssuePage, String> {
+        if page == 0 {
+            return Err("page 必须是正整数".to_string());
+        }
+        if per_page == 0 || per_page > 100 {
+            return Err("per_page 必须在 1..=100 之间".to_string());
+        }
+        let state = match (self.provider, open_only) {
+            (Provider::GitLab, true) => "opened",
+            (_, true) => "open",
+            (_, false) => "all",
+        };
+        let path = self.list_issue_path();
+        let mut query: Vec<(&str, String)> = match self.provider {
+            Provider::GitHub => vec![
+                ("state", state.into()),
+                ("sort", "updated".into()),
+                ("direction", "desc".into()),
+            ],
+            Provider::GitLab => vec![("state", state.into()), ("scope", "all".into())],
+            Provider::Gitee => vec![("state", state.into())],
+        };
+        if self.provider == Provider::GitLab {
+            // GitLab 的 issue 列表按更新时间排序；保持稳定即可。
+            query.push(("order_by", "updated_at".into()));
+            query.push(("sort", "desc".into()));
+        }
+        query.push(("per_page", per_page.to_string()));
+        query.push(("page", page.to_string()));
+        let value = self.get_page(&path, &query)?;
+        let Some(array) = value.as_array() else {
+            return Err(format!("{} API 列表响应不是数组", self.provider.label()));
+        };
+        let raw_count = array.len();
+        let issues = array
+            .iter()
+            .filter(|item| {
+                // GitHub /issues 同时返回 PR，Deck 只处理 issue。
+                item.get("pull_request").is_none()
+            })
+            .map(|item| self.parse_issue(item))
+            .filter(|issue| !issue.key.is_empty())
+            .collect();
+        Ok(RemoteIssuePage {
+            issues,
+            has_more: raw_count >= per_page,
+        })
+    }
+
     fn list_pages(&self, path: &str, base_query: &[(&str, String)]) -> Result<Vec<Value>, String> {
         let mut items = Vec::new();
         for page in 1..=MAX_PAGES {
@@ -511,47 +565,15 @@ impl HttpIssuesApi {
 
 impl IssuesApi for HttpIssuesApi {
     fn list_issues_page(&self, page: usize, per_page: usize) -> Result<RemoteIssuePage, String> {
-        if page == 0 {
-            return Err("page 必须是正整数".to_string());
-        }
-        if per_page == 0 || per_page > 100 {
-            return Err("per_page 必须在 1..=100 之间".to_string());
-        }
-        let path = self.list_issue_path();
-        let mut query: Vec<(&str, String)> = match self.provider {
-            Provider::GitHub => vec![
-                ("state", "all".into()),
-                ("sort", "updated".into()),
-                ("direction", "desc".into()),
-            ],
-            Provider::GitLab => vec![("state", "all".into()), ("scope", "all".into())],
-            Provider::Gitee => vec![("state", "all".into())],
-        };
-        if self.provider == Provider::GitLab {
-            // GitLab 的 issue 列表按更新时间排序；保持稳定即可。
-            query.push(("order_by", "updated_at".into()));
-            query.push(("sort", "desc".into()));
-        }
-        query.push(("per_page", per_page.to_string()));
-        query.push(("page", page.to_string()));
-        let value = self.get_page(&path, &query)?;
-        let Some(array) = value.as_array() else {
-            return Err(format!("{} API 列表响应不是数组", self.provider.label()));
-        };
-        let raw_count = array.len();
-        let issues = array
-            .iter()
-            .filter(|item| {
-                // GitHub /issues 同时返回 PR，Deck 只处理 issue。
-                item.get("pull_request").is_none()
-            })
-            .map(|item| self.parse_issue(item))
-            .filter(|issue| !issue.key.is_empty())
-            .collect();
-        Ok(RemoteIssuePage {
-            issues,
-            has_more: raw_count >= per_page,
-        })
+        self.list_issue_page(page, per_page, false)
+    }
+
+    fn list_open_issues_page(
+        &self,
+        page: usize,
+        per_page: usize,
+    ) -> Result<RemoteIssuePage, String> {
+        self.list_issue_page(page, per_page, true)
     }
 
     fn get_issue(&self, key: &str) -> Result<RemoteIssue, String> {
@@ -984,6 +1006,51 @@ mod tests {
         let requests = shared.requests();
         assert!(requests[0].url.ends_with("per_page=50&page=1"));
         assert!(requests[1].url.ends_with("per_page=50&page=2"));
+    }
+
+    #[test]
+    fn open_issue_pages_use_provider_specific_state() {
+        for (provider, api_base, web_base, expected_state) in [
+            (
+                Provider::GitHub,
+                "https://api.github.com",
+                "https://github.com/o/r",
+                "open",
+            ),
+            (
+                Provider::GitLab,
+                "https://gitlab.com/api/v4",
+                "https://gitlab.com/o/r",
+                "opened",
+            ),
+            (
+                Provider::Gitee,
+                "https://gitee.com/api/v5",
+                "https://gitee.com/o/r",
+                "open",
+            ),
+        ] {
+            let shared = Arc::new(FakeTransport::new(vec![json_response(json!([]))]));
+            let api = HttpIssuesApi::new(
+                provider,
+                "o/r".into(),
+                "secret".into(),
+                api_base.into(),
+                web_base.into(),
+                Box::new(shared.clone()),
+            );
+            let page = api
+                .list_open_issues_page(1, ISSUE_PAGE_SIZE)
+                .expect("open page");
+            assert!(!page.has_more);
+            let requests = shared.requests();
+            assert!(
+                requests[0].url.contains(&format!("state={expected_state}")),
+                "{}",
+                requests[0].url
+            );
+            assert!(requests[0].url.ends_with("per_page=50&page=1"));
+        }
     }
 
     #[test]

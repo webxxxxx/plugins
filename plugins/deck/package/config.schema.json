@@ -9,13 +9,12 @@
       "type": "enum",
       "options": [
         { "value": "local-markdown", "label": "本地 Markdown" },
-        { "value": "local-git", "label": "本地 Git" },
         { "value": "github-issues", "label": "GitHub Issues" },
         { "value": "gitlab-issues", "label": "GitLab Issues" },
         { "value": "gitee-issues", "label": "Gitee Issues" }
       ],
       "default": "local-markdown",
-      "description": "CLI/工具调用的默认后端；面板未在头部切换时跟随这里的值，切换后按工作区保存在插件 data/preferences.json。local-git 额外探测仓库根、分支、worktree 与工作区状态；github-issues/gitlab-issues/gitee-issues 只读写托管 Issues，本地 Markdown 仍可用。"
+      "description": "CLI/工具调用的默认后端；面板未在头部切换时跟随这里的值，切换后按工作区保存在插件 data/preferences.json。github-issues/gitlab-issues/gitee-issues 只读写托管 Issues，本地 Markdown 仍可用。"
     },
     {
       "key": "workspace",

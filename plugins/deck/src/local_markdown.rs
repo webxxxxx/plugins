@@ -491,7 +491,6 @@ impl LocalMarkdownBackend {
                 labels: true,
                 create: true,
                 blocked_by: true,
-                git: false,
             }
         } else {
             Capabilities::read_only()
@@ -790,7 +789,6 @@ impl TrackerBackend for LocalMarkdownBackend {
             writable: self.writable,
             capabilities: self.compute_capabilities(),
             efforts,
-            git: None,
             pagination: None,
             warnings,
         })
@@ -1400,7 +1398,6 @@ mod tests {
                 labels: true,
                 create: true,
                 blocked_by: true,
-                git: false,
             }
         );
         let snapshot = backend.snapshot().expect("snapshot");

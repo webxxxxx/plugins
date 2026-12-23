@@ -313,7 +313,7 @@ function createPanel() {
 
   function isLocalBackend(id) {
     const value = String(id ?? '').trim();
-    return !value || value === 'local-markdown' || value === 'local-git';
+    return !value || value === 'local-markdown';
   }
 
   function currentLocation() {
@@ -1939,7 +1939,7 @@ function createPanel() {
         'deck-card-meta',
         remoteBackend
           ? `远端仓库：${state.snapshot?.trackerRoot || ''}；选择按当前工作区保存。`
-          : '切换本地 Markdown、本地 Git 或托管 Issues 后端；选择按当前工作区保存。',
+          : '切换本地 Markdown 或托管 Issues 后端；选择按当前工作区保存。',
       ),
     );
     const backendButton = actionButton('切换后端', openBackendPicker);

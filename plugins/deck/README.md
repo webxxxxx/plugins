@@ -1,7 +1,7 @@
 # deck
 
-统一 tracker 后端插件：本地继续读写工作区里的 Markdown（`.scratch/<effort>/`），可附带本地 git
-上下文；远端只做 **Issues 托管 tracker**（GitHub / GitLab / Gitee），用统一的标签 + 正文约定
+统一 tracker 后端插件：本地继续读写工作区里的 Markdown（`.scratch/<effort>/`）；
+远端只做 **Issues 托管 tracker**（GitHub / GitLab / Gitee），用统一的标签 + 正文约定
 映射到同一套 `Snapshot / Effort / Map / Spec / Issue / Comment` 领域模型。默认使用本地 Markdown，
 不需要 GitHub、不需要网络，也不要求工作区里的 Markdown 已被 git 跟踪。
 
@@ -9,7 +9,7 @@
 
 | 能力 | 作用 |
 | --- | --- |
-| `snapshot` | 读取当前 tracker 的 efforts、地图/规格、issues、阻塞引用、评论数与后端能力/只读状态；远端 Issues 后端支持 `page` 按页读取（每页 50 条，返回 `pagination`），本地后端返回完整快照；`local-git` 还带仓库根、分支、worktree 与工作区状态 |
+| `snapshot` | 读取当前 tracker 的 efforts、地图/规格、issues、阻塞引用、评论数与后端能力/只读状态；远端 Issues 后端支持 `page` 按页读取（每页 50 条，返回 `pagination`），本地后端返回完整快照 |
 | `issue_detail` | 按 `id` 读取单票摘要、正文、frontmatter、评论与 `open` 打开信息（本地为文件，远端为 issue URL） |
 | `map_tickets` | 读取一个 effort 的 map/spec 文档、全部子票与阻塞边（含阻塞方是否仍未完成） |
 | `issue_comments` | 读取单票评论列表 |
@@ -30,7 +30,7 @@
 | `map_plan_create` | Agent 工具：一次建整张地图骨架（地图 + 子票 + 边），planId 复用已完成结果 |
 | `work_route` | Agent 工具：读取本工作区在办表（按会话分组，默认近 24 小时，可 includeStale） |
 | `probe` | Agent 工具：返回 Deck 工具通道与版本诊断信息 |
-| `list_backends` | 列出已注册的后端适配器（本地 Markdown 在前，其后本地 Git 与 GitHub/GitLab/Gitee Issues），供面板后端选择器使用 |
+| `list_backends` | 列出已注册的后端适配器（本地 Markdown 在前，其后 GitHub/GitLab/Gitee Issues），供面板后端选择器使用 |
 | `pick_directory` | 打开系统文件夹选择器（Windows FolderBrowserDialog / macOS choose folder / Linux zenity/kdialog）；返回所选绝对路径或取消标志，服务会话/无桌面工具时由面板回退内置目录选择器 |
 
 tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issue_comments` /
@@ -88,32 +88,21 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 危险 label 分隔符和超限正文。配置 `read_only: true` 或文件系统不可写时，`writable=false`，
 写能力关闭且写调用返回只读错误；文件系统只读不阻止读取与详情。
 
-## 本地 git 上下文
-
-`backend: "local-git"` 会在本地 Markdown 后端之上探测（只用本机 `git` 本地命令，不访问远程）：
-
-- `repoRoot`：`git rev-parse --show-toplevel`；
-- `branch`：当前分支（detached 时缺省）；
-- `worktrees`：`git worktree list --porcelain` 的路径、分支与 `current`；
-- `status`：`git status --porcelain=v1 --untracked-files=normal`（最多 200 条，超出置 `statusTruncated`）。
-
-无论 `.scratch` 里的 Markdown 是 git 跟踪还是未跟踪文件，快照都能读；git 上下文只是附加信息，
-不会修改文件、不拉取、不推送。没有 git 仓库时显式选择 `local-git` 会返回明确错误。
-所有 git 命令只对当前工作区及其祖先目录通过 `-c safe.directory=<path>` 临时放开所有权检查，
-不修改用户全局 git 配置；这样以 LocalSystem 等不同账户运行的 svcd 服务也能读取用户拥有的仓库，
-不会因 `detected dubious ownership` 失败。
-
 ## Issues 托管后端
 
 `github-issues` / `gitlab-issues` / `gitee-issues` 只读写托管平台的 Issues，不浏览仓库文件、不做
 远端 git 操作。列表读取按平台分页，一页 50 条；面板的 `snapshot` 初始只请求第 1 页，滚动到底时
-带 `page` 请求下一页并在本地合并，返回的 `pagination` 为 `{ page, pageSize, hasMore }`。本地
-Markdown 与 `local-git` 仍返回完整快照，由面板按 50 条做本地分页。远端单票详情只取该票及其
+带 `page` 请求下一页并在本地合并，返回的 `pagination` 为 `{ page, pageSize, hasMore }`。每页
+额外并入同页序的未关闭 issue 并去重，避免旧但未完成的「可接」票被大量已完成票挤到后面。本地
+Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远端单票详情只取该票及其
 父引用、阻塞项与评论，在办表与写后路线不再依赖完整快照。仓库从配置 `issues_repo` 或当前工作区
 `git remote`（优先 `origin`）推断；访问令牌
 依次取配置里的 `github_token` / `gitlab_token` / `gitee_token`，再取环境变量 `GITHUB_TOKEN` /
 `GH_TOKEN`、`GITLAB_TOKEN` / `GL_TOKEN`、`GITEE_TOKEN`。`issues_api_base` 可覆盖 API 根地址，
 用于自建 GitLab/GitHub Enterprise 或代理；未配置时按 provider 与 remote 主机推导。
+推断仓库时只用只读本机 git 命令，并对当前工作区及其祖先目录通过 `-c safe.directory=<path>`
+临时放开所有权检查，不修改用户全局 git 配置；这样以 LocalSystem 等不同账户运行的 svcd 服务
+也能读取用户拥有的仓库，不会因 `detected dubious ownership` 失败。
 
 平台原生字段只承载：标题、标签、开/关状态、认领与评论。Deck 需要的结构与元数据统一写进正文顶部：
 
@@ -141,8 +130,7 @@ Markdown 与 `local-git` 仍返回完整快照，由面板按 50 条做本地分
 - 通过自身 RPC（`ui.invoke`）调用本插件的 `snapshot` / `map_tickets` / `issue_detail` /
   `comment_add` / `init_tracker` / `work_route` / `preferences_get` /
   `preferences_set` / `list_backends` / `list_directories` / `pick_directory`，展示 efforts、
-  地图/规格、任务列表、详情、标签、阻塞关系（阻塞方未完成时高亮，点击跳转）、评论与本地 git
-  摘要（分支/worktree/未提交状态）。
+  地图/规格、任务列表、详情、标签、阻塞关系（阻塞方未完成时高亮，点击跳转）与评论。
 - 面板头部只保留 logo、工具名称、标题后的常驻 pin 图标和新建需求/新建 Bug/刷新/关闭图标，不展示后端与位置文本；
   pin 状态与输入框上方胶囊面板显示状态一致（显示为开启、隐藏为关闭）：点击 pin 开启立即展示胶囊面板，关闭立即隐藏；
   关闭抽屉（获得输入框焦点/Esc/遮罩/抽屉右上角关闭 X/切换会话/打开文件到 tab）不影响 pin 与胶囊面板显示；
@@ -152,7 +140,7 @@ Markdown 与 `local-git` 仍返回完整快照，由面板按 50 条做本地分
   （带 `bug`、`needs-triage` 标签要求与四项澄清提示），与 DSH 行为一致。头部固定不随内容
   滚动，整个面板高度锁定在视口内，只有主内容区滚动。
 - 后端与 Tracker 位置设置移到环境配置视图（由胶囊条的「环境配置」/ `open` 动作的
-  `view=environment` 打开，也可从面板内返回列表）。后端列表包含本地 Markdown、本地 Git 与
+  `view=environment` 打开，也可从面板内返回列表）。后端列表包含本地 Markdown 与
   GitHub/GitLab/Gitee Issues；Tracker 位置只对本地后端显示，远端后端在环境配置里显示当前
   `trackerRoot`（如 `github-issues:owner/repo`）。后端切换与位置选择继续保存在插件
   `data/preferences.json`，桌面版/Web 版共享，未选择时跟随插件配置。
@@ -223,7 +211,7 @@ Markdown 与 `local-git` 仍返回完整快照，由面板按 50 条做本地分
   - `maps`：需求列表，点击打开需求列表视图（含地图与规格容器）、按最近活动时间倒序（`open` + `view=maps`）；
   - `takeable`/`bug`/`triage`：打开面板并应用对应筛选；
   - `fixate`/`handoff`：把提示词填入 Agent 输入框；
-  - `environment`：打开环境配置视图（`open` + `view=environment`），修改后端与 Tracker 位置。快照读取失败（如本地 Git 不可用）时胶囊仍只发送这一个入口，面板也允许在无快照状态进入环境配置并切换后端/Tracker 位置后重试，避免错误状态把恢复入口一起藏掉。
+  - `environment`：打开环境配置视图（`open` + `view=environment`），修改后端与 Tracker 位置。快照读取失败（如工作区不可读）时胶囊仍只发送这一个入口，面板也允许在无快照状态进入环境配置并切换后端/Tracker 位置后重试，避免错误状态把恢复入口一起藏掉。
   Agent 在主面板与隐藏摘要 iframe 两处都接收摘要，所以面板未打开时胶囊也能显示实时数量。用户发送的提示词由 Agent 以 `userPrompt` 转发给面板；Deck 识别 `/implement #3`、`/triage #3`、`/wayfinder #3` 等开头的票号后立即上报到当前会话工作路线并刷新胶囊，不需要等模型调用 deck 写工具。
 - 从胶囊摘要进入“可接/故障/诊断”筛选时，面板切到统一列表，筛选与列表都按整个快照计算，
   数量与列表一致；诊断筛选显示所有未完成且无标签或带 `needs-triage` 的任务。每个任务行显示
@@ -294,8 +282,8 @@ Markdown 与 `local-git` 仍返回完整快照，由面板按 50 条做本地分
 }
 ```
 
-- `backend`：`local-markdown`（默认）、`local-git`、`github-issues`、`gitlab-issues`、
-  `gitee-issues`，或注册到 `BackendRegistry` 的适配器 id；未知 id 会报出可用后端列表。面板未在
+- `backend`：`local-markdown`（默认）、`github-issues`、`gitlab-issues`、`gitee-issues`，
+  或注册到 `BackendRegistry` 的适配器 id；未知 id 会报出可用后端列表。面板未在
   头部切换后端时跟随这里的值，切换后按当前 Agent 工作区保存在插件 `data/preferences.json`
   （桌面版/Web 版共享）。
 - `workspace`：CLI/工具调用的默认工作区；面板不使用，面板始终显式传当前会话工作区或用户上次关联的位置。
@@ -317,7 +305,6 @@ Markdown 与 `local-git` 仍返回完整快照，由面板按 50 条做本地分
 与写方法，领域结构在 `src/domain.rs`，能力层在 `src/main.rs`。首批适配器：
 
 - `local-markdown`：Markdown 扫描、解析、阻塞解析与原子写；
-- `local-git`：包装本地 Markdown 并附加 git 上下文；
 - `github-issues` / `gitlab-issues` / `gitee-issues`：共用 `hosted_issues` 的领域映射、统一
   标签 + 正文约定与 REST 适配，平台差异收敛在 `hosted_issues/provider.rs`。
 
@@ -334,12 +321,12 @@ node tests/markdown.test.mjs
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.21-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.25-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、
-原子创建/更新/评论写、只读降级与能力开关、路径逃逸拒绝、大量非法输入、本地 git 探测（未跟踪/已跟踪/
-worktree）、后端注册优先级，以及远端 Issues 约定解析、GitHub/GitLab/Gitee 请求格式、Agent 工具
+原子创建/更新/评论写、只读降级与能力开关、路径逃逸拒绝、大量非法输入、git safe.directory 覆盖、
+后端注册优先级，以及远端 Issues 约定解析、GitHub/GitLab/Gitee 请求格式、Agent 工具
 经托管后端的建票/挂边/改票往返；Markdown 渲染测试覆盖标题/列表/表格/代码高亮/XSS 过滤；面板逻辑与
 headless 浏览器回归覆盖渲染、主题/上下文同步、地图/详情/评论 Markdown、已完成对勾、打开/定位、
 开始/继续提示词注入、阻塞跳转、状态更新通知、系统/内置目录选择、事件刷新、远端 issue URL 打开与
