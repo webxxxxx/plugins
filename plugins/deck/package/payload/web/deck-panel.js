@@ -10,6 +10,7 @@ import {
   containerActionMeta,
   containerStateOf,
   currentRouteItem,
+  environmentSummaryItem,
   filterAndSortTickets,
   isAbsoluteLocalPath,
   isClosedStatus,
@@ -288,8 +289,11 @@ function createPanel() {
   }
 
   function sendSummary() {
-    if (!state.hosted || !state.snapshot) return;
-    sendToHost({ type: 'summary', items: summaryItems(state.snapshot, state.workRoute) });
+    if (!state.hosted) return;
+    const items = state.snapshot
+      ? summaryItems(state.snapshot, state.workRoute)
+      : [environmentSummaryItem()];
+    sendToHost({ type: 'summary', items });
   }
 
   async function fetchWorkRoute() {
@@ -685,7 +689,12 @@ function createPanel() {
       sendSummary();
       if (!silent) await refreshRevision();
     } catch (error) {
-      if (!silent) state.error = `读取 Deck 数据失败：${error.message ?? error}`;
+      if (!silent) {
+        state.error = `读取 Deck 数据失败：${error.message ?? error}`;
+        state.snapshot = null;
+        state.snapshotJson = '';
+        sendSummary();
+      }
     } finally {
       if (!silent) state.loading = false;
       if (!silent || changed) render();
@@ -1918,7 +1927,7 @@ function createPanel() {
     const backendButton = actionButton('切换后端', openBackendPicker);
     backendButton.id = 'env_backend_button';
     backendButton.classList.add('deck-primary');
-    backendButton.disabled = state.loading || !state.snapshot;
+    backendButton.disabled = state.loading || !state.host.workspace;
     backendCard.append(backendButton);
     container.append(backendCard);
 
@@ -2283,6 +2292,11 @@ function createPanel() {
     if (!main) return;
     clear(main);
     if (!state.snapshot) {
+      if (state.environment) {
+        renderEnvironmentView(main);
+        renderOverlays();
+        return;
+      }
       if (state.loading) main.append(el('div', 'deck-empty', '正在读取本地 tracker…'));
       else if (!state.error) main.append(el('div', 'deck-empty', '等待 Agent 面板上下文…'));
       renderOverlays();
