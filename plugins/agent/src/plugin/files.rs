@@ -443,6 +443,21 @@ impl AgentPlugin {
         })
     }
 
+    pub(super) fn cleanup_session_context(&self, session_id: SessionId) {
+        let directory = self
+            .data_dir
+            .join("context")
+            .join("sessions")
+            .join(session_id.to_string());
+        match std::fs::remove_dir_all(&directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                log_warn!("清理会话上下文目录失败 {}：{error}", directory.display());
+            }
+        }
+    }
+
     pub(super) fn cleanup_session_attachments(
         &self,
         session_id: SessionId,
