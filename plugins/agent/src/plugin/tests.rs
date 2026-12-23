@@ -4432,6 +4432,14 @@
         assert_eq!(switched["ok"], true);
         assert_eq!(switched["state"]["session_id"], first_id);
         assert!(switched["state"]["history_turns"]["turns"].is_array());
+        assert!(switched["state"]["subagent_children"]["children"].is_array());
+        assert!(switched["state"]["background_tasks"]["tasks"].is_array());
+        assert_eq!(switched["state"]["project"], state["project"]);
+        assert_eq!(switched["state"]["selected_project"], state["project"]);
+        assert!(switched["state"]["session_workspace"].as_str().is_some());
+        // 切换返回的轻量状态不携带全量会话/项目列表，前端沿用已有快照。
+        assert!(switched["state"].get("sessions").is_none());
+        assert!(switched["state"].get("projects").is_none());
     }
 
     #[test]

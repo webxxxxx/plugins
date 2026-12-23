@@ -51,7 +51,8 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings, lightweightSwitch = false }) {
+  const lightweightSwitchValue = Boolean(lightweightSwitch);
   const sessionSearchValue = sessionSearch ?? null;
   const preferencesValue = preferences ?? { suggestionsEnabled: true };
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
@@ -140,6 +141,7 @@ function makeStub({ state, filePreview, filePreviewError, subagentChildren, back
   };
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
+const lightweightSwitch = ${JSON.stringify(lightweightSwitchValue)};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
 const sessionViewDefault = ${JSON.stringify(sessionView ?? null)};
 const subagentChildren = ${JSON.stringify(subagentChildren ?? { ok: true, children: [], pending: [] })};
@@ -181,12 +183,17 @@ export function pluginUI() {
         if (target) {
           state.selected_project = target.project ?? null;
           state.project = target.project ?? null;
+          if (target.workspace) state.session_workspace = target.workspace;
         }
         state.sessions = (state.sessions ?? []).map((session) => ({
           ...session,
           active: session.id === args.session_id,
         }));
         state.running = false;
+        if (lightweightSwitch && args.include_state) {
+          const { sessions, projects, ...lightweightState } = state;
+          return JSON.stringify({ ok: true, session_id: args.session_id, state: lightweightState });
+        }
         return JSON.stringify({ ok: true });
       }
       if (name === 'status') {
@@ -6226,3 +6233,45 @@ await runCheck(
   6500,
 );
 console.log('ui-dom ungrouped session highlight and migration test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateUngrouped, lightweightSwitch: true }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const waitFor = async (check, timeout = 2500) => {
+      const started = Date.now();
+      while (Date.now() - started < timeout) {
+        const value = check();
+        if (value) return value;
+        await wait(60);
+      }
+      return null;
+    };
+    await wait(700);
+    const calls = (name) => (globalThis.__pluginArgs ?? []).filter((call) => call.name === name);
+    const stateCallsBefore = calls('state').length;
+    const legacyRow = [...document.querySelectorAll('.agent-session-row')].find((row) =>
+      row.textContent.includes('未分组会话'),
+    );
+    legacyRow?.click();
+    const legacyActive = await waitFor(() =>
+      [...document.querySelectorAll('.agent-session-row.active')].some((row) =>
+        row.textContent.includes('未分组会话'),
+      ),
+    );
+    await wait(200);
+    body.dataset.lightweightactive = String(Boolean(legacyActive));
+    body.dataset.lightweightlists = String(
+      document.querySelectorAll('.agent-session-row').length === 2 &&
+        document.querySelectorAll('.agent-project-row').length === 2,
+    );
+    body.dataset.lightweightnostate = String(
+      calls('session_switch').length === 1 && calls('state').length === stateCallsBefore,
+    );
+  }, 1200);`,
+  { lightweightactive: 'true', lightweightlists: 'true', lightweightnostate: 'true' },
+  4000,
+);
+console.log('ui-dom lightweight switch state test passed');

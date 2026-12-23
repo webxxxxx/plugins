@@ -11,9 +11,10 @@ fn collect_ungrouped_roots(
     projects: &[Project],
     metas: &[SessionMeta],
 ) -> Result<Vec<PathBuf>, String> {
+    let matcher = ProjectMatcher::new(projects);
     let mut roots: Vec<PathBuf> = Vec::new();
     for meta in metas {
-        if project_for_workspace(projects, &meta.workspace).is_some() {
+        if matcher.project_for_workspace(&meta.workspace).is_some() {
             continue;
         }
         let normalized = normalize_project_path(&meta.workspace)?;

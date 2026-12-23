@@ -102,7 +102,7 @@
 | `sessions_list` | 列出所有会话的标题、所属项目、归档/活动/运行状态 |
 | `session_new` | 关闭当前会话、清理待审批、在指定/当前/默认项目下新建会话 |
 | `session_delete` | 永久删除会话日志与元数据并清理无引用的孤儿 blob；当前活动会话删除后切换到同项目下一个既有会话，没有才新建 |
-| `session_switch` | 切换到指定会话并恢复其 JSONL 历史 |
+| `session_switch` | 切换到指定会话并恢复其 JSONL 历史；`include_state=true` 时返回当前会话的轻量状态（不包含全量 `sessions`/`projects` 列表，前端沿用已有列表并更新活动项） |
 | `session_rename` | 重命名会话并持久化标题 |
 | `session_archive` / `session_unarchive` | 归档/取消归档（保留日志，仅从默认列表隐藏） |
 | `extensions_list` | 列出内置与外部 SPK 扩展、类型、权限、来源、启用状态与不可用原因 |

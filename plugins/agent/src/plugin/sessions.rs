@@ -67,6 +67,7 @@ impl AgentPlugin {
             self.save_session_index();
         }
         let projects_snapshot = self.project_snapshot();
+        let project_matcher = ProjectMatcher::new(&projects_snapshot);
         let mut sessions = Vec::with_capacity(metas.len());
         for meta in metas {
             if child_ids.contains(&meta.id) {
@@ -121,7 +122,7 @@ impl AgentPlugin {
                 "subagent_count": subagent_count,
                 "last_user_at": last_user_at,
                 "workspace": meta.workspace.display().to_string(),
-                "project": project_for_workspace(&projects_snapshot, &meta.workspace),
+                "project": project_matcher.project_for_workspace(&meta.workspace),
             }));
         }
         sessions.sort_by(|left, right| {
@@ -312,7 +313,7 @@ impl AgentPlugin {
                 drop(state);
                 let mut response = json!({"ok": true, "session_id": id.to_string()});
                 if include_state {
-                    response["state"] = self.state_value().await?;
+                    response["state"] = self.switch_state_value().await?;
                 }
                 return Ok(response.to_string());
             }
@@ -357,7 +358,7 @@ impl AgentPlugin {
             self.sync_session_policy(id);
             let mut response = json!({"ok": true, "session_id": id.to_string()});
             if include_state {
-                response["state"] = self.state_value().await?;
+                response["state"] = self.switch_state_value().await?;
             }
             Ok(response.to_string())
         })

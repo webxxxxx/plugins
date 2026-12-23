@@ -144,21 +144,23 @@ impl AgentPlugin {
         } else {
             self.read_active_project()
         };
-        let mut items = Vec::with_capacity(projects.len());
-        for project in &projects {
-            let count = metas
-                .iter()
-                .filter(|meta| {
-                    project_for_workspace(&projects, &meta.workspace).as_deref()
-                        == Some(project.name.as_str())
-                })
-                .count();
-            items.push(json!({
-                "name": project.name,
-                "path": project.path.display().to_string(),
-                "session_count": count,
-            }));
+        let matcher = ProjectMatcher::new(&projects);
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for meta in metas {
+            if let Some(name) = matcher.project_for_workspace(&meta.workspace) {
+                *counts.entry(name).or_insert(0) += 1;
+            }
         }
+        let mut items: Vec<Value> = projects
+            .iter()
+            .map(|project| {
+                json!({
+                    "name": project.name,
+                    "path": project.path.display().to_string(),
+                    "session_count": counts.get(&project.name).copied().unwrap_or(0),
+                })
+            })
+            .collect();
         items.sort_by(|left, right| {
             left["name"]
                 .as_str()
@@ -388,6 +390,7 @@ impl AgentPlugin {
             .store
             .list_sessions()
             .map_err(|error| format!("读取会话列表失败：{error}"))?;
+        self.store.invalidate_session_metas();
         let old_canonical = std::fs::canonicalize(old_path).ok();
         for meta in metas {
             let relative = meta
@@ -595,14 +598,14 @@ impl AgentPlugin {
             self.close_project_sessions_for_move(&name, &self.project_snapshot())
                 .await?;
             let projects = self.project_snapshot();
+            let matcher = ProjectMatcher::new(&projects);
             let metas = self
                 .store
                 .list_sessions()
                 .map_err(|error| format!("读取会话列表失败：{error}"))?;
             let mut removed_ids = Vec::new();
             for meta in metas {
-                if project_for_workspace(&projects, &meta.workspace).as_deref() == Some(name.as_str())
-                {
+                if matcher.project_for_workspace(&meta.workspace).as_deref() == Some(name.as_str()) {
                     self.store
                         .delete_session(meta.id)
                         .await

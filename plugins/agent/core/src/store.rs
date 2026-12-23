@@ -224,6 +224,8 @@ pub struct JsonlSessionStore {
     inflight_blobs: StdMutex<HashMap<String, Instant>>,
     /// 最近加载的会话缓存：按会话文件元数据（长度/修改时间）失效，供分页历史查询复用。
     loaded_cache: StdMutex<LoadedSessionCache>,
+    /// 会话 meta 列表缓存；meta 只在创建/删除/项目迁移时变化，由对应操作维护。
+    session_metas: StdMutex<Option<Vec<SessionMeta>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,6 +271,7 @@ impl JsonlSessionStore {
             blob_grace: Duration::from_secs(300),
             inflight_blobs: StdMutex::new(HashMap::new()),
             loaded_cache: StdMutex::new(LoadedSessionCache::default()),
+            session_metas: StdMutex::new(None),
         }
     }
 
@@ -400,12 +403,28 @@ impl JsonlSessionStore {
         &self.root
     }
 
-    /// 列出存储中的会话元数据（新的在前）。
+    /// 列出存储中的会话元数据（新的在前）。首次读取后缓存在内存，
+    /// 创建/删除会话或项目迁移改写 meta 时同步维护。
     pub fn list_sessions(&self) -> Result<Vec<SessionMeta>, SessionStoreError> {
+        if let Some(cached) = self
+            .session_metas
+            .lock()
+            .expect("session meta cache lock poisoned")
+            .as_ref()
+        {
+            return Ok(cached.clone());
+        }
         let sessions_dir = self.root.join("sessions");
         let entries = match std::fs::read_dir(&sessions_dir) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let mut cache = self
+                    .session_metas
+                    .lock()
+                    .expect("session meta cache lock poisoned");
+                *cache = Some(Vec::new());
+                return Ok(Vec::new());
+            }
             Err(error) => return Err(io_error(error)),
         };
         let mut sessions = Vec::new();
@@ -425,7 +444,19 @@ impl JsonlSessionStore {
             sessions.push(meta);
         }
         sessions.sort_by_key(|meta| std::cmp::Reverse(meta.id.get()));
+        *self
+            .session_metas
+            .lock()
+            .expect("session meta cache lock poisoned") = Some(sessions.clone());
         Ok(sessions)
+    }
+
+    /// 丢弃 meta 缓存；下次 `list_sessions` 重新扫描磁盘。
+    pub fn invalidate_session_metas(&self) {
+        *self
+            .session_metas
+            .lock()
+            .expect("session meta cache lock poisoned") = None;
     }
 
     fn session_dir(&self, session_id: SessionId) -> PathBuf {
@@ -543,6 +574,15 @@ impl SessionStore for JsonlSessionStore {
         tokio::fs::write(self.transcript_path(meta.id), [])
             .await
             .map_err(io_error)?;
+        if let Some(cache) = self
+            .session_metas
+            .lock()
+            .expect("session meta cache lock poisoned")
+            .as_mut()
+        {
+            cache.push(meta);
+            cache.sort_by_key(|meta| std::cmp::Reverse(meta.id.get()));
+        }
         Ok(())
     }
 
@@ -662,6 +702,16 @@ impl SessionStore for JsonlSessionStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(error) => return Err(io_error(error)),
         };
+        if existed {
+            if let Some(cache) = self
+                .session_metas
+                .lock()
+                .expect("session meta cache lock poisoned")
+                .as_mut()
+            {
+                cache.retain(|meta| meta.id != session_id);
+            }
+        }
         self.delete_orphaned_blobs(false).await?;
         Ok(existed)
     }

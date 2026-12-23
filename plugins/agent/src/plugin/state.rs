@@ -53,6 +53,15 @@ impl AgentPlugin {
     }
 
 
+    pub(super) fn cached_first_user_prompt(&self, session_id: SessionId) -> Option<String> {
+        self.session_index
+            .lock()
+            .expect("session index lock poisoned")
+            .get(&session_id.to_string())
+            .map(|entry| entry.first_user_prompt.clone())
+    }
+
+
     pub(super) fn cached_session_index_entry_for(
         &self,
         session_id: SessionId,

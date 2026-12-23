@@ -411,11 +411,13 @@ impl AgentPlugin {
             }
             ids
         };
+        let projects = self.project_snapshot();
+        let project_matcher = ProjectMatcher::new(&projects);
         for meta in metas {
             if meta.root_session_id.is_some() {
                 continue;
             }
-            if self.project_for_workspace_name(&meta.workspace).as_deref() != Some(project) {
+            if project_matcher.project_for_workspace(&meta.workspace).as_deref() != Some(project) {
                 continue;
             }
             if archived_ids.contains(&meta.id.to_string()) || running_ids.contains(&meta.id) {
