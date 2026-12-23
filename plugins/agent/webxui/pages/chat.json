@@ -20,7 +20,7 @@
       "id": "main",
       "component": "Column",
       "gap": 12,
-      "children": ["header", "tabs", "transcript", "approvals", "toolbar", "queued", "composer", "settings", "imageViewer"]
+      "children": ["header", "tabs", "context", "transcript", "approvals", "toolbar", "queued", "composer", "settings", "imageViewer"]
     },
     {
       "id": "header",
@@ -36,6 +36,18 @@
       "subagentPending": { "path": "/vm/subagentPending" },
       "childTabs": { "path": "/vm/childTabs" },
       "activeTab": { "path": "/vm/activeTab" }
+    },
+    {
+      "id": "context",
+      "component": "ContextUsage",
+      "usage": { "path": "/vm/usage" },
+      "contextTokens": { "path": "/vm/contextTokens" },
+      "contextWindow": { "path": "/vm/contextWindow" },
+      "compactionThreshold": { "path": "/vm/compactionThreshold" },
+      "contextPolicy": { "path": "/vm/contextPolicy" },
+      "compactions": { "path": "/vm/compactions" },
+      "contextMaintenance": { "path": "/vm/contextMaintenance" },
+      "contextSavings": { "path": "/vm/contextSavings" }
     },
     {
       "id": "transcript",

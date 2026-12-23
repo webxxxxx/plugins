@@ -126,6 +126,20 @@ const catalog = defineCatalog({
       platforms: ["web"],
       implementation: { web: "ImageViewer" },
     },
+    ContextUsage: {
+      props: {
+        usage: { type: "json" },
+        contextTokens: { type: "number" },
+        contextWindow: { type: "number" },
+        compactionThreshold: { type: "number" },
+        contextPolicy: { type: "json" },
+        compactions: { type: "json" },
+        contextMaintenance: { type: "json" },
+        contextSavings: { type: "json" },
+      },
+      platforms: ["web"],
+      implementation: { web: "ContextUsage" },
+    },
     SettingsPanel: {
       props: {
         open: { type: "boolean" },
@@ -175,6 +189,7 @@ const inputs = {
   "component-AgentTabs": "plugins/agent/webxui/client/AgentTabs.svelte",
   "component-QueuedPrompts": "plugins/agent/webxui/client/QueuedPrompts.svelte",
   "component-ImageViewer": "plugins/agent/webxui/client/ImageViewer.svelte",
+  "component-ContextUsage": "plugins/agent/webxui/client/ContextUsage.svelte",
 };
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
@@ -278,6 +293,7 @@ const buildManifest = {
       AgentTabs: moduleOf("component-AgentTabs"),
       QueuedPrompts: moduleOf("component-QueuedPrompts"),
       ImageViewer: moduleOf("component-ImageViewer"),
+      ContextUsage: moduleOf("component-ContextUsage"),
     },
   },
   pages: { chat: { document: documentRelative } },

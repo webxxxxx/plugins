@@ -199,6 +199,36 @@
           "imagePreview": {
             "type": ["object", "null"]
           },
+          "usage": {
+            "type": ["object", "null"]
+          },
+          "contextTokens": {
+            "type": "number"
+          },
+          "contextWindow": {
+            "type": "number"
+          },
+          "compactionThreshold": {
+            "type": "number"
+          },
+          "contextPolicy": {
+            "type": ["object", "null"]
+          },
+          "compactions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "contextMaintenance": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "contextSavings": {
+            "type": ["object", "null"]
+          },
           "error": {
             "type": "string"
           },
@@ -802,6 +832,17 @@
       "implementations": {
         "web": {
           "module": "plugins/agent/webxui/client/ImageViewer.svelte"
+        }
+      }
+    },
+    "ContextUsage": {
+      "description": "Agent 上下文用量与压缩/维护记录",
+      "platforms": [
+        "web"
+      ],
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/ContextUsage.svelte"
         }
       }
     }

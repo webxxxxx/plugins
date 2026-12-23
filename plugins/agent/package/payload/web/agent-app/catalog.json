@@ -573,6 +573,40 @@
         "web": "ImageViewer"
       }
     },
+    "ContextUsage": {
+      "props": {
+        "usage": {
+          "type": "json"
+        },
+        "contextTokens": {
+          "type": "number"
+        },
+        "contextWindow": {
+          "type": "number"
+        },
+        "compactionThreshold": {
+          "type": "number"
+        },
+        "contextPolicy": {
+          "type": "json"
+        },
+        "compactions": {
+          "type": "json"
+        },
+        "contextMaintenance": {
+          "type": "json"
+        },
+        "contextSavings": {
+          "type": "json"
+        }
+      },
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "ContextUsage"
+      }
+    },
     "SettingsPanel": {
       "props": {
         "open": {
@@ -611,5 +645,5 @@
       }
     }
   },
-  "hash": "a6440c2b"
+  "hash": "f28cdac6"
 }

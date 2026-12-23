@@ -129,6 +129,14 @@ export async function createChatController(context) {
   let queuedPrompts = [];
   let queueSeq = 0;
   let imagePreview = null;
+  let usage = null;
+  let contextTokens = 0;
+  let contextWindow = 0;
+  let compactionThreshold = 0;
+  let contextPolicy = null;
+  let compactions = [];
+  let contextMaintenance = [];
+  let contextSavings = null;
   let error = "";
   let pendingApprovals = [];
   let settingsOpen = false;
@@ -172,6 +180,14 @@ export async function createChatController(context) {
       })),
     );
     write("/imagePreview", imagePreview);
+    write("/usage", usage);
+    write("/contextTokens", contextTokens);
+    write("/contextWindow", contextWindow);
+    write("/compactionThreshold", compactionThreshold);
+    write("/contextPolicy", contextPolicy);
+    write("/compactions", compactions);
+    write("/contextMaintenance", contextMaintenance);
+    write("/contextSavings", contextSavings);
     write("/sessions", sessions);
     write("/projects", projects);
     write("/running", running);
@@ -286,6 +302,20 @@ export async function createChatController(context) {
     }
     if (data.history_turns !== null && typeof data.history_turns === "object") {
       historyTurns = Array.isArray(data.history_turns.turns) ? data.history_turns.turns : [];
+    }
+    if (data.usage !== null && typeof data.usage === "object") usage = data.usage;
+    if (data.context_tokens !== undefined) contextTokens = Number(data.context_tokens) || 0;
+    if (data.context_window !== undefined) contextWindow = Number(data.context_window) || 0;
+    if (data.compaction_threshold !== undefined) {
+      compactionThreshold = Number(data.compaction_threshold) || 0;
+    }
+    if (data.context_policy !== null && typeof data.context_policy === "object") {
+      contextPolicy = data.context_policy;
+    }
+    if (Array.isArray(data.compactions)) compactions = data.compactions;
+    if (Array.isArray(data.context_maintenance)) contextMaintenance = data.context_maintenance;
+    if (data.context_savings !== null && typeof data.context_savings === "object") {
+      contextSavings = data.context_savings;
     }
     if (running) {
       streamingId = messages.at(-1)?.role === "assistant" ? messages.at(-1).id : streamingId;
@@ -466,7 +496,26 @@ export async function createChatController(context) {
         fail(textOf(inner.message || inner.error) || "运行失败");
         return;
       }
-      if (inner.type === "usage" || inner.type === "model_done") return;
+      if (inner.type === "model_done") return;
+      if (inner.type === "usage") {
+        if (inner.session_usage !== null && typeof inner.session_usage === "object") {
+          usage = inner.session_usage;
+          publish();
+        }
+        return;
+      }
+      if (inner.type === "compaction") {
+        compactions = [...compactions, inner];
+        if (typeof inner.tokens_after === "number") contextTokens = inner.tokens_after;
+        publish();
+        return;
+      }
+      if (inner.type === "context_maintenance") {
+        contextMaintenance = [...contextMaintenance, inner].slice(-50);
+        if (typeof inner.tokens_after === "number") contextTokens = inner.tokens_after;
+        publish();
+        return;
+      }
       return;
     }
     if (event.type === "approval_request") {

@@ -844,6 +844,81 @@ test("消息附件：按用户轮次映射附件并打开图片预览", async ()
   await controller.dispose();
 });
 
+test("上下文用量：state 字段与 usage/压缩/维护事件更新", async () => {
+  const state = {
+    ...initialState,
+    context_tokens: 1200,
+    context_window: 4000,
+    compaction_threshold: 3200,
+    context_policy: { keep_recent_messages: 8, keep_recent_tokens: 1000, overflow_retries: 2 },
+    usage: {
+      input_tokens: 100,
+      output_tokens: 20,
+      total_tokens: 120,
+      cache_hit_tokens: 40,
+      cache_miss_tokens: 60,
+    },
+    compactions: [{ turn_id: "1", content: "历史摘要" }],
+    context_maintenance: [
+      { kind: "tool_result_pruned", detail: "裁剪工具结果", tokens_before: 100, tokens_after: 40 },
+    ],
+    context_savings: { events: 1, saved_tokens: 60, saved_chars: 120 },
+  };
+  const effects = createEffects(state);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  assert.equal(viewModel.values.contextTokens, 1200);
+  assert.equal(viewModel.values.contextWindow, 4000);
+  assert.equal(viewModel.values.compactionThreshold, 3200);
+  assert.equal(viewModel.values.usage.cache_hit_tokens, 40);
+  assert.equal(viewModel.values.compactions.length, 1);
+  assert.equal(viewModel.values.contextMaintenance[0].kind, "tool_result_pruned");
+  assert.equal(viewModel.values.contextSavings.events, 1);
+  effects.emit({
+    type: "agent_event",
+    session_id: "s1",
+    event: {
+      type: "usage",
+      session_usage: {
+        input_tokens: 200,
+        output_tokens: 30,
+        total_tokens: 230,
+        cache_hit_tokens: 80,
+        cache_miss_tokens: 120,
+      },
+    },
+  });
+  assert.equal(viewModel.values.usage.total_tokens, 230);
+  effects.emit({
+    type: "agent_event",
+    session_id: "s1",
+    event: { type: "compaction", turn_id: "2", tokens_after: 900, content: "新的摘要" },
+  });
+  assert.equal(viewModel.values.compactions.length, 2);
+  assert.equal(viewModel.values.contextTokens, 900);
+  effects.emit({
+    type: "agent_event",
+    session_id: "s1",
+    event: {
+      type: "context_maintenance",
+      kind: "summary_degraded",
+      detail: "摘要重试耗尽",
+      tokens_after: 700,
+    },
+  });
+  assert.equal(viewModel.values.contextMaintenance.length, 2);
+  assert.equal(viewModel.values.contextMaintenance[1].detail, "摘要重试耗尽");
+  assert.equal(viewModel.values.contextTokens, 700);
+  await controller.dispose();
+});
+
 test("pluginUI transport：request 解析 structuredContent/text，subscribe 映射 SSE 并释放", async () => {
   const calls = [];
   let subscribed = null;
