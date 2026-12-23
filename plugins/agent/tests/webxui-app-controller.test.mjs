@@ -716,6 +716,74 @@ test("子会话标签与历史轮次：切换/关闭标签、子会话只读、�
   await controller.dispose();
 });
 
+test("跨轮队列：运行中排队、编辑/移除、插话与 turn_done 后自动发送", async () => {
+  const effects = createEffects(initialState);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  await controller.handle("send", { text: "第一轮" });
+  assert.equal(viewModel.values.running, true);
+  const queued = await controller.handle("send", {
+    text: "第二轮",
+    attachments: [{ id: "a1", name: "a.txt", size: 1, type: "text/plain", dataBase64: "YQ==" }],
+  });
+  assert.equal(queued.accepted, true);
+  assert.equal(queued.queued, true);
+  assert.deepEqual(viewModel.values.queuedPrompts[0], {
+    id: viewModel.values.queuedPrompts[0].id,
+    text: "第二轮",
+    attachmentCount: 1,
+  });
+  const firstId = viewModel.values.queuedPrompts[0].id;
+  await controller.handle("queueEdit", { id: firstId, text: "第二轮改" });
+  assert.equal(viewModel.values.queuedPrompts[0].text, "第二轮改");
+  await controller.handle("send", { text: "第三轮" });
+  const secondId = viewModel.values.queuedPrompts[1].id;
+  const rejected = await controller.handle("queueSteer", { id: firstId });
+  assert.equal(rejected.accepted, false);
+  assert.equal(viewModel.values.queuedPrompts.length, 2);
+  const steered = await controller.handle("queueSteer", { id: secondId });
+  assert.equal(steered.accepted, true);
+  assert.ok(
+    effects.calls.some(
+      (call) =>
+        call.capability === "chat" &&
+        call.input.prompt === "第三轮" &&
+        call.input.steer === true,
+    ),
+  );
+  assert.equal(viewModel.values.queuedPrompts.length, 1);
+  await controller.handle("send", { text: "第四轮" });
+  const thirdId = viewModel.values.queuedPrompts[1].id;
+  await controller.handle("queueRemove", { id: thirdId });
+  assert.equal(viewModel.values.queuedPrompts.length, 1);
+
+  effects.emit({
+    type: "turn_done",
+    session_id: "s1",
+    messages: initialState.messages,
+    messages_offset: 0,
+    user_turns_before: 0,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(viewModel.values.queuedPrompts.length, 0);
+  assert.ok(
+    effects.calls.some(
+      (call) =>
+        call.capability === "chat" &&
+        call.input.prompt === "第二轮改" &&
+        Array.isArray(call.input.attachments),
+    ),
+  );
+  await controller.dispose();
+});
+
 test("pluginUI transport：request 解析 structuredContent/text，subscribe 映射 SSE 并释放", async () => {
   const calls = [];
   let subscribed = null;

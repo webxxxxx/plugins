@@ -20,7 +20,7 @@
       "id": "main",
       "component": "Column",
       "gap": 12,
-      "children": ["header", "tabs", "transcript", "approvals", "toolbar", "composer", "settings"]
+      "children": ["header", "tabs", "transcript", "approvals", "toolbar", "queued", "composer", "settings"]
     },
     {
       "id": "header",
@@ -62,11 +62,17 @@
       "disabled": { "path": "/vm/tabReadOnly" }
     },
     {
+      "id": "queued",
+      "component": "QueuedPrompts",
+      "prompts": { "path": "/vm/queuedPrompts" }
+    },
+    {
       "id": "composer",
       "component": "Composer",
       "placeholder": "输入消息…",
       "running": { "path": "/vm/running" },
       "disabled": { "path": "/vm/tabReadOnly" },
+      "allowQueue": true,
       "ariaLabel": "消息输入"
     },
     {

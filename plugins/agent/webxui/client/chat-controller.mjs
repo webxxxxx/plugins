@@ -96,6 +96,8 @@ export async function createChatController(context) {
   let childTabs = [];
   let activeTab = "main";
   let childMessages = {};
+  let queuedPrompts = [];
+  let queueSeq = 0;
   let error = "";
   let pendingApprovals = [];
   let settingsOpen = false;
@@ -130,6 +132,14 @@ export async function createChatController(context) {
     write("/subagentChildren", subagentChildren);
     write("/subagentPending", subagentPending);
     write("/historyTurns", historyTurns);
+    write(
+      "/queuedPrompts",
+      queuedPrompts.map((item) => ({
+        id: item.id,
+        text: item.text,
+        attachmentCount: item.attachments.length,
+      })),
+    );
     write("/sessions", sessions);
     write("/projects", projects);
     write("/running", running);
@@ -312,6 +322,14 @@ export async function createChatController(context) {
     streamingText = "";
   }
 
+  function drainQueue() {
+    if (disposed || running || queuedPrompts.length === 0) return;
+    const [next, ...rest] = queuedPrompts;
+    queuedPrompts = rest;
+    publish();
+    void send({ text: next.text, attachments: next.attachments }, { fromQueue: true });
+  }
+
   function handleEvent(event) {
     if (disposed || event === null || typeof event !== "object") return;
     if (event.type === "transport_reset") {
@@ -360,6 +378,7 @@ export async function createChatController(context) {
       streamingText = "";
       publish();
       void refresh().catch(reportError);
+      drainQueue();
       return;
     }
     if (event.type === "agent_event") {
@@ -403,6 +422,7 @@ export async function createChatController(context) {
         streamingText = "";
         publish();
         void refresh().catch(reportError);
+        drainQueue();
         return;
       }
       if (inner.type === "error" || inner.type === "model_error") {
@@ -431,12 +451,25 @@ export async function createChatController(context) {
     }
   }
 
-  async function send(payload) {
-    if (activeTab !== "main") return { accepted: false, reason: "tab-readonly" };
-    if (running) return { accepted: false, reason: "running" };
-    refreshVersion += 1;
+  async function send(payload, options = {}) {
+    if (activeTab !== "main" && options.fromQueue !== true) {
+      return { accepted: false, reason: "tab-readonly" };
+    }
     const text = textOf(payload?.text);
-    const attachments = normalizeAttachments(payload.attachments);
+    const rawAttachments = Array.isArray(payload?.attachments) ? payload.attachments : [];
+    if (running) {
+      if (text.trim() === "" && rawAttachments.length === 0) {
+        return { accepted: false, reason: "empty" };
+      }
+      queuedPrompts = [
+        ...queuedPrompts,
+        { id: `queue-${++queueSeq}`, text, attachments: rawAttachments },
+      ];
+      publish();
+      return { accepted: true, queued: true };
+    }
+    refreshVersion += 1;
+    const attachments = normalizeAttachments(payload?.attachments);
     if (text.trim() === "" && attachments.length === 0) return { accepted: false, reason: "empty" };
     running = true;
     error = "";
@@ -570,6 +603,52 @@ export async function createChatController(context) {
       if (intent === "state.refresh" || intent === "stateRefresh") {
         await refresh();
         return { accepted: true };
+      }
+      if (intent === "queue.remove" || intent === "queueRemove") {
+        const id = textOf(payload?.id);
+        if (id === "") return { accepted: false, error: fail("缺少排队消息 id") };
+        queuedPrompts = queuedPrompts.filter((item) => item.id !== id);
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "queue.edit" || intent === "queueEdit") {
+        const id = textOf(payload?.id);
+        const text = textOf(payload?.text).trim();
+        const existing = queuedPrompts.find((item) => item.id === id);
+        if (existing === undefined) return { accepted: false, error: fail("排队消息不存在") };
+        if (text === "" && existing.attachments.length === 0) {
+          return { accepted: false, error: fail("消息内容不能为空") };
+        }
+        queuedPrompts = queuedPrompts.map((item) =>
+          item.id === id ? { ...item, text } : item,
+        );
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "queue.steer" || intent === "queueSteer") {
+        const id = textOf(payload?.id);
+        const item = queuedPrompts.find((entry) => entry.id === id);
+        if (item === undefined) return { accepted: false, error: fail("排队消息不存在") };
+        if (item.attachments.length > 0) {
+          return {
+            accepted: false,
+            error: fail("运行中插话暂不支持附件，请等待当前回合结束或先停止"),
+          };
+        }
+        queuedPrompts = queuedPrompts.filter((entry) => entry.id !== id);
+        publish();
+        if (!running) {
+          return send({ text: item.text, attachments: [] }, { fromQueue: true });
+        }
+        try {
+          await invoke("chat", { prompt: item.text, attachments: [], steer: true });
+          appendLocalMessage("user", item.text);
+          return { accepted: true };
+        } catch (cause) {
+          queuedPrompts = [item, ...queuedPrompts];
+          publish();
+          return { accepted: false, error: fail(cause) };
+        }
       }
       if (intent === "subagent.open" || intent === "subagentOpen") {
         const id = textOf(payload?.id);

@@ -78,7 +78,10 @@
         "presetActivate",
         "subagentOpen",
         "subagentClose",
-        "tabSelect"
+        "tabSelect",
+        "queueRemove",
+        "queueEdit",
+        "queueSteer"
       ]
     }
   ],
@@ -180,6 +183,12 @@
             }
           },
           "subagentPending": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "queuedPrompts": {
             "type": "array",
             "items": {
               "type": "object"
@@ -620,6 +629,34 @@
               "tab": { "type": "string" }
             }
           }
+        },
+        "queueRemove": {
+          "description": "移除排队消息",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" }
+            }
+          }
+        },
+        "queueEdit": {
+          "description": "编辑排队消息",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "text": { "type": "string" }
+            }
+          }
+        },
+        "queueSteer": {
+          "description": "把排队消息插话到当前回合",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" }
+            }
+          }
         }
       },
       "resources": {
@@ -722,6 +759,17 @@
       "implementations": {
         "web": {
           "module": "plugins/agent/webxui/client/AgentTabs.svelte"
+        }
+      }
+    },
+    "QueuedPrompts": {
+      "description": "Agent 待发送消息队列",
+      "platforms": [
+        "web"
+      ],
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/QueuedPrompts.svelte"
         }
       }
     }

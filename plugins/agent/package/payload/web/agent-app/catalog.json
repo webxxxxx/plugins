@@ -374,6 +374,10 @@
         },
         "maxAttachmentSize": {
           "type": "number"
+        },
+        "allowQueue": {
+          "type": "boolean",
+          "description": "运行中允许继续提交（由 controller 排队/插话）"
         }
       },
       "events": [
@@ -534,6 +538,24 @@
         "web": "AgentTabs"
       }
     },
+    "QueuedPrompts": {
+      "props": {
+        "prompts": {
+          "type": "json"
+        }
+      },
+      "events": [
+        "queueRemove",
+        "queueEdit",
+        "queueSteer"
+      ],
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "QueuedPrompts"
+      }
+    },
     "SettingsPanel": {
       "props": {
         "open": {
@@ -572,5 +594,5 @@
       }
     }
   },
-  "hash": "1b627947"
+  "hash": "0a4abbbe"
 }

@@ -44,6 +44,7 @@
     attachments = [],
     accept = "",
     maxAttachmentSize = 0,
+    allowQueue = false,
     actions = {},
   }: {
     value?: string;
@@ -57,6 +58,7 @@
     attachments?: unknown;
     accept?: string;
     maxAttachmentSize?: number;
+    allowQueue?: boolean;
     actions?: ComposerActions;
   } = $props();
 
@@ -147,7 +149,7 @@
   }
 
   function submit(): void {
-    if (disabled || readonly || running) return;
+    if (disabled || readonly || (running && !allowQueue)) return;
     if (staged.some((item) => item.status === "reading")) return;
     if (draft.trim() === "" && staged.length === 0) return;
     const ready = staged
@@ -217,7 +219,7 @@
     }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (!running) submit();
+      if (!running || allowQueue) submit();
       return;
     }
     if (event.key === "Escape" && running) {
@@ -308,13 +310,14 @@
     if (!disabled && !readonly) fileInput?.click();
   }
 
-  const canSend = $derived(
+  const hasSendable = $derived(
     !disabled &&
       !readonly &&
-      !running &&
       !staged.some((item) => item.status === "reading") &&
       (draft.trim() !== "" || staged.length > 0),
   );
+  const canSend = $derived(hasSendable && !running);
+  const canQueue = $derived(hasSendable && running && allowQueue);
 </script>
 
 <div
@@ -395,12 +398,19 @@
     ></textarea>
     {#if running}
       <button type="button" class="wx-composer-stop" onclick={() => actions.stop?.({})} disabled={disabled} aria-label="停止生成">停止</button>
-    {:else}
-      <button type="button" class="wx-composer-send" onclick={submit} disabled={!canSend} aria-label="发送消息">发送</button>
+    {/if}
+    {#if !running || allowQueue}
+      <button
+        type="button"
+        class="wx-composer-send"
+        onclick={submit}
+        disabled={running ? !canQueue : !canSend}
+        aria-label={running ? "加入队列" : "发送消息"}
+      >{running ? "排队" : "发送"}</button>
     {/if}
   </div>
   {#if running}
-    <div class="wx-composer-status" role="status">正在运行，可按 Esc 停止</div>
+    <div class="wx-composer-status" role="status">{allowQueue ? "正在运行，输入会进入待发送队列" : "正在运行，可按 Esc 停止"}</div>
   {/if}
 </div>
 

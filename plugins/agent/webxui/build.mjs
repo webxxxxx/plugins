@@ -114,6 +114,12 @@ const catalog = defineCatalog({
       platforms: ["web"],
       implementation: { web: "AgentTabs" },
     },
+    QueuedPrompts: {
+      props: { prompts: { type: "json" } },
+      events: ["queueRemove", "queueEdit", "queueSteer"],
+      platforms: ["web"],
+      implementation: { web: "QueuedPrompts" },
+    },
     SettingsPanel: {
       props: {
         open: { type: "boolean" },
@@ -161,6 +167,7 @@ const inputs = {
   "component-SettingsPanel": "plugins/agent/webxui/client/SettingsPanel.svelte",
   "component-ComposerToolbar": "plugins/agent/webxui/client/ComposerToolbar.svelte",
   "component-AgentTabs": "plugins/agent/webxui/client/AgentTabs.svelte",
+  "component-QueuedPrompts": "plugins/agent/webxui/client/QueuedPrompts.svelte",
 };
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
@@ -262,6 +269,7 @@ const buildManifest = {
       SettingsPanel: moduleOf("component-SettingsPanel"),
       ComposerToolbar: moduleOf("component-ComposerToolbar"),
       AgentTabs: moduleOf("component-AgentTabs"),
+      QueuedPrompts: moduleOf("component-QueuedPrompts"),
     },
   },
   pages: { chat: { document: documentRelative } },
