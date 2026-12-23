@@ -69,7 +69,7 @@
 - 工具选择评测与指标：agent-core 新增 `tool_call_completed` 事件（仅工具名、成功、结果类别与耗时，不含参数），Agent 汇总 `status.tool_metrics`（total/success/failed/unknown/disabled/denied/invalid_arguments/scope_denied/cancelled/total_duration_ms 与最近 20 条脱敏轨迹）并写日志；场景评测命令：`cd plugins/agent/core && cargo test --test tool_selection_eval`（列出 webxui 页面、flow 查询与运行提交、读取日志、读写插件配置、查询 turso、web 工具替代关系、禁用生命周期）。
 - thinking 模式推理内容：assistant 消息的 `reasoning_content`（包括空字符串）会翻译进 `Message.reasoning`、JSONL 持久化和模型请求，下一轮及 `/compact` 摘要请求原样回传；旧 transcript 缺失该字段时在收到 DeepSeek thinking 模式特定 400 后自动补空字符串重试一次。`/retry` 原地重试上一回合失败/中断的模型步骤：不新增 user 消息、不重复用户气泡，前端清掉错误并刷新当前回合；同一过程组内的思考/工具会继续追加，不再凭空拆成两条“思考过程”。
 - 隐藏系统上下文：Core 在模型请求前注入系统提示、运行时上下文（工作区路径、访问模式、预设/审批/Web 工具与工具组/常驻宿主工具信息）和工作区规则（`AGENTS.md` / `GLAD.md`）；内置提示包含工具/审批/模式约束，可用技能目录统一由 `Skill` 工具描述提供（只列模型可调用技能，仅允许用户手动调用的技能不进入模型上下文）；这些消息不写入会话 JSONL，也不显示为聊天记录，压缩/恢复后保持稳定且不重复。
-- 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。
+- 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。`session-index.json` 只保留当前会话目录中存在的会话索引，启动时清理已删除会话的残留条目与旧版本索引，保存时也按会话目录过滤；搜索文本仍按每会话 64KiB 上限截断。
 - UI 页面是 `package/payload/web/index.html` 手写的原生 HTML 骨架，直接加载 `agent.css` 与 `agent.js`，不依赖 WebXUI 或其他页面生成流程；运行期通过 `data-agent-id` 钩子定位首页节点。`agent.js` / `agent.css` / `agent-markdown.js` / `agent-content*.js` 负责交互与渲染（流式 SSE、审批、Markdown、内容增强、会话管理）。
 
 ## 能力

@@ -4693,6 +4693,69 @@
     }
 
     #[test]
+    fn session_index_prune_keeps_only_existing_current_entries() {
+        let mut entries: HashMap<String, SessionIndexEntry> = HashMap::new();
+        entries.insert(
+            "session-a".into(),
+            SessionIndexEntry {
+                index_version: SESSION_INDEX_VERSION,
+                ..Default::default()
+            },
+        );
+        entries.insert(
+            "session-b".into(),
+            SessionIndexEntry {
+                index_version: SESSION_INDEX_VERSION,
+                ..Default::default()
+            },
+        );
+        entries.insert(
+            "session-c".into(),
+            SessionIndexEntry {
+                index_version: SESSION_INDEX_VERSION.saturating_sub(1),
+                ..Default::default()
+            },
+        );
+        let existing = std::collections::HashSet::from([
+            "session-a".to_string(),
+            "session-c".to_string(),
+        ]);
+        assert!(prune_session_index_entries(&mut entries, &existing));
+        assert!(entries.contains_key("session-a"));
+        assert!(!entries.contains_key("session-b"));
+        assert!(!entries.contains_key("session-c"));
+        assert!(!prune_session_index_entries(&mut entries, &existing));
+    }
+
+    #[test]
+    fn session_index_prunes_stale_and_old_entries_on_startup() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let mut entries: HashMap<String, SessionIndexEntry> = HashMap::new();
+        entries.insert(
+            "session-stale".into(),
+            SessionIndexEntry {
+                index_version: SESSION_INDEX_VERSION,
+                search_text: "a".repeat(1024),
+                ..Default::default()
+            },
+        );
+        entries.insert(
+            "session-old".into(),
+            SessionIndexEntry {
+                index_version: SESSION_INDEX_VERSION.saturating_sub(1),
+                ..Default::default()
+            },
+        );
+        write_session_index_file(temp.path(), &entries);
+        let plugin = AgentPlugin::new(Config::default(), temp.path(), None).expect("plugin");
+        drop(plugin);
+        let text = std::fs::read_to_string(session_index_path(temp.path())).expect("index");
+        let parsed: HashMap<String, SessionIndexEntry> =
+            serde_json::from_str(&text).expect("parse");
+        assert!(parsed.is_empty());
+    }
+
+    #[test]
     fn manifest_capabilities_match_plugin_capabilities() {
         let manifest: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
