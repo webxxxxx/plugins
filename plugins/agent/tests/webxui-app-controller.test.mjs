@@ -812,7 +812,14 @@ test("消息附件：按用户轮次映射附件并打开图片预览", async ()
     ...initialState,
     messages: [
       { role: "user", content: "看图" },
-      { role: "assistant", content: "已查看" },
+      {
+        role: "assistant",
+        content: "已查看",
+        tool_calls: [
+          { name: "write_file", arguments: '{"path":"src/a.txt","content":"x"}' },
+          { name: "edit_file", arguments: '{"path":"src/a.txt"}' },
+        ],
+      },
     ],
     messages_offset: 0,
     user_turns_before: 0,
@@ -859,6 +866,9 @@ test("消息附件：按用户轮次映射附件并打开图片预览", async ()
   });
   assert.equal(viewModel.values.messages[0].attachments[0].name, "pic.png");
   assert.equal(viewModel.values.messages[1].attachments, undefined);
+  assert.deepEqual(viewModel.values.messages[1].producedFiles, [
+    { name: "a.txt", path: "src/a.txt" },
+  ]);
   assert.equal(viewModel.values.filePreview, null);
   await controller.handle("attachmentOpen", {
     name: "pic.png",

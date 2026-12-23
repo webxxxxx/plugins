@@ -25,6 +25,7 @@
 - `client/BackgroundTasks.svelte` + controller：后台任务列表、运行中/已结束命令、查看输出、停止/移除/清空，并展示主会话/子会话运行任务；经 `jobs_*` / `background_tasks_clear` capability。
 - 长会话分页：Transcript 支持 `hasMore`/`loadingMore` 与“加载更早消息”入口（滚动到顶部或点击触发），controller 经 `session_view` 前置更早消息并保持滚动位置。
 - 移动端布局：根 Row 使用 `responsive: "stack"`，窄屏侧栏改为顶部可滚动区域、头部换行、设置面板纵向排布，页面无横向溢出。
+- 产出文件链接：controller 从助手 `write_file`/`edit_file` 工具调用提取本轮改动文件，Transcript 展示产出文件按钮并通过既有 `attachmentOpen`/文件预览流程打开。
 - `client/theme.mjs` + `agent-app.css` + `build.mjs`：主题初始化（读取系统偏好或 localStorage）、头部亮/暗切换、WebXUI tokens CSS 链接注入（host CSS 随 index.html 加载）。
 - `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。
 - `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（11 项）。
@@ -35,5 +36,5 @@
 - `sync-conversation-kit.mjs`：从 `WEBXUI_ROOT/src/kit/conversation` 同步 vendored 快照；`node plugins/agent/webxui/sync-conversation-kit.mjs --check` 作为一致性门。
 
 未迁移功能清单（后续票 [#110](https://github.com/webxxxxx/plugins/issues/110)）：
-- 运行过程增强剩余（扩展面板与产出文件链接；子会话、上下文用量/压缩维护、推理/工具折叠、文件预览/下载/定位与后台任务已迁移）；
+- 扩展面板（外部 `panel` 类型扩展在 WebXUI App 中的挂载位置）与旧扩展运行时桥接（content/interactive 扩展）；旧 UI 残留模块清理。
 - 旧扩展运行时（agent-content/markdown/panel/settings 扩展）与新 App 组件的桥接；旧 UI 残留模块清理。

@@ -17,7 +17,7 @@ function textOf(value) {
 
 function messageParts(message) {
   if (message === null || typeof message !== "object") {
-    return { content: textOf(message), reasoning: "", toolCalls: [] };
+    return { content: textOf(message), reasoning: "", toolCalls: [], producedFiles: [] };
   }
   const content =
     typeof message.content === "string"
@@ -44,7 +44,20 @@ function messageParts(message) {
         ];
       })
     : [];
-  return { content, reasoning, toolCalls };
+  const producedFiles = [];
+  for (const call of toolCalls) {
+    if (call.name !== "write_file" && call.name !== "edit_file") continue;
+    try {
+      const args = JSON.parse(call.arguments);
+      const path = typeof args?.path === "string" ? args.path.trim() : "";
+      if (path === "" || producedFiles.some((item) => item.path === path)) continue;
+      const parts = path.replaceAll("\\", "/").split("/");
+      producedFiles.push({ name: parts.at(-1) || path, path });
+    } catch {
+      // 工具参数不是合法 JSON 时无法提取产出文件，保留工具调用展示即可。
+    }
+  }
+  return { content, reasoning, toolCalls, producedFiles };
 }
 
 function transcriptAttachments(value) {
@@ -88,6 +101,7 @@ function toTranscriptMessages(messages, offset = 0, userTurnsBefore = 0, userAtt
       ...(turn > 0 ? { turn } : {}),
       ...(parts.reasoning === "" ? {} : { reasoning: parts.reasoning }),
       ...(parts.toolCalls.length === 0 ? {} : { toolCalls: parts.toolCalls }),
+      ...(parts.producedFiles.length === 0 ? {} : { producedFiles: parts.producedFiles }),
       ...(attachments.length > 0 ? { attachments } : {}),
     };
   });

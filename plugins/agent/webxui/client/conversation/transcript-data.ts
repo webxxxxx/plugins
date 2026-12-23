@@ -3,6 +3,11 @@ export interface TranscriptToolCallView {
   readonly arguments: string;
 }
 
+export interface TranscriptFileView {
+  readonly name: string;
+  readonly path: string;
+}
+
 export interface TranscriptAttachmentView {
   readonly name: string;
   readonly path: string;
@@ -19,6 +24,7 @@ export interface TranscriptMessageView {
   readonly turn?: number;
   readonly reasoning?: string;
   readonly toolCalls?: readonly TranscriptToolCallView[];
+  readonly producedFiles?: readonly TranscriptFileView[];
   readonly attachments?: readonly TranscriptAttachmentView[];
 }
 
@@ -32,6 +38,7 @@ export interface TranscriptMessageInput {
   readonly reasoning?: unknown;
   readonly toolCalls?: unknown;
   readonly tool_calls?: unknown;
+  readonly producedFiles?: unknown;
   readonly attachments?: unknown;
 }
 
@@ -86,6 +93,15 @@ export function normalizeTranscriptMessages(
         },
       ];
     });
+    const producedFiles = Array.isArray(message.producedFiles)
+      ? message.producedFiles.flatMap((raw) => {
+          if (raw === null || typeof raw !== "object") return [];
+          const item = raw as Record<string, unknown>;
+          const path = text(item.path);
+          if (path === "") return [];
+          return [{ name: text(item.name) || path, path }];
+        })
+      : [];
     const attachments = Array.isArray(message.attachments)
       ? message.attachments.flatMap((raw) => {
           if (raw === null || typeof raw !== "object") return [];
@@ -111,6 +127,7 @@ export function normalizeTranscriptMessages(
       ...(Number.isFinite(turnValue) && turnValue >= 1 ? { turn: Math.floor(turnValue) } : {}),
       ...(reasoning === "" ? {} : { reasoning }),
       ...(toolCalls.length === 0 ? {} : { toolCalls }),
+      ...(producedFiles.length === 0 ? {} : { producedFiles }),
       ...(attachments.length > 0 ? { attachments } : {}),
     };
   });
