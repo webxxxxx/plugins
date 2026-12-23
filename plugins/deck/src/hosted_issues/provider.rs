@@ -117,6 +117,7 @@ impl HttpIssuesApi {
         page: usize,
         per_page: usize,
         open_only: bool,
+        label: Option<&str>,
     ) -> Result<RemoteIssuePage, String> {
         if page == 0 {
             return Err("page 必须是正整数".to_string());
@@ -139,6 +140,9 @@ impl HttpIssuesApi {
             Provider::GitLab => vec![("state", state.into()), ("scope", "all".into())],
             Provider::Gitee => vec![("state", state.into())],
         };
+        if let Some(label) = label {
+            query.push(("labels", label.to_string()));
+        }
         if self.provider == Provider::GitLab {
             // GitLab 的 issue 列表按更新时间排序；保持稳定即可。
             query.push(("order_by", "updated_at".into()));
@@ -565,7 +569,7 @@ impl HttpIssuesApi {
 
 impl IssuesApi for HttpIssuesApi {
     fn list_issues_page(&self, page: usize, per_page: usize) -> Result<RemoteIssuePage, String> {
-        self.list_issue_page(page, per_page, false)
+        self.list_issue_page(page, per_page, false, None)
     }
 
     fn list_open_issues_page(
@@ -573,7 +577,16 @@ impl IssuesApi for HttpIssuesApi {
         page: usize,
         per_page: usize,
     ) -> Result<RemoteIssuePage, String> {
-        self.list_issue_page(page, per_page, true)
+        self.list_issue_page(page, per_page, true, None)
+    }
+
+    fn list_labeled_issues_page(
+        &self,
+        label: &str,
+        page: usize,
+        per_page: usize,
+    ) -> Result<RemoteIssuePage, String> {
+        self.list_issue_page(page, per_page, false, Some(label))
     }
 
     fn get_issue(&self, key: &str) -> Result<RemoteIssue, String> {
@@ -1051,6 +1064,30 @@ mod tests {
             );
             assert!(requests[0].url.ends_with("per_page=50&page=1"));
         }
+    }
+
+    #[test]
+    fn labeled_issue_pages_send_encoded_label_query() {
+        let shared = Arc::new(FakeTransport::new(vec![json_response(json!([]))]));
+        let api = HttpIssuesApi::new(
+            Provider::GitHub,
+            "o/r".into(),
+            "secret".into(),
+            "https://api.github.com".into(),
+            "https://github.com/o/r".into(),
+            Box::new(shared.clone()),
+        );
+        let page = api
+            .list_labeled_issues_page("wayfinder:map", 1, ISSUE_PAGE_SIZE)
+            .expect("labeled page");
+        assert!(!page.has_more);
+        let requests = shared.requests();
+        assert!(
+            requests[0].url.contains("labels=wayfinder%3Amap"),
+            "{}",
+            requests[0].url
+        );
+        assert!(requests[0].url.ends_with("per_page=50&page=1"));
     }
 
     #[test]

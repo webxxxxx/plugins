@@ -93,7 +93,8 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 `github-issues` / `gitlab-issues` / `gitee-issues` 只读写托管平台的 Issues，不浏览仓库文件、不做
 远端 git 操作。列表读取按平台分页，一页 50 条；面板的 `snapshot` 初始只请求第 1 页，滚动到底时
 带 `page` 请求下一页并在本地合并，返回的 `pagination` 为 `{ page, pageSize, hasMore }`。每页
-额外并入同页序的未关闭 issue 并去重，避免旧但未完成的「可接」票被大量已完成票挤到后面。本地
+额外并入同页序的未关闭 issue、`wayfinder:map` 与 `wayfinder:spec` 容器并去重，避免旧但未完成的
+「可接」票或地图/规格被大量已完成票挤到后面，需求列表也能首屏显示。本地
 Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。远端单票详情只取该票及其
 父引用、阻塞项与评论，在办表与写后路线不再依赖完整快照。仓库从配置 `issues_repo` 或当前工作区
 `git remote`（优先 `origin`）推断；访问令牌

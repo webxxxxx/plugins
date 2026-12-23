@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.2.27",
+      "date": "2026-12-24",
+      "changes": [
+        "修复远端需求列表首屏为空：每页额外并入 wayfinder:map 与 wayfinder:spec 标签的容器 issue 并去重，旧地图/规格不再被大量已完成历史挡住。"
+      ]
+    },
+    {
       "version": "0.2.26",
       "date": "2026-12-24",
       "changes": [

@@ -69,6 +69,29 @@ impl IssuesApi for FakeApi {
         fake_page(open, page, per_page)
     }
 
+    fn list_labeled_issues_page(
+        &self,
+        label: &str,
+        page: usize,
+        per_page: usize,
+    ) -> Result<RemoteIssuePage, String> {
+        self.list_calls.fetch_add(1, Ordering::Relaxed);
+        let matched: Vec<RemoteIssue> = self
+            .issues
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|issue| {
+                issue
+                    .labels
+                    .iter()
+                    .any(|item| item.eq_ignore_ascii_case(label))
+            })
+            .cloned()
+            .collect();
+        fake_page(matched, page, per_page)
+    }
+
     fn get_issue(&self, key: &str) -> Result<RemoteIssue, String> {
         self.issues
             .lock()
@@ -350,6 +373,53 @@ fn snapshot_page_prioritizes_open_issues_even_when_all_page_is_closed() {
     assert_eq!(summaries.len(), 53);
     assert_eq!(summaries.iter().filter(|issue| issue.is_open).count(), 3);
     assert!(page.pagination.as_ref().expect("pagination").has_more);
+}
+
+#[test]
+fn snapshot_page_includes_map_containers_behind_long_closed_history() {
+    let mut issues: Vec<RemoteIssue> = (1..=120)
+        .map(|number| {
+            remote(
+                &number.to_string(),
+                &format!("已完成 {number}"),
+                "Effort: alpha\n\n正文\n",
+                &[],
+                false,
+            )
+        })
+        .collect();
+    issues.extend([
+        remote(
+            "201",
+            "旧地图一",
+            "Effort: map-one\nKind: map\n\n## 目的\n\n地图\n",
+            &["wayfinder:map"],
+            false,
+        ),
+        remote(
+            "202",
+            "旧地图二",
+            "Effort: map-two\nKind: map\n\n## 目的\n\n地图\n",
+            &["wayfinder:map"],
+            false,
+        ),
+    ]);
+    let backend = backend(Provider::GitHub, issues);
+    let page = backend.snapshot_page(1).expect("page 1");
+    let maps: Vec<_> = page
+        .efforts
+        .iter()
+        .filter(|effort| effort.map.is_some())
+        .map(|effort| effort.slug.as_str())
+        .collect();
+    assert_eq!(maps, vec!["map-one", "map-two"]);
+    let total_issues: usize = page
+        .efforts
+        .iter()
+        .filter(|effort| effort.slug == "alpha")
+        .map(|effort| effort.issues.len())
+        .sum();
+    assert_eq!(total_issues, 50);
 }
 
 #[test]
