@@ -500,7 +500,7 @@ html[data-theme="dark"] .agent-create-session-button:hover { background: #1d4ed8
 .agent-dialog-confirm:hover { background: #1d4ed8; color: #ffffff; }
 .agent-dialog.danger .agent-dialog-confirm { background: #dc2626; border-color: #dc2626; color: #ffffff; }
 .agent-dialog.danger .agent-dialog-confirm:hover { background: #b91c1c; color: #ffffff; }
-.agent-sidebar-footer { padding: 10px 12px 0 !important; background: transparent !important; align-items: flex-start !important; }
+.agent-sidebar-footer { padding: 10px 12px 0 0 !important; background: transparent !important; align-items: flex-start !important; }
 .agent-settings-entry { width: 34px; height: 34px; border: 1px solid #d9dfe8; background: #ffffff; color: #4b5563; border-radius: 9px; }
 .agent-settings-entry:hover { background: #eef4ff; border-color: #b9cdf3; color: #1d4ed8; }
 .agent-settings-overlay { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(15, 23, 42, .38); }

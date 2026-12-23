@@ -892,14 +892,19 @@ await runCheck(
     const tokenCenter = statsRect ? (statsRect.top + statsRect.bottom) / 2 : NaN;
     const gearCenter = gearRect ? (gearRect.top + gearRect.bottom) / 2 : NaN;
     const versionCenter = versionRect ? (versionRect.top + versionRect.bottom) / 2 : NaN;
+    const gearIconRect = footer?.querySelector('.agent-settings-entry svg')?.getBoundingClientRect();
+    const gearIconInsetLeft = gearIconRect && footerRect ? gearIconRect.left - footerRect.left : NaN;
+    const gearIconInsetBottom = gearIconRect && footerRect ? footerRect.bottom - gearIconRect.bottom : NaN;
     const layoutOk =
       Math.abs(tokenGapTop - tokenGapBottom) <= 1 &&
       Math.abs(tokenCenter - gearCenter) <= 1 &&
       Math.abs(tokenCenter - versionCenter) <= 1 &&
+      Math.abs(gearIconInsetLeft - gearIconInsetBottom) <= 1 &&
+      gearIconInsetLeft <= 12 &&
       tokenGapBottom <= 12;
     body.dataset.tokenlayout = layoutOk
       ? 'true'
-      : JSON.stringify({ tokenGapTop, tokenGapBottom, tokenCenter, gearCenter, versionCenter });
+      : JSON.stringify({ tokenGapTop, tokenGapBottom, tokenCenter, gearCenter, versionCenter, gearIconInsetLeft, gearIconInsetBottom });
     body.dataset.versionright = String(
       Boolean(footerRect && versionRect && gearRect) &&
         versionRect.right >= footerRect.right - 20 &&
