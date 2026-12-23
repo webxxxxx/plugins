@@ -39,17 +39,21 @@ impl AgentPlugin {
 
 
     pub(super) fn save_session_index(&self) {
-        let entries = self
-            .session_index
-            .lock()
-            .expect("session index lock poisoned")
-            .clone();
-        if let Ok(text) = serde_json::to_string_pretty(&entries) {
-            let path = session_index_path(&self.data_dir);
-            if let Err(error) = write_text_atomic(&path, &text) {
-                log_warn!("写入会话索引失败：{error}");
-            }
-        }
+        let existing: HashSet<String> = self
+            .catalog
+            .metas()
+            .into_iter()
+            .map(|meta| meta.id.to_string())
+            .collect();
+        let entries = {
+            let mut index = self
+                .session_index
+                .lock()
+                .expect("session index lock poisoned");
+            prune_session_index_entries(&mut index, &existing);
+            index.clone()
+        };
+        write_session_index_file(&self.data_dir, &entries);
     }
 
 
@@ -285,6 +289,30 @@ pub(super) fn load_session_index(data_dir: &Path) -> HashMap<String, SessionInde
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
+}
+
+/// 删除已不存在的会话条目与旧版本索引；返回是否发生了变化。
+pub(super) fn prune_session_index_entries(
+    entries: &mut HashMap<String, SessionIndexEntry>,
+    existing: &HashSet<String>,
+) -> bool {
+    let before = entries.len();
+    entries.retain(|id, entry| {
+        existing.contains(id) && entry.index_version == SESSION_INDEX_VERSION
+    });
+    entries.len() != before
+}
+
+pub(super) fn write_session_index_file(
+    data_dir: &Path,
+    entries: &HashMap<String, SessionIndexEntry>,
+) {
+    if let Ok(text) = serde_json::to_string_pretty(entries) {
+        let path = session_index_path(data_dir);
+        if let Err(error) = write_text_atomic(&path, &text) {
+            log_warn!("写入会话索引失败：{error}");
+        }
+    }
 }
 
 

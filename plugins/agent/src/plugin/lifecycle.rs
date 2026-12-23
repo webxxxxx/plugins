@@ -76,13 +76,21 @@ impl AgentPlugin {
             .build()
             .map_err(|error| format!("创建 tokio runtime 失败：{error}"))?;
         let session_overrides = load_session_overrides(data_dir);
-        let session_index_map = load_session_index(data_dir);
+        let mut session_index_map = load_session_index(data_dir);
         let catalog = Arc::new(SessionCatalog::load(
             data_dir,
             &projects,
             &session_index_map,
             &store,
         ));
+        let existing_session_ids: HashSet<String> = catalog
+            .metas()
+            .into_iter()
+            .map(|meta| meta.id.to_string())
+            .collect();
+        if prune_session_index_entries(&mut session_index_map, &existing_session_ids) {
+            write_session_index_file(data_dir, &session_index_map);
+        }
         store.set_meta_observer(Arc::new(CatalogObserver::new(Arc::clone(&catalog))));
         let session_index = StdMutex::new(session_index_map);
         let cleanup_store = Arc::clone(&store);
