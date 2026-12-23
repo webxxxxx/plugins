@@ -8235,9 +8235,11 @@ function workspaceFromSessions(sessions, sessionId) {
 }
 
 function extensionWorkspaceForState(data) {
+  if (data.session_workspace) return String(data.session_workspace);
   const sessionWorkspace = workspaceFromSessions(data.sessions, data.session_id);
   if (sessionWorkspace) return sessionWorkspace;
-  const project = (data.projects ?? []).find((item) => item.name === data.project);
+  const projects = Array.isArray(data.projects) ? data.projects : view.projects;
+  const project = (projects ?? []).find((item) => item.name === data.project);
   if (project?.path) return String(project.path);
   return data.workspace ?? '';
 }
@@ -8337,6 +8339,12 @@ function applyState(data) {
   if (Array.isArray(data.sessions)) {
     view.sessions = data.sessions;
     observeSessionStates(view.sessions);
+  } else {
+    const current = view.sessionId == null ? null : String(view.sessionId);
+    view.sessions = view.sessions.map((session) => {
+      const active = current !== null && String(session.id) === current;
+      return session.active === active ? session : { ...session, active };
+    });
   }
   if (Array.isArray(data.projects)) view.projects = data.projects;
   if (data.project !== undefined) view.project = data.project ?? null;

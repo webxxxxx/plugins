@@ -448,6 +448,8 @@ impl AgentPlugin {
             if index_changed {
                 self.save_session_index();
             }
+            let projects = self.project_snapshot();
+            let project_matcher = ProjectMatcher::new(&projects);
             let mut results = Vec::new();
             for meta in metas {
                 if child_ids.contains(&meta.id) {
@@ -500,7 +502,7 @@ impl AgentPlugin {
                     "snippet": snippet,
                     "matched_in": matched_in,
                     "turn": turn,
-                    "project": self.project_for_workspace_name(&meta.workspace),
+                    "project": project_matcher.project_for_workspace(&meta.workspace),
                     "workspace": meta.workspace.display().to_string(),
                     "archived": entry.is_some_and(|entry| entry.archived),
                     "pinned": entry.is_some_and(|entry| entry.pinned),

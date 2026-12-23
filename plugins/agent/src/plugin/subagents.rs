@@ -17,9 +17,9 @@ impl AgentPlugin {
         root_id: SessionId,
         metas: &[SessionMeta],
     ) -> Result<(Vec<Value>, Vec<Value>), String> {
-        let metas: HashMap<SessionId, SessionMeta> = metas
+        let metas: HashMap<SessionId, &SessionMeta> = metas
             .iter()
-            .map(|meta| (meta.id, meta.clone()))
+            .map(|meta| (meta.id, meta))
             .collect();
         let root_loaded = self
             .store
@@ -27,6 +27,10 @@ impl AgentPlugin {
             .await
             .map_err(|error| format!("读取会话失败：{error}"))?
             .ok_or_else(|| format!("会话不存在：{root_id}"))?;
+        let root_workspace = root_loaded.meta.workspace.clone();
+        let in_root_scope = |workspace: &Path| {
+            workspace == root_workspace.as_path() || workspace.starts_with(&root_workspace)
+        };
         let root_messages = root_loaded.messages.as_slice();
         let (direct, pending_refs) = subagent_references(root_messages);
         let parent_calls: HashMap<String, Option<String>> =
@@ -160,20 +164,45 @@ impl AgentPlugin {
                 ));
             }
         }
-        for meta in metas.values() {
+        for meta in metas.values().copied() {
             if meta.id == root_id || seen.contains(&meta.id.to_string()) {
                 continue;
             }
             if meta.root_session_id.is_some() && meta.root_session_id != Some(root_id) {
                 continue;
             }
-            let (entry, _) = self.session_index_entry(meta).await;
-            let prompt = entry.first_user_prompt.clone();
-            if prompt.is_empty() {
+            let is_root_link = meta.root_session_id == Some(root_id);
+            if !is_root_link && parent_calls.is_empty() {
                 continue;
             }
-            let is_root_link = meta.root_session_id == Some(root_id);
-            if !is_root_link && !parent_calls.contains_key(&prompt) {
+            let prompt = if is_root_link {
+                match self.cached_first_user_prompt(meta.id) {
+                    Some(prompt) => prompt,
+                    None => self.session_index_entry(meta).await.0.first_user_prompt,
+                }
+            } else {
+                let cached = self.cached_first_user_prompt(meta.id);
+                if let Some(prompt) = cached.as_ref() {
+                    if !parent_calls.contains_key(prompt) {
+                        continue;
+                    }
+                } else if !in_root_scope(&meta.workspace) {
+                    continue;
+                }
+                if !in_root_scope(&meta.workspace) {
+                    continue;
+                }
+                if let Some(prompt) = cached {
+                    prompt
+                } else {
+                    let (entry, _) = self.session_index_entry(meta).await;
+                    if !parent_calls.contains_key(&entry.first_user_prompt) {
+                        continue;
+                    }
+                    entry.first_user_prompt
+                }
+            };
+            if prompt.is_empty() {
                 continue;
             }
             let name = parent_calls.get(&prompt).cloned().flatten();

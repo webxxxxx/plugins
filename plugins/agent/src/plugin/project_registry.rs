@@ -82,20 +82,41 @@ pub(super) fn find_project_by_path<'a>(
         .find(|project| compare_key(&project.path) == target)
 }
 
-/// 根据会话 workspace 查找所属项目；嵌套项目时取最长匹配根目录。
-pub(super) fn project_for_workspace(projects: &[Project], workspace: &Path) -> Option<String> {
-    let target = compare_key(workspace);
-    let mut best: Option<(&Project, usize)> = None;
-    for project in projects {
-        let root = compare_key(&project.path);
-        if target == root || target.starts_with(&root) {
-            let depth = root.components().count();
-            if best.is_none_or(|(_, best_depth)| depth > best_depth) {
-                best = Some((project, depth));
+/// 预计算项目根路径的比较键；批量匹配会话时避免为每个会话重复规范化全部项目路径。
+pub(super) struct ProjectMatcher<'a> {
+    projects: Vec<(&'a Project, PathBuf, usize)>,
+}
+
+impl<'a> ProjectMatcher<'a> {
+    pub(super) fn new(projects: &'a [Project]) -> Self {
+        let projects = projects
+            .iter()
+            .map(|project| {
+                let root = compare_key(&project.path);
+                let depth = root.components().count();
+                (project, root, depth)
+            })
+            .collect();
+        Self { projects }
+    }
+
+    pub(super) fn project_for_workspace(&self, workspace: &Path) -> Option<String> {
+        let target = compare_key(workspace);
+        let mut best: Option<(&Project, usize)> = None;
+        for (project, root, depth) in &self.projects {
+            if target == *root || target.starts_with(root) {
+                if best.is_none_or(|(_, best_depth)| *depth > best_depth) {
+                    best = Some((project, *depth));
+                }
             }
         }
+        best.map(|(project, _)| project.name.clone())
     }
-    best.map(|(project, _)| project.name.clone())
+}
+
+/// 根据会话 workspace 查找所属项目；嵌套项目时取最长匹配根目录。
+pub(super) fn project_for_workspace(projects: &[Project], workspace: &Path) -> Option<String> {
+    ProjectMatcher::new(projects).project_for_workspace(workspace)
 }
 
 pub(super) fn project_names(projects: &[Project]) -> Vec<String> {
