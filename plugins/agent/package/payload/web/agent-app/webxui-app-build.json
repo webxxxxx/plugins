@@ -92,7 +92,9 @@
           "tabSelect",
           "queueRemove",
           "queueEdit",
-          "queueSteer"
+          "queueSteer",
+          "attachmentOpen",
+          "imagePreviewClose"
         ]
       }
     ],
@@ -210,6 +212,12 @@
               "items": {
                 "type": "object"
               }
+            },
+            "imagePreview": {
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "error": {
               "type": "string"
@@ -846,6 +854,32 @@
                 }
               }
             }
+          },
+          "attachmentOpen": {
+            "description": "打开消息附件预览",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "filePath": {
+                  "type": "string"
+                },
+                "mime": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "imagePreviewClose": {
+            "description": "关闭图片预览"
           }
         },
         "resources": {
@@ -959,6 +993,17 @@
         "implementations": {
           "web": {
             "module": "plugins/agent/webxui/client/QueuedPrompts.svelte"
+          }
+        }
+      },
+      "ImageViewer": {
+        "description": "Agent 图片附件预览",
+        "platforms": [
+          "web"
+        ],
+        "implementations": {
+          "web": {
+            "module": "plugins/agent/webxui/client/ImageViewer.svelte"
           }
         }
       }
@@ -1116,6 +1161,10 @@
         "kind": "request",
         "version": "1.0.0"
       },
+      "file_preview": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
       "agent.events": {
         "kind": "stream",
         "version": "1.0.0"
@@ -1134,13 +1183,13 @@
       "Transcript": {
         "entry": "component-Transcript.js",
         "css": [
-          "assets/component-Transcript-CriPdwrd.css"
+          "assets/component-Transcript-DHpZNMzC.css"
         ]
       },
       "Composer": {
         "entry": "component-Composer.js",
         "css": [
-          "assets/component-Composer-Dr2eq65P.css"
+          "assets/component-Composer-DyjDfZXo.css"
         ]
       },
       "ApprovalList": {
@@ -1183,6 +1232,12 @@
         "entry": "component-QueuedPrompts.js",
         "css": [
           "assets/component-QueuedPrompts-ADTYghgH.css"
+        ]
+      },
+      "ImageViewer": {
+        "entry": "component-ImageViewer.js",
+        "css": [
+          "assets/component-ImageViewer-Dv7zRDdQ.css"
         ]
       }
     }

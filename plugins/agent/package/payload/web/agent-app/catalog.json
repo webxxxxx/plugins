@@ -329,7 +329,8 @@
         "copy",
         "download",
         "retry",
-        "atBottom"
+        "atBottom",
+        "attachmentOpen"
       ],
       "platforms": [
         "web"
@@ -556,6 +557,22 @@
         "web": "QueuedPrompts"
       }
     },
+    "ImageViewer": {
+      "props": {
+        "preview": {
+          "type": "json"
+        }
+      },
+      "events": [
+        "imagePreviewClose"
+      ],
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "ImageViewer"
+      }
+    },
     "SettingsPanel": {
       "props": {
         "open": {
@@ -594,5 +611,5 @@
       }
     }
   },
-  "hash": "0a4abbbe"
+  "hash": "a6440c2b"
 }

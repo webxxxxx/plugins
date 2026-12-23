@@ -784,6 +784,66 @@ test("跨轮队列：运行中排队、编辑/移除、插话与 turn_done 后�
   await controller.dispose();
 });
 
+test("消息附件：按用户轮次映射附件并打开图片预览", async () => {
+  const state = {
+    ...initialState,
+    messages: [
+      { role: "user", content: "看图" },
+      { role: "assistant", content: "已查看" },
+    ],
+    messages_offset: 0,
+    user_turns_before: 0,
+    user_attachments: [
+      [
+        {
+          name: "pic.png",
+          path: "attachments/s1/pic.png",
+          mime: "image/png",
+          kind: "image",
+          size: 10,
+        },
+      ],
+    ],
+  };
+  const effects = createEffects(state, {
+    file_preview: (input) => ({
+      ok: true,
+      kind: "image",
+      name: "pic.png",
+      path: input.path,
+      data_url: "data:image/png;base64,AAAA",
+    }),
+  });
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  assert.equal(viewModel.values.messages[0].attachments[0].name, "pic.png");
+  assert.equal(viewModel.values.messages[1].attachments, undefined);
+  assert.equal(viewModel.values.imagePreview, null);
+  await controller.handle("attachmentOpen", {
+    name: "pic.png",
+    filePath: "attachments/s1/pic.png",
+    mime: "image/png",
+    kind: "image",
+    size: 10,
+  });
+  const previewCall = effects.calls.filter((call) => call.capability === "file_preview").at(-1);
+  assert.equal(previewCall.input.path, "attachments/s1/pic.png");
+  assert.deepEqual(viewModel.values.imagePreview, {
+    name: "pic.png",
+    url: "data:image/png;base64,AAAA",
+  });
+  await controller.handle("imagePreviewClose", {});
+  assert.equal(viewModel.values.imagePreview, null);
+  await controller.dispose();
+});
+
 test("pluginUI transport：request 解析 structuredContent/text，subscribe 映射 SSE 并释放", async () => {
   const calls = [];
   let subscribed = null;

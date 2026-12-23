@@ -1,9 +1,18 @@
+export interface TranscriptAttachmentView {
+  readonly name: string;
+  readonly path: string;
+  readonly mime: string;
+  readonly kind: string;
+  readonly size: number;
+}
+
 export interface TranscriptMessageView {
   readonly id: string;
   readonly role: string;
   readonly content: string;
   readonly status: "complete" | "streaming" | "error";
   readonly turn?: number;
+  readonly attachments?: readonly TranscriptAttachmentView[];
 }
 
 export interface TranscriptMessageInput {
@@ -13,6 +22,7 @@ export interface TranscriptMessageInput {
   readonly text?: unknown;
   readonly status?: unknown;
   readonly turn?: unknown;
+  readonly attachments?: unknown;
 }
 
 export interface LocalStreamState {
@@ -42,12 +52,30 @@ export function normalizeTranscriptMessages(
         ? message.status
         : "complete";
     const turnValue = Number(message.turn);
+    const attachments = Array.isArray(message.attachments)
+      ? message.attachments.flatMap((raw) => {
+          if (raw === null || typeof raw !== "object") return [];
+          const item = raw as Record<string, unknown>;
+          const name = text(item.name);
+          if (name === "") return [];
+          return [
+            {
+              name,
+              path: text(item.path),
+              mime: text(item.mime),
+              kind: text(item.kind),
+              size: Number.isFinite(Number(item.size)) ? Number(item.size) : 0,
+            },
+          ];
+        })
+      : [];
     return {
       id,
       role: text(message.role),
       content,
       status,
       ...(Number.isFinite(turnValue) && turnValue >= 1 ? { turn: Math.floor(turnValue) } : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
     };
   });
 }

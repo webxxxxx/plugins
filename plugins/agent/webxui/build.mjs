@@ -120,6 +120,12 @@ const catalog = defineCatalog({
       platforms: ["web"],
       implementation: { web: "QueuedPrompts" },
     },
+    ImageViewer: {
+      props: { preview: { type: "json" } },
+      events: ["imagePreviewClose"],
+      platforms: ["web"],
+      implementation: { web: "ImageViewer" },
+    },
     SettingsPanel: {
       props: {
         open: { type: "boolean" },
@@ -168,6 +174,7 @@ const inputs = {
   "component-ComposerToolbar": "plugins/agent/webxui/client/ComposerToolbar.svelte",
   "component-AgentTabs": "plugins/agent/webxui/client/AgentTabs.svelte",
   "component-QueuedPrompts": "plugins/agent/webxui/client/QueuedPrompts.svelte",
+  "component-ImageViewer": "plugins/agent/webxui/client/ImageViewer.svelte",
 };
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
@@ -270,6 +277,7 @@ const buildManifest = {
       ComposerToolbar: moduleOf("component-ComposerToolbar"),
       AgentTabs: moduleOf("component-AgentTabs"),
       QueuedPrompts: moduleOf("component-QueuedPrompts"),
+      ImageViewer: moduleOf("component-ImageViewer"),
     },
   },
   pages: { chat: { document: documentRelative } },

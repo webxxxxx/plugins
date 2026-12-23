@@ -13,6 +13,7 @@
     download?: (payload: Record<string, unknown>) => void;
     retry?: (payload: Record<string, unknown>) => void;
     atBottom?: (payload: Record<string, unknown>) => void;
+    attachmentOpen?: (payload: Record<string, unknown>) => void;
   }
 
   let {
@@ -318,6 +319,29 @@
               onCopy={(text) => handleCopy(text, message.id)}
               onDownload={(text, filename) => handleDownload(text, filename, message.id)}
             />
+            {#if message.attachments !== undefined && message.attachments.length > 0}
+              <div class="wx-transcript-attachments" aria-label="消息附件">
+                {#each message.attachments as attachment (attachment.path || attachment.name)}
+                  <button
+                    type="button"
+                    class="wx-transcript-attachment"
+                    aria-label={`查看附件 ${attachment.name}`}
+                    onclick={() =>
+                      actions.attachmentOpen?.({
+                        name: attachment.name,
+                        filePath: attachment.path,
+                        mime: attachment.mime,
+                        kind: attachment.kind,
+                        size: attachment.size,
+                      })}
+                  >
+                    {attachment.kind === "image" || attachment.mime.startsWith("image/")
+                      ? "图片"
+                      : "文件"} · {attachment.name}
+                  </button>
+                {/each}
+              </div>
+            {/if}
             {#if message.status === "streaming"}
               <span class="wx-transcript-cursor" aria-hidden="true">▍</span>
             {/if}
@@ -348,6 +372,8 @@
     border: 0; background: transparent; color: var(--wx-color-primary, #2563eb); cursor: pointer;
   }
   .wx-transcript-message { padding: 10px 12px; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
+  .wx-transcript-attachments { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .wx-transcript-attachment { border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; padding: 2px 6px; background: var(--wx-color-surface, #fff); color: var(--wx-color-primary, #2563eb); cursor: pointer; font-size: var(--wx-font-size-xs, 12px); }
   .wx-transcript-message.is-error { border-left: 3px solid var(--wx-color-danger, #b91c1c); }
   .wx-transcript-meta { display: flex; justify-content: space-between; font-size: var(--wx-font-size-xs, 12px); color: var(--wx-color-muted, #64748b); }
   .wx-transcript-cursor { color: var(--wx-color-primary, #2563eb); }

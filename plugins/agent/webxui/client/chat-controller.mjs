@@ -35,7 +35,25 @@ function messageText(message) {
   return parts.join("\n\n");
 }
 
-function toTranscriptMessages(messages, offset = 0, userTurnsBefore = 0) {
+function transcriptAttachments(value) {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (item === null || typeof item !== "object") return [];
+    const name = textOf(item.name);
+    if (name === "") return [];
+    return [
+      {
+        name,
+        path: textOf(item.path),
+        mime: textOf(item.mime),
+        kind: textOf(item.kind),
+        size: Number.isFinite(Number(item.size)) ? Number(item.size) : 0,
+      },
+    ];
+  });
+}
+
+function toTranscriptMessages(messages, offset = 0, userTurnsBefore = 0, userAttachments = []) {
   if (!Array.isArray(messages)) return [];
   const base = Number.isFinite(offset) ? Number(offset) : 0;
   let turn = Number.isFinite(Number(userTurnsBefore)) ? Number(userTurnsBefore) : 0;
@@ -43,8 +61,20 @@ function toTranscriptMessages(messages, offset = 0, userTurnsBefore = 0) {
     const record = message !== null && typeof message === "object" ? message : {};
     const role = textOf(record.role) || "assistant";
     const id = `${textOf(record.id) || `message-${base + index}`}`;
-    if (role === "user") turn += 1;
-    return { id, role, content: messageText(record), ...(turn > 0 ? { turn } : {}) };
+    let attachments = [];
+    if (role === "user") {
+      turn += 1;
+      attachments = transcriptAttachments(
+        Array.isArray(userAttachments) ? userAttachments[turn - 1] : undefined,
+      );
+    }
+    return {
+      id,
+      role,
+      content: messageText(record),
+      ...(turn > 0 ? { turn } : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
+    };
   });
 }
 
@@ -98,6 +128,7 @@ export async function createChatController(context) {
   let childMessages = {};
   let queuedPrompts = [];
   let queueSeq = 0;
+  let imagePreview = null;
   let error = "";
   let pendingApprovals = [];
   let settingsOpen = false;
@@ -140,6 +171,7 @@ export async function createChatController(context) {
         attachmentCount: item.attachments.length,
       })),
     );
+    write("/imagePreview", imagePreview);
     write("/sessions", sessions);
     write("/projects", projects);
     write("/running", running);
@@ -222,6 +254,7 @@ export async function createChatController(context) {
         data.messages,
         data.messages_offset,
         data.user_turns_before,
+        data.user_attachments,
       );
     }
     if (Array.isArray(data.sessions)) sessions = data.sessions;
@@ -345,6 +378,7 @@ export async function createChatController(context) {
           event.messages,
           event.messages_offset,
           event.user_turns_before,
+          event.user_attachments,
         );
         streamingId = null;
         streamingReasoning = "";
@@ -369,6 +403,7 @@ export async function createChatController(context) {
           event.messages,
           event.messages_offset,
           event.user_turns_before,
+          event.user_attachments,
         );
       } else {
         settleStreamingWithoutPublish();
@@ -604,6 +639,38 @@ export async function createChatController(context) {
         await refresh();
         return { accepted: true };
       }
+      if (intent === "attachment.open" || intent === "attachmentOpen") {
+        const attachment =
+          payload?.attachment !== null && typeof payload?.attachment === "object"
+            ? payload.attachment
+            : payload;
+        const target = textOf(attachment?.filePath ?? attachment?.path);
+        const name = textOf(attachment?.name);
+        if (target === "") return { accepted: false, error: fail("缺少附件路径") };
+        const preview = await invoke("file_preview", {
+          ...(sessionId === "" ? {} : { session_id: sessionId }),
+          path: target,
+        });
+        if (
+          preview === null ||
+          typeof preview !== "object" ||
+          preview.kind !== "image" ||
+          typeof preview.data_url !== "string"
+        ) {
+          return { accepted: false, error: fail("该附件暂不支持图片预览") };
+        }
+        imagePreview = {
+          name: textOf(preview.name) || name || "图片附件",
+          url: preview.data_url,
+        };
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "imagePreview.close" || intent === "imagePreviewClose") {
+        imagePreview = null;
+        publish();
+        return { accepted: true };
+      }
       if (intent === "queue.remove" || intent === "queueRemove") {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: fail("缺少排队消息 id") };
@@ -660,6 +727,7 @@ export async function createChatController(context) {
             Array.isArray(data?.messages) ? data.messages : [],
             data?.messages_offset,
             data?.user_turns_before,
+            data?.user_attachments,
           ),
         };
         const title = textOf(payload?.title) || textOf(data?.title) || id;
@@ -698,6 +766,7 @@ export async function createChatController(context) {
             Array.isArray(data?.messages) ? data.messages : [],
             data?.messages_offset,
             data?.user_turns_before,
+            data?.user_attachments,
           ),
         };
         activeTab = tab;

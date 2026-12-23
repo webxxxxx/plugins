@@ -19,18 +19,18 @@
 - `client/ComposerToolbar.svelte`：输入工具栏已迁移本会话模型/推理等级、Agent 预设与审批模式选择，分别调用 `session_set_options` / `preset_activate`，选项通过 `provider_catalog` / `presets_list` 按需加载。
 - `client/AgentTabs.svelte` + controller：子会话标签（查看子会话列表、打开/切换/关闭标签、子会话只读输入），历史轮次来自 `history_turns`；Conversation Kit `Transcript` 增加 `turns` 轮次导航（点击轮次跳转并高亮）。
 - `client/QueuedPrompts.svelte` + Composer `allowQueue`：跨轮待发送队列（运行中回车/排队按钮入队、编辑/移除、立即插话、回合结束后按序自动发送；含附件的队列消息不允许插话）。
+- `client/ImageViewer.svelte` + Transcript 附件按钮 + `ComposerAttachments`：消息附件入口经 `file_preview` 打开图片大图灯箱；待发送图片在输入区显示本地缩略图并支持灯箱放大。
 - `client/theme.mjs` + `agent-app.css` + `build.mjs`：主题初始化（读取系统偏好或 localStorage）、头部亮/暗切换、WebXUI tokens CSS 链接注入（host CSS 随 index.html 加载）。
 - `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。
-- `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（8 项）。
+- `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（9 项）。
 - 跨仓测试（webxui 仓）：
   - `tests/agent-web-app.test.ts`：构建并加载 app，state/发送/流式/审批集成；
-  - `tests/agent-web-app-browser.test.ts`：fake `/rpc`+SSE Chromium 冒烟（侧栏/头部、项目树与工作区选择、主题初始化/切换、输入工具栏、子会话标签与历史轮次导航、跨轮队列与插话、新建/切换会话、重开恢复、发送/流式、审批、取消、长会话 2000 条虚拟滚动、设置页偏好/预设/MCP/扩展/项目管理）；
+  - `tests/agent-web-app-browser.test.ts`：fake `/rpc`+SSE Chromium 冒烟（侧栏/头部、项目树与工作区选择、主题初始化/切换、输入工具栏、子会话标签与历史轮次导航、跨轮队列与插话、附件缩略图/大图、新建/切换会话、重开恢复、发送/流式、审批、取消、长会话 2000 条虚拟滚动、设置页偏好/预设/MCP/扩展/项目管理）；
   - `tests/agent-web-app-live.test.ts`（`SVCD_LIVE=1`）：真实 svcd/agent 后端 Chromium 冒烟（新建会话、发送/流式、重开恢复、取消、工具审批→批准完成、长会话虚拟滚动）。
 - `sync-conversation-kit.mjs`：从 `WEBXUI_ROOT/src/kit/conversation` 同步 vendored 快照；`node plugins/agent/webxui/sync-conversation-kit.mjs --check` 作为一致性门。
 
 未迁移功能清单（后续票 [#110](https://github.com/webxxxxx/plugins/issues/110)）：
 - 项目治理剩余部分（未分组会话迁移工作空间、图形化目录选择器）；
-- 输入增强（附件缩略图与大图查看；斜杠命令/技能补全、模型/推理等级/预设/模式选择与跨轮队列已迁移）；
 - 运行过程增强（推理/工具过程折叠、上下文维护/压缩卡片、文件预览/下载/定位、后台 jobs、子代理、扩展面板与产出文件链接）；
 - 长会话分页/滚动性能、移动端布局与主题初始化；
 - 旧扩展运行时（agent-content/markdown/panel/settings 扩展）与新 App 组件的桥接；旧 UI 残留模块清理。

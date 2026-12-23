@@ -20,7 +20,7 @@
       "id": "main",
       "component": "Column",
       "gap": 12,
-      "children": ["header", "tabs", "transcript", "approvals", "toolbar", "queued", "composer", "settings"]
+      "children": ["header", "tabs", "transcript", "approvals", "toolbar", "queued", "composer", "settings", "imageViewer"]
     },
     {
       "id": "header",
@@ -80,6 +80,11 @@
       "component": "SettingsPanel",
       "open": { "path": "/vm/settingsOpen" },
       "settings": { "path": "/vm/settings" }
+    },
+    {
+      "id": "imageViewer",
+      "component": "ImageViewer",
+      "preview": { "path": "/vm/imagePreview" }
     }
   ]
 }
