@@ -314,6 +314,13 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
       },
     ],
   };
+  let projectState = {
+    ok: true,
+    root: "C:/work",
+    selected_project: null,
+    active_project: null,
+    projects: [{ name: "alpha", path: "C:/work/alpha", session_count: 1 }],
+  };
   let extensionState = {
     ok: true,
     types: [],
@@ -409,6 +416,36 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
       };
       return structuredClone(extensionState);
     },
+    projects_list: () => structuredClone(projectState),
+    project_open: (input) => {
+      const name = input.path.split("/").pop();
+      projectState.projects.push({ name, path: input.path, session_count: 0 });
+      return { ok: true, project: { name, path: input.path } };
+    },
+    project_create: (input) => {
+      const location = input.location ?? projectState.root;
+      const path = `${location}/${input.name}`;
+      projectState.projects.push({ name: input.name, path, session_count: 0 });
+      return { ok: true, project: { name: input.name, path } };
+    },
+    project_rename: (input) => {
+      const project = projectState.projects.find((item) => item.name === input.name);
+      if (project !== undefined) {
+        project.name = input.new_name;
+        project.path = project.path.replace(/[^/]+$/, input.new_name);
+      }
+      return { ok: true };
+    },
+    project_migrate: (input) => {
+      const project = projectState.projects.find((item) => item.name === input.name);
+      if (project !== undefined) project.path = `${input.location}/${input.name}`;
+      return { ok: true };
+    },
+    project_delete: (input) => {
+      projectState.projects = projectState.projects.filter((item) => item.name !== input.name);
+      return { ok: true };
+    },
+    project_reveal: () => ({ ok: true }),
   });
   const viewModel = createViewModel();
   const controller = await createChatController({
@@ -422,6 +459,9 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
   await controller.handle("settingsOpen", {});
   assert.equal(viewModel.values.settingsOpen, true);
   assert.equal(viewModel.values.settings.loaded, true);
+  assert.equal(viewModel.values.settings.tab, "general");
+  await controller.handle("settingsTabSelect", { tab: "mcp" });
+  assert.equal(viewModel.values.settings.tab, "mcp");
   assert.equal(viewModel.values.settings.presets.active, "standard");
   assert.deepEqual(viewModel.values.settings.preferences, { suggestionsEnabled: true });
   await controller.handle("settingsSetPreference", { suggestionsEnabled: false });
@@ -493,6 +533,52 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
   assert.equal(
     effects.calls.filter((call) => call.capability === "extensions_refresh").length,
     1,
+  );
+  assert.equal(viewModel.values.settings.projects.projects[0].name, "alpha");
+  await controller.handle("settingsProjectCreate", { name: "beta" });
+  assert.equal(viewModel.values.settings.projects.projects.length, 2);
+  await controller.handle("settingsProjectRename", { name: "beta", new_name: "gamma" });
+  assert.equal(
+    viewModel.values.settings.projects.projects.some((project) => project.name === "gamma"),
+    true,
+  );
+  await controller.handle("settingsProjectMigrate", {
+    name: "gamma",
+    location: "D:/work",
+  });
+  assert.equal(effects.calls.filter((call) => call.capability === "project_migrate").length, 1);
+  await controller.handle("settingsProjectReveal", { name: "gamma" });
+  assert.equal(
+    effects.calls.filter((call) => call.capability === "project_reveal").at(-1).input.name,
+    "gamma",
+  );
+  await controller.handle("settingsProjectDelete", { name: "gamma" });
+  assert.equal(
+    viewModel.values.settings.projects.projects.some((project) => project.name === "gamma"),
+    false,
+  );
+  await controller.handle("settingsProjectOpen", { directory: "C:/work/existing" });
+  assert.equal(
+    viewModel.values.settings.projects.projects.some((project) => project.name === "existing"),
+    true,
+  );
+  await controller.handle("projectSelect", { name: "alpha" });
+  assert.equal(viewModel.values.selectedProject, "alpha");
+  await controller.handle("sessionNew", {});
+  assert.deepEqual(
+    effects.calls.filter((call) => call.capability === "session_new").at(-1).input,
+    { project: "alpha" },
+  );
+  await controller.handle("projectReveal", { name: "alpha" });
+  await controller.handle("projectRename", { name: "alpha", new_name: "delta" });
+  assert.deepEqual(
+    effects.calls.filter((call) => call.capability === "project_rename").at(-1).input,
+    { name: "alpha", new_name: "delta" },
+  );
+  await controller.handle("projectDelete", { name: "delta" });
+  assert.deepEqual(
+    effects.calls.filter((call) => call.capability === "project_delete").at(-1).input,
+    { name: "delta" },
   );
   await controller.handle("settingsClose", {});
   assert.equal(viewModel.values.settingsOpen, false);

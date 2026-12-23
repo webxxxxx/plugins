@@ -2,6 +2,7 @@
   import SettingsExtensions from "./SettingsExtensions.svelte";
   import SettingsMcp from "./SettingsMcp.svelte";
   import SettingsPresets from "./SettingsPresets.svelte";
+  import SettingsProjects from "./SettingsProjects.svelte";
 
   let {
     open = false,
@@ -13,6 +14,7 @@
     actions?: {
       settingsClose?: (payload?: Record<string, unknown>) => void;
       settingsRefresh?: (payload?: Record<string, unknown>) => void;
+      settingsTabSelect?: (payload: Record<string, unknown>) => void;
       settingsSetPreference?: (payload: Record<string, unknown>) => void;
       settingsPresetSave?: (payload: Record<string, unknown>) => void;
       settingsPresetActivate?: (payload: Record<string, unknown>) => void;
@@ -23,9 +25,15 @@
       settingsMcpToggleTool?: (payload: Record<string, unknown>) => void;
       settingsExtensionsRefresh?: (payload?: Record<string, unknown>) => void;
       settingsExtensionsSetEnabled?: (payload: Record<string, unknown>) => void;
+      settingsProjectOpen?: (payload: Record<string, unknown>) => void;
+      settingsProjectCreate?: (payload: Record<string, unknown>) => void;
+      settingsProjectRename?: (payload: Record<string, unknown>) => void;
+      settingsProjectMigrate?: (payload: Record<string, unknown>) => void;
+      settingsProjectDelete?: (payload: Record<string, unknown>) => void;
+      settingsProjectReveal?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
-  let tab = $state("general");
+  const tab = $derived(typeof settings.tab === "string" ? settings.tab : "general");
   const preferences = $derived(
     settings.preferences !== null && typeof settings.preferences === "object"
       ? (settings.preferences as Record<string, unknown>)
@@ -50,26 +58,32 @@
             type="button"
             class:is-active={tab === "general"}
             aria-current={tab === "general" ? "page" : undefined}
-            onclick={() => (tab = "general")}
+            onclick={() => actions.settingsTabSelect?.({ tab: "general" })}
           >通用</button>
           <button
             type="button"
             class:is-active={tab === "presets"}
             aria-current={tab === "presets" ? "page" : undefined}
-            onclick={() => (tab = "presets")}
+            onclick={() => actions.settingsTabSelect?.({ tab: "presets" })}
           >Agent 预设</button>
           <button
             type="button"
             class:is-active={tab === "mcp"}
             aria-current={tab === "mcp" ? "page" : undefined}
-            onclick={() => (tab = "mcp")}
+            onclick={() => actions.settingsTabSelect?.({ tab: "mcp" })}
           >MCP 管理</button>
           <button
             type="button"
             class:is-active={tab === "extensions"}
             aria-current={tab === "extensions" ? "page" : undefined}
-            onclick={() => (tab = "extensions")}
+            onclick={() => actions.settingsTabSelect?.({ tab: "extensions" })}
           >扩展</button>
+          <button
+            type="button"
+            class:is-active={tab === "projects"}
+            aria-current={tab === "projects" ? "page" : undefined}
+            onclick={() => actions.settingsTabSelect?.({ tab: "projects" })}
+          >项目</button>
         </nav>
         <div class="agent-settings-content">
           {#if settings.error}
@@ -109,13 +123,25 @@
                 settingsMcpToggleTool: actions.settingsMcpToggleTool,
               }}
             />
-          {:else}
+          {:else if tab === "extensions"}
             <SettingsExtensions
               data={settings.extensions ?? null}
               loading={settings.extensionsLoading === true}
               actions={{
                 settingsExtensionsRefresh: actions.settingsExtensionsRefresh,
                 settingsExtensionsSetEnabled: actions.settingsExtensionsSetEnabled,
+              }}
+            />
+          {:else}
+            <SettingsProjects
+              data={settings.projects ?? null}
+              actions={{
+                settingsProjectOpen: actions.settingsProjectOpen,
+                settingsProjectCreate: actions.settingsProjectCreate,
+                settingsProjectRename: actions.settingsProjectRename,
+                settingsProjectMigrate: actions.settingsProjectMigrate,
+                settingsProjectDelete: actions.settingsProjectDelete,
+                settingsProjectReveal: actions.settingsProjectReveal,
               }}
             />
           {/if}
@@ -161,4 +187,6 @@
   :global(.agent-settings-warning) { color: #b45309; font-size: 13px; }
   :global(.agent-settings-empty) { color: var(--wx-color-muted, #64748b); font-size: 13px; }
   :global(fieldset) { border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; padding: 8px; margin: 0; }
+  :global(.agent-settings-inline-form) { display: flex; gap: 6px; margin-top: 8px; }
+  :global(.agent-settings-inline-form input) { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; }
 </style>

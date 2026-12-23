@@ -81,6 +81,7 @@ export async function createChatController(context) {
   let refreshVersion = 0;
   let sessionId = "";
   let workspace = "";
+  let selectedProject = "";
   let model = "";
   let error = "";
   let pendingApprovals = [];
@@ -95,6 +96,8 @@ export async function createChatController(context) {
     mcpDiagnostics: null,
     extensions: null,
     extensionsLoading: false,
+    projects: null,
+    tab: "general",
   };
   let settingsVersion = 0;
   let disposed = false;
@@ -109,6 +112,7 @@ export async function createChatController(context) {
     write("/running", running);
     write("/sessionId", sessionId);
     write("/workspace", workspace);
+    write("/selectedProject", selectedProject);
     write("/model", model);
     write("/error", error);
     write("/pendingApprovals", pendingApprovals);
@@ -135,11 +139,12 @@ export async function createChatController(context) {
     settings = { ...settings, loading: true, error: "" };
     publish();
     try {
-      const [presets, preferences, mcp, extensions] = await Promise.all([
+      const [presets, preferences, mcp, extensions, projects] = await Promise.all([
         invoke("presets_list", {}),
         invoke("preferences_get", {}),
         invoke("mcp_list", {}),
         invoke("extensions_list", {}),
+        invoke("projects_list", {}),
       ]);
       if (disposed || version !== settingsVersion) return "";
       settings = {
@@ -152,6 +157,8 @@ export async function createChatController(context) {
         mcpDiagnostics: settings.mcpDiagnostics,
         extensions,
         extensionsLoading: false,
+        projects,
+        tab: settings.tab,
       };
       publish();
       return "";
@@ -179,6 +186,11 @@ export async function createChatController(context) {
     if (Array.isArray(data.projects)) projects = data.projects;
     if (typeof data.session_id === "string") sessionId = data.session_id;
     if (typeof data.workspace === "string") workspace = data.workspace;
+    if ("selected_project" in data) {
+      selectedProject = typeof data.selected_project === "string" ? data.selected_project : "";
+    } else if (typeof data.project === "string") {
+      selectedProject = data.project;
+    }
     if (typeof data.model === "string") model = data.model;
     if (typeof data.running === "boolean") running = data.running;
     if (Array.isArray(data.pending_approvals)) pendingApprovals = data.pending_approvals;
@@ -187,6 +199,12 @@ export async function createChatController(context) {
     }
     error = "";
     publish();
+  }
+
+  async function refreshProjectState() {
+    await refresh();
+    if (!settingsOpen) return "";
+    return loadSettings();
   }
 
   function combinedStreamingContent() {
@@ -423,7 +441,8 @@ export async function createChatController(context) {
         return { accepted: true };
       }
       if (intent === "session.new" || intent === "sessionNew") {
-        await invoke("session_new", payload.project ? { project: textOf(payload.project) } : {});
+        const project = textOf(payload?.project) || selectedProject;
+        await invoke("session_new", project === "" ? {} : { project });
         streamingId = null;
         await refresh();
         return { accepted: true };
@@ -479,11 +498,100 @@ export async function createChatController(context) {
         await refresh();
         return { accepted: true };
       }
+      if (intent === "project.select" || intent === "projectSelect") {
+        selectedProject = textOf(payload?.name);
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "project.reveal" || intent === "projectReveal") {
+        const name = textOf(payload?.name);
+        if (name === "") return { accepted: false, error: fail("缺少项目名称") };
+        await invoke("project_reveal", { name });
+        return { accepted: true };
+      }
+      if (intent === "project.rename" || intent === "projectRename") {
+        const name = textOf(payload?.name);
+        const newName = textOf(payload?.new_name).trim();
+        if (name === "" || newName === "") {
+          return { accepted: false, error: fail("缺少项目名称") };
+        }
+        await invoke("project_rename", { name, new_name: newName });
+        await refreshProjectState();
+        return { accepted: true };
+      }
+      if (intent === "project.delete" || intent === "projectDelete") {
+        const name = textOf(payload?.name);
+        if (name === "") return { accepted: false, error: fail("缺少项目名称") };
+        await invoke("project_delete", { name });
+        await refreshProjectState();
+        return { accepted: true };
+      }
+      if (intent === "settings.projectOpen" || intent === "settingsProjectOpen") {
+        const path = textOf(payload?.directory).trim();
+        if (path === "") return { accepted: false, error: settingsFail("缺少项目目录") };
+        await invoke("project_open", { path });
+        const message = await refreshProjectState();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.projectCreate" || intent === "settingsProjectCreate") {
+        const name = textOf(payload?.name).trim();
+        if (name === "") return { accepted: false, error: settingsFail("缺少项目名称") };
+        const location = textOf(payload?.location).trim();
+        await invoke("project_create", location === "" ? { name } : { name, location });
+        const message = await refreshProjectState();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.projectRename" || intent === "settingsProjectRename") {
+        const name = textOf(payload?.name);
+        const newName = textOf(payload?.new_name).trim();
+        if (name === "" || newName === "") {
+          return { accepted: false, error: settingsFail("缺少项目名称") };
+        }
+        await invoke("project_rename", { name, new_name: newName });
+        const message = await refreshProjectState();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.projectMigrate" || intent === "settingsProjectMigrate") {
+        const name = textOf(payload?.name);
+        const location = textOf(payload?.location).trim();
+        if (name === "" || location === "") {
+          return { accepted: false, error: settingsFail("缺少项目名称或迁移位置") };
+        }
+        await invoke("project_migrate", { name, location });
+        const message = await refreshProjectState();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.projectDelete" || intent === "settingsProjectDelete") {
+        const name = textOf(payload?.name);
+        if (name === "") return { accepted: false, error: settingsFail("缺少项目名称") };
+        await invoke("project_delete", { name });
+        const message = await refreshProjectState();
+        return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.projectReveal" || intent === "settingsProjectReveal") {
+        const name = textOf(payload?.name);
+        if (name === "") return { accepted: false, error: settingsFail("缺少项目名称") };
+        await invoke("project_reveal", { name });
+        return { accepted: true };
+      }
       if (intent === "settings.open" || intent === "settingsOpen") {
         settingsOpen = true;
+        const tab = textOf(payload?.tab);
+        if (["general", "presets", "mcp", "extensions", "projects"].includes(tab)) {
+          settings = { ...settings, tab };
+        }
         publish();
         const message = await loadSettings();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
+      }
+      if (intent === "settings.tab" || intent === "settingsTabSelect") {
+        const tab = textOf(payload?.tab);
+        if (!["general", "presets", "mcp", "extensions", "projects"].includes(tab)) {
+          return { accepted: false, error: settingsFail("未知设置页签") };
+        }
+        settings = { ...settings, tab };
+        publish();
+        return { accepted: true };
       }
       if (intent === "settings.close" || intent === "settingsClose") {
         settingsOpen = false;

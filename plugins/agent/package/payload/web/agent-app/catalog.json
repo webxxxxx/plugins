@@ -418,6 +418,9 @@
         },
         "sessionId": {
           "type": "string"
+        },
+        "selectedProject": {
+          "type": "string"
         }
       },
       "events": [
@@ -428,7 +431,12 @@
         "sessionArchive",
         "sessionUnarchive",
         "sessionFork",
-        "sessionDelete"
+        "sessionDelete",
+        "projectSelect",
+        "projectReveal",
+        "projectRename",
+        "projectDelete",
+        "settingsOpen"
       ],
       "platforms": [
         "web"
@@ -471,6 +479,7 @@
       "events": [
         "settingsClose",
         "settingsRefresh",
+        "settingsTabSelect",
         "settingsSetPreference",
         "settingsPresetSave",
         "settingsPresetActivate",
@@ -480,7 +489,13 @@
         "settingsMcpDiagnostics",
         "settingsMcpToggleTool",
         "settingsExtensionsRefresh",
-        "settingsExtensionsSetEnabled"
+        "settingsExtensionsSetEnabled",
+        "settingsProjectOpen",
+        "settingsProjectCreate",
+        "settingsProjectRename",
+        "settingsProjectMigrate",
+        "settingsProjectDelete",
+        "settingsProjectReveal"
       ],
       "platforms": [
         "web"
@@ -490,5 +505,5 @@
       }
     }
   },
-  "hash": "47a44390"
+  "hash": "532c3ec9"
 }

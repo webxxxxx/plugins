@@ -63,6 +63,7 @@
           "settingsOpen",
           "settingsClose",
           "settingsRefresh",
+          "settingsTabSelect",
           "settingsSetPreference",
           "settingsPresetSave",
           "settingsPresetActivate",
@@ -72,7 +73,17 @@
           "settingsMcpDiagnostics",
           "settingsMcpToggleTool",
           "settingsExtensionsRefresh",
-          "settingsExtensionsSetEnabled"
+          "settingsExtensionsSetEnabled",
+          "projectSelect",
+          "projectReveal",
+          "projectRename",
+          "projectDelete",
+          "settingsProjectOpen",
+          "settingsProjectCreate",
+          "settingsProjectRename",
+          "settingsProjectMigrate",
+          "settingsProjectDelete",
+          "settingsProjectReveal"
         ]
       }
     ],
@@ -111,6 +122,9 @@
               "type": "string"
             },
             "workspace": {
+              "type": "string"
+            },
+            "selectedProject": {
               "type": "string"
             },
             "model": {
@@ -301,7 +315,26 @@
             "description": "重新读取状态"
           },
           "settingsOpen": {
-            "description": "打开设置并读取设置数据"
+            "description": "打开设置并读取设置数据",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "tab": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "settingsTabSelect": {
+            "description": "切换设置页签",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "tab": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "settingsClose": {
             "description": "关闭设置"
@@ -486,6 +519,128 @@
                 },
                 "enabled": {
                   "type": "boolean"
+                }
+              }
+            }
+          },
+          "projectSelect": {
+            "description": "选择当前项目，后续新建会话归属该项目",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "projectReveal": {
+            "description": "在文件管理器中打开项目目录",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "projectRename": {
+            "description": "重命名项目",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "new_name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "projectDelete": {
+            "description": "删除项目及其会话与目录",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "settingsProjectOpen": {
+            "description": "打开已存在目录为项目",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "settingsProjectCreate": {
+            "description": "新建项目",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "location": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "settingsProjectRename": {
+            "description": "在设置页重命名项目",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "new_name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "settingsProjectMigrate": {
+            "description": "迁移项目工作空间",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "location": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "settingsProjectDelete": {
+            "description": "在设置页删除项目",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "settingsProjectReveal": {
+            "description": "在设置页打开项目文件夹",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
                 }
               }
             }
@@ -686,6 +841,34 @@
         "kind": "request",
         "version": "1.0.0"
       },
+      "projects_list": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "project_open": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "project_create": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "project_rename": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "project_migrate": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "project_delete": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "project_reveal": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
       "agent.events": {
         "kind": "stream",
         "version": "1.0.0"
@@ -722,7 +905,7 @@
       "AgentSidebar": {
         "entry": "component-AgentSidebar.js",
         "css": [
-          "assets/component-AgentSidebar-DNxAIWr5.css"
+          "assets/component-AgentSidebar-BywYBJwF.css"
         ]
       },
       "AgentHeader": {
@@ -734,7 +917,7 @@
       "SettingsPanel": {
         "entry": "component-SettingsPanel.js",
         "css": [
-          "assets/component-SettingsPanel-Zf7cMz7r.css"
+          "assets/component-SettingsPanel-B2538QZZ.css"
         ]
       }
     }

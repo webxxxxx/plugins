@@ -13,7 +13,8 @@
       "component": "AgentSidebar",
       "sessions": { "path": "/vm/sessions" },
       "projects": { "path": "/vm/projects" },
-      "sessionId": { "path": "/vm/sessionId" }
+      "sessionId": { "path": "/vm/sessionId" },
+      "selectedProject": { "path": "/vm/selectedProject" }
     },
     {
       "id": "main",
