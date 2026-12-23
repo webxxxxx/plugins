@@ -406,6 +406,14 @@ export async function createChatController(context) {
         await refresh();
         return { accepted: true };
       }
+      if (intent === "session.fork" || intent === "sessionFork") {
+        const target = textOf(payload?.session_id);
+        if (target === "") return { accepted: false, error: fail("缺少 session_id") };
+        await invoke("session_fork", { session_id: target });
+        streamingId = null;
+        await refresh();
+        return { accepted: true };
+      }
       if (intent === "state.refresh" || intent === "stateRefresh") {
         await refresh();
         return { accepted: true };

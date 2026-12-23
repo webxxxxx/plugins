@@ -15,6 +15,7 @@
       sessionRename?: (payload: Record<string, unknown>) => void;
       sessionArchive?: (payload: Record<string, unknown>) => void;
       sessionUnarchive?: (payload: Record<string, unknown>) => void;
+      sessionFork?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
   let query = $state("");
@@ -111,6 +112,12 @@
             aria-label={`重命名 ${title}`}
             onclick={() => beginRename(session)}
           >重命名</button>
+          <button
+            type="button"
+            class="agent-session-action"
+            aria-label={`分支 ${title}`}
+            onclick={() => actions.sessionFork?.({ session_id: id })}
+          >分支</button>
           {#if archived}
             <button
               type="button"

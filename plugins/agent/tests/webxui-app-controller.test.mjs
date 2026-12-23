@@ -65,6 +65,7 @@ function createEffects(initialState, overrides = {}) {
           "session_rename",
           "session_archive",
           "session_unarchive",
+          "session_fork",
         ].includes(capability)
       ) {
         return { ok: true };
@@ -204,6 +205,11 @@ test("会话置顶/重命名/归档/恢复走语义 intent 并刷新状态", asy
   assert.deepEqual(
     effects.calls.find((call) => call.capability === "session_rename").input,
     { session_id: "s1", title: "新标题" },
+  );
+  await controller.handle("sessionFork", { session_id: "s1" });
+  assert.deepEqual(
+    effects.calls.find((call) => call.capability === "session_fork").input,
+    { session_id: "s1" },
   );
   await controller.handle("sessionArchive", { session_id: "s1" });
   await controller.handle("sessionUnarchive", { session_id: "s1" });

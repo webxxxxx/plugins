@@ -426,7 +426,8 @@
         "sessionPin",
         "sessionRename",
         "sessionArchive",
-        "sessionUnarchive"
+        "sessionUnarchive",
+        "sessionFork"
       ],
       "platforms": [
         "web"
@@ -455,5 +456,5 @@
       }
     }
   },
-  "hash": "f8fd401d"
+  "hash": "bcf03739"
 }
