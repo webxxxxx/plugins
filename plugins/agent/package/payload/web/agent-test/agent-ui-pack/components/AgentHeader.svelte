@@ -25,7 +25,12 @@
   } = $props();
 
   let theme = $state(getTheme());
+  const settingsStyleHref = new URL("agent-settings.css", document.baseURI).href;
 </script>
+
+<svelte:head>
+  <link rel="stylesheet" href={settingsStyleHref} />
+</svelte:head>
 
 <header class="agent-header" aria-label="会话头部">
   <strong>{title === "" ? "Agent 会话" : title}</strong>

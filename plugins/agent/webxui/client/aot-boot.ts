@@ -13,15 +13,6 @@ import { getTheme, initTheme } from "./theme.mjs";
 const EVENT_SET_DATA = AOT_SET_DATA_EVENT;
 const EVENT_MOUNTED = AOT_MOUNTED_EVENT;
 
-// 设置页样式复用旧版工作台的完整规则；不进入 agent-test payload 预算。
-if (!document.querySelector("link[data-agent-settings-style]")) {
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.dataset.agentSettingsStyle = "true";
-  link.href = new URL("agent-settings.css", document.baseURI).href;
-  document.head.append(link);
-}
-
 const ready = (async () => {
   try {
     const cleanupTheme = initTheme();
