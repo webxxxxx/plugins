@@ -510,6 +510,17 @@ export function summaryCounts(snapshot = {}) {
   return { takeable, bug, triage };
 }
 
+export function environmentSummaryItem() {
+  return {
+    id: 'environment',
+    label: '环境配置',
+    tone: 'gray',
+    icon: 'settings',
+    title: '环境配置：切换后端与 Tracker 位置',
+    action: { type: 'open', view: 'environment' },
+  };
+}
+
 export function summaryItems(snapshot = {}, workRoute = null) {
   const counts = summaryCounts(snapshot);
   const items = [
@@ -564,14 +575,7 @@ export function summaryItems(snapshot = {}, workRoute = null) {
       title: '把交接提示词填入 Agent 输入框',
       action: { type: 'insertPrompt', text: handoffPrompt() },
     },
-    {
-      id: 'environment',
-      label: '环境配置',
-      tone: 'gray',
-      icon: 'settings',
-      title: '环境配置：切换后端与 Tracker 位置',
-      action: { type: 'open', view: 'environment' },
-    },
+    environmentSummaryItem(),
   ];
   const current = currentRouteItem(workRoute);
   if (current?.ticketKey) {

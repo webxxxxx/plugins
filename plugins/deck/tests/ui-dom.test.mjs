@@ -199,6 +199,9 @@ const pluginUiStub = `export function pluginUI() {
       globalThis.__panelCalls.push({ name, args });
       document.body.dataset.calls = JSON.stringify(globalThis.__panelCalls);
       if (name === 'snapshot') {
+        if (globalThis.__panelSnapshotError) {
+          throw new Error(globalThis.__panelSnapshotError);
+        }
         const ws = String(args.workspace ?? '');
         const tr = String(args.trackerRoot ?? '');
         const backend = args.backend === 'auto' ? 'local-markdown' : args.backend;
@@ -2217,3 +2220,77 @@ await runCheck(
   4000,
 );
 console.log('deck panel pin button test passed');
+
+await runCheck(
+  browser,
+  `globalThis.__panelSnapshotError = '当前工作区不是 git 仓库：无法执行 git: program not found';
+  setTimeout(async () => {
+    const post = (message) =>
+      window.postMessage({ source: 'agent-host', version: 1, ...message }, '*');
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const hostMessages = () => JSON.parse(document.body.dataset.messages ?? '[]');
+    const body = document.body;
+    post({
+      type: 'init',
+      sessionId: 's1',
+      workspace: 'D:\\\\\\\\work\\\\\\\\proj',
+      theme: 'light',
+      locale: 'zh-CN',
+    });
+    await wait(350);
+    const summary = hostMessages()
+      .filter((message) => message.type === 'summary')
+      .at(-1);
+    const errorBox = document.getElementById('error_box');
+    const envOnlySummary =
+      summary?.items?.length === 1 &&
+      summary.items[0]?.id === 'environment' &&
+      summary.items[0]?.action?.type === 'open' &&
+      summary.items[0]?.action?.view === 'environment';
+    const errorVisible =
+      errorBox?.hidden === false &&
+      errorBox.textContent.includes('读取 Deck 数据失败') &&
+      errorBox.textContent.includes('program not found');
+    post({ type: 'view', view: 'environment' });
+    await wait(150);
+    const envVisible =
+      document.querySelector('.deck-card-title')?.textContent === '环境配置' &&
+      document.getElementById('env_backend_button')?.disabled === false &&
+      document.getElementById('env_location_button')?.disabled === false;
+    body.dataset.errorstateenv = String(envOnlySummary && errorVisible && envVisible);
+    globalThis.__panelSnapshotError = '';
+    document.getElementById('env_backend_button')?.click();
+    await wait(150);
+    const pickerOpened = Boolean(document.getElementById('deck_backend_picker'));
+    const markdownOption = [...document.querySelectorAll('.deck-backend-option')].find(
+      (button) =>
+        button.querySelector('.deck-backend-name')?.textContent === '本地 Markdown',
+    );
+    markdownOption?.click();
+    await wait(500);
+    const calls = globalThis.__panelCalls ?? [];
+    const prefsSaved = calls.some(
+      (call) =>
+        call.name === 'preferences_set' &&
+        call.args.workspace === 'D:\\\\\\\\work\\\\\\\\proj' &&
+        call.args.backend === 'local-markdown',
+    );
+    const retried = calls.some(
+      (call) =>
+        call.name === 'snapshot' &&
+        call.args.workspace === 'D:\\\\\\\\work\\\\\\\\proj' &&
+        call.args.backend === 'local-markdown',
+    );
+    const backendLine = document.getElementById('env_backend_line')?.textContent ?? '';
+    body.dataset.recoveredfromerror = String(
+      pickerOpened &&
+        prefsSaved &&
+        retried &&
+        document.getElementById('error_box')?.hidden === true &&
+        backendLine.includes('local-markdown'),
+    );
+  }, 500);`,
+  { errorstateenv: 'true', recoveredfromerror: 'true' },
+  5000,
+);
+console.log('deck panel error environment entry test passed');

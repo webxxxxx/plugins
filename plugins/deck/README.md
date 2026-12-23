@@ -184,7 +184,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   - `maps`：需求列表，点击打开需求列表视图（含地图与规格容器）、按最近活动时间倒序（`open` + `view=maps`）；
   - `takeable`/`bug`/`triage`：打开面板并应用对应筛选；
   - `fixate`/`handoff`：把提示词填入 Agent 输入框；
-  - `environment`：打开环境配置视图（`open` + `view=environment`），修改后端与 Tracker 位置。
+  - `environment`：打开环境配置视图（`open` + `view=environment`），修改后端与 Tracker 位置。快照读取失败（如本地 Git 不可用）时胶囊仍只发送这一个入口，面板也允许在无快照状态进入环境配置并切换后端/Tracker 位置后重试，避免错误状态把恢复入口一起藏掉。
   Agent 在主面板与隐藏摘要 iframe 两处都接收摘要，所以面板未打开时胶囊也能显示实时数量。用户发送的提示词由 Agent 以 `userPrompt` 转发给面板；Deck 识别 `/implement #3`、`/triage #3`、`/wayfinder #3` 等开头的票号后立即上报到当前会话工作路线并刷新胶囊，不需要等模型调用 deck 写工具。
 - 从胶囊摘要进入“可接/故障/诊断”筛选时，面板切到统一列表，筛选与列表都按整个快照计算，
   数量与列表一致；诊断筛选显示所有未完成且无标签或带 `needs-triage` 的任务。每个任务行显示

@@ -5,6 +5,7 @@ import {
   canEdit,
   containerActionMeta,
   containerStateOf,
+  environmentSummaryItem,
   filterAndSortTickets,
   fixatePrompt,
   isClosedStatus,
@@ -208,6 +209,7 @@ assert.deepEqual(summary[4].action, {
 });
 assert.equal(summary[6].id, 'environment');
 assert.deepEqual(summary[6].action, { type: 'open', view: 'environment' });
+assert.deepEqual(summary[6], environmentSummaryItem());
 const routed = summaryItems(
   { efforts: [] },
   {
