@@ -133,19 +133,13 @@ pub(super) fn move_project_directory(old_path: &Path, new_path: &Path) -> Result
 impl AgentPlugin {
     pub(super) async fn projects_json(&self) -> Result<Value, String> {
         let projects = self.project_snapshot();
-        let (active_project, has_active_session) = {
+        let active_project = {
             let state = self.state.lock().await;
-            (
-                self.active_project_from_state(&state),
-                state.active.is_some(),
-            )
+            self.active_project_from_state(&state)
         };
-        // 当前会话所属项目决定项目高亮；未分组的活动会话不应沿用之前选中的项目。
-        let selected_project = if has_active_session {
-            active_project.clone()
-        } else {
-            self.read_active_project()
-        };
+        // 选中项目独立于活动会话持久化，选中空项目时不会沿用活动会话所属项目；
+        // 没有显式选中记录时回退到活动会话所属项目。
+        let selected_project = self.read_active_project().or_else(|| active_project.clone());
         let counts = self.catalog.project_counts();
         let mut items: Vec<Value> = projects
             .iter()
@@ -234,6 +228,19 @@ impl AgentPlugin {
             return Err(error);
         }
         Ok(project)
+    }
+
+    pub(super) fn project_select(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments_object(arguments, &["name"])?;
+        let name = validate_project_name(required_str(object, "name")?)?;
+        let project = self
+            .project_named(&name)
+            .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?;
+        if !is_project_dir(&project.path) {
+            return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
+        }
+        self.persist_project(&project.name);
+        Ok(json!({"ok": true, "project": project.name}).to_string())
     }
 
     pub(super) fn project_create(&self, arguments: &Value) -> Result<String, String> {

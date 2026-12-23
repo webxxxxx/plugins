@@ -230,6 +230,8 @@ impl AgentPlugin {
             self.persist_active(fork_id);
             if let Some(project) = self.project_for_workspace_name(&source_meta.workspace) {
                 self.persist_project(&project);
+            } else {
+                self.clear_project_file();
             }
             self.sync_session_policy(fork_id);
             self.emit_transcript(fork_id, usage).await;

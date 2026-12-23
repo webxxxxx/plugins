@@ -220,6 +220,15 @@ impl AgentPlugin {
     }
 
 
+    pub(super) fn clear_project_file(&self) {
+        match std::fs::remove_file(self.project_file()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => log_warn!("清理活动项目文件失败：{error}"),
+        }
+    }
+
+
     pub(super) fn active_project_from_state(&self, state: &InnerState) -> Option<String> {
         state.active.as_ref().and_then(|active| {
             self.catalog

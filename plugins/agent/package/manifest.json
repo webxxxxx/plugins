@@ -832,6 +832,24 @@
       "effect": "write"
     },
     {
+      "name": "project_select",
+      "desc": "选中并持久化指定项目，不切换当前活动会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
       "name": "project_rename",
       "desc": "重命名包含 .scratch 的项目文件夹并更新项目注册表、项目内会话工作区元数据；运行中拒绝",
       "inputSchema": {

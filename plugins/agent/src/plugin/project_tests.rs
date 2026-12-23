@@ -90,6 +90,58 @@ fn workspace_projects_require_scratch_directory() {
 }
 
 #[test]
+fn project_select_persists_empty_project_while_active_session_stays() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    let config = Config {
+        workspace: workspace.display().to_string(),
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, &temp.path().join("data"), None).expect("plugin");
+
+    call_json(&mut plugin, "project_create", &json!({"name": "active"}));
+    call_json(&mut plugin, "project_create", &json!({"name": "empty"}));
+    let session = call_json(
+        &mut plugin,
+        "session_new",
+        &json!({"project": "active"}),
+    );
+    let session_id = session["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    let selected = call_json(&mut plugin, "project_select", &json!({"name": "empty"}));
+    assert_eq!(selected["ok"], true);
+    assert_eq!(selected["project"], "empty");
+
+    let listed = call_json(&mut plugin, "projects_list", &json!({}));
+    assert_eq!(listed["active_project"], "active");
+    assert_eq!(listed["selected_project"], "empty");
+    let state = call_json(&mut plugin, "state", &json!({}));
+    assert_eq!(state["project"], "active");
+    assert_eq!(state["selected_project"], "empty");
+
+    let ToolOutcome::Error(message) = plugin.call(
+        "project_select",
+        &json!({"name": "missing"}),
+    ) else {
+        panic!("project_select should reject a missing project");
+    };
+    assert!(message.contains("项目不存在"), "{message}");
+
+    call_json(
+        &mut plugin,
+        "session_switch",
+        &json!({"session_id": session_id}),
+    );
+    let listed = call_json(&mut plugin, "projects_list", &json!({}));
+    assert_eq!(listed["selected_project"], "active");
+}
+
+#[test]
 fn default_project_is_created_with_scratch_directory() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");

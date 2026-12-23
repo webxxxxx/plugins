@@ -55,6 +55,7 @@ impl Plugin for AgentPlugin {
             "projects_list" => self.projects_list_json(),
             "project_create" => self.project_create(arguments),
             "project_open" => self.project_open(arguments),
+            "project_select" => self.project_select(arguments),
             "project_rename" => self.project_rename(arguments),
             "project_migrate" => self.project_migrate(arguments),
             "project_delete" => self.project_delete(arguments),

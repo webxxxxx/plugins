@@ -1896,7 +1896,9 @@ function revealActiveChatTab(tabs) {
 function renderChatTabs() {
   const tabs = ensureChatTabs();
   if (!tabs) return;
-  const show = view.childTabs.length > 0 || view.fileTabs.length > 0;
+  const show =
+    !showsCreateSessionView() &&
+    (view.childTabs.length > 0 || view.fileTabs.length > 0);
   tabs.hidden = !show;
   byId('header')?.classList.toggle('has-chat-tabs', show);
   const activeChanged = view.chatTabsRenderedActive !== view.activeTab;
@@ -2661,7 +2663,8 @@ function applyMobileLayout() {
     toggle.setAttribute('aria-expanded', String(sidebarOpen));
   }
   if (view.mobileUi?.start) {
-    view.mobileUi.start.disabled = view.activeTab !== 'main';
+    view.mobileUi.start.disabled =
+      view.activeTab !== 'main' || showsCreateSessionView();
   }
 }
 
@@ -2718,12 +2721,74 @@ function collapseMobileComposer() {
   scheduleVirtualUpdate();
 }
 
+function showsCreateSessionView() {
+  if (!view.selectedProject) return false;
+  const current = view.sessions.find(
+    (session) => session.id === view.sessionId || session.active,
+  );
+  return !current || current.project !== view.selectedProject;
+}
+
+function paintCreateSessionView() {
+  destroyVirtualList();
+  const container = messagesEl();
+  if (!container) return;
+  container.replaceChildren();
+  container.classList.remove('agent-virtualized');
+  const panel = document.createElement('div');
+  panel.className = 'agent-create-session';
+  const title = document.createElement('div');
+  title.className = 'agent-create-session-title';
+  title.textContent = '创建会话';
+  const hint = document.createElement('div');
+  hint.className = 'agent-create-session-hint';
+  hint.textContent = `在项目“${view.selectedProject}”下创建新会话。`;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'agent-create-session-button';
+  button.textContent = '创建会话';
+  button.addEventListener('click', () => newSession());
+  panel.append(title, hint, button);
+  container.append(panel);
+  resetTurnRailState();
+}
+
+function renderSelectedProjectContent() {
+  if (showsCreateSessionView()) {
+    paintCreateSessionView();
+  } else if (view.activeTab === 'main') {
+    paintMessages(view.mainMessages ?? []);
+    resetTurnRailState();
+  } else {
+    renderActiveChat();
+  }
+  updateChrome();
+}
+
+let projectSelectSeq = 0;
+function selectProject(name) {
+  const previous = view.selectedProject;
+  const seq = ++projectSelectSeq;
+  view.selectedProject = name;
+  revealSelectedProjectSession();
+  renderSelectedProjectContent();
+  ui.invoke('project_select', { name }, { timeoutMs: 15000 }).catch((error) => {
+    if (seq === projectSelectSeq) {
+      view.selectedProject = previous;
+      renderSelectedProjectContent();
+    }
+    showError(`选择项目失败：${error.message ?? error}`);
+  });
+}
+
 function updateChrome({ skipHeader = false } = {}) {
   const active = view.sessions.find((session) => session.id === view.sessionId);
   const fileActive = activeFileTab();
   const childActive = view.activeTab !== 'main' && !fileActive;
   const readonlyActive = view.activeTab !== 'main';
+  const createSessionView = showsCreateSessionView();
   document.body.classList.toggle('agent-file-tab-active', Boolean(fileActive));
+  document.body.classList.toggle('agent-create-session-active', createSessionView);
   const childTitle = childActive
     ? view.childTitles.get(view.activeTab) ||
       view.childTabs.find((tab) => tab.id === view.activeTab)?.title ||
@@ -2747,43 +2812,49 @@ function updateChrome({ skipHeader = false } = {}) {
   }
   setText(
     'session_title',
-    fileActive
-      ? fileActive.name || baseName(fileActive.path)
-      : childActive
-        ? childTitle
-        : active?.title || (view.sessionId ? '会话' : '新会话'),
+    createSessionView
+      ? '创建会话'
+      : fileActive
+        ? fileActive.name || baseName(fileActive.path)
+        : childActive
+          ? childTitle
+          : active?.title || (view.sessionId ? '会话' : '新会话'),
   );
   setText(
     'status_text',
-    fileActive
-      ? '文件预览'
-      : childActive
-        ? '子会话 · 只读'
-        : view.running
-          ? view.cancelling
-            ? '停止中…'
-            : view.queuedPrompts?.length
-              ? `运行中… · 已排队 ${view.queuedPrompts.length}`
-              : '运行中…'
-          : view.apiKeySource === 'missing'
-            ? '就绪 · 未配置 API Key'
-            : '就绪',
+    createSessionView
+      ? `项目：${view.selectedProject}`
+      : fileActive
+        ? '文件预览'
+        : childActive
+          ? '子会话 · 只读'
+          : view.running
+            ? view.cancelling
+              ? '停止中…'
+              : view.queuedPrompts?.length
+                ? `运行中… · 已排队 ${view.queuedPrompts.length}`
+                : '运行中…'
+            : view.apiKeySource === 'missing'
+              ? '就绪 · 未配置 API Key'
+              : '就绪',
   );
   const compact = byId('compact_button');
   const newSession = byId('new_session');
   const input = promptInput();
   if (input) {
-    input.disabled = readonlyActive;
-    input.placeholder = fileActive
-      ? '文件预览标签页，切回主会话后可继续输入'
-      : childActive
-        ? '子会话为只读视图，切回主会话后可继续输入'
-        : view.running
-          ? '运行中：发送会进入待发送队列，可在队列中点击插话'
-          : '输入指令，Enter 发送，Shift+Enter 换行';
+    input.disabled = readonlyActive || createSessionView;
+    input.placeholder = createSessionView
+      ? '请先创建或选择会话'
+      : fileActive
+        ? '文件预览标签页，切回主会话后可继续输入'
+        : childActive
+          ? '子会话为只读视图，切回主会话后可继续输入'
+          : view.running
+            ? '运行中：发送会进入待发送队列，可在队列中点击插话'
+            : '输入指令，Enter 发送，Shift+Enter 换行';
   }
-  if (readonlyActive) hideSlashMenu();
-  if (compact) compact.disabled = view.running || readonlyActive;
+  if (readonlyActive || createSessionView) hideSlashMenu();
+  if (compact) compact.disabled = view.running || readonlyActive || createSessionView;
   if (newSession) newSession.disabled = false;
   updateHeaderControls();
   panelHost.setRegions(ensurePanelRegions());
@@ -3218,7 +3289,7 @@ function renderSearchResults(container, results, query = '') {
     row.addEventListener('click', () => {
       const query = (view.sessionQuery || '').trim();
       const turn = Number(result.turn) > 0 ? Number(result.turn) : null;
-      if (result.id === view.sessionId) {
+      if (result.id === view.sessionId && !showsCreateSessionView()) {
         closeMobileSidebar();
         locateSearchMatch(turn, query);
         return;
@@ -3481,10 +3552,11 @@ function renderSessions() {
         toggleGroup();
         return;
       }
-      const wasSelected = view.selectedProject === group.name;
-      if (!wasSelected) view.selectedProject = group.name;
-      const revealed = revealSelectedProjectSession();
-      if (!wasSelected || revealed) renderSessions();
+      if (view.selectedProject !== group.name) {
+        selectProject(group.name);
+        return;
+      }
+      if (revealSelectedProjectSession()) renderSessions();
     });
     groupsBox.append(header);
     if (collapsed) continue;
@@ -3497,7 +3569,10 @@ function renderSessions() {
       ? group.sessions
       : group.sessions.slice(0, SESSION_GROUP_LIMIT);
     for (const session of shownSessions) {
-      const active = session.id === view.sessionId || session.active;
+      const current = session.id === view.sessionId || session.active;
+      const active =
+        current &&
+        (!view.selectedProject || session.project === view.selectedProject);
       const row = document.createElement('div');
       row.className = [
         'agent-session-row',
@@ -3512,7 +3587,7 @@ function renderSessions() {
       const running =
         Boolean(session.running) ||
         Number(session.running_subagents ?? 0) > 0 ||
-        (active && view.running);
+        (current && view.running);
       let statusDot;
       if (running) {
         statusDot = document.createElement('span');
@@ -3521,15 +3596,15 @@ function renderSessions() {
         const spinner = document.createElement('span');
         spinner.className = 'agent-session-spinner';
         statusDot.append(spinner);
-      } else if (!active && view.unreadFailedSessions.has(String(session.id))) {
+      } else if (!current && view.unreadFailedSessions.has(String(session.id))) {
         statusDot = document.createElement('span');
         statusDot.className = 'agent-session-dot failed';
         statusDot.title = '运行失败，尚未查看';
-      } else if (!active && view.unreadInterruptedSessions.has(String(session.id))) {
+      } else if (!current && view.unreadInterruptedSessions.has(String(session.id))) {
         statusDot = document.createElement('span');
         statusDot.className = 'agent-session-dot interrupted';
         statusDot.title = '运行已中止，尚未查看';
-      } else if (!active && view.unreadDoneSessions.has(String(session.id))) {
+      } else if (!current && view.unreadDoneSessions.has(String(session.id))) {
         statusDot = document.createElement('span');
         statusDot.className = 'agent-session-dot done';
         statusDot.title = '运行已结束，尚未查看';
@@ -3555,7 +3630,7 @@ function renderSessions() {
           'archive',
           session.archived ? '取消归档会话' : '归档会话',
           () => toggleArchive(session),
-          view.running || active,
+          view.running || current,
         ),
         makeActionButton('trash', '删除会话', () => deleteSession(session), view.running),
         moreButton,
@@ -3575,7 +3650,7 @@ function renderSessions() {
       meta.textContent = metaParts.join(' · ');
       row.append(top, meta);
       row.addEventListener('click', () => {
-        if (session.id !== view.sessionId) switchSession(session.id);
+        if (session.id !== view.sessionId || !active) switchSession(session.id);
       });
       rows.append(row);
     }
@@ -8415,11 +8490,20 @@ async function refreshProjects() {
     const raw = await ui.invoke('projects_list', {}, { timeoutMs: 15000 });
     const data = JSON.parse(raw);
     if (Array.isArray(data.projects)) {
+      const beforeCreateView = showsCreateSessionView();
+      const beforeSelectedProject = view.selectedProject;
       view.projects = data.projects;
       if (data.selected_project !== undefined) {
         view.selectedProject = data.selected_project || null;
       }
-      updateChrome();
+      if (
+        beforeCreateView !== showsCreateSessionView() ||
+        beforeSelectedProject !== view.selectedProject
+      ) {
+        renderSelectedProjectContent();
+      } else {
+        updateChrome();
+      }
     }
   } catch {
     // 项目列表刷新失败时保留上一份数据。
@@ -8484,7 +8568,9 @@ async function applyRefreshState(data, { skipStatic = false } = {}) {
     );
     await extensionRuntime.sync().catch(() => {});
     updateSuggestionsFromMessages(view.mainMessages);
-    if (view.activeTab === 'main') {
+    if (showsCreateSessionView()) {
+      paintCreateSessionView();
+    } else if (view.activeTab === 'main') {
       paintMessages(view.mainMessages);
       resetTurnRailState();
     } else {
@@ -8598,6 +8684,10 @@ async function handleLocalSlash(text) {
 }
 
 async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
+  if (showsCreateSessionView()) {
+    showError('请先创建或选择会话');
+    return;
+  }
   const text = String(prompt ?? '').trim();
   const attachments = visible
     ? [...(queuedAttachments ?? view.pendingAttachments)]

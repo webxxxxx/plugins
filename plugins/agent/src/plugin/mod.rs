@@ -128,6 +128,7 @@ pub const CAPABILITIES: &[&str] = &[
     "projects_list",
     "project_create",
     "project_open",
+    "project_select",
     "project_rename",
     "project_migrate",
     "project_delete",
