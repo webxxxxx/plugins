@@ -100,8 +100,6 @@
         "background",
         "transcript",
         "approvals",
-        "question",
-        "toolbar",
         "suggestions",
         "composerPanels",
         "queued",
@@ -227,32 +225,6 @@
       }
     },
     {
-      "id": "question",
-      "component": "QuestionInteraction",
-      "interaction": {
-        "path": "/currentQuestion"
-      },
-      "selected": {
-        "path": "/questionSelected"
-      },
-      "messageId": {
-        "path": "/questionMessageId"
-      },
-      "visible": {
-        "path": "/hasQuestion"
-      },
-      "submit": {
-        "event": {
-          "name": "submit"
-        }
-      },
-      "cancel": {
-        "event": {
-          "name": "cancel"
-        }
-      }
-    },
-    {
       "id": "toolbar",
       "component": "ComposerToolbar",
       "modelSelection": {
@@ -292,11 +264,7 @@
     },
     {
       "id": "composerPanels",
-      "component": "ExtensionPanelBar",
-      "panels": {
-        "path": "/panelExtensions"
-      },
-      "placement": "composer"
+      "component": "AgentPanelSummary"
     },
     {
       "id": "queued",
@@ -308,7 +276,7 @@
     {
       "id": "composer",
       "component": "Composer",
-      "placeholder": "输入消息…",
+      "placeholder": "输入指令，Enter 发送，Shift+Enter 换行",
       "value": {
         "path": "/draft"
       },
@@ -322,7 +290,9 @@
       "hasPendingSelections": {
         "path": "/hasPendingSelections"
       },
-      "ariaLabel": "消息输入"
+      "ariaLabel": "输入指令",
+      "leading": "toolbar",
+      "minHeight": 64
     },
     {
       "id": "settings",

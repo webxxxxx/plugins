@@ -128,7 +128,8 @@
         "events": [
           "optionsLoad",
           "sessionSetOptions",
-          "presetActivate"
+          "presetActivate",
+          "mention"
         ],
         "platforms": [
           "web"
@@ -376,6 +377,15 @@
         "implementation": {
           "web": "AgentSuggestions"
         }
+      },
+      "AgentPanelSummary": {
+        "props": {},
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentPanelSummary"
+        }
       }
     },
     "functions": {}
@@ -396,7 +406,8 @@
         "ContextUsage": "components/ContextUsage.svelte",
         "BackgroundTasks": "components/BackgroundTasks.svelte",
         "SettingsPanel": "components/SettingsPanel.svelte",
-        "AgentSuggestions": "components/AgentSuggestions.svelte"
+        "AgentSuggestions": "components/AgentSuggestions.svelte",
+        "AgentPanelSummary": "AgentPanelSummary.svelte"
       },
       "entry": "entry.ts",
       "ssr": false

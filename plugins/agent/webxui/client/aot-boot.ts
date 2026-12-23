@@ -10,6 +10,7 @@ import { createChatController } from "./chat-controller.mjs";
 import { createExtensionBridge, setExtensionBridge } from "./extensions/bridge.mjs";
 import { resolvePanelEntryUrl, validatePanelToken } from "./extensions/panel-bridge.mjs";
 import { getTheme, initTheme } from "./theme.mjs";
+import { installProcessGroups } from "./process-groups.mjs";
 
 const EVENT_SET_DATA = AOT_SET_DATA_EVENT;
 const EVENT_MOUNTED = AOT_MOUNTED_EVENT;
@@ -86,6 +87,7 @@ const ready = (async () => {
     (globalThis as Record<string, unknown>)["__agentExtensionBridgeReady"] = extensionBridge.start();
 
     let mounted = false;
+    let stopProcessGroups: (() => void) | undefined;
     let controller: { handle(intent: string, payload?: Record<string, unknown>): Promise<unknown>; dispose(): Promise<void> } | undefined;
     const pending = new Map<string, unknown>();
     const pendingActions: { name: string; context?: Record<string, unknown>; componentId?: string }[] = [];
@@ -94,6 +96,8 @@ const ready = (async () => {
     let currentSessions: Record<string, unknown>[] = [];
     let currentSessionTitle = "";
     let activeSessionId = "";
+    let currentWorkspace = "";
+    let currentDraft = "";
     let suggestionsEnabled = true;
     let currentQuestion: {
       readonly query: {
@@ -233,8 +237,14 @@ const ready = (async () => {
         } else if (path === "/sessions") {
           currentSessions = Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
           updateSessionTitle();
+        } else if (path === "/workspace") {
+          currentWorkspace = typeof value === "string" ? value : "";
+          extensionBridge.updateContext({ workspace: currentWorkspace });
+        } else if (path === "/draft") {
+          currentDraft = typeof value === "string" ? value : "";
         } else if (path === "/sessionId") {
           activeSessionId = typeof value === "string" ? value : "";
+          extensionBridge.updateContext({ sessionId: activeSessionId });
           updateSessionTitle();
           scheduleQuestionRefresh();
         }
@@ -337,10 +347,24 @@ const ready = (async () => {
         void loadSetup();
         return;
       }
+      if (componentId === "toolbar" && name === "mention") {
+        void runAction("change", { text: `${currentDraft}@` });
+        requestAnimationFrame(() => {
+          const input = document.querySelector<HTMLTextAreaElement>(".wx-composer textarea");
+          input?.focus();
+          const end = input?.value.length ?? 0;
+          input?.setSelectionRange(end, end);
+        });
+        return;
+      }
       if (componentId === "suggestions") {
         if (name === "select" && typeof context["prompt"] === "string" && context["prompt"] !== "") {
           void runAction("change", { text: context["prompt"] });
         }
+        return;
+      }
+      if (componentId === "questionInline") {
+        if (name === "submit") void runAction("send", { text: "", attachments: [] });
         return;
       }
       if (componentId === "question") {
@@ -385,6 +409,7 @@ const ready = (async () => {
     window.addEventListener("a2ui-action", onAction);
     window.addEventListener(EVENT_MOUNTED, () => {
       mounted = true;
+      stopProcessGroups = installProcessGroups(document);
       for (const [path, value] of pending) applyData(path, value);
       pending.clear();
       for (const action of pendingActions.splice(0)) handleAction(action.name, action.context, action.componentId);
@@ -428,6 +453,7 @@ const ready = (async () => {
       if (intent !== undefined) void controller?.handle(intent, record);
     };
     window.addEventListener("beforeunload", () => {
+      stopProcessGroups?.();
       delete (globalThis as Record<string, unknown>)["__agentPanelMessage"];
       abort.abort();
       void controller?.dispose();

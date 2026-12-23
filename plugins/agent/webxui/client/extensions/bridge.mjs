@@ -153,6 +153,7 @@ export function createExtensionBridge({ invoke, ui, webRoot }) {
     interactions: interactionSystem,
     extensionHost,
     extensionClient,
+    ui,
     extensionRuntime,
     get revision() {
       return revision;

@@ -185,7 +185,12 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
         );
         return;
       }
-      if (pathname.startsWith('/extensions/')) {
+      if (
+        pathname === '/agent-panel-host.js' ||
+        pathname === '/agent-panel-resize.js' ||
+        pathname === '/agent-panel-bridge.js' ||
+        pathname.startsWith('/extensions/')
+      ) {
         const body = await readFile(join(payload, '..', pathname.slice(1)));
         res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
         res.end(body);
@@ -283,21 +288,23 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
       ),
       '提交选择后应携带 interaction_responses：' + JSON.stringify(calls),
     );
-    const panelEntry = page.locator('.agent-panel-bar[data-placement="composer"] button');
+    const panelEntry = page.locator('.agent-panel-entries-composer .agent-panel-entry-composer');
     await panelEntry.waitFor();
     assert.match(await panelEntry.first().textContent(), /Deck 看板/);
     await panelEntry.first().click();
-    await page.waitForSelector('iframe');
+    const panelFrame = page.locator('.agent-panel-overlay .agent-panel-frame');
+    await panelFrame.waitFor();
     assert.match(
-      (await page.locator('iframe').getAttribute('src')) ?? '',
+      (await panelFrame.getAttribute('src')) ?? '',
       /\/plugin-ui\/deck\/tok\/board\.html/,
     );
-    await page.frameLocator('iframe').locator('#insert').click();
+    const deckFrame = page.frameLocator('.agent-panel-overlay .agent-panel-frame');
+    await deckFrame.locator('#insert').click();
     await page.waitForFunction(
       () => document.querySelector('textarea')?.value?.includes('面板插入') === true,
     );
-    await page.frameLocator('iframe').locator('#close').click();
-    await page.waitForFunction(() => document.querySelectorAll('iframe').length === 0);
+    await deckFrame.locator('#close').click();
+    await page.waitForFunction(() => document.querySelectorAll('.agent-panel-overlay').length === 0);
     await page.goto(`http://127.0.0.1:${port}${TOKEN_PATH}agent-test/agent-setup.html`, {
       waitUntil: 'domcontentloaded',
     });

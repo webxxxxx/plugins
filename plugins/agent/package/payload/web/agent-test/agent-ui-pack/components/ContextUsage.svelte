@@ -71,9 +71,16 @@
       ? 0
       : Math.max(0, (Number(usage.input_tokens) || 0) - (Number(usage.cache_hit_tokens) || 0)),
   );
+  const outputTokens = $derived(
+    usage === null ? 0 : Math.max(0, Number(usage.output_tokens) || 0),
+  );
 </script>
 
 <div class="agent-context-usage">
+  {#if usage !== null}
+    <span class="agent-session-token-stats">本会话 tokens {formatTokens(consumed)} · 未命中入
+      {formatTokens(uncachedInput)} / 出 {formatTokens(outputTokens)}</span>
+  {/if}
   <button
     type="button"
     aria-label="查看上下文用量"

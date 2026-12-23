@@ -1,7 +1,7 @@
 /** Agent UI Pack entry：把 Agent 扩展桥注册到 WebXUI 服务。 */
 import ExtensionFence from "./ExtensionFence.svelte";
 import ExtensionMath from "./ExtensionMath.svelte";
-import HiddenFence from "./HiddenFence.svelte";
+import QuestionFence from "./QuestionFence.svelte";
 import QuestionProvider from "./QuestionProvider.svelte";
 import { getExtensionBridge } from "./bridge.ts";
 
@@ -62,7 +62,7 @@ export async function activate(api: PackApi): Promise<void> {
     const unregisterQuestionFence = renderers.registerRenderer({
       id: "agent-question-fence",
       languages: ["question"],
-      component: HiddenFence,
+      component: QuestionFence,
     });
     let unregisterMath = renderers.registerMathRenderer({
       id: "agent-extension-math",

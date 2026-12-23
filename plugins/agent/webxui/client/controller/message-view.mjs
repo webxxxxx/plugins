@@ -128,53 +128,128 @@ export function toTranscriptMessages(
   if (!Array.isArray(messages)) return [];
   const base = Number.isFinite(offset) ? Number(offset) : 0;
   let turn = Number.isFinite(Number(userTurnsBefore)) ? Number(userTurnsBefore) : 0;
-  const suggestionToolIds = new Set();
-  for (const message of messages) {
-    if (message === null || typeof message !== "object" || message.role !== "assistant") continue;
-    if (!Array.isArray(message.tool_calls)) continue;
-    for (const call of message.tool_calls) {
-      if (call?.name === "suggest_next_steps" && call.id !== undefined) {
-        suggestionToolIds.add(textOf(call.id));
+  const out = [];
+  const pending = { reasoning: [], toolCalls: [], producedFiles: [], sourceIndex: 0 };
+
+  function hasPending() {
+    return (
+      pending.reasoning.length > 0 ||
+      pending.toolCalls.length > 0 ||
+      pending.producedFiles.length > 0
+    );
+  }
+
+  function mergeProducedFiles(...lists) {
+    const result = [];
+    const seen = new Set();
+    for (const list of lists) {
+      for (const file of list ?? []) {
+        const key = String(file?.path ?? file?.name ?? "");
+        if (key === "" || seen.has(key)) continue;
+        seen.add(key);
+        result.push(file);
       }
     }
+    return result;
   }
-  return messages.map((message, index) => {
+
+  function takePending() {
+    const value = {
+      reasoning: pending.reasoning.filter((text) => text.trim() !== "").join("\n\n"),
+      toolCalls: pending.toolCalls.slice(),
+      producedFiles: pending.producedFiles.slice(),
+      sourceIndex: pending.sourceIndex,
+    };
+    pending.reasoning = [];
+    pending.toolCalls = [];
+    pending.producedFiles = [];
+    return value;
+  }
+
+  function pushProcessOnly() {
+    if (!hasPending()) return;
+    const value = takePending();
+    out.push({
+      id: `process-${value.sourceIndex}`,
+      role: "assistant",
+      content: "",
+      sourceIndex: value.sourceIndex,
+      ...(turn > 0 ? { turn } : {}),
+      ...(value.reasoning === "" ? {} : { reasoning: value.reasoning }),
+      ...(value.toolCalls.length === 0 ? {} : { toolCalls: value.toolCalls }),
+      ...(value.producedFiles.length === 0 ? {} : { producedFiles: value.producedFiles }),
+    });
+  }
+
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index];
     const record = message !== null && typeof message === "object" ? message : {};
     const role = textOf(record.role) || "assistant";
-    if (role === "tool" && suggestionToolIds.has(textOf(record.tool_call_id))) return null;
+    // 工具结果消息不进入对话正文；它们的内容由工具调用步骤在“思考过程”里保留。
+    if (role === "tool") continue;
     const id = `${textOf(record.id) || `message-${base + index}`}`;
-    let attachments = [];
+    const parts = messageParts(record);
     if (role === "user") {
+      pushProcessOnly();
       turn += 1;
-      attachments = transcriptAttachments(
+      const attachments = transcriptAttachments(
         Array.isArray(userAttachments) ? userAttachments[turn - 1] : undefined,
       );
+      out.push({
+        id,
+        role,
+        content: userDisplayContent(record, parts.content, turn, userPrompts, messages, base),
+        sourceIndex: base + index,
+        ...(turn > 0 ? { turn } : {}),
+        ...(attachments.length > 0 ? { attachments } : {}),
+      });
+      continue;
     }
-    const parts = messageParts(record);
-    if (
-      role === "assistant" &&
-      parts.content.trim() === "" &&
-      parts.reasoning.trim() === "" &&
-      parts.toolCalls.length === 0 &&
-      parts.producedFiles.length === 0
-    ) {
-      return null;
+    if (role === "assistant") {
+      const hasProcess =
+        parts.reasoning.trim() !== "" ||
+        parts.toolCalls.length > 0 ||
+        parts.producedFiles.length > 0;
+      if (parts.content.trim() === "") {
+        if (hasProcess) {
+          if (parts.reasoning.trim() !== "") pending.reasoning.push(parts.reasoning);
+          pending.toolCalls.push(...parts.toolCalls);
+          pending.producedFiles = mergeProducedFiles(pending.producedFiles, parts.producedFiles);
+          pending.sourceIndex = base + index;
+        }
+        continue;
+      }
+      const value = takePending();
+      const reasoning = [value.reasoning, parts.reasoning]
+        .filter((text) => text.trim() !== "")
+        .join("\n\n");
+      const toolCalls = [...value.toolCalls, ...parts.toolCalls];
+      const producedFiles = mergeProducedFiles(value.producedFiles, parts.producedFiles);
+      out.push({
+        id,
+        role,
+        content: parts.content,
+        sourceIndex: base + index,
+        ...(turn > 0 ? { turn } : {}),
+        ...(reasoning === "" ? {} : { reasoning }),
+        ...(toolCalls.length === 0 ? {} : { toolCalls }),
+        ...(producedFiles.length === 0 ? {} : { producedFiles }),
+      });
+      continue;
     }
-    return {
+    out.push({
       id,
       role,
-      content:
-        role === "user"
-          ? userDisplayContent(record, parts.content, turn, userPrompts, messages, base)
-          : parts.content,
+      content: parts.content,
       sourceIndex: base + index,
       ...(turn > 0 ? { turn } : {}),
       ...(parts.reasoning === "" ? {} : { reasoning: parts.reasoning }),
       ...(parts.toolCalls.length === 0 ? {} : { toolCalls: parts.toolCalls }),
       ...(parts.producedFiles.length === 0 ? {} : { producedFiles: parts.producedFiles }),
-      ...(attachments.length > 0 ? { attachments } : {}),
-    };
-  }).filter((item) => item !== null);
+    });
+  }
+  pushProcessOnly();
+  return out;
 }
 
 export function normalizeAttachments(value) {
