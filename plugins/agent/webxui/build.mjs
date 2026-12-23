@@ -60,7 +60,7 @@ const catalog = defineCatalog({
         projects: { type: "json" },
         sessionId: { type: "string" },
       },
-      events: ["sessionSelect", "sessionNew", "sessionPin", "sessionRename", "sessionArchive", "sessionUnarchive", "sessionFork"],
+      events: ["sessionSelect", "sessionNew", "sessionPin", "sessionRename", "sessionArchive", "sessionUnarchive", "sessionFork", "sessionDelete"],
       platforms: ["web"],
       implementation: { web: "AgentSidebar" },
     },

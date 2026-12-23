@@ -16,11 +16,13 @@
       sessionArchive?: (payload: Record<string, unknown>) => void;
       sessionUnarchive?: (payload: Record<string, unknown>) => void;
       sessionFork?: (payload: Record<string, unknown>) => void;
+      sessionDelete?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
   let query = $state("");
   let editingId = $state("");
   let draftTitle = $state("");
+  let deletingId = $state("");
   const filtered = $derived(
     sessions
       .filter((session) => {
@@ -118,6 +120,19 @@
             aria-label={`分支 ${title}`}
             onclick={() => actions.sessionFork?.({ session_id: id })}
           >分支</button>
+          <button
+            type="button"
+            class="agent-session-action"
+            aria-label={`${deletingId === id ? "确认删除" : "删除"} ${title}`}
+            onclick={() => {
+              if (deletingId === id) {
+                deletingId = "";
+                actions.sessionDelete?.({ session_id: id });
+              } else {
+                deletingId = id;
+              }
+            }}
+          >{deletingId === id ? "确认删除" : "删除"}</button>
           {#if archived}
             <button
               type="button"

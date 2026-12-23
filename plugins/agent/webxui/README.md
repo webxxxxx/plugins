@@ -11,7 +11,7 @@
   - `stop`、`sessionSelect`、`sessionNew`、`stateRefresh`；refresh 版本号防旧响应覆盖，dispose 释放请求/订阅。
 - `webxui.app.json` + `pages/chat.json`：页面壳（侧栏/头部/Transcript/ApprovalList/Composer）绑定 controller `chat`，intent 白名单显式声明；catalog 按需只含页面使用组件。
 - `client/conversation/`：从 webxui 仓 `src/kit/conversation/` vendored 的 Conversation Kit 快照；`sync-conversation-kit.mjs --check` 校验一致性。
-- `client/AgentSidebar.svelte`：会话侧栏含本地会话搜索/空态、置顶、重命名、归档/恢复、分支；项目与会话列表来自 viewModel。
+- `client/AgentSidebar.svelte`：会话侧栏含本地会话搜索/空态、置顶、重命名、归档/恢复、分支、二次确认删除；项目与会话列表来自 viewModel。
 - `client/host.ts`：启动时经 `slash_suggestions` capability 预取斜杠命令/技能，并注册 Conversation Kit 补全 provider（`/` 与 `/skill:`）。
 - `client/ApprovalList.svelte`：审批卡片（批准/本会话始终允许/拒绝，显示 tool_name/arguments/permission/requires_write）。
 - `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。

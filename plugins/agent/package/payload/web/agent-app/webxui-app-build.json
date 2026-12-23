@@ -58,6 +58,7 @@
           "sessionArchive",
           "sessionUnarchive",
           "sessionFork",
+          "sessionDelete",
           "stateRefresh"
         ]
       }
@@ -255,6 +256,17 @@
               }
             }
           },
+          "sessionDelete": {
+            "description": "删除会话",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "session_id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "sessionNew": {
             "description": "新建会话",
             "payloadSchema": {
@@ -391,6 +403,10 @@
         "version": "1.0.0"
       },
       "session_fork": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "session_delete": {
         "kind": "request",
         "version": "1.0.0"
       },
