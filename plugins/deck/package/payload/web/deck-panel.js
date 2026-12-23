@@ -788,18 +788,6 @@ function createPanel() {
       else if (state.activeContainer === 'map' && view.map) state.activeContainer = 'map';
       else state.activeContainer = view.map ? 'map' : view.spec ? 'spec' : '';
       const tickets = Array.isArray(view.tickets) ? view.tickets : [];
-      if (!isLocalBackend(state.snapshot?.backend)) {
-        const ids = [];
-        if (String(view.map?.path ?? '').startsWith('#')) ids.push(view.map.path);
-        if (String(view.spec?.path ?? '').startsWith('#')) ids.push(view.spec.path);
-        for (const ticket of tickets) {
-          if (ticket?.id) ids.push(ticket.id);
-        }
-        const unique = [...new Set(ids)].slice(0, 50);
-        if (unique.length) {
-          void rpc('prefetch_details', { ids: unique }).catch(() => {});
-        }
-      }
       const existing = keepIssue && tickets.some((ticket) => ticket.id === state.activeIssueId);
       if (!existing) {
         state.activeIssueId = null;

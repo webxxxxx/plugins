@@ -64,7 +64,7 @@ fn open(
     let web_base = provider.web_base(host.as_deref(), &repo);
     let transport = transport.unwrap_or_else(|| Box::new(UreqTransport::new()));
     let cache = cache::cache_for_workspace(&request.workspace);
-    let api: Arc<dyn IssuesApi> = Arc::new(
+    let api: Box<dyn IssuesApi> = Box::new(
         HttpIssuesApi::new(
             provider,
             repo.clone(),
@@ -244,11 +244,10 @@ fn resolve_repo(
     Ok((repo, Some(remote.host.clone())))
 }
 
-#[derive(Clone)]
 struct HostedIssuesBackend {
     workspace: Workspace,
     read_only: bool,
-    api: Arc<dyn IssuesApi>,
+    api: Box<dyn IssuesApi>,
     provider: Provider,
     repo: String,
     web_base: String,
@@ -1021,50 +1020,6 @@ impl TrackerBackend for HostedIssuesBackend {
 
     fn issue_detail_page(&self, id: &str, refresh: bool) -> Result<IssueDetail, String> {
         self.load_detail(id, refresh)
-    }
-
-    fn prefetch_details(&self, ids: &[String]) {
-        let mut pending = Vec::new();
-        let mut seen = HashSet::new();
-        for id in ids {
-            let trimmed = id.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let key = trimmed.trim_start_matches('#');
-            if let Some(cache) = &self.cache {
-                if cache
-                    .get_detail(self.provider, &self.api_base, &self.repo, key)
-                    .is_some()
-                {
-                    continue;
-                }
-            }
-            if seen.insert(trimmed.to_string()) {
-                pending.push(trimmed.to_string());
-            }
-            if pending.len() >= 50 {
-                break;
-            }
-        }
-        if pending.is_empty() {
-            return;
-        }
-        let backend = self.clone();
-        let _ = std::thread::Builder::new()
-            .name("deck-detail-prefetch".into())
-            .spawn(move || {
-                for chunk in pending.chunks(4) {
-                    std::thread::scope(|scope| {
-                        for id in chunk {
-                            let backend = &backend;
-                            scope.spawn(move || {
-                                let _ = backend.load_detail(id, false);
-                            });
-                        }
-                    });
-                }
-            });
     }
 
     fn map_tickets(&self, effort_slug: &str) -> Result<MapView, String> {
