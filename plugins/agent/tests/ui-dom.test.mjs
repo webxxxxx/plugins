@@ -6270,8 +6270,22 @@ await runCheck(
         calls('session_state').length === 1 &&
         calls('state').length === stateCallsBefore,
     );
+    const sessionsBefore = calls('sessions_list').length;
+    const sessionStateBefore = calls('session_state').length;
+    globalThis.__agentHandlers?.[0]?.onMessage?.('notifications/message', {
+      type: 'session_catalog_changed',
+      revision: 9,
+      kind: 'session_renamed',
+      session_id: 's-ungrouped',
+    });
+    await wait(300);
+    body.dataset.catalogsync = String(
+      calls('sessions_list').length > sessionsBefore &&
+        calls('session_state').length === sessionStateBefore &&
+        calls('state').length === stateCallsBefore,
+    );
   }, 1200);`,
-  { lightweightactive: 'true', lightweightlists: 'true', lightweightnostate: 'true' },
+  { lightweightactive: 'true', lightweightlists: 'true', lightweightnostate: 'true', catalogsync: 'true' },
   4000,
 );
 console.log('ui-dom lightweight switch state test passed');

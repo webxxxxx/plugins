@@ -27,6 +27,7 @@ impl AgentPlugin {
         let base_url = profile.base_url;
         let session_overrides = Arc::clone(&self.session_overrides);
         let store = Arc::clone(&self.store);
+        let catalog = Arc::clone(&self.catalog);
         let data_dir = self.data_dir.clone();
         self.runtime.spawn(async move {
             let Some(title) = generate_title(&base_url, &api_key, &model, &prompt).await else {
@@ -82,6 +83,7 @@ impl AgentPlugin {
                     "title": title,
                 }),
             );
+            catalog.notify_change("session_renamed", Some(session_id));
         });
     }
 }

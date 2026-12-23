@@ -256,6 +256,8 @@ impl AgentPlugin {
             .lock()
             .expect("project registry lock poisoned") = projects.clone();
         self.catalog.resync_projects(&projects);
+        self.catalog.persist();
+        self.catalog.emit_event("projects_changed", None);
         Ok(())
     }
 }

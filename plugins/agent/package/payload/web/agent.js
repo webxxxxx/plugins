@@ -8377,6 +8377,48 @@ async function refreshSessions() {
   }
 }
 
+async function refreshProjects() {
+  try {
+    const raw = await ui.invoke('projects_list', {}, { timeoutMs: 15000 });
+    const data = JSON.parse(raw);
+    if (Array.isArray(data.projects)) {
+      view.projects = data.projects;
+      if (data.selected_project !== undefined) {
+        view.selectedProject = data.selected_project || null;
+      }
+      updateChrome();
+    }
+  } catch {
+    // 项目列表刷新失败时保留上一份数据。
+  }
+}
+
+let catalogRefreshTimer = null;
+let catalogRefreshProjects = false;
+
+function scheduleCatalogRefresh(params) {
+  const kind = String(params?.kind ?? '');
+  if (
+    kind === 'projects_changed' ||
+    kind === 'sessions_moved' ||
+    kind === 'session_created' ||
+    kind === 'session_deleted'
+  ) {
+    catalogRefreshProjects = true;
+  }
+  if (catalogRefreshTimer) return;
+  catalogRefreshTimer = window.setTimeout(async () => {
+    catalogRefreshTimer = null;
+    const refreshProjectList = catalogRefreshProjects;
+    catalogRefreshProjects = false;
+    if (refreshProjectList) {
+      await Promise.allSettled([refreshSessions(), refreshProjects()]);
+    } else {
+      await refreshSessions();
+    }
+  }, 80);
+}
+
 async function loadUiPreferences() {
   try {
     const raw = await ui.invoke('preferences_get', {}, { timeoutMs: 15000 });
@@ -9329,6 +9371,9 @@ function handleMessage(method, params) {
       view.running = Boolean(params.running);
       if (!view.running) view.turnStartedAt = null;
       updateChrome();
+      break;
+    case 'session_catalog_changed':
+      scheduleCatalogRefresh(params);
       break;
     default:
       break;

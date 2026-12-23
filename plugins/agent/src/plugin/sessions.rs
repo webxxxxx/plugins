@@ -143,6 +143,7 @@ impl AgentPlugin {
             };
             Ok(json!({
                 "ok": true,
+                "revision": self.catalog.revision(),
                 "active_id": active_id,
                 "sessions": sessions,
             })
@@ -581,6 +582,7 @@ impl AgentPlugin {
                 overrides.sessions.entry(id.to_string()).or_default().pinned = pinned;
             }
             self.save_session_overrides()?;
+            self.notify_catalog_change("session_pin_changed", Some(id));
             Ok(json!({"ok": true, "session_id": id.to_string(), "pinned": pinned}).to_string())
         })
     }
@@ -615,6 +617,7 @@ impl AgentPlugin {
                 overrides.sessions.entry(id.to_string()).or_default().title = Some(title);
             }
             self.save_session_overrides()?;
+            self.notify_catalog_change("session_renamed", Some(id));
             Ok(json!({"ok": true}).to_string())
         })
     }
@@ -654,6 +657,14 @@ impl AgentPlugin {
                     .archived = archived;
             }
             self.save_session_overrides()?;
+            self.notify_catalog_change(
+                if archived {
+                    "session_archived"
+                } else {
+                    "session_unarchived"
+                },
+                Some(id),
+            );
             Ok(json!({"ok": true}).to_string())
         })
     }
