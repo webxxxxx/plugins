@@ -816,10 +816,6 @@ impl TrackerBackend for HostedIssuesBackend {
         self.provider.id()
     }
 
-    fn capabilities(&self) -> Capabilities {
-        self.capabilities()
-    }
-
     fn workspace(&self) -> String {
         self.workspace.display()
     }

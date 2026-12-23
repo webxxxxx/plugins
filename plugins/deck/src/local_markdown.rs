@@ -726,10 +726,6 @@ impl TrackerBackend for LocalMarkdownBackend {
         self.workspace.display()
     }
 
-    fn capabilities(&self) -> Capabilities {
-        self.compute_capabilities()
-    }
-
     fn snapshot(&self) -> Result<Snapshot, String> {
         let mut warnings = Vec::new();
         let efforts_dirs = effort_dirs(&self.workspace, &self.tracker_root)?;
@@ -1310,7 +1306,6 @@ mod tests {
     use super::*;
     use crate::backend::BackendRegistry;
     use crate::config::Config;
-    use crate::domain::Capabilities;
     use crate::workspace::Workspace;
 
     struct TempWorkspace {
@@ -1389,17 +1384,6 @@ mod tests {
         let workspace = fixture();
         let backend = workspace.backend(false);
         assert_eq!(backend.id(), "local-markdown");
-        assert_eq!(
-            backend.capabilities(),
-            Capabilities {
-                read: true,
-                write: true,
-                comments: true,
-                labels: true,
-                create: true,
-                blocked_by: true,
-            }
-        );
         let snapshot = backend.snapshot().expect("snapshot");
         assert_eq!(snapshot.backend, "local-markdown");
         assert_eq!(snapshot.tracker_root, ".scratch");
@@ -1731,12 +1715,11 @@ mod tests {
         );
 
         let readonly = workspace.backend(true);
-        assert!(!readonly.capabilities().write);
-        assert!(!readonly.capabilities().comments);
-        assert!(!readonly.capabilities().create);
         let snapshot = readonly.snapshot().expect("snapshot");
         assert!(!snapshot.writable);
         assert!(!snapshot.capabilities.write);
+        assert!(!snapshot.capabilities.comments);
+        assert!(!snapshot.capabilities.create);
         let error = readonly
             .issue_create(&IssueCreate {
                 effort: "alpha".into(),

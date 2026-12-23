@@ -1,13 +1,13 @@
 //! TrackerBackend 接缝与后端注册表：领域模型/能力层只认这个接口，
-//! 本地 Markdown、本地 git 与 GitHub/GitLab/Gitee Issues 托管后端都通过注册接入。
+//! 本地 Markdown 与 GitHub/GitLab/Gitee Issues 托管后端都通过注册接入。
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::config::Config;
 use crate::domain::{
-    Capabilities, Comment, CommentList, Document, IssueDetail, IssueSummary, MapView, Snapshot,
-    TrackerInit, TrackerInitResult,
+    Comment, CommentList, Document, IssueDetail, IssueSummary, MapView, Snapshot, TrackerInit,
+    TrackerInitResult,
 };
 use crate::workspace::Workspace;
 
@@ -104,8 +104,6 @@ pub struct IssuePatch {
 
 pub trait TrackerBackend: Send + Sync {
     fn id(&self) -> &'static str;
-
-    fn capabilities(&self) -> Capabilities;
 
     /// 当前后端绑定的工作区显示路径；供不依赖完整快照的工具（如在办表）使用。
     fn workspace(&self) -> String;
@@ -301,9 +299,6 @@ mod tests {
         impl TrackerBackend for Fake {
             fn id(&self) -> &'static str {
                 "fake"
-            }
-            fn capabilities(&self) -> Capabilities {
-                Capabilities::read_only()
             }
             fn workspace(&self) -> String {
                 ".".to_string()
