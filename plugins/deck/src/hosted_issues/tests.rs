@@ -263,7 +263,7 @@ fn backend_with_counter(
         HostedIssuesBackend {
             workspace: Workspace::open(env!("CARGO_MANIFEST_DIR")).expect("workspace"),
             read_only: false,
-            api: Box::new(api),
+            api: Arc::new(api),
             provider,
             repo: "owner/repo".into(),
             web_base: "https://example.test/owner/repo".into(),

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "deck",
   "name": "任务面板",
-  "version": "0.2.31",
+  "version": "0.2.32",
   "desc": "本地 Markdown / GitHub / GitLab / Gitee Issues 统一 tracker 后端：本地继续读写工作区 Markdown；远端只做托管 Issues，用统一标签与正文约定承载 effort、地图/规格、父子与阻塞关系",
   "category": "tools",
   "author": {
@@ -60,6 +60,16 @@
             "type": "string",
             "maxLength": 64,
             "description": "可选后端覆盖（local-markdown 或已注册适配器）；面板按当前工作区记住用户选择"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "description": "远端 Issues 分页页码；本地后端忽略"
+          },
+          "refresh": {
+            "type": "boolean",
+            "description": "远端后端忽略缓存，按当前查询实时同步"
           }
         },
         "additionalProperties": false
@@ -112,6 +122,10 @@
             "minLength": 1,
             "maxLength": 4096,
             "description": "issue 的工作区相对路径（通常为 .scratch/<effort>/issues/NN-slug.md）"
+          },
+          "refresh": {
+            "type": "boolean",
+            "description": "远端后端忽略详情缓存，实时同步当前单票详情"
           }
         },
         "required": ["id"],
@@ -134,6 +148,42 @@
           "open": { "type": "object" }
         },
         "required": ["id", "path", "effort", "title", "isOpen", "labels", "blockedBy", "blockedByIds", "body", "frontmatter", "comments", "open"]
+      }
+    },
+    {
+      "name": "prefetch_details",
+      "effect": "read",
+      "desc": "后台预热远端单票详情缓存：按 ids 并行读取并写入详情缓存后立即返回，供列表进入详情前预加载",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "trackerRoot": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "backend": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "ids": {
+            "type": "array",
+            "maxItems": 256,
+            "items": { "type": "string", "maxLength": 512 }
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string" },
+          "ids": { "type": "integer" }
+        },
+        "required": ["status", "ids"]
       }
     },
     {

@@ -10,7 +10,8 @@
 | 能力 | 作用 |
 | --- | --- |
 | `snapshot` | 读取当前 tracker 的 efforts、地图/规格、issues、阻塞引用、评论数与后端能力/只读状态；远端 Issues 后端支持 `page` 按页读取（每页 50 条，返回 `pagination`）和 `refresh: true` 绕过缓存同步当前查询页，本地后端返回完整快照 |
-| `issue_detail` | 按 `id` 读取单票摘要、正文、frontmatter、评论与 `open` 打开信息（本地为文件，远端为 issue URL） |
+| `issue_detail` | 按 `id` 读取单票摘要、正文、frontmatter、评论与 `open` 打开信息（本地为文件，远端为 issue URL）；远端支持 `refresh: true` 绕过详情缓存 |
+| `prefetch_details` | 面板进入远端地图/规格列表时后台预热当前容器与子票详情缓存（最多 50 条），立即返回 |
 | `map_tickets` | 读取一个 effort 的 map/spec 文档、全部子票与阻塞边（含阻塞方是否仍未完成） |
 | `issue_comments` | 读取单票评论列表 |
 | `issue_create` | 本地在 effort 下创建 `NN-slug.md`（全局递增编号、frontmatter、原子写入）；远端创建托管 issue 并写 `Effort` / `Type` / `Part of` / `Blocked by` 约定 |
@@ -101,8 +102,10 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。
 缓存（各上限 128 项）；面板打开、切换、写工具事件刷新与重新获得焦点都优先用缓存，写操作会
 自动使当前仓库的列表和详情缓存失效。只有抽屉里的手动刷新按钮会带 `refresh: true`：在列表页
 只重新同步当前已加载的列表页，在详情页（包括远端地图/规格容器详情）只重新请求当前单票详情
-接口，两者互不触发对方的请求；刷新按当前工作区/后端/查询条件更新缓存。远端平台上其他人直接
-修改 issue 也不需要每次打开面板都打网络请求。
+接口，两者互不触发对方的请求；刷新按当前工作区/后端/查询条件更新缓存。进入远端地图/规格
+列表时面板会调用 `prefetch_details` 在后台预热当前容器与子票详情缓存（最多 50 条），因此从
+该列表点进详情不再每次走实时请求；远端平台上其他人直接修改 issue 也不需要每次打开面板都打
+网络请求。
 
 GitHub 原生 sub-issues 会作为 `Part of` 父子关系读取：当前页加载到地图/规格容器时，额外拉取其
 原生子票并归入同一 effort，因此需求列表的「子票/已完成」计数和地图详情不再显示 0。GitLab /
@@ -338,7 +341,7 @@ node tests/markdown.test.mjs
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.31-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.32-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、
