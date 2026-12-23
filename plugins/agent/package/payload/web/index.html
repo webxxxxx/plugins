@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Agent Workbench</title>
+<script>
+// 亮/暗主题：首屏绘制前套用已保存（或系统）主题，避免暗色下闪白。
+try {
+  var savedTheme = window.localStorage.getItem('agent.theme');
+  if (savedTheme !== 'light' && savedTheme !== 'dark') {
+    savedTheme =
+      window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  document.documentElement.setAttribute('data-theme', savedTheme);
+} catch (error) {}
+</script>
+<link rel="stylesheet" href="agent.css">
+</head>
+<body>
+<div id="app">
+  <div data-agent-id="root">
+    <div data-agent-id="shell">
+      <aside data-agent-id="sidebar" aria-label="工作区与会话">
+        <div data-agent-id="brand_row" class="agent-brand-row">
+          <span data-agent-id="brand_icon" aria-hidden="true"></span>
+          <span data-agent-id="brand_text">Webx Agent</span>
+        </div>
+        <div data-agent-id="new_session_wrap">
+          <button data-agent-id="new_session" type="button" title="新建会话" aria-label="新建会话">＋ 新建会话</button>
+        </div>
+        <nav data-agent-id="session_list" aria-label="会话列表"></nav>
+        <div data-agent-id="sidebar_footer" class="agent-sidebar-footer"></div>
+      </aside>
+      <div data-agent-id="sidebar_divider" role="separator" aria-orientation="vertical"></div>
+      <main data-agent-id="main">
+        <header data-agent-id="header">
+          <div data-agent-id="title_col">
+            <h1 data-agent-id="session_title">新会话</h1>
+            <span data-agent-id="status_text">连接中…</span>
+          </div>
+          <div data-agent-id="header_actions">
+            <button data-agent-id="compact_button" type="button" title="压缩上下文" aria-label="压缩上下文">压缩上下文</button>
+            <button data-agent-id="refresh_button" type="button" title="刷新" aria-label="刷新">刷新</button>
+          </div>
+        </header>
+        <div data-agent-id="header_divider" role="separator" aria-orientation="horizontal"></div>
+        <div data-agent-id="messages_scroll">
+          <div data-agent-id="messages"></div>
+        </div>
+        <section data-agent-id="composer" aria-label="输入">
+          <div data-agent-id="input_row">
+            <label data-agent-id="prompt_input">
+              <textarea placeholder="输入指令，Enter 发送，Shift+Enter 换行" rows="2" aria-label="输入指令"></textarea>
+            </label>
+            <button data-agent-id="send_button" type="button" title="发送" aria-label="发送"></button>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+</div>
+<script type="module" src="agent.js"></script>
+</body>
+</html>
