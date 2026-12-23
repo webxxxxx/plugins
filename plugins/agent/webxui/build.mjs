@@ -200,8 +200,10 @@ const buildManifest = {
 await writeFile(join(outDir, "webxui-app-build.json"), `${JSON.stringify(buildManifest, null, 2)}\n`);
 await writeFile(join(outDir, "catalog.json"), `${JSON.stringify(catalog, null, 2)}\n`);
 const hostCss = entryOf("host").css ?? [];
+// 宿主注入的 <base> 指向 /plugin-ui/<id>/<token>/，入口位于 agent-app/ 下，
+// 因此资源路径按 base（而不是 index.html 所在目录）书写。
 const hostStyleLinks = hostCss
-  .map((file) => `    <link rel="stylesheet" href="./${file}" />`)
+  .map((file) => `    <link rel="stylesheet" href="./agent-app/${file}" />`)
   .join("\n");
 await writeFile(
   join(outDir, "index.html"),
@@ -214,7 +216,7 @@ await writeFile(
 ${hostStyleLinks === "" ? "" : `${hostStyleLinks}\n`}  </head>
   <body>
     <div id="app"></div>
-    <script type="module" src="./host.js"></script>
+    <script type="module" src="./agent-app/host.js"></script>
   </body>
 </html>
 `,
