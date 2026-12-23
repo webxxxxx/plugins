@@ -942,6 +942,67 @@ test("上下文用量：state 字段与 usage/压缩/维护事件更新", async 
   await controller.dispose();
 });
 
+test("后台任务：列表、输出、停止、移除与清空", async () => {
+  const state = {
+    ...initialState,
+    background_tasks: {
+      session_id: "s1",
+      running_count: 1,
+      tasks: [
+        { id: "main-turn", kind: "session", label: "主会话", status: "running", detail: "运行中" },
+      ],
+      jobs: [
+        { id: "j1", command: ["sleep", "10"], status: "running", exit_code: null },
+        { id: "j2", command: ["echo", "hi"], status: "done", exit_code: 0 },
+      ],
+    },
+  };
+  let jobs = structuredClone(state.background_tasks.jobs);
+  const effects = createEffects(state, {
+    jobs_list: () => ({ ok: true, jobs: structuredClone(jobs) }),
+    jobs_output: (input) => ({ ok: true, job: { id: input.id, output: `输出 ${input.id}` } }),
+    jobs_kill: (input) => {
+      jobs = jobs.map((job) => (job.id === input.id ? { ...job, status: "stopping" } : job));
+      return { ok: true };
+    },
+    jobs_remove: (input) => {
+      jobs = jobs.filter((job) => job.id !== input.id);
+      return { ok: true, removed: true };
+    },
+    background_tasks_clear: () => {
+      jobs = jobs.filter((job) => job.status === "running" || job.status === "stopping");
+      return { ok: true, removed_jobs: 1 };
+    },
+  });
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  assert.equal(viewModel.values.backgroundTasks.length, 1);
+  assert.equal(viewModel.values.backgroundJobs.length, 2);
+  assert.equal(viewModel.values.backgroundRunningCount, 1);
+  await controller.handle("jobsRefresh", {});
+  assert.equal(viewModel.values.backgroundJobs.length, 2);
+  await controller.handle("jobOutput", { id: "j2" });
+  assert.equal(viewModel.values.jobOutputs.j2, "输出 j2");
+  await controller.handle("jobKill", { id: "j1" });
+  assert.equal(effects.calls.filter((call) => call.capability === "jobs_kill").length, 1);
+  await controller.handle("jobRemove", { id: "j2" });
+  assert.equal(effects.calls.filter((call) => call.capability === "jobs_remove").length, 1);
+  assert.equal(viewModel.values.jobOutputs.j2, undefined);
+  await controller.handle("tasksClear", {});
+  assert.equal(
+    effects.calls.filter((call) => call.capability === "background_tasks_clear").length,
+    1,
+  );
+  await controller.dispose();
+});
+
 test("pluginUI transport：request 解析 structuredContent/text，subscribe 映射 SSE 并释放", async () => {
   const calls = [];
   let subscribed = null;

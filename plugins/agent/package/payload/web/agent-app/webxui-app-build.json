@@ -96,7 +96,12 @@
           "attachmentOpen",
           "filePreviewClose",
           "fileDownload",
-          "fileReveal"
+          "fileReveal",
+          "jobsRefresh",
+          "jobOutput",
+          "jobKill",
+          "jobRemove",
+          "tasksClear"
         ]
       }
     ],
@@ -259,6 +264,24 @@
                 "object",
                 "null"
               ]
+            },
+            "backgroundTasks": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "backgroundJobs": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "backgroundRunningCount": {
+              "type": "number"
+            },
+            "jobOutputs": {
+              "type": "object"
             },
             "error": {
               "type": "string"
@@ -927,6 +950,45 @@
           },
           "fileReveal": {
             "description": "在文件管理器中定位当前预览文件"
+          },
+          "jobsRefresh": {
+            "description": "刷新后台任务列表"
+          },
+          "jobOutput": {
+            "description": "读取后台任务输出",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "jobKill": {
+            "description": "停止后台任务",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "jobRemove": {
+            "description": "移除已结束后台任务",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "tasksClear": {
+            "description": "清空已结束后台任务"
           }
         },
         "resources": {
@@ -1062,6 +1124,17 @@
         "implementations": {
           "web": {
             "module": "plugins/agent/webxui/client/ContextUsage.svelte"
+          }
+        }
+      },
+      "BackgroundTasks": {
+        "description": "Agent 后台任务列表与输出",
+        "platforms": [
+          "web"
+        ],
+        "implementations": {
+          "web": {
+            "module": "plugins/agent/webxui/client/BackgroundTasks.svelte"
           }
         }
       }
@@ -1231,6 +1304,26 @@
         "kind": "request",
         "version": "1.0.0"
       },
+      "jobs_list": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "jobs_output": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "jobs_kill": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "jobs_remove": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
+      "background_tasks_clear": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
       "agent.events": {
         "kind": "stream",
         "version": "1.0.0"
@@ -1310,6 +1403,12 @@
         "entry": "component-ContextUsage.js",
         "css": [
           "assets/component-ContextUsage-DyWDpyBl.css"
+        ]
+      },
+      "BackgroundTasks": {
+        "entry": "component-BackgroundTasks.js",
+        "css": [
+          "assets/component-BackgroundTasks-CpXsUWod.css"
         ]
       }
     }

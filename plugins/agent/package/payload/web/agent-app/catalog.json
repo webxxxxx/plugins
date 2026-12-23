@@ -609,6 +609,32 @@
         "web": "ContextUsage"
       }
     },
+    "BackgroundTasks": {
+      "props": {
+        "tasks": {
+          "type": "json"
+        },
+        "jobs": {
+          "type": "json"
+        },
+        "jobOutputs": {
+          "type": "json"
+        }
+      },
+      "events": [
+        "jobsRefresh",
+        "jobOutput",
+        "jobKill",
+        "jobRemove",
+        "tasksClear"
+      ],
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "BackgroundTasks"
+      }
+    },
     "SettingsPanel": {
       "props": {
         "open": {
@@ -647,5 +673,5 @@
       }
     }
   },
-  "hash": "90669ef8"
+  "hash": "fc4b4e96"
 }

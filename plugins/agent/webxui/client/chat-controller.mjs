@@ -153,6 +153,10 @@ export async function createChatController(context) {
   let compactions = [];
   let contextMaintenance = [];
   let contextSavings = null;
+  let backgroundTasks = [];
+  let backgroundJobs = [];
+  let backgroundRunningCount = 0;
+  let jobOutputs = {};
   let error = "";
   let pendingApprovals = [];
   let settingsOpen = false;
@@ -204,6 +208,10 @@ export async function createChatController(context) {
     write("/compactions", compactions);
     write("/contextMaintenance", contextMaintenance);
     write("/contextSavings", contextSavings);
+    write("/backgroundTasks", backgroundTasks);
+    write("/backgroundJobs", backgroundJobs);
+    write("/backgroundRunningCount", backgroundRunningCount);
+    write("/jobOutputs", jobOutputs);
     write("/sessions", sessions);
     write("/projects", projects);
     write("/running", running);
@@ -332,6 +340,11 @@ export async function createChatController(context) {
     if (Array.isArray(data.context_maintenance)) contextMaintenance = data.context_maintenance;
     if (data.context_savings !== null && typeof data.context_savings === "object") {
       contextSavings = data.context_savings;
+    }
+    if (data.background_tasks !== null && typeof data.background_tasks === "object") {
+      backgroundTasks = Array.isArray(data.background_tasks.tasks) ? data.background_tasks.tasks : [];
+      backgroundJobs = Array.isArray(data.background_tasks.jobs) ? data.background_tasks.jobs : [];
+      backgroundRunningCount = Number(data.background_tasks.running_count) || 0;
     }
     if (running) {
       streamingId = messages.at(-1)?.role === "assistant" ? messages.at(-1).id : streamingId;
@@ -715,6 +728,50 @@ export async function createChatController(context) {
         return { accepted: true };
       }
       if (intent === "state.refresh" || intent === "stateRefresh") {
+        await refresh();
+        return { accepted: true };
+      }
+      if (intent === "jobs.refresh" || intent === "jobsRefresh") {
+        const data = await invoke("jobs_list", {
+          ...(sessionId === "" ? {} : { session_id: sessionId }),
+        });
+        if (data !== null && typeof data === "object" && Array.isArray(data.jobs)) {
+          backgroundJobs = data.jobs;
+          publish();
+        }
+        return { accepted: true };
+      }
+      if (intent === "job.output" || intent === "jobOutput") {
+        const id = textOf(payload?.id);
+        if (id === "") return { accepted: false, error: fail("缺少后台任务 id") };
+        const data = await invoke("jobs_output", { id });
+        const output = textOf(data?.job?.output ?? data?.output ?? "");
+        jobOutputs = { ...jobOutputs, [id]: output };
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "job.kill" || intent === "jobKill") {
+        const id = textOf(payload?.id);
+        if (id === "") return { accepted: false, error: fail("缺少后台任务 id") };
+        await invoke("jobs_kill", { id });
+        await refresh();
+        return { accepted: true };
+      }
+      if (intent === "job.remove" || intent === "jobRemove") {
+        const id = textOf(payload?.id);
+        if (id === "") return { accepted: false, error: fail("缺少后台任务 id") };
+        await invoke("jobs_remove", { id });
+        const next = { ...jobOutputs };
+        delete next[id];
+        jobOutputs = next;
+        await refresh();
+        return { accepted: true };
+      }
+      if (intent === "tasks.clear" || intent === "tasksClear") {
+        await invoke("background_tasks_clear", {
+          ...(sessionId === "" ? {} : { session_id: sessionId }),
+        });
+        jobOutputs = {};
         await refresh();
         return { accepted: true };
       }

@@ -20,7 +20,7 @@
       "id": "main",
       "component": "Column",
       "gap": 12,
-      "children": ["header", "tabs", "context", "transcript", "approvals", "toolbar", "queued", "composer", "settings", "filePreview"]
+      "children": ["header", "tabs", "context", "background", "transcript", "approvals", "toolbar", "queued", "composer", "settings", "filePreview"]
     },
     {
       "id": "header",
@@ -36,6 +36,13 @@
       "subagentPending": { "path": "/vm/subagentPending" },
       "childTabs": { "path": "/vm/childTabs" },
       "activeTab": { "path": "/vm/activeTab" }
+    },
+    {
+      "id": "background",
+      "component": "BackgroundTasks",
+      "tasks": { "path": "/vm/backgroundTasks" },
+      "jobs": { "path": "/vm/backgroundJobs" },
+      "jobOutputs": { "path": "/vm/jobOutputs" }
     },
     {
       "id": "context",

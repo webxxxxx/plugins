@@ -140,6 +140,16 @@ const catalog = defineCatalog({
       platforms: ["web"],
       implementation: { web: "ContextUsage" },
     },
+    BackgroundTasks: {
+      props: {
+        tasks: { type: "json" },
+        jobs: { type: "json" },
+        jobOutputs: { type: "json" },
+      },
+      events: ["jobsRefresh", "jobOutput", "jobKill", "jobRemove", "tasksClear"],
+      platforms: ["web"],
+      implementation: { web: "BackgroundTasks" },
+    },
     SettingsPanel: {
       props: {
         open: { type: "boolean" },
@@ -190,6 +200,7 @@ const inputs = {
   "component-QueuedPrompts": "plugins/agent/webxui/client/QueuedPrompts.svelte",
   "component-FilePreview": "plugins/agent/webxui/client/FilePreview.svelte",
   "component-ContextUsage": "plugins/agent/webxui/client/ContextUsage.svelte",
+  "component-BackgroundTasks": "plugins/agent/webxui/client/BackgroundTasks.svelte",
 };
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
@@ -294,6 +305,7 @@ const buildManifest = {
       QueuedPrompts: moduleOf("component-QueuedPrompts"),
       FilePreview: moduleOf("component-FilePreview"),
       ContextUsage: moduleOf("component-ContextUsage"),
+      BackgroundTasks: moduleOf("component-BackgroundTasks"),
     },
   },
   pages: { chat: { document: documentRelative } },
