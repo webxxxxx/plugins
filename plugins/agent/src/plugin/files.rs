@@ -368,7 +368,7 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if !matches!(key.as_str(), "session_id" | "name" | "mime" | "data_base64") {
+            if !matches!(key.as_str(), "session_id" | "name" | "mime" | "blob") {
                 return Err(format!("unknown argument: {key}"));
             }
         }
@@ -387,16 +387,22 @@ impl AgentPlugin {
             .filter(|value| !value.is_empty())
             .unwrap_or("application/octet-stream")
             .to_string();
-        let encoded = object
-            .get("data_base64")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| "data_base64 must be a non-empty string".to_string())?;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|_| "data_base64 不是有效的 base64".to_string())?;
-        if bytes.len() > UPLOAD_MAX_BYTES {
-            return Err("附件过大，单帧上传上限约 512KB（base64 后需小于 1MB）".to_string());
+        let blob = svcd_plugin::blob::blob_argument(arguments, "blob")?
+            .filter(|blob| !blob.id.trim().is_empty())
+            .ok_or_else(|| {
+                "blob 参数缺失：网页端先用 uploadBlob 上传，再传 blobArg(id)".to_string()
+            })?;
+        let source = std::fs::metadata(&blob.path)
+            .map_err(|error| format!("读取上传内容失败：{error}"))?;
+        if !source.is_file() {
+            return Err("上传内容不是文件".to_string());
+        }
+        let size = source.len();
+        if size > UPLOAD_MAX_BYTES {
+            return Err(format!(
+                "附件过大（最大 {}MB）",
+                UPLOAD_MAX_BYTES / 1024 / 1024
+            ));
         }
         self.runtime.block_on(async {
             let session_id = match requested {
@@ -418,7 +424,12 @@ impl AgentPlugin {
                 .as_millis();
             let filename = format!("{timestamp}-{safe_name}");
             let path = directory.join(&filename);
-            std::fs::write(&path, &bytes).map_err(|error| format!("保存附件失败：{error}"))?;
+            let copied = std::fs::copy(&blob.path, &path)
+                .map_err(|error| format!("保存附件失败：{error}"))?;
+            if copied != size {
+                let _ = std::fs::remove_file(&path);
+                return Err("保存附件失败：写入字节数与上传内容不一致".to_string());
+            }
             let kind = if mime.starts_with("image/") {
                 "image"
             } else if mime.starts_with("text/")
@@ -436,7 +447,7 @@ impl AgentPlugin {
                     "path": relative,
                     "mime": mime,
                     "kind": kind,
-                    "size": bytes.len(),
+                    "size": size,
                 },
             })
             .to_string())
@@ -570,7 +581,7 @@ pub(super) const PREVIEW_MAX_BYTES: u64 = 480 * 1024;
 pub(super) const DOWNLOAD_MAX_BYTES: u64 = 640 * 1024;
 
 
-pub(super) const UPLOAD_MAX_BYTES: usize = 512 * 1024;
+pub(super) const UPLOAD_MAX_BYTES: u64 = 20 * 1024 * 1024;
 
 
 pub(super) const EXPORT_MAX_TEXT_CHARS: usize = 300_000;

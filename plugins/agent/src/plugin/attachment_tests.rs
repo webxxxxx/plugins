@@ -23,6 +23,8 @@ fn project_delete_cleans_project_session_data() {
             .join(session)
     };
     let upload = |plugin: &mut AgentPlugin, session: &str, name: &str, text: &str| {
+        let blob_path = temp.path().join(format!("blob-{name}"));
+        std::fs::write(&blob_path, text).expect("blob file");
         call_json(
             plugin,
             "attachment_upload",
@@ -30,7 +32,11 @@ fn project_delete_cleans_project_session_data() {
                 "session_id": session,
                 "name": name,
                 "mime": "text/plain",
-                "data_base64": base64::engine::general_purpose::STANDARD.encode(text),
+                "blob": {
+                    "$blob": format!("sha256:{name}"),
+                    "path": blob_path.to_string_lossy(),
+                    "size": text.len()
+                },
             }),
         )
     };
@@ -129,4 +135,66 @@ fn project_delete_cleans_project_session_data() {
         .join("attachments")
         .join(&session_c)
         .exists());
+}
+
+#[test]
+fn attachment_upload_copies_host_blob_and_enforces_limit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".to_string(),
+        model: "mock-model".to_string(),
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+    let state = call_json(&mut plugin, "state", &json!({}));
+    let session_id = state["session_id"].as_str().expect("session").to_string();
+    let source = temp.path().join("host-blob.bin");
+    std::fs::write(&source, [0_u8, 1, 2, 255]).expect("blob file");
+    let upload = call_json(
+        &mut plugin,
+        "attachment_upload",
+        &json!({
+            "session_id": session_id,
+            "name": "photo.png",
+            "mime": "image/png",
+            "blob": {
+                "$blob": "sha256:photo",
+                "path": source.to_string_lossy(),
+                "size": 4
+            }
+        }),
+    );
+    let stored = temp
+        .path()
+        .join(upload["attachment"]["path"].as_str().expect("attachment path"));
+    assert_eq!(upload["attachment"]["size"], 4);
+    assert_eq!(std::fs::read(&stored).expect("stored attachment"), [0, 1, 2, 255]);
+    assert!(source.is_file(), "host blob source must stay readable");
+
+    let oversized = temp.path().join("oversized.bin");
+    std::fs::File::create(&oversized)
+        .expect("oversized file")
+        .set_len(UPLOAD_MAX_BYTES + 1)
+        .expect("oversized length");
+    let ToolOutcome::Error(error) = plugin.call(
+        "attachment_upload",
+        &json!({
+            "session_id": session_id,
+            "name": "oversized.bin",
+            "blob": {
+                "$blob": "sha256:oversized",
+                "path": oversized.to_string_lossy(),
+                "size": UPLOAD_MAX_BYTES + 1
+            }
+        }),
+    ) else {
+        panic!("oversized attachment should fail");
+    };
+    assert!(error.contains("附件过大"), "{error}");
+    let ToolOutcome::Error(_) = plugin.call(
+        "attachment_upload",
+        &json!({"name": "legacy.txt", "data_base64": "aGVsbG8="}),
+    ) else {
+        panic!("legacy inline argument should be rejected");
+    };
 }

@@ -51,7 +51,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings, sessionNew }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings, sessionNew, uploadError }) {
   const sessionSearchValue = sessionSearch ?? null;
   const preferencesValue = preferences ?? { suggestionsEnabled: true };
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
@@ -162,14 +162,39 @@ const panelTokenError = ${JSON.stringify(panelTokenError ?? null)};
 const projectsListValue = ${JSON.stringify(projectsListValue)};
 const directoryListingsValue = ${JSON.stringify(directoryListingsValue)};
 const sessionNewEnabled = ${JSON.stringify(Boolean(sessionNew))};
+const uploadError = ${JSON.stringify(uploadError ?? null)};
 let backgroundCleared = false;
 let sessionNewSeq = 0;
 export function pluginUI() {
   return {
+    async uploadBlob(file) {
+      globalThis.__uploadedBlobs = [
+        ...(globalThis.__uploadedBlobs ?? []),
+        { name: file.name, size: file.size, type: file.type },
+      ];
+      if (uploadError) throw new Error(uploadError);
+      return { id: 'sha256:' + 'a'.repeat(64), size: file.size };
+    },
+    blobArg(id) {
+      return { $blob: id };
+    },
     async invoke(name, args = {}) {
       globalThis.__pluginCalls = [...(globalThis.__pluginCalls ?? []), name];
       globalThis.__pluginArgs = [...(globalThis.__pluginArgs ?? []), { name, args }];
       if (name === 'state' || name === 'sessions_list') return JSON.stringify(globalThis.__stateOverride ?? state);
+      if (name === 'attachment_upload') {
+        globalThis.__attachmentUploadArgs = args;
+        return JSON.stringify({
+          ok: true,
+          attachment: {
+            name: args.name,
+            path: 'attachments/' + state.session_id + '/1-' + args.name,
+            mime: args.mime,
+            kind: String(args.mime || '').startsWith('image/') ? 'image' : 'other',
+            size: 4,
+          },
+        });
+      }
       if (name === 'preferences_get') return JSON.stringify(preferences);
       if (name === 'preferences_set') {
         if (typeof args.suggestionsEnabled === 'boolean') {
@@ -6547,3 +6572,108 @@ await runCheck(
   '1280,800',
 );
 console.log('ui-dom empty project selection shows create session test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateMarkdown }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    await wait(900);
+    const input = document.querySelector('.agent-composer-toolbar input[type="file"]');
+    const files = new DataTransfer();
+    files.items.add(new File([new Uint8Array([1, 2, 3, 4])], 'shot.png', { type: 'image/png' }));
+    input.files = files.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(500);
+    const uploaded = globalThis.__uploadedBlobs ?? [];
+    const call = (globalThis.__pluginArgs ?? []).find((item) => item.name === 'attachment_upload');
+    body.dataset.blobupload = String(
+      uploaded.length === 1 &&
+        uploaded[0].name === 'shot.png' &&
+        uploaded[0].size === 4 &&
+        call?.args?.blob?.$blob === 'sha256:' + 'a'.repeat(64) &&
+        !Object.prototype.hasOwnProperty.call(call?.args ?? {}, 'data_base64'),
+    );
+    body.dataset.blobchip = String(document.querySelectorAll('.agent-attachment-image').length === 1);
+  }, 1000);`,
+  { blobupload: 'true', blobchip: 'true' },
+  4000,
+  '1280,800',
+);
+console.log('ui-dom attachment upload streams host blob test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateMarkdown, uploadError: 'HTTP 413 ' + 'X'.repeat(600) }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const trigger = async () => {
+      const input = document.querySelector('.agent-composer-toolbar input[type="file"]');
+      const files = new DataTransfer();
+      files.items.add(new File(['x'], 'shot.png', { type: 'image/png' }));
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(350);
+    };
+    await wait(900);
+    await trigger();
+    const toast = document.querySelector('.agent-toast');
+    const text = toast?.querySelector('.agent-toast-text');
+    const close = toast?.querySelector('.agent-toast-close');
+    const rect = toast?.getBoundingClientRect();
+    body.dataset.uploadnotice = String(
+      toast?.classList.contains('agent-toast-error') &&
+        text?.textContent.includes('上传附件失败：HTTP 413') &&
+        getComputedStyle(text).overflowWrap === 'anywhere' &&
+        text.scrollWidth <= text.clientWidth + 1 &&
+        Boolean(rect) &&
+        rect.right <= window.innerWidth &&
+        document.querySelectorAll('.agent-error').length === 0,
+    );
+    body.dataset.uploadclose = String(Boolean(close));
+    close?.click();
+    await wait(80);
+    body.dataset.uploadclosed = String(!document.querySelector('.agent-toast'));
+    await trigger();
+    await wait(6200);
+    body.dataset.uploadautogone = String(!document.querySelector('.agent-toast'));
+  }, 1000);`,
+  { uploadnotice: 'true', uploadclose: 'true', uploadclosed: 'true', uploadautogone: 'true' },
+  9500,
+  '1280,800',
+);
+console.log('ui-dom upload failure notice wraps and dismisses test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateMarkdown }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    const long = 'X'.repeat(400);
+    const handler = globalThis.__agentHandlers?.[0];
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'error', message: long },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const node = document.querySelector('.agent-error');
+    const rect = node?.getBoundingClientRect();
+    body.dataset.turnerrorwrap = String(
+      Boolean(node) &&
+        node.textContent.includes(long) &&
+        getComputedStyle(node).overflowWrap === 'anywhere' &&
+        node.scrollWidth <= node.clientWidth + 1 &&
+        Boolean(rect) &&
+        rect.right <= window.innerWidth,
+    );
+    body.dataset.turnerrortoast = String(!document.querySelector('.agent-toast'));
+  }, 1000);`,
+  { turnerrorwrap: 'true', turnerrortoast: 'true' },
+  4000,
+  '1280,800',
+);
+console.log('ui-dom long turn error stays inside border test passed');
