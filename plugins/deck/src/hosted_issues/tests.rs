@@ -47,7 +47,12 @@ impl FakeApi {
 }
 
 impl IssuesApi for FakeApi {
-    fn list_issues_page(&self, page: usize, per_page: usize) -> Result<RemoteIssuePage, String> {
+    fn list_issues_page(
+        &self,
+        page: usize,
+        per_page: usize,
+        _refresh: bool,
+    ) -> Result<RemoteIssuePage, String> {
         self.list_calls.fetch_add(1, Ordering::Relaxed);
         fake_page(self.issues.lock().expect("lock").clone(), page, per_page)
     }
@@ -56,6 +61,7 @@ impl IssuesApi for FakeApi {
         &self,
         page: usize,
         per_page: usize,
+        _refresh: bool,
     ) -> Result<RemoteIssuePage, String> {
         self.list_calls.fetch_add(1, Ordering::Relaxed);
         let open: Vec<RemoteIssue> = self
@@ -74,6 +80,7 @@ impl IssuesApi for FakeApi {
         label: &str,
         page: usize,
         per_page: usize,
+        _refresh: bool,
     ) -> Result<RemoteIssuePage, String> {
         self.list_calls.fetch_add(1, Ordering::Relaxed);
         let matched: Vec<RemoteIssue> = self
@@ -90,6 +97,19 @@ impl IssuesApi for FakeApi {
             .cloned()
             .collect();
         fake_page(matched, page, per_page)
+    }
+
+    fn list_sub_issues(&self, key: &str, _refresh: bool) -> Result<Vec<RemoteIssue>, String> {
+        self.list_calls.fetch_add(1, Ordering::Relaxed);
+        let key = key.trim().trim_start_matches('#');
+        Ok(self
+            .issues
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|issue| issue.native_parent.as_deref() == Some(key))
+            .cloned()
+            .collect())
     }
 
     fn get_issue(&self, key: &str) -> Result<RemoteIssue, String> {
@@ -116,6 +136,7 @@ impl IssuesApi for FakeApi {
                 url: String::new(),
                 updated_at: Some(1),
                 comments_count: 0,
+                native_parent: None,
             },
         );
         self.issues.lock().expect("lock").push(issue.clone());
@@ -190,6 +211,7 @@ fn remote(key: &str, title: &str, body: &str, labels: &[&str], is_open: bool) ->
         url: String::new(),
         updated_at: Some(1),
         comments_count: 0,
+        native_parent: None,
     }
 }
 
@@ -324,7 +346,7 @@ fn snapshot_page_fetches_50_at_a_time_and_marks_more() {
         .collect();
     let backend = backend(Provider::GitHub, issues);
 
-    let first = backend.snapshot_page(1).expect("page 1");
+    let first = backend.snapshot_page(1, false).expect("page 1");
     let first_page = first.pagination.as_ref().expect("pagination");
     assert_eq!(first_page.page, 1);
     assert_eq!(first_page.page_size, ISSUE_PAGE_SIZE);
@@ -332,13 +354,13 @@ fn snapshot_page_fetches_50_at_a_time_and_marks_more() {
     let first_count: usize = first.efforts.iter().map(|effort| effort.issues.len()).sum();
     assert_eq!(first_count, 50);
 
-    let third = backend.snapshot_page(3).expect("page 3");
+    let third = backend.snapshot_page(3, false).expect("page 3");
     let third_page = third.pagination.as_ref().expect("pagination");
     assert_eq!(third_page.page, 3);
     assert!(!third_page.has_more);
     let third_count: usize = third.efforts.iter().map(|effort| effort.issues.len()).sum();
     assert_eq!(third_count, 20);
-    assert!(backend.snapshot_page(0).is_err());
+    assert!(backend.snapshot_page(0, false).is_err());
 }
 
 #[test]
@@ -364,7 +386,7 @@ fn snapshot_page_prioritizes_open_issues_even_when_all_page_is_closed() {
         )
     }));
     let backend = backend(Provider::GitHub, issues);
-    let page = backend.snapshot_page(1).expect("page 1");
+    let page = backend.snapshot_page(1, false).expect("page 1");
     let summaries: Vec<_> = page
         .efforts
         .iter()
@@ -405,7 +427,7 @@ fn snapshot_page_includes_map_containers_behind_long_closed_history() {
         ),
     ]);
     let backend = backend(Provider::GitHub, issues);
-    let page = backend.snapshot_page(1).expect("page 1");
+    let page = backend.snapshot_page(1, false).expect("page 1");
     let maps: Vec<_> = page
         .efforts
         .iter()
@@ -420,6 +442,61 @@ fn snapshot_page_includes_map_containers_behind_long_closed_history() {
         .map(|effort| effort.issues.len())
         .sum();
     assert_eq!(total_issues, 50);
+}
+
+#[test]
+fn snapshot_page_includes_native_sub_issues_for_maps() {
+    let mut issues: Vec<RemoteIssue> = (1..=60)
+        .map(|number| {
+            remote(
+                &number.to_string(),
+                &format!("已完成 {number}"),
+                "Effort: alpha\n\n正文\n",
+                &[],
+                false,
+            )
+        })
+        .collect();
+    issues.push(remote(
+        "100",
+        "旧地图",
+        "Effort: req\nKind: map\n\n## 目的\n\n地图\n",
+        &["wayfinder:map"],
+        false,
+    ));
+    for (key, title) in [("201", "子票甲"), ("202", "子票乙")] {
+        let mut child = remote(
+            key,
+            title,
+            &format!("<!-- DSH-ISSUE-KIND: ticket -->\n## Parent\n\n- #100 旧地图\n"),
+            &["ready-for-agent"],
+            false,
+        );
+        child.native_parent = Some("100".into());
+        issues.push(child);
+    }
+    let backend = backend(Provider::GitHub, issues);
+    let page = backend.snapshot_page(1, false).expect("page 1");
+    let effort = page
+        .efforts
+        .iter()
+        .find(|effort| effort.slug == "req")
+        .expect("map effort");
+    assert!(effort.map.is_some());
+    assert_eq!(effort.issues.len(), 2);
+    assert!(effort.issues.iter().all(|issue| !issue.is_open));
+    assert!(effort
+        .issues
+        .iter()
+        .all(|issue| issue.part_of.as_deref() == Some("req")));
+    assert_eq!(
+        effort
+            .issues
+            .iter()
+            .map(|issue| issue.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["#201", "#202"]
+    );
 }
 
 #[test]

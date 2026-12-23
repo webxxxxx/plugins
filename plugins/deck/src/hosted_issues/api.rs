@@ -3,7 +3,7 @@
 use crate::config::Config;
 use crate::domain::Comment;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Provider {
     GitHub,
     GitLab,
@@ -104,6 +104,8 @@ pub struct RemoteIssue {
     pub url: String,
     pub updated_at: Option<u64>,
     pub comments_count: usize,
+    /// 平台原生父子关系（目前为 GitHub 原生 sub-issue）里的父 issue key。
+    pub native_parent: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -137,13 +139,20 @@ pub(crate) const ISSUE_PAGE_SIZE: usize = 50;
 const MAX_ISSUE_PAGES: usize = 100;
 
 pub trait IssuesApi: Send + Sync {
-    fn list_issues_page(&self, page: usize, per_page: usize) -> Result<RemoteIssuePage, String>;
+    /// `refresh = true` 绕过缓存强制向平台重新拉取当前查询页。
+    fn list_issues_page(
+        &self,
+        page: usize,
+        per_page: usize,
+        refresh: bool,
+    ) -> Result<RemoteIssuePage, String>;
 
     /// 仅未关闭 issue 的分页；展示快照用它把「可接」票优先带进第一页。
     fn list_open_issues_page(
         &self,
         page: usize,
         per_page: usize,
+        refresh: bool,
     ) -> Result<RemoteIssuePage, String>;
 
     /// 按单个标签过滤的分页；展示快照用 wayfinder:map / wayfinder:spec 优先带进需求容器。
@@ -152,13 +161,19 @@ pub trait IssuesApi: Send + Sync {
         label: &str,
         page: usize,
         per_page: usize,
+        refresh: bool,
     ) -> Result<RemoteIssuePage, String>;
+
+    /// 原生子 issue 列表（GitHub sub-issues）；不支持原生父子关系的平台返回空。
+    fn list_sub_issues(&self, _key: &str, _refresh: bool) -> Result<Vec<RemoteIssue>, String> {
+        Ok(Vec::new())
+    }
 
     /// 需要完整模型时逐页拉取；展示快照按 `list_issues_page` 一页一页取。
     fn list_issues(&self) -> Result<Vec<RemoteIssue>, String> {
         let mut issues = Vec::new();
         for page in 1..=MAX_ISSUE_PAGES {
-            let item = self.list_issues_page(page, ISSUE_PAGE_SIZE)?;
+            let item = self.list_issues_page(page, ISSUE_PAGE_SIZE, false)?;
             issues.extend(item.issues);
             if !item.has_more {
                 return Ok(issues);

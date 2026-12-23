@@ -150,9 +150,10 @@ impl Deck {
         let backend = self.select_backend(object)?;
         let result = match name {
             SNAPSHOT => {
-                allow_position_keys(object, &["page"])?;
+                allow_position_keys(object, &["page", "refresh"])?;
                 let page = snapshot_page_argument(object)?;
-                serde_json::to_value(backend.snapshot_page(page)?)
+                let refresh = snapshot_refresh_argument(object)?;
+                serde_json::to_value(backend.snapshot_page(page, refresh)?)
             }
             ISSUE_DETAIL => {
                 allow_position_keys(object, &["id"])?;
@@ -361,6 +362,14 @@ fn snapshot_page_argument(object: &serde_json::Map<String, Value>) -> Result<usi
             .map(|value| value as usize)
             .ok_or_else(|| "page 必须是正整数".to_string()),
         Some(_) => Err("page 必须是正整数".to_string()),
+    }
+}
+
+fn snapshot_refresh_argument(object: &serde_json::Map<String, Value>) -> Result<bool, String> {
+    match object.get("refresh") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err("refresh 必须是布尔值".to_string()),
     }
 }
 
