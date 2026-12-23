@@ -20,7 +20,7 @@
       "id": "main",
       "component": "Column",
       "gap": 12,
-      "children": ["header", "transcript", "approvals", "toolbar", "composer", "settings"]
+      "children": ["header", "tabs", "transcript", "approvals", "toolbar", "composer", "settings"]
     },
     {
       "id": "header",
@@ -30,9 +30,18 @@
       "sessionId": { "path": "/vm/sessionId" }
     },
     {
+      "id": "tabs",
+      "component": "AgentTabs",
+      "subagentChildren": { "path": "/vm/subagentChildren" },
+      "subagentPending": { "path": "/vm/subagentPending" },
+      "childTabs": { "path": "/vm/childTabs" },
+      "activeTab": { "path": "/vm/activeTab" }
+    },
+    {
       "id": "transcript",
       "component": "Transcript",
-      "messages": { "path": "/vm/messages" },
+      "messages": { "path": "/vm/displayMessages" },
+      "turns": { "path": "/vm/displayTurns" },
       "ariaLabel": "会话记录",
       "height": 520
     },
@@ -49,13 +58,15 @@
       "activePreset": { "path": "/vm/activePreset" },
       "agentMode": { "path": "/vm/agentMode" },
       "presetOptions": { "path": "/vm/presetOptions" },
-      "running": { "path": "/vm/running" }
+      "running": { "path": "/vm/running" },
+      "disabled": { "path": "/vm/tabReadOnly" }
     },
     {
       "id": "composer",
       "component": "Composer",
       "placeholder": "输入消息…",
       "running": { "path": "/vm/running" },
+      "disabled": { "path": "/vm/tabReadOnly" },
       "ariaLabel": "消息输入"
     },
     {

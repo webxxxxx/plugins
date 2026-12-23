@@ -86,7 +86,10 @@
           "settingsProjectReveal",
           "optionsLoad",
           "sessionSetOptions",
-          "presetActivate"
+          "presetActivate",
+          "subagentOpen",
+          "subagentClose",
+          "tabSelect"
         ]
       }
     ],
@@ -153,6 +156,48 @@
                 "array",
                 "null"
               ],
+              "items": {
+                "type": "object"
+              }
+            },
+            "displayMessages": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "displayTurns": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "historyTurns": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "activeTab": {
+              "type": "string"
+            },
+            "tabReadOnly": {
+              "type": "boolean"
+            },
+            "childTabs": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "subagentChildren": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "subagentPending": {
+              "type": "array",
               "items": {
                 "type": "object"
               }
@@ -720,6 +765,42 @@
                 }
               }
             }
+          },
+          "subagentOpen": {
+            "description": "打开子会话标签",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "subagentClose": {
+            "description": "关闭子会话标签",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "tabSelect": {
+            "description": "切换会话标签",
+            "payloadSchema": {
+              "type": "object",
+              "properties": {
+                "tab": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "resources": {
@@ -811,6 +892,17 @@
         "implementations": {
           "web": {
             "module": "plugins/agent/webxui/client/ComposerToolbar.svelte"
+          }
+        }
+      },
+      "AgentTabs": {
+        "description": "Agent 会话标签与子会话入口",
+        "platforms": [
+          "web"
+        ],
+        "implementations": {
+          "web": {
+            "module": "plugins/agent/webxui/client/AgentTabs.svelte"
           }
         }
       }
@@ -964,6 +1056,10 @@
         "kind": "request",
         "version": "1.0.0"
       },
+      "session_view": {
+        "kind": "request",
+        "version": "1.0.0"
+      },
       "agent.events": {
         "kind": "stream",
         "version": "1.0.0"
@@ -982,7 +1078,7 @@
       "Transcript": {
         "entry": "component-Transcript.js",
         "css": [
-          "assets/component-Transcript-DvD7hZN0.css"
+          "assets/component-Transcript-CriPdwrd.css"
         ]
       },
       "Composer": {
@@ -1019,6 +1115,12 @@
         "entry": "component-ComposerToolbar.js",
         "css": [
           "assets/component-ComposerToolbar-BAV1mZ1j.css"
+        ]
+      },
+      "AgentTabs": {
+        "entry": "component-AgentTabs.js",
+        "css": [
+          "assets/component-AgentTabs-UzzXhZl0.css"
         ]
       }
     }

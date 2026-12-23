@@ -319,6 +319,10 @@
         },
         "ariaLabel": {
           "type": "string"
+        },
+        "turns": {
+          "type": "json",
+          "description": "历史轮次：[{ turn, prompt?, response? }]，按消息 turn 字段跳转"
         }
       },
       "events": [
@@ -486,6 +490,9 @@
         },
         "running": {
           "type": "boolean"
+        },
+        "disabled": {
+          "type": "boolean"
         }
       },
       "events": [
@@ -498,6 +505,33 @@
       ],
       "implementation": {
         "web": "ComposerToolbar"
+      }
+    },
+    "AgentTabs": {
+      "props": {
+        "subagentChildren": {
+          "type": "json"
+        },
+        "subagentPending": {
+          "type": "json"
+        },
+        "childTabs": {
+          "type": "json"
+        },
+        "activeTab": {
+          "type": "string"
+        }
+      },
+      "events": [
+        "subagentOpen",
+        "subagentClose",
+        "tabSelect"
+      ],
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "AgentTabs"
       }
     },
     "SettingsPanel": {
@@ -538,5 +572,5 @@
       }
     }
   },
-  "hash": "d71eeb66"
+  "hash": "1b627947"
 }

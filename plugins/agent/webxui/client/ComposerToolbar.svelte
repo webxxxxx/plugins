@@ -8,6 +8,7 @@
     agentMode = "workspace_write",
     presetOptions = null,
     running = false,
+    disabled = false,
     actions = {},
   }: {
     modelSelection?: RecordMap;
@@ -16,6 +17,7 @@
     agentMode?: string;
     presetOptions?: readonly RecordMap[] | null;
     running?: boolean;
+    disabled?: boolean;
     actions?: {
       optionsLoad?: (payload?: Record<string, unknown>) => void;
       sessionSetOptions?: (payload: Record<string, unknown>) => void;
@@ -64,6 +66,7 @@
   });
 
   function toggle(next: "model" | "effort" | "preset" | "mode") {
+    if (disabled) return;
     if (open === next) {
       open = "";
       return;
@@ -112,27 +115,28 @@
     type="button"
     aria-label="本会话模型"
     aria-expanded={open === "model"}
-    disabled={running}
+    disabled={running || disabled}
     onclick={() => toggle("model")}
   >{currentModel || "模型"}{currentProvider === "" ? "" : ` · ${currentProvider}`}</button>
   <button
     type="button"
     aria-label="本会话推理等级"
     aria-expanded={open === "effort"}
-    disabled={running}
+    disabled={running || disabled}
     onclick={() => toggle("effort")}
   >{currentEffort || "默认"}</button>
   <button
     type="button"
     aria-label="Agent 预设"
     aria-expanded={open === "preset"}
-    disabled={running}
+    disabled={running || disabled}
     onclick={() => toggle("preset")}
   >{currentPresetName}</button>
   <button
     type="button"
     aria-label="Agent 模式"
     aria-expanded={open === "mode"}
+    disabled={disabled}
     onclick={() => toggle("mode")}
   >{modeLabels[agentMode] ?? agentMode}</button>
 

@@ -644,6 +644,78 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
   await controller.dispose();
 });
 
+test("子会话标签与历史轮次：切换/关闭标签、子会话只读、轮次标注", async () => {
+  const state = {
+    ...initialState,
+    messages: [
+      { role: "user", content: "问题一" },
+      { role: "assistant", content: "回答一" },
+      { role: "user", content: "问题二" },
+      { role: "assistant", content: "回答二" },
+    ],
+    messages_offset: 0,
+    user_turns_before: 0,
+    history_turns: {
+      turns: [
+        { turn: 1, prompt: "问题一", response: "回答一" },
+        { turn: 2, prompt: "问题二", response: "回答二" },
+      ],
+      has_more: false,
+    },
+    subagent_children: {
+      children: [{ id: "child-1", title: "子任务", status: "done", prompt: "子任务说明" }],
+      pending: [{ prompt: "运行中的子代理" }],
+    },
+  };
+  const effects = createEffects(state, {
+    session_view: (input) => ({
+      ok: true,
+      title: "子任务",
+      messages: [{ role: "assistant", content: `子会话 ${input.session_id} 回复` }],
+      messages_offset: 0,
+      user_turns_before: 0,
+    }),
+  });
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  assert.deepEqual(
+    viewModel.values.messages.map((message) => message.turn),
+    [1, 1, 2, 2],
+  );
+  assert.equal(viewModel.values.displayTurns.length, 2);
+  assert.equal(viewModel.values.subagentChildren.length, 1);
+  assert.equal(viewModel.values.subagentPending.length, 1);
+  assert.equal(viewModel.values.tabReadOnly, false);
+
+  await controller.handle("subagentOpen", { id: "child-1", title: "子任务" });
+  assert.equal(viewModel.values.activeTab, "child-1");
+  assert.equal(viewModel.values.tabReadOnly, true);
+  assert.equal(viewModel.values.childTabs[0].title, "子任务");
+  assert.equal(viewModel.values.displayMessages[0].content, "子会话 child-1 回复");
+  assert.equal(viewModel.values.displayTurns.length, 0);
+  const rejected = await controller.handle("send", { text: "子会话里发送" });
+  assert.equal(rejected.accepted, false);
+  assert.equal(rejected.reason, "tab-readonly");
+
+  await controller.handle("tabSelect", { tab: "main" });
+  assert.equal(viewModel.values.activeTab, "main");
+  assert.equal(viewModel.values.tabReadOnly, false);
+  assert.equal(viewModel.values.displayMessages.length, 4);
+  await controller.handle("tabSelect", { tab: "child-1" });
+  assert.equal(viewModel.values.activeTab, "child-1");
+  await controller.handle("subagentClose", { id: "child-1" });
+  assert.equal(viewModel.values.activeTab, "main");
+  assert.equal(viewModel.values.childTabs.length, 0);
+  await controller.dispose();
+});
+
 test("pluginUI transport：request 解析 structuredContent/text，subscribe 映射 SSE 并释放", async () => {
   const calls = [];
   let subscribed = null;

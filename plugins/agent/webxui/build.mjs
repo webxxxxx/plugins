@@ -97,10 +97,22 @@ const catalog = defineCatalog({
         agentMode: { type: "string" },
         presetOptions: { type: "json" },
         running: { type: "boolean" },
+        disabled: { type: "boolean" },
       },
       events: ["optionsLoad", "sessionSetOptions", "presetActivate"],
       platforms: ["web"],
       implementation: { web: "ComposerToolbar" },
+    },
+    AgentTabs: {
+      props: {
+        subagentChildren: { type: "json" },
+        subagentPending: { type: "json" },
+        childTabs: { type: "json" },
+        activeTab: { type: "string" },
+      },
+      events: ["subagentOpen", "subagentClose", "tabSelect"],
+      platforms: ["web"],
+      implementation: { web: "AgentTabs" },
     },
     SettingsPanel: {
       props: {
@@ -148,6 +160,7 @@ const inputs = {
   "component-AgentHeader": "plugins/agent/webxui/client/AgentHeader.svelte",
   "component-SettingsPanel": "plugins/agent/webxui/client/SettingsPanel.svelte",
   "component-ComposerToolbar": "plugins/agent/webxui/client/ComposerToolbar.svelte",
+  "component-AgentTabs": "plugins/agent/webxui/client/AgentTabs.svelte",
 };
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
@@ -248,6 +261,7 @@ const buildManifest = {
       AgentHeader: moduleOf("component-AgentHeader"),
       SettingsPanel: moduleOf("component-SettingsPanel"),
       ComposerToolbar: moduleOf("component-ComposerToolbar"),
+      AgentTabs: moduleOf("component-AgentTabs"),
     },
   },
   pages: { chat: { document: documentRelative } },

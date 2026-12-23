@@ -35,14 +35,16 @@ function messageText(message) {
   return parts.join("\n\n");
 }
 
-function toTranscriptMessages(messages, offset = 0) {
+function toTranscriptMessages(messages, offset = 0, userTurnsBefore = 0) {
   if (!Array.isArray(messages)) return [];
   const base = Number.isFinite(offset) ? Number(offset) : 0;
+  let turn = Number.isFinite(Number(userTurnsBefore)) ? Number(userTurnsBefore) : 0;
   return messages.map((message, index) => {
     const record = message !== null && typeof message === "object" ? message : {};
     const role = textOf(record.role) || "assistant";
     const id = `${textOf(record.id) || `message-${base + index}`}`;
-    return { id, role, content: messageText(record) };
+    if (role === "user") turn += 1;
+    return { id, role, content: messageText(record), ...(turn > 0 ? { turn } : {}) };
   });
 }
 
@@ -88,6 +90,12 @@ export async function createChatController(context) {
   let agentMode = "workspace_write";
   let modelCatalog = null;
   let presetOptions = null;
+  let subagentChildren = [];
+  let subagentPending = [];
+  let historyTurns = [];
+  let childTabs = [];
+  let activeTab = "main";
+  let childMessages = {};
   let error = "";
   let pendingApprovals = [];
   let settingsOpen = false;
@@ -111,7 +119,17 @@ export async function createChatController(context) {
   const write = (path, value) => viewModel.set(path, value);
   const publish = () => {
     if (disposed) return;
+    const displayMessages = activeTab === "main" ? messages : childMessages[activeTab] ?? [];
+    const displayTurns = activeTab === "main" ? historyTurns : [];
     write("/messages", messages);
+    write("/displayMessages", displayMessages);
+    write("/displayTurns", displayTurns);
+    write("/activeTab", activeTab);
+    write("/tabReadOnly", activeTab !== "main");
+    write("/childTabs", childTabs);
+    write("/subagentChildren", subagentChildren);
+    write("/subagentPending", subagentPending);
+    write("/historyTurns", historyTurns);
     write("/sessions", sessions);
     write("/projects", projects);
     write("/running", running);
@@ -190,7 +208,11 @@ export async function createChatController(context) {
       throw new Error("state capability 返回格式错误");
     }
     if (Array.isArray(data.messages)) {
-      messages = toTranscriptMessages(data.messages, data.messages_offset);
+      messages = toTranscriptMessages(
+        data.messages,
+        data.messages_offset,
+        data.user_turns_before,
+      );
     }
     if (Array.isArray(data.sessions)) sessions = data.sessions;
     if (Array.isArray(data.projects)) projects = data.projects;
@@ -211,6 +233,17 @@ export async function createChatController(context) {
     if (typeof data.agent_mode === "string") agentMode = data.agent_mode;
     if (typeof data.running === "boolean") running = data.running;
     if (Array.isArray(data.pending_approvals)) pendingApprovals = data.pending_approvals;
+    if (data.subagent_children !== null && typeof data.subagent_children === "object") {
+      subagentChildren = Array.isArray(data.subagent_children.children)
+        ? data.subagent_children.children
+        : [];
+      subagentPending = Array.isArray(data.subagent_children.pending)
+        ? data.subagent_children.pending
+        : [];
+    }
+    if (data.history_turns !== null && typeof data.history_turns === "object") {
+      historyTurns = Array.isArray(data.history_turns.turns) ? data.history_turns.turns : [];
+    }
     if (running) {
       streamingId = messages.at(-1)?.role === "assistant" ? messages.at(-1).id : streamingId;
     }
@@ -290,7 +323,11 @@ export async function createChatController(context) {
       if (typeof event.session_id === "string" && event.session_id !== "") sessionId = event.session_id;
       if (typeof event.running === "boolean") running = event.running;
       if (Array.isArray(event.messages)) {
-        messages = toTranscriptMessages(event.messages, event.messages_offset);
+        messages = toTranscriptMessages(
+          event.messages,
+          event.messages_offset,
+          event.user_turns_before,
+        );
         streamingId = null;
         streamingReasoning = "";
         streamingText = "";
@@ -310,7 +347,11 @@ export async function createChatController(context) {
       if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
       running = false;
       if (Array.isArray(event.messages)) {
-        messages = toTranscriptMessages(event.messages, event.messages_offset);
+        messages = toTranscriptMessages(
+          event.messages,
+          event.messages_offset,
+          event.user_turns_before,
+        );
       } else {
         settleStreamingWithoutPublish();
       }
@@ -391,6 +432,7 @@ export async function createChatController(context) {
   }
 
   async function send(payload) {
+    if (activeTab !== "main") return { accepted: false, reason: "tab-readonly" };
     if (running) return { accepted: false, reason: "running" };
     refreshVersion += 1;
     const text = textOf(payload?.text);
@@ -454,6 +496,9 @@ export async function createChatController(context) {
       if (intent === "session.select" || intent === "sessionSelect") {
         await invoke("session_switch", { session_id: textOf(payload.session_id) });
         streamingId = null;
+        childTabs = [];
+        activeTab = "main";
+        childMessages = {};
         await refresh();
         return { accepted: true };
       }
@@ -461,6 +506,9 @@ export async function createChatController(context) {
         const project = textOf(payload?.project) || selectedProject;
         await invoke("session_new", project === "" ? {} : { project });
         streamingId = null;
+        childTabs = [];
+        activeTab = "main";
+        childMessages = {};
         await refresh();
         return { accepted: true };
       }
@@ -500,6 +548,9 @@ export async function createChatController(context) {
         if (target === "") return { accepted: false, error: fail("缺少 session_id") };
         await invoke("session_fork", { session_id: target });
         streamingId = null;
+        childTabs = [];
+        activeTab = "main";
+        childMessages = {};
         await refresh();
         return { accepted: true };
       }
@@ -507,12 +558,71 @@ export async function createChatController(context) {
         const target = textOf(payload?.session_id);
         if (target === "") return { accepted: false, error: fail("缺少 session_id") };
         await invoke("session_delete", { session_id: target });
-        if (target === sessionId) streamingId = null;
+        if (target === sessionId) {
+          streamingId = null;
+          childTabs = [];
+          activeTab = "main";
+          childMessages = {};
+        }
         await refresh();
         return { accepted: true };
       }
       if (intent === "state.refresh" || intent === "stateRefresh") {
         await refresh();
+        return { accepted: true };
+      }
+      if (intent === "subagent.open" || intent === "subagentOpen") {
+        const id = textOf(payload?.id);
+        if (id === "") return { accepted: false, error: fail("缺少子会话 id") };
+        const data = await invoke("session_view", { session_id: id });
+        childMessages = {
+          ...childMessages,
+          [id]: toTranscriptMessages(
+            Array.isArray(data?.messages) ? data.messages : [],
+            data?.messages_offset,
+            data?.user_turns_before,
+          ),
+        };
+        const title = textOf(payload?.title) || textOf(data?.title) || id;
+        childTabs = childTabs.some((tab) => tab.id === id)
+          ? childTabs.map((tab) => (tab.id === id ? { ...tab, title } : tab))
+          : [...childTabs, { id, title }];
+        activeTab = id;
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "subagent.close" || intent === "subagentClose") {
+        const id = textOf(payload?.id);
+        if (id === "") return { accepted: false, error: fail("缺少子会话 id") };
+        childTabs = childTabs.filter((tab) => tab.id !== id);
+        const next = { ...childMessages };
+        delete next[id];
+        childMessages = next;
+        if (activeTab === id) activeTab = "main";
+        publish();
+        return { accepted: true };
+      }
+      if (intent === "tab.select" || intent === "tabSelect") {
+        const tab = textOf(payload?.tab);
+        if (tab === "main") {
+          activeTab = "main";
+          publish();
+          return { accepted: true };
+        }
+        if (!childTabs.some((entry) => entry.id === tab)) {
+          return { accepted: false, error: fail("子会话标签不存在") };
+        }
+        const data = await invoke("session_view", { session_id: tab });
+        childMessages = {
+          ...childMessages,
+          [tab]: toTranscriptMessages(
+            Array.isArray(data?.messages) ? data.messages : [],
+            data?.messages_offset,
+            data?.user_turns_before,
+          ),
+        };
+        activeTab = tab;
+        publish();
         return { accepted: true };
       }
       if (intent === "options.load" || intent === "optionsLoad") {

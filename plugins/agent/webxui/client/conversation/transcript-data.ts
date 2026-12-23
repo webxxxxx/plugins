@@ -3,6 +3,7 @@ export interface TranscriptMessageView {
   readonly role: string;
   readonly content: string;
   readonly status: "complete" | "streaming" | "error";
+  readonly turn?: number;
 }
 
 export interface TranscriptMessageInput {
@@ -11,6 +12,7 @@ export interface TranscriptMessageInput {
   readonly content?: unknown;
   readonly text?: unknown;
   readonly status?: unknown;
+  readonly turn?: unknown;
 }
 
 export interface LocalStreamState {
@@ -39,6 +41,13 @@ export function normalizeTranscriptMessages(
       : message.status === "streaming" || message.status === "error"
         ? message.status
         : "complete";
-    return { id, role: text(message.role), content, status };
+    const turnValue = Number(message.turn);
+    return {
+      id,
+      role: text(message.role),
+      content,
+      status,
+      ...(Number.isFinite(turnValue) && turnValue >= 1 ? { turn: Math.floor(turnValue) } : {}),
+    };
   });
 }
