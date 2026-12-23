@@ -95,6 +95,7 @@ mod lifecycle;
 use lifecycle::*;
 
 pub const CAPABILITIES: &[&str] = &[
+    "agent.events",
     "status",
     "state",
     "session_state",
