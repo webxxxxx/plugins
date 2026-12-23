@@ -34,7 +34,8 @@
         "composer",
         "filePreview",
         "panelHost"
-      ]
+      ],
+      "padding": 16
     },
     {
       "id": "header",
@@ -43,7 +44,9 @@
       "children": [
         "title",
         "status"
-      ]
+      ],
+      "align": "center",
+      "justify": "space-between"
     },
     {
       "id": "title",
@@ -53,10 +56,10 @@
     {
       "id": "status",
       "component": "Text",
+      "variant": "caption",
       "text": {
-        "path": "/running"
-      },
-      "variant": "caption"
+        "path": "/workspace"
+      }
     },
     {
       "id": "transcript",
@@ -65,7 +68,8 @@
         "path": "/displayMessages"
       },
       "ariaLabel": "会话记录",
-      "height": 520
+      "height": 520,
+      "estimateHeight": 72
     },
     {
       "id": "approvals",

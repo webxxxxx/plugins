@@ -10,22 +10,29 @@
     {
       "id": "root",
       "component": "Column",
-      "gap": 12,
+      "gap": 16,
       "children": [
         "heading",
         "projectsCard",
         "preferenceCard"
-      ]
+      ],
+      "padding": 24
     },
     {
       "id": "heading",
       "component": "Text",
-      "text": "Agent 设置"
+      "text": "Agent 设置",
+      "style": {
+        "fontSize": 20,
+        "fontWeight": "bold"
+      }
     },
     {
       "id": "projectsCard",
       "component": "Card",
-      "child": "projectsBody"
+      "child": "projectsBody",
+      "variant": "outlined",
+      "padding": 16
     },
     {
       "id": "projectsBody",
@@ -92,7 +99,9 @@
     {
       "id": "preferenceCard",
       "component": "Card",
-      "child": "preferenceBody"
+      "child": "preferenceBody",
+      "variant": "outlined",
+      "padding": 16
     },
     {
       "id": "preferenceBody",
