@@ -4673,3 +4673,30 @@
         assert!(!plugin.catalog.contains(child_id));
         assert!(!dirty.exists());
     }
+
+    #[test]
+    fn manifest_capabilities_match_plugin_capabilities() {
+        let manifest: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/package/manifest.json"
+        )))
+        .expect("manifest json");
+        let capabilities = manifest["capabilities"]
+            .as_array()
+            .expect("manifest capabilities");
+        let declared: std::collections::BTreeSet<&str> = capabilities
+            .iter()
+            .filter_map(|capability| capability["name"].as_str())
+            .collect();
+        let implemented: std::collections::BTreeSet<&str> =
+            CAPABILITIES.iter().copied().collect();
+        assert_eq!(
+            declared, implemented,
+            "package/manifest.json 的 capabilities 与 CAPABILITIES 不一致"
+        );
+        assert_eq!(
+            capabilities.len(),
+            CAPABILITIES.len(),
+            "package/manifest.json 的 capabilities 有重复项"
+        );
+    }
