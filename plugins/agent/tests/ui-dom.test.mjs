@@ -51,8 +51,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings, lightweightSwitch = false }) {
-  const lightweightSwitchValue = Boolean(lightweightSwitch);
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings }) {
   const sessionSearchValue = sessionSearch ?? null;
   const preferencesValue = preferences ?? { suggestionsEnabled: true };
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
@@ -141,7 +140,6 @@ function makeStub({ state, filePreview, filePreviewError, subagentChildren, back
   };
   return `const now = Date.now();
 const state = ${JSON.stringify({ ...state, user_message_times: [Date.now()], last_user_at: Date.now() })};
-const lightweightSwitch = ${JSON.stringify(lightweightSwitchValue)};
 const filePreview = ${JSON.stringify(filePreview ?? null)};
 const sessionViewDefault = ${JSON.stringify(sessionView ?? null)};
 const subagentChildren = ${JSON.stringify(subagentChildren ?? { ok: true, children: [], pending: [] })};
@@ -190,11 +188,11 @@ export function pluginUI() {
           active: session.id === args.session_id,
         }));
         state.running = false;
-        if (lightweightSwitch && args.include_state) {
-          const { sessions, projects, ...lightweightState } = state;
-          return JSON.stringify({ ok: true, session_id: args.session_id, state: lightweightState });
-        }
-        return JSON.stringify({ ok: true });
+        return JSON.stringify({ ok: true, session_id: args.session_id });
+      }
+      if (name === 'session_state') {
+        const { sessions, projects, ...lightweightState } = state;
+        return JSON.stringify(lightweightState);
       }
       if (name === 'status') {
         if (status && typeof status.running === 'boolean') {
@@ -6236,7 +6234,7 @@ console.log('ui-dom ungrouped session highlight and migration test passed');
 
 await runCheck(
   browser,
-  makeStub({ state: stateUngrouped, lightweightSwitch: true }),
+  makeStub({ state: stateUngrouped }),
   `setTimeout(async () => {
     const body = document.body;
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -6268,7 +6266,9 @@ await runCheck(
         document.querySelectorAll('.agent-project-row').length === 2,
     );
     body.dataset.lightweightnostate = String(
-      calls('session_switch').length === 1 && calls('state').length === stateCallsBefore,
+      calls('session_switch').length === 1 &&
+        calls('session_state').length === 1 &&
+        calls('state').length === stateCallsBefore,
     );
   }, 1200);`,
   { lightweightactive: 'true', lightweightlists: 'true', lightweightnostate: 'true' },

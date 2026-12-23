@@ -8929,12 +8929,9 @@ async function locateSearchMatch(turnNumber, query) {
 async function switchSession(id, options = {}) {
   try {
     cacheInputDraft();
-    const raw = await ui.invoke(
-      'session_switch',
-      { session_id: id, include_state: true },
-      { timeoutMs: 30000 },
-    );
-    const result = JSON.parse(raw);
+    await ui.invoke('session_switch', { session_id: id }, { timeoutMs: 30000 });
+    const raw = await ui.invoke('session_state', {}, { timeoutMs: 30000 });
+    const data = JSON.parse(raw);
     closeMobileSidebar();
     clearUnreadDone(id);
     view.stream = null;
@@ -8942,8 +8939,7 @@ async function switchSession(id, options = {}) {
     view.pendingApprovals = [];
     view.liveSubagents = new Map();
     renderQueuedPrompts();
-    if (result?.state) await applyRefreshState(result.state, { skipStatic: true });
-    else await refresh({ skipStatic: true });
+    await applyRefreshState(data, { skipStatic: true });
     if (options.turn || options.query) {
       await locateSearchMatch(options.turn, options.query);
     }

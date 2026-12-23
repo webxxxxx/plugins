@@ -97,6 +97,7 @@ use lifecycle::*;
 pub const CAPABILITIES: &[&str] = &[
     "status",
     "state",
+    "session_state",
     "history_turns",
     "subagent_children",
     "session_view",

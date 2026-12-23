@@ -4424,22 +4424,29 @@
         let other = call_json(&mut plugin, "session_new", &json!({"project": "proj-switch"}));
         let other_id = other["session_id"].as_str().expect("other id").to_string();
         assert_ne!(other_id, first_id);
-        let switched = call_json(
-            &mut plugin,
+        let rejected = plugin.call(
             "session_switch",
             &json!({"session_id": first_id, "include_state": true}),
         );
+        assert!(matches!(rejected, ToolOutcome::Error(_)));
+        let switched = call_json(
+            &mut plugin,
+            "session_switch",
+            &json!({"session_id": first_id}),
+        );
         assert_eq!(switched["ok"], true);
-        assert_eq!(switched["state"]["session_id"], first_id);
-        assert!(switched["state"]["history_turns"]["turns"].is_array());
-        assert!(switched["state"]["subagent_children"]["children"].is_array());
-        assert!(switched["state"]["background_tasks"]["tasks"].is_array());
-        assert_eq!(switched["state"]["project"], state["project"]);
-        assert_eq!(switched["state"]["selected_project"], state["project"]);
-        assert!(switched["state"]["session_workspace"].as_str().is_some());
-        // 切换返回的轻量状态不携带全量会话/项目列表，前端沿用已有快照。
-        assert!(switched["state"].get("sessions").is_none());
-        assert!(switched["state"].get("projects").is_none());
+        assert_eq!(switched["session_id"], first_id);
+        assert!(switched.get("state").is_none());
+        let session_state = call_json(&mut plugin, "session_state", &json!({}));
+        assert_eq!(session_state["session_id"], first_id);
+        assert!(session_state["history_turns"]["turns"].is_array());
+        assert!(session_state["subagent_children"]["children"].is_array());
+        assert!(session_state["background_tasks"]["tasks"].is_array());
+        assert_eq!(session_state["project"], state["project"]);
+        assert_eq!(session_state["selected_project"], state["project"]);
+        assert!(session_state["session_workspace"].as_str().is_some());
+        assert!(session_state.get("sessions").is_none());
+        assert!(session_state.get("projects").is_none());
     }
 
     #[test]
