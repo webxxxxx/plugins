@@ -1,0 +1,1 @@
+function e(e){let t=e.currentTarget;return t===null?{currentTime:0,duration:0}:{currentTime:Number.isFinite(t.currentTime)?t.currentTime:0,duration:Number.isFinite(t.duration)?t.duration:0}}export{e as t};

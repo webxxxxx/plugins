@@ -1,0 +1,1 @@
+import{it as e,n as t,r as n,rt as r,t as i}from"./client-oGJQljGK.js";import{t as a}from"./TextField-BTALNieX.js";var o=new Set([`$$slots`,`$$events`,`$$legacy`,`value`,`rows`]);function s(s,c){e(c,!0);let l=i(c,`value`,15,``),u=i(c,`rows`,3,3),d=t(c,o);a(s,n(()=>d,{multiline:!0,get rows(){return u()},get value(){return l()},set value(e){l(e)}})),r()}export{s as t};

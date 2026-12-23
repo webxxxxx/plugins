@@ -1,0 +1,1 @@
+function e(e,t,n){let r=e.indexOf(t);if(!(r<0))switch(n){case`ArrowRight`:case`ArrowDown`:return e[(r+1)%e.length];case`ArrowLeft`:case`ArrowUp`:return e[(r-1+e.length)%e.length];case`Home`:return e[0];case`End`:return e[e.length-1];default:return}}export{e as t};

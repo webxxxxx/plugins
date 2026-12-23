@@ -13,10 +13,11 @@
 - `client/conversation/`：从 webxui 仓 `src/kit/conversation/` vendored 的 Conversation Kit 快照（app 构建要求组件模块位于 app 根内；后续需要同步脚本或 kit 包化）。
 - `client/ApprovalList.svelte`：agent 专属待审批卡片列表。
 - `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归测试（4 项通过）。
-- 跨仓集成测试：webxui 仓 `tests/agent-web-app.test.ts`（存在本 app 时构建并加载 app，验证 state→Transcript、Composer send→chat、流式事件→Transcript、approval 事件→ApprovalList→approve 调用）。
+- 跨仓集成测试：webxui 仓 `tests/agent-web-app.test.ts`（构建并加载 app，state→Transcript、Composer send→chat、流式事件→Transcript、approval→ApprovalList→approve）。
+- `client/host.ts` + `build.mjs`：构建 host/controller/组件共享 Svelte runtime chunk 的 App 产物到 `package/payload/web/agent-app/`，host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app` 页面。
+- webxui 仓 `tests/agent-web-app-browser.test.ts`：真实 Chromium 打开构建后的 `agent-app/index.html`，用 fake `/rpc` + SSE 验证 state→Transcript、Enter→chat、SSE 流式回复、approval→ApprovalList→approve。
 
 后续（本票尚未完成）：
-- 插件宿主启动脚本：`pluginUI` transport + `CapabilityRuntime` 装配并注入 App Runtime effects；
-- 构建产物接入 `package/payload/web/`，替换现有首页会话交互（不保留双轨）；
-- 真实 agent 后端 + 浏览器冒烟（发送、流式、取消、审批、长会话滚动）；
-- 记录未迁移功能清单与后续票。
+- 用 App 页替换现有首页会话交互（含侧栏/头部，当前 `index.html` 尚未切换，避免双轨过渡期丢失未迁移功能）；
+- 真实 agent 后端联调浏览器冒烟（发送、流式、取消、审批、长会话滚动/性能）；
+- 记录未迁移功能清单与后续票；为 vendored Conversation Kit 添加快照同步或 kit 包化。

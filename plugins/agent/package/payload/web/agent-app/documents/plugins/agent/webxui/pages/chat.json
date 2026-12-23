@@ -1,0 +1,32 @@
+{
+  "surfaceId": "chat",
+  "catalogId": "https://example.test/catalogs/agent-webxui/v1",
+  "dataModel": { "draft": "" },
+  "components": [
+    {
+      "id": "root",
+      "component": "Column",
+      "gap": 12,
+      "children": ["transcript", "approvals", "composer"]
+    },
+    {
+      "id": "transcript",
+      "component": "Transcript",
+      "messages": { "path": "/vm/messages" },
+      "ariaLabel": "会话记录",
+      "height": 520
+    },
+    {
+      "id": "approvals",
+      "component": "ApprovalList",
+      "approvals": { "path": "/vm/pendingApprovals" }
+    },
+    {
+      "id": "composer",
+      "component": "Composer",
+      "placeholder": "输入消息…",
+      "running": { "path": "/vm/running" },
+      "ariaLabel": "消息输入"
+    }
+  ]
+}
