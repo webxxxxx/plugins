@@ -46,7 +46,7 @@ const initialState = {
 
 test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
   const webxuiRoot = findWebxuiRoot();
-  if (!existsSync(EDGE) || webxuiRoot === null || !existsSync(join(payload, 'host.js'))) {
+  if (!existsSync(EDGE) || webxuiRoot === null || !existsSync(join(payload, 'agent-chat.html'))) {
     t.skip('缺少 Edge、WEBXUI_ROOT 或 Agent payload');
     return;
   }
@@ -202,7 +202,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     );
     await page.frameLocator('iframe').locator('#close').click();
     await page.waitForFunction(() => document.querySelectorAll('iframe').length === 0);
-    await page.goto(`http://127.0.0.1:${port}/index.html?page=setup`, {
+    await page.goto(`http://127.0.0.1:${port}/agent-setup.html`, {
       waitUntil: 'domcontentloaded',
     });
     await page.waitForFunction(() => document.body.textContent?.includes('alpha'), null, {

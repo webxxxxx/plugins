@@ -34,6 +34,8 @@ function placementOf(value: unknown): string {
 }
 
 export async function activate(api: PackApi): Promise<void> {
+  const pending = (globalThis as Record<string, unknown>)["__agentExtensionBridgeReady"];
+  if (pending instanceof Promise) await pending;
   const bridge = getExtensionBridge();
   if (bridge === null) return;
   const renderers = api.scope.get("contentRenderers") as ContentRenderers | undefined;

@@ -34,7 +34,9 @@ const totalBytes = sizes.reduce((sum, info) => sum + info.size, 0);
 assert.ok(files.length <= 60, `payload 文件数超出预算：${files.length}`);
 assert.ok(totalBytes <= 700 * 1024, `payload 体积超出预算：${totalBytes}`);
 
-assert.ok(names.includes('host.js'));
+assert.ok(names.includes('index.html'));
+assert.ok(names.includes('agent-chat.html'));
+assert.ok(names.includes('agent-setup.html'));
 assert.ok(names.includes('capabilities.json'));
 assert.ok(names.includes('manifest.json'), '缺少 Agent UI Pack manifest');
 assert.ok(names.includes('entry.ts'), '缺少 Agent UI Pack entry');
