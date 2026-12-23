@@ -54,6 +54,7 @@ function createPanel() {
     hasMore: false,
     loadingMore: false,
     chooserOpen: false,
+    chooserCurrentSession: false,
     detailBackStack: [],
     pendingView: null,
     error: '',
@@ -1203,14 +1204,31 @@ function createPanel() {
 
   function openNewSessionWithText(text, notice) {
     state.chooserOpen = false;
+    state.chooserCurrentSession = false;
     render();
     sendToHost({ type: 'newSession', text });
     showNotice(notice);
   }
 
-  function promptNewRequirement(kind) {
+  function insertCurrentSessionWithText(text, notice) {
+    state.chooserOpen = false;
+    state.chooserCurrentSession = false;
+    render();
+    sendToHost({ type: 'insertPrompt', text, send: false });
+    showNotice(notice);
+  }
+
+  function promptNewRequirement(kind, currentSession = false) {
+    const text = newRequirementPrompt(kind);
+    if (currentSession) {
+      insertCurrentSessionWithText(
+        text,
+        kind === 'spec' ? '已把实施地图提示词填入当前输入框' : '已把探索地图提示词填入当前输入框',
+      );
+      return;
+    }
     openNewSessionWithText(
-      newRequirementPrompt(kind),
+      text,
       kind === 'spec' ? '已在新会话中填入实施地图提示词' : '已在新会话中填入探索地图提示词',
     );
   }
@@ -2310,6 +2328,7 @@ function createPanel() {
       const row = el('div', 'deck-init-row');
       const createButton = actionButton('创建需求', () => {
         state.chooserOpen = true;
+        state.chooserCurrentSession = true;
         render();
       });
       createButton.id = 'empty_create_requirement_button';
@@ -2333,6 +2352,7 @@ function createPanel() {
     backdrop.addEventListener('click', (event) => {
       if (event.target === backdrop) {
         state.chooserOpen = false;
+        state.chooserCurrentSession = false;
         render();
       }
     });
@@ -2347,6 +2367,7 @@ function createPanel() {
     close.setAttribute('aria-label', '关闭');
     close.addEventListener('click', () => {
       state.chooserOpen = false;
+      state.chooserCurrentSession = false;
       render();
     });
     head.append(close);
@@ -2377,7 +2398,9 @@ function createPanel() {
       cardHead.append(el('span', 'deck-chooser-card-state', card.state));
       button.append(cardHead);
       button.append(el('div', 'deck-chooser-card-body', card.body));
-      button.addEventListener('click', () => promptNewRequirement(card.kind));
+      button.addEventListener('click', () =>
+        promptNewRequirement(card.kind, state.chooserCurrentSession),
+      );
       chooser.append(button);
     }
     backdrop.append(chooser);
@@ -2404,10 +2427,12 @@ function createPanel() {
     byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
     byId('new_requirement_button')?.addEventListener('click', () => {
       state.chooserOpen = !state.chooserOpen;
+      state.chooserCurrentSession = false;
       render();
     });
     byId('new_bug_button')?.addEventListener('click', () => {
       state.chooserOpen = false;
+      state.chooserCurrentSession = false;
       promptNewBug();
     });
     globalThis.addEventListener('message', (event) => applyHostMessage(event.data));
@@ -2441,6 +2466,7 @@ function createPanel() {
       if (event.key !== 'Escape') return;
       if (state.chooserOpen) {
         state.chooserOpen = false;
+        state.chooserCurrentSession = false;
         render();
       } else if (state.picker.open) closeLocationPicker();
       else if (state.backendPicker.open) closeBackendPicker();

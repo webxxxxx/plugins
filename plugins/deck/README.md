@@ -217,8 +217,9 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   也返回实施票 `children`；`deck_issue_patch` 关闭规格时要求已有实施票、全部实施票已关闭，并在
   同一次调用里带 `comment` 写入收口评论，否则拒绝关闭。
 - 当前工作区没有 effort 时显示“创建需求”入口，点击后复用新建需求选择（探索地图/实施地图），
-  通过新会话让技能在需要时创建 `map.md` 或 `spec.md` 与后续票据；需求文件写入后 Deck 刷新快照并展示，
-  不再预先生成 map/spec 双骨架。`init_tracker` 仍作为 CLI/工具能力保留。
+  选择后把对应技能提示词填入当前会话输入框（不新开会话）；技能在需要时创建 `map.md` 或 `spec.md`
+  与后续票据，需求文件写入后 Deck 刷新快照并展示，不再预先生成 map/spec 双骨架。
+  面板头部“新建需求”入口保持新开会话的原有行为；`init_tracker` 仍作为 CLI/工具能力保留。
 - 面板上下文里的 `workspace` 是当前 Agent 会话所属项目的工作区（不是 Agent 工作区根目录），
   因此 tracker 文件与打开/定位路径都落在当前项目里。面板始终显式传 `workspace` 与
   `trackerRoot`（不读取 Deck 配置里的位置）；`backend` 在面板未切换时跟随插件配置，切换后按
