@@ -6969,7 +6969,49 @@
       "implementation": {
         "web": "ApprovalList"
       }
+    },
+    "AgentSidebar": {
+      "props": {
+        "sessions": {
+          "type": "json"
+        },
+        "projects": {
+          "type": "json"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "events": [
+        "sessionSelect",
+        "sessionNew"
+      ],
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "AgentSidebar"
+      }
+    },
+    "AgentHeader": {
+      "props": {
+        "model": {
+          "type": "string"
+        },
+        "workspace": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "AgentHeader"
+      }
     }
   },
-  "hash": "b84a05cd"
+  "hash": "fd35ddfb"
 }

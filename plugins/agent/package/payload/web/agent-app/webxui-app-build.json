@@ -251,6 +251,28 @@
             "module": "plugins/agent/webxui/client/ApprovalList.svelte"
           }
         }
+      },
+      "AgentSidebar": {
+        "description": "Agent 会话侧栏",
+        "platforms": [
+          "web"
+        ],
+        "implementations": {
+          "web": {
+            "module": "plugins/agent/webxui/client/AgentSidebar.svelte"
+          }
+        }
+      },
+      "AgentHeader": {
+        "description": "Agent 会话头部",
+        "platforms": [
+          "web"
+        ],
+        "implementations": {
+          "web": {
+            "module": "plugins/agent/webxui/client/AgentHeader.svelte"
+          }
+        }
       }
     },
     "capabilities": {
@@ -313,6 +335,18 @@
         "entry": "component-ApprovalList.js",
         "css": [
           "assets/component-ApprovalList-B8kkEgtL.css"
+        ]
+      },
+      "AgentSidebar": {
+        "entry": "component-AgentSidebar.js",
+        "css": [
+          "assets/component-AgentSidebar-CwfyPXwa.css"
+        ]
+      },
+      "AgentHeader": {
+        "entry": "component-AgentHeader.js",
+        "css": [
+          "assets/component-AgentHeader-UdWXrM7a.css"
         ]
       }
     }

@@ -52,6 +52,25 @@ const catalog = defineCatalog({
       platforms: ["web"],
       implementation: { web: "ApprovalList" },
     },
+    AgentSidebar: {
+      props: {
+        sessions: { type: "json" },
+        projects: { type: "json" },
+        sessionId: { type: "string" },
+      },
+      events: ["sessionSelect", "sessionNew"],
+      platforms: ["web"],
+      implementation: { web: "AgentSidebar" },
+    },
+    AgentHeader: {
+      props: {
+        model: { type: "string" },
+        workspace: { type: "string" },
+        sessionId: { type: "string" },
+      },
+      platforms: ["web"],
+      implementation: { web: "AgentHeader" },
+    },
   },
 });
 
@@ -65,6 +84,8 @@ const inputs = {
   "component-Transcript": "plugins/agent/webxui/client/conversation/Transcript.svelte",
   "component-Composer": "plugins/agent/webxui/client/conversation/Composer.svelte",
   "component-ApprovalList": "plugins/agent/webxui/client/ApprovalList.svelte",
+  "component-AgentSidebar": "plugins/agent/webxui/client/AgentSidebar.svelte",
+  "component-AgentHeader": "plugins/agent/webxui/client/AgentHeader.svelte",
 };
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
@@ -157,6 +178,8 @@ const buildManifest = {
       Transcript: moduleOf("component-Transcript"),
       Composer: moduleOf("component-Composer"),
       ApprovalList: moduleOf("component-ApprovalList"),
+      AgentSidebar: moduleOf("component-AgentSidebar"),
+      AgentHeader: moduleOf("component-AgentHeader"),
     },
   },
   pages: { chat: { document: documentRelative } },

@@ -240,6 +240,28 @@
           "module": "plugins/agent/webxui/client/ApprovalList.svelte"
         }
       }
+    },
+    "AgentSidebar": {
+      "description": "Agent 会话侧栏",
+      "platforms": [
+        "web"
+      ],
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/AgentSidebar.svelte"
+        }
+      }
+    },
+    "AgentHeader": {
+      "description": "Agent 会话头部",
+      "platforms": [
+        "web"
+      ],
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/AgentHeader.svelte"
+        }
+      }
     }
   },
   "capabilities": {

@@ -5,9 +5,29 @@
   "components": [
     {
       "id": "root",
+      "component": "Row",
+      "gap": 0,
+      "children": ["sidebar", "main"]
+    },
+    {
+      "id": "sidebar",
+      "component": "AgentSidebar",
+      "sessions": { "path": "/vm/sessions" },
+      "projects": { "path": "/vm/projects" },
+      "sessionId": { "path": "/vm/sessionId" }
+    },
+    {
+      "id": "main",
       "component": "Column",
       "gap": 12,
-      "children": ["transcript", "approvals", "composer"]
+      "children": ["header", "transcript", "approvals", "composer"]
+    },
+    {
+      "id": "header",
+      "component": "AgentHeader",
+      "model": { "path": "/vm/model" },
+      "workspace": { "path": "/vm/workspace" },
+      "sessionId": { "path": "/vm/sessionId" }
     },
     {
       "id": "transcript",
