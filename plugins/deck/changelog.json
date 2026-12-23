@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.2.36",
+      "date": "2026-12-24",
+      "changes": [
+        "修复 Gitee 等其它工作区误报“git remote 主机 github.com 与后端 gitee-issues 不匹配”：偏好不再把最近一次 Tracker 位置/后端回退给没有显式覆盖的工作区，未关联工作区跟随当前会话工作区。"
+      ]
+    },
+    {
       "version": "0.2.35",
       "date": "2026-12-24",
       "changes": [

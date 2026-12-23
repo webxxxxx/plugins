@@ -77,7 +77,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   顶部元数据行、首个 H1 与评论节。
 - 评论位于 `## Comments` 或 `## 评论` 下，每条以 `### 作者` / `### comment N` 开头；
   `comment_add` 追加到该节末尾（或文末新建）。
-- 偏好按 Agent 工作区保存 Tracker 位置与后端，并记录最近一次保存的位置/后端作为无显式覆盖工作区的回退；Agent 切换项目目录（如从 `workspace/default` 到 `workspace/pdf-edit`）后 Deck 不会丢失原有 tracker 数据。项目重命名时接收 `workspaceRenamed` 广播，把偏好键从旧项目路径迁移到新路径并清理旧键；偏好键统一 `/` 分隔并去掉尾斜杠。
+- 偏好只按 Agent 工作区保存 Tracker 位置与后端，不继承其它项目的最近位置/后端；没有显式覆盖的工作区跟随当前会话工作区，避免例如 Gitee 项目继承 GitHub 项目位置后出现主机不匹配。项目重命名时接收 `workspaceRenamed` 广播，把偏好键从旧项目路径迁移到新路径并清理旧键；偏好键统一 `/` 分隔并去掉尾斜杠。
 - `blocked_by` 引用支持 `01`、`#01`、`02-slug`、`effort/01`；同一 effort 内会解析成 issue id
   放进 `blockedByIds`，原始引用保留在 `blockedBy`；`map_tickets.edges` 给出 `blockerOpen`。
 - 状态 `done/closed/resolved/cancelled/wontfix/completed/fixed/archived` 等视为已关闭，其余视为 open；
@@ -338,7 +338,7 @@ node tests/markdown.test.mjs
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.35-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.36-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、
