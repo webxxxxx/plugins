@@ -873,7 +873,10 @@ await runCheck(
     document.querySelector('.deck-chooser-card[data-entry-card="spec"]')?.click();
     await new Promise((r) => setTimeout(r, 150));
     const messages = JSON.parse(body.dataset.messages ?? '[]');
-    const newSession = messages.filter((message) => message.type === 'newSession').at(-1);
+    const newSessionCount = messages.filter((message) => message.type === 'newSession').length;
+    const insertedPrompt = messages
+      .filter((message) => message.type === 'insertPrompt')
+      .at(-1);
     globalThis.__panelSnapshot = globalThis.__panelReadySnapshot;
     window.postMessage(
       { source: 'agent-host', version: 1, type: 'refresh', reason: 'tool-write' },
@@ -883,7 +886,9 @@ await runCheck(
     body.dataset.emptycreate = String(
       emptyReady &&
         chooserCards.join(',') === '探索地图,实施地图' &&
-        newSession?.text?.includes('/grill-with-docs') &&
+        newSessionCount === 0 &&
+        insertedPrompt?.send === false &&
+        insertedPrompt?.text?.includes('/grill-with-docs') &&
         Boolean(document.querySelector('.deck-ticket')) &&
         !document.getElementById('empty_create_requirement_button'),
     );
