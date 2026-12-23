@@ -51,13 +51,9 @@ impl HttpIssuesApi {
                     .split('/')
                     .map(|segment| encode_component(segment))
                     .collect();
-                format!("{}/repos/{}", self.api_base, segments.join("/"))
+                format!("/repos/{}", segments.join("/"))
             }
-            Provider::GitLab => format!(
-                "{}/projects/{}",
-                self.api_base,
-                encode_component(&self.repo)
-            ),
+            Provider::GitLab => format!("/projects/{}", encode_component(&self.repo)),
         }
     }
 
@@ -352,11 +348,7 @@ impl HttpIssuesApi {
         match self.provider {
             Provider::Gitee => {
                 let (owner, _) = self.gitee_owner_repo()?;
-                Ok(format!(
-                    "{}/repos/{}/issues",
-                    self.api_base,
-                    encode_component(&owner)
-                ))
+                Ok(format!("/repos/{}/issues", encode_component(&owner)))
             }
             Provider::GitHub | Provider::GitLab => Ok(self.list_issue_path()),
         }
@@ -367,8 +359,7 @@ impl HttpIssuesApi {
             Provider::Gitee => {
                 let (owner, _) = self.gitee_owner_repo()?;
                 Ok(format!(
-                    "{}/repos/{}/issues/{}",
-                    self.api_base,
+                    "/repos/{}/issues/{}",
                     encode_component(&owner),
                     encode_component(key.trim().trim_start_matches('#'))
                 ))
@@ -925,7 +916,14 @@ mod tests {
         let comments = api.list_comments("2").expect("comments");
         assert_eq!(comments[0].author.as_deref(), Some("alice"));
         let requests = shared.requests();
-        assert!(requests[0].url.contains("/repos/o/r/issues?"));
+        assert_eq!(
+            requests[0].url,
+            "https://api.github.com/repos/o/r/issues?state=all&sort=updated&direction=desc&per_page=100&page=1"
+        );
+        assert_eq!(
+            requests[1].url,
+            "https://api.github.com/repos/o/r/issues/2/comments?per_page=100&page=1"
+        );
         assert!(!requests[0].url.contains("secret"));
         assert!(requests[0]
             .headers
@@ -935,7 +933,7 @@ mod tests {
 
     #[test]
     fn gitlab_update_resolves_assignees_and_closes() {
-        let transport = Box::new(FakeTransport::new(vec![
+        let shared = Arc::new(FakeTransport::new(vec![
             json_response(json!([{ "id": 9, "username": "alice" }])),
             json_response(
                 json!({"iid": 4, "title": "T", "description": "B", "state": "closed", "labels": [], "assignees": [], "web_url": "https://gitlab.com/o/r/-/issues/4", "user_notes_count": 0}),
@@ -947,7 +945,7 @@ mod tests {
             "secret".into(),
             "https://gitlab.com/api/v4".into(),
             "https://gitlab.com/o/r".into(),
-            transport,
+            Box::new(shared.clone()),
         );
         let issue = api
             .update_issue(
@@ -963,6 +961,16 @@ mod tests {
             .expect("update");
         assert_eq!(issue.key, "4");
         assert!(!issue.is_open);
+        let requests = shared.requests();
+        assert_eq!(
+            requests[0].url,
+            "https://gitlab.com/api/v4/users?username=alice"
+        );
+        assert_eq!(requests[1].method, "PUT");
+        assert_eq!(
+            requests[1].url,
+            "https://gitlab.com/api/v4/projects/o%2Fr/issues/4"
+        );
     }
 
     #[test]
@@ -982,7 +990,10 @@ mod tests {
         assert_eq!(issues[0].key, "I8K2L1");
         assert_eq!(issues[0].labels, vec!["bug"]);
         let requests = shared.requests();
-        assert!(requests[0].url.contains("/repos/o/r/issues?"));
+        assert_eq!(
+            requests[0].url,
+            "https://gitee.com/api/v5/repos/o/r/issues?state=all&per_page=100&page=1"
+        );
         assert!(!requests[0].url.contains("secret"));
         assert!(requests[0]
             .headers
@@ -1030,15 +1041,22 @@ mod tests {
             .expect("create");
         assert_eq!(created.key, "I8K2NEW");
         let requests = shared.requests();
+        assert_eq!(
+            requests[0].url,
+            "https://gitee.com/api/v5/repos/o/r/issues/I8K2L1"
+        );
         assert_eq!(requests[1].method, "PATCH");
-        assert!(requests[1].url.ends_with("/repos/o/issues/I8K2L1"));
+        assert_eq!(
+            requests[1].url,
+            "https://gitee.com/api/v5/repos/o/issues/I8K2L1"
+        );
         let patch_body: Value =
             serde_json::from_str(&requests[1].body.clone().unwrap().to_string()).unwrap();
         assert_eq!(patch_body["repo"], "r");
         assert_eq!(patch_body["title"], "旧标题");
         assert_eq!(patch_body["state"], "closed");
         assert_eq!(requests[2].method, "POST");
-        assert!(requests[2].url.ends_with("/repos/o/issues"));
+        assert_eq!(requests[2].url, "https://gitee.com/api/v5/repos/o/issues");
         assert_eq!(requests[2].body.as_ref().unwrap()["repo"], "r");
     }
 
