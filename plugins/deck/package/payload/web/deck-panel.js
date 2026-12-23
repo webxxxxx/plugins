@@ -2035,12 +2035,12 @@ function createPanel() {
       el(
         'div',
         'deck-card-meta',
-        [detail.path, detail.effort, detail.issueType].filter(Boolean).join(' · '),
+        [detail.path, detail.effort, detail.type].filter(Boolean).join(' · '),
       ),
     );
     head.append(titleBox);
     const actions = el('div', 'deck-actions');
-    const containerDetail = detail.issueType === 'map' || detail.issueType === 'spec';
+    const containerDetail = detail.type === 'map' || detail.type === 'spec';
     if (detail.isOpen !== false && !containerDetail) {
       const actionMeta = issueActionMeta(detail);
       const mainAction = iconActionButton(

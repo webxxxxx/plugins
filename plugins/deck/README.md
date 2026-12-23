@@ -338,7 +338,7 @@ node tests/markdown.test.mjs
 node tests/model.test.mjs
 node tests/ui-dom.test.mjs
 plugin-tools build --platform x86_64-pc-windows-msvc
-plugin-tools check dist/deck-0.2.30-x86_64-pc-windows-msvc.spk
+plugin-tools check dist/deck-0.2.31-x86_64-pc-windows-msvc.spk
 ```
 
 测试覆盖：frontmatter 与顶部元数据、标题/正文/评论/进度解析、阻塞解析与边、显式 tracker 目录声明、
