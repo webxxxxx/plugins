@@ -1,0 +1,7 @@
+/package/*
+!/package/manifest.json
+!/package/payload/
+/package/payload/*
+!/package/payload/web/
+/package/payload/web/*
+!/package/payload/web/agent.svg
