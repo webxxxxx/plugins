@@ -386,6 +386,24 @@
         "implementation": {
           "web": "AgentPanelSummary"
         }
+      },
+      "AgentMobileToggle": {
+        "props": {},
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentMobileToggle"
+        }
+      },
+      "AgentMobileComposerBar": {
+        "props": {},
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentMobileComposerBar"
+        }
       }
     },
     "functions": {}
@@ -407,7 +425,9 @@
         "BackgroundTasks": "components/BackgroundTasks.svelte",
         "SettingsPanel": "components/SettingsPanel.svelte",
         "AgentSuggestions": "components/AgentSuggestions.svelte",
-        "AgentPanelSummary": "AgentPanelSummary.svelte"
+        "AgentPanelSummary": "AgentPanelSummary.svelte",
+        "AgentMobileToggle": "components/AgentMobileToggle.svelte",
+        "AgentMobileComposerBar": "components/AgentMobileComposerBar.svelte"
       },
       "entry": "entry.ts",
       "ssr": false

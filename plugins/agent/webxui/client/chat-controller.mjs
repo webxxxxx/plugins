@@ -65,6 +65,7 @@ export async function createChatController(context) {
   let downloadSeq = 0;
   let toolbarMenu = { name: "", seq: 0 };
   let usage = null;
+  let turnStats = [];
   let contextTokens = 0;
   let contextWindow = 0;
   let compactionThreshold = 0;
@@ -128,18 +129,7 @@ export async function createChatController(context) {
   const publish = () => {
     if (disposed) return;
     const bridge = getExtensionBridge();
-    const extensionActive = bridge === null || bridge.isExtensionActive("agent/produced-files");
-    const filterProduced = (list) =>
-      extensionActive
-        ? list
-        : list.map((message) => {
-            if (message.producedFiles === undefined) return message;
-            const { producedFiles: _producedFiles, ...rest } = message;
-            return rest;
-          });
-    const displayMessages = filterProduced(
-      activeTab === "main" ? messages : childMessages[activeTab] ?? [],
-    );
+    const displayMessages = activeTab === "main" ? messages : childMessages[activeTab] ?? [];
     const displayTurns = activeTab === "main" ? historyTurns : [];
     write("/messages", messages);
     write("/displayMessages", displayMessages);
@@ -163,6 +153,7 @@ export async function createChatController(context) {
     write("/queuedPrompts", queueController.displayList());
     write("/filePreview", fileController.snapshot());
     write("/usage", usage);
+    write("/turnStats", turnStats);
     write("/contextTokens", contextTokens);
     write("/contextWindow", contextWindow);
     write("/compactionThreshold", compactionThreshold);
@@ -303,12 +294,14 @@ export async function createChatController(context) {
     if (Array.isArray(data.messages)) {
       rawMessages = data.messages;
       if (Array.isArray(data.user_prompts)) mainUserPrompts = data.user_prompts;
+      if (Array.isArray(data.turn_stats)) turnStats = data.turn_stats;
       messages = toTranscriptMessages(
         data.messages,
         data.messages_offset,
         data.user_turns_before,
         data.user_attachments,
         mainUserPrompts,
+        turnStats,
       );
     }
     if (data.messages_offset !== undefined) messagesOffset = Number(data.messages_offset) || 0;
@@ -515,12 +508,14 @@ export async function createChatController(context) {
       if (typeof event.session_id === "string" && event.session_id !== "") sessionId = event.session_id;
       if (typeof event.running === "boolean") running = event.running;
       if (Array.isArray(event.messages)) {
+        if (Array.isArray(event.turn_stats)) turnStats = event.turn_stats;
         messages = toTranscriptMessages(
           event.messages,
           event.messages_offset,
           event.user_turns_before,
           event.user_attachments,
           mainUserPrompts,
+          turnStats,
         );
         if (event.messages_offset !== undefined) {
           messagesOffset = Number(event.messages_offset) || 0;
@@ -536,6 +531,7 @@ export async function createChatController(context) {
     }
     if (event.type === "state") {
       if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
+      if (Array.isArray(event.turn_stats)) turnStats = event.turn_stats;
       if (event.running === false) {
         // 终止后后端先发 turn_done，再发 state(running:false)；若本地已开始
         // 下一轮（runSeq > runDoneSeq），忽略上一轮迟到的 state 避免清掉运行态。
@@ -580,12 +576,14 @@ export async function createChatController(context) {
       runDoneSeq = runSeq;
       if (Array.isArray(event.messages)) {
         rawMessages = event.messages;
+        if (Array.isArray(event.turn_stats)) turnStats = event.turn_stats;
         messages = toTranscriptMessages(
           event.messages,
           event.messages_offset,
           event.user_turns_before,
           event.user_attachments,
           mainUserPrompts,
+          turnStats,
         );
         if (event.messages_offset !== undefined) {
           messagesOffset = Number(event.messages_offset) || 0;
@@ -975,6 +973,7 @@ export async function createChatController(context) {
             data?.user_turns_before,
             data?.user_attachments,
             mainUserPrompts,
+            turnStats,
           );
           const nextOffset = Number(data?.messages_offset ?? start);
           messages = [...older, ...messages];

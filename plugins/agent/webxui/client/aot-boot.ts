@@ -1,6 +1,5 @@
 // Agent AOT client boot：在 AOT 页面挂载前准备 live capability、扩展桥与 controller。
 import "./agent-app.css";
-import "./agent-test.css";
 import { createCapabilityRuntime, type CapabilityDescriptor } from "@webxxxxx/webxui/service";
 import { AOT_MOUNTED_EVENT, AOT_SET_DATA_EVENT } from "@webxxxxx/webxui/host/aot";
 import { setAotHostServices } from "@webxxxxx/webxui/host/aot-services";
@@ -10,8 +9,6 @@ import { createChatController } from "./chat-controller.mjs";
 import { createExtensionBridge, setExtensionBridge } from "./extensions/bridge.mjs";
 import { resolvePanelEntryUrl, validatePanelToken } from "./extensions/panel-bridge.mjs";
 import { getTheme, initTheme } from "./theme.mjs";
-import { installProcessGroups } from "./process-groups.mjs";
-import { installMobileShell } from "./mobile-shell.mjs";
 
 const EVENT_SET_DATA = AOT_SET_DATA_EVENT;
 const EVENT_MOUNTED = AOT_MOUNTED_EVENT;
@@ -97,8 +94,6 @@ const ready = (async () => {
     (globalThis as Record<string, unknown>)["__agentExtensionBridgeReady"] = extensionBridge.start();
 
     let mounted = false;
-    let stopProcessGroups: (() => void) | undefined;
-    let stopMobileShell: (() => void) | undefined;
     let controller: { handle(intent: string, payload?: Record<string, unknown>): Promise<unknown>; dispose(): Promise<void> } | undefined;
     const pending = new Map<string, unknown>();
     const pendingActions: { name: string; context?: Record<string, unknown>; componentId?: string }[] = [];
@@ -420,8 +415,6 @@ const ready = (async () => {
     window.addEventListener("a2ui-action", onAction);
     window.addEventListener(EVENT_MOUNTED, () => {
       mounted = true;
-      stopProcessGroups = installProcessGroups(document);
-      stopMobileShell = installMobileShell();
       for (const [path, value] of pending) applyData(path, value);
       pending.clear();
       for (const action of pendingActions.splice(0)) handleAction(action.name, action.context, action.componentId);
@@ -465,8 +458,6 @@ const ready = (async () => {
       if (intent !== undefined) void controller?.handle(intent, record);
     };
     window.addEventListener("beforeunload", () => {
-      stopProcessGroups?.();
-      stopMobileShell?.();
       delete (globalThis as Record<string, unknown>)["__agentPanelMessage"];
       abort.abort();
       void controller?.dispose();

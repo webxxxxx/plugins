@@ -64,7 +64,8 @@
       "responsive": "stack",
       "children": [
         "sidebar",
-        "main"
+        "main",
+        "mobileToggle"
       ]
     },
     {
@@ -108,7 +109,8 @@
         "settings",
         "filePreview",
         "download",
-        "panelHost"
+        "panelHost",
+        "mobileComposer"
       ]
     },
     {
@@ -330,6 +332,14 @@
       "workspace": {
         "path": "/workspace"
       }
+    },
+    {
+      "id": "mobileToggle",
+      "component": "AgentMobileToggle"
+    },
+    {
+      "id": "mobileComposer",
+      "component": "AgentMobileComposerBar"
     }
   ]
 }

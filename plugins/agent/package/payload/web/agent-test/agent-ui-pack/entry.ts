@@ -126,6 +126,7 @@ export async function activate(api: PackApi): Promise<void> {
       unsubscribePanels();
       for (const stop of panelStops.splice(0)) stop();
       unregisterFence();
+      unregisterQuestionFence();
       unregisterMath();
     };
   });

@@ -79,6 +79,11 @@ export function createPanelController({
             globalThis.location?.href ?? "http://localhost/",
           );
           const entryUrl = resolvePanelEntryUrl(record.entry, validated.baseUrl);
+          const view = typeof payload?.view === "string" ? payload.view : "";
+          const filter =
+            payload?.filter !== null && typeof payload?.filter === "object"
+              ? payload.filter
+              : null;
           panel = {
             seq: ++panelSeq,
             id: record.id,
@@ -87,6 +92,8 @@ export function createPanelController({
             entryUrl,
             permissions: Array.isArray(record.permissions) ? record.permissions : [],
             pluginId,
+            ...(view === "" ? {} : { view }),
+            ...(filter === null ? {} : { filter }),
             expiresAt: Date.now() + validated.expiresIn * 1000,
           };
           publish();

@@ -12,6 +12,12 @@
     edit: "M4 20h4l10-10-4-4L4 16v4ZM13.5 6.5l4 4",
     trash: "M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6",
     handoff: "M5 12h14M13 6l6 6-6 6",
+    map: "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6ZM9 3v15M15 6v15",
+    mapPin: "M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0ZM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+    target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
+    alert: "M12 3 2 21h20L12 3ZM12 9v5M12 17h.01",
+    note: "M4 4h16v16H4zM8 8h8M8 12h8M8 16h5",
+    taskList: "M3 6l2 2 3-4M11 6h9M3 12l2 2 3-4M11 12h9M3 18l2 2 3-4M11 18h7",
     search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35",
   };
   let { name, size = 14 }: { name: string; size?: number } = $props();

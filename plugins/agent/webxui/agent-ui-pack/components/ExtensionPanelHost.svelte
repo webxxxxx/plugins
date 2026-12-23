@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { buildPanelMessage, validatePanelMessage } from "./extensions/panel-bridge.ts";
+  import { loadPanelProtocol } from "./panel-protocol.ts";
   import { getTheme } from "./theme.ts";
 
   let {
@@ -45,7 +45,8 @@
     return String(panel?.title ?? panel?.id ?? "扩展面板");
   }
 
-  function post(type: "init" | "theme" | "context"): void {
+  async function post(type: "init" | "theme" | "context"): Promise<void> {
+    const { buildPanelMessage } = await loadPanelProtocol();
     const current = panel;
     const target = iframe?.contentWindow;
     if (current === null || current === undefined || target === null || target === undefined) return;
@@ -57,6 +58,10 @@
         theme: getTheme(),
         locale: document.documentElement.lang || navigator.language || "zh-CN",
         pinned: false,
+        ...(typeof current.view === "string" && current.view !== "" ? { view: current.view } : {}),
+        ...(current.filter !== null && typeof current.filter === "object"
+          ? { filter: current.filter }
+          : {}),
       },
       Array.isArray(current.permissions) ? (current.permissions as string[]) : [],
     );
@@ -74,8 +79,11 @@
     post("init");
   }
 
-  function onMessage(event: MessageEvent): void {
-    if (event.source !== iframe?.contentWindow || event.origin !== window.location.origin) return;
+  async function onMessage(event: MessageEvent): Promise<void> {
+    if (event.origin !== window.location.origin) return;
+    const source = event.source;
+    const { validatePanelMessage } = await loadPanelProtocol();
+    if (source !== iframe?.contentWindow) return;
     const current = panel;
     if (current === null || current === undefined) return;
     const permissions = Array.isArray(current.permissions) ? (current.permissions as string[]) : [];

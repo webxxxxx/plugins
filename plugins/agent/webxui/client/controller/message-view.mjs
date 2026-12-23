@@ -118,12 +118,108 @@ function userDisplayContent(record, rawContent, turn, userPrompts, messages, off
   return summary === "" ? "[交互选择]" : `[交互选择] ${summary}`;
 }
 
+function turnStatsView(stats) {
+  if (stats === null || typeof stats !== "object") return null;
+  const usage = stats.usage !== null && typeof stats.usage === "object" ? stats.usage : {};
+  const subagentUsage =
+    stats.subagent_usage !== null && typeof stats.subagent_usage === "object"
+      ? stats.subagent_usage
+      : {};
+  const durationMs = Math.max(0, Number(stats.duration_ms) || 0);
+  const hit = Math.max(0, Number(usage.cache_hit_tokens) || 0);
+  const total = Math.max(0, (Number(usage.total_tokens) || 0) - hit);
+  const input = Math.max(0, (Number(usage.input_tokens) || 0) - hit);
+  const output = Math.max(0, Number(usage.output_tokens) || 0);
+  const subagentHit = Math.max(0, Number(subagentUsage.cache_hit_tokens) || 0);
+  const subagent = Math.max(0, (Number(subagentUsage.total_tokens) || 0) - subagentHit);
+  if (!(durationMs > 0) && !(total > 0)) return null;
+  return { durationMs, total, hit, input, output, subagent };
+}
+
+const PROCESS_CATEGORY_BY_TOOL = {
+  host_tools_call: "工具",
+  search: "搜索代码",
+  glob: "搜索代码",
+  grep: "搜索代码",
+  web_search: "搜索网页",
+  web_fetch: "访问网页",
+  read_file: "读取文件",
+  list_directory: "查看目录",
+  exec: "执行命令",
+  write_file: "修改文件",
+  edit_file: "修改文件",
+  skill: "加载上下文",
+  Skill: "加载上下文",
+};
+
+const PROCESS_LABEL_BY_TOOL = {
+  host_tools_call: "调用工具",
+  search: "搜索",
+  glob: "搜索文件",
+  grep: "搜索代码",
+  web_search: "搜索网页",
+  web_fetch: "访问网页",
+  read_file: "读取文件",
+  list_directory: "查看目录",
+  exec: "执行命令",
+  write_file: "写入文件",
+  edit_file: "修改文件",
+  skill: "加载技能",
+  Skill: "加载技能",
+};
+
+function processStepLabel(name, args) {
+  const base = PROCESS_LABEL_BY_TOOL[name] ?? name ?? "工具调用";
+  if (name === "host_tools_call") {
+    const inner = String(args.name ?? "");
+    return inner === "" ? base : `${base} · host_tools_call · ${inner}`;
+  }
+  if (name === "search" || name === "grep" || name === "glob") {
+    const query = String(args.query ?? args.pattern ?? "");
+    return query === "" ? base : `${base} · ${query}`;
+  }
+  const target = String(args.path ?? args.file_path ?? args.command ?? "");
+  return target === "" ? base : `${base} · ${target}`;
+}
+
+function processView(reasoning, toolCalls) {
+  const steps = [];
+  const categories = new Map();
+  for (const call of toolCalls) {
+    let args = {};
+    try {
+      const parsed = JSON.parse(call.arguments);
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed;
+    } catch {
+      // 工具参数不是合法 JSON 时仍保留步骤标签。
+    }
+    const name = call.name ?? "";
+    const category = PROCESS_CATEGORY_BY_TOOL[name] ?? name;
+    categories.set(category, (categories.get(category) ?? 0) + 1);
+    steps.push({ label: processStepLabel(name, args), arguments: call.arguments });
+  }
+  if (reasoning.trim() === "" && steps.length === 0) return undefined;
+  const summary =
+    [...categories.entries()]
+      .sort((left, right) => right[1] - left[1])
+      .slice(0, 3)
+      .map(([name]) => name)
+      .join("、") || "思考";
+  return {
+    title: "思考过程",
+    summary,
+    ...(reasoning.trim() === "" ? {} : { reasoning }),
+    ...(steps.length === 0 ? {} : { steps }),
+  };
+}
+
 export function toTranscriptMessages(
   messages,
   offset = 0,
   userTurnsBefore = 0,
   userAttachments = [],
   userPrompts = [],
+  turnStats = [],
 ) {
   if (!Array.isArray(messages)) return [];
   const base = Number.isFinite(offset) ? Number(offset) : 0;
@@ -169,14 +265,14 @@ export function toTranscriptMessages(
   function pushProcessOnly() {
     if (!hasPending()) return;
     const value = takePending();
+    const process = processView(value.reasoning, value.toolCalls);
     out.push({
       id: `process-${value.sourceIndex}`,
       role: "assistant",
       content: "",
       sourceIndex: value.sourceIndex,
       ...(turn > 0 ? { turn } : {}),
-      ...(value.reasoning === "" ? {} : { reasoning: value.reasoning }),
-      ...(value.toolCalls.length === 0 ? {} : { toolCalls: value.toolCalls }),
+      ...(process === undefined ? {} : { process }),
       ...(value.producedFiles.length === 0 ? {} : { producedFiles: value.producedFiles }),
     });
   }
@@ -225,14 +321,14 @@ export function toTranscriptMessages(
         .join("\n\n");
       const toolCalls = [...value.toolCalls, ...parts.toolCalls];
       const producedFiles = mergeProducedFiles(value.producedFiles, parts.producedFiles);
+      const process = processView(reasoning, toolCalls);
       out.push({
         id,
         role,
         content: parts.content,
         sourceIndex: base + index,
         ...(turn > 0 ? { turn } : {}),
-        ...(reasoning === "" ? {} : { reasoning }),
-        ...(toolCalls.length === 0 ? {} : { toolCalls }),
+        ...(process === undefined ? {} : { process }),
         ...(producedFiles.length === 0 ? {} : { producedFiles }),
       });
       continue;
@@ -249,7 +345,31 @@ export function toTranscriptMessages(
     });
   }
   pushProcessOnly();
-  return out;
+  const statsByTurn = new Map();
+  for (const item of Array.isArray(turnStats) ? turnStats : []) {
+    if (item === null || typeof item !== "object") continue;
+    const turnNumber = Number(item.turn);
+    if (Number.isFinite(turnNumber)) statsByTurn.set(turnNumber, item);
+  }
+  const lastIndexByTurn = new Map();
+  out.forEach((item, index) => {
+    const turnNumber = Number(item.turn);
+    if (Number.isFinite(turnNumber)) lastIndexByTurn.set(turnNumber, index);
+  });
+  const withStats = [];
+  for (let index = 0; index < out.length; index += 1) {
+    let item = out[index];
+    const turnNumber = Number(item.turn);
+    if (Number.isFinite(turnNumber) && lastIndexByTurn.get(turnNumber) === index) {
+      const stats = statsByTurn.get(turnNumber);
+      if (stats !== undefined) {
+        const view = turnStatsView(stats);
+        if (view !== null) item = { ...item, stats: view };
+      }
+    }
+    withStats.push(item);
+  }
+  return withStats;
 }
 
 export function normalizeAttachments(value) {

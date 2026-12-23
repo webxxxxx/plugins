@@ -293,13 +293,13 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     await panelEntry.waitFor();
     assert.match(await panelEntry.first().textContent(), /Deck 看板/);
     await panelEntry.first().click();
-    const panelFrame = page.locator('.agent-panel-overlay .agent-panel-frame');
+    const panelFrame = page.locator('.agent-panel-overlay iframe');
     await panelFrame.waitFor();
     assert.match(
       (await panelFrame.getAttribute('src')) ?? '',
       /\/plugin-ui\/deck\/tok\/board\.html/,
     );
-    const deckFrame = page.frameLocator('.agent-panel-overlay .agent-panel-frame');
+    const deckFrame = page.frameLocator('.agent-panel-overlay iframe');
     await deckFrame.locator('#insert').click();
     await page.waitForFunction(
       () => document.querySelector('textarea')?.value?.includes('面板插入') === true,

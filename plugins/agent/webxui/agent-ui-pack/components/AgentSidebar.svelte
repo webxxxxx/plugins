@@ -1,6 +1,7 @@
 <script lang="ts">
   import AgentSessionRow from "./AgentSessionRow.svelte";
   import ExtensionPanelBar from "./ExtensionPanelBar.svelte";
+  import { setMobileState } from "./mobile-state.ts";
   import { getTheme, toggleTheme } from "./theme.ts";
 
   type Session = Record<string, unknown>;
@@ -97,9 +98,16 @@
     if (next !== "" && next !== name) actions.projectRename?.({ name, new_name: next });
     renamingProject = "";
   }
+
+  function closeMobileSidebar(event: MouseEvent): void {
+    if (!(event.target instanceof Element)) return;
+    if (event.target.closest(".agent-session-open, .agent-sidebar-new") !== null) {
+      setMobileState({ sidebarOpen: false });
+    }
+  }
 </script>
 
-<aside class="agent-sidebar" aria-label="会话侧栏">
+<aside class="agent-sidebar" aria-label="会话侧栏" onclick={closeMobileSidebar}>
   <div class="agent-sidebar-head">
     <div class="agent-sidebar-brand">
       <span class="agent-sidebar-brand-icon" aria-hidden="true">★</span>
