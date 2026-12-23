@@ -12,6 +12,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '../../..');
 const payload = join(here, '..', 'package', 'payload', 'web', 'agent-app');
 const EDGE = process.env.BROWSER_PATH ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const TOKEN_PATH = '/plugin-ui/agent/tok/';
+const TOKEN_PREFIX = TOKEN_PATH.slice(0, -1);
 
 function findWebxuiRoot() {
   if (process.env.WEBXUI_ROOT) return resolve(process.env.WEBXUI_ROOT);
@@ -63,7 +65,12 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-      if (url.pathname === '/rpc' && req.method === 'POST') {
+      const rawPath = url.pathname;
+      const pathname =
+        rawPath === TOKEN_PREFIX || rawPath.startsWith(TOKEN_PREFIX + '/')
+          ? rawPath.slice(TOKEN_PREFIX.length) || '/'
+          : rawPath;
+      if (pathname === '/rpc' && req.method === 'POST') {
         let raw = '';
         for await (const chunk of req) raw += chunk;
         const message = JSON.parse(raw);
@@ -118,12 +125,12 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
         );
         return;
       }
-      if (url.pathname === '/api/v1/plugins/deck/ui-token' && req.method === 'POST') {
+      if (pathname === '/api/v1/plugins/deck/ui-token' && req.method === 'POST') {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ token: 'tok', url: '/plugin-ui/deck/tok/', expiresIn: 3600 }));
         return;
       }
-      if (url.pathname === '/plugin-ui/deck/tok/board.html') {
+      if (pathname === '/plugin-ui/deck/tok/board.html') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         res.end(
           '<!doctype html><button id="insert">插入</button><button id="close">关闭</button><script>' +
@@ -143,13 +150,13 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
         );
         return;
       }
-      if (url.pathname.startsWith('/extensions/')) {
-        const body = await readFile(join(payload, '..', url.pathname.slice(1)));
+      if (pathname.startsWith('/extensions/')) {
+        const body = await readFile(join(payload, '..', pathname.slice(1)));
         res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
         res.end(body);
         return;
       }
-      if (url.pathname === '/events') {
+      if (pathname === '/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
         res.write(': connected\n\n');
         sse.add(res);
@@ -157,15 +164,15 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
         return;
       }
       const rel =
-        url.pathname === '/' || url.pathname === '/index.html'
+        pathname === '/' || pathname === '/index.html'
           ? 'index.html'
-          : url.pathname.startsWith('/agent-app/')
-            ? url.pathname.slice('/agent-app/'.length)
-            : url.pathname.startsWith('/pages/')
-              ? url.pathname.slice(1)
-              : url.pathname === '/capabilities.json'
+          : pathname.startsWith('/agent-app/')
+            ? pathname.slice('/agent-app/'.length)
+            : pathname.startsWith('/pages/')
+              ? pathname.slice(1)
+              : pathname === '/capabilities.json'
                 ? 'capabilities.json'
-                : url.pathname.slice(1);
+                : pathname.slice(1);
       const file = join(payload, rel);
       if (!resolve(file).startsWith(resolve(payload))) {
         res.writeHead(403).end();
@@ -177,6 +184,11 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
         return;
       }
       const body = await readFile(file);
+      // svcd 在插件 UI 页面开头注入 token 根目录 base，嵌套入口的页面资源依赖它。
+      const responseBody =
+        extname(file) === '.html'
+          ? Buffer.concat([Buffer.from(`<base href="${TOKEN_PATH}">\n`), body])
+          : body;
       const mime =
         extname(file) === '.html'
           ? 'text/html; charset=utf-8'
@@ -186,7 +198,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
               ? 'text/css; charset=utf-8'
               : 'application/json; charset=utf-8';
       res.writeHead(200, { 'content-type': mime });
-      res.end(body);
+      res.end(responseBody);
     } catch (error) {
       res.writeHead(500, { 'content-type': 'text/plain' });
       res.end(String(error));
@@ -205,7 +217,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));
-    await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`http://127.0.0.1:${port}${TOKEN_PATH}`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => document.body.textContent?.includes('旧回答'), null, {
       timeout: 15_000,
     });
@@ -238,7 +250,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     );
     await page.frameLocator('iframe').locator('#close').click();
     await page.waitForFunction(() => document.querySelectorAll('iframe').length === 0);
-    await page.goto(`http://127.0.0.1:${port}/agent-setup.html`, {
+    await page.goto(`http://127.0.0.1:${port}${TOKEN_PATH}agent-app/agent-setup.html`, {
       waitUntil: 'domcontentloaded',
     });
     await page.waitForFunction(() => document.body.textContent?.includes('alpha'), null, {

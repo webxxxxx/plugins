@@ -17,7 +17,8 @@ const ready = (async () => {
     const cleanupTheme = initTheme();
     const base = new URL("./", document.baseURI);
     const ui = pluginUI({ base: base.href });
-    const capabilitiesResponse = await fetch(new URL("./capabilities.json", location.href));
+    const appBase = new URL("../", import.meta.url);
+    const capabilitiesResponse = await fetch(new URL("./capabilities.json", appBase));
     if (!capabilitiesResponse.ok) throw new Error("加载 capabilities 失败");
     const capabilities = (await capabilitiesResponse.json()) as Record<string, CapabilityDescriptor>;
     const capabilityRuntime = createCapabilityRuntime({

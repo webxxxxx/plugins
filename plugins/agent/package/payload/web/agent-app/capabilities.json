@@ -15,6 +15,14 @@
       "additionalProperties": false
     }
   },
+  "session_state": {
+    "kind": "request",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
   "presets_list": {
     "kind": "request",
     "inputSchema": {
@@ -485,13 +493,14 @@
         "mime": {
           "type": "string"
         },
-        "data_base64": {
-          "type": "string"
+        "blob": {
+          "type": "object",
+          "description": "$blob：网页端先 uploadBlob 上传原始文件，再传 blobArg(id)，宿主解析为 { $blob, path, size }"
         }
       },
       "required": [
         "name",
-        "data_base64"
+        "blob"
       ],
       "additionalProperties": false
     }
@@ -731,6 +740,22 @@
       },
       "required": [
         "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "project_select": {
+    "kind": "request",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name"
       ],
       "additionalProperties": false
     }

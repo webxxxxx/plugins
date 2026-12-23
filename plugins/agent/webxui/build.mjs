@@ -2,7 +2,7 @@
 // 运行：WEBXUI_ROOT=/path/to/webxui node --import <webxui>/node_modules/tsx/dist/loader.mjs plugins/agent/webxui/build.mjs
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const appDir = dirname(fileURLToPath(import.meta.url));
@@ -59,13 +59,17 @@ await buildPages({
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
 await cp(aotOutDir, outDir, { recursive: true });
+// svcd 用 token 根目录（而不是 ui.entry 所在目录）作为页面 base，
+// 因此嵌套发布的 AOT 页面资源必须显式带上 agent-app/ 前缀。
+const appBase = `./${basename(outDir)}/`;
 for (const name of await readdir(outDir)) {
   if (!name.endsWith(".html")) continue;
   const file = join(outDir, name);
   const html = await readFile(file, "utf8");
   const rewritten = html
     .replaceAll("../../assets/", "./assets/")
-    .replaceAll("../../svcd/", "./svcd/");
+    .replaceAll("../../svcd/", "./svcd/")
+    .replace(/(["\'])\.\/(assets|svcd)\//g, `$1${appBase}$2/`);
   if (rewritten !== html) await writeFile(file, rewritten, "utf8");
 }
 await cp(join(outDir, "agent-chat.html"), join(outDir, "index.html"));

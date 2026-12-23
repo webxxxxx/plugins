@@ -35,7 +35,7 @@
     "entry": "agent-app/index.html"
   },
   "uiPacks": [
-    "payload/web/agent-ui-pack/manifest.json"
+    "payload/web/agent-app/agent-ui-pack/manifest.json"
   ],
   "capabilities": [
     {
@@ -1468,6 +1468,7 @@
     {
       "name": "agent.events",
       "desc": "订阅 Agent 会话事件流（transcript/state/turn_done/agent_event 等）",
+      "effect": "read",
       "kind": "stream",
       "inputSchema": {
         "type": "object",
