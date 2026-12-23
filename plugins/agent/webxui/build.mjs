@@ -60,6 +60,7 @@ const catalog = defineCatalog({
         projects: { type: "json" },
         sessionId: { type: "string" },
         selectedProject: { type: "string" },
+        panels: { type: "json" },
       },
       events: [
         "sessionSelect",
@@ -75,6 +76,7 @@ const catalog = defineCatalog({
         "projectRename",
         "projectDelete",
         "settingsOpen",
+        "panelOpen",
       ],
       platforms: ["web"],
       implementation: { web: "AgentSidebar" },
@@ -84,8 +86,10 @@ const catalog = defineCatalog({
         model: { type: "string" },
         workspace: { type: "string" },
         sessionId: { type: "string" },
+        panels: { type: "json" },
+        notice: { type: "string" },
       },
-      events: ["settingsOpen", "stateRefresh"],
+      events: ["settingsOpen", "stateRefresh", "panelOpen"],
       platforms: ["web"],
       implementation: { web: "AgentHeader" },
     },
@@ -131,6 +135,32 @@ const catalog = defineCatalog({
       props: { download: { type: "json" } },
       platforms: ["web"],
       implementation: { web: "DownloadTrigger" },
+    },
+    ExtensionPanelBar: {
+      props: {
+        panels: { type: "json" },
+        placement: { type: "string" },
+      },
+      events: ["panelOpen"],
+      platforms: ["web"],
+      implementation: { web: "ExtensionPanelBar" },
+    },
+    ExtensionPanelHost: {
+      props: {
+        panel: { type: "json" },
+        sessionId: { type: "string" },
+        workspace: { type: "string" },
+      },
+      events: [
+        "panelClose",
+        "panelInsertPrompt",
+        "panelNewSession",
+        "panelOpenFile",
+        "panelRevealPath",
+        "panelNotify",
+      ],
+      platforms: ["web"],
+      implementation: { web: "ExtensionPanelHost" },
     },
     ContextUsage: {
       props: {
@@ -208,6 +238,8 @@ const inputs = {
   "component-QueuedPrompts": "plugins/agent/webxui/client/QueuedPrompts.svelte",
   "component-FilePreview": "plugins/agent/webxui/client/FilePreview.svelte",
   "component-DownloadTrigger": "plugins/agent/webxui/client/DownloadTrigger.svelte",
+  "component-ExtensionPanelBar": "plugins/agent/webxui/client/ExtensionPanelBar.svelte",
+  "component-ExtensionPanelHost": "plugins/agent/webxui/client/ExtensionPanelHost.svelte",
   "component-ContextUsage": "plugins/agent/webxui/client/ContextUsage.svelte",
   "component-BackgroundTasks": "plugins/agent/webxui/client/BackgroundTasks.svelte",
 };
@@ -314,6 +346,8 @@ const buildManifest = {
       QueuedPrompts: moduleOf("component-QueuedPrompts"),
       FilePreview: moduleOf("component-FilePreview"),
       DownloadTrigger: moduleOf("component-DownloadTrigger"),
+      ExtensionPanelBar: moduleOf("component-ExtensionPanelBar"),
+      ExtensionPanelHost: moduleOf("component-ExtensionPanelHost"),
       ContextUsage: moduleOf("component-ContextUsage"),
       BackgroundTasks: moduleOf("component-BackgroundTasks"),
     },

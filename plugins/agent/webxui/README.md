@@ -28,16 +28,18 @@
 - 产出文件链接：controller 从助手 `write_file`/`edit_file` 工具调用提取本轮改动文件，Transcript 展示产出文件按钮并通过既有 `attachmentOpen`/文件预览流程打开。
 - 斜杠命令：`/help` `/new` `/model` `/export [json]` `/rewind` `/retry` 在 controller 本地执行（导出经 `session_export` + `DownloadTrigger`）；`/clear` `/compact` 与 `/skill:<name>` 继续交给后端 chat。
 - 取消与运行态：真实 `cancelled` → `turn_done` → `state` 顺序下不提前 drain、不丢队列；用户停止后不自动发送；迟到 `state(false)` 不覆盖新回合运行态；context 压缩实时摘要读取 `summary`。
+- 扩展桥：`client/extensions/` 接入 WebXUI App；`bridge.mjs` 在 host 启动时加载 active content/interactive 扩展，内置 Mermaid/公式/question 与外部插件扩展（`ui-token`）共用同一协议；`ExtensionFence`/`ExtensionMath` 与 Conversation Kit 的 math renderer / Markdown DOM 增强器负责挂载渲染，主题/会话上下文同步，扩展停用/替换热卸载并回退代码块/原文。
+- 面板扩展：`ExtensionPanelBar` + `ExtensionPanelHost` 按 `placement` 渲染 topbar/sidebar/drawer/composer 入口，右侧抽屉 iframe 接收 `init`/`theme`/`context`，`insertPrompt`/`newSession`/`openFile`/`revealPath`/`notify`/`close` 映射到 controller intent；`panel_token` capability 由 host 拦截到宿主 `ui-token` 接口。
+- question 交互：`interaction-store.mjs` 恢复待选/重放已答；controller 发送时携带 `interaction_responses`，Composer 支持有待提交选择时无文字提交，扩展状态热更新后重启渲染。
 - `client/theme.mjs` + `agent-app.css` + `build.mjs`：主题初始化（读取系统偏好或 localStorage）、头部亮/暗切换、WebXUI tokens CSS 链接注入（host CSS 随 index.html 加载）。
 - `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。
-- `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（19 项）。
+- `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（19 项）；`tests/extensions-bridge.test.mjs`、`content.test.mjs`、`extensions.test.mjs`、`interaction-store.test.mjs`、`panel-bridge.test.mjs` 覆盖扩展桥与协议。
 - 跨仓测试（webxui 仓）：
   - `tests/agent-web-app.test.ts`：构建并加载 app，state/发送/流式/审批集成；
-  - `tests/agent-web-app-browser-*.test.ts`（core/runtime/settings 三个文件）+ `tests/helpers/agent-web-app-*.ts`：fake `/rpc`+SSE Chromium 冒烟（侧栏/头部、项目树与工作区选择、主题初始化/切换、输入工具栏、子会话标签与历史轮次导航、跨轮队列与插话、斜杠命令、取消事件顺序与队列隔离、附件缩略图/大图与文件预览下载定位、上下文用量、推理/工具折叠、后台任务、长会话分页与 2000 条虚拟滚动、移动端布局、新建/切换会话、重开恢复、发送/流式、审批、取消、设置页偏好/预设/MCP/扩展/项目管理）；
-  - `tests/agent-web-app-live.test.ts`（`SVCD_LIVE=1`）：真实 svcd/agent 后端 Chromium 冒烟（新建会话、发送/流式、重开恢复、取消、工具审批→批准完成、长会话虚拟滚动）。
+  - `tests/agent-web-app-browser-*.test.ts`（core/runtime/settings/extensions 四个文件）+ `tests/helpers/agent-web-app-*.ts`：fake `/rpc`+SSE Chromium 冒烟（侧栏/头部、项目树与工作区选择、主题初始化/切换、输入工具栏、子会话标签与历史轮次导航、跨轮队列与插话、斜杠命令、取消事件顺序与队列隔离、附件缩略图/大图与文件预览下载定位、上下文用量、推理/工具折叠、后台任务、长会话分页与 2000 条虚拟滚动、移动端布局、新建/切换会话、重开恢复、发送/流式、审批、取消、settings 偏好/预设/MCP/扩展/项目管理、扩展桥 mermaid/公式/question/外部扩展/panel 热更新）；
+  - `tests/agent-web-app-live.test.ts`（`SVCD_LIVE=1`）：真实 svcd/agent 后端 Chromium 冒烟（新建会话、发送/流式、重开恢复、取消、工具审批→批准完成、长会话虚拟滚动、question 交互提交与持久化）。
 - `sync-conversation-kit.mjs`：从 `WEBXUI_ROOT/src/kit/conversation` 同步 vendored 快照；`node plugins/agent/webxui/sync-conversation-kit.mjs --check` 作为一致性门。
 
 已拆分的后续工作：
-- 扩展运行时桥接（content/interactive 扩展）、`panel` 扩展挂载与旧扩展模块清理：[plugins#111](https://github.com/webxxxxx/plugins/issues/111)。
 - App runtime host 按 catalog 注入内置适配器、避免打包未使用的 adapter chunk：[webxui#163](https://github.com/webxxxxx/webxui/issues/163)。
-- 评审剩余技术债（controller 拆分、设置表单失败草稿保持、集成测试 catalog 去重）：[plugins#112](https://github.com/webxxxxx/plugins/issues/164)。
+- 评审剩余技术债（controller 拆分、设置表单失败草稿保持、集成测试 catalog 去重）：[plugins#112](https://github.com/webxxxxx/plugins/issues/112)。

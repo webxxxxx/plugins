@@ -373,6 +373,8 @@
             <Markdown
               content={message.content}
               messageId={message.id}
+              messageIndex={message.sourceIndex}
+              streaming={message.status === "streaming"}
               onCopy={(text) => handleCopy(text, message.id)}
               onDownload={(text, filename) => handleDownload(text, filename, message.id)}
             />

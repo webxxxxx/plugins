@@ -74,7 +74,7 @@ function collectUnits(root, kinds) {
       if (!parent) return NodeFilter.FILTER_REJECT;
       if (
         parent.closest(
-          'pre, a, button, .agent-file-chip, .md-code-block, .agent-math-inline, .agent-math-block, script, style',
+          'pre, a, button, .agent-file-chip, .md-code-block, .wx-code-block, .wx-extension-node, .wx-math-node, .agent-math-inline, .agent-math-block, .katex, script, style',
         )
       ) {
         return NodeFilter.FILTER_REJECT;
@@ -330,4 +330,36 @@ export function enhanceContent(root, context = {}) {
       }
     }, 0);
   });
+}
+
+/** 按当前注册的增强器直接渲染一个内容单元（供 Svelte 渲染适配器调用）。 */
+export async function renderUnit(unit, context = {}) {
+  const active = activeEnhancers(context);
+  for (const enhancer of active) {
+    if (!enhancer.accepts.includes(unit.kind)) continue;
+    let match;
+    try {
+      match = await enhancer.detect(unit, context);
+    } catch (error) {
+      console.warn(`内容增强器 ${enhancer.id} 识别失败`, error);
+      continue;
+    }
+    if (context.signal?.aborted) return null;
+    if (!match) continue;
+    try {
+      const rendered = await enhancer.render(match, context);
+      if (context.signal?.aborted) return null;
+      if (rendered instanceof Node) return rendered;
+    } catch (error) {
+      console.warn(`内容增强器 ${enhancer.id} 渲染失败`, error);
+    }
+    return null;
+  }
+  return null;
+}
+
+/** 是否有增强器能处理该单元（用于决定是否接管围栏/公式）。 */
+export function hasEnhancerFor(unit, context = {}) {
+  const active = activeEnhancers(context);
+  return active.some((enhancer) => enhancer.accepts.includes(unit.kind));
 }

@@ -22,6 +22,7 @@ export interface TranscriptMessageView {
   readonly content: string;
   readonly status: "complete" | "streaming" | "error";
   readonly turn?: number;
+  readonly sourceIndex?: number;
   readonly reasoning?: string;
   readonly toolCalls?: readonly TranscriptToolCallView[];
   readonly producedFiles?: readonly TranscriptFileView[];
@@ -35,6 +36,7 @@ export interface TranscriptMessageInput {
   readonly text?: unknown;
   readonly status?: unknown;
   readonly turn?: unknown;
+  readonly sourceIndex?: unknown;
   readonly reasoning?: unknown;
   readonly toolCalls?: unknown;
   readonly tool_calls?: unknown;
@@ -69,6 +71,7 @@ export function normalizeTranscriptMessages(
         ? message.status
         : "complete";
     const turnValue = Number(message.turn);
+    const sourceIndexValue = Number(message.sourceIndex);
     let reasoning = "";
     if (Array.isArray(message.reasoning)) {
       reasoning = message.reasoning.map((item) => text(item)).join("\n").trim();
@@ -125,6 +128,9 @@ export function normalizeTranscriptMessages(
       content,
       status,
       ...(Number.isFinite(turnValue) && turnValue >= 1 ? { turn: Math.floor(turnValue) } : {}),
+      ...(Number.isInteger(sourceIndexValue) && sourceIndexValue >= 0
+        ? { sourceIndex: sourceIndexValue }
+        : {}),
       ...(reasoning === "" ? {} : { reasoning }),
       ...(toolCalls.length === 0 ? {} : { toolCalls }),
       ...(producedFiles.length === 0 ? {} : { producedFiles }),

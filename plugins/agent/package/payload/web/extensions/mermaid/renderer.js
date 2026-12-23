@@ -1,7 +1,7 @@
 // Mermaid 渲染器：只在确实命中 mermaid 围栏后加载官方依赖并生成 SVG。
 // 失败时抛错，由内容管线保留原代码块；主题从宿主上下文传入。
 
-import { decorateMermaidNode } from '../../agent-mermaid-viewer.js';
+import { decorateMermaidNode } from './viewer.js';
 
 let mermaidPromise = null;
 let sequence = 0;

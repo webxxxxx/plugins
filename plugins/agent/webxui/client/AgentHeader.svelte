@@ -5,16 +5,24 @@
     model = "",
     workspace = "",
     sessionId = "",
+    panels = [],
+    notice = "",
     actions = {},
   }: {
     model?: string;
     workspace?: string;
     sessionId?: string;
+    panels?: readonly Record<string, unknown>[];
+    notice?: string;
     actions?: {
       settingsOpen?: (payload?: Record<string, unknown>) => void;
       stateRefresh?: (payload?: Record<string, unknown>) => void;
+      panelOpen?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
+  const topbarPanels = $derived(
+    panels.filter((panel) => String(panel.placement ?? "topbar") === "topbar"),
+  );
   let theme = $state(getTheme());
 </script>
 
@@ -22,6 +30,16 @@
   <strong>Agent 会话</strong>
   <span class="agent-header-meta">{model}{sessionId === "" ? "" : ` · ${sessionId}`}</span>
   {#if workspace !== ""}<span class="agent-header-workspace" title={workspace}>{workspace}</span>{/if}
+  {#if notice !== ""}<span class="agent-header-notice" role="status">{notice}</span>{/if}
+  {#each topbarPanels as panel (String(panel.id ?? ""))}
+    {@const id = String(panel.id ?? "")}
+    {@const title = String(panel.title ?? id)}
+    <button
+      type="button"
+      aria-label={`打开面板 ${title}`}
+      onclick={() => actions.panelOpen?.({ id })}
+    >{title}</button>
+  {/each}
   <button
     type="button"
     class="agent-header-refresh"
@@ -45,4 +63,5 @@
   .agent-header-settings { margin-left: 0; }
   .agent-header-meta { font-size: var(--wx-font-size-sm, 13px); color: var(--wx-color-muted, #64748b); }
   .agent-header-workspace { font-size: var(--wx-font-size-xs, 12px); color: var(--wx-color-muted, #64748b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-header-notice { font-size: var(--wx-font-size-xs, 12px); color: var(--wx-color-primary, #2563eb); }
 </style>

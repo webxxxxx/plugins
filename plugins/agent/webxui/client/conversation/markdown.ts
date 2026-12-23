@@ -3,11 +3,12 @@
  * 不使用 `{@html}`；未闭合 fence、恶意 HTML、坏链接只会降级成文本。
  */
 export interface MarkdownSpan {
-  readonly kind: "text" | "code" | "link" | "break";
+  readonly kind: "text" | "code" | "link" | "break" | "math";
   readonly text: string;
   readonly bold?: boolean;
   readonly italic?: boolean;
   readonly href?: string;
+  readonly display?: boolean;
 }
 
 export interface MarkdownCodeBlock {
@@ -18,6 +19,7 @@ export interface MarkdownCodeBlock {
 }
 
 export type MarkdownBlock =
+  | { readonly type: "math"; readonly code: string; readonly display: boolean }
   | { readonly type: "paragraph"; readonly spans: readonly MarkdownSpan[] }
   | { readonly type: "heading"; readonly level: number; readonly spans: readonly MarkdownSpan[] }
   | { readonly type: "list"; readonly ordered: boolean; readonly items: readonly (readonly MarkdownSpan[])[] }
@@ -50,6 +52,46 @@ export function parseInline(source: string): MarkdownSpan[] {
   let index = 0;
   while (index < source.length) {
     const char = source.charAt(index);
+    if (char === "\\" && (source[index + 1] === "(" || source[index + 1] === "[")) {
+      const close = source[index + 1] === "(" ? "\\)" : "\\]";
+      const end = source.indexOf(close, index + 2);
+      if (end > index + 2) {
+        flush();
+        spans.push({
+          kind: "math",
+          text: source.slice(index, end + 2),
+          ...(source[index + 1] === "[" ? { display: true } : {}),
+        });
+        index = end + 2;
+        continue;
+      }
+    }
+    if (char === "$") {
+      if (source[index + 1] === "$") {
+        const end = source.indexOf("$$", index + 2);
+        if (end > index + 2) {
+          flush();
+          spans.push({
+            kind: "math",
+            text: source.slice(index, end + 2),
+            display: true,
+          });
+          index = end + 2;
+          continue;
+        }
+      } else {
+        const end = source.indexOf("$", index + 1);
+        if (end > index + 1) {
+          const body = source.slice(index + 1, end);
+          if (body.trim() !== "" && !body.includes("\n") && !/^\d/.test(body)) {
+            flush();
+            spans.push({ kind: "math", text: source.slice(index, end + 1) });
+            index = end + 1;
+            continue;
+          }
+        }
+      }
+    }
     if (char === "`") {
       const end = source.indexOf("`", index + 1);
       if (end > index + 1) {
@@ -144,6 +186,40 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
         closed,
       });
       continue;
+    }
+    const trimmedLine = line.trim();
+    if (trimmedLine.startsWith("$$") || trimmedLine.startsWith("\\[")) {
+      const open = trimmedLine.startsWith("$$") ? "$$" : "\\[";
+      const close = open === "$$" ? "$$" : "\\]";
+      const after = trimmedLine.slice(open.length);
+      const closeAt = after.indexOf(close);
+      let raw: string | undefined;
+      let cursor = index + 1;
+      if (closeAt >= 0) {
+        raw = open + after.slice(0, closeAt + close.length);
+      } else {
+        const body = [after];
+        let found = false;
+        while (cursor < lines.length) {
+          const candidate = lines[cursor] ?? "";
+          const position = candidate.indexOf(close);
+          if (position >= 0) {
+            body.push(candidate.slice(0, position + close.length));
+            found = true;
+            cursor += 1;
+            break;
+          }
+          body.push(candidate);
+          cursor += 1;
+        }
+        if (found) raw = open + body.join("\n");
+      }
+      if (raw !== undefined) {
+        flushParagraph();
+        blocks.push({ type: "math", code: raw, display: true });
+        index = cursor;
+        continue;
+      }
     }
     if (line.trim() === "") {
       flushParagraph();

@@ -1,21 +1,72 @@
 <script lang="ts">
   import { MarkdownStreamParser } from "./markdown";
-  import { contentRenderers, type ContentRendererRegistry } from "./content-registry";
+  import {
+    contentRenderers,
+    markdownEnhancers,
+    mathRenderers,
+    type ContentRendererRegistry,
+    type MathRendererRegistry,
+  } from "./content-registry";
   import CodeBlock from "./CodeBlock.svelte";
 
   let {
     content = "",
     messageId = "",
+    messageIndex = undefined,
+    streaming = false,
     registry = contentRenderers,
+    mathRegistry = mathRenderers,
     onCopy = () => {},
     onDownload = () => {},
   }: {
     content?: string;
     messageId?: string;
+    messageIndex?: number;
+    streaming?: boolean;
     registry?: ContentRendererRegistry;
+    mathRegistry?: MathRendererRegistry;
     onCopy?: (text: string) => void;
     onDownload?: (text: string, filename: string) => void;
   } = $props();
+  const mathRenderer = $derived(mathRegistry.resolve());
+  let rootElement = $state<HTMLDivElement>();
+  let enhancerRevision = $state(markdownEnhancers.version);
+
+  $effect(() => {
+    const unsubscribe = markdownEnhancers.subscribe(() => {
+      enhancerRevision = markdownEnhancers.version;
+    });
+    return unsubscribe;
+  });
+
+  $effect(() => {
+    const root = rootElement;
+    const currentContent = content;
+    const currentMessageId = messageId;
+    const currentMessageIndex = messageIndex;
+    const currentStreaming = streaming;
+    enhancerRevision;
+    if (root === undefined || currentStreaming) return;
+    const cleanups = markdownEnhancers.list().map((enhancer) => {
+      try {
+        return enhancer.enhance(root, {
+          root,
+          content: currentContent,
+          messageId: currentMessageId,
+          ...(currentMessageIndex === undefined ? {} : { messageIndex: currentMessageIndex }),
+          streaming: currentStreaming,
+        });
+      } catch (error) {
+        console.warn(`Markdown 增强 ${enhancer.id} 失败`, error);
+        return undefined;
+      }
+    });
+    return () => {
+      for (const cleanup of cleanups) {
+        if (typeof cleanup === "function") cleanup();
+      }
+    };
+  });
 
   let parser = new MarkdownStreamParser();
   parser.push(content);
@@ -42,6 +93,19 @@
       <br />
     {:else if span.kind === "code"}
       <code>{span.text}</code>
+    {:else if span.kind === "math"}
+      {#if mathRenderer !== undefined}
+        {@const MathRenderer = mathRenderer.component}
+        <MathRenderer
+          code={span.text}
+          display={span.display === true}
+          {messageId}
+          {messageIndex}
+          {streaming}
+        />
+      {:else}
+        <span class="wx-math-raw">{span.text}</span>
+      {/if}
     {:else if span.kind === "link" && span.href !== undefined}
       <a href={span.href} target="_blank" rel="noopener noreferrer">{span.text}</a>
     {:else if span.bold}
@@ -54,7 +118,8 @@
   {/each}
 {/snippet}
 
-<div class="wx-markdown">
+{#key enhancerRevision}
+<div class="wx-markdown" bind:this={rootElement}>
   {#each blocks as block}
     {#if block.type === "paragraph"}
       <p>{@render spans(block.spans)}</p>
@@ -70,6 +135,21 @@
       </svelte:element>
     {:else if block.type === "hr"}
       <hr />
+    {:else if block.type === "math"}
+      {#if mathRenderer !== undefined}
+        {@const MathRenderer = mathRenderer.component}
+        <div class="wx-math-block">
+          <MathRenderer
+            code={block.code}
+            display={block.display}
+            {messageId}
+            {messageIndex}
+            {streaming}
+          />
+        </div>
+      {:else}
+        <pre class="wx-math-raw">{block.code}</pre>
+      {/if}
     {:else if block.type === "code"}
       {@const renderer = registry.resolve(block, messageId)}
       {#if renderer !== undefined}
@@ -78,6 +158,9 @@
           language={block.language}
           code={block.code}
           {messageId}
+          {messageIndex}
+          {streaming}
+          closed={block.closed}
           onCopy={(text) => onCopy(text)}
           onDownload={(text, filename) => onDownload(text, filename)}
         />
@@ -93,6 +176,7 @@
     {/if}
   {/each}
 </div>
+{/key}
 
 <style>
   .wx-markdown { overflow-wrap: anywhere; line-height: 1.6; }

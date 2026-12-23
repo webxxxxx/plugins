@@ -388,6 +388,10 @@
         "allowQueue": {
           "type": "boolean",
           "description": "运行中允许继续提交（由 controller 排队/插话）"
+        },
+        "hasPendingSelections": {
+          "type": "boolean",
+          "description": "存在待提交的交互选择；可无文字提交"
         }
       },
       "events": [
@@ -439,6 +443,9 @@
         },
         "selectedProject": {
           "type": "string"
+        },
+        "panels": {
+          "type": "json"
         }
       },
       "events": [
@@ -454,7 +461,8 @@
         "projectReveal",
         "projectRename",
         "projectDelete",
-        "settingsOpen"
+        "settingsOpen",
+        "panelOpen"
       ],
       "platforms": [
         "web"
@@ -473,11 +481,18 @@
         },
         "sessionId": {
           "type": "string"
+        },
+        "panels": {
+          "type": "json"
+        },
+        "notice": {
+          "type": "string"
         }
       },
       "events": [
         "settingsOpen",
-        "stateRefresh"
+        "stateRefresh",
+        "panelOpen"
       ],
       "platforms": [
         "web"
@@ -601,6 +616,52 @@
         "web": "DownloadTrigger"
       }
     },
+    "ExtensionPanelBar": {
+      "props": {
+        "panels": {
+          "type": "json"
+        },
+        "placement": {
+          "type": "string"
+        }
+      },
+      "events": [
+        "panelOpen"
+      ],
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "ExtensionPanelBar"
+      }
+    },
+    "ExtensionPanelHost": {
+      "props": {
+        "panel": {
+          "type": "json"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "workspace": {
+          "type": "string"
+        }
+      },
+      "events": [
+        "panelClose",
+        "panelInsertPrompt",
+        "panelNewSession",
+        "panelOpenFile",
+        "panelRevealPath",
+        "panelNotify"
+      ],
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "ExtensionPanelHost"
+      }
+    },
     "ContextUsage": {
       "props": {
         "usage": {
@@ -701,5 +762,5 @@
       }
     }
   },
-  "hash": "6565c63c"
+  "hash": "6f6cb281"
 }

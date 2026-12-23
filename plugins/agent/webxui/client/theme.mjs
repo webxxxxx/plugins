@@ -25,6 +25,9 @@ export function applyTheme(theme, { persist = false } = {}) {
   const next = theme === "dark" ? "dark" : "light";
   if (typeof document !== "undefined") {
     document.documentElement.setAttribute("data-theme", next);
+    globalThis.window?.dispatchEvent?.(
+      new CustomEvent("agent-theme-change", { detail: { theme: next } }),
+    );
   }
   if (persist && typeof window !== "undefined") {
     try {

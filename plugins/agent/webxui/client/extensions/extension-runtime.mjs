@@ -2,7 +2,7 @@
 // 入口模块通过 context.content.register 或 context.interactions.register 注册能力；
 // 面板扩展（panel）由自己的 iframe 宿主处理，不在这里动态 import。
 
-import { registerContentEnhancer } from './agent-content.js';
+import { registerContentEnhancer } from './content-runtime.mjs';
 
 const MODULE_TYPES = new Set(['content', 'interactive']);
 
@@ -55,9 +55,9 @@ function normalizeRenderer(record, renderer) {
   };
 }
 
-async function entryUrl(record, ui) {
+async function entryUrl(record, ui, webRoot) {
   if (record.source?.kind === 'builtin') {
-    return new URL(record.entry, import.meta.url).href;
+    return new URL(record.entry, webRoot ?? import.meta.url).href;
   }
   const pluginId = record.source?.pluginId || record.pluginId;
   if (!pluginId) throw new Error(`外部扩展 ${record.id} 缺少来源插件 id`);
@@ -129,6 +129,7 @@ export function createExtensionModuleRuntime({
   extensionClient,
   extensionHost,
   interactions,
+  webRoot,
 }) {
   const loaded = new Map();
   const failed = new Map();
@@ -181,7 +182,7 @@ export function createExtensionModuleRuntime({
       };
       loaded.set(record.id, state);
       try {
-        const url = await entryUrl(record, ui);
+        const url = await entryUrl(record, ui, webRoot);
         if (state.controller.signal.aborted) continue;
         const module = await import(/* @vite-ignore */ url);
         if (state.controller.signal.aborted) continue;
@@ -213,8 +214,14 @@ export function createExtensionModuleRuntime({
     return pending;
   }
 
+  function disposeAll() {
+    for (const id of [...loaded.keys()]) dispose(id);
+    failed.clear();
+  }
+
   return {
     sync,
+    disposeAll,
     get loadedIds() {
       return [...loaded.keys()];
     },

@@ -1,6 +1,6 @@
 // 交互状态存储单测：unsubmitted 选择跨实例（刷新）恢复、分页窗口裁剪与已答 metadata 重放。
 import assert from 'node:assert/strict';
-import { createInteractionStore } from '../package/payload/web/agent-interaction-store.js';
+import { createInteractionStore } from '../webxui/client/extensions/interaction-store.mjs';
 
 class FakeStorage {
   constructor() {

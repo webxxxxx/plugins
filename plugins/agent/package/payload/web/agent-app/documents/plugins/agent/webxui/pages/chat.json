@@ -15,20 +15,23 @@
       "sessions": { "path": "/vm/sessions" },
       "projects": { "path": "/vm/projects" },
       "sessionId": { "path": "/vm/sessionId" },
-      "selectedProject": { "path": "/vm/selectedProject" }
+      "selectedProject": { "path": "/vm/selectedProject" },
+      "panels": { "path": "/vm/panelExtensions" }
     },
     {
       "id": "main",
       "component": "Column",
       "gap": 12,
-      "children": ["header", "tabs", "context", "background", "transcript", "approvals", "toolbar", "queued", "composer", "settings", "filePreview", "download"]
+      "children": ["header", "tabs", "drawerPanels", "context", "background", "transcript", "approvals", "toolbar", "composerPanels", "queued", "composer", "settings", "filePreview", "download", "panelHost"]
     },
     {
       "id": "header",
       "component": "AgentHeader",
       "model": { "path": "/vm/model" },
       "workspace": { "path": "/vm/workspace" },
-      "sessionId": { "path": "/vm/sessionId" }
+      "sessionId": { "path": "/vm/sessionId" },
+      "panels": { "path": "/vm/panelExtensions" },
+      "notice": { "path": "/vm/notice" }
     },
     {
       "id": "tabs",
@@ -37,6 +40,12 @@
       "subagentPending": { "path": "/vm/subagentPending" },
       "childTabs": { "path": "/vm/childTabs" },
       "activeTab": { "path": "/vm/activeTab" }
+    },
+    {
+      "id": "drawerPanels",
+      "component": "ExtensionPanelBar",
+      "panels": { "path": "/vm/panelExtensions" },
+      "placement": "drawer"
     },
     {
       "id": "background",
@@ -85,6 +94,12 @@
       "menu": { "path": "/vm/toolbarMenu" }
     },
     {
+      "id": "composerPanels",
+      "component": "ExtensionPanelBar",
+      "panels": { "path": "/vm/panelExtensions" },
+      "placement": "composer"
+    },
+    {
       "id": "queued",
       "component": "QueuedPrompts",
       "prompts": { "path": "/vm/queuedPrompts" }
@@ -93,9 +108,11 @@
       "id": "composer",
       "component": "Composer",
       "placeholder": "输入消息…",
+      "value": { "path": "/vm/draft" },
       "running": { "path": "/vm/running" },
       "disabled": { "path": "/vm/tabReadOnly" },
       "allowQueue": true,
+      "hasPendingSelections": { "path": "/vm/hasPendingSelections" },
       "ariaLabel": "消息输入"
     },
     {
@@ -113,6 +130,13 @@
       "id": "download",
       "component": "DownloadTrigger",
       "download": { "path": "/vm/download" }
+    },
+    {
+      "id": "panelHost",
+      "component": "ExtensionPanelHost",
+      "panel": { "path": "/vm/panel" },
+      "sessionId": { "path": "/vm/sessionId" },
+      "workspace": { "path": "/vm/workspace" }
     }
   ]
 }

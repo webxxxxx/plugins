@@ -75,6 +75,13 @@
         "settingsProjectReveal",
         "settingsUngroupedMigrate",
         "settingsDirectoryList",
+        "panelOpen",
+        "panelClose",
+        "panelInsertPrompt",
+        "panelNewSession",
+        "panelOpenFile",
+        "panelRevealPath",
+        "panelNotify",
         "optionsLoad",
         "sessionSetOptions",
         "presetActivate",
@@ -220,6 +227,24 @@
           },
           "toolbarMenu": {
             "type": "object"
+          },
+          "draft": {
+            "type": "string"
+          },
+          "hasPendingSelections": {
+            "type": "boolean"
+          },
+          "panelExtensions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "panel": {
+            "type": ["object", "null"]
+          },
+          "notice": {
+            "type": "string"
           },
           "usage": {
             "type": ["object", "null"]
@@ -429,6 +454,9 @@
             "type": "object",
             "properties": {
               "project": {
+                "type": "string"
+              },
+              "title": {
                 "type": "string"
               }
             }
@@ -808,6 +836,66 @@
         },
         "tasksClear": {
           "description": "清空已结束后台任务"
+        },
+        "panelOpen": {
+          "description": "打开扩展面板",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" }
+            }
+          }
+        },
+        "panelClose": {
+          "description": "关闭扩展面板"
+        },
+        "panelInsertPrompt": {
+          "description": "把扩展面板文本插入输入框",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "text": { "type": "string" },
+              "send": { "type": "boolean" }
+            }
+          }
+        },
+        "panelNewSession": {
+          "description": "由扩展面板新建会话并填入提示词",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "text": { "type": "string" },
+              "title": { "type": "string" }
+            }
+          }
+        },
+        "panelOpenFile": {
+          "description": "由扩展面板打开文件预览",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "filePath": { "type": "string" }
+            }
+          }
+        },
+        "panelRevealPath": {
+          "description": "由扩展面板定位文件",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "filePath": { "type": "string" }
+            }
+          }
+        },
+        "panelNotify": {
+          "description": "显示扩展面板通知",
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "message": { "type": "string" },
+              "level": { "type": "string" }
+            }
+          }
         }
       },
       "resources": {
@@ -967,6 +1055,28 @@
           "module": "plugins/agent/webxui/client/DownloadTrigger.svelte"
         }
       }
+    },
+    "ExtensionPanelBar": {
+      "description": "Agent 扩展面板入口",
+      "platforms": [
+        "web"
+      ],
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/ExtensionPanelBar.svelte"
+        }
+      }
+    },
+    "ExtensionPanelHost": {
+      "description": "Agent 扩展面板 iframe 宿主",
+      "platforms": [
+        "web"
+      ],
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/ExtensionPanelHost.svelte"
+        }
+      }
     }
   },
   "capabilities": {
@@ -1011,6 +1121,10 @@
       "version": "1.0.0"
     },
     "history_turns": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "panel_token": {
       "kind": "request",
       "version": "1.0.0"
     },

@@ -116,6 +116,12 @@ export function createExtensionClient(invoke) {
     return state;
   }
 
+  function setState(raw) {
+    state = parseList(raw);
+    emit();
+    return state;
+  }
+
   async function setEnabled(id, enabled) {
     const raw = await invoke(
       'extensions_set_enabled',
@@ -147,6 +153,7 @@ export function createExtensionClient(invoke) {
       return state;
     },
     load,
+    setState,
     setEnabled,
     subscribe,
     active,

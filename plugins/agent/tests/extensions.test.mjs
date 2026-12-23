@@ -1,7 +1,7 @@
 // 扩展客户端与宿主上下文的无浏览器单测。
 import assert from 'node:assert/strict';
-import { createExtensionClient } from '../package/payload/web/agent-extensions-client.js';
-import { createExtensionHostContext } from '../package/payload/web/agent-extensions-context.js';
+import { createExtensionClient } from '../webxui/client/extensions/extension-client.mjs';
+import { createExtensionHostContext } from '../webxui/client/extensions/extension-host.mjs';
 
 const list = {
   ok: true,

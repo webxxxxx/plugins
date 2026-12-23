@@ -45,6 +45,7 @@
     accept = "",
     maxAttachmentSize = 0,
     allowQueue = false,
+    hasPendingSelections = false,
     actions = {},
   }: {
     value?: string;
@@ -59,6 +60,7 @@
     accept?: string;
     maxAttachmentSize?: number;
     allowQueue?: boolean;
+    hasPendingSelections?: boolean;
     actions?: ComposerActions;
   } = $props();
 
@@ -151,7 +153,7 @@
   function submit(): void {
     if (disabled || readonly || (running && !allowQueue)) return;
     if (staged.some((item) => item.status === "reading")) return;
-    if (draft.trim() === "" && staged.length === 0) return;
+    if (draft.trim() === "" && staged.length === 0 && !hasPendingSelections) return;
     const ready = staged
       .filter((item) => item.status === "staged")
       .map(({ id, name, size, type, dataBase64 }) => ({ id, name, size, type, dataBase64 }));
@@ -314,10 +316,12 @@
     !disabled &&
       !readonly &&
       !staged.some((item) => item.status === "reading") &&
-      (draft.trim() !== "" || staged.length > 0),
+      (draft.trim() !== "" || staged.length > 0 || (hasPendingSelections && !running)),
   );
   const canSend = $derived(hasSendable && !running);
-  const canQueue = $derived(hasSendable && running && allowQueue);
+  const canQueue = $derived(
+    hasSendable && running && allowQueue && (draft.trim() !== "" || staged.length > 0),
+  );
 </script>
 
 <div

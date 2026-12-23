@@ -9,12 +9,14 @@
     projects = [],
     sessionId = "",
     selectedProject = "",
+    panels = [],
     actions = {},
   }: {
     sessions?: readonly Session[];
     projects?: readonly Project[];
     sessionId?: string;
     selectedProject?: string;
+    panels?: readonly Record<string, unknown>[];
     actions?: {
       sessionSelect?: (payload: Record<string, unknown>) => void;
       sessionNew?: (payload: Record<string, unknown>) => void;
@@ -29,6 +31,7 @@
       projectRename?: (payload: Record<string, unknown>) => void;
       projectDelete?: (payload: Record<string, unknown>) => void;
       settingsOpen?: (payload: Record<string, unknown>) => void;
+      panelOpen?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
   let query = $state("");
@@ -78,6 +81,9 @@
   });
   const shownCount = $derived(groups.reduce((sum, group) => sum + group.sessions.length, 0));
   const searching = $derived(query.trim() !== "");
+  const sidebarPanels = $derived(
+    panels.filter((panel) => String(panel.placement ?? "topbar") === "sidebar"),
+  );
 
   function toggleGroup(key: string) {
     collapsed = { ...collapsed, [key]: !(collapsed[key] === true) };
@@ -106,6 +112,19 @@
       >新建会话</button>
     </div>
   </div>
+  {#if sidebarPanels.length > 0}
+    <div class="agent-sidebar-panels" role="toolbar" aria-label="侧栏扩展面板">
+      {#each sidebarPanels as panel (String(panel.id ?? ""))}
+        {@const id = String(panel.id ?? "")}
+        {@const title = String(panel.title ?? id)}
+        <button
+          type="button"
+          aria-label={`打开面板 ${title}`}
+          onclick={() => actions.panelOpen?.({ id })}
+        >{title}</button>
+      {/each}
+    </div>
+  {/if}
   <input
     type="search"
     aria-label="搜索会话"
