@@ -77,7 +77,7 @@ impl AgentPlugin {
                 let target_project =
                     self.resolve_project_name(None, selected_project.as_deref())?;
                 let (new_id, project) = match self
-                    .next_remaining_session_in_project(&target_project, id)
+                    .next_remaining_session(Some(&target_project), Some(id))
                     .await?
                 {
                     Some(existing) => {
