@@ -582,24 +582,47 @@ impl AgentPlugin {
         self.runtime.block_on(async {
             self.close_project_sessions_for_move(&name, &self.project_snapshot())
                 .await?;
-            let mut removed_ids = Vec::new();
+            let mut removed_sessions = Vec::new();
             for meta in self.catalog.sessions_in_project(&name) {
                 self.store
                     .delete_session(meta.id)
                     .await
                     .map_err(|error| format!("删除项目内会话失败：{error}"))?;
-                removed_ids.push(meta.id.to_string());
+                removed_sessions.push(meta.id);
             }
-            {
+            let removed_ids: Vec<String> = removed_sessions
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            let removed_attachments: Vec<(SessionId, Vec<String>)> = {
                 let mut overrides = self
                     .session_overrides
                     .lock()
                     .expect("session override lock poisoned");
-                for id in &removed_ids {
-                    overrides.sessions.remove(id);
-                }
-            }
+                removed_sessions
+                    .iter()
+                    .map(|id| {
+                        let paths = overrides
+                            .sessions
+                            .remove(&id.to_string())
+                            .map(|entry| {
+                                entry
+                                    .user_attachments
+                                    .iter()
+                                    .flatten()
+                                    .map(|attachment| attachment.path.clone())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        (*id, paths)
+                    })
+                    .collect()
+            };
             self.save_session_overrides()?;
+            for (id, paths) in removed_attachments {
+                self.cleanup_session_attachments(id, &paths);
+                self.cleanup_session_context(id);
+            }
             {
                 let mut index = self
                     .session_index

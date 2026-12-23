@@ -63,6 +63,7 @@ impl AgentPlugin {
             };
             self.save_session_overrides()?;
             self.cleanup_session_attachments(id, &deleted_attachments);
+            self.cleanup_session_context(id);
             {
                 let mut index = self
                     .session_index
