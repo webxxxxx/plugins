@@ -1177,11 +1177,6 @@ test("panel intents：打开/插入/发送/打开文件/定位/通知/新建会�
   setExtensionBridge(bridge);
   try {
     const effects = createEffects(initialState, {
-      panel_token: () => ({
-        token: "tok",
-        url: "/plugin-ui/deck/tok/",
-        expiresIn: 3600,
-      }),
       file_preview: (input) => ({
         ok: true,
         kind: "text",
@@ -1200,6 +1195,7 @@ test("panel intents：打开/插入/发送/打开文件/定位/通知/新建会�
       viewModel,
       effects,
       signal: new AbortController().signal,
+      resolvePanel: () => ({ token: "tok", url: "/plugin-ui/deck/tok/", expiresIn: 3600 }),
       reportError(error) {
         throw error;
       },

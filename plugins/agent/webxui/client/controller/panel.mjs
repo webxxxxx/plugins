@@ -15,6 +15,7 @@ export function createPanelController({
   sendPrompt,
   getSelectedProject,
   getSessionId,
+  resolvePanel,
   setDraft,
   setFilePreview,
   resetSessionView,
@@ -68,7 +69,7 @@ export function createPanelController({
             return { accepted: false, error: reportError("内置 panel 扩展暂不支持 iframe 宿主") };
           }
           const requestSeq = ++panelRequestSeq;
-          const token = await invoke("panel_token", { plugin_id: pluginId });
+          const token = await resolvePanel(pluginId);
           if (isDisposed() || requestSeq !== panelRequestSeq) {
             return { accepted: false, reason: "stale" };
           }

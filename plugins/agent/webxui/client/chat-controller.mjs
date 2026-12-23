@@ -21,7 +21,7 @@ import { createTasksController } from "./controller/tasks.mjs";
  * effects 由 App Runtime 注入（真实实现走 #154 CapabilityRuntime + pluginUI transport）。
  */
 export async function createChatController(context) {
-  const { viewModel, effects, signal, reportError } = context;
+  const { viewModel, effects, signal, reportError, resolvePanel } = context;
   let messages = [];
   let sessions = [];
   let projects = [];
@@ -107,6 +107,7 @@ export async function createChatController(context) {
     sendPrompt: (payload, options) => send(payload, options),
     getSelectedProject: () => selectedProject,
     getSessionId: () => sessionId,
+    resolvePanel: (pluginId) => resolvePanel(pluginId),
     setDraft: (value) => {
       draft = value;
     },

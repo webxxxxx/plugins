@@ -149,6 +149,10 @@ export async function bootAgentApp(options: {
     viewModel,
     effects,
     signal: abort.signal,
+    resolvePanel: (pluginId: string) =>
+      ui.hostRequest(`/api/v1/plugins/${encodeURIComponent(pluginId)}/ui-token`, {
+        method: "POST",
+      }),
     reportError: (cause: unknown) => {
       console.error("Agent 会话刷新失败", cause);
     },
