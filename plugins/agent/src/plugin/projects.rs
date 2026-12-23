@@ -5,6 +5,32 @@ pub(super) fn is_project_dir(path: &Path) -> bool {
     path.is_dir() && path.join(".scratch").is_dir()
 }
 
+/// 仅允许删除空项目：根目录除 `.scratch` 外不能有文件，`.scratch` 也必须是空目录。
+fn is_empty_project_dir(path: &Path) -> Result<bool, String> {
+    let entries = std::fs::read_dir(path)
+        .map_err(|error| format!("读取项目目录失败 {}：{error}", path.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("读取项目目录失败 {}：{error}", path.display()))?;
+        if entry.file_name() != ".scratch" {
+            return Ok(false);
+        }
+        if !entry
+            .file_type()
+            .map_err(|error| format!("读取项目目录失败 {}：{error}", path.display()))?
+            .is_dir()
+        {
+            return Ok(false);
+        }
+        let mut marker_entries = std::fs::read_dir(entry.path()).map_err(|error| {
+            format!("读取项目目录失败 {}：{error}", entry.path().display())
+        })?;
+        if marker_entries.next().is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// 确保目录包含 `.scratch` 项目标记；返回本次是否新建。
 pub(super) fn ensure_scratch_marker(path: &Path) -> Result<bool, String> {
     let marker = path.join(".scratch");
@@ -576,6 +602,12 @@ impl AgentPlugin {
             }
             project.path
         };
+        if !is_empty_project_dir(&path)? {
+            return Err(format!(
+                "项目目录包含数据，已拒绝删除：{}；请先备份并清空目录后再删除项目",
+                path.display()
+            ));
+        }
         let selected_project = self
             .read_active_project()
             .is_some_and(|active| active.eq_ignore_ascii_case(&name));
