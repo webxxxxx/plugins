@@ -160,9 +160,51 @@ export async function createChatController(context) {
     publish();
   }
 
+  function settleStreamingWithoutPublish() {
+    if (streamingId === null) return;
+    messages = messages.map((message) => {
+      if (message.id !== streamingId) return message;
+      const { status: _status, ...rest } = message;
+      return rest;
+    });
+    streamingId = null;
+  }
+
   function handleEvent(event) {
     if (disposed || event === null || typeof event !== "object") return;
     if (event.type === "transport_reset") {
+      void refresh().catch(reportError);
+      return;
+    }
+    if (event.type === "transcript") {
+      if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
+      if (typeof event.session_id === "string" && event.session_id !== "") sessionId = event.session_id;
+      if (typeof event.running === "boolean") running = event.running;
+      if (Array.isArray(event.messages)) {
+        messages = toTranscriptMessages(event.messages, event.messages_offset);
+        streamingId = null;
+      }
+      publish();
+      return;
+    }
+    if (event.type === "state") {
+      if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
+      if (typeof event.running === "boolean") {
+        running = event.running;
+        publish();
+      }
+      return;
+    }
+    if (event.type === "turn_done") {
+      if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
+      running = false;
+      if (Array.isArray(event.messages)) {
+        messages = toTranscriptMessages(event.messages, event.messages_offset);
+      } else {
+        settleStreamingWithoutPublish();
+      }
+      streamingId = null;
+      publish();
       void refresh().catch(reportError);
       return;
     }
