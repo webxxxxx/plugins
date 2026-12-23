@@ -30,7 +30,7 @@
 </header>
 
 <style>
-  .agent-header { display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
+  .agent-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
   .agent-header-theme { margin-left: auto; }
   .agent-header-settings { margin-left: 0; }
   .agent-header-meta { font-size: var(--wx-font-size-sm, 13px); color: var(--wx-color-muted, #64748b); }

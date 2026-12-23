@@ -6,6 +6,7 @@
       "id": "root",
       "component": "Row",
       "gap": 0,
+      "responsive": "stack",
       "children": ["sidebar", "main"]
     },
     {

@@ -194,4 +194,9 @@
   :global(fieldset) { border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; padding: 8px; margin: 0; }
   :global(.agent-settings-inline-form) { display: flex; gap: 6px; margin-top: 8px; }
   :global(.agent-settings-inline-form input) { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; }
+  @media (max-width: 767px) {
+    .agent-settings-body { flex-direction: column; gap: 8px; padding: 12px; }
+    .agent-settings-body nav { flex-direction: row; flex-wrap: wrap; min-width: 0; }
+    :global(.agent-settings-inline-form) { flex-wrap: wrap; }
+  }
 </style>

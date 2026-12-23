@@ -226,4 +226,7 @@
   .agent-project-rename { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; }
   .agent-project-sessions { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; }
   .agent-sidebar-empty { margin: 4px 0; color: var(--wx-color-muted, #64748b); font-size: var(--wx-font-size-xs, 12px); }
+  @media (max-width: 767px) {
+    .agent-sidebar { width: auto; max-height: 42vh; overflow-y: auto; border-right: 0; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
+  }
 </style>

@@ -8,5 +8,12 @@ body {
 }
 
 #app {
+  width: 100%;
   min-height: 100vh;
+}
+
+@media (max-width: 767px) {
+  #app .wx-row[data-responsive="stack"] > * {
+    flex: 0 0 auto;
+  }
 }
