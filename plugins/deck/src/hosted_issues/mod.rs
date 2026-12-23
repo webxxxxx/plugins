@@ -63,7 +63,7 @@ fn open(
     let api_base = provider.api_base(host.as_deref(), config.issues_api_base.as_deref());
     let web_base = provider.web_base(host.as_deref(), &repo);
     let transport = transport.unwrap_or_else(|| Box::new(UreqTransport::new()));
-    let cache = cache::global_cache();
+    let cache = cache::cache_for_workspace(&request.workspace);
     let api: Arc<dyn IssuesApi> = Arc::new(
         HttpIssuesApi::new(
             provider,

@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.2.33",
+      "date": "2026-12-24",
+      "changes": [
+        "远端 Issues 页与详情缓存持久化到工作区隐藏目录 .deck-cache/hosted-issues/（自带 .gitignore），按 provider/api_base/repo/查询条件分目录，每条目独立 JSON 文件，按需从磁盘读取离线命中；保留内存缓存，写操作清理对应仓库磁盘缓存，内存与磁盘条目数量均受限。"
+      ]
+    },
+    {
       "version": "0.2.32",
       "date": "2026-12-24",
       "changes": [
