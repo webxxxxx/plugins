@@ -315,6 +315,7 @@ impl AgentPlugin {
         self.persist_active(id);
         self.persist_project(&project);
         self.sync_session_policy(id);
+        self.refresh_session_index(id).await;
         Ok((session, project))
     }
 
