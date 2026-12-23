@@ -19,7 +19,11 @@
   const canPreviewText = $derived(text !== "" || kind === "text");
 
   $effect(() => {
-    const base64 = preview === null ? "" : String(preview.downloadBase64 ?? "");
+    if (preview === null) {
+      lastDownload = "";
+      return;
+    }
+    const base64 = String(preview.downloadBase64 ?? "");
     if (base64 === "" || typeof document === "undefined") return;
     const key = `${String(preview?.downloadName ?? name)}:${base64.length}`;
     if (key === lastDownload) return;

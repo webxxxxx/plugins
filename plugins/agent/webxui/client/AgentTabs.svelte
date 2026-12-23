@@ -26,7 +26,7 @@
   }
 
   function openChild(item: Item) {
-    const id = String(item.id ?? "");
+    const id = String(item.id ?? item.session_id ?? "");
     if (id === "") return;
     menuOpen = false;
     actions.subagentOpen?.({ id, title: titleOf(item) });
