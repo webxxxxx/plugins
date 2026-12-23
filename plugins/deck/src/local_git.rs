@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::backend::BackendRequest as InnerRequest;
-use crate::backend::{BackendRequest, CommentAdd, IssueCreate, IssueUpdate, TrackerBackend};
+use crate::backend::{
+    BackendRequest, CommentAdd, DocumentCreate, DocumentUpdate, IssueCreate, IssuePatch,
+    IssueUpdate, TrackerBackend,
+};
 use crate::domain::{
     Capabilities, Comment, CommentList, GitContext, GitStatusEntry, GitWorktree, IssueDetail,
     IssueSummary, MapView, Snapshot, TrackerInit, TrackerInitResult,
@@ -22,6 +25,7 @@ pub fn open(request: &BackendRequest) -> Result<Box<dyn TrackerBackend>, String>
         workspace: request.workspace.clone(),
         tracker_root: request.tracker_root.clone(),
         read_only: request.read_only,
+        config: request.config.clone(),
     };
     let inner = crate::local_markdown::open(&inner_request)
         .map_err(|error| format!("local-git 依赖本地 Markdown 后端失败：{error}"))?;
@@ -33,7 +37,7 @@ pub fn open(request: &BackendRequest) -> Result<Box<dyn TrackerBackend>, String>
 
 /// 服务进程（例如 Windows LocalSystem）可能以不同账户访问仓库；
 /// 仅对当前工作区及其祖先生成 safe.directory 覆盖，避免修改用户全局 git 配置。
-fn safe_directory_settings(cwd: &Path) -> Vec<String> {
+pub(crate) fn safe_directory_settings(cwd: &Path) -> Vec<String> {
     let canonical = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
     canonical
         .ancestors()
@@ -43,7 +47,7 @@ fn safe_directory_settings(cwd: &Path) -> Vec<String> {
         .collect()
 }
 
-fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new("git");
     for setting in safe_directory_settings(cwd) {
         command.arg("-c").arg(setting);
@@ -199,12 +203,20 @@ impl TrackerBackend for LocalGitBackend {
         self.inner.comment_add(request)
     }
 
-    fn initialize_tracker(&self, request: &TrackerInit) -> Result<TrackerInitResult, String> {
-        self.inner.initialize_tracker(request)
+    fn create_document(&self, request: &DocumentCreate) -> Result<crate::domain::Document, String> {
+        self.inner.create_document(request)
     }
 
-    fn revision(&self) -> Result<String, String> {
-        self.inner.revision()
+    fn update_document(&self, request: &DocumentUpdate) -> Result<crate::domain::Document, String> {
+        self.inner.update_document(request)
+    }
+
+    fn issue_patch(&self, request: &IssuePatch) -> Result<IssueDetail, String> {
+        self.inner.issue_patch(request)
+    }
+
+    fn initialize_tracker(&self, request: &TrackerInit) -> Result<TrackerInitResult, String> {
+        self.inner.initialize_tracker(request)
     }
 }
 
@@ -269,6 +281,7 @@ mod tests {
             workspace: workspace.clone(),
             tracker_root: None,
             read_only: false,
+            config: crate::config::Config::default(),
         };
         let backend = open(&request).expect("local-git");
         assert_eq!(backend.id(), "local-git");
@@ -369,6 +382,7 @@ mod tests {
             workspace: workspace.clone(),
             tracker_root: None,
             read_only: false,
+            config: crate::config::Config::default(),
         };
         let error = open(&request).err().expect("not git");
         assert!(error.contains("不是 git 仓库"), "{error}");

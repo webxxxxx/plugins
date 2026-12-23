@@ -9,10 +9,13 @@
       "type": "enum",
       "options": [
         { "value": "local-markdown", "label": "本地 Markdown" },
-        { "value": "local-git", "label": "本地 Git" }
+        { "value": "local-git", "label": "本地 Git" },
+        { "value": "github-issues", "label": "GitHub Issues" },
+        { "value": "gitlab-issues", "label": "GitLab Issues" },
+        { "value": "gitee-issues", "label": "Gitee Issues" }
       ],
       "default": "local-markdown",
-      "description": "CLI/工具调用的默认后端；面板未在头部切换时跟随这里的值，切换后按工作区保存在插件 data/preferences.json。local-git 额外探测仓库根、分支、worktree 与工作区状态，不访问远程。"
+      "description": "CLI/工具调用的默认后端；面板未在头部切换时跟随这里的值，切换后按工作区保存在插件 data/preferences.json。local-git 额外探测仓库根、分支、worktree 与工作区状态；github-issues/gitlab-issues/gitee-issues 只读写托管 Issues，本地 Markdown 仍可用。"
     },
     {
       "key": "workspace",
@@ -36,6 +39,43 @@
       "type": "bool",
       "default": false,
       "description": "开启后即使工作区可写也降级为只读能力：snapshot/详情/列表仍可用，创建、更新与评论会被拒绝。"
+    },
+    {
+      "key": "issues_repo",
+      "label": "Issues 仓库（仅托管后端）",
+      "type": "string",
+      "maxLength": 512,
+      "default": "",
+      "description": "owner/repo 或多级 GitLab 路径；留空从当前工作区 git remote 推断。托管后端只读写这个仓库的 Issues。"
+    },
+    {
+      "key": "issues_api_base",
+      "label": "Issues API 地址覆盖",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "",
+      "description": "可选；留空按 provider 与 git remote 主机推导。自建 GitLab/GitHub Enterprise 或走代理时填写完整 API 根地址。"
+    },
+    {
+      "key": "github_token",
+      "label": "GitHub Token",
+      "type": "string",
+      "secret": true,
+      "description": "github-issues 后端访问令牌；留空依次读取 GITHUB_TOKEN、GH_TOKEN。"
+    },
+    {
+      "key": "gitlab_token",
+      "label": "GitLab Token",
+      "type": "string",
+      "secret": true,
+      "description": "gitlab-issues 后端访问令牌；留空依次读取 GITLAB_TOKEN、GL_TOKEN。"
+    },
+    {
+      "key": "gitee_token",
+      "label": "Gitee Token",
+      "type": "string",
+      "secret": true,
+      "description": "gitee-issues 后端访问令牌；留空读取 GITEE_TOKEN。"
     }
   ]
 }

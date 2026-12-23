@@ -10,13 +10,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
-use crate::backend::{IssueCreate, TrackerBackend};
-use crate::domain::{Document, Effort, IssueSummary, Snapshot};
-use crate::markdown::{is_open_status, parse_markdown};
-use crate::markdown_write::{
-    add_original_words, add_progress, append_comment, apply_metadata, replace_body, FieldUpdate,
-    FieldValue,
+use crate::backend::{
+    DocumentCreate, DocumentUpdate, IssueCreate, IssuePatch, IssueUpdate, OriginalWords,
+    ProgressUpdate, TrackerBackend,
 };
+use crate::domain::{Document, Effort, IssueSummary, Snapshot};
+use crate::markdown::is_open_status;
 use crate::work_route;
 use crate::workspace::Workspace;
 
@@ -161,10 +160,6 @@ fn slugify(title: &str, fallback: &str) -> String {
     }
 }
 
-fn quote_yaml(value: &str) -> String {
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
 fn issue_key(issue: &IssueSummary) -> String {
     issue
         .number
@@ -268,7 +263,7 @@ fn issue_row(snapshot: &Snapshot, issue: &IssueSummary) -> Value {
         "blockedBy": blocked_by,
         "parentKey": issue.part_of,
         "updatedAt": issue.updated_at.map(|value| value.to_string()).unwrap_or_default(),
-        "url": issue.path,
+        "url": issue.open.url.clone().unwrap_or_else(|| issue.path.clone()),
         "effortId": issue.effort
     })
 }
@@ -284,7 +279,7 @@ fn map_row(effort: &Effort) -> Option<Value> {
         "assignees": Vec::<String>::new(),
         "blockedBy": Vec::<String>::new(),
         "updatedAt": String::new(),
-        "url": map.path,
+        "url": map.open.url.clone().unwrap_or_else(|| map.path.clone()),
         "effortId": effort.slug
     }))
 }
@@ -300,7 +295,7 @@ fn spec_row(effort: &Effort) -> Option<Value> {
         "assignees": Vec::<String>::new(),
         "blockedBy": Vec::<String>::new(),
         "updatedAt": String::new(),
-        "url": spec.path,
+        "url": spec.open.url.clone().unwrap_or_else(|| spec.path.clone()),
         "effortId": effort.slug
     }))
 }
@@ -459,26 +454,6 @@ fn resolve_target(
         return Ok(Target::Issue(issue.clone()));
     }
     Err(format!("找不到票：{key}"))
-}
-
-fn open_workspace(snapshot: &Snapshot) -> Result<Workspace, String> {
-    Workspace::open(&snapshot.workspace)
-}
-
-fn read_issue_text(
-    workspace: &Workspace,
-    issue: &IssueSummary,
-) -> Result<(PathBuf, String), String> {
-    workspace.read_existing(Path::new(&issue.id))
-}
-
-fn doc_path(snapshot: &Snapshot, effort: &str, file: &str) -> PathBuf {
-    let root = PathBuf::from(&snapshot.tracker_root);
-    if root.as_os_str().is_empty() || root == Path::new(".") {
-        PathBuf::from(effort).join(file)
-    } else {
-        root.join(effort).join(file)
-    }
 }
 
 fn snapshot_issue<'a>(snapshot: &'a Snapshot, id: &str) -> Option<&'a IssueSummary> {
@@ -853,12 +828,7 @@ fn issue_get(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Resul
     match target {
         Target::Issue(issue) => {
             let detail = backend.issue_detail(&issue.id)?;
-            let progress = {
-                let workspace = open_workspace(&snapshot)?;
-                read_issue_text(&workspace, &issue)
-                    .ok()
-                    .and_then(|(_, text)| parse_markdown(&text, &issue.slug).progress())
-            };
+            let progress = detail.summary.progress;
             let body_text = if let Some(section) = section_query.as_deref() {
                 section_of(&detail.body, section)
                     .map(|(_, text)| text)
@@ -895,7 +865,7 @@ fn issue_get(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Resul
                 "labels": detail.summary.labels,
                 "assignees": detail.summary.assignees,
                 "updatedAt": detail.summary.updated_at.map(|v| v.to_string()).unwrap_or_default(),
-                "url": detail.summary.path,
+                "url": detail.summary.open.url.clone().unwrap_or_else(|| detail.summary.path.clone()),
                 "effortId": detail.summary.effort,
                 "commentCount": detail.comments.len(),
                 "body": body_text,
@@ -957,7 +927,7 @@ fn issue_get(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Resul
                 "type": if is_map { "map" } else { "spec" },
                 "labels": doc.labels,
                 "assignees": Vec::<String>::new(),
-                "url": doc.path,
+                "url": doc.open.url.clone().unwrap_or_else(|| doc.path.clone()),
                 "effortId": slug,
                 "body": body_text,
                 "bodyDigest": fnv_digest(&doc.body),
@@ -1050,75 +1020,6 @@ fn map_snapshot(
         ),
         data,
     ))
-}
-
-fn create_document(
-    snapshot: &Snapshot,
-    kind: &str,
-    effort: &str,
-    title: &str,
-    body: Option<&str>,
-    labels: &[String],
-) -> Result<Value, String> {
-    let workspace = open_workspace(snapshot)?;
-    let relative = doc_path(
-        snapshot,
-        effort,
-        if kind == "map" { "map.md" } else { "spec.md" },
-    );
-    let workspace_rel = workspace.relative(&workspace.root().join(&relative));
-    if workspace_rel
-        .as_ref()
-        .is_ok_and(|path| workspace.root().join(path).exists())
-    {
-        return Err(format!(
-            "{} 已存在：{effort}",
-            if kind == "map" { "地图" } else { "规格" }
-        ));
-    }
-    let default_body = if kind == "map" {
-        "## 目的\n\n## Notes\n\n## Decisions so far\n\n## Not yet specified\n\n## Out of scope"
-            .to_string()
-    } else {
-        "## 背景\n\n## 范围\n\n## 验收".to_string()
-    };
-    let body_text = body
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(&default_body)
-        .to_string();
-    let mut all_labels = vec![];
-    if kind == "map" {
-        all_labels.push("wayfinder:map".to_string());
-    } else if !labels.iter().any(|label| label == "ready-for-agent") {
-        all_labels.push("ready-for-agent".to_string());
-    }
-    all_labels.extend(labels.iter().cloned());
-    all_labels.dedup();
-    let status = if kind == "map" { "active" } else { "open" };
-    let text = format!(
-        "---\ntitle: {}\nstatus: {}\nlabels: [{}]\n---\n\n# {}\n\n{}\n",
-        quote_yaml(title),
-        status,
-        all_labels
-            .iter()
-            .map(|label| quote_yaml(label))
-            .collect::<Vec<_>>()
-            .join(", "),
-        title,
-        body_text
-    );
-    workspace.create_dir_all(&relative.parent().unwrap_or(Path::new(".")).join("issues"))?;
-    workspace.write_atomic(&relative, &text)?;
-    Ok(json!({
-        "key": if kind == "map" { effort.to_string() } else { format!("{}/spec", effort) },
-        "title": title,
-        "state": "open",
-        "type": kind,
-        "labels": all_labels,
-        "url": workspace.relative(&workspace.root().join(&relative)).unwrap_or_else(|_| relative.to_string_lossy().replace('\\', "/")),
-        "effortId": effort
-    }))
 }
 
 fn issue_create(
@@ -1295,21 +1196,29 @@ fn issue_create(
         ));
     }
     if matches!(kind.as_str(), "map" | "spec") {
-        let created = create_document(
-            snapshot,
-            &kind,
-            &effort,
-            &title,
-            body_text.as_deref(),
-            &labels,
-        )?;
+        let document = backend.create_document(&DocumentCreate {
+            kind: kind.clone(),
+            effort: effort.clone(),
+            title: title.clone(),
+            body: body_text.clone(),
+            labels: labels.clone(),
+        })?;
+        let row = json!({
+            "key": if kind == "map" { effort.clone() } else { format!("{effort}/spec") },
+            "title": document.title,
+            "state": if doc_is_open(&document) { "open" } else { "closed" },
+            "type": kind,
+            "labels": document.labels,
+            "url": document.open.url.clone().unwrap_or_else(|| document.path.clone()),
+            "effortId": effort
+        });
         return Ok(ok(
             format!(
                 "已创建 {}：{}。",
                 if kind == "map" { "地图" } else { "规格" },
                 title
             ),
-            created,
+            row,
         ));
     }
     let blocked_keys = string_list(object, "blockedBy")?;
@@ -1395,75 +1304,31 @@ fn issue_patch(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Res
     let (scope_e, scope_f) = scope_of(object)?;
     let scope = scope_e.or(scope_f);
     let target = resolve_target(&snapshot, &key, scope.as_deref(), object)?;
-    let workspace = open_workspace(&snapshot)?;
     match target {
         Target::Issue(issue) => {
             let detail = backend.issue_detail(&issue.id)?;
-            let (path, mut text) = read_issue_text(&workspace, &issue)?;
-            let mut changed = false;
             let mut notes: Vec<String> = Vec::new();
+            let mut patch = IssuePatch {
+                id: issue.id.clone(),
+                ..IssuePatch::default()
+            };
             if let Some(title) = string_arg(object, "title") {
-                text = apply_metadata(
-                    &text,
-                    &[FieldUpdate {
-                        key: "title",
-                        label: "Title",
-                        value: Some(FieldValue::Text(title)),
-                    }],
-                );
-                changed = true;
+                patch.title = Some(title);
             }
-            let add_labels = string_list(object, "addLabels")?;
-            let remove_labels = string_list(object, "removeLabels")?;
-            if !add_labels.is_empty() || !remove_labels.is_empty() {
-                let mut labels = detail.summary.labels.clone();
-                labels.retain(|label| !remove_labels.contains(label));
-                for label in add_labels {
-                    if !labels.contains(&label) {
-                        labels.push(label);
-                    }
-                }
-                text = apply_metadata(
-                    &text,
-                    &[FieldUpdate {
-                        key: "labels",
-                        label: "Labels",
-                        value: Some(FieldValue::List(labels)),
-                    }],
-                );
-                changed = true;
-            }
+            patch.add_labels = string_list(object, "addLabels")?;
+            patch.remove_labels = string_list(object, "removeLabels")?;
             if object.contains_key("assignees") {
-                let assignees = string_list(object, "assignees")?;
-                text = apply_metadata(
-                    &text,
-                    &[FieldUpdate {
-                        key: "assignees",
-                        label: "Assignees",
-                        value: Some(FieldValue::List(assignees)),
-                    }],
-                );
-                changed = true;
+                patch.assignees = Some(string_list(object, "assignees")?);
             }
-            let closing = bool_arg(object, "close");
             if object.contains_key("close")
                 && object.get("close").and_then(Value::as_bool) == Some(false)
             {
                 return Ok(unsupported("deck_issue_patch 不支持重开。", json!({})));
             }
-            if closing {
-                text = apply_metadata(
-                    &text,
-                    &[FieldUpdate {
-                        key: "status",
-                        label: "Status",
-                        value: Some(FieldValue::Text("closed".to_string())),
-                    }],
-                );
-                changed = true;
-                if let Some(reason) = string_arg(object, "closeReason") {
-                    text = append_comment(&text, &reason, None);
-                    changed = true;
+            patch.close = bool_arg(object, "close");
+            if patch.close {
+                patch.close_reason = string_arg(object, "closeReason");
+                if patch.close_reason.is_some() {
                     notes.push("关闭原因已追加为评论。".to_string());
                 }
             }
@@ -1478,8 +1343,7 @@ fn issue_patch(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Res
                         json!({}),
                     ));
                 }
-                text = replace_body(&text, body);
-                changed = true;
+                patch.body = Some(body.to_string());
             }
             if let Some(progress) = object.get("progress").and_then(Value::as_object) {
                 let percent = progress
@@ -1494,11 +1358,13 @@ fn issue_patch(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Res
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .ok_or_else(|| "progress.note 必填".to_string())?;
-                text = add_progress(&text, percent, note);
-                changed = true;
+                patch.progress = Some(ProgressUpdate {
+                    percent,
+                    note: note.to_string(),
+                });
             }
             if let Some(words) = object.get("originalWords").and_then(Value::as_object) {
-                let words_text = words
+                let text = words
                     .get("text")
                     .and_then(Value::as_str)
                     .filter(|value| !value.trim().is_empty())
@@ -1509,17 +1375,13 @@ fn issue_patch(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Res
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .ok_or_else(|| "originalWords.source 必填".to_string())?;
-                text = add_original_words(&text, source, words_text);
-                changed = true;
+                patch.original_words = Some(OriginalWords {
+                    text: text.to_string(),
+                    source: source.to_string(),
+                });
             }
-            if let Some(comment) = string_arg(object, "comment") {
-                text = append_comment(&text, &comment, None);
-                changed = true;
-            }
-            if changed {
-                workspace.write_atomic(&path, &text)?;
-            }
-            let refreshed = backend.issue_detail(&issue.id)?;
+            patch.comment = string_arg(object, "comment");
+            let refreshed = backend.issue_patch(&patch)?;
             let refreshed_snapshot = backend.snapshot()?;
             let row = snapshot_issue(&refreshed_snapshot, &issue.id)
                 .map(|item| issue_row(&refreshed_snapshot, item))
@@ -1582,48 +1444,18 @@ fn issue_patch(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Res
                     ));
                 }
             }
-            let file = doc_path(&snapshot, &slug, if is_map { "map.md" } else { "spec.md" });
-            let (path, mut text) = workspace.read_existing(&file)?;
-            let mut changed = false;
-            if let Some(title) = string_arg(object, "title") {
-                text = apply_metadata(
-                    &text,
-                    &[FieldUpdate {
-                        key: "title",
-                        label: "Title",
-                        value: Some(FieldValue::Text(title)),
-                    }],
-                );
-                changed = true;
-            }
-            if let Some(comment) = comment.as_deref() {
-                text = append_comment(&text, comment, None);
-                changed = true;
-            }
-            if let Some(reason) = close_reason.as_deref() {
-                if Some(reason) != comment.as_deref() {
-                    text = append_comment(&text, reason, None);
-                    changed = true;
-                }
-            }
-            if closing {
-                text = apply_metadata(
-                    &text,
-                    &[FieldUpdate {
-                        key: "status",
-                        label: "Status",
-                        value: Some(FieldValue::Text("closed".to_string())),
-                    }],
-                );
-                changed = true;
-            }
-            if let Some(body) = object.get("body").and_then(Value::as_str) {
-                text = replace_body(&text, body);
-                changed = true;
-            }
-            if changed {
-                workspace.write_atomic(&path, &text)?;
-            }
+            let document = backend.update_document(&DocumentUpdate {
+                kind: if is_map { "map" } else { "spec" }.to_string(),
+                effort: slug.clone(),
+                title: string_arg(object, "title"),
+                close: closing,
+                comment,
+                close_reason,
+                body: object
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            })?;
             let refreshed_snapshot = backend.snapshot()?;
             let row = if is_map {
                 refreshed_snapshot
@@ -1637,7 +1469,18 @@ fn issue_patch(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Res
                     .iter()
                     .find(|item| item.slug == slug)
                     .and_then(spec_row)
-            };
+            }
+            .or_else(|| {
+                Some(json!({
+                    "key": if is_map { slug.clone() } else { format!("{slug}/spec") },
+                    "title": document.title,
+                    "state": if doc_is_open(&document) { "open" } else { "closed" },
+                    "type": if is_map { "map" } else { "spec" },
+                    "labels": document.labels,
+                    "url": document.open.url.clone().unwrap_or_else(|| document.path.clone()),
+                    "effortId": slug
+                }))
+            });
             Ok(ok(
                 format!("已更新{}。", if is_map { "地图" } else { "规格" }),
                 json!({"issue": row}),
@@ -1662,7 +1505,6 @@ fn map_link(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Result
     }
     let (scope_e, scope_f) = scope_of(object)?;
     let scope = scope_e.or(scope_f);
-    let workspace = open_workspace(&snapshot)?;
     let mut items: Vec<Value> = Vec::new();
     let mut changed = false;
     let apply_parent =
@@ -1686,16 +1528,11 @@ fn map_link(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Result
                 Target::Spec(slug) => format!("{slug}/spec"),
                 Target::Issue(_) => unreachable!(),
             };
-            let (path, text) = read_issue_text(&workspace, &issue)?;
-            let updated = apply_metadata(
-                &text,
-                &[FieldUpdate {
-                    key: "part_of",
-                    label: "Part of",
-                    value: Some(FieldValue::Text(parent_ref.clone())),
-                }],
-            );
-            workspace.write_atomic(&path, &updated)?;
+            backend.issue_update(&IssueUpdate {
+                id: issue.id.clone(),
+                part_of: Some(parent_ref.clone()),
+                ..IssueUpdate::default()
+            })?;
             items.push(json!({"key": from_key, "status": "ok", "parentKey": parent_ref}));
             Ok(true)
         };
@@ -1724,16 +1561,11 @@ fn map_link(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Result
                 }
             }
         }
-        let (path, text) = read_issue_text(&workspace, &issue)?;
-        let updated = apply_metadata(
-            &text,
-            &[FieldUpdate {
-                key: "blocked_by",
-                label: "Blocked by",
-                value: Some(FieldValue::List(refs.clone())),
-            }],
-        );
-        workspace.write_atomic(&path, &updated)?;
+        backend.issue_update(&IssueUpdate {
+            id: issue.id.clone(),
+            blocked_by: Some(refs.clone()),
+            ..IssueUpdate::default()
+        })?;
         items.push(json!({"key": from_key, "status": "ok", "blockedBy": refs}));
         Ok(true)
     };

@@ -94,13 +94,9 @@ function createPanel() {
     },
   };
   let noticeTimer = null;
-  let polling = false;
-  let probeAgain = false;
-  let probeQueued = false;
-  let lastRevision = null;
-  let lastFocusProbeAt = 0;
-  const PROBE_INTERVAL_MS = 5000;
-  const FOCUS_PROBE_MIN_MS = 60000;
+  let refreshTimer = null;
+  let lastFocusRefreshAt = 0;
+  const FOCUS_REFRESH_MIN_MS = 5000;
 
   const byId = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
@@ -303,6 +299,11 @@ function createPanel() {
     } catch {
       state.workRoute = null;
     }
+  }
+
+  function isLocalBackend(id) {
+    const value = String(id ?? '').trim();
+    return !value || value === 'local-markdown' || value === 'local-git';
   }
 
   function currentLocation() {
@@ -687,7 +688,6 @@ function createPanel() {
         await openCurrentTask();
       }
       sendSummary();
-      if (!silent) await refreshRevision();
     } catch (error) {
       if (!silent) {
         state.error = `读取 Deck 数据失败：${error.message ?? error}`;
@@ -701,29 +701,15 @@ function createPanel() {
     }
   }
 
-  async function refreshRevision() {
-    try {
-      const result = await rpc('revision', {});
-      if (typeof result?.revision === 'string') lastRevision = result.revision;
-    } catch {
-      // 拿不到指纹时下一轮探针会走全量快照刷新。
-    }
-  }
-
   function scheduleRefresh() {
-    if (probeQueued) return;
-    probeQueued = true;
-    globalThis.setTimeout(() => {
-      probeQueued = false;
-      void pollRefresh();
-    }, 60);
+    if (refreshTimer) return;
+    refreshTimer = globalThis.setTimeout(() => {
+      refreshTimer = null;
+      void refreshFromEvent();
+    }, 120);
   }
 
-  async function pollRefresh() {
-    if (polling) {
-      probeAgain = true;
-      return;
-    }
+  async function refreshFromEvent() {
     if (
       !state.hosted ||
       state.loading ||
@@ -733,22 +719,11 @@ function createPanel() {
     ) {
       return;
     }
-    polling = true;
     try {
-      const result = await rpc('revision', {});
-      const revision = typeof result?.revision === 'string' ? result.revision : '';
-      if (revision && revision === lastRevision) return;
-      lastRevision = revision;
       const snapshot = await rpc('snapshot', {});
       await loadSnapshot({ resetSelection: false, silent: true, prefetched: snapshot });
     } catch {
-      // 探针失败不打断当前界面，等下一次刷新。
-    } finally {
-      polling = false;
-      if (probeAgain) {
-        probeAgain = false;
-        void pollRefresh();
-      }
+      // 事件刷新失败不打断当前界面；下一次事件或手动刷新再重试。
     }
   }
 
@@ -1040,10 +1015,17 @@ function createPanel() {
     showNotice('已在新会话中打开并填入提示词');
   }
 
+  function openTarget(open, path) {
+    if (open?.url) {
+      globalThis.open(open.url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const localPath = open?.path || path;
+    if (localPath) openFile(localPath);
+  }
+
   function openOriginal(item) {
-    const path = item?.open?.path || item?.path;
-    if (!path) return;
-    openFile(path);
+    openTarget(item?.open, item?.path);
   }
 
   function promptMap(mode) {
@@ -1314,8 +1296,9 @@ function createPanel() {
 
   // 每个 tracker 内票号全局递增，展示与注入统一用短票号 `#票号`（不再带 effort 前缀）。
   function issueNumberLabel(issue, fallback = '#') {
-    if (issue?.number == null) return fallback;
-    return `#${issue.number}`;
+    if (issue?.number != null) return `#${issue.number}`;
+    const key = String(issue?.slug ?? '').trim();
+    return key ? `#${key}` : fallback;
   }
 
   function actionButton(label, onClick, title = '') {
@@ -1440,17 +1423,17 @@ function createPanel() {
       primary.dataset.containerAction = kind;
       actions.append(primary);
     }
-    if (view.map?.open?.path || view.map?.path) {
+    if (view.map?.open?.url || view.map?.open?.path || view.map?.path) {
       actions.append(
         actionButton('查看地图详情', () =>
-          openFile(view.map.open?.path || view.map.path),
+          openTarget(view.map.open, view.map.path),
         ),
       );
     }
-    if (view.spec?.open?.path || view.spec?.path) {
+    if (view.spec?.open?.url || view.spec?.open?.path || view.spec?.path) {
       actions.append(
         actionButton('查看规格正文', () =>
-          openFile(view.spec.open?.path || view.spec.path),
+          openTarget(view.spec.open, view.spec.path),
         ),
       );
     }
@@ -1909,11 +1892,14 @@ function createPanel() {
     );
     backendLine.id = 'env_backend_line';
     backendCard.append(backendLine);
+    const remoteBackend = !isLocalBackend(state.snapshot?.backend);
     backendCard.append(
       el(
         'div',
         'deck-card-meta',
-        '切换本地 Markdown 或本地 Git 后端；选择按当前工作区保存。',
+        remoteBackend
+          ? `远端仓库：${state.snapshot?.trackerRoot || ''}；选择按当前工作区保存。`
+          : '切换本地 Markdown、本地 Git 或托管 Issues 后端；选择按当前工作区保存。',
       ),
     );
     const backendButton = actionButton('切换后端', openBackendPicker);
@@ -1922,6 +1908,7 @@ function createPanel() {
     backendButton.disabled = state.loading || !state.host.workspace;
     backendCard.append(backendButton);
     container.append(backendCard);
+    if (remoteBackend) return;
 
     const locationCard = el('section', 'deck-card deck-env-card');
     locationCard.append(el('div', 'deck-env-label', 'Tracker 位置'));
@@ -1962,7 +1949,7 @@ function createPanel() {
     const titleBox = el('div');
     const titleLine = el('div', 'deck-card-title');
     titleLine.append(
-      el('span', 'deck-detail-number', detail.number != null ? `${issueNumberLabel(detail)} ` : ''),
+      el('span', 'deck-detail-number', issueNumberLabel(detail, '') ? `${issueNumberLabel(detail)} ` : ''),
       document.createTextNode(issueDisplayTitle(detail)),
     );
     titleBox.append(titleLine);
@@ -1995,12 +1982,12 @@ function createPanel() {
         ),
       );
     }
-    if (detail.open?.path || detail.path) {
+    if (detail.open?.url || detail.open?.path || detail.path) {
       actions.append(
         actionButton(
           '打开原票',
           () => openOriginal(detail),
-          '打开原票文件',
+          detail.open?.url ? '在浏览器打开远端 issue' : '打开原票文件',
         ),
       );
     }
@@ -2308,6 +2295,20 @@ function createPanel() {
       return;
     }
     if (!Array.isArray(state.snapshot.efforts) || state.snapshot.efforts.length === 0) {
+      if (!isLocalBackend(state.snapshot.backend)) {
+        const empty = el('section', 'deck-card deck-init');
+        empty.append(el('div', 'deck-card-title', '远端仓库还没有可显示的 issue'));
+        empty.append(
+          el(
+            'div',
+            'deck-empty',
+            `当前后端 ${state.snapshot.backend} 读取 ${state.snapshot.trackerRoot || '远端仓库'} 没有拿到地图/规格或任务票。检查仓库路径、访问令牌与 issue 状态后，点刷新或切回本地后端。`,
+          ),
+        );
+        main.append(empty);
+        renderOverlays();
+        return;
+      }
       const hasOverride = Boolean(state.locations[state.host.workspace || '']);
       const init = el('section', 'deck-card deck-init');
       init.append(
@@ -2472,18 +2473,15 @@ function createPanel() {
       } else if (state.picker.open) closeLocationPicker();
       else if (state.backendPicker.open) closeBackendPicker();
     });
-    globalThis.setInterval(() => {
-      void pollRefresh();
-    }, PROBE_INTERVAL_MS);
-    const focusProbe = () => {
+    const refreshOnFocus = () => {
       const now = Date.now();
-      if (now - lastFocusProbeAt < FOCUS_PROBE_MIN_MS) return;
-      lastFocusProbeAt = now;
-      void pollRefresh();
+      if (now - lastFocusRefreshAt < FOCUS_REFRESH_MIN_MS) return;
+      lastFocusRefreshAt = now;
+      scheduleRefresh();
     };
-    globalThis.addEventListener('focus', focusProbe);
+    globalThis.addEventListener('focus', refreshOnFocus);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') focusProbe();
+      if (document.visibilityState === 'visible') refreshOnFocus();
     });
   }
 

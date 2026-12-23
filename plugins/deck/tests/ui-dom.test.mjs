@@ -262,11 +262,6 @@ const pluginUiStub = `export function pluginUI() {
         }
         throw new Error('unsupported');
       }
-      if (name === 'revision') {
-        return JSON.stringify({
-          revision: JSON.stringify(globalThis.__panelSnapshot ?? null),
-        });
-      }
       if (name === 'work_route') {
         return JSON.stringify(
           globalThis.__panelRouteBySession?.[args.sessionId] ??
@@ -282,6 +277,9 @@ const pluginUiStub = `export function pluginUI() {
           backends: [
             { id: 'local-markdown', label: '本地 Markdown' },
             { id: 'local-git', label: '本地 Git' },
+            { id: 'github-issues', label: 'GitHub Issues' },
+            { id: 'gitlab-issues', label: 'GitLab Issues' },
+            { id: 'gitee-issues', label: 'Gitee Issues' },
           ],
         });
       }
@@ -1094,8 +1092,9 @@ await runCheck(
     gitOption?.click();
     await new Promise((r) => setTimeout(r, 450));
     body.dataset.backend = String(
-      backendOptions.length === 3 &&
-        backendLabels.join(',') === '跟随插件配置,本地 Markdown,本地 Git' &&
+      backendOptions.length === 6 &&
+        backendLabels.join(',') ===
+          '跟随插件配置,本地 Markdown,本地 Git,GitHub Issues,GitLab Issues,Gitee Issues' &&
         globalThis.__panelPrefs?.['D:\\\\work\\\\proj']?.backend === 'local-git' &&
         (globalThis.__panelCalls ?? []).some(
           (call) => call.name === 'snapshot' && call.args.backend === 'local-git',
@@ -2242,3 +2241,106 @@ await runCheck(
   5000,
 );
 console.log('deck panel error environment entry test passed');
+
+await runCheck(
+  browser,
+  `const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const remoteIssue = {
+    id: '#3',
+    path: '#3',
+    effort: 'alpha',
+    number: 3,
+    slug: '3',
+    title: '远端任务',
+    status: 'open',
+    isOpen: true,
+    labels: ['ready-for-agent'],
+    blockedBy: [],
+    blockedByIds: [],
+    commentsCount: 0,
+    open: { kind: 'url', url: 'https://github.com/o/r/issues/3' },
+  };
+  const emptyRemote = {
+    backend: 'github-issues',
+    workspace: 'D:\\\\work\\\\proj',
+    trackerRoot: 'github-issues:o/r',
+    writable: true,
+    capabilities: {
+      read: true,
+      write: true,
+      comments: true,
+      labels: true,
+      create: true,
+      blockedBy: true,
+      git: false,
+    },
+    efforts: [],
+    warnings: [],
+  };
+  globalThis.__panelSnapshot = emptyRemote;
+  globalThis.__panelDetails = { '#3': { ...remoteIssue, body: '远端正文', comments: [] } };
+  globalThis.__opened = [];
+  globalThis.open = (...args) => {
+    globalThis.__opened.push(args);
+    return null;
+  };
+  setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: 'D:\\\\work\\\\proj',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await wait(400);
+    const body = document.body;
+    const emptyTitle = document.querySelector('.deck-init .deck-card-title')?.textContent ?? '';
+    const hasInitInput = Boolean(document.querySelector('.deck-init .deck-input'));
+    const revisionCalls = (globalThis.__panelCalls ?? []).filter((call) => call.name === 'revision').length;
+    globalThis.__panelSnapshot = {
+      ...emptyRemote,
+      efforts: [
+        {
+          slug: 'alpha',
+          title: '远端需求',
+          path: '#alpha',
+          open: { kind: 'url', url: 'https://github.com/o/r' },
+          map: null,
+          spec: null,
+          issues: [remoteIssue],
+        },
+      ],
+    };
+    window.postMessage(
+      { source: 'agent-host', version: 1, type: 'refresh', reason: 'tool-write' },
+      '*',
+    );
+    await wait(500);
+    const row = document.querySelector('.deck-ticket[data-issue-id="#3"]');
+    const refreshed = Boolean(row) && row.textContent.includes('远端任务');
+    row?.click();
+    await wait(350);
+    const openButton = [...document.querySelectorAll('.deck-detail-card button')].find(
+      (node) => node.textContent.trim() === '打开原票',
+    );
+    openButton?.click();
+    await wait(120);
+    const messages = JSON.parse(body.dataset.messages ?? '[]');
+    body.dataset.remoteissues = String(
+      emptyTitle === '远端仓库还没有可显示的 issue' &&
+        !hasInitInput &&
+        revisionCalls === 0 &&
+        refreshed &&
+        globalThis.__opened[0]?.[0] === 'https://github.com/o/r/issues/3' &&
+        !messages.some((message) => message.type === 'openFile'),
+    );
+  }, 300);`,
+  { remoteissues: 'true' },
+  5000,
+);
+console.log('deck panel remote issues test passed');
