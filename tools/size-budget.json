@@ -1,10 +1,6 @@
 {
   "$comment": "plugins/agent 存量超预算文件白名单；值只能降不能升。新文件生产 ≤700 行、总行数 ≤1200；外置 tests.rs 生产按 0 计。",
   "files": {
-    "package/payload/web/agent-panel-host.js": {
-      "production": 923,
-      "total": 923
-    },
     "core/src/tools/host.rs": {
       "production": 1248,
       "total": 1302

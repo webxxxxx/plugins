@@ -10,14 +10,16 @@
   - `approval_request`/`approval_timeout` + `approve`/`deny`/`approval.respond`（含 `remember`）；
   - `stop`、`sessionSelect`、`sessionNew`、`stateRefresh`；refresh 版本号防旧响应覆盖，dispose 释放请求/订阅。
 - `webxui.app.json` + `pages/chat.json`：页面壳（侧栏/头部/Transcript/ApprovalList/Composer）绑定 controller `chat`，intent 白名单显式声明；catalog 按需只含页面使用组件。
-- `client/conversation/`：从 webxui 仓 `src/kit/conversation/` vendored 的 Conversation Kit 快照；同步脚本/kit 包化见后续票 #110。
+- `client/conversation/`：从 webxui 仓 `src/kit/conversation/` vendored 的 Conversation Kit 快照；`sync-conversation-kit.mjs --check` 校验一致性。
+- `client/AgentSidebar.svelte`：会话侧栏含本地会话搜索/空态，项目与会话列表来自 viewModel。
 - `client/ApprovalList.svelte`：审批卡片（批准/本会话始终允许/拒绝，显示 tool_name/arguments/permission/requires_write）。
 - `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。
 - `tests/webxui-app-controller.test.mjs`：controller/transport Node 回归（4 项）。
 - 跨仓测试（webxui 仓）：
   - `tests/agent-web-app.test.ts`：构建并加载 app，state/发送/流式/审批集成；
   - `tests/agent-web-app-browser.test.ts`：fake `/rpc`+SSE Chromium 冒烟（侧栏/头部、新建/切换会话、重开恢复、发送/流式、审批、取消、长会话 2000 条虚拟滚动）；
-  - `tests/agent-web-app-live.test.ts`（`SVCD_LIVE=1`）：真实 svcd/agent 后端 Chromium 冒烟（新建会话、发送/流式、重开恢复、取消、工具审批→批准完成）。
+  - `tests/agent-web-app-live.test.ts`（`SVCD_LIVE=1`）：真实 svcd/agent 后端 Chromium 冒烟（新建会话、发送/流式、重开恢复、取消、工具审批→批准完成、长会话虚拟滚动）。
+- `sync-conversation-kit.mjs`：从 `WEBXUI_ROOT/src/kit/conversation` 同步 vendored 快照；`node plugins/agent/webxui/sync-conversation-kit.mjs --check` 作为一致性门。
 
 未迁移功能清单（后续票 [#110](https://github.com/webxxxxx/plugins/issues/110)）：
 - 设置页（模型/预设/Agent 预设、MCP、项目分配、工具组、主题切换）；

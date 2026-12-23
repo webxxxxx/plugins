@@ -13,6 +13,16 @@
       sessionNew?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
+  let query = $state("");
+  const filtered = $derived(
+    sessions.filter((session) => {
+      const keyword = query.trim().toLowerCase();
+      if (keyword === "") return true;
+      return `${String(session.title ?? "")} ${String(session.id ?? "")}`
+        .toLowerCase()
+        .includes(keyword);
+    }),
+  );
 </script>
 
 <aside class="agent-sidebar" aria-label="会话侧栏">
@@ -27,8 +37,14 @@
       {/each}
     </div>
   {/if}
+  <input
+    type="search"
+    aria-label="搜索会话"
+    placeholder="搜索会话"
+    bind:value={query}
+  />
   <nav aria-label="会话列表">
-    {#each sessions as session (String(session.id ?? ""))}
+    {#each filtered as session (String(session.id ?? ""))}
       {@const id = String(session.id ?? "")}
       <button
         type="button"
@@ -37,6 +53,9 @@
         onclick={() => actions.sessionSelect?.({ session_id: id })}
       >{String(session.title ?? id)}</button>
     {/each}
+    {#if filtered.length === 0}
+      <p class="agent-sidebar-empty">无匹配会话</p>
+    {/if}
   </nav>
 </aside>
 
@@ -47,4 +66,6 @@
   .agent-sidebar button.is-active { background: var(--wx-color-surface, #fff); font-weight: 600; }
   .agent-projects { display: flex; gap: 6px; flex-wrap: wrap; font-size: var(--wx-font-size-xs, 12px); color: var(--wx-color-muted, #64748b); }
   nav { display: flex; flex-direction: column; gap: 2px; }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; background: var(--wx-color-surface, #fff); }
+  .agent-sidebar-empty { margin: 4px 0; color: var(--wx-color-muted, #64748b); font-size: var(--wx-font-size-xs, 12px); }
 </style>

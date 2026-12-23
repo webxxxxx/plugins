@@ -1,1 +1,0 @@
-import{K as e,it as t,n,r,rt as i,tt as a}from"./client-oGJQljGK.js";import{t as o}from"./Skeleton-CkNTVUfC.js";import{t as s}from"./adapter-props-wBaQLJXp.js";var c=new Set([`$$slots`,`$$events`,`$$legacy`]);function l(l,u){t(u,!0);let d=n(u,c),f=a(()=>s(d));o(l,r(()=>e(f).attributes,()=>e(f).props)),i()}export{l as default};

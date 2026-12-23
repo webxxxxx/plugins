@@ -1,0 +1,1 @@
+import{at as e,it as t,n,nt as r,q as i,r as a}from"./client-B96X7rwA.js";import{t as o}from"./Icon-BoABK8S5.js";import{t as s}from"./adapter-props-BR1peJgk.js";var c=new Set([`$$slots`,`$$events`,`$$legacy`]);function l(l,u){e(u,!0);let d=n(u,c),f=r(()=>s(d));o(l,a(()=>i(f).attributes,()=>i(f).props)),t()}export{l as default};

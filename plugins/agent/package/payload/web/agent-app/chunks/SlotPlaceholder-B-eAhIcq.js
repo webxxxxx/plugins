@@ -1,0 +1,1 @@
+import{A as e,M as t,P as n,W as r,Z as i,t as a,u as o}from"./client-B96X7rwA.js";var s=n(`<span class="wx-slot-placeholder svelte-1h2lyez" data-slot-empty="true" aria-hidden="true"> </span>`);function c(n,c){let l=a(c,`label`,3,`拖组件到这里`);var u=s(),d=r(u,!0);i(()=>{o(u,`data-wx-slot`,c.slot),e(d,l())}),t(n,u)}export{c as t};
