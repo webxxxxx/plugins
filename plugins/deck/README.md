@@ -97,6 +97,9 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
 
 无论 `.scratch` 里的 Markdown 是 git 跟踪还是未跟踪文件，快照都能读；git 上下文只是附加信息，
 不会修改文件、不拉取、不推送。没有 git 仓库时显式选择 `local-git` 会返回明确错误。
+所有 git 命令只对当前工作区及其祖先目录通过 `-c safe.directory=<path>` 临时放开所有权检查，
+不修改用户全局 git 配置；这样以 LocalSystem 等不同账户运行的 svcd 服务也能读取用户拥有的仓库，
+不会因 `detected dubious ownership` 失败。
 
 ## 面板 UI 与 Agent 接入
 

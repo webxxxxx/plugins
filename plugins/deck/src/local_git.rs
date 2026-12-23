@@ -31,8 +31,24 @@ pub fn open(request: &BackendRequest) -> Result<Box<dyn TrackerBackend>, String>
     }))
 }
 
+/// 服务进程（例如 Windows LocalSystem）可能以不同账户访问仓库；
+/// 仅对当前工作区及其祖先生成 safe.directory 覆盖，避免修改用户全局 git 配置。
+fn safe_directory_settings(cwd: &Path) -> Vec<String> {
+    let canonical = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    canonical
+        .ancestors()
+        .map(crate::workspace::display_path)
+        .filter(|path| !path.is_empty())
+        .map(|path| format!("safe.directory={path}"))
+        .collect()
+}
+
 fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    for setting in safe_directory_settings(cwd) {
+        command.arg("-c").arg(setting);
+    }
+    let output = command
         .arg("-C")
         .arg(cwd)
         .args(args)
@@ -319,6 +335,30 @@ mod tests {
             .iter()
             .any(|worktree| worktree.branch.as_deref() == Some("linked-branch")));
         assert!(git.worktrees.iter().any(|worktree| worktree.current));
+    }
+
+    #[test]
+    fn safe_directory_settings_cover_subdirectory_repo_root() {
+        let root = TempRoot::new("safe-dir");
+        init_repo(&root);
+        let nested = root.path.join("nested");
+        fs::create_dir_all(&nested).expect("nested");
+        let root_display =
+            crate::workspace::display_path(&root.path.canonicalize().expect("canonical root"));
+        let nested_display =
+            crate::workspace::display_path(&nested.canonicalize().expect("canonical nested"));
+        let settings = safe_directory_settings(&nested);
+        assert!(
+            settings.contains(&format!("safe.directory={root_display}")),
+            "{settings:?}"
+        );
+        assert!(
+            settings.contains(&format!("safe.directory={nested_display}")),
+            "{settings:?}"
+        );
+        let workspace = Workspace::open(&nested.to_string_lossy()).expect("nested workspace");
+        let git = probe_git(&workspace).expect("git context from subdirectory");
+        assert_eq!(git.repo_root, root_display);
     }
 
     #[test]
