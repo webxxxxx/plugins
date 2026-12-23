@@ -335,6 +335,10 @@
       "kind": "request",
       "version": "1.0.0"
     },
+    "slash_suggestions": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
     "session_pin": {
       "kind": "request",
       "version": "1.0.0"

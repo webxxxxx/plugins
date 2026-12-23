@@ -2,6 +2,7 @@
 import { createCapabilityRuntime, parseAppManifest } from "@webxxxxx/webxui/app";
 import { createWebAppRuntime } from "@webxxxxx/webxui/host";
 import { pluginUI } from "../../package/payload/web/plugin-ui.mjs";
+import { registerCompletionProvider } from "./conversation/completion";
 import { createPluginUiTransport } from "./plugin-transport.mjs";
 
 async function fetchJson(url: string): Promise<unknown> {
@@ -61,6 +62,43 @@ export async function bootAgentApp(options: {
       });
     },
   };
+  type SlashItem = Record<string, unknown>;
+  let slashData: { commands: SlashItem[]; skills: SlashItem[] } = { commands: [], skills: [] };
+  try {
+    const raw = await effects.invoke("slash_suggestions", {});
+    const parsed = typeof raw === "string" ? (JSON.parse(raw) as Record<string, unknown>) : (raw as Record<string, unknown>);
+    slashData = {
+      commands: Array.isArray(parsed?.commands) ? (parsed.commands as SlashItem[]) : [],
+      skills: Array.isArray(parsed?.skills) ? (parsed.skills as SlashItem[]) : [],
+    };
+  } catch {
+    // 补全数据读取失败时静默降级，不阻塞页面加载。
+  }
+  const unregisterCompletion = registerCompletionProvider({
+    id: "agent-slash",
+    triggers: ["/"],
+    candidates(context) {
+      if (context.trigger !== "/") return [];
+      const query = context.query.toLowerCase();
+      const skillMode = query === "skill" || query.startsWith("skill:");
+      const prefix = skillMode ? query.slice(query.indexOf(":") + 1) : query;
+      const source = skillMode ? slashData.skills : [...slashData.commands, ...slashData.skills];
+      return source
+        .filter((item) => String(item.name ?? "").toLowerCase().startsWith(prefix))
+        .map((item, index) => {
+          const token = String(item.token ?? item.name ?? "");
+          const insert = skillMode
+            ? String(item.skill_insert ?? token)
+            : String(item.insert ?? token);
+          return {
+            id: `${String(item.kind ?? "slash")}:${String(item.name ?? index)}`,
+            label: token,
+            insert: `${insert} `,
+            description: String(item.description ?? ""),
+          };
+        });
+    },
+  });
   const runtime = await createWebAppRuntime({
     build: build as never,
     catalog: catalog as never,
@@ -84,6 +122,7 @@ export async function bootAgentApp(options: {
     async dispose() {
       if (disposed) return;
       disposed = true;
+      unregisterCompletion();
       await page.dispose();
       await runtime.dispose();
       await capabilityRuntime.dispose();
