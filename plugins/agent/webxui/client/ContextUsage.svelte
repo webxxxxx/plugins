@@ -138,7 +138,7 @@
             {#each compactions.slice(-5) as item, index (String(item.turn_id ?? index))}
               <article class="agent-context-card">
                 <strong>回合 {String(item.turn_id ?? "")}</strong>
-                <p>{String(item.content ?? "已压缩历史")}</p>
+                <p>{String(item.content ?? item.summary ?? "已压缩历史")}</p>
               </article>
             {/each}
           </section>

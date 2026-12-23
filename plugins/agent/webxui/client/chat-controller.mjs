@@ -158,9 +158,19 @@ export async function createChatController(context) {
   let childMessages = {};
   let queuedPrompts = [];
   let queueSeq = 0;
+  let queueDrainTimer = null;
+  let drainPending = false;
+  let stopRequested = false;
+  let runSeq = 0;
+  let runDoneSeq = 0;
   let messagesOffset = 0;
   let messagesTotal = 0;
   let loadingOlder = false;
+  let historyHasMore = false;
+  let historyLoading = false;
+  let download = null;
+  let downloadSeq = 0;
+  let toolbarMenu = { name: "", seq: 0 };
   let filePreview = null;
   let usage = null;
   let contextTokens = 0;
@@ -205,6 +215,8 @@ export async function createChatController(context) {
     write("/displayTurns", displayTurns);
     write("/hasMoreMessages", activeTab === "main" && messagesOffset > 0);
     write("/loadingOlder", loadingOlder);
+    write("/download", download);
+    write("/toolbarMenu", toolbarMenu);
     write("/activeTab", activeTab);
     write("/tabReadOnly", activeTab !== "main");
     write("/childTabs", childTabs);
@@ -259,7 +271,7 @@ export async function createChatController(context) {
 
   function settingsFail(cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
-    settings = { ...settings, loading: false, error: message };
+    settings = { ...settings, loading: false, extensionsLoading: false, error: message };
     publish();
     return message;
   }
@@ -301,6 +313,95 @@ export async function createChatController(context) {
 
   async function invoke(name, input) {
     return parseJson(await effects.invoke(name, input, { signal }));
+  }
+
+  function clearQueueDrain() {
+    if (queueDrainTimer !== null) {
+      clearTimeout(queueDrainTimer);
+      queueDrainTimer = null;
+    }
+    drainPending = false;
+  }
+
+  function scheduleQueueDrain() {
+    if (disposed || queuedPrompts.length === 0) return;
+    clearQueueDrain();
+    drainPending = true;
+    queueDrainTimer = setTimeout(() => {
+      queueDrainTimer = null;
+      drainPending = false;
+      void drainQueue();
+    }, 300);
+  }
+
+  function resetSessionView() {
+    streamingId = null;
+    streamingReasoning = "";
+    streamingText = "";
+    streamingTools = [];
+    childTabs = [];
+    activeTab = "main";
+    childMessages = {};
+    pendingApprovals = [];
+    loadingOlder = false;
+    stopRequested = false;
+    queuedPrompts = [];
+    clearQueueDrain();
+    historyHasMore = false;
+    historyLoading = false;
+  }
+
+  async function ensureHistoryTurns() {
+    if (historyLoading || !historyHasMore || sessionId === "") return;
+    const oldestMessageTurn = messages.reduce((oldest, message) => {
+      if (typeof message.turn !== "number") return oldest;
+      return oldest === null || message.turn < oldest ? message.turn : oldest;
+    }, null);
+    if (oldestMessageTurn === null) return;
+    const targetSession = sessionId;
+    let guard = 0;
+    historyLoading = true;
+    try {
+      while (historyHasMore && sessionId === targetSession && guard < 50) {
+        const oldestTurn = Number(historyTurns[0]?.turn);
+        const beforeTurn = Number.isFinite(oldestTurn)
+          ? oldestTurn
+          : oldestMessageTurn + 1;
+        if (Number.isFinite(oldestTurn) && oldestTurn <= oldestMessageTurn) break;
+        const data = await invoke("history_turns", {
+          session_id: targetSession,
+          before_turn: beforeTurn,
+          limit: 20,
+        });
+        if (disposed || sessionId !== targetSession) return;
+        if (data === null || typeof data !== "object") break;
+        const incoming = Array.isArray(data.turns) ? data.turns : [];
+        const byTurn = new Map();
+        for (const turn of historyTurns) {
+          const value = Number(turn?.turn);
+          if (Number.isFinite(value)) byTurn.set(value, turn);
+        }
+        for (const turn of incoming) {
+          const value = Number(turn?.turn);
+          if (Number.isFinite(value)) byTurn.set(value, turn);
+        }
+        historyTurns = [...byTurn.values()].sort(
+          (left, right) => Number(left?.turn ?? 0) - Number(right?.turn ?? 0),
+        );
+        historyHasMore = data.has_more === true;
+        if (incoming.length === 0) {
+          historyHasMore = false;
+          break;
+        }
+        guard += 1;
+      }
+    } catch (cause) {
+      if (!disposed && sessionId === targetSession) {
+        error = cause instanceof Error ? cause.message : String(cause);
+      }
+    } finally {
+      historyLoading = false;
+    }
   }
 
   async function refresh() {
@@ -349,6 +450,7 @@ export async function createChatController(context) {
     }
     if (data.history_turns !== null && typeof data.history_turns === "object") {
       historyTurns = Array.isArray(data.history_turns.turns) ? data.history_turns.turns : [];
+      historyHasMore = data.history_turns.has_more === true;
     }
     if (data.usage !== null && typeof data.usage === "object") usage = data.usage;
     if (data.context_tokens !== undefined) contextTokens = Number(data.context_tokens) || 0;
@@ -372,6 +474,8 @@ export async function createChatController(context) {
     if (running) {
       streamingId = messages.at(-1)?.role === "assistant" ? messages.at(-1).id : streamingId;
     }
+    await ensureHistoryTurns();
+    if (disposed || version !== refreshVersion) return;
     error = "";
     publish();
   }
@@ -439,12 +543,100 @@ export async function createChatController(context) {
     streamingTools = [];
   }
 
-  function drainQueue() {
+  async function drainQueue() {
     if (disposed || running || queuedPrompts.length === 0) return;
-    const [next, ...rest] = queuedPrompts;
-    queuedPrompts = rest;
+    const next = queuedPrompts[0];
+    queuedPrompts = queuedPrompts.slice(1);
     publish();
-    void send({ text: next.text, attachments: next.attachments }, { fromQueue: true });
+    const result = await send(
+      { text: next.text, attachments: next.attachments },
+      { fromQueue: true },
+    );
+    if (result?.accepted !== true) {
+      // 发送失败（如后端仍短暂处于运行态）时把消息放回队首，避免用户输入丢失。
+      queuedPrompts = [next, ...queuedPrompts];
+      publish();
+    }
+  }
+
+  function parseLocalCommand(text) {
+    const match = /^\/([A-Za-z]+)(?:\s+([\s\S]*))?$/.exec(String(text ?? "").trim());
+    if (match === null) return null;
+    const name = match[1];
+    if (!["new", "retry", "rewind", "export", "model", "help"].includes(name)) return null;
+    return { name, arg: (match[2] ?? "").trim() };
+  }
+
+  async function executeLocalCommand(command, rawText) {
+    if (command.name === "help") {
+      appendLocalMessage(
+        "assistant",
+        "可用命令：/clear /compact /export [json] /rewind /retry /new /model /help /skill:<name>",
+      );
+      return;
+    }
+    if (command.name === "new") {
+      const project = selectedProject;
+      await invoke("session_new", project === "" ? {} : { project });
+      resetSessionView();
+      await refresh();
+      return;
+    }
+    if (command.name === "model") {
+      toolbarMenu = { name: "model", seq: toolbarMenu.seq + 1 };
+      publish();
+      return;
+    }
+    if (command.name === "export") {
+      const format = command.arg === "json" ? "json" : "markdown";
+      const data = await invoke("session_export", {
+        ...(sessionId === "" ? {} : { session_id: sessionId }),
+        format,
+      });
+      if (data === null || typeof data !== "object") {
+        throw new Error("会话导出返回格式错误");
+      }
+      const filename =
+        textOf(data.filename) || `${sessionId || "session"}.${format === "json" ? "json" : "md"}`;
+      download = {
+        seq: ++downloadSeq,
+        name: filename,
+        mime: format === "json" ? "application/json" : "text/markdown",
+        text: textOf(data.content),
+      };
+      publish();
+      appendLocalMessage("assistant", `已导出会话：${filename}`);
+      return;
+    }
+    if (command.name === "rewind") {
+      if (running) throw new Error("当前会话正在运行，请先停止或等待完成");
+      const turns = messages.reduce(
+        (max, message) =>
+          typeof message.turn === "number" && message.turn > max ? message.turn : max,
+        0,
+      );
+      if (turns <= 0) throw new Error("没有可回退的用户回合");
+      await invoke("session_rewind", { session_id: sessionId, turn: turns });
+      streamingId = null;
+      streamingReasoning = "";
+      streamingText = "";
+      streamingTools = [];
+      await refresh();
+      return;
+    }
+    if (command.name === "retry") {
+      if (running) throw new Error("当前会话正在运行，请先停止或等待完成");
+      await invoke("retry_turn", { session_id: sessionId });
+      running = true;
+      runSeq += 1;
+      error = "";
+      publish();
+      await refresh();
+      running = true;
+      publish();
+      return;
+    }
+    throw new Error(`未知命令：${rawText}`);
   }
 
   function handleEvent(event) {
@@ -478,15 +670,54 @@ export async function createChatController(context) {
     }
     if (event.type === "state") {
       if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
+      if (event.running === false) {
+        // 终止后后端先发 turn_done，再发 state(running:false)；若本地已开始
+        // 下一轮（runSeq > runDoneSeq），忽略上一轮迟到的 state 避免清掉运行态。
+        if (running && runSeq > runDoneSeq) return;
+        if (running) {
+          running = false;
+          publish();
+        }
+        if (drainPending) {
+          clearQueueDrain();
+          void drainQueue();
+        }
+        return;
+      }
       if (typeof event.running === "boolean") {
         running = event.running;
         publish();
       }
       return;
     }
+    if (event.type === "session_title") {
+      const id = textOf(event.session_id);
+      const title = textOf(event.title).trim();
+      if (id === "" || title === "") return;
+      sessions = sessions.map((session) =>
+        textOf(session?.id) === id ? { ...session, title } : session,
+      );
+      publish();
+      return;
+    }
+    if (event.type === "job_settled") {
+      if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
+      const job = event.job;
+      if (job !== null && typeof job === "object") {
+        const id = textOf(job.id);
+        backgroundJobs = backgroundJobs.some((item) => textOf(item?.id) === id)
+          ? backgroundJobs.map((item) => (textOf(item?.id) === id ? job : item))
+          : [...backgroundJobs, job];
+        publish();
+      }
+      return;
+    }
     if (event.type === "turn_done") {
       if (event.session_id && sessionId && textOf(event.session_id) !== sessionId) return;
+      const stoppedByUser = stopRequested;
+      stopRequested = false;
       running = false;
+      runDoneSeq = runSeq;
       if (Array.isArray(event.messages)) {
         messages = toTranscriptMessages(
           event.messages,
@@ -507,7 +738,7 @@ export async function createChatController(context) {
       streamingTools = [];
       publish();
       void refresh().catch(reportError);
-      drainQueue();
+      if (!stoppedByUser) scheduleQueueDrain();
       return;
     }
     if (event.type === "agent_event") {
@@ -541,27 +772,54 @@ export async function createChatController(context) {
         updateStreaming();
         return;
       }
-      if (inner.type === "turn_done" || inner.type === "cancelled") {
-        running = false;
+      if (inner.type === "cancelled") {
+        // 真实后端随后还会发外层 turn_done 与 state(running:false)；这里只做
+        // 展示收尾，不提前结束运行，也不得触发队列自动发送。
+        stopRequested = true;
         const last = messages.at(-1);
-        if (last?.role === "assistant") {
+        if (last?.role === "assistant" && last.status === "streaming") {
           messages = messages.map((message) => {
             if (message.id !== last.id) return message;
-            const { status: _status, ...rest } = message;
             return {
-              ...rest,
-              content:
-                rest.content === "" ? textOf(inner.message?.content ?? "") : rest.content,
+              ...message,
+              content: message.content === "" ? "已停止" : message.content,
             };
           });
+          publish();
         }
-        streamingId = null;
-        streamingReasoning = "";
-        streamingText = "";
-        streamingTools = [];
-        publish();
-        void refresh().catch(reportError);
-        drainQueue();
+        return;
+      }
+      if (inner.type === "turn_finished") return;
+      if (inner.type === "subagent_started") {
+        const sessionRef = textOf(inner.session_id);
+        const prompt = textOf(inner.prompt);
+        const name = textOf(inner.name);
+        if (prompt === "") return;
+        const exists = subagentPending.some(
+          (item) =>
+            (sessionRef !== "" && textOf(item?.session_id) === sessionRef) ||
+            textOf(item?.prompt) === prompt,
+        );
+        if (!exists) {
+          subagentPending = [
+            ...subagentPending,
+            {
+              id: sessionRef,
+              session_id: sessionRef,
+              name,
+              prompt,
+              title: name || prompt,
+              label: name || prompt,
+              status: "running",
+            },
+          ];
+          publish();
+        }
+        return;
+      }
+      if (inner.type === "refusal") {
+        const text = textOf(inner.text);
+        if (text !== "") appendLocalMessage("assistant", `模型拒绝：${text}`);
         return;
       }
       if (inner.type === "error" || inner.type === "model_error") {
@@ -615,6 +873,17 @@ export async function createChatController(context) {
     }
     const text = textOf(payload?.text);
     const rawAttachments = Array.isArray(payload?.attachments) ? payload.attachments : [];
+    if (!options.fromQueue) {
+      const command = parseLocalCommand(text);
+      if (command !== null) {
+        try {
+          await executeLocalCommand(command, text);
+          return { accepted: true };
+        } catch (cause) {
+          return { accepted: false, error: fail(cause) };
+        }
+      }
+    }
     if (running) {
       if (text.trim() === "" && rawAttachments.length === 0) {
         return { accepted: false, reason: "empty" };
@@ -630,6 +899,7 @@ export async function createChatController(context) {
     const attachments = normalizeAttachments(payload?.attachments);
     if (text.trim() === "" && attachments.length === 0) return { accepted: false, reason: "empty" };
     running = true;
+    runSeq += 1;
     error = "";
     publish();
     appendLocalMessage("user", text);
@@ -663,13 +933,19 @@ export async function createChatController(context) {
   }
 
   async function handle(intent, payload) {
-    if (intent === "message.send" || intent === "send") return send(payload);
+    if (intent === "send") return send(payload);
     try {
-      if (intent === "run.cancel" || intent === "stop") {
-        await invoke("cancel", {});
-        return { accepted: true };
+      if (intent === "stop") {
+        stopRequested = true;
+        try {
+          await invoke("cancel", {});
+          return { accepted: true };
+        } catch (cause) {
+          stopRequested = false;
+          throw cause;
+        }
       }
-      if (intent === "approval.respond" || intent === "approve" || intent === "deny") {
+      if (intent === "approve" || intent === "deny") {
         const toolCallId = textOf(payload.tool_call_id);
         const decision =
           intent === "deny" || textOf(payload.decision) === "deny" ? "deny" : "approve";
@@ -684,33 +960,27 @@ export async function createChatController(context) {
         publish();
         return { accepted: true };
       }
-      if (intent === "session.select" || intent === "sessionSelect") {
+      if (intent === "sessionSelect") {
         await invoke("session_switch", { session_id: textOf(payload.session_id) });
-        streamingId = null;
-        childTabs = [];
-        activeTab = "main";
-        childMessages = {};
+        resetSessionView();
         await refresh();
         return { accepted: true };
       }
-      if (intent === "session.new" || intent === "sessionNew") {
+      if (intent === "sessionNew") {
         const project = textOf(payload?.project) || selectedProject;
         await invoke("session_new", project === "" ? {} : { project });
-        streamingId = null;
-        childTabs = [];
-        activeTab = "main";
-        childMessages = {};
+        resetSessionView();
         await refresh();
         return { accepted: true };
       }
-      if (intent === "session.pin" || intent === "sessionPin") {
+      if (intent === "sessionPin") {
         const target = textOf(payload?.session_id);
         if (target === "") return { accepted: false, error: fail("缺少 session_id") };
         await invoke("session_pin", { session_id: target, pinned: payload?.pinned === true });
         await refresh();
         return { accepted: true };
       }
-      if (intent === "session.rename" || intent === "sessionRename") {
+      if (intent === "sessionRename") {
         const target = textOf(payload?.session_id);
         const title = textOf(payload?.title).trim();
         if (target === "" || title === "") {
@@ -720,65 +990,68 @@ export async function createChatController(context) {
         await refresh();
         return { accepted: true };
       }
-      if (intent === "session.archive" || intent === "sessionArchive") {
+      if (intent === "sessionArchive") {
         const target = textOf(payload?.session_id);
         if (target === "") return { accepted: false, error: fail("缺少 session_id") };
         await invoke("session_archive", { session_id: target });
         await refresh();
         return { accepted: true };
       }
-      if (intent === "session.unarchive" || intent === "sessionUnarchive") {
+      if (intent === "sessionUnarchive") {
         const target = textOf(payload?.session_id);
         if (target === "") return { accepted: false, error: fail("缺少 session_id") };
         await invoke("session_unarchive", { session_id: target });
         await refresh();
         return { accepted: true };
       }
-      if (intent === "session.fork" || intent === "sessionFork") {
+      if (intent === "sessionFork") {
         const target = textOf(payload?.session_id);
         if (target === "") return { accepted: false, error: fail("缺少 session_id") };
         await invoke("session_fork", { session_id: target });
-        streamingId = null;
-        childTabs = [];
-        activeTab = "main";
-        childMessages = {};
+        resetSessionView();
         await refresh();
         return { accepted: true };
       }
-      if (intent === "session.delete" || intent === "sessionDelete") {
+      if (intent === "sessionDelete") {
         const target = textOf(payload?.session_id);
         if (target === "") return { accepted: false, error: fail("缺少 session_id") };
         await invoke("session_delete", { session_id: target });
-        if (target === sessionId) {
-          streamingId = null;
-          childTabs = [];
-          activeTab = "main";
-          childMessages = {};
-        }
+        if (target === sessionId) resetSessionView();
         await refresh();
         return { accepted: true };
       }
-      if (intent === "state.refresh" || intent === "stateRefresh") {
+      if (intent === "stateRefresh") {
         await refresh();
         return { accepted: true };
       }
       if (
-        intent === "loadMore" ||
-        intent === "history.loadOlder" ||
-        intent === "loadOlderMessages"
+        intent === "loadMore"
       ) {
         if (loadingOlder || messagesOffset <= 0 || sessionId === "") {
           return { accepted: false, reason: "no-more" };
         }
+        const requestedSession = sessionId;
+        const requestedOffset = messagesOffset;
+        const requestedVersion = refreshVersion;
         loadingOlder = true;
         publish();
         try {
-          const start = Math.max(0, messagesOffset - 80);
+          const start = Math.max(0, requestedOffset - 80);
           const data = await invoke("session_view", {
-            session_id: sessionId,
+            session_id: requestedSession,
             offset: start,
-            limit: messagesOffset - start,
+            limit: requestedOffset - start,
           });
+          if (
+            disposed ||
+            requestedVersion !== refreshVersion ||
+            requestedSession !== sessionId ||
+            requestedOffset !== messagesOffset
+          ) {
+            loadingOlder = false;
+            publish();
+            return { accepted: false, reason: "stale" };
+          }
           const older = toTranscriptMessages(
             Array.isArray(data?.messages) ? data.messages : [],
             data?.messages_offset,
@@ -789,6 +1062,7 @@ export async function createChatController(context) {
           messages = [...older, ...messages];
           messagesOffset = Number.isFinite(nextOffset) ? nextOffset : start;
           if (typeof data?.messages_total === "number") messagesTotal = data.messages_total;
+          await ensureHistoryTurns();
           loadingOlder = false;
           publish();
           return { accepted: true };
@@ -798,7 +1072,7 @@ export async function createChatController(context) {
           return { accepted: false, error: fail(cause) };
         }
       }
-      if (intent === "jobs.refresh" || intent === "jobsRefresh") {
+      if (intent === "jobsRefresh") {
         const data = await invoke("jobs_list", {
           ...(sessionId === "" ? {} : { session_id: sessionId }),
         });
@@ -808,7 +1082,7 @@ export async function createChatController(context) {
         }
         return { accepted: true };
       }
-      if (intent === "job.output" || intent === "jobOutput") {
+      if (intent === "jobOutput") {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: fail("缺少后台任务 id") };
         const data = await invoke("jobs_output", { id });
@@ -817,14 +1091,14 @@ export async function createChatController(context) {
         publish();
         return { accepted: true };
       }
-      if (intent === "job.kill" || intent === "jobKill") {
+      if (intent === "jobKill") {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: fail("缺少后台任务 id") };
         await invoke("jobs_kill", { id });
         await refresh();
         return { accepted: true };
       }
-      if (intent === "job.remove" || intent === "jobRemove") {
+      if (intent === "jobRemove") {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: fail("缺少后台任务 id") };
         await invoke("jobs_remove", { id });
@@ -834,7 +1108,7 @@ export async function createChatController(context) {
         await refresh();
         return { accepted: true };
       }
-      if (intent === "tasks.clear" || intent === "tasksClear") {
+      if (intent === "tasksClear") {
         await invoke("background_tasks_clear", {
           ...(sessionId === "" ? {} : { session_id: sessionId }),
         });
@@ -842,7 +1116,7 @@ export async function createChatController(context) {
         await refresh();
         return { accepted: true };
       }
-      if (intent === "attachment.open" || intent === "attachmentOpen") {
+      if (intent === "attachmentOpen") {
         const attachment =
           payload?.attachment !== null && typeof payload?.attachment === "object"
             ? payload.attachment
@@ -872,15 +1146,13 @@ export async function createChatController(context) {
         return { accepted: true };
       }
       if (
-        intent === "filePreview.close" ||
-        intent === "filePreviewClose" ||
-        intent === "imagePreviewClose"
+        intent === "filePreviewClose"
       ) {
         filePreview = null;
         publish();
         return { accepted: true };
       }
-      if (intent === "filePreview.download" || intent === "fileDownload") {
+      if (intent === "fileDownload") {
         if (filePreview === null) return { accepted: false, error: fail("没有打开的文件预览") };
         const downloaded = await invoke("file_download", {
           ...(sessionId === "" ? {} : { session_id: sessionId }),
@@ -896,13 +1168,14 @@ export async function createChatController(context) {
         filePreview = {
           ...filePreview,
           downloadBase64: downloaded.base64,
+          downloadSeq: ++downloadSeq,
           downloadName: textOf(downloaded.name) || filePreview.name,
           downloadMime: textOf(downloaded.mime) || filePreview.mime,
         };
         publish();
         return { accepted: true };
       }
-      if (intent === "filePreview.reveal" || intent === "fileReveal") {
+      if (intent === "fileReveal") {
         if (filePreview === null) return { accepted: false, error: fail("没有打开的文件预览") };
         await invoke("reveal_path", {
           ...(sessionId === "" ? {} : { session_id: sessionId }),
@@ -910,14 +1183,14 @@ export async function createChatController(context) {
         });
         return { accepted: true };
       }
-      if (intent === "queue.remove" || intent === "queueRemove") {
+      if (intent === "queueRemove") {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: fail("缺少排队消息 id") };
         queuedPrompts = queuedPrompts.filter((item) => item.id !== id);
         publish();
         return { accepted: true };
       }
-      if (intent === "queue.edit" || intent === "queueEdit") {
+      if (intent === "queueEdit") {
         const id = textOf(payload?.id);
         const text = textOf(payload?.text).trim();
         const existing = queuedPrompts.find((item) => item.id === id);
@@ -931,7 +1204,7 @@ export async function createChatController(context) {
         publish();
         return { accepted: true };
       }
-      if (intent === "queue.steer" || intent === "queueSteer") {
+      if (intent === "queueSteer") {
         const id = textOf(payload?.id);
         const item = queuedPrompts.find((entry) => entry.id === id);
         if (item === undefined) return { accepted: false, error: fail("排队消息不存在") };
@@ -956,7 +1229,7 @@ export async function createChatController(context) {
           return { accepted: false, error: fail(cause) };
         }
       }
-      if (intent === "subagent.open" || intent === "subagentOpen") {
+      if (intent === "subagentOpen") {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: fail("缺少子会话 id") };
         const data = await invoke("session_view", { session_id: id });
@@ -977,7 +1250,7 @@ export async function createChatController(context) {
         publish();
         return { accepted: true };
       }
-      if (intent === "subagent.close" || intent === "subagentClose") {
+      if (intent === "subagentClose") {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: fail("缺少子会话 id") };
         childTabs = childTabs.filter((tab) => tab.id !== id);
@@ -988,7 +1261,7 @@ export async function createChatController(context) {
         publish();
         return { accepted: true };
       }
-      if (intent === "tab.select" || intent === "tabSelect") {
+      if (intent === "tabSelect") {
         const tab = textOf(payload?.tab);
         if (tab === "main") {
           activeTab = "main";
@@ -1012,7 +1285,7 @@ export async function createChatController(context) {
         publish();
         return { accepted: true };
       }
-      if (intent === "options.load" || intent === "optionsLoad") {
+      if (intent === "optionsLoad") {
         const [catalog, presetsData] = await Promise.all([
           invoke("provider_catalog", {}),
           invoke("presets_list", {}),
@@ -1027,7 +1300,7 @@ export async function createChatController(context) {
         publish();
         return { accepted: true };
       }
-      if (intent === "session.setOptions" || intent === "sessionSetOptions") {
+      if (intent === "sessionSetOptions") {
         const patch = {};
         for (const key of [
           "auto_approve",
@@ -1054,7 +1327,7 @@ export async function createChatController(context) {
         publish();
         return { accepted: true };
       }
-      if (intent === "preset.activate" || intent === "presetActivate") {
+      if (intent === "presetActivate") {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: fail("缺少预设 id") };
         await invoke("preset_activate", { id });
@@ -1062,18 +1335,18 @@ export async function createChatController(context) {
         await refresh();
         return { accepted: true };
       }
-      if (intent === "project.select" || intent === "projectSelect") {
+      if (intent === "projectSelect") {
         selectedProject = textOf(payload?.name);
         publish();
         return { accepted: true };
       }
-      if (intent === "project.reveal" || intent === "projectReveal") {
+      if (intent === "projectReveal") {
         const name = textOf(payload?.name);
         if (name === "") return { accepted: false, error: fail("缺少项目名称") };
         await invoke("project_reveal", { name });
         return { accepted: true };
       }
-      if (intent === "project.rename" || intent === "projectRename") {
+      if (intent === "projectRename") {
         const name = textOf(payload?.name);
         const newName = textOf(payload?.new_name).trim();
         if (name === "" || newName === "") {
@@ -1083,14 +1356,14 @@ export async function createChatController(context) {
         await refreshProjectState();
         return { accepted: true };
       }
-      if (intent === "project.delete" || intent === "projectDelete") {
+      if (intent === "projectDelete") {
         const name = textOf(payload?.name);
         if (name === "") return { accepted: false, error: fail("缺少项目名称") };
         await invoke("project_delete", { name });
         await refreshProjectState();
         return { accepted: true };
       }
-      if (intent === "settings.directoryList" || intent === "settingsDirectoryList") {
+      if (intent === "settingsDirectoryList") {
         const directory = textOf(payload?.directory).trim();
         try {
           const listing = await invoke(
@@ -1119,7 +1392,7 @@ export async function createChatController(context) {
           return { accepted: false, error: message };
         }
       }
-      if (intent === "settings.ungroupedMigrate" || intent === "settingsUngroupedMigrate") {
+      if (intent === "settingsUngroupedMigrate") {
         const location = textOf(payload?.location).trim();
         if (location === "") {
           return { accepted: false, error: settingsFail("缺少迁移位置") };
@@ -1128,14 +1401,14 @@ export async function createChatController(context) {
         const message = await refreshProjectState();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.projectOpen" || intent === "settingsProjectOpen") {
+      if (intent === "settingsProjectOpen") {
         const path = textOf(payload?.directory).trim();
         if (path === "") return { accepted: false, error: settingsFail("缺少项目目录") };
         await invoke("project_open", { path });
         const message = await refreshProjectState();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.projectCreate" || intent === "settingsProjectCreate") {
+      if (intent === "settingsProjectCreate") {
         const name = textOf(payload?.name).trim();
         if (name === "") return { accepted: false, error: settingsFail("缺少项目名称") };
         const location = textOf(payload?.location).trim();
@@ -1143,7 +1416,7 @@ export async function createChatController(context) {
         const message = await refreshProjectState();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.projectRename" || intent === "settingsProjectRename") {
+      if (intent === "settingsProjectRename") {
         const name = textOf(payload?.name);
         const newName = textOf(payload?.new_name).trim();
         if (name === "" || newName === "") {
@@ -1153,7 +1426,7 @@ export async function createChatController(context) {
         const message = await refreshProjectState();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.projectMigrate" || intent === "settingsProjectMigrate") {
+      if (intent === "settingsProjectMigrate") {
         const name = textOf(payload?.name);
         const location = textOf(payload?.location).trim();
         if (name === "" || location === "") {
@@ -1163,20 +1436,20 @@ export async function createChatController(context) {
         const message = await refreshProjectState();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.projectDelete" || intent === "settingsProjectDelete") {
+      if (intent === "settingsProjectDelete") {
         const name = textOf(payload?.name);
         if (name === "") return { accepted: false, error: settingsFail("缺少项目名称") };
         await invoke("project_delete", { name });
         const message = await refreshProjectState();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.projectReveal" || intent === "settingsProjectReveal") {
+      if (intent === "settingsProjectReveal") {
         const name = textOf(payload?.name);
         if (name === "") return { accepted: false, error: settingsFail("缺少项目名称") };
         await invoke("project_reveal", { name });
         return { accepted: true };
       }
-      if (intent === "settings.open" || intent === "settingsOpen") {
+      if (intent === "settingsOpen") {
         settingsOpen = true;
         const tab = textOf(payload?.tab);
         if (["general", "presets", "mcp", "extensions", "projects"].includes(tab)) {
@@ -1186,7 +1459,7 @@ export async function createChatController(context) {
         const message = await loadSettings();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.tab" || intent === "settingsTabSelect") {
+      if (intent === "settingsTabSelect") {
         const tab = textOf(payload?.tab);
         if (!["general", "presets", "mcp", "extensions", "projects"].includes(tab)) {
           return { accepted: false, error: settingsFail("未知设置页签") };
@@ -1195,16 +1468,16 @@ export async function createChatController(context) {
         publish();
         return { accepted: true };
       }
-      if (intent === "settings.close" || intent === "settingsClose") {
+      if (intent === "settingsClose") {
         settingsOpen = false;
         publish();
         return { accepted: true };
       }
-      if (intent === "settings.refresh" || intent === "settingsRefresh") {
+      if (intent === "settingsRefresh") {
         const message = await loadSettings();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.setPreference" || intent === "settingsSetPreference") {
+      if (intent === "settingsSetPreference") {
         const enabled = payload?.suggestionsEnabled;
         if (typeof enabled !== "boolean") {
           return { accepted: false, error: settingsFail("suggestionsEnabled 必须是布尔值") };
@@ -1221,7 +1494,7 @@ export async function createChatController(context) {
         publish();
         return { accepted: true };
       }
-      if (intent === "settings.presetSave" || intent === "settingsPresetSave") {
+      if (intent === "settingsPresetSave") {
         const input = {};
         for (const key of [
           "id",
@@ -1246,7 +1519,7 @@ export async function createChatController(context) {
         const message = await loadSettings();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.presetActivate" || intent === "settingsPresetActivate") {
+      if (intent === "settingsPresetActivate") {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: settingsFail("缺少预设 id") };
         await invoke("preset_activate", { id });
@@ -1254,14 +1527,14 @@ export async function createChatController(context) {
         const message = await loadSettings();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.presetDelete" || intent === "settingsPresetDelete") {
+      if (intent === "settingsPresetDelete") {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: settingsFail("缺少预设 id") };
         await invoke("preset_delete", { id });
         const message = await loadSettings();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.mcpSave" || intent === "settingsMcpSave") {
+      if (intent === "settingsMcpSave") {
         const input = {};
         for (const key of [
           "id",
@@ -1284,20 +1557,20 @@ export async function createChatController(context) {
         const message = await loadSettings();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.mcpDelete" || intent === "settingsMcpDelete") {
+      if (intent === "settingsMcpDelete") {
         const id = textOf(payload?.id);
         if (id === "") return { accepted: false, error: settingsFail("缺少 MCP 分配 id") };
         await invoke("mcp_delete", { id });
         const message = await loadSettings();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.mcpDiagnostics" || intent === "settingsMcpDiagnostics") {
+      if (intent === "settingsMcpDiagnostics") {
         const diagnostics = await invoke("mcp_diagnostics", {});
         settings = { ...settings, mcpDiagnostics: diagnostics };
         publish();
         return { accepted: true };
       }
-      if (intent === "settings.mcpToggleTool" || intent === "settingsMcpToggleTool") {
+      if (intent === "settingsMcpToggleTool") {
         const server = textOf(payload?.server);
         const tool = textOf(payload?.tool);
         if (server === "" || tool === "" || typeof payload?.allowed !== "boolean") {
@@ -1309,16 +1582,20 @@ export async function createChatController(context) {
         const message = await loadSettings();
         return message === "" ? { accepted: true } : { accepted: false, error: message };
       }
-      if (intent === "settings.extensionsRefresh" || intent === "settingsExtensionsRefresh") {
+      if (intent === "settingsExtensionsRefresh") {
         settings = { ...settings, extensionsLoading: true, error: "" };
         publish();
-        const extensions = await invoke("extensions_refresh", {});
-        settings = { ...settings, extensions, extensionsLoading: false };
-        publish();
-        return { accepted: true };
+        try {
+          const extensions = await invoke("extensions_refresh", {});
+          settings = { ...settings, extensions, extensionsLoading: false };
+          publish();
+          return { accepted: true };
+        } catch (cause) {
+          const message = settingsFail(cause);
+          return { accepted: false, error: message };
+        }
       }
       if (
-        intent === "settings.extensionsSetEnabled" ||
         intent === "settingsExtensionsSetEnabled"
       ) {
         const id = textOf(payload?.id);
@@ -1353,6 +1630,7 @@ export async function createChatController(context) {
     },
     async dispose() {
       disposed = true;
+      clearQueueDrain();
       await subscription?.dispose?.();
       subscription = null;
     },

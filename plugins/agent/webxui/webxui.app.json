@@ -215,6 +215,12 @@
           "filePreview": {
             "type": ["object", "null"]
           },
+          "download": {
+            "type": ["object", "null"]
+          },
+          "toolbarMenu": {
+            "type": "object"
+          },
           "usage": {
             "type": ["object", "null"]
           },
@@ -950,6 +956,17 @@
           "module": "plugins/agent/webxui/client/BackgroundTasks.svelte"
         }
       }
+    },
+    "DownloadTrigger": {
+      "description": "Agent 会话导出下载触发器",
+      "platforms": [
+        "web"
+      ],
+      "implementations": {
+        "web": {
+          "module": "plugins/agent/webxui/client/DownloadTrigger.svelte"
+        }
+      }
     }
   },
   "capabilities": {
@@ -978,6 +995,22 @@
       "version": "1.0.0"
     },
     "session_new": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "session_export": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "session_rewind": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "retry_turn": {
+      "kind": "request",
+      "version": "1.0.0"
+    },
+    "history_turns": {
       "kind": "request",
       "version": "1.0.0"
     },

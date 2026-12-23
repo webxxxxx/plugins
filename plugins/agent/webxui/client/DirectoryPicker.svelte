@@ -22,6 +22,58 @@
     if (path === "") return;
     actions.settingsDirectoryList?.({ directory: path });
   }
+  let dialogElement = $state<HTMLDivElement>();
+  let previousFocus: HTMLElement | null = null;
+  let wasOpen = false;
+  const focusableSelector =
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  function dialogFocusable(): HTMLElement[] {
+    return dialogElement === undefined
+      ? []
+      : [...dialogElement.querySelectorAll<HTMLElement>(focusableSelector)];
+  }
+  $effect(() => {
+    if (open === wasOpen) return;
+    wasOpen = open;
+    if (open) {
+      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      queueMicrotask(() => {
+        const items = dialogFocusable();
+        (items[0] ?? dialogElement)?.focus();
+      });
+    } else {
+      previousFocus?.focus?.();
+      previousFocus = null;
+    }
+  });
+  $effect(() => {
+    if (!open) return;
+    const onKeydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCancel();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = dialogFocusable();
+      if (items.length === 0) {
+        event.preventDefault();
+        dialogElement?.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogElement)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeydown);
+    return () => window.removeEventListener("keydown", onKeydown);
+  });
 </script>
 
 {#if open}
@@ -31,9 +83,7 @@
     aria-modal="true"
     aria-label="选择目录"
     tabindex="-1"
-    onkeydown={(event) => {
-      if (event.key === "Escape") onCancel();
-    }}
+    bind:this={dialogElement}
     onclick={(event) => {
       if (event.target === event.currentTarget) onCancel();
     }}

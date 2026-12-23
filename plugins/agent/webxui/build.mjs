@@ -85,7 +85,7 @@ const catalog = defineCatalog({
         workspace: { type: "string" },
         sessionId: { type: "string" },
       },
-      events: ["settingsOpen"],
+      events: ["settingsOpen", "stateRefresh"],
       platforms: ["web"],
       implementation: { web: "AgentHeader" },
     },
@@ -98,6 +98,7 @@ const catalog = defineCatalog({
         presetOptions: { type: "json" },
         running: { type: "boolean" },
         disabled: { type: "boolean" },
+        menu: { type: "json" },
       },
       events: ["optionsLoad", "sessionSetOptions", "presetActivate"],
       platforms: ["web"],
@@ -125,6 +126,11 @@ const catalog = defineCatalog({
       events: ["filePreviewClose", "fileDownload", "fileReveal"],
       platforms: ["web"],
       implementation: { web: "FilePreview" },
+    },
+    DownloadTrigger: {
+      props: { download: { type: "json" } },
+      platforms: ["web"],
+      implementation: { web: "DownloadTrigger" },
     },
     ContextUsage: {
       props: {
@@ -201,6 +207,7 @@ const inputs = {
   "component-AgentTabs": "plugins/agent/webxui/client/AgentTabs.svelte",
   "component-QueuedPrompts": "plugins/agent/webxui/client/QueuedPrompts.svelte",
   "component-FilePreview": "plugins/agent/webxui/client/FilePreview.svelte",
+  "component-DownloadTrigger": "plugins/agent/webxui/client/DownloadTrigger.svelte",
   "component-ContextUsage": "plugins/agent/webxui/client/ContextUsage.svelte",
   "component-BackgroundTasks": "plugins/agent/webxui/client/BackgroundTasks.svelte",
 };
@@ -306,6 +313,7 @@ const buildManifest = {
       AgentTabs: moduleOf("component-AgentTabs"),
       QueuedPrompts: moduleOf("component-QueuedPrompts"),
       FilePreview: moduleOf("component-FilePreview"),
+      DownloadTrigger: moduleOf("component-DownloadTrigger"),
       ContextUsage: moduleOf("component-ContextUsage"),
       BackgroundTasks: moduleOf("component-BackgroundTasks"),
     },

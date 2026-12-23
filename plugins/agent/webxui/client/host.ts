@@ -21,7 +21,7 @@ export async function bootAgentApp(options: {
   sessionKey?: string;
   ui?: ReturnType<typeof pluginUI>;
 } = {}) {
-  initTheme();
+  const cleanupTheme = initTheme();
   const target = options.target ?? document.getElementById("app");
   if (target === null || target === undefined) throw new Error("缺少 #app 容器");
   const base = options.base ?? new URL("./", import.meta.url);
@@ -85,7 +85,8 @@ export async function bootAgentApp(options: {
       if (context.trigger !== "/") return [];
       const query = context.query.toLowerCase();
       const skillMode = query === "skill" || query.startsWith("skill:");
-      const prefix = skillMode ? query.slice(query.indexOf(":") + 1) : query;
+      const prefix =
+        query === "skill" ? "" : skillMode ? query.slice("skill:".length) : query;
       const source = skillMode ? slashData.skills : [...slashData.commands, ...slashData.skills];
       return source
         .filter((item) => String(item.name ?? "").toLowerCase().startsWith(prefix))
@@ -127,6 +128,7 @@ export async function bootAgentApp(options: {
       if (disposed) return;
       disposed = true;
       unregisterCompletion();
+      cleanupTheme();
       await page.dispose();
       await runtime.dispose();
       await capabilityRuntime.dispose();

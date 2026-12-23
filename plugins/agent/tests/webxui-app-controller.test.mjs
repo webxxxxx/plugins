@@ -137,7 +137,7 @@ test("message.send：上传附件 + chat，流式 delta/tool/turn_done 更新 vi
       throw error;
     },
   });
-  const result = await controller.handle("message.send", {
+  const result = await controller.handle("send", {
     text: "新问题",
     attachments: [{ id: "a1", name: "note.txt", size: 5, type: "text/plain", dataBase64: "aGVsbG8=" }],
   });
@@ -175,12 +175,15 @@ test("message.send：上传附件 + chat，流式 delta/tool/turn_done 更新 vi
     { name: "read_file", arguments: '{"path":"a.txt"}' },
   ]);
   effects.emit({
-    type: "agent_event",
+    type: "turn_done",
     session_id: "s1",
-    event: { type: "turn_done", message: { content: "完成" } },
+    messages: initialState.messages,
+    messages_offset: 0,
+    user_turns_before: 0,
   });
   assert.equal(viewModel.values.running, false);
   assert.equal(viewModel.values.messages.at(-1).status, undefined);
+  await controller.dispose();
 });
 
 test("会话置顶/重命名/归档/恢复走语义 intent 并刷新状态", async () => {
@@ -257,7 +260,7 @@ test("审批、取消、会话切换/新建与错误路径走语义 intent", asy
     request: { tool_call_id: "t1", tool: "exec", prompt: "运行命令" },
   });
   assert.deepEqual(viewModel.values.pendingApprovals.map((item) => item.tool_call_id), ["t1"]);
-  await controller.handle("approval.respond", { tool_call_id: "t1", decision: "approve", remember: true });
+  await controller.handle("approve", { tool_call_id: "t1", decision: "approve", remember: true });
   const approve = effects.calls.find((call) => call.capability === "approve");
   assert.deepEqual(approve.input, {
     tool_call_id: "t1",
@@ -266,11 +269,11 @@ test("审批、取消、会话切换/新建与错误路径走语义 intent", asy
     remember: true,
   });
   assert.equal(viewModel.values.pendingApprovals.length, 0);
-  await controller.handle("run.cancel", {});
+  await controller.handle("stop", {});
   assert.ok(effects.calls.some((call) => call.capability === "cancel"));
-  await controller.handle("session.select", { session_id: "s2" });
+  await controller.handle("sessionSelect", { session_id: "s2" });
   assert.equal(effects.calls.find((call) => call.capability === "session_switch").input.session_id, "s2");
-  await controller.handle("session.new", { project: "proj" });
+  await controller.handle("sessionNew", { project: "proj" });
   assert.equal(effects.calls.find((call) => call.capability === "session_new").input.project, "proj");
 
   effects.emit({
@@ -667,6 +670,27 @@ test("settings：读取预设/偏好，保存偏好与预设增改切换删除",
   await controller.dispose();
 });
 
+test("settings：扩展刷新失败时复位 loading 并保留错误", async () => {
+  const effects = createEffects(initialState, {
+    extensions_refresh: () => {
+      throw new Error("扩展刷新失败");
+    },
+  });
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  assert.equal(await controller.handle("settingsExtensionsRefresh", {}).then((r) => r.accepted), false);
+  assert.equal(viewModel.values.settings.extensionsLoading, false);
+  assert.match(viewModel.values.settings.error, /扩展刷新失败/);
+  await controller.dispose();
+});
+
 test("子会话标签与历史轮次：切换/关闭标签、子会话只读、轮次标注", async () => {
   const state = {
     ...initialState,
@@ -794,6 +818,7 @@ test("跨轮队列：运行中排队、编辑/移除、插话与 turn_done 后�
     messages_offset: 0,
     user_turns_before: 0,
   });
+  effects.emit({ type: "state", session_id: "s1", running: false });
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(viewModel.values.queuedPrompts.length, 0);
   assert.ok(
@@ -804,6 +829,241 @@ test("跨轮队列：运行中排队、编辑/移除、插话与 turn_done 后�
         Array.isArray(call.input.attachments),
     ),
   );
+  await controller.dispose();
+});
+
+test("取消路径：真实 cancelled → turn_done → state 顺序不丢队列、不重复 drain", async () => {
+  const effects = createEffects(initialState);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  await controller.handle("send", { text: "第一轮" });
+  await controller.handle("send", { text: "取消后保留" });
+  const beforeCancelChats = effects.calls.filter((call) => call.capability === "chat").length;
+  assert.deepEqual(await controller.handle("stop", {}), { accepted: true });
+  effects.emit({
+    type: "agent_event",
+    session_id: "s1",
+    event: { type: "cancelled" },
+  });
+  assert.equal(viewModel.values.running, true);
+  assert.equal(
+    effects.calls.filter((call) => call.capability === "chat").length,
+    beforeCancelChats,
+  );
+  effects.emit({
+    type: "turn_done",
+    session_id: "s1",
+    messages: initialState.messages,
+    messages_offset: 0,
+    user_turns_before: 0,
+  });
+  assert.equal(viewModel.values.running, false);
+  effects.emit({ type: "state", session_id: "s1", running: false });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(viewModel.values.queuedPrompts.length, 1);
+  assert.equal(
+    effects.calls.filter((call) => call.capability === "chat").length,
+    beforeCancelChats,
+  );
+  await controller.dispose();
+});
+
+test("取消后新回合不受迟到 state(false) 影响", async () => {
+  const effects = createEffects(initialState);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  await controller.handle("send", { text: "第一轮" });
+  effects.emit({
+    type: "turn_done",
+    session_id: "s1",
+    messages: initialState.messages,
+    messages_offset: 0,
+    user_turns_before: 0,
+  });
+  await controller.handle("send", { text: "新回合" });
+  assert.equal(viewModel.values.running, true);
+  effects.emit({ type: "state", session_id: "s1", running: false });
+  assert.equal(viewModel.values.running, true);
+  await controller.dispose();
+});
+
+test("切换会话清空待发送队列与标签状态", async () => {
+  const effects = createEffects(initialState);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  await controller.handle("send", { text: "第一轮" });
+  await controller.handle("send", { text: "第二轮" });
+  assert.equal(viewModel.values.queuedPrompts.length, 1);
+  await controller.handle("sessionSelect", { session_id: "s2" });
+  assert.equal(viewModel.values.queuedPrompts.length, 0);
+  assert.equal(viewModel.values.activeTab, "main");
+  await controller.dispose();
+});
+
+test("斜杠命令本地执行：help/export/rewind/retry/new/model 与 skill 透传", async () => {
+  const effects = createEffects(initialState, {
+    session_export: (input) => ({
+      ok: true,
+      filename: `s1.${input.format === "json" ? "json" : "md"}`,
+      content: "{}\n",
+    }),
+    retry_turn: () => ({ ok: true, accepted: true, turn_id: "t9" }),
+    session_rewind: () => ({ ok: true }),
+    session_new: () => ({ ok: true }),
+    chat: (input) => ({ ok: true, accepted: true, prompt: input.prompt }),
+  });
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  await controller.handle("send", { text: "/help" });
+  assert.match(viewModel.values.messages.at(-1).content, /可用命令/);
+  await controller.handle("send", { text: "/export json" });
+  assert.deepEqual(
+    effects.calls.filter((call) => call.capability === "session_export").at(-1).input,
+    { session_id: "s1", format: "json" },
+  );
+  assert.equal(viewModel.values.download.name, "s1.json");
+  assert.equal(viewModel.values.download.mime, "application/json");
+  await controller.handle("send", { text: "/rewind" });
+  assert.deepEqual(
+    effects.calls.filter((call) => call.capability === "session_rewind").at(-1).input,
+    { session_id: "s1", turn: 1 },
+  );
+  await controller.handle("send", { text: "/model" });
+  assert.equal(viewModel.values.toolbarMenu.name, "model");
+  await controller.handle("send", { text: "/skill:demo" });
+  assert.equal(
+    effects.calls.some(
+      (call) => call.capability === "chat" && call.input.prompt === "/skill:demo",
+    ),
+    true,
+  );
+  await controller.handle("send", { text: "/new" });
+  assert.equal(effects.calls.some((call) => call.capability === "session_new"), true);
+  // /new 后上一轮 chat 的 running 仍来自本地状态，这里先模拟真实终态再测 /retry。
+  effects.emit({
+    type: "turn_done",
+    session_id: "s1",
+    messages: initialState.messages,
+    messages_offset: 0,
+    user_turns_before: 0,
+  });
+  effects.emit({ type: "state", session_id: "s1", running: false });
+  await controller.handle("send", { text: "/retry" });
+  assert.equal(effects.calls.some((call) => call.capability === "retry_turn"), true);
+  assert.equal(viewModel.values.running, true);
+  await controller.dispose();
+});
+
+test("历史轮次分页：state 的 last-20 轮之外自动补拉", async () => {
+  const state = {
+    ...initialState,
+    messages: [
+      { role: "user", content: "第一轮问题" },
+      { role: "assistant", content: "第一轮回答" },
+      { role: "user", content: "第二轮问题" },
+      { role: "assistant", content: "第二轮回答" },
+      { role: "user", content: "第三轮问题" },
+      { role: "assistant", content: "第三轮回答" },
+    ],
+    messages_offset: 0,
+    user_turns_before: 0,
+    history_turns: {
+      turns: [
+        { turn: 2, prompt: "第二轮问题", response: "第二轮回答" },
+        { turn: 3, prompt: "第三轮问题", response: "第三轮回答" },
+      ],
+      has_more: true,
+    },
+  };
+  const effects = createEffects(state, {
+    history_turns: (input) => {
+      assert.equal(input.before_turn, 2);
+      return { ok: true, turns: [{ turn: 1, prompt: "第一轮问题", response: "第一轮回答" }], has_more: false };
+    },
+  });
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  assert.deepEqual(
+    viewModel.values.historyTurns.map((turn) => turn.turn),
+    [1, 2, 3],
+  );
+  const call = effects.calls.find((entry) => entry.capability === "history_turns");
+  assert.deepEqual(call.input, { session_id: "s1", before_turn: 2, limit: 20 });
+  await controller.dispose();
+});
+
+test("真实事件：会话标题、后台任务结束、子代理启动、拒绝与压缩摘要", async () => {
+  const effects = createEffects(initialState);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  effects.emit({ type: "session_title", session_id: "s1", title: "自动标题" });
+  assert.equal(viewModel.values.sessions[0].title, "自动标题");
+  effects.emit({
+    type: "job_settled",
+    session_id: "s1",
+    job: { id: "j9", command: ["echo"], status: "settled", exit_code: 0 },
+  });
+  assert.equal(viewModel.values.backgroundJobs[0].status, "settled");
+  effects.emit({
+    type: "agent_event",
+    session_id: "s1",
+    event: { type: "subagent_started", session_id: "child-9", prompt: "查资料", name: "检索" },
+  });
+  assert.equal(viewModel.values.subagentPending[0].session_id, "child-9");
+  effects.emit({
+    type: "agent_event",
+    session_id: "s1",
+    event: { type: "refusal", text: "不能执行" },
+  });
+  assert.match(viewModel.values.messages.at(-1).content, /不能执行/);
+  effects.emit({
+    type: "agent_event",
+    session_id: "s1",
+    event: { type: "compaction", summary: "摘要", tokens_after: 100 },
+  });
+  assert.equal(viewModel.values.compactions.at(-1).summary, "摘要");
   await controller.dispose();
 });
 
@@ -953,7 +1213,7 @@ test("上下文用量：state 字段与 usage/压缩/维护事件更新", async 
   effects.emit({
     type: "agent_event",
     session_id: "s1",
-    event: { type: "compaction", turn_id: "2", tokens_after: 900, content: "新的摘要" },
+    event: { type: "compaction", turn_id: "2", tokens_after: 900, summary: "新的摘要" },
   });
   assert.equal(viewModel.values.compactions.length, 2);
   assert.equal(viewModel.values.contextTokens, 900);
@@ -984,7 +1244,7 @@ test("后台任务：列表、输出、停止、移除与清空", async () => {
       ],
       jobs: [
         { id: "j1", command: ["sleep", "10"], status: "running", exit_code: null },
-        { id: "j2", command: ["echo", "hi"], status: "done", exit_code: 0 },
+        { id: "j2", command: ["echo", "hi"], status: "settled", exit_code: 0 },
       ],
     },
   };

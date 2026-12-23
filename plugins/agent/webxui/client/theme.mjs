@@ -39,10 +39,13 @@ export function applyTheme(theme, { persist = false } = {}) {
 export function initTheme() {
   const preferred = mediaQuery()?.matches === true ? "dark" : "light";
   applyTheme(storedTheme() ?? preferred);
-  mediaQuery()?.addEventListener?.("change", (event) => {
+  const query = mediaQuery();
+  const onChange = (event) => {
     if (storedTheme() !== null) return;
     applyTheme(event.matches ? "dark" : "light");
-  });
+  };
+  query?.addEventListener?.("change", onChange);
+  return () => query?.removeEventListener?.("change", onChange);
 }
 
 export function toggleTheme() {

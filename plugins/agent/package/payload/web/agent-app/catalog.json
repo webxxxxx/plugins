@@ -476,7 +476,8 @@
         }
       },
       "events": [
-        "settingsOpen"
+        "settingsOpen",
+        "stateRefresh"
       ],
       "platforms": [
         "web"
@@ -507,6 +508,9 @@
         },
         "disabled": {
           "type": "boolean"
+        },
+        "menu": {
+          "type": "json"
         }
       },
       "events": [
@@ -582,6 +586,19 @@
       ],
       "implementation": {
         "web": "FilePreview"
+      }
+    },
+    "DownloadTrigger": {
+      "props": {
+        "download": {
+          "type": "json"
+        }
+      },
+      "platforms": [
+        "web"
+      ],
+      "implementation": {
+        "web": "DownloadTrigger"
       }
     },
     "ContextUsage": {
@@ -684,5 +701,5 @@
       }
     }
   },
-  "hash": "2eca9bb9"
+  "hash": "6565c63c"
 }

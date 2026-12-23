@@ -9,6 +9,7 @@
     presetOptions = null,
     running = false,
     disabled = false,
+    menu = null,
     actions = {},
   }: {
     modelSelection?: RecordMap;
@@ -18,6 +19,7 @@
     presetOptions?: readonly RecordMap[] | null;
     running?: boolean;
     disabled?: boolean;
+    menu?: RecordMap | null;
     actions?: {
       optionsLoad?: (payload?: Record<string, unknown>) => void;
       sessionSetOptions?: (payload: Record<string, unknown>) => void;
@@ -30,6 +32,7 @@
     full_access: "完全权限",
   };
   let open = $state<"" | "model" | "effort" | "preset" | "mode">("");
+  let lastMenuSeq = 0;
   const providers = $derived(
     Array.isArray(modelCatalog?.providers) ? (modelCatalog.providers as RecordMap[]) : [],
   );
@@ -108,6 +111,17 @@
     open = "";
     actions.presetActivate?.({ id });
   }
+
+  $effect(() => {
+    const seq = Number(menu?.seq ?? 0);
+    if (seq === lastMenuSeq) return;
+    lastMenuSeq = seq;
+    const name = String(menu?.name ?? "");
+    if (name !== "model" && name !== "effort" && name !== "preset" && name !== "mode") return;
+    if (running || disabled) return;
+    open = name;
+    if (name !== "mode") actions.optionsLoad?.({});
+  });
 </script>
 
 <div class="agent-composer-toolbar" role="toolbar" aria-label="输入工具栏">

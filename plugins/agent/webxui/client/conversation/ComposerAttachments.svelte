@@ -21,6 +21,59 @@
     onRetryUpload: (id: string) => void;
   } = $props();
   let imagePreview = $state<{ name: string; url: string } | null>(null);
+  let dialogElement = $state<HTMLDivElement>();
+  let previousFocus: HTMLElement | null = null;
+  let wasOpen = false;
+  const dialogOpen = $derived(imagePreview !== null);
+  const focusableSelector =
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  function dialogFocusable(): HTMLElement[] {
+    return dialogElement === undefined
+      ? []
+      : [...dialogElement.querySelectorAll<HTMLElement>(focusableSelector)];
+  }
+  $effect(() => {
+    if (dialogOpen === wasOpen) return;
+    wasOpen = dialogOpen;
+    if (dialogOpen) {
+      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      queueMicrotask(() => {
+        const items = dialogFocusable();
+        (items[0] ?? dialogElement)?.focus();
+      });
+    } else {
+      previousFocus?.focus?.();
+      previousFocus = null;
+    }
+  });
+  $effect(() => {
+    if (!dialogOpen) return;
+    const onKeydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        imagePreview = null;
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = dialogFocusable();
+      if (items.length === 0) {
+        event.preventDefault();
+        dialogElement?.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogElement)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeydown);
+    return () => window.removeEventListener("keydown", onKeydown);
+  });
 </script>
 
 {#if attachmentError !== ""}
@@ -75,15 +128,14 @@
   </ul>
 {/if}
 {#if imagePreview !== null}
+  <!-- svelte-ignore a11y_click_events_have_key_events -- 背景点击关闭，键盘由 window keydown 处理 Escape 与 Tab 焦点陷阱。 -->
   <div
     class="wx-composer-lightbox"
     role="dialog"
     aria-modal="true"
     aria-label="图片预览"
     tabindex="-1"
-    onkeydown={(event) => {
-      if (event.key === "Escape") imagePreview = null;
-    }}
+    bind:this={dialogElement}
     onclick={(event) => {
       if (event.target === event.currentTarget) imagePreview = null;
     }}
