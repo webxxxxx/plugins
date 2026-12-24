@@ -1654,7 +1654,6 @@ function createPanel() {
       );
       button.type = 'button';
       button.dataset.blockerId = blocker.id;
-      button.title = `被阻塞：${idLabel ? `${idLabel} ` : ''}${title}`;
       button.addEventListener('click', () => selectIssue(blocker.id));
       wrap.append(button);
     }
@@ -1742,13 +1741,12 @@ function createPanel() {
     const blocked = !issue.mapItem && ticketGroupOf(issue, tickets) === 'blocked';
     if (blocked) {
       const badge = el('span', 'deck-blocked-badge', '被阻塞');
-      const blockerLabels = resolveBlockers(issue, tickets).map((blocker) => {
-        const idLabel =
-          blocker.number != null || blocker.slug ? issueNumberLabel(blocker) : '';
-        const title = issueDisplayTitle(blocker);
-        return idLabel ? `${idLabel} ${title}` : title;
-      });
-      if (blockerLabels.length) badge.title = `被阻塞：${blockerLabels.join('、')}`;
+      const blockerIds = resolveBlockers(issue, tickets)
+        .filter((blocker) => blocker.isOpen === true)
+        .map((blocker) =>
+          blocker.number != null || blocker.slug ? issueNumberLabel(blocker) : blocker.id,
+        );
+      if (blockerIds.length) badge.title = `被阻塞：${blockerIds.join('、')}`;
       meta.append(badge);
     }
     row.append(meta);

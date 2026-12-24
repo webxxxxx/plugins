@@ -82,8 +82,11 @@ const tickets = [
     isOpen: true,
     type: 'task',
     labels: ['backend', 'api', 'bug', 'needs-triage'],
-    blockedBy: ['02'],
-    blockedByIds: ['.scratch/alpha/issues/02-second.md'],
+    blockedBy: ['02', '03'],
+    blockedByIds: [
+      '.scratch/alpha/issues/02-second.md',
+      '.scratch/alpha/issues/03-done.md',
+    ],
     partOf: 'map',
     commentsCount: 1,
     updatedAt: 123,
@@ -693,10 +696,12 @@ await runCheck(
         detail.textContent.includes('第一张票') &&
         detail.textContent.includes('正文一') &&
         Boolean(detail.querySelector('.deck-markdown p')) &&
-        blockers.length === 1 &&
+        blockers.length === 2 &&
         blockers[0].includes('第二张票') &&
         blockers[0].startsWith('#2 ') &&
-        blockedBadgeTitle.includes('#2 '),
+        blockers[1].includes('已完成票') &&
+        blockers[1].startsWith('#3 ') &&
+        blockedBadgeTitle === '被阻塞：#2',
     );
 
     const click = (label) => {
