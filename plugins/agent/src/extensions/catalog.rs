@@ -58,8 +58,8 @@ impl ExtensionCatalog {
             .collect();
         let mut by_id: BTreeMap<String, ExtensionRecord> = BTreeMap::new();
         for plugin in plugins {
-            if plugin.id == "agent" {
-                // Agent 自己的扩展来自内置清单，不把宿主里的自我声明再读一遍。
+            if plugin.id == "agent" || plugin.id == "agent-test" {
+                // 生产 Agent 和 Agent Test 的扩展分别来自各自的内置清单，不读取宿主自我声明。
                 continue;
             }
             match parse_host_extensions(
@@ -121,7 +121,7 @@ pub fn host_plugins_from_services(value: &Value) -> Vec<HostPluginExtensions> {
             let Some(id) = summary.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            if id == "agent" {
+            if id == "agent" || id == "agent-test" {
                 continue;
             }
             if summary
@@ -262,7 +262,7 @@ mod tests {
     fn external_extension_conflicting_with_builtin_is_ignored_with_a_warning() {
         let mut catalog = ExtensionCatalog::from_builtins_json(BUILTIN).expect("builtin");
         catalog.replace_external(vec![HostPluginExtensions {
-            id: "agent-test".into(),
+            id: "clone".into(),
             version: "0.1.0".into(),
             enabled: true,
             extensions: json!({
@@ -277,12 +277,32 @@ mod tests {
         let records: Vec<_> = catalog.records().collect();
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].id, "agent/builtin-a");
-        assert_eq!(records[1].id, "agent-test/extra");
+        assert_eq!(records[1].id, "clone/extra");
         assert!(catalog
             .warnings()
             .iter()
             .any(|warning| warning.contains("扩展 id 冲突")
-                && warning.contains("agent-test/builtin-a")));
+                && warning.contains("clone/builtin-a")));
+    }
+
+    #[test]
+    fn agent_test_declarations_are_ignored() {
+        let mut catalog = ExtensionCatalog::from_builtins_json(BUILTIN).expect("builtin");
+        let changed = catalog.replace_external(vec![HostPluginExtensions {
+            id: "agent-test".into(),
+            version: "0.1.0".into(),
+            enabled: true,
+            extensions: json!({
+                "protocol": 1,
+                "count": 1,
+                "extensions": [
+                    {"id": "builtin-a", "type": "content", "entry": "a.js"}
+                ]
+            }),
+        }]);
+        assert!(!changed);
+        assert_eq!(catalog.records().count(), 1);
+        assert!(catalog.warnings().is_empty());
     }
 
     #[test]
@@ -290,6 +310,7 @@ mod tests {
         let value = json!({
             "services": [
                 {"summary": {"id":"agent","kind":"plugin","version":"0.41.31","enabled":true,"agentExtensions":{"count":1,"extensions":[{"id":"x","type":"content","entry":"x.js"}]}}},
+                {"summary": {"id":"agent-test","kind":"plugin","version":"0.1.0","enabled":true,"agentExtensions":{"count":1,"extensions":[{"id":"x","type":"content","entry":"x.js"}]}}},
                 {"summary": {"id":"plain","kind":"plugin","version":"1.0.0","enabled":true}},
                 {"summary": {"id":"deck","kind":"plugin","version":"0.2.0","enabled":false,"agentExtensions":{"count":1,"extensions":[{"id":"board","type":"panel","entry":"index.html"}]}}}
             ],
