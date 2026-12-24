@@ -77,6 +77,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 空的 Row/Column 在编辑态保留 72×72 最小投放面积，不用先调大尺寸；
 - 组件列表/自定义组件可以直接拖到结构树：容器行「放进去」，普通行「插到它后面」；
 - 调色板还有「插件能力」「流程」两组只读拖入描述符（来自宿主 `GET /api/v1/editor/descriptors`）：拖到画布或点该项的「插入」会按描述符的表单 schema 生成入口表单、按约定地址生成 `capability.invoke` / `flow.start` 等宿主动作；flow 描述符还会生成 `FlowRun` 运行面板。编辑器「预览」里能力调用走 `POST /api/v1/call`，flow 入口/提交/暂停/继续/取消走 `/api/v1/runs/...` 与 SSE 事件流，和发布后的应用 UI 共用同一实现；
+- 「SPK 组件」页签经插件能力 `ui_packs` / `ui_pack_compile` 自动发现宿主已安装且启用的 SPK UI Pack：同一 pack id 取最高版本，按 pack 分组展示组件并支持拖入；源码在插件内 QuickJS 里编译（Svelte + sucrase，不依赖 Node）。没有任何组件的占位 pack 不进入列表。编辑器会根据宿主描述符自动启用该能力；宿主未提供时显示不可用提示，不发起 RPC；
 - 「导入组件」：组件列表标题右侧的图标按钮（有 tooltip），选 `.zip` 写进数据目录，刷新后进列表；
 - 浏览器只缓存「上次打开的文件/页面」；页面、版本、自定义组件、导入组件都在插件数据目录；
 - 自定义组件（多选后「存为组件」）持久化在 `$SVCD_DATA_DIR/snippets/<id>.json`，
@@ -176,7 +177,7 @@ assets/*              可选，按数据 URI 内联
 会先编译校验（server + client + 生成的适配器），通过才原子写入数据目录并重载引擎。AI refine 可以生成
 `components` 草稿并由编辑器自动打包导入；`catalog.category=ai` / `catalog.origin=ai` 标记 AI 组件，编辑器据此
 把它们放进独立的「AI 组件」分组，并限制 AI 只能更新 `origin=ai` 的组件。组件更新会刷新 catalog 与 runtime，
-AOT 导出仍使用同一份导入组件目录。
+AOT 导出仍使用同一份导入组件目录。SPK UI Pack 的 catalog、组件源码和 TS helper 也接入 AOT（helper 会转为合成的 Svelte module）；声明 `platforms.web.ssr !== true` 的 pack 组件在导出计划里强制为客户端 `only` 岛，不做 SSR，避免浏览器 API 在服务端执行。Pack 安装、启用或卸载后，编辑器刷新 SPK 页签会触发 AOT/预览 worker 重建，不需要重启插件。
 编辑器「AI 组件」分组项上有删除入口（`remove_component`）；如果组件仍被当前文件任一页面引用，会先提示
 移除页面里的实例。组件安装/更新/删除后导出 worker 会重建，避免 AOT 继续使用旧源码缓存。
 
@@ -253,6 +254,8 @@ http://127.0.0.1:7788/p/<name>
 | `import_component` | 上传 zip，校验后写入数据目录 |
 | `remove_component` | 删除导入组件 |
 | `component_module` | 编译导入组件的客户端实现/适配器/CSS |
+| `ui_packs` | 只读发现已安装且启用的 SPK UI Pack（读取宿主插件根，同一 pack id 保留最高版本；含 `agent` 与 `agent-test` 并存时的去重；组件数为 0 的占位 pack 不进列表） |
+| `ui_pack_compile` | 在插件内 QuickJS 编译 UI Pack 的 Svelte/TS 源码为浏览器 ESM（Svelte 编译器 + sucrase，不依赖 Node）；按内容与 runtimeBase 做编译缓存 |
 | `save_page` / `list_pages` / `get_page` / `delete_page` | 单页读写（兼容旧数据） |
 | `list_files` / `get_file` / `save_file` / `delete_file` | 项目文件读写；`save_file` 支持 `checkpoint` 与 `expectedRevision` 乐观锁 |
 | `create_file` / `duplicate_file` / `import_file` | 新建空项目（0 页、r1 起步）、复制内容、导入 `.wxui`（校验 pages 后落盘） |

@@ -332,6 +332,21 @@ function invalid_snippet_nullish() {
 	throw new Error(`https://svelte.dev/e/invalid_snippet_nullish`);
 }
 /**
+* `%name%(...)` can only be used during component initialisation
+* @param {string} name
+* @returns {never}
+*/
+function lifecycle_outside_component(name) {
+	throw new Error(`https://svelte.dev/e/lifecycle_outside_component`);
+}
+/**
+* `setContext` must be called when a component first initializes, not in a subsequent effect or after an `await` expression
+* @returns {never}
+*/
+function set_context_after_init() {
+	throw new Error(`https://svelte.dev/e/set_context_after_init`);
+}
+/**
 * Attempted to render a snippet without a `{@render}` block. This would cause the snippet code to be stringified instead of its content being rendered to the DOM. To fix this, change `{snippet}` to `{@render snippet()}`.
 * @returns {never}
 */
@@ -425,6 +440,28 @@ function clone(value, cloned, path, paths, original = null, no_tojson = false) {
 	} catch (e) {
 		return value;
 	}
+}
+// node_modules/.pnpm/svelte@5.60.2/node_modules/svelte/src/internal/shared/context.js
+/**
+* @typedef {{ p: Context | null, c: Map<unknown, unknown> | null }} Context
+*/
+/**
+* @param {Context} context
+* @returns {Map<unknown, unknown> | null}
+*/
+function get_parent_context(context) {
+	let parent = context.p;
+	while (parent !== null && parent.c === null) parent = parent.p;
+	return parent?.c ?? null;
+}
+/**
+* @param {Context | null} context
+* @param {string} name
+* @returns {Map<unknown, unknown>}
+*/
+function get_or_init_context_map(context, name) {
+	if (context === null) lifecycle_outside_component(name);
+	return context.c ??= new Map(get_parent_context(context) || void 0);
 }
 // node_modules/.pnpm/svelte@5.60.2/node_modules/svelte/src/internal/client/runtime.js
 var untracking = false;
@@ -655,6 +692,33 @@ var ssr_context = null;
 /** @param {SSRContext | null} v */
 function set_ssr_context(v) {
 	ssr_context = v;
+}
+/**
+* @template T
+* @param {any} key
+* @returns {T}
+*/
+function getContext(key) {
+	return get_or_init_context_map(ssr_context, "getContext").get(key);
+}
+/**
+* @template T
+* @param {any} key
+* @param {T} context
+* @returns {T}
+*/
+function setContext(key, context) {
+	const context_map = get_or_init_context_map(ssr_context, "setContext");
+	if (ssr_context.i) set_context_after_init();
+	context_map.set(key, context);
+	return context;
+}
+/**
+* @param {any} key
+* @returns {boolean}
+*/
+function hasContext(key) {
+	return get_or_init_context_map(ssr_context, "hasContext").has(key);
 }
 /**
 * @param {Function} [fn]
@@ -2818,4 +2882,4 @@ function async_derived(fn) {
 		return () => value;
 	});
 }
-export { FILENAME, HMR, async_derived, attr, attr_class, attr_style, attributes, await_block as await, bind_props, clsx, css_props, derived, element, ensure_array_like, escape_html as escape, exclude_from_object, fallback, head, html, invalid_default_snippet, once, pop_element, prevent_snippet_stringification, props_id, push_element, render, rest_props, sanitize_props, sanitize_slots, save, slot, snapshot, spread_props, store_get, store_mutate, store_set, stringify, to_array, unsubscribe_stores, update_derived, update_derived_pre, update_store, update_store_pre, validate_dynamic_element_tag, validate_snippet, validate_snippet_args, validate_void_dynamic_element };
+export { FILENAME, HMR, async_derived, attr, attr_class, attr_style, attributes, await_block as await, bind_props, clsx, css_props, derived, element, ensure_array_like, escape_html as escape, exclude_from_object, fallback, getContext, hasContext, head, html, invalid_default_snippet, once, pop_element, prevent_snippet_stringification, props_id, push_element, render, rest_props, sanitize_props, sanitize_slots, save, setContext, slot, snapshot, spread_props, store_get, store_mutate, store_set, stringify, to_array, unsubscribe_stores, update_derived, update_derived_pre, update_store, update_store_pre, validate_dynamic_element_tag, validate_snippet, validate_snippet_args, validate_void_dynamic_element };

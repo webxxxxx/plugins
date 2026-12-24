@@ -77,11 +77,12 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--wx-space-3);
-    padding: var(--wx-space-2) var(--wx-space-3);
-    border: 1px solid var(--wx-color-border);
-    border-radius: var(--wx-radius-2);
-    background: var(--wx-color-surface-2);
+    gap: var(--wx-approve-gap, var(--wx-space-3));
+    padding: var(--wx-approve-padding-y, var(--wx-space-2))
+      var(--wx-approve-padding-x, var(--wx-space-3));
+    border: 1px solid var(--wx-approve-border, var(--wx-color-border));
+    border-radius: var(--wx-approve-radius, var(--wx-radius-2));
+    background: var(--wx-approve-background, var(--wx-color-surface-2));
   }
 
   .wx-approve-body {
@@ -90,12 +91,12 @@
 
   .wx-approve-action {
     flex: none;
-    min-height: var(--wx-control-height-sm);
-    padding: 0 var(--wx-space-3);
-    border: 1px solid var(--wx-color-primary);
-    border-radius: var(--wx-radius-1);
-    background: var(--wx-color-primary);
-    color: var(--wx-color-primary-contrast);
+    min-height: var(--wx-approve-action-height, var(--wx-control-height-sm));
+    padding: 0 var(--wx-approve-padding-x, var(--wx-space-3));
+    border: 1px solid var(--wx-approve-action-border, var(--wx-color-primary));
+    border-radius: var(--wx-approve-action-radius, var(--wx-radius-1));
+    background: var(--wx-approve-action-background, var(--wx-color-primary));
+    color: var(--wx-approve-action-foreground, var(--wx-color-primary-contrast));
     font: inherit;
     font-size: var(--wx-font-size-sm);
     font-weight: var(--wx-font-weight-medium);
@@ -103,11 +104,11 @@
   }
 
   .wx-approve-action:hover:not(:disabled) {
-    background: var(--wx-color-primary-strong);
+    background: var(--wx-approve-action-hover-background, var(--wx-color-primary-strong));
   }
 
   .wx-approve-action:disabled {
-    opacity: var(--wx-disabled-opacity);
+    opacity: var(--wx-approve-disabled-opacity, var(--wx-disabled-opacity));
     cursor: not-allowed;
   }
 </style>

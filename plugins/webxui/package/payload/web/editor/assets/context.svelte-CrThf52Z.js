@@ -1,0 +1,1 @@
+import{Nn as e,zn as t}from"./runtime-C36L-Phe.js";import"./index-client-s8bqDixi.js";function n(e){return`${e.providerId}:${e.id}`}var r=Symbol(`webxui-panel-host-context`);function i(e){try{t(r,e)}catch{}}function a(){try{return e(r)}catch{return}}export{i as n,n as r,a as t};

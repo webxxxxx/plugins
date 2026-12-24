@@ -1675,6 +1675,40 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "ui_packs",
+      "effect": "read",
+      "desc": "只读发现宿主已安装且启用的 SPK UI Pack：返回 revision 与 packs（pluginId + manifest）；同一个 pack id 只保留最新版本",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ui_pack_compile",
+      "effect": "read",
+      "desc": "把已安装 SPK UI Pack 的 Svelte/TS 源码编译成编辑器可动态 import 的客户端模块；编译在插件内 QuickJS 完成，不依赖 Node",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string"
+          },
+          "manifest": {
+            "type": "object"
+          },
+          "runtimeBase": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "manifest",
+          "runtimeBase"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

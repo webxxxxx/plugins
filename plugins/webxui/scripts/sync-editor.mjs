@@ -32,23 +32,11 @@ if (!existsSync(join(editorSource, "index.html"))) {
 }
 
 const editorTarget = join(plugin, "package", "payload", "web", "editor");
+rmSync(editorTarget, { recursive: true, force: true });
 mkdirSync(editorTarget, { recursive: true });
-// 保留上一版带哈希的资源：浏览器可能还缓存着旧 index.html 的 JS，它按旧哈希
-// 拉 CSS/chunk；每次构建都清空会让缓存客户端报 "Unable to preload CSS"。
-// 哈希文件名不会冲突，只按时间清理很久以前的残留。
+// SPK 只带当前页面构建：旧 hash 的 JS/CSS 是浏览器缓存，不是发布内容。
+// 旧页面若仍开着，刷新后由当前 index.html 重新加载对应资源。
 cpSync(editorSource, editorTarget, { recursive: true });
-const assetsDir = join(editorTarget, "assets");
-if (existsSync(assetsDir)) {
-  const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
-  for (const entry of readdirSync(assetsDir)) {
-    const file = join(assetsDir, entry);
-    try {
-      if (statSync(file).isFile() && statSync(file).mtimeMs < cutoff) rmSync(file);
-    } catch {
-      // 清理失败不影响本次同步
-    }
-  }
-}
 
 // The host injects <base href="/plugin-ui/webxui/<token>/">, so asset URLs are
 // resolved from the plugin root, not from editor/index.html.
@@ -91,7 +79,7 @@ rmSync(join(plugin, "package", "payload", "web", "preview.html"), { force: true 
  * 改了 catalog 却没重新生成时，编辑器能编辑、一导出就报「没有声明 prop」。
  * 这里先把生成物复制过来，并在比源码旧时直接失败，逼出重新生成。
  */
-const watchers = ["src/a2ui", "src/aot", "src/components", "src/export", "src/icons", "src/responsive", "src/runtime"];
+const watchers = ["src/a2ui", "src/aot", "src/components", "src/export", "src/forms", "src/host", "src/icons", "src/responsive", "src/runtime", "src/service", "src/shared"];
 const generated = [
   {
     source: join(webxui, "spikes", "rquickjs-aot", "assets", "aot-bundle.js"),
@@ -102,6 +90,16 @@ const generated = [
     source: join(webxui, "spikes", "rquickjs-aot", "assets", "server-helpers.js"),
     target: join(plugin, "assets", "server-helpers.js"),
     script: "pnpm tsx spikes/rquickjs-aot/scripts/gen-server-helpers.mjs",
+  },
+  {
+    source: join(webxui, "spikes", "rquickjs-aot", "assets", "svelte-server.js"),
+    target: join(plugin, "assets", "svelte-server.js"),
+    script: "pnpm tsx spikes/rquickjs-aot/scripts/gen-server-runtime.mjs",
+  },
+  {
+    source: join(webxui, ".scratch", "export-assets", "ui-pack-compiler.js"),
+    target: join(plugin, "assets", "ui-pack-compiler.js"),
+    script: "pnpm run build:ui-pack-compiler",
   },
   {
     source: join(webxui, ".scratch", "export-assets", "wx-export-plan.js"),
@@ -153,6 +151,24 @@ function newestMtime(path, sourcePattern = /\.(ts|svelte)$/) {
 }
 
 const sourceMtime = Math.max(...watchers.map((dir) => newestMtime(join(webxui, dir))));
+const uiPackSource = join(webxui, "src", "ui-pack");
+const uiPackSourceMtime = existsSync(uiPackSource) ? newestMtime(uiPackSource) : 0;
+const uiPackCompiler = generated.find((item) => item.target.endsWith("ui-pack-compiler.js"));
+if (uiPackCompiler !== undefined) {
+  if (!existsSync(uiPackCompiler.source)) {
+    console.error(
+      `[sync-editor] 缺少 ${uiPackCompiler.source}；先跑：cd ${webxui} && ${uiPackCompiler.script}`,
+    );
+    process.exit(1);
+  }
+  if (statSync(uiPackCompiler.source).mtimeMs < uiPackSourceMtime) {
+    console.error(
+      `[sync-editor] ${uiPackCompiler.source} 比 src/ui-pack 旧；先跑：cd ${webxui} && ${uiPackCompiler.script}`,
+    );
+    process.exit(1);
+  }
+}
+
 for (const item of generated) {
   if (!existsSync(item.source)) {
     console.error(

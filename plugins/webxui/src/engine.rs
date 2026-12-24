@@ -16,6 +16,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,6 +30,8 @@ use crate::components;
 /// Prebuilt UMD Svelte compiler (`svelte@5.60.2`), the same asset the WebxUI
 /// AOT spike measured.
 pub const COMPILER_JS: &str = include_str!("../assets/svelte-compiler.js");
+/// Editor-side UI Pack 源码编译器（Svelte + sucrase，Node-free）。
+const UI_PACK_COMPILER_JS: &str = include_str!("../assets/ui-pack-compiler.js");
 /// WebxUI's real `compileSurface` + `webxuiCatalog` bundled as an IIFE.
 const AOT_BUNDLE_JS: &str = include_str!("../assets/aot-bundle.js");
 /// 导出管线（plan + 组装）的 IIFE，由 webxui 的 scripts/build-export-plan.mjs 产出。
@@ -180,6 +183,8 @@ pub fn helpers_for_export(files: &[(String, String)]) -> Option<String> {
 /// `svelte` resolves to these in server compiles; `$effect`/lifecycle are
 /// browser-only, so no-ops are correct here.
 const SERVER_SVELTE_SHIM: &str = "\
+import { getContext, hasContext, setContext } from \"svelte/internal/server\";\n\
+export { getContext, hasContext, setContext };\n\
 export const onMount = () => {};\n\
 export const onDestroy = () => {};\n\
 export const untrack = (fn) => fn();\n\
@@ -293,6 +298,11 @@ enum Job {
         name: String,
         runtime_base: String,
         reply: Sender<Result<ModuleOutput, String>>,
+    },
+    /// 编译宿主已安装的 SPK UI Pack：输入 JSON，输出编译后的 pack JSON。
+    UiPackCompile {
+        input: String,
+        reply: Sender<Result<String, String>>,
     },
     Validate {
         source: String,
@@ -464,6 +474,16 @@ impl Engine {
         self.send(Job::Module {
             name: name.to_string(),
             runtime_base: runtime_base.to_string(),
+            reply,
+        })?;
+        rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
+    }
+
+    /// Compile one installed SPK UI Pack in a QuickJS worker.
+    pub fn ui_pack_compile(&self, input: &str) -> Result<String, String> {
+        let (reply, rx) = mpsc::channel();
+        self.send(Job::UiPackCompile {
+            input: input.to_string(),
             reply,
         })?;
         rx.recv().map_err(|_| "渲染线程没有应答".to_string())?
@@ -713,6 +733,11 @@ fn engine_loop(rx: Receiver<Job>, paths: components::Paths) {
                     .and_then(|worker| worker.module(&name, &runtime_base));
                 let _ = reply.send(result);
             }
+            Job::UiPackCompile { input, reply } => {
+                let result = ensure_worker(&mut worker, &paths)
+                    .and_then(|worker| worker.ui_pack_compile(&input));
+                let _ = reply.send(result);
+            }
             Job::Validate {
                 source,
                 catalog,
@@ -781,6 +806,10 @@ struct Worker {
     context: rquickjs::Context,
     catalog: components::Catalog,
     components: HashMap<String, String>,
+    /// AOT/export 注册用的 catalog：导入组件 + SPK UI Pack 组件。
+    aot_components: String,
+    /// 其中声明 ssr:false 的 pack 组件类型，导出计划强制成 only 岛。
+    client_only_components: Vec<String>,
     css_cache: HashMap<String, String>,
     /// Svelte compiler evaluated into the context (the 869 KB bundle).
     compiler: bool,
@@ -796,10 +825,19 @@ struct Worker {
     export: bool,
     /// 共享编辑内核 WXEditCore 已载入。
     edit_core: bool,
+    /// Node-free UI Pack 编译器已载入。
+    ui_pack_compiler: bool,
 }
 
 impl Worker {
     fn new(paths: &components::Paths) -> Result<Self, String> {
+        Self::new_with_plugins(paths, crate::ui_packs::plugins_root_from_env())
+    }
+
+    fn new_with_plugins(
+        paths: &components::Paths,
+        plugins_root: Option<PathBuf>,
+    ) -> Result<Self, String> {
         let catalog = components::load(paths)?;
         let runtime = Runtime::new().map_err(|error| format!("create QuickJS runtime: {error}"))?;
         runtime.set_max_stack_size(8 * 1024 * 1024);
@@ -807,12 +845,34 @@ impl Worker {
             .map_err(|error| format!("create QuickJS context: {error}"))?;
         runtime.set_loader(WebxuiResolver, WebxuiLoader);
 
-        let components = catalog.sources();
+        let mut components = catalog.sources();
+        let mut client_only_components = Vec::new();
+        let mut aot_manifest: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&catalog.imported_manifest()).unwrap_or_default();
+        if let Some(root) = plugins_root {
+            let taken_catalog: HashSet<String> = catalog
+                .components
+                .iter()
+                .map(|component| component.name.clone())
+                .collect();
+            let taken_components: HashSet<String> = components.keys().cloned().collect();
+            let extension = crate::aot_packs::extension(&root, &taken_components, &taken_catalog);
+            for (name, source) in extension.sources {
+                components.entry(name).or_insert(source);
+            }
+            for (name, manifest) in extension.catalog {
+                aot_manifest.insert(name, manifest);
+            }
+            client_only_components = extension.client_only;
+        }
+        let aot_components = serde_json::Value::Object(aot_manifest).to_string();
         Ok(Self {
             _runtime: runtime,
             context,
             catalog,
             components,
+            aot_components,
+            client_only_components,
             css_cache: HashMap::new(),
             compiler: false,
             aot: false,
@@ -821,6 +881,7 @@ impl Worker {
             pending: Vec::new(),
             export: false,
             edit_core: false,
+            ui_pack_compiler: false,
         })
     }
 
@@ -849,14 +910,15 @@ impl Worker {
         let started = Instant::now();
         {
             let Worker {
-                context, catalog, ..
+                context,
+                aot_components,
+                ..
             } = self;
-            let imported_manifest = catalog.imported_manifest();
             context.with(|ctx| -> Result<(), String> {
                 ctx.eval::<(), _>(AOT_BUNDLE_JS)
                     .map_err(|error| format!("load AOT bundle: {}", describe(&ctx, error)))?;
                 ctx.globals()
-                    .set("__wx_components", imported_manifest)
+                    .set("__wx_components", aot_components.clone())
                     .map_err(|error| format!("set imported catalog: {}", describe(&ctx, error)))?;
                 ctx.eval::<(), _>("WebxuiAot.registerComponents(__wx_components)")
                     .map_err(|error| {
@@ -1016,6 +1078,8 @@ impl Worker {
             return Ok(());
         }
         let started = Instant::now();
+        let client_only = serde_json::to_string(&self.client_only_components)
+            .unwrap_or_else(|_| "[]".to_string());
         self.context.with(|ctx| -> Result<(), String> {
             ctx.eval::<(), _>(EXPORT_PLAN_JS)
                 .map_err(|error| format!("load export plan bundle: {}", describe(&ctx, error)))?;
@@ -1030,6 +1094,16 @@ impl Worker {
                 .map_err(|error| {
                     format!(
                         "register imported components for export: {}",
+                        describe(&ctx, error)
+                    )
+                })?;
+            ctx.globals()
+                .set("__wx_client_only", client_only)
+                .map_err(|error| format!("set client-only components: {}", describe(&ctx, error)))?;
+            ctx.eval::<(), _>("WXExport.registerClientOnlyComponents(__wx_client_only)")
+                .map_err(|error| {
+                    format!(
+                        "register client-only components for export: {}",
                         describe(&ctx, error)
                     )
                 })?;
@@ -1083,7 +1157,7 @@ impl Worker {
         if self.edit_core {
             return Ok(());
         }
-        let imported = self.catalog.imported_manifest();
+        let imported = self.aot_components.clone();
         let Worker { context, .. } = self;
         context.with(|ctx| -> Result<(), String> {
             ctx.eval::<(), _>(EDIT_CORE_JS)
@@ -1214,6 +1288,31 @@ impl Worker {
                 adapter,
                 css,
             })
+        })
+    }
+
+    fn ensure_ui_pack_compiler(&mut self) -> Result<(), String> {
+        if self.ui_pack_compiler {
+            return Ok(());
+        }
+        let started = Instant::now();
+        self.context.with(|ctx| {
+            ctx.eval::<(), _>(UI_PACK_COMPILER_JS)
+                .map_err(|error| format!("load UI pack compiler: {}", describe(&ctx, error)))
+        })?;
+        self.ui_pack_compiler = true;
+        trace("ui-pack-compiler", started);
+        Ok(())
+    }
+
+    fn ui_pack_compile(&mut self, input: &str) -> Result<String, String> {
+        self.ensure_ui_pack_compiler()?;
+        self.context.with(|ctx| {
+            ctx.globals()
+                .set("__wx_pack_input", input.to_string())
+                .map_err(|error| format!("set UI pack input: {}", describe(&ctx, error)))?;
+            ctx.eval::<String, _>("WebxuiUiPack.compilePack(globalThis.__wx_pack_input)")
+                .map_err(|error| format!("compile UI pack: {}", describe(&ctx, error)))
         })
     }
 
@@ -1904,8 +2003,54 @@ mod tests {
     }
 
     #[test]
+    fn ui_pack_compiler_runs_in_quickjs() {
+        let engine = test_engine();
+        let input = serde_json::json!({
+            "files": {
+                "entry.ts": "import { label } from \"./helper.ts\";\ninterface Demo { value: string }\nconst demo: Demo = { value: label };\nexport const result: Demo = demo;\n",
+                "helper.ts": "export const label: string = \"pack\";\n",
+                "Card.svelte": "<script lang=\"ts\">\n  let { title = \"Card\" }: { title?: string } = $props();\n</script>\n<div>{title}</div>\n"
+            },
+            "pack": {
+                "format": "webxui-ui-pack/1",
+                "id": "demo",
+                "version": "1.2.3",
+                "catalog": {
+                    "components": {
+                        "Card": {
+                            "props": { "title": { "type": "string" } },
+                            "implementation": { "web": "Card" }
+                        }
+                    }
+                },
+                "platforms": {
+                    "web": {
+                        "modules": { "Card": "Card.svelte" },
+                        "entry": "entry.ts"
+                    }
+                }
+            },
+            "runtimeBase": "http://127.0.0.1:9/rt/",
+            "pluginId": "demo-plugin"
+        });
+        let output = engine
+            .ui_pack_compile(&input.to_string())
+            .expect("compile UI pack");
+        let value: serde_json::Value = serde_json::from_str(&output).expect("compile result JSON");
+        assert_eq!(value["id"], "demo");
+        assert_eq!(value["version"], "1.2.3");
+        assert_eq!(value["pluginId"], "demo-plugin");
+        let card = value["modules"]["Card"]["code"].as_str().expect("Card module");
+        assert!(card.contains("http://127.0.0.1:9/rt/svelte"));
+        let entry = value["entry"]["code"].as_str().expect("entry module");
+        assert!(entry.contains("demo"));
+        assert!(entry.contains("data:text/javascript"));
+        assert!(value["cacheKey"].as_str().unwrap_or("").starts_with("ui-pack:demo-plugin:demo:1.2.3:"));
+    }
+
+    #[test]
     fn export_helpers_only_include_referenced_namespaces() {
-        assert_eq!(helper_parts().len(), 33, "33 个 helpers 命名空间都要有分包");
+        assert_eq!(helper_parts().len(), 34, "34 个 helpers 命名空间都要有分包");
         let files = vec![(
             "assets/p-test-anchor.js".to_string(),
             "r(\"wx/helpers/layout\"); r(\"wx/helpers/style\");".to_string(),
@@ -2339,6 +2484,208 @@ mod tests {
         assert!(module.adapter.contains("__IMPL__"));
         assert!(module.adapter.contains("webxui-runtime.js"));
         assert!(module.css.contains("wx-imported-pill"));
+    }
+
+
+    fn write_test_file(path: &Path, content: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("parent");
+        }
+        fs::write(path, content).expect("write");
+    }
+
+    fn install_aot_pack(ssr: bool, browser_only: bool) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "webxui-aot-pack-plugin-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let plugin = root.join("alpha");
+        let version = plugin.join("1.0.0");
+        write_test_file(&plugin.join("current"), "1.0.0");
+        write_test_file(&plugin.join("enabled"), "");
+        write_test_file(
+            &version.join("manifest.json"),
+            &serde_json::json!({
+                "schema": 1,
+                "id": "alpha",
+                "version": "1.0.0",
+                "uiPacks": ["payload/web/pack/manifest.json"],
+                "capabilities": []
+            })
+            .to_string(),
+        );
+        let pack = version.join("payload").join("web").join("pack");
+        write_test_file(
+            &pack.join("manifest.json"),
+            &serde_json::json!({
+                "format": "webxui-ui-pack/1",
+                "id": "pack-aot",
+                "version": "1.0.0",
+                "catalog": {
+                    "components": {
+                        "PackCard": {
+                            "props": { "label": { "type": "string" } },
+                            "implementation": { "web": "PackCard" }
+                        }
+                    }
+                },
+                "platforms": {
+                    "web": {
+                        "modules": { "PackCard": "components/PackCard.svelte" },
+                        "entry": "entry.ts",
+                        "ssr": ssr
+                    }
+                }
+            })
+            .to_string(),
+        );
+        let card_source = if browser_only {
+            r#"<script lang="ts">
+  import Row from "./Row.svelte";
+  import { labelOf } from "./label.ts";
+  let { label = "card" } = $props();
+  const href = new URL("pack.css", document.baseURI).href;
+</script>
+<div class="pack-card"><a href={href}><Row text={labelOf(label)} /></a></div>
+"#
+        } else {
+            r#"<script lang="ts">
+  import Row from "./Row.svelte";
+  import { labelOf } from "./label.ts";
+  let { label = "card" } = $props();
+</script>
+<div class="pack-card"><Row text={labelOf(label)} /></div>
+"#
+        };
+        write_test_file(&pack.join("components/PackCard.svelte"), card_source);
+        write_test_file(
+            &pack.join("components/Row.svelte"),
+            "<script>\n  let { text = \"\" } = $props();\n</script>\n<span class=\"pack-row\">{text}</span>\n",
+        );
+        write_test_file(
+            &pack.join("components/label.ts"),
+            "export function labelOf(value: string): string { return value.toUpperCase(); }\n",
+        );
+        write_test_file(&pack.join("entry.ts"), "export const ready: boolean = true;\n");
+        root
+    }
+
+    #[test]
+    fn aot_export_includes_ui_pack_components_and_helpers() {
+        let root = install_aot_pack(false, true);
+        let paths = dev_paths(std::env::temp_dir().join(format!(
+            "webxui-aot-pack-data-{}",
+            std::process::id()
+        )));
+        let plugin_root = root.clone();
+        let files = std::thread::Builder::new()
+            .name("webxui-aot-pack-test".to_string())
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || -> Result<Vec<(String, String)>, String> {
+                let mut worker = Worker::new_with_plugins(&paths, Some(plugin_root))?;
+                assert!(
+                    worker.client_only_components.iter().any(|name| name == "PackCard"),
+                    "pack component should be client-only: {:?}",
+                    worker.client_only_components
+                );
+                let snapshot = serde_json::json!({
+                    "surfaceId": "pack-page",
+                    "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+                    "dataModel": { "label": "aot" },
+                    "components": [
+                        { "id": "root", "component": "Column", "children": ["card", "field"] },
+                        { "id": "card", "component": "PackCard", "label": { "path": "/label" } },
+                        { "id": "field", "component": "TextField", "label": "名字", "value": { "path": "/label" } }
+                    ]
+                });
+                worker.export_with(
+                    &snapshot.to_string(),
+                    "pack-page",
+                    "/",
+                    Some("Pack AOT"),
+                    None,
+                    None,
+                    None,
+                )
+            })
+            .expect("spawn export thread")
+            .join()
+            .expect("export thread");
+        let _ = fs::remove_dir_all(&root);
+        let files = files.expect("export with UI pack component");
+        let html = files
+            .iter()
+            .find(|(path, _)| path.ends_with(".html"))
+            .map(|(_, content)| content)
+            .expect("html file");
+        assert!(
+            !html.contains("class=\"pack-card\""),
+            "ssr:false pack component must not be SSR'd: {html}"
+        );
+        assert!(
+            html.contains("data-strategy=\"only\""),
+            "pack island should be client-only: {html}"
+        );
+        let script: String = files
+            .iter()
+            .filter(|(path, _)| path.ends_with(".js"))
+            .map(|(_, content)| content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            script.contains("__wx.define(\"wx/PackCard\""),
+            "pack component module is missing from the exported scripts: {:?}",
+            files.iter().map(|(path, _)| path).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn aot_export_ssr_pack_components_when_the_pack_allows_ssr() {
+        let root = install_aot_pack(true, false);
+        let paths = dev_paths(std::env::temp_dir().join(format!(
+            "webxui-aot-pack-ssr-data-{}",
+            std::process::id()
+        )));
+        let plugin_root = root.clone();
+        let files = std::thread::Builder::new()
+            .name("webxui-aot-pack-ssr-test".to_string())
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || -> Result<Vec<(String, String)>, String> {
+                let mut worker = Worker::new_with_plugins(&paths, Some(plugin_root))?;
+                let snapshot = serde_json::json!({
+                    "surfaceId": "pack-ssr-page",
+                    "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+                    "dataModel": { "label": "ssr" },
+                    "components": [
+                        { "id": "root", "component": "Column", "children": ["card"] },
+                        { "id": "card", "component": "PackCard", "label": { "path": "/label" } }
+                    ]
+                });
+                worker.export_with(
+                    &snapshot.to_string(),
+                    "pack-ssr-page",
+                    "/",
+                    Some("Pack SSR"),
+                    None,
+                    None,
+                    None,
+                )
+            })
+            .expect("spawn export thread")
+            .join()
+            .expect("export thread");
+        let _ = fs::remove_dir_all(&root);
+        let files = files.expect("export with SSR pack component");
+        let html = files
+            .iter()
+            .find(|(path, _)| path.ends_with(".html"))
+            .map(|(_, content)| content)
+            .expect("html file");
+        assert!(html.contains("class=\"pack-card\""), "pack component was not SSR'd");
+        assert!(html.contains("SSR"), "pack TS helper output missing: {html}");
     }
 
     #[test]

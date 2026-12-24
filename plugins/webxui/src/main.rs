@@ -19,6 +19,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use svcd_plugin::{log_error, log_info, CallError, Context, Exit, Peer, Plugin, ToolOutcome};
 
+mod aot_packs;
 mod assets;
 mod components;
 mod edit;
@@ -29,6 +30,7 @@ mod pages;
 mod preview;
 mod publish;
 mod source_export;
+mod ui_packs;
 mod refine_config;
 mod refine_sessions;
 mod snippets;
@@ -46,6 +48,8 @@ const CAPABILITIES: &[&str] = &[
     "import_component",
     "remove_component",
     "component_module",
+    "ui_packs",
+    "ui_pack_compile",
     "save_page",
     "list_pages",
     "get_page",
@@ -115,6 +119,15 @@ const MAX_RESULT_BYTES: usize = 512 * 1024;
 /// A component zip is small by design; refuse before unpacking anything huge.
 const MAX_ARCHIVE_BYTES: usize = 9 * 1024 * 1024;
 
+fn current_ui_pack_revision() -> Option<String> {
+    let root = ui_packs::plugins_root_from_env()?;
+    let index = ui_packs::index(&root);
+    index
+        .get("revision")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
 struct Webui {
     engine: Engine,
     paths: Paths,
@@ -123,6 +136,8 @@ struct Webui {
     export_engine: Option<Engine>,
     /// 当前导出 worker 绑定的版本（None = 当前文件，Some(n) = 冻结版本）。
     export_version: Option<u64>,
+    /// 上一次看到的 UI Pack 索引 revision；变化时重建 AOT/预览 worker。
+    ui_pack_revision: Option<String>,
     /// 导出产物与索引放在宿主临时目录（svcd.conf 的临时根），由宿主定时回收。
     exports_dir: PathBuf,
     export_cache_dir: PathBuf,
@@ -159,6 +174,14 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "component_module" => match self.component_module(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "ui_packs" => match self.ui_pack_index() {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "ui_pack_compile" => match self.ui_pack_compile(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
@@ -674,6 +697,77 @@ impl Webui {
             "adapter": module.adapter,
             "css": module.css,
         }))
+    }
+
+    /// Read-only UI Pack index for the editor (enabled installed plugins only).
+    fn ui_pack_index(&mut self) -> Result<Value, String> {
+        let root = ui_packs::plugins_root_from_env()
+            .ok_or_else(|| "宿主没有提供插件目录（SVCD_PLUGIN_DIR）".to_string())?;
+        let index = ui_packs::index(&root);
+        let revision = index
+            .get("revision")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if revision.is_some() && self.ui_pack_revision != revision {
+            self.ui_pack_revision = revision;
+            self.engine.reload()?;
+            self.export_engine = None;
+            self.export_version = None;
+        } else if revision.is_none() {
+            self.ui_pack_revision = None;
+        }
+        Ok(index)
+    }
+
+    /// Compile one installed UI Pack. The manifest and sources are read from the
+    /// plugin install root, never from paths supplied by the editor.
+    fn ui_pack_compile(&mut self, arguments: &Value) -> Result<Value, String> {
+        let runtime_base = arguments
+            .get("runtimeBase")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "ui_pack_compile 需要 runtimeBase".to_string())?;
+        if !runtime_base.ends_with('/')
+            || !(runtime_base.starts_with('/') || runtime_base.starts_with("http"))
+        {
+            return Err("runtimeBase 必须是绝对 URL 且以 / 结尾".to_string());
+        }
+        let requested = arguments
+            .get("manifest")
+            .and_then(Value::as_object)
+            .ok_or_else(|| "ui_pack_compile 需要 manifest".to_string())?;
+        let pack_id = requested
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "ui_pack_compile 的 manifest 缺少 id".to_string())?;
+        let pack_version = requested
+            .get("version")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "ui_pack_compile 的 manifest 缺少 version".to_string())?;
+        let plugin_id = arguments.get("pluginId").and_then(Value::as_str);
+        let root = ui_packs::plugins_root_from_env()
+            .ok_or_else(|| "宿主没有提供插件目录（SVCD_PLUGIN_DIR）".to_string())?;
+        let pack = ui_packs::find_pack(&root, plugin_id, pack_id, pack_version)
+            .ok_or_else(|| format!("找不到已安装的 UI Pack：{pack_id}@{pack_version}"))?;
+        let files = ui_packs::read_sources(&pack.root)?;
+        let cache_key = ui_packs::compile_cache_key(
+            &pack.plugin_id,
+            &pack.manifest,
+            &files,
+            runtime_base,
+        );
+        if let Some(cached) = ui_packs::cache_get(&cache_key) {
+            return serde_json::from_str(&cached)
+                .map_err(|error| format!("解析 UI Pack 编译结果: {error}"));
+        }
+        let payload = json!({
+            "files": files,
+            "pack": pack.manifest,
+            "runtimeBase": runtime_base,
+            "pluginId": pack.plugin_id,
+        });
+        let compiled = self.engine.ui_pack_compile(&payload.to_string())?;
+        ui_packs::cache_put(cache_key, compiled.clone());
+        serde_json::from_str(&compiled).map_err(|error| format!("解析 UI Pack 编译结果: {error}"))
     }
 
     /// Public preview URL for a saved page. The preview server listens on all
@@ -2653,6 +2747,7 @@ fn main() -> Exit {
             preview,
             export_engine,
             export_version: None,
+            ui_pack_revision: current_ui_pack_revision(),
             exports_dir,
             export_cache_dir,
             peer,
@@ -4067,6 +4162,7 @@ mod tests {
             preview: None,
             export_engine: None,
             export_version: None,
+            ui_pack_revision: None,
             exports_dir: exports_dir.clone(),
             export_cache_dir,
             peer: context.peer(),
@@ -4161,6 +4257,7 @@ mod tests {
             preview: None,
             export_engine: None,
             export_version: None,
+            ui_pack_revision: None,
             exports_dir: exports_dir.clone(),
             export_cache_dir,
             peer: context.peer(),
@@ -4414,6 +4511,7 @@ mod tests {
             preview: None,
             export_engine: None,
             export_version: None,
+            ui_pack_revision: None,
             exports_dir,
             export_cache_dir,
             peer: context.peer(),
@@ -4579,6 +4677,7 @@ mod tests {
             preview: None,
             export_engine: None,
             export_version: None,
+            ui_pack_revision: None,
             exports_dir,
             export_cache_dir,
             peer: context.peer(),
@@ -4709,6 +4808,7 @@ mod tests {
             preview: None,
             export_engine: None,
             export_version: None,
+            ui_pack_revision: None,
             exports_dir,
             export_cache_dir,
             peer: context.peer(),
