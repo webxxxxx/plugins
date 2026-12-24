@@ -20,6 +20,7 @@
     backgroundTasks = [],
     backgroundJobs = [],
     jobOutputs = {},
+    running = false,
     actions = {},
   }: {
     title?: string;
@@ -37,7 +38,9 @@
     backgroundTasks?: readonly Record<string, unknown>[];
     backgroundJobs?: readonly Record<string, unknown>[];
     jobOutputs?: Record<string, unknown>;
+    running?: boolean;
     actions?: {
+      send?: (payload: Record<string, unknown>) => void;
       stateRefresh?: (payload?: Record<string, unknown>) => void;
       panelOpen?: (payload: Record<string, unknown>) => void;
       subagentOpen?: (payload: Record<string, unknown>) => void;
@@ -69,13 +72,8 @@
 </svelte:head>
 
 <header class="agent-header" aria-label="会话头部">
-  <button
-    type="button"
-    class="agent-header-title"
-    aria-label="返回主会话"
-    onclick={() => actions.tabSelect?.({ tab: "main" })}
-  >{title === "" ? "Agent 会话" : title}</button>
   <AgentTabs
+    {title}
     {childTabs}
     {fileTabs}
     {activeTab}
@@ -110,6 +108,14 @@
     />
     <button
       type="button"
+      class="agent-header-icon agent-header-compact"
+      aria-label="压缩上下文"
+      title="压缩上下文"
+      disabled={running || activeFile !== "" || activeTab !== "main"}
+      onclick={() => actions.send?.({ text: "/compact" })}
+    ><AgentIcon name="compact" size={18} /></button>
+    <button
+      type="button"
       class="agent-header-icon agent-header-refresh"
       aria-label="刷新状态"
       title="刷新状态"
@@ -120,7 +126,6 @@
 
 <style>
   .agent-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; padding: 8px 12px; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
-  .agent-header-title { display: inline-block; max-width: 40%; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 16px; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
   .agent-header-tools { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; margin-left: auto; }
   .agent-header-meta { font-size: var(--wx-font-size-sm, 13px); color: var(--wx-color-muted, #64748b); }
   .agent-header-workspace { font-size: var(--wx-font-size-xs, 12px); color: var(--wx-color-muted, #64748b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

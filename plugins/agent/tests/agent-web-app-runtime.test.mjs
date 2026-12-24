@@ -424,6 +424,15 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('.agent-toolbar-menu'));
 
+    await page.locator('.wx-transcript-viewport').evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    const scrollToBottom = page.locator('.wx-transcript-unread');
+    await scrollToBottom.waitFor();
+    assert.equal(await scrollToBottom.getAttribute('aria-label'), '回到底部');
+    await scrollToBottom.click();
+    await page.waitForFunction(() => document.querySelector('.wx-transcript-unread') === null);
+
     const suggestion = page.locator('.agent-suggestion-pill').first();
     await suggestion.waitFor();
     await suggestion.click();
@@ -467,6 +476,17 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     assert.match(await page.locator('.agent-tabs').innerText(), /notes\.txt/);
     assert.ok(await page.locator('.agent-header .agent-tabs').isVisible(), '标签栏应融合进顶栏');
     assert.ok(
+      await page.locator('.agent-tabs .agent-header-title').isVisible(),
+      '会话标题应作为第一个标签页显示在标签栏中',
+    );
+    const tabCloseBorders = await page.locator('.agent-tabs .agent-tab-close').evaluateAll((buttons) =>
+      buttons.map((button) => getComputedStyle(button).borderTopWidth),
+    );
+    assert.ok(
+      tabCloseBorders.length > 0 && tabCloseBorders.every((width) => width === '0px'),
+      '标签关闭应在标题右侧且没有独立边框',
+    );
+    assert.ok(
       await page.locator('.agent-file-actions button').evaluateAll((buttons) =>
         buttons.every((button) => button.textContent?.trim() === '' && button.querySelector('svg') !== null),
       ),
@@ -491,6 +511,30 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     const markdownText = await page.locator('.agent-file-markdown').innerText();
     assert.match(markdownText, /渲染标题/, 'Markdown 文件应显示渲染后的内容');
     assert.doesNotMatch(markdownText, /title: Demo/, 'Markdown 预览不应显示 frontmatter');
+    const measureTabs = () =>
+      page.locator('.agent-tab-holder').evaluateAll((holders) =>
+        holders.map((holder) => ({
+          label: holder.textContent?.replace(/\s+/g, ' ').trim(),
+          width: Math.round(holder.getBoundingClientRect().width * 100) / 100,
+        })),
+      );
+    const tabsBeforeSwitch = await measureTabs();
+    await page.locator('.agent-tab-label').filter({ hasText: 'notes.txt' }).click();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.agent-tab-holder.is-active .agent-tab-label')].some((label) =>
+        label.textContent?.includes('notes.txt'),
+      ),
+    );
+    const tabsWhileNotes = await measureTabs();
+    await page.locator('.agent-tab-label').filter({ hasText: 'readme.md' }).click();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.agent-tab-holder.is-active .agent-tab-label')].some((label) =>
+        label.textContent?.includes('readme.md'),
+      ),
+    );
+    const tabsWhileReadme = await measureTabs();
+    assert.deepEqual(tabsWhileNotes, tabsBeforeSwitch, '切换文件预览标签不应改变标签宽度');
+    assert.deepEqual(tabsWhileReadme, tabsBeforeSwitch, '切回文件预览标签不应改变标签宽度');
     await page.locator('.agent-tab-close[aria-label="关闭文件标签 readme.md"]').click();
     await page.waitForFunction(() => document.querySelector('.agent-file-overlay.is-inline') === null);
     const panelEntry = page.locator('.agent-panel-entries-composer .agent-panel-entry-composer');
@@ -499,6 +543,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     await panelEntry.first().click();
     const panelFrame = page.locator('.agent-panel-overlay iframe');
     await panelFrame.waitFor();
+    assert.ok(await page.locator('.agent-panel-close').isVisible(), '面板右侧应显示宿主关闭按钮');
     assert.match(
       (await panelFrame.getAttribute('src')) ?? '',
       /\/plugin-ui\/deck\/tok\/board\.html/,
@@ -514,6 +559,14 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     assert.ok(await headerDeck.isVisible(), '关闭面板后顶部应显示面板图标入口');
     assert.ok(await page.locator('.agent-header-subagents').isVisible(), '顶部应显示子会话图标');
     assert.ok(await page.locator('.agent-header-tasks').isVisible(), '顶部应显示后台任务图标');
+    assert.ok(await page.locator('.agent-header-compact').isVisible(), '顶部应显示压缩上下文图标');
+    const headerBorders = await page.locator('.agent-header-tools button').evaluateAll((buttons) =>
+      buttons.map((button) => getComputedStyle(button).borderTopWidth),
+    );
+    assert.ok(
+      headerBorders.every((width) => width === '0px'),
+      '顶部右侧图标不应带按钮边框',
+    );
     await headerDeck.click();
     await page.waitForSelector('.agent-panel-overlay');
     await page

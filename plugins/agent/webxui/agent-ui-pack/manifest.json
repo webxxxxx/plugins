@@ -111,9 +111,13 @@
           },
           "jobOutputs": {
             "type": "json"
+          },
+          "running": {
+            "type": "boolean"
           }
         },
         "events": [
+          "send",
           "stateRefresh",
           "panelOpen",
           "subagentOpen",
@@ -176,6 +180,9 @@
       },
       "AgentTabs": {
         "props": {
+          "title": {
+            "type": "string"
+          },
           "childTabs": {
             "type": "json"
           },

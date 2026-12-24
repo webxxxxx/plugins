@@ -477,6 +477,24 @@ export async function createChatController(context) {
       appendLocalMessage("assistant", `已导出会话：${filename}`);
       return;
     }
+    if (command.name === "compact") {
+      if (running) throw new Error("当前会话正在运行，请先停止或等待完成");
+      running = true;
+      runSeq += 1;
+      error = "";
+      publish();
+      appendLocalMessage("assistant", "", "streaming");
+      try {
+        if (sessionId === "") await refresh();
+        await invoke("chat", { prompt: "/compact" });
+        publish();
+      } catch (cause) {
+        running = false;
+        settleStreaming();
+        throw cause;
+      }
+      return;
+    }
     if (command.name === "rewind") {
       if (running) throw new Error("当前会话正在运行，请先停止或等待完成");
       const turns = messages.reduce(

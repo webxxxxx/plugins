@@ -457,7 +457,7 @@ export function parseLocalCommand(text) {
   const match = /^\/([A-Za-z]+)(?:\s+([\s\S]*))?$/.exec(String(text ?? "").trim());
   if (match === null) return null;
   const name = match[1];
-  if (!["new", "retry", "rewind", "export", "model", "help"].includes(name)) return null;
+  if (!["new", "retry", "rewind", "export", "model", "help", "compact"].includes(name)) return null;
   return { name, arg: (match[2] ?? "").trim() };
 }
 

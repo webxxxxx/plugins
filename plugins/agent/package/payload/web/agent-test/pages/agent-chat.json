@@ -132,6 +132,9 @@
       "title": {
         "path": "/sessionTitle"
       },
+      "running": {
+        "path": "/running"
+      },
       "childTabs": {
         "path": "/childTabs"
       },

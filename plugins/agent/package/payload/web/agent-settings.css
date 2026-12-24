@@ -286,42 +286,14 @@ body {
   border-bottom: 1px solid #e5e7eb;
   background: #ffffff;
 }
-#app .wx-column[data-a2ui-id="main"] > .agent-header .agent-header-title {
-  display: inline-block;
-  flex: 0 1 auto;
-  max-width: 40%;
-  min-width: 0;
-  height: auto;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: #0f1720;
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.35;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
 #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-tabs {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
 }
 #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-header-meta,
 #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-header-workspace {
   display: none;
-}
-#app .wx-column[data-a2ui-id="main"] > .agent-header button {
-  height: 28px;
-  border: 1px solid #d9dfe8;
-  border-radius: 8px;
-  background: #ffffff;
-  color: #4b5563;
-  font-size: 12px;
 }
 #app .agent-context-usage,
 #app .agent-tasks {
@@ -543,20 +515,6 @@ body {
     gap: 6px !important;
     flex-wrap: nowrap;
   }
-  #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-header-refresh { display: none !important; }
-  #app .wx-column[data-a2ui-id="main"] > .agent-header > .agent-header-title {
-    display: block;
-    flex: 1 1 auto;
-    max-width: none;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  #app .wx-column[data-a2ui-id="main"] > .agent-header:has(.agent-tabs) > .agent-header-title {
-    flex: 0 1 auto;
-    max-width: 34%;
-  }
   #app .wx-transcript[data-a2ui-id="transcript"] { flex: 1 1 0; min-height: 0; }
   #app .wx-transcript .wx-transcript-viewport { height: 100% !important; min-height: 0; padding: 12px 28px; }
   #app .agent-mobile-composer-bar {
@@ -608,8 +566,9 @@ body {
 
 /* 会话头部图标：公共面板入口、子会话、后台任务。 */
 .agent-header-icon { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #64748b; cursor: pointer; }
-.agent-header-icon:hover { background: #eef4ff; color: #1d4ed8; }
-.agent-header-count { min-width: 16px; padding: 0 3px; border-radius: 999px; background: #eef2f7; color: #475569; font-size: 10px; line-height: 16px; text-align: center; }
+.agent-header-icon:hover:not(:disabled) { background: #eef4ff; color: #1d4ed8; }
+.agent-header-icon:disabled { opacity: 0.4; cursor: not-allowed; }
+.agent-header-count { min-width: 0; margin-left: 2px; padding: 0; border-radius: 0; background: transparent; color: inherit; font-size: 11px; line-height: 1; text-align: center; }
 .agent-subagent-host { position: relative; display: inline-flex; }
 .agent-header-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 80; display: flex; flex-direction: column; gap: 2px; min-width: 200px; max-width: min(320px, 80vw); max-height: 60vh; overflow: auto; padding: 6px; border: 1px solid #d9dfe8; border-radius: 10px; background: #ffffff; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18); }
 .agent-header-menu button { text-align: left; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 12px; }
@@ -661,12 +620,9 @@ html[data-theme="dark"] #app .agent-session-action:hover { background: #1b2c44; 
 html[data-theme="dark"] #app .agent-session-action.is-on { color: var(--wx-color-primary); }
 html[data-theme="dark"] #app .agent-session-title-input { background: var(--wx-color-surface); border-color: var(--wx-color-border); color: var(--wx-color-text); }
 html[data-theme="dark"] #app .wx-column[data-a2ui-id="main"] > .agent-header { background: var(--wx-color-surface); border-bottom-color: var(--wx-color-border); }
-html[data-theme="dark"] #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-header-title { color: var(--wx-color-text); }
-html[data-theme="dark"] #app .wx-column[data-a2ui-id="main"] > .agent-header button { background: var(--wx-color-surface-2); border-color: var(--wx-color-border); color: var(--wx-color-text); }
-html[data-theme="dark"] #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-tab-list button.is-active { border-color: var(--wx-color-primary); }
 html[data-theme="dark"] #app .agent-header-icon { color: var(--wx-color-muted); }
 html[data-theme="dark"] #app .agent-header-icon:hover { background: #1b2c44; color: var(--wx-color-primary); }
-html[data-theme="dark"] #app .agent-header-count { background: #1b2c44; color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-header-count { background: transparent; color: inherit; }
 html[data-theme="dark"] #app .agent-header-menu { background: var(--wx-color-surface-2); border-color: var(--wx-color-border); color: var(--wx-color-text); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
 html[data-theme="dark"] #app .agent-header-menu button:hover { background: #1b2c44; }
 html[data-theme="dark"] #app .agent-header-menu p { color: var(--wx-color-muted); }

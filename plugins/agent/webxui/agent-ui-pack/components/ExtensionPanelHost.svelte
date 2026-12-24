@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import AgentIcon from "./AgentIcon.svelte";
   import { loadPanelProtocol } from "./panel-protocol.ts";
   import { getTheme } from "./theme.ts";
 
@@ -242,13 +243,22 @@
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
         onload={sendInit}
       ></iframe>
+      <button
+        type="button"
+        class="agent-panel-close"
+        aria-label="关闭面板"
+        title="关闭面板"
+        onclick={() => actions.panelClose?.({})}
+      ><AgentIcon name="close" size={16} /></button>
     </aside>
   </div>
 {/if}
 
 <style>
   .agent-panel-overlay { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: flex-end; background: rgba(15, 23, 42, 0.18); }
-  .agent-panel-drawer { display: flex; flex-direction: column; width: min(640px, 42vw); height: 100%; background: var(--wx-color-surface, #fff); border-left: 1px solid var(--wx-color-border, #e5e7eb); }
+  .agent-panel-drawer { position: relative; display: flex; flex-direction: column; width: min(640px, 42vw); height: 100%; background: var(--wx-color-surface, #fff); border-left: 1px solid var(--wx-color-border, #e5e7eb); }
   iframe { flex: 1; width: 100%; border: 0; }
+  .agent-panel-close { position: absolute; top: 10px; right: 10px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 8px; background: var(--wx-color-surface, #fff); color: var(--wx-color-muted, #64748b); cursor: pointer; }
+  .agent-panel-close:hover { background: var(--wx-color-info-soft, #eef4ff); color: var(--wx-color-primary, #2563eb); }
   @media (max-width: 767px) { .agent-panel-drawer { width: 100vw; } }
 </style>

@@ -1025,6 +1025,39 @@ test("斜杠命令本地执行：help/export/rewind/retry/new/model 与 skill �
   await controller.dispose();
 });
 
+test("压缩上下文：/compact 隐藏发送 chat 且不插入用户消息", async () => {
+  const effects = createEffects(initialState, {
+    chat: (input) => ({ ok: true, accepted: true, prompt: input.prompt }),
+  });
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  const userMessagesBefore = viewModel.values.messages.filter(
+    (message) => message.role === "user",
+  ).length;
+  const result = await controller.handle("send", { text: "/compact" });
+  assert.equal(result.accepted, true);
+  assert.equal(
+    effects.calls.some(
+      (call) => call.capability === "chat" && call.input.prompt === "/compact",
+    ),
+    true,
+  );
+  assert.equal(viewModel.values.running, true);
+  assert.equal(
+    viewModel.values.messages.filter((message) => message.role === "user").length,
+    userMessagesBefore,
+    "压缩上下文不应插入可见的用户消息",
+  );
+  await controller.dispose();
+});
+
 test("历史轮次分页：state 的 last-20 轮之外自动补拉", async () => {
   const state = {
     ...initialState,

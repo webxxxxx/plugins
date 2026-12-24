@@ -50,7 +50,7 @@
       aria-expanded={open}
       onclick={() => (open = !open)}
     >
-      <AgentIcon name="taskList" size={18} />
+      <AgentIcon name="layers" size={18} />
       <span class="agent-header-count">{total}</span>
     </button>
   {:else}
