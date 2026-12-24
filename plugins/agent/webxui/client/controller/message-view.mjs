@@ -21,7 +21,33 @@ export function errorMessage(cause) {
   return cause.message;
 }
 
-function messageParts(message) {
+function toolResultText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part !== null && typeof part === "object") {
+          const value = part.text ?? part.content ?? "";
+          return typeof value === "string" ? value : textOf(value);
+        }
+        return textOf(part);
+      })
+      .filter((text) => text !== "")
+      .join("\n");
+  }
+  if (content === null || content === undefined) return "";
+  if (typeof content === "object") {
+    try {
+      return JSON.stringify(content);
+    } catch {
+      return textOf(content);
+    }
+  }
+  return String(content);
+}
+
+function messageParts(message, toolOutputs = new Map()) {
   if (message === null || typeof message !== "object") {
     return { content: textOf(message), reasoning: "", toolCalls: [], producedFiles: [] };
   }
@@ -39,13 +65,16 @@ function messageParts(message) {
         if (call === null || typeof call !== "object") return [];
         const name = textOf(call.name);
         if (name === "" || name === "suggest_next_steps") return [];
+        const id = textOf(call.id);
         return [
           {
+            id,
             name,
             arguments:
               typeof call.arguments === "string"
                 ? call.arguments
                 : JSON.stringify(call.arguments ?? {}),
+            output: id === "" ? "" : toolOutputs.get(id) ?? "",
           },
         ];
       })
@@ -196,7 +225,11 @@ function processView(reasoning, toolCalls) {
     const name = call.name ?? "";
     const category = PROCESS_CATEGORY_BY_TOOL[name] ?? name;
     categories.set(category, (categories.get(category) ?? 0) + 1);
-    steps.push({ label: processStepLabel(name, args), arguments: call.arguments });
+    steps.push({
+      label: processStepLabel(name, args),
+      arguments: call.arguments,
+      output: call.output ?? "",
+    });
   }
   if (reasoning.trim() === "" && steps.length === 0) return undefined;
   const summary =
@@ -224,6 +257,15 @@ export function toTranscriptMessages(
   if (!Array.isArray(messages)) return [];
   const base = Number.isFinite(offset) ? Number(offset) : 0;
   let turn = Number.isFinite(Number(userTurnsBefore)) ? Number(userTurnsBefore) : 0;
+  const toolOutputs = new Map();
+  for (const item of messages) {
+    if (item === null || typeof item !== "object" || textOf(item.role) !== "tool") continue;
+    const id = textOf(item.tool_call_id);
+    if (id === "") continue;
+    const output = toolResultText(item.content);
+    const previous = toolOutputs.get(id);
+    toolOutputs.set(id, previous === undefined ? output : `${previous}\n${output}`);
+  }
   const out = [];
   const pending = { reasoning: [], toolCalls: [], producedFiles: [], sourceIndex: 0 };
 
@@ -284,7 +326,7 @@ export function toTranscriptMessages(
     // 工具结果消息不进入对话正文；它们的内容由工具调用步骤在“思考过程”里保留。
     if (role === "tool") continue;
     const id = `${textOf(record.id) || `message-${base + index}`}`;
-    const parts = messageParts(record);
+    const parts = messageParts(record, toolOutputs);
     if (role === "user") {
       pushProcessOnly();
       turn += 1;

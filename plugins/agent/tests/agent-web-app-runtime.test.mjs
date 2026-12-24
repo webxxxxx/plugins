@@ -304,6 +304,15 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     assert.equal(bubbleStyle.border, 'rgb(214, 228, 255)');
     assert.equal(bubbleStyle.maxWidth, '78%');
     assert.notEqual(bubbleStyle.marginLeft, '0px');
+    const process = page.locator('.wx-process').first();
+    await process.waitFor();
+    await process.locator('.wx-process-summary').click();
+    const processStep = process.locator('.wx-process-step').first();
+    await processStep.locator('summary').click();
+    const processText = await processStep.innerText();
+    assert.match(processText, /输入/, '思考过程应显示工具输入');
+    assert.match(processText, /输出/, '思考过程应显示工具输出');
+    assert.match(processText, /\{"ok":true\}/, '思考过程应显示工具结果');
     assert.ok((await page.locator('textarea').count()) > 0, 'Composer 未渲染');
     assert.match(await page.locator('.agent-sidebar').innerText(), /proj/);
     const suggestion = page.locator('.agent-suggestion-pill').first();

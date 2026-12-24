@@ -81,7 +81,6 @@ const ready = (async () => {
     });
     setExtensionBridge(extensionBridge);
     extensionBridge.updateContext({ theme: getTheme(), locale });
-    extensionBridge.subscribe(() => scheduleQuestionRefresh());
     (globalThis as Record<string, unknown>)["__agentExtensionBridgeReady"] = extensionBridge.start();
 
     let mounted = false;
@@ -89,126 +88,12 @@ const ready = (async () => {
     const pending = new Map<string, unknown>();
     const pendingActions: { name: string; context?: Record<string, unknown>; componentId?: string }[] = [];
     let firstProjectPath = "";
-    let latestMessages: Record<string, unknown>[] = [];
     let currentSessions: Record<string, unknown>[] = [];
     let currentSessionTitle = "";
     let activeSessionId = "";
     let currentWorkspace = "";
     let currentDraft = "";
     let suggestionsEnabled = true;
-    let currentQuestion: {
-      readonly query: {
-        readonly sessionId: string;
-        readonly kind: string;
-        readonly interactionId: string;
-        readonly sourceMessageIndex: number;
-      };
-      readonly multiple: boolean;
-      readonly optionIds: readonly string[];
-      readonly messageId: string;
-    } | null = null;
-    let questionKey = "";
-    let questionRefreshQueued = false;
-    function scheduleQuestionRefresh(): void {
-      if (questionRefreshQueued) return;
-      questionRefreshQueued = true;
-      queueMicrotask(() => {
-        questionRefreshQueued = false;
-        refreshQuestion();
-      });
-    }
-    function refreshQuestion(): void {
-      try {
-        const interactionSystem = extensionBridge.interactions as {
-          parseMessageDefinitions(content: string): { kind: string; definition: Record<string, unknown> }[];
-          store: {
-            isAnswered(query: Record<string, unknown>): boolean;
-            selectionFor(query: Record<string, unknown>): string[];
-          };
-        };
-        let chosen: {
-          query: { sessionId: string; kind: string; interactionId: string; sourceMessageIndex: number };
-          multiple: boolean;
-          optionIds: string[];
-          definition: Record<string, unknown>;
-          messageId: string;
-        } | null = null;
-        for (let index = 0; index < latestMessages.length && chosen === null; index += 1) {
-          const message = latestMessages[index];
-          if (
-            message === null ||
-            typeof message !== "object" ||
-            message["role"] !== "assistant" ||
-            typeof message["content"] !== "string"
-          ) {
-            continue;
-          }
-          const definitions = interactionSystem.parseMessageDefinitions(message["content"]);
-          for (const item of definitions) {
-            if (item.kind !== "question") continue;
-            const definition = (item.definition ?? {}) as Record<string, unknown>;
-            const interactionId = String(definition["id"] ?? "");
-            if (interactionId === "") continue;
-            const query = {
-              sessionId: activeSessionId,
-              kind: "question",
-              interactionId,
-              sourceMessageIndex: index,
-            };
-            if (interactionSystem.store.isAnswered(query)) continue;
-            const options = Array.isArray(definition["options"]) ? definition["options"] : [];
-            chosen = {
-              query,
-              multiple: definition["multiple"] === true,
-              optionIds: options.map((option) =>
-                typeof option === "object" && option !== null
-                  ? String((option as { id?: unknown }).id ?? "")
-                  : "",
-              ).filter((id) => id !== ""),
-              definition,
-              messageId: `message-${index}`,
-            };
-            break;
-          }
-        }
-        currentQuestion = chosen;
-        const selected = chosen === null ? [] : interactionSystem.store.selectionFor(chosen.query);
-        const nextKey =
-          chosen === null
-            ? `none:${activeSessionId}`
-            : `${activeSessionId}:${chosen.query.sourceMessageIndex}:${chosen.query.interactionId}:${selected.join(",")}`;
-        if (nextKey === questionKey) return;
-        questionKey = nextKey;
-        viewModel.set(
-          "/currentQuestion",
-          chosen === null ? null : { ...chosen.definition, kind: "question" },
-        );
-        viewModel.set("/questionSelected", selected);
-        viewModel.set("/questionMessageId", chosen?.messageId ?? "");
-        viewModel.set("/hasQuestion", chosen !== null);
-      } catch (error) {
-        console.warn("Agent 互动题目解析失败", error);
-      }
-    }
-    function applyQuestionSelection(context: Record<string, unknown>): void {
-      if (currentQuestion === null) return;
-      const interactionSystem = extensionBridge.interactions as {
-        store: {
-          selectionFor(query: Record<string, unknown>): string[];
-          toggle(query: Record<string, unknown>, optionId: string, multiple: boolean): string[];
-        };
-      };
-      const desired = new Set(
-        Array.isArray(context["selected"]) ? context["selected"].map(String) : [],
-      );
-      const existing = new Set(interactionSystem.store.selectionFor(currentQuestion.query));
-      for (const optionId of currentQuestion.optionIds) {
-        if (existing.has(optionId) !== desired.has(optionId)) {
-          interactionSystem.store.toggle(currentQuestion.query, optionId, currentQuestion.multiple);
-        }
-      }
-      scheduleQuestionRefresh();
-    }
     const applyData = (path: string, value: unknown): void => {
       window.dispatchEvent(
         new CustomEvent(EVENT_SET_DATA, {
@@ -218,10 +103,7 @@ const ready = (async () => {
     };
     const viewModel = {
       set(path: string, value: unknown): void {
-        if (path === "/messages") {
-          latestMessages = Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
-          scheduleQuestionRefresh();
-        } else if (path === "/settings") {
+        if (path === "/settings") {
           const preferences =
             value !== null && typeof value === "object"
               ? (value as Record<string, unknown>)["preferences"]
@@ -243,7 +125,6 @@ const ready = (async () => {
           activeSessionId = typeof value === "string" ? value : "";
           extensionBridge.updateContext({ sessionId: activeSessionId });
           updateSessionTitle();
-          scheduleQuestionRefresh();
         }
         if (mounted) applyData(path, value);
         else pending.set(path, value);
@@ -357,30 +238,6 @@ const ready = (async () => {
       if (componentId === "suggestions") {
         if (name === "select" && typeof context["prompt"] === "string" && context["prompt"] !== "") {
           void runAction("change", { text: context["prompt"] });
-        }
-        return;
-      }
-      if (componentId === "questionInline") {
-        if (name === "submit") void runAction("send", { text: "", attachments: [] });
-        return;
-      }
-      if (componentId === "question") {
-        if (name === "change") {
-          applyQuestionSelection(context);
-          return;
-        }
-        if (name === "submit") {
-          applyQuestionSelection(context);
-          void runAction("send", { text: "", attachments: [] });
-          return;
-        }
-        if (name === "cancel") {
-          if (currentQuestion !== null) {
-            (extensionBridge.interactions as { store: { clearSelection(query: Record<string, unknown>): void } })
-              .store.clearSelection(currentQuestion.query);
-          }
-          scheduleQuestionRefresh();
-          return;
         }
         return;
       }
