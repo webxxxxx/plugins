@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { floatingMenu } from "./floating-menu.ts";
+
   type RecordMap = Record<string, unknown>;
 
   let {
@@ -33,6 +35,8 @@
     full_access: "完全权限",
   };
   let open = $state<"" | "model" | "effort" | "preset" | "mode">("");
+  let toolbar = $state<HTMLElement>();
+  let trigger = $state<HTMLElement | null>(null);
   let lastMenuSeq = 0;
   const providers = $derived(
     Array.isArray(modelCatalog?.providers) ? (modelCatalog.providers as RecordMap[]) : [],
@@ -105,6 +109,7 @@
       open = "";
       return;
     }
+    trigger = toolbar?.querySelector<HTMLElement>(`[data-menu="${next}"]`) ?? null;
     open = next;
     if (next !== "mode") actions.optionsLoad?.({});
   }
@@ -150,6 +155,7 @@
     const name = String(menu?.name ?? "");
     if (name !== "model" && name !== "effort" && name !== "preset" && name !== "mode") return;
     if (running || disabled) return;
+    trigger = toolbar?.querySelector<HTMLElement>(`[data-menu="${name}"]`) ?? null;
     open = name;
     if (name !== "mode") actions.optionsLoad?.({});
   });
@@ -161,7 +167,7 @@
   </svg>
 {/snippet}
 
-<div class="agent-composer-toolbar" role="toolbar" aria-label="输入工具栏">
+<div class="agent-composer-toolbar" role="toolbar" aria-label="输入工具栏" bind:this={toolbar}>
   <button
     type="button"
     class="agent-toolbar-at"
@@ -174,6 +180,7 @@
     type="button"
     aria-label="Agent 预设"
     aria-expanded={open === "preset"}
+    data-menu="preset"
     disabled={running || disabled}
     onclick={() => toggle("preset")}
   >{@render glyph("sparkles")}<span>{currentPresetName}</span>{@render glyph("chevronDown")}</button>
@@ -181,6 +188,7 @@
     type="button"
     aria-label="Agent 模式"
     aria-expanded={open === "mode"}
+    data-menu="mode"
     disabled={disabled}
     onclick={() => toggle("mode")}
   >{@render glyph(modeIcon)}<span>{modeLabels[agentMode] ?? agentMode}</span>{@render glyph("chevronDown")}</button>
@@ -188,6 +196,7 @@
     type="button"
     aria-label="本会话模型"
     aria-expanded={open === "model"}
+    data-menu="model"
     disabled={running || disabled}
     onclick={() => toggle("model")}
   ><span>{currentModel || "模型"}{currentProviderLabel === "" ? "" : ` · ${currentProviderLabel}`}</span>{@render glyph("chevronDown")}</button>
@@ -195,12 +204,13 @@
     type="button"
     aria-label="本会话推理等级"
     aria-expanded={open === "effort"}
+    data-menu="effort"
     disabled={running || disabled}
     onclick={() => toggle("effort")}
   ><span>{currentEffort || "默认"}</span>{@render glyph("chevronDown")}</button>
 
   {#if open === "model"}
-    <div class="agent-toolbar-menu" role="menu" aria-label="本会话模型选项">
+    <div class="agent-toolbar-menu" role="menu" aria-label="本会话模型选项" use:floatingMenu={{ anchor: trigger, side: "above", align: "start", onDismiss: () => (open = "") }}>
       {#each providers as provider (String(provider.id ?? ""))}
         {@const providerId = String(provider.id ?? "")}
         {#each Array.isArray(provider.models) ? (provider.models as RecordMap[]) : [] as model (String(model.id ?? ""))}
@@ -218,7 +228,7 @@
       {/if}
     </div>
   {:else if open === "effort"}
-    <div class="agent-toolbar-menu" role="menu" aria-label="本会话推理等级选项">
+    <div class="agent-toolbar-menu" role="menu" aria-label="本会话推理等级选项" use:floatingMenu={{ anchor: trigger, side: "above", align: "start", onDismiss: () => (open = "") }}>
       <button
         type="button"
         role="menuitemradio"
@@ -235,7 +245,7 @@
       {/each}
     </div>
   {:else if open === "preset"}
-    <div class="agent-toolbar-menu" role="menu" aria-label="Agent 预设选项">
+    <div class="agent-toolbar-menu" role="menu" aria-label="Agent 预设选项" use:floatingMenu={{ anchor: trigger, side: "above", align: "start", onDismiss: () => (open = "") }}>
       {#each presetList as preset (String(preset.id ?? ""))}
         {@const id = String(preset.id ?? "")}
         <button
@@ -250,7 +260,7 @@
       {/if}
     </div>
   {:else if open === "mode"}
-    <div class="agent-toolbar-menu" role="menu" aria-label="Agent 模式选项">
+    <div class="agent-toolbar-menu" role="menu" aria-label="Agent 模式选项" use:floatingMenu={{ anchor: trigger, side: "above", align: "start", onDismiss: () => (open = "") }}>
       {#each Object.entries(modeLabels) as [value, label] (value)}
         <button
           type="button"
@@ -271,7 +281,7 @@
   .agent-composer-toolbar > button:disabled { opacity: 0.45; cursor: not-allowed; }
   .agent-toolbar-at { padding: 2px 7px !important; font-size: 15px !important; }
   .agent-toolbar-icon { width: 14px; height: 14px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .agent-toolbar-menu { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 30; display: flex; flex-direction: column; gap: 2px; width: max-content; min-width: 190px; max-width: min(320px, calc(100vw - 64px)); max-height: 280px; overflow: auto; padding: 4px; border: 1px solid #dbe1ea; border-radius: 10px; background: #ffffff; color: #1f2937; box-shadow: 0 10px 28px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .08); }
+  .agent-toolbar-menu { position: fixed; z-index: 115; display: flex; flex-direction: column; gap: 2px; width: max-content; min-width: 190px; max-width: min(320px, calc(100vw - 64px)); max-height: 280px; overflow: auto; padding: 4px; border: 1px solid #dbe1ea; border-radius: 10px; background: #ffffff; color: #1f2937; box-shadow: 0 10px 28px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .08); }
   .agent-toolbar-menu button { text-align: left; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: inherit; cursor: pointer; font-size: 13px; }
   .agent-toolbar-menu button:hover { background: #f1f5f9; }
   .agent-toolbar-menu button[aria-checked="true"] { background: #eef4ff; color: #1d4ed8; font-weight: 600; }

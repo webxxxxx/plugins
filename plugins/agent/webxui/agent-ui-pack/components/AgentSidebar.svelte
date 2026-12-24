@@ -57,11 +57,7 @@
           .includes(keyword);
       })
       .slice()
-      .sort(
-        (left, right) =>
-          Number(right.pinned === true) - Number(left.pinned === true) ||
-          Number(right.active === true) - Number(left.active === true),
-      );
+      .sort((left, right) => Number(right.pinned === true) - Number(left.pinned === true));
   });
   const groups = $derived.by(() => {
     const keyword = query.trim().toLowerCase();

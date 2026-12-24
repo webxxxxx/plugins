@@ -102,7 +102,10 @@ const initialState = {
   ],
   messages_offset: 2,
   messages_total: 2,
-  sessions: [{ id: 's1', title: '会话一' }],
+  sessions: [
+    { id: 's2', title: '会话二', last_user_at: Date.now() - 60_000, active: false },
+    { id: 's1', title: '会话一', last_user_at: Date.now() - 120_000, active: true },
+  ],
   projects: [{ name: 'proj' }],
   pending_approvals: [],
 };
@@ -132,6 +135,14 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
         const message = JSON.parse(raw);
         const name = message?.params?.name;
         calls.push({ name, input: message?.params?.arguments });
+        if (name === 'session_switch') {
+          const target = String(message?.params?.arguments?.session_id ?? '');
+          initialState.session_id = target;
+          initialState.sessions = initialState.sessions.map((session) => ({
+            ...session,
+            active: session.id === target,
+          }));
+        }
         const result =
           name === 'chat'
             ? { ok: true, session_id: 's1', accepted: true }
@@ -187,7 +198,26 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
                       }
                   : name === 'preferences_get'
                     ? { suggestionsEnabled: true }
-                    : null;
+                    : name === 'provider_catalog'
+                      ? {
+                          default_provider: 'deepseek',
+                          providers: [
+                            {
+                              id: 'deepseek',
+                              name: 'DeepSeek',
+                              models: [
+                                {
+                                  id: 'deepseek-flash',
+                                  name: 'deepseek-flash',
+                                  effort_levels: ['low', 'high'],
+                                },
+                              ],
+                            },
+                          ],
+                        }
+                      : name === 'presets_list'
+                        ? { active: 'standard', presets: [{ id: 'standard', name: 'Standard' }] }
+                        : null;
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -338,6 +368,62 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     assert.ok((await refreshIcon.locator('svg').count()) > 0, '顶部刷新图标应渲染 SVG');
     assert.ok((await page.locator('textarea').count()) > 0, 'Composer 未渲染');
     assert.match(await page.locator('.agent-sidebar').innerText(), /proj/);
+
+    const sessionRowOne = page.locator('.agent-session-row').filter({ hasText: '会话一' }).first();
+    await sessionRowOne.waitFor();
+    assert.deepEqual(
+      await sessionRowOne.locator('.agent-session-action').evaluateAll((items) =>
+        items.map((item) => item.getAttribute('aria-label')),
+      ),
+      ['重命名 会话一', '归档 会话一', '删除 会话一', '更多操作 会话一'],
+      '会话标题行应只显示重命名/归档/删除/更多操作',
+    );
+    assert.match(await sessionRowOne.innerText(), /\d{2}:\d{2}/, '会话行应显示时间');
+    await sessionRowOne.locator('button[aria-haspopup="menu"]').click();
+    const sessionMenu = page.locator('.agent-session-menu');
+    await sessionMenu.waitFor();
+    assert.match(await sessionMenu.innerText(), /置顶会话/);
+    assert.match(await sessionMenu.innerText(), /分支会话/);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.agent-session-menu'));
+
+    const sessionOrderBefore = await page.locator('.agent-session-open').allInnerTexts();
+    await page.locator('.agent-session-open').filter({ hasText: '会话二' }).click();
+    await page.waitForFunction(() =>
+      document.querySelector('.agent-session-row.is-active .agent-session-open')?.textContent?.includes('会话二'),
+    );
+    const sessionOrderAfter = await page.locator('.agent-session-open').allInnerTexts();
+    assert.deepEqual(sessionOrderAfter, sessionOrderBefore, '打开会话不应改变会话顺序');
+    await page.locator('.agent-session-open').filter({ hasText: '会话一' }).click();
+    await page.waitForFunction(() =>
+      document.querySelector('.agent-session-row.is-active .agent-session-open')?.textContent?.includes('会话一'),
+    );
+
+    const modelButton = page.locator('.agent-composer-toolbar button[aria-label="本会话模型"]');
+    await modelButton.click();
+    await page.locator('.agent-toolbar-menu button[role="menuitemradio"]').first().waitFor();
+    await page.waitForTimeout(150);
+    const modelPopup = await page.evaluate(() => {
+      const trigger = document.querySelector('.agent-composer-toolbar button[aria-label="本会话模型"]');
+      const menu = document.querySelector('.agent-toolbar-menu');
+      if (!trigger || !menu) return null;
+      const anchorRect = trigger.getBoundingClientRect();
+      const menuRect = menu.getBoundingClientRect();
+      return {
+        position: getComputedStyle(menu).position,
+        anchorLeft: anchorRect.left,
+        menuLeft: menuRect.left,
+      };
+    });
+    assert.ok(modelPopup, '模型菜单未打开');
+    assert.equal(modelPopup.position, 'fixed', '模型菜单应使用视口定位');
+    assert.ok(
+      Math.abs(modelPopup.menuLeft - modelPopup.anchorLeft) <= 2,
+      `模型菜单应锚定到触发按钮，而不是工具栏左侧：${JSON.stringify(modelPopup)}`,
+    );
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.agent-toolbar-menu'));
+
     const suggestion = page.locator('.agent-suggestion-pill').first();
     await suggestion.waitFor();
     await suggestion.click();
