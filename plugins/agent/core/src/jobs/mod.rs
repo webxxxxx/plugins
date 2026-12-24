@@ -1,20 +1,33 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Command;
+use serde_json::Value;
 use tokio::task::AbortHandle;
 
+use crate::cancel::CancelToken;
 use crate::ids::SessionId;
 use crate::tools::exec::kill_process_tree;
 
+mod call;
+mod process;
+mod remote;
+mod support;
+
+pub use call::{CallJobResult, PreparedCall};
+pub use remote::{RemoteJobBackend, RemoteJobStatus};
+pub(crate) use support::{background_running_payload, format_call_value};
+use process::*;
+use remote::RemoteContext;
+use support::*;
+
 const DEFAULT_MAX_JOBS: usize = 32;
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
+const REMOTE_WAIT_SLICE_MS: u64 = 10_000;
+const REMOTE_ERROR_LIMIT: u32 = 5;
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -40,12 +53,34 @@ impl JobStatus {
             JobStatus::Interrupted => "interrupted",
         }
     }
+
+    fn is_terminal(self) -> bool {
+        matches!(self, JobStatus::Settled | JobStatus::Interrupted)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobKind {
+    Process,
+    Call,
+}
+
+impl JobKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            JobKind::Process => "process",
+            JobKind::Call => "call",
+        }
+    }
 }
 
 struct JobState {
     status: JobStatus,
     finished_at_ms: Option<u64>,
     exit_code: Option<i32>,
+    is_error: bool,
+    error_class: Option<String>,
+    failure: Option<Value>,
 }
 
 struct OutputBuffer {
@@ -63,6 +98,10 @@ struct JobEntry {
     cwd: PathBuf,
     started_at_ms: u64,
     max_output_bytes: usize,
+    kind: JobKind,
+    tool: Option<String>,
+    remote: bool,
+    call_cancel: Option<CancelToken>,
     state: Mutex<JobState>,
     output: Mutex<OutputBuffer>,
     pid: AtomicU64,
@@ -73,14 +112,18 @@ impl JobEntry {
     fn snapshot(&self, include_output: bool) -> JobSnapshot {
         let state = self.state.lock().expect("job state lock poisoned");
         let output = self.output.lock().expect("job output lock poisoned");
+        let settled = state.status.is_terminal();
         let output_text = if include_output {
-            Some(format_job_output(
-                &output.stdout,
-                &output.stderr,
-                matches!(state.status, JobStatus::Settled | JobStatus::Interrupted),
-                output.truncated,
-                state.exit_code,
-            ))
+            Some(match self.kind {
+                JobKind::Process => format_job_output(
+                    &output.stdout,
+                    &output.stderr,
+                    settled,
+                    output.truncated,
+                    state.exit_code,
+                ),
+                JobKind::Call => format_call_output(&output.stdout, output.truncated),
+            })
         } else {
             None
         };
@@ -97,6 +140,12 @@ impl JobEntry {
             stdout_truncated: output.truncated,
             stderr_truncated: output.truncated,
             output: output_text,
+            kind: self.kind.as_str().to_string(),
+            tool: self.tool.clone(),
+            remote: self.remote,
+            is_error: state.is_error,
+            error_class: state.error_class.clone(),
+            failure: state.failure.clone(),
         }
     }
 
@@ -116,6 +165,9 @@ impl Drop for JobEntry {
         if pid != 0 {
             kill_process_tree(pid);
         }
+        if let Some(cancel) = &self.call_cancel {
+            cancel.cancel();
+        }
         if let Ok(mut abort) = self.abort.lock() {
             if let Some(handle) = abort.take() {
                 handle.abort();
@@ -125,6 +177,9 @@ impl Drop for JobEntry {
 }
 
 /// 后台任务快照；`output` 仅在读取输出或指定包含输出时返回。
+///
+/// `kind` 区分进程任务（`process`）与工具调用作业（`call`）；调用作业没有
+/// `command`，用 `tool` 标识来源，并保留 `is_error` / `error_class` / `failure`。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct JobSnapshot {
     pub id: String,
@@ -140,6 +195,22 @@ pub struct JobSnapshot {
     pub stdout_truncated: bool,
     pub stderr_truncated: bool,
     pub output: Option<String>,
+    #[serde(default = "default_job_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub tool: Option<String>,
+    #[serde(default)]
+    pub remote: bool,
+    #[serde(default)]
+    pub is_error: bool,
+    #[serde(default)]
+    pub error_class: Option<String>,
+    #[serde(default)]
+    pub failure: Option<Value>,
+}
+
+fn default_job_kind() -> String {
+    "process".to_string()
 }
 
 struct JobInner {
@@ -149,6 +220,8 @@ struct JobInner {
     max_output_bytes: usize,
     persist_dir: Option<PathBuf>,
     settled_tx: tokio::sync::broadcast::Sender<JobSnapshot>,
+    remote: Mutex<Option<RemoteContext>>,
+    watching: Mutex<HashSet<String>>,
 }
 
 impl Drop for JobInner {
@@ -164,12 +237,16 @@ impl Drop for JobInner {
                     handle.abort();
                 }
             }
+            if let Some(cancel) = &job.call_cancel {
+                cancel.cancel();
+            }
             job.settle(None);
         }
     }
 }
 
-/// 进程内后台任务管理器：启动命令并保留状态、退出码与有界输出。
+/// 进程内后台任务管理器：管理后台命令与长时间工具调用作业，
+/// 保留状态、退出码/结果、有界输出，并可按会话隔离、持久化与取消。
 #[derive(Clone)]
 pub struct JobManager {
     inner: Arc<JobInner>,
@@ -198,11 +275,14 @@ impl JobManager {
                 max_output_bytes: max_output_bytes.max(1),
                 persist_dir: None,
                 settled_tx,
+                remote: Mutex::new(None),
+                watching: Mutex::new(HashSet::new()),
             }),
         }
     }
 
-    /// 创建带持久化目录的管理器；加载已有任务快照，运行中任务标记为 interrupted。
+    /// 创建带持久化目录的管理器；加载已有任务快照，进程任务运行中标记为
+    /// interrupted，宿主调用作业保留 running 供挂接后端后重新接上。
     pub fn with_persistence(dir: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&dir);
         let (settled_tx, _) = tokio::sync::broadcast::channel(64);
@@ -232,6 +312,8 @@ impl JobManager {
                 max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
                 persist_dir: Some(dir),
                 settled_tx,
+                remote: Mutex::new(None),
+                watching: Mutex::new(HashSet::new()),
             }),
         }
     }
@@ -239,91 +321,6 @@ impl JobManager {
     /// 订阅任务结束通知。
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<JobSnapshot> {
         self.inner.settled_tx.subscribe()
-    }
-
-    /// 启动一个后台命令；工作目录必须已经由调用方解析并校验。
-    pub async fn start(
-        &self,
-        session_id: Option<SessionId>,
-        workspace: PathBuf,
-        cwd: PathBuf,
-        argv: Vec<String>,
-    ) -> Result<JobSnapshot, String> {
-        if argv.is_empty() || argv[0].trim().is_empty() {
-            return Err("argv 不能为空".to_string());
-        }
-        self.cleanup_for_capacity()?;
-        let mut command = Command::new(&argv[0]);
-        command
-            .args(&argv[1..])
-            .current_dir(&cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        command.process_group(0);
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("无法启动后台命令：{error}"))?;
-        let pid = child.id().unwrap_or(0);
-        let started_at_ms = now_ms();
-        let counter = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        let id = format!("job-{started_at_ms}-{counter}");
-        let entry = Arc::new(JobEntry {
-            id: id.clone(),
-            session_id,
-            command: argv,
-            workspace,
-            cwd,
-            started_at_ms,
-            max_output_bytes: self.inner.max_output_bytes,
-            state: Mutex::new(JobState {
-                status: JobStatus::Running,
-                finished_at_ms: None,
-                exit_code: None,
-            }),
-            output: Mutex::new(OutputBuffer {
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-                total: 0,
-                truncated: false,
-            }),
-            pid: AtomicU64::new(u64::from(pid)),
-            abort: Mutex::new(None),
-        });
-        {
-            let mut jobs = self.inner.jobs.lock().expect("job map lock poisoned");
-            jobs.insert(id, Arc::clone(&entry));
-        }
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let stdout_task = tokio::spawn(pump_stream(stdout, Arc::clone(&entry), false));
-        let stderr_task = tokio::spawn(pump_stream(stderr, Arc::clone(&entry), true));
-        let watcher_entry = Arc::clone(&entry);
-        let inner = Arc::downgrade(&self.inner);
-        let watcher = tokio::spawn(async move {
-            let status = child.wait().await;
-            let readers = async {
-                let _ = stdout_task.await;
-                let _ = stderr_task.await;
-            };
-            let _ = tokio::time::timeout(Duration::from_millis(500), readers).await;
-            watcher_entry.pid.store(0, Ordering::Relaxed);
-            watcher_entry.settle(status.ok().and_then(|status| status.code()));
-            let Some(inner) = inner.upgrade() else {
-                return;
-            };
-            let snapshot = watcher_entry.snapshot(true);
-            persist_snapshot(&inner, &snapshot);
-            let _ = inner.settled_tx.send(snapshot);
-        });
-        if let Ok(mut abort) = entry.abort.lock() {
-            *abort = Some(watcher.abort_handle());
-        }
-        let snapshot = entry.snapshot(true);
-        persist_snapshot(&self.inner, &snapshot);
-        Ok(entry.snapshot(false))
     }
 
     /// 列出任务（按开始时间倒序，不含输出正文）；`session_id` 为 None 时返回全部。
@@ -361,7 +358,38 @@ impl JobManager {
         self.output_for(None, id)
     }
 
-    /// 停止任务；按会话过滤，已结束的任务原样返回状态。
+    /// 等待任务到达终态或等待窗口结束；返回窗口结束时的快照（仍可为 running）。
+    pub async fn wait_for(
+        &self,
+        session_id: Option<SessionId>,
+        id: &str,
+        wait_ms: u64,
+    ) -> Option<JobSnapshot> {
+        let mut receiver = self.subscribe();
+        let snapshot = self.output_for(session_id, id)?;
+        if snapshot.status != "running" && snapshot.status != "stopping" || wait_ms == 0 {
+            return Some(snapshot);
+        }
+        let deadline = Instant::now() + Duration::from_millis(wait_ms);
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return self.output_for(session_id, id);
+            }
+            match tokio::time::timeout(remaining, receiver.recv()).await {
+                Ok(Ok(job)) if job.id == id => {
+                    if job.status != "running" && job.status != "stopping" {
+                        return self.output_for(session_id, id);
+                    }
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                _ => return self.output_for(session_id, id),
+            }
+        }
+    }
+
+    /// 停止任务或取消调用作业；按会话过滤，已结束的任务原样返回状态。
     pub fn kill_for(
         &self,
         session_id: Option<SessionId>,
@@ -370,15 +398,22 @@ impl JobManager {
         let Some(entry) = self.entry_for(id, session_id) else {
             return Ok(None);
         };
-        let (status, pid) = {
+        let (_, pid) = {
             let mut state = entry.state.lock().expect("job state lock poisoned");
-            if matches!(state.status, JobStatus::Settled | JobStatus::Interrupted) {
+            if state.status.is_terminal() {
                 return Ok(Some(entry.snapshot(false)));
             }
             state.status = JobStatus::Stopping;
             (state.status, entry.pid.load(Ordering::Relaxed) as u32)
         };
-        let _ = status;
+        if entry.remote {
+            self.request_remote_cancel(id);
+            return Ok(Some(entry.snapshot(false)));
+        }
+        if let Some(cancel) = &entry.call_cancel {
+            cancel.cancel();
+            return Ok(Some(entry.snapshot(false)));
+        }
         if pid != 0 {
             kill_process_tree(pid);
         }
@@ -400,7 +435,7 @@ impl JobManager {
             return Ok(false);
         }
         let status = entry.state.lock().expect("job state lock poisoned").status;
-        if !matches!(status, JobStatus::Settled | JobStatus::Interrupted) {
+        if !status.is_terminal() {
             return Err("任务仍在运行，需先停止或等待结束".to_string());
         }
         jobs.remove(id);
@@ -413,7 +448,11 @@ impl JobManager {
         self.remove_for(None, id)
     }
 
-    fn cleanup_for_capacity(&self) -> Result<(), String> {
+    pub(super) fn cleanup_for_capacity(&self) -> Result<(), String> {
+        self.cleanup_capacity_inner()
+    }
+
+    fn cleanup_capacity_inner(&self) -> Result<(), String> {
         let mut jobs = self.inner.jobs.lock().expect("job map lock poisoned");
         if jobs.len() < self.inner.max_jobs {
             return Ok(());
@@ -421,10 +460,12 @@ impl JobManager {
         let mut settled: Vec<(String, u64)> = jobs
             .iter()
             .filter(|(_, entry)| {
-                matches!(
-                    entry.state.lock().expect("job state lock poisoned").status,
-                    JobStatus::Settled | JobStatus::Interrupted
-                )
+                entry
+                    .state
+                    .lock()
+                    .expect("job state lock poisoned")
+                    .status
+                    .is_terminal()
             })
             .map(|(id, entry)| (id.clone(), entry.started_at_ms))
             .collect();
@@ -442,131 +483,3 @@ impl JobManager {
         Ok(())
     }
 }
-
-fn persist_snapshot(inner: &JobInner, snapshot: &JobSnapshot) {
-    let Some(dir) = &inner.persist_dir else {
-        return;
-    };
-    if let Err(error) = std::fs::create_dir_all(dir) {
-        eprintln!("持久化后台任务失败：{error}");
-        return;
-    }
-    let path = dir.join(format!("{}.json", snapshot.id));
-    match serde_json::to_string_pretty(snapshot) {
-        Ok(text) => {
-            if let Err(error) = std::fs::write(&path, text) {
-                eprintln!("写入后台任务快照失败：{error}");
-            }
-        }
-        Err(error) => eprintln!("序列化后台任务失败：{error}"),
-    }
-}
-
-fn remove_persisted(inner: &JobInner, id: &str) {
-    if let Some(dir) = &inner.persist_dir {
-        let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
-    }
-}
-
-fn job_from_snapshot(snapshot: JobSnapshot, max_output_bytes: usize) -> Option<JobEntry> {
-    let session_id = snapshot.session_id.as_deref().and_then(parse_job_session);
-    let status = match snapshot.status.as_str() {
-        "settled" => JobStatus::Settled,
-        "running" | "stopping" => JobStatus::Interrupted,
-        "interrupted" => JobStatus::Interrupted,
-        _ => return None,
-    };
-    let output_text = snapshot.output.unwrap_or_default();
-    let total = output_text.len().min(max_output_bytes);
-    let stdout = output_text.as_bytes()[..total].to_vec();
-    Some(JobEntry {
-        id: snapshot.id,
-        session_id,
-        command: snapshot.command,
-        workspace: PathBuf::from(snapshot.workspace),
-        cwd: PathBuf::from(snapshot.cwd),
-        started_at_ms: snapshot.started_at_ms,
-        max_output_bytes,
-        state: Mutex::new(JobState {
-            status,
-            finished_at_ms: snapshot.finished_at_ms.or_else(|| {
-                matches!(status, JobStatus::Interrupted).then_some(now_ms())
-            }),
-            exit_code: snapshot.exit_code,
-        }),
-        output: Mutex::new(OutputBuffer {
-            stdout,
-            stderr: Vec::new(),
-            total,
-            truncated: snapshot.stdout_truncated || snapshot.stderr_truncated,
-        }),
-        pid: AtomicU64::new(0),
-        abort: Mutex::new(None),
-    })
-}
-
-async fn pump_stream<R>(reader: Option<R>, entry: Arc<JobEntry>, _stderr: bool)
-where
-    R: AsyncRead + Unpin,
-{
-    let Some(mut reader) = reader else {
-        return;
-    };
-    let mut buffer = [0_u8; 8192];
-    loop {
-        let read = match reader.read(&mut buffer).await {
-            Ok(0) | Err(_) => break,
-            Ok(read) => read,
-        };
-        let mut output = entry.output.lock().expect("job output lock poisoned");
-        let remaining = entry.max_output_bytes.saturating_sub(output.total);
-        let take = remaining.min(read);
-        if take > 0 {
-            if _stderr {
-                output.stderr.extend_from_slice(&buffer[..take]);
-            } else {
-                output.stdout.extend_from_slice(&buffer[..take]);
-            }
-            output.total += take;
-        }
-        if take < read {
-            output.truncated = true;
-        }
-    }
-}
-
-fn format_job_output(
-    stdout: &[u8],
-    stderr: &[u8],
-    settled: bool,
-    truncated: bool,
-    exit_code: Option<i32>,
-) -> String {
-    let mut output = String::new();
-    let stdout = String::from_utf8_lossy(stdout);
-    let stderr = String::from_utf8_lossy(stderr);
-    if !stdout.is_empty() {
-        output.push_str(&stdout);
-        if !output.ends_with('\n') {
-            output.push('\n');
-        }
-    }
-    if !stderr.is_empty() {
-        output.push_str("[stderr]\n");
-        output.push_str(&stderr);
-        if !output.ends_with('\n') {
-            output.push('\n');
-        }
-    }
-    if truncated {
-        output.push_str("[输出已截断]\n");
-    }
-    if settled {
-        match exit_code {
-            Some(code) => output.push_str(&format!("[exit code: {code}]")),
-            None => output.push_str("[exit code: none]"),
-        }
-    }
-    output
-}
-

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use agent_core::{
     HostMcpTool, HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule,
-    SvcdPluginClient, ToolPermission, host_tool_allowed, readable_host_tool_name,
+    JobManager, SvcdPluginClient, ToolPermission, host_tool_allowed, readable_host_tool_name,
 };
 use serde_json::{json, Value};
 use svcd_plugin::log_warn;
@@ -111,6 +111,9 @@ pub(super) fn mcp_tools_from_items(
     allowed: Vec<PathBuf>,
     used: &mut HashSet<String>,
     trust_read_only_hints: bool,
+    timeout_ms: Option<u64>,
+    wait_window: Duration,
+    job_manager: Arc<JobManager>,
     allow: impl Fn(&str) -> bool,
 ) -> Vec<HostMcpTool> {
     let mut tools = Vec::new();
@@ -132,20 +135,70 @@ pub(super) fn mcp_tools_from_items(
             .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
         let permission = mcp_tool_permission(item, trust_read_only_hints);
         let tool_name = unique_mcp_tool_name(server, remote_name, used);
-        tools.push(HostMcpTool::new(
-            Arc::clone(&client),
-            server.to_string(),
-            remote_name.to_string(),
-            tool_name,
-            format!("MCP [{}] {}", server, description),
-            schema,
-            allowed.clone(),
-            permission,
-        ));
+        tools.push(
+            HostMcpTool::new(
+                Arc::clone(&client),
+                server.to_string(),
+                remote_name.to_string(),
+                tool_name,
+                format!("MCP [{}] {}", server, description),
+                schema,
+                allowed.clone(),
+                permission,
+            )
+            .with_execution_budget_ms(timeout_ms)
+            .with_wait_window(wait_window)
+            .with_job_manager(Arc::clone(&job_manager)),
+        );
     }
     tools
 }
 
+/// 从宿主 `mcp.servers` 读取各 server 的执行预算（`timeout_ms`）。
+/// 缺失或读取失败的 server 不写入映射，调用方回落到宿主 `default_timeout`。
+pub(super) fn load_mcp_server_timeouts(
+    runtime: &Runtime,
+    client: &Arc<SvcdPluginClient>,
+) -> HashMap<String, u64> {
+    let value = match runtime.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            client.call("mcp.servers", json!({})),
+        )
+        .await
+    }) {
+        Ok(Ok(value)) => decode_mcp_value(value),
+        Ok(Err(error)) => {
+            log_warn!("读取 MCP server 超时配置失败：{error}");
+            return HashMap::new();
+        }
+        Err(_) => {
+            log_warn!("读取 MCP server 超时配置超时");
+            return HashMap::new();
+        }
+    };
+    let mut timeouts = HashMap::new();
+    for item in value
+        .get("servers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(name) = item.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(timeout_ms) = item
+            .get("timeout_ms")
+            .and_then(Value::as_u64)
+            .filter(|timeout_ms| *timeout_ms > 0)
+        {
+            timeouts.insert(name.to_string(), timeout_ms);
+        }
+    }
+    timeouts
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn load_mcp_tools_with_client(
     runtime: &Runtime,
     mcp: &McpState,
@@ -153,9 +206,21 @@ pub(super) fn load_mcp_tools_with_client(
     projects: &[Project],
     client: Arc<SvcdPluginClient>,
     trust_read_only_hints: bool,
+    job_manager: Arc<JobManager>,
+    wait_window_ms: u64,
 ) -> Vec<HostMcpTool> {
     let mut used = HashSet::new();
     let mut tools = Vec::new();
+    let has_external_servers = mcp
+        .servers
+        .iter()
+        .any(|server| server.enabled && !is_reserved_mcp_server(&server.name));
+    let server_timeouts = if has_external_servers {
+        load_mcp_server_timeouts(runtime, &client)
+    } else {
+        HashMap::new()
+    };
+    let wait_window = Duration::from_millis(wait_window_ms);
     for server in mcp.servers.iter().filter(|server| server.enabled) {
         if is_reserved_mcp_server(&server.name) {
             log_warn!(
@@ -197,6 +262,9 @@ pub(super) fn load_mcp_tools_with_client(
             allowed,
             &mut used,
             trust_read_only_hints,
+            server_timeouts.get(&server.name).copied(),
+            wait_window,
+            Arc::clone(&job_manager),
             |name| mcp_tool_allowed(server, name),
         ));
     }

@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.41.121",
-  "minSvcd": "0.2.6",
-  "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP/工具组项目分配、宿主工具目录（search/describe/call）与常驻白名单、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、后台 Jobs 与 Skills；前端工作台参考 DSH",
+  "version": "0.41.122",
+  "minSvcd": "0.2.13",
+  "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP/工具组项目分配、宿主工具目录（search/describe/call）与常驻白名单、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、长工具调用自动转后台、统一后台 Jobs（进程/调用作业）与 Skills；前端工作台参考 DSH",
   "category": "tools",
   "author": {
     "name": "webxxxxx",
@@ -655,7 +655,7 @@
     },
     {
       "name": "background_tasks",
-      "desc": "汇总当前主会话运行回合、运行中子代理与已完成子会话任务",
+      "desc": "汇总当前主会话运行回合与后台任务（进程 job 与调用作业；子会话数据走 subagent_children）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -670,7 +670,7 @@
     },
     {
       "name": "background_tasks_clear",
-      "desc": "清空当前会话已完成的后台命令（删除已结束 job）与已完成子代理任务（隐藏任务列表项，保留子会话记录）",
+      "desc": "清空当前会话已完成/中断的后台任务（删除已结束进程 job 与调用作业）与已完成子代理任务（隐藏任务列表项，保留子会话记录）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1222,7 +1222,7 @@
     },
     {
       "name": "jobs_list",
-      "desc": "列出后台命令任务（状态/退出码/输出截断信息）",
+      "desc": "列出后台进程任务与调用作业（状态/退出码/工具标签/输出截断信息）",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -1232,7 +1232,7 @@
     },
     {
       "name": "jobs_output",
-      "desc": "读取后台命令任务状态与输出",
+      "desc": "读取后台进程任务或调用作业状态与输出/结果",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1249,7 +1249,7 @@
     },
     {
       "name": "jobs_kill",
-      "desc": "停止后台命令任务",
+      "desc": "停止后台进程任务或取消调用作业",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1266,7 +1266,7 @@
     },
     {
       "name": "jobs_remove",
-      "desc": "清理已结束的后台命令任务",
+      "desc": "清理已结束的后台进程任务或调用作业",
       "inputSchema": {
         "type": "object",
         "properties": {

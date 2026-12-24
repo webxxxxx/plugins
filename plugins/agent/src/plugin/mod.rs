@@ -6,8 +6,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
-    HostMcpTool, HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolLoading,
-    HostToolProjectRule, ImageInput,
+    HostJobBackend, HostMcpTool, HostToolAlternative, HostToolCatalog, HostToolEntry,
+    HostToolLoading, HostToolProjectRule, ImageInput,
     JobManager, JsonlSessionStore, Message, ModelEvent, ModelProvider, ModelRequest,
     ModelSelection, OpenAiProvider, OpenAiProviderConfig, Role, Run, host_tool_allowed,
     readable_host_tool_name, Redactor,
@@ -93,6 +93,9 @@ mod title;
 use title::*;
 mod lifecycle;
 use lifecycle::*;
+
+#[cfg(test)]
+mod jobs_ext_tests;
 
 pub const CAPABILITIES: &[&str] = &[
     "agent.events",
@@ -214,7 +217,7 @@ impl ToolCallMetrics {
         self.total += 1;
         self.total_duration_ms = self.total_duration_ms.saturating_add(duration_ms);
         match kind {
-            "ok" => self.success += 1,
+            "ok" | "running" => self.success += 1,
             "unknown" => self.unknown += 1,
             "disabled" => self.disabled += 1,
             "denied" => self.denied += 1,

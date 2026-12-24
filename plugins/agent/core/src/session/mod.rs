@@ -1,7 +1,6 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
-use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,7 +8,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use futures::{FutureExt, Stream, StreamExt};
+use futures::{Stream, StreamExt};
 use serde_json::Value;
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinSet;
@@ -39,8 +38,7 @@ use crate::store::{
 };
 use crate::subagent::{SessionSubagentSpawner, SubagentHandle, SubagentSpec};
 use crate::tool::{
-    suggest_tool_names, Tool, ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry,
-    ToolSpec,
+    suggest_tool_names, Tool, ToolCall, ToolContext, ToolPermission, ToolRegistry, ToolSpec,
 };
 use crate::tool_loading::HostToolLoading;
 
@@ -50,6 +48,7 @@ const MAX_PARALLEL_TOOL_CALLS: usize = 10;
 /// 压缩触发前先修剪超大工具结果时插入的中间标记。
 const TOOL_RESULT_PRUNE_MARKER: &str = "\n\n[... tool result middle pruned ...]\n\n";
 
+mod background;
 mod context;
 mod handle;
 mod maintenance;
@@ -57,6 +56,7 @@ mod persist;
 mod run;
 mod summary;
 mod tools;
+use background::*;
 use context::*;
 use handle::*;
 use maintenance::*;
@@ -95,6 +95,7 @@ pub(crate) struct SessionDeps {
     pub(crate) deferred_host_tools: Vec<Arc<dyn Tool>>,
     pub(crate) context_storage: Option<PathBuf>,
     pub(crate) job_manager: Arc<JobManager>,
+    pub(crate) tool_wait_ms: u64,
     pub(crate) workspace_roots: Vec<PathBuf>,
 }
 
@@ -298,53 +299,6 @@ impl ToolBatch {
             None => false,
         }
     }
-}
-
-async fn run_tool_call_future(
-    index: usize,
-    call: ToolCall,
-    tool: Arc<dyn Tool>,
-    arguments: Value,
-    context: ToolContext,
-    cancel: CancelToken,
-) -> (usize, ToolRunOutcome) {
-    let started = std::time::Instant::now();
-    let result = tokio::select! {
-        _ = cancel.cancelled() => None,
-        result = AssertUnwindSafe(async move { tool.execute(&context, arguments).await }).catch_unwind() => Some(result),
-    };
-    let duration_ms = started.elapsed().as_millis() as u64;
-    let outcome = match result {
-        None => ToolRunOutcome::cancelled(call, duration_ms),
-        Some(Err(_panic)) => ToolRunOutcome::immediate(
-            call,
-            false,
-            "failed",
-            "工具执行异常终止".to_string(),
-        ),
-        Some(Ok(Ok(output))) => ToolRunOutcome {
-            call,
-            success: true,
-            is_error: output.is_error,
-            kind: "ok",
-            content: output.content,
-            tool_references: output.tool_references,
-            duration_ms,
-            cancelled: false,
-        },
-        Some(Ok(Err(ToolError::Cancelled))) => ToolRunOutcome::cancelled(call, duration_ms),
-        Some(Ok(Err(error))) => ToolRunOutcome {
-            call,
-            success: false,
-            is_error: true,
-            kind: "failed",
-            content: error.to_string(),
-            tool_references: Vec::new(),
-            duration_ms,
-            cancelled: false,
-        },
-    };
-    (index, outcome)
 }
 
 impl SessionInner {

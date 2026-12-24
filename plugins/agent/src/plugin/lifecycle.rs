@@ -31,10 +31,17 @@ impl AgentPlugin {
         skills_root: Option<PathBuf>,
         peer: svcd_plugin::Peer,
     ) -> Result<Self, String> {
-        let host_client = Arc::new(SvcdPluginClient::new().with_host_caller(
-            move |service, capability, arguments| {
-                peer.call(service, capability, arguments)
-                    .map_err(|error| PluginError::Failed(error.to_string()))
+        let host_client = Arc::new(SvcdPluginClient::new().with_budgeted_host_caller(
+            move |service, capability, arguments, budget_ms| {
+                peer.call_with_budget_ms(service, capability, arguments, budget_ms)
+                    .map_err(|error| match error {
+                        svcd_plugin::CallError::Failed {
+                            failure: Some(class),
+                            message,
+                            ..
+                        } => PluginError::FailedWithClass { class, message },
+                        other => PluginError::Failed(other.to_string()),
+                    })
             },
         ));
         Self::new_with_host_client(config, data_dir, skills_root, host_client, true)
@@ -75,6 +82,10 @@ impl AgentPlugin {
             .enable_all()
             .build()
             .map_err(|error| format!("创建 tokio runtime 失败：{error}"))?;
+        jobs.attach_remote_backend(
+            runtime.handle().clone(),
+            Arc::new(HostJobBackend::new(Arc::clone(&host_client))),
+        );
         let session_overrides = load_session_overrides(data_dir);
         let first_prompts: HashMap<String, String> = session_overrides
             .sessions

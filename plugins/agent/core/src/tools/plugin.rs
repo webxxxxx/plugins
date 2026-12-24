@@ -26,6 +26,9 @@ pub enum PluginError {
     /// 宿主报告能力调用失败。
     #[error("plugin call failed: {0}")]
     Failed(String),
+    /// 宿主报告能力调用失败，并保留失败类别（如 `timeout` / `busy`）。
+    #[error("plugin call failed ({class}): {message}")]
+    FailedWithClass { class: String, message: String },
     /// 宿主响应不符合约定。
     #[error("plugin call protocol error: {0}")]
     Protocol(String),
@@ -34,6 +37,13 @@ pub enum PluginError {
 /// 宿主内插件经 `svcd.call` Peer 调用其他服务能力的回调。
 pub type HostCaller =
     Arc<dyn Fn(&str, &str, Value) -> Result<Value, PluginError> + Send + Sync>;
+
+/// 带可选执行预算（`timeout_ms`）的 `svcd.call` 回调。
+pub type BudgetedHostCaller = Arc<
+    dyn Fn(&str, &str, Value, Option<u64>) -> Result<Value, PluginError> + Send + Sync,
+>;
+
+const HOST_BUDGET_MARGIN: Duration = Duration::from_secs(5);
 
 /// 通过 svcd 的 `POST /api/v1/call` 调用已安装 `.spk` 插件能力的客户端；
 /// 在宿主进程内优先走注入的 `svcd.call` Peer，避免 LAN 认证下 HTTP 401。
@@ -44,6 +54,7 @@ pub struct SvcdPluginClient {
     timeout: Duration,
     client: Client,
     host_caller: Option<HostCaller>,
+    budgeted_caller: Option<BudgetedHostCaller>,
 }
 
 impl std::fmt::Debug for SvcdPluginClient {
@@ -66,6 +77,7 @@ impl SvcdPluginClient {
             timeout: DEFAULT_TIMEOUT,
             client: Client::new(),
             host_caller: None,
+            budgeted_caller: None,
         }
     }
 
@@ -75,6 +87,18 @@ impl SvcdPluginClient {
         caller: impl Fn(&str, &str, Value) -> Result<Value, PluginError> + Send + Sync + 'static,
     ) -> Self {
         self.host_caller = Some(Arc::new(caller));
+        self
+    }
+
+    /// 注入带执行预算的宿主内 `svcd.call` 回调；优先于 `with_host_caller`。
+    pub fn with_budgeted_host_caller(
+        mut self,
+        caller: impl Fn(&str, &str, Value, Option<u64>) -> Result<Value, PluginError>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        self.budgeted_caller = Some(Arc::new(caller));
         self
     }
 
@@ -103,6 +127,19 @@ impl SvcdPluginClient {
 
     /// 调用一个 `<plugin>.<capability>`，返回宿主投影后的能力值。
     pub async fn call(&self, name: &str, arguments: Value) -> Result<Value, PluginError> {
+        self.call_with_budget(name, arguments, None).await
+    }
+
+    /// 调用一个 `<plugin>.<capability>`，可携带执行预算（毫秒）。
+    ///
+    /// `budget_ms` 通过宿主内 `svcd.call` 的 `timeout_ms` 传给宿主；HTTP 回退
+    /// 把请求超时设为预算加安全余量。`None` 保持旧调用形状与默认超时。
+    pub async fn call_with_budget(
+        &self,
+        name: &str,
+        arguments: Value,
+        budget_ms: Option<u64>,
+    ) -> Result<Value, PluginError> {
         let Some((service, capability)) = name.split_once('.') else {
             return Err(PluginError::Configuration(
                 "plugin name must be <plugin>.<capability>".to_string(),
@@ -118,6 +155,22 @@ impl SvcdPluginClient {
                 "plugin arguments must be a JSON object".to_string(),
             ));
         }
+        if budget_ms == Some(0) {
+            return Err(PluginError::Configuration(
+                "timeout_ms must be greater than zero".to_string(),
+            ));
+        }
+        if let Some(caller) = &self.budgeted_caller {
+            let caller = Arc::clone(caller);
+            let service = service.to_string();
+            let capability = capability.to_string();
+            let value = tokio::task::spawn_blocking(move || {
+                caller(&service, &capability, arguments, budget_ms)
+            })
+            .await
+            .map_err(|error| PluginError::Transport(format!("host call task failed: {error}")))??;
+            return project_host_result(value);
+        }
         if let Some(caller) = &self.host_caller {
             let caller = Arc::clone(caller);
             let service = service.to_string();
@@ -131,7 +184,11 @@ impl SvcdPluginClient {
         }
         let endpoint = format!("{}/api/v1/call", self.base_url);
         let body = json!({ "name": name, "arguments": arguments });
-        let mut request = self.client.post(endpoint).timeout(self.timeout).json(&body);
+        let timeout = match budget_ms {
+            Some(ms) => Duration::from_millis(ms).saturating_add(HOST_BUDGET_MARGIN),
+            None => self.timeout,
+        };
+        let mut request = self.client.post(endpoint).timeout(timeout).json(&body);
         if let Some(password) = &self.password {
             request = request.bearer_auth(password);
         }

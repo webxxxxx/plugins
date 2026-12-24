@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-24T17:34:00Z",
+  "generated_at": "2026-12-24T20:23:17Z",
   "releases": [
+    {
+      "version": "0.41.122",
+      "released": "2026-12-24T20:23:17Z",
+      "notes": "- feat(agent): 长工具调用自动转后台并统一 jobs 工具（进程/调用作业、jobs wait、外部 MCP 宿主作业 API、SDK Peer 执行预算）"
+    },
     {
       "version": "0.41.121",
       "released": "2026-12-24T17:33:31Z",

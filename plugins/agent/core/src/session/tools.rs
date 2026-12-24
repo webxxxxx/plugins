@@ -330,13 +330,15 @@ impl SessionInner {
                 {
                     PolicyOutcome::Allowed => {
                         let context = self.build_tool_context(cancel.clone(), tx);
-                        let (_, outcome) = run_tool_call_future(
+                        let (_, outcome) = run_tool_call_managed(
                             index,
                             call.clone(),
                             tool,
                             arguments,
                             context,
                             cancel.clone(),
+                            Arc::clone(&self.deps.job_manager),
+                            self.deps.tool_wait_ms,
                         )
                         .await;
                         batch.ready.insert(index, outcome);
@@ -409,13 +411,15 @@ impl SessionInner {
             {
                 PolicyOutcome::Allowed => {
                     let context = self.build_tool_context(cancel.clone(), tx);
-                    let abort = batch.in_flight.spawn(run_tool_call_future(
+                    let abort = batch.in_flight.spawn(run_tool_call_managed(
                         index,
                         call.clone(),
                         tool,
                         arguments,
                         context,
                         cancel.clone(),
+                        Arc::clone(&self.deps.job_manager),
+                        self.deps.tool_wait_ms,
                     ));
                     batch.task_index.insert(abort.id(), index);
                     if let ToolLoopControl::Stop = self

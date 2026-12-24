@@ -3,6 +3,7 @@
   "skills_root": "",
   "auto_approve": false,
   "approval_timeout_secs": 300,
+  "tool_wait_ms": 10000,
   "web_tools": true,
   "host_tools": true,
   "host_tool_loading": "search",

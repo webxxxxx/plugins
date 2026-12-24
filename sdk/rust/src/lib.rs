@@ -50,6 +50,8 @@ pub const STOP_BUDGET: Duration = Duration::from_secs(9);
 /// How long a core call waits for the host's reply before giving up. The host
 /// owns the real call timeout; this is only the plugin-side safety net.
 pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// Extra plugin-side wait added on top of an explicit execution budget.
+pub const CALL_SAFETY_MARGIN: Duration = Duration::from_secs(5);
 
 /// The return type of a plugin's `main`. A plugin that wants a non-zero exit
 /// status calls [`std::process::exit`] itself; a normal stop is exit code 0.
@@ -322,11 +324,72 @@ impl Peer {
     }
 
     /// [`Peer::call`] with an explicit plugin-side deadline.
+    ///
+    /// The frame keeps the legacy shape (no `timeout_ms`): the host applies
+    /// its own call timeout and this deadline is only the plugin-side net.
     pub fn call_with_timeout(
         &self,
         service: &str,
         capability: &str,
         arguments: Value,
+        timeout: Duration,
+    ) -> Result<Value, CallError> {
+        self.call_inner(service, capability, arguments, None, timeout)
+    }
+
+    /// Call with an explicit execution budget sent as `timeout_ms` in the
+    /// `svcd.call` frame. The plugin-side safety net waits `budget` plus
+    /// [`CALL_SAFETY_MARGIN`].
+    pub fn call_with_budget(
+        &self,
+        service: &str,
+        capability: &str,
+        arguments: Value,
+        budget: Duration,
+    ) -> Result<Value, CallError> {
+        let budget_ms = budget.as_millis().min(u128::from(u64::MAX)) as u64;
+        if budget_ms == 0 {
+            return Err(CallError::Invalid(
+                "timeout_ms must be greater than zero".to_string(),
+            ));
+        }
+        let wait = budget.saturating_add(CALL_SAFETY_MARGIN);
+        self.call_inner(
+            service,
+            capability,
+            arguments,
+            Some(budget_ms),
+            wait,
+        )
+    }
+
+    /// Call with an optional millisecond execution budget. `None` keeps the
+    /// legacy call shape (no `timeout_ms`, 60s plugin-side safety net).
+    pub fn call_with_budget_ms(
+        &self,
+        service: &str,
+        capability: &str,
+        arguments: Value,
+        budget_ms: Option<u64>,
+    ) -> Result<Value, CallError> {
+        match budget_ms {
+            None => self.call(service, capability, arguments),
+            Some(0) => Err(CallError::Invalid(
+                "timeout_ms must be greater than zero".to_string(),
+            )),
+            Some(ms) => {
+                let wait = Duration::from_millis(ms).saturating_add(CALL_SAFETY_MARGIN);
+                self.call_inner(service, capability, arguments, Some(ms), wait)
+            }
+        }
+    }
+
+    fn call_inner(
+        &self,
+        service: &str,
+        capability: &str,
+        arguments: Value,
+        budget_ms: Option<u64>,
         timeout: Duration,
     ) -> Result<Value, CallError> {
         if self.inner.closed.load(Ordering::SeqCst) {
@@ -344,16 +407,20 @@ impl Peer {
             }
             pending.insert(id, sender);
         }
+        let mut params = json!({
+            "token": token,
+            "service": service,
+            "capability": capability,
+            "arguments": arguments,
+        });
+        if let Some(ms) = budget_ms {
+            params["timeout_ms"] = json!(ms);
+        }
         let frame = json!({
             "jsonrpc": "2.0",
             "id": id,
             "method": "svcd.call",
-            "params": {
-                "token": token,
-                "service": service,
-                "capability": capability,
-                "arguments": arguments,
-            }
+            "params": params,
         });
         if !write_json(&frame) {
             locked(&self.inner.pending).remove(&id);
@@ -983,6 +1050,8 @@ mod tests {
         assert!(cancel.sleep(Duration::from_secs(30)));
     }
 
+    static PEER_SINK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[derive(Clone)]
     struct SharedWriter(Arc<Mutex<Vec<u8>>>);
 
@@ -997,12 +1066,89 @@ mod tests {
         }
     }
 
+    #[test]
+    fn peer_budget_frame_carries_timeout_ms_and_legacy_stays_unchanged() {
+        let _guard = PEER_SINK_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let shared = Arc::new(Mutex::new(Vec::new()));
+        install_sink(Sink::Lines(Mutex::new(Box::new(SharedWriter(Arc::clone(
+            &shared,
+        ))))));
+        let peer = Peer::from_token(Some("test-token".into()));
+        let frames = || -> Vec<Value> {
+            String::from_utf8(locked(&shared).clone())
+                .expect("utf8 frames")
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .collect()
+        };
+
+        let legacy = peer.clone();
+        let legacy_thread = thread::spawn(move || {
+            legacy.call_with_timeout("store", "search", json!({"n": 1}), Duration::from_millis(80))
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let parsed = frames();
+            if let Some(id) = parsed
+                .first()
+                .and_then(|frame| frame["id"].as_u64())
+                .filter(|_| parsed[0]["params"].get("timeout_ms").is_none())
+            {
+                let _ = peer.deliver(&json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {"ok": true}
+                }));
+                break;
+            }
+            assert!(Instant::now() < deadline, "legacy frame not written");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(legacy_thread.join().expect("legacy thread").is_ok());
+
+        let budgeted = peer.clone();
+        let budget_thread = thread::spawn(move || {
+            budgeted.call_with_budget(
+                "store",
+                "search",
+                json!({"n": 2}),
+                Duration::from_millis(30),
+            )
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let budget_id = loop {
+            let parsed = frames();
+            if let Some(frame) = parsed
+                .iter()
+                .find(|frame| frame["params"].get("timeout_ms").is_some())
+            {
+                assert_eq!(frame["params"]["timeout_ms"], json!(30));
+                break frame["id"].as_u64().expect("budget frame id");
+            }
+            assert!(Instant::now() < deadline, "budget frame not written");
+            thread::sleep(Duration::from_millis(5));
+        };
+        // Reply after the execution budget but before budget + margin: the
+        // peer's safety net must still accept it.
+        thread::sleep(Duration::from_millis(120));
+        assert!(peer.deliver(&json!({
+            "jsonrpc": "2.0",
+            "id": budget_id,
+            "result": {"ok": true}
+        })));
+        assert!(budget_thread.join().expect("budget thread").is_ok());
+        assert!(peer
+            .call_with_budget_ms("store", "search", json!({}), Some(0))
+            .is_err());
+    }
+
     /// Two calls can be in flight together and the replies may come back in any
     /// order; this is what a capability that calls core from its own threads
     /// relies on. The tools/call worker pool itself serializes on the plugin
     /// lock, so the peer is exercised without the runtime here.
     #[test]
     fn peer_calls_keep_their_own_replies_out_of_order() {
+        let _guard = PEER_SINK_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let shared = Arc::new(Mutex::new(Vec::new()));
         install_sink(Sink::Lines(Mutex::new(Box::new(SharedWriter(Arc::clone(
             &shared,

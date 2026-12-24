@@ -134,7 +134,8 @@ pub(super) fn build_core(
         .with_read_root(data_dir.join("attachments"))
         .with_session_store(store as Arc<dyn SessionStore>)
         .with_approval_handler(bridge as Arc<dyn ApprovalHandler>)
-        .with_job_manager(jobs)
+        .with_job_manager(Arc::clone(&jobs))
+        .with_tool_wait_ms(config.tool_wait_ms)
         .with_tool_groups(effective_groups.clone());
     if let Some(root) = &skills_root {
         core_config = core_config.with_skill_root(root.clone());
@@ -223,6 +224,8 @@ pub(super) fn build_core(
         context.projects,
         Arc::clone(&host_client),
         config.mcp_trust_read_only_hints,
+        jobs,
+        config.tool_wait_ms,
     ) {
         core_config = core_config.with_tool(Arc::new(tool));
     }

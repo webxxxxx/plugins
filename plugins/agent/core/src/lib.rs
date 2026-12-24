@@ -11,6 +11,7 @@ mod context;
 mod core;
 mod error;
 mod event;
+mod host_jobs;
 mod ids;
 mod jobs;
 mod message;
@@ -34,8 +35,13 @@ pub use context::{ContextPolicy, ContextUsage};
 pub use core::{Core, CoreConfig, SessionAccess, SessionOptions};
 pub use error::{CoreError, ModelError};
 pub use event::{AgentEvent, ModelEvent};
+pub use host_jobs::{
+    parse_host_job_view, HostJobBackend, HostJobView,
+};
 pub use ids::{SessionId, TurnId};
-pub use jobs::{JobManager, JobSnapshot};
+pub use jobs::{
+    CallJobResult, JobManager, JobSnapshot, PreparedCall, RemoteJobBackend, RemoteJobStatus,
+};
 pub use message::{FinishReason, ImageInput, Message, Role, Usage};
 pub use provider::{
     parse_model_list, AnthropicMessagesProvider, ApiFormat, ChatCompletionsProvider,
@@ -64,6 +70,7 @@ pub use tool::{
 pub use tool_loading::HostToolLoading;
 pub use tools::exec::ExecTool;
 pub use tools::file::{EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool};
+pub use tools::jobs::JobTool;
 pub use tools::host::{
     host_tool_allowed, host_tool_disabled_reason, readable_host_tool_name, HostToolAlternative,
     HostToolCatalog, HostToolEntry, HostToolProjectRule,

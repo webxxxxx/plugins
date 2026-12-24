@@ -2995,12 +2995,16 @@
         assert!(prompt.contains("不要凭记忆猜"));
         assert!(prompt.contains("评审类子代理"));
         assert!(prompt.contains("Standards 审查 #1 4315321"));
+        assert!(prompt.contains("status=running"));
+        assert!(prompt.contains("jobs wait"));
+        assert!(prompt.contains("不要重复发起"));
         assert!(!prompt.contains("默认自动审批"), "系统提示不应重复运行时审批规则");
         let runtime = build_runtime_context(&config, &preset, true);
         assert!(runtime.contains("Web 工具：已启用"));
         assert!(runtime.contains("宿主工具目录：已启用"));
         assert!(!runtime.contains("工具规则"));
         assert!(runtime.contains("默认自动审批：关闭"));
+        assert!(runtime.contains("工具同步等待窗口：10000 毫秒"));
         let unavailable_prompt = build_system_prompt(&config, &preset, &Some(skills.clone()), false);
         assert!(!unavailable_prompt.contains("host_tools_search"));
         let unavailable_runtime = build_runtime_context(&config, &preset, false);
@@ -3348,45 +3352,54 @@
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock host");
         let address = listener.local_addr().expect("mock address");
         let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept");
-            let _ = read_request(&mut stream);
-            let body = json!({
-                "tools": [
-                    {
-                        "name": "read_echo",
-                        "description": "read",
-                        "inputSchema": {"type": "object"},
-                        "annotations": {"readOnlyHint": true}
-                    },
-                    {
-                        "name": "write_echo",
-                        "description": "write",
-                        "inputSchema": {"type": "object"},
-                        "annotations": {"readOnlyHint": false}
-                    },
-                    {
-                        "name": "missing_hint",
-                        "description": "missing",
-                        "inputSchema": {"type": "object"}
-                    },
-                    {
-                        "name": "non_bool_hint",
-                        "description": "invalid",
-                        "inputSchema": {"type": "object"},
-                        "annotations": {"readOnlyHint": "true"}
-                    }
-                ]
-            })
-            .to_string();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            stream
-                .write_all(response.as_bytes())
-                .expect("write mock response");
-            stream.flush().expect("flush");
+            let bodies = [
+                json!({"servers": [{"name": "demo", "timeout_ms": 12_345}]}),
+                json!({
+                    "tools": [
+                        {
+                            "name": "read_echo",
+                            "description": "read",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true}
+                        },
+                        {
+                            "name": "write_echo",
+                            "description": "write",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": false}
+                        },
+                        {
+                            "name": "missing_hint",
+                            "description": "missing",
+                            "inputSchema": {"type": "object"}
+                        },
+                        {
+                            "name": "non_bool_hint",
+                            "description": "invalid",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": "true"}
+                        }
+                    ]
+                }),
+            ];
+            for body in bodies {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let request = read_request(&mut stream);
+                assert!(
+                    request.contains("mcp.servers") || request.contains("mcp.tools"),
+                    "{request}"
+                );
+                let body = body.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush");
+            }
         });
         let temp = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir_all(temp.path().join("proj-a")).expect("project dir");
@@ -3418,8 +3431,16 @@
             name: "proj-a".to_string(),
             path: project_path,
         }];
-        let tools =
-            load_mcp_tools_with_client(&runtime, &mcp, temp.path(), &projects, client, false);
+        let tools = load_mcp_tools_with_client(
+            &runtime,
+            &mcp,
+            temp.path(),
+            &projects,
+            client,
+            false,
+            Arc::new(JobManager::default()),
+            10_000,
+        );
         server.join().expect("mock host");
         let permission = |name: &str| {
             tools

@@ -1323,7 +1323,7 @@ function renderHeaderPopover() {
     if (jobs.length > 0) {
       const jobsTitle = document.createElement('div');
       jobsTitle.className = 'agent-popover-title';
-      jobsTitle.textContent = '后台命令';
+      jobsTitle.textContent = '后台任务';
       headerUi.popover.append(jobsTitle);
     }
     for (const job of jobs) {
@@ -1335,7 +1335,7 @@ function renderHeaderPopover() {
       summary.className = 'agent-job-summary';
       const label = document.createElement('span');
       label.className = 'agent-popover-label';
-      label.textContent = (job.command ?? []).join(' ') || job.id;
+      label.textContent = backgroundJobLabel(job);
       label.title = label.textContent;
       const detail = document.createElement('span');
       detail.className = 'agent-popover-detail';
@@ -1344,10 +1344,13 @@ function renderHeaderPopover() {
           ? '运行中'
           : job.status === 'stopping'
             ? '停止中'
-            : '已结束',
+            : job.status === 'interrupted'
+              ? '已中断'
+              : '已结束',
         job.exit_code !== null && job.exit_code !== undefined
           ? `exit ${job.exit_code}`
           : '',
+        job.error_class ? `错误 ${job.error_class}` : '',
         job.stdout_truncated ? '输出已截断' : '',
       ]
         .filter(Boolean)
@@ -4840,6 +4843,27 @@ function toolCallDetail(call, args = parseToolArguments(call)) {
     if (value) return value;
   }
   return '';
+}
+
+function backgroundJobLabel(job) {
+  const command = (job.command ?? []).join(' ').trim();
+  if (command) return command;
+  const tool = String(job.tool ?? '').trim();
+  if (!tool) return job.id;
+  const labels = {
+    exec: '执行命令',
+    subagent: '子代理',
+    read_file: '读取文件',
+    write_file: '写入文件',
+    edit_file: '编辑文件',
+    grep: '搜索',
+    glob: '匹配文件',
+    jobs: '后台任务',
+    web_fetch: '抓取网页',
+    web_search: '搜索网页',
+  };
+  const label = labels[tool] ?? (tool.startsWith('mcp__') ? 'MCP 工具' : '调用工具');
+  return label === tool ? tool : `${label} · ${tool}`;
 }
 
 function toolCallStepLabel(call) {

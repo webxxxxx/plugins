@@ -50,6 +50,8 @@ pub struct CoreConfig {
     workspace_instructions: bool,
     shared_workspace: bool,
     job_manager: Option<Arc<JobManager>>,
+    /// 工具调用同步等待窗口（毫秒）；超过后自动转后台。
+    tool_wait_ms: u64,
     /// 启用的工具组（空=全部；core/web 控制内置与 Web 工具，其余宿主工具自身按组过滤）。
     tool_groups: Vec<String>,
     /// 会话级上下文存储根目录（spill/笔记等）；未配置时禁用 spill 与会话笔记。
@@ -85,6 +87,7 @@ impl CoreConfig {
             workspace_instructions: false,
             shared_workspace: false,
             job_manager: None,
+            tool_wait_ms: 10_000,
             tool_groups: Vec::new(),
             context_storage: None,
             workspace_roots: Vec::new(),
@@ -188,6 +191,12 @@ impl CoreConfig {
     /// 注入共享后台任务管理器；未注入时每个 Core 使用独立默认管理器。
     pub fn with_job_manager(mut self, manager: Arc<JobManager>) -> Self {
         self.job_manager = Some(manager);
+        self
+    }
+
+    /// 设置工具调用同步等待窗口（毫秒）；超过窗口自动转后台。0 表示关闭。
+    pub fn with_tool_wait_ms(mut self, tool_wait_ms: u64) -> Self {
+        self.tool_wait_ms = tool_wait_ms;
         self
     }
 
@@ -351,6 +360,7 @@ impl Core {
             deferred_host_tools: config.deferred_host_tools,
             context_storage: config.context_storage,
             job_manager,
+            tool_wait_ms: config.tool_wait_ms,
             workspace_roots: config.workspace_roots,
         });
         Self {

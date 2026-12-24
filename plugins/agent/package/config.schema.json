@@ -32,6 +32,15 @@
       "description": "等待操作员审批的最长时间；超时按拒绝处理。"
     },
     {
+      "key": "tool_wait_ms",
+      "label": "工具同步等待窗口（毫秒）",
+      "type": "integer",
+      "min": 100,
+      "max": 600000,
+      "default": 10000,
+      "description": "工具调用先同步等待该窗口；窗口内完成直接返回结果，超过后自动转后台并返回 running + job_id（工作继续且只执行一次），模型用 jobs wait/output 查询、jobs kill 取消。适用于 exec 前台调用、subagent 与外部 MCP 工具；jobs start 入口不变。"
+    },
+    {
       "key": "web_tools",
       "label": "启用 Web 工具",
       "type": "bool",

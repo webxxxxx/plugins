@@ -1666,6 +1666,55 @@ console.log('ui-dom job settled silent update test passed');
 
 await runCheck(
   browser,
+  makeStub({
+    state: { ...stateBase, running: false },
+    backgroundTasks: {
+      ok: true,
+      session_id: 'session-1',
+      running_count: 1,
+      tasks: [],
+      jobs: [
+        {
+          id: 'job-call-1',
+          kind: 'call',
+          tool: 'subagent',
+          command: [],
+          status: 'running',
+          exit_code: null,
+          stdout_truncated: false,
+        },
+        {
+          id: 'job-call-2',
+          kind: 'call',
+          tool: 'exec',
+          command: [],
+          status: 'interrupted',
+          exit_code: null,
+          stdout_truncated: false,
+          error_class: 'interrupted',
+        },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('[title="查看后台任务"]')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const text = document.querySelector('.agent-header-popover')?.textContent ?? '';
+    const rows = [...document.querySelectorAll('.agent-popover-job')].map((row) => row.textContent);
+    body.dataset.calljobs = String(
+      text.includes('后台任务') &&
+        rows.length === 2 &&
+        rows.some((row) => row.includes('子代理') && row.includes('subagent') && row.includes('运行中')) &&
+        rows.some((row) => row.includes('执行命令') && row.includes('exec') && row.includes('已中断')),
+    );
+  }, 900);`,
+  { calljobs: 'true' },
+);
+console.log('ui-dom call jobs share background tasks popover test passed');
+
+await runCheck(
+  browser,
   makeStub({ state: stateProcess }),
   `setTimeout(async () => {
     const body = document.body;

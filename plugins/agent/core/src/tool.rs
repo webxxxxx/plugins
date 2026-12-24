@@ -163,6 +163,14 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// 是否参与工具调用的同步等待窗口（超过窗口自动转后台）。
+    ///
+    /// 默认参与；本身已经管理后台作业/等待的工具（如 `jobs`、外部 MCP 工具）
+    /// 返回 `false`，避免二次包装或递归转后台。
+    fn auto_background(&self) -> bool {
+        true
+    }
+
     /// 执行工具。
     async fn execute(
         &self,

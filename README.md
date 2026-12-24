@@ -1206,7 +1206,8 @@ per-call deadline。
 | `Context::cancel()` | 取消令牌 |
 | `Context::peer()` | 拿一个 `Peer`，用于调宿主托管的 core 能力（`svcd.call`） |
 | `Peer::call(service, capability, args)` | 调一个 core 能力并等结果；无票据时 `CallError::Unavailable` |
-| `Peer::call_with_timeout(..)` | 同上，带插件侧截止时间 |
+| `Peer::call_with_timeout(..)` | 同上，带插件侧截止时间（不传 `timeout_ms`，旧行为不变） |
+| `Peer::call_with_budget(..)` / `Peer::call_with_budget_ms(..)` | 在 `svcd.call` 帧携带可选 `timeout_ms` 执行预算（`None` 保持旧形状）；插件侧安全超时 = 预算 + `CALL_SAFETY_MARGIN`（5s） |
 | `CallError::{Unavailable, Unauthorized, NotCapability, Invalid, Failed, Timeout, Closed}` | 失败类别；`Failed.failure` 是宿主的重试类别 |
 | `Cancel::{is_cancelled, sleep, ticker}` | 后台循环必须观察的取消 |
 | `svcd_plugin::emit(method, params)` | 推送给 UI（SSE/WS） |
@@ -1237,7 +1238,7 @@ match self.peer.call("store", "search", json!({ "kind": "plugin" })) {
 }
 ```
 
-宿主在 spawn 时发 `SVCD_PLUGIN_TOKEN`，`Peer` 自动带上；票据只活这一次 spawn。没有票据（手跑、core 服务）一律 `Unavailable`。默认 60s 插件侧超时，宿主自己还有调用超时；`CallError::Failed.failure` 是宿主的重试类别。`tools/call` 的 worker 池会把插件对象串行化，不要在一个能力里等另一个 `tools/call`，后台线程可以各自 `peer.call`。完整错误码表见 plugin-manager 的 `docs/plugin-bridge.md`。
+宿主在 spawn 时发 `SVCD_PLUGIN_TOKEN`，`Peer` 自动带上；票据只活这一次 spawn。没有票据（手跑、core 服务）一律 `Unavailable`。默认 60s 插件侧超时，宿主自己还有调用超时；需要显式执行预算时用 `call_with_budget` / `call_with_budget_ms`，帧里携带可选 `timeout_ms`（旧调用不传时请求/结果形状不变），插件侧安全网按预算 + 5s 余量等待。`CallError::Failed.failure` 是宿主的重试类别。`tools/call` 的 worker 池会把插件对象串行化，不要在一个能力里等另一个 `tools/call`，后台线程可以各自 `peer.call`。完整错误码表见 plugin-manager 的 `docs/plugin-bridge.md`。
 
 线程与上限：
 

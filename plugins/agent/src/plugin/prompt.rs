@@ -14,6 +14,7 @@ pub(super) fn build_system_prompt(
 - 子代理继承父会话的审批策略（模式/自动审批/已记住工具）；read 子代理共享父 workspace，write 子代理使用独立 workspace，两者的写/执行权限均由父会话策略决定。调用 subagent 时填写简洁 name（如“Standards 审查 #1 4315321”）作为子会话与任务标题；评审类子代理的 name 必须带上被评审票号/任务号与对象（如“Standards 审查 #1 4315321”“Spec 审查 #14 4315321”，票号取当前任务或评审 prompt 中指定的票号），不要只写提交哈希。\n\
 - 若你是被委派的子代理，最终回答会自动回传给父会话；父会话看不到完整转录、工具输出与推理。最终回答必须包含完整结果和证据；如需调用 suggest_next_steps，应在最终回答之前调用，不要把完整汇报只放在带工具调用的消息里再补一句收尾，否则父会话只能收到最后那句收尾。\n\
 - 文件与命令工具遵守运行时权限说明中的模式与路径限制。\n\
+- 工具调用若返回 status=running 与 job_id，表示该调用已超过同步等待窗口并自动转入后台继续执行（只执行一次）；不要重复发起同一调用，改用 jobs wait 等待终态或 jobs output 读取结果，必要时 jobs kill 取消。\n\
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
 - 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，按宿主工具加载说明使用目录搜索/描述/调用或直接工具；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.* 不可用；外部 MCP server 在「设置 → MCP 管理」里按项目分配后直接使用 mcp__<server>__<tool> 工具，不要经宿主 local 桥调用 mcp.tools / mcp.call。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
@@ -68,7 +69,7 @@ pub(super) fn build_runtime_context(
         ""
     };
     format!(
-        "Agent 预设：{}；运行平台：{}；默认自动审批：{}；Web 工具：{}；宿主工具目录：{}；审批超时：{} 秒{}",
+        "Agent 预设：{}；运行平台：{}；默认自动审批：{}；Web 工具：{}；宿主工具目录：{}；审批超时：{} 秒；工具同步等待窗口：{} 毫秒{}",
         preset.name,
         platform,
         if auto_approve { "开启" } else { "关闭" },
@@ -95,6 +96,7 @@ pub(super) fn build_runtime_context(
         preset
             .approval_timeout_secs
             .unwrap_or(config.approval_timeout_secs),
+        config.tool_wait_ms,
         shell_hint
     )
 }
