@@ -47,9 +47,18 @@ const initialState = {
           name: 'write_file',
           arguments: JSON.stringify({ path: 'C:/work/proj/notes.txt', content: 'hello' }),
         },
+        {
+          id: 'call-write-md',
+          name: 'write_file',
+          arguments: JSON.stringify({
+            path: 'C:/work/proj/readme.md',
+            content: '---\ntitle: Demo\n---\n\n# 渲染标题\n\n- 条目',
+          }),
+        },
       ],
     },
     { role: 'tool', tool_call_id: 'call-write', content: '{"ok":true}' },
+    { role: 'tool', tool_call_id: 'call-write-md', content: '{"ok":true}' },
     {
       role: 'assistant',
       content:
@@ -157,15 +166,25 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
               : name === 'projects_list'
                 ? { ok: true, projects: [{ name: 'alpha', path: 'C:/work/alpha' }] }
                 : name === 'file_preview'
-                  ? {
-                      name: 'notes.txt',
-                      path: 'C:/work/proj/notes.txt',
-                      mime: 'text/plain',
-                      kind: 'text',
-                      size: 5,
-                      text: 'hello',
-                      reveal_supported: true,
-                    }
+                  ? String(message?.params?.arguments?.path ?? '').endsWith('readme.md')
+                    ? {
+                        name: 'readme.md',
+                        path: 'C:/work/proj/readme.md',
+                        mime: 'text/markdown',
+                        kind: 'text',
+                        size: 40,
+                        text: '---\ntitle: Demo\n---\n\n# 渲染标题\n\n- 条目',
+                        reveal_supported: true,
+                      }
+                    : {
+                        name: 'notes.txt',
+                        path: 'C:/work/proj/notes.txt',
+                        mime: 'text/plain',
+                        kind: 'text',
+                        size: 5,
+                        text: 'hello',
+                        reveal_supported: true,
+                      }
                   : name === 'preferences_get'
                     ? { suggestionsEnabled: true }
                     : null;
@@ -313,6 +332,10 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     assert.match(processText, /输入/, '思考过程应显示工具输入');
     assert.match(processText, /输出/, '思考过程应显示工具输出');
     assert.match(processText, /\{"ok":true\}/, '思考过程应显示工具结果');
+    const refreshIcon = page.locator('.agent-header-refresh');
+    assert.ok(await refreshIcon.isVisible(), '桌面顶部应显示刷新图标');
+    assert.equal((await refreshIcon.innerText()).trim(), '', '顶部刷新应是图标而非文字');
+    assert.ok((await refreshIcon.locator('svg').count()) > 0, '顶部刷新图标应渲染 SVG');
     assert.ok((await page.locator('textarea').count()) > 0, 'Composer 未渲染');
     assert.match(await page.locator('.agent-sidebar').innerText(), /proj/);
     const suggestion = page.locator('.agent-suggestion-pill').first();
@@ -356,6 +379,13 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     await page.waitForSelector('.agent-file-overlay.is-inline');
     assert.equal(await page.locator('[role="dialog"]').count(), 0, '文件应在标签页中打开，而非对话框');
     assert.match(await page.locator('.agent-tabs').innerText(), /notes\.txt/);
+    assert.ok(await page.locator('.agent-header .agent-tabs').isVisible(), '标签栏应融合进顶栏');
+    assert.ok(
+      await page.locator('.agent-file-actions button').evaluateAll((buttons) =>
+        buttons.every((button) => button.textContent?.trim() === '' && button.querySelector('svg') !== null),
+      ),
+      '文件预览顶部操作应为图标',
+    );
     assert.equal(
       await page
         .locator('[data-a2ui-id="transcript"]')
@@ -363,11 +393,20 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
       'none',
       '文件标签页激活时应隐藏聊天内容',
     );
-    await page.locator('.agent-tabs [role="tab"]').first().click();
+    await page.locator('.agent-header-title').click();
     await page.waitForFunction(
       () => getComputedStyle(document.querySelector('[data-a2ui-id="transcript"]')).display !== 'none',
     );
     assert.equal(await page.locator('.agent-file-overlay.is-inline').count(), 0);
+    const readmeFile = page.locator('.wx-message-file').filter({ hasText: 'readme.md' }).first();
+    await readmeFile.waitFor();
+    await readmeFile.click();
+    await page.waitForSelector('.agent-file-markdown');
+    const markdownText = await page.locator('.agent-file-markdown').innerText();
+    assert.match(markdownText, /渲染标题/, 'Markdown 文件应显示渲染后的内容');
+    assert.doesNotMatch(markdownText, /title: Demo/, 'Markdown 预览不应显示 frontmatter');
+    await page.locator('.agent-tab-close[aria-label="关闭文件标签 readme.md"]').click();
+    await page.waitForFunction(() => document.querySelector('.agent-file-overlay.is-inline') === null);
     const panelEntry = page.locator('.agent-panel-entries-composer .agent-panel-entry-composer');
     await panelEntry.waitFor();
     assert.match(await panelEntry.first().textContent(), /Deck 看板/);
@@ -401,6 +440,8 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
       /notes\.txt/,
       'Deck 打开文件后应在主窗口文件标签中显示并关闭抽屉',
     );
+    await page.locator('.agent-tabs .agent-tab-close').first().click();
+    await page.waitForFunction(() => document.querySelector('.agent-file-overlay.is-inline') === null);
     await page.goto(`http://127.0.0.1:${port}${TOKEN_PATH}agent-test/agent-setup.html`, {
       waitUntil: 'domcontentloaded',
     });

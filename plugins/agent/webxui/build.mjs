@@ -2,8 +2,24 @@
 // 运行：WEBXUI_ROOT=/path/to/webxui node --import <webxui>/node_modules/tsx/dist/loader.mjs plugins/agent/webxui/build.mjs
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+const TEXT_EXTENSIONS = new Set([".svelte", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".css", ".json", ".md", ".txt", ".html"]);
+
+async function normalizeTextFiles(directory) {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const filePath = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      await normalizeTextFiles(filePath);
+      continue;
+    }
+    if (!TEXT_EXTENSIONS.has(extname(entry.name).toLowerCase())) continue;
+    const original = await readFile(filePath, "utf8");
+    const normalized = original.replaceAll("\r\n", "\n");
+    if (normalized !== original) await writeFile(filePath, normalized, "utf8");
+  }
+}
 
 const appDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(appDir, "../../..");
@@ -95,4 +111,5 @@ await writeFile(
 );
 await rm(aotOutDir, { recursive: true, force: true });
 await rm(workDir, { recursive: true, force: true });
+await normalizeTextFiles(outDir);
 console.log(`Agent WebXUI AOT app 已输出到 ${outDir}`);

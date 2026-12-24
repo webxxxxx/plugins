@@ -94,7 +94,6 @@
       "gap": 12,
       "children": [
         "header",
-        "tabs",
         "filePreview",
         "drawerPanels",
         "transcript",
@@ -131,6 +130,18 @@
       "title": {
         "path": "/sessionTitle"
       },
+      "childTabs": {
+        "path": "/childTabs"
+      },
+      "fileTabs": {
+        "path": "/fileTabs"
+      },
+      "activeTab": {
+        "path": "/activeTab"
+      },
+      "activeFile": {
+        "path": "/fileActiveKey"
+      },
       "subagentChildren": {
         "path": "/subagentChildren"
       },
@@ -145,25 +156,6 @@
       },
       "jobOutputs": {
         "path": "/jobOutputs"
-      }
-    },
-    {
-      "id": "tabs",
-      "component": "AgentTabs",
-      "childTabs": {
-        "path": "/childTabs"
-      },
-      "fileTabs": {
-        "path": "/fileTabs"
-      },
-      "activeTab": {
-        "path": "/activeTab"
-      },
-      "activeFile": {
-        "path": "/fileActiveKey"
-      },
-      "mainTitle": {
-        "path": "/sessionTitle"
       }
     },
     {
@@ -315,7 +307,15 @@
       "preview": {
         "path": "/filePreview"
       },
-      "inline": true
+      "inline": true,
+      "content": "fileMarkdown"
+    },
+    {
+      "id": "fileMarkdown",
+      "component": "Markdown",
+      "content": {
+        "path": "/filePreview/markdownText"
+      }
     },
     {
       "id": "download",

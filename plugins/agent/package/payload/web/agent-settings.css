@@ -283,9 +283,30 @@ body {
   border-bottom: 1px solid #e5e7eb;
   background: #ffffff;
 }
-#app .wx-column[data-a2ui-id="main"] > .agent-header strong {
+#app .wx-column[data-a2ui-id="main"] > .agent-header .agent-header-title {
+  display: inline-block;
+  flex: 0 1 auto;
+  max-width: 40%;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #0f1720;
   font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: left;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+#app .wx-column[data-a2ui-id="main"] > .agent-header .agent-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-header-meta,
 #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-header-workspace {
@@ -298,10 +319,6 @@ body {
   background: #ffffff;
   color: #4b5563;
   font-size: 12px;
-}
-#app .agent-header-theme,
-#app .agent-header-settings {
-  display: none;
 }
 #app .agent-context-usage,
 #app .agent-tasks {
@@ -522,13 +539,18 @@ body {
     overflow: hidden;
   }
   #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-header-refresh { display: none !important; }
-  #app .wx-column[data-a2ui-id="main"] > .agent-header > strong {
+  #app .wx-column[data-a2ui-id="main"] > .agent-header > .agent-header-title {
     display: block;
     flex: 1 1 auto;
+    max-width: none;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  #app .wx-column[data-a2ui-id="main"] > .agent-header:has(.agent-tabs) > .agent-header-title {
+    flex: 0 1 auto;
+    max-width: 34%;
   }
   #app .wx-transcript[data-a2ui-id="transcript"] { flex: 1 1 0; min-height: 0; }
   #app .wx-transcript .wx-transcript-viewport { height: 100% !important; min-height: 0; padding: 12px 28px; }

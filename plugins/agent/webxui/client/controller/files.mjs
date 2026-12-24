@@ -1,6 +1,14 @@
 // 文件预览 controller：附件打开、文件标签切换/关闭、下载与定位。
 import { textOf } from "./message-view.mjs";
 
+function isMarkdownName(name) {
+  return /\.(?:md|markdown)$/i.test(name);
+}
+
+function stripMarkdownFrontmatter(text) {
+  return text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
+}
+
 export function createFileController({ invoke, publish, fail, getSessionId }) {
   let previewState = null;
   let fileDownloadSeq = 0;
@@ -22,6 +30,8 @@ export function createFileController({ invoke, publish, fail, getSessionId }) {
   function previewOf(value, fallbackName, fallbackPath, workspace) {
     const path = textOf(value.path) || fallbackPath;
     const name = textOf(value.name) || fallbackName || "文件";
+    const rawText = typeof value.text === "string" ? value.text : "";
+    const markdownText = isMarkdownName(name) && rawText !== "" ? stripMarkdownFrontmatter(rawText) : "";
     return {
       name,
       path,
@@ -35,6 +45,7 @@ export function createFileController({ invoke, publish, fail, getSessionId }) {
           ? { url: value.url }
           : {}),
       ...(typeof value.text === "string" ? { text: value.text } : {}),
+      ...(markdownText === "" ? {} : { markdownText }),
       ...(workspace === "" ? {} : { workspace }),
       downloadBase64: "",
     };
@@ -46,13 +57,16 @@ export function createFileController({ invoke, publish, fail, getSessionId }) {
     const preview = previewOf(value, textOf(value.name), textOf(value.path), workspace);
     if (preview.path === "") return;
     const key = `file:${workspace === "" ? "" : `${workspace}:`}${preview.path}`;
-    const existing = fileTabs.find((tab) => tab.key === key);
+    const existing = fileTabs.find(
+      (tab) => tab.data?.path === preview.path || tab.key === key,
+    );
+    const targetKey = existing?.key ?? key;
     fileTabs = existing
       ? fileTabs.map((tab) =>
-          tab.key === key ? { ...tab, name: preview.name, data: preview } : tab,
+          tab.key === targetKey ? { ...tab, name: preview.name, data: preview } : tab,
         )
       : [...fileTabs, { key, name: preview.name, data: preview }];
-    activeKey = key;
+    activeKey = targetKey;
     previewState = preview;
   }
 

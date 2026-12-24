@@ -6,14 +6,12 @@
     fileTabs = [],
     activeTab = "main",
     activeFile = "",
-    mainTitle = "主会话",
     actions = {},
   }: {
     childTabs?: readonly Item[];
     fileTabs?: readonly Item[];
     activeTab?: string;
     activeFile?: string;
-    mainTitle?: string;
     actions?: {
       subagentClose?: (payload: Record<string, unknown>) => void;
       tabSelect?: (payload: Record<string, unknown>) => void;
@@ -25,15 +23,7 @@
 
 {#if childTabs.length > 0 || fileTabs.length > 0}
 <div class="agent-tabs">
-  <div class="agent-tab-list" role="tablist" aria-label="会话标签">
-    <button
-      type="button"
-      role="tab"
-      aria-label="主会话"
-      aria-selected={activeFile === "" && activeTab === "main"}
-      class:is-active={activeFile === "" && activeTab === "main"}
-      onclick={() => actions.tabSelect?.({ tab: "main" })}
-    >{mainTitle === "" ? "主会话" : mainTitle}</button>
+  <div class="agent-tab-list" role="tablist" aria-label="打开的标签">
     {#each childTabs as tab (String(tab.id ?? ""))}
       {@const id = String(tab.id ?? "")}
       {@const title = String(tab.title ?? id)}
@@ -79,9 +69,10 @@
 {/if}
 
 <style>
-  .agent-tabs { padding: 6px 12px; }
-  .agent-tab-list { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-  .agent-tab-holder { display: inline-flex; align-items: center; gap: 2px; }
+  .agent-tabs { display: flex; min-width: 0; padding: 0; }
+  .agent-tab-list { display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .agent-tab-list::-webkit-scrollbar { display: none; }
+  .agent-tab-holder { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
   .agent-tab-list button { border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; padding: 4px 8px; background: var(--wx-color-surface, #fff); color: inherit; cursor: pointer; font-size: var(--wx-font-size-xs, 12px); }
   .agent-tab-list button.is-active { border-color: var(--wx-color-primary, #2563eb); font-weight: 600; }
   .agent-tab-close { padding: 4px 6px; }

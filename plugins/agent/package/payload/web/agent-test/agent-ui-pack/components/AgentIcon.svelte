@@ -24,6 +24,8 @@
     archive: "M3 4h18v4H3zM5 8v11h14V8M9 12h6",
     users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
     more: "M5 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0M17 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0",
+    refresh: "M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6",
+    download: "M12 3v12M7 10l5 5 5-5M5 21h14",
   };
   let { name, size = 14 }: { name: string; size?: number } = $props();
   const path = $derived(ICONS[name] ?? ICONS.layers);

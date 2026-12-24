@@ -85,6 +85,18 @@
           "title": {
             "type": "string"
           },
+          "childTabs": {
+            "type": "json"
+          },
+          "fileTabs": {
+            "type": "json"
+          },
+          "activeTab": {
+            "type": "string"
+          },
+          "activeFile": {
+            "type": "string"
+          },
           "subagentChildren": {
             "type": "json"
           },
@@ -102,10 +114,13 @@
           }
         },
         "events": [
-          "settingsOpen",
           "stateRefresh",
           "panelOpen",
           "subagentOpen",
+          "subagentClose",
+          "tabSelect",
+          "fileTabSelect",
+          "fileTabClose",
           "jobsRefresh",
           "jobOutput",
           "jobKill",
@@ -172,9 +187,6 @@
           },
           "activeFile": {
             "type": "string"
-          },
-          "mainTitle": {
-            "type": "string"
           }
         },
         "events": [
@@ -216,6 +228,9 @@
           "inline": {
             "type": "boolean"
           }
+        },
+        "slots": {
+          "content": "child"
         },
         "events": [
           "filePreviewClose",
