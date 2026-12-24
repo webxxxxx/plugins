@@ -20,7 +20,8 @@ use crate::domain::IssueDetail;
 use crate::workspace::Workspace;
 
 const MAX_CACHED_PAGES: usize = 128;
-const CACHE_DISK_VERSION: u8 = 1;
+// 缓存内容结构变更（如 RemoteIssue 新增 native_blocked_by）时递增，旧目录不再命中。
+const CACHE_DISK_VERSION: u8 = 2;
 const CACHE_DIR_NAME: &str = ".deck-cache";
 const CACHE_SUBDIR: &str = "hosted-issues";
 
