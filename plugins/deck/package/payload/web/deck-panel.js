@@ -767,8 +767,13 @@ function createPanel() {
         const view = mapViewFromSnapshot(state.snapshot, state.activeEffort);
         if (view) state.mapView = view;
       }
+      // 等远端返回期间用户可能已经往上滚走；按渲染前的当前位置恢复，
+      // 不能再用发起加载时捕获的旧底部位置把人拉回去。
+      const top = byId('main_area')?.scrollTop ?? 0;
       state.listLimit += LIST_PAGE_SIZE;
       render();
+      const nextMain = byId('main_area');
+      if (nextMain) nextMain.scrollTop = top;
     } catch (error) {
       showNotice(`加载下一页失败：${error.message ?? error}`);
     } finally {
@@ -2539,11 +2544,7 @@ function createPanel() {
       if (!state.hasMore || state.loadingMore) return;
       if (mainArea.scrollTop + mainArea.clientHeight < mainArea.scrollHeight - 80) return;
       if (state.remoteHasMore) {
-        const top = mainArea.scrollTop;
-        void loadMoreRemotePage().then(() => {
-          const nextMain = byId('main_area');
-          if (nextMain) nextMain.scrollTop = top;
-        });
+        void loadMoreRemotePage();
         return;
       }
       state.loadingMore = true;

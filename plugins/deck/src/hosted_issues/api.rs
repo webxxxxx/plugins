@@ -108,6 +108,10 @@ pub struct RemoteIssue {
     pub comments_count: usize,
     /// 平台原生父子关系（目前为 GitHub 原生 sub-issue）里的父 issue key。
     pub native_parent: Option<String>,
+    /// 平台原生阻塞关系（GitHub issue dependencies）里的阻塞 issue key；
+    /// `None` 表示平台未提供或无该信息，读取时回退正文约定。
+    #[serde(default)]
+    pub native_blocked_by: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default)]

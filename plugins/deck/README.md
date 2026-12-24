@@ -105,7 +105,10 @@ Markdown 后端仍返回完整快照，由面板按 50 条做本地分页。
 `.gitignore`，页与详情的磁盘条目数分别受限；重启插件后仍可离线命中。
 
 GitHub 原生 sub-issues 会作为 `Part of` 父子关系读取：当前页加载到地图/规格容器时，额外拉取其
-原生子票并归入同一 effort，因此需求的「子票/已完成」计数和地图详情不再显示 0。GitLab /
+原生子票并归入同一 effort，因此需求的「子票/已完成」计数和地图详情不再显示 0。GitHub Issue
+Dependencies 的原生 `blocked_by` 也会读取（列表/详情响应带 `issue_dependencies_summary` 时按摘要
+补拉阻塞项），与正文 `Blocked by` 合并去重；DSH Deck 只写原生依赖的票因此在 Agent 面板里同样
+显示被阻塞，接口不可用或响应缺摘要时回退正文约定。GitLab /
 Gitee 仍按正文约定（`Part of` / `Effort`）解析父子关系。远端单票详情只取该票及其
 父引用、阻塞项与评论，在办表与写后路线不再依赖完整快照。仓库从配置 `issues_repo` 或当前工作区
 `git remote`（优先 `origin`）推断；访问令牌
@@ -122,7 +125,8 @@ Gitee 仍按正文约定（`Part of` / `Effort`）解析父子关系。远端单
 - `Kind: map|spec`：地图/规格容器；也兼容识别 `wayfinder:map` / `wayfinder:spec` 标签。
 - `Type: ...`、`Status: ...`：类型与更细的状态；issue 关闭时仍以平台关闭状态为准。
 - `Part of: #<issue>`、`Blocked by: #<issue>, #<issue>`：父子与阻塞关系；正文约定为主，
-  GitHub 同时读取原生 sub-issues 作为父子关系（原生子票优先于正文 `Part of`）。
+  GitHub 同时读取原生 sub-issues 作为父子关系（原生子票优先于正文 `Part of`），并读取原生
+  issue dependencies 的 `blocked_by` 与正文阻塞项合并。
 - `## 进度` 与 `## 维护者原话`：与本地 Markdown 完全相同的进度和维护者原话区。
 
 读取时没有 `Effort`/`Part of` 的 issue 归入 `inbox`（面板显示「未分组」）；`wayfinder:map` 或
@@ -243,7 +247,8 @@ Gitee 仍按正文约定（`Part of` / `Effort`）解析父子关系。远端单
   时每 5 秒打一次远端 API。远端平台上其他人直接修改 issue 不会产生本地事件，点抽屉刷新按钮
   即可同步；`revision` 能力已随轮询一起移除。
 - 所有任务列表（跨 effort 统一列表、需求、地图/规格详情里的任务列表）默认只渲染 50 条；
-  滚动到主内容区底部时按 50 条续载并保留滚动位置，底部提示「已显示 N / 总数 条」或「已显示全部」。
+  滚动到主内容区底部时按 50 条续载，远端下一页异步返回后按当前滚动位置恢复（加载期间往上滚
+  不会被拉回发起时的底部），底部提示「已显示 N / 总数 条」或「已显示全部」。
   切换筛选/排序/标签、进入/返回地图或视图时重置为 50 条。
 - 响应式布局在窄屏（≤900px）把 efforts 变成横向滚动条、任务与详情单列；只读后端
   （`writable=false` 或 `capabilities.write=false`）不显示状态更新/评论表单并标记“只读”。

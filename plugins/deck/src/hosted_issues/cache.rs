@@ -471,6 +471,7 @@ mod tests {
                 updated_at: None,
                 comments_count: 0,
                 native_parent: None,
+                native_blocked_by: None,
             }],
             has_more: false,
         }

@@ -141,6 +141,7 @@ impl IssuesApi for FakeApi {
                 updated_at: Some(1),
                 comments_count: 0,
                 native_parent: None,
+                native_blocked_by: None,
             },
         );
         self.issues.lock().expect("lock").push(issue.clone());
@@ -216,6 +217,7 @@ fn remote(key: &str, title: &str, body: &str, labels: &[&str], is_open: bool) ->
         updated_at: Some(1),
         comments_count: 0,
         native_parent: None,
+        native_blocked_by: None,
     }
 }
 
@@ -338,6 +340,43 @@ fn snapshot_groups_efforts_and_resolves_unified_conventions() {
         .expect("inbox");
     assert_eq!(inbox.title, "未分组");
     assert_eq!(inbox.issues.len(), 1);
+}
+
+#[test]
+fn native_github_blocked_by_marks_ticket_blocked() {
+    let blocker = remote("2", "前置任务", "Effort: alpha\n\n正文\n", &[], true);
+    let mut task = remote(
+        "3",
+        "任务",
+        "Effort: alpha\n\n## 依赖\n\nBlocked by: #2（说明）\n",
+        &[],
+        true,
+    );
+    // GitHub 原生 issue dependencies 给出的阻塞项；正文约定只在顶部元数据解析。
+    task.native_blocked_by = Some(vec!["2".into()]);
+    let backend = backend(Provider::GitHub, vec![blocker, task]);
+    let snapshot = backend.snapshot_page(1, false).expect("snapshot");
+    let alpha = snapshot
+        .efforts
+        .iter()
+        .find(|effort| effort.slug == "alpha")
+        .expect("alpha effort");
+    let task = alpha
+        .issues
+        .iter()
+        .find(|issue| issue.id == "#3")
+        .expect("task");
+    assert_eq!(task.blocked_by, vec!["2"]);
+    assert_eq!(task.blocked_by_ids, vec!["#2"]);
+    let detail = backend.issue_detail("#3").expect("detail");
+    assert_eq!(detail.summary.blocked_by_ids, vec!["#2"]);
+    let view = backend.map_tickets("alpha").expect("map tickets");
+    let edge = view
+        .edges
+        .iter()
+        .find(|edge| edge.from == "#3" && edge.to == "#2")
+        .expect("blocked-by edge");
+    assert_eq!(edge.blocker_open, Some(true));
 }
 
 #[test]

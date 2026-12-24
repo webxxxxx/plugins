@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.42",
+      "date": "2026-12-25",
+      "changes": [
+        "读取 GitHub 原生 Issue Dependencies 的 blocked_by 并与正文 `Blocked by` 约定合并，修复 Agent 面板把 DSH Deck 标记为阻塞的票显示为可执行的问题。",
+        "远端列表异步续页返回时按当前滚动位置恢复，修复需求与任务列表往上滚动时被拉回旧底部（跳到末尾）的问题。"
+      ]
+    },
+    {
       "version": "0.2.40",
       "date": "2026-12-24",
       "changes": [

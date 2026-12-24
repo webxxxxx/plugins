@@ -204,6 +204,9 @@ const pluginUiStub = `export function pluginUI() {
         });
         if (Array.isArray(globalThis.__panelSnapshotPages)) {
           const page = Math.max(1, Number(args.page ?? 1) || 1);
+          if (globalThis.__panelSnapshotDelayMs && page > 1) {
+            await new Promise((resolve) => setTimeout(resolve, globalThis.__panelSnapshotDelayMs));
+          }
           const data = globalThis.__panelSnapshotPages[page - 1] ?? {
             ...globalThis.__panelSnapshot,
             efforts: [],
@@ -2425,10 +2428,16 @@ await runCheck(
     const initialPages = snapshotPages();
     const firstHint = document.querySelector('.deck-load-more')?.textContent ?? '';
     const main = document.querySelector('.deck-main');
+    globalThis.__panelSnapshotDelayMs = 400;
     main.scrollTop = main.scrollHeight;
     main.dispatchEvent(new Event('scroll'));
+    await wait(100);
+    // 加载下一页的请求还在路上时用户往上滚；响应回来后应停在当前位置，而不是跳回发起时的底部。
+    main.scrollTop = 123;
     await wait(600);
     const second = rows();
+    const keptScroll = main.scrollTop;
+    globalThis.__panelSnapshotDelayMs = 0;
     const afterPages = snapshotPages();
     const secondHint = document.querySelector('.deck-load-more')?.textContent ?? '';
     const mapCalls = (globalThis.__panelCalls ?? []).filter(
@@ -2445,6 +2454,7 @@ await runCheck(
         initialPages[0] === 1 &&
         firstHint.includes('已显示 50 条') &&
         second === 60 &&
+        Math.abs(keptScroll - 123) <= 2 &&
         afterPages.length === 2 &&
         afterPages[1] === 2 &&
         secondHint.includes('已显示全部 60 条') &&

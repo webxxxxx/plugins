@@ -252,8 +252,49 @@ impl HttpIssuesApi {
         }
     }
 
+    /// GitHub Issue Dependencies 的原生阻塞关系。列表/详情响应带
+    /// `issue_dependencies_summary` 时按摘要决定是否补拉阻塞项；没有该摘要
+    /// （旧版 GHES 或响应缺字段）返回 `None`，由正文约定兜底。
+    fn github_native_blocked_by(&self, value: &Value, key: &str) -> Option<Vec<String>> {
+        let summary = value.get("issue_dependencies_summary")?;
+        let blocked_by = summary.get("blocked_by").and_then(Value::as_u64)?;
+        let total_blocked_by = summary.get("total_blocked_by").and_then(Value::as_u64)?;
+        if blocked_by == 0 && total_blocked_by == 0 {
+            return Some(Vec::new());
+        }
+        self.fetch_github_blocked_by(key).ok()
+    }
+
+    fn fetch_github_blocked_by(&self, key: &str) -> Result<Vec<String>, String> {
+        let path = format!("{}/dependencies/blocked_by", self.issue_path(key));
+        let mut keys: Vec<String> = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let query = vec![("per_page", "100".to_string()), ("page", page.to_string())];
+            let value = self.request("GET", &path, &query, None)?;
+            let Some(array) = value.as_array() else {
+                return Err("GitHub API 阻塞项响应不是数组".to_string());
+            };
+            for item in array {
+                if let Some(number) = item.get("number").and_then(value_key) {
+                    if !number.is_empty()
+                        && !keys
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(&number))
+                    {
+                        keys.push(number);
+                    }
+                }
+            }
+            if array.len() < 100 {
+                break;
+            }
+        }
+        Ok(keys)
+    }
+
     fn parse_github_issue(&self, value: &Value) -> RemoteIssue {
         let key = value.get("number").and_then(value_key).unwrap_or_default();
+        let native_blocked_by = self.github_native_blocked_by(value, &key);
         let state = value.get("state").and_then(Value::as_str).unwrap_or("open");
         let url = value
             .get("html_url")
@@ -282,6 +323,7 @@ impl HttpIssuesApi {
                 .and_then(parse_rfc3339),
             comments_count: value.get("comments").and_then(Value::as_u64).unwrap_or(0) as usize,
             native_parent: None,
+            native_blocked_by,
         }
     }
 
@@ -328,6 +370,7 @@ impl HttpIssuesApi {
                 .and_then(Value::as_u64)
                 .unwrap_or(0) as usize,
             native_parent: None,
+            native_blocked_by: None,
         }
     }
 
@@ -394,6 +437,7 @@ impl HttpIssuesApi {
                 .or_else(|| value.get("comments").and_then(Value::as_u64))
                 .unwrap_or(0) as usize,
             native_parent: None,
+            native_blocked_by: None,
         }
     }
 
@@ -1096,6 +1140,99 @@ mod tests {
             .headers
             .iter()
             .any(|(name, value)| name == "Authorization" && value == "Bearer secret"));
+    }
+
+    #[test]
+    fn github_issue_dependencies_fill_native_blocked_by() {
+        let shared = Arc::new(FakeTransport::new(vec![
+            json_response(json!([
+                {
+                    "number": 1174,
+                    "title": "任务",
+                    "body": "",
+                    "state": "open",
+                    "labels": [],
+                    "issue_dependencies_summary": {
+                        "blocked_by": 1,
+                        "blocking": 0,
+                        "total_blocked_by": 1,
+                        "total_blocking": 0
+                    }
+                },
+                {
+                    "number": 1175,
+                    "title": "无阻塞任务",
+                    "body": "",
+                    "state": "open",
+                    "labels": [],
+                    "issue_dependencies_summary": {
+                        "blocked_by": 0,
+                        "blocking": 0,
+                        "total_blocked_by": 0,
+                        "total_blocking": 0
+                    }
+                }
+            ])),
+            json_response(json!([
+                {"number": 1172, "title": "阻塞方", "state": "open"}
+            ])),
+        ]));
+        let api = HttpIssuesApi::new(
+            Provider::GitHub,
+            "o/r".into(),
+            "secret".into(),
+            "https://api.github.com".into(),
+            "https://github.com/o/r".into(),
+            Box::new(shared.clone()),
+        );
+        let page = api
+            .list_issues_page(1, ISSUE_PAGE_SIZE, false)
+            .expect("page 1");
+        assert_eq!(page.issues[0].native_blocked_by, Some(vec!["1172".into()]));
+        assert_eq!(page.issues[1].native_blocked_by, Some(Vec::new()));
+        let requests = shared.requests();
+        assert_eq!(requests.len(), 2, "只有带阻塞摘要的 issue 补拉依赖");
+        assert_eq!(
+            requests[1].url,
+            "https://api.github.com/repos/o/r/issues/1174/dependencies/blocked_by?per_page=100&page=1"
+        );
+    }
+
+    #[test]
+    fn github_dependency_failure_keeps_issue_readable() {
+        let shared = Arc::new(FakeTransport::new(vec![
+            json_response(json!([
+                {
+                    "number": 1174,
+                    "title": "任务",
+                    "body": "",
+                    "state": "open",
+                    "labels": [],
+                    "issue_dependencies_summary": {
+                        "blocked_by": 1,
+                        "blocking": 0,
+                        "total_blocked_by": 1,
+                        "total_blocking": 0
+                    }
+                }
+            ])),
+            HttpResponse {
+                status: 404,
+                body: "{\"message\":\"Not Found\"}".into(),
+            },
+        ]));
+        let api = HttpIssuesApi::new(
+            Provider::GitHub,
+            "o/r".into(),
+            "secret".into(),
+            "https://api.github.com".into(),
+            "https://github.com/o/r".into(),
+            Box::new(shared),
+        );
+        let page = api
+            .list_issues_page(1, ISSUE_PAGE_SIZE, false)
+            .expect("page 1");
+        assert_eq!(page.issues[0].native_blocked_by, None);
     }
 
     #[test]

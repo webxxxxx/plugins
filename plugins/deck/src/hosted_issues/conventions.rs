@@ -67,7 +67,7 @@ impl ParsedRemote {
                 .cloned()
         });
         let part_of = issue.native_parent.clone().or_else(|| parsed.part_of());
-        let blocked_by = parsed.blocked_by();
+        let blocked_by = merge_blocked_by(parsed.blocked_by(), issue.native_blocked_by.as_deref());
         let body = parsed.body.clone();
         Self {
             progress: parsed.progress(),
@@ -84,6 +84,24 @@ impl ParsedRemote {
             assignees: issue.assignees.clone(),
         }
     }
+}
+
+/// 合并正文约定与平台原生阻塞关系；原生 key 优先保留，按归一化引用去重。
+fn merge_blocked_by(body_refs: Vec<String>, native_refs: Option<&[String]>) -> Vec<String> {
+    let mut merged = body_refs;
+    for key in native_refs.into_iter().flatten() {
+        let normalized = normalize_ref(key);
+        if normalized.is_empty() {
+            continue;
+        }
+        if !merged
+            .iter()
+            .any(|existing| normalize_ref(existing).eq_ignore_ascii_case(&normalized))
+        {
+            merged.push(normalized);
+        }
+    }
+    merged
 }
 
 fn detect_role(labels: &[String], parsed: &ParsedMarkdown) -> Option<String> {
@@ -171,7 +189,16 @@ mod tests {
             updated_at: None,
             comments_count: 0,
             native_parent: None,
+            native_blocked_by: None,
         }
+    }
+
+    #[test]
+    fn merges_native_blockers_with_body_refs() {
+        let mut item = issue("Blocked by: #3\n", &[], true);
+        item.native_blocked_by = Some(vec!["4".into(), "#3".into()]);
+        let parsed = ParsedRemote::from_issue(&item);
+        assert_eq!(parsed.blocked_by, vec!["3", "4"]);
     }
 
     #[test]
