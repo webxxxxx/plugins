@@ -77,7 +77,6 @@
         type="button"
         class="agent-header-icon"
         aria-label={`打开面板 ${label}`}
-        title={label}
         onclick={() => actions.panelOpen?.({ id })}
       ><AgentIcon name={iconName(panel.icon)} size={18} /></button>
     {/each}

@@ -221,6 +221,7 @@
       "loadingMore": {
         "path": "/loadingOlder"
       },
+      "showLoadMore": false,
       "ariaLabel": "会话记录",
       "height": 520,
       "estimateHeight": 72

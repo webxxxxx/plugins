@@ -329,6 +329,18 @@ body {
   padding: 0 0 12px;
   border-bottom: 0;
 }
+#app .wx-transcript .wx-transcript-row > .wx-message[data-role="user"] {
+  width: fit-content;
+  max-width: 78%;
+  margin: 4px 0 10px auto;
+  padding: 10px 14px;
+  border: 1px solid #d6e4ff;
+  border-radius: 16px 16px 4px;
+  background: #eef4ff;
+  color: #131820;
+}
+#app .wx-transcript .wx-transcript-row > .wx-message[data-role="user"] .wx-message-content { overflow-wrap: anywhere; word-break: break-word; }
+#app .wx-transcript .wx-transcript-row > .wx-message[data-role="user"] .wx-message-actions { align-items: flex-end; }
 #app .wx-transcript .wx-message-header {
   display: none;
 }

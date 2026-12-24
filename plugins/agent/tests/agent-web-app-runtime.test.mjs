@@ -288,6 +288,22 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
       timeout: 15_000,
     });
     assert.equal(errors.length, 0, errors.join('\n'));
+    assert.equal(await page.locator('.wx-transcript-more').count(), 0, '消息列表顶部不应显示加载更多按钮');
+    const userBubble = page.locator('.wx-message[data-role="user"]').first();
+    await userBubble.waitFor();
+    const bubbleStyle = await userBubble.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        background: style.backgroundColor,
+        border: style.borderTopColor,
+        maxWidth: style.maxWidth,
+        marginLeft: style.marginLeft,
+      };
+    });
+    assert.equal(bubbleStyle.background, 'rgb(238, 244, 255)');
+    assert.equal(bubbleStyle.border, 'rgb(214, 228, 255)');
+    assert.equal(bubbleStyle.maxWidth, '78%');
+    assert.notEqual(bubbleStyle.marginLeft, '0px');
     assert.ok((await page.locator('textarea').count()) > 0, 'Composer 未渲染');
     assert.match(await page.locator('.agent-sidebar').innerText(), /proj/);
     const suggestion = page.locator('.agent-suggestion-pill').first();

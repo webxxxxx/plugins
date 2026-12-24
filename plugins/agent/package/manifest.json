@@ -643,13 +643,21 @@
     },
     {
       "name": "session_view",
-      "desc": "按会话 id 读取只读 transcript/标题/项目/运行状态，供子会话 tab 查看",
+      "desc": "按会话 id 读取只读 transcript/标题/项目/运行状态，支持 offset/limit 分页",
       "inputSchema": {
         "type": "object",
         "properties": {
           "session_id": {
             "type": "string",
             "minLength": 1
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "additionalProperties": false

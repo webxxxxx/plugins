@@ -47,7 +47,6 @@
       type="button"
       class="agent-header-icon agent-header-tasks"
       aria-label="查看后台任务"
-      title="查看后台任务"
       aria-expanded={open}
       onclick={() => (open = !open)}
     >
