@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "pdf-edit",
   "name": "pdf-edit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "desc": "编辑 PDF：改文字/样式、改 AcroForm 表单字段、替换或新增图片。第一版提供 inspect（逐页文字行与可编辑性）。",
   "category": "tools",
   "protocol": 1,

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "openai",
   "name": "OpenAI 客户端",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "desc": "按需一次性调用 OpenAI API：chat / embed / models / responses / image；按 provider 配置地址、协议、模型、推理等级映射与自定义请求参数（api 参数选 provider id），配置里的字符串可以用 ${secret:组.项} 从 secret 组件取值",
   "category": "tools",
   "author": {

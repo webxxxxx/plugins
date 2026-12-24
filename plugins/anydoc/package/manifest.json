@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "anydoc",
   "name": "anydoc",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "desc": "本地文档转换：把 doc/docx/odt/rtf/epub/pdf/ppt/pptx/xls/xlsx/csv 转成 GitHub-Flavored Markdown；带网页，可以上传文件转换后下载；扫描件不在这里 OCR，返回待识别的页码交给 ocr 插件的 flow",
   "category": "tools",
   "author": {

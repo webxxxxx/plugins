@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "anydoc"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anydoc 0.2.5",
  "pdf-inspector",

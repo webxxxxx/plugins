@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "export",
   "name": "导出",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "desc": "通用报表导出插件：提供 excel 能力——type=template（默认）按 xlsx/JSON 模板导出（header/body/footer、合并、公式缓存值），type=simple 用 rows+columns 直接导出表格；省略 output 时在服务模式返回 $blob，可由网页直接下载",
   "category": "tools",
   "author": {
