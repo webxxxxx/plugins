@@ -2272,6 +2272,7 @@
             }),
         );
         let mcp_id = mcp["server"]["id"].as_str().expect("mcp id").to_string();
+        assert_eq!(mcp["server"]["top_level"], false);
         let mcp_list = call_json(&mut plugin, "mcp_list", &json!({}));
         assert!(mcp_list["servers"]
             .as_array()
@@ -2286,11 +2287,13 @@
                 "id": mcp_id,
                 "projects": ["proj-x"],
                 "allow_tools": ["read_*", "list"],
-                "deny_tools": ["delete_*"]
+                "deny_tools": ["delete_*"],
+                "top_level": true
             }),
         );
         assert_eq!(filtered["server"]["allow_tools"][0], "read_*");
         assert_eq!(filtered["server"]["deny_tools"][0], "delete_*");
+        assert_eq!(filtered["server"]["top_level"], true);
         call_json(
             &mut plugin,
             "mcp_toggle_tool",
@@ -2310,6 +2313,12 @@
             &json!({"name": "bad", "command": "node", "projects": ["missing"]}),
         ) else {
             panic!("unknown project should be rejected");
+        };
+        let ToolOutcome::Error(_) = plugin.call(
+            "mcp_save",
+            &json!({"name": "bad-top-level", "command": "node", "top_level": "yes"}),
+        ) else {
+            panic!("non-boolean top_level should be rejected");
         };
         call_json(&mut plugin, "mcp_delete", &json!({"id": mcp_id}));
 
@@ -3328,6 +3337,7 @@
             enabled: true,
             allow_tools: vec!["read_*".to_string(), "list".to_string()],
             deny_tools: vec!["read_secret*".to_string()],
+            top_level: false,
         };
         assert!(mcp_tool_allowed(&server, "read_file"));
         assert!(mcp_tool_allowed(&server, "list"));
@@ -3335,116 +3345,6 @@
         assert!(!mcp_tool_allowed(&server, "write_file"));
         assert!(!mcp_tool_allowed(&server, "agent.approve"));
         assert!(!mcp_tool_allowed(&server, "mcp.call"));
-    }
-
-    #[test]
-    fn loaded_mcp_tools_map_read_only_hint_into_permissions() {
-        use agent_core::Tool;
-
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock host");
-        let address = listener.local_addr().expect("mock address");
-        let server = thread::spawn(move || {
-            let bodies = [
-                json!({"servers": [{"name": "demo", "timeout_ms": 12_345}]}),
-                json!({
-                    "tools": [
-                        {
-                            "name": "read_echo",
-                            "description": "read",
-                            "inputSchema": {"type": "object"},
-                            "annotations": {"readOnlyHint": true}
-                        },
-                        {
-                            "name": "write_echo",
-                            "description": "write",
-                            "inputSchema": {"type": "object"},
-                            "annotations": {"readOnlyHint": false}
-                        },
-                        {
-                            "name": "missing_hint",
-                            "description": "missing",
-                            "inputSchema": {"type": "object"}
-                        },
-                        {
-                            "name": "non_bool_hint",
-                            "description": "invalid",
-                            "inputSchema": {"type": "object"},
-                            "annotations": {"readOnlyHint": "true"}
-                        }
-                    ]
-                }),
-            ];
-            for body in bodies {
-                let (mut stream, _) = listener.accept().expect("accept");
-                let request = read_request(&mut stream);
-                assert!(
-                    request.contains("mcp.servers") || request.contains("mcp.tools"),
-                    "{request}"
-                );
-                let body = body.to_string();
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                );
-                stream
-                    .write_all(response.as_bytes())
-                    .expect("write mock response");
-                stream.flush().expect("flush");
-            }
-        });
-        let temp = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(temp.path().join("proj-a")).expect("project dir");
-        let mcp = McpState {
-            servers: vec![McpServer {
-                id: "mcp-1".to_string(),
-                name: "demo".to_string(),
-                description: String::new(),
-                command: String::new(),
-                args: Vec::new(),
-                env: HashMap::new(),
-                projects: vec!["proj-a".to_string()],
-                all_projects: false,
-                enabled: true,
-                allow_tools: Vec::new(),
-                deny_tools: Vec::new(),
-            }],
-        };
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime");
-        let client = Arc::new(
-            SvcdPluginClient::new().with_base_url(format!("http://{address}")),
-        );
-        let project_path = std::fs::canonicalize(temp.path().join("proj-a"))
-            .expect("canonical project");
-        let projects = vec![Project {
-            name: "proj-a".to_string(),
-            path: project_path,
-        }];
-        let tools = load_mcp_tools_with_client(
-            &runtime,
-            &mcp,
-            temp.path(),
-            &projects,
-            client,
-            false,
-            Arc::new(JobManager::default()),
-            10_000,
-        );
-        server.join().expect("mock host");
-        let permission = |name: &str| {
-            tools
-                .iter()
-                .find(|tool| tool.spec().name == name)
-                .unwrap_or_else(|| panic!("missing tool {name}"))
-                .permission()
-        };
-        assert_eq!(permission("mcp__demo__read_echo"), ToolPermission::Write);
-        assert_eq!(permission("mcp__demo__write_echo"), ToolPermission::Write);
-        assert_eq!(permission("mcp__demo__missing_hint"), ToolPermission::Write);
-        assert_eq!(permission("mcp__demo__non_bool_hint"), ToolPermission::Write);
     }
 
     #[test]
@@ -3996,36 +3896,6 @@
     }
 
     #[test]
-    fn mcp_tool_permission_defaults_write_and_trusts_hint_only_when_enabled() {
-        let read_hint = json!({"annotations": {"readOnlyHint": true}});
-        assert_eq!(
-            mcp_tool_permission(&read_hint, false),
-            ToolPermission::Write
-        );
-        assert_eq!(
-            mcp_tool_permission(&read_hint, true),
-            ToolPermission::ReadOnly
-        );
-        assert_eq!(
-            mcp_tool_permission(&json!({"annotations": {"readOnlyHint": false}}), true),
-            ToolPermission::Write
-        );
-        assert_eq!(
-            mcp_tool_permission(&json!({"annotations": {}}), true),
-            ToolPermission::Write
-        );
-        assert_eq!(
-            mcp_tool_permission(&json!({"annotations": {"readOnlyHint": "true"}}), true),
-            ToolPermission::Write
-        );
-        assert_eq!(
-            mcp_tool_permission(&json!({"annotations": null}), true),
-            ToolPermission::Write
-        );
-        assert_eq!(mcp_tool_permission(&json!({}), true), ToolPermission::Write);
-    }
-
-    #[test]
     fn mcp_allowed_workspaces_and_tool_names_follow_contract() {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path().join("workspace");
@@ -4043,6 +3913,7 @@
             enabled: true,
             allow_tools: vec!["read_*".to_string()],
             deny_tools: vec!["delete_*".to_string()],
+            top_level: false,
         };
         let projects = vec![
             Project {
@@ -4063,14 +3934,6 @@
         let allowed_all = mcp_allowed_workspaces(&root, &projects, &all);
         assert!(allowed_all.iter().any(|path| path.ends_with("proj-a")));
         assert!(allowed_all.iter().any(|path| path.ends_with("proj-b")));
-        let mut names = HashSet::new();
-        let first = unique_mcp_tool_name("local", "echo", &mut names);
-        let second = unique_mcp_tool_name("local", "echo", &mut names);
-        assert_eq!(first, "mcp__local__echo");
-        assert!(second.ends_with("_2"));
-        assert!(second.len() <= 64);
-        let long = unique_mcp_tool_name(&"s".repeat(100), &"t".repeat(100), &mut names);
-        assert!(long.len() <= 64);
     }
 
     #[test]

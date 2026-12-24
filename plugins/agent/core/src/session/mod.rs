@@ -23,6 +23,7 @@ use crate::context::{
 };
 use crate::preview::{effective_threshold, should_replace, structured_excerpt};
 use crate::core::SessionAccess;
+use crate::tools::catalog::ToolCatalog;
 use crate::error::{CoreError, ModelError};
 use crate::event::{AgentEvent, ModelEvent};
 use crate::ids::{SessionId, TurnId};
@@ -93,6 +94,7 @@ pub(crate) struct SessionDeps {
     pub(crate) host_tool_loading: HostToolLoading,
     /// 可按策略前置加载的宿主工具（搜索模式下通过固定元工具访问）。
     pub(crate) deferred_host_tools: Vec<Arc<dyn Tool>>,
+    pub(crate) tool_catalog: Option<Arc<ToolCatalog>>,
     pub(crate) context_storage: Option<PathBuf>,
     pub(crate) job_manager: Arc<JobManager>,
     pub(crate) tool_wait_ms: u64,
@@ -128,6 +130,8 @@ pub(crate) struct SessionInner {
     system_messages: Vec<Message>,
     /// 本会话解析后的宿主工具加载结果（true=全部前置）；首次解析后会话内固定。
     host_tool_upfront: StdMutex<Option<bool>>,
+    /// 本会话首轮解析的 MCP 等来源顶层工具；解析后会话内固定。
+    top_level_tools: StdMutex<Option<Vec<Arc<dyn Tool>>>>,
     /// 是否按原生延迟工具协议声明全部宿主工具（defer_loading）。
     native_deferred_tools: StdMutex<bool>,
     /// 已通过 tool_reference 加载（或搜索结果引用）的宿主工具名；原生模式下仅这些可直接调用。
@@ -336,10 +340,15 @@ impl SessionInner {
 
     fn available_specs(&self) -> Vec<ToolSpec> {
         let read_only = self.effective_read_only();
-        let mut specs =
-            self.deps
-                .tools
-                .specs_for_access(&self.workspace, read_only, &self.deps.tool_groups);
+        let mut specs = self
+            .deps
+            .tools
+            .specs_for_access(&self.workspace, read_only, &self.deps.tool_groups);
+        for spec in self.top_level_specs() {
+            if !specs.iter().any(|existing| existing.name == spec.name) {
+                specs.push(spec);
+            }
+        }
         if self.native_deferred_tools() {
             for mut spec in self.deferred_tool_specs(&specs) {
                 spec.defer_loading = true;
@@ -352,6 +361,44 @@ impl SessionInner {
         }
         specs.sort_by(|left, right| left.name.cmp(&right.name));
         specs
+    }
+
+    /// 解析一次顶层来源工具并在会话内固定；元数据未就绪时保持空集合，不等待。
+    fn top_level_tool_snapshot(&self) -> Vec<Arc<dyn Tool>> {
+        let mut resolved = self
+            .top_level_tools
+            .lock()
+            .expect("top level tools lock poisoned");
+        if let Some(tools) = resolved.as_ref() {
+            return tools.clone();
+        }
+        let tools = self
+            .deps
+            .tool_catalog
+            .as_ref()
+            .map(|catalog| {
+                catalog.top_level_tools(&self.workspace, self.effective_read_only())
+            })
+            .unwrap_or_default();
+        *resolved = Some(tools.clone());
+        tools
+    }
+
+    fn top_level_specs(&self) -> Vec<ToolSpec> {
+        self.top_level_tool_snapshot()
+            .into_iter()
+            .filter(|tool| tool.applies_to(&self.workspace))
+            .filter(|tool| {
+                !self.effective_read_only() || !tool.permission().requires_write()
+            })
+            .map(|tool| tool.spec())
+            .collect()
+    }
+
+    fn top_level_tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        self.top_level_tool_snapshot()
+            .into_iter()
+            .find(|tool| tool.spec().name == name)
     }
 
     pub(super) fn native_deferred_tools(&self) -> bool {
@@ -399,10 +446,15 @@ impl SessionInner {
             }
         }
         let read_only = self.effective_read_only();
-        let base = self
+        let mut base = self
             .deps
             .tools
             .specs_for_access(&self.workspace, read_only, &self.deps.tool_groups);
+        for spec in self.top_level_specs() {
+            if !base.iter().any(|existing| existing.name == spec.name) {
+                base.push(spec);
+            }
+        }
         let deferred = self.deferred_tool_specs(&base);
         let deferred_tokens = crate::context::estimate_request_tokens(&[], &deferred);
         let forced_tokens = crate::context::estimate_request_tokens(&[], &base);

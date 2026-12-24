@@ -17,6 +17,7 @@ use crate::skills::{DirectorySkillSource, SkillCatalogSource, SkillSource, Skill
 use crate::store::{JsonlSessionStore, SessionMeta, SessionRecord, SessionStore};
 use crate::tool::{Tool, ToolRegistry};
 use crate::tool_loading::HostToolLoading;
+use crate::tools::catalog::ToolCatalog;
 use crate::tools::plugin::{PluginTool, SvcdPluginClient};
 use crate::tools::subagent::SubagentTool;
 
@@ -62,6 +63,8 @@ pub struct CoreConfig {
     host_tool_loading: HostToolLoading,
     /// 可按策略前置加载的宿主工具；搜索模式下只通过元工具访问。
     deferred_host_tools: Vec<Arc<dyn Tool>>,
+    /// 来源无关的工具目录；会话首轮从中取顶层工具并触发按需预取。
+    tool_catalog: Option<Arc<ToolCatalog>>,
 }
 
 impl CoreConfig {
@@ -93,6 +96,7 @@ impl CoreConfig {
             workspace_roots: Vec::new(),
             host_tool_loading: HostToolLoading::default(),
             deferred_host_tools: Vec::new(),
+            tool_catalog: None,
         }
     }
 
@@ -111,6 +115,12 @@ impl CoreConfig {
     /// 设置可按加载策略前置暴露的宿主工具（搜索模式下不进入顶层工具列表）。
     pub fn with_deferred_host_tools(mut self, tools: Vec<Arc<dyn Tool>>) -> Self {
         self.deferred_host_tools = tools;
+        self
+    }
+
+    /// 设置来源无关的工具目录，供会话解析顶层工具与按需预取。
+    pub fn with_tool_catalog(mut self, catalog: Arc<ToolCatalog>) -> Self {
+        self.tool_catalog = Some(catalog);
         self
     }
 
@@ -362,10 +372,16 @@ impl Core {
             job_manager,
             tool_wait_ms: config.tool_wait_ms,
             workspace_roots: config.workspace_roots,
+            tool_catalog: config.tool_catalog,
         });
         Self {
             inner: Arc::new(CoreInner { deps }),
         }
+    }
+
+    /// 当前核心的工具目录；用于项目/会话打开时触发按需预取。
+    pub fn tool_catalog(&self) -> Option<Arc<ToolCatalog>> {
+        self.inner.deps.tool_catalog.clone()
     }
 
     /// 打开一个新的会话；会先在会话存储中创建会话元数据。

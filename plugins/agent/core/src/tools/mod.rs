@@ -5,6 +5,7 @@ mod host_projects;
 mod host_refs;
 pub mod jobs;
 pub mod mcp;
+pub mod mcp_provider;
 pub mod file;
 pub mod note;
 mod path;

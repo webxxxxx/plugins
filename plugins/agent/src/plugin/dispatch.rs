@@ -88,10 +88,15 @@ impl Plugin for AgentPlugin {
             other => Err(format!("unknown tool: {other}")),
         };
         match result {
-            Ok(text) => match fit_text_for_frame(text) {
-                Ok(text) => ToolOutcome::text(text),
-                Err(error) => ToolOutcome::error(error),
-            },
+            Ok(text) => {
+                if matches!(name, "project_select" | "project_open" | "project_create") {
+                    self.ensure_prefetch_for_active_project();
+                }
+                match fit_text_for_frame(text) {
+                    Ok(text) => ToolOutcome::text(text),
+                    Err(error) => ToolOutcome::error(error),
+                }
+            }
             Err(error) => ToolOutcome::error(error),
         }
     }

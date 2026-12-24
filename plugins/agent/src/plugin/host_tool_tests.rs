@@ -109,6 +109,100 @@ use std::time::Duration;
     }
 
     #[test]
+    fn mcp_provider_uses_mcp_servers_metadata_and_top_level_binding() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(temp.path().join("proj-a")).expect("project dir");
+        let project_path = std::fs::canonicalize(temp.path().join("proj-a")).expect("project");
+        let mcp = McpState {
+            servers: vec![McpServer {
+                id: "mcp-1".to_string(),
+                name: "demo".to_string(),
+                description: String::new(),
+                command: String::new(),
+                args: Vec::new(),
+                env: HashMap::new(),
+                projects: vec!["proj-a".to_string()],
+                all_projects: false,
+                enabled: true,
+                allow_tools: vec!["echo".to_string()],
+                deny_tools: Vec::new(),
+                top_level: true,
+            }],
+        };
+        let recorded = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+        let calls = Arc::clone(&recorded);
+        let client = Arc::new(SvcdPluginClient::new().with_budgeted_host_caller(
+            move |service, capability, arguments, _| {
+                calls
+                    .lock()
+                    .expect("calls lock")
+                    .push((format!("{service}.{capability}"), arguments.clone()));
+                match (service, capability) {
+                    ("mcp", "servers") => Ok(json!({
+                        "servers": [{"name": "demo", "timeout_ms": 4321}],
+                        "cache_ttl_s": 60
+                    })),
+                    ("svcd", "job_start") => Ok(json!({
+                        "id": "prefetch-1",
+                        "state": "completed",
+                        "result": {"tools": [{
+                            "name": "echo",
+                            "description": "echo",
+                            "inputSchema": {"type": "object"}
+                        }]}
+                    })),
+                    other => panic!("unexpected capability: {other:?}"),
+                }
+            },
+        ));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let projects = vec![Project {
+            name: "proj-a".to_string(),
+            path: project_path.clone(),
+        }];
+        let provider = build_mcp_provider(
+            &runtime,
+            &mcp,
+            temp.path(),
+            &projects,
+            client,
+            Arc::new(JobManager::default()),
+            false,
+            7_000,
+        );
+        provider.ensure_prefetch(&project_path);
+        for _ in 0..100 {
+            if !provider.entries().is_empty() {
+                break;
+            }
+            runtime.block_on(async {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            });
+        }
+        let names: Vec<String> = provider
+            .entries()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(names, vec!["mcp__demo__echo"]);
+        let top = provider.top_level_tools(&project_path, false);
+        assert_eq!(top.len(), 1);
+        let recorded = recorded.lock().expect("calls lock");
+        assert!(recorded.iter().any(|(call, _)| call == &"mcp.servers"));
+        let start = recorded
+            .iter()
+            .find(|(call, _)| call == &"svcd.job_start")
+            .expect("prefetch job");
+        assert_eq!(start.1["service"], "mcp");
+        assert_eq!(start.1["capability"], "tools");
+        assert_eq!(start.1["purpose"], "mcp-index-prefetch");
+        assert_eq!(start.1["timeout_ms"], 4321);
+    }
+
+    #[test]
     fn host_catalog_follows_pages_and_retries_when_bridge_version_changes() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock host");
         let address = listener.local_addr().expect("mock address");

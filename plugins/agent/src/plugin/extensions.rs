@@ -1,6 +1,22 @@
 use super::*;
 
 impl AgentPlugin {
+    /// 项目打开后只针对该项目的已分配 server 触发异步预取。
+    pub(super) fn ensure_prefetch_for_active_project(&self) {
+        let Some(name) = self.read_active_project() else {
+            return;
+        };
+        let Some(path) = self.project_path_named(&name) else {
+            return;
+        };
+        let catalog = self.runtime.block_on(async {
+            self.state.lock().await.core.tool_catalog()
+        });
+        if let Some(catalog) = catalog {
+            catalog.ensure_prefetch(&path);
+        }
+    }
+
     pub(super) fn ensure_deferred_host_tools(&mut self) {
         let host_tools = self.host_tools_pending;
         let extensions = self.extension_host_pending;

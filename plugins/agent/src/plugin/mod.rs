@@ -6,9 +6,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
-    HostJobBackend, HostMcpTool, HostProvider, HostToolAlternative, HostToolCatalog,
-    HostToolLoading, HostToolProjectRule, ImageInput, ToolCatalog, ToolCatalogEntry,
-    ToolProvider,
+    HostJobBackend, HostProvider, HostToolCatalog, HostToolLoading, ImageInput, ToolCatalog,
+    ToolCatalogEntry, ToolProvider,
     JobManager, JsonlSessionStore, Message, ModelEvent, ModelProvider, ModelRequest,
     ModelSelection, OpenAiProvider, OpenAiProviderConfig, Role, Run, host_tool_allowed,
     readable_host_tool_name, Redactor,
@@ -338,6 +337,9 @@ struct McpServer {
     /// 禁止的远端工具名或 `prefix*`；优先于 allow。
     #[serde(default)]
     deny_tools: Vec<String>,
+    /// 是否把该记录经 allow/deny 过滤后的全部工具直接置顶；记录级，默认 false。
+    #[serde(default)]
+    top_level: bool,
 }
 
 /// 顶层宿主工具数量上限；超出部分继续走 tools_search 目录。

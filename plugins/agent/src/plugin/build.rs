@@ -187,7 +187,18 @@ pub(super) fn build_core(
         )));
         core_config = core_config.with_deferred_host_tools(deferred_tools);
     }
+    tool_providers.push(Arc::new(build_mcp_provider(
+        runtime,
+        mcp,
+        workspace,
+        context.projects,
+        Arc::clone(&host_client),
+        Arc::clone(&jobs),
+        config.mcp_trust_read_only_hints,
+        config.tool_wait_ms,
+    )));
     let tool_catalog = Arc::new(ToolCatalog::new(tool_providers));
+    core_config = core_config.with_tool_catalog(Arc::clone(&tool_catalog));
     for tool in tool_catalog.meta_tools() {
         core_config = core_config.with_tool(tool);
     }
@@ -222,18 +233,6 @@ pub(super) fn build_core(
     if !context.extension_prompt.is_empty() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(context.extension_prompt);
-    }
-    for tool in load_mcp_tools_with_client(
-        runtime,
-        mcp,
-        workspace,
-        context.projects,
-        Arc::clone(&host_client),
-        config.mcp_trust_read_only_hints,
-        jobs,
-        config.tool_wait_ms,
-    ) {
-        core_config = core_config.with_tool(Arc::new(tool));
     }
     let context_policy = context_policy_from_config(config);
     core_config = core_config

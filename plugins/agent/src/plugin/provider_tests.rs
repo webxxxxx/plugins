@@ -2,7 +2,6 @@
 
 use super::tests::{call_json, read_request, start_text_model_capture, wait_idle};
 use super::*;
-use std::io::Write;
 use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;

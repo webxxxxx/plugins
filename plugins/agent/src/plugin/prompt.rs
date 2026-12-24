@@ -16,7 +16,7 @@ pub(super) fn build_system_prompt(
 - 文件与命令工具遵守运行时权限说明中的模式与路径限制。\n\
 - 工具调用若返回 status=running 与 job_id，表示该调用已超过同步等待窗口并自动转入后台继续执行（只执行一次）；不要重复发起同一调用，改用 jobs wait 等待终态或 jobs output 读取结果，必要时 jobs kill 取消。\n\
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
-- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，按宿主工具加载说明使用 tools_search / tools_describe / tools_call 或直接工具；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.* 不可用；外部 MCP server 在「设置 → MCP 管理」里按项目分配后直接使用 mcp__<server>__<tool> 工具。\n\
+- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，按宿主工具加载说明使用 tools_search / tools_describe / tools_call 或直接工具；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.* 不可用；外部 MCP server 在「设置 → MCP 管理」里按项目分配后进入工具目录，未置顶时用 tools_search / tools_describe / tools_call 发现和调用；只有勾选「作为顶层工具」且会话首轮就绪的工具可直接使用 mcp__<server>__<tool>。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
     );
     if host_tools_available {
@@ -99,23 +99,4 @@ pub(super) fn build_runtime_context(
         config.tool_wait_ms,
         shell_hint
     )
-}
-
-
-pub(super) fn sanitize_tool_fragment(value: &str) -> String {
-    let cleaned: String = value
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '_' | '-') {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if cleaned.is_empty() {
-        "tool".to_string()
-    } else {
-        cleaned
-    }
 }

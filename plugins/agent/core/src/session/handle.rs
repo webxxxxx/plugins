@@ -45,6 +45,9 @@ impl Session {
             root_session_id: meta_root,
         } = meta;
         let root_session_id = root_session_id.or(meta_root);
+        if let Some(catalog) = &deps.tool_catalog {
+            catalog.ensure_prefetch(&workspace);
+        }
         let context_dir = deps
             .context_storage
             .as_ref()
@@ -111,6 +114,7 @@ impl Session {
             steering_queue: StdMutex::new(Vec::new()),
             system_messages,
             host_tool_upfront: StdMutex::new(None),
+            top_level_tools: StdMutex::new(None),
             native_deferred_tools: StdMutex::new(false),
             loaded_host_tools: StdMutex::new(loaded_host_tools),
             context_dir,

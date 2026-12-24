@@ -5,9 +5,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use super::catalog::{readable_host_tool_name, ToolCatalogEntry, ToolProvider, ToolSource};
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 use crate::tools::plugin::SvcdPluginClient;
-use super::catalog::{readable_host_tool_name, ToolCatalogEntry, ToolProvider, ToolSource};
 
 const MAX_CALL_OUTPUT_BYTES: usize = 64 * 1024;
 const TRUNCATED_MARKER: &str = "\n[输出已截断]";
@@ -175,9 +175,10 @@ impl HostToolCatalog {
         };
         self.project_rules.iter().any(|rule| {
             let project_matches = rule.all_projects
-                || rule.projects.iter().any(|candidate| {
-                    candidate == "*" || candidate.eq_ignore_ascii_case(&project)
-                });
+                || rule
+                    .projects
+                    .iter()
+                    .any(|candidate| candidate == "*" || candidate.eq_ignore_ascii_case(&project));
             if !project_matches {
                 return false;
             }
@@ -252,7 +253,6 @@ impl HostToolCatalog {
     pub fn applies_to(&self, workspace: &Path) -> bool {
         super::host_projects::applies_to(&self.workspace_root, &self.known_projects, workspace)
     }
-
 }
 
 /// 宿主工具来源：把过滤后的宿主目录接入统一工具目录。
@@ -273,8 +273,8 @@ impl ToolProvider for HostProvider {
         ToolSource::Host
     }
 
-    fn entries(&self) -> &[ToolCatalogEntry] {
-        self.catalog.entries()
+    fn entries(&self) -> Vec<ToolCatalogEntry> {
+        self.catalog.entries().to_vec()
     }
 
     fn alternatives(&self) -> &[HostToolAlternative] {
@@ -399,15 +399,12 @@ async fn invoke_host_tool(
             entry.display_name
         ))
     })?;
-    let result = client
-        .call(&entry.name, arguments)
-        .await
-        .map_err(|error| {
-            ToolError::Failed(format!(
-                "调用宿主工具 {} 失败：{error}。可先用 tools_search 和 tools_describe 确认工具与参数。",
-                entry.display_name
-            ))
-        })?;
+    let result = client.call(&entry.name, arguments).await.map_err(|error| {
+        ToolError::Failed(format!(
+            "调用宿主工具 {} 失败：{error}。可先用 tools_search 和 tools_describe 确认工具与参数。",
+            entry.display_name
+        ))
+    })?;
     let mut text = match result {
         Value::String(text) => text,
         Value::Null => String::new(),
@@ -439,8 +436,7 @@ impl Tool for HostToolResidentTool {
     }
 
     fn applies_to(&self, workspace: &Path) -> bool {
-        self.catalog
-            .entry_allowed(&self.entry, workspace, false)
+        self.catalog.entry_allowed(&self.entry, workspace, false)
     }
 
     async fn execute(
@@ -478,7 +474,6 @@ impl Tool for HostToolResidentTool {
 fn invalid_args(message: impl Into<String>) -> ToolError {
     ToolError::InvalidArguments(message.into())
 }
-
 
 fn nearest_allowed_names(catalog: &HostToolCatalog, requested: &str) -> Vec<String> {
     let mut available: Vec<String> = Vec::new();
@@ -527,9 +522,7 @@ fn json_type_matches(expected: &str, value: &Value) -> bool {
         "integer" => {
             value.as_i64().is_some()
                 || value.as_u64().is_some()
-                || value
-                    .as_f64()
-                    .is_some_and(|number| number.fract() == 0.0)
+                || value.as_f64().is_some_and(|number| number.fract() == 0.0)
         }
         "boolean" => value.is_boolean(),
         "null" => value.is_null(),

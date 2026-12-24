@@ -4,8 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::{
-    HostMcpTool, HostToolAlternative, HostToolCatalog, ToolCatalogEntry, HostToolProjectRule,
-    JobManager, SvcdPluginClient, ToolPermission, host_tool_allowed, readable_host_tool_name,
+    HostToolAlternative, HostToolCatalog, McpProvider, McpServerBinding, ToolCatalogEntry,
+    HostToolProjectRule, JobManager, SvcdPluginClient, ToolPermission, host_tool_allowed,
+    readable_host_tool_name,
 };
 use serde_json::{json, Value};
 use svcd_plugin::log_warn;
@@ -13,28 +14,8 @@ use tokio::runtime::Runtime;
 
 use super::{
     Config, HOST_RESIDENT_TOOL_LIMIT, McpServer, McpState, Preset, Project, find_project_names,
-    mcp_tool_allowed, sanitize_tool_fragment,
+    mcp_tool_allowed,
 };
-
-pub(super) fn unique_mcp_tool_name(server: &str, tool: &str, used: &mut HashSet<String>) -> String {
-    let base = format!(
-        "mcp__{}__{}",
-        sanitize_tool_fragment(server),
-        sanitize_tool_fragment(tool)
-    );
-    let mut candidate = base.chars().take(64).collect::<String>();
-    let mut suffix = 2_u32;
-    while used.contains(&candidate) {
-        let suffix_text = format!("_{suffix}");
-        let keep = 64_usize.saturating_sub(suffix_text.len());
-        let mut trimmed: String = base.chars().take(keep).collect();
-        trimmed.push_str(&suffix_text);
-        candidate = trimmed;
-        suffix += 1;
-    }
-    used.insert(candidate.clone());
-    candidate
-}
 
 pub(super) fn mcp_allowed_workspaces(
     workspace: &Path,
@@ -64,16 +45,6 @@ pub(super) fn mcp_allowed_workspaces(
 
 /// MCP 工具的动作级权限分类：外部服务不可信，默认全部按写权限处理，需用户审批或记住授权；
 /// 只有用户显式开启 `mcp_trust_read_only_hints` 时才信任远端 `readOnlyHint`。
-pub(super) fn mcp_tool_permission(item: &Value, trust_read_only_hints: bool) -> ToolPermission {
-    if trust_read_only_hints && host_tool_is_read_only(item) {
-        ToolPermission::ReadOnly
-    } else {
-        ToolPermission::Write
-    }
-}
-
-/// 宿主本地工具的只读声明仅用于本机宿主工具目录展示/筛选；
-/// 外部 MCP 工具不得使用此函数自动放行。
 pub(super) fn host_tool_is_read_only(item: &Value) -> bool {
     item.get("annotations")
         .and_then(|annotations| annotations.get("readOnlyHint"))
@@ -104,62 +75,11 @@ pub(super) fn mcp_item_description<'a>(item: &'a Value, fallback: &'a str) -> &'
         .unwrap_or(fallback)
 }
 
-pub(super) fn mcp_tools_from_items(
-    client: Arc<SvcdPluginClient>,
-    server: &str,
-    items: &[Value],
-    allowed: Vec<PathBuf>,
-    used: &mut HashSet<String>,
-    trust_read_only_hints: bool,
-    timeout_ms: Option<u64>,
-    wait_window: Duration,
-    job_manager: Arc<JobManager>,
-    allow: impl Fn(&str) -> bool,
-) -> Vec<HostMcpTool> {
-    let mut tools = Vec::new();
-    for item in items {
-        let Some(remote_name) = item
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|name| !name.trim().is_empty())
-        else {
-            continue;
-        };
-        if !allow(remote_name) {
-            continue;
-        }
-        let description = mcp_item_description(item, remote_name);
-        let schema = item
-            .get("inputSchema")
-            .cloned()
-            .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
-        let permission = mcp_tool_permission(item, trust_read_only_hints);
-        let tool_name = unique_mcp_tool_name(server, remote_name, used);
-        tools.push(
-            HostMcpTool::new(
-                Arc::clone(&client),
-                server.to_string(),
-                remote_name.to_string(),
-                tool_name,
-                format!("MCP [{}] {}", server, description),
-                schema,
-                allowed.clone(),
-                permission,
-            )
-            .with_execution_budget_ms(timeout_ms)
-            .with_wait_window(wait_window)
-            .with_job_manager(Arc::clone(&job_manager)),
-        );
-    }
-    tools
-}
-
-/// 从宿主 `mcp.servers` 读取各 server 的执行预算（`timeout_ms`）。
-/// 缺失或读取失败的 server 不写入映射，调用方回落到宿主 `default_timeout`。
-pub(super) fn load_mcp_server_timeouts(
+/// 从宿主 `mcp.servers` 读取各 server 的执行预算与工具清单 TTL。
+fn load_mcp_server_meta(
     runtime: &Runtime,
     client: &Arc<SvcdPluginClient>,
-) -> HashMap<String, u64> {
+) -> HashMap<String, (Option<u64>, Duration)> {
     let value = match runtime.block_on(async {
         tokio::time::timeout(
             Duration::from_secs(5),
@@ -169,15 +89,20 @@ pub(super) fn load_mcp_server_timeouts(
     }) {
         Ok(Ok(value)) => decode_mcp_value(value),
         Ok(Err(error)) => {
-            log_warn!("读取 MCP server 超时配置失败：{error}");
+            log_warn!("读取 MCP server 配置失败：{error}");
             return HashMap::new();
         }
         Err(_) => {
-            log_warn!("读取 MCP server 超时配置超时");
+            log_warn!("读取 MCP server 配置超时");
             return HashMap::new();
         }
     };
-    let mut timeouts = HashMap::new();
+    let default_ttl = value
+        .get("cache_ttl_s")
+        .and_then(Value::as_u64)
+        .map(Duration::from_secs)
+        .unwrap_or(Duration::from_secs(300));
+    let mut meta = HashMap::new();
     for item in value
         .get("servers")
         .and_then(Value::as_array)
@@ -187,80 +112,62 @@ pub(super) fn load_mcp_server_timeouts(
         let Some(name) = item.get("name").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(timeout_ms) = item
+        let timeout_ms = item
             .get("timeout_ms")
             .and_then(Value::as_u64)
-            .filter(|timeout_ms| *timeout_ms > 0)
-        {
-            timeouts.insert(name.to_string(), timeout_ms);
-        }
+            .filter(|timeout_ms| *timeout_ms > 0);
+        meta.insert(name.to_string(), (timeout_ms, default_ttl));
     }
-    timeouts
+    meta
 }
 
+/// 构建按当前项目分配的外部 MCP 工具来源；不在这里预热任何 server。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn load_mcp_tools_with_client(
+pub(super) fn build_mcp_provider(
     runtime: &Runtime,
     mcp: &McpState,
     workspace: &Path,
     projects: &[Project],
     client: Arc<SvcdPluginClient>,
-    trust_read_only_hints: bool,
     job_manager: Arc<JobManager>,
+    trust_read_only_hints: bool,
     wait_window_ms: u64,
-) -> Vec<HostMcpTool> {
-    let mut used = HashSet::new();
-    let mut tools = Vec::new();
+) -> McpProvider {
     let has_servers = mcp.servers.iter().any(|server| server.enabled);
-    let server_timeouts = if has_servers {
-        load_mcp_server_timeouts(runtime, &client)
+    let meta = if has_servers {
+        load_mcp_server_meta(runtime, &client)
     } else {
         HashMap::new()
     };
-    let wait_window = Duration::from_millis(wait_window_ms);
+    let mut bindings = Vec::new();
     for server in mcp.servers.iter().filter(|server| server.enabled) {
-        let allowed = mcp_allowed_workspaces(workspace, projects, server);
-        if allowed.is_empty() {
+        let workspaces = mcp_allowed_workspaces(workspace, projects, server);
+        if workspaces.is_empty() {
             continue;
         }
-        let value = match runtime.block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                client.call("mcp.tools", json!({"server": server.name})),
-            )
-            .await
-        }) {
-            Ok(Ok(value)) => value,
-            Ok(Err(error)) => {
-                log_warn!("读取 MCP server {} 工具失败：{error}", server.name);
-                continue;
-            }
-            Err(_) => {
-                log_warn!("读取 MCP server {} 工具超时", server.name);
-                continue;
-            }
-        };
-        let value = decode_mcp_value(value);
-        let Some(items) = value.get("tools").and_then(Value::as_array) else {
-            log_warn!("MCP server {} 返回工具清单格式无效", server.name);
-            continue;
-        };
-        tools.extend(mcp_tools_from_items(
-            Arc::clone(&client),
-            &server.name,
-            items,
-            allowed,
-            &mut used,
-            trust_read_only_hints,
-            server_timeouts.get(&server.name).copied(),
-            wait_window,
-            Arc::clone(&job_manager),
-            |name| mcp_tool_allowed(server, name),
-        ));
+        let (timeout_ms, cache_ttl) = meta
+            .get(&server.name)
+            .copied()
+            .unwrap_or((None, Duration::from_secs(300)));
+        let policy_server = server.clone();
+        bindings.push(McpServerBinding {
+            server: server.name.clone(),
+            workspaces,
+            top_level: server.top_level,
+            timeout_ms,
+            cache_ttl,
+            allows_tool: Arc::new(move |tool| mcp_tool_allowed(&policy_server, tool)),
+        });
     }
-    tools
+    McpProvider::new(
+        client,
+        job_manager,
+        Duration::from_millis(wait_window_ms),
+        trust_read_only_hints,
+        bindings,
+        Some(runtime.handle().clone()),
+    )
 }
-
 pub(super) fn valid_json_schema_type(name: &str) -> bool {
     matches!(
         name,

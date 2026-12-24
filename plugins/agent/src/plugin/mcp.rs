@@ -125,6 +125,7 @@ impl AgentPlugin {
                 "transport": item.get("transport"),
                 "timeout_ms": item.get("timeout_ms"),
                 "assigned": assignment.is_some(),
+                "top_level": assignment.is_some_and(|server| server.top_level),
                 "error": error,
                 "tools": tools,
             }));
@@ -206,6 +207,7 @@ impl AgentPlugin {
                     | "enabled"
                     | "allow_tools"
                     | "deny_tools"
+                    | "top_level"
             ) {
                 return Err(format!("unknown argument: {key}"));
             }
@@ -292,6 +294,12 @@ impl AgentPlugin {
                 .as_bool()
                 .ok_or_else(|| "enabled must be a boolean".to_string())?,
         };
+        let top_level = match object.get("top_level") {
+            None => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| "top_level must be a boolean".to_string())?,
+        };
         let requested_id = object
             .get("id")
             .and_then(Value::as_str)
@@ -320,6 +328,7 @@ impl AgentPlugin {
             enabled,
             allow_tools,
             deny_tools,
+            top_level,
         };
         if let Some(existing) = state.servers.iter_mut().find(|item| item.id == id) {
             *existing = server.clone();
