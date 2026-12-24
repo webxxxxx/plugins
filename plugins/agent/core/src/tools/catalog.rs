@@ -10,15 +10,138 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::tool::{suggest_tool_names, Tool, ToolContext, ToolError, ToolOutput};
-use crate::tools::host::{readable_host_tool_name, HostToolAlternative, ToolCatalogEntry};
+use crate::tool::{
+    suggest_tool_names, Tool, ToolContext, ToolError, ToolOutput, ToolPermission,
+};
+use crate::tools::host::HostToolAlternative;
 
 mod tools;
+
+/// 将宿主 canonical 名映射为对外可读名称（`webxui.list_pages` → `webxui_list_pages`）。
+pub fn readable_host_tool_name(canonical: &str) -> String {
+    let sanitized: String = canonical
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '_' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let base = if sanitized.is_empty() {
+        "host_tool".to_string()
+    } else {
+        sanitized
+    };
+    base.chars().take(64).collect()
+}
+
+/// 工具目录中的一项。`name` 是来源的 canonical 名，供搜索、描述和调用共用；
+/// `display_name` 是对外可读名称，调用时两者都可作为 `name` 传入。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCatalogEntry {
+    pub name: String,
+    pub display_name: String,
+    pub plugin: String,
+    pub plugin_display: String,
+    /// 外部 MCP 工具所属 server；宿主工具为 None。MCP 来源在 #1175 接入。
+    pub server: Option<String>,
+    pub description: String,
+    pub input_schema: Value,
+    pub permission: ToolPermission,
+    pub tags: Vec<String>,
+    /// 搜索别名（宿主目录由 tags 关键字填充；其它来源可提供自己的别名）。
+    pub aliases: Vec<String>,
+    pub schema_degraded: bool,
+}
+
+impl ToolCatalogEntry {
+    /// 创建目录项；可读名称默认由 canonical 名派生，插件显示名默认同插件 id。
+    pub fn new(
+        name: impl Into<String>,
+        plugin: impl Into<String>,
+        description: impl Into<String>,
+        input_schema: Value,
+        permission: ToolPermission,
+        tags: Vec<String>,
+    ) -> Self {
+        let name = name.into();
+        let plugin = plugin.into();
+        let display_name = readable_host_tool_name(&name);
+        Self {
+            name,
+            display_name,
+            plugin_display: plugin.clone(),
+            plugin,
+            server: None,
+            description: description.into(),
+            input_schema,
+            permission,
+            tags,
+            aliases: Vec::new(),
+            schema_degraded: false,
+        }
+    }
+
+    /// 设置对外可读名称（由加载器保证目录内唯一）。
+    pub fn with_display_name(mut self, display_name: impl Into<String>) -> Self {
+        self.display_name = display_name.into();
+        self
+    }
+
+    /// 设置插件/服务显示名。
+    pub fn with_plugin_display(mut self, plugin_display: impl Into<String>) -> Self {
+        self.plugin_display = plugin_display.into();
+        self
+    }
+
+    /// 设置搜索别名。
+    pub fn with_aliases(mut self, aliases: Vec<String>) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    /// 标注 inputSchema 是否被降级为空对象。
+    pub fn with_schema_degraded(mut self, schema_degraded: bool) -> Self {
+        self.schema_degraded = schema_degraded;
+        self
+    }
+
+    /// 工具所属分组：插件/服务名、host_read、svcd、flow。
+    pub fn group_names(&self) -> Vec<String> {
+        let mut groups = vec![self.plugin.clone()];
+        if self.plugin == "svcd" && self.name.starts_with("svcd.flow_") {
+            groups.push("flow".to_string());
+        }
+        if self.read_only() {
+            groups.push("host_read".to_string());
+        }
+        groups
+    }
+
+    pub(super) fn read_only(&self) -> bool {
+        self.permission == ToolPermission::ReadOnly
+    }
+
+    pub(super) fn effect(&self) -> &'static str {
+        if self.read_only() {
+            "read"
+        } else {
+            "write"
+        }
+    }
+
+    pub(super) fn schema_usable(&self) -> bool {
+        !self.schema_degraded && self.input_schema.is_object()
+    }
+}
 
 /// 工具来源分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSource {
     Host,
+    /// 外部 MCP 来源；由后续实施票接入，当前统一目录先用它表达来源过滤。
     Mcp,
 }
 
@@ -78,11 +201,6 @@ pub struct ToolCatalog {
 impl ToolCatalog {
     pub fn new(providers: Vec<Arc<dyn ToolProvider>>) -> Self {
         Self { providers }
-    }
-
-    pub fn with_provider(mut self, provider: Arc<dyn ToolProvider>) -> Self {
-        self.providers.push(provider);
-        self
     }
 
     /// 创建固定的三个发现/调用元工具。

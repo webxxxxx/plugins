@@ -3,9 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
-    AgentEvent, ContextPolicy, Core, CoreConfig, FinishReason, HostToolCatalog, ToolCatalogEntry,
-    HostToolLoading, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream,
-    SessionAccess, SessionOptions, SvcdPluginClient, ToolCall, ToolPermission, Usage,
+    AgentEvent, ContextPolicy, Core, CoreConfig, FinishReason, HostProvider, HostToolCatalog,
+    ToolCatalog, ToolCatalogEntry, HostToolLoading, Message, ModelError, ModelEvent, ModelProvider,
+    ModelRequest, ModelStream, SessionAccess, SessionOptions, SvcdPluginClient, ToolCall,
+    ToolPermission, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -96,6 +97,13 @@ fn catalog(temp: &tempfile::TempDir, entries: Vec<ToolCatalogEntry>) -> Arc<Host
     Arc::new(HostToolCatalog::new(entries, temp.path()))
 }
 
+fn meta_tools(catalog: Arc<HostToolCatalog>, client: Arc<SvcdPluginClient>) -> Vec<Arc<dyn agent_core::Tool>> {
+    Arc::new(ToolCatalog::new(vec![Arc::new(HostProvider::new(
+        catalog, client,
+    ))]))
+    .meta_tools()
+}
+
 async fn run_turn(session: &agent_core::Session, prompt: &str) -> Vec<AgentEvent> {
     session
         .run(prompt)
@@ -141,7 +149,7 @@ async fn open_loading_session(
     let deferred = catalog
         .clone()
         .resident_tools(Arc::clone(&client), &deferred_names);
-    for tool in catalog.meta_tools(client) {
+    for tool in meta_tools(catalog, client) {
         config = config.with_tool(tool);
     }
     config = config.with_deferred_host_tools(deferred);
@@ -301,7 +309,7 @@ async fn resident_tools_remain_directly_callable_in_search_mode() {
     {
         config = config.with_tool(tool);
     }
-    for tool in catalog.clone().meta_tools(Arc::clone(&client)) {
+    for tool in meta_tools(catalog.clone(), Arc::clone(&client)) {
         config = config.with_tool(tool);
     }
     config = config.with_deferred_host_tools(catalog.clone().resident_tools(
@@ -337,7 +345,7 @@ async fn top_level_tools_stay_stable_across_compaction_in_meta_mode() {
         .with_data_dir(temp.path().join("data"))
         .with_context_policy(ContextPolicy::new(100_000).with_min_reclaim_tokens(0))
         .with_host_tool_loading(HostToolLoading::Search);
-    for tool in catalog.clone().meta_tools(client) {
+    for tool in meta_tools(catalog.clone(), client) {
         config = config.with_tool(tool);
     }
     let core = Core::new(config);

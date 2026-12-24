@@ -584,10 +584,18 @@ pub(super) fn load_host_tool_catalog_with_client(
         }
         let display_name = unique_readable_host_tool_name(name, &mut used_names);
         entries.push(
-            ToolCatalogEntry::new(name, plugin, description, input_schema, permission, tags)
-                .with_display_name(display_name)
-                .with_plugin_display(plugin_display)
-                .with_schema_degraded(schema_degraded),
+            ToolCatalogEntry::new(
+                name,
+                plugin,
+                description,
+                input_schema,
+                permission,
+                tags.clone(),
+            )
+            .with_aliases(tags)
+            .with_display_name(display_name)
+            .with_plugin_display(plugin_display)
+            .with_schema_degraded(schema_degraded),
         );
     }
     Some(HostToolCatalog::new(entries, workspace).with_alternatives(alternatives))

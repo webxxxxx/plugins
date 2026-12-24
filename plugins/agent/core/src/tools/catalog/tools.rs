@@ -7,13 +7,11 @@ use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
 use super::super::host_refs::{append_reference_limit_hint, search_tool_references};
-use super::ToolCatalog;
+use super::{readable_host_tool_name, ToolCatalog, ToolCatalogEntry};
 use crate::tool::{
     suggest_tool_names, Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec,
 };
-use crate::tools::host::{
-    host_tool_disabled_reason, readable_host_tool_name, HostToolAlternative, ToolCatalogEntry,
-};
+use crate::tools::host::{host_tool_disabled_reason, HostToolAlternative};
 
 const DEFAULT_SEARCH_LIMIT: usize = 10;
 const MAX_SEARCH_LIMIT: usize = 20;
@@ -45,7 +43,7 @@ impl Tool for ToolsSearchTool {
             json!({
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "关键词（匹配 canonical 名、可读名、来源、插件名、描述与标签）；省略或留空表示列出全部"},
+                    "query": {"type": "string", "description": "关键词（匹配 canonical 名、可读名、别名/标签、来源、插件名与描述）；省略或留空表示列出全部"},
                     "source": {"type": "string", "description": "按来源过滤：host（宿主能力/管理工具）或 mcp（外部 MCP）"},
                     "server": {"type": "string", "description": "按外部 MCP server 名过滤"},
                     "plugin": {"type": "string", "description": "按宿主插件/服务 id 过滤"},
@@ -558,6 +556,7 @@ fn match_score(entry: &ToolCatalogEntry, query_lower: &str, tokens: &[String]) -
     let plugin_display = entry.plugin_display.to_lowercase();
     let description = entry.description.to_lowercase();
     let tags: Vec<String> = entry.tags.iter().map(|tag| tag.to_lowercase()).collect();
+    let aliases: Vec<String> = entry.aliases.iter().map(|alias| alias.to_lowercase()).collect();
     let mut score = 0_i64;
     if name == query_lower {
         score += 1000;
@@ -583,6 +582,11 @@ fn match_score(entry: &ToolCatalogEntry, query_lower: &str, tokens: &[String]) -
         score += 200;
     } else if tags.iter().any(|tag| tag.contains(query_lower)) {
         score += 80;
+    }
+    if aliases.iter().any(|alias| alias == query_lower) {
+        score += 900;
+    } else if aliases.iter().any(|alias| alias.contains(query_lower)) {
+        score += 240;
     }
     if description.contains(query_lower) {
         score += 60;
@@ -616,6 +620,9 @@ fn match_score(entry: &ToolCatalogEntry, query_lower: &str, tokens: &[String]) -
         }
         if tags.iter().any(|tag| tag.contains(token)) {
             score += 20;
+        }
+        if aliases.iter().any(|alias| alias.contains(token)) {
+            score += 25;
         }
         if description.contains(token) {
             score += 10;

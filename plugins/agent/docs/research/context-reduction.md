@@ -138,7 +138,7 @@
 - `[事实]` OpenHands 的 condenser 默认保留最早 `keep_first=4` 个事件与最近的交换，摘要中间事件，并用 `forgotten_event_ids` 跟踪被压缩事件；架构上 condenser 可替换、可流水线组合 [S34][S35]。
 - `[事实]` SWE-agent 的 history processor 可在请求前裁剪历史：`LastNObservations` 只保留最近 n 个 observation（被省略的替换为 “Old environment output: (n lines omitted)”），`RemoveRegex` 按正则移除历史内容（如 `<diff>...</diff>`），`CacheControl` 只标记最近消息以配合缓存；文档明确指出 `LastNObservations` 在原始论文中保留最近 5 个 observation，且会破坏 prompt caching [S36]。
 - `[事实]` OpenAI Agents SDK 的会话恢复与持久化警告：取消/超时可能导致会话历史里缺少“工具调用—结果”中的结果；文档提醒新 tool call ID 不能代替业务幂等键，需按应用语义处理。Session 还提供 `pop_item` 纠正最近条目 [S17]。
-- `【推断】` 渐进披露的共同原则是：**常驻的是索引/契约，不是正文**。技能只常驻名称与描述、工具只常驻少量高频 schema（其余走搜索/激活）、文件只常驻路径或 repo map、子代理只回传摘要、历史只保留当前任务所需证据。本仓库已有的宿主工具 `host_tools_search` / `host_tools_describe` / `host_tools_call` 与会话级动态激活已体现这一原则，可以继续沿用 [L1][L2]。
+- `【推断】` 渐进披露的共同原则是：**常驻的是索引/契约，不是正文**。技能只常驻名称与描述、工具只常驻少量高频 schema（其余走搜索/激活）、文件只常驻路径或 repo map、子代理只回传摘要、历史只保留当前任务所需证据。本仓库已有的宿主工具 `tools_search` / `tools_describe` / `tools_call` 与会话级动态激活已体现这一原则，可以继续沿用 [L1][L2]。
 
 ### 3.2 清理、修剪与原文可回读
 
@@ -219,7 +219,7 @@
 - `[事实]` 子代理：独立上下文，成功载荷只回传有界 `output`（>8000 字符写父会话 spill 并给路径）、`session_id`、`workspace`、`access`、`usage`、`status` 与极简统计；Debug `events` 不再回传，完整事件留在子会话；失败传播与 Error 记录保留 [L5][L8]。
 - `[事实]` 技能与会话笔记：`Skill`/`/skill:` 正文受 `skill_max_chars` 限制，重复 `Skill` 返回已加载提示；压缩后活跃技能按 `skill_reload_budget_chars` 重挂；`session_note` 工具维护会话级笔记并隐藏注入路径，可被 `read_file` 只读访问 [L6]。
 - `[事实]` 活跃状态与审计：压缩时确定性提取最近文件/目录、活跃技能、运行中后台任务、会话笔记路径与最近用户约束为 `active_state` 随 Summary 持久化；修剪/spill/溢出恢复/摘要重试与降级/活跃状态重挂产生 `ContextMaintenance` 事件与持久化记录，状态接口返回上下文策略与缓存计量，UI 展示维护与命中率。
-- `[事实]` 宿主工具：默认通过 `host_tools_search`/`host_tools_describe`/`host_tools_call` 按需检索，并支持会话级激活（上限 8 个）与 resident 工具上限 16 个 [L1][L2]。
+- `[事实]` 宿主工具：默认通过 `tools_search`/`tools_describe`/`tools_call` 按需检索，并支持会话级激活（上限 8 个）与 resident 工具上限 16 个 [L1][L2]。
 
 ### 5.2 建议清单（先做高收益、低投入）
 

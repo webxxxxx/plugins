@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use agent_core::{
     host_tool_allowed, host_tool_disabled_reason, readable_host_tool_name, suggest_tool_names,
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
-    FinishReason, HostToolAlternative, HostToolCatalog, ToolCatalog, ToolCatalogEntry,
+    FinishReason, HostProvider, HostToolAlternative, HostToolCatalog, ToolCatalog, ToolCatalogEntry,
     HostToolProjectRule, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream,
     PluginTool, SessionAccess, SessionOptions, SvcdPluginClient, Tool, ToolCall, ToolContext,
     ToolError, ToolPermission, ToolRegistry, Usage,
@@ -54,7 +54,10 @@ fn tool_context(workspace: &std::path::Path) -> ToolContext {
 }
 
 fn meta_tools(catalog: Arc<HostToolCatalog>, client: Arc<SvcdPluginClient>) -> Vec<Arc<dyn Tool>> {
-    catalog.meta_tools(client)
+    Arc::new(ToolCatalog::new(vec![Arc::new(HostProvider::new(
+        catalog, client,
+    ))]))
+    .meta_tools()
 }
 
 fn find_tool<'a>(tools: &'a [Arc<dyn Tool>], name: &str) -> &'a Arc<dyn Tool> {
@@ -104,7 +107,8 @@ fn test_entries() -> Vec<ToolCatalogEntry> {
             json!({"type": "object", "properties": {}}),
             ToolPermission::ReadOnly,
             &[],
-        ),
+        )
+        .with_aliases(vec!["service-index".to_string()]),
         entry(
             "flow.run",
             "flow",
@@ -231,6 +235,8 @@ async fn search_supports_empty_query_filters_pagination_and_candidates() {
     assert_eq!(exact["tools"][0]["name"], "webxui.list_pages");
     let readable = search(&tools, &context, json!({"query": "webxui_list_pages"})).await;
     assert_eq!(readable["tools"][0]["name"], "webxui.list_pages");
+    let alias = search(&tools, &context, json!({"query": "service-index"})).await;
+    assert_eq!(alias["tools"][0]["name"], "svcd.services");
 
     let miss = search(&tools, &context, json!({"query": "webxui_lst"})).await;
     assert_eq!(miss["total_matched"], 0);

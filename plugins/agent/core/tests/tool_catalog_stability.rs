@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
-    AgentEvent, Core, CoreConfig, FinishReason, HostToolCatalog, ToolCatalogEntry, Message, ModelError,
-    ModelEvent, ModelProvider, ModelRequest, ModelStream, SessionAccess, SessionOptions,
-    SvcdPluginClient, ToolCall, ToolPermission, Usage,
+    AgentEvent, Core, CoreConfig, FinishReason, HostProvider, HostToolCatalog, ToolCatalog,
+    ToolCatalogEntry, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream,
+    SessionAccess, SessionOptions, SvcdPluginClient, ToolCall, ToolPermission, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -142,7 +142,12 @@ async fn host_tool_search_keeps_model_tool_catalog_stable() {
         Step::Text("done".to_string()),
     ]));
     let mut config = CoreConfig::new(provider.clone()).with_data_dir(temp.path().join("data"));
-    for tool in Arc::new(catalog).meta_tools(Arc::clone(&client)) {
+    for tool in Arc::new(ToolCatalog::new(vec![Arc::new(HostProvider::new(
+        Arc::new(catalog),
+        Arc::clone(&client),
+    ))]))
+    .meta_tools()
+    {
         config = config.with_tool(tool);
     }
     let core = Core::new(config);
@@ -237,7 +242,12 @@ async fn host_tool_search_keeps_schema_within_budget_and_can_still_call() {
         Step::Text("done".to_string()),
     ]));
     let mut config = CoreConfig::new(provider.clone()).with_data_dir(temp.path().join("data"));
-    for tool in Arc::new(catalog).meta_tools(Arc::clone(&client)) {
+    for tool in Arc::new(ToolCatalog::new(vec![Arc::new(HostProvider::new(
+        Arc::new(catalog),
+        Arc::clone(&client),
+    ))]))
+    .meta_tools()
+    {
         config = config.with_tool(tool);
     }
     let core = Core::new(config);

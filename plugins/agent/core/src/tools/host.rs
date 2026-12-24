@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 use crate::tools::plugin::SvcdPluginClient;
-use super::catalog::{ToolCatalog, ToolProvider, ToolSource};
+use super::catalog::{readable_host_tool_name, ToolCatalogEntry, ToolProvider, ToolSource};
 
 const MAX_CALL_OUTPUT_BYTES: usize = 64 * 1024;
 const TRUNCATED_MARKER: &str = "\n[输出已截断]";
@@ -68,43 +68,6 @@ impl HostToolAlternative {
     }
 }
 
-/// 将宿主 canonical 名映射为对外可读名称（`webxui.list_pages` → `webxui_list_pages`）。
-pub fn readable_host_tool_name(canonical: &str) -> String {
-    let sanitized: String = canonical
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || character == '_' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let base = if sanitized.is_empty() {
-        "host_tool".to_string()
-    } else {
-        sanitized
-    };
-    base.chars().take(64).collect()
-}
-
-/// 工具目录中的一项。`name` 是来源的 canonical 名，供搜索、描述和调用共用；
-/// `display_name` 是对外可读名称，调用时两者都可作为 `name` 传入。
-#[derive(Clone, Debug, PartialEq)]
-pub struct ToolCatalogEntry {
-    pub name: String,
-    pub display_name: String,
-    pub plugin: String,
-    pub plugin_display: String,
-    /// 外部 MCP 工具所属 server；宿主工具为 None。
-    pub server: Option<String>,
-    pub description: String,
-    pub input_schema: Value,
-    pub permission: ToolPermission,
-    pub tags: Vec<String>,
-    pub schema_degraded: bool,
-}
-
 /// 项目级宿主工具分配规则：按项目名匹配工具组/插件。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostToolProjectRule {
@@ -128,86 +91,6 @@ impl HostToolProjectRule {
             groups,
             plugins,
         }
-    }
-}
-
-impl ToolCatalogEntry {
-    /// 创建目录项；可读名称默认由 canonical 名派生，插件显示名默认同插件 id。
-    pub fn new(
-        name: impl Into<String>,
-        plugin: impl Into<String>,
-        description: impl Into<String>,
-        input_schema: Value,
-        permission: ToolPermission,
-        tags: Vec<String>,
-    ) -> Self {
-        let name = name.into();
-        let plugin = plugin.into();
-        let display_name = readable_host_tool_name(&name);
-        Self {
-            name,
-            display_name,
-            plugin_display: plugin.clone(),
-            plugin,
-            server: None,
-            description: description.into(),
-            input_schema,
-            permission,
-            tags,
-            schema_degraded: false,
-        }
-    }
-
-    /// 设置对外可读名称（由加载器保证目录内唯一）。
-    pub fn with_display_name(mut self, display_name: impl Into<String>) -> Self {
-        self.display_name = display_name.into();
-        self
-    }
-
-    /// 设置插件/服务显示名。
-    pub fn with_plugin_display(mut self, plugin_display: impl Into<String>) -> Self {
-        self.plugin_display = plugin_display.into();
-        self
-    }
-
-    /// 设置外部 MCP server 名。
-    pub fn with_server(mut self, server: impl Into<String>) -> Self {
-        self.server = Some(server.into());
-        self
-    }
-
-    /// 标注 inputSchema 是否被降级为空对象。
-    pub fn with_schema_degraded(mut self, schema_degraded: bool) -> Self {
-        self.schema_degraded = schema_degraded;
-        self
-    }
-
-    /// 工具所属分组：插件/服务名、host_read、svcd、flow。
-    pub fn group_names(&self) -> Vec<String> {
-        let mut groups = vec![self.plugin.clone()];
-        if self.plugin == "svcd" && self.name.starts_with("svcd.flow_") {
-            groups.push("flow".to_string());
-        }
-        if self.read_only() {
-            groups.push("host_read".to_string());
-        }
-        groups
-    }
-
-    pub(super) fn read_only(&self) -> bool {
-        self.permission == ToolPermission::ReadOnly
-    }
-
-    pub(super) fn effect(&self) -> &'static str {
-        if self.read_only() {
-            "read"
-        } else {
-            "write"
-        }
-    }
-
-    pub(super) fn schema_usable(&self) -> bool {
-        !self.schema_degraded && self.input_schema.is_object()
     }
 }
 
@@ -370,10 +253,6 @@ impl HostToolCatalog {
         super::host_projects::applies_to(&self.workspace_root, &self.known_projects, workspace)
     }
 
-    /// 创建搜索、描述与调用三个元工具（宿主来源的便捷入口）。
-    pub fn meta_tools(self: Arc<Self>, client: Arc<SvcdPluginClient>) -> Vec<Arc<dyn Tool>> {
-        Arc::new(ToolCatalog::new(vec![Arc::new(HostProvider::new(self, client))])).meta_tools()
-    }
 }
 
 /// 宿主工具来源：把过滤后的宿主目录接入统一工具目录。

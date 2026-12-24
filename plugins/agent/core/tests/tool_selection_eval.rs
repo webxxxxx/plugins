@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use agent_core::{
-    CancelToken, HostToolAlternative, HostToolCatalog, ToolCatalogEntry, SvcdPluginClient, Tool,
-    ToolContext, ToolPermission,
+    CancelToken, HostProvider, HostToolAlternative, HostToolCatalog, ToolCatalog, ToolCatalogEntry,
+    SvcdPluginClient, Tool, ToolContext, ToolPermission,
 };
 use serde_json::{json, Value};
 
@@ -107,7 +107,11 @@ async fn tool_selection_scenarios_with_trace() {
         HostToolAlternative::new("web-fetch.fetch", "web_fetch"),
     ]);
     let client = Arc::new(SvcdPluginClient::new());
-    let tools = Arc::new(catalog).meta_tools(client);
+    let tools = Arc::new(ToolCatalog::new(vec![Arc::new(HostProvider::new(
+        Arc::new(catalog),
+        client,
+    ))]))
+    .meta_tools();
     let context = context(temp.path());
     let call = tools
         .iter()
