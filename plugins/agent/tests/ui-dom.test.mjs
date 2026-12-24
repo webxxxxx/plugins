@@ -869,6 +869,41 @@ console.log('ui-dom stop click test passed');
 
 await runCheck(
   browser,
+  makeStub({ state: stateBase }),
+  `setTimeout(async () => {
+    const body = document.body;
+    globalThis.__agentHandlers?.[0]?.onMessage?.('notifications/message', {
+      type: 'approval_request',
+      session_id: 'session-1',
+      request: {
+        tool_call_id: 'approval-icons',
+        tool_name: 'exec',
+        permission: 'execute',
+        arguments: { argv: ['echo', 'hi'] },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    const card = document.querySelector('[data-approval-id="approval-icons"]');
+    const buttons = [...(card?.querySelectorAll('.agent-approval-actions button') ?? [])];
+    const iconPath = (button) => button?.querySelector('svg path')?.getAttribute('d') ?? '';
+    body.dataset.approvalicons = String(
+      buttons.length === 3 &&
+        buttons[0].title === '批准' &&
+        buttons[1].title === '本会话始终允许此工具' &&
+        buttons[2].title === '拒绝' &&
+        iconPath(buttons[0]).startsWith('M20 6') &&
+        iconPath(buttons[1]).startsWith('M5 11') &&
+        iconPath(buttons[2]).startsWith('M6 6') &&
+        buttons[0].getAttribute('aria-label') === '批准' &&
+        buttons[1].getAttribute('aria-label') === '本会话始终允许此工具',
+    );
+  }, 900);`,
+  { approvalicons: 'true' },
+);
+console.log('ui-dom approval button icons test passed');
+
+await runCheck(
+  browser,
   makeStub({ state: stateToken }),
   `setTimeout(async () => {
     const body = document.body;

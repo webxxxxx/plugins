@@ -6341,7 +6341,7 @@ function createApprovalCard(request) {
   approve.classList.add('approve');
   const remember = setIconButton(
     document.createElement('button'),
-    'check',
+    'unlock',
     '本会话始终允许此工具',
   );
   remember.classList.add('approve');
