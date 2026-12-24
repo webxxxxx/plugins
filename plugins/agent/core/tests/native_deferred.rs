@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
-    AgentEvent, Core, CoreConfig, FinishReason, HostToolCatalog, HostToolEntry, HostToolLoading,
-    Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, SessionAccess,
-    SessionOptions, SvcdPluginClient, ToolCall, ToolPermission, Usage,
+    AgentEvent, Core, CoreConfig, FinishReason, HostProvider, HostToolCatalog, ToolCatalog,
+    ToolCatalogEntry, HostToolLoading, Message, ModelError, ModelEvent, ModelProvider, ModelRequest,
+    ModelStream, SessionAccess, SessionOptions, SvcdPluginClient, ToolCall, ToolPermission, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -70,8 +70,8 @@ impl ModelProvider for StepProvider {
     }
 }
 
-fn entry(name: &str) -> HostToolEntry {
-    HostToolEntry::new(
+fn entry(name: &str) -> ToolCatalogEntry {
+    ToolCatalogEntry::new(
         name,
         name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name),
         "host tool",
@@ -87,10 +87,13 @@ fn entry(name: &str) -> HostToolEntry {
 
 fn client(calls: Arc<AtomicUsize>) -> Arc<SvcdPluginClient> {
     Arc::new(SvcdPluginClient::new().with_host_caller(
-        move |_service, _capability, arguments| {
+        move |service, capability, _arguments| {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok(json!({
-                "content": [{"type": "text", "text": format!("ok:{}", arguments["tool"])}],
+                "content": [{
+                    "type": "text",
+                    "text": format!("ok:\"{service}.{capability}\"")
+                }],
                 "isError": false
             }))
         },
@@ -121,7 +124,7 @@ async fn native_deferred_tools_stay_stable_load_references_and_survive_compactio
     let provider = Arc::new(StepProvider::new(vec![
         Step::Tool(vec![ToolCall::new(
             "search-1",
-            "host_tools_search",
+            "tools_search",
             json!({"query": "webxui"}).to_string(),
         )]),
         Step::Tool(vec![ToolCall::new(
@@ -137,7 +140,12 @@ async fn native_deferred_tools_stay_stable_load_references_and_survive_compactio
             agent_core::ContextPolicy::new(100_000).with_min_reclaim_tokens(0),
         )
         .with_host_tool_loading(HostToolLoading::Search);
-    for tool in catalog.clone().meta_tools(Arc::clone(&host_client)) {
+    for tool in Arc::new(ToolCatalog::new(vec![Arc::new(HostProvider::new(
+        catalog.clone(),
+        Arc::clone(&host_client),
+    ))]))
+    .meta_tools()
+    {
         config = config.with_tool(tool);
     }
     config = config.with_deferred_host_tools(catalog.clone().resident_tools(
@@ -165,7 +173,7 @@ async fn native_deferred_tools_stay_stable_load_references_and_survive_compactio
         let search_tool = requests[0]
             .tools
             .iter()
-            .find(|tool| tool.name == "host_tools_search")
+            .find(|tool| tool.name == "tools_search")
             .expect("meta tool");
         assert!(!search_tool.defer_loading);
         let deferred = requests[0]
@@ -229,7 +237,12 @@ async fn native_deferred_tools_stay_stable_load_references_and_survive_compactio
         temp.path(),
     ));
     let host_client = client(Arc::new(AtomicUsize::new(0)));
-    for tool in catalog.clone().meta_tools(Arc::clone(&host_client)) {
+    for tool in Arc::new(ToolCatalog::new(vec![Arc::new(HostProvider::new(
+        catalog.clone(),
+        Arc::clone(&host_client),
+    ))]))
+    .meta_tools()
+    {
         config = config.with_tool(tool);
     }
     config = config.with_deferred_host_tools(catalog.resident_tools(
@@ -263,18 +276,18 @@ async fn native_deferred_tools_stay_stable_load_references_and_survive_compactio
 }
 
 #[tokio::test]
-async fn tool_reference_limit_falls_back_to_host_tools_call() {
+async fn tool_reference_limit_falls_back_to_tools_call() {
     let temp = tempfile::tempdir().expect("tempdir");
     let calls = Arc::new(AtomicUsize::new(0));
     let host_client = client(Arc::clone(&calls));
-    let entries: Vec<HostToolEntry> = (0..10)
+    let entries: Vec<ToolCatalogEntry> = (0..10)
         .map(|index| entry(&format!("bulk.tool_{index}")))
         .collect();
     let catalog = Arc::new(HostToolCatalog::new(entries, temp.path()));
     let provider = Arc::new(StepProvider::new(vec![
         Step::Tool(vec![ToolCall::new(
             "search-all",
-            "host_tools_search",
+            "tools_search",
             json!({"query": "bulk", "limit": 10}).to_string(),
         )]),
         Step::Text("done".to_string()),
@@ -282,7 +295,12 @@ async fn tool_reference_limit_falls_back_to_host_tools_call() {
     let mut config = CoreConfig::new(provider.clone())
         .with_data_dir(temp.path().join("data"))
         .with_host_tool_loading(HostToolLoading::Search);
-    for tool in catalog.clone().meta_tools(Arc::clone(&host_client)) {
+    for tool in Arc::new(ToolCatalog::new(vec![Arc::new(HostProvider::new(
+        catalog.clone(),
+        Arc::clone(&host_client),
+    ))]))
+    .meta_tools()
+    {
         config = config.with_tool(tool);
     }
     let names: Vec<String> = catalog
@@ -313,8 +331,8 @@ async fn tool_reference_limit_falls_back_to_host_tools_call() {
         })
         .expect("search result");
     assert_eq!(result_message.tool_references.len(), 8);
-    assert!(result_message.content.contains("host_tools_call"));
+    assert!(result_message.content.contains("tools_call"));
     let tool_result: serde_json::Value =
         serde_json::from_str(&result_message.content).expect("search json");
-    assert!(tool_result["hint"].as_str().unwrap().contains("host_tools_call"));
+    assert!(tool_result["hint"].as_str().unwrap().contains("tools_call"));
 }

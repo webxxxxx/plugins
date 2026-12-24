@@ -71,9 +71,12 @@ pub use tool_loading::HostToolLoading;
 pub use tools::exec::ExecTool;
 pub use tools::file::{EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool};
 pub use tools::jobs::JobTool;
+pub use tools::catalog::{
+    readable_host_tool_name, ToolCatalog, ToolCatalogEntry, ToolProvider, ToolSource,
+};
 pub use tools::host::{
-    host_tool_allowed, host_tool_disabled_reason, readable_host_tool_name, HostToolAlternative,
-    HostToolCatalog, HostToolEntry, HostToolProjectRule,
+    host_tool_allowed, host_tool_disabled_reason, HostProvider, HostToolAlternative,
+    HostToolCatalog, HostToolProjectRule,
 };
 pub use tools::mcp::HostMcpTool;
 pub use tools::note::SessionNoteTool;

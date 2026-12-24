@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::{
-    HostMcpTool, HostToolAlternative, HostToolCatalog, HostToolEntry, HostToolProjectRule,
+    HostMcpTool, HostToolAlternative, HostToolCatalog, ToolCatalogEntry, HostToolProjectRule,
     JobManager, SvcdPluginClient, ToolPermission, host_tool_allowed, readable_host_tool_name,
 };
 use serde_json::{json, Value};
@@ -12,8 +12,8 @@ use svcd_plugin::log_warn;
 use tokio::runtime::Runtime;
 
 use super::{
-    Config, HOST_RESIDENT_TOOL_LIMIT, HOST_TOOL_SERVER, McpServer, McpState, Preset, Project,
-    find_project_names, is_reserved_mcp_server, mcp_tool_allowed, sanitize_tool_fragment,
+    Config, HOST_RESIDENT_TOOL_LIMIT, McpServer, McpState, Preset, Project, find_project_names,
+    mcp_tool_allowed, sanitize_tool_fragment,
 };
 
 pub(super) fn unique_mcp_tool_name(server: &str, tool: &str, used: &mut HashSet<String>) -> String {
@@ -211,24 +211,14 @@ pub(super) fn load_mcp_tools_with_client(
 ) -> Vec<HostMcpTool> {
     let mut used = HashSet::new();
     let mut tools = Vec::new();
-    let has_external_servers = mcp
-        .servers
-        .iter()
-        .any(|server| server.enabled && !is_reserved_mcp_server(&server.name));
-    let server_timeouts = if has_external_servers {
+    let has_servers = mcp.servers.iter().any(|server| server.enabled);
+    let server_timeouts = if has_servers {
         load_mcp_server_timeouts(runtime, &client)
     } else {
         HashMap::new()
     };
     let wait_window = Duration::from_millis(wait_window_ms);
     for server in mcp.servers.iter().filter(|server| server.enabled) {
-        if is_reserved_mcp_server(&server.name) {
-            log_warn!(
-                "跳过保留 MCP server：{}（宿主桥接由 host_tools 统一加载）",
-                server.name
-            );
-            continue;
-        }
         let allowed = mcp_allowed_workspaces(workspace, projects, server);
         if allowed.is_empty() {
             continue;
@@ -269,56 +259,6 @@ pub(super) fn load_mcp_tools_with_client(
         ));
     }
     tools
-}
-
-pub(super) fn load_host_service_display_names(
-    runtime: &Runtime,
-    client: &Arc<SvcdPluginClient>,
-) -> HashMap<String, String> {
-    let value = match runtime.block_on(async {
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            client.call(
-                "mcp.call",
-                json!({
-                    "server": HOST_TOOL_SERVER,
-                    "tool": "svcd.services",
-                    "arguments": {},
-                }),
-            ),
-        )
-        .await
-    }) {
-        Ok(Ok(value)) => decode_mcp_value(value),
-        Ok(Err(error)) => {
-            log_warn!("读取宿主服务显示名失败：{error}");
-            return HashMap::new();
-        }
-        Err(_) => {
-            log_warn!("读取宿主服务显示名超时（5 秒）");
-            return HashMap::new();
-        }
-    };
-    let mut names = HashMap::new();
-    for group in ["services", "cores", "packages"] {
-        let Some(items) = value.get(group).and_then(Value::as_array) else {
-            continue;
-        };
-        for item in items {
-            let summary = item.get("summary").unwrap_or(item);
-            let Some(id) = summary.get("id").and_then(Value::as_str) else {
-                continue;
-            };
-            let display = summary
-                .get("displayName")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|display| !display.is_empty())
-                .unwrap_or(id);
-            names.insert(id.to_string(), display.to_string());
-        }
-    }
-    names
 }
 
 pub(super) fn valid_json_schema_type(name: &str) -> bool {
@@ -517,33 +457,71 @@ pub(super) fn load_host_tool_catalog_with_client(
     if !enabled {
         return None;
     }
-    let value = match runtime.block_on(async {
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            client.call("mcp.tools", json!({ "server": HOST_TOOL_SERVER })),
-        )
-        .await
-    }) {
-        Ok(Ok(value)) => value,
-        Ok(Err(error)) => {
-            log_warn!("读取宿主工具失败：{error}");
+    let mut items = Vec::new();
+    for attempt in 0..2 {
+        items.clear();
+        let mut cursor: Option<String> = None;
+        let mut version: Option<u64> = None;
+        let mut changed = false;
+        loop {
+            let mut arguments = json!({ "limit": 200 });
+            if let Some(cursor) = cursor.as_deref() {
+                arguments["cursor"] = json!(cursor);
+            }
+            let value = match runtime.block_on(async {
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    client.call("svcd.capability_catalog", arguments),
+                )
+                .await
+            }) {
+                Ok(Ok(value)) => decode_mcp_value(value),
+                Ok(Err(error)) => {
+                    log_warn!("读取宿主工具目录失败：{error}");
+                    return None;
+                }
+                Err(_) => {
+                    log_warn!("读取宿主工具目录超时");
+                    return None;
+                }
+            };
+            let Some(page_version) = value.get("version").and_then(Value::as_u64) else {
+                log_warn!("宿主能力目录缺少版本号");
+                return None;
+            };
+            if let Some(expected) = version {
+                if expected != page_version {
+                    changed = true;
+                    break;
+                }
+            } else {
+                version = Some(page_version);
+            }
+            let Some(page_items) = value.get("tools").and_then(Value::as_array) else {
+                log_warn!("宿主能力目录缺少工具清单");
+                return None;
+            };
+            items.extend(page_items.iter().cloned());
+            cursor = value
+                .get("next")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        if !changed {
+            break;
+        }
+        if attempt == 1 {
+            log_warn!("宿主能力目录在读取期间持续变化，跳过本轮加载");
             return None;
         }
-        Err(_) => {
-            log_warn!("读取宿主工具超时");
-            return None;
-        }
-    };
-    let value = decode_mcp_value(value);
-    let Some(items) = value.get("tools").and_then(Value::as_array) else {
-        log_warn!("宿主 local server 返回工具清单格式无效");
-        return None;
-    };
-    let display_names = load_host_service_display_names(runtime, &client);
+    }
     let mut used_names = HashSet::new();
     let mut alternatives = Vec::new();
     let mut entries = Vec::new();
-    for item in items {
+    for item in &items {
         let Some(name) = item
             .get("name")
             .and_then(Value::as_str)
@@ -565,14 +543,21 @@ pub(super) fn load_host_tool_catalog_with_client(
             .unwrap_or(Value::Null);
         let (input_schema, schema_degraded) = normalize_host_schema(&raw_schema);
         let permission = host_tool_permission(item);
-        let plugin = name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name);
-        let plugin_display = display_names
-            .get(plugin)
-            .cloned()
-            .unwrap_or_else(|| plugin.to_string());
+        let plugin = item
+            .get("plugin")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name).to_string());
+        let plugin_display = item
+            .get("pluginName")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|display| !display.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| plugin.clone());
         let description = compose_host_tool_description(
             name,
-            plugin,
+            &plugin,
             &plugin_display,
             &source_description,
             permission == ToolPermission::ReadOnly,
@@ -599,16 +584,24 @@ pub(super) fn load_host_tool_catalog_with_client(
         }
         let display_name = unique_readable_host_tool_name(name, &mut used_names);
         entries.push(
-            HostToolEntry::new(name, plugin, description, input_schema, permission, tags)
-                .with_display_name(display_name)
-                .with_plugin_display(plugin_display)
-                .with_schema_degraded(schema_degraded),
+            ToolCatalogEntry::new(
+                name,
+                plugin,
+                description,
+                input_schema,
+                permission,
+                tags.clone(),
+            )
+            .with_aliases(tags)
+            .with_display_name(display_name)
+            .with_plugin_display(plugin_display)
+            .with_schema_degraded(schema_degraded),
         );
     }
     Some(HostToolCatalog::new(entries, workspace).with_alternatives(alternatives))
 }
 
-/// 计算常驻宿主工具名：预设显式配置优先，否则继承插件配置（默认仅 svcd.services）；其余走加载策略。
+/// 计算顶层宿主工具名：预设显式配置优先，否则继承插件配置（默认仅 svcd.services）；其余走加载策略。
 pub(super) fn resident_host_tool_names(config: &Config, preset: &Preset) -> Vec<String> {
     preset
         .resident_host_tools
@@ -628,7 +621,7 @@ pub(super) fn host_resident_note(config: &Config, preset: &Preset) -> Option<Str
         .len();
     (count > HOST_RESIDENT_TOOL_LIMIT).then(|| {
         format!(
-            "常驻宿主工具超过上限 {HOST_RESIDENT_TOOL_LIMIT}，仅加载前 {HOST_RESIDENT_TOOL_LIMIT} 个；请启用工具组或使用 host_tools_search 调用其余工具。"
+            "顶层宿主工具超过上限 {HOST_RESIDENT_TOOL_LIMIT}，仅加载前 {HOST_RESIDENT_TOOL_LIMIT} 个；请启用工具组或使用 tools_search 调用其余工具。"
         )
     })
 }

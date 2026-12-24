@@ -3,9 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
-    AgentEvent, ContextPolicy, Core, CoreConfig, FinishReason, HostToolCatalog, HostToolEntry,
-    HostToolLoading, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream,
-    SessionAccess, SessionOptions, SvcdPluginClient, ToolCall, ToolPermission, Usage,
+    AgentEvent, ContextPolicy, Core, CoreConfig, FinishReason, HostProvider, HostToolCatalog,
+    ToolCatalog, ToolCatalogEntry, HostToolLoading, Message, ModelError, ModelEvent, ModelProvider,
+    ModelRequest, ModelStream, SessionAccess, SessionOptions, SvcdPluginClient, ToolCall,
+    ToolPermission, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -62,8 +63,8 @@ impl ModelProvider for StepProvider {
     }
 }
 
-fn entry(name: &str, description: &str) -> HostToolEntry {
-    HostToolEntry::new(
+fn entry(name: &str, description: &str) -> ToolCatalogEntry {
+    ToolCatalogEntry::new(
         name,
         name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name),
         description,
@@ -79,12 +80,12 @@ fn entry(name: &str, description: &str) -> HostToolEntry {
 
 fn host_client(calls: Arc<AtomicUsize>) -> Arc<SvcdPluginClient> {
     Arc::new(SvcdPluginClient::new().with_host_caller(
-        move |_service, _capability, arguments| {
+        move |service, capability, _arguments| {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok(json!({
                 "content": [{
                     "type": "text",
-                    "text": format!("ok:{}", arguments["tool"])
+                    "text": format!("ok:\"{service}.{capability}\"")
                 }],
                 "isError": false
             }))
@@ -92,8 +93,15 @@ fn host_client(calls: Arc<AtomicUsize>) -> Arc<SvcdPluginClient> {
     ))
 }
 
-fn catalog(temp: &tempfile::TempDir, entries: Vec<HostToolEntry>) -> Arc<HostToolCatalog> {
+fn catalog(temp: &tempfile::TempDir, entries: Vec<ToolCatalogEntry>) -> Arc<HostToolCatalog> {
     Arc::new(HostToolCatalog::new(entries, temp.path()))
+}
+
+fn meta_tools(catalog: Arc<HostToolCatalog>, client: Arc<SvcdPluginClient>) -> Vec<Arc<dyn agent_core::Tool>> {
+    Arc::new(ToolCatalog::new(vec![Arc::new(HostProvider::new(
+        catalog, client,
+    ))]))
+    .meta_tools()
 }
 
 async fn run_turn(session: &agent_core::Session, prompt: &str) -> Vec<AgentEvent> {
@@ -141,7 +149,7 @@ async fn open_loading_session(
     let deferred = catalog
         .clone()
         .resident_tools(Arc::clone(&client), &deferred_names);
-    for tool in catalog.meta_tools(client) {
+    for tool in meta_tools(catalog, client) {
         config = config.with_tool(tool);
     }
     config = config.with_deferred_host_tools(deferred);
@@ -219,9 +227,9 @@ async fn search_mode_keeps_top_level_tools_stable_and_uses_meta_tools() {
     let requests = provider.requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
     let first = tool_names(&requests[0]);
-    assert!(first.contains(&"host_tools_search".to_string()));
-    assert!(first.contains(&"host_tools_describe".to_string()));
-    assert!(first.contains(&"host_tools_call".to_string()));
+    assert!(first.contains(&"tools_search".to_string()));
+    assert!(first.contains(&"tools_describe".to_string()));
+    assert!(first.contains(&"tools_call".to_string()));
     assert!(!first.contains(&"webxui_list_pages".to_string()));
     assert_eq!(tool_names(&requests[1]), first);
     drop(requests);
@@ -275,7 +283,7 @@ async fn auto_threshold_is_sticky_within_a_session() {
     let _ = run_turn(&session, "small").await;
     let names = tool_names(&provider.requests.lock().unwrap()[0]);
     assert!(!names.contains(&"webxui_list_pages".to_string()));
-    assert!(names.contains(&"host_tools_search".to_string()));
+    assert!(names.contains(&"tools_search".to_string()));
 }
 
 #[tokio::test]
@@ -301,7 +309,7 @@ async fn resident_tools_remain_directly_callable_in_search_mode() {
     {
         config = config.with_tool(tool);
     }
-    for tool in catalog.clone().meta_tools(Arc::clone(&client)) {
+    for tool in meta_tools(catalog.clone(), Arc::clone(&client)) {
         config = config.with_tool(tool);
     }
     config = config.with_deferred_host_tools(catalog.clone().resident_tools(
@@ -320,7 +328,7 @@ async fn resident_tools_remain_directly_callable_in_search_mode() {
     let requests = provider.requests.lock().unwrap();
     let first = tool_names(&requests[0]);
     assert!(first.contains(&"webxui_list_pages".to_string()));
-    assert!(first.contains(&"host_tools_search".to_string()));
+    assert!(first.contains(&"tools_search".to_string()));
     let content = tool_message_content(&requests[1], "resident-1");
     assert!(content.contains("ok:\"webxui.list_pages\""), "{content}");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -337,7 +345,7 @@ async fn top_level_tools_stay_stable_across_compaction_in_meta_mode() {
         .with_data_dir(temp.path().join("data"))
         .with_context_policy(ContextPolicy::new(100_000).with_min_reclaim_tokens(0))
         .with_host_tool_loading(HostToolLoading::Search);
-    for tool in catalog.clone().meta_tools(client) {
+    for tool in meta_tools(catalog.clone(), client) {
         config = config.with_tool(tool);
     }
     let core = Core::new(config);
@@ -351,7 +359,7 @@ async fn top_level_tools_stay_stable_across_compaction_in_meta_mode() {
     let _ = run_turn(&session, "second").await;
     let requests = provider.requests.lock().unwrap();
     let first = tool_names(&requests[0]);
-    assert!(first.contains(&"host_tools_search".to_string()));
+    assert!(first.contains(&"tools_search".to_string()));
     assert!(requests.iter().all(|request| tool_names(request) == first));
     assert!(requests.len() >= 2);
 }

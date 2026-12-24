@@ -6812,7 +6812,7 @@ function renderPresetForm(dom, editing) {
   );
   const residentHostTools = settingsInput(
     presetListDisplay(preset.resident_host_tools),
-    '留空继承插件配置；逗号分隔 canonical 名或可读名，如 deck_context；输入（空）表示不注册常驻宿主工具',
+    '留空继承插件配置；逗号分隔 canonical 名或可读名，如 deck_context；输入（空）表示不注册顶层宿主工具',
   );
   form.append(
     settingsField('名称', name),
@@ -6821,9 +6821,9 @@ function renderPresetForm(dom, editing) {
     settingsField('技能目录', skillsRoot),
     settingsField('审批策略', autoApprove),
     settingsField('审批超时（秒）', timeout, '10–3600，留空继承插件配置'),
-    settingsField('宿主工具组', toolGroups, '留空继承插件配置；空列表表示全部工具组；仅对宿主工具目录与常驻宿主工具生效'),
+    settingsField('工具组', toolGroups, '留空继承插件配置；空列表表示全部工具组；控制内置工具与宿主工具，不影响外部 MCP 工具'),
     settingsField('宿主工具白名单', hostTools, '留空不限制；空列表表示禁用全部宿主工具'),
-    settingsField('常驻宿主工具', residentHostTools, '直接注册到模型工具列表；留空继承插件配置，最多 16 个'),
+    settingsField('顶层宿主工具', residentHostTools, '直接注册到模型顶层工具列表；留空继承插件配置，最多 16 个'),
   );
   const save = document.createElement('button');
   save.type = 'button';
@@ -6904,8 +6904,8 @@ function renderPresetsTab(dom) {
     if (Array.isArray(preset.resident_host_tools)) {
       tags.push(
         preset.resident_host_tools.length
-          ? `常驻宿主工具 ${preset.resident_host_tools.length} 个`
-          : '常驻宿主工具（空）',
+          ? `顶层宿主工具 ${preset.resident_host_tools.length} 个`
+          : '顶层宿主工具（空）',
       );
     }
     meta.textContent = tags.filter(Boolean).join(' · ');
@@ -6966,9 +6966,7 @@ function renderPresetsTab(dom) {
 function renderMcpForm(dom, editing) {
   const server = editing.server ?? {};
   const projects = settingsState.mcp?.projects ?? [];
-  const coreServers = (settingsState.mcp?.core_servers ?? []).filter(
-    (item) => !item.reserved && item.name !== 'local',
-  );
+  const coreServers = settingsState.mcp?.core_servers ?? [];
   const form = document.createElement('div');
   form.className = 'agent-settings-form';
   form.append(
@@ -7071,7 +7069,7 @@ function renderMcpTab(dom) {
   dom.content.append(
     settingsHeader(
       'MCP 管理',
-      '复用系统组件 MCP 出站客户端的 server；这里只配置哪些项目可以使用，具体传输/凭据在系统组件配置中维护。宿主桥接 local server 由配置项 host_tools 控制，不按项目分配。',
+      '复用系统组件 MCP 出站客户端的 server；这里只配置哪些项目可以使用，具体传输/凭据在系统组件配置中维护。',
       [
         settingsActionButton('search', 'MCP 诊断', async () => {
           try {
@@ -7099,29 +7097,16 @@ function renderMcpTab(dom) {
   list.className = 'agent-settings-list';
   for (const core of coreServers) {
     const server = assignments.get(core.name);
-    const reserved = Boolean(core.reserved) || core.name === 'local';
     const card = document.createElement('div');
     card.className = 'agent-settings-card';
     const info = document.createElement('div');
     info.className = 'agent-settings-card-info';
     const title = document.createElement('div');
     title.className = 'agent-settings-card-title';
-    const hostBridgeLocal = reserved && core.name === 'local';
-    const hostToolsOn = hostBridgeLocal && data.host_tools !== false;
-    title.textContent = reserved
-      ? hostBridgeLocal
-        ? `local（宿主工具桥接，${hostToolsOn ? '已启用' : '已关闭'}）`
-        : `${core.name}（宿主桥接保留，已禁用）`
-      : core.name;
+    title.textContent = core.name;
     const desc = document.createElement('div');
     desc.className = 'agent-settings-card-desc';
-    desc.textContent = reserved
-      ? hostBridgeLocal
-        ? hostToolsOn
-          ? '由配置项 host_tools 控制，全部项目可用；按 host_tool_loading（search/upfront/auto:N%）加载宿主工具，通过 host_tools_search / host_tools_describe / host_tools_call 目录调用宿主插件能力、flow 与 svcd 管理工具，排除 agent 自身、*.start、svcd 生命周期与 mcp.*，不能按项目分配。'
-          : '宿主工具已在配置中关闭（host_tools=false）；关闭后不会向模型加载任何宿主 local 工具。'
-        : '宿主桥接 server 不会暴露给 agent，也不能分配给项目。'
-      : `${core.transport || '未知传输'}${server?.description ? ` · ${server.description}` : ''}`;
+    desc.textContent = `${core.transport || '未知传输'}${server?.description ? ` · ${server.description}` : ''}`;
     const meta = document.createElement('div');
     meta.className = 'agent-settings-card-meta';
     const scope = !server
@@ -7143,25 +7128,19 @@ function renderMcpTab(dom) {
           .filter(Boolean)
           .join(' · ')
       : '';
-    meta.textContent = hostBridgeLocal
-      ? hostToolsOn
-        ? '全部项目可用 · host_tools 已启用'
-        : '已关闭 · host_tools=false'
-      : `${scope} · ${server?.enabled === false ? '已停用' : '已启用'}${policy ? ` · ${policy}` : ''}`;
+    meta.textContent = `${scope} · ${server?.enabled === false ? '已停用' : '已启用'}${policy ? ` · ${policy}` : ''}`;
     info.append(title, desc, meta);
     const actions = document.createElement('div');
     actions.className = 'agent-settings-actions';
-    if (!reserved) {
-      actions.append(
-        settingsActionButton('edit', '编辑 MCP 项目分配', () => {
-          settingsState.editing = {
-            isNew: !server,
-            server: server ?? { name: core.name, description: core.transport || '' },
-          };
-          renderSettings();
-        }),
-      );
-    }
+    actions.append(
+      settingsActionButton('edit', '编辑 MCP 项目分配', () => {
+        settingsState.editing = {
+          isNew: !server,
+          server: server ?? { name: core.name, description: core.transport || '' },
+        };
+        renderSettings();
+      }),
+    );
     if (server) {
       actions.append(
         settingsActionButton('trash', '移除 MCP 项目分配', async () => {
@@ -7249,7 +7228,7 @@ function renderMcpTab(dom) {
       info.className = 'agent-settings-card-info';
       const head = document.createElement('div');
       head.className = 'agent-settings-card-title';
-      head.textContent = `${server.name}${server.reserved ? '（保留）' : ''}`;
+      head.textContent = server.name;
       const meta = document.createElement('div');
       meta.className = 'agent-settings-card-meta';
       meta.textContent = server.error
@@ -9237,7 +9216,7 @@ const PANEL_WRITE_TOOLS = new Set([
   'write_file',
   'edit_file',
   'exec',
-  'host_tools_call',
+  'tools_call',
 ]);
 
 function notifyPanelToolWrite(name) {

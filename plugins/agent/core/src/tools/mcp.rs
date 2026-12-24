@@ -177,14 +177,6 @@ impl Tool for HostMcpTool {
                 self.tool_name
             )));
         }
-        if self.server == "local" {
-            if let Some(reason) = crate::tools::host::host_tool_disabled_reason(&self.remote_name) {
-                return Err(ToolError::Failed(format!(
-                    "工具已禁用：{}（{reason}）",
-                    self.remote_name
-                )));
-            }
-        }
         if !arguments.is_object() {
             return Err(ToolError::InvalidArguments(
                 "MCP 工具参数必须是 JSON 对象".to_string(),

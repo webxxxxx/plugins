@@ -405,10 +405,15 @@ impl SessionInner {
             .specs_for_access(&self.workspace, read_only, &self.deps.tool_groups);
         let deferred = self.deferred_tool_specs(&base);
         let deferred_tokens = crate::context::estimate_request_tokens(&[], &deferred);
+        let forced_tokens = crate::context::estimate_request_tokens(&[], &base);
         let upfront = self
             .deps
             .host_tool_loading
-            .should_load_upfront(deferred_tokens, self.context_policy().context_window);
+            .should_load_upfront(
+                deferred_tokens,
+                forced_tokens,
+                self.context_policy().context_window,
+            );
         *self
             .host_tool_upfront
             .lock()

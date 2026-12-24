@@ -2278,13 +2278,6 @@
             .expect("servers")
             .iter()
             .any(|server| server["id"] == mcp_id && server["projects"][0] == "proj-x"));
-        let ToolOutcome::Error(message) = plugin.call(
-            "mcp_save",
-            &json!({"name": "local", "projects": ["proj-x"]}),
-        ) else {
-            panic!("reserved host bridge server must be rejected");
-        };
-        assert!(message.contains("保留"), "unexpected error: {message}");
         let filtered = call_json(
             &mut plugin,
             "mcp_save",
@@ -2987,9 +2980,9 @@
         assert!(prompt.contains("CUSTOM_RULES"));
         assert!(prompt.contains("PRESET_RULES"));
         assert!(prompt.contains("当前预设：Standard"));
-        assert!(prompt.contains("host_tools_search"));
-        assert!(prompt.contains("host_tools_describe"));
-        assert!(prompt.contains("host_tools_call"));
+        assert!(prompt.contains("tools_search"));
+        assert!(prompt.contains("tools_describe"));
+        assert!(prompt.contains("tools_call"));
         assert!(prompt.contains("生命周期操作"));
         assert!(prompt.contains("写操作先确认用户意图"));
         assert!(prompt.contains("不要凭记忆猜"));
@@ -3006,7 +2999,10 @@
         assert!(runtime.contains("默认自动审批：关闭"));
         assert!(runtime.contains("工具同步等待窗口：10000 毫秒"));
         let unavailable_prompt = build_system_prompt(&config, &preset, &Some(skills.clone()), false);
-        assert!(!unavailable_prompt.contains("host_tools_search"));
+        assert!(
+            unavailable_prompt.contains("tools_search"),
+            "host_tools=false only closes the host source; discovery meta tools stay"
+        );
         let unavailable_runtime = build_runtime_context(&config, &preset, false);
         assert!(unavailable_runtime.contains("宿主工具目录：未启用"));
     }
@@ -3211,7 +3207,7 @@
     #[test]
     fn tool_call_metrics_record_outcomes_without_arguments() {
         let mut metrics = ToolCallMetrics::default();
-        metrics.record("host_tools_search", true, "ok", 12);
+        metrics.record("tools_search", true, "ok", 12);
         metrics.record("svcd_stop", false, "disabled", 0);
         metrics.record("host_tools_serch", false, "unknown", 0);
         metrics.record("write_file", false, "denied", 0);
@@ -3259,19 +3255,19 @@
     }
 
     #[test]
-    fn host_tools_call_remember_key_is_target_specific() {
+    fn tools_call_remember_key_is_target_specific() {
         let request = PendingApproval {
             session_id: SessionId::from(1),
             root_session_id: None,
             tool_call_id: "call-1".to_string(),
-            tool_name: "host_tools_call".to_string(),
+            tool_name: "tools_call".to_string(),
             arguments: json!({"name": "svcd.config_write", "arguments": {}}),
             requires_write: true,
             permission: ToolPermission::Write,
         };
         assert_eq!(
             ApprovalBridge::remember_key(&request),
-            "host_tools_call:svcd.config_write"
+            "tools_call:svcd.config_write"
         );
         let mut other = request.clone();
         other.arguments = json!({"name": "webxui.delete_page"});
@@ -3339,10 +3335,6 @@
         assert!(!mcp_tool_allowed(&server, "write_file"));
         assert!(!mcp_tool_allowed(&server, "agent.approve"));
         assert!(!mcp_tool_allowed(&server, "mcp.call"));
-        server.name = "local".to_string();
-        server.allow_tools.clear();
-        server.deny_tools.clear();
-        assert!(!mcp_tool_allowed(&server, "read_file"));
     }
 
     #[test]
@@ -3502,95 +3494,90 @@
         let address = listener.local_addr().expect("mock address");
         let server = thread::spawn(move || {
             let mut requests = Vec::new();
-            let bodies = [
-                json!({
-                    "tools": [
-                        {
-                            "name": "webxui.list_pages",
-                            "description": "List webxui pages",
-                            "tags": ["webxui", "pages"],
-                            "inputSchema": {
-                                "type": "object",
-                                "properties": {"project": {"type": "string"}},
-                                "required": ["project"],
-                                "additionalProperties": false
-                            },
-                            "annotations": {"readOnlyHint": true}
+            let bodies = [json!({
+                "version": 1,
+                "tools": [
+                    {
+                        "name": "webxui.list_pages",
+                        "description": "List webxui pages",
+                        "plugin": "webxui",
+                        "pluginName": "WebXUI 页面管理",
+                        "tags": ["webxui", "pages"],
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"project": {"type": "string"}},
+                            "required": ["project"],
+                            "additionalProperties": false
                         },
-                        {
-                            "name": "svcd.config_write",
-                            "description": "Write plugin config",
-                            "inputSchema": {
-                                "properties": {"path": {"type": "string"}},
-                                "required": ["path"],
-                                "additionalProperties": false
-                            },
-                            "annotations": {"readOnlyHint": false}
+                        "annotations": {"readOnlyHint": true}
+                    },
+                    {
+                        "name": "svcd.config_write",
+                        "description": "Write plugin config",
+                        "plugin": "svcd",
+                        "pluginName": "宿主管理",
+                        "inputSchema": {
+                            "properties": {"path": {"type": "string"}},
+                            "required": ["path"],
+                            "additionalProperties": false
                         },
-                        {
-                            "name": "file.read",
-                            "description": "Read a file",
-                            "inputSchema": {"type": "object"}
-                        },
-                        {
-                            "name": "web-search.search",
-                            "description": "搜索 Web",
-                            "inputSchema": {"type": "object"},
-                            "annotations": {"readOnlyHint": true}
-                        },
-                        {
-                            "name": "web-fetch.fetch",
-                            "description": "抓取网页",
-                            "inputSchema": {"type": "object"},
-                            "annotations": {"readOnlyHint": true}
-                        },
-                        {
-                            "name": "bad.schema",
-                            "description": "",
-                            "inputSchema": "not-a-schema"
-                        },
-                        {
-                            "name": "a.b_c",
-                            "description": "first",
-                            "inputSchema": {"type": "object"}
-                        },
-                        {
-                            "name": "a_b.c",
-                            "description": "second",
-                            "inputSchema": {"type": "object"}
-                        },
-                        {
-                            "name": "agent.status",
-                            "description": "self",
-                            "inputSchema": {"type": "object"},
-                            "annotations": {"readOnlyHint": true}
-                        },
-                        {
-                            "name": "webxui.start",
-                            "description": "start",
-                            "inputSchema": {"type": "object"}
-                        },
-                        {
-                            "name": "svcd.stop",
-                            "description": "stop",
-                            "inputSchema": {"type": "object"}
-                        },
-                        {
-                            "name": "mcp.call",
-                            "description": "raw forwarding",
-                            "inputSchema": {"type": "object"}
-                        }
-                    ]
-                }),
-                json!({
-                    "services": [
-                        {"summary": {"id": "webxui", "displayName": "WebXUI 页面管理"}},
-                        {"summary": {"id": "svcd", "displayName": "宿主管理"}}
-                    ],
-                    "cores": [],
-                    "packages": []
-                }),
-            ];
+                        "annotations": {"readOnlyHint": false}
+                    },
+                    {
+                        "name": "file.read",
+                        "description": "Read a file",
+                        "inputSchema": {"type": "object"}
+                    },
+                    {
+                        "name": "web-search.search",
+                        "description": "搜索 Web",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}
+                    },
+                    {
+                        "name": "web-fetch.fetch",
+                        "description": "抓取网页",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}
+                    },
+                    {
+                        "name": "bad.schema",
+                        "description": "",
+                        "inputSchema": "not-a-schema"
+                    },
+                    {
+                        "name": "a.b_c",
+                        "description": "first",
+                        "inputSchema": {"type": "object"}
+                    },
+                    {
+                        "name": "a_b.c",
+                        "description": "second",
+                        "inputSchema": {"type": "object"}
+                    },
+                    {
+                        "name": "agent.status",
+                        "description": "self",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}
+                    },
+                    {
+                        "name": "webxui.start",
+                        "description": "start",
+                        "inputSchema": {"type": "object"}
+                    },
+                    {
+                        "name": "svcd.stop",
+                        "description": "stop",
+                        "inputSchema": {"type": "object"}
+                    },
+                    {
+                        "name": "mcp.call",
+                        "description": "raw forwarding",
+                        "inputSchema": {"type": "object"}
+                    }
+                ]
+            })];
             for body in bodies {
                 let (mut stream, _) = listener.accept().expect("accept");
                 requests.push(read_request(&mut stream));
@@ -3626,18 +3613,11 @@
         )
         .expect("host catalog");
         let requests = server.join().expect("mock host");
-        assert_eq!(requests.len(), 2);
-        assert!(requests[0].contains("\"name\":\"mcp.tools\""), "{}", requests[0]);
-        assert!(requests[0].contains("\"server\":\"local\""), "{}", requests[0]);
+        assert_eq!(requests.len(), 1);
         assert!(
-            requests[1].contains("\"name\":\"mcp.call\""),
+            requests[0].contains("\"name\":\"svcd.capability_catalog\""),
             "{}",
-            requests[1]
-        );
-        assert!(
-            requests[1].contains("\"tool\":\"svcd.services\""),
-            "{}",
-            requests[1]
+            requests[0]
         );
         let names: Vec<&str> = catalog
             .entries()
@@ -3662,7 +3642,7 @@
         assert!(read.description.contains("[WebXUI 页面管理]"));
         assert!(read.description.contains("只读，自动放行"));
         assert!(read.description.contains("生命周期操作"));
-        assert!(!read.description.contains("host_tools_search"));
+        assert!(!read.description.contains("tools_search"));
         assert!(read.description.chars().count() <= 400);
         assert_eq!(read.input_schema["type"], "object");
         assert_eq!(read.input_schema["required"], json!(["project"]));
@@ -3746,7 +3726,7 @@
         std::fs::create_dir_all(&project_b).expect("proj b");
         let catalog = HostToolCatalog::new(
             vec![
-                HostToolEntry::new(
+                ToolCatalogEntry::new(
                     "webxui.list_pages",
                     "webxui",
                     "列出页面",
@@ -3754,7 +3734,7 @@
                     ToolPermission::ReadOnly,
                     vec![],
                 ),
-                HostToolEntry::new(
+                ToolCatalogEntry::new(
                     "svcd.config_write",
                     "svcd",
                     "写配置",
@@ -3820,22 +3800,22 @@
         let counter = Arc::clone(&calls);
         let client = Arc::new(SvcdPluginClient::new().with_host_caller(
             move |service, capability, _arguments| {
-                assert_eq!(service, "mcp");
+                assert_eq!(service, "svcd");
                 counter.fetch_add(1, AtomicOrdering::SeqCst);
                 match capability {
-                    "tools" => Ok(json!({
-                        "content": [{
-                            "type": "text",
-                            "text": "{\"tools\":[{\"name\":\"svcd.services\",\"description\":\"List services\",\"inputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true}}]}"
-                        }],
-                        "isError": false
+                    "capability_catalog" => Ok(json!({
+                        "version": 1,
+                        "tools": [{
+                            "name": "svcd.services",
+                            "description": "List services",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true},
+                            "plugin": "svcd",
+                            "pluginName": "宿主管理"
+                        }]
                     })),
-                    "call" => Ok(json!({
-                        "content": [{
-                            "type": "text",
-                            "text": "{\"services\":[{\"summary\":{\"id\":\"svcd\",\"displayName\":\"宿主管理\"}}]}"
-                        }],
-                        "isError": false
+                    "services" => Ok(json!({
+                        "services": [{"summary": {"id": "svcd", "displayName": "宿主管理"}}]
                     })),
                     other => panic!("unexpected capability: {other}"),
                 }
@@ -3855,7 +3835,7 @@
         )
         .expect("plugin");
         let initial_calls = calls.load(AtomicOrdering::SeqCst);
-        assert!(initial_calls >= 2);
+        assert!(initial_calls >= 1);
         let saved = call_json(
             &mut plugin,
             "preset_save",
@@ -3873,7 +3853,7 @@
         call_json(&mut plugin, "preset_activate", &json!({"id": preset_id}));
         let after = calls.load(AtomicOrdering::SeqCst);
         assert!(
-            after >= initial_calls + 2,
+            after >= initial_calls + 1,
             "activating the preset must rebuild core and reload the host catalog"
         );
         let listed = call_json(&mut plugin, "presets_list", &json!({}));
@@ -3886,30 +3866,27 @@
         let calls = Arc::new(StdMutex::new(Vec::<String>::new()));
         let recorded = Arc::clone(&calls);
         let client = Arc::new(SvcdPluginClient::new().with_host_caller(
-            move |service, capability, arguments| {
-                assert_eq!(service, "mcp");
+            move |service, capability, _arguments| {
+                assert_eq!(service, "svcd");
                 recorded
                     .lock()
                     .expect("counter lock poisoned")
                     .push(capability.to_string());
                 match capability {
-                    "tools" => Ok(json!({
-                        "content": [{
-                            "type": "text",
-                            "text": "{\"tools\":[{\"name\":\"svcd.services\",\"description\":\"List services\",\"inputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true}}]}"
-                        }],
-                        "isError": false
+                    "capability_catalog" => Ok(json!({
+                        "version": 1,
+                        "tools": [{
+                            "name": "svcd.services",
+                            "description": "List services",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true},
+                            "plugin": "svcd",
+                            "pluginName": "宿主管理"
+                        }]
                     })),
-                    "call" => {
-                        assert_eq!(arguments["tool"], "svcd.services");
-                        Ok(json!({
-                            "content": [{
-                                "type": "text",
-                                "text": "{\"services\":[{\"summary\":{\"id\":\"svcd\",\"displayName\":\"宿主管理\"}}]}"
-                            }],
-                            "isError": false
-                        }))
-                    }
+                    "services" => Ok(json!({
+                        "services": [{"summary": {"id": "svcd", "displayName": "宿主管理"}}]
+                    })),
                     other => panic!("unexpected capability: {other}"),
                 }
             },
@@ -3929,7 +3906,7 @@
         assert!(!plugin.host_tools_pending);
         assert_eq!(
             *calls.lock().expect("counter lock poisoned"),
-            vec!["call".to_string(), "tools".to_string(), "call".to_string()]
+            vec!["services".to_string(), "capability_catalog".to_string()]
         );
         // TTL 内读取扩展列表复用缓存；手动刷新才会再次访问宿主目录。
         let before = calls.lock().expect("counter lock poisoned").len();
@@ -3946,25 +3923,23 @@
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock host");
         let address = listener.local_addr().expect("mock address");
         let server = thread::spawn(move || {
-            let bodies = [
-                json!({
-                    "tools": [
-                        {
-                            "name": "web-search.search",
-                            "description": "搜索 Web",
-                            "inputSchema": {"type": "object"},
-                            "annotations": {"readOnlyHint": true}
-                        },
-                        {
-                            "name": "web-fetch.fetch",
-                            "description": "抓取网页",
-                            "inputSchema": {"type": "object"},
-                            "annotations": {"readOnlyHint": true}
-                        }
-                    ]
-                }),
-                json!({"services": [], "cores": [], "packages": []}),
-            ];
+            let bodies = [json!({
+                "version": 1,
+                "tools": [
+                    {
+                        "name": "web-search.search",
+                        "description": "搜索 Web",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}
+                    },
+                    {
+                        "name": "web-fetch.fetch",
+                        "description": "抓取网页",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}
+                    }
+                ]
+            })];
             for body in bodies {
                 let (mut stream, _) = listener.accept().expect("accept");
                 let _ = read_request(&mut stream);

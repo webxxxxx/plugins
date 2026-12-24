@@ -30,13 +30,13 @@ impl ApprovalBridge {
     }
 
     pub(super) fn remember_key(request: &PendingApproval) -> String {
-        if request.tool_name == "host_tools_call" {
+        if request.tool_name == "tools_call" {
             request
                 .arguments
                 .get("name")
                 .and_then(Value::as_str)
-                .map(|target| format!("host_tools_call:{}", target.trim()))
-                .unwrap_or_else(|| "host_tools_call:".to_string())
+                .map(|target| format!("tools_call:{}", target.trim()))
+                .unwrap_or_else(|| "tools_call:".to_string())
         } else {
             request.tool_name.clone()
         }
@@ -213,13 +213,13 @@ impl ApprovalHandler for ApprovalBridge {
         if session_mode.as_deref() == Some("full_access") {
             return ApprovalDecision::Approve;
         }
-        let remembered_key = if request.tool_name == "host_tools_call" {
+        let remembered_key = if request.tool_name == "tools_call" {
             request
                 .arguments
                 .get("name")
                 .and_then(Value::as_str)
-                .map(|target| format!("host_tools_call:{}", target.trim()))
-                .unwrap_or_else(|| "host_tools_call:".to_string())
+                .map(|target| format!("tools_call:{}", target.trim()))
+                .unwrap_or_else(|| "tools_call:".to_string())
         } else {
             request.tool_name.clone()
         };

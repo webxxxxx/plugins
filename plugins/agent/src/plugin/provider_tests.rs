@@ -119,7 +119,7 @@ fn provider_catalog_reads_models_from_openai_core_config() {
 fn host_tool_loading_prompt_guidance_matches_mode() {
     let preset = standard_preset();
     let search = build_system_prompt(&Config::default(), &preset, &None, true);
-    assert!(search.contains("host_tools_search"));
+    assert!(search.contains("tools_search"));
     assert!(search.contains("input_schema"));
     let upfront = build_system_prompt(
         &Config {

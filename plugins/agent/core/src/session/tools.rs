@@ -17,7 +17,7 @@ impl SessionInner {
                 success: false,
                 kind: "disabled",
                 content: format!(
-                    "工具已禁用：{}（{reason}）。宿主能力请先调用 host_tools_search 搜索允许的工具。",
+                    "工具已禁用：{}（{reason}）。宿主能力请先调用 tools_search 搜索允许的工具。",
                     call.name
                 ),
             };
@@ -32,12 +32,12 @@ impl SessionInner {
             let suggestions = suggest_tool_names(&call.name, &available, 3);
             let content = if suggestions.is_empty() {
                 format!(
-                    "未知工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
+                    "未知工具：{}。宿主能力请先调用 tools_search 搜索 canonical/可读名，再用 tools_call 调用。",
                     call.name
                 )
             } else {
                 format!(
-                    "未知工具：{}。最接近的可用工具：{}。宿主能力请先调用 host_tools_search 搜索 canonical/可读名，再用 host_tools_call 调用。",
+                    "未知工具：{}。最接近的可用工具：{}。宿主能力请先调用 tools_search 搜索 canonical/可读名，再用 tools_call 调用。",
                     call.name,
                     suggestions.join("、")
                 )
@@ -53,7 +53,7 @@ impl SessionInner {
                 success: false,
                 kind: "scope_denied",
                 content: format!(
-                    "工具未在当前项目、预设或访问模式启用：{}。请调整工具组/白名单（或只读模式）后用 host_tools_search 搜索可用工具。",
+                    "工具未在当前项目、预设或访问模式启用：{}。请调整工具组/白名单（或只读模式）后用 tools_search 搜索可用工具。",
                     call.name
                 ),
             };

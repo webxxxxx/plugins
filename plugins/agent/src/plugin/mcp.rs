@@ -31,32 +31,12 @@ impl AgentPlugin {
                 Value::String("读取宿主 MCP server 列表超时（5 秒）".to_string()),
             ),
         };
-        let core_servers = match core_servers {
-            Value::Array(items) => Value::Array(
-                items
-                    .into_iter()
-                    .map(|mut item| {
-                        let reserved = item
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .is_some_and(is_reserved_mcp_server);
-                        if let Some(object) = item.as_object_mut() {
-                            object.insert("reserved".to_string(), json!(reserved));
-                            object.insert("host_bridge".to_string(), json!(reserved));
-                        }
-                        item
-                    })
-                    .collect(),
-            ),
-            other => other,
-        };
         Ok(json!({
             "ok": true,
             "servers": state.servers,
             "core_servers": core_servers,
             "core_error": core_error,
             "projects": projects,
-            "reserved_servers": RESERVED_MCP_SERVERS,
             "reserved_tool_prefixes": RESERVED_MCP_TOOL_PREFIXES,
             "host_tools": self.config.host_tools,
         })
@@ -99,66 +79,51 @@ impl AgentPlugin {
             let Some(name) = item.get("name").and_then(Value::as_str) else {
                 continue;
             };
-            let reserved = is_reserved_mcp_server(name);
             let assignment = assignments
                 .servers
                 .iter()
                 .find(|server| server.name == name);
             let mut tools = Vec::new();
             let mut error = None;
-            let host_bridge = reserved && self.config.host_tools;
-            if reserved && !self.config.host_tools {
-                error = Some("宿主工具已在配置中关闭（host_tools=false）".to_string());
-            } else {
-                match self.runtime.block_on(async {
-                    tokio::time::timeout(
-                        Duration::from_secs(5),
-                        client.call("mcp.tools", json!({"server": name})),
-                    )
-                    .await
-                }) {
-                    Ok(Ok(value)) => {
-                        let value = decode_mcp_value(value);
-                        for tool in value
-                            .get("tools")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default()
-                        {
-                            let Some(tool_name) = tool.get("name").and_then(Value::as_str) else {
-                                continue;
-                            };
-                            if host_bridge && !host_tool_allowed(tool_name) {
-                                continue;
-                            }
-                            let read_only = if host_bridge {
-                                host_tool_is_read_only(&tool)
-                            } else {
-                                self.config.mcp_trust_read_only_hints
-                                    && host_tool_is_read_only(&tool)
-                            };
-                            let allowed = match assignment {
-                                Some(server) => mcp_tool_allowed(server, tool_name),
-                                None if host_bridge => true,
-                                None => !is_reserved_mcp_tool(tool_name),
-                            };
-                            tools.push(json!({
-                                "name": tool_name,
-                                "desc": mcp_item_description(&tool, tool_name),
-                                "read_only": read_only,
-                                "allowed": allowed,
-                            }));
-                        }
+            match self.runtime.block_on(async {
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    client.call("mcp.tools", json!({"server": name})),
+                )
+                .await
+            }) {
+                Ok(Ok(value)) => {
+                    let value = decode_mcp_value(value);
+                    for tool in value
+                        .get("tools")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default()
+                    {
+                        let Some(tool_name) = tool.get("name").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let read_only = self.config.mcp_trust_read_only_hints
+                            && host_tool_is_read_only(&tool);
+                        let allowed = match assignment {
+                            Some(server) => mcp_tool_allowed(server, tool_name),
+                            None => !is_reserved_mcp_tool(tool_name),
+                        };
+                        tools.push(json!({
+                            "name": tool_name,
+                            "desc": mcp_item_description(&tool, tool_name),
+                            "read_only": read_only,
+                            "allowed": allowed,
+                        }));
                     }
-                    Ok(Err(call_error)) => error = Some(call_error.to_string()),
-                    Err(_) => error = Some("读取 MCP 工具超时".to_string()),
                 }
+                Ok(Err(call_error)) => error = Some(call_error.to_string()),
+                Err(_) => error = Some("读取 MCP 工具超时".to_string()),
             }
             servers.push(json!({
                 "name": name,
                 "transport": item.get("transport"),
                 "timeout_ms": item.get("timeout_ms"),
-                "reserved": reserved,
                 "assigned": assignment.is_some(),
                 "error": error,
                 "tools": tools,
@@ -195,11 +160,6 @@ impl AgentPlugin {
             .get("allowed")
             .and_then(Value::as_bool)
             .ok_or_else(|| "allowed must be a boolean".to_string())?;
-        if is_reserved_mcp_server(&server_name) {
-            return Err(format!(
-                "MCP server “{server_name}” 是保留 server，不能启用工具"
-            ));
-        }
         if is_reserved_mcp_tool(&tool_name) {
             return Err(format!("工具 “{tool_name}” 属于保留能力，不能启用"));
         }
@@ -257,11 +217,6 @@ impl AgentPlugin {
             .filter(|value| !value.is_empty())
             .ok_or_else(|| "name must be a non-empty string".to_string())?
             .to_string();
-        if is_reserved_mcp_server(&name) {
-            return Err(format!(
-                "MCP server “{name}” 是宿主桥接保留 server，禁止分配给 agent 项目"
-            ));
-        }
         let allow_tools = parse_mcp_tool_rules(object, "allow_tools")?;
         let deny_tools = parse_mcp_tool_rules(object, "deny_tools")?;
         let command = object

@@ -156,6 +156,7 @@ pub(super) fn build_core(
     let host_tools_available = host_catalog.is_some();
     let mut host_tool_note = None;
     let mut host_tool_groups = effective_groups;
+    let mut tool_providers: Vec<Arc<dyn ToolProvider>> = Vec::new();
     if let Some(catalog) = host_catalog {
         let catalog = Arc::new(configured_host_catalog(
             catalog,
@@ -180,10 +181,15 @@ pub(super) fn build_core(
         let deferred_tools = catalog
             .clone()
             .resident_tools(Arc::clone(&host_client), &deferred_names);
-        for tool in catalog.meta_tools(Arc::clone(&host_client)) {
-            core_config = core_config.with_tool(tool);
-        }
+        tool_providers.push(Arc::new(HostProvider::new(
+            Arc::clone(&catalog),
+            Arc::clone(&host_client),
+        )));
         core_config = core_config.with_deferred_host_tools(deferred_tools);
+    }
+    let tool_catalog = Arc::new(ToolCatalog::new(tool_providers));
+    for tool in tool_catalog.meta_tools() {
+        core_config = core_config.with_tool(tool);
     }
     let mut system_prompt = build_system_prompt(config, preset, &skills_root, host_tools_available);
     let mut runtime_context = build_runtime_context(config, preset, host_tools_available);
@@ -191,7 +197,7 @@ pub(super) fn build_core(
         host_tool_groups.sort();
         host_tool_groups.dedup();
         runtime_context.push_str(&format!(
-            "；宿主工具组：{}",
+            "；工具组：{}",
             if host_tool_groups.is_empty() {
                 "全部".to_string()
             } else {

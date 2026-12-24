@@ -40,14 +40,24 @@ impl HostToolLoading {
     }
 
     /// 当前策略下是否把可延迟宿主工具全部前置加载。
-    pub fn should_load_upfront(self, deferred_tokens: u64, context_window: u64) -> bool {
+    ///
+    /// `auto` 的可用预算从窗口百分比阈值里扣除已经强制顶层的工具 token
+    /// （内置工具、元工具、顶层宿主工具等），避免重复计算这些固定前缀。
+    pub fn should_load_upfront(
+        self,
+        deferred_tokens: u64,
+        forced_tokens: u64,
+        context_window: u64,
+    ) -> bool {
         match self {
             Self::Search => false,
             Self::Upfront => true,
             Self::Auto { percent } => {
                 context_window > 0
                     && deferred_tokens.saturating_mul(100)
-                        < context_window.saturating_mul(percent)
+                        < context_window
+                            .saturating_mul(percent)
+                            .saturating_sub(forced_tokens.saturating_mul(100))
             }
         }
     }
@@ -91,10 +101,12 @@ mod tests {
     #[test]
     fn auto_threshold_is_percentage_of_context_window() {
         let auto = HostToolLoading::Auto { percent: 10 };
-        assert!(auto.should_load_upfront(999, 10_000));
-        assert!(!auto.should_load_upfront(1_000, 10_000));
-        assert!(!auto.should_load_upfront(1, 0));
-        assert!(!HostToolLoading::Search.should_load_upfront(0, 100_000));
-        assert!(HostToolLoading::Upfront.should_load_upfront(100_000, 1));
+        assert!(auto.should_load_upfront(999, 0, 10_000));
+        assert!(!auto.should_load_upfront(1_000, 0, 10_000));
+        assert!(!auto.should_load_upfront(1, 0, 0));
+        assert!(!HostToolLoading::Search.should_load_upfront(0, 0, 100_000));
+        assert!(HostToolLoading::Upfront.should_load_upfront(100_000, 0, 1));
+        assert!(auto.should_load_upfront(899, 100, 10_000));
+        assert!(!auto.should_load_upfront(900, 100, 10_000));
     }
 }

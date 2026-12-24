@@ -205,7 +205,7 @@ impl Session {
         let native_deferred = self.inner.native_deferred_tools();
         if native_deferred {
             context.push(Message::system(
-                "宿主工具使用原生延迟加载：host_tools_search 命中工具会按当前协议加载（tool_reference 或 tool_search_output），下一步可直接调用这些工具；不要对已加载工具再次搜索或 describe。超过引用上限或需要兜底时使用 host_tools_call。",
+                "宿主工具使用原生延迟加载：tools_search 命中工具会按当前协议加载（tool_reference 或 tool_search_output），下一步可直接调用这些工具；不要对已加载工具再次搜索或 describe。超过引用上限或需要兜底时使用 tools_call。",
             ));
         }
         let mut estimate = estimate_context_tokens(&context);

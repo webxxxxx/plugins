@@ -52,35 +52,35 @@
       "label": "启用宿主工具",
       "type": "bool",
       "default": true,
-      "description": "启用后通过宿主 local MCP server 拉取宿主工具目录，并注册 host_tools_search / host_tools_describe / host_tools_call 元工具按需搜索与调用宿主插件能力、flow 与 svcd 管理工具；排除 agent 自身能力、*.start 生命周期工具、svcd 生命周期操作与 mcp.call。关闭后不加载任何宿主 local 工具。"
+      "description": "启用后通过插件桥直接读取宿主能力目录，并注册 tools_search / tools_describe / tools_call 元工具按需搜索与调用宿主插件能力、flow 与 svcd 非生命周期管理工具；排除 agent 自身能力、*.start 生命周期工具、svcd 生命周期操作与 mcp.*。关闭后只关闭宿主来源，不再移除 tools_* 目录元工具。"
     },
     {
       "key": "host_tool_loading",
       "label": "宿主工具加载策略",
       "type": "string",
       "default": "search",
-      "description": "search（默认）：只注册常驻工具与固定 host_tools_search/describe/call 元工具，搜索返回 input_schema，顶层工具列表稳定；upfront：把可用宿主工具定义全部前置进顶层工具列表；auto / auto:N%（auto 等价 auto:10%）：按可延迟宿主工具定义估算 token 与当前会话模型 context_window 的百分比比较，低于阈值全部 upfront，达到阈值启用搜索，会话内固定。"
+      "description": "search（默认）：只注册顶层宿主工具与固定 tools_search/describe/call 元工具，搜索返回 input_schema，顶层工具列表稳定；upfront：把可用宿主工具定义全部前置进顶层工具列表；auto / auto:N%（auto 等价 auto:10%）：按可延迟宿主工具定义估算 token，与当前会话模型 context_window 的百分比阈值扣除已强制顶层工具（内置工具、元工具、顶层宿主工具等）后的可用预算比较，低于阈值全部 upfront，达到阈值启用搜索，会话内固定。"
     },
     {
       "key": "tool_groups",
-      "label": "启用宿主工具组",
+      "label": "启用工具组",
       "type": "array",
       "items": {
         "type": "string"
       },
       "default": [],
-      "description": "启用哪些宿主工具组：host_read、svcd、flow、插件/服务 id；留空表示全部。项目级分配可在配置文件 host_tool_projects 中进一步限制。"
+      "description": "启用哪些工具组：core、web（内置工具）以及 host_read、svcd、flow、插件/服务 id（宿主工具）；不影响外部 MCP 工具。留空表示全部。项目级分配可在配置文件 host_tool_projects 中进一步限制宿主工具。"
     },
     {
       "key": "resident_host_tools",
-      "label": "常驻宿主工具",
+      "label": "顶层宿主工具",
       "type": "array",
       "items": {
         "type": "string"
       },
       "maxItems": 16,
       "default": ["svcd.services"],
-      "description": "以可读名直接注册到模型工具列表的宿主工具（canonical 或 display_name，例如 svcd.services 或 svcd_services）；默认仅 svcd.services。Deck 等高频宿主工具需通过本配置或 Agent 预设显式常驻，其余通过 host_tool_loading 策略搜索/调用。上限 16 个，超出部分继续通过 host_tools_search 搜索调用。"
+      "description": "以可读名直接注册到模型顶层工具列表的宿主工具（canonical 或 display_name，例如 svcd.services 或 svcd_services）；默认仅 svcd.services。Deck 等高频宿主工具需通过本配置或 Agent 预设显式设为顶层，其余通过 host_tool_loading 策略搜索/调用。上限 16 个，超出部分继续通过 tools_search 搜索调用。"
     },
     {
       "key": "host_tool_projects",
@@ -105,7 +105,7 @@
           },
           {
             "key": "groups",
-            "label": "工具组",
+            "label": "宿主工具组",
             "type": "array",
             "items": {
               "type": "string"
@@ -113,7 +113,7 @@
           },
           {
             "key": "plugins",
-            "label": "插件",
+            "label": "插件/服务",
             "type": "array",
             "items": {
               "type": "string"
@@ -121,7 +121,7 @@
           }
         ]
       },
-      "description": "按项目分配宿主工具组/插件；未配置时不限制项目，配置后未匹配的项目不加载宿主工具。"
+      "description": "按项目分配宿主工具组/插件（服务）；未配置时不限制项目，配置后未匹配的项目不加载宿主工具。"
     },
     {
       "key": "max_concurrent_sessions",

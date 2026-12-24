@@ -397,12 +397,12 @@ pub(super) fn standard_preset() -> Preset {
 
 pub(super) const CODING_PRESET_ID: &str = "coding";
 
-/// 内置编程模式：注册 Deck 任务面板工具为常驻宿主工具，固定启用全部宿主工具组。
+/// 内置编程模式：注册 Deck 任务面板工具为顶层宿主工具，固定启用全部工具组。
 pub(super) fn coding_preset() -> Preset {
     Preset {
         id: CODING_PRESET_ID.to_string(),
         name: "编程模式".to_string(),
-        description: "带 Deck 任务面板工具的编程预设：直接注册 deck_* 常驻宿主工具，适合需求讨论、拆票与代码实施".to_string(),
+        description: "带 Deck 任务面板工具的编程预设：直接注册 deck_* 顶层宿主工具，适合需求讨论、拆票与代码实施".to_string(),
         system_prompt: None,
         skills_root: None,
         auto_approve: None,
@@ -559,7 +559,7 @@ pub(super) fn preset_effective_skills_root(
 
 
 pub(super) fn mcp_tool_allowed(server: &McpServer, tool: &str) -> bool {
-    if is_reserved_mcp_server(&server.name) || is_reserved_mcp_tool(tool) {
+    if is_reserved_mcp_tool(tool) {
         return false;
     }
     if server
@@ -588,12 +588,6 @@ pub(super) fn is_reserved_mcp_tool(name: &str) -> bool {
         .any(|prefix| name.starts_with(prefix))
 }
 
-
-pub(super) fn is_reserved_mcp_server(name: &str) -> bool {
-    RESERVED_MCP_SERVERS
-        .iter()
-        .any(|reserved| name.trim().eq_ignore_ascii_case(reserved))
-}
 
 
 pub(super) fn mcp_rule_matches(rule: &str, tool: &str) -> bool {

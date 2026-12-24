@@ -1,0 +1,299 @@
+//! 来源无关的工具目录与 provider seam。
+//!
+//! 模型侧只通过 `tools_search` / `tools_describe` / `tools_call` 三个元工具
+//! 访问这份目录。宿主能力、外部 MCP 等来源各自实现 [`ToolProvider`]；目录
+//! 本身不持有项目、连接或凭据策略。
+
+use std::path::Path;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde_json::Value;
+
+use crate::tool::{
+    suggest_tool_names, Tool, ToolContext, ToolError, ToolOutput, ToolPermission,
+};
+use crate::tools::host::HostToolAlternative;
+
+mod tools;
+
+/// 将宿主 canonical 名映射为对外可读名称（`webxui.list_pages` → `webxui_list_pages`）。
+pub fn readable_host_tool_name(canonical: &str) -> String {
+    let sanitized: String = canonical
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '_' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let base = if sanitized.is_empty() {
+        "host_tool".to_string()
+    } else {
+        sanitized
+    };
+    base.chars().take(64).collect()
+}
+
+/// 工具目录中的一项。`name` 是来源的 canonical 名，供搜索、描述和调用共用；
+/// `display_name` 是对外可读名称，调用时两者都可作为 `name` 传入。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCatalogEntry {
+    pub name: String,
+    pub display_name: String,
+    pub plugin: String,
+    pub plugin_display: String,
+    /// 外部 MCP 工具所属 server；宿主工具为 None。MCP 来源在 #1175 接入。
+    pub server: Option<String>,
+    pub description: String,
+    pub input_schema: Value,
+    pub permission: ToolPermission,
+    pub tags: Vec<String>,
+    /// 搜索别名（宿主目录由 tags 关键字填充；其它来源可提供自己的别名）。
+    pub aliases: Vec<String>,
+    pub schema_degraded: bool,
+}
+
+impl ToolCatalogEntry {
+    /// 创建目录项；可读名称默认由 canonical 名派生，插件显示名默认同插件 id。
+    pub fn new(
+        name: impl Into<String>,
+        plugin: impl Into<String>,
+        description: impl Into<String>,
+        input_schema: Value,
+        permission: ToolPermission,
+        tags: Vec<String>,
+    ) -> Self {
+        let name = name.into();
+        let plugin = plugin.into();
+        let display_name = readable_host_tool_name(&name);
+        Self {
+            name,
+            display_name,
+            plugin_display: plugin.clone(),
+            plugin,
+            server: None,
+            description: description.into(),
+            input_schema,
+            permission,
+            tags,
+            aliases: Vec::new(),
+            schema_degraded: false,
+        }
+    }
+
+    /// 设置对外可读名称（由加载器保证目录内唯一）。
+    pub fn with_display_name(mut self, display_name: impl Into<String>) -> Self {
+        self.display_name = display_name.into();
+        self
+    }
+
+    /// 设置插件/服务显示名。
+    pub fn with_plugin_display(mut self, plugin_display: impl Into<String>) -> Self {
+        self.plugin_display = plugin_display.into();
+        self
+    }
+
+    /// 设置搜索别名。
+    pub fn with_aliases(mut self, aliases: Vec<String>) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    /// 标注 inputSchema 是否被降级为空对象。
+    pub fn with_schema_degraded(mut self, schema_degraded: bool) -> Self {
+        self.schema_degraded = schema_degraded;
+        self
+    }
+
+    /// 工具所属分组：插件/服务名、host_read、svcd、flow。
+    pub fn group_names(&self) -> Vec<String> {
+        let mut groups = vec![self.plugin.clone()];
+        if self.plugin == "svcd" && self.name.starts_with("svcd.flow_") {
+            groups.push("flow".to_string());
+        }
+        if self.read_only() {
+            groups.push("host_read".to_string());
+        }
+        groups
+    }
+
+    pub(super) fn read_only(&self) -> bool {
+        self.permission == ToolPermission::ReadOnly
+    }
+
+    pub(super) fn effect(&self) -> &'static str {
+        if self.read_only() {
+            "read"
+        } else {
+            "write"
+        }
+    }
+
+    pub(super) fn schema_usable(&self) -> bool {
+        !self.schema_degraded && self.input_schema.is_object()
+    }
+}
+
+/// 工具来源分类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolSource {
+    Host,
+    /// 外部 MCP 来源；由后续实施票接入，当前统一目录先用它表达来源过滤。
+    Mcp,
+}
+
+impl ToolSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ToolSource::Host => "host",
+            ToolSource::Mcp => "mcp",
+        }
+    }
+}
+
+/// 一个工具来源。provider 负责目录条目、可见性过滤与真正调用。
+#[async_trait]
+pub trait ToolProvider: Send + Sync {
+    fn source(&self) -> ToolSource;
+
+    /// 当前来源可提供的全部条目（来源内部已做的静态过滤在这里生效）。
+    fn entries(&self) -> &[ToolCatalogEntry];
+
+    /// 被原生工具取代的条目（当前只有宿主来源使用）。
+    fn alternatives(&self) -> &[HostToolAlternative] {
+        &[]
+    }
+
+    /// 元工具本身是否适用于这个工作区。
+    fn applies_to(&self, _workspace: &Path) -> bool {
+        true
+    }
+
+    /// 调用前的来源级工作区检查；多个来源时任一来源可用即可。
+    fn ensure_workspace(&self, _context: &ToolContext) -> Result<(), ToolError> {
+        Ok(())
+    }
+
+    /// 条目在给定会话上下文里是否允许搜索/描述/调用。
+    fn allows(&self, entry: &ToolCatalogEntry, context: &ToolContext) -> bool;
+
+    /// 调用或描述条目时的来源级校验（工作区、只读、自身/生命周期排除等）。
+    fn check_entry(&self, entry: &ToolCatalogEntry, context: &ToolContext)
+        -> Result<(), ToolError>;
+
+    async fn call(
+        &self,
+        entry: &ToolCatalogEntry,
+        arguments: Value,
+        context: &ToolContext,
+    ) -> Result<ToolOutput, ToolError>;
+}
+
+/// 统一工具目录：只保存 provider 列表，查询与调用按来源分发。
+#[derive(Clone, Default)]
+pub struct ToolCatalog {
+    providers: Vec<Arc<dyn ToolProvider>>,
+}
+
+impl ToolCatalog {
+    pub fn new(providers: Vec<Arc<dyn ToolProvider>>) -> Self {
+        Self { providers }
+    }
+
+    /// 创建固定的三个发现/调用元工具。
+    pub fn meta_tools(self: Arc<Self>) -> Vec<Arc<dyn Tool>> {
+        tools::meta_tools(self)
+    }
+
+    fn find(&self, name: &str) -> Option<(Arc<dyn ToolProvider>, ToolCatalogEntry)> {
+        for provider in &self.providers {
+            if let Some(entry) = provider
+                .entries()
+                .iter()
+                .find(|entry| entry.name == name || entry.display_name == name)
+            {
+                return Some((Arc::clone(provider), entry.clone()));
+            }
+        }
+        None
+    }
+
+    fn applies_to(&self, workspace: &Path) -> bool {
+        self.providers.is_empty() || self.providers.iter().any(|p| p.applies_to(workspace))
+    }
+
+    fn ensure_workspace(&self, context: &ToolContext) -> Result<(), ToolError> {
+        let mut first_error = None;
+        for provider in &self.providers {
+            match provider.ensure_workspace(context) {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    fn allowed_names(&self, context: &ToolContext) -> Vec<String> {
+        let mut names = Vec::new();
+        for provider in &self.providers {
+            for entry in provider.entries() {
+                if provider.allows(entry, context) {
+                    names.push(entry.name.clone());
+                    if entry.display_name != entry.name {
+                        names.push(entry.display_name.clone());
+                    }
+                }
+            }
+        }
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    fn disabled_error(&self, context: &ToolContext, name: &str, reason: &str) -> ToolError {
+        let nearest = suggest_tool_names(name, &self.allowed_names(context), 3);
+        let suffix = if nearest.is_empty() {
+            String::new()
+        } else {
+            format!("最接近的可用工具：{}。", nearest.join("、"))
+        };
+        ToolError::Failed(format!(
+            "工具已禁用：{name}（{reason}）。{suffix}可用 tools_search 搜索允许的工具。"
+        ))
+    }
+
+    fn not_found_error(&self, context: &ToolContext, name: &str) -> ToolError {
+        for provider in &self.providers {
+            if let Some(alternative) = provider.alternatives().iter().find(|alternative| {
+                alternative.name == name || readable_host_tool_name(&alternative.name) == name
+            }) {
+                return ToolError::Failed(format!(
+                    "工具 {}（{}）已由原生工具 {} 取代，请直接调用 {}。",
+                    readable_host_tool_name(&alternative.name),
+                    alternative.name,
+                    alternative.replaced_by,
+                    alternative.replaced_by
+                ));
+            }
+        }
+        let nearest = suggest_tool_names(name, &self.allowed_names(context), 5);
+        let suffix = if nearest.is_empty() {
+            String::new()
+        } else {
+            format!("最接近的可用工具：{}。", nearest.join("、"))
+        };
+        ToolError::Failed(format!(
+            "未找到工具：{name}。{suffix}请先调用 tools_search 搜索可用工具（query 支持 canonical 名、可读名、来源、插件名与描述关键词）；生命周期/自身/mcp.* 宿主能力不在目录中。"
+        ))
+    }
+}

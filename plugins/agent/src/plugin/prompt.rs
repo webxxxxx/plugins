@@ -16,19 +16,19 @@ pub(super) fn build_system_prompt(
 - 文件与命令工具遵守运行时权限说明中的模式与路径限制。\n\
 - 工具调用若返回 status=running 与 job_id，表示该调用已超过同步等待窗口并自动转入后台继续执行（只执行一次）；不要重复发起同一调用，改用 jobs wait 等待终态或 jobs output 读取结果，必要时 jobs kill 取消。\n\
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
-- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，按宿主工具加载说明使用目录搜索/描述/调用或直接工具；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.* 不可用；外部 MCP server 在「设置 → MCP 管理」里按项目分配后直接使用 mcp__<server>__<tool> 工具，不要经宿主 local 桥调用 mcp.tools / mcp.call。\n\
+- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，按宿主工具加载说明使用 tools_search / tools_describe / tools_call 或直接工具；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.* 不可用；外部 MCP server 在「设置 → MCP 管理」里按项目分配后直接使用 mcp__<server>__<tool> 工具。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
     );
     if host_tools_available {
         let guidance = match config.host_tool_loading {
             HostToolLoading::Search => {
-                "宿主工具目录：先 host_tools_search 搜索（结果携带 input_schema；支持原生延迟加载时命中工具通过 tool_reference 加载，下一步可直接调用，已加载工具不要重复搜索/describe；未加载或超出预算时用 host_tools_describe 查看 inputSchema，再用 host_tools_call 调用）；不要猜 canonical 名。"
+                "宿主工具目录：先 tools_search 搜索（结果携带 input_schema；支持原生延迟加载时命中工具通过 tool_reference 加载，下一步可直接调用，已加载工具不要重复搜索/describe；未加载或超出预算时用 tools_describe 查看 inputSchema，再用 tools_call 调用）；不要猜 canonical 名。"
             }
             HostToolLoading::Upfront => {
-                "宿主工具已前置加载到工具列表，可直接按可读名调用；也可用 host_tools_search 查看目录、host_tools_describe 查看完整 inputSchema，或用 host_tools_call 兜底。"
+                "宿主工具已前置加载到工具列表，可直接按可读名调用；也可用 tools_search 查看目录、tools_describe 查看完整 inputSchema，或用 tools_call 兜底。"
             }
             HostToolLoading::Auto { .. } => {
-                "宿主工具按模型窗口自动选择加载方式：若工具列表已包含宿主工具（前置加载或原生延迟加载）则直接调用，已加载的延迟工具不要重复搜索/describe；否则先 host_tools_search 搜索（结果携带 input_schema，未加载或超出预算时用 host_tools_describe 查看），再用 host_tools_call 调用；不要猜 canonical 名。"
+                "宿主工具按模型窗口自动选择加载方式：若工具列表已包含宿主工具（前置加载或原生延迟加载）则直接调用，已加载的延迟工具不要重复搜索/describe；否则先 tools_search 搜索（结果携带 input_schema，未加载或超出预算时用 tools_describe 查看），再用 tools_call 调用；不要猜 canonical 名。"
             }
         };
         prompt.push_str("\n\n");
@@ -81,13 +81,13 @@ pub(super) fn build_runtime_context(
         if host_tools_available {
             match config.host_tool_loading {
                 HostToolLoading::Search => {
-                    "已启用（搜索加载：host_tools_search / host_tools_describe / host_tools_call）"
+                    "已启用（搜索加载：tools_search / tools_describe / tools_call）"
                 }
                 HostToolLoading::Upfront => {
-                    "已启用（全部前置加载；host_tools_search / host_tools_describe / host_tools_call 兜底）"
+                    "已启用（全部前置加载；tools_search / tools_describe / tools_call 兜底）"
                 }
                 HostToolLoading::Auto { .. } => {
-                    "已启用（按模型窗口自动选择加载；host_tools_search / host_tools_describe / host_tools_call）"
+                    "已启用（按模型窗口自动选择加载；tools_search / tools_describe / tools_call）"
                 }
             }
         } else {
