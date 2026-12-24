@@ -1,5 +1,5 @@
 // 插件宿主桥到 #154 CapabilityTransport 的适配：页面级代码不直接写 RPC/SSE。
-// pluginUI 由同目录 ../plugin-ui.mjs 提供；测试可注入 fake ui。
+// 测试与兼容工具可注入 fake ui；AOT boot 已通过 @webxxxxx/webxui/plugin 的 startPluginApp 接入 transport。
 
 function parseResult(result) {
   if (result === null || typeof result !== "object") return result;

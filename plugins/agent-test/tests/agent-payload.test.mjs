@@ -32,9 +32,10 @@ for (const name of adapterNames) {
 assert.ok(!names.some((name) => name.startsWith('LazyAdapter')), 'payload 不应包含 LazyAdapter 壳');
 const sizes = await Promise.all(files.map((file) => stat(file)));
 const totalBytes = sizes.reduce((sum, info) => sum + info.size, 0);
-// agent-test 携带完整 Agent UI Pack 源码（40 个文件）；当前基线为 60 文件 / 762295 字节。
+// agent-test 携带完整 Agent UI Pack 源码（40 个文件）以及 WebXUI 标准 graph/build manifest；
+// 当前基线为 63 文件 / 829536 字节。
 assert.ok(files.length <= 70, `payload 文件数超出预算：${files.length}`);
-assert.ok(totalBytes <= 800 * 1024, `payload 体积超出预算：${totalBytes}`);
+assert.ok(totalBytes <= 850 * 1024, `payload 体积超出预算：${totalBytes}`);
 
 assert.ok(names.includes('index.html'));
 assert.ok(names.includes('agent-chat.html'));
@@ -45,6 +46,10 @@ for (const page of ['index.html', 'agent-chat.html', 'agent-setup.html']) {
   assert.doesNotMatch(html, /(?:src|href)="\.\/(?:assets|svcd)\//, `${page} 资源相对路径会落在 token 根目录`);
 }
 assert.ok(names.includes('capabilities.json'));
+assert.ok(names.includes('webxui-plugin-graph.json'), '缺少 WebXUI 插件图');
+assert.ok(names.includes('webxui-plugin.json'), '缺少 WebXUI 构建清单');
+const graph = JSON.parse(await readFile(join(root, 'webxui-plugin-graph.json'), 'utf8'));
+assert.equal(graph.plugin.id, 'agent-test');
 assert.ok(names.includes('manifest.json'), '缺少 Agent UI Pack manifest');
 assert.ok(names.includes('entry.ts'), '缺少 Agent UI Pack entry');
 for (const page of ['agent-chat.json', 'agent-setup.json']) {

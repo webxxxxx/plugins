@@ -1,0 +1,920 @@
+{
+  "format": "webxui-plugin/1",
+  "pluginId": "agent-test",
+  "pluginVersion": "0.1.1",
+  "webxuiVersion": "0.1.0",
+  "graph": "webxui-plugin-graph.json",
+  "contract": {
+    "graph": "webxui-plugin-graph/1",
+    "a2ui": "v1.0",
+    "capabilities": "webxui-capability/1",
+    "uiPackFormats": [
+      "webxui-ui-pack/1"
+    ]
+  },
+  "base": "./agent-test/",
+  "pages": [
+    "agent-chat",
+    "agent-setup"
+  ],
+  "packs": [
+    "agent-ui-pack/manifest.json"
+  ],
+  "payload": {
+    "pages": [
+      {
+        "name": "agent-chat",
+        "entry": "agent-test/agent-chat.html",
+        "components": [
+          "AgentApprovalList",
+          "AgentFilePreview",
+          "AgentHeader",
+          "AgentMobileComposerBar",
+          "AgentMobileToggle",
+          "AgentPanelSummary",
+          "AgentSidebar",
+          "AgentSuggestions",
+          "Column",
+          "Composer",
+          "ComposerToolbar",
+          "ContextUsage",
+          "DownloadTrigger",
+          "ExtensionPanelBar",
+          "ExtensionPanelHost",
+          "Markdown",
+          "QueuedPrompts",
+          "Row",
+          "SettingsPanel",
+          "Transcript"
+        ],
+        "files": [
+          {
+            "path": "agent-test/agent-chat.html",
+            "bytes": 1066,
+            "gzipBytes": 506,
+            "kind": "html"
+          },
+          {
+            "path": "agent-test/assets/agent-chat-Byj2Ihl4.css",
+            "bytes": 45337,
+            "gzipBytes": 7342,
+            "kind": "css"
+          },
+          {
+            "path": "agent-test/assets/agent-chat-KIk0h-Jy.js",
+            "bytes": 185514,
+            "gzipBytes": 52134,
+            "kind": "js"
+          },
+          {
+            "path": "agent-test/assets/bridge-Dxa00cQG.js",
+            "bytes": 110,
+            "gzipBytes": 121,
+            "kind": "js"
+          },
+          {
+            "path": "agent-test/assets/disclose-version-DqiZjjRh.js",
+            "bytes": 56603,
+            "gzipBytes": 21700,
+            "kind": "js"
+          },
+          {
+            "path": "agent-test/assets/preload-helper-CbcTDEw2.css",
+            "bytes": 18287,
+            "gzipBytes": 3688,
+            "kind": "css"
+          },
+          {
+            "path": "agent-test/assets/preload-helper-DbmKporB.js",
+            "bytes": 157169,
+            "gzipBytes": 48075,
+            "kind": "js"
+          }
+        ],
+        "raw": {
+          "html": 1066,
+          "js": 399396,
+          "css": 63624,
+          "total": 464086
+        },
+        "gzip": {
+          "html": 506,
+          "js": 122030,
+          "css": 11030,
+          "total": 133566
+        },
+        "shared": [
+          "agent-test/assets/disclose-version-DqiZjjRh.js",
+          "agent-test/assets/preload-helper-CbcTDEw2.css",
+          "agent-test/assets/preload-helper-DbmKporB.js"
+        ]
+      },
+      {
+        "name": "agent-setup",
+        "entry": "agent-test/agent-setup.html",
+        "components": [
+          "Button",
+          "Card",
+          "Column",
+          "Row",
+          "Switch",
+          "Text"
+        ],
+        "files": [
+          {
+            "path": "agent-test/agent-setup.html",
+            "bytes": 981,
+            "gzipBytes": 494,
+            "kind": "html"
+          },
+          {
+            "path": "agent-test/assets/agent-setup-DwWYUANk.js",
+            "bytes": 12226,
+            "gzipBytes": 4446,
+            "kind": "js"
+          },
+          {
+            "path": "agent-test/assets/agent-setup-THypPbN4.css",
+            "bytes": 7505,
+            "gzipBytes": 1542,
+            "kind": "css"
+          },
+          {
+            "path": "agent-test/assets/disclose-version-DqiZjjRh.js",
+            "bytes": 56603,
+            "gzipBytes": 21700,
+            "kind": "js"
+          },
+          {
+            "path": "agent-test/assets/preload-helper-CbcTDEw2.css",
+            "bytes": 18287,
+            "gzipBytes": 3688,
+            "kind": "css"
+          },
+          {
+            "path": "agent-test/assets/preload-helper-DbmKporB.js",
+            "bytes": 157169,
+            "gzipBytes": 48075,
+            "kind": "js"
+          }
+        ],
+        "raw": {
+          "html": 981,
+          "js": 225998,
+          "css": 25792,
+          "total": 252771
+        },
+        "gzip": {
+          "html": 494,
+          "js": 74221,
+          "css": 5230,
+          "total": 79945
+        },
+        "shared": [
+          "agent-test/assets/disclose-version-DqiZjjRh.js",
+          "agent-test/assets/preload-helper-CbcTDEw2.css",
+          "agent-test/assets/preload-helper-DbmKporB.js"
+        ]
+      }
+    ],
+    "packs": [
+      {
+        "id": "agent-test/agent-ui@0.2.0",
+        "manifest": "agent-test/agent-ui-pack/manifest.json",
+        "components": [
+          "AgentApprovalList",
+          "AgentFilePreview",
+          "AgentHeader",
+          "AgentMobileComposerBar",
+          "AgentMobileToggle",
+          "AgentPanelSummary",
+          "AgentSidebar",
+          "AgentSuggestions",
+          "AgentTabs",
+          "BackgroundTasks",
+          "ComposerToolbar",
+          "ContextUsage",
+          "DownloadTrigger",
+          "ExtensionPanelBar",
+          "ExtensionPanelHost",
+          "QueuedPrompts",
+          "SettingsPanel"
+        ],
+        "functions": [],
+        "files": [
+          {
+            "path": "agent-test/agent-ui-pack/AgentPanelSummary.svelte",
+            "bytes": 9613,
+            "gzipBytes": 2882,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/CodeBlock.svelte",
+            "bytes": 1543,
+            "gzipBytes": 709,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/ExtensionFence.svelte",
+            "bytes": 2427,
+            "gzipBytes": 926,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/ExtensionMath.svelte",
+            "bytes": 2018,
+            "gzipBytes": 804,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/HiddenFence.svelte",
+            "bytes": 102,
+            "gzipBytes": 106,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/QuestionFence.svelte",
+            "bytes": 4199,
+            "gzipBytes": 1410,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/QuestionProvider.svelte",
+            "bytes": 2530,
+            "gzipBytes": 951,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/bridge.ts",
+            "bytes": 2144,
+            "gzipBytes": 765,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/AgentHeader.svelte",
+            "bytes": 5185,
+            "gzipBytes": 1624,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/AgentIcon.svelte",
+            "bytes": 2954,
+            "gzipBytes": 1255,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/AgentMobileComposerBar.svelte",
+            "bytes": 1881,
+            "gzipBytes": 823,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/AgentMobileToggle.svelte",
+            "bytes": 1278,
+            "gzipBytes": 540,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/AgentSessionRow.svelte",
+            "bytes": 10491,
+            "gzipBytes": 2933,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/AgentSidebar.svelte",
+            "bytes": 13648,
+            "gzipBytes": 3581,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/AgentSubagentMenu.svelte",
+            "bytes": 1557,
+            "gzipBytes": 711,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/AgentSuggestions.svelte",
+            "bytes": 5469,
+            "gzipBytes": 1813,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/AgentTabs.svelte",
+            "bytes": 4487,
+            "gzipBytes": 1311,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/ApprovalList.svelte",
+            "bytes": 2440,
+            "gzipBytes": 872,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/BackgroundTasks.svelte",
+            "bytes": 6277,
+            "gzipBytes": 2009,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/ComposerToolbar.svelte",
+            "bytes": 12785,
+            "gzipBytes": 3691,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/ContextUsage.svelte",
+            "bytes": 8735,
+            "gzipBytes": 2734,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/DirectoryPicker.svelte",
+            "bytes": 5919,
+            "gzipBytes": 1993,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/DownloadTrigger.svelte",
+            "bytes": 776,
+            "gzipBytes": 417,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/ExtensionPanelBar.svelte",
+            "bytes": 1284,
+            "gzipBytes": 660,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/ExtensionPanelHost.svelte",
+            "bytes": 9853,
+            "gzipBytes": 2967,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/FilePreview.svelte",
+            "bytes": 9124,
+            "gzipBytes": 2691,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/QueuedPrompts.svelte",
+            "bytes": 7737,
+            "gzipBytes": 2125,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/SettingsExtensions.svelte",
+            "bytes": 4464,
+            "gzipBytes": 1654,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/SettingsMcp.svelte",
+            "bytes": 10080,
+            "gzipBytes": 2748,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/SettingsMcpDiagnostics.svelte",
+            "bytes": 1890,
+            "gzipBytes": 784,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/SettingsMcpForm.svelte",
+            "bytes": 4190,
+            "gzipBytes": 1474,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/SettingsPanel.svelte",
+            "bytes": 11563,
+            "gzipBytes": 2500,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/SettingsPresets.svelte",
+            "bytes": 10017,
+            "gzipBytes": 2633,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/SettingsProjects.svelte",
+            "bytes": 12658,
+            "gzipBytes": 2965,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/floating-menu.ts",
+            "bytes": 3358,
+            "gzipBytes": 1077,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/mobile-state.ts",
+            "bytes": 586,
+            "gzipBytes": 272,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/panel-protocol.ts",
+            "bytes": 872,
+            "gzipBytes": 419,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/components/theme.ts",
+            "bytes": 1898,
+            "gzipBytes": 818,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/entry.ts",
+            "bytes": 10007,
+            "gzipBytes": 2677,
+            "kind": "source"
+          },
+          {
+            "path": "agent-test/agent-ui-pack/manifest.json",
+            "bytes": 11007,
+            "gzipBytes": 1462,
+            "kind": "other"
+          }
+        ],
+        "raw": {
+          "js": 208039,
+          "css": 0,
+          "other": 11007,
+          "total": 219046
+        },
+        "gzip": {
+          "js": 63324,
+          "css": 0,
+          "other": 1462,
+          "total": 64786
+        }
+      }
+    ],
+    "shared": [
+      {
+        "path": "agent-test/assets/disclose-version-DqiZjjRh.js",
+        "bytes": 56603,
+        "gzipBytes": 21700,
+        "pages": [
+          "agent-chat",
+          "agent-setup"
+        ]
+      },
+      {
+        "path": "agent-test/assets/preload-helper-CbcTDEw2.css",
+        "bytes": 18287,
+        "gzipBytes": 3688,
+        "pages": [
+          "agent-chat",
+          "agent-setup"
+        ]
+      },
+      {
+        "path": "agent-test/assets/preload-helper-DbmKporB.js",
+        "bytes": 157169,
+        "gzipBytes": 48075,
+        "pages": [
+          "agent-chat",
+          "agent-setup"
+        ]
+      }
+    ],
+    "generated": [
+      {
+        "path": "agent-test/agent-chat.html",
+        "bytes": 1066,
+        "gzipBytes": 506,
+        "kind": "html"
+      },
+      {
+        "path": "agent-test/agent-setup.html",
+        "bytes": 981,
+        "gzipBytes": 494,
+        "kind": "html"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/AgentPanelSummary.svelte",
+        "bytes": 9613,
+        "gzipBytes": 2882,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/CodeBlock.svelte",
+        "bytes": 1543,
+        "gzipBytes": 709,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/ExtensionFence.svelte",
+        "bytes": 2427,
+        "gzipBytes": 926,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/ExtensionMath.svelte",
+        "bytes": 2018,
+        "gzipBytes": 804,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/HiddenFence.svelte",
+        "bytes": 102,
+        "gzipBytes": 106,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/QuestionFence.svelte",
+        "bytes": 4199,
+        "gzipBytes": 1410,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/QuestionProvider.svelte",
+        "bytes": 2530,
+        "gzipBytes": 951,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/bridge.ts",
+        "bytes": 2144,
+        "gzipBytes": 765,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/AgentHeader.svelte",
+        "bytes": 5185,
+        "gzipBytes": 1624,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/AgentIcon.svelte",
+        "bytes": 2954,
+        "gzipBytes": 1255,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/AgentMobileComposerBar.svelte",
+        "bytes": 1881,
+        "gzipBytes": 823,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/AgentMobileToggle.svelte",
+        "bytes": 1278,
+        "gzipBytes": 540,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/AgentSessionRow.svelte",
+        "bytes": 10491,
+        "gzipBytes": 2933,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/AgentSidebar.svelte",
+        "bytes": 13648,
+        "gzipBytes": 3581,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/AgentSubagentMenu.svelte",
+        "bytes": 1557,
+        "gzipBytes": 711,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/AgentSuggestions.svelte",
+        "bytes": 5469,
+        "gzipBytes": 1813,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/AgentTabs.svelte",
+        "bytes": 4487,
+        "gzipBytes": 1311,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/ApprovalList.svelte",
+        "bytes": 2440,
+        "gzipBytes": 872,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/BackgroundTasks.svelte",
+        "bytes": 6277,
+        "gzipBytes": 2009,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/ComposerToolbar.svelte",
+        "bytes": 12785,
+        "gzipBytes": 3691,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/ContextUsage.svelte",
+        "bytes": 8735,
+        "gzipBytes": 2734,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/DirectoryPicker.svelte",
+        "bytes": 5919,
+        "gzipBytes": 1993,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/DownloadTrigger.svelte",
+        "bytes": 776,
+        "gzipBytes": 417,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/ExtensionPanelBar.svelte",
+        "bytes": 1284,
+        "gzipBytes": 660,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/ExtensionPanelHost.svelte",
+        "bytes": 9853,
+        "gzipBytes": 2967,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/FilePreview.svelte",
+        "bytes": 9124,
+        "gzipBytes": 2691,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/QueuedPrompts.svelte",
+        "bytes": 7737,
+        "gzipBytes": 2125,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/SettingsExtensions.svelte",
+        "bytes": 4464,
+        "gzipBytes": 1654,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/SettingsMcp.svelte",
+        "bytes": 10080,
+        "gzipBytes": 2748,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/SettingsMcpDiagnostics.svelte",
+        "bytes": 1890,
+        "gzipBytes": 784,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/SettingsMcpForm.svelte",
+        "bytes": 4190,
+        "gzipBytes": 1474,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/SettingsPanel.svelte",
+        "bytes": 11563,
+        "gzipBytes": 2500,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/SettingsPresets.svelte",
+        "bytes": 10017,
+        "gzipBytes": 2633,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/SettingsProjects.svelte",
+        "bytes": 12658,
+        "gzipBytes": 2965,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/floating-menu.ts",
+        "bytes": 3358,
+        "gzipBytes": 1077,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/mobile-state.ts",
+        "bytes": 586,
+        "gzipBytes": 272,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/panel-protocol.ts",
+        "bytes": 872,
+        "gzipBytes": 419,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/components/theme.ts",
+        "bytes": 1898,
+        "gzipBytes": 818,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/entry.ts",
+        "bytes": 10007,
+        "gzipBytes": 2677,
+        "kind": "source"
+      },
+      {
+        "path": "agent-test/agent-ui-pack/manifest.json",
+        "bytes": 11007,
+        "gzipBytes": 1462,
+        "kind": "other"
+      },
+      {
+        "path": "agent-test/assets/agent-chat-Byj2Ihl4.css",
+        "bytes": 45337,
+        "gzipBytes": 7342,
+        "kind": "css"
+      },
+      {
+        "path": "agent-test/assets/agent-chat-KIk0h-Jy.js",
+        "bytes": 185514,
+        "gzipBytes": 52134,
+        "kind": "js"
+      },
+      {
+        "path": "agent-test/assets/agent-setup-DwWYUANk.js",
+        "bytes": 12226,
+        "gzipBytes": 4446,
+        "kind": "js"
+      },
+      {
+        "path": "agent-test/assets/agent-setup-THypPbN4.css",
+        "bytes": 7505,
+        "gzipBytes": 1542,
+        "kind": "css"
+      },
+      {
+        "path": "agent-test/assets/bridge-Dxa00cQG.js",
+        "bytes": 110,
+        "gzipBytes": 121,
+        "kind": "js"
+      },
+      {
+        "path": "agent-test/assets/disclose-version-DqiZjjRh.js",
+        "bytes": 56603,
+        "gzipBytes": 21700,
+        "kind": "js"
+      },
+      {
+        "path": "agent-test/assets/entry-BxTzQnkE.js",
+        "bytes": 10263,
+        "gzipBytes": 4115,
+        "kind": "js"
+      },
+      {
+        "path": "agent-test/assets/entry-CExsJHyn.css",
+        "bytes": 789,
+        "gzipBytes": 380,
+        "kind": "css"
+      },
+      {
+        "path": "agent-test/assets/preload-helper-CbcTDEw2.css",
+        "bytes": 18287,
+        "gzipBytes": 3688,
+        "kind": "css"
+      },
+      {
+        "path": "agent-test/assets/preload-helper-DbmKporB.js",
+        "bytes": 157169,
+        "gzipBytes": 48075,
+        "kind": "js"
+      },
+      {
+        "path": "agent-test/capabilities.json",
+        "bytes": 27499,
+        "gzipBytes": 2495,
+        "kind": "other"
+      },
+      {
+        "path": "agent-test/index.html",
+        "bytes": 1066,
+        "gzipBytes": 506,
+        "kind": "html"
+      },
+      {
+        "path": "agent-test/meta.json",
+        "bytes": 49,
+        "gzipBytes": 64,
+        "kind": "other"
+      },
+      {
+        "path": "agent-test/svcd/brand.svg",
+        "bytes": 3973,
+        "gzipBytes": 1480,
+        "kind": "other"
+      },
+      {
+        "path": "agent-test/svcd/ddns.svg",
+        "bytes": 2039,
+        "gzipBytes": 939,
+        "kind": "other"
+      },
+      {
+        "path": "agent-test/svcd/store-ui.svg",
+        "bytes": 3235,
+        "gzipBytes": 1242,
+        "kind": "other"
+      },
+      {
+        "path": "agent-test/svcd/wireguard.svg",
+        "bytes": 6491,
+        "gzipBytes": 2134,
+        "kind": "other"
+      },
+      {
+        "path": "agent-test/webxui-plugin-graph.json",
+        "bytes": 33973,
+        "gzipBytes": 3560,
+        "kind": "other"
+      }
+    ],
+    "totals": {
+      "files": 60,
+      "rawBytes": 793221,
+      "gzipBytes": 221749
+    }
+  },
+  "files": [
+    "agent-chat.html",
+    "agent-setup.html",
+    "agent-ui-pack/AgentPanelSummary.svelte",
+    "agent-ui-pack/CodeBlock.svelte",
+    "agent-ui-pack/ExtensionFence.svelte",
+    "agent-ui-pack/ExtensionMath.svelte",
+    "agent-ui-pack/HiddenFence.svelte",
+    "agent-ui-pack/QuestionFence.svelte",
+    "agent-ui-pack/QuestionProvider.svelte",
+    "agent-ui-pack/bridge.ts",
+    "agent-ui-pack/components/AgentHeader.svelte",
+    "agent-ui-pack/components/AgentIcon.svelte",
+    "agent-ui-pack/components/AgentMobileComposerBar.svelte",
+    "agent-ui-pack/components/AgentMobileToggle.svelte",
+    "agent-ui-pack/components/AgentSessionRow.svelte",
+    "agent-ui-pack/components/AgentSidebar.svelte",
+    "agent-ui-pack/components/AgentSubagentMenu.svelte",
+    "agent-ui-pack/components/AgentSuggestions.svelte",
+    "agent-ui-pack/components/AgentTabs.svelte",
+    "agent-ui-pack/components/ApprovalList.svelte",
+    "agent-ui-pack/components/BackgroundTasks.svelte",
+    "agent-ui-pack/components/ComposerToolbar.svelte",
+    "agent-ui-pack/components/ContextUsage.svelte",
+    "agent-ui-pack/components/DirectoryPicker.svelte",
+    "agent-ui-pack/components/DownloadTrigger.svelte",
+    "agent-ui-pack/components/ExtensionPanelBar.svelte",
+    "agent-ui-pack/components/ExtensionPanelHost.svelte",
+    "agent-ui-pack/components/FilePreview.svelte",
+    "agent-ui-pack/components/QueuedPrompts.svelte",
+    "agent-ui-pack/components/SettingsExtensions.svelte",
+    "agent-ui-pack/components/SettingsMcp.svelte",
+    "agent-ui-pack/components/SettingsMcpDiagnostics.svelte",
+    "agent-ui-pack/components/SettingsMcpForm.svelte",
+    "agent-ui-pack/components/SettingsPanel.svelte",
+    "agent-ui-pack/components/SettingsPresets.svelte",
+    "agent-ui-pack/components/SettingsProjects.svelte",
+    "agent-ui-pack/components/floating-menu.ts",
+    "agent-ui-pack/components/mobile-state.ts",
+    "agent-ui-pack/components/panel-protocol.ts",
+    "agent-ui-pack/components/theme.ts",
+    "agent-ui-pack/entry.ts",
+    "agent-ui-pack/manifest.json",
+    "assets/agent-chat-Byj2Ihl4.css",
+    "assets/agent-chat-KIk0h-Jy.js",
+    "assets/agent-setup-DwWYUANk.js",
+    "assets/agent-setup-THypPbN4.css",
+    "assets/bridge-Dxa00cQG.js",
+    "assets/disclose-version-DqiZjjRh.js",
+    "assets/entry-BxTzQnkE.js",
+    "assets/entry-CExsJHyn.css",
+    "assets/preload-helper-CbcTDEw2.css",
+    "assets/preload-helper-DbmKporB.js",
+    "capabilities.json",
+    "index.html",
+    "meta.json",
+    "svcd/brand.svg",
+    "svcd/ddns.svg",
+    "svcd/store-ui.svg",
+    "svcd/wireguard.svg",
+    "webxui-plugin-graph.json"
+  ],
+  "revision": "5e76252d66ac455da2aa8d82b5563a64afab4e255200456fd2ad553717d201a0"
+}

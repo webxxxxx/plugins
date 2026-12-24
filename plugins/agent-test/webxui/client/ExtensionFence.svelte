@@ -1,5 +1,5 @@
 <script lang="ts">
-  import CodeBlock from "./conversation/CodeBlock.svelte";
+  import { CodeBlock } from "@webxxxxx/webxui/conversation";
   import { getExtensionBridge } from "./extensions/bridge.mjs";
 
   let {

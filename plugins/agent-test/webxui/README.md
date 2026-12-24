@@ -3,14 +3,14 @@
 本目录是 agent-test 的 WebXUI 前端源码：WebXUI AOT 会话页、Agent UI Pack 与构建脚本。产物输出到 `plugins/agent-test/package/payload/web/agent-test/`；agent-test 不再保留旧版手写 `agent.js` 页面。
 
 已完成：
-- `client/plugin-transport.mjs`：`pluginUI` → WebXUI #154 `CapabilityTransport` 适配：request/blob 透传 AbortSignal；SSE `notifications/message` 映射、取消、断线重连刷新（EventSource 自动带 `Last-Event-ID`）。
+- `client/plugin-transport.mjs`：测试与兼容工具用的 `CapabilityTransport` 适配（request/blob 透传 AbortSignal；SSE 映射、取消、断线重连）；AOT boot 已由公开 `startPluginApp` 接管 transport。
 - `client/chat-controller.mjs`：会话 controller：
   - 初始化 `state` → viewModel（messages/sessions/projects/sessionId/workspace/model/running/pendingApprovals）；
   - `send`：附件经 `attachment_upload` 上传后走 `chat`，text/reasoning/工具流式事件、真实后端 `transcript`/`state`/`turn_done`、取消、错误更新 viewModel；
   - `approval_request`/`approval_timeout` + `approve`/`deny`/`approval.respond`（含 `remember`）；
   - `stop`、`sessionSelect`、`sessionNew`、`stateRefresh`；refresh 版本号防旧响应覆盖，dispose 释放请求/订阅。
 - `webxui.app.json` + `pages/chat.json`：页面壳（侧栏/头部/Transcript/ApprovalList/Composer）绑定 controller `chat`，intent 白名单显式声明；catalog 按需只含页面使用组件。
-- `client/conversation/`：从 webxui 仓 `src/kit/conversation/` vendored 的 Conversation Kit 快照；`sync-conversation-kit.mjs --check` 校验一致性。
+- Conversation Kit：直接使用公开入口 `@webxxxxx/webxui/conversation`；不再保留 `client/conversation/` vendored 快照或同步脚本。
 - `client/AgentSidebar.svelte`：会话侧栏含本地会话搜索/空态、置顶、重命名、归档/恢复、分支、二次确认删除；项目与会话列表来自 viewModel。
 - `client/host.ts`：启动时经 `slash_suggestions` capability 预取斜杠命令/技能，并注册 Conversation Kit 补全 provider（`/` 与 `/skill:`）。
 - `client/ApprovalList.svelte`：审批卡片（批准/本会话始终允许/拒绝，显示 tool_name/arguments/permission/requires_write）。
@@ -34,10 +34,10 @@
 - controller 拆分：领域逻辑拆到 `client/controller/`（`message-view.mjs` 消息/附件/命令纯变换、`settings.mjs` 设置读取与写入 intent、`panel.mjs` 面板、`files.mjs` 预览/下载/定位、`tasks.mjs` 后台任务、`queue.mjs` 队列），`chat-controller.mjs` 只保留会话运行态、事件、发送与 intent 路由；`tools/size-lint.mjs` 已覆盖 `webxui/client/**` 的 `.js/.mjs/.ts/.svelte`，chat-controller 以 1196 行基线棘轮只降不升。
 - 设置表单失败保持：设置写入 intent 完成后在 `settings` 中记录 `actionSeq`/`actionAccepted`；SettingsPresets/SettingsMcp/SettingsProjects 提交后等 action 结果，失败时保留表单草稿并显示错误，成功才关闭表单；SettingsPanel 错误横幅与当前页签内容同时渲染。
 - `client/theme.mjs` + `agent-app.css` + `build.mjs`：主题初始化（读取系统偏好或 localStorage）、头部亮/暗切换、WebXUI tokens CSS 链接注入（host CSS 随 index.html 加载）。
-- `client/host.ts` + `build.mjs`：Vite 构建 host/controller/组件共享 Svelte runtime chunk 到 `package/payload/web/agent-app/`；host 装配 `pluginUI` transport → `CapabilityRuntime` → App Runtime effects，自动加载 `#app`。
-- host 按 catalog 注入内置适配器（#163）：host 改用 `@webxxxxx/webxui/host-light` 的 `createWebAppRuntimeWithAdapters`，只注入 catalog 使用的 `Row`/`Column` 适配组件；Vite alias 直接解析 `src/runtime/components/*Adapter.svelte`，未使用的内置 adapter chunk 不再产出。payload 当前约 762KB/60 文件（预算上限 800KB/70 文件，由 `tests/agent-payload.test.mjs` 校验）。
-- 测试：`tests/webxui-app-controller.test.mjs` 覆盖 controller/transport（22 项）；`tests/agent-payload.test.mjs` 校验 payload 预算与内置适配器裁剪；`tests/agent-web-app-runtime.test.mjs` 用真实浏览器加载 AOT payload，覆盖 RPC/SSE、question 提交、panel iframe 与安装页；`tests/extensions-bridge.test.mjs`、`content.test.mjs`、`extensions.test.mjs`、`interaction-store.test.mjs`、`panel-bridge.test.mjs` 覆盖扩展桥与协议。
-- `sync-conversation-kit.mjs`：从 `WEBXUI_ROOT/src/kit/conversation` 同步 vendored 快照；WebXUI 当前已把该源码迁到其他目录，源目录不存在时 `tests/conversation-kit-sync.test.mjs` 会跳过。
+- `client/aot-boot.ts` + `build.mjs`：构建经公开 `@webxxxxx/webxui/build` 的 `buildPluginUi`（生成插件图、构建清单、payload 报告与预算；AOT 按页面实际使用裁剪组件）；运行时经公开 `@webxxxxx/webxui/plugin` 的 `startPluginApp` 读取插件图并接入 token/RPC/SSE/AOT 服务，插件只保留扩展桥、controller 与视图模型接线。
+- payload 当前约 830KB/63 文件（预算上限 850KB/70 文件，由 `tests/agent-payload.test.mjs` 校验）；标准产物包含 `webxui-plugin-graph.json` 与 `webxui-plugin.json`，共享 runtime chunk 只输出一次。
+- 测试：`tests/webxui-app-controller.test.mjs` 覆盖 controller/transport（22 项）；`tests/agent-payload.test.mjs` 校验 payload 预算与内置适配器裁剪；`tests/agent-web-app-runtime.test.mjs` 用真实浏览器加载 AOT payload，覆盖 RPC/SSE、question 提交、panel iframe 与安装页；`tests/webxui-public-interface.test.mjs` 校验公共构建/运行时/Conversation Kit 入口与旧 vendored 文件已移除；`tests/extensions-bridge.test.mjs`、`content.test.mjs`、`extensions.test.mjs`、`interaction-store.test.mjs`、`panel-bridge.test.mjs` 覆盖扩展桥与协议。
+- 本次适配：前端构建改用公开 `buildPluginUi`，AOT boot 改用 `startPluginApp` + 插件图，Conversation Kit 改用公共入口，并移除 `client/conversation`、`sync-conversation-kit.mjs` 与旧 `plugin-ui.mjs`。
 
 已拆分的后续工作：
 - panel summary/pin 常驻胶囊与内容扩展 turn 增强挂载：[plugins#113](https://github.com/webxxxxx/plugins/issues/113)。

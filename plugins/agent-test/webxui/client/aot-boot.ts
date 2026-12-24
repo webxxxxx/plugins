@@ -1,56 +1,28 @@
-// Agent AOT client boot：在 AOT 页面挂载前准备 live capability、扩展桥与 controller。
+// Agent AOT client boot：用公共 startPluginApp 接管 capability、宿主服务和挂载生命周期，
+// 这里只保留 Agent 自己的扩展桥、controller 与视图模型接线。
 import "./agent-app.css";
-import { createCapabilityRuntime, type CapabilityDescriptor } from "@webxxxxx/webxui/service";
-import { AOT_MOUNTED_EVENT, AOT_SET_DATA_EVENT } from "@webxxxxx/webxui/host/aot";
-import { setAotHostServices } from "@webxxxxx/webxui/host/aot-services";
-import { pluginUI } from "../../package/payload/web/plugin-ui.mjs";
-import { createPluginUiTransport } from "./plugin-transport.mjs";
+import { parsePluginUiGraph, startPluginApp } from "@webxxxxx/webxui/plugin";
 import { createChatController } from "./chat-controller.mjs";
 import { createExtensionBridge, setExtensionBridge } from "./extensions/bridge.mjs";
-import { resolvePanelEntryUrl, validatePanelToken } from "./extensions/panel-bridge.mjs";
 import { getTheme, initTheme } from "./theme.mjs";
 
-const EVENT_SET_DATA = AOT_SET_DATA_EVENT;
-const EVENT_MOUNTED = AOT_MOUNTED_EVENT;
+const appBase = new URL("../", import.meta.url);
+const graphResponse = await fetch(new URL("./webxui-plugin-graph.json", appBase));
+if (!graphResponse.ok) throw new Error(`加载插件 UI 图失败：${graphResponse.status}`);
+const graph = parsePluginUiGraph(await graphResponse.json());
+const metaResponse = await fetch(new URL("./meta.json", appBase));
+const meta = metaResponse.ok
+  ? ((await metaResponse.json()) as { version?: unknown })
+  : ({} as { version?: unknown });
+const appVersion = typeof meta.version === "string" ? meta.version : "";
+const cleanupTheme = initTheme();
 
-const ready = (async () => {
-  try {
-    const cleanupTheme = initTheme();
-    const base = new URL("./", document.baseURI);
-    const ui = pluginUI({ base: base.href });
-    const appBase = new URL("../", import.meta.url);
-    const capabilitiesResponse = await fetch(new URL("./capabilities.json", appBase));
-    if (!capabilitiesResponse.ok) throw new Error("加载 capabilities 失败");
-    const capabilities = (await capabilitiesResponse.json()) as Record<string, CapabilityDescriptor>;
-    const metaResponse = await fetch(new URL("./meta.json", appBase));
-    const meta = metaResponse.ok
-      ? ((await metaResponse.json()) as { version?: unknown })
-      : ({} as { version?: unknown });
-    const appVersion = typeof meta.version === "string" ? meta.version : "";
-    const capabilityRuntime = createCapabilityRuntime({
-      capabilities,
-      transport: createPluginUiTransport(ui),
-      host: { allowedCapabilities: Object.keys(capabilities) },
-    });
-    const locale = document.documentElement.lang || navigator.language || "zh-CN";
-    const hostService = {
-      get theme() {
-        return getTheme();
-      },
-      get locale() {
-        return locale;
-      },
-      async resolvePanel(input: { pluginId: string; entry: string }) {
-        if (!/^[a-z0-9][a-z0-9_-]*$/.test(input.pluginId)) throw new Error("面板来源插件 id 非法");
-        const raw = await ui.hostRequest(
-          `/api/v1/plugins/${encodeURIComponent(input.pluginId)}/ui-token`,
-          { method: "POST" },
-        );
-        const validated = validatePanelToken(raw, input.pluginId, location.href);
-        return { url: resolvePanelEntryUrl(input.entry, validated.baseUrl) };
-      },
-    };
-    setAotHostServices({ host: hostService as never, capability: capabilityRuntime });
+startPluginApp({
+  capabilities: graph.capabilities,
+  async setup(app) {
+    const capabilityRuntime = app.capability;
+    const ui = app.ui;
+    const locale = app.host.locale;
     const abort = new AbortController();
     const effects = {
       invoke(capability: string, input?: unknown, call?: { signal?: AbortSignal }) {
@@ -77,7 +49,7 @@ const ready = (async () => {
     const extensionBridge = createExtensionBridge({
       invoke: (name: string, args?: Record<string, unknown>) => effects.invoke(name, args),
       ui,
-      webRoot: base,
+      webRoot: app.baseUrl,
     });
     setExtensionBridge(extensionBridge);
     extensionBridge.updateContext({ theme: getTheme(), locale });
@@ -95,11 +67,7 @@ const ready = (async () => {
     let currentDraft = "";
     let suggestionsEnabled = true;
     const applyData = (path: string, value: unknown): void => {
-      window.dispatchEvent(
-        new CustomEvent(EVENT_SET_DATA, {
-          detail: { pointer: path, value: value === undefined ? null : value },
-        }),
-      );
+      app.setData(path, value);
     };
     const viewModel = {
       set(path: string, value: unknown): void {
@@ -261,13 +229,13 @@ const ready = (async () => {
       void runAction(intent, context);
     }
     window.addEventListener("a2ui-action", onAction);
-    window.addEventListener(EVENT_MOUNTED, () => {
+    app.onMounted(() => {
       mounted = true;
       for (const [path, value] of pending) applyData(path, value);
       pending.clear();
       for (const action of pendingActions.splice(0)) handleAction(action.name, action.context, action.componentId);
       if (pageId === "setup") void loadSetup();
-    }, { once: true });
+    });
     controller = await createChatController({
       viewModel,
       effects,
@@ -305,19 +273,14 @@ const ready = (async () => {
       const intent = intents[type];
       if (intent !== undefined) void controller?.handle(intent, record);
     };
-    window.addEventListener("beforeunload", () => {
+    return () => {
+      window.removeEventListener("a2ui-action", onAction);
       delete (globalThis as Record<string, unknown>)["__agentPanelMessage"];
       abort.abort();
       void controller?.dispose();
       extensionBridge.dispose();
       setExtensionBridge(null);
-      capabilityRuntime.dispose();
       cleanupTheme();
-    });
-  } catch (error) {
-    console.error("Agent AOT 启动失败", error);
-    throw error;
-  }
-})();
-(globalThis as Record<string, unknown>)["__webxuiAotReady"] = ready;
-void ready.catch(() => undefined);
+    };
+  },
+});
