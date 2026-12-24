@@ -4,14 +4,18 @@
 
 use serde_json::{json, Value};
 use pdf_oxide::editor::EditableDocument;
-use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};
+use svcd_plugin::{serve, Context, Plugin, ToolOutcome};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Mutex;
 
 const CAP_INSPECT: &str = "inspect";
 const CAP_EDIT: &str = "edit";
 const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+const MIN_MAX_BYTES: u64 = 1024;
+const MAX_MAX_BYTES: u64 = 1_073_741_824;
+const MAX_PATH_CHARS: usize = 4096;
 
 struct PdfEdit {
     /// 读根目录（config.json 的 read_root；空表示不限制）。
@@ -37,17 +41,45 @@ impl PdfEdit {
 
     /// 从 config JSON 构造（测试与 `new` 共用）。
     fn from_config(cfg: Option<&Value>) -> Result<Self, String> {
-        let read_root = cfg
-            .and_then(|c| c.get("read_root").and_then(Value::as_str))
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from);
-        let write_root = cfg
-            .and_then(|c| c.get("write_root").and_then(Value::as_str))
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from);
-        let max_bytes = cfg
-            .and_then(|c| c.get("max_bytes").and_then(Value::as_u64))
-            .unwrap_or(DEFAULT_MAX_BYTES);
+        let Some(cfg) = cfg else {
+            return Ok(Self::empty());
+        };
+        let object = cfg
+            .as_object()
+            .ok_or_else(|| "config 必须是 JSON 对象".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "read_root" | "write_root" | "max_bytes") {
+                return Err(format!("未知配置项：{key}"));
+            }
+        }
+        let path_field = |key: &str| -> Result<Option<PathBuf>, String> {
+            let Some(value) = object.get(key) else {
+                return Ok(None);
+            };
+            let text = value
+                .as_str()
+                .ok_or_else(|| format!("{key} 必须是字符串"))?;
+            if text.chars().count() > MAX_PATH_CHARS {
+                return Err(format!("{key} 最长 {MAX_PATH_CHARS} 个字符"));
+            }
+            Ok((!text.is_empty()).then(|| PathBuf::from(text)))
+        };
+        let read_root = path_field("read_root")?;
+        let write_root = path_field("write_root")?;
+        let max_bytes = match object.get("max_bytes") {
+            None => DEFAULT_MAX_BYTES,
+            Some(value) => {
+                let number = value
+                    .as_u64()
+                    .ok_or_else(|| "max_bytes 必须是非负整数".to_string())?;
+                if !(MIN_MAX_BYTES..=MAX_MAX_BYTES).contains(&number) {
+                    return Err(format!(
+                        "max_bytes 必须在 {MIN_MAX_BYTES}..={MAX_MAX_BYTES} 之间"
+                    ));
+                }
+                number
+            }
+        };
         Ok(Self { read_root, write_root, max_bytes })
     }
 
@@ -779,10 +811,54 @@ impl Plugin for PdfEdit {
     }
 }
 
-fn main() -> Exit {
+fn check_config() -> ExitCode {
+    let Some(path) = std::env::var("SVCD_CONFIG")
+        .ok()
+        .filter(|value| !value.is_empty())
+    else {
+        eprintln!("pdf-edit: no config to check: SVCD_CONFIG is unset");
+        return ExitCode::FAILURE;
+    };
+    let config = std::fs::read_to_string(&path)
+        .map_err(|error| format!("{path}: {error}"))
+        .and_then(|text| {
+            serde_json::from_str::<Value>(&text)
+                .map_err(|error| format!("{path}: 配置不是合法 JSON：{error}"))
+        })
+        .and_then(|value| PdfEdit::from_config(Some(&value)));
+    match config {
+        Ok(config) => {
+            println!(
+                "pdf-edit config ok: read_root={} write_root={} max_bytes={}",
+                config
+                    .read_root
+                    .as_deref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
+                config
+                    .write_root
+                    .as_deref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
+                config.max_bytes
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("pdf-edit: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    if std::env::args().skip(1).any(|arg| arg == "--check-config") {
+        return check_config();
+    }
     let context = Context::from_env();
     let app = PdfEdit::new(&context);
-    serve(context, app)
+    serve(context, app);
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -909,11 +985,37 @@ mod tests {
     #[test]
     fn oversize_file_is_rejected() {
         let root = tmpdir("maxbytes");
-        write_min_pdf(&root.join("big.pdf"));
-        let mut app = PdfEdit::from_config(Some(&json!({ "max_bytes": 1 }))).expect("config");
+        fs::write(root.join("big.pdf"), vec![b'x'; 2048]).unwrap();
+        let mut app = PdfEdit::from_config(Some(&json!({ "max_bytes": 1024 }))).expect("config");
 
         let out = app.call("inspect", &json!({ "path": root.join("big.pdf").to_string_lossy() }));
         assert!(is_error(&out), "超过 max_bytes 应拒绝: {}", show(&out));
+    }
+
+    #[test]
+    fn config_template_is_valid() {
+        let value: Value = serde_json::from_str(include_str!("../package/config/config.json"))
+            .expect("template config is JSON");
+        let config = PdfEdit::from_config(Some(&value)).expect("template config");
+        assert_eq!(config.read_root, None);
+        assert_eq!(config.write_root, None);
+        assert_eq!(config.max_bytes, DEFAULT_MAX_BYTES);
+    }
+
+    #[test]
+    fn config_rejects_unknown_keys_and_bad_values() {
+        for value in [
+            json!({ "unknown": true }),
+            json!({ "max_bytes": 1 }),
+            json!({ "max_bytes": "64" }),
+            json!({ "read_root": 1 }),
+            json!({ "read_root": "x".repeat(MAX_PATH_CHARS + 1) }),
+        ] {
+            assert!(
+                PdfEdit::from_config(Some(&value)).is_err(),
+                "应拒绝: {value}"
+            );
+        }
     }
 
     #[test]

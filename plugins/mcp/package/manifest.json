@@ -28,6 +28,7 @@
   "capabilities": [
     {
       "name": "servers",
+      "effect": "read",
       "desc": "列出 mcp config 中已配置的 server 名称、传输类型与超时（不返回 URL/headers/env/command 等敏感配置）",
       "inputSchema": {
         "type": "object",
@@ -69,6 +70,7 @@
     },
     {
       "name": "tools",
+      "effect": "read",
       "desc": "列出一个外部 MCP server 的工具（按 server + 鉴权指纹有界缓存；refresh=true 强制重取）",
       "inputSchema": {
         "type": "object",
@@ -120,6 +122,7 @@
     },
     {
       "name": "call",
+      "effect": "write",
       "desc": "调用外部 MCP server 的一个工具，返回解包后的能力值（structuredContent 优先，单个 text 能解析成 JSON 就给值）",
       "inputSchema": {
         "type": "object",

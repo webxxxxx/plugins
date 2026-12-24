@@ -41,6 +41,7 @@
   "capabilities": [
     {
       "name": "sql",
+      "effect": "write",
       "desc": "执行一条 SQL（可以带多条用分号分隔的语句）：sql 是语句，format 控制结果排版，database 可临时换库",
       "inputSchema": {
         "type": "object",
@@ -79,6 +80,7 @@
     },
     {
       "name": "tables",
+      "effect": "read",
       "desc": "列出当前数据库里的表和视图",
       "inputSchema": {
         "type": "object",
@@ -100,6 +102,7 @@
     },
     {
       "name": "describe",
+      "effect": "read",
       "desc": "查看一张表的列定义（列名、类型、是否非空、默认值、主键序号）",
       "inputSchema": {
         "type": "object",
@@ -129,6 +132,7 @@
     },
     {
       "name": "info",
+      "effect": "read",
       "desc": "查看引擎版本、数据库文件路径、文件大小和表数量",
       "inputSchema": {
         "type": "object",
@@ -150,6 +154,7 @@
     },
     {
       "name": "rows",
+      "effect": "read",
       "desc": "按页取一张表（或视图）的行，返回 JSON：columns、rows、total、limit、offset；BLOB 列显示成 [blob N bytes]",
       "inputSchema": {
         "type": "object",
@@ -192,6 +197,7 @@
     },
     {
       "name": "databases",
+      "effect": "read",
       "desc": "列出可切换的数据库文件：插件 data 目录下的 .db/.sqlite/.sqlite3，加上配置里指向别处的那个；返回 JSON：default、data_dir、databases[{file,path,size}]",
       "inputSchema": {
         "type": "object",
@@ -208,6 +214,7 @@
     },
     {
       "name": "update_row",
+      "effect": "write",
       "desc": "按 rowid 修改一行的若干列，返回 {updated}；值会转成 SQL 字面量、列名按标识符引用，列必须已存在。更新前会用 changes() 核对真正改动的行数",
       "inputSchema": {
         "type": "object",
@@ -248,6 +255,7 @@
     },
     {
       "name": "query",
+      "effect": "read",
       "desc": "执行一条 SELECT 并把结果按 JSON 返回（columns/rows），查看器直接画成表格；只接受单条 SELECT，不能是 INSERT/UPDATE/CREATE",
       "inputSchema": {
         "type": "object",
@@ -290,6 +298,7 @@
     },
     {
       "name": "insert_row",
+      "effect": "write",
       "desc": "插入一行，返回新行的 rowid（{table,rowid}）；values 省略或为空时插入一行默认值",
       "inputSchema": {
         "type": "object",
@@ -323,6 +332,7 @@
     },
     {
       "name": "delete_row",
+      "effect": "write",
       "desc": "按 rowid 删除一行，返回真正删掉的行数（{table,rowid,deleted}）",
       "inputSchema": {
         "type": "object",
@@ -357,6 +367,7 @@
     },
     {
       "name": "select",
+      "effect": "read",
       "desc": "业务查询：按表名/列白名单做 where 过滤、orderBy 排序、limit/offset/page 分页与可选 exact count；含 deleted_at 的表默认过滤已删行",
       "inputSchema": {
         "type": "object",
@@ -492,6 +503,7 @@
     },
     {
       "name": "save",
+      "effect": "write",
       "desc": "业务 upsert：按主键或显式唯一键插入或更新；自动维护 created_at/updated_at；含 deleted_at 的表不复活已软删行",
       "inputSchema": {
         "type": "object",
@@ -543,6 +555,7 @@
     },
     {
       "name": "update",
+      "effect": "write",
       "desc": "按主键更新一行并返回更新后的行；含 deleted_at 的表只更新未删除的行；自动维护 updated_at",
       "inputSchema": {
         "type": "object",
@@ -605,6 +618,7 @@
     },
     {
       "name": "delete",
+      "effect": "write",
       "desc": "按主键删除一行或多行（key 单个 / keys 批量，同一事务原子提交）；含 deleted_at 的表默认软删，显式 mode=hard 才物理删除",
       "inputSchema": {
         "type": "object",
@@ -683,6 +697,7 @@
     },
     {
       "name": "transaction",
+      "effect": "write",
       "desc": "一次调用原子执行多个 save/update/delete 操作；任一步失败整体回滚；支持可选 idempotencyKey",
       "inputSchema": {
         "type": "object",
@@ -809,6 +824,7 @@
     },
     {
       "name": "generate_id",
+      "effect": "read",
       "desc": "批量生成时间可排序、批内单调的 UUIDv7 文本 ID（标准小写 36 字符）；不保证连续或跨进程同毫秒顺序",
       "inputSchema": {
         "type": "object",
@@ -841,6 +857,7 @@
     },
     {
       "name": "migrate",
+      "effect": "write",
       "desc": "管理员/部署能力：按版本升序应用不可变迁移，记录 checksum 并幂等跳过已应用版本；不面向普通页面",
       "inputSchema": {
         "type": "object",
@@ -893,6 +910,7 @@
     },
     {
       "name": "migrate_status",
+      "effect": "read",
       "desc": "管理员/部署能力：读取已应用迁移，可对比提供的迁移列表返回待执行版本与是否最新",
       "inputSchema": {
         "type": "object",

@@ -25,6 +25,7 @@
   "capabilities": [
     {
       "name": "excel",
+      "effect": "write",
       "desc": "导出 Excel（xlsx）。type=template（默认）按模板导出：模板支持 Excel 文件（{{#body}}/{{/body}} 三段带、{{字段}} 占位、公式）或 JSON 模板，data 是 {header, rows, footer} 或 rows 数组，支持显示层合并；type=simple 直接给 rows 对象数组和可选 columns（{key,title} 或字段名），首行表头。output 省略/ null 时返回 $blob（服务模式，可给网页下载），给 output 写服务器文件并返回路径摘要",
       "inputSchema": {
         "type": "object",

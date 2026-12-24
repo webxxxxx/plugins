@@ -28,6 +28,7 @@
   "capabilities": [
     {
       "name": "status",
+      "effect": "read",
       "desc": "最近一次探测到的公网 IP、下一次执行时间和每条记录的状态",
       "inputSchema": {
         "type": "object",
@@ -110,6 +111,7 @@
     },
     {
       "name": "update_now",
+      "effect": "write",
       "desc": "立即执行一轮探测与更新（异步排队，结果看 status）",
       "inputSchema": {
         "type": "object",

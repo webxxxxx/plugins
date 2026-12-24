@@ -32,6 +32,7 @@
   "capabilities": [
     {
       "name": "templates",
+      "effect": "read",
       "desc": "列出模板仓库里的全部模板：语言、支持平台、UI 选项、构建能力与参数说明；返回机器可读 JSON",
       "inputSchema": {
         "type": "object",
@@ -54,6 +55,7 @@
     },
     {
       "name": "create",
+      "effect": "write",
       "desc": "按模板创建工程（全部 6 种模板），支持名称、输出目录、语言、平台、UI、描述与是否覆盖；非交互，返回工程路径与元数据",
       "inputSchema": {
         "type": "object",
@@ -121,6 +123,7 @@
     },
     {
       "name": "build",
+      "effect": "write",
       "desc": "运行工程 build.json 并调用宿主 plugin bundle --unsigned 产出未签名 .spk/stage；支持平台、设备变体、fat、stage、out；不接收签名私钥",
       "inputSchema": {
         "type": "object",
@@ -177,6 +180,7 @@
     },
     {
       "name": "units",
+      "effect": "read",
       "desc": "列出工程会产出的平台/设备变体/产物名（与 build 使用同一套解析）",
       "inputSchema": {
         "type": "object",
@@ -206,6 +210,7 @@
     },
     {
       "name": "verify",
+      "effect": "read",
       "desc": "校验构建产物（调用宿主 plugin verify --json），返回校验结果",
       "inputSchema": {
         "type": "object",

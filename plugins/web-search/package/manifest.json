@@ -32,6 +32,7 @@
   "capabilities": [
     {
       "name": "search",
+      "effect": "read",
       "desc": "搜索 Web：queries 是一次调用中的查询词数组，返回外部不可信数据提示、来源列表与引用要求。结果会按 URL 去重并按来源轮转合并。",
       "hook": {
         "path": "payload/bin/web-search",

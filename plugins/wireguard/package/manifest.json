@@ -23,6 +23,7 @@
   "capabilities": [
     {
       "name": "state",
+      "effect": "read",
       "desc": "读取隧道设置、peer 列表、服务端公钥与运行状态",
       "inputSchema": {
         "type": "object",
@@ -32,6 +33,7 @@
     },
     {
       "name": "save_settings",
+      "effect": "write",
       "desc": "保存隧道设置；涉及接口/端口/网段/地址/MTU 的改动会重建 wg0（回 restart=true，由页面调宿主重启这个插件）",
       "inputSchema": {
         "type": "object",
@@ -91,6 +93,7 @@
     },
     {
       "name": "add_peer",
+      "effect": "write",
       "desc": "生成一套客户端密钥并新增 peer，返回客户端配置（含私钥）",
       "inputSchema": {
         "type": "object",
@@ -107,6 +110,7 @@
     },
     {
       "name": "remove_peer",
+      "effect": "write",
       "desc": "删除 peer（内核与本地记录一起删）",
       "inputSchema": {
         "type": "object",
@@ -123,6 +127,7 @@
     },
     {
       "name": "peer_config",
+      "effect": "read",
       "desc": "返回指定 peer 的客户端配置文本，用于二维码/下载",
       "inputSchema": {
         "type": "object",

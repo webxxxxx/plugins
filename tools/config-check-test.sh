@@ -163,6 +163,9 @@ EOF
     deck)
         cp "$REPO/plugins/deck/package/config/config.json" "$_path"
         ;;
+    pdf-edit)
+        cp "$REPO/plugins/pdf-edit/package/config/config.json" "$_path"
+        ;;
     *) fail "没有 $1 的好配置" ;;
     esac
     printf '%s' "$_path"
@@ -203,6 +206,9 @@ bad_fixture() { # $1=插件 → 打印路径
         ;;
     deck)
         printf '{"backend":"bogus"}\n' >"$_path"
+        ;;
+    pdf-edit)
+        printf '{"max_bytes": 1}\n' >"$_path"
         ;;
     *) fail "没有 $1 的坏配置" ;;
     esac
@@ -358,6 +364,9 @@ check_plugin openai "$openai_bin" --check-config
 
 deck_bin=$(cargo_bin plugins/deck deck)
 check_plugin deck "$deck_bin" --check-config
+
+pdf_edit_bin=$(cargo_bin plugins/pdf-edit pdf-edit)
+check_plugin pdf-edit "$pdf_edit_bin" --check-config
 # 未知配置项也必须被 configCheck 拒绝，不能等到首次能力调用才暴露。
 printf '{"unknown_field":true}\n' >"$WORK/deck.unknown"
 run_check deck "$deck_bin" "$WORK/deck.unknown" --check-config
@@ -419,6 +428,8 @@ template_passes openai "$openai_bin" \
     "$REPO/plugins/openai/package/config/config.json" --check-config
 template_passes deck "$deck_bin" \
     "$REPO/plugins/deck/package/config/config.json" --check-config
+template_passes pdf-edit "$pdf_edit_bin" \
+    "$REPO/plugins/pdf-edit/package/config/config.json" --check-config
 if [ -f "$turso_engine" ]; then
     template_passes turso "$turso_bin" \
         "$REPO/plugins/turso/package/config/config.json" --check-config

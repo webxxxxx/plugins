@@ -40,6 +40,7 @@
   "capabilities": [
     {
       "name": "ocr",
+      "effect": "read",
       "desc": "识别一张图片或一份 PDF：image 是路径，网页端可以传宿主解析过的 blob；PDF 按页光栅化后逐页识别（可用 pages 选页）。format=json（默认）返回文本、Markdown、行框和版面块，text 只返回文本，markdown 只返回 Markdown",
       "inputSchema": {
         "type": "object",

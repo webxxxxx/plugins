@@ -33,6 +33,7 @@
   "capabilities": [
     {
       "name": "tools",
+      "effect": "read",
       "desc": "列出 PhotoCraft MCP server 当前提供的工具（tools/list，自动翻页）",
       "inputSchema": {
         "type": "object",
@@ -77,6 +78,7 @@
     },
     {
       "name": "call",
+      "effect": "write",
       "desc": "调用任意 PhotoCraft MCP 工具；tool 是 tools 返回的名字，arguments 原样透传",
       "inputSchema": {
         "type": "object",
@@ -112,6 +114,7 @@
     },
     {
       "name": "command_list",
+      "effect": "read",
       "desc": "发现引擎命令（id、标签、菜单路径、参数文档、当前是否可执行）；compact=true 只回 id/label/enabled",
       "inputSchema": {
         "type": "object",
@@ -145,6 +148,7 @@
     },
     {
       "name": "command_run",
+      "effect": "write",
       "desc": "执行一个引擎命令；wait=true（默认）等长任务结束，false 返回 job id",
       "inputSchema": {
         "type": "object",
@@ -178,6 +182,7 @@
     },
     {
       "name": "command_batch",
+      "effect": "write",
       "desc": "按顺序执行最多 256 个命令；steps 可以是步骤数组，也可以直接给 JSON 脚本文本（或改用 script）。不是原子事务，失败前的步骤会保留",
       "inputSchema": {
         "type": "object",
@@ -222,6 +227,7 @@
     },
     {
       "name": "doc_new",
+      "effect": "write",
       "desc": "新建文档（默认 1920x1080、RGB、8-bit、白色）",
       "inputSchema": {
         "type": "object",
@@ -264,6 +270,7 @@
     },
     {
       "name": "doc_open",
+      "effect": "write",
       "desc": "从读根目录打开一个图片/文档并设为活动文档",
       "inputSchema": {
         "type": "object",
@@ -286,6 +293,7 @@
     },
     {
       "name": "doc_inspect",
+      "effect": "read",
       "desc": "读取文档状态：图层树、历史、选区、活动图层；空会话返回 document:null",
       "inputSchema": {
         "type": "object",
@@ -295,6 +303,7 @@
     },
     {
       "name": "doc_save",
+      "effect": "write",
       "desc": "保存文档；path 省略时写回文档自己的文件（仅 PSD/PSB/.pcraft 的原格式）",
       "inputSchema": {
         "type": "object",
@@ -377,6 +386,7 @@
     },
     {
       "name": "doc_export",
+      "effect": "write",
       "desc": "把文档导出为另一种格式（doc_save 的显式 path/format 形式）",
       "inputSchema": {
         "type": "object",
@@ -457,6 +467,7 @@
     },
     {
       "name": "doc_close",
+      "effect": "write",
       "desc": "关闭文档（默认活动文档），不保存",
       "inputSchema": {
         "type": "object",
@@ -471,6 +482,7 @@
     },
     {
       "name": "doc_place",
+      "effect": "write",
       "desc": "把读根目录下的文件作为嵌入智能对象放入文档",
       "inputSchema": {
         "type": "object",
@@ -510,6 +522,7 @@
     },
     {
       "name": "render_preview",
+      "effect": "read",
       "desc": "渲染展平预览（PNG，返回 $blob）；index 选择文档，max_side 限制最长边（默认 1024，最大 2048）",
       "inputSchema": {
         "type": "object",
@@ -529,6 +542,7 @@
     },
     {
       "name": "session_list",
+      "effect": "read",
       "desc": "列出已打开的文档和活动文档索引",
       "inputSchema": {
         "type": "object",
@@ -538,6 +552,7 @@
     },
     {
       "name": "agent_folders",
+      "effect": "read",
       "desc": "本次会话允许读取和写入的目录（read_folder / read_folders / write_folder）",
       "inputSchema": {
         "type": "object",
@@ -547,6 +562,7 @@
     },
     {
       "name": "jobs_list",
+      "effect": "read",
       "desc": "列出后台任务（运行中的进度、消息、耗时，以及最近结束的任务）",
       "inputSchema": {
         "type": "object",
@@ -556,6 +572,7 @@
     },
     {
       "name": "jobs_cancel",
+      "effect": "write",
       "desc": "取消一个后台任务；job 省略时取消全部运行中的任务",
       "inputSchema": {
         "type": "object",
@@ -570,6 +587,7 @@
     },
     {
       "name": "batch",
+      "effect": "write",
       "desc": "按顺序执行多个能力，共用一个 PhotoCraft MCP 会话（一次进程启动）；calls 最多 256 项，返回逐项结果",
       "inputSchema": {
         "type": "object",

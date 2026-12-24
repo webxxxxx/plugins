@@ -32,6 +32,7 @@
   "capabilities": [
     {
       "name": "fetch",
+      "effect": "read",
       "desc": "抓取一个 HTTP(S) URL，返回外部不可信数据提示、最终 URL、HTTP 状态码与 Markdown/文本正文；非 2xx 也作为结果返回，二进制或不受支持的内容类型返回错误。",
       "hook": {
         "path": "payload/bin/web-fetch",

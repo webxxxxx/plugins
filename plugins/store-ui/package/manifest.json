@@ -31,6 +31,7 @@
   "capabilities": [
     {
       "name": "search",
+      "effect": "read",
       "desc": "检索资源：kind=plugin 分页/搜索插件目录（可按 category 筛选）；kind=release 返回某条发布流的最新清单（name=svcd，refresh=true 跳过本地缓存；本地模式不支持）；kind=core 是宿主托管的 core 包目录；online 模式 cache=false 先同步远程目录，local 模式只读 catalog_path；remote=true 时显式读取远程目录（供同步页多选）",
       "inputSchema": {
         "type": "object",
@@ -104,6 +105,7 @@
     },
     {
       "name": "detail",
+      "effect": "read",
       "desc": "取一个插件包的详细说明（Markdown），由本机抓取 detailUrl 并缓存",
       "inputSchema": {
         "type": "object",
@@ -131,6 +133,7 @@
     },
     {
       "name": "changelog",
+      "effect": "read",
       "desc": "取更新日志：kind=plugin（缺省）按插件 id 读 plugins/<id>/changelog.json；kind=core 读 svcd 自己的 changelog/svcd.json。两者都按 catalog_source 在 GitHub/Gitee/Qiniu 间择优回退，不访问 GitHub API",
       "inputSchema": {
         "type": "object",
@@ -158,6 +161,7 @@
     },
     {
       "name": "refresh",
+      "effect": "write",
       "desc": "立即刷新插件目录：联网模式从远程拉取并写缓存，本地模式重新读取 catalog_path",
       "inputSchema": {
         "type": "object",
@@ -167,6 +171,7 @@
     },
     {
       "name": "download",
+      "effect": "write",
       "desc": "把资源下载到 host temp：kind=release 下载某条发布流的资产并返回 blob（name=svcd，asset 必填）；kind=plugin 启动插件包下载 job，返回 {job,path}；kind=core 启动系统组件包下载 job，返回 {job,path}",
       "inputSchema": {
         "type": "object",
@@ -211,6 +216,7 @@
     },
     {
       "name": "download_status",
+      "effect": "read",
       "desc": "查询 kind=plugin 的下载 job（含 path）",
       "inputSchema": {
         "type": "object",
@@ -220,6 +226,7 @@
     },
     {
       "name": "download_cancel",
+      "effect": "write",
       "desc": "取消 kind=plugin 的下载 job，删除 host temp 目标文件",
       "inputSchema": {
         "type": "object",
@@ -229,6 +236,7 @@
     },
     {
       "name": "publish_plan",
+      "effect": "read",
       "desc": "解析发布目标与下一版本：目标支持本地目录、GitHub、Gitee（官方/非官方与目标仓库）；读取目标已有版本，默认自动 patch+1，手动版本必须更高；返回目标、已有版本、下一版本与可用目标列表",
       "inputSchema": {
         "type": "object",
@@ -279,6 +287,7 @@
     },
     {
       "name": "publish",
+      "effect": "write",
       "desc": "发布应用：本地私有发布用配置的签名私钥调用宿主 plugin bundle --key 签名并更新本地 catalog（不覆盖已有版本）；官方远程直接提交工程源码，非官方自动 fork 并创建 PR；复用宿主打包/签名/校验，不手写 CI 产物",
       "inputSchema": {
         "type": "object",
@@ -365,6 +374,7 @@
     },
     {
       "name": "sync",
+      "effect": "write",
       "desc": "把远程目录选中的插件包同步到本地 catalog 目录：下载 packages/<id>-<version>-<platform>.spk、更新 index.json，并尽力补齐 details/ 与 changelog/；只接受包身份，不接收远程 URL",
       "inputSchema": {
         "type": "object",
