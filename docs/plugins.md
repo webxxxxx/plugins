@@ -8,9 +8,9 @@
 
 | 插件 | 版本 | 平台 | 大小 | 下载地址 | 类型 |
 | --- | --- | --- | ---: | --- | --- |
-| agent | 0.41.118 | x86_64-pc-windows-msvc | 10.5 MiB | [agent-0.41.118-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-0.41.118-x86_64-pc-windows-msvc.spk) | 插件 |
-| agent | 0.41.118 | x86_64-unknown-linux-gnu | 11.3 MiB | [agent-0.41.118-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-0.41.118-x86_64-unknown-linux-gnu.spk) | 插件 |
-| agent | 0.41.118 | x86_64-unknown-linux-musl | 11.4 MiB | [agent-0.41.118-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-0.41.118-x86_64-unknown-linux-musl.spk) | 插件 |
+| agent | 0.41.120 | x86_64-pc-windows-msvc | 10.5 MiB | [agent-0.41.120-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.120/agent-0.41.120-x86_64-pc-windows-msvc.spk) | 插件 |
+| agent | 0.41.120 | x86_64-unknown-linux-gnu | 11.3 MiB | [agent-0.41.120-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.120/agent-0.41.120-x86_64-unknown-linux-gnu.spk) | 插件 |
+| agent | 0.41.120 | x86_64-unknown-linux-musl | 11.4 MiB | [agent-0.41.120-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.120/agent-0.41.120-x86_64-unknown-linux-musl.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-pc-windows-msvc | 10.7 MiB | [agent-test-0.1.2-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-pc-windows-msvc.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-unknown-linux-gnu | 11.5 MiB | [agent-test-0.1.2-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-unknown-linux-gnu.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-unknown-linux-musl | 11.7 MiB | [agent-test-0.1.2-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-unknown-linux-musl.spk) | 插件 |
