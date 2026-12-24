@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-24T17:28:04Z",
+  "generated_at": "2026-12-24T17:34:00Z",
   "releases": [
+    {
+      "version": "0.41.121",
+      "released": "2026-12-24T17:33:31Z",
+      "notes": "- feat(agent): 支持全部 7 个发布平台"
+    },
     {
       "version": "0.41.120",
       "released": "2026-12-24T17:27:39Z",

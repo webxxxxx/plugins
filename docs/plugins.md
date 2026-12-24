@@ -4,13 +4,15 @@
 >
 > 安装前先信任发布公钥：[docs/signing.pub](signing.pub)。
 
-最后更新：2026-12-24 · 共 100 个包
+最后更新：2026-12-24 · 共 102 个包
 
 | 插件 | 版本 | 平台 | 大小 | 下载地址 | 类型 |
 | --- | --- | --- | ---: | --- | --- |
-| agent | 0.41.120 | x86_64-pc-windows-msvc | 10.5 MiB | [agent-0.41.120-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.120/agent-0.41.120-x86_64-pc-windows-msvc.spk) | 插件 |
-| agent | 0.41.120 | x86_64-unknown-linux-gnu | 11.3 MiB | [agent-0.41.120-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.120/agent-0.41.120-x86_64-unknown-linux-gnu.spk) | 插件 |
-| agent | 0.41.120 | x86_64-unknown-linux-musl | 11.4 MiB | [agent-0.41.120-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.120/agent-0.41.120-x86_64-unknown-linux-musl.spk) | 插件 |
+| agent | 0.41.121 | aarch64-unknown-linux-musl | 10.2 MiB | [agent-0.41.121-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.121/agent-0.41.121-aarch64-unknown-linux-musl.spk) | 插件 |
+| agent | 0.41.121 | armv7-unknown-linux-musleabihf | 10.1 MiB | [agent-0.41.121-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.121/agent-0.41.121-armv7-unknown-linux-musleabihf.spk) | 插件 |
+| agent | 0.41.121 | x86_64-pc-windows-msvc | 10.5 MiB | [agent-0.41.121-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.121/agent-0.41.121-x86_64-pc-windows-msvc.spk) | 插件 |
+| agent | 0.41.121 | x86_64-unknown-linux-gnu | 11.3 MiB | [agent-0.41.121-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.121/agent-0.41.121-x86_64-unknown-linux-gnu.spk) | 插件 |
+| agent | 0.41.121 | x86_64-unknown-linux-musl | 11.4 MiB | [agent-0.41.121-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.121/agent-0.41.121-x86_64-unknown-linux-musl.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-pc-windows-msvc | 10.7 MiB | [agent-test-0.1.2-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-pc-windows-msvc.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-unknown-linux-gnu | 11.5 MiB | [agent-test-0.1.2-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-unknown-linux-gnu.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-unknown-linux-musl | 11.7 MiB | [agent-test-0.1.2-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-unknown-linux-musl.spk) | 插件 |
