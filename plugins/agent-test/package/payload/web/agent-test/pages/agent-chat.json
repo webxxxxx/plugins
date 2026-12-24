@@ -1,0 +1,359 @@
+{
+  "surfaceId": "agent-chat",
+  "catalogId": "https://webxui.dev/catalogs/webxui/v1",
+  "dataModel": {
+    "sessions": [],
+    "projects": [],
+    "sessionId": "",
+    "workspace": "",
+    "selectedProject": "",
+    "model": "",
+    "modelSelection": {},
+    "activePreset": "",
+    "agentMode": "default",
+    "modelCatalog": null,
+    "presetOptions": [],
+    "running": false,
+    "draft": "",
+    "displayMessages": [],
+    "displayTurns": [],
+    "hasMoreMessages": false,
+    "loadingOlder": false,
+    "pendingApprovals": [],
+    "panelExtensions": [],
+    "panel": null,
+    "notice": "",
+    "activeTab": "main",
+    "childTabs": [],
+    "fileTabs": [],
+    "fileActiveKey": "",
+    "subagentChildren": [],
+    "subagentPending": [],
+    "toolbarMenu": null,
+    "tabReadOnly": false,
+    "hasPendingSelections": false,
+    "queuedPrompts": [],
+    "queuedCount": 0,
+    "composerPlaceholder": "输入指令，Enter 发送，Shift+Enter 换行",
+    "filePreview": null,
+    "download": null,
+    "settingsOpen": false,
+    "settings": {},
+    "usage": null,
+    "contextTokens": 0,
+    "contextWindow": 0,
+    "compactionThreshold": 0,
+    "contextPolicy": null,
+    "compactions": [],
+    "contextMaintenance": [],
+    "contextSavings": null,
+    "backgroundTasks": [],
+    "backgroundJobs": [],
+    "backgroundRunningCount": 0,
+    "jobOutputs": {},
+    "appVersion": "",
+    "sessionTitle": "",
+    "suggestions": null,
+    "suggestionsEnabled": true
+  },
+  "components": [
+    {
+      "id": "root",
+      "component": "Row",
+      "gap": 0,
+      "responsive": "stack",
+      "children": [
+        "sidebar",
+        "main",
+        "mobileToggle"
+      ]
+    },
+    {
+      "id": "sidebar",
+      "component": "AgentSidebar",
+      "sessions": {
+        "path": "/sessions"
+      },
+      "projects": {
+        "path": "/projects"
+      },
+      "sessionId": {
+        "path": "/sessionId"
+      },
+      "selectedProject": {
+        "path": "/selectedProject"
+      },
+      "panels": {
+        "path": "/panelExtensions"
+      },
+      "version": {
+        "path": "/appVersion"
+      }
+    },
+    {
+      "id": "main",
+      "component": "Column",
+      "gap": 12,
+      "children": [
+        "header",
+        "filePreview",
+        "drawerPanels",
+        "transcript",
+        "approvals",
+        "suggestions",
+        "queued",
+        "composerPanels",
+        "composer",
+        "context",
+        "settings",
+        "download",
+        "panelHost",
+        "mobileComposer"
+      ]
+    },
+    {
+      "id": "header",
+      "component": "AgentHeader",
+      "model": {
+        "path": "/model"
+      },
+      "workspace": {
+        "path": "/workspace"
+      },
+      "sessionId": {
+        "path": "/sessionId"
+      },
+      "panels": {
+        "path": "/panelExtensions"
+      },
+      "notice": {
+        "path": "/notice"
+      },
+      "title": {
+        "path": "/sessionTitle"
+      },
+      "running": {
+        "path": "/running"
+      },
+      "childTabs": {
+        "path": "/childTabs"
+      },
+      "fileTabs": {
+        "path": "/fileTabs"
+      },
+      "activeTab": {
+        "path": "/activeTab"
+      },
+      "activeFile": {
+        "path": "/fileActiveKey"
+      },
+      "subagentChildren": {
+        "path": "/subagentChildren"
+      },
+      "subagentPending": {
+        "path": "/subagentPending"
+      },
+      "backgroundTasks": {
+        "path": "/backgroundTasks"
+      },
+      "backgroundJobs": {
+        "path": "/backgroundJobs"
+      },
+      "jobOutputs": {
+        "path": "/jobOutputs"
+      }
+    },
+    {
+      "id": "drawerPanels",
+      "component": "ExtensionPanelBar",
+      "panels": {
+        "path": "/panelExtensions"
+      },
+      "placement": "drawer"
+    },
+    {
+      "id": "context",
+      "component": "ContextUsage",
+      "usage": {
+        "path": "/usage"
+      },
+      "contextTokens": {
+        "path": "/contextTokens"
+      },
+      "contextWindow": {
+        "path": "/contextWindow"
+      },
+      "compactionThreshold": {
+        "path": "/compactionThreshold"
+      },
+      "contextPolicy": {
+        "path": "/contextPolicy"
+      },
+      "compactions": {
+        "path": "/compactions"
+      },
+      "contextMaintenance": {
+        "path": "/contextMaintenance"
+      },
+      "contextSavings": {
+        "path": "/contextSavings"
+      }
+    },
+    {
+      "id": "transcript",
+      "component": "Transcript",
+      "messages": {
+        "path": "/displayMessages"
+      },
+      "turns": {
+        "path": "/displayTurns"
+      },
+      "hasMore": {
+        "path": "/hasMoreMessages"
+      },
+      "loadingMore": {
+        "path": "/loadingOlder"
+      },
+      "showLoadMore": false,
+      "ariaLabel": "会话记录",
+      "height": 520,
+      "estimateHeight": 72
+    },
+    {
+      "id": "approvals",
+      "component": "AgentApprovalList",
+      "approvals": {
+        "path": "/pendingApprovals"
+      }
+    },
+    {
+      "id": "toolbar",
+      "component": "ComposerToolbar",
+      "modelSelection": {
+        "path": "/modelSelection"
+      },
+      "modelCatalog": {
+        "path": "/modelCatalog"
+      },
+      "activePreset": {
+        "path": "/activePreset"
+      },
+      "agentMode": {
+        "path": "/agentMode"
+      },
+      "presetOptions": {
+        "path": "/presetOptions"
+      },
+      "running": {
+        "path": "/running"
+      },
+      "disabled": {
+        "path": "/tabReadOnly"
+      },
+      "menu": {
+        "path": "/toolbarMenu"
+      }
+    },
+    {
+      "id": "suggestions",
+      "component": "AgentSuggestions",
+      "group": {
+        "path": "/suggestions"
+      },
+      "enabled": {
+        "path": "/suggestionsEnabled"
+      }
+    },
+    {
+      "id": "composerPanels",
+      "component": "AgentPanelSummary"
+    },
+    {
+      "id": "queued",
+      "component": "QueuedPrompts",
+      "prompts": {
+        "path": "/queuedPrompts"
+      }
+    },
+    {
+      "id": "composer",
+      "component": "Composer",
+      "placeholder": {
+        "path": "/composerPlaceholder"
+      },
+      "queuedCount": {
+        "path": "/queuedCount"
+      },
+      "value": {
+        "path": "/draft"
+      },
+      "running": {
+        "path": "/running"
+      },
+      "disabled": {
+        "path": "/tabReadOnly"
+      },
+      "allowQueue": true,
+      "hasPendingSelections": {
+        "path": "/hasPendingSelections"
+      },
+      "ariaLabel": "输入指令",
+      "leading": "toolbar",
+      "minHeight": 64
+    },
+    {
+      "id": "settings",
+      "component": "SettingsPanel",
+      "open": {
+        "path": "/settingsOpen"
+      },
+      "settings": {
+        "path": "/settings"
+      }
+    },
+    {
+      "id": "filePreview",
+      "component": "AgentFilePreview",
+      "preview": {
+        "path": "/filePreview"
+      },
+      "inline": true,
+      "content": "fileMarkdown"
+    },
+    {
+      "id": "fileMarkdown",
+      "component": "Markdown",
+      "content": {
+        "path": "/filePreview/markdownText"
+      }
+    },
+    {
+      "id": "download",
+      "component": "DownloadTrigger",
+      "download": {
+        "path": "/download"
+      }
+    },
+    {
+      "id": "panelHost",
+      "component": "ExtensionPanelHost",
+      "panel": {
+        "path": "/panel"
+      },
+      "sessionId": {
+        "path": "/sessionId"
+      },
+      "workspace": {
+        "path": "/workspace"
+      }
+    },
+    {
+      "id": "mobileToggle",
+      "component": "AgentMobileToggle"
+    },
+    {
+      "id": "mobileComposer",
+      "component": "AgentMobileComposerBar"
+    }
+  ]
+}

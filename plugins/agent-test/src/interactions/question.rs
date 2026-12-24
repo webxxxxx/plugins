@@ -1,0 +1,326 @@
+//! 内置 question 交互 kind：解析受控 question 围栏并校验单选/多选响应。
+
+use agent_core::{Message, Role};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::{InteractionKind, InteractionResponse};
+
+const MAX_ID_CHARS: usize = 64;
+const MAX_TITLE_CHARS: usize = 300;
+const MAX_DESCRIPTION_CHARS: usize = 1000;
+const MAX_OPTION_LABEL_CHARS: usize = 300;
+const MAX_OPTIONS: usize = 50;
+const MAX_QUESTION_JSON_CHARS: usize = 16 * 1024;
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct RawQuestion {
+    id: String,
+    title: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    multiple: bool,
+    options: Vec<RawOption>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct RawOption {
+    id: String,
+    label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionDefinition {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub multiple: bool,
+    pub options: Vec<QuestionOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionOption {
+    pub id: String,
+    pub label: String,
+}
+
+fn valid_slug(value: &str) -> bool {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    value.len() <= MAX_ID_CHARS
+        && (first.is_ascii_lowercase() || first.is_ascii_digit())
+        && chars.all(|character| {
+            character.is_ascii_lowercase()
+                || character.is_ascii_digit()
+                || character == '_'
+                || character == '-'
+        })
+}
+
+fn clean_text(value: &str, max: usize) -> bool {
+    !value.is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
+}
+
+fn parse_question(code: &str) -> Result<QuestionDefinition, String> {
+    if code.chars().count() > MAX_QUESTION_JSON_CHARS {
+        return Err("question 定义过长".to_string());
+    }
+    let raw: RawQuestion =
+        serde_json::from_str(code).map_err(|error| format!("question JSON 无效：{error}"))?;
+    if !valid_slug(&raw.id) {
+        return Err("question.id 不合法".to_string());
+    }
+    if !clean_text(&raw.title, MAX_TITLE_CHARS) {
+        return Err("question.title 不合法".to_string());
+    }
+    if let Some(description) = &raw.description {
+        if !clean_text(description, MAX_DESCRIPTION_CHARS) {
+            return Err("question.description 不合法".to_string());
+        }
+    }
+    if raw.options.is_empty() || raw.options.len() > MAX_OPTIONS {
+        return Err(format!("question.options 必须为 1..={MAX_OPTIONS} 项"));
+    }
+    let mut options = Vec::with_capacity(raw.options.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for option in raw.options {
+        if !valid_slug(&option.id) {
+            return Err(format!("question 选项 id 不合法：{}", option.id));
+        }
+        if !clean_text(&option.label, MAX_OPTION_LABEL_CHARS) {
+            return Err(format!("question 选项标签不合法：{}", option.id));
+        }
+        if !seen.insert(option.id.clone()) {
+            return Err(format!("question 选项 id 重复：{}", option.id));
+        }
+        options.push(QuestionOption {
+            id: option.id,
+            label: option.label,
+        });
+    }
+    Ok(QuestionDefinition {
+        id: raw.id,
+        title: raw.title,
+        description: raw.description,
+        multiple: raw.multiple,
+        options,
+    })
+}
+
+fn fence_opening(line: &str) -> Option<(&'static str, &str)> {
+    let trimmed = line.trim();
+    for marker in ["```", "~~~"] {
+        if let Some(rest) = trimmed.strip_prefix(marker) {
+            let language = rest.trim();
+            if language.contains(char::is_whitespace) {
+                return None;
+            }
+            return Some((marker, language));
+        }
+    }
+    None
+}
+
+/// 从 assistant 正文提取所有合法 question 围栏；畸形围栏忽略，重复 id 报错。
+pub fn parse_questions(content: &str) -> Result<Vec<QuestionDefinition>, String> {
+    if !content.contains("```") && !content.contains("~~~") {
+        return Ok(Vec::new());
+    }
+    let mut definitions = Vec::new();
+    let mut fence: Option<(&'static str, String, Vec<&str>)> = None;
+    for line in content.lines() {
+        if let Some((marker, language, body)) = &mut fence {
+            if line.trim() == *marker {
+                if *language == "question" {
+                    if let Ok(definition) = parse_question(&body.join("\n")) {
+                        if definitions
+                            .iter()
+                            .any(|existing: &QuestionDefinition| existing.id == definition.id)
+                        {
+                            return Err(format!("来源消息含重复提问 id：{}", definition.id));
+                        }
+                        definitions.push(definition);
+                    }
+                }
+                fence = None;
+            } else {
+                body.push(line);
+            }
+            continue;
+        }
+        if let Some((marker, language)) = fence_opening(line) {
+            fence = Some((marker, language.to_string(), Vec::new()));
+        }
+    }
+    Ok(definitions)
+}
+
+/// 计算每个问题在所属用户轮内的连续题号（跨同一轮的多个 assistant 消息，
+/// 下一轮用户消息后从 1 重新开始）。只用于 UI 展示，不进入模型上下文。
+pub fn question_ordinals_json(messages: &[Message]) -> Value {
+    let mut ordinal = 0_usize;
+    let mut entries = Vec::new();
+    for (index, message) in messages.iter().enumerate() {
+        if message.role == Role::User {
+            ordinal = 0;
+            continue;
+        }
+        if message.role != Role::Assistant || !message.content.contains("question") {
+            continue;
+        }
+        let Ok(definitions) = parse_questions(&message.content) else {
+            continue;
+        };
+        for definition in definitions {
+            ordinal += 1;
+            entries.push(json!({
+                "sourceMessageIndex": index,
+                "interactionId": definition.id,
+                "ordinal": ordinal,
+            }));
+        }
+    }
+    Value::Array(entries)
+}
+
+pub(crate) struct QuestionKind;
+
+impl InteractionKind for QuestionKind {
+    fn kind(&self) -> &'static str {
+        "question"
+    }
+
+    fn validate_response(
+        &self,
+        source_content: &str,
+        response: &InteractionResponse,
+    ) -> Result<(), String> {
+        let definitions = parse_questions(source_content)?;
+        let definition = definitions
+            .iter()
+            .find(|definition| definition.id == response.interaction_id)
+            .ok_or_else(|| format!("来源消息不包含提问：{}", response.interaction_id))?;
+        if !definition.multiple && response.selected.len() != 1 {
+            return Err(format!("单选题只能选择一项：{}", response.interaction_id));
+        }
+        for selected in &response.selected {
+            if !definition
+                .options
+                .iter()
+                .any(|option| option.id == *selected)
+            {
+                return Err(format!(
+                    "选项不存在或已过期：{} / {selected}",
+                    response.interaction_id
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn serialize_for_model(&self, response: &InteractionResponse) -> String {
+        json!({
+            "kind": response.kind,
+            "interactionId": response.interaction_id,
+            "selected": response.selected,
+        })
+        .to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interactions::InteractionKindRegistry;
+    use serde_json::Value;
+
+    const QUESTION: &str = "```question\n{\"id\":\"q1\",\"title\":\"选一个\",\"options\":[{\"id\":\"a\",\"label\":\"A\"},{\"id\":\"b\",\"label\":\"B\"}]}\n```\n\n```question\n{\"id\":\"q2\",\"title\":\"多选\",\"multiple\":true,\"options\":[{\"id\":\"x\",\"label\":\"X\"},{\"id\":\"y\",\"label\":\"Y\"}]}\n```";
+    const SINGLE: &str = "```question\n{\"id\":\"q1\",\"title\":\"选一个\",\"options\":[{\"id\":\"a\",\"label\":\"A\"},{\"id\":\"b\",\"label\":\"B\"}]}\n```";
+
+    fn response(id: &str, selected: &[&str], index: usize) -> InteractionResponse {
+        InteractionResponse {
+            kind: "question".to_string(),
+            interaction_id: id.to_string(),
+            source_message_index: index,
+            selected: selected.iter().map(|value| value.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn parses_question_fences_and_ignores_malformed_ones() {
+        let definitions = parse_questions(QUESTION).expect("parse");
+        assert_eq!(definitions.len(), 2);
+        assert_eq!(definitions[0].options.len(), 2);
+        assert!(definitions[1].multiple);
+        let with_bad = format!("{SINGLE}\n```question\nnot json\n```");
+        let definitions = parse_questions(&with_bad).expect("bad fence ignored");
+        assert_eq!(definitions.len(), 1);
+    }
+
+    #[test]
+    fn validates_single_multi_and_unknown_options() {
+        let registry = InteractionKindRegistry::builtin();
+        let kind = registry.get("question").expect("question");
+        kind.validate_response(SINGLE, &response("q1", &["a"], 0))
+            .expect("single ok");
+        let error = kind
+            .validate_response(SINGLE, &response("q1", &["a", "b"], 0))
+            .expect_err("single with two");
+        assert!(error.contains("单选题"), "{error}");
+        kind.validate_response(QUESTION, &response("q2", &["x", "y"], 0))
+            .expect("multi ok");
+        let error = kind
+            .validate_response(SINGLE, &response("q1", &["nope"], 0))
+            .expect_err("unknown option");
+        assert!(error.contains("选项不存在"), "{error}");
+        let error = kind
+            .validate_response(SINGLE, &response("missing", &["a"], 0))
+            .expect_err("missing question");
+        assert!(error.contains("不包含提问"), "{error}");
+    }
+
+    #[test]
+    fn duplicate_question_ids_in_source_are_rejected() {
+        let duplicate = format!("{SINGLE}\n\n{SINGLE}");
+        let error = parse_questions(&duplicate).expect_err("duplicate");
+        assert!(error.contains("重复提问"), "{error}");
+    }
+
+    #[test]
+    fn ordinals_continue_across_assistant_messages_in_a_turn_and_reset_after_user() {
+        let messages = vec![
+            Message::user("第一轮"),
+            Message::assistant(QUESTION),
+            Message::assistant(SINGLE),
+            Message::user("第二轮"),
+            Message::assistant(SINGLE),
+        ];
+        let ordinals = question_ordinals_json(&messages);
+        assert_eq!(
+            ordinals,
+            json!([
+                {"sourceMessageIndex": 1, "interactionId": "q1", "ordinal": 1},
+                {"sourceMessageIndex": 1, "interactionId": "q2", "ordinal": 2},
+                {"sourceMessageIndex": 2, "interactionId": "q1", "ordinal": 3},
+                {"sourceMessageIndex": 4, "interactionId": "q1", "ordinal": 1},
+            ])
+        );
+    }
+
+    #[test]
+    fn model_serialization_is_only_selection() {
+        let kind = QuestionKind;
+        let serialized = kind.serialize_for_model(&response("q1", &["a"], 0));
+        assert_eq!(
+            serde_json::from_str::<Value>(&serialized).expect("json"),
+            json!({"kind": "question", "interactionId": "q1", "selected": ["a"]})
+        );
+        assert!(!serialized.contains("A"));
+        assert!(!serialized.contains("标题"));
+    }
+}

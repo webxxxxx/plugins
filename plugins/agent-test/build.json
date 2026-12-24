@@ -5,6 +5,6 @@
       "build.mjs",
       "{platform}"
     ],
-    "artifact": "../agent/target/{platform}/release/agent"
+    "artifact": "target/{platform}/release/agent"
   }
 }

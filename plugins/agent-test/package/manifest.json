@@ -10,8 +10,8 @@
     "name": "webxxxxx",
     "url": "https://github.com/webxxxxx"
   },
-  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/agent",
-  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/agent/README.md",
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/agent-test",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/agent-test/README.md",
   "license": "Apache-2.0",
   "icons": {
     "svg": "payload/web/agent.svg"

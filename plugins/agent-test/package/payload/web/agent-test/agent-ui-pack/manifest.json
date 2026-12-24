@@ -1,0 +1,486 @@
+{
+  "format": "webxui-ui-pack/1",
+  "id": "agent-ui",
+  "version": "0.2.0",
+  "catalog": {
+    "components": {
+      "AgentApprovalList": {
+        "props": {
+          "approvals": {
+            "type": "json"
+          }
+        },
+        "events": [
+          "approve",
+          "deny"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentApprovalList"
+        }
+      },
+      "AgentSidebar": {
+        "props": {
+          "sessions": {
+            "type": "json"
+          },
+          "projects": {
+            "type": "json"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "selectedProject": {
+            "type": "string"
+          },
+          "panels": {
+            "type": "json"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "events": [
+          "sessionSelect",
+          "sessionNew",
+          "sessionPin",
+          "sessionRename",
+          "sessionArchive",
+          "sessionUnarchive",
+          "sessionFork",
+          "sessionDelete",
+          "projectSelect",
+          "projectReveal",
+          "projectRename",
+          "projectDelete",
+          "settingsOpen",
+          "panelOpen"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentSidebar"
+        }
+      },
+      "AgentHeader": {
+        "props": {
+          "model": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "panels": {
+            "type": "json"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "childTabs": {
+            "type": "json"
+          },
+          "fileTabs": {
+            "type": "json"
+          },
+          "activeTab": {
+            "type": "string"
+          },
+          "activeFile": {
+            "type": "string"
+          },
+          "subagentChildren": {
+            "type": "json"
+          },
+          "subagentPending": {
+            "type": "json"
+          },
+          "backgroundTasks": {
+            "type": "json"
+          },
+          "backgroundJobs": {
+            "type": "json"
+          },
+          "jobOutputs": {
+            "type": "json"
+          },
+          "running": {
+            "type": "boolean"
+          }
+        },
+        "events": [
+          "send",
+          "stateRefresh",
+          "panelOpen",
+          "subagentOpen",
+          "subagentClose",
+          "tabSelect",
+          "fileTabSelect",
+          "fileTabClose",
+          "jobsRefresh",
+          "jobOutput",
+          "jobKill",
+          "jobRemove",
+          "tasksClear"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentHeader"
+        }
+      },
+      "ComposerToolbar": {
+        "props": {
+          "modelSelection": {
+            "type": "json"
+          },
+          "modelCatalog": {
+            "type": "json"
+          },
+          "activePreset": {
+            "type": "string"
+          },
+          "agentMode": {
+            "type": "string"
+          },
+          "presetOptions": {
+            "type": "json"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "menu": {
+            "type": "json"
+          }
+        },
+        "events": [
+          "optionsLoad",
+          "sessionSetOptions",
+          "presetActivate",
+          "mention"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "ComposerToolbar"
+        }
+      },
+      "AgentTabs": {
+        "props": {
+          "title": {
+            "type": "string"
+          },
+          "childTabs": {
+            "type": "json"
+          },
+          "fileTabs": {
+            "type": "json"
+          },
+          "activeTab": {
+            "type": "string"
+          },
+          "activeFile": {
+            "type": "string"
+          }
+        },
+        "events": [
+          "subagentClose",
+          "tabSelect",
+          "fileTabSelect",
+          "fileTabClose"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentTabs"
+        }
+      },
+      "QueuedPrompts": {
+        "props": {
+          "prompts": {
+            "type": "json"
+          }
+        },
+        "events": [
+          "queueRemove",
+          "queueEdit",
+          "queueSteer"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "QueuedPrompts"
+        }
+      },
+      "AgentFilePreview": {
+        "props": {
+          "preview": {
+            "type": "json"
+          },
+          "inline": {
+            "type": "boolean"
+          }
+        },
+        "slots": {
+          "content": "child"
+        },
+        "events": [
+          "filePreviewClose",
+          "fileDownload",
+          "fileReveal"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentFilePreview"
+        }
+      },
+      "DownloadTrigger": {
+        "props": {
+          "download": {
+            "type": "json"
+          }
+        },
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "DownloadTrigger"
+        }
+      },
+      "ExtensionPanelBar": {
+        "props": {
+          "panels": {
+            "type": "json"
+          },
+          "placement": {
+            "type": "string"
+          }
+        },
+        "events": [
+          "panelOpen"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "ExtensionPanelBar"
+        }
+      },
+      "ExtensionPanelHost": {
+        "props": {
+          "panel": {
+            "type": "json"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "events": [
+          "panelClose",
+          "panelInsertPrompt",
+          "panelNewSession",
+          "panelOpenFile",
+          "panelRevealPath",
+          "panelNotify"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "ExtensionPanelHost"
+        }
+      },
+      "ContextUsage": {
+        "props": {
+          "usage": {
+            "type": "json"
+          },
+          "contextTokens": {
+            "type": "number"
+          },
+          "contextWindow": {
+            "type": "number"
+          },
+          "compactionThreshold": {
+            "type": "number"
+          },
+          "contextPolicy": {
+            "type": "json"
+          },
+          "compactions": {
+            "type": "json"
+          },
+          "contextMaintenance": {
+            "type": "json"
+          },
+          "contextSavings": {
+            "type": "json"
+          }
+        },
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "ContextUsage"
+        }
+      },
+      "BackgroundTasks": {
+        "props": {
+          "tasks": {
+            "type": "json"
+          },
+          "jobs": {
+            "type": "json"
+          },
+          "jobOutputs": {
+            "type": "json"
+          }
+        },
+        "events": [
+          "jobsRefresh",
+          "jobOutput",
+          "jobKill",
+          "jobRemove",
+          "tasksClear"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "BackgroundTasks"
+        }
+      },
+      "SettingsPanel": {
+        "props": {
+          "open": {
+            "type": "boolean"
+          },
+          "settings": {
+            "type": "json"
+          }
+        },
+        "events": [
+          "settingsClose",
+          "settingsRefresh",
+          "settingsTabSelect",
+          "settingsSetPreference",
+          "settingsPresetSave",
+          "settingsPresetActivate",
+          "settingsPresetDelete",
+          "settingsMcpSave",
+          "settingsMcpDelete",
+          "settingsMcpDiagnostics",
+          "settingsMcpToggleTool",
+          "settingsExtensionsRefresh",
+          "settingsExtensionsSetEnabled",
+          "settingsProjectOpen",
+          "settingsProjectCreate",
+          "settingsProjectRename",
+          "settingsProjectMigrate",
+          "settingsProjectDelete",
+          "settingsProjectReveal",
+          "settingsUngroupedMigrate",
+          "settingsDirectoryList"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "SettingsPanel"
+        }
+      },
+      "AgentSuggestions": {
+        "props": {
+          "group": {
+            "type": "json"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "events": [
+          "select"
+        ],
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentSuggestions"
+        }
+      },
+      "AgentPanelSummary": {
+        "props": {},
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentPanelSummary"
+        }
+      },
+      "AgentMobileToggle": {
+        "props": {},
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentMobileToggle"
+        }
+      },
+      "AgentMobileComposerBar": {
+        "props": {},
+        "platforms": [
+          "web"
+        ],
+        "implementation": {
+          "web": "AgentMobileComposerBar"
+        }
+      }
+    },
+    "functions": {}
+  },
+  "platforms": {
+    "web": {
+      "modules": {
+        "AgentApprovalList": "components/ApprovalList.svelte",
+        "AgentSidebar": "components/AgentSidebar.svelte",
+        "AgentHeader": "components/AgentHeader.svelte",
+        "ComposerToolbar": "components/ComposerToolbar.svelte",
+        "AgentTabs": "components/AgentTabs.svelte",
+        "QueuedPrompts": "components/QueuedPrompts.svelte",
+        "AgentFilePreview": "components/FilePreview.svelte",
+        "DownloadTrigger": "components/DownloadTrigger.svelte",
+        "ExtensionPanelBar": "components/ExtensionPanelBar.svelte",
+        "ExtensionPanelHost": "components/ExtensionPanelHost.svelte",
+        "ContextUsage": "components/ContextUsage.svelte",
+        "BackgroundTasks": "components/BackgroundTasks.svelte",
+        "SettingsPanel": "components/SettingsPanel.svelte",
+        "AgentSuggestions": "components/AgentSuggestions.svelte",
+        "AgentPanelSummary": "AgentPanelSummary.svelte",
+        "AgentMobileToggle": "components/AgentMobileToggle.svelte",
+        "AgentMobileComposerBar": "components/AgentMobileComposerBar.svelte"
+      },
+      "entry": "entry.ts",
+      "ssr": false
+    }
+  }
+}

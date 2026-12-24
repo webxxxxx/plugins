@@ -1,7 +1,5 @@
-/package/*
-!/package/manifest.json
-!/package/payload/
-/package/payload/*
-!/package/payload/web/
-/package/payload/web/*
-!/package/payload/web/agent.svg
+/target/
+/dist/
+/out/
+/package/payload/bin/*
+/webxui/.aot-out/
