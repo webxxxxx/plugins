@@ -9,7 +9,9 @@ use serde_json::{json, Value};
 use svcd_plugin::log_warn;
 
 use super::catalog::{ExtensionCatalog, HostPluginExtensions};
-use super::descriptor::{ExtensionRecord, SourceKind, EXTENSION_PROTOCOL};
+use super::descriptor::{
+    ExtensionRecord, SourceKind, BUILTIN_PLUGIN_ID, EXTENSION_PROTOCOL,
+};
 use super::kinds::ExtensionKindRegistry;
 use super::prompt::render_model_prompt;
 
@@ -160,7 +162,7 @@ impl ExtensionRegistry {
                 continue;
             }
             let (plugin_id, extension_id) = id.split_once('/').unwrap_or(("", id.as_str()));
-            let source_kind = if plugin_id == "agent" {
+            let source_kind = if plugin_id == "agent" || plugin_id == BUILTIN_PLUGIN_ID {
                 "builtin"
             } else {
                 "plugin"
@@ -352,7 +354,7 @@ mod tests {
         let items = value["extensions"].as_array().expect("extensions");
         let builtin = items
             .iter()
-            .find(|item| item["id"] == "agent/builtin")
+            .find(|item| item["id"] == "agent-test/builtin")
             .expect("builtin");
         assert_eq!(builtin["enabled"], true);
         assert_eq!(builtin["status"], "active");
