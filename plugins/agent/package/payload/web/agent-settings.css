@@ -39,7 +39,7 @@
 .agent-settings-project-card { flex-wrap: wrap; align-items: flex-start; }
 .agent-settings-project-card > .agent-settings-inline-form { flex-basis: 100%; }
 .agent-settings-empty { color: #9aa3b2; font-size: 12px; padding: 18px 8px; text-align: center; border: 1px dashed #d9dfe8; border-radius: 10px; }
-.agent-settings-error { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 9px; padding: 10px 12px; font-size: 12px; }
+.agent-settings-toast { position: fixed; top: 24px; left: 50%; z-index: 130; max-width: min(520px, calc(100vw - 32px)); padding: 10px 14px; border: 1px solid #fecaca; border-radius: 10px; background: #fef2f2; color: #b91c1c; font-size: 13px; line-height: 1.5; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08); transform: translateX(-50%); pointer-events: none; }
 .agent-settings-loading { color: #7a8290; font-size: 12px; }
 .agent-settings-warning { margin-bottom: 10px; border: 1px solid #f2dfbf; background: #fff8ec; color: #8a5a16; border-radius: 9px; padding: 9px 12px; font-size: 12px; line-height: 1.55; }
 .agent-settings-form { display: flex; flex-direction: column; gap: 10px; max-width: 620px; }
@@ -152,6 +152,7 @@
 }
 
 @media (max-width: 760px) {
+  .agent-settings-toast { top: calc(12px + env(safe-area-inset-top)); left: 14px; right: 14px; max-width: none; transform: none; }
   .agent-settings-overlay { padding: 8px !important; align-items: stretch !important; justify-content: stretch !important; }
   .agent-settings-dialog { width: 100% !important; height: 100% !important; max-height: none !important; border-radius: 12px !important; }
   .agent-settings-header { padding: 10px 12px !important; }
@@ -748,7 +749,7 @@ html[data-theme="dark"] #app .agent-ext-card { background: var(--wx-color-surfac
 html[data-theme="dark"] #app .agent-settings-card.active,
 html[data-theme="dark"] #app .agent-settings-card.is-active { background: var(--wx-color-info-soft); border-color: var(--wx-color-primary); }
 html[data-theme="dark"] #app .agent-settings-empty { color: var(--wx-color-muted); border-color: var(--wx-color-border); }
-html[data-theme="dark"] #app .agent-settings-error { color: var(--wx-color-danger-text); background: var(--wx-color-danger-soft); border-color: #5b2a27; }
+html[data-theme="dark"] #app .agent-settings-toast { color: var(--wx-color-danger-text); background: var(--wx-color-danger-soft); border-color: #5b2a27; }
 html[data-theme="dark"] #app .agent-settings-warning,
 html[data-theme="dark"] #app .agent-ext-warning { color: var(--wx-color-warning-text); background: var(--wx-color-warning-soft); border-color: #5b4924; }
 html[data-theme="dark"] #app .agent-settings-dialog :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) { background: var(--wx-color-surface); border-color: var(--wx-color-border); color: var(--wx-color-text); }

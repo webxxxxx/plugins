@@ -28,6 +28,8 @@ export function createSettingsController({
   };
   let version = 0;
   let actionSeq = 0;
+  const ERROR_TOAST_MS = 4000;
+  let errorTimer = null;
   const writeIntents = new Set([
     "settingsSetPreference",
     "settingsPresetSave",
@@ -54,15 +56,35 @@ export function createSettingsController({
     return open;
   }
 
+  function cancelErrorTimer() {
+    if (errorTimer !== null) {
+      clearTimeout(errorTimer);
+      errorTimer = null;
+    }
+  }
+
+  function scheduleErrorClear(message) {
+    cancelErrorTimer();
+    errorTimer = setTimeout(() => {
+      errorTimer = null;
+      if (isDisposed() || state.error !== message) return;
+      state = { ...state, error: "" };
+      publish();
+    }, ERROR_TOAST_MS);
+    errorTimer?.unref?.();
+  }
+
   function fail(cause) {
     const message = errorMessage(cause);
     state = { ...state, loading: false, extensionsLoading: false, error: message };
     publish();
+    scheduleErrorClear(message);
     return message;
   }
 
   async function load() {
     const current = ++version;
+    cancelErrorTimer();
     state = { ...state, loading: true, error: "" };
     publish();
     try {
@@ -104,6 +126,10 @@ export function createSettingsController({
   }
 
   function markAction(result) {
+    if (result?.accepted === true && state.error !== "") {
+      cancelErrorTimer();
+      state = { ...state, error: "" };
+    }
     state = {
       ...state,
       actionSeq: ++actionSeq,
@@ -226,12 +252,15 @@ export function createSettingsController({
           if (!["general", "presets", "mcp", "extensions", "projects"].includes(tab)) {
             return { accepted: false, error: fail("未知设置页签") };
           }
-          state = { ...state, tab };
+          cancelErrorTimer();
+          state = { ...state, tab, error: "" };
           publish();
           return { accepted: true };
         }
         if (intent === "settingsClose") {
+          cancelErrorTimer();
           open = false;
+          state = { ...state, error: "" };
           publish();
           return { accepted: true };
         }
@@ -345,6 +374,7 @@ export function createSettingsController({
           return message === "" ? { accepted: true } : { accepted: false, error: message };
         }
         if (intent === "settingsExtensionsRefresh") {
+          cancelErrorTimer();
           state = { ...state, extensionsLoading: true, error: "" };
           publish();
           try {

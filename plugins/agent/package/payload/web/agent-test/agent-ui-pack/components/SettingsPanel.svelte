@@ -168,9 +168,6 @@
           ><AgentIcon name="folder" /><span>项目管理</span></button>
         </nav>
         <div class="agent-settings-content" bind:this={contentElement}>
-          {#if settings.error}
-            <p class="agent-settings-error" role="alert">{String(settings.error)}</p>
-          {/if}
           {#if settings.loading}
             <p class="agent-settings-loading">正在读取设置…</p>
           {/if}
@@ -259,6 +256,9 @@
         </div>
       </div>
     </div>
+    {#if settings.error}
+      <div class="agent-settings-toast" role="alert">{String(settings.error)}</div>
+    {/if}
   </div>
 {/if}
 
