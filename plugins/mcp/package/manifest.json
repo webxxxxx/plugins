@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "mcp",
   "name": "MCP 出站客户端",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "desc": "MCP 出站客户端：把外部 MCP server 的工具暴露成 mcp.tools / mcp.call；配置里的字符串（headers / env / url）可以用 ${secret:组.项} 从 secret 组件取值",
   "category": "tools",
   "author": {

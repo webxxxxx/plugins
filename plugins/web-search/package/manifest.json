@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "web-search",
   "name": "Web Search",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "desc": "工具型插件：通过 DeepSeek Search API 搜索 Web，返回带来源 URL、标题、摘要、日期与引用指引的文本结果；API Key 可在配置中填写，也可回退到 DEEPSEEK_API_KEY",
   "category": "tools",
   "author": {

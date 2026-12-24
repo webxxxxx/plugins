@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "store",
   "name": "插件商店后端",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "desc": "宿主托管的商店后端：联网或本地目录模式检索插件/core、详情、更新日志、下载，以及本地/GitHub/Gitee 发布与私有签名",
   "category": "tools",
   "author": {

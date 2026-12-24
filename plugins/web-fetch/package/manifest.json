@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "web-fetch",
   "name": "Web Fetch",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "desc": "工具型插件：匿名抓取 HTTP(S) URL，返回状态码、最终 URL 与文本/Markdown 正文；只跟随同源重定向，支持字节与输出上限",
   "category": "tools",
   "author": {
