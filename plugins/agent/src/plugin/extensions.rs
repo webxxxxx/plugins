@@ -42,14 +42,7 @@ impl AgentPlugin {
         let value = self.runtime.block_on(async {
             tokio::time::timeout(
                 Duration::from_secs(5),
-                self.host_client.call(
-                    "mcp.call",
-                    json!({
-                        "server": HOST_TOOL_SERVER,
-                        "tool": "svcd.services",
-                        "arguments": {},
-                    }),
-                ),
+                self.host_client.call("svcd.services", json!({})),
             )
             .await
         });

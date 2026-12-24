@@ -108,13 +108,13 @@ pub struct Config {
     pub auto_approve: bool,
     pub approval_timeout_secs: u64,
     pub web_tools: bool,
-    /// 是否经宿主 local MCP server 开放宿主插件/flow/svcd 工具。
+    /// 是否启用宿主工具来源（经插件桥直接读取宿主能力目录）。
     pub host_tools: bool,
-    /// 启用的宿主工具组（空=全部；如 host_read/svcd/flow/插件 id）。
+    /// 启用的工具组（空=全部；core/web 与 host_read/svcd/flow/插件/服务 id）。
     pub tool_groups: Vec<String>,
-    /// 以可读名直接注册的常驻宿主工具（受上限约束，其余走目录）。
+    /// 以可读名直接注册的顶层宿主工具（受上限约束，其余走目录）。
     pub resident_host_tools: Vec<String>,
-    /// 项目级宿主工具组/插件分配；为空表示不限制项目。
+    /// 项目级宿主工具组/插件（服务）分配；为空表示不限制项目。
     pub host_tool_projects: Vec<HostToolProjectAssignment>,
     /// 宿主工具加载策略：search / upfront / auto (=auto:10%) / auto:N%。
     pub host_tool_loading: HostToolLoading,

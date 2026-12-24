@@ -636,7 +636,7 @@ fn host_tool_catalog_accepts_registered_project_outside_default_root() {
     );
     let projects = plugin.project_snapshot();
     let catalog = HostToolCatalog::new(
-        vec![HostToolEntry::new(
+        vec![ToolCatalogEntry::new(
             "webxui.list_pages",
             "webxui",
             "列出页面",

@@ -19,7 +19,7 @@ use std::collections::HashSet;
         };
         let note = host_resident_note(&many, &standard).expect("over-limit note");
         assert!(note.contains(&HOST_RESIDENT_TOOL_LIMIT.to_string()));
-        assert!(note.contains("host_tools_search"));
+        assert!(note.contains("tools_search"));
         assert!(note.contains("工具组"));
     }
 

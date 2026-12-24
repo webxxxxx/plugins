@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod exec;
 pub mod host;
 mod host_projects;

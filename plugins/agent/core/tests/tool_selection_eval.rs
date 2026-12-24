@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use agent_core::{
-    CancelToken, HostToolAlternative, HostToolCatalog, HostToolEntry, SvcdPluginClient, Tool,
+    CancelToken, HostToolAlternative, HostToolCatalog, ToolCatalogEntry, SvcdPluginClient, Tool,
     ToolContext, ToolPermission,
 };
 use serde_json::{json, Value};
@@ -11,8 +11,8 @@ fn entry(
     plugin: &str,
     description: &str,
     permission: ToolPermission,
-) -> HostToolEntry {
-    HostToolEntry::new(
+) -> ToolCatalogEntry {
+    ToolCatalogEntry::new(
         name,
         plugin,
         description,
@@ -43,7 +43,7 @@ fn context(workspace: &std::path::Path) -> ToolContext {
 async fn search(tools: &[Arc<dyn Tool>], context: &ToolContext, query: &str) -> Value {
     let tool = tools
         .iter()
-        .find(|tool| tool.spec().name == "host_tools_search")
+        .find(|tool| tool.spec().name == "tools_search")
         .expect("search tool");
     let output = tool
         .execute(context, json!({"query": query}))
@@ -111,7 +111,7 @@ async fn tool_selection_scenarios_with_trace() {
     let context = context(temp.path());
     let call = tools
         .iter()
-        .find(|tool| tool.spec().name == "host_tools_call")
+        .find(|tool| tool.spec().name == "tools_call")
         .expect("call tool");
     let mut trace = Vec::new();
 
@@ -157,7 +157,7 @@ async fn tool_selection_scenarios_with_trace() {
     let message = error.to_string();
     assert!(message.contains("已禁用"), "{message}");
     assert!(message.contains("生命周期"), "{message}");
-    assert!(message.contains("host_tools_search"), "{message}");
+    assert!(message.contains("tools_search"), "{message}");
     trace.push(json!({
         "scenario": "请求被禁用的生命周期工具",
         "query": "svcd.stop",

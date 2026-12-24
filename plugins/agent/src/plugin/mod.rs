@@ -6,8 +6,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
-    HostJobBackend, HostMcpTool, HostToolAlternative, HostToolCatalog, HostToolEntry,
-    HostToolLoading, HostToolProjectRule, ImageInput,
+    HostJobBackend, HostMcpTool, HostProvider, HostToolAlternative, HostToolCatalog,
+    HostToolLoading, HostToolProjectRule, ImageInput, ToolCatalog, ToolCatalogEntry,
+    ToolProvider,
     JobManager, JsonlSessionStore, Message, ModelEvent, ModelProvider, ModelRequest,
     ModelSelection, OpenAiProvider, OpenAiProviderConfig, Role, Run, host_tool_allowed,
     readable_host_tool_name, Redactor,
@@ -295,13 +296,13 @@ struct Preset {
     auto_approve: Option<bool>,
     #[serde(default)]
     approval_timeout_secs: Option<u64>,
-    /// 可选：启用宿主工具组；None 继承插件配置。
+    /// 可选：启用工具组；None 继承插件配置。
     #[serde(default)]
     tool_groups: Option<Vec<String>>,
     /// 可选：宿主工具白名单（canonical 或可读名）；None 不限制。
     #[serde(default)]
     host_tools: Option<Vec<String>>,
-    /// 可选：常驻宿主工具（canonical 或可读名）；None 继承插件配置。
+    /// 可选：顶层宿主工具（canonical 或可读名）；None 继承插件配置。
     #[serde(default)]
     resident_host_tools: Option<Vec<String>>,
 }
@@ -339,18 +340,14 @@ struct McpServer {
     deny_tools: Vec<String>,
 }
 
-/// 常驻宿主工具数量上限；超出部分继续走 host_tools_search 目录。
+/// 顶层宿主工具数量上限；超出部分继续走 tools_search 目录。
 mod host_tools;
 use host_tools::*;
 
 const HOST_RESIDENT_TOOL_LIMIT: usize = 16;
-/// 宿主 MCP 出站组件里预留给宿主工具桥接的 server 名；由 `host_tools` 统一控制，不按项目分配。
-const HOST_TOOL_SERVER: &str = "local";
 /// 外部扩展目录缓存的有效期：过期后 `extensions_list` 自动重新读取宿主插件
 /// 目录，使安装/启停插件的变化无需重启 Agent 就能反映到设置页。
 const EXTENSION_REFRESH_TTL: Duration = Duration::from_secs(5);
-/// 宿主内置桥接 server：允许经 host_tools 暴露宿主工具，但禁止按项目分配。
-const RESERVED_MCP_SERVERS: &[&str] = &[HOST_TOOL_SERVER];
 /// 保留能力命名空间：任何 MCP server 都不能向 agent 暴露这些工具。
 const RESERVED_MCP_TOOL_PREFIXES: &[&str] = &[
     "agent.", "mcp.", "secret.", "svc.", "plugin.", "flow.", "store.", "openai.",

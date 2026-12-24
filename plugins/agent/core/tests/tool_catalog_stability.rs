@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
-    AgentEvent, Core, CoreConfig, FinishReason, HostToolCatalog, HostToolEntry, Message, ModelError,
+    AgentEvent, Core, CoreConfig, FinishReason, HostToolCatalog, ToolCatalogEntry, Message, ModelError,
     ModelEvent, ModelProvider, ModelRequest, ModelStream, SessionAccess, SessionOptions,
     SvcdPluginClient, ToolCall, ToolPermission, Usage,
 };
@@ -58,8 +58,8 @@ impl ModelProvider for StepProvider {
     }
 }
 
-fn entry(name: &str, description: &str) -> HostToolEntry {
-    HostToolEntry::new(
+fn entry(name: &str, description: &str) -> ToolCatalogEntry {
+    ToolCatalogEntry::new(
         name,
         name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name),
         description,
@@ -104,14 +104,14 @@ async fn host_tool_search_keeps_model_tool_catalog_stable() {
     let host_calls = Arc::new(AtomicUsize::new(0));
     let host_counter = Arc::clone(&host_calls);
     let client = Arc::new(SvcdPluginClient::new().with_host_caller(
-        move |service, capability, arguments| {
-            assert_eq!(service, "mcp");
-            assert_eq!(capability, "call");
+        move |service, capability, _arguments| {
+            assert_eq!(service, "webxui");
+            assert_eq!(capability, "list_pages");
             host_counter.fetch_add(1, Ordering::SeqCst);
             Ok(json!({
                 "content": [{
                     "type": "text",
-                    "text": format!("ok:{}", arguments["tool"])
+                    "text": format!("ok:\"{service}.{capability}\"")
                 }],
                 "isError": false
             }))
@@ -127,12 +127,12 @@ async fn host_tool_search_keeps_model_tool_catalog_stable() {
     let provider = Arc::new(StepProvider::new(vec![
         Step::Tool(vec![ToolCall::new(
             "search-1",
-            "host_tools_search",
+            "tools_search",
             json!({"query": "webxui pages"}).to_string(),
         )]),
         Step::Tool(vec![ToolCall::new(
             "call-1",
-            "host_tools_call",
+            "tools_call",
             json!({
                 "name": "webxui.list_pages",
                 "arguments": {"project": "p"}
@@ -158,8 +158,8 @@ async fn host_tool_search_keeps_model_tool_catalog_stable() {
     let requests = provider.requests.lock().unwrap();
     assert_eq!(requests.len(), 3);
     let first = tool_names(&requests[0]);
-    assert!(first.contains(&"host_tools_search".to_string()));
-    assert!(first.contains(&"host_tools_call".to_string()));
+    assert!(first.contains(&"tools_search".to_string()));
+    assert!(first.contains(&"tools_call".to_string()));
     assert!(!first.contains(&"webxui_list_pages".to_string()));
     assert_eq!(tool_names(&requests[1]), first);
     assert_eq!(tool_names(&requests[2]), first);
@@ -177,13 +177,13 @@ async fn host_tool_search_keeps_model_tool_catalog_stable() {
     assert!(search_content.get("activated").is_none());
     let hint = search_content["hint"].as_str().expect("search hint");
     assert!(hint.contains("input_schema"));
-    assert!(hint.contains("host_tools_call"));
+    assert!(hint.contains("tools_call"));
     assert!(!hint.contains("已激活"));
 
     let call_content = tool_message_content(&requests[2], "call-1");
     assert!(
         call_content.contains("ok:\"webxui.list_pages\""),
-        "host_tools_call must execute through host mcp.call: {call_content}"
+        "tools_call must execute through host mcp.call: {call_content}"
     );
     assert_eq!(host_calls.load(Ordering::SeqCst), 1);
 }
@@ -194,12 +194,12 @@ async fn host_tool_search_keeps_schema_within_budget_and_can_still_call() {
     let host_calls = Arc::new(AtomicUsize::new(0));
     let host_counter = Arc::clone(&host_calls);
     let client = Arc::new(SvcdPluginClient::new().with_host_caller(
-        move |_service, _capability, arguments| {
+        move |service, capability, _arguments| {
             host_counter.fetch_add(1, Ordering::SeqCst);
             Ok(json!({
                 "content": [{
                     "type": "text",
-                    "text": format!("ok:{}", arguments["tool"])
+                    "text": format!("ok:\"{service}.{capability}\"")
                 }],
                 "isError": false
             }))
@@ -213,7 +213,7 @@ async fn host_tool_search_keeps_schema_within_budget_and_can_still_call() {
         });
     }
     let catalog = HostToolCatalog::new(
-        vec![HostToolEntry::new(
+        vec![ToolCatalogEntry::new(
             "huge.tool",
             "huge",
             "带大 schema 的工具",
@@ -226,12 +226,12 @@ async fn host_tool_search_keeps_schema_within_budget_and_can_still_call() {
     let provider = Arc::new(StepProvider::new(vec![
         Step::Tool(vec![ToolCall::new(
             "search-1",
-            "host_tools_search",
+            "tools_search",
             json!({"query": "huge"}).to_string(),
         )]),
         Step::Tool(vec![ToolCall::new(
             "call-1",
-            "host_tools_call",
+            "tools_call",
             json!({"name": "huge.tool", "arguments": {}}).to_string(),
         )]),
         Step::Text("done".to_string()),
@@ -257,8 +257,8 @@ async fn host_tool_search_keeps_schema_within_budget_and_can_still_call() {
     assert!(search_content["tools"][0].get("input_schema").is_none());
     assert_eq!(search_content["tools"][0]["input_schema_omitted"], true);
     let hint = search_content["hint"].as_str().expect("search hint");
-    assert!(hint.contains("host_tools_describe"));
-    assert!(hint.contains("host_tools_call"));
+    assert!(hint.contains("tools_describe"));
+    assert!(hint.contains("tools_call"));
     let call_content = tool_message_content(&requests[2], "call-1");
     assert!(call_content.contains("ok:\"huge.tool\""), "{call_content}");
     assert_eq!(host_calls.load(Ordering::SeqCst), 1);

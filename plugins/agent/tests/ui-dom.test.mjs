@@ -3526,7 +3526,7 @@ await runCheck(
       node.textContent.includes('编程模式'),
     );
     body.dataset.codingpreset = String(
-      codingCard?.textContent.includes('常驻宿主工具 2 个') &&
+      codingCard?.textContent.includes('顶层宿主工具 2 个') &&
         !codingCard.querySelector('button[title="编辑预设"]'),
     );
     const card = [...document.querySelectorAll('.agent-settings-card')].find((node) =>
@@ -3540,16 +3540,16 @@ await runCheck(
       );
       return field?.querySelector('input');
     };
-    const groups = fieldInput('宿主工具组');
+    const groups = fieldInput('工具组');
     const allowed = fieldInput('宿主工具白名单');
-    const resident = fieldInput('常驻宿主工具');
+    const resident = fieldInput('顶层宿主工具');
     const labels = [...document.querySelectorAll('.agent-settings-field .agent-settings-label')].map(
       (node) => node.textContent,
     );
     body.dataset.presetfields = String(
-      labels.includes('宿主工具组') &&
+      labels.includes('工具组') &&
         labels.includes('宿主工具白名单') &&
-        labels.includes('常驻宿主工具') &&
+        labels.includes('顶层宿主工具') &&
         groups?.value === 'host_read' &&
         allowed?.value === '（空）' &&
         resident?.value === 'deck_context',
@@ -3676,7 +3676,7 @@ await runCheck(
     mcpList: {
       ok: true,
       servers: [],
-      core_servers: [{ name: 'local', transport: 'stdio', reserved: true }],
+      core_servers: [{ name: 'local', transport: 'stdio' }],
       projects: ['proj-a'],
       host_tools: true,
     },
@@ -3688,16 +3688,14 @@ await runCheck(
     const nav = [...document.querySelectorAll('.agent-settings-nav-item')];
     nav.find((node) => node.textContent.includes('MCP 管理'))?.click();
     await new Promise((r) => setTimeout(r, 180));
-    const text = document.body.textContent ?? '';
+    const cardText = [...document.querySelectorAll('.agent-settings-card')]
+      .map((node) => node.textContent ?? '')
+      .join(' ');
     body.dataset.mcphost = String(
-      text.includes('local（宿主工具桥接，已启用）') &&
-        text.includes('host_tools_search') &&
-        text.includes('host_tools_describe') &&
-        text.includes('host_tools_call') &&
-        text.includes('host_tool_loading') &&
-        text.includes('auto:N%') &&
-        text.includes('*.start') &&
-        text.includes('mcp.call'),
+      cardText.includes('local') &&
+        cardText.includes('stdio') &&
+        !cardText.includes('宿主工具桥接') &&
+        !cardText.includes('宿主桥接保留'),
     );
   }, 1200);`,
   { mcphost: 'true' },
