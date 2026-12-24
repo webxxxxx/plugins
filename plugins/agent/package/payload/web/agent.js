@@ -7228,7 +7228,7 @@ function renderMcpTab(dom) {
       info.className = 'agent-settings-card-info';
       const head = document.createElement('div');
       head.className = 'agent-settings-card-title';
-      head.textContent = `${server.name}${server.reserved ? '（保留）' : ''}`;
+      head.textContent = server.name;
       const meta = document.createElement('div');
       meta.className = 'agent-settings-card-meta';
       meta.textContent = server.error
