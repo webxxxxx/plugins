@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.121",
+      "date": "2026-12-25",
+      "changes": [
+        "补齐全部 7 个发布平台：新增 aarch64-unknown-linux-musl、armv7-unknown-linux-musleabihf、aarch64-apple-darwin、x86_64-apple-darwin，与既有 Windows x86_64、Linux x86_64（glibc/musl）一起构建发布。"
+      ]
+    },
+    {
       "version": "0.41.119",
       "date": "2026-12-25",
       "changes": [
