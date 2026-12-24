@@ -34,9 +34,6 @@
     "type": "web",
     "entry": "index.html"
   },
-  "uiPacks": [
-    "payload/web/agent-test/agent-ui-pack/manifest.json"
-  ],
   "capabilities": [
     {
       "name": "status",

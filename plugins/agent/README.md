@@ -1,5 +1,4 @@
 # agent
-> 当前首页入口为旧版手写页面（`payload/web/index.html`）；新的 WebXUI AOT 页面作为独立测试页保留在 `payload/web/agent-test/`，功能与测试状态见 `plugins/agent/webxui/README.md`。扩展桥实现位于 `plugins/agent/webxui/client/extensions/`。
 
 
 `agent` 是编程 agent 的 SPK 插件壳：把 `plugins/agent/core` 的 `agent-core` 库接到 svcd 宿主上，并提供参考 DSH 的原生网页工作台。它补齐了“插件壳 + 前端 + 会话闭环”，而不是另起一套运行时。
@@ -25,15 +24,15 @@
 - 移动端布局（≤760px）：左侧工作区/会话栏默认隐藏，左上角固定展开图标；点击后全屏只显示工作区（隐藏聊天区），再次点击恢复聊天区；聊天区底部输入框默认收起，只显示“开始输入”按钮，点击后展开输入区并聚焦输入框，展开后用户滚动聊天区会自动收起输入框并保留草稿；顶栏只保留“子会话”与“更多”竖向三点菜单（后台任务/压缩上下文/刷新），标题单行省略；设置页 tabs 移到顶部横向滚动、内容纵向滚动且弹框占满可用视口；“回到底部”为消息区右下角圆形箭头图标；子会话/后台任务弹窗移动端居中显示；切换/新建会话自动收起侧栏，使用 100dvh 与安全区适配。
 - 对话右侧历史导航条：固定间距刻度、当前轮次高亮、悬停/聚焦预览（用户输入 1 行 + 回复 3 行）、点击滚动跳转；跳转按真实 DOM 位置对齐并连续校正虚拟列表测量后的偏移，精准停在用户输入消息开头（滚动容器顶部 16px 内边距处）；默认显示最近 20 轮，点击最开头刻度时异步加载更早 10 轮并前置，可连续分页；窄屏隐藏。
 - 显式技能命令（`/ask-matt`、`/skill:name`）会把原始命令保留为用户消息；技能正文以隐藏上下文（DSH 风格 `<skill_content>`）注入模型，并在界面显示为可折叠的“已注入技能”上下文行，不会冒充用户输入。
-- 当前会话页正文由 WebXUI Conversation Kit 渲染标题、段落、粗斜体、行内代码、围栏代码块、列表、引用、链接与图片，所有文本转义、URL 白名单，支持流式刷新；公式、Mermaid 与 question 由扩展桥接入。
-- 文件预览：WebXUI 会话页通过文件预览对话框查看图片/文本、下载并定位文件；附件入口来自消息轮次映射，待发送图片在输入区本地缩略图预览。
+- 当前会话页正文渲染标题、段落、粗斜体、行内代码、围栏代码块、列表、引用、链接与图片，所有文本转义、URL 白名单，支持流式刷新；公式、Mermaid 与 question 由扩展桥接入。
+- 文件预览：会话页通过文件预览对话框查看图片/文本、下载并定位文件；附件入口来自消息轮次映射，待发送图片在输入区本地缩略图预览。
 - 扩展运行时与设置页：Agent 内置 `payload/web/agent-extensions.json` 声明内置扩展，宿主的插件目录索引提供外部 SPK 扩展声明；Rust `ExtensionCatalog` 缓存声明，`ExtensionRegistry` 结合类型注册表与 `data/extensions.json` 的启用状态计算 active/disabled/plugin-disabled/missing/incompatible，并只从 active 扩展收集结构化 `model.syntax` 注入模型系统提示（固定格式参考区段，未知 model 字段判为不兼容，外部扩展不能注入任意系统提示）。设置页新增“扩展”列表：显示来源、版本、类型、权限、状态与不可用原因，提供启用开关与“打开来源插件”入口；来源插件配置仍在自己的页面里，模型/MCP/预设/项目仍是 Agent 核心设置。新增扩展类型只需新增类型模块并注册，内置与外部扩展走同一协议（`protocol: 1`，`id` 为 `<pluginId>/<extensionId>`）。
 - 会话标题：`session_new` 支持可选 `title`（Deck 任务列表/详情新建会话直接传任务标题，不走 AI）；普通新建会话在首条用户消息后异步调用独立标题请求生成简短标题，经 `session_title` 事件更新并持久化，失败保留默认截断标题；已有标题或用户手动重命名后不会被覆盖，标题请求不进入主会话上下文。
 - 扩展资源懒加载：内容/交互扩展入口只在扩展状态为 active 时由运行时动态导入；Mermaid 的 `mermaid.min.js`、公式的 KaTeX JS/CSS/字体以及查看器模块都只在对应扩展启用且实际命中渲染内容后才请求，扩展停用时不加载相关入口与 vendor 资源。
-- 内容/交互扩展运行时：`webxui/client/extensions/` 下的 `bridge.mjs`、`extension-runtime.mjs`、`content-runtime.mjs`、`interactions.mjs` 与 `interaction-store.mjs` 接入 WebXUI App；按 active 状态动态加载 content / interactive 入口，支持 text / fence / math 增强挂载（外部 turn 增强另见 #113），内置 Mermaid、公式、question 与产出文件扩展（产出文件由原生 UI 按扩展 active 状态显示）；外部插件扩展先经宿主 `ui-token` 解析到来源插件 web 根；停用/替换时卸载清理并回退代码块/原文，主题变化重渲染。
-- 通用面板扩展宿主：`panel` 扩展按 `placement`（`topbar` / `sidebar` / `drawer` / `composer`，缺省 `topbar`）在 WebXUI 会话页对应入口出现在头部、侧栏或扩展入口条；首次打开时通过宿主 `POST /api/v1/plugins/<id>/ui-token` 获取来源插件 UI token 并经 `ExtensionPanelHost` 在右侧抽屉 iframe 加载，`panel-bridge.mjs` 负责协议 v1 的消息校验、令牌/入口校验与消息构造；iframe 只收到 `init` / `theme` / `context`，面板命令 `insertPrompt` / `newSession` / `openFile` / `revealPath` / `notify` / `close` 映射到 controller intent，关闭抽屉或 token 临期自动清理；抽屉具备焦点陷阱/Esc 关闭与恢复焦点。旧版输入框上方 pin/摘要胶囊交互未迁移，跟踪 [#113](https://github.com/webxxxxx/plugins/issues/113)。
-- question 题目展示：题号按用户轮连续编号（后端随 state / session_view / turn_done 返回 question_ordinals），选项带字母编号；WebXUI 扩展桥在助手消息原位置渲染单选/多选控件，待选写入 interaction store，已答状态按用户消息 metadata 的 `interaction_responses` 重放并锁定；无文字时可提交选择，下一轮只携带选择结果。
-- 通用交互协议（`interactions`）：Rust 侧 `InteractionKind` 可注册（当前内置 `question`），`chat` 的 `interaction_responses` 只含 `kind`、`interactionId`、`sourceMessageIndex` 与 `selected` option id；后端校验来源 assistant 消息、题目、选项、重复/越界与已提交过期，并持久化到用户消息 metadata。前端 `interactions.mjs` 管理扩展 kind 与渲染，`interaction-store.mjs` 按会话恢复待选、按消息 metadata 重建已答状态；WebXUI controller 在发送时收集 responses 并在成功后锁定选择。
+- 内容/交互扩展运行时：前端扩展桥按 active 状态动态加载 content / interactive 入口，支持 text / fence / math 增强挂载（外部 turn 增强另见 #113），内置 Mermaid、公式、question 与产出文件扩展（产出文件由原生 UI 按扩展 active 状态显示）；外部插件扩展先经宿主 `ui-token` 解析到来源插件 web 根；停用/替换时卸载清理并回退代码块/原文，主题变化重渲染。
+- 通用面板扩展宿主：`panel` 扩展按 `placement`（`topbar` / `sidebar` / `drawer` / `composer`，缺省 `topbar`）在 会话页对应入口出现在头部、侧栏或扩展入口条；首次打开时通过宿主 `POST /api/v1/plugins/<id>/ui-token` 获取来源插件 UI token 并在右侧抽屉 iframe 加载，面板桥负责协议 v1 的消息校验、令牌/入口校验与消息构造；iframe 只收到 `init` / `theme` / `context`，面板命令 `insertPrompt` / `newSession` / `openFile` / `revealPath` / `notify` / `close` 映射到前端动作，关闭抽屉或 token 临期自动清理；抽屉具备焦点陷阱/Esc 关闭与恢复焦点。旧版输入框上方 pin/摘要胶囊交互未迁移，跟踪 [#113](https://github.com/webxxxxx/plugins/issues/113)。
+- question 题目展示：题号按用户轮连续编号（后端随 state / session_view / turn_done 返回 question_ordinals），选项带字母编号；扩展桥在助手消息原位置渲染单选/多选控件，待选写入 interaction store，已答状态按用户消息 metadata 的 `interaction_responses` 重放并锁定；无文字时可提交选择，下一轮只携带选择结果。
+- 通用交互协议（`interactions`）：Rust 侧 `InteractionKind` 可注册（当前内置 `question`），`chat` 的 `interaction_responses` 只含 `kind`、`interactionId`、`sourceMessageIndex` 与 `selected` option id；后端校验来源 assistant 消息、题目、选项、重复/越界与已提交过期，并持久化到用户消息 metadata。前端交互运行时管理扩展 kind 与渲染，按会话恢复待选、按消息 metadata 重建已答状态，并在发送时收集 responses、成功后锁定选择。
 - 运行中插话（Steering）：长耗时回合运行期间发送的消息先进入待发送队列；每条队列消息带“插话”图标（闪电），点击后该条消息移出队列、立即乐观显示在聊天区并通过 `chat(steer=true)` 加入当前回合 steering 队列，在下一个模型步骤前作为 user 消息持久化并交给模型（无需等待回合完成）；模型无工具调用准备收尾时也会先处理待处理插话。带附件的队列消息禁用插话并提示暂不支持；无运行中回合时点击插话按普通发送处理。
 - 操作图标：工具栏、会话行、项目、审批、代码复制、文件操作、标签关闭等操作均使用内联 SVG 图标并带 title/aria-label 提示。
 - 聊天引用与消息信息：选中聊天文本弹出“引用文本”浮动按钮，点击把选区以 Markdown 引用格式插入输入框；用户消息气泡下方只显示发送时间与复制图标（不再提供单条消息编辑/重发/回退按钮）；只读子会话/文件页不显示引用操作。
@@ -71,7 +70,7 @@
 - thinking 模式推理内容：assistant 消息的 `reasoning_content`（包括空字符串）会翻译进 `Message.reasoning`、JSONL 持久化和模型请求，下一轮及 `/compact` 摘要请求原样回传；旧 transcript 缺失该字段时在收到 DeepSeek thinking 模式特定 400 后自动补空字符串重试一次。`/retry` 原地重试上一回合失败/中断的模型步骤：不新增 user 消息、不重复用户气泡，前端清掉错误并刷新当前回合；同一过程组内的思考/工具会继续追加，不再凭空拆成两条“思考过程”。
 - 隐藏系统上下文：Core 在模型请求前注入系统提示、运行时上下文（工作区路径、访问模式、预设/审批/Web 工具与工具组/常驻宿主工具信息）和工作区规则（`AGENTS.md` / `GLAD.md`）；内置提示包含工具/审批/模式约束，可用技能目录统一由 `Skill` 工具描述提供（只列模型可调用技能，仅允许用户手动调用的技能不进入模型上下文）；这些消息不写入会话 JSONL，也不显示为聊天记录，压缩/恢复后保持稳定且不重复。
 - 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。会话索引按会话拆成 `session-index/<session_id>.json` 单文件，启动不扫描、不加载、不清理索引；新建/分叉/回合结束/回退时同步写入对应会话索引，删除会话/项目时同步删除对应文件；真正访问缺失索引时才按需重建，外部删除留下的残留文件由当前会话目录在查询时过滤。搜索文本按 64KiB、首条 prompt 与单条子代理 prompt 按 16KiB、子代理 prompt 总量按 64KiB 截断。
-- 首页入口（`ui.entry`）为 `payload/web/index.html`（旧版手写工作台）。新的 WebXUI AOT 页面构建在 `package/payload/web/agent-test/`，通过 `pluginUI` → `#154 CapabilityTransport` 调 agent 能力；控制器在 `plugins/agent/webxui/client/chat-controller.mjs`，构建脚本为 `plugins/agent/webxui/build.mjs`。
+- 首页入口（`ui.entry`）为 `payload/web/index.html`（旧版手写工作台）。
 
 ## 能力
 
@@ -207,7 +206,7 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/call \
 
 ## 本地验证
 
-插件单测：`cargo test --bin agent`（配置解析/路径、事件 JSON 映射、会话列表/切换/重命名/归档/重启恢复、显式技能隐藏正文注入、轮次摘要与 20/10 分页、扩展清单/状态机/启用持久化/模型语法预算、交互响应校验/过期/fork/rewind/裁剪，以及用本地 OpenAI SSE mock 跑通 `state` → `chat` → `write_file` 工具 → 完整 transcript 的闭环）；内容扩展运行时测试：`node tests/content.test.mjs`；扩展桥加载/卸载测试：`node tests/extensions-bridge.test.mjs`；payload 预算与内置适配器裁剪测试：`node tests/agent-payload.test.mjs`；扩展客户端/上下文测试：`node tests/extensions.test.mjs`；交互状态持久化测试：`node tests/interaction-store.test.mjs`；面板消息桥纯协议测试：`node tests/panel-bridge.test.mjs`；controller 回归：`node tests/webxui-app-controller.test.mjs`。
+插件单测：`cargo test --bin agent`（配置解析/路径、事件 JSON 映射、会话列表/切换/重命名/归档/重启恢复、显式技能隐藏正文注入、轮次摘要与 20/10 分页、扩展清单/状态机/启用持久化/模型语法预算、交互响应校验/过期/fork/rewind/裁剪，以及用本地 OpenAI SSE mock 跑通 `state` → `chat` → `write_file` 工具 → 完整 transcript 的闭环）；前端 UI 回归测试：`node tests/ui-dom.test.mjs`。
 
 端到端闭环可在仓库外准备一个本地 OpenAI SSE mock，在 `openai` core 配置 provider 与默认模型、设置 `auto_approve` 后调用：`agent.chat` 启动回合 → `agent.state` 读取完整消息 → 检查工作区文件；`auto_approve=false` 时在 SSE `approval_request` 之后调用 `agent.approve`。当前实现用该方式在本机 svcd 上验证过纯文本回合、工具写入回合与人工审批回合。
 
