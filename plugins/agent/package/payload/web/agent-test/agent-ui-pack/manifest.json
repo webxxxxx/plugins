@@ -149,14 +149,25 @@
           "childTabs": {
             "type": "json"
           },
+          "fileTabs": {
+            "type": "json"
+          },
           "activeTab": {
+            "type": "string"
+          },
+          "activeFile": {
+            "type": "string"
+          },
+          "mainTitle": {
             "type": "string"
           }
         },
         "events": [
           "subagentOpen",
           "subagentClose",
-          "tabSelect"
+          "tabSelect",
+          "fileTabSelect",
+          "fileTabClose"
         ],
         "platforms": [
           "web"
@@ -187,6 +198,9 @@
         "props": {
           "preview": {
             "type": "json"
+          },
+          "inline": {
+            "type": "boolean"
           }
         },
         "events": [

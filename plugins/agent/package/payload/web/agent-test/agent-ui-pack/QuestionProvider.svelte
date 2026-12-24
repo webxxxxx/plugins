@@ -55,15 +55,6 @@
     actions.change?.({ interactionId: view.id, selected: [...next] });
   }
 
-  function submit(): void {
-    if (disabled || submitting || current.length === 0) return;
-    actions.submit?.({ interactionId: view.id, selected: [...current] });
-  }
-
-  function cancel(): void {
-    if (disabled) return;
-    actions.cancel?.({ interactionId: view.id, selected: [...current] });
-  }
 </script>
 
 <section class="agent-question-provider" data-interaction-id={view.id}>
@@ -82,9 +73,5 @@
         <span>{option.label}</span>
       </label>
     {/each}
-  </div>
-  <div class="agent-question-actions">
-    <button type="button" data-interaction-submit disabled={disabled || submitting || current.length === 0} onclick={submit}>提交</button>
-    <button type="button" data-interaction-cancel disabled={disabled} onclick={cancel}>取消</button>
   </div>
 </section>

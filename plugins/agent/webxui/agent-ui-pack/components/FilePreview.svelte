@@ -1,9 +1,11 @@
 <script lang="ts">
   let {
     preview = null,
+    inline = false,
     actions = {},
   }: {
     preview?: Record<string, unknown> | null;
+    inline?: boolean;
     actions?: {
       filePreviewClose?: (payload?: Record<string, unknown>) => void;
       fileDownload?: (payload?: Record<string, unknown>) => void;
@@ -22,7 +24,7 @@
   const text = $derived(preview === null ? "" : String(preview.text ?? ""));
   const revealSupported = $derived(preview === null ? false : preview.revealSupported !== false);
   const canPreviewText = $derived(text !== "" || kind === "text");
-  const dialogOpen = $derived(preview !== null);
+  const dialogOpen = $derived(preview !== null && !inline);
 
   function dialogFocusable(): HTMLElement[] {
     return dialogElement === undefined
@@ -100,14 +102,17 @@
 {#if preview !== null}
   <div
     class="agent-file-overlay"
-    role="dialog"
-    aria-modal="true"
-    aria-label="文件预览"
-    tabindex="-1"
+    class:is-inline={inline}
+    role={inline ? undefined : "dialog"}
+    aria-modal={inline ? undefined : "true"}
+    aria-label={inline ? undefined : "文件预览"}
+    tabindex={inline ? undefined : -1}
     bind:this={dialogElement}
-    onclick={(event) => {
-      if (event.target === event.currentTarget) actions.filePreviewClose?.({});
-    }}
+    onclick={inline
+      ? undefined
+      : (event) => {
+          if (event.target === event.currentTarget) actions.filePreviewClose?.({});
+        }}
   >
     <figure class="agent-file-figure">
       {#if url !== ""}
@@ -134,11 +139,13 @@
               onclick={() => actions.fileReveal?.({})}
             >打开所在文件夹</button>
           {/if}
-          <button
-            type="button"
-            aria-label="关闭文件预览"
-            onclick={() => actions.filePreviewClose?.({})}
-          >关闭</button>
+          {#if !inline}
+            <button
+              type="button"
+              aria-label="关闭文件预览"
+              onclick={() => actions.filePreviewClose?.({})}
+            >关闭</button>
+          {/if}
         </span>
       </figcaption>
     </figure>
@@ -154,4 +161,11 @@
   .agent-file-figure figcaption { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: #f8fafc; font-size: var(--wx-font-size-sm, 13px); }
   .agent-file-actions { display: flex; gap: 6px; }
   .agent-file-actions button { border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .agent-file-overlay.is-inline { position: static; inset: auto; z-index: auto; display: flex; flex: 1 1 auto; align-items: stretch; justify-content: flex-start; width: 100%; min-height: 0; padding: 0; background: transparent; }
+  .agent-file-overlay.is-inline .agent-file-figure { flex-direction: column-reverse; width: 100%; max-width: none; height: 100%; max-height: none; min-height: 0; gap: 0; border: 1px solid #e5e7eb; border-radius: 10px; background: #ffffff; }
+  .agent-file-overlay.is-inline .agent-file-figure > img, .agent-file-overlay.is-inline .agent-file-figure > pre, .agent-file-overlay.is-inline .agent-file-figure > p { flex: 1 1 auto; min-height: 0; max-width: none; max-height: none; width: 100%; box-sizing: border-box; margin: 0; overflow: auto; }
+  .agent-file-overlay.is-inline .agent-file-figure > pre { padding: 14px 16px; border-radius: 0; background: #f8fafc; color: #1f2937; white-space: pre-wrap; word-break: break-word; }
+  .agent-file-overlay.is-inline .agent-file-figure > img { object-fit: contain; background: #ffffff; }
+  .agent-file-overlay.is-inline .agent-file-figure figcaption { flex: none; padding: 10px 14px; border-bottom: 1px solid #e5e7eb; color: #1f2937; }
+  .agent-file-overlay.is-inline .agent-file-actions button { border: 1px solid #d9dfe8; background: #ffffff; color: #374151; }
 </style>

@@ -29,6 +29,8 @@
     "notice": "",
     "activeTab": "main",
     "childTabs": [],
+    "fileTabs": [],
+    "fileActiveKey": "",
     "subagentChildren": [],
     "subagentPending": [],
     "toolbarMenu": null,
@@ -97,6 +99,7 @@
       "children": [
         "header",
         "tabs",
+        "filePreview",
         "drawerPanels",
         "background",
         "transcript",
@@ -107,7 +110,6 @@
         "composer",
         "context",
         "settings",
-        "filePreview",
         "download",
         "panelHost",
         "mobileComposer"
@@ -147,8 +149,17 @@
       "childTabs": {
         "path": "/childTabs"
       },
+      "fileTabs": {
+        "path": "/fileTabs"
+      },
       "activeTab": {
         "path": "/activeTab"
+      },
+      "activeFile": {
+        "path": "/fileActiveKey"
+      },
+      "mainTitle": {
+        "path": "/sessionTitle"
       }
     },
     {
@@ -311,7 +322,8 @@
       "component": "AgentFilePreview",
       "preview": {
         "path": "/filePreview"
-      }
+      },
+      "inline": true
     },
     {
       "id": "download",

@@ -152,6 +152,8 @@ export async function createChatController(context) {
     write("/suggestions", latestSuggestionCall(rawMessages));
     write("/queuedPrompts", queueController.displayList());
     write("/filePreview", fileController.snapshot());
+    write("/fileTabs", fileController.tabs());
+    write("/fileActiveKey", fileController.activeFileKey());
     write("/usage", usage);
     write("/turnStats", turnStats);
     write("/contextTokens", contextTokens);
@@ -223,6 +225,7 @@ export async function createChatController(context) {
     loadingOlder = false;
     stopRequested = false;
     queueController.reset();
+    fileController.reset();
     historyHasMore = false;
     historyLoading = false;
     rawMessages = [];
@@ -1024,6 +1027,7 @@ export async function createChatController(context) {
           ? childTabs.map((tab) => (tab.id === id ? { ...tab, title } : tab))
           : [...childTabs, { id, title }];
         activeTab = id;
+        fileController.deactivate();
         publish();
         return { accepted: true };
       }
@@ -1041,6 +1045,7 @@ export async function createChatController(context) {
       if (intent === "tabSelect") {
         const tab = textOf(payload?.tab);
         if (tab === "main") {
+          fileController.deactivate();
           activeTab = "main";
           applyInteractionMessages(
             sessionId,
@@ -1072,6 +1077,7 @@ export async function createChatController(context) {
           data?.question_ordinals ?? null,
         );
         activeTab = tab;
+        fileController.deactivate();
         publish();
         return { accepted: true };
       }

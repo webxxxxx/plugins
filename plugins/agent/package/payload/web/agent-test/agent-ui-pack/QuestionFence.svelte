@@ -106,23 +106,6 @@
     }
   }
 
-  function submit(): void {
-    if (answered || store === null) return;
-    window.dispatchEvent(
-      new CustomEvent("a2ui-action", {
-        detail: {
-          name: "submit",
-          context: { interactionId },
-          source: { sourceComponentId: "questionInline" },
-        },
-      }),
-    );
-  }
-
-  function cancel(): void {
-    if (answered || store === null) return;
-    store.clearSelection(query);
-  }
 </script>
 
 {#if parsed !== null && valid}
@@ -132,7 +115,7 @@
       {selection}
       disabled={answered || streaming}
       submitting={false}
-      actions={{ change: (context) => syncSelection(context?.["selected"]), submit, cancel }}
+      actions={{ change: (context) => syncSelection(context?.["selected"]) }}
     />
   </div>
 {:else if !streaming && code.trim() !== ""}

@@ -136,6 +136,20 @@
 .agent-panel-composer-close:hover { background: #f2f6ff; color: #1d4ed8; }
 .agent-panel-summary-frame { display: none !important; }
 
+/* 文件在标签页中打开时，只保留头部、标签栏和文件内容。 */
+#app .wx-column[data-a2ui-id="main"]:has(.agent-file-overlay.is-inline) > [data-a2ui-id="transcript"],
+#app .wx-column[data-a2ui-id="main"]:has(.agent-file-overlay.is-inline) > .agent-approvals,
+#app .wx-column[data-a2ui-id="main"]:has(.agent-file-overlay.is-inline) > .agent-suggestions,
+#app .wx-column[data-a2ui-id="main"]:has(.agent-file-overlay.is-inline) > .agent-panel-summary-host,
+#app .wx-column[data-a2ui-id="main"]:has(.agent-file-overlay.is-inline) > [data-a2ui-id="composer"],
+#app .wx-column[data-a2ui-id="main"]:has(.agent-file-overlay.is-inline) > .agent-context-usage,
+#app .wx-column[data-a2ui-id="main"]:has(.agent-file-overlay.is-inline) > .agent-mobile-composer-bar,
+#app .wx-column[data-a2ui-id="main"]:has(.agent-file-overlay.is-inline) > .agent-queue,
+#app .wx-column[data-a2ui-id="main"]:has(.agent-file-overlay.is-inline) > .agent-tasks,
+#app .wx-column[data-a2ui-id="main"]:has(.agent-file-overlay.is-inline) > .agent-panel-bar {
+  display: none !important;
+}
+
 @media (max-width: 760px) {
   .agent-settings-overlay { padding: 8px !important; align-items: stretch !important; justify-content: stretch !important; }
   .agent-settings-dialog { width: 100% !important; height: 100% !important; max-height: none !important; border-radius: 12px !important; }

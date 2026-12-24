@@ -5,17 +5,25 @@
     subagentChildren = [],
     subagentPending = [],
     childTabs = [],
+    fileTabs = [],
     activeTab = "main",
+    activeFile = "",
+    mainTitle = "主会话",
     actions = {},
   }: {
     subagentChildren?: readonly Item[];
     subagentPending?: readonly Item[];
     childTabs?: readonly Item[];
+    fileTabs?: readonly Item[];
     activeTab?: string;
+    activeFile?: string;
+    mainTitle?: string;
     actions?: {
       subagentOpen?: (payload: Record<string, unknown>) => void;
       subagentClose?: (payload: Record<string, unknown>) => void;
       tabSelect?: (payload: Record<string, unknown>) => void;
+      fileTabSelect?: (payload: Record<string, unknown>) => void;
+      fileTabClose?: (payload: Record<string, unknown>) => void;
     };
   } = $props();
   let menuOpen = $state(false);
@@ -33,19 +41,19 @@
   }
 </script>
 
-{#if childTabs.length > 0 || subagentCount > 0}
+{#if childTabs.length > 0 || fileTabs.length > 0 || subagentCount > 0}
 <div class="agent-tabs">
   <div class="agent-tabs-bar">
-    {#if childTabs.length > 0}
+    {#if childTabs.length > 0 || fileTabs.length > 0}
       <div class="agent-tab-list" role="tablist" aria-label="会话标签">
         <button
           type="button"
           role="tab"
           aria-label="主会话"
-          aria-selected={activeTab === "main"}
-          class:is-active={activeTab === "main"}
+          aria-selected={activeFile === "" && activeTab === "main"}
+          class:is-active={activeFile === "" && activeTab === "main"}
           onclick={() => actions.tabSelect?.({ tab: "main" })}
-        >主会话</button>
+        >{mainTitle === "" ? "主会话" : mainTitle}</button>
         {#each childTabs as tab (String(tab.id ?? ""))}
           {@const id = String(tab.id ?? "")}
           {@const title = String(tab.title ?? id)}
@@ -54,8 +62,8 @@
               type="button"
               role="tab"
               aria-label={title}
-              aria-selected={activeTab === id}
-              class:is-active={activeTab === id}
+              aria-selected={activeFile === "" && activeTab === id}
+              class:is-active={activeFile === "" && activeTab === id}
               onclick={() => actions.tabSelect?.({ tab: id })}
             >↳ {title}</button>
             <button
@@ -63,6 +71,26 @@
               class="agent-tab-close"
               aria-label={`关闭子会话标签 ${title}`}
               onclick={() => actions.subagentClose?.({ id })}
+            >×</button>
+          </span>
+        {/each}
+        {#each fileTabs as tab (String(tab.key ?? ""))}
+          {@const key = String(tab.key ?? "")}
+          {@const title = String(tab.title ?? tab.name ?? key)}
+          <span class="agent-tab-holder">
+            <button
+              type="button"
+              role="tab"
+              aria-label={title}
+              aria-selected={activeFile === key}
+              class:is-active={activeFile === key}
+              onclick={() => actions.fileTabSelect?.({ key })}
+            >{title}</button>
+            <button
+              type="button"
+              class="agent-tab-close"
+              aria-label={`关闭文件标签 ${title}`}
+              onclick={() => actions.fileTabClose?.({ key })}
             >×</button>
           </span>
         {/each}

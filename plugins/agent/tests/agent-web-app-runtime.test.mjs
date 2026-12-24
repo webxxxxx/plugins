@@ -40,6 +40,18 @@ const initialState = {
     { role: 'assistant', content: '旧回答' },
     {
       role: 'assistant',
+      content: '',
+      tool_calls: [
+        {
+          id: 'call-write',
+          name: 'write_file',
+          arguments: JSON.stringify({ path: 'C:/work/proj/notes.txt', content: 'hello' }),
+        },
+      ],
+    },
+    { role: 'tool', tool_call_id: 'call-write', content: '{"ok":true}' },
+    {
+      role: 'assistant',
       content:
         '请选择\n```question\n{"id":"deploy","title":"选择部署方式","options":[{"id":"docker","label":"Docker"},{"id":"native","label":"Native"}]}\n```',
     },
@@ -144,9 +156,19 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
                 }
               : name === 'projects_list'
                 ? { ok: true, projects: [{ name: 'alpha', path: 'C:/work/alpha' }] }
-                : name === 'preferences_get'
-                  ? { suggestionsEnabled: true }
-                  : null;
+                : name === 'file_preview'
+                  ? {
+                      name: 'notes.txt',
+                      path: 'C:/work/proj/notes.txt',
+                      mime: 'text/plain',
+                      kind: 'text',
+                      size: 5,
+                      text: 'hello',
+                      reveal_supported: true,
+                    }
+                  : name === 'preferences_get'
+                    ? { suggestionsEnabled: true }
+                    : null;
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -277,8 +299,19 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('.agent-settings-overlay'));
     await page.waitForSelector('[data-interaction-id="deploy"]');
+    assert.equal(
+      await page.locator('.agent-question-provider button').count(),
+      0,
+      'question 只应展示选项，不展示提交/取消按钮',
+    );
     await page.locator('input[value="docker"]').check();
-    await page.locator('[data-interaction-submit]').click();
+    await page.waitForFunction(() => {
+      const button = [...document.querySelectorAll('button')].find(
+        (item) => item.getAttribute('aria-label') === '发送消息',
+      );
+      return button !== undefined && !button.disabled;
+    });
+    await page.locator('button[aria-label="发送消息"]').click();
     await page.waitForTimeout(300);
     assert.ok(
       calls.some(
@@ -289,6 +322,24 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
       ),
       '提交选择后应携带 interaction_responses：' + JSON.stringify(calls),
     );
+    const notesFile = page.locator('.wx-message-file').filter({ hasText: 'notes.txt' }).first();
+    await notesFile.waitFor();
+    await notesFile.click();
+    await page.waitForSelector('.agent-file-overlay.is-inline');
+    assert.equal(await page.locator('[role="dialog"]').count(), 0, '文件应在标签页中打开，而非对话框');
+    assert.match(await page.locator('.agent-tabs').innerText(), /notes\.txt/);
+    assert.equal(
+      await page
+        .locator('[data-a2ui-id="transcript"]')
+        .evaluate((element) => getComputedStyle(element).display),
+      'none',
+      '文件标签页激活时应隐藏聊天内容',
+    );
+    await page.locator('.agent-tabs [role="tab"]').first().click();
+    await page.waitForFunction(
+      () => getComputedStyle(document.querySelector('[data-a2ui-id="transcript"]')).display !== 'none',
+    );
+    assert.equal(await page.locator('.agent-file-overlay.is-inline').count(), 0);
     const panelEntry = page.locator('.agent-panel-entries-composer .agent-panel-entry-composer');
     await panelEntry.waitFor();
     assert.match(await panelEntry.first().textContent(), /Deck 看板/);
