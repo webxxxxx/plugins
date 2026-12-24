@@ -23,4 +23,12 @@ assert.ok(process, '技能上下文应折叠进思考过程');
 assert.ok(process.process.steps.some((step) => step.label.includes('wayfinder')));
 assert.ok(process.process.steps.some((step) => String(step.output).includes('SECRET_SKILL_BODY')));
 assert.equal(process.process.summary.includes('加载技能'), true);
+const userIndex = view.findIndex((message) => message.role === 'user');
+assert.ok(userIndex >= 0);
+assert.ok(view.indexOf(process) > userIndex, '技能上下文应并入用户消息之后的思考过程');
+assert.equal(
+  view.some((message) => message.role === 'assistant' && message.content === '' && message.process !== undefined),
+  false,
+  '用户消息之前不应单独出现思考过程',
+);
 console.log('message-view skill folding test passed');

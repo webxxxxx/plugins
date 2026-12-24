@@ -218,8 +218,8 @@
   .agent-session-row:hover:not(.is-active) { box-shadow: inset 0 0 0 1px #d5dbe5; }
   .agent-session-row :where(button) { border: 0; background: transparent; cursor: pointer; color: inherit; border-radius: 6px; font: inherit; }
   .agent-session-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
-  .agent-session-dot { width: 6px; height: 6px; border-radius: 999px; background: transparent; flex: 0 0 auto; margin-right: 2px; }
-  .agent-session-waiting { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-right: 2px; flex: 0 0 auto; color: #4f8df7; }
+  .agent-session-dot { display: inline-flex; width: 14px; height: 14px; border-radius: 999px; background: transparent; flex: 0 0 auto; }
+  .agent-session-waiting { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: 0 0 auto; color: #4f8df7; }
   .agent-session-spinner { width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; border: 1.8px solid rgba(79, 141, 247, 0.22); border-top-color: #4f8df7; animation: agent-session-spin 0.8s linear infinite; }
   @media (prefers-reduced-motion: reduce) { .agent-session-spinner { animation: none; } }
   .agent-session-open { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; text-align: left; font-size: 13px; line-height: 1.45; color: #1f2937; }
@@ -229,7 +229,7 @@
   .agent-session-action { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 20px; width: 20px; height: 20px; padding: 2px; color: #64748b; }
   .agent-session-action:hover { background: #dbeafe; color: #1d4ed8; }
   .agent-session-action.is-on { color: #1d4ed8; }
-  .agent-session-meta { font-size: 11px; color: #8a909a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-session-meta { padding-left: 20px; font-size: 11px; color: #8a909a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .agent-session-title-input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; padding: 3px 6px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; font-size: 13px; }
   .agent-session-menu { position: fixed; z-index: 115; display: flex; flex-direction: column; gap: 2px; min-width: 150px; max-width: min(260px, calc(100vw - 16px)); padding: 6px; border: 1px solid #e1e6ee; border-radius: 10px; background: #ffffff; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08); }
   .agent-session-menu-item { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 8px; border-radius: 6px; color: #1f2937; font-size: 12px; text-align: left; white-space: nowrap; }

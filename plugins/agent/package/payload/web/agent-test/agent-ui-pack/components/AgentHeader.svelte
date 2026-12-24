@@ -125,7 +125,7 @@
 </header>
 
 <style>
-  .agent-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; padding: 8px 12px; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
+  .agent-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; box-sizing: border-box; height: 55px; padding: 8px 12px; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
   .agent-header-tools { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; margin-left: auto; }
   .agent-header-meta { font-size: var(--wx-font-size-sm, 13px); color: var(--wx-color-muted, #64748b); }
   .agent-header-workspace { font-size: var(--wx-font-size-xs, 12px); color: var(--wx-color-muted, #64748b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -281,6 +281,8 @@ body {
   z-index: 40;
   flex-wrap: nowrap;
   gap: 10px;
+  box-sizing: border-box;
+  height: 55px;
   min-height: 0;
   padding: 12px 24px 10px;
   border-bottom: 1px solid #e5e7eb;
@@ -521,6 +523,7 @@ body {
     gap: 0 !important;
   }
   #app .wx-column[data-a2ui-id="main"] > .agent-header {
+    height: 50px;
     padding: 9px 12px 8px 50px !important;
     gap: 6px !important;
     flex-wrap: nowrap;

@@ -32,6 +32,7 @@ export async function createChatController(context) {
   let streamingReasoning = "";
   let streamingText = "";
   let streamingTools = [];
+  let streamingStartedAt = 0;
   let streamSeq = 0;
   let refreshVersion = 0;
   let sessionId = "";
@@ -249,6 +250,7 @@ export async function createChatController(context) {
     streamingReasoning = "";
     streamingText = "";
     streamingTools = [];
+    streamingStartedAt = 0;
     childTabs = [];
     activeTab = "main";
     childMessages = {};
@@ -404,8 +406,19 @@ export async function createChatController(context) {
 
   function appendLocalMessage(role, content, status) {
     const id = `local-${role}-${++streamSeq}`;
-    messages = [...messages, { id, role, content, ...(status === undefined ? {} : { status }) }];
-    if (role === "assistant" && status === "streaming") {
+    const startsStreaming = role === "assistant" && status === "streaming";
+    if (startsStreaming) streamingStartedAt = Date.now();
+    messages = [
+      ...messages,
+      {
+        id,
+        role,
+        content,
+        ...(status === undefined ? {} : { status }),
+        ...(startsStreaming ? { startedAt: streamingStartedAt } : {}),
+      },
+    ];
+    if (startsStreaming) {
       streamingId = id;
       streamingReasoning = "";
       streamingText = "";
@@ -428,6 +441,7 @@ export async function createChatController(context) {
         content: streamingText,
         ...(streamingReasoning === "" ? {} : { reasoning: streamingReasoning }),
         ...(streamingTools.length === 0 ? {} : { toolCalls: streamingTools }),
+        ...(streamingStartedAt > 0 ? { startedAt: streamingStartedAt } : {}),
         ...(process === undefined ? {} : { process }),
       };
     });
@@ -445,6 +459,7 @@ export async function createChatController(context) {
     streamingReasoning = "";
     streamingText = "";
     streamingTools = [];
+    streamingStartedAt = 0;
     publish();
   }
 
@@ -459,6 +474,7 @@ export async function createChatController(context) {
     streamingReasoning = "";
     streamingText = "";
     streamingTools = [];
+    streamingStartedAt = 0;
   }
 
   async function executeLocalCommand(command, rawText) {
@@ -533,6 +549,7 @@ export async function createChatController(context) {
       streamingReasoning = "";
       streamingText = "";
       streamingTools = [];
+      streamingStartedAt = 0;
       await refresh();
       return;
     }
@@ -579,6 +596,7 @@ export async function createChatController(context) {
         streamingReasoning = "";
         streamingText = "";
         streamingTools = [];
+        streamingStartedAt = 0;
       }
       publish();
       return;
@@ -657,6 +675,7 @@ export async function createChatController(context) {
       streamingReasoning = "";
       streamingText = "";
       streamingTools = [];
+      streamingStartedAt = 0;
       publish();
       void refresh().catch(reportError);
       if (!stoppedByUser) queueController.scheduleDrain();

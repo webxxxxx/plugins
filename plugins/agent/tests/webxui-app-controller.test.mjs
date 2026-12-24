@@ -177,6 +177,8 @@ test("message.send：上传附件 + chat，流式 delta/tool/turn_done 更新 vi
   ]);
   assert.equal(streamingMessage.process?.title, "思考过程");
   assert.equal(streamingMessage.process?.reasoning, "先读文件");
+  assert.equal(typeof streamingMessage.startedAt, "number");
+  assert.ok(streamingMessage.startedAt > 0, "流式消息应带启动时间，供已用时间计时");
   assert.deepEqual(
     streamingMessage.process?.steps?.map((step) => step.label),
     ["读取文件 · a.txt"],

@@ -468,10 +468,15 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
       ),
       '提交选择后应携带 interaction_responses：' + JSON.stringify(calls),
     );
+    const headerHeight = () =>
+      page.locator('.agent-header').evaluate((element) => element.getBoundingClientRect().height);
+    const headerOnTitle = await headerHeight();
     const notesFile = page.locator('.wx-message-file').filter({ hasText: 'notes.txt' }).first();
     await notesFile.waitFor();
     await notesFile.click();
     await page.waitForSelector('.agent-file-overlay.is-inline');
+    const headerOnFile = await headerHeight();
+    assert.equal(headerOnFile, headerOnTitle, '文件标签激活时顶栏高度不应变化');
     assert.equal(await page.locator('[role="dialog"]').count(), 0, '文件应在标签页中打开，而非对话框');
     assert.match(await page.locator('.agent-tabs').innerText(), /notes\.txt/);
     assert.ok(await page.locator('.agent-header .agent-tabs').isVisible(), '标签栏应融合进顶栏');
@@ -527,6 +532,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
       () => getComputedStyle(document.querySelector('[data-a2ui-id="transcript"]')).display !== 'none',
     );
     assert.equal(await page.locator('.agent-file-overlay.is-inline').count(), 0);
+    assert.equal(await headerHeight(), headerOnFile, '切回会话标题标签时顶栏高度应保持一致');
     const readmeFile = page.locator('.wx-message-file').filter({ hasText: 'readme.md' }).first();
     await readmeFile.waitFor();
     await readmeFile.click();

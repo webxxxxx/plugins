@@ -349,7 +349,14 @@ export function toTranscriptMessages(
     const id = `${textOf(record.id) || `message-${base + index}`}`;
     const parts = messageParts(record, toolOutputs);
     if (role === "user") {
+      const carriedContexts = pending.contexts;
+      const contextIndex = pending.sourceIndex;
+      pending.contexts = [];
       pushProcessOnly();
+      if (carriedContexts.length > 0) {
+        pending.contexts = carriedContexts;
+        pending.sourceIndex = contextIndex;
+      }
       turn += 1;
       const attachments = transcriptAttachments(
         Array.isArray(userAttachments) ? userAttachments[turn - 1] : undefined,
