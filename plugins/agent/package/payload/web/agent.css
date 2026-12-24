@@ -95,10 +95,16 @@ button, textarea { font: inherit; }
   max-height: 220px;
   line-height: 1.55;
 }
-[data-agent-id="messages_scroll"]::-webkit-scrollbar,
-[data-agent-id="session_list"]::-webkit-scrollbar { width: 8px; }
-[data-agent-id="messages_scroll"]::-webkit-scrollbar-thumb,
-[data-agent-id="session_list"]::-webkit-scrollbar-thumb { background: #d6dae2; border-radius: 999px; }
+/* 全局滚动条：统一为细条、半透明滑块，去掉两端上下箭头 */
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.32); border-radius: 999px; }
+*::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.5); }
+*::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+*::-webkit-scrollbar-corner { background: transparent; }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: rgba(100, 116, 139, 0.32) transparent; }
+}
 
 .agent-empty { padding: 56px 0 24px; text-align: center; color: #8a909a; font-size: 14px; line-height: 1.6; }
 .agent-create-session { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 80px 0 24px; text-align: center; }
@@ -1976,7 +1982,11 @@ body.agent-mobile-sidebar-open .agent-mobile-more-menu { display: none !importan
 /* ===== 暗色主题：html[data-theme="dark"] 覆盖（由 gen-dark 逐规则生成 + 手工补充） ===== */
 html[data-theme="dark"] body { background: #111827; color: #e6e8ec; }
 html[data-theme="dark"] [data-agent-id="shell"] { background: #111827; }
-html[data-theme="dark"] [data-agent-id="messages_scroll"]::-webkit-scrollbar-thumb, html[data-theme="dark"] [data-agent-id="session_list"]::-webkit-scrollbar-thumb { background: #2b3648; }
+html[data-theme="dark"] *::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.32); }
+html[data-theme="dark"] *::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.5); }
+@supports not selector(::-webkit-scrollbar) {
+  html[data-theme="dark"] * { scrollbar-color: rgba(148, 163, 184, 0.32) transparent; }
+}
 html[data-theme="dark"] .agent-empty { color: #8994a6; }
 html[data-theme="dark"] .agent-user { background: #1a2740; border: 1px solid #2f4a7a; color: #e6e8ec; }
 html[data-theme="dark"] .agent-content { color: #e6e8ec; }

@@ -6889,3 +6889,64 @@ await runCheck(
   '1280,800',
 );
 console.log('ui-dom opened project response renders create session test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateBase }),
+  `setTimeout(() => {
+    const body = document.body;
+    const rules = [];
+    for (const sheet of document.styleSheets) {
+      let list;
+      try {
+        list = sheet.cssRules;
+      } catch {
+        continue;
+      }
+      for (const rule of list) {
+        if (rule.selectorText) rules.push(rule);
+      }
+    }
+    const bySelector = (selector, exact = true) =>
+      rules.filter((rule) =>
+        exact ? rule.selectorText === selector : rule.selectorText.includes(selector),
+      );
+    const bar = bySelector('::-webkit-scrollbar')[0];
+    const thumb = bySelector('::-webkit-scrollbar-thumb')[0];
+    const button = bySelector('::-webkit-scrollbar-button')[0];
+    const darkThumb = bySelector('html[data-theme="dark"] ::-webkit-scrollbar-thumb')[0];
+    const legacyWidth = rules.some(
+      (rule) => rule.selectorText.includes('messages_scroll') && rule.style.width === '8px',
+    );
+    const globalThumbSelectors = new Set([
+      '::-webkit-scrollbar-thumb',
+      '::-webkit-scrollbar-thumb:hover',
+      'html[data-theme="dark"] ::-webkit-scrollbar-thumb',
+      'html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover',
+    ]);
+    const perElementThumb = rules.some(
+      (rule) =>
+        rule.selectorText.includes('::-webkit-scrollbar-thumb') &&
+        !globalThumbSelectors.has(rule.selectorText),
+    );
+    const alpha = (value) => {
+      const match = /^rgba\\([^,]+,[^,]+,[^,]+,\\s*([\\d.]+)\\)$/.exec(value ?? '');
+      return match ? Number(match[1]) : 1;
+    };
+    const thumbAlpha = alpha(thumb?.style.backgroundColor);
+    const darkThumbAlpha = alpha(darkThumb?.style.backgroundColor);
+    body.dataset.globalscrollbar = String(
+      bar?.style.width === '6px' &&
+        bar?.style.height === '6px' &&
+        thumbAlpha > 0 &&
+        thumbAlpha < 1 &&
+        darkThumbAlpha > 0 &&
+        darkThumbAlpha < 1 &&
+        button?.style.display === 'none' &&
+        !legacyWidth &&
+        !perElementThumb,
+    );
+  }, 900);`,
+  { globalscrollbar: 'true' },
+);
+console.log('ui-dom global scrollbar style test passed');
