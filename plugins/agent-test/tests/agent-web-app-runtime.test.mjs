@@ -48,7 +48,15 @@ const initialState = {
   messages_total: 2,
   sessions: [{ id: 's1', title: '会话一' }],
   projects: [{ name: 'proj' }],
-  pending_approvals: [],
+  pending_approvals: [
+    {
+      tool_call_id: 'call-approval-1',
+      tool: 'exec',
+      permission: 'execute',
+      requires_write: true,
+      arguments: { command: 'echo approval' },
+    },
+  ],
 };
 
 test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
@@ -225,6 +233,19 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     });
     assert.equal(errors.length, 0, errors.join('\n'));
     assert.ok((await page.locator('textarea').count()) > 0, 'Composer 未渲染');
+    await page.waitForSelector('[data-approval-id="call-approval-1"]');
+    await page.getByRole('button', { name: '批准', exact: true }).click();
+    await page.waitForTimeout(300);
+    assert.ok(
+      calls.some(
+        (call) =>
+          call.name === 'approve' &&
+          call.input?.decision === 'approve' &&
+          call.input?.tool_call_id === 'call-approval-1',
+      ),
+      '审批按钮应发出 approve 请求：' + JSON.stringify(calls),
+    );
+    await page.waitForSelector('[data-approval-id="call-approval-1"]', { state: 'detached' });
     await page.waitForSelector('[data-interaction-id="deploy"]');
     await page.locator('input[value="docker"]').check();
     await page.locator('.wx-composer-send').click();

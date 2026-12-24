@@ -4,7 +4,7 @@
   "plugin": {
     "id": "agent-test",
     "name": "Agent Test",
-    "version": "0.1.1"
+    "version": "0.1.2"
   },
   "contract": {
     "a2ui": "v1.0",
@@ -180,6 +180,12 @@
               "approve",
               "deny"
             ]
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "remember": {
+            "type": "boolean"
           }
         },
         "required": [

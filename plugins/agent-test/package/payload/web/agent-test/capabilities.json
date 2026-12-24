@@ -50,6 +50,12 @@
             "approve",
             "deny"
           ]
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "remember": {
+          "type": "boolean"
         }
       },
       "required": [

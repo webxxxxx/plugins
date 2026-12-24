@@ -1,7 +1,7 @@
 {
   "format": "webxui-plugin/1",
   "pluginId": "agent-test",
-  "pluginVersion": "0.1.1",
+  "pluginVersion": "0.1.2",
   "webxuiVersion": "0.1.0",
   "graph": "webxui-plugin-graph.json",
   "contract": {
@@ -51,19 +51,19 @@
           {
             "path": "agent-test/agent-chat.html",
             "bytes": 1066,
-            "gzipBytes": 506,
+            "gzipBytes": 507,
             "kind": "html"
           },
           {
-            "path": "agent-test/assets/agent-chat-Byj2Ihl4.css",
-            "bytes": 45337,
-            "gzipBytes": 7342,
+            "path": "agent-test/assets/agent-chat-Be8j5Uub.css",
+            "bytes": 46932,
+            "gzipBytes": 7601,
             "kind": "css"
           },
           {
-            "path": "agent-test/assets/agent-chat-KIk0h-Jy.js",
-            "bytes": 185514,
-            "gzipBytes": 52134,
+            "path": "agent-test/assets/agent-chat-DViCsDLG.js",
+            "bytes": 185786,
+            "gzipBytes": 52189,
             "kind": "js"
           },
           {
@@ -93,15 +93,15 @@
         ],
         "raw": {
           "html": 1066,
-          "js": 399396,
-          "css": 63624,
-          "total": 464086
+          "js": 399668,
+          "css": 65219,
+          "total": 465953
         },
         "gzip": {
-          "html": 506,
-          "js": 122030,
-          "css": 11030,
-          "total": 133566
+          "html": 507,
+          "js": 122085,
+          "css": 11289,
+          "total": 133881
         },
         "shared": [
           "agent-test/assets/disclose-version-DqiZjjRh.js",
@@ -124,11 +124,11 @@
           {
             "path": "agent-test/agent-setup.html",
             "bytes": 981,
-            "gzipBytes": 494,
+            "gzipBytes": 493,
             "kind": "html"
           },
           {
-            "path": "agent-test/assets/agent-setup-DwWYUANk.js",
+            "path": "agent-test/assets/agent-setup-BpCuPD13.js",
             "bytes": 12226,
             "gzipBytes": 4446,
             "kind": "js"
@@ -165,10 +165,10 @@
           "total": 252771
         },
         "gzip": {
-          "html": 494,
+          "html": 493,
           "js": 74221,
           "css": 5230,
-          "total": 79945
+          "total": 79944
         },
         "shared": [
           "agent-test/assets/disclose-version-DqiZjjRh.js",
@@ -306,8 +306,8 @@
           },
           {
             "path": "agent-test/agent-ui-pack/components/ApprovalList.svelte",
-            "bytes": 2440,
-            "gzipBytes": 872,
+            "bytes": 4304,
+            "gzipBytes": 1384,
             "kind": "source"
           },
           {
@@ -444,16 +444,16 @@
           }
         ],
         "raw": {
-          "js": 208039,
+          "js": 209903,
           "css": 0,
           "other": 11007,
-          "total": 219046
+          "total": 220910
         },
         "gzip": {
-          "js": 63324,
+          "js": 63836,
           "css": 0,
           "other": 1462,
-          "total": 64786
+          "total": 65298
         }
       }
     ],
@@ -490,13 +490,13 @@
       {
         "path": "agent-test/agent-chat.html",
         "bytes": 1066,
-        "gzipBytes": 506,
+        "gzipBytes": 507,
         "kind": "html"
       },
       {
         "path": "agent-test/agent-setup.html",
         "bytes": 981,
-        "gzipBytes": 494,
+        "gzipBytes": 493,
         "kind": "html"
       },
       {
@@ -603,8 +603,8 @@
       },
       {
         "path": "agent-test/agent-ui-pack/components/ApprovalList.svelte",
-        "bytes": 2440,
-        "gzipBytes": 872,
+        "bytes": 4304,
+        "gzipBytes": 1384,
         "kind": "source"
       },
       {
@@ -740,19 +740,19 @@
         "kind": "other"
       },
       {
-        "path": "agent-test/assets/agent-chat-Byj2Ihl4.css",
-        "bytes": 45337,
-        "gzipBytes": 7342,
+        "path": "agent-test/assets/agent-chat-Be8j5Uub.css",
+        "bytes": 46932,
+        "gzipBytes": 7601,
         "kind": "css"
       },
       {
-        "path": "agent-test/assets/agent-chat-KIk0h-Jy.js",
-        "bytes": 185514,
-        "gzipBytes": 52134,
+        "path": "agent-test/assets/agent-chat-DViCsDLG.js",
+        "bytes": 185786,
+        "gzipBytes": 52189,
         "kind": "js"
       },
       {
-        "path": "agent-test/assets/agent-setup-DwWYUANk.js",
+        "path": "agent-test/assets/agent-setup-BpCuPD13.js",
         "bytes": 12226,
         "gzipBytes": 4446,
         "kind": "js"
@@ -801,14 +801,14 @@
       },
       {
         "path": "agent-test/capabilities.json",
-        "bytes": 27499,
-        "gzipBytes": 2495,
+        "bytes": 27622,
+        "gzipBytes": 2505,
         "kind": "other"
       },
       {
         "path": "agent-test/index.html",
         "bytes": 1066,
-        "gzipBytes": 506,
+        "gzipBytes": 507,
         "kind": "html"
       },
       {
@@ -843,15 +843,15 @@
       },
       {
         "path": "agent-test/webxui-plugin-graph.json",
-        "bytes": 33973,
-        "gzipBytes": 3560,
+        "bytes": 34108,
+        "gzipBytes": 3573,
         "kind": "other"
       }
     ],
     "totals": {
       "files": 60,
-      "rawBytes": 793221,
-      "gzipBytes": 221749
+      "rawBytes": 797210,
+      "gzipBytes": 222599
     }
   },
   "files": [
@@ -897,9 +897,9 @@
     "agent-ui-pack/components/theme.ts",
     "agent-ui-pack/entry.ts",
     "agent-ui-pack/manifest.json",
-    "assets/agent-chat-Byj2Ihl4.css",
-    "assets/agent-chat-KIk0h-Jy.js",
-    "assets/agent-setup-DwWYUANk.js",
+    "assets/agent-chat-Be8j5Uub.css",
+    "assets/agent-chat-DViCsDLG.js",
+    "assets/agent-setup-BpCuPD13.js",
     "assets/agent-setup-THypPbN4.css",
     "assets/bridge-Dxa00cQG.js",
     "assets/disclose-version-DqiZjjRh.js",
@@ -916,5 +916,5 @@
     "svcd/wireguard.svg",
     "webxui-plugin-graph.json"
   ],
-  "revision": "5e76252d66ac455da2aa8d82b5563a64afab4e255200456fd2ad553717d201a0"
+  "revision": "f617fad42a736bd13c2d6ea54bce8cecd78e3cdb61c783c388da6c2f59204771"
 }
