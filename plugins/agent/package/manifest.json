@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.41.116",
+  "version": "0.41.117",
   "minSvcd": "0.2.6",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP/工具组项目分配、宿主工具目录（search/describe/call）与常驻白名单、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、后台 Jobs 与 Skills；前端工作台参考 DSH",
   "category": "tools",
@@ -896,12 +896,16 @@
     },
     {
       "name": "project_delete",
-      "desc": "删除包含 .scratch 的项目文件夹及其下会话日志/元数据并移除注册表项；运行中拒绝",
+      "desc": "删除项目注册项；默认只移除注册项，保留项目目录、.scratch、会话与其它全部数据；delete_scratch=true 时删除 .scratch 及项目内会话数据（目录无其它文件时删除整个目录）；运行中拒绝",
       "inputSchema": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string"
+          },
+          "delete_scratch": {
+            "type": "boolean",
+            "description": "是否同时删除项目 .scratch 目录，默认 false"
           }
         },
         "required": [

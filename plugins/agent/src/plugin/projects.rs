@@ -609,8 +609,13 @@ impl AgentPlugin {
     }
 
     pub(super) fn project_delete(&self, arguments: &Value) -> Result<String, String> {
-        let object = arguments_object(arguments, &["name"])?;
+        let object = arguments_object(arguments, &["name", "delete_scratch"])?;
         let name = validate_project_name(required_str(object, "name")?)?;
+        let delete_scratch = match object.get("delete_scratch") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("delete_scratch must be a boolean".to_string()),
+        };
         let path = {
             let projects = self.project_snapshot();
             let project = find_project(&projects, &name)
@@ -625,6 +630,20 @@ impl AgentPlugin {
         let selected_project = self
             .read_active_project()
             .is_some_and(|active| active.eq_ignore_ascii_case(&name));
+        if !delete_scratch {
+            // 不勾选时只从项目注册表移除，项目目录、.scratch、会话、附件、上下文与
+            // .deck-cache 全部保留，下次打开项目时数据仍然完整。
+            let next: Vec<Project> = self
+                .project_snapshot()
+                .into_iter()
+                .filter(|project| !project.name.eq_ignore_ascii_case(&name))
+                .collect();
+            self.commit_projects(next)?;
+            if selected_project {
+                let _ = std::fs::remove_file(self.project_file());
+            }
+            return Ok(json!({"ok": true, "deleted": true, "project": name}).to_string());
+        }
         self.runtime.block_on(async {
             let active_in_project = self
                 .close_project_sessions_for_move(&name, &self.project_snapshot())

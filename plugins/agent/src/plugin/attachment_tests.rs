@@ -98,7 +98,7 @@ fn project_delete_cleans_project_session_data() {
     call_json(
         &mut plugin,
         "project_delete",
-        &json!({"name": "proj-attachments"}),
+        &json!({"name": "proj-attachments", "delete_scratch": true}),
     );
     assert!(!orphan_file.exists());
     assert!(shared_file.is_file());

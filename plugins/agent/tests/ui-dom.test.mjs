@@ -6240,6 +6240,39 @@ await runCheck(
     );
     body.dataset.openproject = String(openPickerReady && openedProject);
     body.dataset.migrateproject = String(migratePickerReady && migrateConfirmReady && migrated);
+
+    document.querySelector('.agent-settings-card [title="删除项目"]')?.click();
+    const deleteDialog = await waitFor(() => document.querySelector('.agent-dialog'));
+    const deleteCheckbox = deleteDialog?.querySelector('.agent-dialog-checkbox input');
+    const deleteDialogReady = Boolean(
+      deleteDialog &&
+        deleteCheckbox &&
+        !deleteCheckbox.checked &&
+        deleteDialog.textContent.includes('同时删除项目信息（.scratch）') &&
+        (deleteDialog.querySelector('.agent-dialog-message')?.textContent ?? '').includes('只从项目注册表移除') &&
+        (deleteDialog.querySelector('.agent-dialog-message')?.textContent ?? '').includes('.scratch'),
+    );
+    deleteDialog?.querySelector('.agent-dialog-confirm')?.click();
+    await waitFor(() => calls('project_delete').length > 0);
+    await wait(200);
+    const defaultDeleteCall = calls('project_delete').at(-1);
+    const nextDeleteButton = await waitFor(() =>
+      document.querySelector('.agent-settings-card [title="删除项目"]'),
+    );
+    nextDeleteButton?.click();
+    const secondDialog = await waitFor(() => document.querySelector('.agent-dialog'));
+    secondDialog?.querySelector('.agent-dialog-checkbox input')?.click();
+    secondDialog?.querySelector('.agent-dialog-confirm')?.click();
+    await waitFor(() => calls('project_delete').length > 1);
+    await wait(200);
+    const checkedDeleteCall = calls('project_delete').at(-1);
+    body.dataset.deleteproject = String(
+      deleteDialogReady &&
+        defaultDeleteCall?.args?.name === 'proj-a' &&
+        defaultDeleteCall?.args?.delete_scratch === false &&
+        checkedDeleteCall?.args?.name === 'proj-a' &&
+        checkedDeleteCall?.args?.delete_scratch === true,
+    );
   }, 800);`,
   {
     sidebarprojects: 'true',
@@ -6247,6 +6280,7 @@ await runCheck(
     locationpicker: 'true',
     openproject: 'true',
     migrateproject: 'true',
+    deleteproject: 'true',
   },
   8500,
   '1400,900',

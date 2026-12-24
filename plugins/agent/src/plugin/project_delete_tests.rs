@@ -43,7 +43,7 @@ fn project_delete_preserves_project_files_and_removes_scratch() {
     let deleted = call_json(
         &mut plugin,
         "project_delete",
-        &json!({"name": "proj-data"}),
+        &json!({"name": "proj-data", "delete_scratch": true}),
     );
     assert_eq!(deleted["deleted"], true);
     assert!(data_file.is_file());
@@ -93,7 +93,7 @@ fn project_delete_removes_empty_project_with_sessions() {
     let deleted = call_json(
         &mut plugin,
         "project_delete",
-        &json!({"name": "proj-empty"}),
+        &json!({"name": "proj-empty", "delete_scratch": true}),
     );
     assert_eq!(deleted["deleted"], true);
     assert!(!project_path.exists());
@@ -105,6 +105,94 @@ fn project_delete_removes_empty_project_with_sessions() {
         .all(|session| session["id"] != session_id));
 }
 
+
+#[test]
+fn project_delete_defaults_to_keeping_scratch() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".to_string(),
+        model: "mock-model".to_string(),
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+    let created = call_json(&mut plugin, "project_create", &json!({"name": "proj-keep"}));
+    let project_path = PathBuf::from(
+        created["project"]["path"]
+            .as_str()
+            .expect("project path"),
+    );
+    let data_file = project_path.join("important.txt");
+    std::fs::write(&data_file, "keep me").expect("project data file");
+    let scratch_file = project_path.join(".scratch").join("notes.md");
+    std::fs::write(&scratch_file, "scratch data").expect("scratch data file");
+    let cache_file = project_path
+        .join(".deck-cache")
+        .join("hosted-issues")
+        .join("page.json");
+    std::fs::create_dir_all(cache_file.parent().expect("cache parent")).expect("cache dir");
+    std::fs::write(&cache_file, "{}").expect("cache file");
+    let session = call_json(&mut plugin, "session_new", &json!({"project": "proj-keep"}));
+    let session_id = session["session_id"].as_str().expect("session id").to_string();
+
+    let deleted = call_json(&mut plugin, "project_delete", &json!({"name": "proj-keep"}));
+    assert_eq!(deleted["deleted"], true);
+    assert!(data_file.is_file());
+    assert!(scratch_file.is_file());
+    assert!(cache_file.is_file());
+    let projects = call_json(&mut plugin, "projects_list", &json!({}));
+    assert!(projects["projects"]
+        .as_array()
+        .expect("projects")
+        .iter()
+        .all(|project| project["name"] != "proj-keep"));
+    let sessions = call_json(&mut plugin, "sessions_list", &json!({}));
+    assert!(sessions["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .any(|session| session["id"] == session_id));
+
+    // 重新打开项目时原有会话与项目数据都能回来。
+    let reopened = call_json(
+        &mut plugin,
+        "project_open",
+        &json!({"path": project_path.display().to_string()}),
+    );
+    assert_eq!(reopened["project"]["name"], "proj-keep");
+    let projects = call_json(&mut plugin, "projects_list", &json!({}));
+    let project = projects["projects"]
+        .as_array()
+        .expect("projects")
+        .iter()
+        .find(|project| project["name"] == "proj-keep")
+        .expect("reopened project");
+    assert_eq!(project["session_count"], 1);
+
+    let rejected = plugin.call(
+        "project_delete",
+        &json!({"name": "proj-keep", "delete_scratch": "yes"}),
+    );
+    assert!(matches!(rejected, ToolOutcome::Error(_)));
+}
+
+#[test]
+fn project_delete_empty_project_without_scratch_removal_keeps_directory() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".to_string(),
+        model: "mock-model".to_string(),
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+    let created = call_json(&mut plugin, "project_create", &json!({"name": "proj-stub"}));
+    let project_path = PathBuf::from(
+        created["project"]["path"]
+            .as_str()
+            .expect("project path"),
+    );
+    call_json(&mut plugin, "project_delete", &json!({"name": "proj-stub"}));
+    assert!(project_path.join(".scratch").is_dir());
+}
 
 #[test]
 fn project_delete_active_session_returns_to_remaining_open_session() {
@@ -157,7 +245,11 @@ fn project_delete_active_session_returns_to_remaining_open_session() {
     let active = call_json(&mut plugin, "state", &json!({}));
     assert_eq!(active["session_id"], doomed_id);
 
-    call_json(&mut plugin, "project_delete", &json!({"name": "doomed"}));
+    call_json(
+        &mut plugin,
+        "project_delete",
+        &json!({"name": "doomed", "delete_scratch": true}),
+    );
 
     let state = call_json(&mut plugin, "state", &json!({}));
     assert_eq!(state["session_id"], kept_id);

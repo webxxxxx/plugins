@@ -332,6 +332,8 @@ function openAgentDialog({
   input = false,
   defaultValue = '',
   placeholder = '',
+  checkboxLabel = '',
+  checkboxDefault = false,
   confirmIcon = 'check',
   confirmTitle = '确认',
   danger = false,
@@ -368,6 +370,16 @@ function openAgentDialog({
       field.placeholder = placeholder;
       body.append(field);
     }
+    let checkbox = null;
+    if (checkboxLabel) {
+      const label = document.createElement('label');
+      label.className = 'agent-dialog-checkbox';
+      checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = Boolean(checkboxDefault);
+      label.append(checkbox, document.createTextNode(checkboxLabel));
+      body.append(label);
+    }
     const footer = document.createElement('div');
     footer.className = 'agent-dialog-actions';
     const cancel = setIconButton(document.createElement('button'), 'close', '取消');
@@ -381,7 +393,11 @@ function openAgentDialog({
     const finish = (confirmed) => {
       document.removeEventListener('keydown', onKey);
       overlay.remove();
-      resolve({ confirmed, value: field ? field.value : '' });
+      resolve({
+        confirmed,
+        value: field ? field.value : '',
+        checked: Boolean(checkbox?.checked),
+      });
     };
     const onKey = (event) => {
       if (event.key === 'Escape') {

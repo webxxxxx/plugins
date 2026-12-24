@@ -2332,7 +2332,11 @@
             .expect("sessions")
             .iter()
             .any(|item| item["id"] == project_session && item["project"] == "proj-y"));
-        let deleted = call_json(&mut plugin, "project_delete", &json!({"name": "proj-y"}));
+        let deleted = call_json(
+            &mut plugin,
+            "project_delete",
+            &json!({"name": "proj-y", "delete_scratch": true}),
+        );
         assert_eq!(deleted["deleted"], true);
         assert!(!temp.path().join("workspace").join("proj-y").exists());
         let sessions = call_json(&mut plugin, "sessions_list", &json!({}));

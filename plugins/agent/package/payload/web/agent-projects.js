@@ -590,14 +590,20 @@ export function createProjectController({
     if (view.running) return;
     const result = await openDialog({
       title: '删除项目',
-      message: `删除项目“${project.name}”及其所有会话？空项目会删除整个项目目录；项目目录含其它文件时只删除 .scratch 并保留项目文件。此操作不可恢复。`,
+      message: `删除项目“${project.name}”？默认只从项目注册表移除，项目目录、.scratch、会话与其它数据都会保留，下次打开项目时数据仍然完整；勾选下方选项会删除项目 .scratch 与项目内会话数据（项目目录没有其它文件时删除整个目录）。此操作不可恢复。`,
+      checkboxLabel: '同时删除项目信息（.scratch）',
+      checkboxDefault: false,
       confirmIcon: 'trash',
       confirmTitle: '删除项目',
       danger: true,
     });
     if (!result.confirmed) return;
     try {
-      await ui.invoke('project_delete', { name: project.name }, { timeoutMs: 60000 });
+      await ui.invoke(
+        'project_delete',
+        { name: project.name, delete_scratch: Boolean(result.checked) },
+        { timeoutMs: 60000 },
+      );
       await refresh();
       await reloadSettings?.();
     } catch (error) {
