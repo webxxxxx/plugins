@@ -611,3 +611,172 @@ body {
 .agent-header-menu button:hover { background: #eef4ff; }
 .agent-header-menu button:disabled { opacity: 0.55; cursor: not-allowed; }
 .agent-header-menu p { margin: 4px 8px; color: #64748b; font-size: 12px; }
+
+/* 暗色主题：页面壳层与 Agent UI Pack 的浅色硬编码统一覆写。 */
+html[data-theme="dark"] #app > .wx-row,
+html[data-theme="dark"] #app > .wx-row > .agent-sidebar,
+html[data-theme="dark"] #app .wx-column[data-a2ui-id="main"] {
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+}
+html[data-theme="dark"] #app > .wx-row > .agent-sidebar { background: var(--wx-color-surface-2); border-right: 1px solid var(--wx-color-border); }
+html[data-theme="dark"] #app .agent-sidebar-theme { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-sidebar-theme:hover { background: #1b2c44; color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-sidebar-label,
+html[data-theme="dark"] #app .agent-sidebar-label button,
+html[data-theme="dark"] #app .agent-sidebar-empty,
+html[data-theme="dark"] #app .agent-sidebar-footer,
+html[data-theme="dark"] #app .agent-sidebar-version { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-sidebar-label button:hover { background: #1b2c44; color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-sidebar > input[type="search"] { background: var(--wx-color-surface); border-color: var(--wx-color-border); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-sidebar > input[type="search"]::placeholder { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-project-row:hover,
+html[data-theme="dark"] #app .agent-project-row:focus-within { background: var(--wx-color-surface-2); }
+html[data-theme="dark"] #app .agent-project-row.is-active { background: var(--wx-color-info-soft); }
+html[data-theme="dark"] #app .agent-project-toggle { color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-project-select { color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-project-select[aria-current="true"] { color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-project-title,
+html[data-theme="dark"] #app .agent-project-action { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-project-rename { background: var(--wx-color-surface); border-color: var(--wx-color-border); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-sidebar-footer { border-top-color: var(--wx-color-border); }
+html[data-theme="dark"] #app .agent-sidebar-settings { background: var(--wx-color-surface-2) !important; border-color: var(--wx-color-border) !important; color: var(--wx-color-text) !important; }
+html[data-theme="dark"] #app .agent-sidebar-settings:hover { background: #1b2c44 !important; color: var(--wx-color-primary) !important; }
+html[data-theme="dark"] #app .agent-session-row.is-active { background: var(--wx-color-info-soft); }
+html[data-theme="dark"] #app .agent-session-row.is-active .agent-session-open { color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-session-action { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-session-action:hover { background: #1b2c44; color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-session-action.is-on { color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-session-title-input { background: var(--wx-color-surface); border-color: var(--wx-color-border); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .wx-column[data-a2ui-id="main"] > .agent-header { background: var(--wx-color-surface); border-bottom-color: var(--wx-color-border); }
+html[data-theme="dark"] #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-header-title { color: var(--wx-color-text); }
+html[data-theme="dark"] #app .wx-column[data-a2ui-id="main"] > .agent-header button { background: var(--wx-color-surface-2); border-color: var(--wx-color-border); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-tab-list button.is-active { border-color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-header-icon { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-header-icon:hover { background: #1b2c44; color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-header-count { background: #1b2c44; color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-header-menu { background: var(--wx-color-surface-2); border-color: var(--wx-color-border); color: var(--wx-color-text); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
+html[data-theme="dark"] #app .agent-header-menu button:hover { background: #1b2c44; }
+html[data-theme="dark"] #app .agent-header-menu p { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .wx-transcript .wx-message-header { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .wx-transcript .wx-transcript-row > .wx-message[data-role="user"] { background: var(--wx-color-info-soft); border-color: #2b4c72; color: var(--wx-color-text); }
+html[data-theme="dark"] #app .wx-process { border-color: var(--wx-color-border); background: var(--wx-color-surface-2); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .wx-process-summary { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .wx-process-title { color: var(--wx-color-text); }
+html[data-theme="dark"] #app .wx-process-latest { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .wx-process-body { border-top-color: var(--wx-color-border); }
+html[data-theme="dark"] #app .wx-process-reasoning { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .wx-process-step > summary { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .wx-process-step-label { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .wx-process-step-args { border-color: var(--wx-color-border); background: var(--wx-color-surface); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .wx-turn-stats { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .wx-transcript-turn::before { background: #4b5563; }
+html[data-theme="dark"] #app .wx-transcript-turn.is-active::before { background: var(--wx-color-text); }
+html[data-theme="dark"] #app .wx-transcript-turn:hover::before,
+html[data-theme="dark"] #app .wx-transcript-turn:focus-visible::before { background: var(--wx-color-muted); }
+html[data-theme="dark"] #app .wx-transcript-turn.is-active:hover::before,
+html[data-theme="dark"] #app .wx-transcript-turn.is-active:focus-visible::before { background: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-context-usage { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-context-usage > .agent-session-token-stats { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .wx-composer { background: var(--wx-color-surface); border-color: var(--wx-color-border); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+html[data-theme="dark"] #app .wx-composer-row > .wx-composer-attach::before,
+html[data-theme="dark"] #app .wx-composer-row > .wx-composer-send::before { background: var(--wx-color-muted); }
+html[data-theme="dark"] #app .wx-composer-row > .wx-composer-send { background: var(--wx-color-surface-2) !important; }
+html[data-theme="dark"] #app .agent-composer-toolbar { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-composer-toolbar > button { color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-composer-toolbar > button:hover:not(:disabled) { background: #1b2c44; color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-composer-toolbar > button[aria-expanded="true"] { background: var(--wx-color-info-soft); color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-toolbar-menu { background: var(--wx-color-surface-2); border-color: var(--wx-color-border); color: var(--wx-color-text); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
+html[data-theme="dark"] #app .agent-toolbar-menu button:hover { background: #1b2c44; }
+html[data-theme="dark"] #app .agent-toolbar-menu button[aria-checked="true"] { background: var(--wx-color-info-soft); color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-toolbar-menu p { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-file-overlay.is-inline .agent-file-figure { background: var(--wx-color-surface); border-color: var(--wx-color-border); }
+html[data-theme="dark"] #app .agent-file-overlay.is-inline .agent-file-figure figcaption { border-bottom-color: var(--wx-color-border); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-file-overlay.is-inline .agent-file-figure > pre { background: var(--wx-color-surface-2); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-file-markdown { background: var(--wx-color-surface); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-file-overlay.is-inline .agent-file-figure > .agent-file-markdown { background: var(--wx-color-surface-2); }
+html[data-theme="dark"] #app .agent-file-overlay.is-inline .agent-file-actions button { background: var(--wx-color-surface); border-color: var(--wx-color-border); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-file-empty { background: var(--wx-color-surface-2); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-mobile-sidebar-toggle { background: rgba(16, 25, 35, 0.94); border-color: var(--wx-color-border); color: var(--wx-color-text); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
+html[data-theme="dark"] #app .agent-mobile-composer-bar { background: var(--wx-color-surface); border-top-color: var(--wx-color-border); }
+html[data-theme="dark"] #app .agent-mobile-composer-trigger { background: var(--wx-color-surface-2); border-color: var(--wx-color-border); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-panel-entries-composer { background: var(--wx-color-surface); border-color: var(--wx-color-border); }
+html[data-theme="dark"] #app .agent-panel-entry-composer { color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-panel-entry-composer:hover { background: #1b2c44; color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-panel-entry-composer.is-active { background: var(--wx-color-info-soft); color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-panel-entry-composer.is-blue { color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-panel-entry-composer.is-gray { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-composer-seg { color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-composer-seg.is-green { color: var(--wx-color-success-text); }
+html[data-theme="dark"] #app .agent-composer-seg.is-red { color: var(--wx-color-danger-text); }
+html[data-theme="dark"] #app .agent-composer-seg.is-amber { color: var(--wx-color-warning-text); }
+html[data-theme="dark"] #app .agent-composer-seg.is-blue { color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-composer-seg.is-gray { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-settings-overlay { background: rgba(0, 0, 0, 0.65); }
+html[data-theme="dark"] #app .agent-settings-dialog { background: var(--wx-color-surface); color: var(--wx-color-text); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55); }
+html[data-theme="dark"] #app .agent-settings-header { border-bottom-color: var(--wx-color-border); }
+html[data-theme="dark"] #app .agent-settings-title { color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-settings-close { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-settings-close:hover { background: #1b2c44; color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-settings-nav { background: var(--wx-color-surface-2); border-right-color: var(--wx-color-border); }
+html[data-theme="dark"] #app .agent-settings-nav-item { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-settings-nav-item:hover { background: #1b2c44; color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-settings-nav-item.active { background: var(--wx-color-info-soft); color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-settings-tab-head h3,
+html[data-theme="dark"] #app .agent-settings-head h3,
+html[data-theme="dark"] #app .agent-settings-form > h3,
+html[data-theme="dark"] #app .agent-settings-card > h4,
+html[data-theme="dark"] #app .agent-settings-card-title { color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-settings-tab-head p,
+html[data-theme="dark"] #app .agent-settings-head p,
+html[data-theme="dark"] #app .agent-settings-card-desc,
+html[data-theme="dark"] #app .agent-settings-card > p,
+html[data-theme="dark"] #app .agent-settings-loading,
+html[data-theme="dark"] #app .agent-settings-form > label,
+html[data-theme="dark"] #app .agent-settings-field,
+html[data-theme="dark"] #app .agent-settings-check,
+html[data-theme="dark"] #app .agent-settings-hint,
+html[data-theme="dark"] #app .agent-settings-card-meta,
+html[data-theme="dark"] #app .agent-settings-meta { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-settings-label { color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-settings-card,
+html[data-theme="dark"] #app .agent-ext-card { background: var(--wx-color-surface-2); border-color: var(--wx-color-border); }
+html[data-theme="dark"] #app .agent-settings-card.active,
+html[data-theme="dark"] #app .agent-settings-card.is-active { background: var(--wx-color-info-soft); border-color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-settings-empty { color: var(--wx-color-muted); border-color: var(--wx-color-border); }
+html[data-theme="dark"] #app .agent-settings-error { color: var(--wx-color-danger-text); background: var(--wx-color-danger-soft); border-color: #5b2a27; }
+html[data-theme="dark"] #app .agent-settings-warning,
+html[data-theme="dark"] #app .agent-ext-warning { color: var(--wx-color-warning-text); background: var(--wx-color-warning-soft); border-color: #5b4924; }
+html[data-theme="dark"] #app .agent-settings-dialog :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) { background: var(--wx-color-surface); border-color: var(--wx-color-border); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-settings-dialog :where(input, textarea, select)::placeholder { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-settings-form-actions button,
+html[data-theme="dark"] #app .agent-settings-inline-form button,
+html[data-theme="dark"] #app .agent-settings-form > button,
+html[data-theme="dark"] #app .agent-ext-refresh { background: var(--wx-color-surface); border-color: var(--wx-color-border); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-settings-form-actions button:hover,
+html[data-theme="dark"] #app .agent-settings-inline-form button:hover,
+html[data-theme="dark"] #app .agent-settings-form > button:hover,
+html[data-theme="dark"] #app .agent-ext-refresh:hover:not(:disabled) { background: #1b2c44; border-color: var(--wx-color-primary); color: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-settings-form-actions button[type="submit"],
+html[data-theme="dark"] #app .agent-settings-inline-form button[type="submit"],
+html[data-theme="dark"] #app .agent-settings-primary { background: var(--wx-color-primary); border-color: var(--wx-color-primary); color: var(--wx-color-primary-contrast); }
+html[data-theme="dark"] #app .agent-settings-form-actions button[type="submit"]:hover,
+html[data-theme="dark"] #app .agent-settings-inline-form button[type="submit"]:hover,
+html[data-theme="dark"] #app .agent-settings-primary:hover { background: var(--wx-color-primary-strong); border-color: var(--wx-color-primary-strong); color: var(--wx-color-primary-contrast); }
+html[data-theme="dark"] #app .agent-settings-switch,
+html[data-theme="dark"] #app .agent-ext-switch { background: #31465e; }
+html[data-theme="dark"] #app .agent-settings-switch.on,
+html[data-theme="dark"] #app .agent-ext-switch.on { background: var(--wx-color-primary); }
+html[data-theme="dark"] #app .agent-settings-card-title code,
+html[data-theme="dark"] #app .agent-ext-id { background: var(--wx-color-surface); color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-ext-title { color: var(--wx-color-text); }
+html[data-theme="dark"] #app .agent-ext-desc { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-ext-meta { color: var(--wx-color-muted); }
+html[data-theme="dark"] #app .agent-ext-reason { color: var(--wx-color-danger-text); }
+html[data-theme="dark"] #app .agent-ext-status.is-active { background: var(--wx-color-success-soft); color: var(--wx-color-success-text); border-color: #255331; }
+html[data-theme="dark"] #app .agent-ext-status.is-disabled { background: var(--wx-color-surface-2); color: var(--wx-color-muted); border-color: var(--wx-color-border); }
+html[data-theme="dark"] #app .agent-ext-status.is-plugin-disabled { background: var(--wx-color-warning-soft); color: var(--wx-color-warning-text); border-color: #5b4924; }
+html[data-theme="dark"] #app .agent-ext-status.is-missing,
+html[data-theme="dark"] #app .agent-ext-status.is-incompatible { background: var(--wx-color-danger-soft); color: var(--wx-color-danger-text); border-color: #5b2a27; }
+
+

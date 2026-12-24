@@ -442,6 +442,65 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     );
     await page.locator('.agent-tabs .agent-tab-close').first().click();
     await page.waitForFunction(() => document.querySelector('.agent-file-overlay.is-inline') === null);
+    await page.locator('.agent-sidebar-theme').click();
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'dark');
+    const darkTheme = await page.evaluate(() => {
+      const parse = (value) => {
+        const match = value.match(/rgba?\(([^)]+)\)/);
+        if (match === null) return { r: 0, g: 0, b: 0, a: 1 };
+        const parts = match[1].split(',').map((part) => Number(part.trim()));
+        return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] ?? 1 };
+      };
+      const luminance = (color) => {
+        const channel = (value) => {
+          const next = value / 255;
+          return next <= 0.03928 ? next / 12.92 : ((next + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+      };
+      const contrast = (left, right) => {
+        const a = luminance(left);
+        const b = luminance(right);
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      };
+      const backgroundOf = (element) => {
+        let current = element;
+        while (current !== null) {
+          const color = parse(getComputedStyle(current).backgroundColor);
+          if (color.a > 0.05) return color;
+          current = current.parentElement;
+        }
+        return { r: 255, g: 255, b: 255, a: 1 };
+      };
+      const visible = (element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
+      const markdown = [...document.querySelectorAll('.wx-markdown')].find(
+        (element) => visible(element) && element.innerText.trim().length > 0,
+      );
+      const column = document.querySelector('.wx-column[data-a2ui-id="main"]');
+      const header = document.querySelector('.agent-header');
+      const sidebar = document.querySelector('.agent-sidebar');
+      const panelSummary = document.querySelector('.agent-panel-entries-composer');
+      const composer = document.querySelector('.wx-composer');
+      return {
+        theme: document.documentElement.getAttribute('data-theme'),
+        markdownContrast: markdown === null ? 0 : contrast(parse(getComputedStyle(markdown).color), backgroundOf(markdown)),
+        columnLuminance: column === null ? 1 : luminance(backgroundOf(column)),
+        headerLuminance: header === null ? 1 : luminance(backgroundOf(header)),
+        sidebarLuminance: sidebar === null ? 1 : luminance(backgroundOf(sidebar)),
+        panelSummaryLuminance: panelSummary === null ? 1 : luminance(backgroundOf(panelSummary)),
+        composerLuminance: composer === null ? 1 : luminance(backgroundOf(composer)),
+      };
+    });
+    assert.equal(darkTheme.theme, 'dark');
+    assert.ok(darkTheme.markdownContrast >= 4.5, '暗色主题正文对比度不足：' + JSON.stringify(darkTheme));
+    assert.ok(darkTheme.columnLuminance < 0.2, '暗色主题主区域仍是浅色：' + JSON.stringify(darkTheme));
+    assert.ok(darkTheme.headerLuminance < 0.2, '暗色主题顶栏仍是浅色：' + JSON.stringify(darkTheme));
+    assert.ok(darkTheme.sidebarLuminance < 0.2, '暗色主题侧栏仍是浅色：' + JSON.stringify(darkTheme));
+    assert.ok(darkTheme.panelSummaryLuminance < 0.2, '暗色主题面板摘要条仍是浅色：' + JSON.stringify(darkTheme));
+    assert.ok(darkTheme.composerLuminance < 0.2, '暗色主题输入区仍是浅色：' + JSON.stringify(darkTheme));
     await page.goto(`http://127.0.0.1:${port}${TOKEN_PATH}agent-test/agent-setup.html`, {
       waitUntil: 'domcontentloaded',
     });
