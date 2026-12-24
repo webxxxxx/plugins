@@ -1,6 +1,6 @@
 [package]
-name = "agent"
-version = "0.41.108"
+name = "agent-test"
+version = "0.1.0"
 edition = "2021"
 publish = false
 description = "编程 agent 插件：agent-core 运行时与原生网页工作台"
