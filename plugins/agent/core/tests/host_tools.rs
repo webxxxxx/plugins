@@ -954,6 +954,8 @@ async fn disabled_host_tools_are_rejected_at_call_layer() {
     for denied in [
         "agent.status",
         "mcp.call",
+        "mcp.tools",
+        "mcp.servers",
         "webxui.start",
         "svcd.stop",
         "svcd.install",
@@ -964,6 +966,9 @@ async fn disabled_host_tools_are_rejected_at_call_layer() {
     assert!(host_tool_disabled_reason("svcd.stop")
         .unwrap()
         .contains("生命周期"));
+    assert!(host_tool_disabled_reason("mcp.tools")
+        .unwrap()
+        .contains("MCP 管理"));
 
     let temp = tempfile::tempdir().expect("tempdir");
     let calls = Arc::new(AtomicUsize::new(0));
@@ -993,6 +998,14 @@ async fn disabled_host_tools_are_rejected_at_call_layer() {
                 &[],
             ),
             entry(
+                "mcp.tools",
+                "mcp",
+                "list tools via local bridge",
+                json!({"type": "object", "properties": {}}),
+                ToolPermission::ReadOnly,
+                &[],
+            ),
+            entry(
                 "svcd.services",
                 "svcd",
                 "services",
@@ -1018,7 +1031,7 @@ async fn disabled_host_tools_are_rejected_at_call_layer() {
     assert_eq!(names, vec!["svcd.services"]);
     let describe = find_tool(&tools, "host_tools_describe");
     let call = find_tool(&tools, "host_tools_call");
-    for blocked in ["svcd.stop", "mcp.call"] {
+    for blocked in ["svcd.stop", "mcp.call", "mcp.tools"] {
         let error = describe
             .execute(&context, json!({"name": blocked}))
             .await

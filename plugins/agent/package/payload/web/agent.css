@@ -557,6 +557,8 @@ html[data-theme="dark"] .agent-create-session-button:hover { background: #1d4ed8
 .agent-settings-error { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 9px; padding: 10px 12px; font-size: 12px; }
 .agent-settings-form { display: flex; flex-direction: column; gap: 10px; max-width: 620px; }
 .agent-settings-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #4b5563; }
+.agent-settings-field-inline { flex-direction: row; align-items: center; gap: 8px; }
+.agent-settings-field-inline input[type="checkbox"] { margin: 0; }
 .agent-settings-label { font-weight: 600; color: #374151; }
 .agent-settings-hint { font-size: 11px; color: #9aa3b2; }
 .agent-settings-input { width: 100%; box-sizing: border-box; border: 1px solid #d0d5dd; border-radius: 8px; padding: 7px 9px; font: inherit; font-size: 12px; color: #111827; outline: none; background: #ffffff; }

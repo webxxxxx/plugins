@@ -15,7 +15,7 @@ pub(super) fn build_system_prompt(
 - 若你是被委派的子代理，最终回答会自动回传给父会话；父会话看不到完整转录、工具输出与推理。最终回答必须包含完整结果和证据；如需调用 suggest_next_steps，应在最终回答之前调用，不要把完整汇报只放在带工具调用的消息里再补一句收尾，否则父会话只能收到最后那句收尾。\n\
 - 文件与命令工具遵守运行时权限说明中的模式与路径限制。\n\
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
-- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，按宿主工具加载说明使用目录搜索/描述/调用或直接工具；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.call 不可用。\n\
+- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，按宿主工具加载说明使用目录搜索/描述/调用或直接工具；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.* 不可用；外部 MCP server 在「设置 → MCP 管理」里按项目分配后直接使用 mcp__<server>__<tool> 工具，不要经宿主 local 桥调用 mcp.tools / mcp.call。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
     );
     if host_tools_available {

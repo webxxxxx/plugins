@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.41.119",
+      "date": "2026-12-25",
+      "changes": [
+        "修复宿主工具目录暴露 mcp.tools 导致调用必超时的问题：mcp.*（mcp.tools / mcp.call / mcp.servers）不再进入宿主工具目录，搜索、描述与调用层统一拒绝并提示去「设置 → MCP 管理」按项目分配；外部 MCP server（如 rea）分配后以 mcp__<server>__<tool> 工具直接使用；MCP 管理表单的「启用」「所有项目使用」复选框与标签同行显示。"
+      ]
+    },
+    {
       "version": "0.41.117",
       "date": "2026-12-24",
       "changes": [

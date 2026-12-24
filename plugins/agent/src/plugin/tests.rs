@@ -3439,7 +3439,6 @@
         for allowed in [
             "webxui.list_pages",
             "file.read",
-            "mcp.tools",
             "svcd.services",
             "svcd.config_write",
             "svcd.auth_password",
@@ -3459,7 +3458,7 @@
             "agent.status",
             "agent.start",
             "webxui.start",
-            "mcp.call",
+            "mcp.call", "mcp.tools", "mcp.servers",
             "svcd.start",
             "svcd.stop",
             "svcd.restart",

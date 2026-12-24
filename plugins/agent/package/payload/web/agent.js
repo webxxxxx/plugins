@@ -6573,7 +6573,10 @@ function settingsHeader(title, subtitle, actions = []) {
 
 function settingsField(label, control, hint) {
   const field = document.createElement('label');
-  field.className = 'agent-settings-field';
+  field.className =
+    control.type === 'checkbox'
+      ? 'agent-settings-field agent-settings-field-inline'
+      : 'agent-settings-field';
   const labelEl = document.createElement('span');
   labelEl.className = 'agent-settings-label';
   labelEl.textContent = label;
@@ -7091,7 +7094,7 @@ function renderMcpTab(dom) {
     desc.textContent = reserved
       ? hostBridgeLocal
         ? hostToolsOn
-          ? '由配置项 host_tools 控制，全部项目可用；按 host_tool_loading（search/upfront/auto:N%）加载宿主工具，通过 host_tools_search / host_tools_describe / host_tools_call 目录调用宿主插件能力、flow 与 svcd 管理工具，排除 agent 自身、*.start、svcd 生命周期与 mcp.call，不能按项目分配。'
+          ? '由配置项 host_tools 控制，全部项目可用；按 host_tool_loading（search/upfront/auto:N%）加载宿主工具，通过 host_tools_search / host_tools_describe / host_tools_call 目录调用宿主插件能力、flow 与 svcd 管理工具，排除 agent 自身、*.start、svcd 生命周期与 mcp.*，不能按项目分配。'
           : '宿主工具已在配置中关闭（host_tools=false）；关闭后不会向模型加载任何宿主 local 工具。'
         : '宿主桥接 server 不会暴露给 agent，也不能分配给项目。'
       : `${core.transport || '未知传输'}${server?.description ? ` · ${server.description}` : ''}`;

@@ -15,13 +15,17 @@ const MAX_DESCRIPTION_CHARS: usize = 160;
 const MAX_SEARCH_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_CALL_OUTPUT_BYTES: usize = 64 * 1024;
 const TRUNCATED_MARKER: &str = "\n[输出已截断]";
-/// 宿主工具禁用原因：被 Agent 排除的生命周期/自身/mcp.call（flow 能力全部开放）。
+/// 宿主工具禁用原因：被 Agent 排除的生命周期/自身/mcp.*（flow 能力全部开放）。
+///
+/// `mcp.*` 是 mcp 组件自己的能力。宿主工具经 `mcp.call` 的 `local` bridge 转发，
+/// 调用 `mcp.*` 会进入 mcp 组件自身并等待同一把调用锁，直到 30 秒超时；
+/// 外部 MCP 工具由 Agent 的 MCP 管理按项目分配后以 `mcp__<server>__<tool>` 暴露。
 pub fn host_tool_disabled_reason(name: &str) -> Option<&'static str> {
     if name.starts_with("agent.") {
         return Some("agent 自身能力不允许通过宿主工具调用（防递归）");
     }
-    if name == "mcp.call" {
-        return Some("mcp.call 原始转发入口已禁用，请使用 host_tools_search / host_tools_describe / host_tools_call");
+    if name.starts_with("mcp.") {
+        return Some("MCP 组件自身能力不可经宿主 local 桥转发（会在组件内递归超时）；外部 MCP server 请在「设置 → MCP 管理」里按项目分配，再直接调用 mcp__<server>__<tool> 工具");
     }
     if name.ends_with(".start") {
         return Some("宿主生命周期操作已禁用（*.start）");
@@ -435,7 +439,7 @@ impl Tool for HostToolsSearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "host_tools_search",
-            "搜索宿主工具目录（插件能力、flow、svcd 管理工具），返回 canonical/可读名、摘要与 input_schema（超出输出预算时标记 input_schema_omitted，改用 host_tools_describe）；支持延迟加载时命中工具以 tool_reference 加载并在下一步可直接调用，其余情况使用 host_tools_call。生命周期、agent 自身能力与 mcp.call 不在此目录。",
+            "搜索宿主工具目录（插件能力、flow、svcd 管理工具），返回 canonical/可读名、摘要与 input_schema（超出输出预算时标记 input_schema_omitted，改用 host_tools_describe）；支持延迟加载时命中工具以 tool_reference 加载并在下一步可直接调用，其余情况使用 host_tools_call。生命周期、agent 自身能力与 mcp.* 不在此目录。",
             json!({
                 "type": "object",
                 "properties": {
@@ -979,7 +983,7 @@ fn not_found_error(catalog: &HostToolCatalog, name: &str) -> ToolError {
         format!("最接近的可用宿主工具：{}。", nearest.join("、"))
     };
     ToolError::Failed(format!(
-        "未找到宿主工具：{name}。{suffix}请先调用 host_tools_search 搜索可用工具（query 支持 canonical 名、可读名、插件名与描述关键词）；被过滤的生命周期/自身/mcp.call 工具不在目录中。"
+        "未找到宿主工具：{name}。{suffix}请先调用 host_tools_search 搜索可用工具（query 支持 canonical 名、可读名、插件名与描述关键词）；被过滤的生命周期/自身/mcp.* 工具不在目录中。"
     ))
 }
 
