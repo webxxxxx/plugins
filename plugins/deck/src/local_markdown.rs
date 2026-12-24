@@ -1425,6 +1425,44 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_resolves_dsh_md_v1_blocked_edges() {
+        let workspace = TempWorkspace::new("dsh-md-v1");
+        workspace.write(
+            ".scratch/feature/spec.md",
+            "<!-- DSH-FORMAT: md-v1 -->\n<!-- DSH-TITLE: 功能规格 -->\n<!-- DSH-STATUS: ready-for-agent -->\n<!-- DSH-LABELS: ready-for-agent -->\n# 功能规格\n\n## 目的\n\n正文。\n",
+        );
+        workspace.write(
+            ".scratch/feature/issues/01-first.md",
+            "<!-- DSH-FORMAT: md-v1 -->\n<!-- DSH-PARENT: 00 -->\n<!-- DSH-LABELS: ready-for-agent -->\n<!-- DSH-BLOCKED-BY: None -->\n# 01: 第一张\n\n**What to build:** 优先级：P0\n\n**Blocked by:** None (can start immediately)\n\n**Status:** resolved\n\n## 目的\n\n正文一。\n",
+        );
+        workspace.write(
+            ".scratch/feature/issues/02-second.md",
+            "<!-- DSH-FORMAT: md-v1 -->\n<!-- DSH-PARENT: 00 -->\n<!-- DSH-LABELS: ready-for-agent -->\n<!-- DSH-BLOCKED-BY: 01 -->\n# 02: 第二张\n\n**What to build:** 优先级：P0\n\n**Blocked by:** #01\n\n**Status:** ready-for-agent\n\n## 目的\n\n正文二。\n",
+        );
+        let backend = workspace.backend(false);
+        let snapshot = backend.snapshot().expect("snapshot");
+        let feature = snapshot
+            .efforts
+            .iter()
+            .find(|effort| effort.slug == "feature")
+            .expect("feature");
+        assert_eq!(feature.spec.as_ref().unwrap().title, "功能规格");
+        assert_eq!(feature.issues.len(), 2);
+        let first = &feature.issues[0];
+        assert_eq!(first.status.as_deref(), Some("resolved"));
+        assert!(!first.is_open);
+        assert_eq!(first.labels, vec!["ready-for-agent"]);
+        let second = &feature.issues[1];
+        assert_eq!(second.status.as_deref(), Some("ready-for-agent"));
+        assert_eq!(second.blocked_by, vec!["01"]);
+        assert_eq!(
+            second.blocked_by_ids,
+            vec![".scratch/feature/issues/01-first.md"]
+        );
+        assert_eq!(second.part_of.as_deref(), Some("feature/spec"));
+    }
+
+    #[test]
     fn snapshot_discovers_spec_in_nested_requirement_directory() {
         let workspace = TempWorkspace::new("nested-requirement");
         workspace.write(

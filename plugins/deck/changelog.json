@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.2.38",
+      "date": "2026-12-24",
+      "changes": [
+        "兼容 DSH deck 生成的 md-v1 文件：读取并写回 HTML 注释头（DSH-BLOCKED-BY/PARENT/LABELS/STATUS/TITLE）与加粗字段，修复 Agent 面板中缺失阻塞边、状态与标签的问题。"
+      ]
+    },
+    {
       "version": "0.2.37",
       "date": "2026-12-24",
       "changes": [

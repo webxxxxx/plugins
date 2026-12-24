@@ -151,9 +151,61 @@ pub fn parse_refs(value: &str) -> Vec<String> {
         .collect()
 }
 
+fn dsh_field_key(name: &str) -> Option<&'static str> {
+    match name.trim().to_ascii_uppercase().as_str() {
+        "DSH-TITLE" => Some("title"),
+        "DSH-STATUS" => Some("status"),
+        "DSH-LABELS" => Some("labels"),
+        "DSH-BLOCKED-BY" => Some("blocked_by"),
+        "DSH-PARENT" => Some("part_of"),
+        "DSH-TYPE" => Some("type"),
+        "DSH-KIND" => Some("kind"),
+        "DSH-EFFORT" => Some("effort"),
+        "DSH-PRIORITY" => Some("priority"),
+        "DSH-ASSIGNEES" => Some("assignees"),
+        _ => None,
+    }
+}
+
+/// 解析 DSH deck 生成的 `<!-- DSH-KEY: value -->` 机器可读头。
+pub fn parse_dsh_comment(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim();
+    let body = trimmed.strip_prefix("<!--")?.strip_suffix("-->")?.trim();
+    let (name, value) = body.split_once(':')?;
+    let key = dsh_field_key(name)?;
+    Some((key.to_string(), value.trim().to_string()))
+}
+
+pub fn is_dsh_comment(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with("<!--")
+        && trimmed
+            .strip_prefix("<!--")
+            .is_some_and(|rest| rest.trim_start().starts_with("DSH-"))
+}
+
+/// 是否为 Markdown 加粗字段行（如 `**Blocked by:** #01`）。
+pub fn is_bold_field_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    let Some(rest) = trimmed.strip_prefix("**") else {
+        return false;
+    };
+    rest.contains(":**") || rest.contains("**:")
+}
+
 pub fn parse_top_line(line: &str) -> Option<(String, String, String)> {
     let trimmed = line.trim();
-    let (label, value) = trimmed.split_once(':')?;
+    let (label, value) = if let Some(rest) = trimmed.strip_prefix("**") {
+        if let Some((label, value)) = rest.split_once(":**") {
+            (label, value)
+        } else if let Some((label, value)) = rest.split_once("**:") {
+            (label, value)
+        } else {
+            return None;
+        }
+    } else {
+        trimmed.split_once(':')?
+    };
     let label_norm = label.trim().to_ascii_lowercase();
     let canonical = TOP_FIELDS
         .iter()
@@ -304,6 +356,14 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedMarkdown {
             continue;
         }
         if trimmed.starts_with("<!--") {
+            if let Some((key, value)) = parse_dsh_comment(trimmed) {
+                if !top.contains_key(&key) {
+                    top.insert(key, value);
+                }
+            }
+            if is_dsh_comment(trimmed) {
+                metadata_lines.insert(index);
+            }
             if !trimmed.contains("-->") {
                 in_comment = true;
             }
@@ -330,8 +390,12 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedMarkdown {
             break;
         }
         if let Some((key, _label, value)) = parse_top_line(line) {
-            top.insert(key, value);
+            top.entry(key).or_insert(value);
             metadata_lines.insert(index);
+            index += 1;
+            continue;
+        }
+        if is_bold_field_line(trimmed) {
             index += 1;
             continue;
         }
@@ -341,6 +405,11 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedMarkdown {
         .get("title")
         .map(|value| strip_quotes(value))
         .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            top.get("title")
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        })
         .or_else(|| {
             title_heading_line
                 .and_then(|index| lines.get(index))
@@ -395,9 +464,14 @@ impl ParsedMarkdown {
     }
 
     pub fn blocked_by(&self) -> Vec<String> {
-        self.field(&["blocked_by", "blockedBy", "blocked by"])
-            .map(parse_refs)
-            .unwrap_or_default()
+        let Some(raw) = self.field(&["blocked_by", "blockedBy", "blocked by"]) else {
+            return Vec::new();
+        };
+        // DSH 在无阻塞项时写 `**Blocked by:** None (can start immediately)`。
+        if raw.trim_start().to_ascii_lowercase().starts_with("none") {
+            return Vec::new();
+        }
+        parse_refs(raw)
     }
 
     pub fn progress(&self) -> Option<u8> {
@@ -503,5 +577,28 @@ mod tests {
         let parsed = parse_markdown("# 只有正文\n\n普通内容。", "fallback");
         assert!(parsed.comments.is_empty());
         assert_eq!(parsed.body, "普通内容。");
+    }
+
+    #[test]
+    fn parses_dsh_md_v1_comments_and_bold_fields() {
+        let text = "<!-- DSH-FORMAT: md-v1 -->\n<!-- DSH-PARENT: 00 -->\n<!-- DSH-LABELS: ready-for-agent, backend -->\n<!-- DSH-IDEMPOTENCY-KEY: deck-1 -->\n<!-- DSH-CREATED: 2026-12-24T14:25:08.817Z -->\n<!-- DSH-BLOCKED-BY: 02, 03 -->\n# 04: P1 测试接口\n\n**What to build:** 优先级：P1\n\n**Blocked by:** #02, #03\n\n**Status:** ready-for-agent\n\n## 目的\n\n正文。\n";
+        let parsed = parse_markdown(text, "fallback");
+        assert_eq!(parsed.title, "04: P1 测试接口");
+        assert_eq!(parsed.blocked_by(), vec!["02", "03"]);
+        assert_eq!(parsed.labels(), vec!["ready-for-agent", "backend"]);
+        assert_eq!(parsed.status().as_deref(), Some("ready-for-agent"));
+        assert_eq!(parsed.part_of().as_deref(), Some("00"));
+        assert!(!parsed.body.contains("DSH-BLOCKED-BY"));
+        assert!(!parsed.body.contains("**Blocked by:**"));
+        assert!(parsed.body.contains("**What to build:**"));
+    }
+
+    #[test]
+    fn parses_dsh_none_blockers_and_comment_status_title() {
+        let text = "<!-- DSH-FORMAT: md-v1 -->\n<!-- DSH-TITLE: 规格标题 -->\n<!-- DSH-STATUS: resolved -->\n# 规格标题\n\n**Blocked by:** None (can start immediately)\n\n## 目的\n\n正文。\n";
+        let parsed = parse_markdown(text, "fallback");
+        assert_eq!(parsed.title, "规格标题");
+        assert_eq!(parsed.status().as_deref(), Some("resolved"));
+        assert!(parsed.blocked_by().is_empty());
     }
 }

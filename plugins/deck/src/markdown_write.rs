@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use crate::markdown::{
-    is_comments_heading, normalize_key, normalized_text, parse_top_line, split_frontmatter,
+    is_bold_field_line, is_comments_heading, normalize_key, normalized_text, parse_top_line,
+    split_frontmatter,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,13 +129,170 @@ fn header_end(lines: &[&str]) -> usize {
             }
             break;
         }
-        if parse_top_line(line).is_some() {
+        if parse_top_line(line).is_some() || is_bold_field_line(line) {
             index += 1;
             continue;
         }
         break;
     }
     index
+}
+
+fn is_dsh_v1(lines: &[String]) -> bool {
+    lines.iter().take_while(|line| !line.trim_start().starts_with("## ")).any(|line| {
+        let trimmed = line.trim();
+        trimmed.starts_with("<!--")
+            && trimmed.ends_with("-->")
+            && trimmed.contains("DSH-FORMAT")
+            && trimmed.contains("md-v1")
+    })
+}
+
+fn update_dsh_comment(lines: &mut Vec<String>, name: &str, value: Option<&str>) -> bool {
+    let prefix = format!("<!-- {name}:");
+    let mut found = false;
+    let mut next = Vec::with_capacity(lines.len());
+    for line in lines.drain(..) {
+        let trimmed = line.trim();
+        if trimmed.starts_with(&prefix) && trimmed.ends_with("-->") {
+            found = true;
+            if let Some(value) = value {
+                next.push(format!("<!-- {name}: {value} -->"));
+            }
+            continue;
+        }
+        next.push(line);
+    }
+    *lines = next;
+    found
+}
+
+fn insert_dsh_comment(lines: &mut Vec<String>, name: &str, value: &str) {
+    let heading = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("# "))
+        .unwrap_or(lines.len());
+    let insert_at = lines[..heading]
+        .iter()
+        .rposition(|line| line.trim().starts_with("<!--"))
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    lines.insert(insert_at, format!("<!-- {name}: {value} -->"));
+}
+
+fn update_dsh_bold_line(lines: &mut [String], label: &str, value: &str) -> bool {
+    for line in lines.iter_mut() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("**") {
+            continue;
+        }
+        let Some((_key, existing_label, _)) = parse_top_line(trimmed) else {
+            continue;
+        };
+        if existing_label.trim().eq_ignore_ascii_case(label) {
+            *line = format!("**{}:** {}", existing_label.trim(), value);
+            return true;
+        }
+    }
+    false
+}
+
+fn insert_dsh_bold_line(lines: &mut Vec<String>, label: &str, value: &str) {
+    let section = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("## "))
+        .unwrap_or(lines.len());
+    let insert_at = lines[..section]
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map(|index| index + 1)
+        .unwrap_or(section);
+    lines.insert(insert_at, format!("**{label}:** {value}"));
+    if insert_at > 0 && !lines[insert_at - 1].trim().is_empty() {
+        lines.insert(insert_at, String::new());
+    }
+    let after = insert_at + 1 + usize::from(insert_at > 0 && lines.get(insert_at).is_some_and(|line| line.trim().is_empty()));
+    if after < lines.len() && !lines[after].trim().is_empty() {
+        lines.insert(after, String::new());
+    }
+}
+
+fn update_dsh_fields(lines: &mut Vec<String>, updates: &[FieldUpdate]) {
+    for update in updates {
+        let key = normalize_key(update.key);
+        let display = update.value.as_ref().map(display_value);
+        match key.as_str() {
+            "status" => {
+                let updated_comment = update_dsh_comment(lines, "DSH-STATUS", display.as_deref());
+                let updated_bold = display
+                    .as_deref()
+                    .is_some_and(|value| update_dsh_bold_line(lines, "Status", value));
+                if let Some(value) = display.as_deref() {
+                    if !updated_comment && !updated_bold {
+                        insert_dsh_bold_line(lines, "Status", value);
+                    }
+                }
+            }
+            "labels" => {
+                let updated = update_dsh_comment(lines, "DSH-LABELS", display.as_deref());
+                if !updated {
+                    if let Some(value) = display.as_deref() {
+                        insert_dsh_comment(lines, "DSH-LABELS", value);
+                    }
+                }
+            }
+            "blocked_by" => {
+                let items = match &update.value {
+                    Some(FieldValue::List(items)) => items.clone(),
+                    Some(FieldValue::Text(text)) => vec![text.clone()],
+                    None => Vec::new(),
+                };
+                let comment_value = (!items.is_empty()).then(|| items.join(", "));
+                let updated_comment =
+                    update_dsh_comment(lines, "DSH-BLOCKED-BY", comment_value.as_deref());
+                if !updated_comment {
+                    if let Some(value) = comment_value.as_deref() {
+                        insert_dsh_comment(lines, "DSH-BLOCKED-BY", value);
+                    }
+                }
+                let bold_value = if items.is_empty() {
+                    "None (can start immediately)".to_string()
+                } else {
+                    items
+                        .iter()
+                        .map(|item| {
+                            if item.starts_with('#') {
+                                item.clone()
+                            } else {
+                                format!("#{item}")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                if !update_dsh_bold_line(lines, "Blocked by", &bold_value) && update.value.is_some() {
+                    insert_dsh_bold_line(lines, "Blocked by", &bold_value);
+                }
+            }
+            "part_of" => {
+                let value = display
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty());
+                let updated = update_dsh_comment(lines, "DSH-PARENT", value);
+                if !updated {
+                    if let (Some(value), Some(_)) = (value, update.value.as_ref()) {
+                        insert_dsh_comment(lines, "DSH-PARENT", value);
+                    }
+                }
+            }
+            _ => {
+                // DSH md-v1 没有对应表示的字段走传统顶部行，保留可读性。
+                let legacy = vec![update.clone()];
+                update_top_lines(lines, &legacy);
+            }
+        }
+    }
 }
 
 fn update_top_lines(lines: &mut Vec<String>, updates: &[FieldUpdate]) {
@@ -239,14 +397,22 @@ pub fn apply_metadata(text: &str, updates: &[FieldUpdate]) -> String {
         .filter(|update| normalize_key(update.key) != "title")
         .cloned()
         .collect();
+    let dsh_v1 = is_dsh_v1(&lines);
     if !field_updates.is_empty() {
-        update_top_lines(&mut lines, &field_updates);
+        if dsh_v1 {
+            update_dsh_fields(&mut lines, &field_updates);
+        } else {
+            update_top_lines(&mut lines, &field_updates);
+        }
     }
     if let Some(FieldUpdate {
         value: Some(FieldValue::Text(title)),
         ..
     }) = title_update
     {
+        if dsh_v1 {
+            update_dsh_comment(&mut lines, "DSH-TITLE", Some(title));
+        }
         update_title_heading(&mut lines, title);
     }
     lines.join("\n")
@@ -610,6 +776,92 @@ mod tests {
         assert_eq!(parsed.labels(), vec!["x"]);
         assert!(parsed.blocked_by().is_empty());
         assert!(parsed.body.contains("正文。"));
+    }
+
+    #[test]
+    fn updates_dsh_md_v1_comments_and_bold_fields_in_place() {
+        let source = "<!-- DSH-FORMAT: md-v1 -->\n<!-- DSH-PARENT: 00 -->\n<!-- DSH-LABELS: ready-for-agent -->\n<!-- DSH-IDEMPOTENCY-KEY: deck-1 -->\n<!-- DSH-CREATED: 2026-12-24T14:25:08.817Z -->\n<!-- DSH-BLOCKED-BY: 02, 03 -->\n# 04: 旧标题\n\n**What to build:** 优先级：P1\n\n**Blocked by:** #02, #03\n\n**Status:** ready-for-agent\n\n## 目的\n\n正文。\n";
+        let updated = apply_metadata(
+            source,
+            &[
+                FieldUpdate {
+                    key: "title",
+                    label: "Title",
+                    value: Some(FieldValue::Text("新标题".into())),
+                },
+                FieldUpdate {
+                    key: "status",
+                    label: "Status",
+                    value: Some(FieldValue::Text("resolved".into())),
+                },
+                FieldUpdate {
+                    key: "labels",
+                    label: "Labels",
+                    value: Some(FieldValue::List(vec!["ready-for-agent".into(), "backend".into()])),
+                },
+                FieldUpdate {
+                    key: "blocked_by",
+                    label: "Blocked by",
+                    value: Some(FieldValue::List(vec!["05".into()])),
+                },
+            ],
+        );
+        assert!(updated.contains("<!-- DSH-LABELS: ready-for-agent, backend -->"));
+        assert!(updated.contains("<!-- DSH-BLOCKED-BY: 05 -->"));
+        assert!(updated.contains("# 新标题"));
+        assert!(updated.contains("**Status:** resolved"));
+        assert!(updated.contains("**Blocked by:** #05"));
+        assert!(!updated.contains("DSH-FORMAT: md-v1 -->\nStatus:"));
+        assert!(!updated.contains("\nStatus: resolved"));
+        assert!(!updated.contains("\nBlocked by: 05"));
+        let parsed = parse_markdown(&updated, "fallback");
+        assert_eq!(parsed.title, "新标题");
+        assert_eq!(parsed.status().as_deref(), Some("resolved"));
+        assert_eq!(parsed.labels(), vec!["ready-for-agent", "backend"]);
+        assert_eq!(parsed.blocked_by(), vec!["05"]);
+        assert_eq!(parsed.part_of().as_deref(), Some("00"));
+        assert!(parsed.body.contains("**What to build:** 优先级：P1"));
+        assert!(parsed.body.contains("正文。"));
+
+        let cleared = apply_metadata(
+            &updated,
+            &[FieldUpdate {
+                key: "blocked_by",
+                label: "Blocked by",
+                value: Some(FieldValue::List(vec![])),
+            }],
+        );
+        assert!(!cleared.contains("DSH-BLOCKED-BY"));
+        assert!(cleared.contains("**Blocked by:** None (can start immediately)"));
+        let parsed = parse_markdown(&cleared, "fallback");
+        assert!(parsed.blocked_by().is_empty());
+    }
+
+    #[test]
+    fn updates_dsh_spec_comment_status_and_title() {
+        let source = "<!-- DSH-FORMAT: md-v1 -->\n<!-- DSH-TITLE: 旧规格 -->\n<!-- DSH-STATUS: ready-for-agent -->\n<!-- DSH-LABELS: ready-for-agent -->\n# 旧规格\n\n## 范围\n\n正文。\n";
+        let updated = apply_metadata(
+            source,
+            &[
+                FieldUpdate {
+                    key: "title",
+                    label: "Title",
+                    value: Some(FieldValue::Text("新规格".into())),
+                },
+                FieldUpdate {
+                    key: "status",
+                    label: "Status",
+                    value: Some(FieldValue::Text("resolved".into())),
+                },
+            ],
+        );
+        assert!(updated.contains("<!-- DSH-TITLE: 新规格 -->"));
+        assert!(updated.contains("<!-- DSH-STATUS: resolved -->"));
+        assert!(updated.contains("# 新规格"));
+        assert!(!updated.contains("\nStatus: resolved"));
+        let parsed = parse_markdown(&updated, "fallback");
+        assert_eq!(parsed.title, "新规格");
+        assert_eq!(parsed.status().as_deref(), Some("resolved"));
     }
 
     #[test]
