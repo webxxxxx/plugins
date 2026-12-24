@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-18T07:23:05Z",
+  "generated_at": "2026-12-24T15:41:43Z",
   "releases": [
+    {
+      "version": "0.2.11",
+      "released": "2026-12-24T15:40:45Z",
+      "notes": "- fix(hooks): 支持一次性 hook 返回 blob 结果\n- fix(desktop): 下载时弹出另存为对话框\n- feat(bridge): 允许 webxui 预览调用 Obscura 截图\n- feat(bridge): svcd.call 通用放行插件间调用\n- feat(desktop): 提供本地 WebView2 隐藏截图接口\n- feat: 能力列表隐藏复合应用包聚合能力\n- docs: 补充编程 agent 与 agent 核心术语\n- merge: 补充编程 agent 与 agent 核心术语\n- fix(install): allow_insecure_install 允许安装未签名 core (#1005)\n- merge fix/1005-insecure-core-install: insecure 开关覆盖 core\n- fix(console): 移动端插件窗口默认全屏悬浮控制 (#1101)\n- merge fix/1101-mobile-plugin-window: 移动端插件窗口悬浮控制\n- feat(manage): capability manifest 声明 read/write effect (#1106)\n- fix(manage): 处理 #1106 评审发现\n- merge feat/1106: capability manifest 声明 read/write effect\n- style(manage): #1106 格式化收口\n- merge feat/1106: 格式化收口\n- feat(mcp): tools/list 投影 readOnlyHint (#1107)\n- fix(mcp): 处理 #1107 评审发现\n- merge feat/1107: MCP tools/list 投影 readOnlyHint\n- fix(console): 插件窗口遮罩去掉 backdrop-filter 修复 iframe 滚动卡顿 (#1125)\n- merge #1125: 插件窗口遮罩去掉 backdrop-filter 修复 PC 浏览器 iframe 滚动卡顿\n- fix(console): 同步压缩后的控制台静态页 (#1125)\n- merge #1125: 同步压缩后的控制台静态页\n- feat(host): 索引 SPK Agent 扩展声明并显示插件列表角标 (#1132)\n- merge #1132：索引 SPK Agent 扩展声明与插件列表角标\n- fix(host): 收口 #1132 评审发现：固定声明路径、清单读取索引并补边界测试\n- fix(host): 删除无调用方的磁盘清单视图\n- merge fix/1132-review：收口 #1132 评审发现\n- fix(auth): 回环对端在局域网绑定下仍免登录\n- feat(host): 插件清单支持 ui.hidden，隐藏列表/托盘/快捷方式入口但保留托管资源\n- merge fix/deck-hidden-ui：隐藏插件 UI 入口\n- perf(face): 静态资源按 gzip 协商压缩并按编码区分 ETag\n- fix(console): tool-only 且带页面的插件也能点开 —— serviceById 两堆都找、toolOnly 不 start（#1156）\n- merge #1156: console 能打开 tool-only 且带页面的插件（pdf-edit）\n- fix(hook): 非零退出时把 stderr 带进失败消息，调用方能看到失败原因（#1157）\n- merge #1157: hook 失败消息带上 stderr\n- revert(hook): 失败消息不再带 stderr —— 原因由插件经 stdout 结果信封给（#1158）\n- docs(hook): 记下非零退出的失败文本口径 —— 不带 stderr（#1158）\n- merge #1158: 回退 #1157 —— hook 失败消息不再带 stderr"
+    },
     {
       "version": "0.2.9",
       "released": "2026-12-18T06:53:36Z",
@@ -97,11 +102,6 @@
       "version": "0.1.91",
       "released": "2026-12-03T06:06:05Z",
       "notes": "- fix(desktop): read close_action again at every window close (#481)\n- merge #481: 关窗行为在每次关闭时重读配置\n- fix(console): 手机断点让顶栏控制区换行，别把整页撑到 525px (#482)\n- merge #482: 手机断点让顶栏控制区换行\n- fix(console): 数组卡片标题行只在放不下时换行 (#483)\n- merge #483: 数组卡片标题行只在放不下时换行"
-    },
-    {
-      "version": "0.1.89",
-      "released": "2026-12-03T05:01:24Z",
-      "notes": "- fix(manage): manifest view keeps inputSchema so the console can gate kind=core (#480)\n- merge #480: 检查更新弹框的 svcd 更新日志（manifest 视图保留 inputSchema）"
     }
   ]
 }
