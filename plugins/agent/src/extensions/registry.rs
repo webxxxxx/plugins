@@ -160,6 +160,14 @@ impl ExtensionRegistry {
                 continue;
             }
             let (plugin_id, extension_id) = id.split_once('/').unwrap_or(("", id.as_str()));
+            // 同一短 id 已被内置或更早来源占用时，旧来源的持久化状态不再当作 missing 展示。
+            if self
+                .catalog
+                .records()
+                .any(|record| record.extension_id == extension_id)
+            {
+                continue;
+            }
             let source_kind = if plugin_id == "agent" {
                 "builtin"
             } else {
@@ -446,6 +454,23 @@ mod tests {
             .expect("missing");
         assert_eq!(missing["status"], "missing");
         assert_eq!(missing["reason"], "来源插件未安装，或扩展声明已移除");
+    }
+
+    #[test]
+    fn persisted_state_shadowed_by_builtin_is_not_listed_as_missing() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let mut registry = registry(temp.path());
+        registry.enabled.insert("agent-test/builtin".to_string(), true);
+        registry.replace_external(vec![plugin(
+            "agent-test",
+            true,
+            ext("builtin", "content", json!([])),
+        )]);
+        let value: Value = serde_json::from_str(&registry.list_json()).expect("json");
+        let items = value["extensions"].as_array().expect("extensions");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], "agent/builtin");
+        assert_eq!(items[0]["status"], "active");
     }
 
     #[test]

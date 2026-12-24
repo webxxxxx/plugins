@@ -49,6 +49,13 @@ impl ExtensionCatalog {
         plugins.sort_by(|left, right| left.id.cmp(&right.id));
         plugins.dedup_by(|left, right| left.id == right.id);
         let mut warnings = Vec::new();
+        // 扩展短 id 全局唯一：内置扩展优先，其次按插件 id 排序先到先得。
+        // 避免克隆 Agent 的插件（如 agent-test）重复声明同一组扩展，在设置页出现重复卡片。
+        let mut seen: BTreeMap<String, String> = self
+            .builtins
+            .iter()
+            .map(|record| (record.extension_id.clone(), record.plugin_id.clone()))
+            .collect();
         let mut by_id: BTreeMap<String, ExtensionRecord> = BTreeMap::new();
         for plugin in plugins {
             if plugin.id == "agent" {
@@ -63,13 +70,14 @@ impl ExtensionCatalog {
             ) {
                 Ok(records) => {
                     for record in records {
-                        if let Some(existing) = by_id.get(&record.id) {
+                        if let Some(existing) = seen.get(&record.extension_id) {
                             warnings.push(format!(
                                 "扩展 id 冲突：{}（已有来源 {}，忽略来源 {}）",
-                                record.id, existing.plugin_id, record.plugin_id
+                                record.id, existing, record.plugin_id
                             ));
                             continue;
                         }
+                        seen.insert(record.extension_id.clone(), record.plugin_id.clone());
                         by_id.insert(record.id.clone(), record);
                     }
                 }
@@ -248,6 +256,33 @@ mod tests {
             .warnings()
             .iter()
             .any(|warning| warning.contains("扩展 id 冲突")));
+    }
+
+    #[test]
+    fn external_extension_conflicting_with_builtin_is_ignored_with_a_warning() {
+        let mut catalog = ExtensionCatalog::from_builtins_json(BUILTIN).expect("builtin");
+        catalog.replace_external(vec![HostPluginExtensions {
+            id: "agent-test".into(),
+            version: "0.1.0".into(),
+            enabled: true,
+            extensions: json!({
+                "protocol": 1,
+                "count": 2,
+                "extensions": [
+                    {"id": "builtin-a", "type": "content", "entry": "a.js"},
+                    {"id": "extra", "type": "content", "entry": "b.js"}
+                ]
+            }),
+        }]);
+        let records: Vec<_> = catalog.records().collect();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].id, "agent/builtin-a");
+        assert_eq!(records[1].id, "agent-test/extra");
+        assert!(catalog
+            .warnings()
+            .iter()
+            .any(|warning| warning.contains("扩展 id 冲突")
+                && warning.contains("agent-test/builtin-a")));
     }
 
     #[test]
