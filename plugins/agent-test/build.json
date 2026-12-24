@@ -1,0 +1,10 @@
+{
+  "build": {
+    "command": [
+      "node",
+      "build.mjs",
+      "{platform}"
+    ],
+    "artifact": "target/{platform}/release/agent"
+  }
+}

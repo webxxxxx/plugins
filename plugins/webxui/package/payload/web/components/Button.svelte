@@ -151,38 +151,38 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: var(--wx-control-height-sm);
-    padding: 0 var(--wx-space-3);
-    border: 1px solid var(--wx-color-border);
-    border-radius: var(--wx-radius-1);
-    background: var(--wx-color-surface);
-    color: var(--wx-color-text);
+    min-height: var(--wx-button-min-height, var(--wx-control-height-sm));
+    padding: 0 var(--wx-button-padding-x, var(--wx-space-3));
+    border: 1px solid var(--wx-button-default-border, var(--wx-color-border));
+    border-radius: var(--wx-button-radius, var(--wx-radius-1));
+    background: var(--wx-button-default-background, var(--wx-color-surface));
+    color: var(--wx-button-default-foreground, var(--wx-color-text));
     font: inherit;
-    font-size: var(--wx-font-size-sm);
-    font-weight: var(--wx-font-weight-medium);
+    font-size: var(--wx-button-font-size, var(--wx-font-size-sm));
+    font-weight: var(--wx-button-font-weight, var(--wx-font-weight-medium));
     cursor: pointer;
     text-decoration: none;
     transition:
-      background-color var(--wx-motion-fast) var(--wx-motion-ease),
-      border-color var(--wx-motion-fast) var(--wx-motion-ease),
-      color var(--wx-motion-fast) var(--wx-motion-ease),
-      box-shadow var(--wx-motion-fast) var(--wx-motion-ease),
-      filter var(--wx-motion-fast) var(--wx-motion-ease),
-      scale var(--wx-motion-fast) var(--wx-motion-ease),
-      transform var(--wx-motion-fast) var(--wx-motion-ease);
+      background-color var(--wx-button-transition, var(--wx-motion-fast)) var(--wx-motion-ease),
+      border-color var(--wx-button-transition, var(--wx-motion-fast)) var(--wx-motion-ease),
+      color var(--wx-button-transition, var(--wx-motion-fast)) var(--wx-motion-ease),
+      box-shadow var(--wx-button-transition, var(--wx-motion-fast)) var(--wx-motion-ease),
+      filter var(--wx-button-transition, var(--wx-motion-fast)) var(--wx-motion-ease),
+      scale var(--wx-button-transition, var(--wx-motion-fast)) var(--wx-motion-ease),
+      transform var(--wx-button-transition, var(--wx-motion-fast)) var(--wx-motion-ease);
   }
 
   .wx-button-default:hover:not(:disabled) {
-    border-color: color-mix(in srgb, var(--wx-color-primary) 35%, var(--wx-color-border));
-    background: var(--wx-color-surface-2);
+    border-color: var(--wx-button-default-hover-border, var(--wx-color-border));
+    background: var(--wx-button-default-hover-background, var(--wx-color-surface-2));
   }
 
   .wx-button-borderless:hover:not(:disabled) {
-    background: var(--wx-color-surface-2);
+    background: var(--wx-button-borderless-hover-background, var(--wx-color-surface-2));
   }
 
   .wx-button:focus-visible {
-    outline: 2px solid var(--wx-color-focus-ring);
+    outline: 2px solid var(--wx-button-focus-ring, var(--wx-color-focus-ring));
     outline-offset: 2px;
   }
 
@@ -191,20 +191,20 @@
   }
 
   .wx-button-primary {
-    border-color: var(--wx-color-primary);
-    background: var(--wx-color-primary);
-    color: var(--wx-color-primary-contrast);
+    border-color: var(--wx-button-primary-border, var(--wx-color-primary));
+    background: var(--wx-button-primary-background, var(--wx-color-primary));
+    color: var(--wx-button-primary-foreground, var(--wx-color-primary-contrast));
   }
 
   button.wx-button-primary:hover:not(:disabled),
   a.wx-button-primary:hover {
-    background: var(--wx-color-primary-strong);
+    background: var(--wx-button-primary-hover-background, var(--wx-color-primary-strong));
   }
 
   .wx-button-danger {
-    border-color: var(--wx-color-danger);
-    background: var(--wx-color-danger);
-    color: var(--wx-color-danger-contrast);
+    border-color: var(--wx-button-danger-border, var(--wx-color-danger));
+    background: var(--wx-button-danger-background, var(--wx-color-danger));
+    color: var(--wx-button-danger-foreground, var(--wx-color-danger-contrast));
   }
 
   button.wx-button-danger:hover:not(:disabled),
@@ -213,23 +213,24 @@
   }
 
   .wx-button-borderless {
-    border-color: transparent;
-    background: transparent;
+    border-color: var(--wx-button-borderless-border, transparent);
+    background: var(--wx-button-borderless-background, transparent);
+    color: var(--wx-button-borderless-foreground, var(--wx-color-text));
   }
 
   .wx-button-ghost {
-    border-color: transparent;
-    background: transparent;
-    color: var(--wx-color-primary);
+    border-color: var(--wx-button-ghost-border, transparent);
+    background: var(--wx-button-ghost-background, transparent);
+    color: var(--wx-button-ghost-foreground, var(--wx-color-primary));
   }
 
   button.wx-button-ghost:hover:not(:disabled),
   a.wx-button-ghost:hover {
-    background: color-mix(in srgb, var(--wx-color-primary) 10%, transparent);
+    background: var(--wx-button-ghost-hover-background, var(--wx-color-surface-2));
   }
 
   .wx-button:disabled {
-    opacity: var(--wx-disabled-opacity);
+    opacity: var(--wx-button-disabled-opacity, var(--wx-disabled-opacity));
     cursor: not-allowed;
   }
 </style>

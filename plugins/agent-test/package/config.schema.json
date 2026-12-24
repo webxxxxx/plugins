@@ -1,0 +1,330 @@
+{
+  "schema": 2,
+  "title": "Agent",
+  "format": "json",
+  "fields": [
+    {
+      "key": "workspace",
+      "label": "默认项目位置",
+      "type": "string",
+      "description": "新建项目未选择位置时使用的默认父目录；留空使用插件 data/workspace，相对路径相对插件 data 目录解析。已登记项目可位于任意绝对路径，首次启用注册表时只纳入该位置下直接包含 .scratch 的子目录。"
+    },
+    {
+      "key": "skills_root",
+      "label": "Skills 根目录",
+      "type": "string",
+      "description": "Skills 根目录；留空使用随包携带的 payload/skills（递归加载其中的 SKILL.md）。可填绝对路径或相对插件 data 目录的路径。"
+    },
+    {
+      "key": "auto_approve",
+      "label": "自动批准工具",
+      "type": "bool",
+      "default": false,
+      "description": "开启后不弹审批、直接批准工具调用；仅建议在完全受信任的工作区使用。"
+    },
+    {
+      "key": "approval_timeout_secs",
+      "label": "审批超时（秒）",
+      "type": "integer",
+      "min": 10,
+      "max": 3600,
+      "default": 300,
+      "description": "等待操作员审批的最长时间；超时按拒绝处理。"
+    },
+    {
+      "key": "web_tools",
+      "label": "启用 Web 工具",
+      "type": "bool",
+      "default": true,
+      "description": "启用后向模型注册 web_search / web_fetch 工具，通过本机 svcd 调用已安装的 web-search / web-fetch 插件能力。"
+    },
+    {
+      "key": "host_tools",
+      "label": "启用宿主工具",
+      "type": "bool",
+      "default": true,
+      "description": "启用后通过宿主 local MCP server 拉取宿主工具目录，并注册 host_tools_search / host_tools_describe / host_tools_call 元工具按需搜索与调用宿主插件能力、flow 与 svcd 管理工具；排除 agent 自身能力、*.start 生命周期工具、svcd 生命周期操作与 mcp.call。关闭后不加载任何宿主 local 工具。"
+    },
+    {
+      "key": "host_tool_loading",
+      "label": "宿主工具加载策略",
+      "type": "string",
+      "default": "search",
+      "description": "search（默认）：只注册常驻工具与固定 host_tools_search/describe/call 元工具，搜索返回 input_schema，顶层工具列表稳定；upfront：把可用宿主工具定义全部前置进顶层工具列表；auto / auto:N%（auto 等价 auto:10%）：按可延迟宿主工具定义估算 token 与当前会话模型 context_window 的百分比比较，低于阈值全部 upfront，达到阈值启用搜索，会话内固定。"
+    },
+    {
+      "key": "tool_groups",
+      "label": "启用宿主工具组",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "启用哪些宿主工具组：host_read、svcd、flow、插件/服务 id；留空表示全部。项目级分配可在配置文件 host_tool_projects 中进一步限制。"
+    },
+    {
+      "key": "resident_host_tools",
+      "label": "常驻宿主工具",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 16,
+      "default": ["svcd.services"],
+      "description": "以可读名直接注册到模型工具列表的宿主工具（canonical 或 display_name，例如 svcd.services 或 svcd_services）；默认仅 svcd.services。Deck 等高频宿主工具需通过本配置或 Agent 预设显式常驻，其余通过 host_tool_loading 策略搜索/调用。上限 16 个，超出部分继续通过 host_tools_search 搜索调用。"
+    },
+    {
+      "key": "host_tool_projects",
+      "label": "项目级宿主工具分配",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "projects",
+            "label": "项目名",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "all_projects",
+            "label": "所有项目",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "key": "groups",
+            "label": "工具组",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "plugins",
+            "label": "插件",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "description": "按项目分配宿主工具组/插件；未配置时不限制项目，配置后未匹配的项目不加载宿主工具。"
+    },
+    {
+      "key": "max_concurrent_sessions",
+      "label": "最大并发会话数",
+      "type": "integer",
+      "min": 1,
+      "max": 16,
+      "default": 4,
+      "description": "允许同时运行的会话数量上限（1–16，默认 4）；每个会话独立占用一个运行回合，切换会话不会中断后台会话。"
+    },
+    {
+      "key": "compaction_threshold",
+      "label": "压缩阈值覆盖（tokens）",
+      "type": "integer",
+      "min": 0,
+      "max": 2000000,
+      "default": 0,
+      "description": "0 表示按窗口自动推导阈值；大于 0 时显式指定自动压缩触发 token 数。"
+    },
+    {
+      "key": "keep_recent_messages",
+      "label": "近期保留消息数",
+      "type": "integer",
+      "min": 0,
+      "max": 1000,
+      "default": 0,
+      "description": "压缩后最多保留的最近消息条数；0 表示自动（8 条）。"
+    },
+    {
+      "key": "keep_recent_tokens",
+      "label": "近期保留 token 预算",
+      "type": "integer",
+      "min": 0,
+      "max": 2000000,
+      "default": 0,
+      "description": "压缩后最近消息的 token 上限；0 表示自动（可用窗口的 16%）。"
+    },
+    {
+      "key": "output_reserve_tokens",
+      "label": "输出预留（tokens）",
+      "type": "integer",
+      "min": 0,
+      "max": 2000000,
+      "default": 0,
+      "description": "从上下文预算中为模型输出预留的 token；0 表示自动（最多 8192 且不超过窗口的 1/16）。"
+    },
+    {
+      "key": "headroom_tokens",
+      "label": "额外安全余量（tokens）",
+      "type": "integer",
+      "min": 0,
+      "max": 2000000,
+      "default": 0,
+      "description": "在输出预留之外再扣除的安全余量；0 表示自动（最多 65536 且不超过窗口的 1/2）。"
+    },
+    {
+      "key": "min_reclaim_tokens",
+      "label": "摘要最小回收量（tokens）",
+      "type": "integer",
+      "min": 0,
+      "max": 2000000,
+      "default": 0,
+      "description": "缓存感知闸门：压力/手动压缩预计回收不足该值时跳过摘要，避免打断 prompt cache；0 表示自动（窗口的 1%，至少 512）。"
+    },
+    {
+      "key": "overflow_retries",
+      "label": "上下文溢出重试次数",
+      "type": "integer",
+      "min": 0,
+      "max": 5,
+      "default": 1,
+      "description": "提供方确认上下文窗口超限后，强制修剪/压缩并重试请求的最大次数（0–5）。"
+    },
+    {
+      "key": "tool_result_prune_threshold_chars",
+      "label": "工具结果修剪阈值（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 8192,
+      "description": "超过该字符数的工具结果在压缩前修剪为头+尾；0 表示禁用修剪。"
+    },
+    {
+      "key": "tool_result_prune_head_chars",
+      "label": "修剪保留头部（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 4096,
+      "description": "工具结果修剪后保留的头部字符数；头+尾必须小于阈值。"
+    },
+    {
+      "key": "tool_result_prune_tail_chars",
+      "label": "修剪保留尾部（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 1024,
+      "description": "工具结果修剪后保留的尾部字符数；头+尾必须小于阈值。"
+    },
+    {
+      "key": "spill_threshold_chars",
+      "label": "自动 spill 阈值（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 10000000,
+      "default": 16384,
+      "description": "工具结果超过该字符数时写入会话隔离的 spill 文件并返回头尾预览与读取路径；0 表示关闭自动 spill（修剪仍会在可用时落盘原文）。"
+    },
+    {
+      "key": "spill_preview_head_chars",
+      "label": "spill 预览头部（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 4096,
+      "description": "spill 预览保留的头部字符数；头+尾必须小于自动 spill 阈值。"
+    },
+    {
+      "key": "spill_preview_tail_chars",
+      "label": "spill 预览尾部（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 1024,
+      "description": "spill 预览保留的尾部字符数；头+尾必须小于自动 spill 阈值。"
+    },
+    {
+      "key": "skill_max_chars",
+      "label": "技能正文上限（字符）",
+      "type": "integer",
+      "min": 1,
+      "max": 1000000,
+      "default": 32000,
+      "description": "Skill 工具与 /skill: 注入单次返回的技能正文最大字符数；超出时截断并提示技能目录资源路径。"
+    },
+    {
+      "key": "skill_reload_budget_chars",
+      "label": "活跃技能重挂预算（字符）",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000,
+      "default": 12000,
+      "description": "上下文压缩后把已加载技能正文按此总字符预算重挂到活跃状态；0 表示不重挂正文（保留已加载提示）。"
+    },
+    {
+      "key": "session_notes_max_chars",
+      "label": "会话笔记上限（字符）",
+      "type": "integer",
+      "min": 1,
+      "max": 1000000,
+      "default": 32768,
+      "description": "session_note 工具可写入的会话笔记最大字符数；笔记保存在插件 data/context 下并按会话隔离。"
+    },
+    {
+      "key": "summary_max_retries",
+      "label": "摘要重试次数",
+      "type": "integer",
+      "min": 0,
+      "max": 10,
+      "default": 2,
+      "description": "摘要请求失败、上下文溢出或摘要未满足收缩校验时的最大重试次数；耗尽后降级为确定性摘要，仍不满足则不写入摘要（溢出恢复返回错误）。"
+    },
+    {
+      "key": "context_spill_enabled",
+      "label": "启用上下文 spill",
+      "type": "bool",
+      "default": true,
+      "description": "回滚开关：启用后超大工具结果、exec/子代理输出与修剪原文可写入会话 spill 文件；关闭后不落盘 spill（会话笔记仍可用），修剪仅保留 JSONL 原文提示。"
+    },
+    {
+      "key": "context_prune_enabled",
+      "label": "启用工具结果修剪",
+      "type": "bool",
+      "default": true,
+      "description": "回滚开关：启用后压缩阈值触发时先把超大工具结果修剪为头尾；关闭后跳过修剪阶段。"
+    },
+    {
+      "key": "context_compaction_enabled",
+      "label": "启用摘要压缩",
+      "type": "bool",
+      "default": true,
+      "description": "回滚开关：启用压力自动压缩、上下文溢出恢复压缩与手动 /compact；关闭后压力触发的修剪仍可独立生效，但摘要压缩不执行，溢出错误直接返回并持久化，/compact 返回明确错误。"
+    },
+    {
+      "key": "context_dedupe_ttl_secs",
+      "label": "重复工具结果去重窗口（秒）",
+      "type": "integer",
+      "min": 0,
+      "max": 86400,
+      "default": 600,
+      "description": "同一会话内，已成功写入 spill 的非错误工具结果在窗口内再次出现字节级相同输出时，替换为带原调用与 spill 路径的 stub；0 关闭去重，条目仅内存保存、重启失效。"
+    },
+    {
+      "key": "mcp_trust_read_only_hints",
+      "label": "信任外部 MCP 只读声明",
+      "type": "bool",
+      "default": false,
+      "description": "默认不信任外部 MCP 工具的 readOnlyHint，所有 MCP 工具按写权限审批；仅在本地确认 MCP 服务可信时才可开启自动只读放行。"
+    },
+    {
+      "key": "system_prompt",
+      "label": "附加系统提示",
+      "type": "string",
+      "description": "附加到内置系统提示后的用户自定义指令；作为隐藏上下文进入模型请求，不写入会话 transcript。"
+    },
+    {
+      "key": "workspace_instructions",
+      "label": "注入工作区规则",
+      "type": "bool",
+      "default": true,
+      "description": "启用后读取当前项目工作区根目录的 AGENTS.md / GLAD.md 并作为隐藏上下文注入模型请求。"
+    }
+  ]
+}

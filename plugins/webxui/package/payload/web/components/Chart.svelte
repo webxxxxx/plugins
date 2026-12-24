@@ -112,24 +112,24 @@
 <style>
   .wx-chart {
     display: grid;
-    gap: var(--wx-space-2);
-    padding: var(--wx-space-3);
-    border: 1px solid var(--wx-color-border);
-    border-radius: var(--wx-radius-2);
-    background: var(--wx-color-surface);
-    box-shadow: var(--wx-shadow-sm);
+    gap: var(--wx-chart-gap, var(--wx-space-2));
+    padding: var(--wx-chart-padding, var(--wx-space-3));
+    border: 1px solid var(--wx-chart-border, var(--wx-color-border));
+    border-radius: var(--wx-chart-radius, var(--wx-radius-2));
+    background: var(--wx-chart-background, var(--wx-color-surface));
+    box-shadow: var(--wx-chart-shadow, var(--wx-shadow-sm));
   }
 
   .wx-chart-title {
     margin: 0;
-    color: var(--wx-color-text);
-    font-size: var(--wx-font-size-md);
-    font-weight: var(--wx-font-weight-semibold);
+    color: var(--wx-chart-title-color, var(--wx-color-text));
+    font-size: var(--wx-chart-title-size, var(--wx-font-size-md));
+    font-weight: var(--wx-chart-title-weight, var(--wx-font-weight-semibold));
   }
 
   .wx-chart-bars {
     display: grid;
-    gap: var(--wx-space-1);
+    gap: var(--wx-chart-row-gap, var(--wx-space-1));
   }
 
   .wx-chart[data-show-values="false"] .wx-chart-row {
@@ -146,7 +146,8 @@
 
   .wx-chart-label,
   .wx-chart-value {
-    color: var(--wx-color-muted);
+    color: var(--wx-chart-label-color, var(--wx-color-muted));
+    font-size: var(--wx-chart-label-size, var(--wx-font-size-xs));
     font-variant-numeric: tabular-nums;
   }
 
@@ -156,8 +157,8 @@
 
   .wx-chart-track {
     height: 8px;
-    border-radius: var(--wx-radius-full);
-    background: var(--wx-color-surface-2);
+    border-radius: var(--wx-chart-track-radius, var(--wx-radius-full));
+    background: var(--wx-chart-track-background, var(--wx-color-surface-2));
     overflow: hidden;
   }
 
@@ -165,6 +166,6 @@
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: var(--wx-color-primary);
+    background: var(--wx-chart-bar-background, var(--wx-color-primary));
   }
 </style>

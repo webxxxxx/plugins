@@ -1,0 +1,1 @@
+function e(){let e=globalThis.__agentWebxuiExtensionBridge;return typeof e==`object`&&e?e:null}export{e as t};

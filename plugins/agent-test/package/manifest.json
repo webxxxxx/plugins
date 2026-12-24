@@ -1,0 +1,1508 @@
+{
+  "schema": 1,
+  "id": "agent-test",
+  "name": "Agent Test",
+  "version": "0.1.0",
+  "minSvcd": "0.2.6",
+  "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP/工具组项目分配、宿主工具目录（search/describe/call）与常驻白名单、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、后台 Jobs 与 Skills；前端工作台参考 DSH",
+  "category": "tools",
+  "author": {
+    "name": "webxxxxx",
+    "url": "https://github.com/webxxxxx"
+  },
+  "homepage": "https://github.com/webxxxxx/plugins/tree/main/plugins/agent-test",
+  "detailUrl": "https://raw.githubusercontent.com/webxxxxx/plugins/main/plugins/agent-test/README.md",
+  "license": "Apache-2.0",
+  "icons": {
+    "svg": "payload/web/agent.svg"
+  },
+  "protocol": 1,
+  "exec": {
+    "path": "payload/bin/agent",
+    "ready": "notify"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "agentExtensions": "payload/web/agent-extensions.json",
+  "configCheck": {
+    "path": "payload/bin/agent",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "ui": {
+    "type": "web",
+    "entry": "agent-test/index.html"
+  },
+  "uiPacks": [
+    "payload/web/agent-test/agent-ui-pack/manifest.json"
+  ],
+  "capabilities": [
+    {
+      "name": "status",
+      "desc": "返回插件状态：工作区、模型、Key 来源、skills 根目录、当前会话与运行状态（不含密钥正文）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "state",
+      "desc": "读取当前活动会话及完整消息记录；没有活动会话时新建一个",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_state",
+      "desc": "读取当前活动会话的轻量状态（不包含 sessions/projects 列表），供切换会话后按需刷新",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "presets_list",
+      "desc": "列出 Agent 预设（含内置 Standard 与编程模式）、active 预设与当前默认模型展示信息（模型配置统一由 openai core 管理）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "effect": "read"
+    },
+    {
+      "name": "provider_catalog",
+      "desc": "读取 openai core 统一配置的 provider、模型列表、模型参数与推理等级；全部来自配置，不请求 /models",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "preset_save",
+      "desc": "新建或更新自定义 Agent 预设（system_prompt/skills_root/auto_approve/approval_timeout_secs/tool_groups/host_tools/resident_host_tools）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "system_prompt": {
+            "type": "string"
+          },
+          "tool_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "host_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "resident_host_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "effect": "write"
+    },
+    {
+      "name": "preset_delete",
+      "desc": "删除自定义预设（内置 standard/coding 与 active 预设不可删除）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "effect": "write"
+    },
+    {
+      "name": "preset_activate",
+      "desc": "切换 active 预设并按当前预设与全局模型配置重建核心；不改变模型配置",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "effect": "write"
+    },
+    {
+      "name": "mcp_list",
+      "desc": "列出 MCP 服务器配置与项目列表",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "effect": "read"
+    },
+    {
+      "name": "mcp_save",
+      "desc": "新建或更新 MCP 服务器配置与项目分配（运行时接入见 #991）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "effect": "write"
+    },
+    {
+      "name": "mcp_delete",
+      "desc": "删除 MCP 服务器配置",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "skills_root": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": "boolean"
+          },
+          "approval_timeout_secs": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_projects": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "effect": "write"
+    },
+    {
+      "name": "history_turns",
+      "desc": "按轮次分页读取历史摘要（默认最近20轮；before_turn 取更早一页；limit 1..100）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "before_turn": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "slash_suggestions",
+      "desc": "返回输入框斜杠补全候选：系统命令（/clear、/compact）与当前有效技能目录，可按 query 过滤",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "attachment_upload",
+      "desc": "把宿主 blob 存为当前会话附件（≤20MB），落到 Agent 插件 data 目录的 attachments/<session_id>/；返回相对路径/类型/大小",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "blob": {
+            "type": "object",
+            "description": "$blob：网页端先 uploadBlob 上传原始文件，再传 blobArg(id)，宿主解析为 { $blob, path, size }"
+          }
+        },
+        "required": [
+          "name",
+          "blob"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_set_options",
+      "desc": "设置会话级 auto_approve、Agent 模式（read_only/workspace_write/full_access）以及 provider/model/reasoning_effort（null 清除覆盖，跟随 openai core 默认配置）；切换模型后响应同步返回最新 context_tokens/context_window/compaction_threshold",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "auto_approve": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "openai core 配置的 provider id；default 表示顶层配置"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "会话使用的模型 id"
+          },
+          "reasoning_effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "推理等级，如 low/high/max；null 跟随服务端默认"
+          },
+          "extra": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "额外生成参数覆盖（如 thinking）；null 清空"
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "subagent_children",
+      "desc": "解析当前会话的 subagent 工具结果，返回子会话列表与运行中子代理",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_view",
+      "desc": "按会话 id 读取只读 transcript/标题/项目/运行状态，供子会话 tab 查看",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "background_tasks",
+      "desc": "汇总当前主会话运行回合、运行中子代理与已完成子会话任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "background_tasks_clear",
+      "desc": "清空当前会话已完成的后台命令（删除已结束 job）与已完成子代理任务（隐藏任务列表项，保留子会话记录）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "file_preview",
+      "desc": "预览项目工作区内的文件：文本返回文本，图片返回 data URL，其它返回 other；≤2MB",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "可选：面板关联的 tracker 工作区绝对路径；提供时允许打开该工作区内的文件"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "file_download",
+      "desc": "读取项目工作区内的文件并返回 base64 供下载；≤20MB",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "可选：面板关联的 tracker 工作区绝对路径；提供时允许打开该工作区内的文件"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "reveal_path",
+      "desc": "在宿主桌面资源管理器中定位文件（Windows explorer /select、macOS open -R、Linux xdg-open）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "可选：面板关联的 tracker 工作区绝对路径；提供时允许打开该工作区内的文件"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "list_directories",
+      "desc": "列举绝对路径下的直接子目录（只读、只枚举目录），供项目目录选择器使用；空路径返回盘符/根目录",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "projects_list",
+      "desc": "列出已登记项目（包含 .scratch 目录的绝对路径）、会话数以及活动/选中项目",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "project_create",
+      "desc": "在指定父位置（缺省使用默认项目位置）下新建项目文件夹并初始化 .scratch 目录；项目名全局唯一并做非法字符与 Windows 保留名校验",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "location": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "project_open",
+      "desc": "登记一个已存在的项目文件夹；缺少 .scratch 时自动创建；不移动或复制文件，已有会话会按 workspace 路径自动归组",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "project_select",
+      "desc": "选中并持久化指定项目，不切换当前活动会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "project_rename",
+      "desc": "重命名包含 .scratch 的项目文件夹并更新项目注册表、项目内会话工作区元数据；运行中拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "new_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "new_name"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "project_migrate",
+      "desc": "把项目文件夹迁移到新的父位置（目标路径为 新位置/项目名），同步项目注册表、会话工作区元数据与活动状态；运行中拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "location": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name",
+          "location"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "project_delete",
+      "desc": "删除包含 .scratch 的项目文件夹及其下会话日志/元数据并移除注册表项；运行中拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "project_reveal",
+      "desc": "在系统资源管理器打开项目文件夹",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ungrouped_migrate",
+      "desc": "把未分组会话的遗留工作空间目录迁移到新的父位置（目标路径为 新位置/目录名），同步更新会话 workspace 路径；缺少 .scratch 时自动创建，并全部登记为项目；运行中拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "location"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "sessions_list",
+      "desc": "列出所有顶层会话的标题、所属项目、归档/活动/运行状态、子会话数与运行中子代理数",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "session_delete",
+      "desc": "物理删除会话日志与元数据；运行中拒绝；删除当前活动会话时自动在同项目新建活动会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_new",
+      "desc": "新建会话；可传 project 指定已登记项目，缺省使用当前会话项目/活动项目/已有已登记项目/默认 default 项目",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_switch",
+      "desc": "只激活指定会话并恢复其 JSONL 历史，返回最小确认；不返回聚合状态",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_rename",
+      "desc": "重命名会话并持久化覆盖标题；当前运行中允许",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "session_id",
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_archive",
+      "desc": "归档会话（保留 JSONL 日志，仅从默认列表隐藏）；当前活动会话不能归档",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_unarchive",
+      "desc": "取消归档会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_pin",
+      "desc": "置顶/取消置顶会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pinned"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_fork",
+      "desc": "复制会话历史前缀创建分叉会话并切换到新会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_search",
+      "desc": "按标题或消息内容搜索会话",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "chat",
+      "desc": "启动用户回合，或 steer=true 在运行中插话（在下一个模型步骤并入当前回合）；携带 interaction_responses 时提交受控选择结果（可无文字）；立即返回 accepted，后续事件经 notifications/message 推送",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "用户输入，可为空字符串配合 interaction_responses；支持 /name、/skill:name、/clear、/compact 等 slash 命令"
+          },
+          "steer": {
+            "type": "boolean",
+            "description": "运行中插话：当前回合下一个模型步骤并入该用户消息"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "附件列表；插话暂不支持附件"
+          },
+          "interaction_responses": {
+            "type": "array",
+            "maxItems": 16,
+            "description": "交互选择结果：只含 kind、interactionId、sourceMessageIndex 与 selected option id，后端校验来源消息和选项后持久化到用户消息 metadata",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "interactionId": {
+                  "type": "string"
+                },
+                "sourceMessageIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "selected": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "interactionId",
+                "sourceMessageIndex",
+                "selected"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "cancel",
+      "desc": "取消当前活动会话正在运行的回合",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "approve",
+      "desc": "批准或拒绝一个等待中的工具调用审批请求",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tool_call_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "deny"
+            ]
+          }
+        },
+        "required": [
+          "tool_call_id",
+          "decision"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "jobs_list",
+      "desc": "列出后台命令任务（状态/退出码/输出截断信息）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "jobs_output",
+      "desc": "读取后台命令任务状态与输出",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "jobs_kill",
+      "desc": "停止后台命令任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "jobs_remove",
+      "desc": "清理已结束的后台命令任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_audit",
+      "desc": "读取会话工具调用审计记录",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "session_export",
+      "desc": "导出会话为 Markdown 或 JSON",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "session_rewind",
+      "desc": "回退会话到第 N 个用户回合之前",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "turn": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "turn"
+        ]
+      },
+      "effect": "write"
+    },
+    {
+      "name": "file_suggest",
+      "desc": "按关键字建议当前项目工作区文件，用于 @ 引用",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "retry_turn",
+      "desc": "重发最后一条用户输入",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "mcp_diagnostics",
+      "desc": "诊断 MCP server 工具、权限与错误",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "extensions_list",
+      "desc": "列出 Agent 内置与外部 SPK 扩展、类型、权限、启用状态与不可用原因",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "extensions_set_enabled",
+      "desc": "启用或停用某个 Agent 扩展并持久化到 extensions.json",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "全局限定 id：<pluginId>/<extensionId>"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "extensions_refresh",
+      "desc": "重新发现宿主 SPK 扩展声明并返回最新扩展列表",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "preferences_get",
+      "desc": "读取 Agent 界面通用设置（目前为下一步建议胶囊开关）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "preferences_set",
+      "desc": "保存 Agent 界面通用设置；开关只影响界面显示，不改变工具注册",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suggestionsEnabled": {
+            "type": "boolean",
+            "description": "是否在输入框上方显示下一步建议胶囊"
+          }
+        },
+        "required": [
+          "suggestionsEnabled"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
+      "name": "mcp_toggle_tool",
+      "desc": "开启或禁用某个 MCP server 的工具",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "allowed": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "server",
+          "tool",
+          "allowed"
+        ]
+      },
+      "effect": "write"
+    },
+    {
+      "name": "agent.events",
+      "desc": "订阅 Agent 会话事件流（transcript/state/turn_done/agent_event 等）",
+      "effect": "read",
+      "kind": "stream",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "transcript",
+              "state",
+              "session_title",
+              "turn_done",
+              "agent_event",
+              "approval_request",
+              "approval_timeout",
+              "cancelled",
+              "usage",
+              "compaction",
+              "context_maintenance",
+              "job_settled",
+              "subagent_started",
+              "refusal"
+            ]
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+//! 自研编程 agent 核心库。
+//!
+//! 当前实现提供 `Core` / `Session` 公共 API、规范化模型事件流与
+//! [`ModelProvider`] 抽象，是后续 provider、工具、skills 与会话存储的基础。
+
+#![forbid(unsafe_code)]
+
+mod approval;
+mod cancel;
+mod context;
+mod core;
+mod error;
+mod event;
+mod ids;
+mod jobs;
+mod message;
+mod preview;
+mod provider;
+mod redact;
+mod registry;
+mod session;
+mod skills;
+mod spill;
+mod store;
+mod store_message;
+mod subagent;
+mod tool;
+mod tool_loading;
+mod tools;
+
+pub use approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
+pub use cancel::CancelToken;
+pub use context::{ContextPolicy, ContextUsage};
+pub use core::{Core, CoreConfig, SessionAccess, SessionOptions};
+pub use error::{CoreError, ModelError};
+pub use event::{AgentEvent, ModelEvent};
+pub use ids::{SessionId, TurnId};
+pub use jobs::{JobManager, JobSnapshot};
+pub use message::{FinishReason, ImageInput, Message, Role, Usage};
+pub use provider::{
+    parse_model_list, AnthropicMessagesProvider, ApiFormat, ChatCompletionsProvider,
+    GenerationOptions, JsonClient, JsonClientConfig, ModelCatalog, ModelEffort, ModelInfo,
+    ModelProvider, ModelRequest, ModelResponse, ModelSelection, ModelStream, OpenAiProvider,
+    OpenAiProviderConfig, REASONING_LEVELS, ResponsesProvider, StreamMetrics,
+};
+pub use redact::Redactor;
+pub use session::commands::{CommandOutcome, SessionCommand};
+pub use session::hook::{HookEvent, HookResult, HookSpec, ScriptResult, ScriptSpec};
+pub use session::{Run, Session};
+pub use skills::{
+    DirectorySkillSource, ExplicitInvocation, Skill, SkillCatalog, SkillError, SkillSource,
+    SkillSummary,
+};
+pub use spill::{SpillFile, SpillStore};
+pub use store::{
+    BlobRef, JsonlSessionStore, LoadedSession, SessionMeta, SessionMetaObserver, SessionRecord,
+    SessionStore, SessionStoreError, StoredContent, StoredMessage,
+};
+pub use subagent::{SubagentHandle, SubagentResult, SubagentSpawner, SubagentSpec};
+pub use tool::{
+    suggest_tool_names, Tool, ToolCall, ToolChoice, ToolContext, ToolError, ToolOutput,
+    ToolPermission, ToolRegistry, ToolSpec,
+};
+pub use tool_loading::HostToolLoading;
+pub use tools::exec::ExecTool;
+pub use tools::file::{EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool};
+pub use tools::host::{
+    host_tool_allowed, host_tool_disabled_reason, readable_host_tool_name, HostToolAlternative,
+    HostToolCatalog, HostToolEntry, HostToolProjectRule,
+};
+pub use tools::mcp::HostMcpTool;
+pub use tools::note::SessionNoteTool;
+pub use tools::plugin::{HostCaller, PluginError, PluginTool, SvcdPluginClient};
+pub use tools::subagent::SubagentTool;

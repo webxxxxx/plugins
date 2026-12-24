@@ -103,7 +103,7 @@
   .wx-list {
     display: flex;
     flex-direction: column;
-    gap: var(--wx-space-2);
+    gap: var(--wx-list-gap, var(--wx-space-2));
     min-width: 0;
   }
 
@@ -114,13 +114,13 @@
 
   /* 子元素来自 slot，需要 :global 才能命中。 */
   .wx-list[data-separator="true"] > :global(* + *) {
-    border-top: 1px solid var(--wx-color-border);
-    padding-top: var(--wx-space-2);
+    border-top: 1px solid var(--wx-list-separator-border, var(--wx-color-border));
+    padding-top: var(--wx-list-separator-space, var(--wx-space-2));
   }
 
   @media (max-width: 767px) {
     .wx-list[data-responsive="cards"] {
-      gap: var(--wx-space-2);
+      gap: var(--wx-list-gap, var(--wx-space-2));
     }
 
     .wx-list[data-responsive="cards"] :global(.wx-divider) {
@@ -130,15 +130,15 @@
     .wx-list[data-responsive="cards"] > :global(*) {
       width: 100% !important;
       max-width: 100%;
-      padding: var(--wx-space-3);
-      border: 1px solid var(--wx-color-border);
-      border-radius: var(--wx-radius-2);
-      background: var(--wx-color-surface);
+      padding: var(--wx-list-card-padding, var(--wx-space-3));
+      border: 1px solid var(--wx-list-card-border, var(--wx-color-border));
+      border-radius: var(--wx-list-card-radius, var(--wx-radius-2));
+      background: var(--wx-list-card-background, var(--wx-color-surface));
     }
 
     .wx-list[data-responsive="cards"][data-separator="true"] > :global(* + *) {
-      border-top: 1px solid var(--wx-color-border);
-      padding-top: var(--wx-space-3);
+      border-top: 1px solid var(--wx-list-card-border, var(--wx-color-border));
+      padding-top: var(--wx-list-card-padding, var(--wx-space-3));
     }
   }
 </style>

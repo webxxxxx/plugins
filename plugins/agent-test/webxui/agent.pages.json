@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "packs": [
+    "agent-ui-pack/manifest.json"
+  ],
+  "pages": [
+    {
+      "name": "agent-chat",
+      "snapshot": "pages/agent-chat.json",
+      "client": "client/aot-boot.ts"
+    },
+    {
+      "name": "agent-setup",
+      "snapshot": "pages/agent-setup.json",
+      "client": "client/aot-boot.ts"
+    }
+  ]
+}

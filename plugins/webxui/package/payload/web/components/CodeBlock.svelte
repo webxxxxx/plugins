@@ -2,10 +2,14 @@
   import { accessibilityAttributes } from "../a2ui/accessibility";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
+  import { copyText, downloadText } from "./conversation/clipboard";
+
+  type Handler = (context?: Record<string, unknown>) => void;
 
   let {
     code = "",
-    language,
+    language = "",
+    messageId = "",
     wrap = false,
     maxHeight,
     style,
@@ -22,14 +26,17 @@
     widthPercent,
     heightPercent,
     a11y,
+    actions = {},
     ...rest
   }: {
     code?: string;
     language?: string;
+    messageId?: string;
     wrap?: boolean;
     maxHeight?: number;
     style?: unknown;
     a11y?: unknown;
+    actions?: Record<string, Handler>;
   } & BoxProps & FlexItemProps = $props();
 
   const limit = $derived(
@@ -45,12 +52,43 @@
       flexItemStyleOf({ grow, shrink, basis, alignSelf, order, widthPercent, heightPercent }),
     ),
   );
+  const hasActions = $derived(actions.copy !== undefined || actions.download !== undefined);
+
+  function filename(): string {
+    const extension = language.replace(/[^a-z0-9]/gi, "") || "txt";
+    return `snippet.${extension}`;
+  }
+
+  function handleCopy(): void {
+    void copyText(code);
+    actions.copy?.({ text: code, language, filename: filename(), messageId });
+  }
+
+  function handleDownload(): void {
+    const name = filename();
+    downloadText(code, name);
+    actions.download?.({ text: code, language, filename: name, messageId });
+  }
 </script>
 
 <div {...rest} class="wx-code-block" style={inlineStyle} {...accessibilityAttributes(a11y)}>
-  {#if language !== undefined && language !== ""}
+  {#if language !== "" || hasActions}
     <div class="wx-code-head">
-      <span class="wx-code-language">{language}</span>
+      {#if language !== ""}
+        <span class="wx-code-language">{language}</span>
+      {:else}
+        <span></span>
+      {/if}
+      {#if hasActions}
+        <span class="wx-code-actions">
+          {#if actions.copy !== undefined}
+            <button type="button" data-code-copy aria-label="复制代码" onclick={handleCopy}>复制</button>
+          {/if}
+          {#if actions.download !== undefined}
+            <button type="button" data-code-download aria-label="下载代码" onclick={handleDownload}>下载</button>
+          {/if}
+        </span>
+      {/if}
     </div>
   {/if}
   <pre class="wx-code-pre" class:is-wrap={wrap} style:max-height={limit}><code>{code}</code></pre>
@@ -80,6 +118,22 @@
     font-family: var(--wx-font-mono);
     font-size: var(--wx-font-size-xs);
     text-transform: lowercase;
+  }
+
+  .wx-code-actions {
+    display: flex;
+    gap: var(--wx-space-1);
+  }
+
+  .wx-code-actions button {
+    border: 0;
+    border-radius: var(--wx-radius-1);
+    background: transparent;
+    color: var(--wx-color-primary);
+    cursor: pointer;
+    font: inherit;
+    font-size: var(--wx-font-size-xs);
+    padding: 0 var(--wx-space-1);
   }
 
   .wx-code-pre {

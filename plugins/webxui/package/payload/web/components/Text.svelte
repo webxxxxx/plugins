@@ -87,8 +87,8 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
-    color: var(--wx-color-text);
-    font-size: var(--wx-font-size-md);
+    color: var(--wx-text-color, var(--wx-color-text));
+    font-size: var(--wx-text-font-size, var(--wx-font-size-md));
     line-height: 1.55;
     overflow-wrap: anywhere;
   }
@@ -107,29 +107,29 @@
   }
 
   .wx-text-caption {
-    color: var(--wx-color-muted);
-    font-size: var(--wx-font-size-sm);
+    color: var(--wx-text-caption-color, var(--wx-color-muted));
+    font-size: var(--wx-text-caption-size, var(--wx-font-size-sm));
   }
 
   /* 语义色调：压过 variant 的默认颜色（属性选择器优先级更高）。 */
   .wx-text[data-tone="muted"] {
-    color: var(--wx-color-muted);
+    color: var(--wx-text-muted-tone, var(--wx-color-muted));
   }
 
   .wx-text[data-tone="primary"] {
-    color: var(--wx-color-primary);
+    color: var(--wx-text-primary-tone, var(--wx-color-primary));
   }
 
   .wx-text[data-tone="success"] {
-    color: var(--wx-color-success-text);
+    color: var(--wx-text-success-tone, var(--wx-color-success-text));
   }
 
   .wx-text[data-tone="warning"] {
-    color: var(--wx-color-warning-text);
+    color: var(--wx-text-warning-tone, var(--wx-color-warning-text));
   }
 
   .wx-text[data-tone="danger"] {
-    color: var(--wx-color-danger-text);
+    color: var(--wx-text-danger-tone, var(--wx-color-danger-text));
   }
 
   .wx-text[data-align="center"] {

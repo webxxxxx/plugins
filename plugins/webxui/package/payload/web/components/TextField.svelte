@@ -210,12 +210,12 @@
   }
 
   .wx-field-label {
-    color: var(--wx-color-muted);
-    font-size: var(--wx-font-size-xs);
+    color: var(--wx-text-field-label-color, var(--wx-color-muted));
+    font-size: var(--wx-text-field-label-size, var(--wx-font-size-xs));
   }
 
   .wx-field-required {
-    color: var(--wx-color-danger-text);
+    color: var(--wx-text-field-required-color, var(--wx-color-danger-text));
   }
 
   .wx-input-wrap {
@@ -235,7 +235,7 @@
     left: var(--wx-space-3);
     display: flex;
     z-index: 1;
-    color: var(--wx-color-muted);
+    color: var(--wx-text-field-leading-color, var(--wx-color-muted));
     pointer-events: none;
     transform: translateY(-50%);
   }
@@ -245,24 +245,28 @@
   }
 
   .wx-input {
-    min-height: var(--wx-control-height-md);
-    padding: 0 var(--wx-space-2);
-    border: 1px solid var(--wx-color-border);
-    border-radius: var(--wx-radius-1);
-    background: var(--wx-color-surface);
-    color: var(--wx-color-text);
+    min-height: var(--wx-text-field-height, var(--wx-control-height-md));
+    padding: 0 var(--wx-text-field-padding-x, var(--wx-space-2));
+    border: 1px solid var(--wx-text-field-border, var(--wx-color-border));
+    border-radius: var(--wx-text-field-radius, var(--wx-radius-1));
+    background: var(--wx-text-field-background, var(--wx-color-surface));
+    color: var(--wx-text-field-foreground, var(--wx-color-text));
     font: inherit;
-    font-size: var(--wx-font-size-md);
+    font-size: var(--wx-text-field-font-size, var(--wx-font-size-md));
+  }
+
+  .wx-input::placeholder {
+    color: var(--wx-text-field-placeholder-color, var(--wx-color-muted));
   }
 
   .wx-input:focus {
     outline: none;
-    border-color: var(--wx-color-primary);
-    box-shadow: 0 0 0 3px var(--wx-color-focus-ring);
+    border-color: var(--wx-text-field-focus-border, var(--wx-color-primary));
+    box-shadow: 0 0 0 3px var(--wx-text-field-focus-ring, var(--wx-color-focus-ring));
   }
 
   .wx-input:disabled {
-    opacity: var(--wx-disabled-opacity);
+    opacity: var(--wx-text-field-disabled-opacity, var(--wx-disabled-opacity));
   }
 
   .wx-textarea {
@@ -274,19 +278,19 @@
   }
 
   .wx-field[data-error="true"] .wx-input {
-    border-color: var(--wx-color-danger);
+    border-color: var(--wx-text-field-error-border, var(--wx-color-danger));
   }
 
   .wx-field[data-error="true"] .wx-input:focus {
-    box-shadow: 0 0 0 3px var(--wx-color-danger-soft);
+    box-shadow: 0 0 0 3px var(--wx-text-field-error-ring, var(--wx-color-danger-soft));
   }
 
   .wx-field-hint {
-    color: var(--wx-color-muted);
-    font-size: var(--wx-font-size-xs);
+    color: var(--wx-text-field-hint-color, var(--wx-color-muted));
+    font-size: var(--wx-text-field-hint-size, var(--wx-font-size-xs));
   }
 
   .wx-field-hint.is-error {
-    color: var(--wx-color-danger-text);
+    color: var(--wx-text-field-error-text-color, var(--wx-color-danger-text));
   }
 </style>

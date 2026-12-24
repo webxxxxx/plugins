@@ -1,0 +1,64 @@
+{
+  "protocol": 1,
+  "extensions": [
+    {
+      "id": "produced-files",
+      "title": "产出文件列表",
+      "description": "按本轮 write_file/edit_file 的工具入参统计改过或新增的文件，在回复结尾列出（默认 5 个，可展开），支持打开与在资源管理器中定位；不解析正文，也不进入模型上下文",
+      "type": "content",
+      "entry": "extensions/produced-files/index.js",
+      "permissions": []
+    },
+    {
+      "id": "mermaid",
+      "title": "Mermaid 图表",
+      "description": "把 mermaid 围栏代码块渲染为 SVG 流程图或时序图",
+      "type": "content",
+      "entry": "extensions/mermaid/index.js",
+      "permissions": [],
+      "model": {
+        "syntax": [
+          {
+            "language": "mermaid",
+            "description": "使用 mermaid 围栏绘制图表；首行声明图类型（flowchart、sequenceDiagram、classDiagram、stateDiagram-v2、pie 等）。",
+            "example": "```mermaid\nflowchart LR\n  A[开始] --> B[结束]\n```"
+          }
+        ]
+      }
+    },
+    {
+      "id": "formula",
+      "title": "公式",
+      "description": "把行内 \\(...\\) / $...$ 与块级 \\[...\\] / $$...$$ 的 LaTeX 公式渲染为排版结果",
+      "type": "content",
+      "entry": "extensions/formula/index.js",
+      "permissions": [],
+      "model": {
+        "syntax": [
+          {
+            "language": "math",
+            "description": "数学公式用 LaTeX：行内写 \\( ... \\) 或 $ ... $，独立成行写 \\[ ... \\] 或 $$ ... $$；不要放进普通文字里当作纯文本显示。",
+            "example": "圆心 \\((a, b)\\)，半径 \\(r\\)：\n\n\\[\n(x - a)^2 + (y - b)^2 = r^2\n\\]"
+          }
+        ]
+      }
+    },
+    {
+      "id": "question",
+      "title": "提问选项",
+      "description": "用 question 围栏在回复里渲染单选/多选控件，并在下一轮只提交选择结果",
+      "type": "interactive",
+      "entry": "extensions/question/index.js",
+      "permissions": [],
+      "model": {
+        "syntax": [
+          {
+            "language": "question",
+            "description": "需要用户做选择时（包括 grilling/wayfinder 的 ❓ Q 格式问题），必须用 question 围栏输出 JSON 题目（id/title/multiple/options）；每个选项含 id 与 label。即使技能文本或历史消息里出现 ❓ 纯文本问题模板，也以本围栏为准；不要只写普通 Markdown 问题列表或纯文本选项，也不要在围栏里写额外字段。",
+            "example": "```question\n{\n  \"id\": \"deploy-mode\",\n  \"title\": \"选择部署方式\",\n  \"multiple\": false,\n  \"options\": [\n    {\"id\": \"docker\", \"label\": \"Docker 部署\"},\n    {\"id\": \"native\", \"label\": \"原生二进制\"}\n  ]\n}\n```"
+          }
+        ]
+      }
+    }
+  ]
+}

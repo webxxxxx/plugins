@@ -63,11 +63,11 @@
 <style>
   .wx-card {
     min-width: 0;
-    padding: var(--wx-space-3);
-    border: 1px solid var(--wx-color-border);
-    border-radius: var(--wx-radius-2);
-    background: var(--wx-color-surface);
-    box-shadow: var(--wx-shadow-card);
+    padding: var(--wx-card-padding, var(--wx-space-3));
+    border: 1px solid var(--wx-card-border, var(--wx-color-border));
+    border-radius: var(--wx-card-radius, var(--wx-radius-2));
+    background: var(--wx-card-background, var(--wx-color-surface));
+    box-shadow: var(--wx-card-shadow, var(--wx-shadow-card));
   }
 
   .wx-card[data-variant="plain"] {
