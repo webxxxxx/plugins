@@ -84,12 +84,33 @@
           },
           "title": {
             "type": "string"
+          },
+          "subagentChildren": {
+            "type": "json"
+          },
+          "subagentPending": {
+            "type": "json"
+          },
+          "backgroundTasks": {
+            "type": "json"
+          },
+          "backgroundJobs": {
+            "type": "json"
+          },
+          "jobOutputs": {
+            "type": "json"
           }
         },
         "events": [
           "settingsOpen",
           "stateRefresh",
-          "panelOpen"
+          "panelOpen",
+          "subagentOpen",
+          "jobsRefresh",
+          "jobOutput",
+          "jobKill",
+          "jobRemove",
+          "tasksClear"
         ],
         "platforms": [
           "web"
@@ -140,12 +161,6 @@
       },
       "AgentTabs": {
         "props": {
-          "subagentChildren": {
-            "type": "json"
-          },
-          "subagentPending": {
-            "type": "json"
-          },
           "childTabs": {
             "type": "json"
           },
@@ -163,7 +178,6 @@
           }
         },
         "events": [
-          "subagentOpen",
           "subagentClose",
           "tabSelect",
           "fileTabSelect",

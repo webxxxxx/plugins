@@ -10,6 +10,7 @@
 .agent-settings-body { display: flex; min-height: 0; flex: 1 1 auto; }
 .agent-settings-nav { width: 176px; flex: 0 0 176px; display: flex; flex-direction: column; gap: 4px; padding: 12px 10px; border-right: 1px solid #e5e7eb; background: #f8fafc; }
 .agent-settings-nav-item { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; color: #4b5563; padding: 9px 10px; border-radius: 8px; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.agent-settings-nav::-webkit-scrollbar { display: none; }
 .agent-settings-nav-item:hover { background: #eaf1fb; color: #1d4ed8; }
 .agent-settings-nav-item.active { background: #e8f0ff; color: #1d4ed8; font-weight: 600; }
 .agent-settings-content { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 16px 20px 24px; }
@@ -161,6 +162,8 @@
     flex-direction: row !important;
     overflow-x: auto !important;
     overflow-y: hidden;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
     padding: 8px 10px !important;
     border-right: 0 !important;
     border-bottom: 1px solid #e5e7eb !important;
@@ -563,3 +566,14 @@ body {
   #app:has(.agent-mobile-composer-bar[data-open="true"]) .agent-context-usage { display: flex; }
   #app:has(.agent-mobile-composer-bar[data-open="true"]) .agent-queue { display: flex; }
 }
+
+/* 会话头部图标：公共面板入口、子会话、后台任务。 */
+.agent-header-icon { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #64748b; cursor: pointer; }
+.agent-header-icon:hover { background: #eef4ff; color: #1d4ed8; }
+.agent-header-count { min-width: 16px; padding: 0 3px; border-radius: 999px; background: #eef2f7; color: #475569; font-size: 10px; line-height: 16px; text-align: center; }
+.agent-subagent-host { position: relative; display: inline-flex; }
+.agent-header-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 80; display: flex; flex-direction: column; gap: 2px; min-width: 200px; max-width: min(320px, 80vw); max-height: 60vh; overflow: auto; padding: 6px; border: 1px solid #d9dfe8; border-radius: 10px; background: #ffffff; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18); }
+.agent-header-menu button { text-align: left; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 12px; }
+.agent-header-menu button:hover { background: #eef4ff; }
+.agent-header-menu button:disabled { opacity: 0.55; cursor: not-allowed; }
+.agent-header-menu p { margin: 4px 8px; color: #64748b; font-size: 12px; }

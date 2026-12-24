@@ -1,15 +1,19 @@
 <script lang="ts">
+  import AgentIcon from "./AgentIcon.svelte";
+
   type Item = Record<string, unknown>;
 
   let {
     tasks = [],
     jobs = [],
     jobOutputs = {},
+    icon = false,
     actions = {},
   }: {
     tasks?: readonly Item[];
     jobs?: readonly Item[];
     jobOutputs?: Record<string, unknown>;
+    icon?: boolean;
     actions?: {
       jobsRefresh?: (payload?: Record<string, unknown>) => void;
       jobOutput?: (payload: Record<string, unknown>) => void;
@@ -36,14 +40,28 @@
   }
 </script>
 
-{#if total > 0}
-<div class="agent-tasks">
-  <button
-    type="button"
-    aria-label="查看后台任务"
-    aria-expanded={open}
-    onclick={() => (open = !open)}
-  >后台任务 ({total})</button>
+{#if icon || total > 0}
+<div class="agent-tasks" class:is-header={icon}>
+  {#if icon}
+    <button
+      type="button"
+      class="agent-header-icon agent-header-tasks"
+      aria-label="查看后台任务"
+      title="查看后台任务"
+      aria-expanded={open}
+      onclick={() => (open = !open)}
+    >
+      <AgentIcon name="taskList" size={18} />
+      <span class="agent-header-count">{total}</span>
+    </button>
+  {:else}
+    <button
+      type="button"
+      aria-label="查看后台任务"
+      aria-expanded={open}
+      onclick={() => (open = !open)}
+    >后台任务 ({total})</button>
+  {/if}
   {#if open}
     <section class="agent-tasks-panel" aria-label="后台任务列表">
       <header>
@@ -125,4 +143,7 @@
   .agent-task-row span { color: var(--wx-color-muted, #64748b); }
   .agent-task-actions { display: flex; gap: 4px; margin-left: auto; }
   .agent-task-output { flex-basis: 100%; margin: 4px 0 0; padding: 6px; max-height: 160px; overflow: auto; border-radius: 6px; background: var(--wx-color-surface-2, #f8fafc); white-space: pre-wrap; word-break: break-word; }
+  .agent-tasks.is-header { position: relative; padding: 0; }
+  .agent-tasks.is-header > button { padding: 0; }
+  .agent-tasks.is-header .agent-tasks-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 80; width: min(360px, 85vw); max-height: 60vh; overflow: auto; margin-top: 0; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18); }
 </style>

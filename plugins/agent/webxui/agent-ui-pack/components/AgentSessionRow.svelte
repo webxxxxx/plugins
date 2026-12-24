@@ -1,4 +1,6 @@
 <script lang="ts">
+  import AgentIcon from "./AgentIcon.svelte";
+
   let {
     session = {},
     activeId = "",
@@ -56,37 +58,50 @@
         }
       }}
     />
-    <button type="button" onclick={commitRename}>保存</button>
+    <button
+      type="button"
+      class="agent-session-action agent-session-save"
+      aria-label="保存会话标题"
+      title="保存"
+      onclick={commitRename}
+    ><AgentIcon name="check" size={14} /></button>
   {:else}
     <button
       type="button"
       class="agent-session-open"
       class:is-active={active}
       aria-current={active ? "true" : undefined}
+      title={title}
       onclick={() => actions.sessionSelect?.({ session_id: id })}
     >{pinned ? "★ " : ""}{title}{archived ? "（已归档）" : ""}</button>
     <button
       type="button"
       class="agent-session-action"
+      class:is-on={pinned}
       aria-label={`${pinned ? "取消置顶" : "置顶"} ${title}`}
+      title={pinned ? "取消置顶" : "置顶"}
       onclick={() => actions.sessionPin?.({ session_id: id, pinned: !pinned })}
-    >{pinned ? "取消置顶" : "置顶"}</button>
+    ><AgentIcon name="pin" size={14} /></button>
     <button
       type="button"
       class="agent-session-action"
       aria-label={`重命名 ${title}`}
+      title="重命名"
       onclick={beginRename}
-    >重命名</button>
+    ><AgentIcon name="edit" size={14} /></button>
     <button
       type="button"
       class="agent-session-action"
       aria-label={`分支 ${title}`}
+      title="分支"
       onclick={() => actions.sessionFork?.({ session_id: id })}
-    >分支</button>
+    ><AgentIcon name="branch" size={14} /></button>
     <button
       type="button"
       class="agent-session-action"
+      class:is-on={deleting}
       aria-label={`${deleting ? "确认删除" : "删除"} ${title}`}
+      title={deleting ? "确认删除" : "删除"}
       onclick={() => {
         if (deleting) {
           deleting = false;
@@ -95,31 +110,29 @@
           deleting = true;
         }
       }}
-    >{deleting ? "确认删除" : "删除"}</button>
-    {#if archived}
-      <button
-        type="button"
-        class="agent-session-action"
-        aria-label={`恢复 ${title}`}
-        onclick={() => actions.sessionUnarchive?.({ session_id: id })}
-      >恢复</button>
-    {:else}
-      <button
-        type="button"
-        class="agent-session-action"
-        aria-label={`归档 ${title}`}
-        onclick={() => actions.sessionArchive?.({ session_id: id })}
-      >归档</button>
-    {/if}
+    ><AgentIcon name={deleting ? "check" : "trash"} size={14} /></button>
+    <button
+      type="button"
+      class="agent-session-action"
+      class:is-on={archived}
+      aria-label={`${archived ? "恢复" : "归档"} ${title}`}
+      title={archived ? "恢复" : "归档"}
+      onclick={() => {
+        if (archived) actions.sessionUnarchive?.({ session_id: id });
+        else actions.sessionArchive?.({ session_id: id });
+      }}
+    ><AgentIcon name="archive" size={14} /></button>
   {/if}
 </div>
 
 <style>
-  .agent-session-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 0; border-radius: 8px; }
-  .agent-session-row button { text-align: left; border: 0; background: transparent; cursor: pointer; padding: 6px 4px; border-radius: 6px; }
-  .agent-session-open { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
-  .agent-session-row.is-active .agent-session-open { background: #e8f0ff; color: #1d4ed8; font-weight: 500; }
-  .agent-session-title-input { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; }
-  .agent-session-action { display: none; font-size: 12px; padding: 2px 4px; color: #64748b; }
-  .agent-session-row:hover .agent-session-action, .agent-session-row:focus-within .agent-session-action { display: inline-block; }
+  .agent-session-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 1px; padding: 0 3px 0 0; border-radius: 8px; }
+  .agent-session-row :where(button) { border: 0; background: transparent; cursor: pointer; color: inherit; border-radius: 6px; font: inherit; }
+  .agent-session-open { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 10px; border-radius: 8px; text-align: left; font-size: 13px; }
+  .agent-session-row.is-active { background: #e8f0ff; }
+  .agent-session-row.is-active .agent-session-open { background: transparent; color: #1d4ed8; font-weight: 500; }
+  .agent-session-title-input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; }
+  .agent-session-action { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; width: 24px; height: 26px; padding: 0; color: #64748b; }
+  .agent-session-action:hover { background: #dbeafe; color: #1d4ed8; }
+  .agent-session-action.is-on { color: #1d4ed8; }
 </style>

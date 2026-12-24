@@ -1,4 +1,7 @@
 <script lang="ts">
+  import AgentIcon from "./AgentIcon.svelte";
+  import AgentSubagentMenu from "./AgentSubagentMenu.svelte";
+  import BackgroundTasks from "./BackgroundTasks.svelte";
   import ExtensionPanelBar from "./ExtensionPanelBar.svelte";
   import { getTheme, toggleTheme } from "./theme.ts";
 
@@ -9,6 +12,11 @@
     sessionId = "",
     panels = [],
     notice = "",
+    subagentChildren = [],
+    subagentPending = [],
+    backgroundTasks = [],
+    backgroundJobs = [],
+    jobOutputs = {},
     actions = {},
   }: {
     title?: string;
@@ -17,15 +25,34 @@
     sessionId?: string;
     panels?: readonly Record<string, unknown>[];
     notice?: string;
+    subagentChildren?: readonly Record<string, unknown>[];
+    subagentPending?: readonly Record<string, unknown>[];
+    backgroundTasks?: readonly Record<string, unknown>[];
+    backgroundJobs?: readonly Record<string, unknown>[];
+    jobOutputs?: Record<string, unknown>;
     actions?: {
       settingsOpen?: (payload?: Record<string, unknown>) => void;
       stateRefresh?: (payload?: Record<string, unknown>) => void;
       panelOpen?: (payload: Record<string, unknown>) => void;
+      subagentOpen?: (payload: Record<string, unknown>) => void;
+      jobsRefresh?: (payload?: Record<string, unknown>) => void;
+      jobOutput?: (payload: Record<string, unknown>) => void;
+      jobKill?: (payload: Record<string, unknown>) => void;
+      jobRemove?: (payload: Record<string, unknown>) => void;
+      tasksClear?: (payload?: Record<string, unknown>) => void;
     };
   } = $props();
 
   let theme = $state(getTheme());
   const settingsStyleHref = new URL("agent-settings.css", document.baseURI).href;
+  const composerPanels = $derived(
+    panels.filter((panel) => String(panel.placement ?? "topbar") === "composer"),
+  );
+
+  function iconName(value: unknown): string {
+    const name = String(value ?? "").trim();
+    return name === "icons/deck.svg" ? "taskList" : name || "layers";
+  }
 </script>
 
 <svelte:head>
@@ -42,6 +69,31 @@
     placement="topbar"
     actions={actions.panelOpen === undefined ? {} : { panelOpen: actions.panelOpen }}
   />
+  <div class="agent-header-tools">
+    {#each composerPanels as panel (String(panel.id ?? ""))}
+      {@const id = String(panel.id ?? "")}
+      {@const label = String(panel.title ?? id)}
+      <button
+        type="button"
+        class="agent-header-icon"
+        aria-label={`打开面板 ${label}`}
+        title={label}
+        onclick={() => actions.panelOpen?.({ id })}
+      ><AgentIcon name={iconName(panel.icon)} size={18} /></button>
+    {/each}
+    <AgentSubagentMenu
+      {subagentChildren}
+      {subagentPending}
+      actions={actions.subagentOpen === undefined ? {} : { subagentOpen: actions.subagentOpen }}
+    />
+    <BackgroundTasks
+      tasks={backgroundTasks}
+      jobs={backgroundJobs}
+      {jobOutputs}
+      {actions}
+      icon
+    />
+  </div>
   <button
     type="button"
     class="agent-header-refresh"
@@ -59,8 +111,9 @@
 </header>
 
 <style>
-  .agent-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
-  .agent-header-refresh { margin-left: auto; }
+  .agent-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
+  .agent-header-tools { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+  .agent-header-refresh { margin-left: 0; }
   .agent-header-theme { margin-left: 0; }
   .agent-header-settings { margin-left: 0; }
   .agent-header-meta { font-size: var(--wx-font-size-sm, 13px); color: var(--wx-color-muted, #64748b); }

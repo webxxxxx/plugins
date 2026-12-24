@@ -149,7 +149,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
                       status: 'active',
                       placement: 'composer',
                       entry: 'board.html',
-                      permissions: ['composer.insert'],
+                      permissions: ['composer.insert', 'file.open', 'file.reveal'],
                       source: { kind: 'plugin', pluginId: 'deck' },
                     },
                   ],
@@ -190,7 +190,7 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
       if (pathname === '/plugin-ui/deck/tok/board.html') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         res.end(
-          '<!doctype html><button id="insert">插入</button><button id="close">关闭</button><script>' +
+          '<!doctype html><button id="insert">插入</button><button id="close">关闭</button><button id="openfile">打开文件</button><script>' +
             'window.addEventListener("message", (event) => {' +
             '  const data = event.data;' +
             '  if (data && data.source === "agent-host" && data.type === "init") {' +
@@ -202,6 +202,9 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
             '});' +
             'document.getElementById("insert").addEventListener("click", () => {' +
             '  parent.postMessage({ source: "agent-panel", version: 1, type: "insertPrompt", text: "面板插入" }, "*");' +
+            '});' +
+            'document.getElementById("openfile").addEventListener("click", () => {' +
+            '  parent.postMessage({ source: "agent-panel", version: 1, type: "openFile", path: "C:/work/proj/notes.txt", workspace: "C:/work/proj" }, "*");' +
             '});' +
             '<\/script>',
         );
@@ -357,6 +360,22 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
     );
     await deckFrame.locator('#close').click();
     await page.waitForFunction(() => document.querySelectorAll('.agent-panel-overlay').length === 0);
+    const headerDeck = page.locator('.agent-header-icon[aria-label="打开面板 Deck 看板"]');
+    assert.ok(await headerDeck.isVisible(), '关闭面板后顶部应显示面板图标入口');
+    assert.ok(await page.locator('.agent-header-subagents').isVisible(), '顶部应显示子会话图标');
+    assert.ok(await page.locator('.agent-header-tasks').isVisible(), '顶部应显示后台任务图标');
+    await headerDeck.click();
+    await page.waitForSelector('.agent-panel-overlay');
+    await page
+      .frameLocator('.agent-panel-overlay iframe')
+      .locator('#openfile')
+      .click();
+    await page.waitForFunction(() => document.querySelectorAll('.agent-panel-overlay').length === 0);
+    assert.match(
+      await page.locator('.agent-tabs').innerText(),
+      /notes\.txt/,
+      'Deck 打开文件后应在主窗口文件标签中显示并关闭抽屉',
+    );
     await page.goto(`http://127.0.0.1:${port}${TOKEN_PATH}agent-test/agent-setup.html`, {
       waitUntil: 'domcontentloaded',
     });

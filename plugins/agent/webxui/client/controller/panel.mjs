@@ -129,11 +129,28 @@ export function createPanelController({
           const path = textOf(payload?.filePath ?? payload?.path).trim();
           const panelWorkspace = textOf(payload?.workspace).trim();
           if (path === "") return { accepted: false, error: reportError("缺少文件路径") };
-          const preview = await invoke("file_preview", {
-            ...(getSessionId() === "" ? {} : { session_id: getSessionId() }),
+          const sessionId = getSessionId();
+          const baseArgs = {
+            ...(sessionId === "" ? {} : { session_id: sessionId }),
             path,
-            ...(panelWorkspace === "" ? {} : { workspace: panelWorkspace }),
-          });
+          };
+          let preview = null;
+          let usedWorkspace = panelWorkspace;
+          if (panelWorkspace !== "") {
+            try {
+              preview = await invoke("file_preview", { ...baseArgs, workspace: panelWorkspace });
+            } catch {
+              preview = null;
+            }
+          }
+          if (preview === null || typeof preview !== "object") {
+            try {
+              preview = await invoke("file_preview", baseArgs);
+            } catch {
+              preview = null;
+            }
+            usedWorkspace = "";
+          }
           if (preview === null || typeof preview !== "object") {
             return { accepted: false, error: reportError("文件预览返回格式错误") };
           }
@@ -146,7 +163,7 @@ export function createPanelController({
             revealSupported: preview.reveal_supported !== false,
             ...(typeof preview.data_url === "string" ? { url: preview.data_url } : {}),
             ...(typeof preview.text === "string" ? { text: preview.text } : {}),
-            ...(panelWorkspace === "" ? {} : { workspace: panelWorkspace }),
+            ...(usedWorkspace === "" ? {} : { workspace: usedWorkspace }),
             downloadBase64: "",
           });
           panel = null;

@@ -19,6 +19,11 @@
     note: "M4 4h16v16H4zM8 8h8M8 12h8M8 16h5",
     taskList: "M3 6l2 2 3-4M11 6h9M3 12l2 2 3-4M11 12h9M3 18l2 2 3-4M11 18h7",
     search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35",
+    pin: "M9 3h6l-1 7 4 4H6l4-4-1-7ZM12 14v7",
+    branch: "M6 3v12M6 21v-6M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6M18 6a3 3 0 1 0-6 0v6a3 3 0 0 1-3 3H6",
+    archive: "M3 4h18v4H3zM5 8v11h14V8M9 12h6",
+    users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
+    more: "M5 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0M17 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0",
   };
   let { name, size = 14 }: { name: string; size?: number } = $props();
   const path = $derived(ICONS[name] ?? ICONS.layers);

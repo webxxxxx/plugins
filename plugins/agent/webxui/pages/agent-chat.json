@@ -101,7 +101,6 @@
         "tabs",
         "filePreview",
         "drawerPanels",
-        "background",
         "transcript",
         "approvals",
         "suggestions",
@@ -135,17 +134,26 @@
       },
       "title": {
         "path": "/sessionTitle"
-      }
-    },
-    {
-      "id": "tabs",
-      "component": "AgentTabs",
+      },
       "subagentChildren": {
         "path": "/subagentChildren"
       },
       "subagentPending": {
         "path": "/subagentPending"
       },
+      "backgroundTasks": {
+        "path": "/backgroundTasks"
+      },
+      "backgroundJobs": {
+        "path": "/backgroundJobs"
+      },
+      "jobOutputs": {
+        "path": "/jobOutputs"
+      }
+    },
+    {
+      "id": "tabs",
+      "component": "AgentTabs",
       "childTabs": {
         "path": "/childTabs"
       },
@@ -196,19 +204,6 @@
       },
       "contextSavings": {
         "path": "/contextSavings"
-      }
-    },
-    {
-      "id": "background",
-      "component": "BackgroundTasks",
-      "tasks": {
-        "path": "/backgroundTasks"
-      },
-      "jobs": {
-        "path": "/backgroundJobs"
-      },
-      "jobOutputs": {
-        "path": "/jobOutputs"
       }
     },
     {
