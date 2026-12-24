@@ -209,3 +209,112 @@ fn configured_headers_are_sent_but_protocol_headers_cannot_be_overridden() {
         "application/json, text/event-stream"
     );
 }
+
+#[test]
+fn a_timeout_sends_cancelled_and_reuses_the_session() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let handler = Arc::new(move |request: &Request| {
+        if request.http_method == "DELETE" {
+            return Reply::status(204, "");
+        }
+        match request.method() {
+            "initialize" => initialize(request),
+            "notifications/initialized" | "notifications/cancelled" => Reply::status(202, ""),
+            "tools/list" => {
+                if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                    std::thread::sleep(Duration::from_millis(300));
+                    Reply::json(tools_page(None))
+                } else {
+                    Reply::json(json!({"tools": [{"name": "after-timeout"}]}))
+                }
+            }
+            _ => Reply::status(400, "unexpected"),
+        }
+    });
+    let server = StubServer::start(handler);
+    let mut transport = HttpTransport::new(Url::parse(&server.url).expect("url"), BTreeMap::new());
+    let error = transport
+        .request("tools/list", json!({}), Duration::from_millis(100))
+        .expect_err("timeout");
+    assert!(matches!(error, TransportError::Timeout), "{error:?}");
+
+    let requests = server.requests();
+    let slow_id = requests
+        .iter()
+        .find(|request| request.method() == "tools/list")
+        .and_then(|request| request.body["id"].as_u64())
+        .expect("slow request id");
+    let cancelled = requests
+        .iter()
+        .find(|request| request.method() == "notifications/cancelled")
+        .expect("a timeout must send notifications/cancelled");
+    assert_eq!(cancelled.body["params"]["requestId"], json!(slow_id));
+    assert_eq!(cancelled.headers["mcp-session-id"], "sess-1");
+
+    let result = transport
+        .request("tools/list", json!({}), Duration::from_secs(2))
+        .expect("the next request reuses the session");
+    assert_eq!(result["tools"][0]["name"], "after-timeout");
+    let requests = server.requests();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.method() == "initialize")
+            .count(),
+        1,
+        "a timeout must not re-initialize the session"
+    );
+    let list = requests
+        .iter()
+        .rev()
+        .find(|request| request.method() == "tools/list")
+        .expect("second list");
+    assert_eq!(list.headers["mcp-session-id"], "sess-1");
+}
+
+#[test]
+fn closing_sends_an_authenticated_delete_for_the_session() {
+    for status in [204u16, 404, 405] {
+        let handler = Arc::new(move |request: &Request| {
+            if request.http_method == "DELETE" {
+                return Reply::status(status, "");
+            }
+            match request.method() {
+                "initialize" => initialize(request),
+                "notifications/initialized" | "notifications/cancelled" => Reply::status(202, ""),
+                "tools/list" => Reply::json(json!({"tools": []})),
+                _ => Reply::status(400, "unexpected"),
+            }
+        });
+        let server = StubServer::start(handler);
+        let mut headers = BTreeMap::new();
+        headers.insert("Authorization".to_string(), "Bearer secret".to_string());
+        let mut transport = HttpTransport::new(Url::parse(&server.url).expect("url"), headers);
+        transport
+            .request("tools/list", json!({}), Duration::from_secs(2))
+            .expect("tools/list");
+        transport.close();
+        transport.close();
+        let requests = server.requests();
+        let deletes: Vec<_> = requests
+            .iter()
+            .filter(|request| request.http_method == "DELETE")
+            .collect();
+        assert_eq!(
+            deletes.len(),
+            1,
+            "close must DELETE the session exactly once"
+        );
+        assert_eq!(deletes[0].headers["mcp-session-id"], "sess-1");
+        assert_eq!(deletes[0].headers["authorization"], "Bearer secret");
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| request.method() == "initialize")
+                .count(),
+            1,
+            "close must not run an initialize handshake (status {status} tolerated)"
+        );
+    }
+}

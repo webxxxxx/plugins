@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use mcp::app::App;
 use mcp::config::{parse, Config};
 use mcp::loopback::SelfBind;
-use svcd_plugin::{log_info, serve, Context, Exit};
+use svcd_plugin::{log_info, serve_parallel, Context, Exit};
 
 fn main() -> Exit {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -35,7 +35,7 @@ fn main() -> Exit {
             "injected"
         }
     );
-    serve(context, App::new(config_path, temp_dir, self_bind))
+    serve_parallel(context, App::new(config_path, temp_dir, self_bind))
 }
 
 /// Check the candidate before the host replaces the live config. A missing

@@ -1,13 +1,14 @@
 mod support;
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use mcp::app::App;
 use mcp::loopback::SelfBind;
 use serde_json::{json, Value};
-use svcd_plugin::{Plugin, ToolOutcome};
+use svcd_plugin::{ParallelPlugin, ToolOutcome};
 
 use support::{Reply, Request, StubServer};
 
@@ -37,9 +38,13 @@ fn page(cursor: Option<&str>) -> Reply {
 }
 
 fn happy(request: &Request) -> Reply {
+    if request.http_method == "DELETE" {
+        return Reply::status(204, "");
+    }
     match request.method() {
         "initialize" => initialize(),
         "notifications/initialized" => Reply::status(202, ""),
+        "notifications/cancelled" => Reply::status(202, ""),
         "tools/list" => page(
             request
                 .body
@@ -152,7 +157,7 @@ fn error(outcome: ToolOutcome) -> String {
 fn tools_lists_every_page_and_caches_until_refresh() {
     let server = StubServer::start(Arc::new(happy));
     let dir = temp_dir("cache");
-    let mut app = app_for(&server, &dir);
+    let app = app_for(&server, &dir);
     let value = text(app.call("tools", &json!({"server": "gh"})));
     let value: serde_json::Value = serde_json::from_str(&value).expect("json");
     assert_eq!(value["tools"][0]["name"], "echo");
@@ -178,7 +183,7 @@ fn tools_lists_every_page_and_caches_until_refresh() {
 fn call_projects_structured_and_text_values() {
     let server = StubServer::start(Arc::new(happy));
     let dir = temp_dir("project");
-    let mut app = app_for(&server, &dir);
+    let app = app_for(&server, &dir);
     assert_eq!(
         text(app.call(
             "call",
@@ -200,7 +205,7 @@ fn call_projects_structured_and_text_values() {
 fn a_tool_error_and_an_unknown_tool_are_actionable() {
     let server = StubServer::start(Arc::new(happy));
     let dir = temp_dir("errors");
-    let mut app = app_for(&server, &dir);
+    let app = app_for(&server, &dir);
     let failed = error(app.call(
         "call",
         &json!({"server": "gh", "tool": "fail", "arguments": {}}),
@@ -222,7 +227,7 @@ fn a_tool_error_and_an_unknown_tool_are_actionable() {
 fn a_result_over_one_mib_becomes_a_blob() {
     let server = StubServer::start(Arc::new(happy));
     let dir = temp_dir("blob");
-    let mut app = app_for(&server, &dir);
+    let app = app_for(&server, &dir);
     match app.call(
         "call",
         &json!({"server": "gh", "tool": "big", "arguments": {}}),
@@ -243,28 +248,57 @@ fn a_result_over_one_mib_becomes_a_blob() {
 }
 
 #[test]
-fn a_timeout_is_reported_and_the_session_is_recycled() {
+fn a_timeout_is_reported_and_the_session_is_reused() {
     let server = StubServer::start(Arc::new(happy));
     let dir = temp_dir("timeout");
-    let mut app = app_for(&server, &dir);
+    let app = app_for(&server, &dir);
     let failed = error(app.call(
         "call",
         &json!({"server": "gh", "tool": "slow", "arguments": {}, "timeout_ms": 100}),
     ));
     assert!(failed.contains("gh"), "{failed}");
     assert!(failed.to_lowercase().contains("timed out"), "{failed}");
-    let before = server
-        .requests()
-        .into_iter()
+    let requests = server.requests();
+    let slow_id = requests
+        .iter()
+        .find(|request| {
+            request.method() == "tools/call" && request.body["params"]["name"] == "slow"
+        })
+        .and_then(|request| request.body["id"].as_u64())
+        .expect("slow request id");
+    let cancelled = requests
+        .iter()
+        .find(|request| request.method() == "notifications/cancelled")
+        .expect("a timeout must notify the upstream request");
+    assert_eq!(cancelled.body["params"]["requestId"], json!(slow_id));
+    let before = requests
+        .iter()
         .filter(|request| request.method() == "initialize")
         .count();
     let _ = text(app.call("tools", &json!({"server": "gh"})));
-    let after = server
-        .requests()
-        .into_iter()
+    let requests = server.requests();
+    let after = requests
+        .iter()
         .filter(|request| request.method() == "initialize")
         .count();
-    assert!(after > before, "the dead session must be re-initialized");
+    assert_eq!(
+        after, before,
+        "a timed-out session must be reused, not re-initialized"
+    );
+    let list = requests
+        .iter()
+        .rev()
+        .find(|request| request.method() == "tools/list")
+        .expect("tools/list");
+    assert_eq!(list.headers["mcp-session-id"], "sess-1");
+    assert_eq!(
+        text(app.call(
+            "call",
+            &json!({"server": "gh", "tool": "echo", "arguments": {}})
+        )),
+        "{\"echo\":true}",
+        "the same session must serve the next call"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -276,7 +310,7 @@ fn a_401_is_reported_with_the_header_to_check() {
     });
     let server = StubServer::start(handler);
     let dir = temp_dir("auth");
-    let mut app = app_for(&server, &dir);
+    let app = app_for(&server, &dir);
     let failed = error(app.call("tools", &json!({"server": "gh"})));
     assert!(failed.contains("401"), "{failed}");
     assert!(failed.contains("headers"), "{failed}");
@@ -287,7 +321,7 @@ fn a_401_is_reported_with_the_header_to_check() {
 fn changing_a_credential_invalidates_the_cached_list() {
     let server = StubServer::start(Arc::new(happy));
     let dir = temp_dir("fingerprint");
-    let mut app = app_for_with_credentials(&server, &dir, "Bearer a");
+    let app = app_for_with_credentials(&server, &dir, "Bearer a");
     let _ = text(app.call("tools", &json!({"server": "gh"})));
     let before = server
         .requests()
@@ -303,5 +337,256 @@ fn changing_a_credential_invalidates_the_cached_list() {
         .filter(|request| request.method() == "tools/list")
         .count();
     assert!(after > before, "a new credential must refetch the list");
+    let requests = server.requests();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.method() == "initialize")
+            .count(),
+        2,
+        "a changed fingerprint must rebuild the session"
+    );
+    let delete = requests
+        .iter()
+        .find(|request| request.http_method == "DELETE")
+        .expect("the old HTTP session must be closed with DELETE");
+    assert_eq!(delete.headers["mcp-session-id"], "sess-1");
+    assert_eq!(delete.headers["authorization"], "Bearer Bearer a");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+struct Latch {
+    set: Mutex<bool>,
+    ready: Condvar,
+}
+
+impl Latch {
+    fn new() -> Self {
+        Latch {
+            set: Mutex::new(false),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn signal(&self) {
+        let mut set = self.set.lock().expect("latch");
+        *set = true;
+        self.ready.notify_all();
+    }
+
+    fn wait(&self, timeout: Duration) -> bool {
+        let set = self.set.lock().expect("latch");
+        let (set, _) = self
+            .ready
+            .wait_timeout_while(set, timeout, |set| !*set)
+            .expect("latch wait");
+        *set
+    }
+}
+
+fn write_servers(dir: &std::path::Path, servers: serde_json::Value, cache_ttl_s: u64) -> PathBuf {
+    let path = dir.join("config.json");
+    let document = json!({"servers": servers, "cache_ttl_s": cache_ttl_s});
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&document).expect("config"),
+    )
+    .expect("write config");
+    path
+}
+
+fn blocked_server(
+    started: Arc<Latch>,
+    release: Arc<Latch>,
+) -> Arc<dyn Fn(&Request) -> Reply + Send + Sync> {
+    Arc::new(move |request: &Request| {
+        if request.http_method == "DELETE" {
+            return Reply::status(204, "");
+        }
+        match request.method() {
+            "initialize" => initialize(),
+            "notifications/initialized" | "notifications/cancelled" => Reply::status(202, ""),
+            "tools/call" => {
+                started.signal();
+                release.wait(Duration::from_secs(5));
+                Reply::json(json!({
+                    "content": [{"type": "text", "text": "done"}],
+                    "structuredContent": {"done": true}
+                }))
+            }
+            _ => Reply::status(400, "unexpected"),
+        }
+    })
+}
+
+fn tools_server() -> Arc<dyn Fn(&Request) -> Reply + Send + Sync> {
+    Arc::new(|request: &Request| {
+        if request.http_method == "DELETE" {
+            return Reply::status(204, "");
+        }
+        match request.method() {
+            "initialize" => initialize(),
+            "notifications/initialized" | "notifications/cancelled" => Reply::status(202, ""),
+            "tools/list" => Reply::json(json!({"tools": [{"name": "echo"}]})),
+            "tools/call" => Reply::json(json!({
+                "content": [{"type": "text", "text": "ok"}]
+            })),
+            _ => Reply::status(400, "unexpected"),
+        }
+    })
+}
+
+#[test]
+fn different_servers_run_in_parallel_and_control_queries_do_not_block() {
+    let started = Arc::new(Latch::new());
+    let release = Arc::new(Latch::new());
+    let server_a = StubServer::start(blocked_server(Arc::clone(&started), Arc::clone(&release)));
+    let server_b = StubServer::start(tools_server());
+    let dir = temp_dir("parallel");
+    write_servers(
+        &dir,
+        json!([
+            {"name": "a", "transport": "http", "url": server_a.url, "timeout_ms": 5000},
+            {"name": "b", "transport": "http", "url": server_b.url}
+        ]),
+        300,
+    );
+    let app = App::new(
+        Some(dir.join("config.json")),
+        Some(dir.clone()),
+        SelfBind::empty(),
+    );
+    std::thread::scope(|scope| {
+        let slow = scope.spawn(|| {
+            app.call(
+                "call",
+                &json!({"server": "a", "tool": "hold", "arguments": {}}),
+            )
+        });
+        assert!(
+            started.wait(Duration::from_secs(2)),
+            "the slow call never reached server a"
+        );
+
+        let servers_began = Instant::now();
+        let servers = text(app.call("servers", &json!({})));
+        assert!(
+            servers_began.elapsed() < Duration::from_millis(500),
+            "mcp.servers must not wait for a running call"
+        );
+        assert!(
+            servers.contains("\"a\"") && servers.contains("\"b\""),
+            "{servers}"
+        );
+        let status = app.status().expect("status");
+        assert!(
+            servers_began.elapsed() < Duration::from_millis(500),
+            "status must not wait for a running call"
+        );
+        assert!(status.contains("session"), "{status}");
+
+        // Rewrite the config while server a is busy; the next call re-reads it.
+        write_servers(
+            &dir,
+            json!([
+                {"name": "a", "transport": "http", "url": server_a.url, "timeout_ms": 5000},
+                {
+                    "name": "b",
+                    "transport": "http",
+                    "url": server_b.url,
+                    "headers": {"Authorization": "Bearer fresh"}
+                }
+            ]),
+            300,
+        );
+        let b_began = Instant::now();
+        let b = text(app.call("tools", &json!({"server": "b"})));
+        assert!(b.contains("\"echo\""), "{b}");
+        assert!(
+            b_began.elapsed() < Duration::from_secs(1),
+            "server b must run while server a is occupied"
+        );
+        let b_initialize = server_b
+            .requests()
+            .into_iter()
+            .find(|request| request.method() == "initialize")
+            .expect("b initialize");
+        assert_eq!(b_initialize.headers["authorization"], "Bearer fresh");
+
+        release.signal();
+        let a = text(slow.join().expect("slow call thread"));
+        assert_eq!(a, "{\"done\":true}");
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn enter(active: &AtomicUsize, max: &AtomicUsize) {
+    let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+    max.fetch_max(now, Ordering::SeqCst);
+}
+
+#[test]
+fn tools_and_calls_for_one_server_are_serialized() {
+    let active = Arc::new(AtomicUsize::new(0));
+    let max = Arc::new(AtomicUsize::new(0));
+    let handler = {
+        let active = Arc::clone(&active);
+        let max = Arc::clone(&max);
+        Arc::new(move |request: &Request| {
+            if request.http_method == "DELETE" {
+                return Reply::status(204, "");
+            }
+            match request.method() {
+                "initialize" => initialize(),
+                "notifications/initialized" | "notifications/cancelled" => Reply::status(202, ""),
+                "tools/list" => {
+                    enter(&active, &max);
+                    std::thread::sleep(Duration::from_millis(150));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    Reply::json(json!({"tools": [{"name": "echo"}]}))
+                }
+                "tools/call" => {
+                    enter(&active, &max);
+                    std::thread::sleep(Duration::from_millis(150));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    Reply::json(json!({"content": [{"type": "text", "text": "ok"}]}))
+                }
+                _ => Reply::status(400, "unexpected"),
+            }
+        })
+    };
+    let server = StubServer::start(handler);
+    let dir = temp_dir("serial");
+    write_servers(
+        &dir,
+        json!([{"name": "gh", "transport": "http", "url": server.url}]),
+        0,
+    );
+    let app = App::new(
+        Some(dir.join("config.json")),
+        Some(dir.clone()),
+        SelfBind::empty(),
+    );
+    let barrier = Barrier::new(2);
+    std::thread::scope(|scope| {
+        let tools = scope.spawn(|| {
+            barrier.wait();
+            app.call("tools", &json!({"server": "gh"}))
+        });
+        let call = scope.spawn(|| {
+            barrier.wait();
+            app.call(
+                "call",
+                &json!({"server": "gh", "tool": "echo", "arguments": {}}),
+            )
+        });
+        assert!(text(tools.join().expect("tools")).contains("\"echo\""));
+        assert_eq!(text(call.join().expect("call")), "\"ok\"");
+    });
+    assert_eq!(
+        max.load(Ordering::SeqCst),
+        1,
+        "mcp.tools and mcp.call for one server must share a serial queue"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

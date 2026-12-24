@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use mcp::app::App;
 use mcp::config::{parse, DEFAULT_CACHE_TTL_S};
 use serde_json::Value;
-use svcd_plugin::Plugin;
+use svcd_plugin::ParallelPlugin;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -30,7 +30,7 @@ fn the_manifest_capabilities_match_the_sdk() {
         .expect("declared capabilities");
     let mut declared = declared;
     declared.sort();
-    let mut served: Vec<String> = <App as Plugin>::CAPABILITIES
+    let mut served: Vec<String> = <App as ParallelPlugin>::CAPABILITIES
         .iter()
         .map(|name| name.to_string())
         .collect();

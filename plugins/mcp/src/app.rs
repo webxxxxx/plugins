@@ -1,15 +1,21 @@
-//! The two capabilities and the state behind them: config, sessions, cache.
+//! The capabilities and the state behind them: config, sessions, cache.
 //!
 //! Config is re-read on every call. The host restarts the component after a
 //! config save, but re-reading also keeps a hand-edited file honest and lets a
 //! changed credential fingerprint replace the session and the cached list.
+//!
+//! Calls are served as a `ParallelPlugin`: every server has its own execution
+//! gate so different servers overlap while `mcp.tools` and `mcp.call` for one
+//! server share a serial queue (one session, one stdio receiver). `mcp.servers`
+//! and `status` never wait on a server gate.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use svcd_plugin::{log_warn, Plugin, ToolOutcome};
+use svcd_plugin::{log_warn, CallCancel, ParallelPlugin, ToolOutcome};
 
 use crate::cache::ToolsCache;
 use crate::config::{Config, ServerSpec, TransportSpec, MAX_TIMEOUT_MS};
@@ -25,13 +31,31 @@ pub struct App {
     config_path: Option<PathBuf>,
     temp_dir: Option<PathBuf>,
     self_bind: SelfBind,
-    cache: ToolsCache,
-    sessions: HashMap<String, Session>,
+    cache: Mutex<ToolsCache>,
+    servers: Mutex<HashMap<String, Arc<ServerSlot>>>,
+}
+
+/// One server's serial execution gate and its live MCP session.
+#[derive(Default)]
+struct ServerSlot {
+    session: Mutex<Option<Session>>,
 }
 
 struct Session {
     fingerprint: u64,
     transport: Box<dyn Transport>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.transport.close();
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl App {
@@ -44,47 +68,66 @@ impl App {
             config_path,
             temp_dir,
             self_bind,
-            cache: ToolsCache::default(),
-            sessions: HashMap::new(),
+            cache: Mutex::new(ToolsCache::default()),
+            servers: Mutex::new(HashMap::new()),
         }
     }
 
-    fn load_config(&mut self) -> Result<Config, McpError> {
+    fn load_config(&self) -> Result<Config, McpError> {
         let config = Config::load(self.config_path.as_deref()).map_err(McpError::Config)?;
         // Close sessions and drop cache entries for servers the edit removed
         // before deciding whether there is anything left to call.
-        self.prune_stale(&config);
-        self.cache
-            .retain_servers(|server| config.servers.contains_key(server));
+        self.sync_config(&config);
         if config.servers.is_empty() {
             return Err(McpError::NoServers);
         }
         Ok(config)
     }
 
-    /// Close sessions whose server disappeared or whose fingerprint changed.
-    fn prune_stale(&mut self, config: &Config) {
-        let stale: Vec<String> = self
-            .sessions
-            .iter()
-            .filter(|(name, session)| {
-                config
-                    .servers
-                    .get(*name)
-                    .map(|spec| spec.fingerprint() != session.fingerprint)
-                    .unwrap_or(true)
-            })
-            .map(|(name, _)| name.clone())
-            .collect();
-        for name in stale {
-            self.forget_session(&name);
+    /// Close sessions for servers that disappeared or whose config fingerprint
+    /// changed, without blocking a call that is currently using that server.
+    fn sync_config(&self, config: &Config) {
+        lock(&self.cache).retain_servers(|server| config.servers.contains_key(server));
+        let mut removed: Vec<Arc<ServerSlot>> = Vec::new();
+        let mut closing: Vec<Session> = Vec::new();
+        {
+            let mut map = lock(&self.servers);
+            let names: Vec<String> = map.keys().cloned().collect();
+            for name in names {
+                match config.servers.get(&name) {
+                    None => {
+                        if let Some(slot) = map.remove(&name) {
+                            removed.push(slot);
+                        }
+                    }
+                    Some(spec) => {
+                        if let Some(slot) = map.get(&name) {
+                            if let Ok(mut guard) = slot.session.try_lock() {
+                                let stale = guard
+                                    .as_ref()
+                                    .map(|session| session.fingerprint != spec.fingerprint())
+                                    .unwrap_or(false);
+                                if stale {
+                                    if let Some(session) = guard.take() {
+                                        closing.push(session);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+        drop(closing);
+        drop(removed);
     }
 
-    fn forget_session(&mut self, name: &str) {
-        if let Some(mut session) = self.sessions.remove(name) {
-            session.transport.close();
-        }
+    fn slot_for(&self, name: &str) -> Arc<ServerSlot> {
+        let mut map = lock(&self.servers);
+        Arc::clone(
+            map.entry(name.to_string())
+                .or_insert_with(|| Arc::new(ServerSlot::default())),
+        )
     }
 
     fn server<'a>(&self, config: &'a Config, name: &str) -> Result<&'a ServerSpec, McpError> {
@@ -97,17 +140,16 @@ impl App {
             })
     }
 
-    fn ensure_session(&mut self, spec: &ServerSpec) -> Result<(), McpError> {
+    fn ensure_session(
+        &self,
+        session: &mut Option<Session>,
+        spec: &ServerSpec,
+    ) -> Result<(), McpError> {
         let fingerprint = spec.fingerprint();
-        if self
-            .sessions
-            .get(&spec.name)
-            .map(|session| session.fingerprint)
-            == Some(fingerprint)
-        {
+        if session.as_ref().map(|session| session.fingerprint) == Some(fingerprint) {
             return Ok(());
         }
-        self.forget_session(&spec.name);
+        *session = None;
         let transport: Box<dyn Transport> = match &spec.transport {
             TransportSpec::Http { url, headers } => {
                 Box::new(HttpTransport::new(url.clone(), headers.clone()))
@@ -118,25 +160,20 @@ impl App {
                 })?,
             ),
         };
-        self.sessions.insert(
-            spec.name.clone(),
-            Session {
-                fingerprint,
-                transport,
-            },
-        );
+        *session = Some(Session {
+            fingerprint,
+            transport,
+        });
         Ok(())
     }
 
-    fn session_mut(&mut self, name: &str) -> Result<&mut Box<dyn Transport>, McpError> {
-        self.sessions
-            .get_mut(name)
-            .map(|session| &mut session.transport)
-            .ok_or_else(|| McpError::transport(name, "the session was closed before the call"))
-    }
-
-    fn fetch_tools(&mut self, spec: &ServerSpec) -> Result<Value, McpError> {
-        self.ensure_session(spec)?;
+    fn fetch_tools(
+        &self,
+        session: &mut Option<Session>,
+        spec: &ServerSpec,
+        cancel: &CallCancel,
+    ) -> Result<Value, McpError> {
+        self.ensure_session(session, spec)?;
         let timeout = Duration::from_millis(spec.timeout_ms);
         let mut all: Vec<Value> = Vec::new();
         let mut cursor: Option<String> = None;
@@ -145,13 +182,19 @@ impl App {
                 Some(cursor) => json!({"cursor": cursor}),
                 None => json!({}),
             };
-            let result = match self
-                .session_mut(&spec.name)?
-                .request("tools/list", params, timeout)
-            {
+            let result = {
+                let transport = session
+                    .as_mut()
+                    .map(|session| &mut session.transport)
+                    .ok_or_else(|| {
+                        McpError::transport(&spec.name, "the session was closed before the call")
+                    })?;
+                transport.request_cancellable("tools/list", params, timeout, cancel)
+            };
+            let result = match result {
                 Ok(result) => result,
                 Err(error) => {
-                    self.recycle_session_after_error(&spec.name, &error);
+                    self.recycle_session_after_error(session, &error);
                     return Err(map_transport_error(
                         &spec.name,
                         &error,
@@ -179,15 +222,19 @@ impl App {
         })
     }
 
-    fn recycle_session_after_error(&mut self, server: &str, error: &TransportError) {
-        // A reply-level error leaves a healthy session alone; transport and
-        // protocol failures may have killed it, so the next call reconnects.
-        if !matches!(error, TransportError::Rpc { .. }) {
-            self.forget_session(server);
+    fn recycle_session_after_error(&self, session: &mut Option<Session>, error: &TransportError) {
+        // A timeout or cancellation leaves the session usable: the reply is
+        // late, not the session dead. Reply-level errors also leave it alone.
+        // Only transport/protocol failures may have killed it.
+        if !matches!(
+            error,
+            TransportError::Rpc { .. } | TransportError::Timeout | TransportError::Cancelled
+        ) {
+            *session = None;
         }
     }
 
-    fn servers(&mut self, arguments: &Value) -> Result<ToolOutcome, McpError> {
+    fn servers(&self, arguments: &Value) -> Result<ToolOutcome, McpError> {
         if arguments
             .as_object()
             .is_none_or(|object| !object.is_empty())
@@ -223,7 +270,7 @@ impl App {
         Ok(ToolOutcome::Text(text))
     }
 
-    fn tools(&mut self, arguments: &Value) -> Result<ToolOutcome, McpError> {
+    fn tools(&self, arguments: &Value, cancel: &CallCancel) -> Result<ToolOutcome, McpError> {
         let server = required_string(arguments, "server", "mcp.tools")?;
         let refresh = optional_bool(arguments, "refresh", "mcp.tools")?.unwrap_or(false);
         let config = self.load_config()?;
@@ -231,22 +278,25 @@ impl App {
         check_server(&spec, &self.self_bind)?;
         let fingerprint = spec.fingerprint();
         let ttl = Duration::from_secs(config.cache_ttl_s);
+        let slot = self.slot_for(&spec.name);
+        let mut session = lock(&slot.session);
         if !refresh {
-            if let Some(cached) = self
-                .cache
-                .lookup(&spec.name, fingerprint, ttl, Instant::now())
-                .cloned()
-            {
+            let cached = {
+                let cache = lock(&self.cache);
+                cache
+                    .lookup(&spec.name, fingerprint, ttl, Instant::now())
+                    .cloned()
+            };
+            if let Some(cached) = cached {
                 return render_value(&spec.name, "tools", &cached, self.temp_dir.as_deref());
             }
         }
-        let value = self.fetch_tools(&spec)?;
-        self.cache
-            .store(&spec.name, fingerprint, value.clone(), Instant::now());
+        let value = self.fetch_tools(&mut session, &spec, cancel)?;
+        lock(&self.cache).store(&spec.name, fingerprint, value.clone(), Instant::now());
         render_value(&spec.name, "tools", &value, self.temp_dir.as_deref())
     }
 
-    fn call_tool(&mut self, arguments: &Value) -> Result<ToolOutcome, McpError> {
+    fn call_tool(&self, arguments: &Value, cancel: &CallCancel) -> Result<ToolOutcome, McpError> {
         let server = required_string(arguments, "server", "mcp.call")?;
         let tool = required_string(arguments, "tool", "mcp.call")?;
         let call_arguments = match arguments.get("arguments") {
@@ -283,15 +333,27 @@ impl App {
                 timeout
             }
         };
-        self.ensure_session(&spec)?;
-        let result = match self.session_mut(&spec.name)?.request(
-            "tools/call",
-            json!({"name": tool, "arguments": call_arguments}),
-            Duration::from_millis(timeout_ms),
-        ) {
+        let slot = self.slot_for(&spec.name);
+        let mut session = lock(&slot.session);
+        self.ensure_session(&mut session, &spec)?;
+        let result = {
+            let transport = session
+                .as_mut()
+                .map(|session| &mut session.transport)
+                .ok_or_else(|| {
+                    McpError::transport(&spec.name, "the session was closed before the call")
+                })?;
+            transport.request_cancellable(
+                "tools/call",
+                json!({"name": tool, "arguments": call_arguments}),
+                Duration::from_millis(timeout_ms),
+                cancel,
+            )
+        };
+        let result = match result {
             Ok(result) => result,
             Err(error) => {
-                self.recycle_session_after_error(&spec.name, &error);
+                self.recycle_session_after_error(&mut session, &error);
                 return Err(classify_tool_error(
                     map_transport_error(&spec.name, &error, Some(&tool), timeout_ms),
                     &server,
@@ -302,14 +364,6 @@ impl App {
         let value = project_result(&spec.name, &tool, &result)
             .map_err(|error| classify_tool_error(error, &server, &tool))?;
         render_value(&spec.name, &tool, &value, self.temp_dir.as_deref())
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        for (_, mut session) in self.sessions.drain() {
-            session.transport.close();
-        }
     }
 }
 
@@ -384,6 +438,10 @@ fn map_transport_error(
             tool: tool.map(str::to_string),
             ms: timeout_ms,
         },
+        TransportError::Cancelled => McpError::Cancelled {
+            server: server.to_string(),
+            tool: tool.map(str::to_string),
+        },
         TransportError::Auth { status, detail } => McpError::Auth {
             server: server.to_string(),
             status: *status,
@@ -397,14 +455,18 @@ fn map_transport_error(
     }
 }
 
-impl Plugin for App {
+impl ParallelPlugin for App {
     const CAPABILITIES: &'static [&'static str] = &["servers", "tools", "call"];
 
-    fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+    fn call(&self, name: &str, arguments: &Value) -> ToolOutcome {
+        self.call_cancellable(&CallCancel::never(), name, arguments)
+    }
+
+    fn call_cancellable(&self, cancel: &CallCancel, name: &str, arguments: &Value) -> ToolOutcome {
         let outcome = match name {
             "servers" => self.servers(arguments),
-            "tools" => self.tools(arguments),
-            "call" => self.call_tool(arguments),
+            "tools" => self.tools(arguments, cancel),
+            "call" => self.call_tool(arguments, cancel),
             other => Err(McpError::InvalidArguments {
                 capability: other.to_string(),
                 detail: "unknown capability".to_string(),
@@ -420,10 +482,19 @@ impl Plugin for App {
     }
 
     fn status(&self) -> Option<String> {
+        let sessions = {
+            let map = lock(&self.servers);
+            map.values()
+                .filter(|slot| match slot.session.try_lock() {
+                    Ok(guard) => guard.is_some(),
+                    Err(TryLockError::WouldBlock) => true,
+                    Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().is_some(),
+                })
+                .count()
+        };
+        let cached = lock(&self.cache).len();
         Some(format!(
-            "{} session(s), {} cached tool list(s)",
-            self.sessions.len(),
-            self.cache.len()
+            "{sessions} session(s), {cached} cached tool list(s)"
         ))
     }
 }
@@ -436,10 +507,14 @@ mod tests {
         App::new(None, None, SelfBind::empty())
     }
 
+    fn never() -> CallCancel {
+        CallCancel::never()
+    }
+
     #[test]
     fn an_empty_config_reports_what_to_add() {
         let error = app()
-            .tools(&json!({"server": "gh"}))
+            .tools(&json!({"server": "gh"}), &never())
             .err()
             .expect("no servers");
         assert!(matches!(error, McpError::NoServers));
@@ -451,9 +526,9 @@ mod tests {
         let path = write_config(
             r#"{"servers":{"gh":{"transport":"http","url":"https://example.com/mcp"}}}"#,
         );
-        let mut app = App::new(Some(path.clone()), None, SelfBind::empty());
+        let app = App::new(Some(path.clone()), None, SelfBind::empty());
         let error = app
-            .tools(&json!({"server": "local"}))
+            .tools(&json!({"server": "local"}), &never())
             .err()
             .expect("unknown server");
         assert!(matches!(error, McpError::UnknownServer { .. }));
@@ -466,19 +541,22 @@ mod tests {
         let path = write_config(
             r#"{"servers":{"gh":{"transport":"http","url":"https://example.com/mcp"}}}"#,
         );
-        let mut app = App::new(Some(path.clone()), None, SelfBind::empty());
+        let app = App::new(Some(path.clone()), None, SelfBind::empty());
         let error = app
-            .call_tool(&json!({"server": "gh"}))
+            .call_tool(&json!({"server": "gh"}), &never())
             .err()
             .expect("no tool");
         assert!(matches!(error, McpError::InvalidArguments { .. }));
         let error = app
-            .call_tool(&json!({"server": "gh", "tool": "x", "arguments": 3}))
+            .call_tool(
+                &json!({"server": "gh", "tool": "x", "arguments": 3}),
+                &never(),
+            )
             .err()
             .expect("bad arguments");
         assert!(error.to_string().contains("arguments"));
         let error = app
-            .call_tool(&json!({"server": "gh", "tool": "x"}))
+            .call_tool(&json!({"server": "gh", "tool": "x"}), &never())
             .err()
             .expect("missing arguments");
         assert!(error.to_string().contains("arguments is required"));
@@ -490,8 +568,11 @@ mod tests {
         let path = write_config(
             r#"{"servers":{"gh":{"transport":"http","url":"http://127.0.0.1:8787/api/v1/plugins"}}}"#,
         );
-        let mut app = App::new(Some(path.clone()), None, SelfBind::parse("127.0.0.1:8787"));
-        let error = app.tools(&json!({"server": "gh"})).err().expect("loopback");
+        let app = App::new(Some(path.clone()), None, SelfBind::parse("127.0.0.1:8787"));
+        let error = app
+            .tools(&json!({"server": "gh"}), &never())
+            .err()
+            .expect("loopback");
         assert!(matches!(error, McpError::Loopback { .. }));
         let _ = std::fs::remove_file(path);
     }
@@ -504,7 +585,7 @@ mod tests {
                 {"name":"local","transport":"stdio","command":"node","args":["server.js"],"env":{"TOKEN":"SECRET_ENV"}}
             ],"cache_ttl_s":120}"#,
         );
-        let mut app = App::new(Some(path.clone()), None, SelfBind::empty());
+        let app = App::new(Some(path.clone()), None, SelfBind::empty());
         let ToolOutcome::Text(text) = app.servers(&json!({})).expect("servers") else {
             panic!("text outcome");
         };
@@ -561,15 +642,16 @@ mod tests {
         .get("gh")
         .cloned()
         .expect("gh");
-        let mut app = App::new(None, None, SelfBind::empty());
-        app.sessions.insert(
-            "gh".to_string(),
-            Session {
-                fingerprint: spec.fingerprint(),
-                transport: Box::new(EndlessPages),
-            },
-        );
-        let error = app.fetch_tools(&spec).expect_err("pagination limit");
+        let app = App::new(None, None, SelfBind::empty());
+        let slot = app.slot_for("gh");
+        let mut session = lock(&slot.session);
+        *session = Some(Session {
+            fingerprint: spec.fingerprint(),
+            transport: Box::new(EndlessPages),
+        });
+        let error = app
+            .fetch_tools(&mut session, &spec, &never())
+            .expect_err("pagination limit");
         assert!(matches!(error, McpError::TooLarge { .. }), "{error}");
     }
 

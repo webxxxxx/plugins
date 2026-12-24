@@ -38,6 +38,10 @@ pub enum McpError {
         tool: Option<String>,
         ms: u64,
     },
+    Cancelled {
+        server: String,
+        tool: Option<String>,
+    },
     Protocol {
         server: String,
         detail: String,
@@ -138,6 +142,16 @@ impl fmt::Display for McpError {
                 None => write!(
                     f,
                     "MCP server \"{server}\" timed out after {ms} ms; check the network or raise the \"{server}\" entry's timeout_ms"
+                ),
+            },
+            McpError::Cancelled { server, tool } => match tool {
+                Some(tool) => write!(
+                    f,
+                    "MCP server \"{server}\" cancelled tool \"{tool}\""
+                ),
+                None => write!(
+                    f,
+                    "MCP server \"{server}\" cancelled the request"
                 ),
             },
             McpError::Protocol { server, detail } => write!(

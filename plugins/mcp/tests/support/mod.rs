@@ -2,9 +2,10 @@
 
 //! A minimal HTTP stub for the transport tests.
 //!
-//! One accept loop, one request at a time, Connection: close on every reply.
-//! It records each request so tests can assert the handshake, the session
-//! header, pagination and cache refreshes without a third-party server.
+//! One accept loop, one worker thread per request, Connection: close on every
+//! reply. It records each request (including the HTTP method, so DELETE and
+//! notification POSTs can be asserted) so tests can observe the handshake,
+//! the session header, pagination, cache refreshes and cancellation.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -18,11 +19,14 @@ use serde_json::Value;
 
 #[derive(Debug, Clone)]
 pub struct Request {
+    pub http_method: String,
     pub headers: HashMap<String, String>,
     pub body: Value,
 }
 
 impl Request {
+    /// The JSON-RPC method in the body (empty for non-JSON requests such as
+    /// the session DELETE).
     pub fn method(&self) -> &str {
         self.body
             .get("method")
@@ -82,7 +86,8 @@ pub struct StubServer {
     addr: std::net::SocketAddr,
     requests: Arc<Mutex<Vec<Request>>>,
     shutdown: Arc<AtomicBool>,
-    handle: Option<thread::JoinHandle<()>>,
+    accept: Option<thread::JoinHandle<()>>,
+    workers: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
 }
 
 impl StubServer {
@@ -92,12 +97,20 @@ impl StubServer {
         listener.set_nonblocking(true).expect("nonblocking");
         let requests = Arc::new(Mutex::new(Vec::new()));
         let shutdown = Arc::new(AtomicBool::new(false));
+        let workers = Arc::new(Mutex::new(Vec::new()));
         let thread_requests = Arc::clone(&requests);
         let thread_shutdown = Arc::clone(&shutdown);
-        let handle = thread::spawn(move || {
+        let thread_workers = Arc::clone(&workers);
+        let accept = thread::spawn(move || {
             while !thread_shutdown.load(Ordering::SeqCst) {
                 match listener.accept() {
-                    Ok((stream, _)) => handle_connection(stream, &*handler, &thread_requests),
+                    Ok((stream, _)) => {
+                        let handler = Arc::clone(&handler);
+                        let requests = Arc::clone(&thread_requests);
+                        let worker =
+                            thread::spawn(move || handle_connection(stream, &*handler, &requests));
+                        thread_workers.lock().expect("workers").push(worker);
+                    }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(2));
                     }
@@ -110,7 +123,8 @@ impl StubServer {
             addr,
             requests,
             shutdown,
-            handle: Some(handle),
+            accept: Some(accept),
+            workers,
         }
     }
 
@@ -127,8 +141,12 @@ impl Drop for StubServer {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect(self.addr);
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
+        if let Some(accept) = self.accept.take() {
+            let _ = accept.join();
+        }
+        let workers: Vec<_> = self.workers.lock().expect("workers").drain(..).collect();
+        for worker in workers {
+            let _ = worker.join();
         }
     }
 }
@@ -143,6 +161,11 @@ fn handle_connection(
     if reader.read_line(&mut line).unwrap_or(0) == 0 {
         return;
     }
+    let http_method = line
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
     let mut headers = HashMap::new();
     loop {
         line.clear();
@@ -166,7 +189,11 @@ fn handle_connection(
         body.clear();
     }
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let request = Request { headers, body };
+    let request = Request {
+        http_method,
+        headers,
+        body,
+    };
     requests.lock().expect("requests").push(request.clone());
     let reply = handler(&request);
     let id = request.body.get("id").cloned().unwrap_or(Value::Null);

@@ -4,6 +4,11 @@
   "generated_at": "2026-12-24T17:34:00Z",
   "releases": [
     {
+      "version": "0.1.10",
+      "released": "2026-12-24T19:47:43Z",
+      "notes": "fix(mcp): 超时不丢会话、按 server 并发与尽力取消：按 server 独立串行队列（不同 server 并行），超时/取消保留 MCP 会话与 stdio 子进程并向 HTTP/stdio 上游发 notifications/cancelled，HTTP 关闭会话时尽力发 DELETE，迟到响应丢弃。"
+    },
+    {
       "version": "0.1.4",
       "released": "2026-12-13T09:58:16Z",
       "notes": "- feat(secret,openai,mcp): secret 改成系统组件，配置页编辑分组，openai/mcp 用 ${secret:组.项} 取值"

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use svcd_plugin::CallCancel;
 
 pub mod http;
 pub mod stdio;
@@ -35,6 +36,7 @@ pub enum TransportError {
         data: Option<Value>,
     },
     Timeout,
+    Cancelled,
     Auth {
         status: u16,
         detail: String,
@@ -62,6 +64,24 @@ pub trait Transport: Send {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, TransportError>;
+
+    /// Like [`Transport::request`], but observes the call's cancellation token.
+    ///
+    /// On cancellation or timeout the implementation sends the upstream
+    /// `notifications/cancelled` for the in-flight request (best effort) and
+    /// returns [`TransportError::Cancelled`] or [`TransportError::Timeout`].
+    /// A session survives both: the next request reuses it and skips any late
+    /// reply carrying the abandoned id.
+    fn request_cancellable(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        cancel: &CallCancel,
+    ) -> Result<Value, TransportError> {
+        let _ = cancel;
+        self.request(method, params, timeout)
+    }
 
     /// Stop the session and release the child process, if any.
     fn close(&mut self);

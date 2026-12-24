@@ -3,6 +3,11 @@
 //! The child is spawned once per session and killed on close (which also runs
 //! when the plugin process is stopping). stderr is inherited so the host's log
 //! keeps the server's diagnostics; stdout is protocol only.
+//!
+//! A request timeout or cancellation sends a best-effort
+//! `notifications/cancelled` but keeps the child and handshake state: the next
+//! request reuses the same process, and the late reply carrying the abandoned
+//! id is skipped by the response matcher.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -13,11 +18,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use svcd_plugin::CallCancel;
 
 use super::{
     extract_response, next_id, notification_frame, remaining, request_frame, TransportError,
     PROTOCOL_VERSION,
 };
+
+/// Poll interval while waiting for a reply and watching cancellation.
+const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 pub struct StdioTransport {
     child: Child,
@@ -92,10 +101,18 @@ impl StdioTransport {
             .map_err(|error| TransportError::Io(format!("write to the server: {error}")))
     }
 
-    fn handshake(&mut self, deadline: Instant) -> Result<(), TransportError> {
+    fn notify_cancelled(&self, id: u64, reason: &str) {
+        let frame = notification_frame(
+            "notifications/cancelled",
+            json!({"requestId": id, "reason": reason}),
+        );
+        let _ = self.write_frame(&frame);
+    }
+
+    fn handshake(&mut self, deadline: Instant, cancel: &CallCancel) -> Result<(), TransportError> {
         let id = next_id();
         self.write_frame(&request_frame(id, "initialize", super::initialize_params()))?;
-        let result = self.wait_response(id, deadline)?;
+        let result = self.wait_response(id, deadline, cancel)?;
         if let Some(protocol) = result.get("protocolVersion").and_then(Value::as_str) {
             self.protocol = protocol.to_string();
         }
@@ -117,17 +134,34 @@ impl StdioTransport {
         }
     }
 
-    fn wait_response(&mut self, id: u64, deadline: Instant) -> Result<Value, TransportError> {
+    fn wait_response(
+        &mut self,
+        id: u64,
+        deadline: Instant,
+        cancel: &CallCancel,
+    ) -> Result<Value, TransportError> {
         loop {
-            let budget = remaining(deadline)?;
-            match self.replies.recv_timeout(budget) {
+            if cancel.is_cancelled() {
+                self.notify_cancelled(id, "cancelled");
+                return Err(TransportError::Cancelled);
+            }
+            let budget = match remaining(deadline) {
+                Ok(budget) => budget,
+                Err(_) => {
+                    self.notify_cancelled(id, "timeout");
+                    return Err(TransportError::Timeout);
+                }
+            };
+            match self.replies.recv_timeout(budget.min(POLL_INTERVAL)) {
                 Ok(Ok(value)) => {
                     if let Some(result) = extract_response(&value, id) {
                         return result;
                     }
+                    // A late reply for an abandoned request carries another id;
+                    // it is skipped so the next call stays reachable.
                 }
                 Ok(Err(message)) => return Err(TransportError::Io(message)),
-                Err(RecvTimeoutError::Timeout) => return Err(TransportError::Timeout),
+                Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(TransportError::Io(
                         "the server exited before replying".to_string(),
@@ -145,16 +179,29 @@ impl super::Transport for StdioTransport {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, TransportError> {
+        self.request_cancellable(method, params, timeout, &CallCancel::never())
+    }
+
+    fn request_cancellable(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        cancel: &CallCancel,
+    ) -> Result<Value, TransportError> {
         if self.closed {
             return Err(TransportError::Io("transport is closed".to_string()));
         }
+        if cancel.is_cancelled() {
+            return Err(TransportError::Cancelled);
+        }
         let deadline = Instant::now() + timeout;
         if !self.initialized {
-            self.handshake(deadline)?;
+            self.handshake(deadline, cancel)?;
         }
         let id = next_id();
         self.write_frame(&request_frame(id, method, params))?;
-        self.wait_response(id, deadline)
+        self.wait_response(id, deadline, cancel)
     }
 
     fn close(&mut self) {

@@ -4,12 +4,16 @@
 //! spawn a real child process the same way the production stdio transport does.
 //! Tools cover the projection cases: echo, text, json, fail, unknown, big, slow.
 
+use std::fs::OpenOptions;
 use std::io::{BufRead, Write};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 fn main() {
+    let log_path = std::env::var("MCP_STUB_LOG")
+        .ok()
+        .filter(|path| !path.is_empty());
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -20,6 +24,12 @@ fn main() {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        if let Some(path) = &log_path {
+            if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+                let entry = json!({"pid": std::process::id(), "message": message});
+                let _ = writeln!(file, "{entry}");
+            }
+        }
         let Some(response) = handle(&message) else {
             continue;
         };

@@ -140,6 +140,7 @@ MCP server 不能是 svcd 自己。运行期检查：
 | 回环 | server + 目标 URL + “不能是 svcd 自己” |
 | 鉴权失败（401/403） | server + 状态码 + 该 server 项的 `headers` |
 | 超时 | server + tool（如适用）+ 毫秒数 + 调大 `timeout_ms` |
+| 取消 | server + tool（如适用）+ `cancelled`；会话保留，可继续调用 |
 | 未知工具 | server + tool + `mcp.tools` 提示 |
 | 外部工具 isError | server + tool + 外部文本 |
 | 协议错误 | server + 哪个响应不合法（非 JSON、缺 content、SSE 提前结束等） |
@@ -148,14 +149,32 @@ MCP server 不能是 svcd 自己。运行期检查：
 
 不使用空成功：任何一类都回 `ToolOutcome::Error`，flow step 记 `ImplementationError`。
 
+## 并发与取消
+
+- **按 server 独立串行**：组件以 `ParallelPlugin` 提供服务；不同 server 可并行，同一 server
+  内 `mcp.tools` 与 `mcp.call` 共享一个串行执行队列（同一 MCP 会话不并发、stdio 单 receiver
+  不抢回复）。`mcp.servers` 与 `status` 查询不等待正在进行的调用；配置重读与并发的
+  session 更新由每个 server 的状态锁保护。
+- **超时/取消不丢会话**：请求超时或显式取消不回收会话，保留 `Mcp-Session-Id` 和 stdio
+  子进程；只有传输/协议失效、组件停止或配置变更才重建/关闭。配置指纹仍覆盖 `timeout_ms`，
+  改超时会换会话。
+- **尽力取消**：超时或收到取消（`notifications/cancelled`）时向上游当前请求发
+  `notifications/cancelled`（HTTP 与 stdio 都发，带原请求 id 与原因），迟到响应丢弃；
+  同一会话的后续调用照常可用。
+- **关闭**：HTTP 会话关闭时尽力发带认证头与 `Mcp-Session-Id` 的 `DELETE`（容忍
+  204/404/405，不走会握手的普通请求）；stdio 关闭仍杀子进程。
+
 ## 传输
 
 - **Streamable HTTP**（主路径）：每个 JSON-RPC 消息一个 POST；`Accept: application/json,
   text/event-stream`；响应是 SSE 时读到带本请求 id 的 `message` 事件为止；`initialize` /
   `notifications/initialized` 握手，`Mcp-Session-Id` 与会话过期后的单次重连；`tools/list`
-  分页；`tools/call`。
-- **stdio**（第二传输）：子进程 + 换行分帧，同一套握手；stderr 继承给宿主日志；调用结束、
-  组件正常停止或退出时杀子进程；SIGKILL 由宿主杀进程组回收。不把聊天级通知当作回复。
+  分页；`tools/call`。请求在独立线程用 `ureq` 完成，调用线程轮询取消令牌与截止时间；
+  超时/取消发通知后等该请求返回（迟到结果丢弃）再释放该 server 的槽位。
+- **stdio**（第二传输）：子进程 + 换行分帧，同一套握手；stderr 继承给宿主日志；会话关闭
+  （组件正常停止、配置变更或传输失效）或退出时杀子进程；请求超时/取消只发取消通知，
+  子进程保留；SIGKILL 由宿主杀进程组回收。不把聊天级通知当作回复；响应按 id 匹配，
+  超时后的迟到 id 会被跳过。
 
 ## 平台
 
@@ -172,11 +191,11 @@ macOS 是两份按架构分的包，**不是 universal2**：插件工程的 `.pl
 
 ## 实现记录与取舍
 
-- **同步 HTTP + 轻量 SSE 读取，而不是官方 `rmcp`**：`svcd-plugin` 的 `Plugin::call` 在同步
-  worker 线程里跑，`rmcp` 是 tokio/async；引整套 async 运行时只为一个出站客户端不划算，也把
-  七平台交叉编译的面放大。这里用 `ureq`（仓库已有先例）承担 HTTP/TLS，SSE 只按事件流读
-  `event:`/`data:` 行——正是票面允许的回退路径。stdin/stdout 分帧、握手、分页、缓存与失败
-  分类都有测试。
+- **同步 HTTP + 轻量 SSE 读取，而不是官方 `rmcp`**：`svcd-plugin` 的 `ParallelPlugin::call`
+  在同步 worker 线程里跑，`rmcp` 是 tokio/async；引整套 async 运行时只为一个出站客户端不
+  划算，也把七平台交叉编译的面放大。这里用 `ureq`（仓库已有先例）承担 HTTP/TLS，SSE 只按
+  事件流读 `event:`/`data:` 行——正是票面允许的回退路径。stdin/stdout 分帧、握手、分页、
+  缓存、并发队列、取消通知与失败分类都有测试。
 - **结果投影在包里做一遍**：SDK 的 `ToolOutcome` 只有 text/blob，没有 `structuredContent`；
   把投影值序列化回文本，宿主按同一条规则解析，得到与外部结果一致的能力值。
 - **core 包的已知代价**：宿主对包能力统一投影成 `effect: Write`、非幂等（清单不能声明 effect），
@@ -203,9 +222,10 @@ plugin verify dist/mcp-*-<target>.spk
 plugin install dist/mcp-*-<target>.spk --core
 ```
 
-集成测试用两个 stub server：`tests/support/mod.rs` 里的单连接 HTTP server，和
-`src/bin/stub_stdio.rs` 这个真实的 stdio 子进程。它们覆盖正常、未知 server/tool、鉴权、超时、
-体积超限、回环、SSE、分页与 `refresh`。
+集成测试用两个 stub server：`tests/support/mod.rs` 里每个请求一个线程的 HTTP server，和
+`src/bin/stub_stdio.rs` 这个真实的 stdio 子进程（可写协议日志）。它们覆盖正常、未知
+server/tool、鉴权、超时、取消通知与迟到响应、会话复用/`DELETE`、不同 server 并行与同
+server 串行、体积超限、回环、SSE、分页与 `refresh`。
 
 ## 已知限制
 
@@ -214,7 +234,19 @@ plugin install dist/mcp-*-<target>.spk --core
   不阻塞调用。
 - 工具清单缓存是进程内、按 server 名 + 指纹；多实例宿主各有一份。
 - 超过 64 MiB 的单个响应直接报错，不物化（宿主帧与内存边界；1 MiB 以上走 blob）。
+- HTTP 请求超时或取消时，底层阻塞读可能要等到上游返回或读超时才结束；这期间该 server
+  的执行槽仍被占用，同一 server 的下一个 `mcp.tools` / `mcp.call` 会等待（不同 server 不受
+  影响）。stdio 由独立读线程接收，取消后可立即复用会话。
 
 ## 0.1.7
 
 - `tools/list` 投影结果保留 `annotations`（如 `readOnlyHint`），供上层 agent 分类只读/写工具。
+
+## 0.1.10
+
+- 按 server 独立串行执行：不同 server 并行，同一 server 的 `mcp.tools` 与 `mcp.call` 排队，
+  `mcp.servers` 与 `status` 不被长调用阻塞。
+- 请求超时/取消不再回收 MCP 会话（保留 `Mcp-Session-Id` 与 stdio 子进程）；HTTP 会话关闭时
+  尽力发带认证头与 `Mcp-Session-Id` 的 `DELETE`。
+- 实现尽力取消：超时或 `notifications/cancelled` 时向上游发 MCP `notifications/cancelled`
+  （HTTP 与 stdio），迟到响应丢弃，迟到 id 跳过。
