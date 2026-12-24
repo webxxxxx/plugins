@@ -286,14 +286,14 @@
             .iter()
             .filter_map(|item| item["id"].as_str())
             .collect();
-        assert!(extension_ids.contains(&"agent/produced-files"));
-        assert!(extension_ids.contains(&"agent/mermaid"));
-        assert!(extension_ids.contains(&"agent/question"));
+        assert!(extension_ids.contains(&"agent-test/produced-files"));
+        assert!(extension_ids.contains(&"agent-test/mermaid"));
+        assert!(extension_ids.contains(&"agent-test/question"));
         let question = listed["extensions"]
             .as_array()
             .expect("extensions")
             .iter()
-            .find(|item| item["id"] == "agent/question")
+            .find(|item| item["id"] == "agent-test/question")
             .expect("question");
         assert_eq!(question["type"], "interactive");
         assert_eq!(question["status"], "active");
@@ -301,7 +301,7 @@
             .as_array()
             .expect("extensions")
             .iter()
-            .find(|item| item["id"] == "agent/mermaid")
+            .find(|item| item["id"] == "agent-test/mermaid")
             .expect("mermaid");
         assert_eq!(mermaid["status"], "active");
         assert!(matches!(
@@ -331,7 +331,7 @@
         let temp = tempfile::tempdir().expect("tempdir");
         std::fs::write(
             temp.path().join("extensions.json"),
-            r#"{"version":1,"enabled":{"agent/question":false}}"#,
+            r#"{"version":1,"enabled":{"agent-test/question":false}}"#,
         )
         .expect("enabled file");
         let (base_url, requests) = start_text_model_capture(2);
@@ -352,7 +352,7 @@
         call_json(
             &mut plugin,
             "extensions_set_enabled",
-            &json!({"id": "agent/question", "enabled": true}),
+            &json!({"id": "agent-test/question", "enabled": true}),
         );
         call_json(&mut plugin, "chat", &json!({"prompt": "第二轮"}));
         wait_idle(&mut plugin);

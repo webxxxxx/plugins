@@ -5,7 +5,7 @@
 import { registerContentEnhancer } from './content-runtime.mjs';
 
 const MODULE_TYPES = new Set(['content', 'interactive']);
-const NATIVE_EXTENSIONS = new Set(['agent/produced-files']);
+const NATIVE_EXTENSIONS = new Set(['agent/produced-files', 'agent-test/produced-files']);
 
 function signature(record) {
   return [

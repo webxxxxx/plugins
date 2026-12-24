@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::descriptor::{
-    parse_builtin_manifest, parse_host_extensions, ExtensionRecord, EMBEDDED_MANIFEST,
+    parse_builtin_manifest, parse_host_extensions, ExtensionRecord, BUILTIN_PLUGIN_ID,
+    EMBEDDED_MANIFEST,
 };
 
 /// 宿主 `svcd.services` 投影里一条声明了扩展的插件。
@@ -49,10 +50,17 @@ impl ExtensionCatalog {
         plugins.sort_by(|left, right| left.id.cmp(&right.id));
         plugins.dedup_by(|left, right| left.id == right.id);
         let mut warnings = Vec::new();
+        // 扩展短 id 全局唯一：内置扩展优先，其次按插件 id 排序先到先得。
+        // 避免克隆的 Agent 插件重复声明同一组扩展，在设置页出现重复卡片。
+        let mut seen: BTreeMap<String, String> = self
+            .builtins
+            .iter()
+            .map(|record| (record.extension_id.clone(), record.plugin_id.clone()))
+            .collect();
         let mut by_id: BTreeMap<String, ExtensionRecord> = BTreeMap::new();
         for plugin in plugins {
-            if plugin.id == "agent" {
-                // Agent 自己的扩展来自内置清单，不把宿主里的自我声明再读一遍。
+            if plugin.id == "agent" || plugin.id == BUILTIN_PLUGIN_ID {
+                // 生产 Agent 和 Agent Test 自己的扩展来自各自的内置清单，不重复读取宿主声明。
                 continue;
             }
             match parse_host_extensions(
@@ -63,13 +71,14 @@ impl ExtensionCatalog {
             ) {
                 Ok(records) => {
                     for record in records {
-                        if let Some(existing) = by_id.get(&record.id) {
+                        if let Some(existing) = seen.get(&record.extension_id) {
                             warnings.push(format!(
                                 "扩展 id 冲突：{}（已有来源 {}，忽略来源 {}）",
-                                record.id, existing.plugin_id, record.plugin_id
+                                record.id, existing, record.plugin_id
                             ));
                             continue;
                         }
+                        seen.insert(record.extension_id.clone(), record.plugin_id.clone());
                         by_id.insert(record.id.clone(), record);
                     }
                 }
@@ -113,7 +122,7 @@ pub fn host_plugins_from_services(value: &Value) -> Vec<HostPluginExtensions> {
             let Some(id) = summary.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            if id == "agent" {
+            if id == "agent" || id == BUILTIN_PLUGIN_ID {
                 continue;
             }
             if summary
@@ -190,7 +199,7 @@ mod tests {
         assert!(changed);
         let records: Vec<_> = catalog.records().collect();
         assert_eq!(records.len(), 2);
-        assert_eq!(records[0].id, "agent/builtin-a");
+        assert_eq!(records[0].id, "agent-test/builtin-a");
         assert_eq!(records[0].source.kind, SourceKind::Builtin);
         assert_eq!(
             records[0].source.version.as_deref(),
@@ -251,10 +260,31 @@ mod tests {
     }
 
     #[test]
+    fn self_declarations_are_ignored() {
+        let mut catalog = ExtensionCatalog::from_builtins_json(BUILTIN).expect("builtin");
+        let changed = catalog.replace_external(vec![HostPluginExtensions {
+            id: BUILTIN_PLUGIN_ID.into(),
+            version: "0.1.0".into(),
+            enabled: true,
+            extensions: json!({
+                "protocol": 1,
+                "count": 1,
+                "extensions": [
+                    {"id": "builtin-a", "type": "content", "entry": "extensions/a.js"}
+                ]
+            }),
+        }]);
+        assert!(!changed);
+        assert_eq!(catalog.records().count(), 1);
+        assert!(catalog.warnings().is_empty());
+    }
+
+    #[test]
     fn host_services_projection_only_takes_extended_plugins() {
         let value = json!({
             "services": [
                 {"summary": {"id":"agent","kind":"plugin","version":"0.41.31","enabled":true,"agentExtensions":{"count":1,"extensions":[{"id":"x","type":"content","entry":"x.js"}]}}},
+                {"summary": {"id":"agent-test","kind":"plugin","version":"0.1.0","enabled":true,"agentExtensions":{"count":1,"extensions":[{"id":"x","type":"content","entry":"x.js"}]}}},
                 {"summary": {"id":"plain","kind":"plugin","version":"1.0.0","enabled":true}},
                 {"summary": {"id":"deck","kind":"plugin","version":"0.2.0","enabled":false,"agentExtensions":{"count":1,"extensions":[{"id":"board","type":"panel","entry":"index.html"}]}}}
             ],

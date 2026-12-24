@@ -9,6 +9,8 @@ use serde_json::Value;
 
 pub const EXTENSION_PROTOCOL: u32 = 1;
 pub const EMBEDDED_MANIFEST: &str = include_str!("../../package/payload/web/agent-extensions.json");
+/// Agent Test 的内置扩展命名空间；与生产 Agent 的 `agent/...` 区分。
+pub const BUILTIN_PLUGIN_ID: &str = "agent-test";
 
 const MAX_ID_CHARS: usize = 64;
 const MAX_TYPE_CHARS: usize = 32;
@@ -291,13 +293,13 @@ pub fn parse_builtin_manifest(bytes: &[u8]) -> Result<Vec<ExtensionRecord>, Stri
     }
     let source = ExtensionSource {
         kind: SourceKind::Builtin,
-        plugin_id: "agent".to_string(),
+        plugin_id: BUILTIN_PLUGIN_ID.to_string(),
         version: Some(env!("CARGO_PKG_VERSION").to_string()),
         enabled: None,
     };
     let mut records = Vec::with_capacity(file.extensions.len());
     for raw in file.extensions {
-        records.push(raw.into_record("agent", source.clone(), file.protocol)?);
+        records.push(raw.into_record(BUILTIN_PLUGIN_ID, source.clone(), file.protocol)?);
     }
     Ok(records)
 }
