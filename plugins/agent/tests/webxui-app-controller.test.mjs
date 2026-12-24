@@ -787,6 +787,7 @@ test("跨轮队列：运行中排队、编辑/移除、插话与 turn_done 后�
     id: viewModel.values.queuedPrompts[0].id,
     text: "第二轮",
     attachmentCount: 1,
+    attachments: [{ name: "a.txt", mime: "text/plain" }],
   });
   const firstId = viewModel.values.queuedPrompts[0].id;
   await controller.handle("queueEdit", { id: firstId, text: "第二轮改" });
@@ -830,6 +831,47 @@ test("跨轮队列：运行中排队、编辑/移除、插话与 turn_done 后�
         Array.isArray(call.input.attachments),
     ),
   );
+  await controller.dispose();
+});
+
+test("运行中 Ctrl/Cmd+Enter 插话发送全部排队消息", async () => {
+  const effects = createEffects(initialState);
+  const viewModel = createViewModel();
+  const controller = await createChatController({
+    viewModel,
+    effects,
+    signal: new AbortController().signal,
+    reportError(error) {
+      throw error;
+    },
+  });
+  await controller.handle("send", { text: "第一轮" });
+  assert.equal(viewModel.values.running, true);
+  await controller.handle("send", { text: "排队一" });
+  await controller.handle("send", { text: "排队二" });
+  assert.equal(viewModel.values.queuedCount, 2);
+  assert.match(viewModel.values.composerPlaceholder, /插话发送全部排队消息/);
+  const result = await controller.handle("steerAll", {});
+  assert.equal(result.accepted, true);
+  assert.equal(viewModel.values.queuedCount, 0);
+  assert.match(viewModel.values.composerPlaceholder, /输入指令/);
+  for (const prompt of ["排队一", "排队二"]) {
+    assert.ok(
+      effects.calls.some(
+        (call) =>
+          call.capability === "chat" &&
+          call.input.prompt === prompt &&
+          call.input.steer === true,
+      ),
+      `应插话发送 ${prompt}`,
+    );
+    assert.ok(
+      viewModel.values.displayMessages.some(
+        (message) => message.role === "user" && message.content === prompt,
+      ),
+      `应乐观显示用户消息 ${prompt}`,
+    );
+  }
   await controller.dispose();
 });
 

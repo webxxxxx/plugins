@@ -233,10 +233,6 @@
       tabindex="-1"
       bind:this={dialogElement}
     >
-      <header>
-        <h3>{title()}</h3>
-        <button type="button" aria-label="关闭面板" onclick={() => actions.panelClose?.({})}>关闭</button>
-      </header>
       <!-- 面板需要与宿主同源才能带 cookie/UI token 调来源插件 RPC；sandbox
            不是同源插件的安全边界，入口与令牌由 panel-bridge 校验。 -->
       <iframe
@@ -253,9 +249,6 @@
 <style>
   .agent-panel-overlay { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: flex-end; background: rgba(15, 23, 42, 0.18); }
   .agent-panel-drawer { display: flex; flex-direction: column; width: min(640px, 42vw); height: 100%; background: var(--wx-color-surface, #fff); border-left: 1px solid var(--wx-color-border, #e5e7eb); }
-  .agent-panel-drawer header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--wx-color-border, #e5e7eb); }
-  .agent-panel-drawer h3 { margin: 0; font-size: 14px; }
-  .agent-panel-drawer header button { border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 6px; padding: 4px 8px; background: var(--wx-color-surface, #fff); cursor: pointer; }
   iframe { flex: 1; width: 100%; border: 0; }
   @media (max-width: 767px) { .agent-panel-drawer { width: 100vw; } }
 </style>

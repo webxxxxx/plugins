@@ -211,9 +211,19 @@ function processStepLabel(name, args) {
   return target === "" ? base : `${base} · ${target}`;
 }
 
-function processView(reasoning, toolCalls) {
+function processView(reasoning, toolCalls, contexts = []) {
   const steps = [];
   const categories = new Map();
+  for (const content of contexts) {
+    const skill = String(content).match(/<skill_?content\s+name="([^"]+)"/i);
+    const category = skill ? "加载技能" : "上下文注入";
+    categories.set(category, (categories.get(category) ?? 0) + 1);
+    steps.push({
+      label: skill ? `加载技能 · ${skill[1]}` : "上下文注入",
+      arguments: "",
+      output: String(content),
+    });
+  }
   for (const call of toolCalls) {
     let args = {};
     try {
@@ -267,12 +277,13 @@ export function toTranscriptMessages(
     toolOutputs.set(id, previous === undefined ? output : `${previous}\n${output}`);
   }
   const out = [];
-  const pending = { reasoning: [], toolCalls: [], producedFiles: [], sourceIndex: 0 };
+  const pending = { reasoning: [], toolCalls: [], contexts: [], producedFiles: [], sourceIndex: 0 };
 
   function hasPending() {
     return (
       pending.reasoning.length > 0 ||
       pending.toolCalls.length > 0 ||
+      pending.contexts.length > 0 ||
       pending.producedFiles.length > 0
     );
   }
@@ -295,11 +306,13 @@ export function toTranscriptMessages(
     const value = {
       reasoning: pending.reasoning.filter((text) => text.trim() !== "").join("\n\n"),
       toolCalls: pending.toolCalls.slice(),
+      contexts: pending.contexts.slice(),
       producedFiles: pending.producedFiles.slice(),
       sourceIndex: pending.sourceIndex,
     };
     pending.reasoning = [];
     pending.toolCalls = [];
+    pending.contexts = [];
     pending.producedFiles = [];
     return value;
   }
@@ -307,7 +320,7 @@ export function toTranscriptMessages(
   function pushProcessOnly() {
     if (!hasPending()) return;
     const value = takePending();
-    const process = processView(value.reasoning, value.toolCalls);
+    const process = processView(value.reasoning, value.toolCalls, value.contexts);
     out.push({
       id: `process-${value.sourceIndex}`,
       role: "assistant",
@@ -323,8 +336,16 @@ export function toTranscriptMessages(
     const message = messages[index];
     const record = message !== null && typeof message === "object" ? message : {};
     const role = textOf(record.role) || "assistant";
-    // 工具结果消息不进入对话正文；它们的内容由工具调用步骤在“思考过程”里保留。
+    // 工具结果与上下文注入不进入对话正文；它们在“思考过程”里折叠保留。
     if (role === "tool") continue;
+    if (role === "system") {
+      const content = textOf(record.content);
+      if (content.trim() !== "") {
+        pending.contexts.push(content);
+        pending.sourceIndex = base + index;
+      }
+      continue;
+    }
     const id = `${textOf(record.id) || `message-${base + index}`}`;
     const parts = messageParts(record, toolOutputs);
     if (role === "user") {
@@ -363,7 +384,7 @@ export function toTranscriptMessages(
         .join("\n\n");
       const toolCalls = [...value.toolCalls, ...parts.toolCalls];
       const producedFiles = mergeProducedFiles(value.producedFiles, parts.producedFiles);
-      const process = processView(reasoning, toolCalls);
+      const process = processView(reasoning, toolCalls, value.contexts);
       out.push({
         id,
         role,

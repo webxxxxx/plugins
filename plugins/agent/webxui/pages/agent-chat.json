@@ -33,6 +33,8 @@
     "tabReadOnly": false,
     "hasPendingSelections": false,
     "queuedPrompts": [],
+    "queuedCount": 0,
+    "composerPlaceholder": "输入指令，Enter 发送，Shift+Enter 换行",
     "filePreview": null,
     "download": null,
     "settingsOpen": false,
@@ -99,8 +101,8 @@
         "transcript",
         "approvals",
         "suggestions",
-        "composerPanels",
         "queued",
+        "composerPanels",
         "composer",
         "context",
         "settings",
@@ -273,7 +275,12 @@
     {
       "id": "composer",
       "component": "Composer",
-      "placeholder": "输入指令，Enter 发送，Shift+Enter 换行",
+      "placeholder": {
+        "path": "/composerPlaceholder"
+      },
+      "queuedCount": {
+        "path": "/queuedCount"
+      },
       "value": {
         "path": "/draft"
       },

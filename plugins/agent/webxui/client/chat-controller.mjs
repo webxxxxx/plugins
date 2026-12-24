@@ -150,7 +150,15 @@ export async function createChatController(context) {
     write("/subagentPending", subagentPending);
     write("/historyTurns", historyTurns);
     write("/suggestions", latestSuggestionCall(rawMessages));
-    write("/queuedPrompts", queueController.displayList());
+    const queued = queueController.displayList();
+    write("/queuedPrompts", queued);
+    write("/queuedCount", queued.length);
+    write(
+      "/composerPlaceholder",
+      running && queued.length > 0
+        ? "Cmd/Ctrl+Enter 插话发送全部排队消息"
+        : "输入指令，Enter 发送，Shift+Enter 换行",
+    );
     write("/filePreview", fileController.snapshot());
     write("/fileTabs", fileController.tabs());
     write("/fileActiveKey", fileController.activeFileKey());

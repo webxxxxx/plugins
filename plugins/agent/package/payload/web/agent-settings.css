@@ -276,6 +276,8 @@ body {
   background: #ffffff;
 }
 #app .wx-column[data-a2ui-id="main"] > .agent-header {
+  position: relative;
+  z-index: 40;
   flex-wrap: nowrap;
   gap: 10px;
   min-height: 0;
@@ -368,6 +370,9 @@ body {
 #app .agent-composer-toolbar {
   flex: 0 0 auto;
 }
+#app .agent-composer-toolbar {
+  padding: 4px 2px 0;
+}
 #app .agent-context-usage {
   display: flex;
   align-items: center;
@@ -393,11 +398,11 @@ body {
 #app .wx-composer {
   flex: 0 0 auto;
   gap: 6px;
-  padding: 14px 16px 10px;
+  padding: 8px 10px 10px 12px;
   border: 1px solid #dbe1ea;
   border-radius: 16px;
   background: #ffffff;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.04);
   box-sizing: border-box;
 }
 #app .wx-composer-row {
@@ -413,10 +418,10 @@ body {
   grid-area: input;
   width: 100%;
   min-width: 0;
-  min-height: 44px;
-  padding: 0;
+  min-height: 46px;
+  padding: 6px 4px 4px;
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.6;
 }
 #app .wx-composer-row > .wx-composer-attach {
   grid-area: attach;
@@ -536,7 +541,6 @@ body {
     padding: 9px 12px 8px 50px !important;
     gap: 6px !important;
     flex-wrap: nowrap;
-    overflow: hidden;
   }
   #app .wx-column[data-a2ui-id="main"] > .agent-header .agent-header-refresh { display: none !important; }
   #app .wx-column[data-a2ui-id="main"] > .agent-header > .agent-header-title {
@@ -583,11 +587,11 @@ body {
     width: calc(100% - 56px);
     align-self: center;
     margin: 0 auto;
-    padding: 8px 0 calc(10px + env(safe-area-inset-bottom));
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    box-shadow: none;
+    padding: 8px 10px calc(10px + env(safe-area-inset-bottom)) 12px;
+    border: 1px solid #dbe1ea;
+    border-radius: 16px;
+    background: #ffffff;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.04);
     box-sizing: border-box;
   }
   #app:has(.agent-mobile-composer-bar[data-open="true"]) .wx-composer { display: flex; }

@@ -20,6 +20,17 @@ export function createQueueController({
       id: item.id,
       text: item.text,
       attachmentCount: item.attachments.length,
+      attachments: item.attachments.map((attachment) => {
+        const mime = textOf(attachment?.type ?? attachment?.mime);
+        const dataBase64 = textOf(attachment?.dataBase64);
+        return {
+          name: textOf(attachment?.name),
+          mime,
+          ...(mime.startsWith("image/") && dataBase64 !== ""
+            ? { dataUrl: `data:${mime};base64,${dataBase64}` }
+            : {}),
+        };
+      }),
     }));
   }
 
@@ -76,7 +87,7 @@ export function createQueueController({
   }
 
   async function handle(intent, payload) {
-    if (!["queueRemove", "queueEdit", "queueSteer"].includes(intent)) return null;
+    if (!["queueRemove", "queueEdit", "queueSteer", "steerAll"].includes(intent)) return null;
         if (intent === "queueRemove") {
           const id = textOf(payload?.id);
           if (id === "") return { accepted: false, error: fail("缺少排队消息 id") };
@@ -97,6 +108,29 @@ export function createQueueController({
           );
           publish();
           return { accepted: true };
+        }
+        if (intent === "steerAll") {
+          if (!getRunning() || queuedPrompts.length === 0) {
+            return { accepted: false, reason: "not-running" };
+          }
+          const remaining = [];
+          let steered = 0;
+          for (const item of queuedPrompts) {
+            if (item.attachments.length > 0) {
+              remaining.push(item);
+              continue;
+            }
+            try {
+              await invoke("chat", { prompt: item.text, attachments: [], steer: true });
+              appendLocalMessage("user", item.text);
+              steered += 1;
+            } catch {
+              remaining.push(item);
+            }
+          }
+          queuedPrompts = remaining;
+          publish();
+          return { accepted: true, steered };
         }
         if (intent === "queueSteer") {
           const id = textOf(payload?.id);

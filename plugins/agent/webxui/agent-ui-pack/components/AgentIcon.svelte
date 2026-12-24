@@ -26,6 +26,9 @@
     more: "M5 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0M17 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0",
     refresh: "M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6",
     download: "M12 3v12M7 10l5 5 5-5M5 21h14",
+    chat: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2ZM8 9h8M8 13h5",
+    chevronDown: "M6 9l6 6 6-6",
+    arrowUp: "M12 19V5M5 12l7-7 7 7",
   };
   let { name, size = 14 }: { name: string; size?: number } = $props();
   const path = $derived(ICONS[name] ?? ICONS.layers);
