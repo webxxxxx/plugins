@@ -680,6 +680,10 @@ await runCheck(
       toolCounts.takeable === 3 && toolCounts.bug === 3 && toolCounts.triage === 3,
     );
 
+    const blockedBadgeTitle =
+      document.querySelector(
+        '.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"] .deck-blocked-badge',
+      )?.title ?? '';
     document.querySelector('.deck-ticket[data-issue-id=".scratch/alpha/issues/01-first.md"]')?.click();
     await new Promise((r) => setTimeout(r, 300));
     const detail = document.querySelector('.deck-detail-card');
@@ -690,7 +694,9 @@ await runCheck(
         detail.textContent.includes('正文一') &&
         Boolean(detail.querySelector('.deck-markdown p')) &&
         blockers.length === 1 &&
-        blockers[0].includes('第二张票'),
+        blockers[0].includes('第二张票') &&
+        blockers[0].startsWith('#2 ') &&
+        blockedBadgeTitle.includes('#2 '),
     );
 
     const click = (label) => {

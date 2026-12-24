@@ -509,6 +509,8 @@ export function resolveBlockers(issue, tickets = []) {
     const target = byId.get(id);
     return {
       id,
+      number: target?.number ?? null,
+      slug: target?.slug ?? null,
       title: target?.title ?? id,
       isOpen: target?.isOpen ?? null,
     };

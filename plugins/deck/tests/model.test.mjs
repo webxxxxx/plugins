@@ -73,7 +73,7 @@ assert.equal(statusLabel(tickets[0]), 'open');
 assert.equal(statusLabel(tickets[1]), 'done');
 assert.equal(statusLabel({ isOpen: false }), 'closed');
 assert.deepEqual(resolveBlockers(tickets[0], tickets), [
-  { id: 'a', title: '第一张', isOpen: true },
+  { id: 'a', number: 1, slug: null, title: '第一张', isOpen: true },
 ]);
 assert.equal(issueBlockedByOpen(tickets[0], tickets), true);
 assert.equal(issueBlockedByOpen(tickets[2], tickets), false);

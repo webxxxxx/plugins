@@ -1644,13 +1644,17 @@ function createPanel() {
     const wrap = el('div', 'deck-blockers');
     wrap.append(el('span', 'deck-blockers-label', '被阻塞：'));
     for (const blocker of blockers) {
+      const idLabel =
+        blocker.number != null || blocker.slug ? issueNumberLabel(blocker) : '';
+      const title = issueDisplayTitle(blocker);
       const button = el(
         'button',
         `deck-blocker${blocker.isOpen === false ? ' resolved' : ''}`,
-        `${blocker.title}${blocker.isOpen === true ? '（未完成）' : blocker.isOpen === false ? '（已完成）' : '（未知）'}`,
+        `${idLabel ? `${idLabel} ` : ''}${title}${blocker.isOpen === true ? '（未完成）' : blocker.isOpen === false ? '（已完成）' : '（未知）'}`,
       );
       button.type = 'button';
       button.dataset.blockerId = blocker.id;
+      button.title = `被阻塞：${idLabel ? `${idLabel} ` : ''}${title}`;
       button.addEventListener('click', () => selectIssue(blocker.id));
       wrap.append(button);
     }
@@ -1737,7 +1741,15 @@ function createPanel() {
     if (issue.commentsCount) meta.append(el('span', 'deck-comment-count', `评论 ${issue.commentsCount}`));
     const blocked = !issue.mapItem && ticketGroupOf(issue, tickets) === 'blocked';
     if (blocked) {
-      meta.append(el('span', 'deck-blocked-badge', '被阻塞'));
+      const badge = el('span', 'deck-blocked-badge', '被阻塞');
+      const blockerLabels = resolveBlockers(issue, tickets).map((blocker) => {
+        const idLabel =
+          blocker.number != null || blocker.slug ? issueNumberLabel(blocker) : '';
+        const title = issueDisplayTitle(blocker);
+        return idLabel ? `${idLabel} ${title}` : title;
+      });
+      if (blockerLabels.length) badge.title = `被阻塞：${blockerLabels.join('、')}`;
+      meta.append(badge);
     }
     row.append(meta);
     if (!issue.mapItem && Array.isArray(issue.blockedBy) && issue.blockedBy.length && !blockerRow(issue, tickets)) {
