@@ -244,7 +244,7 @@
       class="agent-sidebar-settings"
       aria-label="设置"
       onclick={() => actions.settingsOpen?.({})}
-    >⚙</button>
+    ><AgentIcon name="settings" size={16} /></button>
     {#if version !== ""}<span class="agent-sidebar-version">v{version}</span>{/if}
   </div>
 </aside>
@@ -278,7 +278,7 @@
   .agent-project-sessions { display: flex; flex-direction: column; gap: 2px; padding-left: 8px; }
   .agent-sidebar-empty { margin: 4px 0; color: #64748b; font-size: 12px; }
   .agent-sidebar-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-top: 1px solid #e5e7eb; color: #64748b; font-size: 12px; }
-  .agent-sidebar-settings { width: 32px; height: 32px; padding: 0; border: 1px solid #d9dfe8 !important; background: #ffffff !important; color: #4b5563 !important; font-size: 15px; }
+  .agent-sidebar-settings { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 1px solid #d9dfe8 !important; background: #ffffff !important; color: #4b5563 !important; }
   .agent-sidebar-settings:hover { background: #e8f0ff !important; color: #1d4ed8 !important; }
   .agent-sidebar-version { white-space: nowrap; }
   @media (max-width: 767px) {

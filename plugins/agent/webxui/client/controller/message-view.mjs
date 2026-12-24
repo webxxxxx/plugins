@@ -211,7 +211,7 @@ function processStepLabel(name, args) {
   return target === "" ? base : `${base} · ${target}`;
 }
 
-function processView(reasoning, toolCalls, contexts = []) {
+export function processView(reasoning, toolCalls, contexts = []) {
   const steps = [];
   const categories = new Map();
   for (const content of contexts) {

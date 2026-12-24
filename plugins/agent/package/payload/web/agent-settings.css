@@ -313,7 +313,13 @@ body {
   min-height: 0;
   padding: 16px 40px;
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
 }
+#app .wx-transcript .wx-transcript-viewport::-webkit-scrollbar { width: 6px; height: 6px; }
+#app .wx-transcript .wx-transcript-viewport::-webkit-scrollbar-track { background: transparent; }
+#app .wx-transcript .wx-transcript-viewport::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+#app .wx-transcript .wx-transcript-viewport::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 #app .wx-transcript .wx-transcript-row > .wx-message {
   width: 100%;
   max-width: 900px;
@@ -370,6 +376,10 @@ body {
 }
 #app .wx-composer {
   flex: 0 0 auto;
+  align-self: center;
+  width: calc(100% - 80px);
+  margin-right: auto;
+  margin-left: auto;
   gap: 6px;
   padding: 8px 10px 10px 12px;
   border: 1px solid #dbe1ea;
@@ -619,6 +629,9 @@ html[data-theme="dark"] #app .agent-session-action { color: var(--wx-color-muted
 html[data-theme="dark"] #app .agent-session-action:hover { background: #1b2c44; color: var(--wx-color-primary); }
 html[data-theme="dark"] #app .agent-session-action.is-on { color: var(--wx-color-primary); }
 html[data-theme="dark"] #app .agent-session-title-input { background: var(--wx-color-surface); border-color: var(--wx-color-border); color: var(--wx-color-text); }
+html[data-theme="dark"] #app .wx-transcript .wx-transcript-viewport { scrollbar-color: #3a4a61 transparent; }
+html[data-theme="dark"] #app .wx-transcript .wx-transcript-viewport::-webkit-scrollbar-thumb { background: #3a4a61; }
+html[data-theme="dark"] #app .wx-transcript .wx-transcript-viewport::-webkit-scrollbar-thumb:hover { background: #52647e; }
 html[data-theme="dark"] #app .wx-column[data-a2ui-id="main"] > .agent-header { background: var(--wx-color-surface); border-bottom-color: var(--wx-color-border); }
 html[data-theme="dark"] #app .agent-header-icon { color: var(--wx-color-muted); }
 html[data-theme="dark"] #app .agent-header-icon:hover { background: #1b2c44; color: var(--wx-color-primary); }

@@ -86,16 +86,16 @@
 </div>
 
 <style>
-  .agent-tabs { display: flex; flex: 1 1 0; min-width: 0; padding: 0; }
-  .agent-tab-list { display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .agent-tabs { display: flex; flex: 1 1 0; min-width: 0; height: 32px; padding: 0; }
+  .agent-tab-list { display: flex; align-items: stretch; gap: 4px; min-width: 0; height: 32px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .agent-tab-list::-webkit-scrollbar { display: none; }
-  .agent-tab-holder { display: inline-flex; align-items: center; flex: 0 0 auto; border: 1px solid var(--wx-color-border, #e5e7eb); border-radius: 8px; background: var(--wx-color-surface, #fff); }
-  .agent-tab-holder.is-active { border-color: var(--wx-color-primary, #2563eb); background: var(--wx-color-info-soft, #eef4ff); }
-  .agent-tab-list :where(button) { border: 0; background: transparent; color: var(--wx-color-muted, #64748b); cursor: pointer; font: inherit; font-size: 13px; font-weight: 500; }
-  .agent-tab-label { max-width: min(40vw, 420px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 8px 5px 10px; line-height: 1.4; }
+  .agent-tab-holder { display: inline-flex; align-items: center; flex: 0 0 auto; height: 32px; border: 0; border-radius: 0; background: transparent; }
+  .agent-tab-holder.is-active { box-shadow: inset 0 -2px 0 var(--wx-color-primary, #2563eb); }
+  .agent-tab-list :where(button) { display: inline-flex; align-items: center; height: 32px; border: 0; background: transparent; color: var(--wx-color-muted, #64748b); cursor: pointer; font: inherit; font-size: 13px; font-weight: 500; line-height: 1; }
+  .agent-tab-label { max-width: min(40vw, 420px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px 0 10px; }
   .agent-tab-holder.is-active .agent-tab-label, .agent-tab-holder.is-active .agent-tab-close { color: var(--wx-color-primary, #2563eb); }
   .agent-tab-list :where(button):hover { color: var(--wx-color-primary, #2563eb); }
-  .agent-tab-list :where(button):focus-visible { outline: 2px solid var(--wx-color-primary, #2563eb); outline-offset: 1px; }
-  .agent-tab-close { align-self: stretch; padding: 4px 8px 4px 2px; font-size: 14px; line-height: 1; }
+  .agent-tab-list :where(button):focus-visible { outline: 2px solid var(--wx-color-primary, #2563eb); outline-offset: -2px; }
+  .agent-tab-close { align-self: stretch; padding: 0 8px 0 2px; font-size: 14px; }
   @media (max-width: 767px) { .agent-tab-label { max-width: 36vw; } }
 </style>

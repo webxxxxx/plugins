@@ -33,6 +33,32 @@ interface InteractionsProviders {
   registerProvider(provider: { id: string; kind: string; component: unknown }): () => void;
 }
 
+interface CompletionContext {
+  trigger: string;
+  query: string;
+}
+
+interface CompletionCandidate {
+  id: string;
+  label: string;
+  insert: string;
+  description?: string;
+}
+
+interface CompletionProvider {
+  id: string;
+  triggers: readonly string[];
+  candidates(context: CompletionContext): readonly CompletionCandidate[];
+}
+
+interface CompletionProvidersService {
+  register(provider: CompletionProvider): () => void;
+}
+
+interface ScopeCapability {
+  request?(name: string, input?: unknown): Promise<unknown>;
+}
+
 function placementOf(value: unknown): string {
   return ["topbar", "sidebar", "drawer", "composer"].includes(String(value))
     ? String(value)
@@ -54,16 +80,31 @@ export async function activate(api: PackApi): Promise<void> {
       match: (block: { language: string }) => block.language !== "question",
       component: ExtensionFence,
     });
-    const unregisterQuestionProvider = interactions?.registerProvider({
-      id: "agent-question",
-      kind: "question",
-      component: QuestionProvider,
-    });
-    const unregisterQuestionFence = renderers.registerRenderer({
-      id: "agent-question-fence",
-      languages: ["question"],
-      component: QuestionFence,
-    });
+    let unregisterQuestionProvider: (() => void) | undefined;
+    let unregisterQuestionFence: (() => void) | undefined;
+    const refreshQuestion = (): void => {
+      const active = ["agent/question", "agent-test/question"].some((id) =>
+        bridge.isExtensionActive(id),
+      );
+      if (!active) {
+        unregisterQuestionProvider?.();
+        unregisterQuestionProvider = undefined;
+        unregisterQuestionFence?.();
+        unregisterQuestionFence = undefined;
+        return;
+      }
+      unregisterQuestionProvider ??= interactions?.registerProvider({
+        id: "agent-question",
+        kind: "question",
+        component: QuestionProvider,
+      });
+      unregisterQuestionFence ??= renderers.registerRenderer({
+        id: "agent-question-fence",
+        languages: ["question"],
+        component: QuestionFence,
+      });
+    };
+    refreshQuestion();
     let unregisterMath = renderers.registerMathRenderer({
       id: "agent-extension-math",
       component: ExtensionMath,
@@ -120,14 +161,118 @@ export async function activate(api: PackApi): Promise<void> {
         id: "agent-extension-math",
         component: ExtensionMath,
       });
+      refreshQuestion();
     });
     return () => {
       unsubscribeBridge();
       unsubscribePanels();
       for (const stop of panelStops.splice(0)) stop();
       unregisterFence();
-      unregisterQuestionFence();
+      unregisterQuestionProvider?.();
+      unregisterQuestionFence?.();
       unregisterMath();
+    };
+  });
+
+  api.scope.effect(() => {
+    const completions = api.scope.get("completionProviders") as
+      | CompletionProvidersService
+      | undefined;
+    if (completions === undefined) return;
+    const capability =
+      (api.scope.get("capability") as ScopeCapability | undefined) ??
+      (
+        (globalThis as Record<string, unknown>)["__webxuiAotHostServices"] as
+          | { capability?: ScopeCapability }
+          | undefined
+      )?.capability;
+    const commands = [
+      { name: "help", description: "查看命令帮助" },
+      { name: "new", description: "新建会话" },
+      { name: "model", description: "打开模型选择" },
+      { name: "export", description: "导出当前会话（/export json）" },
+      { name: "rewind", description: "回退到上一轮" },
+      { name: "retry", description: "重试上一轮" },
+      { name: "compact", description: "压缩上下文" },
+    ];
+    const unregisterCommands = completions.register({
+      id: "agent-commands",
+      triggers: ["/"],
+      candidates(context) {
+        const query = context.query.trim().toLowerCase();
+        return commands
+          .filter((command) => command.name.startsWith(query))
+          .map((command) => ({
+            id: `command-${command.name}`,
+            label: `/${command.name}`,
+            insert: `/${command.name} `,
+            description: command.description,
+          }));
+      },
+    });
+    let active = true;
+    let generation = 0;
+    const cache = new Map<string, string[]>();
+    const pending = new Set<string>();
+    const filesProvider: CompletionProvider = {
+      id: "agent-workspace-files",
+      triggers: ["@"],
+      candidates(context) {
+        const query = context.query.trim().toLowerCase();
+        const files = cache.get(query);
+        if (files !== undefined) {
+          return files.map((file, index) => ({
+            id: `workspace-file-${index}-${file}`,
+            label: `@${file}`,
+            insert: `@${file} `,
+          }));
+        }
+        if (capability?.request !== undefined && !pending.has(query)) {
+          pending.add(query);
+          const current = generation;
+          void capability
+            .request("file_suggest", { query })
+            .then((raw) => {
+              if (!active || current !== generation) return;
+              let data: unknown = raw;
+              if (typeof raw === "string") {
+                try {
+                  data = JSON.parse(raw);
+                } catch {
+                  data = null;
+                }
+              }
+              const list =
+                data !== null && typeof data === "object" && Array.isArray((data as Record<string, unknown>).files)
+                  ? ((data as Record<string, unknown>).files as unknown[]).map(String)
+                  : [];
+              cache.set(query, list);
+            })
+            .catch(() => {
+              if (active && current === generation) cache.set(query, []);
+            })
+            .finally(() => {
+              pending.delete(query);
+              if (!active) return;
+              unregisterFiles?.();
+              unregisterFiles = completions.register(filesProvider);
+            });
+        }
+        return [];
+      },
+    };
+    let unregisterFiles: (() => void) | undefined;
+    unregisterFiles = completions.register(filesProvider);
+    const unsubscribeBridge = bridge.subscribe(() => {
+      generation += 1;
+      cache.clear();
+    });
+    return () => {
+      active = false;
+      generation += 1;
+      unsubscribeBridge();
+      unregisterCommands();
+      unregisterFiles?.();
     };
   });
 }

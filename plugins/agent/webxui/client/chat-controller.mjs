@@ -7,6 +7,7 @@ import {
   normalizeAttachments,
   parseJson,
   parseLocalCommand,
+  processView,
   textOf,
   toTranscriptMessages,
 } from "./controller/message-view.mjs";
@@ -126,13 +127,35 @@ export async function createChatController(context) {
     onExtensionsChanged: () => panelController.dropInactivePanel(),
     setExtensionState: (extensions) => getExtensionBridge()?.setExtensionState(extensions),
   });
+  function producedFilesActive() {
+    const bridge = getExtensionBridge();
+    if (bridge === null || typeof bridge.isExtensionActive !== "function") return true;
+    return ["agent/produced-files", "agent-test/produced-files"].some((id) =>
+      bridge.isExtensionActive(id),
+    );
+  }
+
   const publish = () => {
     if (disposed) return;
     const bridge = getExtensionBridge();
     const displayMessages = activeTab === "main" ? messages : childMessages[activeTab] ?? [];
     const displayTurns = activeTab === "main" ? historyTurns : [];
+    const visibleMessages = producedFilesActive()
+      ? displayMessages
+      : displayMessages.map((message) => {
+          if (
+            message === null ||
+            typeof message !== "object" ||
+            !("producedFiles" in message)
+          ) {
+            return message;
+          }
+          const next = { ...message };
+          delete next.producedFiles;
+          return next;
+        });
     write("/messages", messages);
-    write("/displayMessages", displayMessages);
+    write("/displayMessages", visibleMessages);
     write("/displayTurns", displayTurns);
     write("/hasMoreMessages", activeTab === "main" && messagesOffset > 0);
     write("/loadingOlder", loadingOlder);
@@ -397,6 +420,7 @@ export async function createChatController(context) {
       appendLocalMessage("assistant", streamingText, "streaming");
       return;
     }
+    const process = processView(streamingReasoning, streamingTools);
     messages = messages.map((message) => {
       if (message.id !== streamingId) return message;
       return {
@@ -404,6 +428,7 @@ export async function createChatController(context) {
         content: streamingText,
         ...(streamingReasoning === "" ? {} : { reasoning: streamingReasoning }),
         ...(streamingTools.length === 0 ? {} : { toolCalls: streamingTools }),
+        ...(process === undefined ? {} : { process }),
       };
     });
     publish();
@@ -1201,6 +1226,16 @@ export async function createChatController(context) {
   }
 
   const extensionBridge = getExtensionBridge();
+  let producedFilesEnabled = producedFilesActive();
+  const extensionUnsubscribe =
+    typeof extensionBridge?.subscribe === "function"
+      ? extensionBridge.subscribe(() => {
+          const next = producedFilesActive();
+          if (next === producedFilesEnabled) return;
+          producedFilesEnabled = next;
+          publish();
+        })
+      : null;
   const interactionUnsubscribe =
     extensionBridge?.interactions.store.subscribe(() => {
       const next = extensionBridge.interactions.hasPendingSelections(
@@ -1222,6 +1257,7 @@ export async function createChatController(context) {
     async dispose() {
       disposed = true;
       queueController.clearDrain();
+      extensionUnsubscribe?.();
       interactionUnsubscribe?.();
       await subscription?.dispose?.();
       subscription = null;

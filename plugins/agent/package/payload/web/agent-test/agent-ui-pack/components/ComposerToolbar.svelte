@@ -200,34 +200,38 @@
     disabled={running || disabled}
     onclick={() => toggle("model")}
   ><span>{currentModel || "模型"}{currentProviderLabel === "" ? "" : ` · ${currentProviderLabel}`}</span>{@render glyph("chevronDown")}</button>
-  <button
-    type="button"
-    aria-label="本会话推理等级"
-    aria-expanded={open === "effort"}
-    data-menu="effort"
-    disabled={running || disabled}
-    onclick={() => toggle("effort")}
-  ><span>{currentEffort || "默认"}</span>{@render glyph("chevronDown")}</button>
+  {#if effortLevels.length > 0}
+    <button
+      type="button"
+      aria-label="本会话推理等级"
+      aria-expanded={open === "effort"}
+      data-menu="effort"
+      disabled={running || disabled}
+      onclick={() => toggle("effort")}
+    ><span>{currentEffort || "默认"}</span>{@render glyph("chevronDown")}</button>
+  {/if}
 
   {#if open === "model"}
     <div class="agent-toolbar-menu" role="menu" aria-label="本会话模型选项" use:floatingMenu={{ anchor: trigger, side: "above", align: "start", onDismiss: () => (open = "") }}>
       {#each providers as provider (String(provider.id ?? ""))}
         {@const providerId = String(provider.id ?? "")}
+        <p class="agent-toolbar-group">{String(provider.name ?? providerId)}</p>
         {#each Array.isArray(provider.models) ? (provider.models as RecordMap[]) : [] as model (String(model.id ?? ""))}
           {@const modelId = String(model.id ?? "")}
+          {@const selected = providerId === currentProvider && modelId === currentModel}
           <button
             type="button"
             role="menuitemradio"
-            aria-checked={providerId === currentProvider && modelId === currentModel}
+            aria-checked={selected}
             onclick={() => chooseModel(provider, model)}
-          >{String(provider.name ?? providerId)} / {String(model.name ?? modelId)}</button>
+          ><span>{String(model.name ?? modelId)}</span>{#if selected}<span class="agent-toolbar-check" aria-hidden="true">✓</span>{/if}</button>
         {/each}
       {/each}
       {#if providers.length === 0}
         <p>没有可用的模型</p>
       {/if}
     </div>
-  {:else if open === "effort"}
+  {:else if open === "effort" && effortLevels.length > 0}
     <div class="agent-toolbar-menu" role="menu" aria-label="本会话推理等级选项" use:floatingMenu={{ anchor: trigger, side: "above", align: "start", onDismiss: () => (open = "") }}>
       <button
         type="button"
@@ -282,10 +286,12 @@
   .agent-toolbar-at { padding: 2px 7px !important; font-size: 15px !important; }
   .agent-toolbar-icon { width: 14px; height: 14px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .agent-toolbar-menu { position: fixed; z-index: 115; display: flex; flex-direction: column; gap: 2px; width: max-content; min-width: 190px; max-width: min(320px, calc(100vw - 64px)); max-height: 280px; overflow: auto; padding: 4px; border: 1px solid #dbe1ea; border-radius: 10px; background: #ffffff; color: #1f2937; box-shadow: 0 10px 28px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .08); }
-  .agent-toolbar-menu button { text-align: left; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: inherit; cursor: pointer; font-size: 13px; }
+  .agent-toolbar-menu button { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: inherit; cursor: pointer; font-size: 13px; }
   .agent-toolbar-menu button:hover { background: #f1f5f9; }
   .agent-toolbar-menu button[aria-checked="true"] { background: #eef4ff; color: #1d4ed8; font-weight: 600; }
   .agent-toolbar-menu p { margin: 4px 8px; color: #64748b; font-size: 12px; }
+  .agent-toolbar-menu .agent-toolbar-group { margin: 4px 8px 2px; font-size: 11px; font-weight: 600; color: #6b7280; }
+  .agent-toolbar-menu .agent-toolbar-check { color: #2563eb; font-size: 12px; }
   @media (max-width: 767px) {
     .agent-composer-toolbar { flex-wrap: wrap; }
   }

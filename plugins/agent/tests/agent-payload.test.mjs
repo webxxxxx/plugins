@@ -33,8 +33,8 @@ assert.ok(!names.some((name) => name.startsWith('LazyAdapter')), 'payload 不应
 const sizes = await Promise.all(files.map((file) => stat(file)));
 const totalBytes = sizes.reduce((sum, info) => sum + info.size, 0);
 assert.ok(files.length <= 60, `payload 文件数超出预算：${files.length}`);
-// Agent UI Pack 新增排队、技能上下文折叠、会话行操作、锚定菜单、标签融合、压缩/回到底部等，预算从 700 KiB 调整到 730 KiB。
-assert.ok(totalBytes <= 730 * 1024, `payload 体积超出预算：${totalBytes}`);
+// Agent UI Pack 新增排队、技能上下文折叠、会话行操作、锚定菜单、标签/输入框/扩展控制等，预算从 700 KiB 调整到 740 KiB。
+assert.ok(totalBytes <= 740 * 1024, `payload 体积超出预算：${totalBytes}`);
 
 assert.ok(names.includes('index.html'));
 assert.ok(names.includes('agent-chat.html'));

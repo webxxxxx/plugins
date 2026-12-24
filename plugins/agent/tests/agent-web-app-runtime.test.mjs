@@ -486,6 +486,29 @@ test('Agent core-runtime payload 在真实浏览器渲染页面', async (t) => {
       tabCloseBorders.length > 0 && tabCloseBorders.every((width) => width === '0px'),
       '标签关闭应在标题右侧且没有独立边框',
     );
+    const tabChrome = await page.locator('.agent-tab-holder').evaluateAll((holders) =>
+      holders.map((holder) => {
+        const style = getComputedStyle(holder);
+        return {
+          height: Math.round(holder.getBoundingClientRect().height * 100) / 100,
+          border: style.borderTopWidth,
+          background: style.backgroundColor,
+        };
+      }),
+    );
+    assert.ok(
+      tabChrome.every((tab) => tab.height === tabChrome[0]?.height),
+      '标签切换不应改变高度',
+    );
+    assert.ok(
+      tabChrome.every((tab) => tab.border === '0px' && tab.background === 'rgba(0, 0, 0, 0)'),
+      '标签不应有边框或底色',
+    );
+    const activeTabShadow = await page
+      .locator('.agent-tab-holder.is-active')
+      .first()
+      .evaluate((holder) => getComputedStyle(holder).boxShadow);
+    assert.match(activeTabShadow, /inset/, '当前标签只应有底部高亮线');
     assert.ok(
       await page.locator('.agent-file-actions button').evaluateAll((buttons) =>
         buttons.every((button) => button.textContent?.trim() === '' && button.querySelector('svg') !== null),

@@ -29,6 +29,7 @@
   const pinned = $derived(session.pinned === true);
   const archived = $derived(session.archived === true);
   const active = $derived(id === activeId);
+  const running = $derived(session.running === true || Number(session.running_subagents ?? 0) > 0);
   const meta = $derived(sessionMeta());
 
   function beginRename() {
@@ -120,6 +121,13 @@
     </div>
   {:else}
     <div class="agent-session-top">
+      {#if running}
+        <span class="agent-session-waiting" title={session.running === true ? "会话运行中" : "子会话运行中"}>
+          <span class="agent-session-spinner"></span>
+        </span>
+      {:else}
+        <span class="agent-session-dot" aria-hidden="true"></span>
+      {/if}
       <button
         type="button"
         class="agent-session-open"
@@ -204,11 +212,16 @@
 </div>
 
 <style>
+  @keyframes agent-session-spin { to { transform: rotate(360deg); } }
   .agent-session-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 7px; border-radius: 8px; background: transparent; transition: background .12s ease; }
   .agent-session-row.is-active { background: #e8ebef; }
   .agent-session-row:hover:not(.is-active) { box-shadow: inset 0 0 0 1px #d5dbe5; }
   .agent-session-row :where(button) { border: 0; background: transparent; cursor: pointer; color: inherit; border-radius: 6px; font: inherit; }
   .agent-session-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+  .agent-session-dot { width: 6px; height: 6px; border-radius: 999px; background: transparent; flex: 0 0 auto; margin-right: 2px; }
+  .agent-session-waiting { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-right: 2px; flex: 0 0 auto; color: #4f8df7; }
+  .agent-session-spinner { width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; border: 1.8px solid rgba(79, 141, 247, 0.22); border-top-color: #4f8df7; animation: agent-session-spin 0.8s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .agent-session-spinner { animation: none; } }
   .agent-session-open { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; text-align: left; font-size: 13px; line-height: 1.45; color: #1f2937; }
   .agent-session-row.is-active .agent-session-open { color: #1f2937; }
   .agent-session-row.is-pinned .agent-session-open { color: #3b7bea; }
