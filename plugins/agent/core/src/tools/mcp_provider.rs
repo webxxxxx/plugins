@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -97,6 +98,7 @@ pub struct McpProvider {
     index: Arc<Mutex<HashMap<String, McpIndex>>>,
     runtime: Option<tokio::runtime::Handle>,
     metadata: Mutex<ServerMetadata>,
+    budget_cells: HashMap<String, Arc<AtomicU64>>,
 }
 
 impl McpProvider {
@@ -110,8 +112,13 @@ impl McpProvider {
         runtime: Option<tokio::runtime::Handle>,
     ) -> Self {
         let mut index = HashMap::new();
+        let mut budget_cells = HashMap::new();
         for binding in &bindings {
             index.insert(binding.server.clone(), McpIndex::new());
+            budget_cells.insert(
+                binding.server.clone(),
+                Arc::new(AtomicU64::new(binding.timeout_ms.unwrap_or(0))),
+            );
         }
         Self {
             client,
@@ -122,6 +129,7 @@ impl McpProvider {
             index: Arc::new(Mutex::new(index)),
             runtime,
             metadata: Mutex::new(ServerMetadata::default()),
+            budget_cells,
         }
     }
 
@@ -138,15 +146,17 @@ impl McpProvider {
             .iter()
             .map(|server| (server.name.clone(), server.timeout_ms))
             .collect::<HashMap<_, _>>();
-        let names: HashSet<String> = servers.iter().map(|server| server.name.clone()).collect();
+        for server in &servers {
+            if let Some(cell) = self.budget_cells.get(&server.name) {
+                cell.store(server.timeout_ms.unwrap_or(0), Ordering::SeqCst);
+            }
+        }
         {
             let mut metadata = self.metadata.lock().expect("mcp metadata lock poisoned");
             metadata.servers = servers;
             metadata.timeouts = timeouts;
             metadata.server_error = error;
         }
-        let mut index = self.index.lock().expect("mcp index lock poisoned");
-        index.retain(|name, _| names.contains(name));
     }
 
     /// 最近一次读取 `mcp.servers` 的错误（若有）。
@@ -278,21 +288,24 @@ impl McpProvider {
             .iter()
             .map(|workspace| std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.clone()))
             .collect();
-        Some(Arc::new(
-            HostMcpTool::new(
-                Arc::clone(&self.client),
-                binding.server.clone(),
-                remote_name,
-                entry.name.clone(),
-                entry.description.clone(),
-                entry.input_schema.clone(),
-                allowed_workspaces,
-                entry.permission,
-            )
-            .with_execution_budget_ms(binding.timeout_ms)
-            .with_wait_window(self.wait_window)
-            .with_job_manager(Arc::clone(&self.job_manager)),
-        ))
+        let tool = HostMcpTool::new(
+            Arc::clone(&self.client),
+            binding.server.clone(),
+            remote_name,
+            entry.name.clone(),
+            entry.description.clone(),
+            entry.input_schema.clone(),
+            allowed_workspaces,
+            entry.permission,
+        )
+        .with_execution_budget_ms(binding.timeout_ms)
+        .with_wait_window(self.wait_window)
+        .with_job_manager(Arc::clone(&self.job_manager));
+        let tool = match self.budget_cells.get(&binding.server) {
+            Some(cell) => tool.with_execution_budget_cell(Arc::clone(cell)),
+            None => tool,
+        };
+        Some(Arc::new(tool))
     }
 }
 

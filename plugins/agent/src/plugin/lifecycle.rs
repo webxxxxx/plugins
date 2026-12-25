@@ -47,7 +47,7 @@ impl AgentPlugin {
 
     pub fn start_host_event_listener(
         &self,
-        receiver: Option<std::sync::mpsc::Receiver<svcd_plugin::HostNotice>>,
+        receiver: Option<svcd_plugin::HostEventReceiver>,
     ) {
         if let Some(receiver) = receiver {
             host_events::spawn(

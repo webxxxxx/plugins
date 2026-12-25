@@ -719,6 +719,11 @@ async fn refresh_servers_updates_timeout_without_rebuilding_provider() {
     })
     .await;
 
+    let cached_tool = provider
+        .top_level_tools(&workspace, false)
+        .into_iter()
+        .find(|tool| tool.spec().name == "mcp__demo__echo")
+        .expect("cached top-level echo tool");
     provider.refresh_servers(
         vec![McpServerInfo {
             name: "demo".to_string(),
@@ -728,15 +733,10 @@ async fn refresh_servers_updates_timeout_without_rebuilding_provider() {
         None,
     );
     assert_eq!(provider.snapshot()[0].timeout_ms, Some(300_000));
-    let entry = provider
-        .entries()
-        .into_iter()
-        .find(|entry| entry.name == "mcp__demo__echo")
-        .expect("echo entry");
-    let _ = provider
-        .call(&entry, json!({}), &context(&workspace, false))
+    let _ = cached_tool
+        .execute(&context(&workspace, false), json!({}))
         .await
-        .expect("mcp call");
+        .expect("mcp call through cached tool");
     let calls = state.calls.lock().expect("calls lock");
     let call = calls
         .iter()

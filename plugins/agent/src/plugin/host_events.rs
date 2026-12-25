@@ -5,12 +5,13 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use agent_core::McpServerInfo;
-use svcd_plugin::HostNotice;
+use svcd_plugin::{HostEventReceiver, HostNotice};
 
 use super::*;
 
 const SERVICE_CONFIG_CHANGED: &str = "service.config_changed";
-const SUBSCRIBE_RETRY: Duration = Duration::from_millis(500);
+const SUBSCRIBE_RETRY_MIN: Duration = Duration::from_millis(200);
+const SUBSCRIBE_RETRY_MAX: Duration = Duration::from_secs(5);
 const EVENT_DEBOUNCE: Duration = Duration::from_millis(200);
 const META_CALL_BUDGET_MS: u64 = 5_000;
 
@@ -18,11 +19,14 @@ pub(super) fn spawn(
     client: Arc<SvcdPluginClient>,
     mcp_provider: Arc<StdMutex<Option<Arc<McpProvider>>>>,
     runtime: tokio::runtime::Handle,
-    receiver: mpsc::Receiver<HostNotice>,
+    receiver: HostEventReceiver,
 ) {
-    let _ = std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name("agent-host-events".to_string())
-        .spawn(move || run(&client, &mcp_provider, &runtime, receiver));
+        .spawn(move || run(&client, &mcp_provider, &runtime, receiver))
+    {
+        log_warn!("启动宿主事件监听线程失败：{error}");
+    }
 }
 
 fn call_host(
@@ -44,8 +48,9 @@ fn run(
     client: &Arc<SvcdPluginClient>,
     mcp_provider: &Arc<StdMutex<Option<Arc<McpProvider>>>>,
     runtime: &tokio::runtime::Handle,
-    receiver: mpsc::Receiver<HostNotice>,
+    receiver: HostEventReceiver,
 ) {
+    let mut retry = SUBSCRIBE_RETRY_MIN;
     loop {
         match call_host(
             runtime,
@@ -56,7 +61,8 @@ fn run(
             Ok(_) => break,
             Err(error) => {
                 log_warn!("订阅宿主事件失败，稍后重试：{error}");
-                std::thread::sleep(SUBSCRIBE_RETRY);
+                std::thread::sleep(retry);
+                retry = (retry * 2).min(SUBSCRIBE_RETRY_MAX);
             }
         }
     }

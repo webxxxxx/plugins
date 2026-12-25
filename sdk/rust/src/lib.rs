@@ -19,12 +19,12 @@
 //! overlap implements [`ParallelPlugin`] and is served by [`serve_parallel`].
 
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -180,8 +180,142 @@ pub enum HostNotice {
     },
 }
 
-/// 插件侧接收宿主事件的队列容量；满了由宿主侧 reset 兜底。
+/// 插件侧接收宿主事件的队列容量；队列满时 SDK 丢弃旧事件并合成 reset。
 pub const HOST_EVENT_QUEUE: usize = 64;
+
+struct HostEventState {
+    notices: VecDeque<HostNotice>,
+    reset: Option<u64>,
+    latest_seq: u64,
+    closed: bool,
+}
+
+struct HostEventQueue {
+    state: Mutex<HostEventState>,
+    ready: Condvar,
+}
+
+impl HostEventQueue {
+    fn new() -> Self {
+        HostEventQueue {
+            state: Mutex::new(HostEventState {
+                notices: VecDeque::new(),
+                reset: None,
+                latest_seq: 0,
+                closed: false,
+            }),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn push(&self, notice: HostNotice) {
+        let seq = match &notice {
+            HostNotice::Event { seq, .. } | HostNotice::Reset { seq } => *seq,
+        };
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if state.closed {
+            return;
+        }
+        state.latest_seq = state.latest_seq.max(seq);
+        if state.reset.is_some() {
+            state.notices.clear();
+            state.reset = Some(state.latest_seq);
+            self.ready.notify_one();
+            return;
+        }
+        match notice {
+            HostNotice::Reset { .. } => {
+                state.notices.clear();
+                state.reset = Some(state.latest_seq);
+            }
+            HostNotice::Event { .. } => {
+                if state.notices.len() >= HOST_EVENT_QUEUE {
+                    state.notices.clear();
+                    state.reset = Some(state.latest_seq);
+                } else {
+                    state.notices.push_back(notice);
+                }
+            }
+        }
+        self.ready.notify_one();
+    }
+
+    fn take(state: &mut HostEventState) -> Option<HostNotice> {
+        if let Some(seq) = state.reset.take() {
+            return Some(HostNotice::Reset { seq });
+        }
+        state.notices.pop_front()
+    }
+}
+
+/// 插件侧宿主事件接收端；只负责有界排队，不执行业务逻辑。
+pub struct HostEventReceiver {
+    queue: Arc<HostEventQueue>,
+}
+
+impl HostEventReceiver {
+    fn take(&self, state: &mut HostEventState) -> Option<HostNotice> {
+        HostEventQueue::take(state)
+    }
+
+    /// 阻塞等待下一条通知；`Context` 释放后返回断开错误。
+    pub fn recv(&self) -> Result<HostNotice, mpsc::RecvError> {
+        let mut state = self
+            .queue
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        loop {
+            if let Some(notice) = self.take(&mut state) {
+                return Ok(notice);
+            }
+            if state.closed {
+                return Err(mpsc::RecvError);
+            }
+            state = self
+                .queue
+                .ready
+                .wait(state)
+                .unwrap_or_else(|error| error.into_inner());
+        }
+    }
+
+    /// 最多等待 `timeout` 接收一条通知。
+    pub fn recv_timeout(&self, timeout: Duration) -> Result<HostNotice, mpsc::RecvTimeoutError> {
+        let deadline = Instant::now() + timeout;
+        let mut state = self
+            .queue
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        loop {
+            if let Some(notice) = self.take(&mut state) {
+                return Ok(notice);
+            }
+            if state.closed {
+                return Err(mpsc::RecvTimeoutError::Disconnected);
+            }
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return Err(mpsc::RecvTimeoutError::Timeout);
+            };
+            let (next, wait) = self
+                .queue
+                .ready
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(|error| error.into_inner());
+            state = next;
+            if let Some(notice) = self.take(&mut state) {
+                return Ok(notice);
+            }
+            if wait.timed_out() {
+                return Err(mpsc::RecvTimeoutError::Timeout);
+            }
+        }
+    }
+}
 
 /// What the host told us about itself at spawn time.
 pub struct Context {
@@ -194,8 +328,20 @@ pub struct Context {
     temp_dir: Option<PathBuf>,
     cancel: Cancel,
     peer: Peer,
-    host_event_tx: SyncSender<HostNotice>,
-    host_event_rx: Mutex<Option<mpsc::Receiver<HostNotice>>>,
+    host_event_queue: Arc<HostEventQueue>,
+    host_event_rx: Mutex<Option<HostEventReceiver>>,
+}
+
+impl Drop for Context {
+    fn drop(&mut self) {
+        let mut state = self
+            .host_event_queue
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state.closed = true;
+        self.host_event_queue.ready.notify_all();
+    }
 }
 
 impl Context {
@@ -212,7 +358,10 @@ impl Context {
         let env = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
         let plugin_dir = env("SVCD_PLUGIN_DIR").map(PathBuf::from);
         let data_dir = plugin_dir.as_ref().map(|dir| dir.join("data"));
-        let (host_event_tx, host_event_rx) = mpsc::sync_channel(HOST_EVENT_QUEUE);
+        let queue = Arc::new(HostEventQueue::new());
+        let host_event_rx = HostEventReceiver {
+            queue: Arc::clone(&queue),
+        };
         Context {
             id: env("SVCD_PLUGIN_ID")
                 .or_else(|| env("SVCD_SERVICE_ID"))
@@ -225,14 +374,14 @@ impl Context {
             temp_dir: env("SVCD_TEMP_DIR").map(PathBuf::from),
             cancel: Cancel::default(),
             peer: Peer::from_token(env("SVCD_PLUGIN_TOKEN")),
-            host_event_tx,
+            host_event_queue: queue,
             host_event_rx: Mutex::new(Some(host_event_rx)),
         }
     }
 
     /// 取出插件专属的宿主事件接收端；一个进程只能取一次。插件在自己的
     /// 后台线程消费它，协议 reader 只负责把通知放进有界队列。
-    pub fn host_events(&self) -> Option<mpsc::Receiver<HostNotice>> {
+    pub fn host_events(&self) -> Option<HostEventReceiver> {
         self.host_event_rx
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -240,7 +389,7 @@ impl Context {
     }
 
     pub(crate) fn push_host_notice(&self, notice: HostNotice) {
-        let _ = self.host_event_tx.try_send(notice);
+        self.host_event_queue.push(notice);
     }
 
     pub fn id(&self) -> &str {
@@ -1313,14 +1462,45 @@ mod batch_tests {
             topic: "service.config_changed".into(),
             payload: json!({"service": "mcp"}),
         });
-        context.push_host_notice(HostNotice::Reset { seq: 4 });
         let first = receiver
             .recv_timeout(Duration::from_secs(1))
             .expect("first notice");
         assert!(matches!(first, HostNotice::Event { seq: 3, .. }));
+        context.push_host_notice(HostNotice::Reset { seq: 4 });
         let second = receiver
             .recv_timeout(Duration::from_secs(1))
             .expect("second notice");
         assert_eq!(second, HostNotice::Reset { seq: 4 });
+    }
+
+    #[test]
+    fn host_event_queue_overflow_becomes_reset() {
+        let context = Context::from_env();
+        let receiver = context.host_events().expect("event receiver");
+        for seq in 1..=HOST_EVENT_QUEUE as u64 {
+            context.push_host_notice(HostNotice::Event {
+                seq,
+                topic: "service.config_changed".into(),
+                payload: json!({"service": "mcp"}),
+            });
+        }
+        context.push_host_notice(HostNotice::Event {
+            seq: HOST_EVENT_QUEUE as u64 + 1,
+            topic: "service.config_changed".into(),
+            payload: json!({"service": "mcp"}),
+        });
+        let notice = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .expect("reset after overflow");
+        assert_eq!(
+            notice,
+            HostNotice::Reset {
+                seq: HOST_EVENT_QUEUE as u64 + 1
+            }
+        );
+        assert!(
+            receiver.recv_timeout(Duration::from_millis(20)).is_err(),
+            "overflowed events are dropped in favor of the reset, not replayed"
+        );
     }
 }

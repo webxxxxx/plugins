@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,7 @@ pub struct HostMcpTool {
     job_manager: Option<Arc<JobManager>>,
     wait_window: Duration,
     execution_budget_ms: Option<u64>,
+    shared_budget_ms: Option<Arc<AtomicU64>>,
 }
 
 impl HostMcpTool {
@@ -63,6 +65,7 @@ impl HostMcpTool {
             job_manager: None,
             wait_window: DEFAULT_WAIT_WINDOW,
             execution_budget_ms: None,
+            shared_budget_ms: None,
         }
     }
 
@@ -82,6 +85,20 @@ impl HostMcpTool {
     pub fn with_execution_budget_ms(mut self, budget_ms: Option<u64>) -> Self {
         self.execution_budget_ms = budget_ms.filter(|budget| *budget > 0);
         self
+    }
+
+    /// 共享预算单元：已缓存的顶层工具无需重建即可读到最新超时（0 表示缺省）。
+    pub fn with_execution_budget_cell(mut self, cell: Arc<AtomicU64>) -> Self {
+        self.shared_budget_ms = Some(cell);
+        self
+    }
+
+    fn effective_budget_ms(&self) -> Option<u64> {
+        self.shared_budget_ms
+            .as_ref()
+            .map(|cell| cell.load(Ordering::SeqCst))
+            .filter(|budget| *budget > 0)
+            .or(self.execution_budget_ms)
     }
 
     fn canonical_workspace(&self, workspace: &Path) -> PathBuf {
@@ -191,12 +208,13 @@ impl Tool for HostMcpTool {
                 "arguments": arguments,
             },
         });
-        if let Some(budget_ms) = self.execution_budget_ms {
+        let execution_budget_ms = self.effective_budget_ms();
+        if let Some(budget_ms) = execution_budget_ms {
             start_arguments["timeout_ms"] = json!(budget_ms);
         }
         let start_value = self
             .client
-            .call_with_budget("svcd.job_start", start_arguments, self.execution_budget_ms)
+            .call_with_budget("svcd.job_start", start_arguments, execution_budget_ms)
             .await
             .map_err(|error| ToolError::Failed(format!("MCP 调用失败：{error}")))?;
         let mut view = parse_host_job_view(start_value)
