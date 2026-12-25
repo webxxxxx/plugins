@@ -153,7 +153,7 @@ impl ToolCatalogEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSource {
     Host,
-    /// 外部 MCP 来源；由后续实施票接入，当前统一目录先用它表达来源过滤。
+    /// 外部 MCP 来源。
     Mcp,
 }
 

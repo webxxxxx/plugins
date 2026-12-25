@@ -15,6 +15,9 @@ use crate::tools::catalog::{ToolCatalogEntry, ToolProvider, ToolSource, ToolSour
 use crate::tools::mcp::HostMcpTool;
 use crate::tools::plugin::SvcdPluginClient;
 
+const DEFAULT_PREFETCH_TIMEOUT: Duration = Duration::from_secs(300);
+const PREFETCH_TIMEOUT_MARGIN: Duration = Duration::from_secs(1);
+
 /// 外部 MCP server 的项目分配与过滤规则；由 Agent 插件从当前配置构建。
 #[derive(Clone)]
 pub struct McpServerBinding {
@@ -98,14 +101,14 @@ impl McpProvider {
         })
     }
 
-    fn prefetch_targets(&self, workspace: &Path) -> Vec<(String, bool)> {
-        let index = self.index.lock().expect("mcp index lock poisoned");
+    fn take_prefetch_targets(&self, workspace: &Path) -> Vec<(String, bool)> {
+        let mut index = self.index.lock().expect("mcp index lock poisoned");
         let mut targets = Vec::new();
         for binding in &self.bindings {
             if !Self::binding_allows_workspace(binding, workspace) {
                 continue;
             }
-            let Some(state) = index.get(&binding.server) else {
+            let Some(state) = index.get_mut(&binding.server) else {
                 continue;
             };
             if state.in_flight {
@@ -114,26 +117,23 @@ impl McpProvider {
             let stale = state
                 .fetched_at
                 .map_or(true, |fetched| fetched.elapsed() >= binding.cache_ttl);
-            let retry_failed = state.state == "failed"
-                && state
+            let needs_refresh = if state.state == "failed" {
+                state
                     .last_attempt
-                    .map_or(true, |attempt| attempt.elapsed() >= binding.cache_ttl);
-            if stale || retry_failed {
+                    .map_or(true, |attempt| attempt.elapsed() >= binding.cache_ttl)
+            } else {
+                stale
+            };
+            if needs_refresh {
                 let refresh = state.fetched_at.is_some();
+                state.state = "loading".to_string();
+                state.error = None;
+                state.in_flight = true;
+                state.last_attempt = Some(Instant::now());
                 targets.push((binding.server.clone(), refresh));
             }
         }
         targets
-    }
-
-    fn mark_loading(&self, server: &str) {
-        let mut index = self.index.lock().expect("mcp index lock poisoned");
-        if let Some(state) = index.get_mut(server) {
-            state.state = "loading".to_string();
-            state.error = None;
-            state.in_flight = true;
-            state.last_attempt = Some(Instant::now());
-        }
     }
 
     fn tool_for_entry(
@@ -235,12 +235,11 @@ impl ToolProvider for McpProvider {
         let Some(runtime) = self.runtime.clone() else {
             return;
         };
-        let targets = self.prefetch_targets(workspace);
+        let targets = self.take_prefetch_targets(workspace);
         for (server, refresh) in targets {
             let Some(binding) = self.binding(&server).cloned() else {
                 continue;
             };
-            self.mark_loading(&server);
             let client = Arc::clone(&self.client);
             let index = Arc::clone(&self.index);
             let trust_read_only_hints = self.trust_read_only_hints;
@@ -385,12 +384,26 @@ async fn fetch_tools(
         .map_err(|error| format!("启动 MCP 预取作业失败：{error}"))?;
     let mut view = parse_host_job_view(start_value)
         .map_err(|error| format!("解析 MCP 预取作业失败：{error}"))?;
+    let deadline = Instant::now()
+        + binding
+            .timeout_ms
+            .map(Duration::from_millis)
+            .unwrap_or(DEFAULT_PREFETCH_TIMEOUT)
+            .saturating_add(PREFETCH_TIMEOUT_MARGIN);
     while view.state == "running" {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            let _ = client
+                .call_with_budget("svcd.job_cancel", json!({"id": view.id}), None)
+                .await;
+            return Err(format!("预取 MCP server {} 工具超时", binding.server));
+        }
+        let wait_ms = remaining.as_millis().min(30_000).max(1) as u64;
         let wait_value = client
             .call_with_budget(
                 "svcd.job_wait",
-                json!({"id": view.id, "wait_ms": 30_000}),
-                Some(30_000),
+                json!({"id": view.id, "wait_ms": wait_ms}),
+                Some(wait_ms),
             )
             .await
             .map_err(|error| format!("等待 MCP 预取作业失败：{error}"))?;

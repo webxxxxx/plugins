@@ -74,11 +74,11 @@ impl Plugin for AgentPlugin {
             "extensions_list" => self.extensions_list(arguments),
             "extensions_set_enabled" => self.extensions_set_enabled(arguments),
             "extensions_refresh" => self.extensions_refresh(arguments),
-            "preferences_get" => crate::preferences::get(Some(&self.data_dir))
-                .map(|value| value.to_string()),
-            "preferences_set" => {
-                crate::preferences::set(Some(&self.data_dir), arguments).map(|value| value.to_string())
+            "preferences_get" => {
+                crate::preferences::get(Some(&self.data_dir)).map(|value| value.to_string())
             }
+            "preferences_set" => crate::preferences::set(Some(&self.data_dir), arguments)
+                .map(|value| value.to_string()),
             "session_export" => self.session_export(arguments),
             "session_rewind" => self.session_rewind(arguments),
             "file_suggest" => self.file_suggest(arguments),

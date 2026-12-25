@@ -19,6 +19,7 @@ struct HostState {
     calls: Mutex<Vec<(String, String, Value)>>,
     prefetch_starts: AtomicUsize,
     fail_next_prefetch: AtomicBool,
+    hang_next_prefetch: AtomicBool,
 }
 
 fn host_client(state: Arc<HostState>) -> Arc<SvcdPluginClient> {
@@ -35,6 +36,8 @@ fn host_client(state: Arc<HostState>) -> Arc<SvcdPluginClient> {
                         let number = state.prefetch_starts.fetch_add(1, Ordering::SeqCst) + 1;
                         let id = if state.fail_next_prefetch.swap(false, Ordering::SeqCst) {
                             format!("prefetch-fail-{number}")
+                        } else if state.hang_next_prefetch.swap(false, Ordering::SeqCst) {
+                            format!("prefetch-hang-{number}")
                         } else {
                             format!("prefetch-{number}")
                         };
@@ -47,6 +50,9 @@ fn host_client(state: Arc<HostState>) -> Arc<SvcdPluginClient> {
                         )))
                     }
                 }
+                ("svcd", "job_cancel") => {
+                    Ok(json!({"id": arguments["id"], "state": "cancelled"}))
+                }
                 ("svcd", "job_wait") => {
                     let id = arguments["id"].as_str().unwrap_or_default().to_string();
                     if id.starts_with("prefetch-fail-") {
@@ -55,6 +61,10 @@ fn host_client(state: Arc<HostState>) -> Arc<SvcdPluginClient> {
                             "state": "failed",
                             "failure": {"class": "timeout", "detail": "prefetch timed out"}
                         }));
+                    }
+                    if id.starts_with("prefetch-hang-") {
+                        std::thread::sleep(Duration::from_millis(20));
+                        return Ok(json!({"id": id, "state": "running"}));
                     }
                     let number = id
                         .strip_prefix("prefetch-")
@@ -193,6 +203,7 @@ async fn prefetch_builds_filtered_project_index_through_internal_job() {
     drop(calls);
 
     assert!(provider.top_level_tools(other.path(), false).is_empty());
+    assert!(!provider.allows(&entries[0], &context(other.path(), false)));
     let all_top = provider.top_level_tools(&workspace, false);
     assert_eq!(all_top.len(), 3);
     let read_only_top = provider.top_level_tools(&workspace, true);
@@ -361,6 +372,22 @@ async fn mcp_tools_are_searchable_describable_and_callable_through_catalog() {
         .iter()
         .any(|source| source["name"] == "demo" && source["state"] == "ready"));
 
+    let describe = tools
+        .iter()
+        .find(|tool| tool.spec().name == "tools_describe")
+        .expect("describe tool");
+    let described: Value = serde_json::from_str(
+        &describe
+            .execute(&context, json!({"name": "mcp__demo__echo"}))
+            .await
+            .expect("describe output")
+            .content,
+    )
+    .expect("describe json");
+    assert_eq!(described["name"], "mcp__demo__echo");
+    assert_eq!(described["server"], "demo");
+    assert!(described["input_schema"].is_object());
+
     let call = tools
         .iter()
         .find(|tool| tool.spec().name == "tools_call")
@@ -375,8 +402,142 @@ async fn mcp_tools_are_searchable_describable_and_callable_through_catalog() {
     assert_eq!(output.content, "ok");
 }
 
+#[tokio::test]
+async fn prefetch_hang_times_out_and_cancels_host_job() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().to_path_buf();
+    let state = Arc::new(HostState::default());
+    state.hang_next_prefetch.store(true, Ordering::SeqCst);
+    let client = host_client(Arc::clone(&state));
+    let mut binding = binding(&workspace, false, Duration::from_secs(300));
+    binding.timeout_ms = Some(10);
+    let provider = McpProvider::new(
+        client,
+        Arc::new(JobManager::default()),
+        Duration::from_millis(7_000),
+        false,
+        vec![binding],
+        Some(tokio::runtime::Handle::current()),
+    );
+    provider.ensure_prefetch(&workspace);
+    wait_until(&provider, &workspace, |provider| {
+        provider
+            .statuses(&context(&workspace, false))
+            .iter()
+            .any(|status| status.state == "failed")
+    })
+    .await;
+    let status = provider.statuses(&context(&workspace, false)).remove(0);
+    assert!(
+        status
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("超时")),
+        "{status:?}"
+    );
+    let calls = state.calls.lock().expect("calls lock");
+    assert!(calls.iter().any(|(service, capability, arguments)| {
+        service == "svcd"
+            && capability == "job_cancel"
+            && arguments["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("prefetch-hang-"))
+    }));
+}
+
+#[tokio::test]
+async fn mcp_read_only_hint_trust_defaults_write_and_rejects_non_bool_hint() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().to_path_buf();
+    let tools = json!([
+        {"name": "read_echo", "description": "read echo", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}},
+        {"name": "non_bool", "description": "non bool", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": "true"}},
+        {"name": "plain", "description": "plain", "inputSchema": {"type": "object"}}
+    ]);
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+        move |service, capability, _| match (service, capability) {
+            ("svcd", "job_start") => Ok(json!({
+                "id": "prefetch-1",
+                "state": "completed",
+                "result": {"tools": tools.clone()}
+            })),
+            other => Err(PluginError::Failed(format!("unexpected call: {other:?}"))),
+        },
+    ));
+    for trust in [false, true] {
+        let provider = McpProvider::new(
+            Arc::clone(&client),
+            Arc::new(JobManager::default()),
+            Duration::from_millis(7_000),
+            trust,
+            vec![McpServerBinding {
+                server: "demo".to_string(),
+                workspaces: vec![workspace.clone()],
+                top_level: false,
+                timeout_ms: Some(1_000),
+                cache_ttl: Duration::from_secs(300),
+                allows_tool: Arc::new(|name| ["read_echo", "non_bool", "plain"].contains(&name)),
+            }],
+            Some(tokio::runtime::Handle::current()),
+        );
+        provider.ensure_prefetch(&workspace);
+        wait_until(&provider, &workspace, |provider| {
+            provider.entries().len() == 3
+        })
+        .await;
+        let entries = provider.entries();
+        let permission = |name: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.remote_name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("missing {name}"))
+                .permission
+        };
+        assert_eq!(permission("non_bool"), ToolPermission::Write);
+        assert_eq!(permission("plain"), ToolPermission::Write);
+        if trust {
+            assert_eq!(permission("read_echo"), ToolPermission::ReadOnly);
+        } else {
+            assert_eq!(permission("read_echo"), ToolPermission::Write);
+        }
+    }
+}
+
+#[tokio::test]
+async fn top_level_binding_is_shared_across_its_project_list() {
+    let first = tempfile::tempdir().expect("first tempdir");
+    let second = tempfile::tempdir().expect("second tempdir");
+    let state = Arc::new(HostState::default());
+    let client = host_client(Arc::clone(&state));
+    let provider = McpProvider::new(
+        client,
+        Arc::new(JobManager::default()),
+        Duration::from_millis(7_000),
+        false,
+        vec![McpServerBinding {
+            server: "demo".to_string(),
+            workspaces: vec![first.path().to_path_buf(), second.path().to_path_buf()],
+            top_level: true,
+            timeout_ms: Some(1_000),
+            cache_ttl: Duration::from_secs(300),
+            allows_tool: Arc::new(|name| {
+                ["read_echo", "write_echo", "echo", "echo_two"].contains(&name)
+            }),
+        }],
+        Some(tokio::runtime::Handle::current()),
+    );
+    provider.ensure_prefetch(first.path());
+    wait_until(&provider, first.path(), |provider| {
+        provider.entries().len() == 3
+    })
+    .await;
+    assert_eq!(provider.top_level_tools(first.path(), false).len(), 3);
+    assert_eq!(provider.top_level_tools(second.path(), false).len(), 3);
+}
+
 struct DynamicTopLevelProvider {
     available: Arc<AtomicBool>,
+    prefetch_calls: Arc<AtomicUsize>,
 }
 
 #[async_trait]
@@ -399,6 +560,10 @@ impl ToolProvider for DynamicTopLevelProvider {
 
     fn statuses(&self, _context: &ToolContext) -> Vec<ToolSourceStatus> {
         Vec::new()
+    }
+
+    fn ensure_prefetch(&self, _workspace: &Path) {
+        self.prefetch_calls.fetch_add(1, Ordering::SeqCst);
     }
 
     fn allows(&self, _entry: &agent_core::ToolCatalogEntry, _context: &ToolContext) -> bool {
@@ -471,8 +636,10 @@ impl ModelProvider for CaptureProvider {
 async fn top_level_tools_are_fixed_at_first_request_and_new_session_re_resolves() {
     let temp = tempfile::tempdir().expect("tempdir");
     let available = Arc::new(AtomicBool::new(false));
+    let prefetch_calls = Arc::new(AtomicUsize::new(0));
     let provider = Arc::new(DynamicTopLevelProvider {
         available: Arc::clone(&available),
+        prefetch_calls: Arc::clone(&prefetch_calls),
     });
     let requests = Arc::new(Mutex::new(Vec::new()));
     let model = Arc::new(CaptureProvider {
@@ -489,6 +656,7 @@ async fn top_level_tools_are_fixed_at_first_request_and_new_session_re_resolves(
         .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
         .await
         .expect("first session");
+    first.set_native_deferred_tools(true);
     let _events: Vec<AgentEvent> = first.run("first").await.expect("first run").collect().await;
     available.store(true, Ordering::SeqCst);
     let _events: Vec<AgentEvent> = first
@@ -501,6 +669,7 @@ async fn top_level_tools_are_fixed_at_first_request_and_new_session_re_resolves(
         .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
         .await
         .expect("second session");
+    second.set_native_deferred_tools(true);
     let _events: Vec<AgentEvent> = second
         .run("third")
         .await
@@ -509,6 +678,7 @@ async fn top_level_tools_are_fixed_at_first_request_and_new_session_re_resolves(
         .await;
     let requests = requests.lock().expect("requests lock");
     assert_eq!(requests.len(), 3);
+    assert_eq!(prefetch_calls.load(Ordering::SeqCst), 2);
     assert!(!names(&requests[0]).contains(&"dynamic_tool".to_string()));
     assert!(!names(&requests[1]).contains(&"dynamic_tool".to_string()));
     assert!(names(&requests[2]).contains(&"dynamic_tool".to_string()));
