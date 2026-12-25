@@ -6,8 +6,8 @@
       "total": 699
     },
     "core/src/tools/file.rs": {
-      "production": 830,
-      "total": 830
+      "production": 826,
+      "total": 826
     },
     "core/src/store.rs": {
       "production": 734,

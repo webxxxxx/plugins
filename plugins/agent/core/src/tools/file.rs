@@ -10,6 +10,7 @@ use walkdir::WalkDir;
 
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
+use super::file_edit::replace_text;
 use super::path::{resolve_read_root_path, resolve_workspace_path};
 
 const MAX_READ_FILE_BYTES: usize = 128 * 1024;
@@ -383,7 +384,7 @@ impl Tool for EditFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "edit_file",
-            "把文件中的一段精确文本替换为另一段；默认替换第一处，replace_all=true 时全部替换。path 默认为工作区相对路径，full_access 可用工作区外路径。",
+            "把文件中的一段精确文本替换为另一段；默认替换第一处，replace_all=true 时全部替换。old/new 的 CRLF 与 LF 按等价处理，写回沿用文件现有换行风格。path 默认为工作区相对路径，full_access 可用工作区外路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -423,24 +424,19 @@ impl Tool for EditFileTool {
         let content = tokio::fs::read_to_string(&path)
             .await
             .map_err(|error| ToolError::Failed(format!("读取 {} 失败：{error}", args.path)))?;
-        let occurrences = content.matches(&args.old).count();
-        if occurrences == 0 {
+        let Some(replacement) = replace_text(&content, &args.old, &args.new, args.replace_all)
+        else {
             return Err(ToolError::Failed(format!(
                 "未找到要替换的文本：{}",
                 args.path
             )));
-        }
-        let (updated, replaced) = if args.replace_all {
-            (content.replace(&args.old, &args.new), occurrences)
-        } else {
-            (content.replacen(&args.old, &args.new, 1), 1)
         };
-        tokio::fs::write(&path, updated.as_bytes())
+        tokio::fs::write(&path, replacement.text.as_bytes())
             .await
             .map_err(|error| ToolError::Failed(format!("写入 {} 失败：{error}", args.path)))?;
         Ok(ToolOutput::success(format!(
-            "已替换 {replaced} 处：{}",
-            args.path
+            "已替换 {} 处：{}",
+            replacement.count, args.path
         )))
     }
 }
