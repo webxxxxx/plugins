@@ -2053,10 +2053,12 @@ exec plugin-tools build --dir "$DIR"
             .ok_or_else(|| "AOT 导出没有返回 id".to_string())?;
         let mut payload = read_tree(&self.exports_dir.join(export_id))?;
         let project_migrations = crate::tables::project_migrations(&file);
-        if !project_migrations.is_empty() && plugin_ids.iter().any(|dep| dep == "turso") {
+        let hooks = if !project_migrations.is_empty() && plugin_ids.iter().any(|dep| dep == "turso") {
             let database = publish::published_database(&app_id);
-            publish::inject_app_init(&mut payload, &app_id, &database, &project_migrations)?;
-        }
+            publish::post_install_hook(&database, &project_migrations)
+        } else {
+            None
+        };
 
         let icon_name = app.get("icon").and_then(Value::as_str).unwrap_or("");
         let icon: Option<(String, Vec<u8>)> = if icon_name.is_empty() {
@@ -2090,6 +2092,7 @@ exec plugin-tools build --dir "$DIR"
             &payload,
             icon.as_ref()
                 .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+            hooks,
         )?;
 
         if let Some(out) = arguments.get("outDir").and_then(Value::as_str) {
