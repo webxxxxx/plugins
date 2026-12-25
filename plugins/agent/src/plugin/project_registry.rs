@@ -17,6 +17,28 @@ fn projects_file(data_dir: &Path) -> PathBuf {
     data_dir.join("projects.json")
 }
 
+/// 已登记项目只要目录还在就可继续使用；`.scratch` 被外部删除时自动补回。
+pub(super) fn ensure_registered_project(project: &Project) -> Result<bool, String> {
+    if !project.path.is_dir() {
+        return Ok(false);
+    }
+    ensure_scratch_marker(&project.path)?;
+    Ok(true)
+}
+
+/// 删除项目 `.scratch` 标记；标记已不存在时视为成功。
+pub(super) fn remove_scratch_marker(path: &Path) -> Result<(), String> {
+    let marker = path.join(".scratch");
+    match std::fs::remove_dir_all(&marker) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!(
+            "删除项目 .scratch 目录失败 {}：{error}",
+            marker.display()
+        )),
+    }
+}
+
 /// 规范化项目路径用于展示与比较：绝对路径 + 存在时 canonicalize，去掉 Windows `\\?\` 前缀。
 pub(super) fn normalize_project_path(path: &Path) -> Result<PathBuf, String> {
     let absolute = std::path::absolute(path)
@@ -221,7 +243,7 @@ impl AgentPlugin {
         let project = self
             .project_named(name)
             .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?;
-        if !is_project_dir(&project.path) {
+        if !ensure_registered_project(&project)? {
             return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
         Ok(project.path.display().to_string())

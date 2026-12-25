@@ -1,10 +1,5 @@
 use super::*;
 
-/// 项目判定：目录本身存在且内部有 `.scratch` 目录。
-pub(super) fn is_project_dir(path: &Path) -> bool {
-    path.is_dir() && path.join(".scratch").is_dir()
-}
-
 /// Deck 把远端 Issues 的页与详情缓存写到工作区 `.deck-cache/`；删除项目时一并清理。
 const DECK_CACHE_DIR: &str = ".deck-cache";
 
@@ -261,7 +256,7 @@ impl AgentPlugin {
         let project = self
             .project_named(&name)
             .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?;
-        if !is_project_dir(&project.path) {
+        if !ensure_registered_project(&project)? {
             return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
         self.persist_project(&project.name);
@@ -355,7 +350,7 @@ impl AgentPlugin {
         let project = self
             .project_named(&name)
             .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?;
-        if !is_project_dir(&project.path) {
+        if !ensure_registered_project(&project)? {
             return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
         if !reveal_supported() {
@@ -478,7 +473,7 @@ impl AgentPlugin {
             })
             .to_string());
         }
-        if !is_project_dir(&project.path) {
+        if !ensure_registered_project(&project)? {
             return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
         if find_project(&projects, &new_name).is_some() {
@@ -542,7 +537,7 @@ impl AgentPlugin {
         let project = find_project(&projects, &name)
             .cloned()
             .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?;
-        if !is_project_dir(&project.path) {
+        if !ensure_registered_project(&project)? {
             return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
         }
         let old_key = normalize_project_path(&project.path)?;
@@ -618,15 +613,16 @@ impl AgentPlugin {
         };
         let path = {
             let projects = self.project_snapshot();
-            let project = find_project(&projects, &name)
+            find_project(&projects, &name)
                 .cloned()
-                .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?;
-            if !is_project_dir(&project.path) {
-                return Err(format!("项目不存在或缺少 .scratch 目录：{name}"));
-            }
-            project.path
+                .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{name}"))?
+                .path
         };
-        let has_other_entries = project_has_other_entries(&path)?;
+        let has_other_entries = if path.is_dir() {
+            project_has_other_entries(&path)?
+        } else {
+            false
+        };
         let selected_project = self
             .read_active_project()
             .is_some_and(|active| active.eq_ignore_ascii_case(&name));
@@ -689,12 +685,9 @@ impl AgentPlugin {
                 self.remove_session_index_entry(*id);
             }
             if has_other_entries {
-                let marker = path.join(".scratch");
-                std::fs::remove_dir_all(&marker).map_err(|error| {
-                    format!("删除项目 .scratch 目录失败 {}：{error}", marker.display())
-                })?;
+                remove_scratch_marker(&path)?;
                 remove_deck_cache(&path)?;
-            } else {
+            } else if path.is_dir() {
                 std::fs::remove_dir_all(&path)
                     .map_err(|error| format!("删除项目目录失败：{error}"))?;
             }

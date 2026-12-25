@@ -287,7 +287,7 @@ impl AgentPlugin {
         let project = self.resolve_project_name(explicit_project, active_project)?;
         let path = self
             .project_path_named(&project)
-            .filter(|path| is_project_dir(path))
+            .filter(|path| path.is_dir())
             .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{project}"))?;
         let mut state = self.state.lock().await;
         let session = state

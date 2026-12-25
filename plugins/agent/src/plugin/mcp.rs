@@ -271,7 +271,7 @@ impl AgentPlugin {
                 let project = validate_project_name(project)?;
                 if !self
                     .project_named(&project)
-                    .is_some_and(|entry| is_project_dir(&entry.path))
+                    .is_some_and(|entry| entry.path.is_dir())
                 {
                     return Err(format!("项目不存在：{project}"));
                 }

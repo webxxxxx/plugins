@@ -90,6 +90,41 @@ fn workspace_projects_require_scratch_directory() {
 }
 
 #[test]
+fn registered_project_recovers_when_scratch_marker_is_removed() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    let config = Config {
+        workspace: workspace.display().to_string(),
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, &temp.path().join("data"), None).expect("plugin");
+    let created = call_json(
+        &mut plugin,
+        "project_create",
+        &json!({"name": "recoverable"}),
+    );
+    let marker = PathBuf::from(created["project"]["path"].as_str().expect("path"))
+        .join(".scratch");
+    call_json(
+        &mut plugin,
+        "session_new",
+        &json!({"project": "recoverable"}),
+    );
+    std::fs::remove_dir(&marker).expect("remove marker");
+    let selected = call_json(
+        &mut plugin,
+        "project_select",
+        &json!({"name": "recoverable"}),
+    );
+    assert_eq!(selected["project"], "recoverable");
+    assert!(marker.is_dir());
+    std::fs::remove_dir(&marker).expect("remove marker again");
+    let session = call_json(&mut plugin, "session_new", &json!({}));
+    assert_eq!(session["project"], "recoverable");
+    assert!(marker.is_dir());
+}
+
+#[test]
 fn project_select_persists_empty_project_while_active_session_stays() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");

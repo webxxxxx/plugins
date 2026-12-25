@@ -178,7 +178,7 @@ impl AgentPlugin {
         let text = std::fs::read_to_string(self.project_file()).ok()?;
         let name = validate_project_name(text.trim()).ok()?;
         let project = self.project_named(&name)?;
-        is_project_dir(&project.path).then_some(project.name)
+        project.path.is_dir().then_some(project.name)
     }
 
 
@@ -216,7 +216,7 @@ impl AgentPlugin {
         if let Some(name) = explicit {
             let name = validate_project_name(name)?;
             if let Some(project) = find_project(&projects, &name) {
-                if is_project_dir(&project.path) {
+                if ensure_registered_project(project)? {
                     return Ok(project.name.clone());
                 }
             }
@@ -224,7 +224,7 @@ impl AgentPlugin {
         }
         if let Some(name) = active_project {
             if let Some(project) = find_project(&projects, name) {
-                if is_project_dir(&project.path) {
+                if ensure_registered_project(project)? {
                     return Ok(project.name.clone());
                 }
             }
@@ -232,11 +232,10 @@ impl AgentPlugin {
         if let Some(name) = self.read_active_project() {
             return Ok(name);
         }
-        if let Some(project) = projects
-            .iter()
-            .find(|project| is_project_dir(&project.path))
-        {
-            return Ok(project.name.clone());
+        for project in &projects {
+            if ensure_registered_project(project)? {
+                return Ok(project.name.clone());
+            }
         }
         let project = self.create_project_internal(DEFAULT_PROJECT_NAME, None)?;
         Ok(project.name)

@@ -195,6 +195,68 @@ fn project_delete_empty_project_without_scratch_removal_keeps_directory() {
 }
 
 #[test]
+fn project_delete_tolerates_missing_scratch_marker() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".to_string(),
+        model: "mock-model".to_string(),
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+    let keep = call_json(
+        &mut plugin,
+        "project_create",
+        &json!({"name": "keep-registry"}),
+    );
+    let keep_path = PathBuf::from(
+        keep["project"]["path"]
+            .as_str()
+            .expect("project path"),
+    );
+    let remove = call_json(
+        &mut plugin,
+        "project_create",
+        &json!({"name": "remove-project"}),
+    );
+    let remove_path = PathBuf::from(
+        remove["project"]["path"]
+            .as_str()
+            .expect("project path"),
+    );
+    call_json(
+        &mut plugin,
+        "session_new",
+        &json!({"project": "remove-project"}),
+    );
+    let project_file = remove_path.join("keep.txt");
+    std::fs::write(&project_file, "keep").expect("project file");
+    std::fs::remove_dir(keep_path.join(".scratch")).expect("remove keep marker");
+    std::fs::remove_dir(remove_path.join(".scratch")).expect("remove delete marker");
+
+    call_json(
+        &mut plugin,
+        "project_delete",
+        &json!({"name": "keep-registry"}),
+    );
+    assert!(keep_path.is_dir());
+    assert!(!keep_path.join(".scratch").exists());
+
+    let deleted = call_json(
+        &mut plugin,
+        "project_delete",
+        &json!({"name": "remove-project", "delete_scratch": true}),
+    );
+    assert_eq!(deleted["deleted"], true);
+    assert!(project_file.is_file());
+    assert!(!remove_path.join(".scratch").exists());
+    let projects = call_json(&mut plugin, "projects_list", &json!({}));
+    assert!(projects["projects"]
+        .as_array()
+        .expect("projects")
+        .is_empty());
+}
+
+#[test]
 fn project_delete_active_session_returns_to_remaining_open_session() {
     let temp = tempfile::tempdir().expect("tempdir");
     let config = Config {
