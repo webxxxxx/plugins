@@ -11,13 +11,13 @@ impl SessionInner {
         retained_from: usize,
         keep_start: usize,
         previous_retained_user_messages: &[String],
-        planned_recovery_archive: Option<&str>,
+        planned_recovery_archive: &RecoveryArchiveState,
         policy: ContextPolicy,
         tool_specs: &[ToolSpec],
         tokens_before: u64,
         trigger: CompactionTrigger,
-    ) -> (u64, Option<&'static str>, Vec<String>, Option<String>) {
-        let with_archive = planned_recovery_archive.map(str::to_string);
+    ) -> (u64, Option<&'static str>, Vec<String>, RecoveryArchiveState) {
+        let with_archive = planned_recovery_archive.clone();
         let result = self.evaluate_summary_candidate(
             summary_text,
             active_state,
@@ -31,7 +31,8 @@ impl SessionInner {
             tokens_before,
             trigger,
         );
-        if result.1.is_some() && with_archive.is_some() {
+        let has_archive = with_archive.index.is_some() || !with_archive.gaps.is_empty();
+        if result.1.is_some() && has_archive {
             let without_archive = self.evaluate_summary_candidate(
                 summary_text,
                 active_state,
@@ -39,7 +40,7 @@ impl SessionInner {
                 retained_from,
                 keep_start,
                 previous_retained_user_messages,
-                None,
+                &RecoveryArchiveState::default(),
                 policy,
                 tool_specs,
                 tokens_before,
@@ -50,7 +51,7 @@ impl SessionInner {
                     without_archive.0,
                     None,
                     without_archive.2,
-                    None,
+                    RecoveryArchiveState::default(),
                 );
             }
         }
@@ -65,7 +66,7 @@ impl SessionInner {
         retained_from: usize,
         keep_start: usize,
         previous_retained_user_messages: &[String],
-        planned_recovery_archive: Option<&str>,
+        planned_recovery_archive: &RecoveryArchiveState,
         policy: ContextPolicy,
         tool_specs: &[ToolSpec],
         tokens_before: u64,
@@ -74,25 +75,16 @@ impl SessionInner {
         let old_start = retained_from.min(messages.len());
         let keep_start = keep_start.min(messages.len()).max(old_start);
         let old_messages = &messages[old_start..keep_start];
-        let planned_footer = self.recovery_footer(planned_recovery_archive);
-        let mut base_after = self.context_prefix_messages();
-        base_after.extend(assemble_context(
+        let base_after = self.assembled_context(
             Some(summary_text),
-            planned_footer.as_deref(),
             Some(active_state),
+            planned_recovery_archive,
             &[],
             &messages[keep_start..],
-        ));
+        );
         let base_tokens =
             self.anchored_context_tokens(estimate_request_tokens(&base_after, tool_specs));
-        let required_reclaim = if trigger == CompactionTrigger::Overflow {
-            1
-        } else {
-            policy.min_reclaim_tokens.max(1)
-        };
-        let max_after = tokens_before.saturating_sub(required_reclaim);
-        let available = max_after.saturating_sub(base_tokens);
-        let retained_budget = available.min(policy.keep_user_message_budget());
+        let retained_budget = retained_budget_limit(tokens_before, base_tokens, policy, trigger);
         let retained_user_messages = select_retained_user_messages(
             previous_retained_user_messages,
             old_messages,
@@ -102,7 +94,7 @@ impl SessionInner {
         let tokens_after = self.estimate_compaction_after_tokens(
             summary_text,
             active_state,
-            planned_footer.as_deref(),
+            planned_recovery_archive,
             &retained_user_messages,
             messages,
             keep_start,
@@ -126,7 +118,7 @@ impl SessionInner {
         &self,
         summary: Option<&str>,
         active_state: Option<&str>,
-        footer: Option<&str>,
+        archive: &RecoveryArchiveState,
         retained_user_messages: &[String],
         old_messages: &[Message],
         retry_note: Option<&'static str>,
@@ -140,14 +132,13 @@ impl SessionInner {
             None => SUMMARY_INSTRUCTION.to_string(),
         };
         if budget_divisor == 1 && trigger != CompactionTrigger::Overflow {
-            let mut exact = self.context_prefix_messages();
-            exact.extend(assemble_context(
+            let mut exact = self.assembled_context(
                 summary,
-                footer,
                 active_state,
+                archive,
                 retained_user_messages,
                 old_messages,
-            ));
+            );
             exact.push(Message::user(instruction.clone()));
             let safe_limit = policy
                 .context_window
@@ -157,14 +148,13 @@ impl SessionInner {
             }
         }
         let bounded_old = bounded_summary_messages(old_messages, policy, budget_divisor);
-        let mut bounded = self.context_prefix_messages();
-        bounded.extend(assemble_context(
+        let mut bounded = self.assembled_context(
             summary,
-            footer,
             active_state,
+            archive,
             retained_user_messages,
             &bounded_old,
-        ));
+        );
         bounded.push(Message::user(instruction));
         bounded
     }
@@ -476,4 +466,44 @@ pub(super) async fn send_store_error(
 
 
 pub(super) const SUMMARY_MESSAGE_CHAR_LIMIT: usize = 4_000;
+
+/// 保留用户消息的可用额度：先满足压缩后的缩小/最小回收要求，再受配置上限约束。
+fn retained_budget_limit(
+    tokens_before: u64,
+    base_tokens: u64,
+    policy: ContextPolicy,
+    trigger: CompactionTrigger,
+) -> u64 {
+    let required_reclaim = if trigger == CompactionTrigger::Overflow {
+        1
+    } else {
+        policy.min_reclaim_tokens.max(1)
+    };
+    tokens_before
+        .saturating_sub(required_reclaim)
+        .saturating_sub(base_tokens)
+        .min(policy.keep_user_message_budget())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_budget_respects_reclaim_base_and_cap() {
+        let pressure = ContextPolicy::new(1_000).with_min_reclaim_tokens(200);
+        assert_eq!(
+            retained_budget_limit(600, 300, pressure, CompactionTrigger::Pressure),
+            100
+        );
+        assert_eq!(
+            retained_budget_limit(600, 300, pressure, CompactionTrigger::Overflow),
+            250
+        );
+        assert_eq!(
+            retained_budget_limit(500, 400, pressure, CompactionTrigger::Pressure),
+            0
+        );
+    }
+}
 

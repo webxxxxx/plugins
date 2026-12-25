@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,33 +15,10 @@ use tokio::sync::Mutex as AsyncMutex;
 use crate::approval::ApprovalDecision;
 use crate::core::SessionAccess;
 use crate::ids::{SessionId, TurnId};
-use crate::message::{ImageInput, Message, Role, Usage};
-use crate::tool::{ToolCall, ToolPermission};
+use crate::message::{Message, Usage};
+use crate::tool::ToolPermission;
 
 const RECORD_VERSION: u64 = 1;
-
-/// blob 引用标识。
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct BlobRef(String);
-
-impl BlobRef {
-    /// 创建 blob 引用。
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
-    }
-
-    /// 返回字符串形式。
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for BlobRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// 会话元数据。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,7 +51,7 @@ pub enum StoredContent {
     Blob { blob_id: BlobRef, bytes: usize },
 }
 
-pub use crate::store_message::StoredMessage;
+pub use crate::store_message::{BlobRef, StoredMessage};
 
 /// 会话日志记录。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -116,9 +92,12 @@ pub enum SessionRecord {
         /// 压缩时逐字保留的用户消息快照（只含文本；图片以占位符表示）。
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         retained_user_messages: Vec<String>,
-        /// 回查归档文件名（位于会话 context_dir 下）；None 表示未归档或写入失败。
+        /// 回查归档当前索引文件名（位于会话 context_dir/compacted-history 下）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        recovery_archive: Option<String>,
+        recovery_archive_index: Option<String>,
+        /// 压缩时未能归档的缺口描述；跨后续压缩与重启保留。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        recovery_archive_gaps: Vec<String>,
     },
     /// 一次模型用量记录。
     Usage { turn_id: TurnId, usage: Usage },

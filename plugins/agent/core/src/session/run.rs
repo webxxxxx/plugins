@@ -380,12 +380,37 @@ impl SessionInner {
         context
     }
 
+    /// 主请求、摘要请求、校验和用量估算共用的上下文拼装。
+    pub(super) fn assembled_context(
+        &self,
+        summary: Option<&str>,
+        active_state: Option<&str>,
+        archive: &RecoveryArchiveState,
+        retained_user_messages: &[String],
+        messages: &[Message],
+    ) -> Vec<Message> {
+        let footer = self.recovery_footer(archive);
+        let mut context = self.context_prefix_messages();
+        context.extend(assemble_context(
+            summary,
+            footer.as_deref(),
+            active_state,
+            retained_user_messages,
+            messages,
+        ));
+        context
+    }
+
     pub(super) async fn model_context(&self) -> Vec<Message> {
         let history = {
             let history = self.history.lock().await;
             history.clone()
         };
-        let (summary, active_state, retained_from, retained_user_messages, recovery_archive) = {
+        *self
+            .last_request_history_len
+            .lock()
+            .expect("last request history length lock poisoned") = history.len();
+        let (summary, active_state, retained_from, retained_user_messages, archive) = {
             let state = self.context.lock().expect("context lock poisoned");
             (
                 state.summary.clone(),
@@ -395,16 +420,14 @@ impl SessionInner {
                 state.recovery_archive.clone(),
             )
         };
-        let footer = self.recovery_footer(recovery_archive.as_deref());
-        let mut context = self.context_prefix_messages();
         let start = retained_from.min(history.len());
-        context.extend(assemble_context(
+        let mut context = self.assembled_context(
             summary.as_deref(),
-            footer.as_deref(),
             active_state.as_deref(),
+            &archive,
             &retained_user_messages,
             &history[start..],
-        ));
+        );
         if self.native_deferred_tools() {
             let mut references = Vec::new();
             for message in &history {

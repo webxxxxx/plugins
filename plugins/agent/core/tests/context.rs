@@ -1,18 +1,43 @@
 use std::sync::{Arc, Mutex};
 
 use agent_core::{
-    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, ContextPolicy, Core,
-    CoreConfig, CoreError, FinishReason, JobManager, JsonlSessionStore, Message, ModelError,
-    ModelEvent,
-    ModelProvider, ModelRequest, ModelStream, Redactor, Role, SessionAccess, SessionOptions,
-    SessionRecord, SessionStore, Tool, ToolCall, ToolContext, ToolError, ToolOutput, ToolSpec,
-    Usage,
+    AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, ContextPolicy,
+    Core, CoreConfig, CoreError, FinishReason, GrepTool, JobManager, JsonlSessionStore, Message,
+    ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, ReadFileTool, Redactor, Role,
+    SessionAccess, SessionOptions, SessionRecord, SessionStore, Tool, ToolCall, ToolContext,
+    ToolError, ToolOutput, ToolSpec, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
 use serde_json::{json, Value};
 
 const SUMMARY_REQUEST_PREFIX: &str = "[[agent-core:summarize]]";
+
+fn archive_dir_for(data_dir: &std::path::Path, session_id: &str) -> std::path::PathBuf {
+    data_dir
+        .join("context")
+        .join("sessions")
+        .join(session_id)
+        .join("compacted-history")
+}
+
+fn read_archive_batches(dir: &std::path::Path) -> (Vec<std::path::PathBuf>, String) {
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .expect("archive dir")
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("batch-"))
+        })
+        .collect();
+    files.sort();
+    let mut combined = String::new();
+    for path in &files {
+        combined.push_str(&std::fs::read_to_string(path).expect("batch file"));
+    }
+    (files, combined)
+}
 
 struct ContextProvider {
     requests: Arc<Mutex<Vec<ModelRequest>>>,
@@ -420,6 +445,7 @@ async fn compaction_honors_keep_recent_token_budget() {
         .starts_with("[压缩前用户消息原文]"));
     assert_eq!(requests[2].messages[5].role, Role::User);
     assert!(requests[2].messages[5].content.starts_with("u1 "));
+    assert!(requests[2].messages[5].content.contains("已按预算截断"));
     assert_eq!(
         requests[2].messages[6],
         Message::assistant("assistant-reply")
@@ -3344,7 +3370,8 @@ async fn error_output_uses_higher_spill_threshold_and_preserves_error_context_wh
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
         .with_tool_result_prune(8_192, 4_096, 1_024)
-        .with_context_toggles(false, true, false);
+        .with_spill_policy(0, 4_096, 1_024)
+        .with_context_toggles(true, true, false);
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(&data_dir)
@@ -3375,6 +3402,8 @@ async fn error_output_uses_higher_spill_threshold_and_preserves_error_context_wh
     assert!(tool.content.contains("L109: context-before"));
     assert!(tool.content.contains("L111: context-after"));
     assert!(tool.content.chars().count() < 17_000);
+    drop(requests);
+    assert_eq!(spill_file_count(&data_dir), 1);
     session.close();
 }
 
@@ -3395,7 +3424,8 @@ async fn never_worse_gate_skips_unbeneficial_prune() {
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
         .with_tool_result_prune(100, 60, 20)
-        .with_context_toggles(false, true, false);
+        .with_spill_policy(0, 4_096, 1_024)
+        .with_context_toggles(true, true, false);
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(&data_dir)
@@ -3541,7 +3571,8 @@ async fn persisted_tool_error_metadata_raises_prune_threshold_without_keywords()
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
         .with_tool_result_prune(8_192, 4_096, 1_024)
-        .with_context_toggles(false, true, false);
+        .with_spill_policy(0, 4_096, 1_024)
+        .with_context_toggles(true, true, false);
     let core = Core::new(
         CoreConfig::new(provider)
             .with_data_dir(&data_dir)
@@ -3746,17 +3777,17 @@ fn spill_file_count(data_dir: &std::path::Path) -> usize {
 }
 
 #[tokio::test]
-async fn rollback_switches_disable_spill_and_prune_independently() {
+async fn rollback_switches_require_spill_for_prune_and_stay_independent() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
 
-    for (prune_enabled, expect_pruned) in [(true, true), (false, false)] {
-        let data_dir = temp.path().join(if prune_enabled {
-            "data-prune-on"
-        } else {
-            "data-prune-off"
-        });
+    for (case, spill_enabled, prune_enabled, expect_pruned) in [
+        ("spill-and-prune", true, true, true),
+        ("prune-off", true, false, false),
+        ("spill-off", false, true, false),
+    ] {
+        let data_dir = temp.path().join(case);
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(AutoSpillProvider {
             requests: Arc::clone(&requests),
@@ -3767,7 +3798,8 @@ async fn rollback_switches_disable_spill_and_prune_independently() {
             .with_keep_recent_messages(1)
             .with_keep_recent_tokens(0)
             .with_min_reclaim_tokens(0)
-            .with_context_toggles(false, prune_enabled, false);
+            .with_spill_policy(0, 4_096, 1_024)
+            .with_context_toggles(spill_enabled, prune_enabled, false);
         let core = Core::new(
             CoreConfig::new(provider)
                 .with_data_dir(&data_dir)
@@ -3810,15 +3842,16 @@ async fn rollback_switches_disable_spill_and_prune_independently() {
                 event,
                 AgentEvent::ContextMaintenance {
                     kind,
-                    spill_path: None,
+                    spill_path: Some(_),
                     ..
                 } if kind == "tool_result_pruned"
             )));
+            assert_eq!(spill_file_count(&data_dir), 1);
         } else {
             assert!(tool.content.starts_with("row-0000-"));
             assert!(tool.content.chars().count() > 60_000);
+            assert_eq!(spill_file_count(&data_dir), 0);
         }
-        assert_eq!(spill_file_count(&data_dir), 0, "关闭 spill 后不应写 spill 文件");
         session.close();
     }
 }
@@ -3964,19 +3997,23 @@ async fn compaction_archive_footer_keeps_prompt_cache_prefix_and_records_message
         .iter()
         .all(|summary| summary == "ARCHIVE_SUMMARY"));
 
-    let archive_path = data_dir
-        .join("context")
-        .join("sessions")
-        .join(session_id.to_string())
-        .join("compacted-history.md");
+    let archive_dir = archive_dir_for(&data_dir, &session_id.to_string());
     assert!(
-        archive_path.is_file(),
-        "archive should exist: {}",
-        archive_path.display()
+        archive_dir.is_dir(),
+        "archive directory should exist: {}",
+        archive_dir.display()
     );
-    let archive = std::fs::read_to_string(&archive_path).expect("read archive");
+    let (batch_files, archive) = read_archive_batches(&archive_dir);
+    assert!(!batch_files.is_empty());
+    for path in &batch_files {
+        let bytes = std::fs::metadata(path).expect("batch metadata").len();
+        assert!(bytes < 2 * 1024 * 1024, "batch too large: {path:?}");
+    }
     assert!(archive.contains("u1 AAAA"));
     assert!(archive.contains("assistant-reply"));
+    assert!(archive.contains("旧摘要"));
+    assert!(archive.contains("ARCHIVE_SUMMARY"));
+    assert!(archive.contains("旧活跃状态"));
     assert!(!archive.contains("已按预算截断"));
 
     let requests = provider.requests.lock().expect("requests lock");
@@ -3997,11 +4034,11 @@ async fn compaction_archive_footer_keeps_prompt_cache_prefix_and_records_message
         })
         .expect("summary system message");
     assert!(summary_system.content.contains("[压缩前原文回查]"));
-    assert!(
-        summary_system
-            .content
-            .contains(&archive_path.display().to_string())
-    );
+    assert!(summary_system.content.contains("compacted-history"));
+    assert!(summary_system.content.contains("index-"));
+    assert!(summary_system
+        .content
+        .contains("最新实际用户消息 > 当前压缩摘要 > 保留的历史用户消息 > 归档"));
     assert!(
         last_summary
             .messages
@@ -4047,36 +4084,128 @@ async fn compaction_archive_footer_keeps_prompt_cache_prefix_and_records_message
         .await
         .expect("load")
         .expect("session");
-    let summary_record = loaded
+    let summary_records: Vec<_> = loaded
         .records
         .iter()
         .rev()
-        .find_map(|record| match record {
+        .filter_map(|record| match record {
             SessionRecord::Summary {
                 content,
                 retained_user_messages,
-                recovery_archive,
+                retained_from,
+                recovery_archive_index,
+                recovery_archive_gaps,
                 ..
             } => Some((
                 content.clone(),
                 retained_user_messages.clone(),
-                recovery_archive.clone(),
+                recovery_archive_index.clone(),
+                recovery_archive_gaps.clone(),
+                *retained_from,
             )),
             _ => None,
         })
-        .expect("summary record");
+        .collect();
+    let summary_record = summary_records.first().expect("summary record");
     assert_eq!(summary_record.0, "ARCHIVE_SUMMARY");
     assert!(!summary_record.0.contains("[压缩前原文回查]"));
     assert!(!summary_record.1.is_empty());
-    assert_eq!(
-        summary_record.2.as_deref(),
-        Some("compacted-history.md")
-    );
+    let index_name = summary_record.2.clone().expect("archive index");
+    assert!(index_name.starts_with("index-"), "{index_name}");
+    assert!(summary_record.3.is_empty());
+    let previous_index_name = summary_records
+        .get(1)
+        .and_then(|record| record.2.clone())
+        .expect("previous archive index");
+    assert_ne!(index_name, previous_index_name);
+    let index = std::fs::read_to_string(archive_dir.join(&index_name)).expect("archive index");
+    assert!(index.contains("## 批次"));
+    assert!(index.contains("compacted-history"));
+    assert!(index.contains("旧摘要"));
+
+    let requests = provider.requests.lock().expect("requests lock");
+    let last_summary = requests
+        .iter()
+        .rev()
+        .find(|request| is_summary_request(request))
+        .expect("last summary request");
+    let previous_index_path = archive_dir.join(&previous_index_name);
+    let current_index_path = archive_dir.join(&index_name);
+    assert!(last_summary.messages.iter().any(|message| {
+        message.content.contains(&previous_index_path.display().to_string())
+    }));
+    assert!(last_summary.messages.iter().all(|message| {
+        !message.content.contains(&current_index_path.display().to_string())
+    }));
+    let previous_summary = summary_records.get(1).expect("previous summary");
+    let old_message_count = summary_record.4.saturating_sub(previous_summary.4);
+    assert!(old_message_count > 0);
+    let instruction_index = last_summary.messages.len() - 1;
+    assert_eq!(last_summary.messages[instruction_index].role, Role::User);
+    assert!(last_summary.messages[instruction_index]
+        .content
+        .starts_with(SUMMARY_REQUEST_PREFIX));
+    let old_start = instruction_index
+        .checked_sub(old_message_count)
+        .expect("old messages fit");
+    let summary_label = old_start
+        .checked_sub(previous_summary.1.len() + 1)
+        .expect("retained label fits");
+    assert!(last_summary.messages[summary_label].role == Role::System);
+    assert!(last_summary.messages[summary_label]
+        .content
+        .starts_with("[压缩前用户消息原文]"));
+    for (offset, expected) in previous_summary.1.iter().enumerate() {
+        let message = &last_summary.messages[summary_label + 1 + offset];
+        assert_eq!(message.role, Role::User);
+        assert_eq!(message.content, *expected);
+    }
+    drop(requests);
+
+    let context_dir = data_dir
+        .join("context")
+        .join("sessions")
+        .join(session_id.to_string());
+    let tool_context = ToolContext {
+        workspace: workspace.clone(),
+        cancel: CancelToken::new(),
+        subagent_spawner: None,
+        event_tx: None,
+        read_roots: vec![context_dir],
+        session_id: None,
+        full_access: false,
+        read_only: true,
+        spill: None,
+        spill_preview_head_chars: 0,
+        spill_preview_tail_chars: 0,
+        notes_path: None,
+        notes_max_chars: 0,
+    };
+    let read_index = ReadFileTool
+        .execute(
+            &tool_context,
+            json!({"path": current_index_path.display().to_string()}),
+        )
+        .await
+        .expect("read index");
+    assert!(read_index.content.contains("批次"));
+    let grep = GrepTool
+        .execute(
+            &tool_context,
+            json!({
+                "pattern": "u1 AAAA",
+                "path": archive_dir.display().to_string(),
+                "mode": "content"
+            }),
+        )
+        .await
+        .expect("grep archive");
+    assert!(grep.content.contains("u1 AAAA"));
     session.close();
 }
 
 #[tokio::test]
-async fn compaction_archive_write_failure_omits_footer_and_still_compacts() {
+async fn compaction_archive_write_failure_records_gap_and_still_compacts() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -4103,12 +4232,11 @@ async fn compaction_archive_write_failure_omits_footer_and_still_compacts() {
         .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
         .await
         .expect("open session");
-    let archive_path = data_dir
-        .join("context")
-        .join("sessions")
-        .join(session.id().to_string())
-        .join("compacted-history.md");
-    std::fs::create_dir_all(&archive_path).expect("block archive path with directory");
+    let session_id = session.id();
+    let archive_dir = archive_dir_for(&data_dir, &session_id.to_string());
+    std::fs::create_dir_all(archive_dir.parent().expect("context dir"))
+        .expect("context dir");
+    std::fs::write(&archive_dir, b"block archive directory").expect("block archive");
     let _: Vec<AgentEvent> = session
         .run(format!("u1 {}", "A".repeat(2_000)))
         .await
@@ -4125,11 +4253,708 @@ async fn compaction_archive_write_failure_omits_footer_and_still_compacts() {
         .iter()
         .any(|event| matches!(event, AgentEvent::Compaction { .. })));
     let requests = provider.requests.lock().expect("requests lock");
-    assert!(requests.iter().all(|request| request
+    let last_main = requests
+        .iter()
+        .rev()
+        .find(|request| !is_summary_request(request))
+        .expect("last main request");
+    assert!(last_main.messages.iter().any(|message| {
+        message.content.contains("[压缩前原文回查]")
+            && message.content.contains("归档缺口")
+            && message.content.contains("创建归档目录失败")
+    }));
+    let summary_request = requests
+        .iter()
+        .rev()
+        .find(|request| is_summary_request(request))
+        .expect("summary request");
+    assert!(!summary_request
         .messages
         .iter()
-        .all(|message| !message.content.contains("[压缩前原文回查]"))));
-    assert!(archive_path.is_dir());
+        .any(|message| message.content.contains("[压缩前原文回查]")));
+    drop(requests);
+    assert!(archive_dir.is_file());
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let summary_record = loaded
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                recovery_archive_index,
+                recovery_archive_gaps,
+                ..
+            } => Some((
+                recovery_archive_index.clone(),
+                recovery_archive_gaps.clone(),
+            )),
+            _ => None,
+        })
+        .expect("summary record");
+    assert!(summary_record.0.is_none());
+    assert_eq!(summary_record.1.len(), 1);
+    assert!(summary_record.1[0].contains("创建归档目录失败"));
+    session.close();
+}
+
+#[tokio::test]
+async fn archive_failure_preserves_old_index_and_gap_survives_next_compaction() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "ARCHIVE_SUMMARY".to_string(),
+        reply_text: format!("assistant-reply {}", "x".repeat(3_000)),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(&data_dir)
+            .with_system_prompt("STATIC_PREFIX")
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let archive_dir = archive_dir_for(&data_dir, &session_id.to_string());
+    for prompt in [format!("u1 {}", "A".repeat(4_000)), "u2".to_string()] {
+        let events: Vec<AgentEvent> = session
+            .run(prompt)
+            .await
+            .expect("run")
+            .collect()
+            .await;
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Error { .. })));
+    }
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let history_len = loaded.messages.len();
+    let old_index = loaded
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                recovery_archive_index,
+                ..
+            } => recovery_archive_index.clone(),
+            _ => None,
+        })
+        .expect("first archive index");
+    let blocked_batch = archive_dir.join(format!("batch-{history_len:08}-0001.md"));
+    std::fs::create_dir_all(&blocked_batch).expect("block next batch");
+
+    let events: Vec<AgentEvent> = session
+        .run("u3")
+        .await
+        .expect("third turn")
+        .collect()
+        .await;
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let failed_summary = loaded
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                recovery_archive_index,
+                recovery_archive_gaps,
+                ..
+            } => Some((
+                recovery_archive_index.clone(),
+                recovery_archive_gaps.clone(),
+            )),
+            _ => None,
+        })
+        .expect("failed summary");
+    assert_eq!(failed_summary.0.as_deref(), Some(old_index.as_str()));
+    assert!(failed_summary
+        .1
+        .iter()
+        .any(|gap| gap.contains("写入归档批次失败")));
+    let old_index_path = archive_dir.join(&old_index).display().to_string();
+    {
+        let requests = provider.requests.lock().expect("requests lock");
+        let last_main = requests
+            .iter()
+            .rev()
+            .find(|request| !is_summary_request(request))
+            .expect("last main");
+        assert!(last_main
+            .messages
+            .iter()
+            .any(|message| message.content.contains(&old_index_path)));
+        assert!(last_main
+            .messages
+            .iter()
+            .any(|message| message.content.contains("归档缺口")));
+    }
+
+    let events: Vec<AgentEvent> = session
+        .run("u4")
+        .await
+        .expect("fourth turn")
+        .collect()
+        .await;
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let new_summary = loaded
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                recovery_archive_index,
+                recovery_archive_gaps,
+                ..
+            } => Some((
+                recovery_archive_index.clone(),
+                recovery_archive_gaps.clone(),
+            )),
+            _ => None,
+        })
+        .expect("new summary");
+    let new_index = new_summary.0.clone().expect("new index");
+    assert_ne!(new_index, old_index);
+    assert_eq!(new_summary.1, failed_summary.1);
+    let index = std::fs::read_to_string(archive_dir.join(&new_index)).expect("new index");
+    assert_eq!(index.matches("## 批次").count(), 2);
+    assert!(!index.contains(&format!("批次 {history_len:08}")));
+    assert!(archive_dir.join(&old_index).is_file());
+    assert!(blocked_batch.is_dir());
+    let new_index_path = archive_dir.join(&new_index).display().to_string();
+    let requests = provider.requests.lock().expect("requests lock");
+    let last_main = requests
+        .iter()
+        .rev()
+        .find(|request| !is_summary_request(request))
+        .expect("last main");
+    assert!(last_main
+        .messages
+        .iter()
+        .any(|message| message.content.contains(&new_index_path)));
+    assert!(last_main
+        .messages
+        .iter()
+        .any(|message| message.content.contains("归档缺口")));
+    drop(requests);
+    session.close();
+}
+
+#[tokio::test]
+async fn clear_starts_new_archive_generation() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "CLEAR_SUMMARY".to_string(),
+        reply_text: format!("assistant-reply {}", "x".repeat(3_000)),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let archive_dir = archive_dir_for(&data_dir, &session_id.to_string());
+    for prompt in [format!("u1 {}", "A".repeat(4_000)), "u2".to_string()] {
+        let _: Vec<AgentEvent> = session
+            .run(prompt)
+            .await
+            .expect("run")
+            .collect()
+            .await;
+    }
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let old_index = loaded
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                recovery_archive_index,
+                ..
+            } => recovery_archive_index.clone(),
+            _ => None,
+        })
+        .expect("old archive index");
+    let (old_batch_files, _) = read_archive_batches(&archive_dir);
+    let old_index_path = archive_dir.join(&old_index).display().to_string();
+
+    let _: Vec<AgentEvent> = session
+        .run("/clear")
+        .await
+        .expect("clear")
+        .collect()
+        .await;
+    let _: Vec<AgentEvent> = session
+        .run("u3")
+        .await
+        .expect("u3")
+        .collect()
+        .await;
+    let events: Vec<AgentEvent> = session
+        .run("u4")
+        .await
+        .expect("u4")
+        .collect()
+        .await;
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let new_summary = loaded
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                recovery_archive_index,
+                recovery_archive_gaps,
+                ..
+            } => Some((
+                recovery_archive_index.clone(),
+                recovery_archive_gaps.clone(),
+            )),
+            _ => None,
+        })
+        .expect("new summary");
+    let new_index = new_summary.0.clone().expect("new index");
+    assert_ne!(new_index, old_index);
+    assert!(new_summary.1.is_empty());
+    let index = std::fs::read_to_string(archive_dir.join(&new_index)).expect("new index");
+    assert_eq!(index.matches("## 批次").count(), 1);
+    for path in &old_batch_files {
+        let name = path.file_name().expect("batch name").to_string_lossy();
+        assert!(!index.contains(name.as_ref()), "old batch referenced: {name}");
+        assert!(path.is_file(), "old batch should remain on disk: {path:?}");
+    }
+    assert!(archive_dir.join(&old_index).is_file());
+    let new_index_path = archive_dir.join(&new_index).display().to_string();
+    let requests = provider.requests.lock().expect("requests lock");
+    let last_main = requests
+        .iter()
+        .rev()
+        .find(|request| !is_summary_request(request))
+        .expect("last main");
+    assert!(last_main.messages.iter().all(|message| {
+        !message.content.contains("u1 ") && !message.content.contains(&old_index_path)
+    }));
+    assert!(last_main
+        .messages
+        .iter()
+        .any(|message| message.content.contains(&new_index_path)));
+    drop(requests);
+    session.close();
+}
+
+#[tokio::test]
+async fn compaction_archive_splits_oversized_batch_below_grep_limit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "LARGE_ARCHIVE_SUMMARY".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let first: Vec<AgentEvent> = session
+        .run(format!("u1 {}", "A".repeat(2_100_000)))
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    assert!(!first
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let second: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    assert!(second
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let archive_dir = archive_dir_for(&data_dir, &session_id.to_string());
+    let (batch_files, _) = read_archive_batches(&archive_dir);
+    assert!(batch_files.len() >= 3, "oversized batch should be split");
+    for path in &batch_files {
+        let bytes = std::fs::metadata(path).expect("metadata").len();
+        assert!(bytes < 2 * 1024 * 1024, "batch too large: {path:?}");
+    }
+    let context_dir = data_dir
+        .join("context")
+        .join("sessions")
+        .join(session_id.to_string());
+    let tool_context = ToolContext {
+        workspace: workspace.clone(),
+        cancel: CancelToken::new(),
+        subagent_spawner: None,
+        event_tx: None,
+        read_roots: vec![context_dir],
+        session_id: None,
+        full_access: false,
+        read_only: true,
+        spill: None,
+        spill_preview_head_chars: 0,
+        spill_preview_tail_chars: 0,
+        notes_path: None,
+        notes_max_chars: 0,
+    };
+    let byte_read = ReadFileTool
+        .execute(
+            &tool_context,
+            json!({
+                "path": batch_files[0].display().to_string(),
+                "byte_offset": 0,
+                "byte_limit": 1024
+            }),
+        )
+        .await
+        .expect("byte read archive");
+    assert!(byte_read.content.contains("mode=bytes"));
+    assert!(byte_read.content.contains("returned_bytes=1024"));
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let index = loaded
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                recovery_archive_index,
+                ..
+            } => recovery_archive_index.clone(),
+            _ => None,
+        })
+        .expect("archive index");
+    let index_content =
+        std::fs::read_to_string(archive_dir.join(index)).expect("read index");
+    assert_eq!(
+        index_content.matches("- 文件：").count(),
+        batch_files.len()
+    );
+    session.close();
+}
+
+#[tokio::test]
+async fn compaction_prune_does_not_touch_cached_old_tool_result_for_summary_prefix() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(AutoSpillProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(100_000)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_spill_policy(1_000_000, 4_096, 1_024);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy)
+            .with_tool(Arc::new(MultiLineTool)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("inspect cached tool result")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let compact_events = session.compact_context().await.expect("manual compact");
+    assert!(compact_events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let requests = requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 3);
+    let summary = requests
+        .iter()
+        .rev()
+        .find(|request| is_summary_request(request))
+        .expect("summary request");
+    let previous = requests[1].clone();
+    let summary_prefix = &summary.messages[..summary.messages.len() - 1];
+    assert_eq!(
+        summary_prefix, previous.messages.as_slice(),
+        "摘要请求必须与上一轮主请求逐字一致，且不能修剪已被缓存的旧工具结果"
+    );
+    let tool = summary_prefix
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("tool result");
+    assert!(tool.content.starts_with("row-0000-"));
+    assert!(tool.content.chars().count() > 60_000);
+    assert!(!tool.content.contains("[... tool result middle pruned ...]"));
+    assert_eq!(summary.tools, previous.tools);
+    session.close();
+}
+
+#[tokio::test]
+async fn restore_missing_archive_index_reports_gap_without_dead_link() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "ARCHIVE_SUMMARY".to_string(),
+        reply_text: format!("assistant-reply {}", "x".repeat(3_000)),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    for prompt in [format!("u1 {}", "A".repeat(4_000)), "u2".to_string()] {
+        let _: Vec<AgentEvent> = session
+            .run(prompt)
+            .await
+            .expect("run")
+            .collect()
+            .await;
+    }
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let index = loaded
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                recovery_archive_index,
+                ..
+            } => recovery_archive_index.clone(),
+            _ => None,
+        })
+        .expect("archive index");
+    let archive_dir = archive_dir_for(&data_dir, &session_id.to_string());
+    std::fs::remove_file(archive_dir.join(&index)).expect("remove index");
+    session.close();
+    drop(session);
+    drop(core);
+
+    let resume_provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "UNUSED".to_string(),
+        reply_text: "resumed".to_string(),
+        normal_usage: Usage::new(1, 1),
+        summary_usage: Usage::new(0, 0),
+    });
+    let resumed_core = Core::new(
+        CoreConfig::new(resume_provider.clone())
+            .with_data_dir(&data_dir)
+            .with_context_policy(
+                ContextPolicy::new(1_000_000).with_compaction_threshold(1_000_000),
+            ),
+    );
+    let resumed = resumed_core
+        .resume_session(session_id)
+        .await
+        .expect("resume");
+    let _: Vec<AgentEvent> = resumed
+        .run("after missing index")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let requests = resume_provider.requests.lock().expect("requests lock");
+    let request = requests.first().expect("resumed request");
+    let summary = request
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == Role::System && message.content.starts_with("[会话压缩摘要]")
+        })
+        .expect("summary system");
+    assert!(summary.content.contains("ARCHIVE_SUMMARY"));
+    assert!(summary.content.contains("[压缩前原文回查]"));
+    assert!(summary.content.contains("归档索引缺失"));
+    assert!(summary.content.contains("当前没有可用的归档索引"));
+    assert!(!summary.content.contains("当前索引："));
+    assert!(request.messages.iter().any(|message| {
+        message.role == Role::System && message.content.starts_with("[压缩前用户消息原文]")
+    }));
+    resumed.close();
+}
+
+#[tokio::test]
+async fn recovery_archive_toggle_off_writes_no_archive_or_footer() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "ARCHIVE_SUMMARY".to_string(),
+        reply_text: format!("assistant-reply {}", "x".repeat(3_000)),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_recovery_archive_enabled(false);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    for prompt in [format!("u1 {}", "A".repeat(4_000)), "u2".to_string()] {
+        let _: Vec<AgentEvent> = session
+            .run(prompt)
+            .await
+            .expect("run")
+            .collect()
+            .await;
+    }
+    let archive_dir = archive_dir_for(&data_dir, &session_id.to_string());
+    assert!(!archive_dir.exists());
+    let loaded = JsonlSessionStore::new(&data_dir)
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let summary = loaded
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                recovery_archive_index,
+                recovery_archive_gaps,
+                ..
+            } => Some((
+                recovery_archive_index.clone(),
+                recovery_archive_gaps.clone(),
+            )),
+            _ => None,
+        })
+        .expect("summary record");
+    assert!(summary.0.is_none());
+    assert!(summary.1.is_empty());
+    assert!(provider
+        .requests
+        .lock()
+        .expect("requests lock")
+        .iter()
+        .all(|request| request
+            .messages
+            .iter()
+            .all(|message| !message.content.contains("[压缩前原文回查]"))));
     session.close();
 }
 
@@ -4205,12 +5030,14 @@ async fn clear_context_drops_retained_user_messages_and_recovery_footer() {
             SessionRecord::Summary {
                 content,
                 retained_user_messages,
-                recovery_archive,
+                recovery_archive_index,
+                recovery_archive_gaps,
                 ..
             } => Some((
                 content.clone(),
                 retained_user_messages.clone(),
-                recovery_archive.clone(),
+                recovery_archive_index.clone(),
+                recovery_archive_gaps.clone(),
             )),
             _ => None,
         })
@@ -4218,5 +5045,6 @@ async fn clear_context_drops_retained_user_messages_and_recovery_footer() {
     assert!(summary_record.0.is_empty());
     assert!(summary_record.1.is_empty());
     assert!(summary_record.2.is_none());
+    assert!(summary_record.3.is_empty());
     session.close();
 }

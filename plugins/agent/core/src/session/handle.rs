@@ -34,7 +34,7 @@ impl Session {
         deps: Arc<SessionDeps>,
         history: Vec<Message>,
         next_turn: u64,
-        restored: RestoredContext,
+        mut restored: RestoredContext,
         registration: u64,
         root_session_id: Option<SessionId>,
     ) -> Self {
@@ -52,6 +52,10 @@ impl Session {
             .context_storage
             .as_ref()
             .map(|root| root.join("sessions").join(id.to_string()));
+        validate_restored_archive(
+            &mut restored.context.recovery_archive,
+            context_dir.as_deref(),
+        );
         let spill = context_dir.as_ref().map(|dir| {
             Arc::new(
                 SpillStore::new(dir.join("spill")).with_redactor(deps.redactor.clone()),
@@ -90,6 +94,7 @@ impl Session {
                 }
             }
         }
+        let initial_request_history_len = history.len();
         let inner = Arc::new(SessionInner {
             id,
             root_session_id,
@@ -120,6 +125,7 @@ impl Session {
             context_dir,
             spill,
             notes_path,
+            last_request_history_len: StdMutex::new(initial_request_history_len),
             loaded_skills: StdMutex::new(loaded_skills),
             recent_tool_outputs: StdMutex::new(VecDeque::new()),
         });
@@ -193,7 +199,7 @@ impl Session {
     /// 只估算，不复制整份历史：state/status 每次刷新都会调用这里。
     pub async fn context_usage(&self) -> ContextUsage {
         let history = self.inner.history.lock().await;
-        let (summary, active_state, retained_from, retained_user_messages, recovery_archive) = {
+        let (summary, active_state, retained_from, retained_user_messages, archive) = {
             let state = self
                 .inner
                 .context
@@ -207,18 +213,13 @@ impl Session {
                 state.recovery_archive.clone(),
             )
         };
-        let footer = self
-            .inner
-            .recovery_footer(recovery_archive.as_deref());
-        let mut estimate =
-            estimate_context_tokens(&self.inner.context_prefix_messages());
-        estimate = estimate.saturating_add(estimate_context_tokens(&assemble_context(
+        let mut estimate = estimate_context_tokens(&self.inner.assembled_context(
             summary.as_deref(),
-            footer.as_deref(),
             active_state.as_deref(),
+            &archive,
             &retained_user_messages,
             &[],
-        )));
+        ));
         let start = retained_from.min(history.len());
         estimate = estimate.saturating_add(estimate_context_tokens(&history[start..]));
         let native_deferred = self.inner.native_deferred_tools();

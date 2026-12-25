@@ -97,7 +97,8 @@ impl Session {
                     active_state: None,
                     retained_from: history_len,
                     retained_user_messages: Vec::new(),
-                    recovery_archive: None,
+                    recovery_archive_index: None,
+                    recovery_archive_gaps: Vec::new(),
                 },
             )
             .await?;
@@ -107,7 +108,7 @@ impl Session {
             context.active_state = None;
             context.retained_from = history_len;
             context.retained_user_messages.clear();
-            context.recovery_archive = None;
+            context.recovery_archive = Default::default();
         }
         self.inner
             .loaded_skills

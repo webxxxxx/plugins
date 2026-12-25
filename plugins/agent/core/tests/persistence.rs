@@ -134,7 +134,8 @@ async fn jsonl_store_persists_records_and_ignores_unknown_types() {
                 active_state: None,
                 retained_from: 0,
                 retained_user_messages: Vec::new(),
-                recovery_archive: None,
+                recovery_archive_index: None,
+                recovery_archive_gaps: Vec::new(),
             },
         )
         .await
