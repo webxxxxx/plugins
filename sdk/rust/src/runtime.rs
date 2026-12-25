@@ -16,8 +16,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{
-    reply_error, reply_result, CallCancel, Cancel, Context, ParallelPlugin, Plugin, ToolOutcome,
-    QUEUE_DEPTH, WORKER_THREADS,
+    reply_error, reply_result, CallCancel, Cancel, Context, HostNotice, ParallelPlugin, Plugin,
+    ToolOutcome, QUEUE_DEPTH, WORKER_THREADS,
 };
 
 /// Worker threads for one service. `SVCD_PLUGIN_WORKERS` overrides the default;
@@ -323,6 +323,23 @@ pub(crate) fn dispatch<D: Dispatcher>(
         "notifications/cancelled" => {
             if let Some(request_id) = params.get("requestId") {
                 pool.cancel(request_id);
+            }
+        }
+        "notifications/host_event" => {
+            if let (Some(seq), Some(topic)) = (
+                params.get("seq").and_then(Value::as_u64),
+                params.get("topic").and_then(Value::as_str),
+            ) {
+                context.push_host_notice(HostNotice::Event {
+                    seq,
+                    topic: topic.to_string(),
+                    payload: params.get("payload").cloned().unwrap_or(Value::Null),
+                });
+            }
+        }
+        "notifications/host_event_reset" => {
+            if let Some(seq) = params.get("seq").and_then(Value::as_u64) {
+                context.push_host_notice(HostNotice::Reset { seq });
             }
         }
         "" => {}

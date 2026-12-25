@@ -68,6 +68,7 @@ fn main() -> ExitCode {
     let exe = env::current_exe().ok();
     let skills_root = config.skills_root_path(&data_dir, exe.as_deref());
     let peer = context.peer();
+    let host_events = context.host_events();
     let plugin = match AgentPlugin::new_with_peer(config, &data_dir, skills_root, peer) {
         Ok(plugin) => plugin,
         Err(error) => {
@@ -75,6 +76,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    plugin.start_host_event_listener(host_events);
     serve(context, plugin);
     ExitCode::SUCCESS
 }

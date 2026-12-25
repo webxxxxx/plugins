@@ -166,6 +166,23 @@ impl Ticker {
     }
 }
 
+/// 一条宿主事件通知（ADR-0074）：`Event` 是失效提示，`Reset` 要求订阅者回源
+/// 刷新全部已订阅 topic。
+#[derive(Clone, Debug, PartialEq)]
+pub enum HostNotice {
+    Event {
+        seq: u64,
+        topic: String,
+        payload: Value,
+    },
+    Reset {
+        seq: u64,
+    },
+}
+
+/// 插件侧接收宿主事件的队列容量；满了由宿主侧 reset 兜底。
+pub const HOST_EVENT_QUEUE: usize = 64;
+
 /// What the host told us about itself at spawn time.
 pub struct Context {
     id: String,
@@ -177,6 +194,8 @@ pub struct Context {
     temp_dir: Option<PathBuf>,
     cancel: Cancel,
     peer: Peer,
+    host_event_tx: SyncSender<HostNotice>,
+    host_event_rx: Mutex<Option<mpsc::Receiver<HostNotice>>>,
 }
 
 impl Context {
@@ -193,6 +212,7 @@ impl Context {
         let env = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
         let plugin_dir = env("SVCD_PLUGIN_DIR").map(PathBuf::from);
         let data_dir = plugin_dir.as_ref().map(|dir| dir.join("data"));
+        let (host_event_tx, host_event_rx) = mpsc::sync_channel(HOST_EVENT_QUEUE);
         Context {
             id: env("SVCD_PLUGIN_ID")
                 .or_else(|| env("SVCD_SERVICE_ID"))
@@ -205,7 +225,22 @@ impl Context {
             temp_dir: env("SVCD_TEMP_DIR").map(PathBuf::from),
             cancel: Cancel::default(),
             peer: Peer::from_token(env("SVCD_PLUGIN_TOKEN")),
+            host_event_tx,
+            host_event_rx: Mutex::new(Some(host_event_rx)),
         }
+    }
+
+    /// 取出插件专属的宿主事件接收端；一个进程只能取一次。插件在自己的
+    /// 后台线程消费它，协议 reader 只负责把通知放进有界队列。
+    pub fn host_events(&self) -> Option<mpsc::Receiver<HostNotice>> {
+        self.host_event_rx
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+    }
+
+    pub(crate) fn push_host_notice(&self, notice: HostNotice) {
+        let _ = self.host_event_tx.try_send(notice);
     }
 
     pub fn id(&self) -> &str {
@@ -1266,5 +1301,26 @@ mod batch_tests {
             .as_str()
             .expect("error")
             .contains("cannot call itself"));
+    }
+
+    #[test]
+    fn host_event_notices_use_the_context_bound_queue() {
+        let context = Context::from_env();
+        let receiver = context.host_events().expect("event receiver");
+        assert!(context.host_events().is_none(), "receiver is taken once");
+        context.push_host_notice(HostNotice::Event {
+            seq: 3,
+            topic: "service.config_changed".into(),
+            payload: json!({"service": "mcp"}),
+        });
+        context.push_host_notice(HostNotice::Reset { seq: 4 });
+        let first = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .expect("first notice");
+        assert!(matches!(first, HostNotice::Event { seq: 3, .. }));
+        let second = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .expect("second notice");
+        assert_eq!(second, HostNotice::Reset { seq: 4 });
     }
 }

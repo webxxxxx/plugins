@@ -80,6 +80,13 @@ impl McpIndex {
     }
 }
 
+#[derive(Default)]
+struct ServerMetadata {
+    servers: Vec<McpServerInfo>,
+    timeouts: HashMap<String, Option<u64>>,
+    server_error: Option<String>,
+}
+
 /// 外部 MCP 工具来源：快照按 server 缓存，可经宿主内部调用作业异步重建。
 pub struct McpProvider {
     client: Arc<SvcdPluginClient>,
@@ -89,8 +96,7 @@ pub struct McpProvider {
     bindings: Vec<McpServerBinding>,
     index: Arc<Mutex<HashMap<String, McpIndex>>>,
     runtime: Option<tokio::runtime::Handle>,
-    servers: Vec<McpServerInfo>,
-    server_error: Option<String>,
+    metadata: Mutex<ServerMetadata>,
 }
 
 impl McpProvider {
@@ -115,31 +121,66 @@ impl McpProvider {
             bindings,
             index: Arc::new(Mutex::new(index)),
             runtime,
-            servers: Vec::new(),
-            server_error: None,
+            metadata: Mutex::new(ServerMetadata::default()),
         }
     }
 
     /// 记录宿主 `mcp.servers` 快照，供 `mcp_list` / `mcp_diagnostics` 非阻塞读取。
-    pub fn with_servers(mut self, servers: Vec<McpServerInfo>, error: Option<String>) -> Self {
-        self.servers = servers;
-        self.server_error = error;
+    pub fn with_servers(self, servers: Vec<McpServerInfo>, error: Option<String>) -> Self {
+        self.refresh_servers(servers, error);
         self
+    }
+
+    /// 配置变更事件后刷新宿主 server 元数据与每个 server 的最新超时；不重建
+    /// core、不打断会话。下一次构造工具/预取时使用新的超时。
+    pub fn refresh_servers(&self, servers: Vec<McpServerInfo>, error: Option<String>) {
+        let timeouts = servers
+            .iter()
+            .map(|server| (server.name.clone(), server.timeout_ms))
+            .collect::<HashMap<_, _>>();
+        let names: HashSet<String> = servers.iter().map(|server| server.name.clone()).collect();
+        {
+            let mut metadata = self.metadata.lock().expect("mcp metadata lock poisoned");
+            metadata.servers = servers;
+            metadata.timeouts = timeouts;
+            metadata.server_error = error;
+        }
+        let mut index = self.index.lock().expect("mcp index lock poisoned");
+        index.retain(|name, _| names.contains(name));
     }
 
     /// 最近一次读取 `mcp.servers` 的错误（若有）。
     pub fn server_error(&self) -> Option<String> {
-        self.server_error.clone()
+        self.metadata
+            .lock()
+            .expect("mcp metadata lock poisoned")
+            .server_error
+            .clone()
     }
 
     /// 当前全部 server 的快照；不触发网络调用，由调用方决定是否预取。
     pub fn snapshot(&self) -> Vec<McpServerSnapshot> {
+        let servers = self
+            .metadata
+            .lock()
+            .expect("mcp metadata lock poisoned")
+            .servers
+            .clone();
         let index = self.index.lock().expect("mcp index lock poisoned");
-        self.servers
+        servers
             .iter()
             .map(|info| {
-                let binding = self.binding(&info.name);
-                let Some(state) = binding.and_then(|binding| index.get(&binding.server)) else {
+                let Some(binding) = self.binding(&info.name) else {
+                    return McpServerSnapshot {
+                        name: info.name.clone(),
+                        transport: info.transport.clone(),
+                        timeout_ms: info.timeout_ms,
+                        state: "unassigned".to_string(),
+                        error: None,
+                        raw_tools: Vec::new(),
+                    };
+                };
+                let Some(state) = index.get(&binding.server) else {
                     return McpServerSnapshot {
                         name: info.name.clone(),
                         transport: info.transport.clone(),
@@ -150,11 +191,10 @@ impl McpProvider {
                     };
                 };
                 let state_name = if state.state == "ready"
-                    && binding.is_some_and(|binding| {
-                        state
-                            .fetched_at
-                            .is_some_and(|fetched| fetched.elapsed() >= binding.cache_ttl)
-                    }) {
+                    && state
+                        .fetched_at
+                        .is_some_and(|fetched| fetched.elapsed() >= binding.cache_ttl)
+                {
                     "stale".to_string()
                 } else {
                     state.state.clone()
@@ -171,10 +211,17 @@ impl McpProvider {
             .collect()
     }
 
-    fn binding(&self, server: &str) -> Option<&McpServerBinding> {
-        self.bindings
+    fn binding(&self, server: &str) -> Option<McpServerBinding> {
+        let mut binding = self
+            .bindings
             .iter()
-            .find(|binding| binding.server == server)
+            .find(|binding| binding.server == server)?
+            .clone();
+        let metadata = self.metadata.lock().expect("mcp metadata lock poisoned");
+        if let Some(timeout_ms) = metadata.timeouts.get(server) {
+            binding.timeout_ms = *timeout_ms;
+        }
+        Some(binding)
     }
 
     fn binding_allows_workspace(binding: &McpServerBinding, workspace: &Path) -> bool {
@@ -280,7 +327,10 @@ impl ToolProvider for McpProvider {
                 if read_only && !entry.read_only() {
                     continue;
                 }
-                if let Some(tool) = self.tool_for_entry(binding, entry) {
+                let Some(current) = self.binding(&binding.server) else {
+                    continue;
+                };
+                if let Some(tool) = self.tool_for_entry(&current, entry) {
                     tools.push(tool);
                 }
             }
@@ -321,7 +371,7 @@ impl ToolProvider for McpProvider {
         };
         let targets = self.take_prefetch_targets(workspace);
         for (server, refresh) in targets {
-            let Some(binding) = self.binding(&server).cloned() else {
+            let Some(binding) = self.binding(&server) else {
                 continue;
             };
             let client = Arc::clone(&self.client);
@@ -349,7 +399,7 @@ impl ToolProvider for McpProvider {
         else {
             return false;
         };
-        Self::binding_allows_workspace(binding, &context.workspace)
+        Self::binding_allows_workspace(&binding, &context.workspace)
             && (!context.read_only || entry.read_only())
     }
 
@@ -389,7 +439,7 @@ impl ToolProvider for McpProvider {
                     entry.display_name
                 ))
             })?;
-        let tool = self.tool_for_entry(binding, entry).ok_or_else(|| {
+        let tool = self.tool_for_entry(&binding, entry).ok_or_else(|| {
             ToolError::Failed(format!("MCP 工具 {} 缺少远端工具名", entry.display_name))
         })?;
         tool.execute(context, arguments).await

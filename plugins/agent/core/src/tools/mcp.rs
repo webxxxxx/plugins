@@ -12,47 +12,6 @@ use crate::tools::plugin::SvcdPluginClient;
 
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const DEFAULT_WAIT_WINDOW: Duration = Duration::from_millis(10_000);
-/// 每次调用前刷新 mcp.servers 元数据的最长等待；超时或失败时回退到构建时缓存。
-const LIVE_MCP_META_BUDGET: Duration = Duration::from_secs(5);
-
-/// 读取当前 mcp core 中该 server 的最新执行预算。
-///
-/// `timeout_ms` 属于系统组件 MCP 配置；修改后 mcp core 每次调用会重新读文件，
-/// 但 Agent 进程内的 `mcp.servers` 快照不会自动更新，因此不能在工具执行时继续
-/// 使用构建期的旧值，否则 300000ms 会被旧的 30000ms 截断。
-async fn live_execution_budget_ms(
-    client: &SvcdPluginClient,
-    server: &str,
-    fallback: Option<u64>,
-) -> Option<u64> {
-    let result = tokio::time::timeout(
-        LIVE_MCP_META_BUDGET,
-        client.call_with_budget(
-            "mcp.servers",
-            json!({}),
-            Some(LIVE_MCP_META_BUDGET.as_millis() as u64),
-        ),
-    )
-    .await;
-    let Ok(Ok(value)) = result else {
-        return fallback;
-    };
-    let value = match value {
-        Value::String(text) => serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
-        value => value,
-    };
-    value
-        .get("servers")
-        .and_then(Value::as_array)
-        .and_then(|servers| {
-            servers
-                .iter()
-                .find(|item| item.get("name").and_then(Value::as_str) == Some(server))
-        })
-        .and_then(|item| item.get("timeout_ms").and_then(Value::as_u64))
-        .filter(|timeout_ms| *timeout_ms > 0)
-        .or(fallback)
-}
 
 /// 通过宿主 mcp core 的 `mcp.call` 能力调用的外部 MCP 工具。
 /// 工具只在绑定项目的工作区内对模型可见与可调用。
@@ -223,12 +182,6 @@ impl Tool for HostMcpTool {
                 "MCP 工具参数必须是 JSON 对象".to_string(),
             ));
         }
-        let execution_budget_ms = live_execution_budget_ms(
-            &self.client,
-            &self.server,
-            self.execution_budget_ms,
-        )
-        .await;
         let mut start_arguments = json!({
             "service": "mcp",
             "capability": "call",
@@ -238,12 +191,12 @@ impl Tool for HostMcpTool {
                 "arguments": arguments,
             },
         });
-        if let Some(budget_ms) = execution_budget_ms {
+        if let Some(budget_ms) = self.execution_budget_ms {
             start_arguments["timeout_ms"] = json!(budget_ms);
         }
         let start_value = self
             .client
-            .call_with_budget("svcd.job_start", start_arguments, execution_budget_ms)
+            .call_with_budget("svcd.job_start", start_arguments, self.execution_budget_ms)
             .await
             .map_err(|error| ToolError::Failed(format!("MCP 调用失败：{error}")))?;
         let mut view = parse_host_job_view(start_value)

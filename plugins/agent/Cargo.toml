@@ -1,6 +1,6 @@
 [package]
 name = "agent"
-version = "0.41.124"
+version = "0.41.125"
 edition = "2021"
 publish = false
 description = "编程 agent 插件：agent-core 运行时与原生网页工作台"

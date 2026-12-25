@@ -692,6 +692,63 @@ impl ModelProvider for CaptureProvider {
 }
 
 #[tokio::test]
+async fn refresh_servers_updates_timeout_without_rebuilding_provider() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().to_path_buf();
+    let state = Arc::new(HostState::default());
+    let client = host_client(Arc::clone(&state));
+    let provider = McpProvider::new(
+        client,
+        Arc::new(JobManager::default()),
+        Duration::from_millis(7_000),
+        false,
+        vec![binding(&workspace, true, Duration::ZERO)],
+        Some(tokio::runtime::Handle::current()),
+    )
+    .with_servers(
+        vec![McpServerInfo {
+            name: "demo".to_string(),
+            transport: Some(json!("http")),
+            timeout_ms: Some(1234),
+        }],
+        None,
+    );
+    provider.ensure_prefetch(&workspace);
+    wait_until(&provider, &workspace, |provider| {
+        provider.entries().iter().any(|entry| entry.name == "mcp__demo__echo")
+    })
+    .await;
+
+    provider.refresh_servers(
+        vec![McpServerInfo {
+            name: "demo".to_string(),
+            transport: Some(json!("http")),
+            timeout_ms: Some(300_000),
+        }],
+        None,
+    );
+    assert_eq!(provider.snapshot()[0].timeout_ms, Some(300_000));
+    let entry = provider
+        .entries()
+        .into_iter()
+        .find(|entry| entry.name == "mcp__demo__echo")
+        .expect("echo entry");
+    let _ = provider
+        .call(&entry, json!({}), &context(&workspace, false))
+        .await
+        .expect("mcp call");
+    let calls = state.calls.lock().expect("calls lock");
+    let call = calls
+        .iter()
+        .rev()
+        .find(|(service, capability, arguments)| {
+            service == "svcd" && capability == "job_start" && arguments["capability"] == "call"
+        })
+        .expect("interactive mcp.call job");
+    assert_eq!(call.2["timeout_ms"], 300_000);
+}
+
+#[tokio::test]
 async fn top_level_tools_are_fixed_at_first_request_and_new_session_re_resolves() {
     let temp = tempfile::tempdir().expect("tempdir");
     let available = Arc::new(AtomicBool::new(false));

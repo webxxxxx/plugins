@@ -344,6 +344,7 @@ struct McpServer {
 
 /// 顶层宿主工具数量上限；超出部分继续走 tools_search 目录。
 mod host_tools;
+mod host_events;
 use host_tools::*;
 
 const HOST_RESIDENT_TOOL_LIMIT: usize = 16;
@@ -505,7 +506,7 @@ pub struct AgentPlugin {
     providers: Arc<ProviderRegistry>,
     mcp: StdMutex<McpState>,
     /// 最近一次构建核心时的 MCP 来源；供 mcp_list / mcp_diagnostics 非阻塞读取。
-    mcp_provider: StdMutex<Option<Arc<McpProvider>>>,
+    mcp_provider: Arc<StdMutex<Option<Arc<McpProvider>>>>,
     session_index: StdMutex<HashMap<String, SessionIndexEntry>>,
     jobs: Arc<JobManager>,
     runtime: Runtime,

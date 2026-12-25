@@ -45,6 +45,20 @@ impl AgentPlugin {
         Self::new_with_host_client(config, data_dir, skills_root, host_client, true)
     }
 
+    pub fn start_host_event_listener(
+        &self,
+        receiver: Option<std::sync::mpsc::Receiver<svcd_plugin::HostNotice>>,
+    ) {
+        if let Some(receiver) = receiver {
+            host_events::spawn(
+                Arc::clone(&self.host_client),
+                Arc::clone(&self.mcp_provider),
+                self.runtime.handle().clone(),
+                receiver,
+            );
+        }
+    }
+
     pub(super) fn new_with_host_client(
         config: Config,
         data_dir: &Path,
@@ -134,7 +148,7 @@ impl AgentPlugin {
         } else {
             None
         };
-        let mcp_provider = StdMutex::new(None);
+        let mcp_provider = Arc::new(StdMutex::new(None));
         let core = build_core(
             initial_config.as_ref().unwrap_or(&config),
             data_dir,
