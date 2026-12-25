@@ -9,11 +9,13 @@ impl AgentPlugin {
         let Some(path) = self.project_path_named(&name) else {
             return;
         };
-        let catalog = self
-            .runtime
-            .block_on(async { self.state.lock().await.core.tool_catalog() });
-        if let Some(catalog) = catalog {
-            catalog.ensure_prefetch(&path);
+        let provider = self
+            .mcp_provider
+            .lock()
+            .expect("mcp provider lock poisoned")
+            .clone();
+        if let Some(provider) = provider {
+            provider.ensure_prefetch(&path);
         }
     }
 
@@ -35,6 +37,8 @@ impl AgentPlugin {
                             "name": server.name,
                             "transport": server.transport,
                             "timeout_ms": server.timeout_ms,
+                            "state": server.state,
+                            "error": server.error,
                         })
                     })
                     .collect();
@@ -79,15 +83,16 @@ impl AgentPlugin {
             .expect("mcp provider lock poisoned")
             .clone()
             .ok_or_else(|| "MCP 工具目录尚未初始化".to_string())?;
+        let snapshots = provider.snapshot();
         if let Some(error) = provider.server_error() {
-            if provider.snapshot().is_empty() {
+            if snapshots.is_empty() {
                 return Err(error);
             }
         }
         self.ensure_prefetch_for_active_project();
         let assignments = self.mcp.lock().expect("mcp lock poisoned").clone();
         let mut servers = Vec::new();
-        for snapshot in provider.snapshot() {
+        for snapshot in snapshots {
             let assignment = assignments
                 .servers
                 .iter()

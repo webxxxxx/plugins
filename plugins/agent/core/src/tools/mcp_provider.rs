@@ -40,10 +40,8 @@ pub struct McpServerSnapshot {
     pub name: String,
     pub transport: Option<Value>,
     pub timeout_ms: Option<u64>,
-    pub assigned: bool,
     pub state: String,
     pub error: Option<String>,
-    pub entries: Vec<ToolCatalogEntry>,
     pub raw_tools: Vec<McpRemoteTool>,
 }
 
@@ -146,10 +144,8 @@ impl McpProvider {
                         name: info.name.clone(),
                         transport: info.transport.clone(),
                         timeout_ms: info.timeout_ms,
-                        assigned: binding.is_some(),
                         state: "unassigned".to_string(),
                         error: None,
-                        entries: Vec::new(),
                         raw_tools: Vec::new(),
                     };
                 };
@@ -167,10 +163,8 @@ impl McpProvider {
                     name: info.name.clone(),
                     transport: info.transport.clone(),
                     timeout_ms: info.timeout_ms,
-                    assigned: binding.is_some(),
                     state: state_name,
                     error: state.error.clone(),
-                    entries: state.entries.clone(),
                     raw_tools: state.raw_tools.clone(),
                 }
             })

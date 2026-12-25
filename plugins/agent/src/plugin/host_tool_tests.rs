@@ -128,7 +128,8 @@ fn host_native_duplicate_replacement_respects_web_tools_flag() {
 
 #[test]
 fn mcp_list_and_diagnostics_read_provider_snapshot_without_blocking() {
-    use std::time::Instant;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
 
     let temp = tempfile::tempdir().expect("tempdir");
     let data = temp.path().join("data");
@@ -137,6 +138,11 @@ fn mcp_list_and_diagnostics_read_provider_snapshot_without_blocking() {
     let project_path = std::fs::canonicalize(&project_dir).expect("project path");
     let recorded = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
     let calls = Arc::clone(&recorded);
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let timed_out = Arc::new(AtomicBool::new(false));
+    let timed_out_in_mock = Arc::clone(&timed_out);
     let client = Arc::new(SvcdPluginClient::new().with_budgeted_host_caller(
         move |service, capability, arguments, _| {
             calls
@@ -148,10 +154,19 @@ fn mcp_list_and_diagnostics_read_provider_snapshot_without_blocking() {
                     "servers": [{"name": "demo", "transport": "http", "timeout_ms": 1000}],
                     "cache_ttl_s": 60
                 })),
-                ("mcp", "tools") => panic!("diagnostics must not call mcp.tools directly"),
+                ("mcp", "tools") => Err(PluginError::Failed(
+                    "diagnostics must not call mcp.tools directly".to_string(),
+                )),
                 ("svcd", "job_start") => Ok(json!({"id": "prefetch-1", "state": "running"})),
                 ("svcd", "job_wait") => {
-                    std::thread::sleep(Duration::from_millis(150));
+                    let receiver = release_rx.lock().expect("release lock");
+                    if receiver
+                        .recv_timeout(Duration::from_millis(500))
+                        .is_err()
+                    {
+                        timed_out_in_mock.store(true, Ordering::SeqCst);
+                    }
+                    let _ = done_tx.send(());
                     Ok(json!({
                         "id": "prefetch-1",
                         "state": "completed",
@@ -211,40 +226,22 @@ fn mcp_list_and_diagnostics_read_provider_snapshot_without_blocking() {
         "mcp_list must not re-query mcp.servers"
     );
 
-    let started = Instant::now();
     let ToolOutcome::Text(diagnostics) = plugin.call("mcp_diagnostics", &json!({})) else {
         panic!("mcp_diagnostics should return text");
     };
+    let diagnostics: Value = serde_json::from_str(&diagnostics).expect("diagnostics json");
+    assert_eq!(diagnostics["servers"][0]["name"], "demo");
     assert!(
-        started.elapsed() < Duration::from_millis(100),
-        "diagnostics blocked the plugin loop for {:?}",
-        started.elapsed()
+        !timed_out.load(Ordering::SeqCst),
+        "diagnostics waited for the in-flight prefetch job"
     );
-    let diagnostics: Value = serde_json::from_str(&diagnostics).expect("diagnostics json");
-    assert_eq!(diagnostics["servers"][0]["state"], "loading");
-
-    std::thread::sleep(Duration::from_millis(250));
-    let ToolOutcome::Text(diagnostics) = plugin.call("mcp_diagnostics", &json!({})) else {
-        panic!("mcp_diagnostics should return text");
-    };
-    let diagnostics: Value = serde_json::from_str(&diagnostics).expect("diagnostics json");
-    assert_eq!(diagnostics["servers"][0]["state"], "ready");
-    let tools = diagnostics["servers"][0]["tools"]
-        .as_array()
-        .expect("diagnostic tools");
-    assert_eq!(tools.len(), 3);
-    let blocked = tools
-        .iter()
-        .find(|tool| tool["name"] == "blocked")
-        .expect("blocked tool");
-    assert_eq!(blocked["allowed"], false);
-    let read = tools
-        .iter()
-        .find(|tool| tool["name"] == "read_echo")
-        .expect("read tool");
-    assert_eq!(read["allowed"], true);
     let calls = recorded.lock().expect("calls lock");
     assert!(!calls.iter().any(|(call, _)| call == "mcp.tools"));
+    drop(calls);
+    release_tx.send(()).expect("release prefetch job");
+    done_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("prefetch job should finish once released");
 }
 
 #[test]

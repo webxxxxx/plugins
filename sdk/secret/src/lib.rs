@@ -324,7 +324,9 @@ fn parse(text: &str) -> Result<BTreeMap<String, BTreeMap<String, String>>, Strin
             return Err(format!("第 {number} 行 {name:?} 的名字不合法"));
         }
         if !value.starts_with(VERSION) {
-            return Err(format!("第 {number} 行不是本组件写的格式（值要 {VERSION}…）"));
+            return Err(format!(
+                "第 {number} 行不是本组件写的格式（值要 {VERSION}…）"
+            ));
         }
         groups
             .entry(group.to_string())
@@ -481,8 +483,8 @@ pub fn expand_str(text: &str, locator: &Locator) -> Result<String, String> {
 
 /// 把一份配置文本读成 JSON 并展开表达式。
 ///
-/// 找不到 secret 组件时（`configCheck` 在 `env_clear` 下跑，拿不到组件目录）原样返回：
-/// 校验只查形状，真正解析不了的地方留给运行期报错。
+/// 找不到 secret 组件 / 定位器时原样返回：调用方（如未注入 `SVCD_PLUGIN_DIR` 的
+/// `configCheck`）只查形状，真正解析不了的地方由后续校验或运行期暴露。
 pub fn expand_document(text: &str) -> Result<Value, String> {
     let mut value: Value =
         serde_json::from_str(text).map_err(|error| format!("invalid JSON: {error}"))?;
@@ -632,12 +634,21 @@ mod tests {
                 master,
                 "ds",
                 None,
-                &[("a".to_string(), "1".to_string()), ("b".to_string(), "2".to_string())],
+                &[
+                    ("a".to_string(), "1".to_string()),
+                    ("b".to_string(), "2".to_string()),
+                ],
                 true,
             )
             .expect("put");
         vault
-            .put_group(master, "gone", None, &[("x".to_string(), "9".to_string())], true)
+            .put_group(
+                master,
+                "gone",
+                None,
+                &[("x".to_string(), "9".to_string())],
+                true,
+            )
             .expect("put");
         vault.retain(&[("ds".to_string(), vec!["a".to_string()])]);
         assert_eq!(vault.group_ids(), vec!["ds"]);

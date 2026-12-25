@@ -1,7 +1,6 @@
-//! Runtime loopback refusal: the package must never call the host's own HTTP
-//! management/UI face (`/api/v1`, `/plugin-ui`), even when a hand-edited config
-//! bypassed the save-time check in plugin-manager#615. The `/mcp` face is
-//! explicitly not part of the rule (#1169).
+//! 运行期回环拒绝：即使手改配置绕过了 plugin-manager#615 的保存期检查，包也不得
+//! 把宿主自己的 HTTP 管理/UI 面（`/api/v1`、`/plugin-ui`）当作上游 server。
+//! `/mcp` 面按 #1169 明确不计入这条规则。
 //!
 //! The host injects its listening address at spawn time. The ticket leaves the
 //! env is SVCD_SELF_BIND, as #615 reserves it. SelfBind::parse accepts a bare
@@ -115,8 +114,8 @@ fn is_loopback(host: &str) -> bool {
 
 /// Refuse a server whose name is reserved or whose URL hits the host itself.
 ///
-/// The path rule is the ticket's: /api/v1 and /plugin-ui are svcd's own
-/// HTTP management/UI faces; `/mcp` is explicitly not included (#1169).
+/// 路径规则：`/api/v1` 与 `/plugin-ui` 是 svcd 自己的 HTTP 管理/UI 面；
+/// `/mcp` 按 #1169 明确不计入回环。
 pub fn check_server(server: &ServerSpec, self_bind: &SelfBind) -> Result<(), McpError> {
     if crate::config::RESERVED_SERVER_IDS.contains(&server.name.as_str()) {
         return Err(McpError::ReservedServer(server.name.clone()));

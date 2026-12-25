@@ -246,7 +246,6 @@ async fn snapshot_exposes_server_metadata_raw_tools_and_states() {
     assert_eq!(before[0].state, "missing");
     assert!(before[0].raw_tools.is_empty());
     assert_eq!(before[1].state, "unassigned");
-    assert!(!before[1].assigned);
 
     provider.ensure_prefetch(&workspace);
     wait_until(&provider, &workspace, |provider| {
@@ -258,10 +257,17 @@ async fn snapshot_exposes_server_metadata_raw_tools_and_states() {
     assert_eq!(after[0].transport, Some(json!("http")));
     assert_eq!(after[0].timeout_ms, Some(1234));
     assert_eq!(after[0].state, "ready");
-    assert_eq!(after[0].entries.len(), 3);
+    assert_eq!(provider.entries().len(), 3);
     assert_eq!(after[0].raw_tools.len(), 4);
     assert!(after[0].raw_tools.iter().any(|tool| tool.name == "blocked"));
     assert_eq!(after[1].state, "unassigned");
+    assert!(!state.calls.lock().expect("calls lock").iter().any(
+        |(service, capability, arguments)| {
+            service == "svcd"
+                && capability == "job_start"
+                && arguments["arguments"]["server"] == "unassigned"
+        }
+    ));
 }
 
 #[tokio::test]
