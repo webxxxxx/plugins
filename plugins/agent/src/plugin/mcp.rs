@@ -20,31 +20,35 @@ impl AgentPlugin {
     pub(super) fn mcp_list_json(&self) -> Result<String, String> {
         let state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let projects = self.project_name_list();
-        let client = Arc::clone(&self.host_client);
-        let servers_response = self.runtime.block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                client.call("mcp.servers", json!({})),
-            )
-            .await
-        });
-        let (core_servers, core_error) = match servers_response {
-            Ok(Ok(value)) => {
-                let value = match value {
-                    Value::String(text) => {
-                        serde_json::from_str::<Value>(&text).unwrap_or(Value::Null)
-                    }
-                    value => value,
-                };
+        let provider = self
+            .mcp_provider
+            .lock()
+            .expect("mcp provider lock poisoned")
+            .clone();
+        let (core_servers, core_error) = match provider {
+            Some(provider) => {
+                let servers: Vec<Value> = provider
+                    .snapshot()
+                    .into_iter()
+                    .map(|server| {
+                        json!({
+                            "name": server.name,
+                            "transport": server.transport,
+                            "timeout_ms": server.timeout_ms,
+                        })
+                    })
+                    .collect();
                 (
-                    value.get("servers").cloned().unwrap_or_else(|| json!([])),
-                    Value::Null,
+                    Value::Array(servers),
+                    provider
+                        .server_error()
+                        .map(Value::String)
+                        .unwrap_or(Value::Null),
                 )
             }
-            Ok(Err(error)) => (json!([]), Value::String(error.to_string())),
-            Err(_) => (
+            None => (
                 json!([]),
-                Value::String("读取宿主 MCP server 列表超时（5 秒）".to_string()),
+                Value::String("MCP 工具目录尚未初始化".to_string()),
             ),
         };
         Ok(json!({
@@ -69,79 +73,46 @@ impl AgentPlugin {
                 object.keys().next().cloned().unwrap_or_default()
             ));
         }
-        let client = Arc::clone(&self.host_client);
-        let servers_response = self.runtime.block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                client.call("mcp.servers", json!({})),
-            )
-            .await
-        });
-        let servers_value = match servers_response {
-            Ok(Ok(value)) => value,
-            Ok(Err(error)) => return Err(format!("读取 MCP server 列表失败：{error}")),
-            Err(_) => return Err("读取 MCP server 列表超时（5 秒）".to_string()),
-        };
-        let servers_value = decode_mcp_value(servers_value);
+        let provider = self
+            .mcp_provider
+            .lock()
+            .expect("mcp provider lock poisoned")
+            .clone()
+            .ok_or_else(|| "MCP 工具目录尚未初始化".to_string())?;
+        if let Some(error) = provider.server_error() {
+            if provider.snapshot().is_empty() {
+                return Err(error);
+            }
+        }
+        self.ensure_prefetch_for_active_project();
         let assignments = self.mcp.lock().expect("mcp lock poisoned").clone();
         let mut servers = Vec::new();
-        for item in servers_value
-            .get("servers")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-        {
-            let Some(name) = item.get("name").and_then(Value::as_str) else {
-                continue;
-            };
+        for snapshot in provider.snapshot() {
             let assignment = assignments
                 .servers
                 .iter()
-                .find(|server| server.name == name);
+                .find(|server| server.name == snapshot.name);
             let mut tools = Vec::new();
-            let mut error = None;
-            match self.runtime.block_on(async {
-                tokio::time::timeout(
-                    Duration::from_secs(5),
-                    client.call("mcp.tools", json!({"server": name})),
-                )
-                .await
-            }) {
-                Ok(Ok(value)) => {
-                    let value = decode_mcp_value(value);
-                    for tool in value
-                        .get("tools")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default()
-                    {
-                        let Some(tool_name) = tool.get("name").and_then(Value::as_str) else {
-                            continue;
-                        };
-                        let read_only =
-                            self.config.mcp_trust_read_only_hints && host_tool_is_read_only(&tool);
-                        let allowed = match assignment {
-                            Some(server) => mcp_tool_allowed(server, tool_name),
-                            None => !is_reserved_mcp_tool(tool_name),
-                        };
-                        tools.push(json!({
-                            "name": tool_name,
-                            "desc": mcp_item_description(&tool, tool_name),
-                            "read_only": read_only,
-                            "allowed": allowed,
-                        }));
-                    }
-                }
-                Ok(Err(call_error)) => error = Some(call_error.to_string()),
-                Err(_) => error = Some("读取 MCP 工具超时".to_string()),
+            for tool in &snapshot.raw_tools {
+                let allowed = match assignment {
+                    Some(server) => mcp_tool_allowed(server, &tool.name),
+                    None => !is_reserved_mcp_tool(&tool.name),
+                };
+                tools.push(json!({
+                    "name": tool.name,
+                    "desc": tool.description,
+                    "read_only": tool.read_only,
+                    "allowed": allowed,
+                }));
             }
             servers.push(json!({
-                "name": name,
-                "transport": item.get("transport"),
-                "timeout_ms": item.get("timeout_ms"),
+                "name": snapshot.name,
+                "transport": snapshot.transport,
+                "timeout_ms": snapshot.timeout_ms,
                 "assigned": assignment.is_some(),
                 "top_level": assignment.is_some_and(|server| server.top_level),
-                "error": error,
+                "state": snapshot.state,
+                "error": snapshot.error,
                 "tools": tools,
             }));
         }

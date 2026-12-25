@@ -73,7 +73,6 @@ impl AgentPlugin {
         .to_string())
     }
 
-
     pub(super) fn preset_save(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()
@@ -194,7 +193,10 @@ impl AgentPlugin {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string);
-        if matches!(requested_id.as_deref(), Some("standard") | Some(CODING_PRESET_ID)) {
+        if matches!(
+            requested_id.as_deref(),
+            Some("standard") | Some(CODING_PRESET_ID)
+        ) {
             return Err("内置预设不能修改".to_string());
         }
         let id = requested_id.unwrap_or_else(|| {
@@ -248,6 +250,7 @@ impl AgentPlugin {
                     jobs: Arc::clone(&self.jobs),
                     runtime: &self.runtime,
                     mcp: &mcp_state,
+                    mcp_provider: &self.mcp_provider,
                     workspace: &self.workspace,
                     projects: &projects,
                     host_client: Arc::clone(&self.host_client),
@@ -261,7 +264,6 @@ impl AgentPlugin {
         }
         Ok(json!({"ok": true, "preset": preset}).to_string())
     }
-
 
     pub(super) fn apply_active_preset(
         &self,
@@ -286,7 +288,6 @@ impl AgentPlugin {
         }
         Ok(())
     }
-
 
     pub(super) fn preset_activate(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
@@ -320,6 +321,7 @@ impl AgentPlugin {
                 jobs: Arc::clone(&self.jobs),
                 runtime: &self.runtime,
                 mcp: &mcp_state,
+                mcp_provider: &self.mcp_provider,
                 workspace: &self.workspace,
                 projects: &projects,
                 host_client: Arc::clone(&self.host_client),
@@ -329,7 +331,6 @@ impl AgentPlugin {
         self.apply_active_preset(&mut state, &preset, core)?;
         Ok(json!({"ok": true, "active": preset.id}).to_string())
     }
-
 
     pub(super) fn preset_delete(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
@@ -362,5 +363,4 @@ impl AgentPlugin {
         *self.presets.lock().expect("preset lock poisoned") = state;
         Ok(json!({"ok": true}).to_string())
     }
-
 }

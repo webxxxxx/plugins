@@ -127,6 +127,127 @@ fn host_native_duplicate_replacement_respects_web_tools_flag() {
 }
 
 #[test]
+fn mcp_list_and_diagnostics_read_provider_snapshot_without_blocking() {
+    use std::time::Instant;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data = temp.path().join("data");
+    let project_dir = temp.path().join("proj-a");
+    std::fs::create_dir_all(project_dir.join(".scratch")).expect("project dir");
+    let project_path = std::fs::canonicalize(&project_dir).expect("project path");
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+    let calls = Arc::clone(&recorded);
+    let client = Arc::new(SvcdPluginClient::new().with_budgeted_host_caller(
+        move |service, capability, arguments, _| {
+            calls
+                .lock()
+                .expect("calls lock")
+                .push((format!("{service}.{capability}"), arguments.clone()));
+            match (service, capability) {
+                ("mcp", "servers") => Ok(json!({
+                    "servers": [{"name": "demo", "transport": "http", "timeout_ms": 1000}],
+                    "cache_ttl_s": 60
+                })),
+                ("mcp", "tools") => panic!("diagnostics must not call mcp.tools directly"),
+                ("svcd", "job_start") => Ok(json!({"id": "prefetch-1", "state": "running"})),
+                ("svcd", "job_wait") => {
+                    std::thread::sleep(Duration::from_millis(150));
+                    Ok(json!({
+                        "id": "prefetch-1",
+                        "state": "completed",
+                        "result": {"tools": [
+                            {"name": "read_echo", "description": "read echo", "inputSchema": {"type": "object"}},
+                            {"name": "write_echo", "description": "write echo", "inputSchema": {"type": "object"}},
+                            {"name": "blocked", "description": "blocked", "inputSchema": {"type": "object"}}
+                        ]}
+                    }))
+                }
+                _ => Ok(json!({})),
+            }
+        },
+    ));
+    let config = Config {
+        host_tools: false,
+        ..Config::default()
+    };
+    let mut plugin =
+        AgentPlugin::new_with_host_client(config, &data, None, client, false).expect("plugin");
+    let ToolOutcome::Text(_) = plugin.call(
+        "project_open",
+        &json!({"path": project_path.display().to_string()}),
+    ) else {
+        panic!("project_open should succeed");
+    };
+    let ToolOutcome::Text(_) = plugin.call(
+        "mcp_save",
+        &json!({
+            "name": "demo",
+            "command": "node",
+            "projects": ["proj-a"],
+            "allow_tools": ["read_*", "write_*"]
+        }),
+    ) else {
+        panic!("mcp_save should succeed");
+    };
+    let servers_before_list = recorded
+        .lock()
+        .expect("calls lock")
+        .iter()
+        .filter(|(call, _)| call == "mcp.servers")
+        .count();
+    let ToolOutcome::Text(list) = plugin.call("mcp_list", &json!({})) else {
+        panic!("mcp_list should return text");
+    };
+    let list: Value = serde_json::from_str(&list).expect("list json");
+    assert_eq!(list["core_servers"][0]["name"], "demo");
+    assert_eq!(
+        recorded
+            .lock()
+            .expect("calls lock")
+            .iter()
+            .filter(|(call, _)| call == "mcp.servers")
+            .count(),
+        servers_before_list,
+        "mcp_list must not re-query mcp.servers"
+    );
+
+    let started = Instant::now();
+    let ToolOutcome::Text(diagnostics) = plugin.call("mcp_diagnostics", &json!({})) else {
+        panic!("mcp_diagnostics should return text");
+    };
+    assert!(
+        started.elapsed() < Duration::from_millis(100),
+        "diagnostics blocked the plugin loop for {:?}",
+        started.elapsed()
+    );
+    let diagnostics: Value = serde_json::from_str(&diagnostics).expect("diagnostics json");
+    assert_eq!(diagnostics["servers"][0]["state"], "loading");
+
+    std::thread::sleep(Duration::from_millis(250));
+    let ToolOutcome::Text(diagnostics) = plugin.call("mcp_diagnostics", &json!({})) else {
+        panic!("mcp_diagnostics should return text");
+    };
+    let diagnostics: Value = serde_json::from_str(&diagnostics).expect("diagnostics json");
+    assert_eq!(diagnostics["servers"][0]["state"], "ready");
+    let tools = diagnostics["servers"][0]["tools"]
+        .as_array()
+        .expect("diagnostic tools");
+    assert_eq!(tools.len(), 3);
+    let blocked = tools
+        .iter()
+        .find(|tool| tool["name"] == "blocked")
+        .expect("blocked tool");
+    assert_eq!(blocked["allowed"], false);
+    let read = tools
+        .iter()
+        .find(|tool| tool["name"] == "read_echo")
+        .expect("read tool");
+    assert_eq!(read["allowed"], true);
+    let calls = recorded.lock().expect("calls lock");
+    assert!(!calls.iter().any(|(call, _)| call == "mcp.tools"));
+}
+
+#[test]
 fn project_select_triggers_assigned_mcp_prefetch() {
     let temp = tempfile::tempdir().expect("tempdir");
     let data = temp.path().join("data");

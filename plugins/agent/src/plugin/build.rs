@@ -20,8 +20,7 @@ pub(super) fn context_policy_for_window(config: &Config, context_window: u64) ->
             config.context_compaction_enabled,
         );
     if config.output_reserve_tokens > 0 {
-        context_policy =
-            context_policy.with_output_reserve_tokens(config.output_reserve_tokens);
+        context_policy = context_policy.with_output_reserve_tokens(config.output_reserve_tokens);
     }
     if config.headroom_tokens > 0 {
         context_policy = context_policy.with_headroom_tokens(config.headroom_tokens);
@@ -59,7 +58,6 @@ pub(super) fn context_policy_for_window(config: &Config, context_window: u64) ->
     context_policy
 }
 
-
 pub(super) fn write_text_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     let _guard = PERSIST_WRITE_LOCK
         .lock()
@@ -91,7 +89,6 @@ pub(super) fn write_text_atomic(path: &Path, text: &str) -> std::io::Result<()> 
     }
 }
 
-
 pub(super) fn save_session_overrides_file(
     data_dir: &Path,
     overrides: &SessionOverrides,
@@ -101,7 +98,6 @@ pub(super) fn save_session_overrides_file(
     write_text_atomic(&data_dir.join("session-meta.json"), &text)
         .map_err(|error| format!("保存会话元数据失败：{error}"))
 }
-
 
 pub(super) fn build_core(
     config: &Config,
@@ -187,7 +183,7 @@ pub(super) fn build_core(
         )));
         core_config = core_config.with_deferred_host_tools(deferred_tools);
     }
-    tool_providers.push(Arc::new(build_mcp_provider(
+    let mcp_provider = Arc::new(build_mcp_provider(
         runtime,
         mcp,
         workspace,
@@ -196,7 +192,12 @@ pub(super) fn build_core(
         Arc::clone(&jobs),
         config.mcp_trust_read_only_hints,
         config.tool_wait_ms,
-    )));
+    ));
+    *context
+        .mcp_provider
+        .lock()
+        .expect("mcp provider lock poisoned") = Some(Arc::clone(&mcp_provider));
+    tool_providers.push(mcp_provider);
     let tool_catalog = Arc::new(ToolCatalog::new(tool_providers));
     core_config = core_config.with_tool_catalog(Arc::clone(&tool_catalog));
     for tool in tool_catalog.meta_tools() {

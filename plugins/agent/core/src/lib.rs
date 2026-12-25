@@ -80,7 +80,9 @@ pub use tools::host::{
     HostToolCatalog, HostToolProjectRule,
 };
 pub use tools::mcp::HostMcpTool;
-pub use tools::mcp_provider::{McpProvider, McpServerBinding};
+pub use tools::mcp_provider::{
+    McpProvider, McpRemoteTool, McpServerBinding, McpServerInfo, McpServerSnapshot,
+};
 pub use tools::note::SessionNoteTool;
 pub use tools::plugin::{HostCaller, PluginError, PluginTool, SvcdPluginClient};
 pub use tools::subagent::SubagentTool;

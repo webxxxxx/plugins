@@ -18,6 +18,35 @@ use crate::tools::plugin::SvcdPluginClient;
 const DEFAULT_PREFETCH_TIMEOUT: Duration = Duration::from_secs(300);
 const PREFETCH_TIMEOUT_MARGIN: Duration = Duration::from_secs(1);
 
+/// 来自宿主 `mcp.servers` 的 server 元数据（不含凭据）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct McpServerInfo {
+    pub name: String,
+    pub transport: Option<Value>,
+    pub timeout_ms: Option<u64>,
+}
+
+/// 未经过 allow/deny 过滤的远端工具信息，供诊断/开关 UI 展示。
+#[derive(Clone, Debug, PartialEq)]
+pub struct McpRemoteTool {
+    pub name: String,
+    pub description: String,
+    pub read_only: bool,
+}
+
+/// 单个 server 当前快照：预取状态、过滤后的目录条目与远端工具清单。
+#[derive(Clone, Debug)]
+pub struct McpServerSnapshot {
+    pub name: String,
+    pub transport: Option<Value>,
+    pub timeout_ms: Option<u64>,
+    pub assigned: bool,
+    pub state: String,
+    pub error: Option<String>,
+    pub entries: Vec<ToolCatalogEntry>,
+    pub raw_tools: Vec<McpRemoteTool>,
+}
+
 /// 外部 MCP server 的项目分配与过滤规则；由 Agent 插件从当前配置构建。
 #[derive(Clone)]
 pub struct McpServerBinding {
@@ -31,6 +60,7 @@ pub struct McpServerBinding {
 
 struct McpIndex {
     entries: Vec<ToolCatalogEntry>,
+    raw_tools: Vec<McpRemoteTool>,
     state: String,
     error: Option<String>,
     fetched_at: Option<Instant>,
@@ -42,6 +72,7 @@ impl McpIndex {
     fn new() -> Self {
         Self {
             entries: Vec::new(),
+            raw_tools: Vec::new(),
             state: "missing".to_string(),
             error: None,
             fetched_at: None,
@@ -60,6 +91,8 @@ pub struct McpProvider {
     bindings: Vec<McpServerBinding>,
     index: Arc<Mutex<HashMap<String, McpIndex>>>,
     runtime: Option<tokio::runtime::Handle>,
+    servers: Vec<McpServerInfo>,
+    server_error: Option<String>,
 }
 
 impl McpProvider {
@@ -84,7 +117,64 @@ impl McpProvider {
             bindings,
             index: Arc::new(Mutex::new(index)),
             runtime,
+            servers: Vec::new(),
+            server_error: None,
         }
+    }
+
+    /// 记录宿主 `mcp.servers` 快照，供 `mcp_list` / `mcp_diagnostics` 非阻塞读取。
+    pub fn with_servers(mut self, servers: Vec<McpServerInfo>, error: Option<String>) -> Self {
+        self.servers = servers;
+        self.server_error = error;
+        self
+    }
+
+    /// 最近一次读取 `mcp.servers` 的错误（若有）。
+    pub fn server_error(&self) -> Option<String> {
+        self.server_error.clone()
+    }
+
+    /// 当前全部 server 的快照；不触发网络调用，由调用方决定是否预取。
+    pub fn snapshot(&self) -> Vec<McpServerSnapshot> {
+        let index = self.index.lock().expect("mcp index lock poisoned");
+        self.servers
+            .iter()
+            .map(|info| {
+                let binding = self.binding(&info.name);
+                let Some(state) = binding.and_then(|binding| index.get(&binding.server)) else {
+                    return McpServerSnapshot {
+                        name: info.name.clone(),
+                        transport: info.transport.clone(),
+                        timeout_ms: info.timeout_ms,
+                        assigned: binding.is_some(),
+                        state: "unassigned".to_string(),
+                        error: None,
+                        entries: Vec::new(),
+                        raw_tools: Vec::new(),
+                    };
+                };
+                let state_name = if state.state == "ready"
+                    && binding.is_some_and(|binding| {
+                        state
+                            .fetched_at
+                            .is_some_and(|fetched| fetched.elapsed() >= binding.cache_ttl)
+                    }) {
+                    "stale".to_string()
+                } else {
+                    state.state.clone()
+                };
+                McpServerSnapshot {
+                    name: info.name.clone(),
+                    transport: info.transport.clone(),
+                    timeout_ms: info.timeout_ms,
+                    assigned: binding.is_some(),
+                    state: state_name,
+                    error: state.error.clone(),
+                    entries: state.entries.clone(),
+                    raw_tools: state.raw_tools.clone(),
+                }
+            })
+            .collect()
     }
 
     fn binding(&self, server: &str) -> Option<&McpServerBinding> {
@@ -346,8 +436,9 @@ async fn run_prefetch(
     state.in_flight = false;
     state.last_attempt = Some(Instant::now());
     match (result, parsed) {
-        (Ok(_), Some(Ok(entries))) => {
+        (Ok(_), Some(Ok((entries, raw_tools)))) => {
             state.entries = entries;
+            state.raw_tools = raw_tools;
             state.state = "ready".to_string();
             state.error = None;
             state.fetched_at = Some(Instant::now());
@@ -442,7 +533,7 @@ fn parse_mcp_entries(
     result: &Value,
     trust_read_only_hints: bool,
     mut used: HashSet<String>,
-) -> Result<Vec<ToolCatalogEntry>, String> {
+) -> Result<(Vec<ToolCatalogEntry>, Vec<McpRemoteTool>), String> {
     let value = match result {
         Value::String(text) => serde_json::from_str::<Value>(text)
             .map_err(|error| format!("MCP tools/list 结果不是 JSON：{error}"))?,
@@ -453,6 +544,7 @@ fn parse_mcp_entries(
         .and_then(Value::as_array)
         .ok_or_else(|| "MCP tools/list 结果缺少 tools 数组".to_string())?;
     let mut entries = Vec::new();
+    let mut raw_tools = Vec::new();
     for item in items {
         let Some(remote_name) = item
             .get("name")
@@ -461,15 +553,26 @@ fn parse_mcp_entries(
         else {
             continue;
         };
-        if !(binding.allows_tool)(remote_name) {
-            continue;
-        }
         let description = item
             .get("description")
             .or_else(|| item.get("desc"))
             .and_then(Value::as_str)
             .filter(|text| !text.trim().is_empty())
             .unwrap_or(remote_name);
+        let read_only = trust_read_only_hints
+            && item
+                .get("annotations")
+                .and_then(|annotations| annotations.get("readOnlyHint"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        raw_tools.push(McpRemoteTool {
+            name: remote_name.to_string(),
+            description: description.to_string(),
+            read_only,
+        });
+        if !(binding.allows_tool)(remote_name) {
+            continue;
+        }
         let raw_schema = item
             .get("inputSchema")
             .cloned()
@@ -479,12 +582,6 @@ fn parse_mcp_entries(
         } else {
             (json!({"type": "object", "properties": {}}), true)
         };
-        let read_only = trust_read_only_hints
-            && item
-                .get("annotations")
-                .and_then(|annotations| annotations.get("readOnlyHint"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
         let permission = if read_only {
             ToolPermission::ReadOnly
         } else {
@@ -506,7 +603,7 @@ fn parse_mcp_entries(
             .with_schema_degraded(degraded),
         );
     }
-    Ok(entries)
+    Ok((entries, raw_tools))
 }
 
 fn sanitize_mcp_fragment(value: &str) -> String {
