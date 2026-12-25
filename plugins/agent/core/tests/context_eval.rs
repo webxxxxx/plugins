@@ -38,7 +38,7 @@ impl EvalProvider {
 
 fn is_summary(request: &ModelRequest) -> bool {
     request.messages.iter().any(|message| {
-        message.role == Role::System
+        message.role == Role::User
             && message.content.starts_with("[[agent-core:summarize]]")
     })
 }
@@ -177,7 +177,9 @@ impl EvalMode {
             .with_spill_policy(16_384, 4_096, 1_024);
         match self {
             Self::Baseline => base.with_context_toggles(false, false, false),
-            Self::PruneOnly => base.with_context_toggles(false, true, false),
+            Self::PruneOnly => base
+                .with_context_toggles(true, true, false)
+                .with_spill_policy(1_000_000, 4_096, 1_024),
             Self::SpillPrune => base.with_context_toggles(true, true, false),
             Self::FullCompaction => base.with_context_toggles(true, true, true),
         }
@@ -313,6 +315,7 @@ async fn run_mode(mode: EvalMode) -> EvalMetrics {
         .iter()
         .filter(|id| final_text.contains(**id))
         .count();
+
     let prefix_stable = if let Some(first) = requests.first() {
         let baseline_prefix = leading_system_messages(first);
         let baseline_tools: Vec<&str> = first.tools.iter().map(|tool| tool.name.as_str()).collect();
@@ -387,7 +390,10 @@ async fn context_eval_replay_is_a_regression_gate_for_maintenance_modes() {
     assert!(prune_only.retention_rate >= 100.0);
     assert!(spill_prune.retention_rate >= 100.0);
     assert_eq!(baseline.spill_files, 0);
-    assert_eq!(prune_only.spill_files, 0);
+    assert!(
+        prune_only.spill_files > 0,
+        "修剪原文必须落盘为可读 spill，不能回退到不可读的 JSONL 占位"
+    );
     assert!(spill_prune.spill_files > 0, "spill 模式应生成 spill 文件");
     assert!(full.spill_files > 0, "完整模式应生成 spill 文件");
     assert!(baseline.prefix_stable);

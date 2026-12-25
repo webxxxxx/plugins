@@ -665,9 +665,9 @@ async fn l1_compact_context_compacts_on_demand() {
         .await
         .expect("open session");
     for prompt in [
-        format!("turn-1 {}", "A".repeat(1_000)),
-        format!("turn-2 {}", "A".repeat(1_000)),
-        format!("turn-3 {}", "A".repeat(1_000)),
+        format!("turn-1 {}", "A".repeat(3_000)),
+        format!("turn-2 {}", "A".repeat(3_000)),
+        format!("turn-3 {}", "A".repeat(3_000)),
     ] {
         let _: Vec<AgentEvent> = session.run(prompt).await.expect("run").collect().await;
     }

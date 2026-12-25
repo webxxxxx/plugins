@@ -127,6 +127,10 @@ impl SessionInner {
         let mut replacements: Vec<(String, String)> = Vec::new();
         let mut actions = Vec::new();
         let spill_store = self.spill.as_ref().filter(|_| policy.spill_enabled);
+        let Some(spill_store) = spill_store else {
+            // 没有可读的全文副本时不修剪，避免模型只剩一个读不到的占位。
+            return Ok((0, Vec::new()));
+        };
         for message in history_snapshot.iter().skip(active_from).rev() {
             if message.role != Role::Tool {
                 continue;
@@ -160,37 +164,27 @@ impl SessionInner {
                     )
                 }
             };
-            let placeholder_locator = if let Some(spill) = spill_store {
-                let path = spill.preview_path_for(&format!("prune-{tool_call_id}"));
-                format!(
-                    "{omitted} chars omitted; full content saved to: {}; {SPILL_READ_HINT} to inspect it",
-                    path.display()
-                )
-            } else {
-                format!("{omitted} chars omitted; full content remains in the session JSONL log")
-            };
+            let preview_path = spill_store.preview_path_for(&format!("prune-{tool_call_id}"));
+            let placeholder_locator = format!(
+                "{omitted} chars omitted; full content saved to: {}; {SPILL_READ_HINT} to inspect it",
+                preview_path.display()
+            );
             if !should_replace(&redacted, &format_pruned(&placeholder_locator)) {
                 continue;
             }
-            let mut spill_path = None;
-            let locator = if let Some(spill) = spill_store {
-                match spill
-                    .write_text(&format!("prune-{tool_call_id}"), &redacted)
-                    .await
-                {
-                    Ok(file) => {
-                        spill_path = Some(file.path.display().to_string());
-                        format!(
-                            "{omitted} chars omitted; full content saved to: {}; {SPILL_READ_HINT} to inspect it",
-                            file.path.display()
-                        )
-                    }
-                    // 写不进 spill 时保留原文，避免模型失去回读入口。
-                    Err(_) => continue,
-                }
-            } else {
-                format!("{omitted} chars omitted; full content remains in the session JSONL log")
+            let spill_file = match spill_store
+                .write_text(&format!("prune-{tool_call_id}"), &redacted)
+                .await
+            {
+                Ok(file) => file,
+                // 写不进 spill 时保留原文，避免模型失去回读入口。
+                Err(_) => continue,
             };
+            let locator = format!(
+                "{omitted} chars omitted; full content saved to: {}; {SPILL_READ_HINT} to inspect it",
+                spill_file.path.display()
+            );
+            let spill_path = Some(spill_file.path.display().to_string());
             let content = format_pruned(&locator);
             let before_tokens = estimate_context_tokens(std::slice::from_ref(message));
             let after_tokens =
@@ -245,4 +239,112 @@ impl SessionInner {
         Ok((replacements.len(), actions))
     }
 
+}
+
+impl SessionInner {
+    pub(super) async fn emit_context_maintenance(
+        &self,
+        turn_id: TurnId,
+        tx: Option<&mpsc::Sender<AgentEvent>>,
+        action: MaintenanceAction,
+    ) -> Result<(), SessionStoreError> {
+        let at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        self.deps
+            .store
+            .append(
+                self.id,
+                SessionRecord::ContextMaintenance {
+                    turn_id,
+                    kind: action.kind.to_string(),
+                    detail: action.detail.clone(),
+                    tokens_before: action.tokens_before,
+                    tokens_after: action.tokens_after,
+                    chars_before: action.chars_before,
+                    chars_after: action.chars_after,
+                    spill_path: action.spill_path.clone(),
+                    at_ms,
+                },
+            )
+            .await?;
+        if let Some(tx) = tx {
+            let _ = tx
+                .send(AgentEvent::ContextMaintenance {
+                    turn_id,
+                    kind: action.kind.to_string(),
+                    detail: action.detail,
+                    tokens_before: action.tokens_before,
+                    tokens_after: action.tokens_after,
+                    chars_before: action.chars_before,
+                    chars_after: action.chars_after,
+                    spill_path: action.spill_path,
+                    at_ms,
+                })
+                .await;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn note_summary_retry(
+        &self,
+        turn_id: TurnId,
+        tx: &mpsc::Sender<AgentEvent>,
+        attempts: usize,
+        reason: &str,
+        tokens_before: u64,
+        chars_before: usize,
+    ) -> Result<(), SessionStoreError> {
+        self.emit_context_maintenance(
+            turn_id,
+            Some(tx),
+            MaintenanceAction {
+                kind: "summary_retry",
+                detail: format!("第 {attempts} 次摘要重试：{reason}"),
+                tokens_before: Some(tokens_before),
+                tokens_after: None,
+                chars_before: Some(chars_before),
+                chars_after: None,
+                spill_path: None,
+            },
+        )
+        .await
+    }
+}
+
+/// 压缩后保留尾部的候选长度；与压缩前修剪边界使用同一算法，保证已修剪消息仍留在保留尾部。
+pub(super) fn planned_keep_count(policy: ContextPolicy, active: &[Message]) -> usize {
+    if active.is_empty() {
+        return 0;
+    }
+    let mut keep_count = policy.keep_count(active);
+    if keep_count > 0 {
+        while keep_count < active.len() && active[active.len() - keep_count].role == Role::Tool {
+            keep_count += 1;
+        }
+        if keep_count >= active.len() {
+            if active.iter().any(|message| message.role == Role::Tool) {
+                let mut group_start = active.len();
+                while group_start > 0
+                    && matches!(
+                        active[group_start - 1].role,
+                        Role::Tool | Role::Assistant
+                    )
+                {
+                    group_start -= 1;
+                }
+                keep_count = active.len().saturating_sub(group_start);
+            } else {
+                return active.len();
+            }
+        }
+    }
+    if keep_count > 0
+        && policy.keep_recent_tokens > 0
+        && estimate_context_tokens(&active[active.len() - keep_count..]) > policy.keep_recent_tokens
+    {
+        keep_count = 0;
+    }
+    keep_count
 }

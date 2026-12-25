@@ -1,9 +1,34 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::message::{ImageInput, Role};
 use crate::store::StoredContent;
 use crate::tool::ToolCall;
+
+/// blob 引用标识。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BlobRef(String);
+
+impl BlobRef {
+    /// 创建 blob 引用。
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    /// 返回字符串形式。
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for BlobRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// 消息的持久化形态。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

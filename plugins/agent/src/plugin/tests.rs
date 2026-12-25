@@ -1314,7 +1314,7 @@
             active_state: None,
             retained_from: 0,
             retained_user_messages: Vec::new(),
-            recovery_archive: None,
+            recovery_archive_index: None, recovery_archive_gaps: Vec::new(),
         };
         let usage = SessionRecord::Usage {
             turn_id: TurnId::from(1),
@@ -2870,7 +2870,7 @@
                     active_state: None,
                     retained_from: 2,
                     retained_user_messages: Vec::new(),
-                    recovery_archive: None,
+                    recovery_archive_index: None, recovery_archive_gaps: Vec::new(),
                 },
             ))
             .expect("append summary");

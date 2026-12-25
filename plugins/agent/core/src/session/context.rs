@@ -50,11 +50,10 @@ impl SessionInner {
                 state.recovery_archive.clone(),
             )
         };
-        let footer = self.recovery_footer(recovery_archive.as_deref());
         let mut before = self.context_before_compaction(
             summary.as_deref(),
             active_state.as_deref(),
-            footer.as_deref(),
+            &recovery_archive,
             &retained_user_messages,
             &messages,
             retained_from,
@@ -92,11 +91,28 @@ impl SessionInner {
         }
         let stop_below = (trigger == CompactionTrigger::Pressure)
             .then(|| policy.trigger_threshold());
+        // 非溢出压缩前只允许修剪压缩后仍会保留的尾部，避免改写摘要请求要复用的前缀。
+        let last_request_history_len = *self
+            .last_request_history_len
+            .lock()
+            .expect("last request history length lock poisoned");
+        let protected_keep_count = (trigger != CompactionTrigger::Overflow
+            && policy.compaction_enabled)
+            .then(|| planned_keep_count(policy, &messages[retained_from..]));
+        let prune_from = if let Some(keep_count) = protected_keep_count {
+            messages
+                .len()
+                .saturating_sub(keep_count)
+                .min(last_request_history_len)
+                .max(retained_from)
+        } else {
+            retained_from
+        };
         let (pruned, prune_actions) = match self
             .prune_tool_results(
                 turn_id,
                 policy,
-                retained_from,
+                prune_from,
                 stop_below,
                 tokens_before,
             )
@@ -129,11 +145,10 @@ impl SessionInner {
             retained_user_messages = state.retained_user_messages.clone();
             recovery_archive = state.recovery_archive.clone();
             drop(state);
-            let current_footer = self.recovery_footer(recovery_archive.as_deref());
             before = self.context_before_compaction(
                 summary.as_deref(),
                 active_state.as_deref(),
-                current_footer.as_deref(),
+                &recovery_archive,
                 &retained_user_messages,
                 &messages,
                 retained_from,
@@ -155,39 +170,10 @@ impl SessionInner {
         let mut keep_count = if trigger == CompactionTrigger::Overflow {
             0
         } else {
-            policy.keep_count(active)
+            planned_keep_count(policy, active)
         };
-        if keep_count > 0 {
-            while keep_count < active.len()
-                && active[active.len() - keep_count].role == Role::Tool
-            {
-                keep_count += 1;
-            }
-            if keep_count >= active.len() {
-                if active.iter().any(|message| message.role == Role::Tool) {
-                    let mut group_start = active.len();
-                    while group_start > 0
-                        && matches!(
-                            active[group_start - 1].role,
-                            Role::Tool | Role::Assistant
-                        )
-                    {
-                        group_start -= 1;
-                    }
-                    keep_count = active.len().saturating_sub(group_start);
-                } else {
-                    return ToolLoopControl::Continue;
-                }
-            }
-        }
-        if keep_count > 0
-            && policy.keep_recent_tokens > 0
-            && estimate_context_tokens(&active[active.len() - keep_count..])
-                > policy.keep_recent_tokens
-        {
-            // 单条大工具结果或整组工具交换本身已经超出保留预算时，整体交给摘要，
-            // 不在模型请求里原样保留超大正文。
-            keep_count = 0;
+        if let Some(protected) = protected_keep_count {
+            keep_count = keep_count.max(protected);
         }
         let keep_start = messages.len() - keep_count;
         let old_messages = &messages[retained_from..keep_start];
@@ -212,18 +198,26 @@ impl SessionInner {
             .map(|message| message.content.chars().count())
             .sum();
         let previous_retained_user_messages = retained_user_messages.clone();
-        let previous_footer = self.recovery_footer(recovery_archive.as_deref());
-        let planned_recovery_archive = self
-            .context_dir
-            .as_ref()
-            .map(|_| RECOVERY_ARCHIVE_FILE.to_string());
+        let mut planned_recovery_archive = recovery_archive.clone();
+        planned_recovery_archive.index = if policy.recovery_archive_enabled {
+            self.context_dir
+                .as_ref()
+                .map(|_| archive_index_name(keep_start))
+        } else {
+            None
+        };
         let active_state_text = self
             .deps
             .redactor
-            .redact_text(&self.build_active_state(&messages));
+            .redact_text(&self.build_active_state(&messages[retained_from..]));
         let max_attempts = policy.summary_max_retries.saturating_add(1);
-        let mut summary_result: Option<(String, u64, Option<Usage>, Vec<String>, Option<String>)> =
-            None;
+        let mut summary_result: Option<(
+            String,
+            u64,
+            Option<Usage>,
+            Vec<String>,
+            RecoveryArchiveState,
+        )> = None;
         let mut accumulated_summary_usage: Option<Usage> = None;
         let mut budget_divisor = 1usize;
         let mut retry_note: Option<&'static str> = None;
@@ -246,7 +240,7 @@ impl SessionInner {
                         retained_from,
                         keep_start,
                         &previous_retained_user_messages,
-                        planned_recovery_archive.as_deref(),
+                        &planned_recovery_archive,
                         policy,
                         &tool_specs,
                         tokens_before,
@@ -279,7 +273,7 @@ impl SessionInner {
             let summary_messages = self.summary_request_messages(
                 summary.as_deref(),
                 active_state.as_deref(),
-                previous_footer.as_deref(),
+                &recovery_archive,
                 &previous_retained_user_messages,
                 old_messages,
                 retry_note,
@@ -455,7 +449,7 @@ impl SessionInner {
                     retained_from,
                     keep_start,
                     &previous_retained_user_messages,
-                    planned_recovery_archive.as_deref(),
+                    &planned_recovery_archive,
                     policy,
                     &tool_specs,
                     tokens_before,
@@ -507,18 +501,29 @@ impl SessionInner {
             return ToolLoopControl::Stop;
         };
         let actual_recovery_archive = self
-            .finalize_compaction_archive(
-                old_messages,
+            .commit_compaction_archive(
+                &recovery_archive,
+                &planned_archive,
+                &ArchiveBatchInput {
+                    old_summary: summary.as_deref(),
+                    old_active_state: active_state.as_deref(),
+                    old_messages,
+                    old_retained_from: retained_from,
+                    keep_start,
+                },
+            )
+            .await;
+        if actual_recovery_archive != planned_archive {
+            tokens_after = self.estimate_compaction_after_tokens(
                 &summary_text,
                 &active_state_text,
+                &actual_recovery_archive,
                 &retained_user_messages,
-                planned_archive,
                 &messages,
                 keep_start,
                 &tool_specs,
-                &mut tokens_after,
-            )
-            .await;
+            );
+        }
         let active_state_chars = active_state_text.chars().count();
         if let Some(reason) = degraded_reason {
             let action = MaintenanceAction {
@@ -573,7 +578,8 @@ impl SessionInner {
                     active_state: Some(active_state_text.clone()),
                     retained_from: keep_start,
                     retained_user_messages: retained_user_messages.clone(),
-                    recovery_archive: actual_recovery_archive.clone(),
+                    recovery_archive_index: actual_recovery_archive.index.clone(),
+                    recovery_archive_gaps: actual_recovery_archive.gaps.clone(),
                 },
             )
             .await
@@ -619,78 +625,6 @@ impl SessionInner {
             return ToolLoopControl::Stop;
         }
         ToolLoopControl::Continue
-    }
-
-
-    pub(super) async fn emit_context_maintenance(
-        &self,
-        turn_id: TurnId,
-        tx: Option<&mpsc::Sender<AgentEvent>>,
-        action: MaintenanceAction,
-    ) -> Result<(), SessionStoreError> {
-        let at_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        self.deps
-            .store
-            .append(
-                self.id,
-                SessionRecord::ContextMaintenance {
-                    turn_id,
-                    kind: action.kind.to_string(),
-                    detail: action.detail.clone(),
-                    tokens_before: action.tokens_before,
-                    tokens_after: action.tokens_after,
-                    chars_before: action.chars_before,
-                    chars_after: action.chars_after,
-                    spill_path: action.spill_path.clone(),
-                    at_ms,
-                },
-            )
-            .await?;
-        if let Some(tx) = tx {
-            let _ = tx
-                .send(AgentEvent::ContextMaintenance {
-                    turn_id,
-                    kind: action.kind.to_string(),
-                    detail: action.detail,
-                    tokens_before: action.tokens_before,
-                    tokens_after: action.tokens_after,
-                    chars_before: action.chars_before,
-                    chars_after: action.chars_after,
-                    spill_path: action.spill_path,
-                    at_ms,
-                })
-                .await;
-        }
-        Ok(())
-    }
-
-
-    pub(super) async fn note_summary_retry(
-        &self,
-        turn_id: TurnId,
-        tx: &mpsc::Sender<AgentEvent>,
-        attempts: usize,
-        reason: &str,
-        tokens_before: u64,
-        chars_before: usize,
-    ) -> Result<(), SessionStoreError> {
-        self.emit_context_maintenance(
-            turn_id,
-            Some(tx),
-            MaintenanceAction {
-                kind: "summary_retry",
-                detail: format!("第 {attempts} 次摘要重试：{reason}"),
-                tokens_before: Some(tokens_before),
-                tokens_after: None,
-                chars_before: Some(chars_before),
-                chars_after: None,
-                spill_path: None,
-            },
-        )
-        .await
     }
 
 }

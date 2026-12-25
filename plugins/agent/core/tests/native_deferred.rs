@@ -100,6 +100,22 @@ fn client(calls: Arc<AtomicUsize>) -> Arc<SvcdPluginClient> {
     ))
 }
 
+fn is_summary_request(request: &ModelRequest) -> bool {
+    request.messages.iter().any(|message| {
+        message.role == agent_core::Role::User
+            && message.content.starts_with("[[agent-core:summarize]]")
+    })
+}
+
+fn leading_system_contents(request: &ModelRequest) -> Vec<&str> {
+    request
+        .messages
+        .iter()
+        .take_while(|message| message.role == agent_core::Role::System)
+        .map(|message| message.content.as_str())
+        .collect()
+}
+
 fn tool_message_content(request: &ModelRequest, id: &str) -> String {
     request
         .messages
@@ -204,6 +220,28 @@ async fn native_deferred_tools_stay_stable_load_references_and_survive_compactio
     // 手动压缩后，已加载引用仍以隐藏 system tool_addition 保留在下一次请求里。
     let compact_events = session.compact_context().await.expect("compact");
     assert!(!compact_events.is_empty());
+    {
+        let requests = provider.requests.lock().unwrap();
+        let summary_index = requests
+            .iter()
+            .position(is_summary_request)
+            .expect("summary request");
+        assert!(summary_index > 0);
+        let summary = &requests[summary_index];
+        let previous = &requests[summary_index - 1];
+        let summary_leading = leading_system_contents(summary);
+        let previous_leading = leading_system_contents(previous);
+        assert_eq!(
+            summary_leading, previous_leading,
+            "摘要请求必须复用含 native deferred 说明的稳定前缀"
+        );
+        assert!(
+            summary_leading
+                .iter()
+                .any(|content| content.starts_with("宿主工具使用原生延迟加载")),
+            "摘要请求缺少 native deferred 说明：{summary_leading:?}"
+        );
+    }
     provider.push_text("after-compact");
     let events: Vec<AgentEvent> = session
         .run("continue")
