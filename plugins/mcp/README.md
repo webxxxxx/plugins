@@ -34,7 +34,7 @@
       "timeout_ms": 30000
     },
     {
-      "name": "local",
+      "name": "filesystem",
       "transport": "stdio",
       "command": "/usr/local/bin/some-mcp-server",
       "args": ["--stdio"],
@@ -71,7 +71,8 @@ map 形状不再接受；模板与表单都写数组。
 组/项不存在时整次调用失败并点名，不会带着空凭据去连。
 
 未知键会被 `configCheck` 点名为拼写错误，而不是静默忽略。`--check-config` 只做形状校验，不联网；
-保存期的回环校验由宿主 #615 负责，运行期由本包兜底（见下）。
+`${secret:组.项}` 与运行期走同一条展开路径（宿主在 configCheck 时也提供 `SVCD_PLUGIN_DIR`，
+找不到 secret 组件时原样返回，由运行期报错）。保存期的回环校验由宿主 #615 负责，运行期由本包兜底（见下）。
 
 配置表单（schema v2）展开 `servers` 数组和 `cache_ttl_s`；`headers` / `env` 用 text 字段编辑，
 内容是 JSON 对象字符串（界面会遮挡）。运行期也接受手写的对象形状，但表单读取只认字符串，
@@ -119,9 +120,9 @@ MCP server 不能是 svcd 自己。运行期检查：
 - 注入的自监听地址：环境变量 `SVCD_SELF_BIND`（#615 定的名字），`host:port`；也接受 URL 或
   逗号/空白分隔的多个地址。
 - 若目标 URL 的 host/port 命中该地址，且路径是 `/api/v1` 或 `/plugin-ui` 前缀，拒绝并点名
-  server 与目标。端口相同但路径是别的面不算回环；外部 server 恰好暴露同名 `flow.*` 工具
-  不算回环。
-- server 名命中保留 id（`svc`、`svcd`、`mcp`）时拒绝。
+  server 与目标。**`/mcp` 面明确不算回环**（#1169 决定）；端口相同但路径是别的面不算回环；
+  外部 server 恰好暴露同名 `flow.*` 工具不算回环。
+- server 名命中保留 id（`svc`、`svcd`、`mcp`）时拒绝；`local` 不是保留名。
 - 没有注入地址时无法知道宿主端口，运行期不凭空猜；保存期校验（#615）仍是第一道闸。
 
 ## 凭据
@@ -198,8 +199,8 @@ macOS 是两份按架构分的包，**不是 universal2**：插件工程的 `.pl
   缓存、并发队列、取消通知与失败分类都有测试。
 - **结果投影在包里做一遍**：SDK 的 `ToolOutcome` 只有 text/blob，没有 `structuredContent`；
   把投影值序列化回文本，宿主按同一条规则解析，得到与外部结果一致的能力值。
-- **core 包的已知代价**：宿主对包能力统一投影成 `effect: Write`、非幂等（清单不能声明 effect），
-  所以 `mcp.tools` 也是 Write，flow 不会对它做 step 缓存。这是包形态的取舍，不在本包修宿主。
+- **能力 effect**：`mcp.servers` 与 `mcp.tools` 声明为 `read`，`mcp.call` 声明为 `write`/非幂等；
+  flow 只按 manifest 的 effect 决定缓存/重试，`mcp.tools` 仅刷新本包工具清单缓存。
 - **servers 是数组**：v2 表单没有动态 map 键，所以列表用数组、每项带 `name`；map
   形状会被 configCheck 拒绝。
 - **headers/env 在表单里是 JSON 文本**：v2 没有动态键对象，凭据字段用 text + 遮挡表示；

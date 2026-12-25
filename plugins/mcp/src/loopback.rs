@@ -1,6 +1,7 @@
-//! Runtime loopback refusal: the package must never call the host's own MCP
-//! face or management API, even when a hand-edited config bypassed the
-//! save-time check in plugin-manager#615.
+//! Runtime loopback refusal: the package must never call the host's own HTTP
+//! management/UI face (`/api/v1`, `/plugin-ui`), even when a hand-edited config
+//! bypassed the save-time check in plugin-manager#615. The `/mcp` face is
+//! explicitly not part of the rule (#1169).
 //!
 //! The host injects its listening address at spawn time. The ticket leaves the
 //! env is SVCD_SELF_BIND, as #615 reserves it. SelfBind::parse accepts a bare
@@ -114,7 +115,8 @@ fn is_loopback(host: &str) -> bool {
 
 /// Refuse a server whose name is reserved or whose URL hits the host itself.
 ///
-/// The path rule is the ticket's: /api/v1 and /plugin-ui are svcd's own faces.
+/// The path rule is the ticket's: /api/v1 and /plugin-ui are svcd's own
+/// HTTP management/UI faces; `/mcp` is explicitly not included (#1169).
 pub fn check_server(server: &ServerSpec, self_bind: &SelfBind) -> Result<(), McpError> {
     if crate::config::RESERVED_SERVER_IDS.contains(&server.name.as_str()) {
         return Err(McpError::ReservedServer(server.name.clone()));
@@ -187,6 +189,8 @@ mod tests {
         }
         check_server(&server("http://127.0.0.1:8787/some/other/path"), &bind)
             .expect("same port, different face");
+        // `/mcp` 面明确不计入回环（#1169 决定）。
+        check_server(&server("http://127.0.0.1:8787/mcp"), &bind).expect("mcp face excluded");
         check_server(&server("https://example.com/mcp"), &bind).expect("external");
     }
 
@@ -215,6 +219,7 @@ mod tests {
         assert!(is_self_path("/api/v1"));
         assert!(is_self_path("/api/v1/plugins"));
         assert!(is_self_path("/plugin-ui/x"));
+        // `/mcp` 面明确不计入回环（#1169 决定）。
         assert!(!is_self_path("/mcp"));
         assert!(!is_self_path("/api/v10"));
         assert!(!is_self_path("/plugins"));

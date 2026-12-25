@@ -5,9 +5,8 @@
 //!   {"servers":[{"name":"gh","transport":"http","url":"..."}],"cache_ttl_s":300}
 //!
 //! The array exists because the host's config schema v2 has no dynamic-key map
-//! node, so a map cannot be rendered as a form. A legacy map keyed by server
-//! name is still read (hand-written configs exist), but the template and the
-//! form only ever write the array.
+//! node, so a map cannot be rendered as a form. The object/map shape is
+//! rejected; the template, form and parser only accept the array.
 //!
 //! headers and env are objects at rest. The config form models them as text
 //! fields containing a JSON object, so the parser accepts either the object or
@@ -205,15 +204,6 @@ pub fn parse_value(value: &Value) -> Result<Config, String> {
                         spec.name
                     ));
                 }
-            }
-        }
-        // Legacy hand-written shape. The host routes read both, and a config
-        // edited before the array became canonical should not become invalid.
-        Some(Value::Object(entries)) => {
-            for (name, entry) in entries {
-                let path = format!("servers.{name}");
-                let spec = parse_server(name, entry, &path)?;
-                servers.insert(name.clone(), spec);
             }
         }
         Some(_) => return Err("servers must be an array of objects with a name field".to_string()),
@@ -476,6 +466,17 @@ mod tests {
         assert_eq!(local.timeout_ms, DEFAULT_TIMEOUT_MS);
         assert!(
             matches!(&local.transport, TransportSpec::Stdio { args, .. } if args == &["--stdio"])
+        );
+    }
+
+    #[test]
+    fn the_legacy_map_shape_is_rejected() {
+        let error =
+            parse(r#"{"servers":{"gh":{"transport":"http","url":"https://example.com/mcp"}}}"#)
+                .expect_err("map shape");
+        assert!(
+            error.contains("servers must be an array"),
+            "unexpected error: {error}"
         );
     }
 

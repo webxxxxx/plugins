@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use mcp::app::App;
-use mcp::config::{parse, Config};
+use mcp::config::{parse_value, Config};
 use mcp::loopback::SelfBind;
 use svcd_plugin::{log_info, serve_parallel, Context, Exit};
 
@@ -52,7 +52,13 @@ fn check_config() -> Exit {
     };
     let result: Result<Config, String> = std::fs::read_to_string(&path)
         .map_err(|error| format!("{}: {error}", path.display()))
-        .and_then(|text| parse(&text).map_err(|error| format!("{}: {error}", path.display())));
+        .and_then(|text| {
+            svcd_secret::expand_document(&text)
+                .map_err(|error| format!("{}: {error}", path.display()))
+        })
+        .and_then(|value| {
+            parse_value(&value).map_err(|error| format!("{}: {error}", path.display()))
+        });
     match result {
         Ok(config) => println!("{}: {}", path.display(), config.summary()),
         Err(error) => {
