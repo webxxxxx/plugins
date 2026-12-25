@@ -2640,9 +2640,8 @@ html[data-theme="dark"] .agent-panel-retry { border-color: #2b3a52; background: 
   color: #8a909a;
   font-size: 11px;
   line-height: 1.4;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .agent-session-token-stats[hidden] { display: none; }
 

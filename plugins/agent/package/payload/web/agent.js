@@ -2315,44 +2315,25 @@ function formatTokenCount(value) {
   return String(Math.round(count));
 }
 
-// 与 DSH 一致：部分命中不能四舍五入成 100%；先按整数百分比，若会显示 100% 但仍有未命中，
-// 则增加精度到足够的 9（例如 99.9%、99.99%），只有 miss 为 0 才显示 100%。
+function formatTokenUnit(value) {
+  const count = Math.max(0, Number(value) || 0);
+  if (count === 0) return '0K';
+  if (count >= 999_500) {
+    return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  const k = count / 1000;
+  if (k < 1) return `${Math.max(0.01, k).toFixed(2).replace(/\.?0+$/, '')}K`;
+  if (k < 10) return `${k.toFixed(1).replace(/\.0$/, '')}K`;
+  return `${Math.round(k)}K`;
+}
+
+// 缓存命中率固定保留 2 位小数；只要仍有未命中，最高显示 99.99%，避免显示成 100.00%。
 function formatCacheHitPercent(hit, total) {
-  if (!(total > 0)) return '0';
+  if (!(total > 0)) return '0.00';
   const missed = Math.max(0, total - hit);
-  if (missed === 0) return '100';
-  const doubledScale = 200;
-  const denominatorQuotient = Math.floor(total / doubledScale);
-  const denominatorRemainder = total % doubledScale;
-  let lower = 0;
-  let upper = 100;
-  while (lower < upper) {
-    const candidate = Math.floor((lower + upper + 1) / 2);
-    const factor = candidate * 2 - 1;
-    const threshold =
-      factor * denominatorQuotient + Math.ceil((factor * denominatorRemainder) / doubledScale);
-    if (hit >= threshold) lower = candidate;
-    else upper = candidate - 1;
-  }
-  if (lower < 100) return String(lower);
-  let distinguishingPlaces = 1;
-  let scaledDoubleGap = missed * 200;
-  const denominatorTens = Math.floor(total / 10);
-  while (scaledDoubleGap <= denominatorTens) {
-    scaledDoubleGap *= 10;
-    distinguishingPlaces += 1;
-  }
-  const denominatorOnes = total % 10;
-  let roundedLoss = 5;
-  for (let loss = 1; loss < 5; loss += 1) {
-    const factor = loss * 2 + 1;
-    const threshold = factor * denominatorTens + Math.floor((factor * denominatorOnes) / 10);
-    if (scaledDoubleGap <= threshold) {
-      roundedLoss = loss;
-      break;
-    }
-  }
-  return `99.${'9'.repeat(distinguishingPlaces - 1)}${10 - roundedLoss}`;
+  if (missed === 0) return '100.00';
+  const percent = Math.max(0, Math.min(100, (Number(hit) / total) * 100));
+  return Math.min(99.99, percent).toFixed(2);
 }
 
 function cacheHitSummary(usage) {
@@ -2365,18 +2346,23 @@ function cacheHitSummary(usage) {
   return { hit, total, percent: formatCacheHitPercent(hit, total) };
 }
 
-// “实际消耗”= total_tokens 扣除缓存命中的输入部分（缓存命中只计费更便宜，
-// 但仍会出现在提供方 usage 的 total_tokens 里）。
+// “消耗”= 输入（含缓存命中）+ 输出，即提供方返回的 total_tokens；缺失时按 input + output 兜底。
 function consumedTokenCount(usage) {
   const total = Math.max(0, Number(usage?.total_tokens) || 0);
-  const hit = Math.max(0, Number(usage?.cache_hit_tokens) || 0);
-  return Math.max(0, total - hit);
+  if (total > 0) return total;
+  const input = Math.max(0, Number(usage?.input_tokens) || 0);
+  const output = Math.max(0, Number(usage?.output_tokens) || 0);
+  return input + output;
 }
 
 function uncachedInputTokens(usage) {
   const input = Math.max(0, Number(usage?.input_tokens) || 0);
   const hit = Math.max(0, Number(usage?.cache_hit_tokens) || 0);
   return Math.max(0, input - hit);
+}
+
+function tokenUsageBreakdown(usage) {
+  return `未命中入 ${formatTokenUnit(uncachedInputTokens(usage))} / 出 ${formatTokenUnit(Number(usage?.output_tokens) || 0)} / 已命中 ${formatTokenUnit(Number(usage?.cache_hit_tokens) || 0)}`;
 }
 
 function formatElapsedDuration(ms) {
@@ -2614,10 +2600,8 @@ function renderUsageModal() {
     ),
     usageRow(
       '累计用量',
-      usage ? formatTokenCount(consumedTokenCount(usage)) : '0',
-      usage
-        ? `未命中入 ${formatTokenCount(uncachedInputTokens(usage))} · 出 ${formatTokenCount(usage.output_tokens)}（已扣缓存命中 ${formatTokenCount(usage.cache_hit_tokens)}）`
-        : '',
+      usage ? formatTokenUnit(consumedTokenCount(usage)) : '0',
+      usage ? tokenUsageBreakdown(usage) : '',
     ),
     usageRow(
       '缓存命中',
@@ -5888,26 +5872,18 @@ function renderTurnStatsNode(stats) {
   const usage = stats?.usage ?? {};
   const subagentUsage = stats?.subagent_usage ?? {};
   const total = consumedTokenCount(usage);
-  const hit = Math.max(0, Number(usage.cache_hit_tokens ?? 0));
-  const input = uncachedInputTokens(usage);
-  const output = Number(usage.output_tokens ?? 0);
   const subagent = consumedTokenCount(subagentUsage);
   if (!(durationMs > 0) && !(total > 0)) return null;
   const node = document.createElement('div');
   node.className = 'agent-turn-stats';
   const parts = [];
   if (durationMs > 0) parts.push(`用时 ${formatElapsedDuration(durationMs)}`);
-  if (total > 0) parts.push(`消耗 ${formatTokenCount(total)} tokens`);
-  if (subagent > 0) parts.push(`含子会话 ${formatTokenCount(subagent)} tokens`);
+  if (total > 0) {
+    parts.push(`消耗 ${formatTokenUnit(total)} tokens`);
+    parts.push(tokenUsageBreakdown(usage));
+  }
+  if (subagent > 0) parts.push(`含子会话 ${formatTokenUnit(subagent)} tokens`);
   node.textContent = parts.join(' · ');
-  node.title = [
-    durationMs > 0 ? `耗时 ${durationMs} ms` : '',
-    total > 0
-      ? `实际消耗 tokens ${total}（未命中入 ${input} / 出 ${output}，已扣缓存命中 ${hit}）${subagent > 0 ? `，其中子会话 ${subagent}` : ''}`
-      : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
   return node;
 }
 
@@ -7834,12 +7810,8 @@ function updateSessionTokenStats() {
     return;
   }
   const total = consumedTokenCount(usage);
-  const input = uncachedInputTokens(usage);
-  const output = Number(usage.output_tokens ?? 0);
-  const hit = Math.max(0, Number(usage.cache_hit_tokens ?? 0));
   node.hidden = false;
-  node.textContent = `本会话 tokens ${formatTokenCount(total)} · 未命中入 ${formatTokenCount(input)} / 出 ${formatTokenCount(output)}`;
-  node.title = `当前主会话累计实际 token 消耗（已扣缓存命中 ${hit}；原始值：入 ${usage.input_tokens ?? 0} / 出 ${usage.output_tokens ?? 0}）`;
+  node.textContent = `本会话 tokens ${formatTokenUnit(total)} · ${tokenUsageBreakdown(usage)}`;
 }
 
 async function uploadFiles(files) {

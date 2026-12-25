@@ -988,10 +988,10 @@ await runCheck(
         modalText.includes('自动压缩阈值') &&
         modalText.includes('75%') &&
         modalText.includes('96K') &&
-        modalText.includes('6K') &&
-        modalText.includes('未命中入 3K · 出 3K') &&
-        modalText.includes('已扣缓存命中 9K') &&
+        modalText.includes('15K') &&
+        modalText.includes('未命中入 3K / 出 3K / 已命中 9K') &&
         modalText.includes('缓存命中') &&
+        modalText.includes('75.00%') &&
         modalText.includes('9K / 12K') &&
         modalText.includes('最近维护：摘要降级') &&
         modalText.includes('累计节省 500 tokens'),
@@ -1064,7 +1064,7 @@ await runCheck(
           row.querySelector('.agent-usage-row-label')?.textContent === '缓存命中',
       )?.textContent ?? '';
     body.dataset.tokenpartial = String(
-      cacheLine.includes('99.6%') && !modalText.includes('100%'),
+      cacheLine.includes('99.57%') && !modalText.includes('100.00%'),
     );
   }, 1000);`,
   { tokenpartial: 'true' },
@@ -5441,9 +5441,11 @@ await runCheck(
     const reasoningStyle = reasoning ? getComputedStyle(reasoning) : null;
     body.dataset.turnstats = String(
       Boolean(turnStats) &&
+        !turnStats.title &&
         turnStats.textContent.includes('用时 1 分 1 秒') &&
-        turnStats.textContent.includes('消耗 1K tokens') &&
-        turnStats.textContent.includes('含子会话 200 tokens') &&
+        turnStats.textContent.includes('消耗 1.5K tokens') &&
+        turnStats.textContent.includes('未命中入 0.5K / 出 0.5K / 已命中 0.5K') &&
+        turnStats.textContent.includes('含子会话 0.25K tokens') &&
         Boolean(reasoning) &&
         turnStyle.fontSize === reasoningStyle.fontSize &&
         turnStyle.color === reasoningStyle.color,
@@ -5451,9 +5453,9 @@ await runCheck(
     body.dataset.sessiontokens = String(
       Boolean(sessionStats) &&
         !sessionStats.hidden &&
-        sessionStats.textContent.includes('本会话 tokens 668K') &&
-        sessionStats.textContent.includes('未命中入 500K') &&
-        sessionStats.textContent.includes('出 168K'),
+        !sessionStats.title &&
+        sessionStats.textContent.includes('本会话 tokens 46.7M') &&
+        sessionStats.textContent.includes('未命中入 500K / 出 168K / 已命中 46M'),
     );
   }, 900);`,
   { turnstats: 'true', sessiontokens: 'true' },
