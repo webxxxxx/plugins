@@ -1313,6 +1313,8 @@
             content: "summary".to_string(),
             active_state: None,
             retained_from: 0,
+            retained_user_messages: Vec::new(),
+            recovery_archive: None,
         };
         let usage = SessionRecord::Usage {
             turn_id: TurnId::from(1),
@@ -2834,12 +2836,14 @@
             model: "mock-model".to_string(),
             output_reserve_tokens: 8_192,
             headroom_tokens: 64_000,
+            keep_user_message_tokens: 6_000,
             ..Config::default()
         };
         let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
         let state = call_json(&mut plugin, "state", &json!({}));
         assert_eq!(state["context_window"], 128_000);
         assert_eq!(state["compaction_threshold"], 55_808);
+        assert_eq!(state["context_policy"]["keep_user_message_tokens"], 6_000);
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["compaction_threshold"], 55_808);
     }
@@ -2865,6 +2869,8 @@
                     content: "SUMMARY_CONTENT".to_string(),
                     active_state: None,
                     retained_from: 2,
+                    retained_user_messages: Vec::new(),
+                    recovery_archive: None,
                 },
             ))
             .expect("append summary");

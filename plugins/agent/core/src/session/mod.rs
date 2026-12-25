@@ -17,8 +17,7 @@ use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
 use crate::context::{
     assemble_context, estimate_context_tokens, estimate_request_tokens, estimate_tool_specs_tokens,
-    summary_system_message, ContextPolicy,
-    ContextState, ContextUsage, RestoredContext, summary_contains_tool_markup,
+    ContextPolicy, ContextState, ContextUsage, RestoredContext, summary_contains_tool_markup,
     ACTIVE_STATE_PREFIX, SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
 };
 use crate::preview::{effective_threshold, should_replace, structured_excerpt};
@@ -46,6 +45,8 @@ use crate::tool_loading::HostToolLoading;
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// 同一批并发安全工具调用同时在飞的上限。
 const MAX_PARALLEL_TOOL_CALLS: usize = 10;
+/// 原生延迟工具协议下附加在稳定系统前缀之后的固定说明。
+pub(super) const NATIVE_DEFERRED_TOOLS_NOTICE: &str = "宿主工具使用原生延迟加载：tools_search 命中工具会按当前协议加载（tool_reference 或 tool_search_output），下一步可直接调用这些工具；不要对已加载工具再次搜索或 describe。超过引用上限或需要兜底时使用 tools_call。";
 /// 压缩触发前先修剪超大工具结果时插入的中间标记。
 const TOOL_RESULT_PRUNE_MARKER: &str = "\n\n[... tool result middle pruned ...]\n\n";
 
@@ -54,6 +55,7 @@ mod context;
 mod handle;
 mod maintenance;
 mod persist;
+mod recovery;
 mod run;
 mod summary;
 mod tools;
@@ -62,6 +64,7 @@ use context::*;
 use handle::*;
 use maintenance::*;
 use persist::*;
+use recovery::*;
 use run::*;
 use summary::*;
 use tools::*;

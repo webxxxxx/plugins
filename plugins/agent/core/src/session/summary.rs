@@ -1,36 +1,124 @@
 use super::*;
 
 impl SessionInner {
+    /// 验证摘要候选：先按计划页脚/保留快照试算；若加上页脚会导致压缩不满足缩小/最小回收，
+    /// 再退回“无页脚”试算，保证可选的回查页脚不会阻塞必要的压缩。
     pub(super) fn validate_summary_candidate(
         &self,
         summary_text: &str,
         active_state: &str,
         messages: &[Message],
+        retained_from: usize,
         keep_start: usize,
+        previous_retained_user_messages: &[String],
+        planned_recovery_archive: Option<&str>,
         policy: ContextPolicy,
         tool_specs: &[ToolSpec],
         tokens_before: u64,
         trigger: CompactionTrigger,
-    ) -> (u64, Option<&'static str>) {
-        let mut after_context = self.context_messages();
-        after_context.extend(assemble_context(
+    ) -> (u64, Option<&'static str>, Vec<String>, Option<String>) {
+        let with_archive = planned_recovery_archive.map(str::to_string);
+        let result = self.evaluate_summary_candidate(
+            summary_text,
+            active_state,
+            messages,
+            retained_from,
+            keep_start,
+            previous_retained_user_messages,
+            planned_recovery_archive,
+            policy,
+            tool_specs,
+            tokens_before,
+            trigger,
+        );
+        if result.1.is_some() && with_archive.is_some() {
+            let without_archive = self.evaluate_summary_candidate(
+                summary_text,
+                active_state,
+                messages,
+                retained_from,
+                keep_start,
+                previous_retained_user_messages,
+                None,
+                policy,
+                tool_specs,
+                tokens_before,
+                trigger,
+            );
+            if without_archive.1.is_none() {
+                return (
+                    without_archive.0,
+                    None,
+                    without_archive.2,
+                    None,
+                );
+            }
+        }
+        (result.0, result.1, result.2, with_archive)
+    }
+
+    fn evaluate_summary_candidate(
+        &self,
+        summary_text: &str,
+        active_state: &str,
+        messages: &[Message],
+        retained_from: usize,
+        keep_start: usize,
+        previous_retained_user_messages: &[String],
+        planned_recovery_archive: Option<&str>,
+        policy: ContextPolicy,
+        tool_specs: &[ToolSpec],
+        tokens_before: u64,
+        trigger: CompactionTrigger,
+    ) -> (u64, Option<&'static str>, Vec<String>) {
+        let old_start = retained_from.min(messages.len());
+        let keep_start = keep_start.min(messages.len()).max(old_start);
+        let old_messages = &messages[old_start..keep_start];
+        let planned_footer = self.recovery_footer(planned_recovery_archive);
+        let mut base_after = self.context_prefix_messages();
+        base_after.extend(assemble_context(
             Some(summary_text),
+            planned_footer.as_deref(),
             Some(active_state),
+            &[],
+            &messages[keep_start..],
+        ));
+        let base_tokens =
+            self.anchored_context_tokens(estimate_request_tokens(&base_after, tool_specs));
+        let required_reclaim = if trigger == CompactionTrigger::Overflow {
+            1
+        } else {
+            policy.min_reclaim_tokens.max(1)
+        };
+        let max_after = tokens_before.saturating_sub(required_reclaim);
+        let available = max_after.saturating_sub(base_tokens);
+        let retained_budget = available.min(policy.keep_user_message_budget());
+        let retained_user_messages = select_retained_user_messages(
+            previous_retained_user_messages,
+            old_messages,
+            retained_budget,
+            &self.deps.redactor,
+        );
+        let tokens_after = self.estimate_compaction_after_tokens(
+            summary_text,
+            active_state,
+            planned_footer.as_deref(),
+            &retained_user_messages,
             messages,
             keep_start,
-        ));
-        let tokens_after = self
-            .anchored_context_tokens(estimate_request_tokens(&after_context, tool_specs));
+            tool_specs,
+        );
         let reclaimed = tokens_before.saturating_sub(tokens_after);
-        if tokens_after >= tokens_before {
-            (tokens_after, Some("摘要未缩小上下文"))
+        let failure = if tokens_after >= tokens_before {
+            Some("摘要未缩小上下文")
         } else if trigger != CompactionTrigger::Overflow
             && reclaimed < policy.min_reclaim_tokens
         {
-            (tokens_after, Some("摘要回收量不足"))
+            Some("摘要回收量不足")
         } else {
-            (tokens_after, None)
-        }
+            None
+        };
+        (tokens_after, failure, retained_user_messages)
     }
 
 
@@ -38,6 +126,8 @@ impl SessionInner {
         &self,
         summary: Option<&str>,
         active_state: Option<&str>,
+        footer: Option<&str>,
+        retained_user_messages: &[String],
         old_messages: &[Message],
         retry_note: Option<&'static str>,
         trigger: CompactionTrigger,
@@ -50,8 +140,14 @@ impl SessionInner {
             None => SUMMARY_INSTRUCTION.to_string(),
         };
         if budget_divisor == 1 && trigger != CompactionTrigger::Overflow {
-            let mut exact = self.context_messages();
-            exact.extend(assemble_context(summary, active_state, old_messages, 0));
+            let mut exact = self.context_prefix_messages();
+            exact.extend(assemble_context(
+                summary,
+                footer,
+                active_state,
+                retained_user_messages,
+                old_messages,
+            ));
             exact.push(Message::user(instruction.clone()));
             let safe_limit = policy
                 .context_window
@@ -61,12 +157,13 @@ impl SessionInner {
             }
         }
         let bounded_old = bounded_summary_messages(old_messages, policy, budget_divisor);
-        let mut bounded = self.context_messages();
+        let mut bounded = self.context_prefix_messages();
         bounded.extend(assemble_context(
             summary,
+            footer,
             active_state,
+            retained_user_messages,
             &bounded_old,
-            0,
         ));
         bounded.push(Message::user(instruction));
         bounded

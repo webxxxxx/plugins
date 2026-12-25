@@ -166,14 +166,21 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
         assert!(instruction.content.starts_with(SUMMARY_REQUEST_PREFIX));
         assert_eq!(requests[1].tools, requests[0].tools);
         assert_eq!(requests[1].tool_choice, requests[0].tool_choice);
-        assert_eq!(requests[2].messages.len(), 3);
+        assert_eq!(requests[2].messages.len(), 5);
         assert_eq!(requests[2].messages[0].role, Role::System);
         assert!(requests[2].messages[0].content.contains("SUMMARY_OF_OLD"));
         assert_eq!(requests[2].messages[1].role, Role::System);
         assert!(requests[2].messages[1]
             .content
             .starts_with("[压缩后活跃状态]"));
-        assert_eq!(requests[2].messages[2], Message::user("u2"));
+        assert_eq!(requests[2].messages[2].role, Role::System);
+        assert!(requests[2].messages[2]
+            .content
+            .starts_with("[压缩前用户消息原文]"));
+        assert_eq!(requests[2].messages[3].role, Role::User);
+        assert!(requests[2].messages[3].content.starts_with("u1 "));
+        assert!(requests[2].messages[3].content.contains("已按预算截断"));
+        assert_eq!(requests[2].messages[4], Message::user("u2"));
     }
 
     let loaded = store
@@ -249,15 +256,20 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
     {
         let requests = resume_provider.requests.lock().expect("requests lock");
         assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].messages.len(), 5);
+        assert_eq!(requests[0].messages.len(), 7);
         assert_eq!(requests[0].messages[0].role, Role::System);
         assert!(requests[0].messages[0].content.contains("SUMMARY_OF_OLD"));
         assert_eq!(requests[0].messages[1].role, Role::System);
         assert!(requests[0].messages[1]
             .content
             .starts_with("[压缩后活跃状态]"));
+        assert!(requests[0].messages[2]
+            .content
+            .starts_with("[压缩前用户消息原文]"));
+        assert_eq!(requests[0].messages[3].role, Role::User);
+        assert!(requests[0].messages[3].content.starts_with("u1 "));
         assert_eq!(
-            requests[0].messages[2..],
+            requests[0].messages[4..],
             [
                 Message::user("u2"),
                 Message::assistant("assistant-reply"),
@@ -392,7 +404,7 @@ async fn compaction_honors_keep_recent_token_budget() {
     assert!(requests[1].messages.iter().any(|message| {
         message.role == Role::User && message.content.starts_with("u1 ")
     }));
-    assert_eq!(requests[2].messages.len(), 6);
+    assert_eq!(requests[2].messages.len(), 8);
     assert!(requests[2].messages[0]
         .content
         .starts_with("[会话笔记]"));
@@ -403,11 +415,16 @@ async fn compaction_honors_keep_recent_token_budget() {
     assert!(requests[2].messages[3]
         .content
         .starts_with("[压缩后活跃状态]"));
+    assert!(requests[2].messages[4]
+        .content
+        .starts_with("[压缩前用户消息原文]"));
+    assert_eq!(requests[2].messages[5].role, Role::User);
+    assert!(requests[2].messages[5].content.starts_with("u1 "));
     assert_eq!(
-        requests[2].messages[4],
+        requests[2].messages[6],
         Message::assistant("assistant-reply")
     );
-    assert_eq!(requests[2].messages[5], Message::user("u2"));
+    assert_eq!(requests[2].messages[7], Message::user("u2"));
     session.close();
 }
 
@@ -545,7 +562,7 @@ async fn compaction_does_not_orphan_tool_results() {
     assert!(requests[1].messages[3]
         .content
         .starts_with(SUMMARY_REQUEST_PREFIX));
-    assert_eq!(requests[2].messages.len(), 6);
+    assert_eq!(requests[2].messages.len(), 8);
     assert_eq!(requests[2].messages[0].role, Role::System);
     assert!(requests[2].messages[0].content.starts_with("[会话笔记]"));
     assert!(requests[2].messages[1]
@@ -555,10 +572,15 @@ async fn compaction_does_not_orphan_tool_results() {
     assert!(requests[2].messages[3]
         .content
         .starts_with("[压缩后活跃状态]"));
-    assert_eq!(requests[2].messages[4].role, Role::Assistant);
-    assert_eq!(requests[2].messages[4].tool_calls[0].name, "echo");
-    assert_eq!(requests[2].messages[5].role, Role::Tool);
-    assert_eq!(requests[2].messages[5].content, "tool-output");
+    assert!(requests[2].messages[4]
+        .content
+        .starts_with("[压缩前用户消息原文]"));
+    assert_eq!(requests[2].messages[5].role, Role::User);
+    assert!(requests[2].messages[5].content.starts_with("hi "));
+    assert_eq!(requests[2].messages[6].role, Role::Assistant);
+    assert_eq!(requests[2].messages[6].tool_calls[0].name, "echo");
+    assert_eq!(requests[2].messages[7].role, Role::Tool);
+    assert_eq!(requests[2].messages[7].content, "tool-output");
     session.close();
 }
 
@@ -569,6 +591,7 @@ fn context_policy_exposes_configuration() {
         .with_compaction_threshold(1_500)
         .with_keep_recent_messages(3)
         .with_keep_recent_tokens(400)
+        .with_keep_user_message_tokens(300)
         .with_output_reserve_tokens(100)
         .with_headroom_tokens(200)
         .with_min_reclaim_tokens(30)
@@ -582,6 +605,7 @@ fn context_policy_exposes_configuration() {
     assert_eq!(policy.compaction_threshold, 1_500);
     assert_eq!(policy.keep_recent_messages, 3);
     assert_eq!(policy.keep_recent_tokens, 400);
+    assert_eq!(policy.keep_user_message_tokens, 300);
     assert_eq!(policy.output_reserve_tokens, 100);
     assert_eq!(policy.headroom_tokens, 200);
     assert_eq!(policy.min_reclaim_tokens, 30);
@@ -3890,5 +3914,309 @@ async fn context_compaction_disabled_blocks_manual_compact_and_overflow_recovery
         .records
         .iter()
         .any(|record| matches!(record, SessionRecord::Error { .. })));
+    session.close();
+}
+
+#[tokio::test]
+async fn compaction_archive_footer_keeps_prompt_cache_prefix_and_records_messages() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "ARCHIVE_SUMMARY".to_string(),
+        reply_text: format!("assistant-reply {}", "x".repeat(3_000)),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(&data_dir)
+            .with_system_prompt("STATIC_PREFIX")
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let mut summaries_seen = Vec::new();
+    for prompt in [
+        format!("u1 {}", "A".repeat(4_000)),
+        "u2".to_string(),
+        "u3".to_string(),
+    ] {
+        let events: Vec<AgentEvent> = session.run(prompt).await.expect("run").collect().await;
+        for event in events {
+            if let AgentEvent::Compaction { summary, .. } = event {
+                summaries_seen.push(summary);
+            }
+        }
+    }
+    assert!(summaries_seen.len() >= 2);
+    assert!(summaries_seen
+        .iter()
+        .all(|summary| summary == "ARCHIVE_SUMMARY"));
+
+    let archive_path = data_dir
+        .join("context")
+        .join("sessions")
+        .join(session_id.to_string())
+        .join("compacted-history.md");
+    assert!(
+        archive_path.is_file(),
+        "archive should exist: {}",
+        archive_path.display()
+    );
+    let archive = std::fs::read_to_string(&archive_path).expect("read archive");
+    assert!(archive.contains("u1 AAAA"));
+    assert!(archive.contains("assistant-reply"));
+    assert!(!archive.contains("已按预算截断"));
+
+    let requests = provider.requests.lock().expect("requests lock");
+    let summary_positions: Vec<usize> = requests
+        .iter()
+        .enumerate()
+        .filter(|(_, request)| is_summary_request(request))
+        .map(|(index, _)| index)
+        .collect();
+    assert!(summary_positions.len() >= 2);
+    let last_summary_index = *summary_positions.last().expect("last summary");
+    let last_summary = &requests[last_summary_index];
+    let summary_system = last_summary
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == Role::System && message.content.starts_with("[会话压缩摘要]")
+        })
+        .expect("summary system message");
+    assert!(summary_system.content.contains("[压缩前原文回查]"));
+    assert!(
+        summary_system
+            .content
+            .contains(&archive_path.display().to_string())
+    );
+    assert!(
+        last_summary
+            .messages
+            .iter()
+            .any(|message| message.role == Role::System
+                && message.content.starts_with("[压缩前用户消息原文]")),
+        "previous retained user messages must be part of the summary request prefix"
+    );
+    let previous_main = requests[..last_summary_index]
+        .iter()
+        .rev()
+        .find(|request| !is_summary_request(request))
+        .expect("previous main request");
+    assert_eq!(
+        &last_summary.messages[..previous_main.messages.len()],
+        previous_main.messages.as_slice(),
+        "摘要请求必须逐字复用主请求前缀（含回查页脚与保留用户消息）"
+    );
+
+    let last_main = requests
+        .iter()
+        .rev()
+        .find(|request| !is_summary_request(request))
+        .expect("last main request");
+    let label_index = last_main
+        .messages
+        .iter()
+        .position(|message| {
+            message.role == Role::System
+                && message.content.starts_with("[压缩前用户消息原文]")
+        })
+        .expect("retained user label");
+    let retained: Vec<&Message> = last_main.messages[label_index + 1..]
+        .iter()
+        .take_while(|message| message.role == Role::User)
+        .collect();
+    assert!(retained.iter().any(|message| message.content.starts_with("u1 ")));
+    assert!(retained.iter().any(|message| message.content == "u2"));
+    drop(requests);
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let summary_record = loaded
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                content,
+                retained_user_messages,
+                recovery_archive,
+                ..
+            } => Some((
+                content.clone(),
+                retained_user_messages.clone(),
+                recovery_archive.clone(),
+            )),
+            _ => None,
+        })
+        .expect("summary record");
+    assert_eq!(summary_record.0, "ARCHIVE_SUMMARY");
+    assert!(!summary_record.0.contains("[压缩前原文回查]"));
+    assert!(!summary_record.1.is_empty());
+    assert_eq!(
+        summary_record.2.as_deref(),
+        Some("compacted-history.md")
+    );
+    session.close();
+}
+
+#[tokio::test]
+async fn compaction_archive_write_failure_omits_footer_and_still_compacts() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "FAILED_ARCHIVE_SUMMARY".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(&data_dir)
+            .with_system_prompt("STATIC_PREFIX")
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let archive_path = data_dir
+        .join("context")
+        .join("sessions")
+        .join(session.id().to_string())
+        .join("compacted-history.md");
+    std::fs::create_dir_all(&archive_path).expect("block archive path with directory");
+    let _: Vec<AgentEvent> = session
+        .run(format!("u1 {}", "A".repeat(2_000)))
+        .await
+        .expect("first turn")
+        .collect()
+        .await;
+    let second: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second turn")
+        .collect()
+        .await;
+    assert!(second
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let requests = provider.requests.lock().expect("requests lock");
+    assert!(requests.iter().all(|request| request
+        .messages
+        .iter()
+        .all(|message| !message.content.contains("[压缩前原文回查]"))));
+    assert!(archive_path.is_dir());
+    session.close();
+}
+
+#[tokio::test]
+async fn clear_context_drops_retained_user_messages_and_recovery_footer() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "CLEAR_SUMMARY".to_string(),
+        reply_text: format!("assistant-reply {}", "x".repeat(3_000)),
+        normal_usage: Usage::new(2, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(&data_dir)
+            .with_system_prompt("STATIC_PREFIX")
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    for prompt in [format!("u1 {}", "A".repeat(4_000)), "u2".to_string()] {
+        let _: Vec<AgentEvent> = session.run(prompt).await.expect("run").collect().await;
+    }
+    let _: Vec<AgentEvent> = session
+        .run("/clear")
+        .await
+        .expect("clear")
+        .collect()
+        .await;
+    let _: Vec<AgentEvent> = session
+        .run("u3")
+        .await
+        .expect("run after clear")
+        .collect()
+        .await;
+    let requests = provider.requests.lock().expect("requests lock");
+    let last = requests.last().expect("last request");
+    assert!(last
+        .messages
+        .iter()
+        .any(|message| message.role == Role::User && message.content == "u3"));
+    assert!(last.messages.iter().all(|message| {
+        !message.content.contains("CLEAR_SUMMARY")
+            && !message.content.contains("[压缩前原文回查]")
+            && !message.content.contains("[压缩前用户消息原文]")
+            && !message.content.contains("u1 ")
+            && !message.content.contains("u2")
+    }));
+    drop(requests);
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let summary_record = loaded
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            SessionRecord::Summary {
+                content,
+                retained_user_messages,
+                recovery_archive,
+                ..
+            } => Some((
+                content.clone(),
+                retained_user_messages.clone(),
+                recovery_archive.clone(),
+            )),
+            _ => None,
+        })
+        .expect("summary record");
+    assert!(summary_record.0.is_empty());
+    assert!(summary_record.1.is_empty());
+    assert!(summary_record.2.is_none());
     session.close();
 }

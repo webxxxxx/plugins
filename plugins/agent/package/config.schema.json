@@ -160,6 +160,15 @@
       "description": "压缩后最近消息的 token 上限；0 表示自动（可用窗口的 16%）。"
     },
     {
+      "key": "keep_user_message_tokens",
+      "label": "用户原文保留 token 预算",
+      "type": "integer",
+      "min": 0,
+      "max": 2000000,
+      "default": 0,
+      "description": "压缩后逐字保留原始用户消息的 token 上限；0 表示自动（最多 20000 且不超过上下文窗口的 1/4）。"
+    },
+    {
       "key": "output_reserve_tokens",
       "label": "输出预留（tokens）",
       "type": "integer",

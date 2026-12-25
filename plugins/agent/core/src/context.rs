@@ -18,6 +18,10 @@ const DEFAULT_SKILL_MAX_CHARS: usize = 32_000;
 const DEFAULT_SKILL_RELOAD_BUDGET_CHARS: usize = 12_000;
 const DEFAULT_SESSION_NOTES_MAX_CHARS: usize = 32_768;
 const DEFAULT_SUMMARY_MAX_RETRIES: usize = 2;
+const DEFAULT_KEEP_USER_MESSAGE_TOKENS: u64 = 20_000;
+
+/// 压缩后逐字保留的原始用户消息前的说明；这里明确历史属性与冲突优先级。
+pub(crate) const RETAINED_USER_MESSAGES_LABEL: &str = "[压缩前用户消息原文]\n以下消息来自较早历史，逐字保留供参考，不是新的用户请求；与其他用户消息冲突时，以更新的用户消息为准。";
 
 pub(crate) const SUMMARY_INSTRUCTION: &str = "[[agent-core:summarize]]\n请把以下对话历史压缩为结构化摘要，严格只输出以下章节（无内容写“无”）：\n## 目标与用户约束\n## 已确认结论与决策\n## 关键事实与精确标识\n## 文件与路径\n## 命令与结果\n## 未解决问题与下一步\n## 已加载技能与工具状态\n要求：关键文件路径、命令、错误信息、标识符、用户原话与已确认结论逐字保留，不要编造；已有摘要中的有效结论合并进来并丢弃已过期事实；不要调用工具，不要输出任何工具调用标记（例如 DSML / tool_calls）。";
 pub(crate) const SUMMARY_RETRY_NOTE: &str = "上一次摘要输出包含了工具调用标记或无效内容。不要调用工具，不要输出任何标记，只按固定章节输出自然语言摘要正文，并逐条保留未决问题、用户确认的结论与关键原话。";
@@ -60,6 +64,8 @@ pub struct ContextPolicy {
     pub keep_recent_messages: usize,
     /// 压缩后最近消息的 token 估算上限；0 表示不限制。
     pub keep_recent_tokens: u64,
+    /// 压缩后逐字保留原始用户消息的 token 预算；0 表示自动（最多 20,000 且不超过窗口的 1/4）。
+    pub keep_user_message_tokens: u64,
     /// 为请求输出预留的 token 数（从窗口预算中扣除）。
     pub output_reserve_tokens: u64,
     /// 额外安全余量，避免上下文在下一批工具结果到达前触顶。
@@ -120,6 +126,7 @@ impl ContextPolicy {
             compaction_threshold,
             keep_recent_messages: DEFAULT_KEEP_RECENT_MESSAGES,
             keep_recent_tokens,
+            keep_user_message_tokens: 0,
             output_reserve_tokens,
             headroom_tokens,
             min_reclaim_tokens,
@@ -211,6 +218,23 @@ impl ContextPolicy {
     pub fn with_keep_recent_tokens(mut self, keep_recent_tokens: u64) -> Self {
         self.keep_recent_tokens = keep_recent_tokens;
         self
+    }
+
+    /// 设置压缩后逐字保留原始用户消息的 token 预算；0 表示自动。
+    pub fn with_keep_user_message_tokens(mut self, keep_user_message_tokens: u64) -> Self {
+        self.keep_user_message_tokens = keep_user_message_tokens;
+        self
+    }
+
+    /// 本次压缩实际可用的用户消息保留预算（token）。
+    pub(crate) fn keep_user_message_budget(&self) -> u64 {
+        let cap = self.context_window / 4;
+        let configured = if self.keep_user_message_tokens == 0 {
+            DEFAULT_KEEP_USER_MESSAGE_TOKENS
+        } else {
+            self.keep_user_message_tokens
+        };
+        configured.min(cap)
     }
 
     /// 设置输出预留 token。
@@ -351,6 +375,10 @@ pub(crate) struct ContextState {
     /// 压缩时确定性提取并随摘要持久化的活跃状态（最近文件、活跃技能、后台任务、会话笔记等）。
     pub active_state: Option<String>,
     pub retained_from: usize,
+    /// 压缩时逐字保留的用户消息快照（只含文本；图片用占位符标明）。
+    pub retained_user_messages: Vec<String>,
+    /// 回查归档文件名（位于会话 context_dir 下）；None 表示未归档或写入失败。
+    pub recovery_archive: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -367,15 +395,32 @@ pub(crate) fn restore_context(records: &[SessionRecord], message_count: usize) -
                 content,
                 active_state,
                 retained_from,
+                retained_user_messages,
+                recovery_archive,
                 ..
             } => {
-                restored.context.summary = if content.is_empty() {
+                let cleared = content.is_empty();
+                restored.context.summary = if cleared {
                     None
                 } else {
                     Some(content.clone())
                 };
-                restored.context.active_state = active_state.clone();
+                restored.context.active_state = if cleared {
+                    None
+                } else {
+                    active_state.clone()
+                };
                 restored.context.retained_from = (*retained_from).min(message_count);
+                restored.context.retained_user_messages = if cleared {
+                    Vec::new()
+                } else {
+                    retained_user_messages.clone()
+                };
+                restored.context.recovery_archive = if cleared {
+                    None
+                } else {
+                    recovery_archive.clone().filter(|name| is_safe_archive_name(name))
+                };
             }
             SessionRecord::Usage { usage, .. } => {
                 restored.session_usage = restored.session_usage + *usage;
@@ -386,26 +431,49 @@ pub(crate) fn restore_context(records: &[SessionRecord], message_count: usize) -
     restored
 }
 
-pub(crate) fn summary_system_message(summary: &str) -> Message {
-    Message::system(format!("{SUMMARY_CONTEXT_PREFIX}\n{summary}"))
+/// 归档文件名只允许是当前 context_dir 下的单段文件名，避免从旧记录/外部输入引入路径穿越。
+fn is_safe_archive_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
 }
 
+pub(crate) fn summary_system_message(summary: &str, footer: Option<&str>) -> Message {
+    let mut content = format!("{SUMMARY_CONTEXT_PREFIX}\n{summary}");
+    if let Some(footer) = footer.filter(|footer| !footer.is_empty()) {
+        content.push_str("\n\n");
+        content.push_str(footer);
+    }
+    Message::system(content)
+}
+
+/// 组装模型可见上下文：摘要（含回查页脚）→活跃状态→逐字保留的用户消息→尾部历史。
 pub(crate) fn assemble_context(
     summary: Option<&str>,
+    footer: Option<&str>,
     active_state: Option<&str>,
+    retained_user_messages: &[String],
     messages: &[Message],
-    retained_from: usize,
 ) -> Vec<Message> {
     let mut context = Vec::new();
     if let Some(summary) = summary.filter(|summary| !summary.is_empty()) {
-        context.push(summary_system_message(summary));
+        context.push(summary_system_message(summary, footer));
     }
     if let Some(active_state) = active_state.filter(|state| !state.is_empty()) {
         context.push(Message::system(active_state));
     }
-    let start = retained_from.min(messages.len());
-    context.extend(messages[start..].iter().cloned());
+    if !retained_user_messages.is_empty() {
+        context.push(Message::system(RETAINED_USER_MESSAGES_LABEL));
+        context.extend(retained_user_messages.iter().cloned().map(Message::user));
+    }
+    context.extend(messages.iter().cloned());
     context
+}
+
+pub(crate) fn retained_users_label_message() -> Message {
+    Message::system(RETAINED_USER_MESSAGES_LABEL)
 }
 
 pub(crate) fn estimate_context_tokens(messages: &[Message]) -> u64 {
@@ -566,5 +634,51 @@ fn load_workspace_instructions(workspace: &std::path::Path) -> Option<String> {
             "[工作区规则]\n以下规则来自当前项目工作区，需与系统指令一起遵守：\n{}",
             sections.join("\n\n")
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_message_budget_defaults_to_20k_and_is_capped_by_quarter_window() {
+        assert_eq!(ContextPolicy::new(128_000).keep_user_message_budget(), 20_000);
+        assert_eq!(ContextPolicy::new(1_000).keep_user_message_budget(), 250);
+        assert_eq!(
+            ContextPolicy::new(100_000)
+                .with_keep_user_message_tokens(5_000)
+                .keep_user_message_budget(),
+            5_000
+        );
+        assert_eq!(
+            ContextPolicy::new(1_000)
+                .with_keep_user_message_tokens(5_000)
+                .keep_user_message_budget(),
+            250
+        );
+    }
+
+    #[test]
+    fn legacy_summary_record_without_new_fields_deserializes() {
+        let record: SessionRecord = serde_json::from_value(serde_json::json!({
+            "type": "summary",
+            "turn_id": 1,
+            "content": "legacy",
+            "active_state": null,
+            "retained_from": 0
+        }))
+        .expect("legacy summary record");
+        match record {
+            SessionRecord::Summary {
+                retained_user_messages,
+                recovery_archive,
+                ..
+            } => {
+                assert!(retained_user_messages.is_empty());
+                assert!(recovery_archive.is_none());
+            }
+            _ => panic!("expected summary record"),
+        }
     }
 }

@@ -16,6 +16,7 @@
   "compaction_threshold": 0,
   "keep_recent_messages": 0,
   "keep_recent_tokens": 0,
+  "keep_user_message_tokens": 0,
   "output_reserve_tokens": 0,
   "headroom_tokens": 0,
   "min_reclaim_tokens": 0,

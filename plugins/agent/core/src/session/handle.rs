@@ -193,7 +193,7 @@ impl Session {
     /// 只估算，不复制整份历史：state/status 每次刷新都会调用这里。
     pub async fn context_usage(&self) -> ContextUsage {
         let history = self.inner.history.lock().await;
-        let (summary, active_state, retained_from) = {
+        let (summary, active_state, retained_from, retained_user_messages, recovery_archive) = {
             let state = self
                 .inner
                 .context
@@ -203,28 +203,25 @@ impl Session {
                 state.summary.clone(),
                 state.active_state.clone(),
                 state.retained_from,
+                state.retained_user_messages.clone(),
+                state.recovery_archive.clone(),
             )
         };
-        let mut context = self.inner.context_messages();
-        let native_deferred = self.inner.native_deferred_tools();
-        if native_deferred {
-            context.push(Message::system(
-                "宿主工具使用原生延迟加载：tools_search 命中工具会按当前协议加载（tool_reference 或 tool_search_output），下一步可直接调用这些工具；不要对已加载工具再次搜索或 describe。超过引用上限或需要兜底时使用 tools_call。",
-            ));
-        }
-        let mut estimate = estimate_context_tokens(&context);
-        if let Some(summary) = summary.filter(|summary| !summary.is_empty()) {
-            estimate = estimate.saturating_add(estimate_context_tokens(
-                &[summary_system_message(&summary)],
-            ));
-        }
-        if let Some(active_state) = active_state.filter(|state| !state.is_empty()) {
-            estimate = estimate.saturating_add(estimate_context_tokens(
-                &[Message::system(active_state)],
-            ));
-        }
+        let footer = self
+            .inner
+            .recovery_footer(recovery_archive.as_deref());
+        let mut estimate =
+            estimate_context_tokens(&self.inner.context_prefix_messages());
+        estimate = estimate.saturating_add(estimate_context_tokens(&assemble_context(
+            summary.as_deref(),
+            footer.as_deref(),
+            active_state.as_deref(),
+            &retained_user_messages,
+            &[],
+        )));
         let start = retained_from.min(history.len());
         estimate = estimate.saturating_add(estimate_context_tokens(&history[start..]));
+        let native_deferred = self.inner.native_deferred_tools();
         if native_deferred
             && history
                 .iter()

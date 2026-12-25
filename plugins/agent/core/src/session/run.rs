@@ -371,31 +371,39 @@ impl SessionInner {
         context
     }
 
+    /// 主请求与摘要请求共用的稳定前缀（基础系统消息 + 需在摘要前发送的固定说明）。
+    pub(super) fn context_prefix_messages(&self) -> Vec<Message> {
+        let mut context = self.context_messages();
+        if self.native_deferred_tools() {
+            context.push(Message::system(NATIVE_DEFERRED_TOOLS_NOTICE));
+        }
+        context
+    }
 
     pub(super) async fn model_context(&self) -> Vec<Message> {
         let history = {
             let history = self.history.lock().await;
             history.clone()
         };
-        let (summary, active_state, retained_from) = {
+        let (summary, active_state, retained_from, retained_user_messages, recovery_archive) = {
             let state = self.context.lock().expect("context lock poisoned");
             (
                 state.summary.clone(),
                 state.active_state.clone(),
                 state.retained_from,
+                state.retained_user_messages.clone(),
+                state.recovery_archive.clone(),
             )
         };
-        let mut context = self.context_messages();
-        if self.native_deferred_tools() {
-            context.push(Message::system(
-                "宿主工具使用原生延迟加载：tools_search 命中工具会按当前协议加载（tool_reference 或 tool_search_output），下一步可直接调用这些工具；不要对已加载工具再次搜索或 describe。超过引用上限或需要兜底时使用 tools_call。",
-            ));
-        }
+        let footer = self.recovery_footer(recovery_archive.as_deref());
+        let mut context = self.context_prefix_messages();
+        let start = retained_from.min(history.len());
         context.extend(assemble_context(
             summary.as_deref(),
+            footer.as_deref(),
             active_state.as_deref(),
-            &history,
-            retained_from,
+            &retained_user_messages,
+            &history[start..],
         ));
         if self.native_deferred_tools() {
             let mut references = Vec::new();

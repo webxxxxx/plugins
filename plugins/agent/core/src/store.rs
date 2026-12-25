@@ -113,6 +113,12 @@ pub enum SessionRecord {
         /// 压缩时保留的最近消息在全文消息序列中的起始下标。
         #[serde(default)]
         retained_from: usize,
+        /// 压缩时逐字保留的用户消息快照（只含文本；图片以占位符表示）。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        retained_user_messages: Vec<String>,
+        /// 回查归档文件名（位于会话 context_dir 下）；None 表示未归档或写入失败。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recovery_archive: Option<String>,
     },
     /// 一次模型用量记录。
     Usage { turn_id: TurnId, usage: Usage },
