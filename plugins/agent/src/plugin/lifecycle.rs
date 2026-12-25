@@ -9,7 +9,6 @@ impl AgentPlugin {
         redactor.redact_value(value);
     }
 
-
     pub fn new(
         config: Config,
         data_dir: &Path,
@@ -23,7 +22,6 @@ impl AgentPlugin {
             false,
         )
     }
-
 
     pub fn new_with_peer(
         config: Config,
@@ -46,7 +44,6 @@ impl AgentPlugin {
         ));
         Self::new_with_host_client(config, data_dir, skills_root, host_client, true)
     }
-
 
     pub(super) fn new_with_host_client(
         config: Config,
@@ -137,6 +134,7 @@ impl AgentPlugin {
         } else {
             None
         };
+        let mcp_provider = StdMutex::new(None);
         let core = build_core(
             initial_config.as_ref().unwrap_or(&config),
             data_dir,
@@ -149,6 +147,7 @@ impl AgentPlugin {
                 jobs: Arc::clone(&jobs),
                 runtime: &runtime,
                 mcp: &mcp,
+                mcp_provider: &mcp_provider,
                 workspace: &workspace,
                 projects: &projects,
                 host_client: Arc::clone(&host_client),
@@ -174,6 +173,7 @@ impl AgentPlugin {
             presets: StdMutex::new(preset_state),
             providers,
             mcp: StdMutex::new(mcp),
+            mcp_provider,
             session_index,
             jobs,
             runtime,
@@ -188,5 +188,4 @@ impl AgentPlugin {
             tool_metrics: Arc::new(StdMutex::new(ToolCallMetrics::default())),
         })
     }
-
 }

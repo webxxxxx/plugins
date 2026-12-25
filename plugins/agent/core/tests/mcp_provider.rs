@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use agent_core::{
     AgentEvent, CancelToken, Core, CoreConfig, FinishReason, JobManager, McpProvider,
-    McpServerBinding, Message, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream,
-    PluginError, SessionAccess, SessionId, SessionOptions, SvcdPluginClient, Tool, ToolCatalog,
-    ToolContext, ToolError, ToolOutput, ToolPermission, ToolProvider, ToolSource, ToolSourceStatus,
-    ToolSpec, Usage,
+    McpServerBinding, McpServerInfo, Message, ModelError, ModelEvent, ModelProvider, ModelRequest,
+    ModelStream, PluginError, SessionAccess, SessionId, SessionOptions, SvcdPluginClient, Tool,
+    ToolCatalog, ToolContext, ToolError, ToolOutput, ToolPermission, ToolProvider, ToolSource,
+    ToolSourceStatus, ToolSpec, Usage,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -209,6 +209,65 @@ async fn prefetch_builds_filtered_project_index_through_internal_job() {
     let read_only_top = provider.top_level_tools(&workspace, true);
     let read_only_names: Vec<String> = read_only_top.iter().map(|tool| tool.spec().name).collect();
     assert_eq!(read_only_names, vec!["mcp__demo__read_echo"]);
+}
+
+#[tokio::test]
+async fn snapshot_exposes_server_metadata_raw_tools_and_states() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().to_path_buf();
+    let state = Arc::new(HostState::default());
+    let client = host_client(Arc::clone(&state));
+    let provider = McpProvider::new(
+        client,
+        Arc::new(JobManager::default()),
+        Duration::from_millis(7_000),
+        false,
+        vec![binding(&workspace, false, Duration::from_secs(300))],
+        Some(tokio::runtime::Handle::current()),
+    )
+    .with_servers(
+        vec![
+            McpServerInfo {
+                name: "demo".to_string(),
+                transport: Some(json!("http")),
+                timeout_ms: Some(1234),
+            },
+            McpServerInfo {
+                name: "unassigned".to_string(),
+                transport: Some(json!("stdio")),
+                timeout_ms: None,
+            },
+        ],
+        None,
+    );
+    assert_eq!(provider.server_error(), None);
+    let before = provider.snapshot();
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[0].state, "missing");
+    assert!(before[0].raw_tools.is_empty());
+    assert_eq!(before[1].state, "unassigned");
+
+    provider.ensure_prefetch(&workspace);
+    wait_until(&provider, &workspace, |provider| {
+        provider.entries().len() == 3
+    })
+    .await;
+    let after = provider.snapshot();
+    assert_eq!(after[0].name, "demo");
+    assert_eq!(after[0].transport, Some(json!("http")));
+    assert_eq!(after[0].timeout_ms, Some(1234));
+    assert_eq!(after[0].state, "ready");
+    assert_eq!(provider.entries().len(), 3);
+    assert_eq!(after[0].raw_tools.len(), 4);
+    assert!(after[0].raw_tools.iter().any(|tool| tool.name == "blocked"));
+    assert_eq!(after[1].state, "unassigned");
+    assert!(!state.calls.lock().expect("calls lock").iter().any(
+        |(service, capability, arguments)| {
+            service == "svcd"
+                && capability == "job_start"
+                && arguments["arguments"]["server"] == "unassigned"
+        }
+    ));
 }
 
 #[tokio::test]

@@ -6,8 +6,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
-    HostJobBackend, HostProvider, HostToolCatalog, HostToolLoading, ImageInput, ToolCatalog,
-    ToolCatalogEntry, ToolProvider,
+    HostJobBackend, HostProvider, HostToolCatalog, HostToolLoading, ImageInput, McpProvider,
+    ToolCatalog, ToolCatalogEntry, ToolProvider,
     JobManager, JsonlSessionStore, Message, ModelEvent, ModelProvider, ModelRequest,
     ModelSelection, OpenAiProvider, OpenAiProviderConfig, Role, Run, host_tool_allowed,
     readable_host_tool_name, Redactor,
@@ -457,6 +457,8 @@ struct CoreBuildContext<'a> {
     jobs: Arc<JobManager>,
     runtime: &'a Runtime,
     mcp: &'a McpState,
+    /// 核心构建写入的 MCP 来源，供插件能力读取快照。
+    mcp_provider: &'a StdMutex<Option<Arc<McpProvider>>>,
     workspace: &'a Path,
     /// 已登记项目；用于 MCP 允许工作区与宿主工具项目过滤。
     projects: &'a [Project],
@@ -502,6 +504,8 @@ pub struct AgentPlugin {
     presets: StdMutex<PresetState>,
     providers: Arc<ProviderRegistry>,
     mcp: StdMutex<McpState>,
+    /// 最近一次构建核心时的 MCP 来源；供 mcp_list / mcp_diagnostics 非阻塞读取。
+    mcp_provider: StdMutex<Option<Arc<McpProvider>>>,
     session_index: StdMutex<HashMap<String, SessionIndexEntry>>,
     jobs: Arc<JobManager>,
     runtime: Runtime,

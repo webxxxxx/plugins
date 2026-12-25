@@ -30,14 +30,12 @@ impl AgentPlugin {
         active_preset_from(&state)
     }
 
-
     pub(super) fn effective_model(&self) -> String {
         self.providers
             .resolve(None)
             .map(|profile| profile.default_model)
             .unwrap_or_default()
     }
-
 
     pub(super) fn effective_base_url(&self) -> String {
         self.providers
@@ -60,10 +58,11 @@ impl AgentPlugin {
 
     pub(super) fn apply_model_selection(&self, session: &Session, selection: ModelSelection) {
         let profile = self.providers.resolve(selection.provider.as_deref()).ok();
-        let model = selection
-            .model
-            .clone()
-            .or_else(|| profile.as_ref().map(|profile| profile.default_model.clone()));
+        let model = selection.model.clone().or_else(|| {
+            profile
+                .as_ref()
+                .map(|profile| profile.default_model.clone())
+        });
         let context_window = self
             .providers
             .model_context_window(selection.provider.as_deref(), model.as_deref())
@@ -96,19 +95,23 @@ impl AgentPlugin {
     }
 
     /// 校验会话选择的推理档位是否属于当前模型可用档位；未知模型/未加载目录时不拦。
-    pub(super) fn validate_reasoning_effort(&self, selection: &ModelSelection) -> Result<(), String> {
+    pub(super) fn validate_reasoning_effort(
+        &self,
+        selection: &ModelSelection,
+    ) -> Result<(), String> {
         let Some(effort) = selection.reasoning_effort.as_deref() else {
             return Ok(());
         };
         let profile = self.providers.resolve(selection.provider.as_deref()).ok();
-        let model = selection
-            .model
-            .clone()
-            .or_else(|| profile.as_ref().map(|profile| profile.default_model.clone()));
-        let Some(levels) = self.providers.model_effort_levels(
-            selection.provider.as_deref(),
-            model.as_deref(),
-        ) else {
+        let model = selection.model.clone().or_else(|| {
+            profile
+                .as_ref()
+                .map(|profile| profile.default_model.clone())
+        });
+        let Some(levels) = self
+            .providers
+            .model_effort_levels(selection.provider.as_deref(), model.as_deref())
+        else {
             return Ok(());
         };
         if levels.iter().any(|level| level == effort) {
@@ -134,7 +137,11 @@ impl AgentPlugin {
         let model = selection
             .model
             .clone()
-            .or_else(|| profile.as_ref().map(|profile| profile.default_model.clone()))
+            .or_else(|| {
+                profile
+                    .as_ref()
+                    .map(|profile| profile.default_model.clone())
+            })
             .unwrap_or_default();
         let mut reasoning_effort = selection.reasoning_effort.clone();
         if let Some(effort) = reasoning_effort.as_deref() {
@@ -177,19 +184,16 @@ impl AgentPlugin {
         }
     }
 
-
     pub(super) fn effective_skills_root(&self) -> Option<PathBuf> {
         let preset = self.current_preset();
         preset_effective_skills_root(&self.skills_root, &self.data_dir, &preset)
     }
-
 
     pub(super) fn effective_auto_approve(&self) -> bool {
         self.current_preset()
             .auto_approve
             .unwrap_or(self.config.auto_approve)
     }
-
 
     pub(super) fn sync_session_policy(&self, session_id: SessionId) {
         let (policy, approved_tools) = {
@@ -212,7 +216,6 @@ impl AgentPlugin {
         self.bridge.set_remembered(session_id, &approved_tools);
     }
 
-
     pub(super) fn session_allows_outside_workspace(
         &self,
         session_id: SessionId,
@@ -230,7 +233,6 @@ impl AgentPlugin {
         };
         mode.as_deref() == Some("full_access")
     }
-
 
     pub(super) fn inherit_session_policy(
         &self,
@@ -277,7 +279,6 @@ impl AgentPlugin {
         })
     }
 
-
     pub(super) async fn open_new_session(
         &self,
         explicit_project: Option<&str>,
@@ -319,15 +320,17 @@ impl AgentPlugin {
         Ok((session, project))
     }
 
-
-    pub(super) async fn switch_to_existing_session(&self, id: SessionId) -> Result<Option<String>, String> {
+    pub(super) async fn switch_to_existing_session(
+        &self,
+        id: SessionId,
+    ) -> Result<Option<String>, String> {
         let mut state = self.state.lock().await;
         if let Some(active) = &state.active {
             if active.id == id {
                 let project = self
-                .catalog
-                .project_for_session(active.id)
-                .or_else(|| self.project_for_workspace_name(active.session.workspace()));
+                    .catalog
+                    .project_for_session(active.id)
+                    .or_else(|| self.project_for_workspace_name(active.session.workspace()));
                 drop(state);
                 self.persist_active(id);
                 if let Some(project) = &project {
@@ -389,7 +392,6 @@ impl AgentPlugin {
         Ok(project)
     }
 
-
     pub(super) async fn find_empty_session_in_project(
         &self,
         project: &str,
@@ -441,7 +443,6 @@ impl AgentPlugin {
         Ok(None)
     }
 
-
     /// 按侧栏顺序查找下一个未归档会话；`project` 为空时不限制项目。
     pub(super) async fn next_remaining_session(
         &self,
@@ -458,7 +459,11 @@ impl AgentPlugin {
                     continue;
                 }
             }
-            if item.get("archived").and_then(Value::as_bool).unwrap_or(false) {
+            if item
+                .get("archived")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
                 continue;
             }
             let Some(id) = item
@@ -524,7 +529,6 @@ impl AgentPlugin {
         Ok(session)
     }
 
-
     pub(super) async fn emit_transcript(&self, session_id: SessionId, usage: Usage) {
         let (messages, messages_total, messages_offset, user_turns_before) =
             match self.store.load_session_shared(session_id).await {
@@ -552,7 +556,6 @@ impl AgentPlugin {
             }),
         );
     }
-
 
     pub(super) fn replace_core_and_resume_active(
         &self,
@@ -600,7 +603,6 @@ impl AgentPlugin {
         })
     }
 
-
     pub(super) fn rebuild_core_for_new_sessions(&self) -> Result<(), String> {
         let preset = self.current_preset();
         let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
@@ -618,6 +620,7 @@ impl AgentPlugin {
                 jobs: Arc::clone(&self.jobs),
                 runtime: &self.runtime,
                 mcp: &mcp_state,
+                mcp_provider: &self.mcp_provider,
                 workspace: &self.workspace,
                 projects: &projects,
                 host_client: Arc::clone(&self.host_client),
@@ -647,5 +650,4 @@ impl AgentPlugin {
             Ok(())
         }
     }
-
 }

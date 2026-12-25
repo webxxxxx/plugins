@@ -1,17 +1,14 @@
-//! The package config: MCP servers and the tool-list cache TTL.
+//! 包配置：MCP server 列表与工具清单缓存 TTL。
 //!
-//! The canonical shape is the ticket's array:
+//! 规范形状是数组：
 //!
 //!   {"servers":[{"name":"gh","transport":"http","url":"..."}],"cache_ttl_s":300}
 //!
-//! The array exists because the host's config schema v2 has no dynamic-key map
-//! node, so a map cannot be rendered as a form. A legacy map keyed by server
-//! name is still read (hand-written configs exist), but the template and the
-//! form only ever write the array.
+//! 宿主的 config schema v2 没有动态键 map 节点，map 无法渲染成表单，因此对象/map
+//! 形状直接拒绝；模板、表单和解析器只接受数组。
 //!
-//! headers and env are objects at rest. The config form models them as text
-//! fields containing a JSON object, so the parser accepts either the object or
-//! that JSON string.
+//! headers 与 env 在磁盘上是对象；配置表单把它们建模为 JSON 对象字符串，解析器
+//! 同时接受对象与这种字符串。
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -205,15 +202,6 @@ pub fn parse_value(value: &Value) -> Result<Config, String> {
                         spec.name
                     ));
                 }
-            }
-        }
-        // Legacy hand-written shape. The host routes read both, and a config
-        // edited before the array became canonical should not become invalid.
-        Some(Value::Object(entries)) => {
-            for (name, entry) in entries {
-                let path = format!("servers.{name}");
-                let spec = parse_server(name, entry, &path)?;
-                servers.insert(name.clone(), spec);
             }
         }
         Some(_) => return Err("servers must be an array of objects with a name field".to_string()),
@@ -476,6 +464,17 @@ mod tests {
         assert_eq!(local.timeout_ms, DEFAULT_TIMEOUT_MS);
         assert!(
             matches!(&local.transport, TransportSpec::Stdio { args, .. } if args == &["--stdio"])
+        );
+    }
+
+    #[test]
+    fn the_legacy_map_shape_is_rejected() {
+        let error =
+            parse(r#"{"servers":{"gh":{"transport":"http","url":"https://example.com/mcp"}}}"#)
+                .expect_err("map shape");
+        assert!(
+            error.contains("servers must be an array"),
+            "unexpected error: {error}"
         );
     }
 

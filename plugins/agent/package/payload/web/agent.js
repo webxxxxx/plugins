@@ -7236,9 +7236,17 @@ function renderMcpTab(dom) {
       head.textContent = server.name;
       const meta = document.createElement('div');
       meta.className = 'agent-settings-card-meta';
+      const stateLabel =
+        {
+          loading: '工具清单读取中',
+          missing: '工具清单尚未预取',
+          failed: '工具清单读取失败',
+          stale: '工具清单缓存已过期',
+          unassigned: '工具清单未加载',
+        }[server.state] ?? '';
       meta.textContent = server.error
         ? `错误：${server.error}`
-        : `${(server.tools ?? []).length} 个工具${server.assigned ? '' : ' · 未分配'}`;
+        : `${(server.tools ?? []).length} 个工具${server.assigned ? '' : ' · 未分配'}${stateLabel ? ` · ${stateLabel}` : ''}`;
       info.append(head, meta);
       card.append(info);
       for (const tool of server.tools ?? []) {

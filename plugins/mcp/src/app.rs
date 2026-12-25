@@ -524,7 +524,7 @@ mod tests {
     #[test]
     fn a_missing_server_names_the_configured_ones() {
         let path = write_config(
-            r#"{"servers":{"gh":{"transport":"http","url":"https://example.com/mcp"}}}"#,
+            r#"{"servers":[{"name":"gh","transport":"http","url":"https://example.com/mcp"}]}"#,
         );
         let app = App::new(Some(path.clone()), None, SelfBind::empty());
         let error = app
@@ -539,7 +539,7 @@ mod tests {
     #[test]
     fn argument_errors_are_named_not_silent() {
         let path = write_config(
-            r#"{"servers":{"gh":{"transport":"http","url":"https://example.com/mcp"}}}"#,
+            r#"{"servers":[{"name":"gh","transport":"http","url":"https://example.com/mcp"}]}"#,
         );
         let app = App::new(Some(path.clone()), None, SelfBind::empty());
         let error = app
@@ -566,7 +566,7 @@ mod tests {
     #[test]
     fn the_runtime_loopback_check_runs_before_any_network_call() {
         let path = write_config(
-            r#"{"servers":{"gh":{"transport":"http","url":"http://127.0.0.1:8787/api/v1/plugins"}}}"#,
+            r#"{"servers":[{"name":"gh","transport":"http","url":"http://127.0.0.1:8787/api/v1/plugins"}]}"#,
         );
         let app = App::new(Some(path.clone()), None, SelfBind::parse("127.0.0.1:8787"));
         let error = app

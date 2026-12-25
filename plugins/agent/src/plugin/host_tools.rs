@@ -4,17 +4,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::{
-    HostToolAlternative, HostToolCatalog, McpProvider, McpServerBinding, ToolCatalogEntry,
-    HostToolProjectRule, JobManager, SvcdPluginClient, ToolPermission, host_tool_allowed,
-    readable_host_tool_name,
+    host_tool_allowed, readable_host_tool_name, HostToolAlternative, HostToolCatalog,
+    HostToolProjectRule, JobManager, McpProvider, McpServerBinding, McpServerInfo,
+    SvcdPluginClient, ToolCatalogEntry, ToolPermission,
 };
 use serde_json::{json, Value};
 use svcd_plugin::log_warn;
 use tokio::runtime::Runtime;
 
 use super::{
-    Config, HOST_RESIDENT_TOOL_LIMIT, McpServer, McpState, Preset, Project, find_project_names,
-    mcp_tool_allowed,
+    find_project_names, mcp_tool_allowed, Config, McpServer, McpState, Preset, Project,
+    HOST_RESIDENT_TOOL_LIMIT,
 };
 
 pub(super) fn mcp_allowed_workspaces(
@@ -75,11 +75,15 @@ pub(super) fn mcp_item_description<'a>(item: &'a Value, fallback: &'a str) -> &'
         .unwrap_or(fallback)
 }
 
-/// 从宿主 `mcp.servers` 读取各 server 的执行预算与工具清单 TTL。
+/// 从宿主 `mcp.servers` 读取 server 元数据、执行预算与工具清单 TTL。
 fn load_mcp_server_meta(
     runtime: &Runtime,
     client: &Arc<SvcdPluginClient>,
-) -> HashMap<String, (Option<u64>, Duration)> {
+) -> (
+    Vec<McpServerInfo>,
+    HashMap<String, (Option<u64>, Duration)>,
+    Option<String>,
+) {
     let value = match runtime.block_on(async {
         tokio::time::timeout(
             Duration::from_secs(5),
@@ -90,11 +94,19 @@ fn load_mcp_server_meta(
         Ok(Ok(value)) => decode_mcp_value(value),
         Ok(Err(error)) => {
             log_warn!("读取 MCP server 配置失败：{error}");
-            return HashMap::new();
+            return (
+                Vec::new(),
+                HashMap::new(),
+                Some(format!("读取 MCP server 列表失败：{error}")),
+            );
         }
         Err(_) => {
             log_warn!("读取 MCP server 配置超时");
-            return HashMap::new();
+            return (
+                Vec::new(),
+                HashMap::new(),
+                Some("读取 MCP server 列表超时（5 秒）".to_string()),
+            );
         }
     };
     let default_ttl = value
@@ -102,6 +114,7 @@ fn load_mcp_server_meta(
         .and_then(Value::as_u64)
         .map(Duration::from_secs)
         .unwrap_or(Duration::from_secs(300));
+    let mut servers = Vec::new();
     let mut meta = HashMap::new();
     for item in value
         .get("servers")
@@ -116,9 +129,14 @@ fn load_mcp_server_meta(
             .get("timeout_ms")
             .and_then(Value::as_u64)
             .filter(|timeout_ms| *timeout_ms > 0);
+        servers.push(McpServerInfo {
+            name: name.to_string(),
+            transport: item.get("transport").cloned(),
+            timeout_ms,
+        });
         meta.insert(name.to_string(), (timeout_ms, default_ttl));
     }
-    meta
+    (servers, meta, None)
 }
 
 /// 构建按当前项目分配的外部 MCP 工具来源；不在这里预热任何 server。
@@ -133,12 +151,7 @@ pub(super) fn build_mcp_provider(
     trust_read_only_hints: bool,
     wait_window_ms: u64,
 ) -> McpProvider {
-    let has_servers = mcp.servers.iter().any(|server| server.enabled);
-    let meta = if has_servers {
-        load_mcp_server_meta(runtime, &client)
-    } else {
-        HashMap::new()
-    };
+    let (servers, meta, server_error) = load_mcp_server_meta(runtime, &client);
     let mut bindings = Vec::new();
     for server in mcp.servers.iter().filter(|server| server.enabled) {
         let workspaces = mcp_allowed_workspaces(workspace, projects, server);
@@ -167,6 +180,7 @@ pub(super) fn build_mcp_provider(
         bindings,
         Some(runtime.handle().clone()),
     )
+    .with_servers(servers, server_error)
 }
 pub(super) fn valid_json_schema_type(name: &str) -> bool {
     matches!(
@@ -274,7 +288,10 @@ pub(super) fn normalize_host_schema(raw: &Value) -> (Value, bool) {
     (Value::Object(normalized), false)
 }
 
-pub(super) fn native_host_tool_replacement(canonical: &str, web_tools_enabled: bool) -> Option<&'static str> {
+pub(super) fn native_host_tool_replacement(
+    canonical: &str,
+    web_tools_enabled: bool,
+) -> Option<&'static str> {
     match canonical {
         "file.read" => Some("read_file"),
         "file.write" => Some("write_file"),
@@ -285,7 +302,10 @@ pub(super) fn native_host_tool_replacement(canonical: &str, web_tools_enabled: b
     }
 }
 
-pub(super) fn unique_readable_host_tool_name(canonical: &str, used: &mut HashSet<String>) -> String {
+pub(super) fn unique_readable_host_tool_name(
+    canonical: &str,
+    used: &mut HashSet<String>,
+) -> String {
     let base = readable_host_tool_name(canonical);
     let mut candidate = base.clone();
     let mut suffix = 2_u32;
@@ -347,9 +367,7 @@ pub(super) fn compose_host_tool_description(
         ""
     };
     bound_description(
-        &format!(
-            "[{plugin_display}] {purpose}。{effect}；生命周期操作已禁用{schema_note}。"
-        ),
+        &format!("[{plugin_display}] {purpose}。{effect}；生命周期操作已禁用{schema_note}。"),
         400,
     )
 }
@@ -444,17 +462,19 @@ pub(super) fn load_host_tool_catalog_with_client(
             continue;
         }
         let source_description = mcp_item_description(item, name).to_string();
-        let raw_schema = item
-            .get("inputSchema")
-            .cloned()
-            .unwrap_or(Value::Null);
+        let raw_schema = item.get("inputSchema").cloned().unwrap_or(Value::Null);
         let (input_schema, schema_degraded) = normalize_host_schema(&raw_schema);
         let permission = host_tool_permission(item);
         let plugin = item
             .get("plugin")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .unwrap_or_else(|| name.split_once('.').map(|(plugin, _)| plugin).unwrap_or(name).to_string());
+            .unwrap_or_else(|| {
+                name.split_once('.')
+                    .map(|(plugin, _)| plugin)
+                    .unwrap_or(name)
+                    .to_string()
+            });
         let plugin_display = item
             .get("pluginName")
             .and_then(Value::as_str)
@@ -561,4 +581,3 @@ pub(super) fn configured_host_catalog(
         .with_project_rules(project_rules)
         .with_known_projects(known_projects)
 }
-
