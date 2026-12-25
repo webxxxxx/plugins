@@ -82,6 +82,7 @@ async fn host_mcp_tool_uses_host_job_api_over_http() {
     let server = std::thread::spawn(move || {
         let mut requests = Vec::new();
         for body in [
+            r#"{"servers":[{"name":"demo","timeout_ms":25000}]}"#,
             r#"{"id":"host-job-1","state":"running","service":"mcp","capability":"call"}"#,
             r#"{"id":"host-job-1","state":"completed","service":"mcp","capability":"call","result":"mcp-ok"}"#,
         ] {
@@ -145,16 +146,17 @@ async fn host_mcp_tool_uses_host_job_api_over_http() {
         .expect("mcp call");
     assert_eq!(output.content, "mcp-ok");
     let requests = server.join().expect("server");
-    assert_eq!(requests.len(), 2);
-    assert!(requests[0].contains("\"name\":\"svcd.job_start\""), "{}", requests[0]);
-    assert!(requests[0].contains("\"timeout_ms\":25000"), "{}", requests[0]);
-    assert!(requests[0].contains("\"server\":\"demo\""), "{}", requests[0]);
-    assert!(requests[0].contains("\"tool\":\"echo\""), "{}", requests[0]);
-    assert!(requests[1].contains("\"name\":\"svcd.job_wait\""), "{}", requests[1]);
-    let wait_body = request_json(&requests[1]);
+    assert_eq!(requests.len(), 3);
+    assert!(requests[0].contains("\"name\":\"mcp.servers\""), "{}", requests[0]);
+    assert!(requests[1].contains("\"name\":\"svcd.job_start\""), "{}", requests[1]);
+    assert!(requests[1].contains("\"timeout_ms\":25000"), "{}", requests[1]);
+    assert!(requests[1].contains("\"server\":\"demo\""), "{}", requests[1]);
+    assert!(requests[1].contains("\"tool\":\"echo\""), "{}", requests[1]);
+    assert!(requests[2].contains("\"name\":\"svcd.job_wait\""), "{}", requests[2]);
+    let wait_body = request_json(&requests[2]);
     let wait_ms = wait_body["arguments"]["wait_ms"].as_u64().expect("wait_ms");
     assert!(wait_ms > 0 && wait_ms <= 250, "wait_ms={wait_ms}");
-    let start_body = request_json(&requests[0]);
+    let start_body = request_json(&requests[1]);
     assert_eq!(start_body["arguments"]["timeout_ms"], json!(25_000));
 }
 
@@ -166,19 +168,21 @@ async fn host_mcp_tool_backgrounds_after_wait_window_and_runs_once() {
     let recorded = Arc::clone(&calls);
     let client = Arc::new(SvcdPluginClient::new().with_budgeted_host_caller(
         move |service, capability, arguments, budget| {
-            assert_eq!(service, "svcd");
             recorded
                 .lock()
                 .expect("calls lock")
                 .push((capability.to_string(), arguments.clone(), budget));
-            match capability {
-                "job_start" => Ok(json!({
+            match (service, capability) {
+                ("mcp", "servers") => Ok(json!({
+                    "servers": [{"name": "demo", "timeout_ms": 25000}]
+                })),
+                ("svcd", "job_start") => Ok(json!({
                     "id": "job-host-1",
                     "state": "running",
                     "service": "mcp",
                     "capability": "call"
                 })),
-                "job_wait" => {
+                ("svcd", "job_wait") => {
                     let wait_ms = arguments["wait_ms"].as_u64().unwrap_or(0);
                     if wait_ms < 1_000 {
                         Ok(json!({"id": "job-host-1", "state": "running"}))
@@ -190,8 +194,8 @@ async fn host_mcp_tool_backgrounds_after_wait_window_and_runs_once() {
                         }))
                     }
                 }
-                "job_cancel" => Ok(json!({"id": "job-host-1", "state": "cancelled"})),
-                other => panic!("unexpected capability: {other}"),
+                ("svcd", "job_cancel") => Ok(json!({"id": "job-host-1", "state": "cancelled"})),
+                other => panic!("unexpected capability: {other:?}"),
             }
         },
     ));
@@ -263,15 +267,16 @@ async fn host_mcp_tool_backgrounds_after_wait_window_and_runs_once() {
 async fn host_mcp_tool_preserves_failure_class() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = std::fs::canonicalize(temp.path()).expect("workspace");
-    let client = Arc::new(SvcdPluginClient::new().with_host_caller(|_, capability, _| {
-        match capability {
-            "job_start" => Ok(json!({"id": "job-host-2", "state": "running"})),
-            "job_wait" => Ok(json!({
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(|service, capability, _| {
+        match (service, capability) {
+            ("mcp", "servers") => Ok(json!({"servers": [{"name": "demo", "timeout_ms": 30000}]})),
+            ("svcd", "job_start") => Ok(json!({"id": "job-host-2", "state": "running"})),
+            ("svcd", "job_wait") => Ok(json!({
                 "id": "job-host-2",
                 "state": "failed",
                 "failure": {"class": "timeout", "retry": "never", "detail": "upstream timed out"}
             })),
-            other => panic!("unexpected capability: {other}"),
+            other => panic!("unexpected capability: {other:?}"),
         }
     }));
     let tool = HostMcpTool::new(
@@ -305,15 +310,16 @@ async fn host_mcp_tool_omits_budget_when_server_has_no_timeout() {
     let calls = Arc::new(Mutex::new(Vec::<(String, Value, Option<u64>)>::new()));
     let recorded = Arc::clone(&calls);
     let client = Arc::new(SvcdPluginClient::new().with_budgeted_host_caller(
-        move |_, capability, arguments, budget| {
+        move |service, capability, arguments, budget| {
             recorded
                 .lock()
                 .expect("calls lock")
                 .push((capability.to_string(), arguments.clone(), budget));
-            match capability {
-                "job_start" => Ok(json!({"id": "job-host-3", "state": "running"})),
-                "job_wait" => Ok(json!({"id": "job-host-3", "state": "completed", "result": "ok"})),
-                other => panic!("unexpected capability: {other}"),
+            match (service, capability) {
+                ("mcp", "servers") => Ok(json!({"servers": [{"name": "demo"}]})),
+                ("svcd", "job_start") => Ok(json!({"id": "job-host-3", "state": "running"})),
+                ("svcd", "job_wait") => Ok(json!({"id": "job-host-3", "state": "completed", "result": "ok"})),
+                other => panic!("unexpected capability: {other:?}"),
             }
         },
     ));
@@ -347,12 +353,13 @@ async fn host_mcp_tool_bridge_failure_is_mapped() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = std::fs::canonicalize(temp.path()).expect("workspace");
     let client = Arc::new(SvcdPluginClient::new().with_budgeted_host_caller(
-        |_, capability, _, _| match capability {
-            "job_start" => Err(agent_core::PluginError::FailedWithClass {
+        |service, capability, _, _| match (service, capability) {
+            ("mcp", "servers") => Ok(json!({"servers": [{"name": "demo", "timeout_ms": 30000}]})),
+            ("svcd", "job_start") => Err(agent_core::PluginError::FailedWithClass {
                 class: "busy".to_string(),
                 message: "queue full".to_string(),
             }),
-            other => panic!("unexpected capability: {other}"),
+            other => panic!("unexpected capability: {other:?}"),
         },
     ));
     let tool = HostMcpTool::new(
@@ -382,17 +389,18 @@ async fn host_mcp_tool_cancel_requests_host_job_cancel() {
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancelled);
     let client = Arc::new(SvcdPluginClient::new().with_budgeted_host_caller(
-        move |_, capability, _, _| match capability {
-            "job_start" => Ok(json!({"id": "job-host-4", "state": "running"})),
-            "job_wait" => {
+        move |service, capability, _, _| match (service, capability) {
+            ("mcp", "servers") => Ok(json!({"servers": [{"name": "demo", "timeout_ms": 30000}]})),
+            ("svcd", "job_start") => Ok(json!({"id": "job-host-4", "state": "running"})),
+            ("svcd", "job_wait") => {
                 std::thread::sleep(Duration::from_millis(300));
                 Ok(json!({"id": "job-host-4", "state": "running"}))
             }
-            "job_cancel" => {
+            ("svcd", "job_cancel") => {
                 flag.store(true, Ordering::SeqCst);
                 Ok(json!({"id": "job-host-4", "state": "cancelled"}))
             }
-            other => panic!("unexpected capability: {other}"),
+            other => panic!("unexpected capability: {other:?}"),
         },
     ));
     let tool = HostMcpTool::new(
@@ -427,15 +435,59 @@ async fn host_mcp_tool_cancel_requests_host_job_cancel() {
 }
 
 #[tokio::test]
+async fn host_mcp_tool_uses_live_server_timeout_over_build_cache() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = std::fs::canonicalize(temp.path()).expect("workspace");
+    let start_budget = Arc::new(Mutex::new(None::<u64>));
+    let recorded = Arc::clone(&start_budget);
+    let client = Arc::new(SvcdPluginClient::new().with_budgeted_host_caller(
+        move |service, capability, arguments, budget| match (service, capability) {
+            ("mcp", "servers") => Ok(json!({
+                "servers": [{"name": "demo", "timeout_ms": 300000}]
+            })),
+            ("svcd", "job_start") => {
+                *recorded.lock().expect("budget lock") =
+                    arguments["timeout_ms"].as_u64();
+                assert_eq!(budget, Some(300000));
+                Ok(json!({"id": "job-host-6", "state": "completed", "result": "ok"}))
+            }
+            other => panic!("unexpected capability: {other:?}"),
+        },
+    ));
+    let tool = HostMcpTool::new(
+        client,
+        "demo",
+        "echo",
+        "mcp__demo__echo",
+        "MCP [demo] echo",
+        json!({"type": "object"}),
+        vec![workspace.clone()],
+        ToolPermission::ReadOnly,
+    )
+    .with_wait_window(Duration::from_millis(50))
+    .with_execution_budget_ms(Some(30_000));
+    let output = tool
+        .execute(&test_context(workspace), json!({}))
+        .await
+        .expect("mcp call");
+    assert_eq!(output.content, "ok");
+    assert_eq!(
+        *start_budget.lock().expect("budget lock"),
+        Some(300_000)
+    );
+}
+
+#[tokio::test]
 async fn host_mcp_tool_background_job_kill_cancels_host_job() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = std::fs::canonicalize(temp.path()).expect("workspace");
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancelled);
     let client = Arc::new(SvcdPluginClient::new().with_budgeted_host_caller(
-        move |_, capability, arguments, _| match capability {
-            "job_start" => Ok(json!({"id": "job-host-5", "state": "running"})),
-            "job_wait" => {
+        move |service, capability, arguments, _| match (service, capability) {
+            ("mcp", "servers") => Ok(json!({"servers": [{"name": "demo", "timeout_ms": 30000}]})),
+            ("svcd", "job_start") => Ok(json!({"id": "job-host-5", "state": "running"})),
+            ("svcd", "job_wait") => {
                 let wait_ms = arguments["wait_ms"].as_u64().unwrap_or(0);
                 if wait_ms == 50 {
                     return Ok(json!({"id": "job-host-5", "state": "running"}));
@@ -451,11 +503,11 @@ async fn host_mcp_tool_background_job_kill_cancels_host_job() {
                     Ok(json!({"id": "job-host-5", "state": "running"}))
                 }
             }
-            "job_cancel" => {
+            ("svcd", "job_cancel") => {
                 flag.store(true, Ordering::SeqCst);
                 Ok(json!({"id": "job-host-5", "state": "cancelled"}))
             }
-            other => panic!("unexpected capability: {other}"),
+            other => panic!("unexpected capability: {other:?}"),
         },
     ));
     let manager = Arc::new(JobManager::default());
