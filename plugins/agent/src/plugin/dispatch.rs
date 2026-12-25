@@ -74,11 +74,11 @@ impl Plugin for AgentPlugin {
             "extensions_list" => self.extensions_list(arguments),
             "extensions_set_enabled" => self.extensions_set_enabled(arguments),
             "extensions_refresh" => self.extensions_refresh(arguments),
-            "preferences_get" => crate::preferences::get(Some(&self.data_dir))
-                .map(|value| value.to_string()),
-            "preferences_set" => {
-                crate::preferences::set(Some(&self.data_dir), arguments).map(|value| value.to_string())
+            "preferences_get" => {
+                crate::preferences::get(Some(&self.data_dir)).map(|value| value.to_string())
             }
+            "preferences_set" => crate::preferences::set(Some(&self.data_dir), arguments)
+                .map(|value| value.to_string()),
             "session_export" => self.session_export(arguments),
             "session_rewind" => self.session_rewind(arguments),
             "file_suggest" => self.file_suggest(arguments),
@@ -88,10 +88,15 @@ impl Plugin for AgentPlugin {
             other => Err(format!("unknown tool: {other}")),
         };
         match result {
-            Ok(text) => match fit_text_for_frame(text) {
-                Ok(text) => ToolOutcome::text(text),
-                Err(error) => ToolOutcome::error(error),
-            },
+            Ok(text) => {
+                if matches!(name, "project_select" | "project_open" | "project_create") {
+                    self.ensure_prefetch_for_active_project();
+                }
+                match fit_text_for_frame(text) {
+                    Ok(text) => ToolOutcome::text(text),
+                    Err(error) => ToolOutcome::error(error),
+                }
+            }
             Err(error) => ToolOutcome::error(error),
         }
     }

@@ -23,7 +23,14 @@ impl SessionInner {
             };
         }
         let deferred_tool = self.deferred_tool(&call.name);
-        let Some(tool) = self.deps.tools.get(&call.name).or(deferred_tool) else {
+        let top_level_tool = self.top_level_tool(&call.name);
+        let Some(tool) = self
+            .deps
+            .tools
+            .get(&call.name)
+            .or(top_level_tool)
+            .or(deferred_tool)
+        else {
             let available: Vec<String> = self
                 .available_specs()
                 .into_iter()

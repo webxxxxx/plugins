@@ -1,6 +1,22 @@
 use super::*;
 
 impl AgentPlugin {
+    /// 项目打开后只针对该项目的已分配 server 触发异步预取。
+    pub(super) fn ensure_prefetch_for_active_project(&self) {
+        let Some(name) = self.read_active_project() else {
+            return;
+        };
+        let Some(path) = self.project_path_named(&name) else {
+            return;
+        };
+        let catalog = self
+            .runtime
+            .block_on(async { self.state.lock().await.core.tool_catalog() });
+        if let Some(catalog) = catalog {
+            catalog.ensure_prefetch(&path);
+        }
+    }
+
     pub(super) fn mcp_list_json(&self) -> Result<String, String> {
         let state = self.mcp.lock().expect("mcp lock poisoned").clone();
         let projects = self.project_name_list();
@@ -42,7 +58,6 @@ impl AgentPlugin {
         })
         .to_string())
     }
-
 
     pub(super) fn mcp_diagnostics(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
@@ -103,8 +118,8 @@ impl AgentPlugin {
                         let Some(tool_name) = tool.get("name").and_then(Value::as_str) else {
                             continue;
                         };
-                        let read_only = self.config.mcp_trust_read_only_hints
-                            && host_tool_is_read_only(&tool);
+                        let read_only =
+                            self.config.mcp_trust_read_only_hints && host_tool_is_read_only(&tool);
                         let allowed = match assignment {
                             Some(server) => mcp_tool_allowed(server, tool_name),
                             None => !is_reserved_mcp_tool(tool_name),
@@ -125,13 +140,13 @@ impl AgentPlugin {
                 "transport": item.get("transport"),
                 "timeout_ms": item.get("timeout_ms"),
                 "assigned": assignment.is_some(),
+                "top_level": assignment.is_some_and(|server| server.top_level),
                 "error": error,
                 "tools": tools,
             }));
         }
         Ok(json!({"ok": true, "servers": servers}).to_string())
     }
-
 
     pub(super) fn mcp_toggle_tool(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
@@ -188,7 +203,6 @@ impl AgentPlugin {
         Ok(json!({"ok": true}).to_string())
     }
 
-
     pub(super) fn mcp_save(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()
@@ -206,6 +220,7 @@ impl AgentPlugin {
                     | "enabled"
                     | "allow_tools"
                     | "deny_tools"
+                    | "top_level"
             ) {
                 return Err(format!("unknown argument: {key}"));
             }
@@ -292,6 +307,12 @@ impl AgentPlugin {
                 .as_bool()
                 .ok_or_else(|| "enabled must be a boolean".to_string())?,
         };
+        let top_level = match object.get("top_level") {
+            None => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| "top_level must be a boolean".to_string())?,
+        };
         let requested_id = object
             .get("id")
             .and_then(Value::as_str)
@@ -320,6 +341,7 @@ impl AgentPlugin {
             enabled,
             allow_tools,
             deny_tools,
+            top_level,
         };
         if let Some(existing) = state.servers.iter_mut().find(|item| item.id == id) {
             *existing = server.clone();
@@ -331,7 +353,6 @@ impl AgentPlugin {
         self.rebuild_core_for_new_sessions()?;
         Ok(json!({"ok": true, "server": server}).to_string())
     }
-
 
     pub(super) fn mcp_delete(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
@@ -359,5 +380,4 @@ impl AgentPlugin {
         self.rebuild_core_for_new_sessions()?;
         Ok(json!({"ok": true}).to_string())
     }
-
 }

@@ -3704,6 +3704,57 @@ console.log('ui-dom host tools settings test passed');
 
 await runCheck(
   browser,
+  makeStub({
+    state: stateMarkdown,
+    mcpList: {
+      ok: true,
+      servers: [
+        {
+          id: 'mcp-1',
+          name: 'demo',
+          description: '',
+          projects: ['proj-a'],
+          all_projects: false,
+          enabled: true,
+          allow_tools: [],
+          deny_tools: [],
+          top_level: false,
+        },
+      ],
+      core_servers: [{ name: 'demo', transport: 'stdio' }],
+      projects: ['proj-a'],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    document.querySelector('.agent-settings-entry')?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const nav = [...document.querySelectorAll('.agent-settings-nav-item')];
+    nav.find((node) => node.textContent.includes('MCP 管理'))?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    document.querySelector('button[title="编辑 MCP 项目分配"]')?.click();
+    await new Promise((r) => setTimeout(r, 180));
+    const field = [...document.querySelectorAll('.agent-settings-field')].find(
+      (node) => node.querySelector('.agent-settings-label')?.textContent === '作为顶层工具',
+    );
+    const topLevel = field?.querySelector('input');
+    const before = topLevel?.checked;
+    if (topLevel) topLevel.checked = true;
+    document.querySelector('button[title="保存 MCP 项目分配"]')?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    const calls = (globalThis.__pluginArgs ?? []).filter((call) => call.name === 'mcp_save');
+    body.dataset.mcptoplevel = String(
+      Boolean(field) &&
+        before === false &&
+        calls[calls.length - 1]?.args?.top_level === true,
+    );
+  }, 1200);`,
+  { mcptoplevel: 'true' },
+);
+console.log('ui-dom MCP top_level settings test passed');
+
+await runCheck(
+  browser,
   makeStub({ state: stateMarkdown }),
   `setTimeout(async () => {
     const body = document.body;

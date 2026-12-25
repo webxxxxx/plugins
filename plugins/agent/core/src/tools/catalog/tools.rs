@@ -66,6 +66,7 @@ impl Tool for ToolsSearchTool {
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
         self.catalog.ensure_workspace(context)?;
+        self.catalog.ensure_prefetch(&context.workspace);
         let object = arguments
             .as_object()
             .ok_or_else(|| invalid_args("tools_search 参数必须是 JSON 对象"))?;
@@ -151,7 +152,7 @@ impl Tool for ToolsSearchTool {
                 if read_only.is_some_and(|wanted| entry.read_only() != wanted) {
                     continue;
                 }
-                if !provider.allows(entry, context) {
+                if !provider.allows(&entry, context) {
                     continue;
                 }
                 seed_names.push(entry.name.clone());
@@ -161,12 +162,12 @@ impl Tool for ToolsSearchTool {
                 let score = if query_lower.is_empty() {
                     0
                 } else {
-                    match_score(entry, &query_lower, &tokens)
+                    match_score(&entry, &query_lower, &tokens)
                 };
                 if !query_lower.is_empty() && score <= 0 {
                     continue;
                 }
-                matches.push((Arc::clone(provider), entry.clone(), score));
+                matches.push((Arc::clone(provider), entry, score));
             }
         }
         matches.sort_by(
@@ -254,6 +255,23 @@ impl Tool for ToolsSearchTool {
         } else {
             Vec::new()
         };
+        let sources: Vec<Value> = self
+            .catalog
+            .statuses(context)
+            .into_iter()
+            .map(|status| {
+                let mut value = json!({
+                    "source": status.source.as_str(),
+                    "name": status.name,
+                    "state": status.state,
+                    "tool_count": status.tool_count,
+                });
+                if let Some(error) = status.error {
+                    value["error"] = json!(error);
+                }
+                value
+            })
+            .collect();
         let payload = |tools: &[Value], truncated: bool, next_offset: Option<usize>| {
             let missing_schema = tools.iter().any(|tool| tool.get("input_schema").is_none());
             let hint = if tools.is_empty() && !alternatives.is_empty() {
@@ -286,6 +304,7 @@ impl Tool for ToolsSearchTool {
                 "truncated": truncated,
                 "tools": tools,
                 "alternatives": alternatives,
+                "sources": sources,
                 "hint": hint,
             });
             if let Some(next_offset) = next_offset {
@@ -556,7 +575,11 @@ fn match_score(entry: &ToolCatalogEntry, query_lower: &str, tokens: &[String]) -
     let plugin_display = entry.plugin_display.to_lowercase();
     let description = entry.description.to_lowercase();
     let tags: Vec<String> = entry.tags.iter().map(|tag| tag.to_lowercase()).collect();
-    let aliases: Vec<String> = entry.aliases.iter().map(|alias| alias.to_lowercase()).collect();
+    let aliases: Vec<String> = entry
+        .aliases
+        .iter()
+        .map(|alias| alias.to_lowercase())
+        .collect();
     let mut score = 0_i64;
     if name == query_lower {
         score += 1000;

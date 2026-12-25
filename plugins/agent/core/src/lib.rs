@@ -73,12 +73,14 @@ pub use tools::file::{EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileT
 pub use tools::jobs::JobTool;
 pub use tools::catalog::{
     readable_host_tool_name, ToolCatalog, ToolCatalogEntry, ToolProvider, ToolSource,
+    ToolSourceStatus,
 };
 pub use tools::host::{
     host_tool_allowed, host_tool_disabled_reason, HostProvider, HostToolAlternative,
     HostToolCatalog, HostToolProjectRule,
 };
 pub use tools::mcp::HostMcpTool;
+pub use tools::mcp_provider::{McpProvider, McpServerBinding};
 pub use tools::note::SessionNoteTool;
 pub use tools::plugin::{HostCaller, PluginError, PluginTool, SvcdPluginClient};
 pub use tools::subagent::SubagentTool;

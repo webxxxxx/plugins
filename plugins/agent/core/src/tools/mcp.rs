@@ -196,11 +196,7 @@ impl Tool for HostMcpTool {
         }
         let start_value = self
             .client
-            .call_with_budget(
-                "svcd.job_start",
-                start_arguments,
-                self.execution_budget_ms,
-            )
+            .call_with_budget("svcd.job_start", start_arguments, self.execution_budget_ms)
             .await
             .map_err(|error| ToolError::Failed(format!("MCP 调用失败：{error}")))?;
         let mut view = parse_host_job_view(start_value)

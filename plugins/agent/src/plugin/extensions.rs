@@ -28,7 +28,6 @@ impl AgentPlugin {
         }
     }
 
-
     pub(super) fn extension_prompt(&self) -> String {
         self.extensions
             .lock()
@@ -70,7 +69,6 @@ impl AgentPlugin {
         Ok(before != after || before_plugins != after_plugins)
     }
 
-
     /// 扩展目录缓存过期时自动重新发现；失败保留现有缓存并记录日志。
     pub(super) fn refresh_extensions_if_stale(&self) {
         if !self.extension_host_available {
@@ -96,14 +94,12 @@ impl AgentPlugin {
         }
     }
 
-
     pub(super) fn extensions_list_payload(&self) -> String {
         self.extensions
             .lock()
             .expect("extension registry lock poisoned")
             .list_json()
     }
-
 
     pub(super) fn ensure_no_arguments(arguments: &Value, capability: &str) -> Result<(), String> {
         let Some(object) = arguments.as_object() else {
@@ -115,13 +111,11 @@ impl AgentPlugin {
         Ok(())
     }
 
-
     pub(super) fn extensions_list(&self, arguments: &Value) -> Result<String, String> {
         Self::ensure_no_arguments(arguments, "extensions_list")?;
         self.refresh_extensions_if_stale();
         Ok(self.extensions_list_payload())
     }
-
 
     pub(super) fn extensions_refresh(&self, arguments: &Value) -> Result<String, String> {
         Self::ensure_no_arguments(arguments, "extensions_refresh")?;
@@ -131,7 +125,6 @@ impl AgentPlugin {
         }
         Ok(self.extensions_list_payload())
     }
-
 
     pub(super) fn extensions_set_enabled(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
@@ -169,5 +162,4 @@ impl AgentPlugin {
         }
         Ok(self.extensions_list_payload())
     }
-
 }

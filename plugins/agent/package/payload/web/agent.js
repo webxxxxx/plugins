@@ -6995,6 +6995,9 @@ function renderMcpForm(dom, editing) {
   const enabled = document.createElement('input');
   enabled.type = 'checkbox';
   enabled.checked = server.enabled !== false;
+  const topLevel = document.createElement('input');
+  topLevel.type = 'checkbox';
+  topLevel.checked = Boolean(server.top_level);
   const allowTools = settingsInput(
     (server.allow_tools ?? []).join(', '),
     '允许的工具，逗号分隔；留空=全部（保留能力除外），支持 prefix*',
@@ -7021,6 +7024,7 @@ function renderMcpForm(dom, editing) {
     settingsField('核心 server', name, '来自系统组件 MCP 出站客户端的 servers 配置'),
     settingsField('描述', description),
     settingsField('启用', enabled),
+    settingsField('作为顶层工具', topLevel, '勾选后把该记录经允许/禁止过滤后的全部工具直接置顶；不勾选仍可从工具目录搜索调用'),
     settingsField('允许工具', allowTools, '留空=全部；逗号分隔；支持 prefix*'),
     settingsField('禁止工具', denyTools, '优先于允许列表；逗号分隔；支持 prefix*'),
     settingsField('所有项目使用', allProjects),
@@ -7039,6 +7043,7 @@ function renderMcpForm(dom, editing) {
       projects: projectBoxes.filter((box) => box.checked).map((box) => box.value),
       all_projects: allProjects.checked,
       enabled: enabled.checked,
+      top_level: topLevel.checked,
       allow_tools: allowTools.value
         .split(',')
         .map((item) => item.trim())
@@ -7128,7 +7133,7 @@ function renderMcpTab(dom) {
           .filter(Boolean)
           .join(' · ')
       : '';
-    meta.textContent = `${scope} · ${server?.enabled === false ? '已停用' : '已启用'}${policy ? ` · ${policy}` : ''}`;
+    meta.textContent = `${scope} · ${server?.enabled === false ? '已停用' : '已启用'}${server?.top_level ? ' · 作为顶层工具' : ''}${policy ? ` · ${policy}` : ''}`;
     info.append(title, desc, meta);
     const actions = document.createElement('div');
     actions.className = 'agent-settings-actions';

@@ -10,9 +10,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::tool::{
-    suggest_tool_names, Tool, ToolContext, ToolError, ToolOutput, ToolPermission,
-};
+use crate::tool::{suggest_tool_names, Tool, ToolContext, ToolError, ToolOutput, ToolPermission};
 use crate::tools::host::HostToolAlternative;
 
 mod tools;
@@ -45,8 +43,10 @@ pub struct ToolCatalogEntry {
     pub display_name: String,
     pub plugin: String,
     pub plugin_display: String,
-    /// 外部 MCP 工具所属 server；宿主工具为 None。MCP 来源在 #1175 接入。
+    /// 外部 MCP 工具所属 server；宿主工具为 None。
     pub server: Option<String>,
+    /// 外部 MCP 的远端工具名；宿主工具为 None。
+    pub remote_name: Option<String>,
     pub description: String,
     pub input_schema: Value,
     pub permission: ToolPermission,
@@ -75,6 +75,7 @@ impl ToolCatalogEntry {
             plugin_display: plugin.clone(),
             plugin,
             server: None,
+            remote_name: None,
             description: description.into(),
             input_schema,
             permission,
@@ -99,6 +100,17 @@ impl ToolCatalogEntry {
     /// 设置搜索别名。
     pub fn with_aliases(mut self, aliases: Vec<String>) -> Self {
         self.aliases = aliases;
+        self
+    }
+
+    /// 设置外部 MCP 来源所属 server 与远端工具名。
+    pub fn with_mcp_source(
+        mut self,
+        server: impl Into<String>,
+        remote_name: impl Into<String>,
+    ) -> Self {
+        self.server = Some(server.into());
+        self.remote_name = Some(remote_name.into());
         self
     }
 
@@ -141,7 +153,7 @@ impl ToolCatalogEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSource {
     Host,
-    /// 外部 MCP 来源；由后续实施票接入，当前统一目录先用它表达来源过滤。
+    /// 外部 MCP 来源。
     Mcp,
 }
 
@@ -154,13 +166,38 @@ impl ToolSource {
     }
 }
 
+/// 目录来源状态，用于搜索/诊断时展示预取、失败与是否就绪。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolSourceStatus {
+    pub source: ToolSource,
+    /// server 或来源内分组名。
+    pub name: String,
+    /// `missing` / `loading` / `ready` / `stale` / `failed`。
+    pub state: String,
+    pub error: Option<String>,
+    pub tool_count: usize,
+}
+
 /// 一个工具来源。provider 负责目录条目、可见性过滤与真正调用。
 #[async_trait]
 pub trait ToolProvider: Send + Sync {
     fn source(&self) -> ToolSource;
 
     /// 当前来源可提供的全部条目（来源内部已做的静态过滤在这里生效）。
-    fn entries(&self) -> &[ToolCatalogEntry];
+    fn entries(&self) -> Vec<ToolCatalogEntry>;
+
+    /// 当前工作区应直接置顶的工具；会话首轮解析一次后固定。
+    fn top_level_tools(&self, _workspace: &Path, _read_only: bool) -> Vec<Arc<dyn Tool>> {
+        Vec::new()
+    }
+
+    /// 来源状态；失败与未就绪必须在这里可见。
+    fn statuses(&self, _context: &ToolContext) -> Vec<ToolSourceStatus> {
+        Vec::new()
+    }
+
+    /// 项目/会话打开或索引过期时异步触发预取。
+    fn ensure_prefetch(&self, _workspace: &Path) {}
 
     /// 被原生工具取代的条目（当前只有宿主来源使用）。
     fn alternatives(&self) -> &[HostToolAlternative] {
@@ -212,13 +249,46 @@ impl ToolCatalog {
         for provider in &self.providers {
             if let Some(entry) = provider
                 .entries()
-                .iter()
+                .into_iter()
                 .find(|entry| entry.name == name || entry.display_name == name)
             {
-                return Some((Arc::clone(provider), entry.clone()));
+                return Some((Arc::clone(provider), entry));
             }
         }
         None
+    }
+
+    pub(crate) fn top_level_tools(&self, workspace: &Path, read_only: bool) -> Vec<Arc<dyn Tool>> {
+        let mut tools = Vec::new();
+        for provider in &self.providers {
+            if !provider.applies_to(workspace) {
+                continue;
+            }
+            for tool in provider.top_level_tools(workspace, read_only) {
+                let spec = tool.spec();
+                if tools
+                    .iter()
+                    .any(|existing: &Arc<dyn Tool>| existing.spec().name == spec.name)
+                {
+                    continue;
+                }
+                tools.push(tool);
+            }
+        }
+        tools
+    }
+
+    pub(crate) fn statuses(&self, context: &ToolContext) -> Vec<ToolSourceStatus> {
+        self.providers
+            .iter()
+            .flat_map(|provider| provider.statuses(context))
+            .collect()
+    }
+
+    pub fn ensure_prefetch(&self, workspace: &Path) {
+        for provider in &self.providers {
+            provider.ensure_prefetch(workspace);
+        }
     }
 
     fn applies_to(&self, workspace: &Path) -> bool {
@@ -247,7 +317,7 @@ impl ToolCatalog {
         let mut names = Vec::new();
         for provider in &self.providers {
             for entry in provider.entries() {
-                if provider.allows(entry, context) {
+                if provider.allows(&entry, context) {
                     names.push(entry.name.clone());
                     if entry.display_name != entry.name {
                         names.push(entry.display_name.clone());
