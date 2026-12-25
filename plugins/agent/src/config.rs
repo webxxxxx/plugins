@@ -13,7 +13,7 @@ pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 
-const CONFIG_KEYS: [&str; 36] = [
+const CONFIG_KEYS: [&str; 37] = [
     "workspace",
     "skills_root",
     "auto_approve",
@@ -28,6 +28,7 @@ const CONFIG_KEYS: [&str; 36] = [
     "compaction_threshold",
     "keep_recent_messages",
     "keep_recent_tokens",
+    "keep_user_message_tokens",
     "output_reserve_tokens",
     "headroom_tokens",
     "min_reclaim_tokens",
@@ -125,6 +126,8 @@ pub struct Config {
     pub keep_recent_messages: usize,
     /// 0 表示自动（16% 的可用窗口）。
     pub keep_recent_tokens: u64,
+    /// 压缩后逐字保留原始用户消息的 token 预算；0 表示自动（最多 20,000 且不超过窗口的 1/4）。
+    pub keep_user_message_tokens: u64,
     /// 0 表示自动（最多 8192 且不超过窗口的 1/16）。
     pub output_reserve_tokens: u64,
     /// 0 表示自动（最多 65536 且不超过窗口的 1/2）。
@@ -186,6 +189,7 @@ impl Default for Config {
             compaction_threshold: 0,
             keep_recent_messages: 0,
             keep_recent_tokens: 0,
+            keep_user_message_tokens: 0,
             output_reserve_tokens: 0,
             headroom_tokens: 0,
             min_reclaim_tokens: 0,
@@ -364,6 +368,10 @@ impl Config {
         if let Some(value) = object.get("keep_recent_tokens") {
             config.keep_recent_tokens =
                 integer_value(value, "keep_recent_tokens", 0, 2_000_000)?;
+        }
+        if let Some(value) = object.get("keep_user_message_tokens") {
+            config.keep_user_message_tokens =
+                integer_value(value, "keep_user_message_tokens", 0, 2_000_000)?;
         }
         if let Some(value) = object.get("output_reserve_tokens") {
             config.output_reserve_tokens =
@@ -720,6 +728,7 @@ mod tests {
             "compaction_threshold": 120000,
             "keep_recent_messages": 6,
             "keep_recent_tokens": 24000,
+            "keep_user_message_tokens": 8000,
             "output_reserve_tokens": 8192,
             "headroom_tokens": 16384,
             "min_reclaim_tokens": 2048,
@@ -745,6 +754,7 @@ mod tests {
         assert_eq!(context.compaction_threshold, 120_000);
         assert_eq!(context.keep_recent_messages, 6);
         assert_eq!(context.keep_recent_tokens, 24_000);
+        assert_eq!(context.keep_user_message_tokens, 8_000);
         assert_eq!(context.output_reserve_tokens, 8_192);
         assert_eq!(context.headroom_tokens, 16_384);
         assert_eq!(context.min_reclaim_tokens, 2_048);
@@ -769,6 +779,7 @@ mod tests {
         assert!(!defaults.mcp_trust_read_only_hints);
         assert_eq!(defaults.tool_wait_ms, 10_000);
         assert_eq!(defaults.compaction_threshold, 0);
+        assert_eq!(defaults.keep_user_message_tokens, 0);
         assert_eq!(defaults.overflow_retries, 1);
         assert_eq!(defaults.tool_result_prune_threshold_chars, 8_192);
         assert_eq!(defaults.spill_threshold_chars, 16_384);

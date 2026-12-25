@@ -413,6 +413,7 @@ pub(super) fn compactions_json(records: &[SessionRecord]) -> Value {
                     content,
                     active_state,
                     retained_from,
+                    ..
                 } => Some(json!({
                     "turn_id": turn_id.to_string(),
                     "content": content,
@@ -506,6 +507,7 @@ pub(super) fn context_policy_json(policy: &ContextPolicy) -> Value {
         "compaction_threshold": policy.compaction_threshold,
         "keep_recent_messages": policy.keep_recent_messages,
         "keep_recent_tokens": policy.keep_recent_tokens,
+        "keep_user_message_tokens": policy.keep_user_message_tokens,
         "output_reserve_tokens": policy.output_reserve_tokens,
         "headroom_tokens": policy.headroom_tokens,
         "min_reclaim_tokens": policy.min_reclaim_tokens,

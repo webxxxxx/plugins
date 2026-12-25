@@ -96,6 +96,8 @@ impl Session {
                     content: String::new(),
                     active_state: None,
                     retained_from: history_len,
+                    retained_user_messages: Vec::new(),
+                    recovery_archive: None,
                 },
             )
             .await?;
@@ -104,6 +106,8 @@ impl Session {
             context.summary = None;
             context.active_state = None;
             context.retained_from = history_len;
+            context.retained_user_messages.clear();
+            context.recovery_archive = None;
         }
         self.inner
             .loaded_skills

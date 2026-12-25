@@ -34,21 +34,31 @@ impl SessionInner {
             let history = self.history.lock().await;
             history.clone()
         };
-        let (mut summary, mut active_state, mut retained_from) = {
+        let (
+            mut summary,
+            mut active_state,
+            mut retained_from,
+            mut retained_user_messages,
+            mut recovery_archive,
+        ) = {
             let state = self.context.lock().expect("context lock poisoned");
             (
                 state.summary.clone(),
                 state.active_state.clone(),
                 state.retained_from.min(messages.len()),
+                state.retained_user_messages.clone(),
+                state.recovery_archive.clone(),
             )
         };
-        let mut before = self.context_messages();
-        before.extend(assemble_context(
+        let footer = self.recovery_footer(recovery_archive.as_deref());
+        let mut before = self.context_before_compaction(
             summary.as_deref(),
             active_state.as_deref(),
+            footer.as_deref(),
+            &retained_user_messages,
             &messages,
             retained_from,
-        ));
+        );
         let tool_specs = self.available_specs();
         let mut tokens_before = self
             .anchored_context_tokens(estimate_request_tokens(&before, &tool_specs));
@@ -116,14 +126,18 @@ impl SessionInner {
             summary = state.summary.clone();
             active_state = state.active_state.clone();
             retained_from = state.retained_from.min(messages.len());
+            retained_user_messages = state.retained_user_messages.clone();
+            recovery_archive = state.recovery_archive.clone();
             drop(state);
-            before = self.context_messages();
-            before.extend(assemble_context(
+            let current_footer = self.recovery_footer(recovery_archive.as_deref());
+            before = self.context_before_compaction(
                 summary.as_deref(),
                 active_state.as_deref(),
+                current_footer.as_deref(),
+                &retained_user_messages,
                 &messages,
                 retained_from,
-            ));
+            );
             tokens_before =
                 self.anchored_context_tokens(estimate_request_tokens(&before, &tool_specs));
             if trigger == CompactionTrigger::Pressure
@@ -197,12 +211,19 @@ impl SessionInner {
             .iter()
             .map(|message| message.content.chars().count())
             .sum();
+        let previous_retained_user_messages = retained_user_messages.clone();
+        let previous_footer = self.recovery_footer(recovery_archive.as_deref());
+        let planned_recovery_archive = self
+            .context_dir
+            .as_ref()
+            .map(|_| RECOVERY_ARCHIVE_FILE.to_string());
         let active_state_text = self
             .deps
             .redactor
             .redact_text(&self.build_active_state(&messages));
         let max_attempts = policy.summary_max_retries.saturating_add(1);
-        let mut summary_result: Option<(String, u64, Option<Usage>)> = None;
+        let mut summary_result: Option<(String, u64, Option<Usage>, Vec<String>, Option<String>)> =
+            None;
         let mut accumulated_summary_usage: Option<Usage> = None;
         let mut budget_divisor = 1usize;
         let mut retry_note: Option<&'static str> = None;
@@ -217,16 +238,20 @@ impl SessionInner {
                     fallback_reason,
                     summary_char_budget(policy),
                 ));
-                let (tokens_after, failure) = self.validate_summary_candidate(
-                    &fallback,
-                    &active_state_text,
-                    &messages,
-                    keep_start,
-                    policy,
-                    &tool_specs,
-                    tokens_before,
-                    trigger,
-                );
+                let (tokens_after, failure, retained_user_messages, planned_archive) =
+                    self.validate_summary_candidate(
+                        &fallback,
+                        &active_state_text,
+                        &messages,
+                        retained_from,
+                        keep_start,
+                        &previous_retained_user_messages,
+                        planned_recovery_archive.as_deref(),
+                        policy,
+                        &tool_specs,
+                        tokens_before,
+                        trigger,
+                    );
                 if let Some(reason) = failure {
                     if trigger == CompactionTrigger::Overflow {
                         let _ = tx
@@ -242,13 +267,20 @@ impl SessionInner {
                     return ToolLoopControl::Continue;
                 }
                 degraded_reason = Some(fallback_reason);
-                summary_result =
-                    Some((fallback, tokens_after, accumulated_summary_usage));
+                summary_result = Some((
+                    fallback,
+                    tokens_after,
+                    accumulated_summary_usage,
+                    retained_user_messages,
+                    planned_archive,
+                ));
                 break;
             }
             let summary_messages = self.summary_request_messages(
                 summary.as_deref(),
                 active_state.as_deref(),
+                previous_footer.as_deref(),
+                &previous_retained_user_messages,
                 old_messages,
                 retry_note,
                 trigger,
@@ -415,16 +447,20 @@ impl SessionInner {
                 continue;
             }
             let redacted = self.deps.redactor.redact_text(&candidate);
-            let (tokens_after, failure) = self.validate_summary_candidate(
-                &redacted,
-                &active_state_text,
-                &messages,
-                keep_start,
-                policy,
-                &tool_specs,
-                tokens_before,
-                trigger,
-            );
+            let (tokens_after, failure, retained_user_messages, planned_archive) =
+                self.validate_summary_candidate(
+                    &redacted,
+                    &active_state_text,
+                    &messages,
+                    retained_from,
+                    keep_start,
+                    &previous_retained_user_messages,
+                    planned_recovery_archive.as_deref(),
+                    policy,
+                    &tool_specs,
+                    tokens_before,
+                    trigger,
+                );
             if let Some(reason) = failure {
                 attempts += 1;
                 fallback_reason = reason;
@@ -446,10 +482,23 @@ impl SessionInner {
                 retry_note = Some(SUMMARY_SHRINK_RETRY_NOTE);
                 continue;
             }
-            summary_result = Some((redacted, tokens_after, accumulated_summary_usage));
+            summary_result = Some((
+                redacted,
+                tokens_after,
+                accumulated_summary_usage,
+                retained_user_messages,
+                planned_archive,
+            ));
             break;
         }
-        let Some((summary_text, tokens_after, summary_usage)) = summary_result else {
+        let Some((
+            summary_text,
+            mut tokens_after,
+            summary_usage,
+            retained_user_messages,
+            planned_archive,
+        )) = summary_result
+        else {
             if let Some(usage) = accumulated_summary_usage {
                 let _ = self
                     .record_usage(turn_id, Some(usage), total_usage, tx)
@@ -457,6 +506,19 @@ impl SessionInner {
             }
             return ToolLoopControl::Stop;
         };
+        let actual_recovery_archive = self
+            .finalize_compaction_archive(
+                old_messages,
+                &summary_text,
+                &active_state_text,
+                &retained_user_messages,
+                planned_archive,
+                &messages,
+                keep_start,
+                &tool_specs,
+                &mut tokens_after,
+            )
+            .await;
         let active_state_chars = active_state_text.chars().count();
         if let Some(reason) = degraded_reason {
             let action = MaintenanceAction {
@@ -510,6 +572,8 @@ impl SessionInner {
                     content: summary_text.clone(),
                     active_state: Some(active_state_text.clone()),
                     retained_from: keep_start,
+                    retained_user_messages: retained_user_messages.clone(),
+                    recovery_archive: actual_recovery_archive.clone(),
                 },
             )
             .await
@@ -522,6 +586,8 @@ impl SessionInner {
             state.summary = Some(summary_text.clone());
             state.active_state = Some(active_state_text);
             state.retained_from = keep_start;
+            state.retained_user_messages = retained_user_messages;
+            state.recovery_archive = actual_recovery_archive;
         }
         let active_action = MaintenanceAction {
             kind: "active_state_reattached",

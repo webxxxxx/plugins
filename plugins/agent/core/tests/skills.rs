@@ -702,15 +702,34 @@ async fn l1_compact_context_compacts_on_demand() {
     assert!(last.messages.iter().any(|message| {
         message.role == Role::System && message.content.contains("MANUAL_SUMMARY")
     }));
-    assert!(last
+    let retained_label = last
         .messages
         .iter()
-        .filter(|message| !message.content.starts_with("[压缩后活跃状态]"))
-        .all(|message| {
-            !message.content.contains("turn-1")
-                && !message.content.contains("turn-2")
-                && !message.content.contains("turn-3")
-        }));
+        .position(|message| {
+            message.role == Role::System
+                && message.content.starts_with("[压缩前用户消息原文]")
+        })
+        .expect("retained user label");
+    let retained_end = retained_label
+        + 1
+        + last.messages[retained_label + 1..]
+            .iter()
+            .take_while(|message| message.role == Role::User)
+            .count();
+    assert!(last.messages[retained_label + 1..retained_end]
+        .iter()
+        .any(|message| message.role == Role::User && message.content.contains("turn-1")));
+    for (index, message) in last.messages.iter().enumerate() {
+        if index == retained_label
+            || (index > retained_label && index < retained_end)
+            || message.content.starts_with("[压缩后活跃状态]")
+        {
+            continue;
+        }
+        assert!(!message.content.contains("turn-1"));
+        assert!(!message.content.contains("turn-2"));
+        assert!(!message.content.contains("turn-3"));
+    }
     session.close();
 }
 

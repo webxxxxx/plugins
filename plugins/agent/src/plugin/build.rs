@@ -34,6 +34,10 @@ pub(super) fn context_policy_for_window(config: &Config, context_window: u64) ->
     if config.keep_recent_tokens > 0 {
         context_policy = context_policy.with_keep_recent_tokens(config.keep_recent_tokens);
     }
+    if config.keep_user_message_tokens > 0 {
+        context_policy =
+            context_policy.with_keep_user_message_tokens(config.keep_user_message_tokens);
+    }
     if config.min_reclaim_tokens > 0 {
         context_policy = context_policy.with_min_reclaim_tokens(config.min_reclaim_tokens);
     }
