@@ -124,6 +124,40 @@ async fn builtin_file_tools_operate_inside_workspace() {
 }
 
 #[tokio::test]
+async fn edit_file_treats_crlf_and_lf_as_equivalent_and_preserves_file_eol() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let context = test_context(temp.path());
+
+    std::fs::write(temp.path().join("crlf.txt"), "a\r\nb\r\nc\r\n").expect("write crlf");
+    let edited = EditFileTool
+        .execute(
+            &context,
+            json!({"path": "crlf.txt", "old": "b\nc", "new": "B\nC"}),
+        )
+        .await
+        .expect("CRLF 文件应能匹配 LF 锚点");
+    assert!(edited.content.contains("已替换 1 处"));
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("crlf.txt")).expect("read crlf"),
+        "a\r\nB\r\nC\r\n"
+    );
+
+    std::fs::write(temp.path().join("lf.txt"), "x\ny\n").expect("write lf");
+    let edited = EditFileTool
+        .execute(
+            &context,
+            json!({"path": "lf.txt", "old": "x\r\ny", "new": "X\r\nY"}),
+        )
+        .await
+        .expect("LF 文件应能匹配 CRLF 锚点");
+    assert!(edited.content.contains("已替换 1 处"));
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("lf.txt")).expect("read lf"),
+        "X\nY\n"
+    );
+}
+
+#[tokio::test]
 async fn read_file_supports_offset_limit_and_truncates_large_files() {
     let temp = tempfile::tempdir().expect("tempdir");
     let context = test_context(temp.path());
