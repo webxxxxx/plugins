@@ -1170,7 +1170,7 @@ impl Webui {
         }
         peer_json(
             self.peer
-                .call_with_timeout("store", "publish_plan", args, Duration::from_secs(60))
+                .call_with_budget("store", "publish_plan", args, Duration::from_secs(60))
                 .map_err(store_error)?,
         )
     }
@@ -1279,7 +1279,7 @@ impl Webui {
                     args["stage"] = json!(stage.to_string_lossy());
                     let built = peer_json(
                         self.peer
-                            .call_with_timeout("template", "build", args, Duration::from_secs(300))
+                            .call_with_budget("template", "build", args, Duration::from_secs(300))
                             .map_err(template_error)?,
                     )?;
                     let packages = built
@@ -1314,7 +1314,7 @@ impl Webui {
                 build_args["platform"] = json!(platform);
                 let built = peer_json(
                     self.peer
-                        .call_with_timeout("template", "build", build_args, Duration::from_secs(300))
+                        .call_with_budget("template", "build", build_args, Duration::from_secs(300))
                         .map_err(template_error)?,
                 )?;
                 if built
@@ -1346,7 +1346,7 @@ impl Webui {
             // the exported manifest and saved metadata agree. A failed publish
             // restores the previous metadata instead of leaving a half state.
             files::save_app(&self.paths, id, &app)?;
-            let published_raw = match self.peer.call_with_timeout(
+            let published_raw = match self.peer.call_with_budget(
                 "store",
                 "publish",
                 publish_args,

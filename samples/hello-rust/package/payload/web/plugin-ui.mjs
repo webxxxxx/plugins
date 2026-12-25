@@ -233,6 +233,139 @@ export function pluginUI(options = {}) {
     return result.text;
   }
 
+  /**
+   * One JSON-RPC call to the page's `/rpc` bridge (methods other than
+   * `tools/call`). The local timeout / AbortSignal only stop this request;
+   * they never cancel a job on the host.
+   */
+  async function rpcRequest(method, params, { timeoutMs = 30000, signal } = {}) {
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(signal?.reason);
+    if (signal?.aborted) controller.abort(signal.reason);
+    else signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url(RPC), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: ++sequence,
+          method,
+          params,
+        }),
+        signal: controller.signal,
+      });
+      if (response.status === 401 && (await renewTokenOnUnauthorized())) {
+        return new Promise(() => {});
+      }
+      if (!response.ok) {
+        throw new PluginRpcError(-32000, `HTTP ${response.status}`);
+      }
+      const message = await response.json();
+      if (message.error) {
+        throw new PluginRpcError(message.error.code, message.error.message, message.error.data);
+      }
+      return message.result;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  function jobView(value) {
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      typeof value.id !== 'string' ||
+      typeof value.state !== 'string'
+    ) {
+      throw new PluginRpcError(-32000, 'job method returned an invalid job view');
+    }
+    return value;
+  }
+
+  function jobRequest(method, params, options) {
+    return rpcRequest(method, params, options).then(jobView);
+  }
+
+  /**
+   * Start a capability as a host call job (ADR-0072).
+   *
+   * `options.timeoutMs` is the job's execution budget (`timeout_ms`), not a
+   * local request timeout; local waiting is bounded by `options.signal` and
+   * the request default. It never cancels the host job.
+   */
+  async function startJob(service, capability, args = {}, options = {}) {
+    if (typeof service !== 'string' || service === '') {
+      throw new PluginRpcError(-32602, 'startJob requires service');
+    }
+    if (typeof capability !== 'string' || capability === '') {
+      throw new PluginRpcError(-32602, 'startJob requires capability');
+    }
+    const params = { service, capability, arguments: args };
+    if (options.timeoutMs !== undefined) params.timeout_ms = options.timeoutMs;
+    return jobRequest('jobs.start', params, { signal: options.signal });
+  }
+
+  async function getJob(id, options = {}) {
+    if (typeof id !== 'string' || id === '') {
+      throw new PluginRpcError(-32602, 'getJob requires id');
+    }
+    return jobRequest(
+      'jobs.get',
+      { id },
+      { timeoutMs: options.requestTimeoutMs ?? 30000, signal: options.signal }
+    );
+  }
+
+  async function waitJob(id, options = {}) {
+    if (typeof id !== 'string' || id === '') {
+      throw new PluginRpcError(-32602, 'waitJob requires id');
+    }
+    const waitMs = options.waitMs ?? 20000;
+    const params = { id };
+    if (options.waitMs !== undefined) params.wait_ms = waitMs;
+    return jobRequest('jobs.wait', params, {
+      timeoutMs: options.requestTimeoutMs ?? waitMs + 10000,
+      signal: options.signal,
+    });
+  }
+
+  async function cancelJob(id, options = {}) {
+    if (typeof id !== 'string' || id === '') {
+      throw new PluginRpcError(-32602, 'cancelJob requires id');
+    }
+    return jobRequest(
+      'jobs.cancel',
+      { id },
+      { timeoutMs: options.requestTimeoutMs ?? 30000, signal: options.signal }
+    );
+  }
+
+  /**
+   * Start a capability as a host call job and wait until it reaches a terminal
+   * state. A local abort/timeout stops the waiting only; it never cancels the
+   * host job (call `cancelJob` explicitly for that).
+   */
+  async function runJob(service, capability, args = {}, options = {}) {
+    let view = await startJob(service, capability, args, {
+      timeoutMs: options.timeoutMs,
+      signal: options.signal,
+    });
+    options.onState?.(view);
+    while (view.state === 'running') {
+      view = await waitJob(view.id, {
+        waitMs: options.waitMs,
+        requestTimeoutMs: options.requestTimeoutMs,
+        signal: options.signal,
+      });
+      options.onState?.(view);
+    }
+    return view;
+  }
+
   const http = {
     async text(path, init = {}) {
       const response = await fetch(url(path), { credentials: 'same-origin', ...init });
@@ -572,6 +705,11 @@ export function pluginUI(options = {}) {
     url,
     invoke,
     invokeResult,
+    startJob,
+    getJob,
+    waitJob,
+    cancelJob,
+    runJob,
     http,
     hostRequest,
     restartSelf,

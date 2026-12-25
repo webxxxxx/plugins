@@ -1068,9 +1068,25 @@ async function runPublish() {
       packages,
       ...fields,
     };
-    const result = await ui.invokeResult("publish_app", args, { timeoutMs: 900000 });
-    if (result.isError) throw new Error(result.text || "发布失败");
-    const info = JSON.parse(result.text || "{}");
+    const view = await ui.runJob("webxui", "publish_app", args, {
+      timeoutMs: 600000,
+      waitMs: 20000,
+      onState: (job) => {
+        if (job.state === "running") {
+          host.textContent = `正在构建并发布 ${meta.id}@${plan.publish.nextVersion}（${targetLabel(plan.publish.target)}）…`;
+        }
+      },
+    });
+    if (view.state !== "completed") {
+      if (view.state === "interrupted") {
+        throw new Error("发布作业被宿主重启中断，请重试");
+      }
+      throw new Error(view.failure?.detail || `发布未完成（${view.state}）`);
+    }
+    let info = view.result ?? {};
+    if (info && typeof info === "object" && typeof info.$blob === "string") {
+      info = JSON.parse(await ui.http.text(`/api/v1/blobs/${encodeURIComponent(info.$blob)}`));
+    }
     const published = info.result ?? {};
     const where =
       published.mode === "pr"

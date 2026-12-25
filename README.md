@@ -76,7 +76,7 @@ icons/...              可选：包图标
 | `sdk/c` | 单头文件 C 协议壳 `svcd_plugin.h` |
 | `sdk/shell` | POSIX sh 协议壳 `svcd-plugin.sh` |
 | `sdk/powershell` | PowerShell 协议壳 `SvcdPlugin.ps1` |
-| `sdk/web` | 浏览器 ESM toolkit `plugin-ui.mjs`：invoke / SSE / WS / 上传下载 / 宿主请求 |
+| `sdk/web` | 浏览器 ESM toolkit `plugin-ui.mjs`：invoke / SSE / WS / 上传下载 / 宿主请求 / 调用作业（`runJob` 等） |
 | `templates/{rust,c,shell,powershell,script,app}` | 五种语言模板加复合应用工程模板（`app`）；`plugin-tools template` 从这些目录生成项目 |
 | `samples/hello-*` | 四份等价的手写参考实现（Rust / C / Shell / PowerShell），同一组五能力 |
 | `plugins/<id>` | 真实插件；每个插件的 `package/` 是唯一打包根 |
@@ -1448,7 +1448,7 @@ package/manifest.json       共享的 id/name/version/protocol/ui/capabilities
 
 ### 6.6 浏览器 UI
 
-页面放在 `package/payload/web/`，由宿主反代到 `/plugin-ui/<id>/<token>/`。用相对路径，不要写死 `/plugin-ui/<id>/`。页面 URL 里的 UI token 过期或随宿主重启失效时，`plugin-ui.mjs` 收到 RPC 的 HTTP 401 会通过 `POST /api/v1/plugins/<id>/ui-token` 重新申请 token 并重载当前页面（保留查询串与 hash）；token 申请失败时仍抛出原来的 HTTP 401。改 `sdk/web/plugin-ui.mjs` 后运行 `plugin-tools sync` 更新各插件副本。
+页面放在 `package/payload/web/`，由宿主反代到 `/plugin-ui/<id>/<token>/`。用相对路径，不要写死 `/plugin-ui/<id>/`。页面 URL 里的 UI token 过期或随宿主重启失效时，`plugin-ui.mjs` 收到 RPC 的 HTTP 401 会通过 `POST /api/v1/plugins/<id>/ui-token` 重新申请 token 并重载当前页面（保留查询串与 hash）；token 申请失败时仍抛出原来的 HTTP 401。需要超过同步 30 秒预算的长调用用 `startJob`/`waitJob`/`getJob`/`cancelJob`/`runJob`（宿主调用作业，ADR-0072；本地 AbortSignal 只停止等待，不隐式取消宿主作业）。改 `sdk/web/plugin-ui.mjs` 后运行 `plugin-tools sync` 更新各插件副本。
 
 ```html
 <script type="module">

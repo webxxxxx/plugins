@@ -28,6 +28,30 @@ export interface BlobMeta {
   size: number;
 }
 
+export type JobState = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+
+export interface JobFailure {
+  class: string;
+  retry: unknown;
+  detail: string;
+}
+
+export interface JobView {
+  id: string;
+  state: JobState;
+  service: string;
+  capability: string;
+  purpose?: string;
+  /** Owner key, e.g. `ui:webxui`. */
+  owner: string;
+  timeout_ms: number;
+  created_at_ms: number;
+  started_at_ms?: number;
+  finished_at_ms?: number;
+  result?: unknown;
+  failure?: JobFailure;
+}
+
 export interface PluginUI {
   /** Absolute URL of a package-local asset. */
   url(path: string): string;
@@ -39,6 +63,35 @@ export interface PluginUI {
     args?: Record<string, unknown>,
     options?: { timeoutMs?: number },
   ): Promise<CallResult>;
+  /**
+   * Start a capability as a host call job. `options.timeoutMs` is the job's
+   * execution budget (`timeout_ms`), not a local request timeout.
+   */
+  startJob(
+    service: string,
+    capability: string,
+    args?: Record<string, unknown>,
+    options?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<JobView>;
+  getJob(id: string, options?: { requestTimeoutMs?: number; signal?: AbortSignal }): Promise<JobView>;
+  waitJob(
+    id: string,
+    options?: { waitMs?: number; requestTimeoutMs?: number; signal?: AbortSignal },
+  ): Promise<JobView>;
+  cancelJob(id: string, options?: { requestTimeoutMs?: number; signal?: AbortSignal }): Promise<JobView>;
+  /** Start a job and wait for its terminal view; local abort never cancels it. */
+  runJob(
+    service: string,
+    capability: string,
+    args?: Record<string, unknown>,
+    options?: {
+      timeoutMs?: number;
+      waitMs?: number;
+      requestTimeoutMs?: number;
+      signal?: AbortSignal;
+      onState?: (view: JobView) => void;
+    },
+  ): Promise<JobView>;
   http: {
     text(path: string, init?: RequestInit): Promise<string>;
     json<T = unknown>(path: string, init?: RequestInit): Promise<T>;
