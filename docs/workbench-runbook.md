@@ -348,6 +348,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - deck 地图/规格详情 Markdown 渲染：新增安全 DOM 渲染器 `workbench-markdown.mjs`，支持标题、段落、列表、引用、围栏代码、粗体/斜体/行内代码/链接；地图与 spec 共用该渲染；链接仅允许 http(s)/mailto/相对地址；补充解析单测（同版本 0.3.167 原地更新）。
 - 原型工件与页面同步：`wb_artifact_put(kind=prototype)` 自动同步 `webxui/current.json`；原型列表在 current 为空时从 prototype 工件回填；`wb_prototype_submit` 提交后把用户编辑后的 current 回写 prototype 工件，确保 flow 的 `proto_read → proto_refine → G2` 读到提交内容；补同步/回写测试（同版本 0.3.167 原地更新）。
 - watcher 恢复补发 flow 信号：插件重启后 `recover_watches` 从执行记录 `idempotency_key` 反推 run_id/signal，恢复的 watcher 继续带信号参数；若会话已空闲则直接补发完成信号，避免 flow 永久卡在 req/proto/spec wait；修复当前 proto_gen_wait 卡住和需求状态停在原型设计中（同版本 0.3.167 原地更新）。
+- 原型提交入口修复：页面确认只写 G2 快照不推进 flow，之前确认后“提交原型”按钮消失导致卡在 `proto_edit_wait`；原型工具栏新增始终可见的“提交原型进入 G2”按钮（有页面时显示），复用 `wb_prototype_submit`（写 current、回写工件、发 `prototype.submitted`），单页按钮也走同一路径（同版本 0.3.167 原地更新）。
 - 新建项目弹框按项目类型联动：简单项目隐藏“工作区绝对路径”，复杂项目隐藏“公共项目”勾选；切换项目类型即时生效。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。

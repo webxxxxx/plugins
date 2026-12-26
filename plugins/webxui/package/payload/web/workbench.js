@@ -796,18 +796,24 @@ function openPrototypeInWebxuiEditor(page) {
   window.open(`editor/index.html?${query.toString()}`, "_blank", "noopener");
 }
 
+async function submitPrototype() {
+  const bound = await call("wb_bind_workspace", { project_id: state.selected });
+  await call("wb_prototype_submit", {
+    project_id: state.selected,
+    content: bound.content,
+  });
+  await loadSelected();
+  $("wb-prototype-pages-meta").textContent = "原型已提交，等待 G2 确认";
+}
+
 function renderPrototypePageList() {
+  const submit = $("wb-prototype-submit");
+  if (submit) submit.hidden = (state.prototypePages?.length ?? 0) === 0;
   renderPrototypePages(state.prototypePages, {
     onOpenEditor: openPrototypeInWebxuiEditor,
     onSubmit(page) {
       run(async () => {
-        const bound = await call("wb_bind_workspace", { project_id: state.selected });
-        await call("wb_prototype_submit", {
-          project_id: state.selected,
-          content: bound.content,
-        });
-        await loadSelected();
-        $("wb-prototype-pages-meta").textContent = "原型已提交，等待 G2 确认";
+        await submitPrototype();
       });
     },
     onConfirm(page) {
