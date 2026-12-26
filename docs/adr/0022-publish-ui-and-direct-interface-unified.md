@@ -76,3 +76,15 @@ S3 的 `publish_workspace` 已在服务端装配工作区发布，但旧 WebXUI 
   `plugin install --strategy replace` 安装（列表出现，状态 stopped），并可用
   `plugin uninstall --purge --force` 清理；测试 flow/项目/catalog 包/索引已清理。
 - 仍待：上一版本重装/回滚（需要 workspace releases 元数据与两个版本）与真实 store 远程签名发布。
+
+## 追加：工作区发布与回滚重装真实验证
+
+- 临时 complex 工作区（`webxui/current.json` + `package/flows/<app>.flow.json`，flow 带固定 `bindings:{}`）：
+  `publish_plan {workspace}` 通过（1 flow、下一版本 0.1.0），两次 `publish {workspace}` 分别产出
+  0.1.0 / 0.1.1，并写出 `releases/0.1.0.json`、`releases/0.1.1.json`；
+  `wb_release_rollback_plan` 返回 `from_version=0.1.1, to_version=0.1.0, action=reinstall_previous,
+  all_spk_exist=true`。
+- 真实回滚重装：宿主依次 `plugin install` 0.1.1（列表显示 0.1.1）再 `plugin install` 0.1.0
+  （列表显示 0.1.0），验证了上一版本重装（降级）路径；随后 `plugin uninstall --purge --force`，
+  测试包/索引/项目/工作区已清理。
+- 仍待：真实远程 store 签名发布（GitHub/Gitee）、工作区发布 UI 按钮、零依赖 app 清单与旧 catalog effect。

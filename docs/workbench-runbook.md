@@ -147,3 +147,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   再 `plugin uninstall e2e-install-app --purge --force` 清理成功；测试 flow/项目/catalog 包与索引
   均已移除。产物安装/卸载闭环验证通过；**回滚重装**仍需 workspace `releases/` 元数据与上一版本包
   测试（真实 store 签名与本地安装本身已通过）。
+
+## 16. 工作区发布 + 回滚重装验证（2026-12-26）
+
+- 临时工作区（webxui/current.json + package/flows/<app>.flow.json，flow 固定 bindings:{}）经
+  `webxui.publish_plan/publish`（workspace 模式）连续发布 0.1.0/0.1.1，生成 releases/0.1.0.json 与
+  0.1.1.json；`wb_release_rollback_plan` 指向 0.1.0 且 all_spk_exist=true；
+- 宿主先装 0.1.1 再装 0.1.0（回滚重装/降级）列表版本正确，随后卸载；测试包/索引/项目/工作区已清理。
