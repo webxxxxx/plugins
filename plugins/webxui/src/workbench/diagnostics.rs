@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use super::flows::FlowHost;
 use super::store::{project, require_string};
 use super::tasks::Workbench;
+use super::tracker;
 use crate::components::Paths;
 
 fn command_available(program: &str, args: &[&str]) -> bool {
@@ -86,6 +87,20 @@ pub fn diagnostics(
                             "缺少 .workbench 或 .scratch/<slug>；重新创建 complex 项目或升级".into()
                         },
                     );
+                    match tracker::snapshot(workbench, &project) {
+                        Ok(_) => push(
+                            "deck_tracker",
+                            true,
+                            true,
+                            format!("deck tracker 可达；effort={}（spec/票据以 deck 为唯一事实源）", project.slug),
+                        ),
+                        Err(error) => push(
+                            "deck_tracker",
+                            false,
+                            true,
+                            format!("deck tracker 不可用：{error}；请安装/启用 deck 插件并确认宿主桥可用"),
+                        ),
+                    }
                     let releases = std::fs::read_dir(project.workspace.join("releases"))
                         .map(|entries| entries.flatten().filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json")).count())
                         .unwrap_or(0);

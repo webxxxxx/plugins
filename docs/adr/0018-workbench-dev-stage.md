@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-26，主线票 12；票据循环/验证门槛已落领域能力，模板构建调用与受限未签名安装权限未接线，见限制）。**部分被 [ADR-0026](0026-workbench-matt-process-and-concurrent-dev.md) 更新**：幂等键改为 `dev:<ticket_id>`（不再带 revision）、提示词改为随包 `package/prompts/dev-ticket.md`（加载 matt `implement`/`tdd`/`code-review`）、开发调度改为 `wb_dev_run` 并发启动已解锁票据且一票一会话。旧正文中的 `dev:<ticket_id>:<revision>`、旧 TDD prompt 与单 `dev_chat` 会话口径以 ADR-0026 为准。
+Accepted（2026-12-26，主线票 12；票据循环/验证门槛已落领域能力，模板构建调用与受限未签名安装权限未接线，见限制）。**部分被 [ADR-0026](0026-workbench-matt-process-and-concurrent-dev.md) 更新**：幂等键改为 `dev:<ticket_id>`（不再带 revision）、提示词改为随包 `package/prompts/dev-ticket.md`（加载 matt `implement`/`tdd`/`code-review`）、开发调度改为 `wb_dev_run` 并发启动已解锁票据且一票一会话。旧正文中的 `dev:<ticket_id>:<revision>`、旧 TDD prompt 与单 `dev_chat` 会话口径以 ADR-0026 为准。**票据存储部分被 [ADR-0027](0027-workbench-deck-tracker-single-source.md) 取代**：票据来自 deck tracker 映射，不再有工作台 `tickets.json`；`wb_dev_ticket_start/complete/fail` 写回 deck issue。完成时仍需工作区干净。
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-26；delivery-workbench-v1 流程改造，后续开发以本 ADR 为准）。
+Accepted（2026-12-26；delivery-workbench-v1 流程改造，后续开发以本 ADR 为准）。**tracker 部分已被 [ADR-0027](0027-workbench-deck-tracker-single-source.md) 取代**：deck 是唯一 tracker，工作台不再禁止 `deck_*`，改用 deck 映射；matt 技能路由、合并提问 Decision、并发一票一会话和提示词集中管理仍按本 ADR。
 
 ## Context
 
@@ -17,11 +17,11 @@ Accepted（2026-12-26；delivery-workbench-v1 流程改造，后续开发以本 
 
 ### 1. 需求阶段：按初始/后续选择 matt 技能，最终必须建票
 
-- **初始需求**：项目还没有完成过一次需求阶段（没有同时具备 requirement、spec 与非空 tickets）时，走 `wayfinder`。flow 的需求聊天以 `/wayfinder` 显式加载技能，并在 prompt 中说明用工作台 API 代替 issue tracker：`wb_artifact_put` 写 requirement/spec，`wb_decisions_open` 记录需要拍板的问题，`wb_tickets_set` 写票。
+- **初始需求**：项目还没有完成过一次需求阶段（deck 中没有 spec 且没有实施票）时，走 `wayfinder`。flow 的需求聊天以 `/wayfinder` 显式加载技能；prompt 按 ADR-0027 使用 deck tracker 作为唯一 tracker（`wb_artifact_put` 只保留 requirement 原文/摘要，spec/map/实施票由 deck 维护）。
 - **后续新增需求**：已有需求产物的项目再次进入需求阶段时，由 AI 自行判断规模：跨多个会话/需要共享地图时用 `wayfinder`，否则用 `grill-with-docs`。判定发生在同一次需求聊天里，AI 通过 Skill 工具加载选中的技能。
 - **两种路线最后都要出票**：`grill-with-docs` 与 `grilling` 本身只负责追问（前者还写 ADR/GLOSSARY），`wayfinder` 产出的是决策地图与决策票；它们都不产出开发实施票。需求阶段在技能使用完后必须继续加载 `to-spec` 和 `to-tickets`（或按技能内容产出同等结果），把结论落到 `wb_artifact_put`（requirement/spec）与 `wb_tickets_set`（带 `blocked_by` 的实施票）。后续新增需求需先读取既有 requirement/spec/tickets，用完整票据集写回，保留未受影响的既有票。
 - **技能可调用性**：在工作台随包/物化的技能副本中，移除 `wayfinder`、`grill-with-docs`、`to-spec`、`to-tickets` 的 `disable-model-invocation`，让后续需求的 AI 判定和技能串联可以通过 Skill 工具完成；其余 matt 技能保持上游行为。初始需求用显式 `/wayfinder`；开发票会话用显式 `/implement`，由 implement 技能再加载 `tdd` 和 `code-review`（这两个技能本来就是模型可调用的）。
-- 需求阶段的工作台产物/票据是唯一写入目标；不要求模型使用 deck 或本地 `.scratch` 跟踪器，prompt 明确禁止另起一套 tracker。
+- ~~需求阶段的工作台产物/票据是唯一写入目标；不要求模型使用 deck 或本地 `.scratch` 跟踪器，prompt 明确禁止另起一套 tracker。~~ 已被 ADR-0027 取代：deck 是唯一 tracker，工作台映射 deck 的 spec/map/tickets，不再保存 spec.json/tickets.json。
 
 ### 2. 一轮对话中所有 question 合并为一个 Decision，一次提交
 
@@ -75,7 +75,7 @@ Accepted（2026-12-26；delivery-workbench-v1 流程改造，后续开发以本 
 
 - 多个 ticket 会话按需求同时写同一个工作区并各自 `git add/commit`，v1 没有工作区写锁/集成分支/worktree；并发提交可能互相竞争，后续若要强并发需引入串行提交或 worktree/分支模型。
 - 提示词来自随包 `package/prompts/`，不做热更新/在线编辑；改模板要重建/安装 webxui 插件。
-- `to-spec`/`to-tickets` 原始技能面向一般 issue tracker，工作台通过 prompt 约束写 `wb_*`；模型偶尔仍可能先探索本地文件（不会改工作台事实），验收以门禁/工件为准。
+- `to-spec`/`to-tickets` 原始技能面向一般 issue tracker；ADR-0027 之后由 deck tracker 直接承载，工作台通过 deck 能力映射，验收以 deck spec/实施票与门禁为准。
 - agent UI 只保证后台会话在项目会话列表可见并带清晰标题；没有额外“按阶段/按 ticket 分组”的专用 UI 过滤。
 - 初始/新增需求判定基于现有 requirement+spec+票据事实；清空这些事实会被视为初始需求。
 - `wayfinder` 的原始 issue-tracker 语义映射到工作台工件/票据上，由 prompt 约束；不引入 deck 或本地 `.scratch` 跟踪器。

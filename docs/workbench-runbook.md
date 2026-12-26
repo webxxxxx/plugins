@@ -201,10 +201,23 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 后续开发/验收先读 `docs/adr/0026-workbench-matt-process-and-concurrent-dev.md`，其中固定的口径：
 
-- 需求阶段：初始需求走 `wayfinder`；后续新增需求由 AI 在 `wayfinder` 与 `grill-with-docs` 中判断；两条路线最后都经 `to-spec`/`to-tickets` 落到 `wb_artifact_put`（requirement/spec）与 `wb_tickets_set`（实施票）。
+- 需求阶段：初始需求走 `wayfinder`；后续新增需求由 AI 在 `wayfinder` 与 `grill-with-docs` 中判断；两条路线最后都经 `to-spec`/`to-tickets`。**tracker 落点已被 §22 取代**：requirement 原文写工作台 artifact，spec/票据落到 deck tracker（不再写 spec.json/tickets.json）。
 - 提问：一轮对话中所有 `question` 围栏合并为一个 `source=agent.question` Decision，工作台 UI 一次提交全部问题，后端一次 `agent.chat {interaction_responses}` 回写；agent UI 从消息 metadata 回显已答状态。
 - 开发：每张已解锁 ticket 一个独立后台会话（一票一会话），已解锁票可并行；每个 ticket prompt 加载 `implement`，并按技能要求加载 `tdd` 与 `code-review`。
 - agent UI：需求、原型与每个 ticket 会话都绑定同一工作台项目并带明确标题，会话列表中可分别打开查看全部对话记录。
 - 提示词统一位置：`plugins/webxui/package/prompts/*.md`（随 webxui 插件包分发），flow 用 `webxui.wb_prompt_render` 取渲染后的 prompt，Rust `ticket_start` 用同一个 renderer；改提示词要重建/安装 webxui，不再改 flow JSON 或源码字符串。
 - flow 条件分支汇合节点（`proto_open`/`dev_run`/`req_watch`）必须声明 `join:"any"`，否则 start_stage 分支或双 chat 分支会被 `all` join 判为未就绪而跳过。
 - 验证：webxui 174 测试（workbench 29）、agent 168（新增技能可调用性测试）、workbench-ui 9、editor 4；flow validate 通过；本机部署 webxui 0.3.96 + agent 0.41.129；真实宿主验证了初始/新增需求 mode、prompt 渲染、wayfinder 技能注入、需求分支 `req_watch→req_wait`、无票据 `dev_run→signal→dev_wait→dev_check`、四个阶段/ticket 后台会话及标题在 `agent.sessions_list` 可见；临时探针已清理。
+
+## 22. deck tracker 为唯一事实源（2026-12-26）
+
+完整决策见 `docs/adr/0027-workbench-deck-tracker-single-source.md`；要点：
+
+- 复杂项目工作区即 deck workspace，effort = 项目 slug；`.scratch/<slug>/spec.md`、`map.md`、`issues/*.md` 是唯一 tracker 数据。工作台不再读写 `artifacts/spec.json`、`tickets.json`，`wb_tickets_set`/`wb_ticket_update` 已移除。
+- 工作台经宿主桥调用 deck 的 `snapshot`/`issue_get`/`issue_update`/`issue_patch`：`wb_tickets_list`、`wb_dev_*`、`wb_stage_check`、`wb_progress_get`、`wb_requirement_mode` 都读 deck 映射；实施票 = 非 wayfinder 的 issue，id = deck issue key；状态映射 `claimed→doing`、`blocked→blocked`、closed→done，其余→todo。
+- `wb_dev_ticket_start` 写 deck `claimed`，`wb_dev_ticket_complete` 关闭 issue（closed，映射 done）并写验证 comment，`wb_dev_ticket_fail` 写 blocked + 失败 comment；dev execution/审计仍是工作台本机状态。
+- requirement 原文/摘要仍是工作台 `requirement` artifact；`wb_artifact_get kind=spec` 映射 deck spec，`wb_artifact_put kind=spec` 明确拒绝。
+- 需求提示词（`package/prompts/requirement-initial.md` / `requirement-added.md`）允许并要求使用 `deck_context`、`deck_issue_create`、`deck_map_plan_create`、`deck_issue_patch` 等 deck 工具；`effort` 由 `req_mode` 注入。dev-ticket 提示词通过 `wb_dev_*` 代写 deck，不直接 `deck_issue_patch`。
+- 待办角标仍只统计工作台 pending Decision；deck 的 spec/map/实施票在开发 tab 与 agent UI 的 deck「任务面板」查看（同一份文件，无需同步）。
+- 不做历史迁移；旧 `spec.json`/`tickets.json` 不参与读取。`wb_diagnostics` 对复杂项目增加 `deck_tracker` required 检查。
+- 验证（2026-12-26）：webxui 0.3.97 部署；`cargo test` 174 项通过；flow `wb_flows_register` upsert 成功；真实宿主探针验证 `wb_tracker_snapshot`/`wb_requirement_mode`/`wb_stage_check`/`wb_diagnostics`，以及 `wb_dev_ticket_fail`（deck blocked + comment）与 `wb_dev_ticket_complete`（deck closed + comment、progress done、development 门通过）。探针项目、registry、agent project 与临时目录已清理；`wb_dev_ticket_start` 的真实 agent 会话路径受本机顶层会话上限未跑（单测覆盖），agent UI 面板读取同一 deck snapshot。

@@ -88,6 +88,9 @@
             "project_id": {
               "$from": "/input/project_id"
             },
+            "effort": {
+              "$from": "/nodes/req_mode/out/effort"
+            },
             "feedback": {
               "$default": [
                 {
@@ -145,6 +148,9 @@
           "variables": {
             "project_id": {
               "$from": "/input/project_id"
+            },
+            "effort": {
+              "$from": "/nodes/req_mode/out/effort"
             },
             "feedback": {
               "$default": [

@@ -12,34 +12,15 @@ use serde_json::{json, Value};
 use super::agent;
 use super::artifacts;
 use super::decisions;
-use super::store::{now_ms, project, require_complex, require_string, Project};
+use super::store::{commit, current_revision, now_ms, project, require_complex, require_string, Project};
 use super::tasks::Workbench;
+use super::tracker;
 
 fn ticket_of<'a>(tickets: &'a [Value], id: &str) -> Option<&'a Value> {
     tickets.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(id))
 }
 
-fn done_ids(tickets: &[Value]) -> std::collections::BTreeSet<String> {
-    tickets
-        .iter()
-        .filter(|row| row.get("status").and_then(Value::as_str) == Some("done"))
-        .filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_string))
-        .collect()
-}
 
-fn is_ready(ticket: &Value, done: &std::collections::BTreeSet<String>) -> bool {
-    ticket.get("status").and_then(Value::as_str) == Some("todo")
-        && ticket
-            .get("blocked_by")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .all(|blocker| done.contains(blocker))
-            })
-            .unwrap_or(true)
-}
 
 fn dev_prompt(
     workbench: &Workbench,
@@ -101,20 +82,23 @@ pub fn next_ticket(workbench: &Workbench, arguments: &Value) -> Result<Value, St
         )?,
     )?;
     require_complex(&project)?;
-    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project.id }))?;
-    let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
-    let done = done_ids(&tickets);
+    let tickets = tracker::ticket_rows(workbench, &project)?;
+    let done = tickets
+        .iter()
+        .filter(|ticket| ticket["status"] == json!("done"))
+        .count();
     let next = tickets
         .iter()
-        .find(|ticket| is_ready(ticket, &done))
+        .find(|ticket| ticket["status"] == json!("todo") && ticket["ready"] == json!(true))
         .cloned()
         .unwrap_or(Value::Null);
     Ok(json!({
         "project_id": project.id,
         "ticket": next,
-        "done": done.len(),
+        "done": done,
         "total": tickets.len(),
-        "revision": listed["revision"],
+        "revision": current_revision(&project.workspace),
+        "tracker": "deck",
     }))
 }
 
@@ -126,18 +110,19 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
     let ticket_id = require_string(object, "ticket_id")?.to_string();
-    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project.id }))?;
-    let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
-    let ticket = ticket_of(&tickets, &ticket_id)
+    let tickets = tracker::ticket_rows(workbench, &project)?;
+    let mut ticket = ticket_of(&tickets, &ticket_id)
         .cloned()
-        .ok_or_else(|| format!("票据不存在：{ticket_id}"))?;
+        .ok_or_else(|| format!("deck tracker 里找不到票据：{ticket_id}"))?;
     match ticket.get("status").and_then(Value::as_str).unwrap_or("") {
         "todo" | "doing" => {}
         other => return Err(format!("票据 {ticket_id} 当前状态是 {other}，不能开始开发")),
     }
-    let done = done_ids(&tickets);
-    if ticket.get("status").and_then(Value::as_str) == Some("todo") && !is_ready(&ticket, &done) {
+    if ticket["status"] == json!("todo") && ticket["ready"] != json!(true) {
         return Err(format!("票据 {ticket_id} 还有未完成阻塞项，不能开始"));
+    }
+    if let Some(body) = tracker::ticket_body(workbench, &project, &ticket_id)? {
+        ticket["description"] = json!(body);
     }
     // 一票一会话：幂等键只用项目 + ticket id。ticket 状态更新本身会改工作区 revision，
     // 不能把 revision 放进键里，否则同一票会不断新建会话。
@@ -162,15 +147,9 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         .to_string();
     let prompt = dev_prompt(workbench, &project, &ticket, &execution_id)?;
     if ticket.get("status").and_then(Value::as_str) != Some("doing") {
-        artifacts::ticket_update(
-            paths,
-            &json!({
-                "project_id": project.id,
-                "id": ticket_id,
-                "status": "doing",
-                "message": format!("chore: start ticket {ticket_id}")
-            }),
-        )?;
+        tracker::mark_ticket_status(workbench, &project, &ticket_id, "doing")?;
+        commit(&project.workspace, &format!("chore: start ticket {ticket_id}"))?;
+        ticket["status"] = json!("doing");
     }
     Ok(json!({
         "project_id": project.id,
@@ -213,30 +192,33 @@ pub fn ticket_complete(workbench: &Workbench, arguments: &Value) -> Result<Value
             "工作区还有未提交改动，先提交变更集再结票（票据 {ticket_id}）"
         ));
     }
-    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project.id }))?;
-    let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+    let tickets = tracker::ticket_rows(workbench, &project)?;
     let ticket = ticket_of(&tickets, &ticket_id)
         .cloned()
-        .ok_or_else(|| format!("票据不存在：{ticket_id}"))?;
+        .ok_or_else(|| format!("deck tracker 里找不到票据：{ticket_id}"))?;
     if ticket.get("status").and_then(Value::as_str) != Some("doing") {
         return Err(format!(
             "票据 {ticket_id} 不在 doing 状态，不能直接结票（当前 {}）",
             ticket.get("status").and_then(Value::as_str).unwrap_or("?")
         ));
     }
-    let updated = artifacts::ticket_update(
-        paths,
-        &json!({
-            "project_id": project.id,
-            "id": ticket_id,
-            "status": "done",
-            "description": {
-                "title": ticket.get("title"),
-                "verification": verification,
-                "completed_at_ms": now_ms(),
-            },
-            "message": format!("chore: complete ticket {ticket_id}")
-        }),
+    let summary = verification
+        .get("summary")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let comment = format!(
+        "workbench verification: build_ok=true, tests_ok=true{}",
+        if summary.is_empty() {
+            String::new()
+        } else {
+            format!("; {summary}")
+        }
+    );
+    tracker::close_ticket(workbench, &project, &ticket_id, &comment)?;
+    let revision = commit(
+        &project.workspace,
+        &format!("chore: complete ticket {ticket_id}"),
     )?;
     let mut execution_updated = Value::Null;
     if let Some(execution_id) = object
@@ -252,13 +234,15 @@ pub fn ticket_complete(workbench: &Workbench, arguments: &Value) -> Result<Value
         agent::save_execution(paths, execution_id, &record)?;
         execution_updated = record;
     }
-    let progress = super::progress::progress_get(paths, &json!({ "project_id": project.id }))?;
+    let progress = super::progress::progress_get(workbench, &json!({ "project_id": project.id }))?;
     Ok(json!({
         "project_id": project.id,
         "ticket": ticket_id,
-        "revision": updated["revision"],
+        "status": "done",
+        "revision": revision["revision"],
         "execution": execution_updated,
         "progress": progress,
+        "tracker": "deck",
     }))
 }
 
@@ -271,22 +255,23 @@ pub fn ticket_fail(workbench: &Workbench, arguments: &Value) -> Result<Value, St
     require_complex(&project)?;
     let ticket_id = require_string(object, "ticket_id")?.to_string();
     let reason = require_string(object, "reason")?.to_string();
-    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project.id }))?;
-    let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+    let tickets = tracker::ticket_rows(workbench, &project)?;
     let ticket = ticket_of(&tickets, &ticket_id)
         .cloned()
-        .ok_or_else(|| format!("票据不存在：{ticket_id}"))?;
+        .ok_or_else(|| format!("deck tracker 里找不到票据：{ticket_id}"))?;
     if ticket.get("status").and_then(Value::as_str) == Some("done") {
         return Err(format!("票据 {ticket_id} 已完成，不能标记失败"));
     }
-    artifacts::ticket_update(
-        paths,
-        &json!({
-            "project_id": project.id,
-            "id": ticket_id,
-            "status": "blocked",
-            "message": format!("chore: fail ticket {ticket_id}")
-        }),
+    tracker::mark_ticket_status(workbench, &project, &ticket_id, "blocked")?;
+    tracker::comment_ticket(
+        workbench,
+        &project,
+        &ticket_id,
+        &format!("workbench failure: {reason}"),
+    )?;
+    commit(
+        &project.workspace,
+        &format!("chore: fail ticket {ticket_id}"),
     )?;
     let execution_id = object
         .get("execution_id")
@@ -347,16 +332,25 @@ pub fn requirement_mode(workbench: &Workbench, arguments: &Value) -> Result<Valu
             .as_array()
             .is_some_and(|rows| rows.iter().any(|value| value.as_str() == Some(kind)))
     };
-    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project.id }))?;
-    let tickets = listed["tickets"].as_array().map(Vec::len).unwrap_or(0);
+    let snapshot = tracker::snapshot(workbench, &project)?;
+    let spec = tracker::spec_doc(&snapshot, &project).is_some();
+    let map = tracker::map_doc(&snapshot, &project).is_some();
+    let tickets = tracker::ticket_rows_from(&snapshot, &project);
     let requirement = has_kind("requirement");
-    let spec = has_kind("spec");
-    let initial = !(requirement && spec && tickets > 0);
+    // 初始/新增只看 tracker：没有 spec 且没有实施票 = 初始；否则后续新增需求。
+    let initial = !(spec || !tickets.is_empty());
     Ok(json!({
         "initial": initial,
         "mode": if initial { "wayfinder" } else { "ai_choice" },
-        "existing": { "requirement": requirement, "spec": spec, "tickets": tickets },
-        "revision": listed["revision"],
+        "effort": project.slug,
+        "existing": {
+            "requirement": requirement,
+            "spec": spec,
+            "map": map,
+            "tickets": tickets.len(),
+        },
+        "revision": current_revision(&project.workspace),
+        "tracker": "deck",
     }))
 }
 
@@ -610,15 +604,13 @@ pub(super) fn dev_tick_once(
     let paths = workbench.paths();
     let project = project(paths, project_id)?;
     require_complex(&project)?;
-    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project_id }))?;
-    let initial_tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+    let initial_tickets = tracker::ticket_rows(workbench, &project)?;
     let initial_lookup = ticket_lookup(&initial_tickets);
     let mut synced = Vec::new();
     for record in dev_executions(workbench, project_id) {
         synced.push(sync_execution(workbench, project_id, record, &initial_lookup)?);
     }
-    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project_id }))?;
-    let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+    let tickets = tracker::ticket_rows(workbench, &project)?;
     let execution_by_ticket: BTreeMap<String, Value> = synced
         .iter()
         .filter_map(|record| {
@@ -668,8 +660,7 @@ pub(super) fn dev_tick_once(
             }
         }
     }
-    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project_id }))?;
-    let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+    let tickets = tracker::ticket_rows(workbench, &project)?;
     let execs = dev_executions(workbench, project_id);
     let active_count = execs.iter().filter(|record| execution_active(record)).count();
     let ready_count = tickets
@@ -856,25 +847,26 @@ pub fn stage_check(workbench: &Workbench, arguments: &Value) -> Result<Value, St
     let stage = require_string(object, "stage")?.to_string();
     match stage.as_str() {
         "requirement" => {
-            for kind in ["requirement", "spec"] {
-                artifacts::artifact_get(
-                    paths,
-                    &json!({ "project_id": project.id, "kind": kind }),
-                )?;
+            artifacts::artifact_get(
+                paths,
+                &json!({ "project_id": project.id, "kind": "requirement" }),
+            )?;
+            let snapshot = tracker::snapshot(workbench, &project)?;
+            if tracker::spec_doc(&snapshot, &project).is_none() {
+                return Err(
+                    "需求阶段缺少 deck spec：请在项目 deck tracker 的 spec.md 写规格".to_string(),
+                );
             }
-            let listed = artifacts::tickets_list(paths, &json!({ "project_id": project.id }))?;
-            let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+            let tickets = tracker::ticket_rows_from(&snapshot, &project);
             if tickets.is_empty() {
-                return Err("需求阶段缺少票据：请先调用 webxui.wb_tickets_set 写入票据".to_string());
+                return Err(
+                    "需求阶段缺少 deck 票据（实施票）：请用 deck 工具（to-tickets）建 spec-ticket"
+                        .to_string(),
+                );
             }
             let open = tickets
                 .iter()
-                .filter(|ticket| {
-                    matches!(
-                        ticket.get("status").and_then(Value::as_str),
-                        Some("todo") | Some("doing") | Some("blocked")
-                    )
-                })
+                .filter(|ticket| ticket.get("status").and_then(Value::as_str) != Some("done"))
                 .count();
             if open == 0 {
                 return Err("需求阶段票据全部已完成，但没有可开发的票据".to_string());
@@ -884,7 +876,8 @@ pub fn stage_check(workbench: &Workbench, arguments: &Value) -> Result<Value, St
                 "stage": "requirement",
                 "artifacts": ["requirement", "spec"],
                 "tickets": { "total": tickets.len(), "open": open },
-                "revision": listed["revision"],
+                "revision": current_revision(&project.workspace),
+                "tracker": "deck",
             }))
         }
         "prototype" => {
@@ -905,10 +898,9 @@ pub fn stage_check(workbench: &Workbench, arguments: &Value) -> Result<Value, St
             }))
         }
         "development" => {
-            let listed = artifacts::tickets_list(paths, &json!({ "project_id": project.id }))?;
-            let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+            let tickets = tracker::ticket_rows(workbench, &project)?;
             if tickets.is_empty() {
-                return Err("开发阶段没有票据".to_string());
+                return Err("开发阶段没有 deck 实施票".to_string());
             }
             let open: Vec<String> = tickets
                 .iter()
@@ -925,7 +917,8 @@ pub fn stage_check(workbench: &Workbench, arguments: &Value) -> Result<Value, St
                 "ok": true,
                 "stage": "development",
                 "tickets": { "total": tickets.len(), "done": tickets.len() },
-                "revision": listed["revision"],
+                "revision": current_revision(&project.workspace),
+                "tracker": "deck",
             }))
         }
         other => Err(format!("stage 必须是 requirement/prototype/development，收到 {other}")),

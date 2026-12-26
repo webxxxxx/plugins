@@ -11,7 +11,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use svcd_plugin::{BackgroundRuntime, Context, Peer, TaskCancel, TaskContext, TaskInfo, TaskState};
 
-use super::agent::{AgentHost, NoopAgentHost, PeerAgentHost};
+use super::agent::{AgentHost, PeerAgentHost};
+#[cfg(test)]
+use super::agent::NoopAgentHost;
 use super::store::{now_ms, project, require_string};
 use crate::components::Paths;
 
@@ -24,6 +26,8 @@ pub struct Workbench {
     peer: Option<Peer>,
     /// 随包 `package/prompts/` 目录；构造时探测一次。
     prompts_dir: Option<PathBuf>,
+    /// deck tracker 适配；生产走宿主桥，测试用替身。
+    pub(super) tracker: Arc<dyn super::tracker::TrackerHost>,
 }
 
 impl Workbench {
@@ -41,6 +45,7 @@ impl Workbench {
             agent: Arc::new(PeerAgentHost::new(context.peer())),
             peer: Some(context.peer()),
             prompts_dir,
+            tracker: Arc::new(super::tracker::PeerTrackerHost::new(context.peer())),
         }
     }
 
@@ -48,11 +53,27 @@ impl Workbench {
         self.prompts_dir.as_deref()
     }
 
+    #[cfg(test)]
     pub fn for_tests(paths: &Paths) -> Self {
         Self::with_agent(paths, Arc::new(NoopAgentHost))
     }
 
+    #[cfg(test)]
     pub fn with_agent(paths: &Paths, agent: Arc<dyn AgentHost>) -> Self {
+        Self::with_agent_tracker(
+            paths,
+            agent,
+            Arc::new(super::tracker::NoopTrackerHost),
+        )
+    }
+
+    /// 测试用：指定 agent 与 tracker 替身。
+    #[cfg(test)]
+    pub fn with_agent_tracker(
+        paths: &Paths,
+        agent: Arc<dyn AgentHost>,
+        tracker: Arc<dyn super::tracker::TrackerHost>,
+    ) -> Self {
         let tasks_dir = paths.data.join("workbench-tasks");
         Workbench {
             paths: paths.clone(),
@@ -64,7 +85,13 @@ impl Workbench {
                     .join("package")
                     .join("prompts"),
             ),
+            tracker,
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_tracker(paths: &Paths, tracker: Arc<dyn super::tracker::TrackerHost>) -> Self {
+        Self::with_agent_tracker(paths, Arc::new(NoopAgentHost), tracker)
     }
 
     /// 向 flow run 投递信号（开发后台调度结束时唤醒 dev_wait）。测试替身没有 peer 时为空操作。

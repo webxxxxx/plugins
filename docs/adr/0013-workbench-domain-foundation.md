@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-26，主线票 07）。
+Accepted（2026-12-26，主线票 07）。**tracker 存储部分被 [ADR-0027](0027-workbench-deck-tracker-single-source.md) 取代**：不再使用 `.scratch/<slug>/tickets.json`（及 spec.json）作为事实源；spec/map/实施票来自 deck tracker 映射，`wb_tickets_set`/`wb_ticket_update` 已移除；`wb_artifact_put kind=spec` 被拒绝。其余项目/工作区/Revision/Decision/编辑器/发布领域不变。
 
 ## Context
 

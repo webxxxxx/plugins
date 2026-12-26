@@ -44,8 +44,10 @@ impl AgentHost for PeerAgentHost {
     }
 }
 
+#[cfg(test)]
 pub struct NoopAgentHost;
 
+#[cfg(test)]
 impl AgentHost for NoopAgentHost {
     fn call(&self, capability: &str, _arguments: Value) -> Result<Value, String> {
         Err(format!(

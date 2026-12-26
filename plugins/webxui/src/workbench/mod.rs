@@ -18,6 +18,7 @@ mod prompts;
 mod release;
 mod store;
 mod tasks;
+mod tracker;
 
 pub use flows::{FlowHost, sync_directory};
 pub(crate) use tasks::task_to_json;
@@ -25,7 +26,7 @@ pub use tasks::Workbench;
 
 use serde_json::{json, Value};
 
-use store::require_string;
+use store::{current_revision, project, require_complex, require_string};
 
 /// `wb_*` 能力入口：所有能力参数必须是对象；返回 JSON 值或可读错误。
 pub fn call(
@@ -48,8 +49,8 @@ pub fn call(
         "wb_project_upgrade" => store::upgrade_project(paths, arguments),
         "wb_revision_get" => store::revision_get(paths, arguments),
         "wb_revision_check" => store::revision_check(paths, arguments),
-        "wb_artifact_put" => artifacts::artifact_put(paths, arguments),
-        "wb_artifact_get" => artifacts::artifact_get(paths, arguments),
+        "wb_artifact_put" => artifact_put(workbench, arguments),
+        "wb_artifact_get" => artifact_get(workbench, arguments),
         "wb_artifact_list" => artifacts::artifact_list(paths, arguments),
         "wb_artifacts_graph" => artifacts::graph(paths, arguments),
         "wb_artifacts_reconcile" => artifacts::reconcile(host, paths, arguments),
@@ -60,10 +61,9 @@ pub fn call(
         "wb_decisions_resolve" => resolve_decision(host, paths, arguments),
         "wb_decisions_reopen" => decisions::reopen(paths, arguments),
         "wb_decisions_cancel" => decisions::cancel(paths, arguments),
-        "wb_tickets_set" => artifacts::tickets_set(paths, arguments),
-        "wb_tickets_list" => artifacts::tickets_list(paths, arguments),
-        "wb_ticket_update" => artifacts::ticket_update(paths, arguments),
-        "wb_progress_get" => progress::progress_get(paths, arguments),
+        "wb_tickets_list" => tickets_list(workbench, arguments),
+        "wb_tracker_snapshot" => tracker::snapshot_view(workbench, arguments),
+        "wb_progress_get" => progress::progress_get(workbench, arguments),
         "wb_prompt_render" => prompts::render(workbench, arguments),
         "wb_requirement_mode" => dev::requirement_mode(workbench, arguments),
         "wb_dev_run" => dev::run(workbench, arguments),
@@ -238,6 +238,62 @@ fn sync_flow_decision(host: &dyn FlowHost, decision: &Value) -> Option<Value> {
     }
 }
 
+fn artifact_put(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    if arguments.get("kind").and_then(Value::as_str) == Some("spec") {
+        return Err(
+            "spec 由 deck tracker 管理：请用 deck 工具更新 spec.md，工作台不再保存 spec.json"
+                .to_string(),
+        );
+    }
+    artifacts::artifact_put(workbench.paths(), arguments)
+}
+
+fn artifact_get(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    if arguments.get("kind").and_then(Value::as_str) != Some("spec") {
+        return artifacts::artifact_get(workbench.paths(), arguments);
+    }
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let snapshot = tracker::snapshot(workbench, &project)?;
+    let Some(spec) = tracker::spec_doc(&snapshot, &project) else {
+        return Err(format!(
+            "deck tracker 里没有规格：effort={} 缺少 spec.md",
+            project.slug
+        ));
+    };
+    Ok(json!({
+        "artifact": {
+            "kind": "spec",
+            "content": spec.get("body").cloned().unwrap_or(Value::Null),
+            "title": spec.get("title").cloned().unwrap_or(Value::Null),
+            "status": spec.get("status").cloned().unwrap_or(Value::Null),
+            "labels": spec.get("labels").cloned().unwrap_or(json!([])),
+            "tracker_path": spec.get("path").cloned().unwrap_or(Value::Null),
+            "source": "deck",
+        },
+        "revision": current_revision(&project.workspace),
+    }))
+}
+
+fn tickets_list(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let tickets = tracker::ticket_rows(workbench, &project)?;
+    Ok(json!({
+        "tickets": tickets,
+        "revision": current_revision(&project.workspace),
+        "tracker": "deck",
+    }))
+}
+
 pub const CAPABILITIES: &[&str] = &[
     "wb_project_create",
     "wb_project_list",
@@ -257,9 +313,8 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_decisions_resolve",
     "wb_decisions_reopen",
     "wb_decisions_cancel",
-    "wb_tickets_set",
     "wb_tickets_list",
-    "wb_ticket_update",
+    "wb_tracker_snapshot",
     "wb_progress_get",
     "wb_prompt_render",
     "wb_requirement_mode",

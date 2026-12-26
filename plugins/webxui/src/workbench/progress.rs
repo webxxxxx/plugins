@@ -5,12 +5,12 @@ use std::fs;
 
 use serde_json::{json, Value};
 
-use super::artifacts::read_tickets;
 use super::decisions::counts as decision_counts;
 use super::store::{
     current_revision, project, require_complex, require_string, scratch_dir, Project,
 };
-use crate::components::Paths;
+use super::tasks::Workbench;
+use super::tracker;
 
 fn has_artifact(project: &Project, kind: &str) -> bool {
     scratch_dir(project)
@@ -31,20 +31,23 @@ fn has_release_metadata(project: &Project) -> bool {
         .unwrap_or(false)
 }
 
-pub fn progress_get(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+pub fn progress_get(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
+    let snapshot = tracker::snapshot(workbench, &project)?;
+    let spec_present = tracker::spec_doc(&snapshot, &project).is_some();
     let artifacts = json!({
         "requirement": has_artifact(&project, "requirement"),
-        "spec": has_artifact(&project, "spec"),
+        "spec": spec_present,
         "prototype": has_artifact(&project, "prototype"),
         "dev": has_artifact(&project, "dev"),
         "release": has_artifact(&project, "release"),
     });
-    let tickets = read_tickets(&project)?;
+    let tickets = tracker::ticket_rows_from(&snapshot, &project);
     let ticket_count = |status: &str| {
         tickets
             .iter()

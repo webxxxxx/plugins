@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.96",
+  "version": "0.3.97",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -1864,7 +1864,7 @@
     {
       "name": "wb_artifact_put",
       "effect": "write",
-      "desc": "写入工作区工件（requirement/spec/prototype/dev/...），生成一次变更集与修订",
+      "desc": "写工作台工件（requirement/prototype/dev/release）；spec 由 deck tracker 管理，不再写 spec.json",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2204,36 +2204,9 @@
       }
     },
     {
-      "name": "wb_tickets_set",
-      "effect": "write",
-      "desc": "替换项目票据集（含阻塞边，校验无环）并生成修订",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "project_id": {
-            "type": "string"
-          },
-          "tickets": {
-            "type": "array"
-          },
-          "base_revision": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "project_id",
-          "tickets"
-        ]
-      }
-    },
-    {
       "name": "wb_tickets_list",
       "effect": "read",
-      "desc": "列出票据并推导 ready/阻塞状态",
+      "desc": "从 deck tracker 映射当前项目的实施票（spec-ticket，排除 wayfinder 地图/决策票）；status/blocked_by/ready 映射自 deck issue",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2248,46 +2221,26 @@
       }
     },
     {
-      "name": "wb_ticket_update",
-      "effect": "write",
-      "desc": "更新单张票据（title/status/description/blocked_by）；doing/done 需阻塞项已完成",
+      "name": "wb_tracker_snapshot",
+      "effect": "read",
+      "desc": "读取 deck tracker 映射：effort 的 map/spec、实施票（含状态/阻塞/ready）、wayfinder 地图票",
       "inputSchema": {
         "type": "object",
         "properties": {
           "project_id": {
             "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "description": {},
-          "blocked_by": {
-            "type": "array"
-          },
-          "base_revision": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
           }
         },
         "additionalProperties": false,
         "required": [
-          "project_id",
-          "id"
+          "project_id"
         ]
       }
     },
     {
       "name": "wb_progress_get",
       "effect": "read",
-      "desc": "从工件/Decision/票据/发布元数据推导阶段、门与进度",
+      "desc": "从工作台工件、deck tracker、Decision、票据与发布元数据推导阶段/门/进度",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2324,7 +2277,7 @@
     {
       "name": "wb_requirement_mode",
       "effect": "read",
-      "desc": "需求阶段技能路线：无 requirement/spec/票据时初始需求走 wayfinder，已有产物时由 AI 在 wayfinder 与 grill-with-docs 中选择",
+      "desc": "需求技能路线：deck 中没有 spec 且没有实施票时初始走 wayfinder；已有 spec/实施票时由 AI 在 wayfinder 与 grill-with-docs 中选择",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2803,7 +2756,7 @@
     {
       "name": "wb_dev_ticket_start",
       "effect": "write",
-      "desc": "开始一张票据：校验 ready→doing，创建/复用以 ticket 为键的执行记录与后台会话（一票一会话），返回加载 matt implement/tdd/code-review 的提示与 agent.chat 调用提示",
+      "desc": "开始一张 deck tracker 实施票：校验 ready→doing（写 deck status=claimed），创建/复用执行记录与后台会话（一票一会话），返回 matt implement/tdd/code-review 提示",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2824,7 +2777,7 @@
     {
       "name": "wb_dev_ticket_complete",
       "effect": "write",
-      "desc": "票据完成：要求 verification.build_ok/tests_ok 均为真、工作区无未提交改动、票据处于 doing；置 done 并更新执行记录/progress",
+      "desc": "票据完成：要求 deck 票据处于 doing、verification.build_ok/tests_ok 均为真、工作区无未提交改动；关闭 deck issue（closed，映射 done + 验证 comment）并更新执行记录/progress",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2852,7 +2805,7 @@
     {
       "name": "wb_dev_ticket_fail",
       "effect": "write",
-      "desc": "票据失败：置 blocked、创建 retry/ai/back/cancel Decision（source agent.failure）并记录失败",
+      "desc": "票据失败：deck issue 标 blocked + 失败原因 comment，执行记录标 failed，并创建 agent.failure Decision",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2967,7 +2920,7 @@
     {
       "name": "wb_stage_check",
       "effect": "read",
-      "desc": "阶段门禁检查：requirement 需 requirement/spec 工件与至少一张未完成票据；prototype 需含 pages 的原型工件；development 需全部票据 done",
+      "desc": "阶段门禁：requirement 读工作台 requirement + deck spec/实施票；prototype 读原型工件 pages；development 读 deck 实施票全部关闭",
       "inputSchema": {
         "type": "object",
         "properties": {

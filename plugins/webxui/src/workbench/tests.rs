@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use super::flows::{self, FlowHost};
 use super::store;
+use super::tracker::TrackerHost;
 use super::{call, Workbench};
 use crate::components::Paths;
 
@@ -38,7 +39,226 @@ fn paths() -> Paths {
 }
 
 fn workbench(paths: &Paths) -> Workbench {
-    Workbench::for_tests(paths)
+    Workbench::with_tracker(paths, Arc::new(FakeTracker::default()))
+}
+
+fn workbench_with_tracker(paths: &Paths, tracker: Arc<FakeTracker>) -> Workbench {
+    Workbench::with_tracker(paths, tracker)
+}
+
+fn agent_workbench_with_tracker(
+    paths: &Paths,
+    agent: Arc<FakeAgent>,
+    tracker: Arc<FakeTracker>,
+) -> Workbench {
+    Workbench::with_agent_tracker(paths, agent, tracker)
+}
+
+#[derive(Default)]
+struct FakeTracker {
+    state: Mutex<FakeTrackerState>,
+}
+
+#[derive(Default)]
+struct FakeTrackerState {
+    snapshot: Value,
+}
+
+impl FakeTracker {
+    fn seeded(snapshot: Value) -> Arc<Self> {
+        let tracker = FakeTracker::default();
+        tracker.set_snapshot(snapshot);
+        Arc::new(tracker)
+    }
+
+    fn set_snapshot(&self, snapshot: Value) {
+        self.state.lock().unwrap().snapshot = snapshot;
+    }
+
+    fn ticket_status(&self, effort: &str, number: u64) -> String {
+        let state = self.state.lock().unwrap();
+        state
+            .snapshot
+            .get("efforts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|row| row.get("slug").and_then(Value::as_str) == Some(effort))
+            .and_then(|row| row.get("issues"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|issue| issue.get("number").and_then(Value::as_u64) == Some(number))
+            .and_then(|issue| issue.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    }
+}
+
+fn closed_status(status: &str) -> bool {
+    matches!(
+        status.to_ascii_lowercase().as_str(),
+        "done" | "closed" | "resolved" | "cancelled" | "canceled" | "wontfix" | "completed" | "fixed" | "archived"
+    )
+}
+
+fn deck_snapshot(
+    effort: &str,
+    spec: Option<&str>,
+    tickets: &[(u64, &str, &str, &[u64], Option<&str>)],
+) -> Value {
+    let ids: BTreeMap<u64, String> = tickets
+        .iter()
+        .map(|(number, ..)| {
+            (
+                *number,
+                format!(".scratch/{effort}/issues/{number:02}-ticket-{number}.md"),
+            )
+        })
+        .collect();
+    let issues: Vec<Value> = tickets
+        .iter()
+        .map(|(number, title, status, blockers, wayfinder)| {
+            let id = ids.get(number).cloned().unwrap_or_default();
+            let blocked_by_ids: Vec<String> = blockers
+                .iter()
+                .filter_map(|blocker| ids.get(blocker).cloned())
+                .collect();
+            let labels = match wayfinder {
+                Some(label) => json!([label]),
+                None => json!(["ready-for-agent"]),
+            };
+            json!({
+                "id": id,
+                "path": id,
+                "effort": effort,
+                "number": number,
+                "slug": format!("ticket-{number}"),
+                "title": title,
+                "status": status,
+                "isOpen": !closed_status(status),
+                "labels": labels,
+                "assignees": [],
+                "blockedBy": blockers.iter().map(|value| value.to_string()).collect::<Vec<_>>(),
+                "blockedByIds": blocked_by_ids,
+                "partOf": match wayfinder { Some(_) => json!(effort), None => json!(format!("{effort}/spec")) },
+                "commentsCount": 0,
+                "body": format!("{title} 说明"),
+            })
+        })
+        .collect();
+    let spec_doc = spec.map(|body| {
+        json!({
+            "path": format!(".scratch/{effort}/spec.md"),
+            "title": "规格",
+            "status": "open",
+            "labels": [],
+            "body": body,
+            "open": {"kind": "file", "path": format!(".scratch/{effort}/spec.md")},
+            "frontmatter": {},
+        })
+    });
+    json!({
+        "backend": "local-markdown",
+        "workspace": "",
+        "trackerRoot": ".scratch",
+        "writable": true,
+        "capabilities": {"read": true, "write": true, "comments": true, "labels": true, "create": true, "blockedBy": true},
+        "efforts": [{
+            "slug": effort,
+            "title": effort,
+            "path": format!(".scratch/{effort}"),
+            "open": {"kind": "folder", "path": format!(".scratch/{effort}")},
+            "map": null,
+            "spec": spec_doc.unwrap_or(Value::Null),
+            "issues": issues,
+        }],
+    })
+}
+
+impl TrackerHost for FakeTracker {
+    fn snapshot(&self, _workspace: &Path) -> Result<Value, String> {
+        Ok(self.state.lock().unwrap().snapshot.clone())
+    }
+
+    fn issue_get(&self, _workspace: &Path, effort: &str, key: &str) -> Result<Value, String> {
+        let state = self.state.lock().unwrap();
+        state
+            .snapshot
+            .get("efforts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|row| row.get("slug").and_then(Value::as_str) == Some(effort))
+            .and_then(|row| row.get("issues"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|issue| {
+                issue.get("number").and_then(Value::as_u64).map(|n| n.to_string()) == Some(key.to_string())
+                    || issue.get("id").and_then(Value::as_str) == Some(key)
+            })
+            .cloned()
+            .ok_or_else(|| format!("fake deck: issue not found {key}"))
+    }
+
+    fn issue_update(&self, arguments: Value) -> Result<Value, String> {
+        let mut state = self.state.lock().unwrap();
+        let id = arguments.get("id").and_then(Value::as_str).unwrap_or("");
+        let status = arguments
+            .get("status")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        for effort in state
+            .snapshot
+            .get_mut("efforts")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(issues) = effort.get_mut("issues").and_then(Value::as_array_mut) {
+                if let Some(issue) = issues.iter_mut().find(|issue| issue.get("id").and_then(Value::as_str) == Some(id)) {
+                    if let Some(status) = &status {
+                        issue["status"] = json!(status);
+                        issue["isOpen"] = json!(!closed_status(status));
+                    }
+                    return Ok(json!({"issue": issue.clone()}));
+                }
+            }
+        }
+        Err(format!("fake deck: issue id not found {id}"))
+    }
+
+    fn issue_patch(&self, arguments: Value) -> Result<Value, String> {
+        let mut state = self.state.lock().unwrap();
+        let key = arguments.get("key").and_then(Value::as_str).unwrap_or("");
+        let close = arguments.get("close").and_then(Value::as_bool) == Some(true);
+        for effort in state
+            .snapshot
+            .get_mut("efforts")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(issues) = effort.get_mut("issues").and_then(Value::as_array_mut) {
+                if let Some(issue) = issues.iter_mut().find(|issue| {
+                    issue.get("number").and_then(Value::as_u64).map(|n| n.to_string()) == Some(key.to_string())
+                        || issue.get("id").and_then(Value::as_str) == Some(key)
+                }) {
+                    if close {
+                        issue["status"] = json!("resolved");
+                        issue["isOpen"] = json!(false);
+                    }
+                    if let Some(comments) = issue.get("commentsCount").and_then(Value::as_u64) {
+                        issue["commentsCount"] = json!(comments + 1);
+                    }
+                    return Ok(json!({"issue": issue.clone()}));
+                }
+            }
+        }
+        Err(format!("fake deck: issue key not found {key}"))
+    }
 }
 
 fn call_ok(workbench: &Workbench, host: &dyn FlowHost, name: &str, arguments: Value) -> Value {
@@ -221,8 +441,8 @@ fn artifacts_bump_revision_and_stale_bases_are_rejected() {
         "wb_artifact_put",
         json!({
             "project_id": "p1",
-            "kind": "spec",
-            "content": "spec",
+            "kind": "prototype",
+            "content": {"pages": [{"name": "home"}]},
             "base_revision": base
         }),
     );
@@ -260,77 +480,69 @@ fn artifacts_bump_revision_and_stale_bases_are_rejected() {
 #[test]
 fn tickets_validate_blockers_and_progress_is_derived() {
     let paths = paths();
-    let wb = workbench(&paths);
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (1, "A", "todo", &[], None),
+            (2, "B", "todo", &[1], None),
+            (3, "Map decision", "open", &[], Some("wayfinder:grilling")),
+        ],
+    ));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
     let host = FakeHost::default();
     let (_created, _workspace) = create_project(&wb, &host, "complex");
-    for (kind, content) in [("requirement", "r"), ("spec", "# spec")] {
-        call_ok(
-            &wb,
-            &host,
-            "wb_artifact_put",
-            json!({"project_id": "p1", "kind": kind, "content": content}),
-        );
-    }
     call_ok(
         &wb,
         &host,
-        "wb_tickets_set",
-        json!({
-            "project_id": "p1",
-            "tickets": [
-                {"id": "a", "title": "A"},
-                {"id": "b", "title": "B", "blocked_by": ["a"]}
-            ]
-        }),
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "requirement", "content": "r"}),
     );
     let list = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    assert_eq!(list["tracker"], json!("deck"));
+    assert_eq!(list["tickets"][0]["id"], json!("1"));
+    assert_eq!(list["tickets"][0]["status"], json!("todo"));
     assert_eq!(list["tickets"][0]["ready"], json!(true));
+    assert_eq!(list["tickets"][1]["blocked_by"], json!(["1"]));
     assert_eq!(list["tickets"][1]["ready"], json!(false));
-    let err = call_err(
+    assert_eq!(list["tickets"].as_array().unwrap().len(), 2, "wayfinder map-ticket 不进入实施票");
+    let snapshot = call_ok(&wb, &host, "wb_tracker_snapshot", json!({"project_id": "p1"}));
+    assert_eq!(snapshot["map_tickets"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["map_tickets"][0]["id"], json!("3"));
+    assert_eq!(snapshot["tickets"].as_array().unwrap().len(), 2);
+    let spec = call_ok(
         &wb,
         &host,
-        "wb_ticket_update",
-        json!({"project_id": "p1", "id": "b", "status": "doing"}),
+        "wb_artifact_get",
+        json!({"project_id": "p1", "kind": "spec"}),
     );
-    assert!(err.contains("阻塞"), "{err}");
-    call_ok(
+    assert_eq!(spec["artifact"]["source"], json!("deck"));
+    assert_eq!(spec["artifact"]["content"], json!("# spec"));
+    let spec_err = call_err(
         &wb,
         &host,
-        "wb_ticket_update",
-        json!({"project_id": "p1", "id": "a", "status": "done"}),
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "spec", "content": "# spec"}),
     );
-    call_ok(
-        &wb,
-        &host,
-        "wb_ticket_update",
-        json!({"project_id": "p1", "id": "b", "status": "done"}),
-    );
+    assert!(spec_err.contains("deck tracker"), "{spec_err}");
+    let progress = call_ok(&wb, &host, "wb_progress_get", json!({"project_id": "p1"}));
+    assert_eq!(progress["tickets"]["total"], json!(2));
+    assert_eq!(progress["tickets"]["todo"], json!(2));
+    assert_eq!(progress["stages"][0]["done"], json!(true), "requirement stage");
+    assert_eq!(progress["current_stage"], json!("prototype"), "{progress}");
+    assert_eq!(progress["artifacts"]["spec"], json!(true));
+
+    tracker.set_snapshot(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (1, "A", "resolved", &[], None),
+            (2, "B", "resolved", &[1], None),
+        ],
+    ));
     let progress = call_ok(&wb, &host, "wb_progress_get", json!({"project_id": "p1"}));
     assert_eq!(progress["tickets"]["done"], json!(2));
     assert_eq!(progress["tickets"]["all_done"], json!(true));
-    assert_eq!(progress["stages"][0]["done"], json!(true), "requirement stage");
-    assert_eq!(progress["current_stage"], json!("prototype"), "{progress}");
-
-    let cycle = call_err(
-        &wb,
-        &host,
-        "wb_tickets_set",
-        json!({
-            "project_id": "p1",
-            "tickets": [
-                {"id": "a", "title": "A", "blocked_by": ["b"]},
-                {"id": "b", "title": "B", "blocked_by": ["a"]}
-            ]
-        }),
-    );
-    assert!(cycle.contains("成环"), "{cycle}");
-    let missing = call_err(
-        &wb,
-        &host,
-        "wb_tickets_set",
-        json!({"project_id": "p1", "tickets": [{"id": "a", "title": "A", "blocked_by": ["ghost"]}]}),
-    );
-    assert!(missing.contains("ghost"), "{missing}");
 }
 
 #[test]
@@ -768,7 +980,7 @@ impl super::agent::AgentHost for FakeAgent {
 }
 
 fn agent_workbench(paths: &Paths, agent: Arc<FakeAgent>) -> Workbench {
-    Workbench::with_agent(paths, agent)
+    Workbench::with_agent_tracker(paths, agent, Arc::new(FakeTracker::default()))
 }
 
 fn open_execution(wb: &Workbench, host: &FakeHost, key: &str) -> Value {
@@ -1506,30 +1718,28 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
 fn dev_stage_selects_ready_ticket_requires_tdd_verification_and_handles_failure() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
-    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (1, "A 基础能力", "todo", &[], None),
+            (2, "B 下游", "todo", &[1], None),
+        ],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
-    call_ok(
-        &wb,
-        &host,
-        "wb_tickets_set",
-        json!({
-            "project_id": "p1",
-            "tickets": [
-                {"id": "a", "title": "A 基础能力"},
-                {"id": "b", "title": "B 下游", "blocked_by": ["a"]}
-            ]
-        }),
-    );
     let next = call_ok(&wb, &host, "wb_dev_next_ticket", json!({"project_id": "p1"}));
-    assert_eq!(next["ticket"]["id"], json!("a"));
+    assert_eq!(next["ticket"]["id"], json!("1"));
     let started = call_ok(
         &wb,
         &host,
         "wb_dev_ticket_start",
-        json!({"project_id": "p1", "ticket_id": "a"}),
+        json!({"project_id": "p1", "ticket_id": "1"}),
     );
-    assert_eq!(started["ticket"]["id"], json!("a"));
+    assert_eq!(started["ticket"]["id"], json!("1"));
+    assert_eq!(started["ticket"]["status"], json!("doing"));
+    assert_eq!(tracker.ticket_status("demo-app", 1), "claimed");
     let session_id = started["execution"]["session_id"].as_str().expect("session");
     assert!(session_id.starts_with("session-fake-"));
     let prompt = started["prompt"].as_str().expect("prompt");
@@ -1547,7 +1757,7 @@ fn dev_stage_selects_ready_ticket_requires_tdd_verification_and_handles_failure(
         "wb_dev_ticket_complete",
         json!({
             "project_id": "p1",
-            "ticket_id": "a",
+            "ticket_id": "1",
             "execution_id": execution_id,
             "verification": {"build_ok": true, "tests_ok": false}
         }),
@@ -1562,7 +1772,7 @@ fn dev_stage_selects_ready_ticket_requires_tdd_verification_and_handles_failure(
         "wb_dev_ticket_complete",
         json!({
             "project_id": "p1",
-            "ticket_id": "a",
+            "ticket_id": "1",
             "execution_id": execution_id,
             "verification": {"build_ok": true, "tests_ok": true}
         }),
@@ -1576,22 +1786,23 @@ fn dev_stage_selects_ready_ticket_requires_tdd_verification_and_handles_failure(
         "wb_dev_ticket_complete",
         json!({
             "project_id": "p1",
-            "ticket_id": "a",
+            "ticket_id": "1",
             "execution_id": execution_id,
             "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"}
         }),
     );
     assert_eq!(completed["execution"]["status"], json!("completed"));
     assert_eq!(completed["progress"]["tickets"]["done"], json!(1));
+    assert_eq!(tracker.ticket_status("demo-app", 1), "resolved");
     let next = call_ok(&wb, &host, "wb_dev_next_ticket", json!({"project_id": "p1"}));
-    assert_eq!(next["ticket"]["id"], json!("b"));
+    assert_eq!(next["ticket"]["id"], json!("2"));
     let started_b = call_ok(
         &wb,
         &host,
         "wb_dev_ticket_start",
-        json!({"project_id": "p1", "ticket_id": "b"}),
+        json!({"project_id": "p1", "ticket_id": "2"}),
     );
-    assert_eq!(started_b["ticket"]["id"], json!("b"));
+    assert_eq!(started_b["ticket"]["id"], json!("2"));
     let execution_b = started_b["execution"]["id"].as_str().expect("exec b").to_string();
     let failed = call_ok(
         &wb,
@@ -1599,14 +1810,15 @@ fn dev_stage_selects_ready_ticket_requires_tdd_verification_and_handles_failure(
         "wb_dev_ticket_fail",
         json!({
             "project_id": "p1",
-            "ticket_id": "b",
+            "ticket_id": "2",
             "execution_id": execution_b,
             "reason": "构建失败"
         }),
     );
     assert_eq!(failed["status"], json!("blocked"));
     assert_eq!(failed["decision"]["source"], json!("agent.failure"));
-    assert_eq!(failed["decision"]["links"]["ticket_id"], json!("b"));
+    assert_eq!(failed["decision"]["links"]["ticket_id"], json!("2"));
+    assert_eq!(tracker.ticket_status("demo-app", 2), "blocked");
     let options: Vec<&str> = failed["decision"]["options"]
         .as_array()
         .expect("options")
@@ -1723,7 +1935,12 @@ fn diagnostics_reports_prerequisites_and_manual_checklist() {
 #[test]
 fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
     let paths = paths();
-    let wb = workbench(&paths);
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        None,
+        &[],
+    ));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
     let host = FakeHost::default();
     let (_created, _workspace) = create_project(&wb, &host, "complex");
     let err = call_err(
@@ -1739,12 +1956,7 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
         "wb_artifact_put",
         json!({"project_id": "p1", "kind": "requirement", "content": "需求"}),
     );
-    call_ok(
-        &wb,
-        &host,
-        "wb_artifact_put",
-        json!({"project_id": "p1", "kind": "spec", "content": "规格"}),
-    );
+    tracker.set_snapshot(deck_snapshot("demo-app", Some("规格"), &[]));
     let err = call_err(
         &wb,
         &host,
@@ -1752,12 +1964,14 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
         json!({"project_id": "p1", "stage": "requirement"}),
     );
     assert!(err.contains("票据"), "{err}");
-    call_ok(
-        &wb,
-        &host,
-        "wb_tickets_set",
-        json!({"project_id": "p1", "tickets": [{"id": "T1", "title": "基础"}, {"id": "T2", "title": "界面"}]}),
-    );
+    tracker.set_snapshot(deck_snapshot(
+        "demo-app",
+        Some("规格"),
+        &[
+            (1, "基础", "todo", &[], None),
+            (2, "界面", "todo", &[], None),
+        ],
+    ));
     let ok = call_ok(
         &wb,
         &host,
@@ -1766,6 +1980,7 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
     );
     assert_eq!(ok["ok"], json!(true));
     assert_eq!(ok["tickets"]["total"], json!(2));
+    assert_eq!(ok["tracker"], json!("deck"));
     let err = call_err(
         &wb,
         &host,
@@ -1792,15 +2007,15 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
         "wb_stage_check",
         json!({"project_id": "p1", "stage": "development"}),
     );
-    assert!(err.contains("T1"), "{err}");
-    for id in ["T1", "T2"] {
-        call_ok(
-            &wb,
-            &host,
-            "wb_ticket_update",
-            json!({"project_id": "p1", "id": id, "status": "done"}),
-        );
-    }
+    assert!(err.contains('1'), "{err}");
+    tracker.set_snapshot(deck_snapshot(
+        "demo-app",
+        Some("规格"),
+        &[
+            (1, "基础", "resolved", &[], None),
+            (2, "界面", "resolved", &[], None),
+        ],
+    ));
     let ok = call_ok(
         &wb,
         &host,
@@ -1910,7 +2125,6 @@ fn artifacts_stale_propagation_graph_and_reconcile() {
     let (_created, _workspace) = create_project(&wb, &host, "complex");
     for (kind, content) in [
         ("requirement", json!("需求 v1")),
-        ("spec", json!("规格 v1")),
         ("prototype", json!({"pages": [{"name": "home"}]})),
         ("dev", json!("开发 v1")),
     ] {
@@ -1948,7 +2162,7 @@ fn artifacts_stale_propagation_graph_and_reconcile() {
         json!({"project_id": "p1", "kind": "requirement", "content": "需求 v2"}),
     );
     let stale = changed["stale_artifacts"].as_array().expect("stale list");
-    for kind in ["spec", "prototype", "dev"] {
+    for kind in ["prototype", "dev"] {
         assert!(stale.iter().any(|row| row == kind), "{kind}: {changed}");
         let got = call_ok(
             &wb,
@@ -1973,7 +2187,7 @@ fn artifacts_stale_propagation_graph_and_reconcile() {
         json!({"project_id": "p1", "kind": "requirement"}),
     );
     let down = graph["impact"]["downstream"].as_array().expect("downstream");
-    for kind in ["spec", "prototype", "dev"] {
+    for kind in ["prototype", "dev"] {
         assert!(down.iter().any(|row| row == kind), "{kind}: {graph}");
         assert!(
             graph["impact"]["stale_downstream"]
@@ -2004,21 +2218,21 @@ fn artifacts_stale_propagation_graph_and_reconcile() {
     assert_eq!(started["input"]["project_id"], json!("p1"));
     assert_eq!(started["input"]["start_stage"], json!("requirement"));
 
-    // 重写 spec 清除自身 stale，但会把下游 prototype/dev 标 stale。
-    let spec = call_ok(
-        &wb,
-        &host,
-        "wb_artifact_put",
-        json!({"project_id": "p1", "kind": "spec", "content": "规格 v2"}),
-    );
-    assert_eq!(spec["artifact"]["stale"], json!(false));
+    // 重写 prototype 清除自身 stale，但会把下游 dev 标 stale。
     let prototype = call_ok(
         &wb,
         &host,
-        "wb_artifact_get",
-        json!({"project_id": "p1", "kind": "prototype"}),
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "prototype", "content": {"pages": [{"name": "home", "title": "v2"}]}}),
     );
-    assert_eq!(prototype["artifact"]["stale"], json!(true));
+    assert_eq!(prototype["artifact"]["stale"], json!(false));
+    let dev = call_ok(
+        &wb,
+        &host,
+        "wb_artifact_get",
+        json!({"project_id": "p1", "kind": "dev"}),
+    );
+    assert_eq!(dev["artifact"]["stale"], json!(true));
 
     // restart=false：只取消不重启。
     let starts_before = host.starts.lock().unwrap().len();
@@ -2176,33 +2390,29 @@ fn agent_execution_watch_creates_and_applies_interaction_decision() {
 #[test]
 fn requirement_mode_uses_wayfinder_first_then_ai_choice() {
     let paths = paths();
-    let wb = workbench(&paths);
+    let tracker = FakeTracker::seeded(deck_snapshot("demo-app", None, &[]));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
     let host = FakeHost::default();
     let (_created, _workspace) = create_project(&wb, &host, "complex");
     let initial = call_ok(&wb, &host, "wb_requirement_mode", json!({"project_id": "p1"}));
     assert_eq!(initial["initial"], json!(true), "{initial}");
     assert_eq!(initial["mode"], json!("wayfinder"));
+    assert_eq!(initial["effort"], json!("demo-app"));
     call_ok(
         &wb,
         &host,
         "wb_artifact_put",
         json!({"project_id": "p1", "kind": "requirement", "content": "todo app"}),
     );
-    call_ok(
-        &wb,
-        &host,
-        "wb_artifact_put",
-        json!({"project_id": "p1", "kind": "spec", "content": "spec"}),
-    );
-    call_ok(
-        &wb,
-        &host,
-        "wb_tickets_set",
-        json!({"project_id": "p1", "tickets": [{"id": "T1", "title": "基础"}]}),
-    );
+    tracker.set_snapshot(deck_snapshot(
+        "demo-app",
+        Some("spec"),
+        &[(1, "基础", "todo", &[], None)],
+    ));
     let later = call_ok(&wb, &host, "wb_requirement_mode", json!({"project_id": "p1"}));
     assert_eq!(later["initial"], json!(false), "{later}");
     assert_eq!(later["mode"], json!("ai_choice"), "{later}");
+    assert_eq!(later["existing"]["spec"], json!(true));
     assert_eq!(later["existing"]["tickets"], json!(1));
 }
 
@@ -2217,26 +2427,38 @@ fn prompt_templates_render_and_reject_missing_variables() {
         "wb_prompt_render",
         json!({
             "name": "requirement-initial",
-            "variables": {"project_id": "p1", "feedback": "上次门退回意见：补充验收"}
+            "variables": {
+                "project_id": "p1",
+                "effort": "demo-app",
+                "feedback": "上次门退回意见：补充验收"
+            }
         }),
     );
     let prompt = initial["prompt"].as_str().expect("prompt");
     assert!(prompt.starts_with("/wayfinder "), "{prompt}");
     assert!(prompt.contains("p1"));
+    assert!(prompt.contains("demo-app"));
+    assert!(prompt.contains("deck_context"));
     assert!(prompt.contains("to-spec"));
     assert!(prompt.contains("to-tickets"));
+    assert!(prompt.contains("spec-ticket"));
     assert!(prompt.contains("补充验收"));
     assert!(!prompt.contains("{{"));
+    assert!(!prompt.contains("不要使用 deck"));
     let added = call_ok(
         &wb,
         &host,
         "wb_prompt_render",
-        json!({"name": "requirement-added", "variables": {"project_id": "p1", "feedback": ""}}),
+        json!({
+            "name": "requirement-added",
+            "variables": {"project_id": "p1", "effort": "demo-app", "feedback": ""}
+        }),
     );
     let added_prompt = added["prompt"].as_str().expect("added prompt");
     assert!(added_prompt.contains("wayfinder"));
     assert!(added_prompt.contains("grill-with-docs"));
-    assert!(added_prompt.contains("wb_tickets_set"));
+    assert!(added_prompt.contains("deck_context"));
+    assert!(added_prompt.contains("spec-ticket"));
     let prototype = call_ok(
         &wb,
         &host,
@@ -2248,7 +2470,7 @@ fn prompt_templates_render_and_reject_missing_variables() {
         &wb,
         &host,
         "wb_prompt_render",
-        json!({"name": "requirement-initial", "variables": {"project_id": "p1"}}),
+        json!({"name": "requirement-initial", "variables": {"project_id": "p1", "effort": "demo-app"}}),
     );
     assert!(error.contains("未替换变量"), "{error}");
 }
@@ -2369,33 +2591,29 @@ fn grouped_questions_become_one_decision_and_one_writeback() {
 fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
-    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (1, "A 基础", "todo", &[], None),
+            (2, "B 并行", "todo", &[], None),
+            (3, "C 下游", "todo", &[1], None),
+        ],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
     let host = FakeHost::default();
     let (_created, _workspace) = create_project(&wb, &host, "complex");
-    call_ok(
-        &wb,
-        &host,
-        "wb_tickets_set",
-        json!({
-            "project_id": "p1",
-            "tickets": [
-                {"id": "a", "title": "A 基础"},
-                {"id": "b", "title": "B 并行"},
-                {"id": "c", "title": "C 下游", "blocked_by": ["a"]}
-            ]
-        }),
-    );
     let first = super::dev::dev_tick_once(&wb, "p1", 4).expect("first tick");
     assert_eq!(first["done"], json!(false), "{first}");
     assert_eq!(first["active"], json!(2), "{first}");
     let sessions = first["sessions"].as_array().expect("sessions");
-    assert_eq!(sessions.len(), 2, "only a and b are unlocked: {first}");
+    assert_eq!(sessions.len(), 2, "only 1 and 2 are unlocked: {first}");
     let ticket_ids: Vec<&str> = sessions
         .iter()
         .filter_map(|row| row["ticket_id"].as_str())
         .collect();
-    assert!(ticket_ids.contains(&"a") && ticket_ids.contains(&"b"));
-    assert!(!ticket_ids.contains(&"c"));
+    assert!(ticket_ids.contains(&"1") && ticket_ids.contains(&"2"));
+    assert!(!ticket_ids.contains(&"3"));
     let session_ids: BTreeSet<&str> = sessions
         .iter()
         .filter_map(|row| row["session_id"].as_str())
@@ -2420,7 +2638,7 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
         let session_id = session["session_id"].as_str().expect("session").to_string();
         execution_by_ticket.insert(ticket_id, (execution_id, session_id));
     }
-    for ticket_id in ["a", "b"] {
+    for ticket_id in ["1", "2"] {
         let (execution_id, _) = execution_by_ticket.get(ticket_id).expect("execution");
         call_ok(
             &wb,
@@ -2438,7 +2656,7 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
         agent.set_running(session_id, false);
     }
     let second = super::dev::dev_tick_once(&wb, "p1", 4).expect("second tick");
-    assert_eq!(second["dispatched"], json!(["c"]), "{second}");
+    assert_eq!(second["dispatched"], json!(["3"]), "{second}");
     let tickets = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
     let status = |id: &str| {
         tickets["tickets"]
@@ -2450,13 +2668,13 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
             .unwrap_or("")
             .to_string()
     };
-    assert_eq!(status("a"), "done");
-    assert_eq!(status("b"), "done");
-    assert_eq!(status("c"), "doing");
+    assert_eq!(status("1"), "done");
+    assert_eq!(status("2"), "done");
+    assert_eq!(status("3"), "doing");
     let sessions = second["sessions"].as_array().expect("sessions");
     let c_session = sessions
         .iter()
-        .find(|row| row["ticket_id"] == json!("c"))
+        .find(|row| row["ticket_id"] == json!("3"))
         .expect("c session");
     let c_execution = c_session["execution_id"].as_str().expect("c exec").to_string();
     let c_session_id = c_session["session_id"].as_str().expect("c session").to_string();
@@ -2467,12 +2685,13 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
         "wb_dev_ticket_complete",
         json!({
             "project_id": "p1",
-            "ticket_id": "c",
+            "ticket_id": "3",
             "execution_id": c_execution,
             "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"}
         }),
     );
     agent.set_running(&c_session_id, false);
+    assert_eq!(tracker.ticket_status("demo-app", 3), "resolved");
     let third = super::dev::dev_tick_once(&wb, "p1", 4).expect("third tick");
     assert_eq!(third["done"], json!(true), "{third}");
     assert_eq!(third["active"], json!(0), "{third}");
@@ -2483,7 +2702,7 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
         .filter_map(|(_, arguments)| arguments["title"].as_str().map(str::to_string))
         .collect();
     assert_eq!(session_new_titles.len(), 3, "{session_new_titles:?}");
-    for expected in ["a A 基础", "b B 并行", "c C 下游"] {
+    for expected in ["1 A 基础", "2 B 并行", "3 C 下游"] {
         assert!(
             session_new_titles.iter().any(|title| title == expected),
             "missing session title {expected}: {session_new_titles:?}"
