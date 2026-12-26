@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.114",
+  "version": "0.3.115",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -3439,6 +3439,95 @@
         "additionalProperties": false,
         "required": [
           "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_requirements_attach",
+      "effect": "write",
+      "desc": "给需求挂图片/附件（宿主 blob 上传，文件落工作区附件区，元数据挂需求记录）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "blob": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "project_id",
+          "requirement_id",
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "wb_work_item_attach",
+      "effect": "write",
+      "desc": "给 bug/实施票挂图片/附件（直接关联 deck issue 的 effort+ticket，不建独立副本）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "blob": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "project_id",
+          "ticket_id",
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "wb_attachment_get",
+      "effect": "read",
+      "desc": "读取工作区附件（宿主 blob，可图片预览/下载）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "path"
         ]
       }
     }

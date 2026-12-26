@@ -117,6 +117,12 @@
                 <p class="wb-meta" id="wb-requirement-detail-blocked"></p>
                 <pre class="wb-requirement-body" id="wb-requirement-detail-body"></pre>
                 <div class="wb-row">
+                  <input id="wb-requirement-attachment-files" type="file" multiple hidden />
+                  <button class="wb-btn" id="wb-requirement-attachment-add" type="button">添加图片/附件</button>
+                  <span class="wb-meta" id="wb-requirement-attachments-meta"></span>
+                </div>
+                <ul class="wb-attachments" id="wb-requirement-attachments" hidden></ul>
+                <div class="wb-row">
                   <button class="wb-btn primary" id="wb-requirement-implement" type="button">实施</button>
                   <button class="wb-btn" id="wb-requirement-edit" type="button">编辑</button>
                   <button class="wb-btn danger" id="wb-requirement-delete" type="button">删除</button>
@@ -264,6 +270,15 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <div class="wb-attachment-preview" id="wb-attachment-preview" hidden role="dialog" aria-modal="true" aria-labelledby="wb-attachment-preview-title">
+    <div class="wb-row">
+      <h4 id="wb-attachment-preview-title">附件</h4>
+      <button class="wb-btn" id="wb-attachment-preview-close" type="button">关闭</button>
+    </div>
+    <img id="wb-attachment-preview-image" alt="附件图片预览" hidden />
+    <a id="wb-attachment-preview-download" class="wb-btn" download>下载附件</a>
   </div>
 
   <aside class="wb-todo-drawer" id="wb-todo-drawer" hidden aria-label="决策待办">

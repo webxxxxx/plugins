@@ -43,6 +43,41 @@ export function renderWorkItems(items, filter, handlers) {
       const metaLine = document.createElement("div");
       metaLine.className = "wb-meta";
       metaLine.textContent = `来源需求：${item.requirement_title || item.requirement_id || "未归属"} · effort ${item.effort || ""}`;
+      const attachments = Array.isArray(item.attachments) ? item.attachments : [];
+      const attachmentList = document.createElement("ul");
+      attachmentList.className = "wb-attachments";
+      attachmentList.hidden = attachments.length === 0;
+      attachmentList.replaceChildren(
+        ...attachments.map((attachment) => {
+          const attachmentItem = document.createElement("li");
+          attachmentItem.className = "wb-attachment";
+          const open = document.createElement("button");
+          open.type = "button";
+          open.className = "wb-btn wb-attachment-name";
+          open.textContent = attachment.name || "附件";
+          open.title = attachment.name || "附件";
+          open.addEventListener("click", () => handlers.onViewAttachment(attachment));
+          attachmentItem.append(open);
+          return attachmentItem;
+        }),
+      );
+      const attachRow = document.createElement("div");
+      attachRow.className = "wb-row";
+      const fileInput = document.createElement("input");
+      fileInput.type = "file";
+      fileInput.multiple = true;
+      fileInput.hidden = true;
+      const attachButton = document.createElement("button");
+      attachButton.type = "button";
+      attachButton.className = "wb-btn";
+      attachButton.textContent = "添加图片/附件";
+      attachButton.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => {
+        const files = Array.from(fileInput.files ?? []);
+        fileInput.value = "";
+        handlers.onAttach(item, files);
+      });
+      attachRow.append(fileInput, attachButton);
       const actions = document.createElement("div");
       actions.className = "wb-row";
       const implement = document.createElement("button");
@@ -57,7 +92,7 @@ export function renderWorkItems(items, filter, handlers) {
         : "";
       implement.addEventListener("click", () => handlers.onImplement(item));
       actions.append(implement);
-      row.append(head, metaLine, actions);
+      row.append(head, metaLine, attachmentList, attachRow, actions);
       return row;
     }),
   );

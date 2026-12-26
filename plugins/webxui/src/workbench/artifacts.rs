@@ -224,7 +224,7 @@ pub fn artifact_get(paths: &Paths, arguments: &Value) -> Result<Value, String> {
 const MAX_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_IMAGE_ATTACHMENT_BYTES: u64 = 8 * 1024 * 1024;
 
-fn attachment_mime(name: &str, mime: Option<&str>) -> String {
+pub(super) fn attachment_mime(name: &str, mime: Option<&str>) -> String {
     if let Some(value) = mime.map(str::trim).filter(|value| !value.is_empty()) {
         return value.to_ascii_lowercase();
     }

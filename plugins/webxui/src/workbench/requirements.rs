@@ -547,6 +547,7 @@ fn requirement_view(derived: &Derived, project: &Project, row: &Value) -> Value 
         "status": status,
         "effort": effort,
         "effort_default": effort_slug(project, id),
+        "attachments": row.get("attachments").cloned().unwrap_or(json!([])),
         "created_at_ms": row.get("created_at_ms").cloned().unwrap_or(Value::Null),
         "updated_at_ms": row.get("updated_at_ms").cloned().unwrap_or(Value::Null),
         "related_tickets": related,
@@ -664,6 +665,7 @@ pub fn create(
         "body": body,
         "blocked_by": blocked_by,
         "effort": Value::Null,
+        "attachments": [],
         "created_at_ms": now,
         "updated_at_ms": now,
     });
@@ -812,6 +814,55 @@ pub fn delete(
         "deleted": id,
         "revision": current_revision(&project.workspace),
         "note": "仅删除工作台需求记录，不退级或删除已有 deck effort/历史工件",
+    }))
+}
+
+/// 给需求挂图片/附件：文件复制到工作区附件区，元数据留在需求记录。
+pub fn attach(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let id = require_string(object, "requirement_id")?.to_string();
+    let mut store = load_store(&project)?;
+    if find_row(&rows(&store), &id).is_none() {
+        return Err(format!("需求不存在：{id}"));
+    }
+    let attached = super::artifacts::artifact_attach(
+        paths,
+        &json!({
+            "project_id": project.id,
+            "kind": "requirement",
+            "name": require_string(object, "name")?,
+            "mime": object.get("mime").and_then(Value::as_str),
+            "blob": object.get("blob").cloned().unwrap_or(Value::Null),
+        }),
+    )?;
+    let attachment = attached["attachment"].clone();
+    let array = store
+        .get_mut("requirements")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| "需求存储损坏".to_string())?;
+    let row = array
+        .iter_mut()
+        .find(|row| row.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        .ok_or_else(|| format!("需求不存在：{id}"))?;
+    let mut rows = row
+        .get("attachments")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    rows.push(attachment.clone());
+    row["attachments"] = json!(rows);
+    row["updated_at_ms"] = json!(now_ms());
+    save_store(&project, &store, &format!("chore: attach file to requirement {id}"))?;
+    Ok(json!({
+        "project_id": project.id,
+        "requirement_id": id,
+        "attachment": attachment,
+        "attachments": rows,
+        "revision": current_revision(&project.workspace),
     }))
 }
 

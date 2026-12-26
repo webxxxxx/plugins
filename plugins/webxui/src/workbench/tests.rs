@@ -1280,6 +1280,100 @@ fn release_prepare_lists_open_completed_and_attach_records_completed_tickets() {
 }
 
 #[test]
+fn requirement_and_issue_attachments_are_stored_and_viewable() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    tracker.set_snapshot(json!({"efforts": []}));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let requirement = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "title": "带附件需求", "body": "需求正文"}),
+    );
+    let req_id = requirement["requirement"]["id"].as_str().unwrap().to_string();
+    let source = temp_dir("attachment-source");
+    let image = source.join("shot.png");
+    fs::write(&image, b"png-bytes").unwrap();
+    let blob = json!({
+        "$blob": format!("sha256:{}", "b".repeat(64)),
+        "path": image.to_string_lossy(),
+        "size": 9,
+    });
+    let attached = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_attach",
+        json!({
+            "project_id": "p1",
+            "requirement_id": req_id,
+            "name": "shot.png",
+            "mime": "image/png",
+            "blob": blob,
+        }),
+    );
+    let req_path = attached["attachment"]["path"].as_str().unwrap().to_string();
+    assert!(req_path.starts_with(".scratch/demo-app/attachments/requirement/"));
+    assert!(workspace.join(&req_path).is_file());
+    let listed = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    assert_eq!(listed["requirements"][0]["attachments"][0]["name"], json!("shot.png"));
+    let (view_path, mime, _) = super::attachments::view_file(
+        &paths,
+        &json!({"project_id": "p1", "path": req_path}),
+    )
+    .expect("view requirement attachment");
+    assert!(view_path.is_file());
+    assert_eq!(mime, "image/png");
+    let invalid = super::attachments::view_file(
+        &paths,
+        &json!({"project_id": "p1", "path": "../outside.png"}),
+    )
+    .expect_err("outside path rejected");
+    assert!(invalid.contains("附件目录"), "{invalid}");
+
+    let bug = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_create",
+        json!({"project_id": "p1", "kind": "bug", "title": "带图 bug"}),
+    );
+    let ticket_id = bug["created"]["key"].as_str().unwrap().to_string();
+    let attached_bug = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_attach",
+        json!({
+            "project_id": "p1",
+            "ticket_id": ticket_id,
+            "effort": "demo-app-unassigned",
+            "name": "shot.png",
+            "mime": "image/png",
+            "blob": blob,
+        }),
+    );
+    assert_eq!(attached_bug["attachments"].as_array().unwrap().len(), 1);
+    let tickets = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    let bug_row = tickets["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == json!("bug"))
+        .expect("bug row");
+    assert_eq!(bug_row["attachments"][0]["name"], json!("shot.png"));
+    let issue_path = attached_bug["attachment"]["path"].as_str().unwrap();
+    assert!(issue_path.starts_with(".scratch/demo-app/attachments/issue/"));
+    let (issue_file, issue_mime, _) = super::attachments::view_file(
+        &paths,
+        &json!({"project_id": "p1", "path": issue_path}),
+    )
+    .expect("view issue attachment");
+    assert!(issue_file.is_file());
+    assert_eq!(issue_mime, "image/png");
+}
+
+#[test]
 fn simple_projects_can_upgrade_once_to_complex() {
     let paths = paths();
     let wb = workbench(&paths);

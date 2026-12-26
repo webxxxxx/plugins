@@ -8,6 +8,7 @@
 mod agent;
 mod agent_rules;
 mod artifacts;
+mod attachments;
 mod decisions;
 mod dev;
 mod diagnostics;
@@ -24,6 +25,7 @@ mod tracker;
 
 pub use agent::recover_watches;
 pub use flows::{FlowHost, sync_directory};
+pub use attachments::view_file as attachment_file;
 pub use release::attach_completed_tickets;
 pub(crate) use tasks::task_to_json;
 pub use tasks::Workbench;
@@ -59,6 +61,8 @@ pub fn call(
         "wb_requirements_delete" => requirements::delete(workbench, host, arguments),
         "wb_requirements_implement" => requirements::implement(workbench, host, arguments),
         "wb_requirements_deck_detail" => requirements::deck_detail(workbench, arguments),
+        "wb_requirements_attach" => requirements::attach(paths, arguments),
+        "wb_work_item_attach" => attachments::work_item_attach(workbench, arguments),
         "wb_completion_check" => requirements::completion_check(workbench, arguments),
         "wb_revision_get" => store::revision_get(paths, arguments),
         "wb_revision_check" => store::revision_check(paths, arguments),
@@ -394,6 +398,8 @@ fn tickets_list(workbench: &Workbench, arguments: &Value) -> Result<Value, Strin
             if slug.ends_with("-unassigned") {
                 row["unassigned"] = json!(true);
             }
+            let ticket_id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            row["attachments"] = json!(attachments::issue_attachments(&project, slug, &ticket_id));
             tickets.push(row);
         }
     }
@@ -431,6 +437,8 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_requirements_delete",
     "wb_requirements_implement",
     "wb_requirements_deck_detail",
+    "wb_requirements_attach",
+    "wb_work_item_attach",
     "wb_completion_check",
     "wb_revision_get",
     "wb_revision_check",

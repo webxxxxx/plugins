@@ -129,6 +129,9 @@ const CAPABILITIES: &[&str] = &[
     "wb_requirements_delete",
     "wb_requirements_implement",
     "wb_requirements_deck_detail",
+    "wb_requirements_attach",
+    "wb_work_item_attach",
+    "wb_attachment_get",
     "wb_completion_check",
     "wb_revision_get",
     "wb_revision_check",
@@ -540,6 +543,10 @@ impl Plugin for Webui {
             },
             "draft_discard" => match self.edit.discard(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "wb_attachment_get" => match self.attachment_get(arguments) {
+                Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
             name if workbench::CAPABILITIES.contains(&name) => {
@@ -1197,6 +1204,13 @@ impl Webui {
     }
 
     /// 预览页同源加载资源：读成 blob 交给宿主 /api/v1/blobs，不暴露数据目录。
+    fn attachment_get(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
+        let (path, mime, name) = workbench::attachment_file(&self.paths, arguments)?;
+        let bytes = std::fs::read(&path)
+            .map_err(|error| format!("读取附件 {} 失败：{error}", path.display()))?;
+        self.write_blob(&bytes, &name, &mime)
+    }
+
     fn get_asset(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
         let id = arguments
             .get("fileId")

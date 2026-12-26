@@ -264,3 +264,18 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-work-item-head { display: flex; align-items: center; gap: var(--wx-space-2); flex-wrap: wrap; }
 .wb-work-item-head strong { flex: 1; min-width: 0; }
 .wb-inline-field { font-size: var(--wx-font-size-sm); color: var(--wx-color-muted); }
+
+/* ---------- 附件预览 ---------- */
+.wb-attachment-preview {
+  position: fixed;
+  inset: 10% 15%;
+  z-index: 200;
+  overflow: auto;
+  padding: var(--wx-space-4);
+  background: var(--wx-color-surface);
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-3);
+  box-shadow: 0 18px 48px rgb(15 23 42 / 22%);
+}
+.wb-attachment-preview img { display: block; max-width: 100%; max-height: 65vh; margin: var(--wx-space-3) 0; }
+.wb-attachments .wb-btn { padding: var(--wx-space-1) var(--wx-space-2); }

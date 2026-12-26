@@ -62,6 +62,7 @@ const state = {
   prototypePages: [],
   prototypeEditingName: null,
   releasePrepare: null,
+  attachmentPreviewUrl: null,
 };
 
 async function call(name, args = {}) {
@@ -172,7 +173,108 @@ function renderRequirementUi() {
       renderRequirementUi();
     },
   });
-  renderRequirementDetail(selectedRequirement());
+  const requirement = selectedRequirement();
+  renderRequirementDetail(requirement);
+  renderRequirementAttachmentList(requirement);
+}
+
+function renderAttachmentButtons(container, attachments) {
+  const rows = Array.isArray(attachments) ? attachments : [];
+  container.hidden = rows.length === 0;
+  container.replaceChildren(
+    ...rows.map((attachment) => {
+      const item = document.createElement("li");
+      item.className = "wb-attachment";
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "wb-btn wb-attachment-name";
+      open.textContent = attachment.name || "附件";
+      open.title = attachment.name || "附件";
+      open.addEventListener("click", () => viewAttachment(attachment));
+      item.append(open);
+      return item;
+    }),
+  );
+}
+
+function renderRequirementAttachmentList(requirement) {
+  const attachments = requirement?.attachments || [];
+  renderAttachmentButtons($("wb-requirement-attachments"), attachments);
+  const meta = $("wb-requirement-attachments-meta");
+  if (meta) {
+    meta.textContent = attachments.length ? `${attachments.length} 个附件` : "支持图片与文件";
+  }
+}
+
+async function uploadRequirementFiles(files) {
+  const requirement = selectedRequirement();
+  if (!requirement || !state.selected) return;
+  for (const file of files) {
+    const blob = await ui.uploadBlob(file);
+    await call("wb_requirements_attach", {
+      project_id: state.selected,
+      requirement_id: requirement.id,
+      name: file.name || "attachment",
+      mime: file.type || "application/octet-stream",
+      blob: ui.blobArg(blob.id),
+    });
+  }
+  await loadSelected();
+}
+
+async function uploadWorkItemFiles(item, files) {
+  if (!state.selected) return;
+  for (const file of files) {
+    const blob = await ui.uploadBlob(file);
+    await call("wb_work_item_attach", {
+      project_id: state.selected,
+      ticket_id: item.id,
+      effort: item.effort || "",
+      ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
+      name: file.name || "attachment",
+      mime: file.type || "application/octet-stream",
+      blob: ui.blobArg(blob.id),
+    });
+  }
+  await loadSelected();
+}
+
+function closeAttachmentPreview() {
+  const preview = $("wb-attachment-preview");
+  if (preview) preview.hidden = true;
+  if (state.attachmentPreviewUrl) {
+    URL.revokeObjectURL(state.attachmentPreviewUrl);
+    state.attachmentPreviewUrl = null;
+  }
+}
+
+async function viewAttachment(attachment) {
+  if (!state.selected || !attachment?.path) return;
+  const result = await ui.invokeResult("wb_attachment_get", {
+    project_id: state.selected,
+    path: attachment.path,
+  });
+  if (result.isError) throw new Error(result.text || "读取附件失败");
+  const blobId = result.structuredContent?.$blob;
+  if (typeof blobId !== "string" || !blobId.startsWith("sha256:")) {
+    throw new Error(result.text || "附件没有返回 blob");
+  }
+  const response = await fetch(`/api/v1/blobs/${blobId}`, { credentials: "same-origin" });
+  if (!response.ok) throw new Error(`读取附件失败：HTTP ${response.status}`);
+  const blob = await response.blob();
+  closeAttachmentPreview();
+  const url = URL.createObjectURL(blob);
+  state.attachmentPreviewUrl = url;
+  const image = $("wb-attachment-preview-image");
+  const mime = attachment.mime || blob.type || "";
+  image.hidden = !String(mime).startsWith("image/");
+  if (!image.hidden) image.src = url;
+  const download = $("wb-attachment-preview-download");
+  download.href = url;
+  download.download = attachment.name || "attachment";
+  download.textContent = `下载 ${attachment.name || "附件"}`;
+  $("wb-attachment-preview-title").textContent = attachment.name || "附件";
+  $("wb-attachment-preview").hidden = false;
 }
 
 function renderWorkItemList() {
@@ -186,6 +288,16 @@ function renderWorkItemList() {
           ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
         });
         await loadSelected();
+      });
+    },
+    onAttach(item, files) {
+      run(async () => {
+        await uploadWorkItemFiles(item, files);
+      });
+    },
+    onViewAttachment(attachment) {
+      run(async () => {
+        await viewAttachment(attachment);
       });
     },
   });
@@ -618,6 +730,20 @@ $("wb-requirement-deck").addEventListener("click", () =>
   }),
 );
 $("wb-deck-detail-close").addEventListener("click", hideRequirementDeckDetail);
+$("wb-requirement-attachment-add").addEventListener("click", () =>
+  $("wb-requirement-attachment-files").click(),
+);
+$("wb-requirement-attachment-files").addEventListener("change", (event) => {
+  const files = Array.from(event.target.files ?? []);
+  event.target.value = "";
+  run(async () => {
+    await uploadRequirementFiles(files);
+  });
+});
+$("wb-attachment-preview-close").addEventListener("click", closeAttachmentPreview);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("wb-attachment-preview")?.hidden) closeAttachmentPreview();
+});
 $("wb-release-open").addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
