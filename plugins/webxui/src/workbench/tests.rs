@@ -909,6 +909,95 @@ fn agent_execution_watch_runs_in_background_and_auto_approves() {
 }
 
 #[test]
+fn agent_execution_watch_applies_resolved_approval_decision() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "dev-watch-decision");
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id").to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_pending(&session_id, "call-dec-watch", "exec", json!({"argv": ["cmd.exe", "/c", "dir"]}));
+    let watch = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 10,
+            "max_rounds": 300
+        }),
+    );
+    assert_eq!(watch["accepted"], json!(true));
+    let task_id = watch["task_id"].as_str().expect("task id").to_string();
+    let mut decision_id = String::new();
+    for _ in 0..300 {
+        let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+        if let Some(row) = listed["decisions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["source"] == json!("agent.approval"))
+        {
+            decision_id = row["id"].as_str().expect("decision id").to_string();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!decision_id.is_empty(), "approval decision was not opened");
+    call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": decision_id, "answer": "approve", "source": "human"}),
+    );
+    let mut applied = false;
+    for _ in 0..300 {
+        let after = call_ok(
+            &wb,
+            &host,
+            "wb_agent_execution_get",
+            json!({"project_id": "p1", "execution_id": execution_id}),
+        );
+        let audit = after["execution"]["approval_audit"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if audit.iter().any(|entry| {
+            entry["tool_call_id"] == json!("call-dec-watch")
+                && entry["decision"] == json!("approve")
+                && entry["source"] == json!("decision")
+                && entry["decision_id"] == json!(decision_id)
+        }) {
+            applied = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(applied, "watch did not apply the resolved Decision back to the agent");
+    let mut task = Value::Null;
+    for _ in 0..200 {
+        let got = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        task = got["task"].clone();
+        if task["state"] == json!("completed") || task["state"] == json!("failed") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+    assert!(agent
+        .calls()
+        .iter()
+        .any(|(capability, arguments)| capability == "approve"
+            && arguments["tool_call_id"] == json!("call-dec-watch")));
+}
+
+#[test]
 fn editor_binding_draft_submit_is_cas_and_emits_flow_signal() {
     let paths = paths();
     let wb = workbench(&paths);

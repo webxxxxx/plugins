@@ -93,3 +93,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   2. catalog 旧包（如 `ddns-0.1.18`）的 capabilities 未声明 `effect`，新宿主
      `plugin bundle` 校验报 `component ddns capability status must declare effect ("read" or "write")`；
      需要重建/升级 catalog 包，不是发布接口问题。
+
+## 9. 真实 dogfood 记录（2026-12-26）
+
+- flow：`flow run webxui.workbench.pipeline --input '{"project_id":"..."}'`；
+  `req_open → req_chat → req_watch → req_wait` 真实模型执行，watch 自动批准安全工具，`exec` 生成
+  `agent.approval` Decision；人工 resolve 后 watch 自动 `apply_decision` 回写 agent；回合终态
+  `callbacks → svcd.flow_run_signal` 送达 `req_wait`，flow 推进到 `gate1`，on_pause 生成 G1 Decision。
+- 注意：审批 Decision 目前由脚本/人工 `wb_decisions_resolve` 解决（工作台 UI 审批/回写入口尚未接线）；
+  `proto` 阶段需要 agent 先写原型工件，当前 prompt 未强制调用 `wb_artifact_put prototype`，后续需补。

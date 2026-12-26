@@ -594,6 +594,11 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
         .and_then(Value::as_u64)
         .unwrap_or(600)
         .max(1);
+    let session_for_task = load_execution(workbench.paths(), &execution_id)?
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let wb = workbench.clone();
     let project_for_task = project_id.clone();
     let execution_for_task = execution_id.clone();
@@ -601,6 +606,8 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
         "workbench.approval-watch",
         Some(&format!("watch:{execution_id}")),
         move |context| {
+            let mut applied_decisions: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
             for round in 1..=max_rounds {
                 if Workbench::sleep_task(&context.cancel, interval) {
                     return Ok(json!({
@@ -617,6 +624,35 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                         "apply": true
                     }),
                 )?;
+                // Decision 被人工解决后自动回写 agent（否则代理会一直等审批）。
+                if let Ok(listed) = super::decisions::list(
+                    wb.paths(),
+                    &json!({ "project_id": project_for_task }),
+                ) {
+                    for decision in listed["decisions"].as_array().into_iter().flatten() {
+                        if decision.get("source").and_then(Value::as_str) != Some("agent.approval")
+                            || decision.get("status").and_then(Value::as_str) != Some("resolved")
+                        {
+                            continue;
+                        }
+                        if decision["links"]["session_id"].as_str() != Some(session_for_task.as_str()) {
+                            continue;
+                        }
+                        let Some(decision_id) = decision.get("id").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        if !applied_decisions.insert(decision_id.to_string()) {
+                            continue;
+                        }
+                        let _ = apply_decision(
+                            &wb,
+                            &json!({
+                                "project_id": project_for_task,
+                                "decision_id": decision_id,
+                            }),
+                        );
+                    }
+                }
                 let status = execution_get(
                     &wb,
                     &json!({
