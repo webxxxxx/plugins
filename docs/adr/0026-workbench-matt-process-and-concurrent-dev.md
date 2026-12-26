@@ -38,7 +38,7 @@ Accepted（2026-12-26；delivery-workbench-v1 流程改造，后续开发以本 
 - `wb_dev_ticket_start` 以**稳定票据键**（项目 + ticket id）创建执行记录与后台 agent 会话，不再把工作区 revision 放进幂等键（票据状态更新本身会改 revision）。同一票据全程只有一个会话。
 - 新的 `wb_dev_run` 代替 flow 里的单个 `dev_chat`：
   - 每轮读取票据，只为 `status=todo` 且所有 `blocked_by` 已 done 的**已解锁**票据启动会话；
-  - 同时最多运行 `max_sessions`（默认 4，不超过 agent 的 `max_concurrent_sessions`）个会话，已启动的会话不重复启动；
+  - 工作台不再维护自己的并发上限；每轮尝试派发已解锁票，遇到 agent 的 `max_concurrent_sessions` 拒绝即停止本轮派发，下一轮重试；已启动的会话不重复启动；
   - 轮询每个活跃会话的审批、待答问题与运行状态，复用审批/提问 Decision 与一次回写路径；
   - 会话等待用户回答时保持轮次运行；已解锁票据可并行，阻塞票不会启动；
   - 全部票据 done 才返回成功；没有运行中会话且没有可启动的已解锁票（仍有 todo/doing/blocked）时返回失败信息，由 `wb_dev_check` 拦截；
@@ -79,7 +79,7 @@ Accepted（2026-12-26；delivery-workbench-v1 流程改造，后续开发以本 
 - agent UI 只保证后台会话在项目会话列表可见并带清晰标题；没有额外“按阶段/按 ticket 分组”的专用 UI 过滤。
 - 初始/新增需求判定基于现有 requirement+spec+票据事实；清空这些事实会被视为初始需求。
 - `wayfinder` 的原始 issue-tracker 语义映射到工作台工件/票据上，由 prompt 约束；不引入 deck 或本地 `.scratch` 跟踪器。
-- 开发并发上限默认 4，且实际同时运行数还受 agent `max_concurrent_sessions` 限制；并发受限时后台调度会持续重试，不把该错误计入失败。
+- 开发并发只由 agent 的 `max_concurrent_sessions` 控制；`wb_dev_run` 和 flow 不再有工作台侧的 `max_sessions` 参数/默认值。并发受限时后台调度停止本轮派发并持续重试，不把该错误计入失败。
 - agent 插件另设 `max_loaded_sessions`（默认 0=不限）限制同时驻留内存的顶层根会话数；`max_concurrent_sessions` 只限制运行中的 chat 回合，不再映射成 core 的根会话上限（修复前 `max_concurrent_sessions + 1` 会让空闲后台会话占掉名额，导致建会话报“顶层会话数量已达上限”）。
 - 一轮/一个 Decision 的问题数受 agent 单次 `interaction_responses` 上限（16）约束。
 - 技能正文来自随包 matt-pocock-skills；修改的是技能可见性元数据（四个流程技能允许模型调用），不修改技能业务指令。

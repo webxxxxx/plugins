@@ -840,6 +840,8 @@ struct FakeAgentState {
     pending: Vec<Value>,
     interactions: Vec<Value>,
     calls: Vec<(String, Value)>,
+    chat_calls: usize,
+    fail_chat_on_call: usize,
 }
 
 impl FakeAgent {
@@ -873,6 +875,11 @@ impl FakeAgent {
         if let Some(session) = state.sessions.get_mut(session_id) {
             session["running"] = json!(running);
         }
+    }
+
+    /// 让第 `call` 次 chat 调用返回 agent 并发上限错误（1-based）；0 表示不注入。
+    fn fail_chat_on_call(&self, call: usize) {
+        self.state.lock().unwrap().fail_chat_on_call = call;
     }
 }
 
@@ -932,6 +939,10 @@ impl super::agent::AgentHost for FakeAgent {
                 Ok(json!({ "ok": true, "pending_interactions": rows }))
             }
             "chat" => {
+                state.chat_calls += 1;
+                if state.fail_chat_on_call != 0 && state.chat_calls == state.fail_chat_on_call {
+                    return Err("已达最大并发会话数（fake）".to_string());
+                }
                 let session_id = arguments["session_id"].as_str().unwrap_or("");
                 if let Some(responses) =
                     arguments.get("interaction_responses").and_then(Value::as_array)
@@ -2588,6 +2599,62 @@ fn grouped_questions_become_one_decision_and_one_writeback() {
 }
 
 #[test]
+fn dev_tick_has_no_workbench_fixed_concurrency_cap() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (1, "票 1", "todo", &[], None),
+            (2, "票 2", "todo", &[], None),
+            (3, "票 3", "todo", &[], None),
+            (4, "票 4", "todo", &[], None),
+            (5, "票 5", "todo", &[], None),
+        ],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let tick = super::dev::dev_tick_once(&wb, "p1").expect("tick");
+    assert_eq!(tick["active"], json!(5), "{tick}");
+    assert_eq!(tick["dispatched"], json!(["1", "2", "3", "4", "5"]), "{tick}");
+    for number in 1..=5 {
+        assert_eq!(tracker.ticket_status("demo-app", number), "claimed");
+    }
+}
+
+#[test]
+fn dev_tick_stops_dispatch_when_agent_rejects_concurrency() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    agent.fail_chat_on_call(2);
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (1, "票 1", "todo", &[], None),
+            (2, "票 2", "todo", &[], None),
+            (3, "票 3", "todo", &[], None),
+            (4, "票 4", "todo", &[], None),
+            (5, "票 5", "todo", &[], None),
+        ],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let tick = super::dev::dev_tick_once(&wb, "p1").expect("tick");
+    assert_eq!(tick["dispatched"], json!(["1", "2"]), "{tick}");
+    assert_eq!(tick["active"], json!(1), "{tick}");
+    assert_eq!(tick["dispatch_errors"].as_array().unwrap().len(), 1, "{tick}");
+    assert_eq!(tracker.ticket_status("demo-app", 1), "claimed");
+    assert_eq!(tracker.ticket_status("demo-app", 2), "claimed");
+    for number in 3..=5 {
+        assert_eq!(tracker.ticket_status("demo-app", number), "todo");
+    }
+}
+
+#[test]
 fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
@@ -2603,7 +2670,7 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
     let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
     let host = FakeHost::default();
     let (_created, _workspace) = create_project(&wb, &host, "complex");
-    let first = super::dev::dev_tick_once(&wb, "p1", 4).expect("first tick");
+    let first = super::dev::dev_tick_once(&wb, "p1").expect("first tick");
     assert_eq!(first["done"], json!(false), "{first}");
     assert_eq!(first["active"], json!(2), "{first}");
     let sessions = first["sessions"].as_array().expect("sessions");
@@ -2655,7 +2722,7 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
     for (_, session_id) in execution_by_ticket.values() {
         agent.set_running(session_id, false);
     }
-    let second = super::dev::dev_tick_once(&wb, "p1", 4).expect("second tick");
+    let second = super::dev::dev_tick_once(&wb, "p1").expect("second tick");
     assert_eq!(second["dispatched"], json!(["3"]), "{second}");
     let tickets = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
     let status = |id: &str| {
@@ -2692,7 +2759,7 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
     );
     agent.set_running(&c_session_id, false);
     assert_eq!(tracker.ticket_status("demo-app", 3), "resolved");
-    let third = super::dev::dev_tick_once(&wb, "p1", 4).expect("third tick");
+    let third = super::dev::dev_tick_once(&wb, "p1").expect("third tick");
     assert_eq!(third["done"], json!(true), "{third}");
     assert_eq!(third["active"], json!(0), "{third}");
     let session_new_titles: Vec<String> = agent

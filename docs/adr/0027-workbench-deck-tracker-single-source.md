@@ -55,7 +55,7 @@ Accepted（2026-12-26；部分取代 [ADR-0026](0026-workbench-matt-process-and-
 
 ## Verification
 
-- webxui：`cargo test` 全部 174 项通过（workbench 29 项）；workbench 测试用 `FakeTracker` 模拟 deck snapshot/update/patch，覆盖 spec/实施票/map-ticket 映射、blocked_by/ready、`wb_artifact_put kind=spec` 拒绝、requirement 初始/新增判定、stage_check/progress、dev start/complete/fail 写回 deck、并发开发调度与一组会话标题。`flow` JSON 经宿主 `flow_def_put` 接受（`wb_flows_register` upsert revision `e5f9fce7…`）。
+- webxui：`cargo test` 全部 176 项通过（workbench 31 项）；workbench 测试用 `FakeTracker` 模拟 deck snapshot/update/patch，覆盖 spec/实施票/map-ticket 映射、blocked_by/ready、`wb_artifact_put kind=spec` 拒绝、requirement 初始/新增判定、stage_check/progress、dev start/complete/fail 写回 deck、并发开发调度与一组会话标题；后续 0.3.98 还覆盖移除 `max_sessions` 后多票派发及 agent 并发拒绝时停止本轮派发。`flow` JSON 经宿主 `flow_def_put` 接受（`wb_flows_register` upsert revision `e5f9fce7…`）。
 - 真实宿主：本机部署 webxui 0.3.97；创建临时 complex 工作区，经 deck `issue_create` 建 spec 与 spec-ticket，验证：
   - `wb_tracker_snapshot` 映射得到 spec、实施票 id `1`、ready=true；`wb_requirement_mode` 返回 `ai_choice`、effort=项目 slug；
   - `wb_stage_check requirement` 通过，`wb_diagnostics` 的 `deck_tracker` required 检查通过；

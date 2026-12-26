@@ -590,17 +590,14 @@ fn dispatch_ticket(
                 "session_id": session_id,
                 "started": false,
                 "error": error,
+                "concurrency_limited": concurrency_limited,
             }))
         }
     }
 }
 
 /// 开发调度的一轮：同步所有会话的审批/提问/回写，为已解锁票据启动独立会话。
-pub(super) fn dev_tick_once(
-    workbench: &Workbench,
-    project_id: &str,
-    max_sessions: usize,
-) -> Result<Value, String> {
+pub(super) fn dev_tick_once(workbench: &Workbench, project_id: &str) -> Result<Value, String> {
     let paths = workbench.paths();
     let project = project(paths, project_id)?;
     require_complex(&project)?;
@@ -619,7 +616,6 @@ pub(super) fn dev_tick_once(
                 .map(|id| (id.to_string(), record.clone()))
         })
         .collect();
-    let mut active_count = synced.iter().filter(|record| execution_active(record)).count();
     let mut dispatched = BTreeSet::new();
     let mut dispatch_errors = Vec::new();
     for ticket in &tickets {
@@ -643,17 +639,20 @@ pub(super) fn dev_tick_once(
         {
             continue;
         }
-        if active_count >= max_sessions.max(1) {
-            break;
-        }
         match dispatch_ticket(workbench, project_id, ticket) {
             Ok(result) => {
-                if result["started"] == json!(true) {
-                    active_count += 1;
-                } else if let Some(error) = result.get("error").and_then(Value::as_str) {
-                    dispatch_errors.push(json!({ "ticket_id": ticket_id, "error": error }));
+                if result["started"] != json!(true) {
+                    if let Some(error) = result.get("error").and_then(Value::as_str) {
+                        dispatch_errors.push(json!({ "ticket_id": ticket_id, "error": error }));
+                    }
                 }
+                let concurrency_limited = result["concurrency_limited"] == json!(true);
                 dispatched.insert(ticket_id);
+                // 并发只由 agent 的 max_concurrent_sessions 控制；本轮的拒绝对
+                // 后续票同样成立，先停止派发，下一轮再重试。
+                if concurrency_limited {
+                    break;
+                }
             }
             Err(error) => {
                 dispatch_errors.push(json!({ "ticket_id": ticket_id, "error": error }));
@@ -743,11 +742,6 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
         .and_then(Value::as_u64)
         .unwrap_or(28_800)
         .clamp(1, 1_000_000);
-    let max_sessions = object
-        .get("max_sessions")
-        .and_then(Value::as_u64)
-        .unwrap_or(4)
-        .clamp(1, 16) as usize;
     let signal_key = format!("{run_id}-development-done-{}", now_ms());
     let wb = workbench.clone();
     let project_for_task = project_id.clone();
@@ -760,7 +754,7 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
             let mut finished = false;
             let mut last = json!({});
             for round in 1..=max_rounds {
-                match dev_tick_once(&wb, &project_for_task, max_sessions) {
+                match dev_tick_once(&wb, &project_for_task) {
                     Ok(value) => {
                         last = value.clone();
                         if value["done"] == json!(true) || value["stalled"] == json!(true) {
@@ -830,7 +824,6 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
         "task_id": task.id,
         "state": task.state,
         "project_id": project_id,
-        "max_sessions": max_sessions,
         "interval_ms": interval,
         "max_rounds": max_rounds,
     }))

@@ -492,8 +492,7 @@
             "$from": "/run_id"
           },
           "interval_ms": 250,
-          "max_rounds": 28800,
-          "max_sessions": 4
+          "max_rounds": 28800
         }
       },
       {

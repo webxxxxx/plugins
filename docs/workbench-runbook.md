@@ -203,7 +203,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - 需求阶段：初始需求走 `wayfinder`；后续新增需求由 AI 在 `wayfinder` 与 `grill-with-docs` 中判断；两条路线最后都经 `to-spec`/`to-tickets`。**tracker 落点已被 §22 取代**：requirement 原文写工作台 artifact，spec/票据落到 deck tracker（不再写 spec.json/tickets.json）。
 - 提问：一轮对话中所有 `question` 围栏合并为一个 `source=agent.question` Decision，工作台 UI 一次提交全部问题，后端一次 `agent.chat {interaction_responses}` 回写；agent UI 从消息 metadata 回显已答状态。
-- 开发：每张已解锁 ticket 一个独立后台会话（一票一会话），已解锁票可并行；每个 ticket prompt 加载 `implement`，并按技能要求加载 `tdd` 与 `code-review`。
+- 开发：每张已解锁 ticket 一个独立后台会话（一票一会话），已解锁票可并行；每个 ticket prompt 加载 `implement`，并按技能要求加载 `tdd` 与 `code-review`。并发只由 agent 的 `max_concurrent_sessions` 控制；`wb_dev_run` 不再接受 `max_sessions`，遇到 agent 并发拒绝时本轮停止派发，下一轮重试。
 - agent UI：需求、原型与每个 ticket 会话都绑定同一工作台项目并带明确标题，会话列表中可分别打开查看全部对话记录。
 - 提示词统一位置：`plugins/webxui/package/prompts/*.md`（随 webxui 插件包分发），flow 用 `webxui.wb_prompt_render` 取渲染后的 prompt，Rust `ticket_start` 用同一个 renderer；改提示词要重建/安装 webxui，不再改 flow JSON 或源码字符串。
 - flow 条件分支汇合节点（`proto_open`/`dev_run`/`req_watch`）必须声明 `join:"any"`，否则 start_stage 分支或双 chat 分支会被 `all` join 判为未就绪而跳过。
@@ -220,4 +220,4 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 需求提示词（`package/prompts/requirement-initial.md` / `requirement-added.md`）允许并要求使用 `deck_context`、`deck_issue_create`、`deck_map_plan_create`、`deck_issue_patch` 等 deck 工具；`effort` 由 `req_mode` 注入。dev-ticket 提示词通过 `wb_dev_*` 代写 deck，不直接 `deck_issue_patch`。
 - 待办角标仍只统计工作台 pending Decision；deck 的 spec/map/实施票在开发 tab 与 agent UI 的 deck「任务面板」查看（同一份文件，无需同步）。
 - 不做历史迁移；旧 `spec.json`/`tickets.json` 不参与读取。`wb_diagnostics` 对复杂项目增加 `deck_tracker` required 检查。
-- 验证（2026-12-26）：webxui 0.3.97 + agent 0.41.130 部署；webxui `cargo test` 174 项、agent `cargo test` 169 项通过；flow `wb_flows_register` upsert 成功；真实宿主探针验证 `wb_tracker_snapshot`/`wb_requirement_mode`/`wb_stage_check`/`wb_diagnostics`，以及 `wb_dev_ticket_fail`（deck blocked + comment）与 `wb_dev_ticket_complete`（deck closed + comment、progress done、development 门通过）。agent 0.41.130 拆分 `max_loaded_sessions` 后，`wb_dev_ticket_start` 的真实 agent 会话路径验证成功（会话创建、deck claimed），并清理了会话/执行记录/项目登记/临时目录；agent UI 面板读取同一 deck snapshot。
+- 验证（2026-12-26）：webxui 0.3.98 + agent 0.41.130 部署；webxui `cargo test` 176 项（workbench 31）、agent `cargo test` 169 项通过；flow `wb_flows_register` upsert 成功；真实宿主探针验证 `wb_tracker_snapshot`/`wb_requirement_mode`/`wb_stage_check`/`wb_diagnostics`，以及 `wb_dev_ticket_fail`（deck blocked + comment）与 `wb_dev_ticket_complete`（deck closed + comment、progress done、development 门通过）。agent 0.41.130 拆分 `max_loaded_sessions` 后，`wb_dev_ticket_start` 的真实 agent 会话路径验证成功（会话创建、deck claimed），并清理了会话/执行记录/项目登记/临时目录；agent UI 面板读取同一 deck snapshot。0.3.98 已移除工作台 `wb_dev_run` 的 `max_sessions` 固定并发参数/flow 输入，并发只由 agent `max_concurrent_sessions` 控制。

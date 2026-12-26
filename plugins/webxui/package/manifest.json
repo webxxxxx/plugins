@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.97",
+  "version": "0.3.98",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -2727,7 +2727,7 @@
     {
       "name": "wb_dev_run",
       "effect": "write",
-      "desc": "后台并发调度开发：只启动已解锁票据、一票一会话、每票加载 matt implement/tdd/code-review；全部完成或卡住后向 flow 发 development.done",
+      "desc": "后台调度开发：只启动已解锁票据、一票一会话、每票加载 matt implement/tdd/code-review；并发只由 agent 的 max_concurrent_sessions 控制（遇到并发拒绝就停止本轮派发，下轮重试）；全部完成或卡住后向 flow 发 development.done",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2741,9 +2741,6 @@
             "type": "integer"
           },
           "max_rounds": {
-            "type": "integer"
-          },
-          "max_sessions": {
             "type": "integer"
           }
         },
