@@ -539,7 +539,13 @@ async function waitForWorkbenchTask(taskId, onRunning) {
 }
 
 function openPrototypeInWebxuiEditor(page) {
-  const query = new URLSearchParams({ page: page.name });
+  if (!state.selected) return;
+  const query = new URLSearchParams({
+    workspace: "1",
+    project: state.selected,
+    file: state.selected,
+    page: page.name,
+  });
   window.open(`editor/index.html?${query.toString()}`, "_blank", "noopener");
 }
 

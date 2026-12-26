@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-26，主线票 10；服务端与协议落地，现有编辑器页面换绑与真实浏览器冒烟见限制）。
+Accepted（2026-12-26，主线票 10；服务端与协议落地；2026-12-27 现有编辑器工作区模式换绑已实现：`editor/index.html?workspace=1&project=<id>&page=<name>` 读取工作区 `webxui/current.json`，保存经 `wb_editor_submit` 写回并生成修订）。
 
 ## Context
 
@@ -75,10 +75,12 @@ simple 项目保持现有编辑器路径。
 
 ## 已知限制
 
-- **现有 WebXUI 编辑器页面尚未换绑到工作区根**，`workbench.html` 也还没有真正内嵌/驱动编辑器
-  iframe；本票交付了工作区编辑服务端能力、提交/refine 与协议纯逻辑，真实 iframe/postMessage
-  收发、编辑器读写工作区根与浏览器冒烟需后续接线（v1.1 或后续票）。
-- 未做真实浏览器冒烟（没有真实宿主/编辑器绑定）；现有编辑器仍用插件 data 路径。
+- 工作区编辑器 v1 采用新标签打开 `editor/index.html?workspace=1&project=<id>&page=<name>`；
+  编辑器保存经 `wb_editor_submit` 直接写回 `webxui/current.json` 并生成工作区修订（每 700ms
+  自动保存会产生一次修订，暂未接草稿保存/显式提交按钮）；`workbench.html` 仍是新标签跳转，
+  未内嵌 iframe 或走 postMessage 提交信号。工作区资源上传与编辑器内版本管理在 v1 禁用。
+- 真实浏览器已验证工作区编辑器打开 test1 的 test1 页并修改页面标题后写回 current.json，
+  且恢复原标题（两次保存各生成一次修订）。
 - v1 不做 AI refine；只补缺/去重等确定性修复，不识别所有 A2UI 语义问题。
 - 草稿文件是单个 `.workbench/editor-draft.json`（单项目单写会话假设）；多标签/多会话并发草稿
   未隔离。

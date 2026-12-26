@@ -429,19 +429,24 @@ function complexLeafRow(project, tab, group, icon, label) {
     </div>`;
 }
 
-function complexChildRow(project, tab, label, icon) {
+function complexChildRow(project, tab, group, label, icon) {
   const selected =
     state.selected?.kind === "complex" &&
     state.selected.fileId === project.id &&
     state.selected.tab === tab &&
-    state.selected.group === label;
+    state.selected.group === group;
   return `
     <div class="row complex-child${selected ? " selected" : ""}" role="treeitem" tabindex="0"
          data-kind="complex-child" data-id="${escapeHtml(project.id)}" data-tab="${escapeHtml(tab)}"
-         data-group="${escapeHtml(label)}" aria-selected="${selected}">
+         data-group="${escapeHtml(group)}" aria-selected="${selected}">
       <span class="row-icon">${icon}</span>
       <span class="row-title">${escapeHtml(label)}</span>
     </div>`;
+}
+
+function complexGroupItem(groupRow, leaves) {
+  const body = leaves.length === 0 ? groupRow : `${groupRow}<ul class="children" role="group">${leaves}</ul>`;
+  return `<li class="tree-group" role="none">${body}</li>`;
 }
 
 function renderTree() {
@@ -476,53 +481,38 @@ function renderTree() {
       const pages = Array.isArray(resource.pages) ? resource.pages : [];
       const tables = Array.isArray(resource.tables) ? resource.tables : [];
       const flows = Array.isArray(resource.backend?.flows) ? resource.backend.flows : [];
-      const pageGroup = complexChildRow(
-        project,
-        "prototype",
-        pages.length > 0 ? `页面 (${pages.length})` : "页面",
-        ICONS.page,
-      );
-      const tableGroup = complexChildRow(
-        project,
-        "development",
-        tables.length > 0 ? `数据表 (${tables.length})` : "数据表",
-        ICONS.table,
-      );
-      const backendGroup = complexChildRow(
-        project,
-        "development",
-        flows.length > 0 ? `后端 (${flows.length})` : "后端",
-        ICONS.backend,
-      );
-      const entries = (project.kind === "simple"
-        ? [pageGroup, tableGroup]
-        : [complexChildRow(project, "requirement", "需求", ICONS.spec), pageGroup, tableGroup, backendGroup]
-      ).join("");
-      const leaves = (project.kind === "simple"
-        ? [
-            ...pages.map((page) =>
-              complexLeafRow(project, "prototype", "页面", ICONS.page, page.title || page.name),
-            ),
-            ...tables.map((table) =>
-              complexLeafRow(project, "development", "数据表", ICONS.table, table.name || table.tableId),
-            ),
-          ]
-        : [
-            ...pages.map((page) =>
-              complexLeafRow(project, "prototype", "页面", ICONS.page, page.title || page.name),
-            ),
-            ...tables.map((table) =>
-              complexLeafRow(project, "development", "数据表", ICONS.table, table.name || table.tableId),
-            ),
-            ...flows.map((flow) =>
-              complexLeafRow(project, "development", "后端", ICONS.backend, flow.name || flow.id),
-            ),
-          ]
-      ).join("");
-      const children = expanded ? `${entries}${leaves}` : "";
-      return `<li class="tree-group" role="none">${complexRow(project)}${
-        children === "" ? "" : `<ul class="children" role="group">${children}</ul>`
-      }</li>`;
+      const pageLeaves = pages
+        .map((page) =>
+          `<li role="none">${complexLeafRow(project, "prototype", "页面", ICONS.page, page.title || page.name)}</li>`,
+        )
+        .join("");
+      const tableLeaves = tables
+        .map((table) =>
+          `<li role="none">${complexLeafRow(project, "development", "数据表", ICONS.table, table.name || table.tableId)}</li>`,
+        )
+        .join("");
+      const flowLeaves = flows
+        .map((flow) =>
+          `<li role="none">${complexLeafRow(project, "development", "后端", ICONS.backend, flow.name || flow.id)}</li>`,
+        )
+        .join("");
+      const entries = [
+        complexGroupItem(complexChildRow(project, "requirement", "需求", "需求", ICONS.spec), ""),
+        complexGroupItem(
+          complexChildRow(project, "prototype", "页面", pages.length > 0 ? `页面 (${pages.length})` : "页面", ICONS.page),
+          pageLeaves,
+        ),
+        complexGroupItem(
+          complexChildRow(project, "development", "数据表", tables.length > 0 ? `数据表 (${tables.length})` : "数据表", ICONS.table),
+          tableLeaves,
+        ),
+        complexGroupItem(
+          complexChildRow(project, "development", "后端", flows.length > 0 ? `后端 (${flows.length})` : "后端", ICONS.backend),
+          flowLeaves,
+        ),
+      ].join("");
+      const children = expanded ? `<ul class="children" role="group">${entries}</ul>` : "";
+      return `<li class="tree-group" role="none">${complexRow(project)}${children}</li>`;
     })
     .join("");
   tree.innerHTML = `${complex}${simple}`;

@@ -262,7 +262,7 @@ body {
 .row.complex .row-icon { color: var(--primary); }
 .row.complex-child { min-height: 28px; }
 .row.complex-child .row-icon { color: var(--muted); }
-.row.complex-leaf { min-height: 26px; padding-left: 28px; font-size: 12px; }
+.row.complex-leaf { min-height: 26px; font-size: 12px; }
 
 .row-chevron {
   display: grid;

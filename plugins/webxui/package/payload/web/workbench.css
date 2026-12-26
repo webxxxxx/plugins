@@ -611,3 +611,35 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-todo-drawer .wb-actions .wb-btn { padding: 4px 10px; font-size: var(--wx-font-size-xs); }
 .wb-todo-drawer #wb-decisions-empty { padding: var(--wx-space-5) var(--wx-space-4); text-align: center; }
 .wb-todo-drawer .wb-blocker-list { max-height: none; }
+
+/* 企业级中性色：左白、右浅灰，边框低对比；只保留一个蓝色主操作色。 */
+body {
+  --wx-color-bg: #f5f6f8;
+  --wx-color-surface: #ffffff;
+  --wx-color-surface-2: #f7f8fa;
+  --wx-color-text: #101828;
+  --wx-color-muted: #667085;
+  --wx-color-border: #e4e7ec;
+  --wx-color-primary: #2563eb;
+  --wx-color-primary-strong: #1d4ed8;
+  --wx-color-primary-contrast: #ffffff;
+  --wx-color-primary-soft: #eff4ff;
+  --wx-color-success: #067647;
+  --wx-color-success-text: #067647;
+  --wx-color-success-soft: #ecfdf3;
+  --wx-color-danger: #d92d20;
+  --wx-color-danger-text: #b42318;
+  --wx-color-danger-soft: #fef3f2;
+  --wx-color-warning: #b54708;
+  --wx-color-warning-text: #93370d;
+  --wx-color-warning-soft: #fffaeb;
+  --wx-color-info: #175cd3;
+  --wx-color-info-soft: #eff8ff;
+  --wx-color-focus-ring: #2563eb;
+  --wx-color-overlay: rgba(16, 24, 40, 0.45);
+  background: var(--wx-color-bg);
+}
+.wb-sidebar { background: var(--wx-color-surface); }
+.wb-main { background: transparent; }
+.wb-project-head h2, .wb-detail-title { color: var(--wx-color-text); }
+.wb-table thead th { color: #667085; }
