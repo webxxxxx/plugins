@@ -570,6 +570,35 @@ fn background_reindex_is_accepted_idempotent_and_visible() {
 }
 
 #[test]
+fn publish_task_cancel_is_rejected_while_running() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let task = wb
+        .spawn_task("workbench.publish", None, |ctx| {
+            let _ = ctx.cancel.sleep(Duration::from_millis(120));
+            Ok(json!({"ok": true}))
+        })
+        .expect("task");
+    let cancel = call_ok(&wb, &host, "wb_tasks_cancel", json!({"id": task.id}));
+    assert_eq!(cancel["cancelled"], json!(false), "发布任务不可中途取消");
+    assert!(cancel["reason"].as_str().unwrap_or("").contains("发布"));
+    let mut state = String::new();
+    for _ in 0..100 {
+        let view = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task.id}));
+        state = view["task"]["state"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        if state != "running" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(state, "completed", "被拒绝取消的发布任务应正常完成");
+}
+
+#[test]
 fn workspace_file_hash_is_stable_and_git_is_best_effort() {
     let paths = paths();
     let wb = workbench(&paths);

@@ -1239,7 +1239,7 @@ match self.peer.call("store", "search", json!({ "kind": "plugin" })) {
 }
 ```
 
-宿主在 spawn 时发 `SVCD_PLUGIN_TOKEN`，`Context::from_env` 读出后立即从进程环境移除（`Peer` 在内存里持有），子进程不会继承票据；票据只活这一次 spawn。没有票据（手跑、core 服务）一律 `Unavailable`。默认 60s 插件侧超时，宿主自己还有调用超时；需要显式执行预算时用 `call_with_budget` / `call_with_budget_ms`，帧里携带可选 `timeout_ms`（旧调用不传时请求/结果形状不变），插件侧安全网按预算 + 5s 余量等待。`CallError::Failed.failure` 是宿主的重试类别。`result` 是宿主按 ADR-0051 投影后的能力值：插件/slot/hook 目标的 MCP 信封已由宿主解包，`isError:true` 会变成 JSON-RPC 错误帧，插件不需要再判断 `content`/`isError`。完整错误码表见 plugin-manager 的 `docs/plugin-bridge.md`。
+宿主在 spawn 时发 `SVCD_PLUGIN_TOKEN`，Rust SDK 的 `Context::from_env` 读出后立即从进程环境移除（`Peer` 在内存里持有），C/PowerShell/shell 协议壳没有 Peer、启动时也同样清除，子进程不会继承票据；票据只活这一次 spawn。没有票据（手跑、core 服务）一律 `Unavailable`。默认 60s 插件侧超时，宿主自己还有调用超时；需要显式执行预算时用 `call_with_budget` / `call_with_budget_ms`，帧里携带可选 `timeout_ms`（旧调用不传时请求/结果形状不变），插件侧安全网按预算 + 5s 余量等待。`CallError::Failed.failure` 是宿主的重试类别。`result` 是宿主按 ADR-0051 投影后的能力值：插件/slot/hook 目标的 MCP 信封已由宿主解包，`isError:true` 会变成 JSON-RPC 错误帧，插件不需要再判断 `content`/`isError`。完整错误码表见 plugin-manager 的 `docs/plugin-bridge.md`。
 
 线程与上限：
 
@@ -1324,7 +1324,7 @@ svcd_plugin_serve handle
 
 - POSIX sh 没有 JSON 解析器；`arguments` 是原样字符串。扁平字符串参数可以用 `svcd_field`，复杂 JSON 请换 Rust。
 - 日志一律 `echo ... >&2`；协议由 SDK 私有描述符持有，handler 的 stdout 是结果文本。
-- handler 在**子 shell**里执行（每次调用重新执行入口脚本，协议描述符已关闭），stdout 被临时文件捕获；handler 设置的 `SVCD_BLOB_PATH` / `SVCD_BLOB_NAME` / `SVCD_BLOB_MIME` 经元数据临时文件回传，`svcd_notify` 写到 fd 4 的临时通知文件，由父 shell 转交协议流。
+- handler 在**子 shell**里执行（每次调用重新执行入口脚本，协议描述符已关闭），stdout 被临时文件捕获；handler 设置的 `SVCD_BLOB_PATH` / `SVCD_BLOB_NAME` / `SVCD_BLOB_MIME` 经元数据临时文件回传，`svcd_notify` 写到 fd 4 的临时通知文件，由父 shell 转交协议流。跨调用状态写 `<插件目录>/data/`；需要父 shell 进程号时用 `SVCD_PLUGIN_PID`。
 - 脚本里的兄弟脚本用 `sh "$HERE/x.sh"` 调用，不要依赖可执行位。
 - `sh` 解释器不要写 `version`。
 

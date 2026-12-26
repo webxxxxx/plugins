@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -543,6 +544,34 @@ impl Plugin for Webui {
     }
 }
 
+/// 同一应用/工作区同时只允许一个发布任务；运行中再次提交返回原 task_id。
+/// 任务结束后清掉，下一轮发布（如版本号已递增）仍会新建任务。
+static PUBLISH_IN_FLIGHT: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn publish_in_flight() -> &'static Mutex<HashMap<String, String>> {
+    PUBLISH_IN_FLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct PublishGateGuard(String);
+
+impl Drop for PublishGateGuard {
+    fn drop(&mut self) {
+        if let Ok(mut gate) = publish_in_flight().lock() {
+            gate.remove(&self.0);
+        }
+    }
+}
+
+fn publish_gate_key(arguments: &Value) -> Result<String, String> {
+    if let Some(workspace) = arguments.get("workspace").and_then(Value::as_str) {
+        return Ok(format!("workspace:{workspace}"));
+    }
+    if let Some(id) = arguments.get("id").and_then(Value::as_str) {
+        return Ok(format!("app:{id}"));
+    }
+    Err("publish 需要 workspace 或 id".to_string())
+}
+
 impl Webui {
     /// 为一个发布后台任务构造隔离的 Webui 快照：Engine 是共享 worker 池的
     /// 廉价克隆，导出状态/缓存/临时目录各自独立，避免与主插件线程互相覆盖。
@@ -551,11 +580,11 @@ impl Webui {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .unwrap_or(0);
-        let base = self
+        let parent = self
             .exports_dir
             .parent()
-            .unwrap_or(&self.exports_dir)
-            .join(format!("publish-task-{}-{stamp}", std::process::id()));
+            .ok_or_else(|| "发布导出目录缺少父目录".to_string())?;
+        let base = parent.join(format!("publish-task-{}-{stamp}", std::process::id()));
         let exports_dir = base.join("exports");
         let export_cache_dir = base.join("export-cache");
         std::fs::create_dir_all(&exports_dir)
@@ -583,30 +612,80 @@ impl Webui {
     }
 
     fn start_publish_task(&self, name: &str, arguments: &Value) -> Result<Value, String> {
+        let key = publish_gate_key(arguments)?;
+        {
+            let mut gate = publish_in_flight()
+                .lock()
+                .map_err(|_| "发布任务表锁失效".to_string())?;
+            if let Some(existing) = gate.get(&key).cloned() {
+                if existing.starts_with("starting:") {
+                    return Err("该应用/工作区已有发布任务正在启动".to_string());
+                }
+                if let Ok(view) = self.workbench.task_get(&json!({ "id": existing })) {
+                    let task = view.get("task").cloned().unwrap_or(Value::Null);
+                    if task.get("state").and_then(Value::as_str) == Some("running") {
+                        return Ok(json!({
+                            "accepted": true,
+                            "task_id": existing,
+                            "state": "running",
+                            "task": task,
+                            "deduplicated": true,
+                        }));
+                    }
+                }
+                gate.remove(&key);
+            }
+        }
+
         let (mut snapshot, base) = self.publish_snapshot()?;
+        let sentinel = format!("starting:{key}");
+        {
+            let mut gate = publish_in_flight()
+                .lock()
+                .map_err(|_| "发布任务表锁失效".to_string())?;
+            gate.insert(key.clone(), sentinel.clone());
+        }
         let arguments = arguments.clone();
         let capability = name.to_string();
         let cleanup = base.clone();
+        let gate_key = key.clone();
         let task = match self.workbench.spawn_task("workbench.publish", None, move |_context| {
+            let _gate = PublishGateGuard(gate_key);
             let result = match capability.as_str() {
                 "publish_app" => snapshot.publish_app(&arguments),
                 "publish_workspace" => snapshot.publish_workspace(&arguments),
                 _ => snapshot.publish_unified(&arguments),
             };
-            let _ = std::fs::remove_dir_all(&cleanup);
+            if let Err(error) = std::fs::remove_dir_all(&cleanup) {
+                log_error!(
+                    "publish cleanup {}: {error}",
+                    cleanup.display()
+                );
+            }
             result
         }) {
             Ok(task) => task,
             Err(error) => {
+                if let Ok(mut gate) = publish_in_flight().lock() {
+                    if gate.get(&key).map(String::as_str) == Some(sentinel.as_str()) {
+                        gate.remove(&key);
+                    }
+                }
                 let _ = std::fs::remove_dir_all(&base);
                 return Err(error);
             }
         };
+        let task_id = task.id.clone();
+        if let Ok(mut gate) = publish_in_flight().lock() {
+            if gate.get(&key).map(String::as_str) == Some(sentinel.as_str()) {
+                gate.insert(key, task_id);
+            }
+        }
         Ok(json!({
             "accepted": true,
             "task_id": task.id,
             "state": task.state,
-            "task": serde_json::to_value(&task).unwrap_or_else(|_| json!({ "id": task.id, "state": task.state })),
+            "task": workbench::task_to_json(&task),
         }))
     }
 
@@ -5085,11 +5164,10 @@ mod tests {
         out
     }
 
-    #[test]
-    fn publish_snapshot_isolates_export_state_from_the_main_plugin() {
+    fn test_webui(label: &str) -> (Webui, PathBuf) {
         let base = components::resolve_paths_for_selftest().expect("web root");
         let data = std::env::temp_dir().join(format!(
-            "webxui-publish-snapshot-{}-{}",
+            "webxui-{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -5103,21 +5181,63 @@ mod tests {
         let engine = Engine::spawn(paths.clone()).expect("engine");
         let context = Context::from_env();
         let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
-        let webui = Webui {
-            engine,
-            workbench: workbench::Workbench::for_tests(&paths),
-            paths: paths.clone(),
-            preview: None,
-            export_engine: None,
-            export_version: None,
-            ui_pack_revision: Some("rev-test".to_string()),
-            exports_dir: exports_dir.clone(),
-            export_cache_dir: export_cache_dir.clone(),
-            peer: context.peer(),
-            config_path: None,
-            edit: EditService::new(),
-            temp_dir: None,
+        (
+            Webui {
+                engine,
+                workbench: workbench::Workbench::for_tests(&paths),
+                paths,
+                preview: None,
+                export_engine: None,
+                export_version: None,
+                ui_pack_revision: None,
+                exports_dir,
+                export_cache_dir,
+                peer: context.peer(),
+                config_path: None,
+                edit: EditService::new(),
+                temp_dir: None,
+            },
+            data,
+        )
+    }
+
+    #[test]
+    fn publish_gate_dedupes_a_running_task_for_the_same_app() {
+        let (mut webui, data) = test_webui("publish-gate");
+        let fake = webui
+            .workbench
+            .spawn_task("workbench.publish", None, |_| {
+                std::thread::sleep(Duration::from_millis(200));
+                Ok(json!({"ok": true}))
+            })
+            .expect("fake running publish task");
+        publish_in_flight()
+            .lock()
+            .expect("gate")
+            .insert("app:demo".to_string(), fake.id.clone());
+        let outcome = webui.call(
+            "publish",
+            &json!({"id": "demo", "target": {"kind": "local"}}),
+        );
+        let accepted = match outcome {
+            ToolOutcome::Text(text) => serde_json::from_str::<Value>(&text).expect("accepted"),
+            ToolOutcome::Error(error) => panic!("dedupe should accept: {error}"),
+            ToolOutcome::Blob { .. } => panic!("dedupe should accept"),
         };
+        assert_eq!(accepted["accepted"], true, "{accepted}");
+        assert_eq!(accepted["task_id"], json!(fake.id));
+        assert_eq!(accepted["deduplicated"], true);
+        publish_in_flight()
+            .lock()
+            .expect("gate")
+            .remove("app:demo");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn publish_snapshot_isolates_export_state_from_the_main_plugin() {
+        let (mut webui, data) = test_webui("publish-snapshot");
+        webui.ui_pack_revision = Some("rev-test".to_string());
         let (snapshot, root) = webui.publish_snapshot().expect("publish snapshot");
         assert_ne!(snapshot.exports_dir, webui.exports_dir);
         assert_ne!(snapshot.export_cache_dir, webui.export_cache_dir);
@@ -5133,37 +5253,7 @@ mod tests {
 
     #[test]
     fn publish_capability_accepts_and_settles_through_workbench_tasks() {
-        let base = components::resolve_paths_for_selftest().expect("web root");
-        let data = std::env::temp_dir().join(format!(
-            "webxui-publish-task-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|value| value.as_nanos())
-                .unwrap_or_default()
-        ));
-        let paths = Paths {
-            web: base.web,
-            data: data.clone(),
-        };
-        let engine = Engine::spawn(paths.clone()).expect("engine");
-        let context = Context::from_env();
-        let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
-        let mut webui = Webui {
-            engine,
-            workbench: workbench::Workbench::for_tests(&paths),
-            paths: paths.clone(),
-            preview: None,
-            export_engine: None,
-            export_version: None,
-            ui_pack_revision: None,
-            exports_dir,
-            export_cache_dir,
-            peer: context.peer(),
-            config_path: None,
-            edit: EditService::new(),
-            temp_dir: None,
-        };
+        let (mut webui, data) = test_webui("publish-task");
         let outcome = webui.call(
             "publish",
             &json!({"id": "missing", "target": {"kind": "local"}}),

@@ -1,36 +1,32 @@
 #!/bin/sh
-# svcd-plugin.sh - the protocol shell for shell plugins.
+# svcd-plugin.sh - shell 插件的协议壳。
 #
-# The control channel is newline-delimited JSON-RPC 2.0 on the host's stdio
-# pipes. This library owns everything the protocol demands, so a plugin author
-# writes one handler and nothing else:
+# 控制通道是宿主 stdio 管线上的逐行 JSON-RPC 2.0。协议细节、就绪探测和
+# MCP 结果形状都由本库负责，插件作者只需要写一个 handler：
 #
 #   handle() {
 #     case "$1" in
 #       uname) uname -a ;;
-#       *)     return 1 ;;            # the shell reports isError for you
+#       *)     return 1 ;;            # shell 会把它转成 isError
 #     esac
 #   }
 #   svcd_plugin_serve handle
 #
-# The handler receives $1 = capability name and $2 = the raw `arguments` JSON
-# object. Whatever it prints on stdout becomes the capability's text result;
-# its stderr goes straight to svcd's log, so log with `echo ... >&2`.
+# handler 收到 $1 = 能力名、$2 = 原始 `arguments` JSON 对象。它打印到 stdout
+# 的内容作为能力文本结果，stderr 直接进 svcd 日志（日志用 `echo ... >&2`）。
 #
-# svcd_plugin_serve claims the protocol channel: protocol stdin/stdout are
-# moved to private descriptors, public stdin becomes /dev/null and public
-# stdout points at stderr. Each handler runs in a re-executed child shell with
-# the protocol descriptors closed and a temp notification file on fd 4, so
-# handler output and subprocesses cannot read or corrupt the host channel.
+# svcd_plugin_serve 会接管协议通道：协议 stdin/stdout 移到私有描述符，公共
+# stdin 变成 /dev/null、公共 stdout 指向 stderr。每次 handler 都在重新执行入口
+# 脚本的子 shell 中运行，子 shell 关闭协议描述符、fd 4 指向临时通知文件，因此
+# handler 与它启动的子进程都不能读取或污染宿主通道。
 #
-# Scope: this shell is for wrapping existing CLIs whose output is text. There is
-# no JSON parser in POSIX sh; a plugin that needs to dig into `arguments` beyond
-# a flat string field should be written in Rust instead.
+# 边界：这个协议壳用于包装输出文本的现有 CLI。POSIX sh 没有 JSON 解析器；
+# 需要深入处理 `arguments` 的插件请改用 Rust。
 
 # One frame may not exceed this many bytes (the host enforces the same limit).
 SVCD_MAX_FRAME_BYTES=1048576
 
-# Escape stdin text for use inside a JSON string literal.
+# 把 stdin 文本转义成 JSON 字符串字面量内容；CR 用变量传入，避免字面量换行破坏 sed。
 svcd_json_escape() {
     _svcd_cr=$(printf '\r')
     LC_ALL=C sed -e 's/\\/\\\\/g' \
@@ -84,11 +80,11 @@ svcd_reply_error() {
     printf '{"jsonrpc":"2.0","id":%s,"error":{"code":%s,"message":"%s"}}\n' "$1" "$2" "$_svcd_message" >&4
 }
 
-# Push a notification to the host; it mirrors it to UI subscribers over SSE and
-# WebSocket. $1 = method, $2 = params as a raw JSON value.
+# 向宿主推通知；宿主通过 SSE / WebSocket 镜像给 UI 订阅者。
+# $1 = method，$2 = 原始 JSON 值形式的 params。
 #
-# Writes to fd 4. In the parent shell fd 4 is the private protocol output; in a
-# handler child it is the temp notification file relayed by the parent.
+# 写到 fd 4：父 shell 里 fd 4 是私有协议输出；handler 子 shell 里它指向临时
+# 通知文件，由父 shell 转交协议流。
 svcd_notify() {
     printf '{"jsonrpc":"2.0","method":"%s","params":%s}\n' "$1" "$2" >&4
 }
@@ -129,16 +125,20 @@ svcd_json_numbers() {
         }' "$1"
 }
 
-# Serve the protocol until stdin closes or the host asks us to stop.
+# 运行协议循环，直到协议输入关闭或宿主要求停止。
 svcd_plugin_serve() {
     _svcd_handler=$1
     trap 'exit 0' TERM INT
+    # 票据只供 SDK 的 Peer 使用；shell 没有 Peer，启动时就从环境移除，
+    # 避免 handler 及其子进程继承。
+    unset SVCD_PLUGIN_TOKEN
 
     if [ "${SVCD_PLUGIN_ONESHOT:-}" = "1" ]; then
         _svcd_cap=${SVCD_PLUGIN_ONESHOT_CAP:-}
         _svcd_args_file=${SVCD_PLUGIN_ONESHOT_ARGS:-}
         _svcd_out_file=${SVCD_PLUGIN_ONESHOT_OUT:-}
         _svcd_meta_file=${SVCD_PLUGIN_ONESHOT_META:-}
+        # 子 shell 不再进入单次模式；环境变量只用于这次调用。
         unset SVCD_PLUGIN_ONESHOT SVCD_PLUGIN_ONESHOT_CAP SVCD_PLUGIN_ONESHOT_ARGS SVCD_PLUGIN_ONESHOT_OUT SVCD_PLUGIN_ONESHOT_META
         SVCD_BLOB_PATH=""
         SVCD_BLOB_NAME=""
@@ -148,8 +148,11 @@ svcd_plugin_serve() {
         else
             _svcd_args='{}'
         fi
-        "$_svcd_handler" "$_svcd_cap" "$_svcd_args" > "$_svcd_out_file"
-        _svcd_code=$?
+        if "$_svcd_handler" "$_svcd_cap" "$_svcd_args" > "$_svcd_out_file"; then
+            _svcd_code=0
+        else
+            _svcd_code=$?
+        fi
         {
             printf '%s\n' "$_svcd_code"
             printf '%s\n' "$SVCD_BLOB_PATH"
@@ -159,8 +162,8 @@ svcd_plugin_serve() {
         return "$_svcd_code"
     fi
 
-    # Protocol descriptors: 4 = replies/notifications, 5 = requests. The public
-    # standard streams become inert so children and stray prints are harmless.
+    # 协议描述符：4 = 回复/通知，5 = 请求。公共标准流改成惰性流，子进程和
+    # 误打印都无害。
     exec 4>&1
     exec 5<&0
     exec 0</dev/null
@@ -199,16 +202,20 @@ svcd_plugin_serve() {
             : > "$_svcd_notify_file"
             rm -f "$_svcd_out_file" "$_svcd_meta_file"
 
-            # Re-exec this entry script in a child shell. Protocol descriptors
-            # 3/5 are closed, stdin is /dev/null, and fd 4 is a temp file: the
-            # handler (and anything it spawns) never owns the host channel.
-            SVCD_PLUGIN_ONESHOT=1 \
-            SVCD_PLUGIN_ONESHOT_CAP="$_svcd_name" \
-            SVCD_PLUGIN_ONESHOT_ARGS="$_svcd_args_file" \
-            SVCD_PLUGIN_ONESHOT_OUT="$_svcd_out_file" \
-            SVCD_PLUGIN_ONESHOT_META="$_svcd_meta_file" \
-                sh "$0" </dev/null >/dev/null 3<&- 4>"$_svcd_notify_file" 5<&-
-            _svcd_child_code=$?
+            # 在子 shell 中重新执行入口脚本：协议 fd 3/5 关闭、stdin 是 /dev/null、
+            # fd 4 指向临时通知文件，handler 及其子进程从不持有宿主通道；
+            # SVCD_PLUGIN_PID 让跨调用需要进程号时仍能拿到父 shell 的 pid。
+            if SVCD_PLUGIN_ONESHOT=1 \
+                SVCD_PLUGIN_ONESHOT_CAP="$_svcd_name" \
+                SVCD_PLUGIN_ONESHOT_ARGS="$_svcd_args_file" \
+                SVCD_PLUGIN_ONESHOT_OUT="$_svcd_out_file" \
+                SVCD_PLUGIN_ONESHOT_META="$_svcd_meta_file" \
+                SVCD_PLUGIN_PID="$$" \
+                sh "$0" </dev/null >/dev/null 3<&- 4>"$_svcd_notify_file" 5<&-; then
+                _svcd_child_code=0
+            else
+                _svcd_child_code=$?
+            fi
 
             cat "$_svcd_notify_file" >&4
 
@@ -242,7 +249,7 @@ svcd_plugin_serve() {
             fi
             ;;
         '')
-            # A notification we do not know about: no reply is expected.
+            # 未知通知不需要回复。
             ;;
         *)
             [ -n "$_svcd_id" ] && svcd_reply_error "$_svcd_id" -32601 "method not found: $_svcd_method"

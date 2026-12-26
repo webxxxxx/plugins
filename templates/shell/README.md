@@ -42,4 +42,4 @@ POSIX sh 里没有 JSON 解析器，所以这个壳只给 handler 两样东西�
 `arguments` 字符串。参数是扁平字符串时够用；需要真正解析 JSON 的插件请用 Rust 模板。
 
 
-shell 协议壳在 `svcd_plugin_serve` 启动时接管协议描述符，handler 在关闭协议描述符的子 shell 中执行；handler 的 stdin 为空设备、stdout 作为结果文本捕获。
+shell 协议壳在 `svcd_plugin_serve` 启动时接管协议描述符，handler 在关闭协议描述符的子 shell 中执行；handler 的 stdin 为空设备、stdout 作为结果文本捕获。跨调用状态写 `<插件目录>/data/`，不要依赖父 shell 变量。

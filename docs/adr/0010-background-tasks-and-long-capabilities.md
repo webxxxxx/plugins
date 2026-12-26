@@ -39,4 +39,4 @@ SDK 已有 `ParallelPlugin`/`serve_parallel`、`Peer`（插件调宿主能力）
 ## 修订（2026-12-26）：当前接线状态
 
 - webxui workbench 已用 `BackgroundRuntime` 承载 approval-watch、reindex 等任务；`wb_*` 已暴露任务视图。
-- webxui `main` 仍是 `serve(context, App)`，不是 `serve_parallel`；宿主调用作业只改变调用方等待方式，不解除 `Plugin` 单锁。`publish`/`publish_app`/`publish_workspace` 已改为 `{accepted:true, task_id}`，在 BackgroundRuntime 的隔离快照里执行（独立导出目录/缓存；共享 Engine worker 池），页面经 `wb_tasks_get` 轮询；`export_site` 等其余长能力仍同步执行。
+- webxui `main` 仍是 `serve(context, App)`，不是 `serve_parallel`；宿主调用作业只改变调用方等待方式，不解除 `Plugin` 单锁。`publish`/`publish_app`/`publish_workspace` 已改为 `{accepted:true, task_id}`，在 BackgroundRuntime 的隔离快照里执行（独立导出目录/缓存；共享 Engine worker 池），页面经 `wb_tasks_get` 轮询；同一应用/工作区并发提交复用运行中的任务，发布任务不可中途取消；`export_site` 等其余长能力仍同步执行。

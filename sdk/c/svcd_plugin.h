@@ -1,8 +1,7 @@
-/* svcd_plugin.h — the protocol shell for C plugins.
+/* svcd_plugin.h — C 插件的协议壳。
  *
- * The control channel is newline-delimited JSON-RPC 2.0 on the host's stdio
- * pipes, with no handshake. This header owns everything the protocol demands, so a plugin
- * author writes one handler and nothing else:
+ * 控制通道是宿主 stdio 管线上的逐行 JSON-RPC 2.0，没有握手。协议细节都由
+ * 这个头文件负责，插件作者只写一个 handler：
  *
  *     static svcd_outcome handle(const char *name, const char *args_json, void *user);
  *     int main(void) {
@@ -11,19 +10,17 @@
  *         return svcd_serve(&context, handle, NULL, CAPABILITIES);
  *     }
  *
- * After svcd_serve claims stdio, protocol replies go over a private stream;
- * public stdout is redirected to stderr. Log with svcd_log(), which writes to
- * stderr — the host captures it and rotates it into <logs>/<id>.log.
+ * svcd_serve 接管 stdio 后，协议回复走私有流；公共 stdout 指向 stderr。日志用
+ * svcd_log()（写 stderr），宿主会捕获并轮转到 <logs>/<id>.log。
  *
- * `svcd_serve` takes ownership of the protocol channel: it duplicates stdin and
- * stdout into private handles, marks them non-inheritable / close-on-exec, and
- * replaces the public standard streams (stdin -> NUL, stdout -> stderr) before
- * the first handler or child process runs. Log with svcd_log(); handler stdout
- * is no longer the protocol (the runtime owns a private protocol stream).
+ * `svcd_serve` 拥有协议通道：它把 stdin/stdout 复制成私有句柄，设为不可继承 /
+ * close-on-exec，并在第一个 handler 或子进程运行前替换公共标准流（stdin -> NUL，
+ * stdout -> stderr）。handler 的 stdout 不再是协议。
  *
- * Scope: a flat JSON scanner, not a general JSON parser. `arguments` is handed
- * to the handler as a raw JSON substring, so capabilities that need real JSON
- * handling should be written in Rust.
+ * 边界：这是扁平 JSON 扫描器，不是通用 JSON 解析器；`arguments` 以原始 JSON
+ * 子串交给 handler，需要真正解析 JSON 的能力请用 Rust 实现。
+ *
+ * 请本头文件先于其他系统头文件包含；POSIX 特性宏需要在包含系统头文件前定义。
  */
 #ifndef SVCD_PLUGIN_H
 #define SVCD_PLUGIN_H
@@ -55,7 +52,7 @@
 
 #define SVCD_MAX_FRAME_BYTES (1024 * 1024)
 
-/* Private protocol streams claimed by svcd_serve. */
+/* svcd_serve 接管后的私有协议流。 */
 static FILE *svcd_protocol_in = NULL;
 static FILE *svcd_protocol_out = NULL;
 
@@ -178,6 +175,12 @@ static void svcd_context_init(svcd_context *context) {
     }
     svcd_copy_env(context->log_dir, sizeof context->log_dir, "SVCD_LOG_DIR", "");
     svcd_copy_env(context->temp_dir, sizeof context->temp_dir, "SVCD_TEMP_DIR", "");
+    /* C 协议壳没有 Peer，票据不要在 handler 或子进程中继续存在。 */
+#ifdef _WIN32
+    _putenv_s("SVCD_PLUGIN_TOKEN", "");
+#else
+    unsetenv("SVCD_PLUGIN_TOKEN");
+#endif
 }
 
 static void svcd_log(const char *level, const char *fmt, ...) {
@@ -375,9 +378,9 @@ static FILE *svcd_protocol_reader(void) {
     return svcd_protocol_in != NULL ? svcd_protocol_in : stdin;
 }
 
-/* Take private, non-inheritable ownership of stdin/stdout and leave the public
- * standard streams inert (stdin -> NUL, stdout -> stderr). Must run before any
- * handler or child process exists. Returns 0 on success. */
+/* 把 stdin/stdout 变成私有、不可继承的协议流，并把公共标准流惰性化
+ * （stdin -> NUL，stdout -> stderr）。必须在任何 handler 或子进程出现前运行；
+ * 成功返回 0。 */
 static int svcd_claim_stdio(void) {
 #ifdef _WIN32
     HANDLE old_in = GetStdHandle(STD_INPUT_HANDLE);
@@ -436,8 +439,8 @@ static int svcd_claim_stdio(void) {
         return -1;
     }
 
-    /* Keep the CRT's public stdio on the inert streams too: printf() in a
-     * handler belongs in the log, not on the protocol channel. */
+    /* 把 CRT 的公共 stdio 也对齐到惰性流：handler 里的 printf() 应进日志，
+     * 不能写进协议通道。 */
     nul_file = fopen("NUL", "rb");
     if (nul_file == NULL || _dup2(_fileno(nul_file), 0) != 0 ||
         _dup2(_fileno(stderr), 1) != 0) {
@@ -481,8 +484,7 @@ static int svcd_claim_stdio(void) {
         }
         return -1;
     }
-    /* The NUL/log handles stay open for the process lifetime: SetStdHandle and
-     * the CRT do not own them after this function returns. */
+    /* NUL/日志句柄保持到进程结束：SetStdHandle 和 CRT 在函数返回后不负责关闭它们。 */
     return 0;
 #else
     int private_in = dup(0);

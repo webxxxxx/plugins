@@ -1,25 +1,21 @@
-# SvcdPlugin.ps1 - the protocol shell for PowerShell plugins.
+# SvcdPlugin.ps1 - PowerShell 插件的协议壳。
 #
-# The control channel is newline-delimited JSON-RPC 2.0 on the host's stdio
-# pipes, with no handshake. This file owns framing, the readiness probe, the
-# shutdown request and the MCP result shape. A plugin author writes one handler:
+# 控制通道是宿主 stdio 管线上的逐行 JSON-RPC 2.0，没有握手。本文件负责帧、
+# 就绪探测、停止请求与 MCP 结果形状，插件作者只写一个 handler：
 #
 #   . "$PSScriptRoot/../lib/SvcdPlugin.ps1"
 #   Invoke-SvcdPlugin -Handler ${function:Invoke-Capability} -Capabilities @('echo')
 #
-# After Invoke-SvcdPlugin claims the channel, protocol replies use a private
-# stream and public stdout points at stderr. Log with Write-SvcdLog, which
-# writes to stderr and is captured by svcd into <logs>/<id>.log.
+# Invoke-SvcdPlugin 接管通道后，协议回复走私有流，公共 stdout 指向 stderr。
+# 日志用 Write-SvcdLog（写 stderr），宿主会捕获到 <logs>/<id>.log。
 #
-# Invoke-SvcdPlugin claims the host's stdio protocol channel before serving:
-# the protocol streams are moved to private handles (non-inheritable on
-# Windows, close-on-exec on Unix) and the public stdin/stdout become inert
-# (stdin -> NUL, stdout -> stderr). Handler/child output cannot corrupt the
-# protocol; log with Write-SvcdLog (stderr).
+# 启动时会接管宿主 stdio 协议通道：协议流移到私有句柄（Windows 上不可继承，
+# Unix 上 close-on-exec），公共 stdin/stdout 改成惰性流（stdin -> NUL，
+# stdout -> stderr）；handler 与子进程的输出不能污染协议。
 
 $ErrorActionPreference = 'Stop'
 
-# --- protocol channel ownership ----------------------------------------
+# --- 协议通道接管 ------------------------------------------------------
 
 $script:SvcdProtocolIn = $null
 $script:SvcdProtocolOut = $null
@@ -29,8 +25,21 @@ $script:SvcdNullIn = $null
 function Initialize-SvcdProtocol {
     if ($script:SvcdProtocolClaimed) { return }
 
+    # 协议壳没有 Peer，票据不留给 handler 或子进程。
+    Remove-Item Env:SVCD_PLUGIN_TOKEN -ErrorAction SilentlyContinue
+
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     $isUnix = ($PSVersionTable.PSEdition -eq 'Core') -and (-not $IsWindows)
+    $STD_INPUT = -10
+    $STD_OUTPUT = -11
+    $STD_ERROR = -12
+    $HANDLE_FLAG_INHERIT = 1
+    $GENERIC_READ = [uint32]2147483648
+    $FILE_SHARE_READ_WRITE = [uint32]3
+    $OPEN_EXISTING = [uint32]3
+    $DUPLICATE_SAME_ACCESS = [uint32]2
+    $F_SETFD = 2
+    $FD_CLOEXEC = 1
 
     if (-not ('SvcdProtocolNative' -as [type])) {
         Add-Type -TypeDefinition @'
@@ -71,10 +80,10 @@ public static class SvcdProtocolNative {
     if ($isUnix) {
         $inFd = [SvcdProtocolNative]::dup(0)
         if ($inFd -lt 0) { throw 'cannot duplicate stdin for the protocol channel' }
-        if ([SvcdProtocolNative]::fcntl($inFd, 2, 1) -lt 0) { throw 'cannot mark protocol stdin close-on-exec' }
+        if ([SvcdProtocolNative]::fcntl($inFd, $F_SETFD, $FD_CLOEXEC) -lt 0) { throw 'cannot mark protocol stdin close-on-exec' }
         $outFd = [SvcdProtocolNative]::dup(1)
         if ($outFd -lt 0) { throw 'cannot duplicate stdout for the protocol channel' }
-        if ([SvcdProtocolNative]::fcntl($outFd, 2, 1) -lt 0) { throw 'cannot mark protocol stdout close-on-exec' }
+        if ([SvcdProtocolNative]::fcntl($outFd, $F_SETFD, $FD_CLOEXEC) -lt 0) { throw 'cannot mark protocol stdout close-on-exec' }
         $nullFd = [SvcdProtocolNative]::open('/dev/null', 0)
         if ($nullFd -lt 0 -or [SvcdProtocolNative]::dup2($nullFd, 0) -lt 0 -or
             [SvcdProtocolNative]::dup2(2, 1) -lt 0) {
@@ -88,38 +97,38 @@ public static class SvcdProtocolNative {
         $script:SvcdProtocolIn = New-Object System.IO.StreamReader($inStream, $utf8)
         $script:SvcdProtocolOut = New-Object System.IO.StreamWriter($outStream, $utf8)
     } else {
-        # Capture the protocol streams while they still point at the host pipes.
+        # 趁标准流还指向宿主管线时先保存协议流。
         $inStream = [Console]::OpenStandardInput()
         $outStream = [Console]::OpenStandardOutput()
         $script:SvcdProtocolIn = New-Object System.IO.StreamReader($inStream, $utf8)
         $script:SvcdProtocolOut = New-Object System.IO.StreamWriter($outStream, $utf8)
 
-        $oldIn = [SvcdProtocolNative]::GetStdHandle(-10)
-        $oldOut = [SvcdProtocolNative]::GetStdHandle(-11)
-        $oldErr = [SvcdProtocolNative]::GetStdHandle(-12)
+        $oldIn = [SvcdProtocolNative]::GetStdHandle($STD_INPUT)
+        $oldOut = [SvcdProtocolNative]::GetStdHandle($STD_OUTPUT)
+        $oldErr = [SvcdProtocolNative]::GetStdHandle($STD_ERROR)
         if ($oldIn -eq [IntPtr]::Zero -or $oldIn -eq [IntPtr](-1) -or
             $oldOut -eq [IntPtr]::Zero -or $oldOut -eq [IntPtr](-1) -or
             $oldErr -eq [IntPtr]::Zero -or $oldErr -eq [IntPtr](-1)) {
             throw 'standard handles are not available for the protocol channel'
         }
-        if (-not [SvcdProtocolNative]::SetHandleInformation($oldIn, 1, 0) -or
-            -not [SvcdProtocolNative]::SetHandleInformation($oldOut, 1, 0)) {
+        if (-not [SvcdProtocolNative]::SetHandleInformation($oldIn, $HANDLE_FLAG_INHERIT, 0) -or
+            -not [SvcdProtocolNative]::SetHandleInformation($oldOut, $HANDLE_FLAG_INHERIT, 0)) {
             throw 'cannot clear inherit flag on the protocol handles'
         }
-        $nul = [SvcdProtocolNative]::CreateFileW('NUL', [uint32]2147483648, [uint32]3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+        $nul = [SvcdProtocolNative]::CreateFileW('NUL', $GENERIC_READ, $FILE_SHARE_READ_WRITE, [IntPtr]::Zero, $OPEN_EXISTING, [uint32]0, [IntPtr]::Zero)
         if ($nul -eq [IntPtr]::Zero -or $nul -eq [IntPtr](-1)) {
             throw 'cannot open NUL for inert stdin'
         }
-        if (-not [SvcdProtocolNative]::SetHandleInformation($nul, 1, 1)) {
+        if (-not [SvcdProtocolNative]::SetHandleInformation($nul, $HANDLE_FLAG_INHERIT, $HANDLE_FLAG_INHERIT)) {
             throw 'cannot make NUL stdin inheritable'
         }
         $logOut = [IntPtr]::Zero
         if (-not [SvcdProtocolNative]::DuplicateHandle([SvcdProtocolNative]::GetCurrentProcess(), $oldErr,
-                [SvcdProtocolNative]::GetCurrentProcess(), [ref]$logOut, 0, $true, 2)) {
+                [SvcdProtocolNative]::GetCurrentProcess(), [ref]$logOut, [uint32]0, $true, $DUPLICATE_SAME_ACCESS)) {
             throw 'cannot duplicate stderr for the log stream'
         }
-        if (-not [SvcdProtocolNative]::SetStdHandle(-10, $nul) -or
-            -not [SvcdProtocolNative]::SetStdHandle(-11, $logOut)) {
+        if (-not [SvcdProtocolNative]::SetStdHandle($STD_INPUT, $nul) -or
+            -not [SvcdProtocolNative]::SetStdHandle($STD_OUTPUT, $logOut)) {
             throw 'cannot replace public standard handles'
         }
     }

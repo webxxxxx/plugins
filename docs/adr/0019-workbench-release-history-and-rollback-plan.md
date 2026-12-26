@@ -51,4 +51,6 @@ S3（ADR-0011）已落地 `workspace_publish` 装配层与同步 `publish_worksp
 webxui 的 `publish`/`publish_app`/`publish_workspace` 已立即返回 `accepted + task_id`，实际工作由
 `BackgroundRuntime` 的隔离 Webui 快照完成（独立导出目录/缓存，共享 Engine worker 池）；页面经
 `wb_tasks_get` 轮询，任务重启标 `interrupted`。本 ADR 中“发布仍是同步能力 / 异步化留后续”的
-描述由本条取代；任务级取消仍依赖宿主作业或重启，publish 内部暂不检查 TaskCancel。
+描述由本条取代。同一应用/工作区的并发提交复用运行中的任务（返回原 task_id），避免同版本发布
+竞态；发布任务不支持中途取消（`wb_tasks_cancel` 返回 `cancelled:false`），能力返回 accepted 后宿主
+调用作业已结束，取消它不会停止后台发布。

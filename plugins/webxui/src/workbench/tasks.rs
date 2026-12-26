@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use svcd_plugin::{BackgroundRuntime, Context, TaskContext, TaskInfo};
+use svcd_plugin::{BackgroundRuntime, Context, TaskCancel, TaskContext, TaskInfo, TaskState};
 
 use super::agent::{AgentHost, NoopAgentHost, PeerAgentHost};
 use super::store::{now_ms, project, require_string};
@@ -59,7 +59,7 @@ impl Workbench {
         self.tasks.spawn(kind, idempotency_key, work)
     }
 
-    pub(super) fn sleep_task(cancel: &svcd_plugin::TaskCancel, ms: u64) -> bool {
+    pub(super) fn sleep_task(cancel: &TaskCancel, ms: u64) -> bool {
         cancel.sleep(Duration::from_millis(ms))
     }
 
@@ -108,6 +108,18 @@ impl Workbench {
                 .ok_or_else(|| "arguments must be a JSON object".to_string())?,
             "id",
         )?;
+        // 发布任务不可中途取消：它已经/正在产生 store 副作用，假报 cancelled
+        // 会让页面误以为发布没有发生。
+        if let Some(task) = self.tasks.get(id) {
+            if task.kind == "workbench.publish" && task.state == TaskState::Running {
+                return Ok(json!({
+                    "id": id,
+                    "cancelled": false,
+                    "task": task_to_json(&task),
+                    "reason": "发布任务不支持中途取消，请等待完成或重启插件",
+                }));
+            }
+        }
         let cancelled = self.tasks.cancel(id);
         Ok(json!({
             "id": id,
@@ -117,6 +129,6 @@ impl Workbench {
     }
 }
 
-fn task_to_json(task: &TaskInfo) -> Value {
+pub(crate) fn task_to_json(task: &TaskInfo) -> Value {
     serde_json::to_value(task).unwrap_or_else(|_| json!({ "id": task.id, "state": task.state }))
 }

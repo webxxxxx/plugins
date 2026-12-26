@@ -31,9 +31,9 @@
 
 ```bash
 cd plugins/webxui
-node scripts/workbench-ui-test.mjs       # 4 组 UI 纯逻辑
+node scripts/workbench-ui-test.mjs       # 8 组 UI 纯逻辑
 node scripts/workbench-editor-test.mjs   # 4 组 postMessage 协议
-cargo test workbench::tests              # 21 组领域能力测试（真实文件系统+假宿主）
+cargo test workbench::tests              # 25 组领域能力测试（真实文件系统+假宿主+真实后台任务）
 ```
 
 ## 4. 浏览器冒烟（需要真实宿主）

@@ -120,6 +120,7 @@ jobs:
           [ -n "$py" ] || { echo "::error::no working python found"; exit 1; }
           "$py" tools/check-shell.py
           "$py" tools/check-vendor.py
+          "$py" tools/sdk-stdio-test.py
           ( cd tools/ci && "$py" -m unittest -q test_matrix )
 
       # wireguard 的 macOS 分支没法在 macOS runner 上跑（那台机器只负责编包）：

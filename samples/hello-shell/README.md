@@ -26,8 +26,9 @@ plugin start hello-shell
 
 1. **日志走 stderr**：`echo … >&2`。协议由 SDK 私有描述符持有；shell 协议壳在启动时接管协议描述符，handler 在关闭协议描述符的子 shell 中执行。
 2. **大结果靠变量**：handler 里设置 `SVCD_BLOB_PATH` / `SVCD_BLOB_NAME` /
-   `SVCD_BLOB_MIME`，SDK 会把回复换成 `{"$blobPath": …}`。handler 在**同一个 shell**
-   里执行（stdout 重定向到临时文件），所以变量能传回来。
+   `SVCD_BLOB_MIME`，SDK 会把回复换成 `{"$blobPath": …}`。handler 在子 shell 中执行，
+   SDK 通过临时元数据文件回传这些变量；跨调用状态（示例里的调用数/启动时间）写
+   `<插件目录>/data/hello-shell-state`，不要依赖父 shell 变量。
 3. **能力名用首个匹配**：分发用 `svcd_field_first`，因为参数里可能也有
    `"name"`（文件名）；取字段用 `svcd_field`（最后一个匹配），参数是扁平结构时足够。
 

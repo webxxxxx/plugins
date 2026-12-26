@@ -837,7 +837,11 @@ async function savePublishMeta() {
 }
 
 async function waitForPublishTask(taskId, host, label) {
+  const deadline = Date.now() + 30 * 60 * 1000;
   for (;;) {
+    if (Date.now() > deadline) {
+      throw new Error("发布任务超过 30 分钟仍未完成，请稍后在任务列表查看");
+    }
     const got = await invoke("wb_tasks_get", { id: taskId });
     const task = got.task ?? {};
     if (task.state === "completed") return task.result ?? {};

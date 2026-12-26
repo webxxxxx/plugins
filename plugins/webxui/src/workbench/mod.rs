@@ -19,6 +19,7 @@ mod store;
 mod tasks;
 
 pub use flows::{FlowHost, sync_directory};
+pub(crate) use tasks::task_to_json;
 pub use tasks::Workbench;
 
 use serde_json::{json, Value};

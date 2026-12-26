@@ -9,8 +9,10 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$HERE/../lib/svcd-plugin.sh"
 
-STARTED=$(svcd_now)
-CALLS=0
+# handler 在子 shell 中执行，跨调用状态写在插件 data 目录；第一次调用初始化。
+STATE_DIR=${SVCD_PLUGIN_DIR:+$SVCD_PLUGIN_DIR/data}
+[ -n "$STATE_DIR" ] || STATE_DIR=$(CDPATH= cd -- "$HERE/../.." && pwd)/data
+STATE_FILE="$STATE_DIR/hello-shell-state"
 
 dispatch() {
     name=$1
@@ -27,7 +29,7 @@ dispatch() {
         ;;
     get_stats)
         uptime=$(( $(svcd_now) - STARTED ))
-        printf '{"calls":%s,"uptime_secs":%s,"pid":%s}' "$CALLS" "$uptime" "$$"
+        printf '{"calls":%s,"uptime_secs":%s,"pid":%s}' "$CALLS" "$uptime" "${SVCD_PLUGIN_PID:-$$}"
         ;;
     count_text)
         # The host replaced {"$blob": id} with {path, size, …}.
@@ -73,7 +75,7 @@ dispatch() {
         fi
         incoming="$SVCD_TEMP_DIR/incoming"
         mkdir -p "$incoming"
-        target="$incoming/report.txt-$$-$(svcd_now)"
+        target="$incoming/report.txt-${SVCD_PLUGIN_PID:-$$}-$CALLS"
         {
             printf 'hello-shell report\n'
             printf 'calls: %s\n' "$CALLS"
@@ -94,7 +96,15 @@ dispatch() {
 # Every call is visible twice: a log line (stderr → svcd's log) and a
 # notification (→ SSE / WebSocket subscribers).
 handle() {
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    if [ -r "$STATE_FILE" ]; then
+        read -r STARTED CALLS < "$STATE_FILE" || { STARTED=$(svcd_now); CALLS=0; }
+    else
+        STARTED=$(svcd_now)
+        CALLS=0
+    fi
     CALLS=$((CALLS + 1))
+    printf '%s %s\n' "$STARTED" "$CALLS" > "$STATE_FILE" 2>/dev/null || true
     dispatch "$1" "$2"
     status=$?
     svcd_notify 'notifications/message' "{\"type\":\"call\",\"name\":\"$1\",\"count\":$CALLS}"
