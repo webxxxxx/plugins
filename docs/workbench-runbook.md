@@ -313,6 +313,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 简单项目页面/数据表列表：同名标题/名称不再重复显示，行内操作图标改为无边框幽灵按钮，行 hover 高亮。
 - 列表配色：左侧白、右侧 `#f5f6f8`，树选中行改为中性灰 `#eef1f5`（只保留选中文字/图标蓝色强调）；未选中图标灰色。复杂项目树只保留“需求/页面”工作台导航，移除没有对应页面的“数据表/后端”分组（此前点击会错落到开发 tab）；复杂项目数据表/后端在 WebXUI 编辑器维护，简单项目仍保留数据表管理。
 - 复杂项目打开闪屏修复：工作台 iframe 在 head 内提前识别 `embed=1` 并隐藏顶栏/侧栏（不等 JS 执行），同时给 iframe 和页面设置统一 `#f5f6f8` 底色，避免空白白底闪一下；禁用 workbench.js 时验证 embed 布局仍立即生效。
+- 项目树选中只高亮最末级：项目行只在直接选中项目时高亮，分组行只在选中分组时高亮，末级页面行独立高亮；点击页面叶子不再让项目/分组/叶子三行同时变灰。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。
 

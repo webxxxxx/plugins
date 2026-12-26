@@ -156,7 +156,7 @@ function remember() {
     localStorage.removeItem(STORE_KEY);
     return;
   }
-  const { kind, fileId, page, tableId, tab, group } = state.selected;
+  const { kind, fileId, page, tableId, tab, group, leaf } = state.selected;
   localStorage.setItem(
     STORE_KEY,
     JSON.stringify({
@@ -166,6 +166,7 @@ function remember() {
       tableId: tableId ?? null,
       tab: tab ?? null,
       group: group ?? null,
+      leaf: leaf ?? null,
       expanded: [...state.expanded],
     }),
   );
@@ -196,6 +197,7 @@ function restore() {
         ...(typeof saved.tableId === "string" ? { tableId: saved.tableId } : {}),
         ...(typeof saved.tab === "string" ? { tab: saved.tab } : {}),
         ...(typeof saved.group === "string" ? { group: saved.group } : {}),
+        ...(typeof saved.leaf === "string" ? { leaf: saved.leaf } : {}),
       };
       // 项目树只展开最近打开的项目；兼容旧状态里保存的多个 expanded。
       expandOnly(saved.fileId);
@@ -362,7 +364,11 @@ function tableRow(file, table) {
 
 function complexRow(project) {
   const expanded = state.expanded.has(project.id);
-  const selected = state.selected?.kind === "complex" && state.selected.fileId === project.id;
+  const selected =
+    state.selected?.kind === "complex" &&
+    state.selected.fileId === project.id &&
+    !state.selected.group &&
+    !state.selected.leaf;
   const complex = project.kind !== "simple";
   return `
     <div class="row complex${selected ? " selected" : ""}${expanded ? " expanded" : ""}"
@@ -419,16 +425,17 @@ async function loadComplexResources(projectId) {
   return data;
 }
 
-function complexLeafRow(project, tab, group, icon, label) {
+function complexLeafRow(project, tab, group, icon, label, leaf) {
   const selected =
     state.selected?.kind === "complex" &&
     state.selected.fileId === project.id &&
     state.selected.tab === tab &&
-    state.selected.group === group;
+    state.selected.group === group &&
+    state.selected.leaf === leaf;
   return `
     <div class="row complex-child complex-leaf${selected ? " selected" : ""}" role="treeitem" tabindex="0"
          data-kind="complex-child" data-id="${escapeHtml(project.id)}" data-tab="${escapeHtml(tab)}"
-         data-group="${escapeHtml(group)}" aria-selected="${selected}">
+         data-group="${escapeHtml(group)}" data-leaf="${escapeHtml(leaf)}" aria-selected="${selected}">
       <span class="row-icon">${icon}</span>
       <span class="row-title" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
     </div>`;
@@ -439,7 +446,8 @@ function complexChildRow(project, tab, group, label, icon) {
     state.selected?.kind === "complex" &&
     state.selected.fileId === project.id &&
     state.selected.tab === tab &&
-    state.selected.group === group;
+    state.selected.group === group &&
+    !state.selected.leaf;
   return `
     <div class="row complex-child${selected ? " selected" : ""}" role="treeitem" tabindex="0"
          data-kind="complex-child" data-id="${escapeHtml(project.id)}" data-tab="${escapeHtml(tab)}"
@@ -486,7 +494,7 @@ function renderTree() {
       const pages = Array.isArray(resource.pages) ? resource.pages : [];
       const pageLeaves = pages
         .map((page) =>
-          `<li role="none">${complexLeafRow(project, "prototype", "页面", ICONS.page, page.title || page.name)}</li>`,
+          `<li role="none">${complexLeafRow(project, "prototype", "页面", ICONS.page, page.title || page.name, page.name)}</li>`,
         )
         .join("");
       // 复杂项目的树只导航工作台阶段：需求、页面。数据表/后端不在这里伪装成
@@ -1921,7 +1929,7 @@ async function selectSimpleGroup(fileId, group) {
   if (treeFold.isMobile()) treeFold.set(true);
 }
 
-async function selectComplex(id, tab = "requirement", group = undefined, action = undefined) {
+async function selectComplex(id, tab = "requirement", group = undefined, action = undefined, leaf = undefined) {
   expandOnly(id);
   state.selected = {
     kind: "complex",
@@ -1929,6 +1937,7 @@ async function selectComplex(id, tab = "requirement", group = undefined, action 
     tab,
     ...(group ? { group } : {}),
     ...(action ? { action } : {}),
+    ...(leaf ? { leaf } : {}),
   };
   state.designer = null;
   state.pendingPlan = null;
@@ -2473,7 +2482,13 @@ $("tree").addEventListener("click", async (event) => {
   }
   if (row.dataset.kind === "complex-child") {
     if (action !== null) return;
-    await selectComplex(fileId, row.dataset.tab || "requirement", row.dataset.group);
+    await selectComplex(
+      fileId,
+      row.dataset.tab || "requirement",
+      row.dataset.group,
+      undefined,
+      row.dataset.leaf,
+    );
     return;
   }
   if (row.dataset.kind === "simple-group") {
