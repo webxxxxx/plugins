@@ -26,11 +26,8 @@ import {
 } from "./workbench-prototype.mjs";
 import { buildWorkbenchPath, matchWorkbenchPath } from "./workbench-routes.mjs";
 import { syncSystemTheme } from "./workbench-theme.mjs";
-import {
-  renderDecisions,
-  renderProgress,
-  renderProjects,
-} from "./workbench-view.mjs";
+import { renderDecisions, renderProjects } from "./workbench-view.mjs";
+import { iconButton } from "./workbench-icons.mjs";
 import {
   hideWorkItemForm,
   readWorkItemForm,
@@ -170,14 +167,80 @@ function selectedRequirement() {
   return state.requirements.find((row) => row.id === state.selectedRequirementId) || null;
 }
 
+function selectRequirement(id) {
+  state.selectedRequirementId = id;
+  state.requirementEditingId = null;
+  hideRequirementEditor();
+  hideRequirementDeckDetail();
+  renderRequirementUi();
+}
+
+function editRequirement(requirement) {
+  state.selectedRequirementId = requirement.id;
+  state.requirementEditingId = requirement.id;
+  renderRequirementUi();
+  hideRequirementDeckDetail();
+  renderRequirementEditor({
+    editingId: requirement.id,
+    requirements: state.requirements,
+    requirement,
+  });
+}
+
+async function implementRequirement(requirement) {
+  const result = await call("wb_requirements_implement", {
+    project_id: state.selected,
+    requirement_id: requirement.id,
+  });
+  await loadSelected();
+  const meta = $("wb-requirement-detail-meta");
+  if (meta) meta.textContent = `已启动流程 · effort ${result.effort || ""}`;
+}
+
+async function deleteRequirement(requirement) {
+  if (!confirm(`删除需求“${requirement.title || requirement.id}”？关联 deck 历史不会级联删除。`)) return;
+  await call("wb_requirements_delete", {
+    project_id: state.selected,
+    requirement_id: requirement.id,
+  });
+  state.selectedRequirementId = null;
+  hideRequirementEditor();
+  hideRequirementDeckDetail();
+  await loadSelected();
+}
+
+async function openRequirementDeck(requirement) {
+  const detail = await call("wb_requirements_deck_detail", {
+    project_id: state.selected,
+    requirement_id: requirement.id,
+  });
+  renderRequirementDeckDetail(detail);
+}
+
 function renderRequirementUi() {
   renderRequirementList(state.requirements, state.selectedRequirementId, {
     onSelect(id) {
-      state.selectedRequirementId = id;
-      state.requirementEditingId = null;
-      hideRequirementEditor();
-      hideRequirementDeckDetail();
-      renderRequirementUi();
+      selectRequirement(id);
+    },
+    onImplement(requirement) {
+      run(async () => {
+        selectRequirement(requirement.id);
+        await implementRequirement(requirement);
+      });
+    },
+    onEdit(requirement) {
+      editRequirement(requirement);
+    },
+    onDeck(requirement) {
+      run(async () => {
+        selectRequirement(requirement.id);
+        await openRequirementDeck(requirement);
+      });
+    },
+    onDelete(requirement) {
+      run(async () => {
+        await deleteRequirement(requirement);
+      });
     },
   });
   const requirement = selectedRequirement();
@@ -389,8 +452,14 @@ async function waitForWorkbenchTask(taskId, onRunning) {
   }
 }
 
+function openPrototypeInWebxuiEditor(page) {
+  const query = new URLSearchParams({ page: page.name });
+  window.open(`editor/index.html?${query.toString()}`, "_blank", "noopener");
+}
+
 function renderPrototypePageList() {
   renderPrototypePages(state.prototypePages, {
+    onOpenEditor: openPrototypeInWebxuiEditor,
     onEdit(page) {
       state.prototypeEditingName = page.name;
       renderPrototypePageEditor(page, false);
@@ -467,10 +536,7 @@ async function refreshDecisions() {
   renderDecisionList({ preserve: true });
   updateTodoBadge();
   const progress = await call("wb_progress_get", { project_id: project.id }).catch(() => null);
-  if (progress) {
-    state.progress = progress;
-    renderProgress(progress);
-  }
+  if (progress) state.progress = progress;
 }
 
 async function loadSelected() {
@@ -486,14 +552,12 @@ async function loadSelected() {
     project.headless ? " · 无页面（跳过原型/G2）" : ""
   } · ${project.workspace}`;
   $("wb-upgrade").hidden = project.kind !== "simple";
-  $("wb-open-editor").href = "index.html";
   const complex = project.kind === "complex";
   if (!complex) {
     state.progress = null;
     state.decisions = [];
     state.decisionsJson = "";
     state.tickets = [];
-    renderProgress(state.progress);
     renderDecisionList();
     updateTodoBadge();
     renderWorkItemList();
@@ -545,11 +609,7 @@ async function loadSelected() {
   if (state.selectedRequirementId && !state.requirements.some((row) => row.id === state.selectedRequirementId)) {
     state.selectedRequirementId = null;
   }
-  if (!state.selectedRequirementId && state.requirements.length > 0) {
-    state.selectedRequirementId = state.requirements[0].id;
-  }
   $("wb-requirement-new").disabled = false;
-  renderProgress(state.progress);
   if (decisionsChanged) renderDecisionList({ preserve: true });
   $("wb-work-item-new").disabled = false;
   hideWorkItemForm();
@@ -587,8 +647,8 @@ async function loadSelected() {
   }
   const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
   $("wb-release-meta").textContent = releaseRows.length
-    ? `已发布 ${releaseRows.length} 个版本`
-    : "还没有发布记录";
+    ? `共 ${releaseRows.length} 个版本`
+    : "";
   $("wb-release-open").disabled = false;
   $("wb-release-modal").hidden = true;
   $("wb-releases-empty").hidden = releaseRows.length > 0;
@@ -596,13 +656,55 @@ async function loadSelected() {
     ...releaseRows
       .slice()
       .reverse()
-      .map((row) => {
-        const item = document.createElement("li");
-        const completed = Array.isArray(row.completedTickets) ? row.completedTickets.length : null;
-        item.textContent = `${row.version || "?"} · ${row.publishedAtMs ? new Date(row.publishedAtMs).toLocaleString() : ""}${
-          completed === null ? "" : ` · 已完成票 ${completed}`
-        }`;
-        return item;
+      .flatMap((row) => {
+        const item = document.createElement("tr");
+        item.className = "wb-table-row";
+        const version = document.createElement("td");
+        version.className = "wb-cell-main";
+        const versionTitle = document.createElement("strong");
+        versionTitle.textContent = row.version || "?";
+        version.append(versionTitle);
+        const published = document.createElement("td");
+        published.textContent = row.publishedAtMs
+          ? new Date(row.publishedAtMs).toLocaleString()
+          : "—";
+        const status = document.createElement("td");
+        const badge = document.createElement("span");
+        badge.className = "wb-badge done";
+        badge.textContent = "已发布";
+        status.append(badge);
+        const actions = document.createElement("td");
+        actions.className = "wb-col-actions";
+        const bar = document.createElement("div");
+        bar.className = "wb-table-actions";
+        const detailRow = document.createElement("tr");
+        detailRow.className = "wb-detail-row";
+        detailRow.hidden = true;
+        const detailCell = document.createElement("td");
+        detailCell.colSpan = 4;
+        const completed = Array.isArray(row.completedTickets) ? row.completedTickets : [];
+        const open = Array.isArray(row.openTickets) ? row.openTickets : [];
+        const parts = [
+          row.releasePath ? `发布路径：${row.releasePath}` : "",
+          row.packaging ? `打包形态：${row.packaging}` : "",
+          row.gitHead ? `git：${String(row.gitHead).slice(0, 12)}` : "",
+          `已完成票 ${completed.length}${completed.length ? `（${completed.map((ticket) => `#${ticket.id}`).join("、")}）` : ""}`,
+          `未完成票 ${open.length}`,
+        ].filter(Boolean);
+        detailCell.textContent = parts.join(" · ");
+        detailRow.append(detailCell);
+        const detail = iconButton({
+          icon: "info",
+          label: `查看发布 ${row.version || ""} 详情`,
+          title: "查看发布详情",
+          onClick: () => {
+            detailRow.hidden = !detailRow.hidden;
+          },
+        });
+        bar.append(detail);
+        actions.append(bar);
+        item.append(version, published, status, actions);
+        return [item, detailRow];
       }),
   );
   updateTodoBadge();
@@ -714,58 +816,6 @@ $("wb-save-requirement").addEventListener("click", () =>
     state.selectedRequirementId = saved.requirement?.id || state.selectedRequirementId;
     hideRequirementEditor();
     await loadSelected();
-  }),
-);
-$("wb-requirement-edit").addEventListener("click", () =>
-  run(async () => {
-    const requirement = selectedRequirement();
-    if (!requirement) return;
-    state.requirementEditingId = requirement.id;
-    hideRequirementDeckDetail();
-    renderRequirementEditor({
-      editingId: requirement.id,
-      requirements: state.requirements,
-      requirement,
-    });
-  }),
-);
-$("wb-requirement-delete").addEventListener("click", () =>
-  run(async () => {
-    const requirement = selectedRequirement();
-    if (!requirement) return;
-    if (!confirm(`删除需求“${requirement.title || requirement.id}”？关联 deck 历史不会级联删除。`)) return;
-    await call("wb_requirements_delete", {
-      project_id: state.selected,
-      requirement_id: requirement.id,
-    });
-    state.selectedRequirementId = null;
-    hideRequirementEditor();
-    hideRequirementDeckDetail();
-    await loadSelected();
-  }),
-);
-$("wb-requirement-implement").addEventListener("click", () =>
-  run(async () => {
-    const requirement = selectedRequirement();
-    if (!requirement) return;
-    const result = await call("wb_requirements_implement", {
-      project_id: state.selected,
-      requirement_id: requirement.id,
-    });
-    await loadSelected();
-    const meta = $("wb-requirement-detail-meta");
-    if (meta) meta.textContent = `已启动流程 · effort ${result.effort || ""}`;
-  }),
-);
-$("wb-requirement-deck").addEventListener("click", () =>
-  run(async () => {
-    const requirement = selectedRequirement();
-    if (!requirement) return;
-    const detail = await call("wb_requirements_deck_detail", {
-      project_id: state.selected,
-      requirement_id: requirement.id,
-    });
-    renderRequirementDeckDetail(detail);
   }),
 );
 $("wb-deck-detail-close").addEventListener("click", hideRequirementDeckDetail);

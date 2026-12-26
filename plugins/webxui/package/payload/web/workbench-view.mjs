@@ -1,13 +1,7 @@
 // 交付工作台视图层（票 09）：只把传入数据渲染成 DOM，用户动作交给回调；
 // 不读控制器 state、不调用 RPC。与 workbench.js 分层，保持每个函数 ≤60 行。
 
-import {
-  STATUS_LABELS,
-  gateRows,
-  nextStageLabel,
-  progressRows,
-  ticketRows,
-} from "./workbench-model.mjs";
+import { STATUS_LABELS, ticketRows } from "./workbench-model.mjs";
 
 const byId = (id) => document.getElementById(id);
 
@@ -51,28 +45,6 @@ export function renderProjects(projects, selectedId, handlers) {
     ...projects.map((project) => renderProjectItem(project, selectedId, handlers)),
   );
   byId("wb-projects-empty").hidden = projects.length > 0;
-}
-
-export function renderProgress(progress) {
-  byId("wb-current-stage").textContent = progress
-    ? `当前阶段：${nextStageLabel(progress)} · 修订 ${progress.revision || "—"}`
-    : "";
-  byId("wb-stages").replaceChildren(
-    ...progressRows(progress).map((stage) => {
-      const item = document.createElement("li");
-      item.textContent = `${stage.done ? "✓ " : ""}${stage.label}`;
-      if (stage.done) item.className = "done";
-      return item;
-    }),
-  );
-  byId("wb-gates").replaceChildren(
-    ...gateRows(progress).map((gate) => {
-      const item = document.createElement("li");
-      item.textContent = `${gate.id} ${gate.label}：${gate.done ? "已通过" : "未通过"}`;
-      if (gate.done) item.className = "done";
-      return item;
-    }),
-  );
 }
 
 function renderDecisionOptions(decision) {

@@ -1,5 +1,7 @@
 // 开发 tab 的工作项渲染：实施票与 bug 聚合列表、类型筛选、实施按钮与新增表单。
 
+import { iconButton } from "./workbench-icons.mjs";
+
 const STATUS_LABELS = {
   todo: "待实施",
   doing: "实施中",
@@ -28,71 +30,80 @@ export function renderWorkItems(items, filter, handlers) {
     : "";
   list.replaceChildren(
     ...rows.map((item) => {
-      const row = document.createElement("li");
-      const head = document.createElement("div");
-      head.className = "wb-work-item-head";
+      const row = document.createElement("tr");
+      row.className = "wb-table-row";
+
+      const main = document.createElement("td");
+      main.className = "wb-cell-main";
       const title = document.createElement("strong");
       title.textContent = `#${item.id} ${item.title || ""}`;
+      const metaLine = document.createElement("div");
+      metaLine.className = "wb-cell-sub";
+      metaLine.textContent = `来源需求：${item.requirement_title || item.requirement_id || "未归属"} · effort ${item.effort || ""}`;
+      main.append(title, metaLine);
+      const attachments = Array.isArray(item.attachments) ? item.attachments : [];
+      if (attachments.length > 0) {
+        const attachmentList = document.createElement("div");
+        attachmentList.className = "wb-cell-attachments";
+        attachmentList.replaceChildren(
+          ...attachments.map((attachment) => {
+            const open = document.createElement("button");
+            open.type = "button";
+            open.className = "wb-link wb-attachment-link";
+            open.textContent = attachment.name || "附件";
+            open.title = attachment.name || "附件";
+            open.addEventListener("click", () => handlers.onViewAttachment(attachment));
+            return open;
+          }),
+        );
+        main.append(attachmentList);
+      }
+
+      const kindCell = document.createElement("td");
       const kind = document.createElement("span");
       kind.className = `wb-badge ${item.kind === "bug" ? "danger" : "pending"}`;
       kind.textContent = item.kind === "bug" ? "缺陷" : "实施票";
+      kindCell.append(kind);
+
+      const statusCell = document.createElement("td");
       const status = document.createElement("span");
       status.className = `wb-badge ${item.status === "done" ? "done" : "pending"}`;
       status.textContent = statusLabel(item.status);
-      head.append(title, kind, status);
-      const metaLine = document.createElement("div");
-      metaLine.className = "wb-meta";
-      metaLine.textContent = `来源需求：${item.requirement_title || item.requirement_id || "未归属"} · effort ${item.effort || ""}`;
-      const attachments = Array.isArray(item.attachments) ? item.attachments : [];
-      const attachmentList = document.createElement("ul");
-      attachmentList.className = "wb-attachments";
-      attachmentList.hidden = attachments.length === 0;
-      attachmentList.replaceChildren(
-        ...attachments.map((attachment) => {
-          const attachmentItem = document.createElement("li");
-          attachmentItem.className = "wb-attachment";
-          const open = document.createElement("button");
-          open.type = "button";
-          open.className = "wb-btn wb-attachment-name";
-          open.textContent = attachment.name || "附件";
-          open.title = attachment.name || "附件";
-          open.addEventListener("click", () => handlers.onViewAttachment(attachment));
-          attachmentItem.append(open);
-          return attachmentItem;
-        }),
-      );
-      const attachRow = document.createElement("div");
-      attachRow.className = "wb-row";
+      statusCell.append(status);
+
+      const actions = document.createElement("td");
+      actions.className = "wb-col-actions";
+      const bar = document.createElement("div");
+      bar.className = "wb-table-actions";
       const fileInput = document.createElement("input");
       fileInput.type = "file";
       fileInput.multiple = true;
       fileInput.hidden = true;
-      const attachButton = document.createElement("button");
-      attachButton.type = "button";
-      attachButton.className = "wb-btn";
-      attachButton.textContent = "添加图片/附件";
-      attachButton.addEventListener("click", () => fileInput.click());
       fileInput.addEventListener("change", () => {
         const files = Array.from(fileInput.files ?? []);
         fileInput.value = "";
         handlers.onAttach(item, files);
       });
-      attachRow.append(fileInput, attachButton);
-      const actions = document.createElement("div");
-      actions.className = "wb-row";
-      const implement = document.createElement("button");
-      implement.type = "button";
-      implement.className = "wb-btn primary";
-      implement.textContent = "实施";
-      implement.disabled = !(item.status === "todo" && item.ready === true);
-      implement.title = implement.disabled
-        ? item.status !== "todo"
-          ? `当前状态：${statusLabel(item.status)}`
-          : "被阻塞项未完成"
-        : "";
-      implement.addEventListener("click", () => handlers.onImplement(item));
-      actions.append(implement);
-      row.append(head, metaLine, attachmentList, attachRow, actions);
+      const implement = iconButton({
+        icon: "play",
+        label: `实施票据 #${item.id}`,
+        title: !(item.status === "todo" && item.ready === true)
+          ? item.status !== "todo"
+            ? `当前状态：${statusLabel(item.status)}`
+            : "被阻塞项未完成"
+          : "实施",
+        disabled: !(item.status === "todo" && item.ready === true),
+        onClick: () => handlers.onImplement(item),
+      });
+      const attach = iconButton({
+        icon: "paperclip",
+        label: `为票据 #${item.id} 添加图片/附件`,
+        title: "添加图片/附件",
+        onClick: () => fileInput.click(),
+      });
+      bar.append(implement, attach, fileInput);
+      actions.append(bar);
+      row.append(main, kindCell, statusCell, actions);
       return row;
     }),
   );

@@ -1,5 +1,7 @@
 // 原型页面 CRUD 的 DOM 渲染：页面列表（含 G2 确认状态）与页面编辑表单。
 
+import { iconButton } from "./workbench-icons.mjs";
+
 function byId(id) {
   return document.getElementById(id);
 }
@@ -11,33 +13,51 @@ export function renderPrototypePages(pages, handlers) {
   empty.hidden = rows.length > 0;
   list.replaceChildren(
     ...rows.map((page) => {
-      const item = document.createElement("li");
-      item.className = "wb-page-item";
-      const head = document.createElement("div");
-      head.className = "wb-page-head";
+      const item = document.createElement("tr");
+      item.className = "wb-table-row";
+
+      const main = document.createElement("td");
+      main.className = "wb-cell-main";
       const title = document.createElement("strong");
       title.textContent = page.title || page.name;
-      const name = document.createElement("span");
-      name.className = "wb-meta";
+      const name = document.createElement("div");
+      name.className = "wb-cell-sub";
       name.textContent = page.name;
+      main.append(title, name);
+
+      const statusCell = document.createElement("td");
       const badge = document.createElement("span");
       badge.className = `wb-badge ${page.confirmed ? "done" : "pending"}`;
       badge.textContent = page.confirmed ? "已确认" : "待确认";
-      head.append(title, name, badge);
-      const actions = document.createElement("div");
-      actions.className = "wb-row";
-      const edit = document.createElement("button");
-      edit.type = "button";
-      edit.className = "wb-btn";
-      edit.textContent = "编辑";
-      edit.addEventListener("click", () => handlers.onEdit(page));
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "wb-btn danger";
-      remove.textContent = "删除";
-      remove.addEventListener("click", () => handlers.onDelete(page));
-      actions.append(edit, remove);
-      item.append(head, actions);
+      statusCell.append(badge);
+
+      const actions = document.createElement("td");
+      actions.className = "wb-col-actions";
+      const bar = document.createElement("div");
+      bar.className = "wb-table-actions";
+      bar.append(
+        iconButton({
+          icon: "openEditor",
+          label: `在 WebXUI 编辑器中打开页面 ${page.title || page.name}`,
+          title: "在 WebXUI 编辑器中打开",
+          onClick: () => handlers.onOpenEditor(page),
+        }),
+        iconButton({
+          icon: "edit",
+          label: `编辑页面 ${page.title || page.name}`,
+          title: "编辑页面（工作台内容编辑）",
+          onClick: () => handlers.onEdit(page),
+        }),
+        iconButton({
+          icon: "trash",
+          label: `删除页面 ${page.title || page.name}`,
+          title: "删除页面",
+          variant: "danger",
+          onClick: () => handlers.onDelete(page),
+        }),
+      );
+      actions.append(bar);
+      item.append(main, statusCell, actions);
       return item;
     }),
   );

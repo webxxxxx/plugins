@@ -297,6 +297,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 10（webxui 0.3.117）：项目登记增加 `headless` 无页面模式（创建/重命名弹窗可勾选）；新增 `wb_requirement_route` 在 G1 后按项目 headless 路由到 spec_open（跳过 proto/G2）或 proto_open；flow 增加 requirement_route 节点；headless 项目的原型页 CRUD/提交原型拒绝并显示“无页面应用（headless）· 跳过原型/G2”；发布准备允许空页面；workbench 45 测试通过；Edge headless 冒烟创建 headless 复杂项目、工作台原型 tab 无页面显示与按钮禁用通过。
 - 11（webxui 0.3.118）：新增 `workspace_publish::packaging_decision`：无 plugin 依赖且无 flow 依赖 → standard，否则 composite；`publish_workspace` 支持 `packaging=auto/standard/composite`，强制 standard 且有依赖时报错；`publish_app` 在 standard 时走 `export_project_source` 标准单插件工程并复制 AOT 到 payload/web，composite 走原 `publish_project` 复合应用；`export_project_source` 支持无页面/无 UI 标准插件（跳过站点导出、无 `ui` 字段、build.sh 允许无前端产物）；`wb_release_prepare` 返回 packaging/plugin_dependencies/flow_dependencies，发布弹框显示检测结果并可选择 auto/standard/composite；release 元数据记录 packaging 与依赖清单；workbench 45 测试与 Edge headless 发布弹框检测冒烟通过。
 
+## 30.1 UI 收敛（webxui 0.3.121）
+
+- 四个工作台 tab 改为标准表格：表头右侧图标新增，行含状态列与操作列；需求行操作为实施/编辑/deck/删除，原型页面行为在 WebXUI 编辑器打开（外跳图标）、工作台内容编辑（铅笔）、删除，开发票据行为实施/附件，发布记录行为详情展开；原型页表头外跳图标与内容编辑铅笔图标区分。
+- 删除顶部“打开 WebXUI 编辑器”按钮与四个 tab 共用的“阶段与门”区域；原型工件 JSON 收进折叠区。
+- 简单项目页面/数据表分组视图去掉项目信息、返回项目按钮与文字操作，仅保留标题与图标新增/复制操作；页面行保留打开/编辑/重命名/删除图标，数据表行保留编辑与删除图标。
+- 验证：workbench-ui-test 11 项通过；Edge headless 冒烟检查标准表格、无阶段块、无顶部编辑器入口、原型行图标标签、简单页面/数据表视图无项目信息/返回按钮且图标操作正常；无 console/page error。
+
 ## 31. 多需求工作台收口（票 07）
 
 - 实施票 01–11 全部关闭；webxui 最终版本 0.3.118（`059b19c`）。

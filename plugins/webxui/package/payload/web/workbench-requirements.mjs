@@ -1,6 +1,8 @@
 // 需求 tab 的 DOM 渲染：多需求列表、编辑表单、详情、deck 地图详情。
 // 状态与 RPC 编排留在 workbench.js；这里只负责把已有数据渲染成 DOM。
 
+import { iconButton } from "./workbench-icons.mjs";
+
 const STATUS_LABELS = {
   pending: "待实施",
   blocked: "已阻塞",
@@ -49,29 +51,75 @@ export function renderRequirementList(requirements, selectedId, handlers) {
   meta.textContent = requirements.length ? `共 ${requirements.length} 条需求` : "";
   list.replaceChildren(
     ...requirements.map((requirement) => {
-      const item = document.createElement("li");
-      item.className = `wb-req-item${requirement.id === selectedId ? " selected" : ""}`;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "wb-req-select";
-      button.setAttribute("aria-pressed", String(requirement.id === selectedId));
-      const head = document.createElement("span");
-      head.className = "wb-req-item-head";
-      const title = document.createElement("strong");
+      const item = document.createElement("tr");
+      item.className = `wb-table-row${requirement.id === selectedId ? " selected" : ""}`;
+      const select = () => handlers.onSelect(requirement.id);
+      item.addEventListener("click", (event) => {
+        if (!event.target.closest("button")) select();
+      });
+
+      const main = document.createElement("td");
+      main.className = "wb-cell-main";
+      const title = document.createElement("button");
+      title.type = "button";
+      title.className = "wb-link";
       title.textContent = requirement.title || requirement.id;
-      head.append(title, textBadge(requirementStatusLabel(requirement.status), statusTone(requirement.status)));
-      const body = document.createElement("span");
-      body.className = "wb-req-item-body";
-      body.textContent = excerpt(requirement.body);
-      button.append(head, body);
+      title.addEventListener("click", select);
+      const body = document.createElement("div");
+      body.className = "wb-cell-sub";
+      body.textContent = excerpt(requirement.body, 90);
+      main.append(title, body);
       if (requirement.blocked) {
-        const blocked = document.createElement("span");
-        blocked.className = "wb-meta";
+        const blocked = document.createElement("div");
+        blocked.className = "wb-cell-sub wb-cell-warning";
         blocked.textContent = `被阻塞：${(requirement.blocked_by_unmet || []).join("、") || "有未完成的前置需求"}`;
-        button.append(blocked);
+        main.append(blocked);
       }
-      button.addEventListener("click", () => handlers.onSelect(requirement.id));
-      item.append(button);
+
+      const statusCell = document.createElement("td");
+      statusCell.append(textBadge(requirementStatusLabel(requirement.status), statusTone(requirement.status)));
+
+      const actions = document.createElement("td");
+      actions.className = "wb-col-actions";
+      const bar = document.createElement("div");
+      bar.className = "wb-table-actions";
+      bar.append(
+        iconButton({
+          icon: "play",
+          label: `实施需求 ${requirement.title || requirement.id}`,
+          title: requirement.blocked
+            ? "被前置需求阻塞，暂无实施"
+            : requirement.status !== "pending"
+              ? `当前状态：${requirementStatusLabel(requirement.status)}`
+              : "实施需求",
+          disabled: requirement.status !== "pending" || requirement.blocked === true,
+          onClick: () => handlers.onImplement(requirement),
+        }),
+        iconButton({
+          icon: "edit",
+          label: `编辑需求 ${requirement.title || requirement.id}`,
+          title: "编辑需求",
+          disabled: requirement.status === "development" || requirement.status === "completed",
+          onClick: () => handlers.onEdit(requirement),
+        }),
+        iconButton({
+          icon: "map",
+          label: `打开 deck 地图详情 ${requirement.title || requirement.id}`,
+          title: requirement.effort ? "打开 deck 地图详情" : "尚未实施，暂无 deck 地图",
+          disabled: !requirement.effort,
+          onClick: () => handlers.onDeck(requirement),
+        }),
+        iconButton({
+          icon: "trash",
+          label: `删除需求 ${requirement.title || requirement.id}`,
+          title: "删除需求",
+          variant: "danger",
+          disabled: !["pending", "blocked", "completed", "stopped_failed"].includes(requirement.status),
+          onClick: () => handlers.onDelete(requirement),
+        }),
+      );
+      actions.append(bar);
+      item.append(main, statusCell, actions);
       return item;
     }),
   );
@@ -134,21 +182,6 @@ export function renderRequirementDetail(requirement, handlers) {
   byId("wb-requirement-detail-meta").textContent = requirement.effort
     ? `effort：${requirement.effort}`
     : "尚未实施，暂无 deck effort";
-  const implement = byId("wb-requirement-implement");
-  implement.disabled = requirement.status !== "pending" || requirement.blocked === true;
-  implement.title = requirement.blocked
-    ? "被前置需求阻塞，暂无实施"
-    : requirement.status !== "pending"
-      ? `当前状态：${requirementStatusLabel(requirement.status)}`
-      : "";
-  byId("wb-requirement-edit").disabled =
-    requirement.status === "development" || requirement.status === "completed";
-  byId("wb-requirement-delete").disabled = !["pending", "blocked", "completed", "stopped_failed"].includes(
-    requirement.status,
-  );
-  const deckButton = byId("wb-requirement-deck");
-  deckButton.disabled = !requirement.effort;
-  deckButton.title = requirement.effort ? "" : "尚未实施，暂无 deck 地图";
   const tickets = Array.isArray(requirement.related_tickets) ? requirement.related_tickets : [];
   byId("wb-requirement-detail-tickets-empty").hidden = tickets.length > 0;
   byId("wb-requirement-detail-tickets").replaceChildren(

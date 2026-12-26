@@ -679,18 +679,16 @@ function renderSimpleGroup(file, group) {
     panel.innerHTML = `
       <div class="overview-head">
         <div class="overview-identity">
-          <h2>页面 · ${escapeHtml(file.name)}</h2>
-          <p>项目 <code>${escapeHtml(file.id)}</code> · 共 ${pages.length} 个页面</p>
+          <h2>页面</h2>
         </div>
         <div class="overview-actions">
-          <button type="button" class="btn" data-overview-action="back-to-overview">返回项目</button>
-          <button type="button" class="btn primary" data-overview-action="new-page">新建页面</button>
+          <button type="button" class="icon-btn overview-icon-btn" data-overview-action="new-page" title="新建页面" aria-label="新建页面">${ICONS.plus}</button>
         </div>
       </div>
       <section class="overview-section" data-pages-section>
         ${
           pages.length === 0
-            ? '<p class="empty-note">还没有页面；点右上角「新建页面」。</p>'
+            ? '<p class="empty-note">还没有页面；点右上角 + 新建。</p>'
             : `<ul class="overview-list">${pages
                 .map(
                   (page) => `<li class="overview-row">
@@ -719,19 +717,17 @@ function renderSimpleGroup(file, group) {
   panel.innerHTML = `
     <div class="overview-head">
       <div class="overview-identity">
-        <h2>数据表 · ${escapeHtml(file.name)}</h2>
-        <p>项目 <code>${escapeHtml(file.id)}</code> · 共 ${tables.length} 张表</p>
+        <h2>数据表</h2>
       </div>
       <div class="overview-actions">
-        <button type="button" class="btn" data-overview-action="back-to-overview">返回项目</button>
-        <button type="button" class="btn" data-overview-action="copy-public-table">从公共项目复制</button>
-        <button type="button" class="btn primary" data-overview-action="new-table">新建数据表</button>
+        <button type="button" class="icon-btn overview-icon-btn" data-overview-action="copy-public-table" title="从公共项目复制" aria-label="从公共项目复制数据表">${ICONS.copy}</button>
+        <button type="button" class="icon-btn overview-icon-btn" data-overview-action="new-table" title="新建数据表" aria-label="新建数据表">${ICONS.plus}</button>
       </div>
     </div>
     <section class="overview-section" data-tables-section>
       ${
         tables.length === 0
-          ? '<p class="empty-note">还没有数据表；点右上角「新建数据表」。</p>'
+          ? '<p class="empty-note">还没有数据表；点右上角 + 新建。</p>'
           : `<ul class="overview-list">${tables
               .map(
                 (table) => `<li class="overview-row">
