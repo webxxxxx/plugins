@@ -858,7 +858,7 @@ async function runPublish() {
       app: meta,
       target,
     };
-    const view = await ui.runJob("webxui", "publish_app", args, {
+    const view = await ui.runJob("webxui", "publish", args, {
       timeoutMs: 600000,
       waitMs: 20000,
       onState: (job) => {

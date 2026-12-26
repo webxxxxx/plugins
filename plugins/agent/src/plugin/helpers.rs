@@ -532,6 +532,7 @@ pub(super) async fn pump_run(
     tool_metrics: Arc<StdMutex<ToolCallMetrics>>,
     host_client: Arc<SvcdPluginClient>,
     notify: Option<ChatNotify>,
+    callbacks: Vec<ChatCallback>,
 ) {
     let now_ms = || {
         SystemTime::now()
@@ -726,6 +727,9 @@ pub(super) async fn pump_run(
     );
     if let Some(notify) = &notify {
         notify_flow(&host_client, notify, turn_status, session_id, turn_id).await;
+    }
+    if !callbacks.is_empty() {
+        run_callbacks(&host_client, &callbacks, turn_status, session_id, turn_id).await;
     }
 }
 

@@ -451,3 +451,68 @@ fn notify_reports_failed_and_cancelled_turns() {
             .any(|call| call["arguments"]["payload"]["status"] == "cancelled")
     });
 }
+
+#[test]
+fn chat_callbacks_are_parameter_driven_and_get_terminal_event() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        write_response(stream, "200 OK", &text_sse("callback reply"));
+    });
+    let (mut plugin, host_calls) = make_plugin(temp.path(), base_url, true);
+    let background = call_json(&mut plugin, "session_new", &json!({"active": false}));
+    let background_id = background["session_id"].as_str().expect("bg id").to_string();
+    let accepted = call_json(
+        &mut plugin,
+        "chat",
+        &json!({
+            "session_id": background_id,
+            "prompt": "带回调",
+            "callbacks": [{
+                "service": "svcd",
+                "capability": "flow_run_signal",
+                "arguments": {
+                    "id": "run-cb",
+                    "signal": "callback.done",
+                    "key": "key-cb",
+                    "payload": {"keep": true}
+                }
+            }]
+        }),
+    );
+    assert_eq!(accepted["accepted"], json!(true));
+    wait_until("callback call recorded", || !flow_signal_calls(&host_calls).is_empty());
+    let call = flow_signal_calls(&host_calls).into_iter().next().expect("callback call");
+    assert_eq!(call["service"], json!("svcd"));
+    assert_eq!(call["capability"], json!("flow_run_signal"));
+    assert_eq!(call["arguments"]["id"], json!("run-cb"));
+    assert_eq!(call["arguments"]["signal"], json!("callback.done"));
+    assert_eq!(call["arguments"]["key"], json!("key-cb"));
+    assert_eq!(call["arguments"]["status"], json!("completed"));
+    assert_eq!(call["arguments"]["session_id"], json!(background_id));
+    assert!(call["arguments"]["turn_id"].as_str().is_some_and(|value| !value.is_empty()));
+    assert_eq!(call["arguments"]["payload"]["keep"], json!(true));
+    assert_eq!(call["arguments"]["payload"]["status"], json!("completed"));
+    assert_eq!(call["arguments"]["payload"]["session_id"], json!(background_id));
+
+    // 普通 UI 会话不传 callbacks：同一插件上不应产生任何 flow 回调。
+    let before = flow_signal_calls(&host_calls).len();
+    let ui_session = call_json(&mut plugin, "session_new", &json!({"active": false}));
+    let ui_id = ui_session["session_id"].as_str().expect("ui id").to_string();
+    let ui_chat = call_json(
+        &mut plugin,
+        "chat",
+        &json!({"session_id": ui_id, "prompt": "普通 UI 回合"}),
+    );
+    assert_eq!(ui_chat["accepted"], json!(true));
+    thread::sleep(Duration::from_millis(100));
+    wait_until("ui turn finished", || {
+        let status = call_json(
+            &mut plugin,
+            "session_status",
+            &json!({"session_id": ui_id}),
+        );
+        status["running"] == json!(false)
+    });
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(flow_signal_calls(&host_calls).len(), before);
+}

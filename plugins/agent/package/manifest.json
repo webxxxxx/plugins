@@ -1185,7 +1185,7 @@
     },
     {
       "name": "chat",
-      "desc": "启动用户回合（可用 session_id 指定活动或后台会话），或 steer=true 插话；携带 interaction_responses 提交受控选择结果；立即返回 accepted；可用 notify 在回合终态（成功/失败/取消）经宿主 svcd.flow_run_signal 通知 flow",
+      "desc": "启动用户回合（可用 session_id 指定活动或后台会话），或 steer=true 插话；携带 interaction_responses 提交受控选择结果；立即返回 accepted；回合终态（成功/失败/取消）可用 callbacks 添加任意宿主能力回调，或保留 notify 兼容 flow；无 callbacks/notify 的普通 UI 会话不触发回调",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1268,6 +1268,32 @@
               "run_id"
             ],
             "additionalProperties": false
+          },
+          "callbacks": {
+            "type": "array",
+            "maxItems": 16,
+            "description": "回合终态调用方添加的回调：[{service,capability,arguments}]；arguments 原样透传并补充事件元数据 status/session_id/turn_id（payload/event 内同名键也补充）；普通 UI 会话不传则不触发",
+            "items": {
+              "type": "object",
+              "properties": {
+                "service": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "capability": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "arguments": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "service",
+                "capability"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false

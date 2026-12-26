@@ -488,6 +488,7 @@ enum ChatStart {
         turn_id: TurnId,
         title_prompt: Option<String>,
         notify: Option<ChatNotify>,
+        callbacks: Vec<ChatCallback>,
     },
     Steered {
         session_id: SessionId,

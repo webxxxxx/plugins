@@ -20,6 +20,93 @@ pub(super) struct ChatNotify {
     pub key: Option<String>,
 }
 
+/// `chat.callbacks` 的一项：调用方添加的任意宿主能力回调。
+/// `arguments` 原样透传，并在回合终态补充事件元数据（status/session_id/turn_id，
+/// 以及 payload/event 内同名键），普通 UI 会话不传 callbacks 就不会触发。
+#[derive(Clone, Debug)]
+pub(super) struct ChatCallback {
+    pub service: String,
+    pub capability: String,
+    pub arguments: Value,
+}
+
+impl ChatCallback {
+    pub(super) fn parse_list(value: Option<&Value>) -> Result<Vec<ChatCallback>, String> {
+        let Some(value) = value else {
+            return Ok(Vec::new());
+        };
+        if value.is_null() {
+            return Ok(Vec::new());
+        }
+        let items = value
+            .as_array()
+            .ok_or_else(|| "callbacks 必须是数组".to_string())?;
+        if items.len() > 16 {
+            return Err("callbacks 最多 16 项".to_string());
+        }
+        let mut parsed = Vec::with_capacity(items.len());
+        for item in items {
+            let object = item
+                .as_object()
+                .ok_or_else(|| "callbacks 的每一项必须是对象".to_string())?;
+            for key in object.keys() {
+                if !matches!(key.as_str(), "service" | "capability" | "arguments") {
+                    return Err(format!("callback 含未知字段：{key}"));
+                }
+            }
+            let service = object
+                .get("service")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| "callback.service 必须是非空字符串".to_string())?
+                .to_string();
+            let capability = object
+                .get("capability")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| "callback.capability 必须是非空字符串".to_string())?
+                .to_string();
+            let arguments = match object.get("arguments") {
+                None | Some(Value::Null) => json!({}),
+                Some(value) if value.is_object() => value.clone(),
+                Some(_) => return Err("callback.arguments 必须是对象".to_string()),
+            };
+            parsed.push(ChatCallback {
+                service,
+                capability,
+                arguments,
+            });
+        }
+        Ok(parsed)
+    }
+
+    pub(super) fn host_arguments(
+        &self,
+        status: &str,
+        session_id: SessionId,
+        turn_id: TurnId,
+    ) -> Value {
+        let mut arguments = self.arguments.clone();
+        let event = json!({
+            "status": status,
+            "session_id": session_id.to_string(),
+            "turn_id": turn_id.to_string(),
+        });
+        if let Some(object) = arguments.as_object_mut() {
+            for (key, value) in event.as_object().expect("event object") {
+                object.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+            if let Some(payload) = object.get_mut("payload").and_then(Value::as_object_mut) {
+                for (key, value) in event.as_object().expect("event object") {
+                    payload.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            object.entry("event".to_string()).or_insert(event);
+        }
+        arguments
+    }
+}
+
 impl ChatNotify {
     pub(super) fn parse(value: Option<&Value>) -> Result<Option<ChatNotify>, String> {
         let Some(value) = value else {
@@ -250,6 +337,23 @@ pub(super) async fn notify_flow(
     let arguments = notify.host_arguments(status, session_id, turn_id);
     if let Err(error) = host_client.call("svcd.flow_run_signal", arguments).await {
         log_warn!("回合结束通知 flow 失败：{error}");
+    }
+}
+
+/// 回合终态执行调用方添加的任意回调；单个失败只记日志，不影响其他回调/会话终态。
+pub(super) async fn run_callbacks(
+    host_client: &Arc<SvcdPluginClient>,
+    callbacks: &[ChatCallback],
+    status: &str,
+    session_id: SessionId,
+    turn_id: TurnId,
+) {
+    for callback in callbacks {
+        let target = format!("{}.{}", callback.service, callback.capability);
+        let arguments = callback.host_arguments(status, session_id, turn_id);
+        if let Err(error) = host_client.call(&target, arguments).await {
+            log_warn!("回合结束回调 {target} 失败：{error}");
+        }
     }
 }
 

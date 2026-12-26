@@ -55,20 +55,29 @@
             "$from": "/nodes/req_open/out/execution/session_id"
           },
           "prompt": "拆解需求，产出规格与票据（先写规格/票据工件，再等待确认）。",
-          "notify": {
-            "run_id": {
-              "$from": "/run_id"
-            },
-            "signal": "requirement.done",
-            "key": {
-              "$concat": [
-                {
+          "callbacks": [
+            {
+              "service": "svcd",
+              "capability": "flow_run_signal",
+              "arguments": {
+                "id": {
                   "$from": "/run_id"
                 },
-                "-requirement-done"
-              ]
+                "signal": "requirement.done",
+                "key": {
+                  "$concat": [
+                    {
+                      "$from": "/run_id"
+                    },
+                    "-requirement-done"
+                  ]
+                },
+                "payload": {
+                  "source": "agent.chat"
+                }
+              }
             }
-          }
+          ]
         }
       },
       {
@@ -151,20 +160,29 @@
             "$from": "/nodes/proto_open/out/execution/session_id"
           },
           "prompt": "生成/更新 WebXUI 原型页面与工件，完成后发出 prototype.generated。",
-          "notify": {
-            "run_id": {
-              "$from": "/run_id"
-            },
-            "signal": "prototype.generated",
-            "key": {
-              "$concat": [
-                {
+          "callbacks": [
+            {
+              "service": "svcd",
+              "capability": "flow_run_signal",
+              "arguments": {
+                "id": {
                   "$from": "/run_id"
                 },
-                "-prototype-generated"
-              ]
+                "signal": "prototype.generated",
+                "key": {
+                  "$concat": [
+                    {
+                      "$from": "/run_id"
+                    },
+                    "-prototype-generated"
+                  ]
+                },
+                "payload": {
+                  "source": "agent.chat"
+                }
+              }
             }
-          }
+          ]
         }
       },
       {
@@ -279,20 +297,29 @@
             "$from": "/nodes/dev_open/out/execution/session_id"
           },
           "prompt": "按票据（blockers-first、一票一会话、TDD）开发并验证；完成后发出 development.done。",
-          "notify": {
-            "run_id": {
-              "$from": "/run_id"
-            },
-            "signal": "development.done",
-            "key": {
-              "$concat": [
-                {
+          "callbacks": [
+            {
+              "service": "svcd",
+              "capability": "flow_run_signal",
+              "arguments": {
+                "id": {
                   "$from": "/run_id"
                 },
-                "-development-done"
-              ]
+                "signal": "development.done",
+                "key": {
+                  "$concat": [
+                    {
+                      "$from": "/run_id"
+                    },
+                    "-development-done"
+                  ]
+                },
+                "payload": {
+                  "source": "agent.chat"
+                }
+              }
             }
-          }
+          ]
         }
       },
       {

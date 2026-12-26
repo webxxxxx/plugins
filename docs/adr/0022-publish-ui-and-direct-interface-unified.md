@@ -51,6 +51,17 @@ S3 的 `publish_workspace` 已在服务端装配工作区发布，但旧 WebXUI 
 - 显式删除：`DELETE /api/v1/blobs/{id}`（forget_blob）、安装交接 `release/release_id`、
   `DELETE /api/v1/file/{id}`；S5 bridge blob 不随调用/run 结束自动释放，没有引用计数。
 
+## 追加：彻底统一为 canonical `publish` 能力
+
+- `webxui.publish` 成为 UI 与直接接口共用的唯一发布能力：入参带 `workspace` 走工作区发布
+  （workspace_publish 装配 + template.build + `publish_app` 引擎），带 `id` 走 WebXUI 项目发布；
+  `publish_app`/`publish_workspace` 保留为兼容别名。
+- `publish_plan` 同时支持 `workspace` 与 `id`：workspace 时调用 `workspace_publish::assemble`
+  得到依赖闭包并叠加 store 发布计划；不再要求前端传 `descriptors`/`flowDefinitions`/`packages`。
+- 旧发布对话框的 `runJob` 从 `publish_app` 改为 `publish`；发布计划仍走 `publish_plan`。
+- 验证：本机真实宿主 + headless Edge `publish-smoke.mjs` 再次失败 0；manifest 116 能力一致；
+  flow 随包定义已切换到 callbacks（ADR-0023）。
+
 ## 仍待完成
 
 - 发布异步化（BackgroundRuntime `accepted+task_id`/重启 interrupted/取消/审计）、真实

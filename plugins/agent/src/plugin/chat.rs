@@ -52,7 +52,13 @@ impl AgentPlugin {
         for key in object.keys() {
             if !matches!(
                 key.as_str(),
-                "prompt" | "attachments" | "steer" | "interaction_responses" | "session_id" | "notify"
+                "prompt"
+                    | "attachments"
+                    | "steer"
+                    | "interaction_responses"
+                    | "session_id"
+                    | "notify"
+                    | "callbacks"
             ) {
                 return Err(format!("unknown argument: {key}"));
             }
@@ -64,8 +70,9 @@ impl AgentPlugin {
         };
         let requested_session = optional_session_id(object)?;
         let notify = ChatNotify::parse(object.get("notify"))?;
-        if steer && notify.is_some() {
-            return Err("运行中插话不支持 notify".to_string());
+        let callbacks = ChatCallback::parse_list(object.get("callbacks"))?;
+        if steer && (notify.is_some() || !callbacks.is_empty()) {
+            return Err("运行中插话不支持 notify/callbacks".to_string());
         }
         let interaction_responses =
             InteractionKindRegistry::parse_responses(object.get("interaction_responses"))?;
@@ -358,6 +365,7 @@ impl AgentPlugin {
                 turn_id,
                 title_prompt,
                 notify,
+                callbacks,
             })
         })?;
         match started {
@@ -376,6 +384,7 @@ impl AgentPlugin {
                 turn_id,
                 title_prompt,
                 notify,
+                callbacks,
             } => {
                 let state = Arc::clone(&self.state);
                 let store = Arc::clone(&self.store);
@@ -397,6 +406,7 @@ impl AgentPlugin {
                         tool_metrics,
                         host_client,
                         notify,
+                        callbacks,
                     )
                     .await;
                 });

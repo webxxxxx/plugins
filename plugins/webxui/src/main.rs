@@ -99,6 +99,7 @@ const CAPABILITIES: &[&str] = &[
     "publish_project",
     "publish_app",
     "publish_workspace",
+    "publish",
     "export_project_source",
     "export_aot_source",
     "project_create",
@@ -414,6 +415,10 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "publish_workspace" => match self.publish_workspace(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "publish" => match self.publish_unified(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
@@ -1181,10 +1186,13 @@ impl Webui {
     /// 发布前检查：页面动作 -> 依赖闭包、平台交集、缺项列表。带 target 时
     /// 再向 store 解析目标、已有版本与下一版本，供发布对话框展示。
     fn publish_plan(&self, arguments: &Value) -> Result<Value, String> {
+        if let Some(workspace) = arguments.get("workspace").and_then(Value::as_str) {
+            return self.publish_workspace_plan(arguments, workspace);
+        }
         let id = arguments
             .get("id")
             .and_then(Value::as_str)
-            .ok_or_else(|| "publish_plan 需要 id".to_string())?;
+            .ok_or_else(|| "publish_plan 需要 id 或 workspace".to_string())?;
         let file = files::get(&self.paths, id)?;
         let raw = arguments
             .get("app")
@@ -1212,6 +1220,55 @@ impl Webui {
             }
         }
         Ok(planned)
+    }
+
+    /// 统一发布计划：`workspace` 走工作区装配，`id` 走 WebXUI 项目；两条路
+    /// 都只在这里算依赖闭包/版本计划，UI 与直接接口使用同一入口。
+    fn publish_workspace_plan(&self, arguments: &Value, workspace: &str) -> Result<Value, String> {
+        let root = PathBuf::from(workspace);
+        if !root.is_absolute() {
+            return Err("workspace 必须是绝对路径".to_string());
+        }
+        let ws = workspace_publish::read_workspace(&root)?;
+        let platform = arguments
+            .get("platform")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| ws.platforms.first().cloned())
+            .ok_or_else(|| "publish_plan 需要 platform（应用 platforms 为空时）".to_string())?;
+        let host = PeerHostSource {
+            peer: self.peer.clone(),
+        };
+        let assembly = workspace_publish::assemble(&ws, &host, &platform)?;
+        let mut planned = assembly.planned;
+        if let Some(target) = arguments.get("target") {
+            if planned.get("ok").and_then(Value::as_bool) == Some(true) {
+                let app = planned.get("app").cloned().unwrap_or_else(|| json!({}));
+                match self.store_publish_plan(&app, target) {
+                    Ok(publish_plan) => planned["publish"] = publish_plan,
+                    Err(error) => {
+                        planned["ok"] = json!(false);
+                        let message = format!("发布目标检查失败：{error}");
+                        if let Some(errors) = planned.get_mut("errors").and_then(Value::as_array_mut) {
+                            errors.push(json!(message));
+                        } else {
+                            planned["errors"] = json!([message]);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(planned)
+    }
+
+    /// 统一发布入口（UI 与直接接口同一能力）：有 `workspace` 走工作区发布，
+    /// 有 `id` 走 WebXUI 项目发布；装配/依赖/flow 定义/构建/store 都在服务端。
+    fn publish_unified(&mut self, arguments: &Value) -> Result<Value, String> {
+        if arguments.get("workspace").and_then(Value::as_str).is_some() {
+            self.publish_workspace(arguments)
+        } else {
+            self.publish_app(arguments)
+        }
     }
 
     fn store_publish_plan(&self, app: &Value, target: &Value) -> Result<Value, String> {
