@@ -129,3 +129,18 @@ Accepted（2026-12-26；真实宿主 complex 流水线需求阶段跑通，G1 De
 - 结论：阶段门禁有效拦截模型漏写工件；真实模型输出仍不稳定（dogfood-3 成功、dogfood-5 长循环、
   dogfood-7 T4 未完成、dogfood-8 漏原型工件）；后续需要更强的工具调用/结果校验或确定性 fixture 驱动
   dev 阶段验收，不能把单次模型行为当作稳定测试。
+
+## 追加：dogfood-10 全链路真实闭环通过
+
+- 修复 flow prompt 未提供 project_id：req/proto/dev prompt 用 `$concat` 注入 `{"$from":"/input/project_id"}`
+  （此前模型把 workspace 路径当 project_id 导致 wb_artifact_put 失败）。
+- 真实 run `run-1798281591263-9`（dogfood-10）**succeeded**，22 个节点全部 succeeded：
+  req_open/req_chat/req_watch/req_wait/req_check → gate1 → proto_open/proto_chat/proto_watch/
+  proto_gen_wait/proto_check → proto_edit_wait（编辑器 draft+submit notify）→ proto_read/proto_refine →
+  gate2 → dev_open/dev_chat/dev_watch/dev_wait/dev_check（T1/T2 全部 done）→ gate3_rule → gate4
+  （G4 Decision 答案 publish 经自动 submit 推进成功）。
+- 66 个 Decision 全部 resolved（0 pending；大部分为 agent.exec 审批，watch 自动回写；G1/G2/G4 为
+  flow.on_pause Decision，resolve 自动 submit flow）；progress：requirement/prototype/development 阶段
+  done，release 阶段未 done（G4 人工确认后尚未在 flow 外执行 publish，progress G4 以 release 元数据为准）。
+- 测试项目/工作区/执行记录已清理。限制仍保留：真实模型输出偶发不稳定（dogfood-8/9 曾失败，由
+  proto_check 拦截）、零依赖 app 清单与旧 catalog effect、远程 store、工作区发布 UI。

@@ -167,3 +167,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 经 `plugin editconfig agent --file` 将 agent config 的 `skills_root` 设为 `D:/svcd/data/skills`
   （原配置备份到 `D:\svcd\backup-workbench-20261226-172853\agent-config-before-skills.json`），
   并重启 agent；`agent.state` 调用正常。诊断清单里的“共享技能目录/skills_root”前置在本机已满足。
+
+## 19. 全链路 dogfood 成功记录（dogfood-10，2026-12-26）
+
+- run `run-1798281591263-9` 状态 succeeded，22 个节点全部 succeeded：需求→G1→原型（含编辑器提交
+  notify）→G2→开发（T1/T2 全部 done）→G3→G4（publish 答案自动 submit）；
+- 修复 prompt 注入 `project_id`（`$concat` + `/input/project_id`），避免模型误用 workspace 路径；
+- 66 个 Decision 全部 resolved，progress 的 requirement/prototype/development 阶段完成；
+  release 仍需 G4 后执行 publish；测试项目/工作区/执行记录已清理。

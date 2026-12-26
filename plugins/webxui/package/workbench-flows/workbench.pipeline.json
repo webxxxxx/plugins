@@ -60,7 +60,16 @@
           "session_id": {
             "$from": "/nodes/req_open/out/execution/session_id"
           },
-          "prompt": "你负责需求阶段。必须依次直接调用工作台能力：webxui.wb_artifact_put 写 kind=requirement（简短摘要）、webxui.wb_artifact_put 写 kind=spec（简短规格）、webxui.wb_tickets_set 写 2 张票据（如 T1 基础实现、T2 界面/验收且 blocked_by 指向 T1）。不要运行 shell、不要读取/写入其他文件、不要重试或重写；全部调用成功后立即结束回复（回合结束会自动通知 requirement.done）。",
+          "prompt": {
+            "$concat": [
+              "项目 id 是 ",
+              {
+                "$from": "/input/project_id"
+              },
+              "。",
+              "你负责需求阶段。若工作台工具未加载，先调用 tools_search 搜索并加载 webxui.wb_artifact_put、webxui.wb_tickets_set。然后必须依次直接调用：webxui.wb_artifact_put 写 kind=requirement（简短摘要）、webxui.wb_artifact_put 写 kind=spec（简短规格）、webxui.wb_tickets_set 写 2 张票据（如 T1 基础实现、T2 界面/验收且 blocked_by 指向 T1）。不要运行 shell、不要读取/写入其他文件、不要重试或重写；全部调用成功后立即结束回复（回合结束会自动通知 requirement.done）。"
+            ]
+          },
           "callbacks": [
             {
               "service": "svcd",
@@ -191,7 +200,16 @@
           "session_id": {
             "$from": "/nodes/proto_open/out/execution/session_id"
           },
-          "prompt": "你负责原型阶段。必须只调用一次 webxui.wb_artifact_put 写入 kind=prototype 的原型工件：content 是 WebXUI 项目文件对象，format='webxui-file/1'，含 id、name、app、pages（最多 2 页，snapshot 保持最小），不要复制设计系统或大段现成 JSON。不要运行 shell、不要重复重写或读取其他文件；写入成功后立即结束回复（回合结束会自动通知 prototype.generated）。",
+          "prompt": {
+            "$concat": [
+              "项目 id 是 ",
+              {
+                "$from": "/input/project_id"
+              },
+              "。",
+              "你负责原型阶段。若工具未加载，先调用 tools_search 搜索并加载 webxui.wb_artifact_put。必须只调用一次 webxui.wb_artifact_put 写入 kind=prototype 的原型工件：content 是 WebXUI 项目文件对象，format='webxui-file/1'，含 id、name、app、pages（最多 2 页，snapshot 保持最小），不要复制设计系统或大段现成 JSON。不要运行 shell、不要重复重写或读取其他文件；写入成功后立即结束回复（回合结束会自动通知 prototype.generated）。"
+            ]
+          },
           "callbacks": [
             {
               "service": "svcd",
@@ -354,7 +372,16 @@
           "session_id": {
             "$from": "/nodes/dev_open/out/execution/session_id"
           },
-          "prompt": "你负责开发阶段。不要运行无关 shell，不要修改需求/规格/原型。调用 webxui.wb_tickets_list 查看票据；必须循环处理直到 wb_tickets_list 中所有票据 status=done 后才能结束回复：1) 对每张 todo 且无未完成 blocked_by 的票据调用 webxui.wb_dev_ticket_start {project_id, ticket_id}；2) 实现最小可验证交付（写少量工作区文件/测试）并验证；3) 用 git add/commit 提交使工作区干净（可调用 exec，需审批）；4) 立即调用 webxui.wb_dev_ticket_complete {project_id, ticket_id, verification:{build_ok:true, tests_ok:true, summary:'...'}}；5) 再次 wb_tickets_list，确认全部 done，若还有 todo/doing 继续循环，不得中途结束。完成后直接回复，回合结束会自动通知 development.done。",
+          "prompt": {
+            "$concat": [
+              "项目 id 是 ",
+              {
+                "$from": "/input/project_id"
+              },
+              "。",
+              "你负责开发阶段。不要运行无关 shell，不要修改需求/规格/原型。若工具未加载，先调用 tools_search 搜索并加载 webxui.wb_tickets_list、webxui.wb_dev_ticket_start、webxui.wb_dev_ticket_complete。调用 webxui.wb_tickets_list 查看票据；必须循环处理直到 wb_tickets_list 中所有票据 status=done 后才能结束回复：1) 对每张 todo 且无未完成 blocked_by 的票据调用 webxui.wb_dev_ticket_start {project_id, ticket_id}；2) 实现最小可验证交付（写少量工作区文件/测试）并验证；3) 用 git add/commit 提交使工作区干净（可调用 exec，需审批）；4) 立即调用 webxui.wb_dev_ticket_complete {project_id, ticket_id, verification:{build_ok:true, tests_ok:true, summary:'...'}}；5) 再次 wb_tickets_list，确认全部 done；若还有 todo/doing 继续循环，不得中途结束。完成后直接回复，回合结束会自动通知 development.done。"
+            ]
+          },
           "callbacks": [
             {
               "service": "svcd",
