@@ -326,6 +326,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - agent 审批 Decision 显示真实工具名与参数摘要：`tools_call` 从 `arguments.name` 解出目标方法，`arguments.arguments` 作为参数摘要；`decision.tool_name/tool_target/tool_arguments_summary` 落盘并在待办里渲染。旧审批决策在轮询/列表时补写上下文。
 - 直接去 agent 界面批准/拒绝后，WebXUI 通过 `session_audit` 的 ToolAudit 结果回写对应 pending Decision（批准/拒绝 + rationale“已在 agent 中…”）；`wb_agent_approval_check` 与 `wb_decisions_list` 都会做一次对账，解决 watcher 已停止时的历史残留。
 - 失败重试门禁修正：不能仅凭 deck 里已有 spec 就判定 G2 已过（旧失败 run 可能提前建了空 spec）。非 headless 项目只有在 `.workbench/prototype-confirmation.json` 有真实页面确认快照时才允许从 spec/development 续跑；否则 `wb_requirements_implement` 从 requirement 重来。`agent.failure` Decision 解决时也会把对应票据重新排队（`blocked -> todo`），无活跃 run 时按同一门禁规则启动新 run（retry/ai 从 development，back 从 spec；没有 G2 证据一律从 requirement），而不是什么都不做。
+- 降低审批轮询频率：`wb_agent_approval_check` 仍保留（发现待审批/自动审批/创建 Decision 的唯一入口），但 flow 的 watch 节点和 dev_run 的 `interval_ms` 从 250ms 调整为 1000ms，`wb_agent_execution_watch` / `wb_dev_run` 默认值也改为 1000ms；审批从 4 次/秒降为 1 次/秒。彻底去掉轮询需要 agent 推送 approval_resolved 事件或宿主事件订阅。
 - 新建项目弹框按项目类型联动：简单项目隐藏“工作区绝对路径”，复杂项目隐藏“公共项目”勾选；切换项目类型即时生效。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。

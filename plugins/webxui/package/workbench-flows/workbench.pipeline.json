@@ -245,7 +245,7 @@
           "execution_id": {
             "$from": "/nodes/req_open/out/execution/id"
           },
-          "interval_ms": 250,
+          "interval_ms": 1000,
           "max_rounds": 28800
         }
       },
@@ -435,7 +435,7 @@
           "execution_id": {
             "$from": "/nodes/proto_open/out/execution/id"
           },
-          "interval_ms": 250,
+          "interval_ms": 1000,
           "max_rounds": 28800
         }
       },
@@ -653,7 +653,7 @@
           "execution_id": {
             "$from": "/nodes/spec_open/out/execution/id"
           },
-          "interval_ms": 250,
+          "interval_ms": 1000,
           "max_rounds": 28800
         }
       },
@@ -694,7 +694,7 @@
           "run_id": {
             "$from": "/run_id"
           },
-          "interval_ms": 250,
+          "interval_ms": 1000,
           "max_rounds": 28800,
           "requirement_id": {
             "$from": "/input/requirement_id"

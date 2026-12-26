@@ -1601,7 +1601,7 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
     let interval = object
         .get("interval_ms")
         .and_then(Value::as_u64)
-        .unwrap_or(200)
+        .unwrap_or(1000)
         .max(1);
     let max_rounds = object
         .get("max_rounds")

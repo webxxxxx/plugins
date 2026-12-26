@@ -975,7 +975,7 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let interval = object
         .get("interval_ms")
         .and_then(Value::as_u64)
-        .unwrap_or(250)
+        .unwrap_or(1000)
         .clamp(50, 60_000);
     let max_rounds = object
         .get("max_rounds")
