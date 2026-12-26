@@ -1,6 +1,7 @@
 // 工作台独立详情页：票据详情与发布详情；要求详情沿用需求模块的详情渲染。
 
 import { renderAttachmentList } from "./workbench-attachments.mjs";
+import { renderMarkdown } from "./workbench-markdown.mjs";
 
 const TICKET_STATUS_LABELS = {
   todo: "待实施",
@@ -48,6 +49,18 @@ function field(label, value) {
   return row;
 }
 
+function markdownField(label, value) {
+  const row = document.createElement("div");
+  row.className = "wb-detail-field";
+  const term = document.createElement("dt");
+  term.textContent = label;
+  const detail = document.createElement("dd");
+  detail.className = "wb-detail-markdown wb-markdown";
+  renderMarkdown(detail, value || "（无说明）");
+  row.append(term, detail);
+  return row;
+}
+
 function attachmentList(attachments, handlers) {
   const list = document.createElement("ul");
   list.className = "wb-attachments";
@@ -83,25 +96,11 @@ export function renderTicketDetail(item, handlers) {
   meta.append(
     field("来源需求", item.requirement_title || item.requirement_id || "未归属"),
     field("effort", item.effort || "—"),
-    field("说明", item.description || item.body || "（无说明）"),
+    markdownField("说明", item.description || item.body),
   );
   root.append(title, statusLine, meta);
   const attachments = section("附件");
   attachments.append(attachmentList(item.attachments, handlers));
-  const input = document.createElement("input");
-  input.type = "file";
-  input.multiple = true;
-  input.hidden = true;
-  input.addEventListener("change", () => {
-    const files = Array.from(input.files ?? []);
-    input.value = "";
-    handlers.Attach(item, files);
-  });
-  const add = document.createElement("button");
-  add.type = "button";
-  add.className = "wb-btn";
-  add.textContent = "添加图片/附件";
-  add.addEventListener("click", () => input.click());
   const actions = document.createElement("div");
   actions.className = "wb-detail-actions";
   const implement = document.createElement("button");
@@ -115,7 +114,7 @@ export function renderTicketDetail(item, handlers) {
       : "被阻塞项未完成"
     : "";
   implement.addEventListener("click", () => handlers.Implement(item));
-  actions.append(input, add, implement);
+  actions.append(implement);
   attachments.append(actions);
   root.append(attachments);
 }

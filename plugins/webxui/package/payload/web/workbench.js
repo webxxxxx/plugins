@@ -244,6 +244,37 @@ function hideDetailContainers() {
   renderReleaseDetailEmpty();
 }
 
+function openTicketDetail(detail) {
+  state.detail = detail;
+  state.ticketDetail = null;
+  showDetailPage();
+  // 列表/需求关联票只有摘要；详情正文按需从 deck 读取。
+  run(async () => {
+    const fetched = await call("wb_work_item_get", {
+      project_id: state.selected,
+      ticket_id: detail.id,
+      effort: detail.effort || "",
+    });
+    if (state.detail !== detail) return;
+    state.ticketDetail = fetched.ticket || null;
+    renderDetailPage();
+  });
+}
+
+function requirementDetailHandlers(requirement) {
+  return {
+    onOpenTicket(ticket) {
+      openTicketDetail({
+        type: "ticket",
+        id: ticket.id,
+        effort: requirement.effort || "",
+        requirement_id: requirement.id,
+        requirement_title: requirement.title || "",
+      });
+    },
+  };
+}
+
 function ticketDetailHandlers() {
   return {
     Implement(item) {
@@ -255,11 +286,6 @@ function ticketDetailHandlers() {
           ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
         });
         await loadSelected();
-      });
-    },
-    Attach(item, files) {
-      run(async () => {
-        await uploadWorkItemFiles(item, files);
       });
     },
     ViewAttachment(attachment) {
@@ -276,13 +302,11 @@ function ticketDetailHandlers() {
 function findDetailTicket() {
   const detail = state.detail;
   if (!detail || detail.type !== "ticket") return null;
-  return (
-    state.tickets.find(
-      (row) =>
-        String(row.id) === String(detail.id) &&
-        (!detail.effort || (row.effort || "") === detail.effort),
-    ) || null
-  );
+  const matches = (row) =>
+    row &&
+    String(row.id) === String(detail.id) &&
+    (!detail.effort || (row.effort || "") === detail.effort);
+  return state.tickets.find(matches) || (matches(state.ticketDetail) ? state.ticketDetail : null);
 }
 
 function mergedDetailTicket(item) {
@@ -311,7 +335,7 @@ function renderDetailPage() {
     const requirement = selectedRequirement();
     if (!requirement) return;
     $("wb-requirement-detail").hidden = false;
-    renderRequirementDetail(requirement);
+    renderRequirementDetail(requirement, requirementDetailHandlers(requirement));
     renderRequirementAttachmentList(requirement);
   } else if (state.detail.type === "ticket") {
     const item = findDetailTicket();
@@ -445,7 +469,7 @@ function renderRequirementUi() {
     },
   });
   const requirement = selectedRequirement();
-  renderRequirementDetail(requirement);
+  renderRequirementDetail(requirement, requirementDetailHandlers(requirement));
   renderRequirementAttachmentList(requirement);
 }
 
@@ -474,7 +498,7 @@ function renderRequirementAttachmentList(requirement) {
   renderAttachmentButtons($("wb-requirement-attachments"), attachments);
   const meta = $("wb-requirement-attachments-meta");
   if (meta) {
-    meta.textContent = attachments.length ? `${attachments.length} 个附件` : "支持图片与文件，可粘贴截图";
+    meta.textContent = attachments.length ? `${attachments.length} 个附件` : "暂无附件";
   }
 }
 
@@ -506,18 +530,6 @@ async function attachWorkItemFiles(item, files) {
       blob: ui.blobArg(blob.id),
     });
   }
-}
-
-async function uploadRequirementFiles(files) {
-  const requirement = selectedRequirement();
-  if (!requirement) return;
-  await attachRequirementFiles(requirement.id, files);
-  await loadSelected();
-}
-
-async function uploadWorkItemFiles(item, files) {
-  await attachWorkItemFiles(item, files);
-  await loadSelected();
 }
 
 function readFileAsDataUrl(file) {
@@ -702,21 +714,7 @@ function renderWorkItemList() {
       });
     },
     onOpenDetail(item) {
-      const detail = { type: "ticket", id: item.id, effort: item.effort || "" };
-      state.detail = detail;
-      state.ticketDetail = null;
-      showDetailPage();
-      // 列表快照只有摘要；详情正文按需从 deck 读取，避免列表每行都取全文。
-      run(async () => {
-        const fetched = await call("wb_work_item_get", {
-          project_id: state.selected,
-          ticket_id: item.id,
-          effort: item.effort || "",
-        });
-        if (state.detail !== detail) return;
-        state.ticketDetail = fetched.ticket || null;
-        renderDetailPage();
-      });
+      openTicketDetail({ type: "ticket", id: item.id, effort: item.effort || "" });
     },
   });
 }
@@ -1365,16 +1363,6 @@ $("wb-requirement-detail-deck").addEventListener("click", () =>
     if (requirement) await openRequirementDeck(requirement);
   }),
 );
-$("wb-requirement-attachment-add").addEventListener("click", () =>
-  $("wb-requirement-attachment-files").click(),
-);
-$("wb-requirement-attachment-files").addEventListener("change", (event) => {
-  const files = Array.from(event.target.files ?? []);
-  event.target.value = "";
-  run(async () => {
-    await uploadRequirementFiles(files);
-  });
-});
 $("wb-attachment-preview-close").addEventListener("click", closeAttachmentPreview);
 $("wb-attachment-preview").addEventListener("click", (event) => {
   if (event.target === event.currentTarget) closeAttachmentPreview();
@@ -1659,23 +1647,7 @@ document.addEventListener("paste", (event) => {
     return;
   }
   if ($("wb-attachment-preview") && !$("wb-attachment-preview").hidden) return;
-  if (state.detail?.type === "requirement") {
-    const requirement = selectedRequirement();
-    if (!requirement) return;
-    event.preventDefault();
-    run(async () => {
-      await uploadRequirementFiles(files);
-    });
-    return;
-  }
-  if (state.detail?.type === "ticket") {
-    const item = findDetailTicket();
-    if (!item) return;
-    event.preventDefault();
-    run(async () => {
-      await uploadWorkItemFiles(item, files);
-    });
-  }
+  // 详情页只读附件；附件在创建/编辑弹框里添加。
 });
 setActiveTab(activeTab);
 syncSystemTheme();

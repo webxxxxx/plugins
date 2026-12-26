@@ -181,7 +181,7 @@ export function selectedBlockers() {
   );
 }
 
-export function renderRequirementDetail(requirement, handlers) {
+export function renderRequirementDetail(requirement, handlers = {}) {
   const detail = byId("wb-requirement-detail");
   if (!requirement) {
     detail.hidden = true;
@@ -189,6 +189,9 @@ export function renderRequirementDetail(requirement, handlers) {
   }
   detail.hidden = false;
   byId("wb-requirement-detail-title").textContent = requirement.title || requirement.id;
+  byId("wb-requirement-detail-id").textContent = requirement.id || "";
+  const deckButton = byId("wb-requirement-detail-deck");
+  if (deckButton) deckButton.hidden = !requirement.effort;
   const status = byId("wb-requirement-detail-status");
   status.textContent = requirementStatusLabel(requirement.status);
   status.className = `wb-badge ${statusTone(requirement.status)}`;
@@ -215,10 +218,16 @@ export function renderRequirementDetail(requirement, handlers) {
   byId("wb-requirement-detail-tickets").replaceChildren(
     ...tickets.map((ticket) => {
       const item = document.createElement("li");
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "wb-related-ticket";
       const kind = ticket.kind === "bug" ? "缺陷" : "实施票";
-      item.textContent = `#${ticket.id} [${kind}] ${ticket.title || ""} · ${
+      link.textContent = `#${ticket.id} [${kind}] ${ticket.title || ""} · ${
         ticket.open ? "未完成" : "已完成"
       }`;
+      link.title = "打开票据详情";
+      link.addEventListener("click", () => handlers.onOpenTicket?.(ticket));
+      item.append(link);
       return item;
     }),
   );

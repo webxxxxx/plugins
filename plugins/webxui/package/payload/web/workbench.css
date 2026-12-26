@@ -616,6 +616,28 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 }
 .wb-back-btn:hover { color: var(--wx-color-text); }
 .wb-detail-title { margin: 0 0 var(--wx-space-2); font-size: 22px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+
+.wb-detail-title-row { display: flex; align-items: center; gap: var(--wx-space-2); flex-wrap: wrap; margin-bottom: var(--wx-space-2); }
+.wb-detail-title-row .wb-detail-title { margin: 0; }
+.wb-requirement-detail-id { color: var(--wx-color-muted); font-size: var(--wx-font-size-sm); }
+.wb-detail-title-row .wb-icon-btn { margin-left: 2px; }
+.wb-related-ticket {
+  appearance: none;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wx-color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wb-related-ticket:hover { color: var(--wx-color-primary); }
+.wb-related-ticket:focus-visible { outline: 2px solid var(--wx-color-primary); outline-offset: 2px; border-radius: 4px; }
+.wb-detail-markdown { white-space: normal !important; }
+.wb-detail-markdown > :first-child { margin-top: 0; }
+.wb-detail-markdown > :last-child { margin-bottom: 0; }
 .wb-detail-status-line { display: flex; align-items: center; gap: var(--wx-space-3); flex-wrap: wrap; margin-bottom: var(--wx-space-4); }
 .wb-detail-status-line .wb-meta { margin: 0; }
 .wb-requirement-body {

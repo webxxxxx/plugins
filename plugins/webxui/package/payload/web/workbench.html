@@ -164,7 +164,11 @@
           </div>
           <div id="wb-detail-body">
             <div class="wb-requirement-detail" id="wb-requirement-detail" hidden>
-              <h2 class="wb-detail-title" id="wb-requirement-detail-title"></h2>
+              <div class="wb-detail-title-row">
+                <h2 class="wb-detail-title" id="wb-requirement-detail-title"></h2>
+                <span class="wb-meta wb-requirement-detail-id" id="wb-requirement-detail-id"></span>
+                <button class="wb-icon-btn" id="wb-requirement-detail-deck" type="button" title="打开 deck 地图" aria-label="打开 deck 地图" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 3l4 1.7L13.5 3v9L10 13.7 6 12 2.5 13.5zM6 3v9M10 4.7v9"/></svg></button>
+              </div>
               <div class="wb-detail-status-line">
                 <span class="wb-badge" id="wb-requirement-detail-status"></span>
                 <span class="wb-meta" id="wb-requirement-detail-meta"></span>
@@ -176,8 +180,6 @@
                 <div class="wb-section-head">
                   <h3>附件</h3>
                   <div class="wb-section-actions">
-                    <input id="wb-requirement-attachment-files" type="file" multiple hidden />
-                    <button class="wb-btn" id="wb-requirement-attachment-add" type="button">添加图片/附件</button>
                     <span class="wb-meta" id="wb-requirement-attachments-meta"></span>
                   </div>
                 </div>
@@ -186,7 +188,6 @@
               <section class="wb-detail-section">
                 <div class="wb-section-head">
                   <h3>相关 ticket</h3>
-                  <button class="wb-btn" id="wb-requirement-detail-deck" type="button">deck 地图</button>
                 </div>
                 <ul class="wb-list" id="wb-requirement-detail-tickets" aria-live="polite"></ul>
                 <p class="wb-empty" id="wb-requirement-detail-tickets-empty">暂无相关 ticket。</p>
