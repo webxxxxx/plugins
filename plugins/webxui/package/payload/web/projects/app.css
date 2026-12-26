@@ -255,7 +255,7 @@ body {
 
 .row:hover, .row:focus-within { background: var(--row-hover); }
 
-.row.selected { background: var(--primary-weak); }
+.row.selected { background: #eef1f5; }
 
 .row.selected .row-title { color: var(--primary); }
 

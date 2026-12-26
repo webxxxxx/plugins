@@ -484,36 +484,18 @@ function renderTree() {
         backend: { flows: [] },
       };
       const pages = Array.isArray(resource.pages) ? resource.pages : [];
-      const tables = Array.isArray(resource.tables) ? resource.tables : [];
-      const flows = Array.isArray(resource.backend?.flows) ? resource.backend.flows : [];
       const pageLeaves = pages
         .map((page) =>
           `<li role="none">${complexLeafRow(project, "prototype", "页面", ICONS.page, page.title || page.name)}</li>`,
         )
         .join("");
-      const tableLeaves = tables
-        .map((table) =>
-          `<li role="none">${complexLeafRow(project, "development", "数据表", ICONS.table, table.name || table.tableId)}</li>`,
-        )
-        .join("");
-      const flowLeaves = flows
-        .map((flow) =>
-          `<li role="none">${complexLeafRow(project, "development", "后端", ICONS.backend, flow.name || flow.id)}</li>`,
-        )
-        .join("");
+      // 复杂项目的树只导航工作台阶段：需求、页面。数据表/后端不在这里伪装成
+      // 可点击分组（它们没有对应的工作台页面，避免点开落到开发票据表）。
       const entries = [
         complexGroupItem(complexChildRow(project, "requirement", "需求", "需求", ICONS.spec), ""),
         complexGroupItem(
           complexChildRow(project, "prototype", "页面", pages.length > 0 ? `页面 (${pages.length})` : "页面", ICONS.page),
           pageLeaves,
-        ),
-        complexGroupItem(
-          complexChildRow(project, "development", "数据表", tables.length > 0 ? `数据表 (${tables.length})` : "数据表", ICONS.table),
-          tableLeaves,
-        ),
-        complexGroupItem(
-          complexChildRow(project, "development", "后端", flows.length > 0 ? `后端 (${flows.length})` : "后端", ICONS.backend),
-          flowLeaves,
         ),
       ].join("");
       const children = expanded ? `<ul class="children" role="group">${entries}</ul>` : "";
