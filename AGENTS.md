@@ -16,6 +16,14 @@ Single-context: one root `GLOSSARY.md` plus ADRs in `docs/adr/`. See `docs/agent
 
 `research` 子代理在这个工作副本里干活，会切到自己的 `research/<name>` 分支并留在那儿。父会话每次 `git add` / `git commit` 之前先跑一次 `git branch --show-current`，确认自己在 `main` 上；子代理结束后也要检查 HEAD 是否回到了 `main`。
 
+## 开发流程（强制）
+
+任何开发任务（新功能、修复、重构）都必须按以下顺序，缺一不可：
+
+1. **先落 ADR 与事实文档**：在 `docs/adr/` 写或更新 ADR，记录背景、当前代码/运行事实（文件、路径、行为与约束）、决策、取舍和验证方式；同步相关文档（runbook、能力/接口说明、README、GLOSSARY 等）。ADR 和相关文档必须留事实依据，不能只写方案或愿望；不得先写代码再补文档。
+2. **再开票**：在 issue tracker 建票，写明范围、验收、依赖和 ADR/文档链接；没有票不开工。
+3. **最后实现**：在票的 worktree/分支里按 ADR 契约实现并补测试；合并前回写验证结果、未解决次要项和事实变化。
+
 ## 仓库结构
 
 - `sdk/rust`：协议壳 crate `svcd-plugin`；`sdk/llm`：共享模型 provider 协议层 crate `svcd-llm`；`sdk/c`：单头文件壳；`sdk/shell`：POSIX sh 壳；`sdk/powershell`：PS 壳；`sdk/web`：浏览器 toolkit（无构建步骤）
