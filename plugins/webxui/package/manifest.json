@@ -1821,7 +1821,7 @@
     {
       "name": "wb_project_resources",
       "effect": "read",
-      "desc": "读取工作台项目的页面、数据表与后端 flows 概览（复杂项目侧栏/首页资源树）",
+      "desc": "读取项目上下文概览：工作台项目的页面、数据表与后端 flows（复杂项目侧栏/首页资源树）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1878,7 +1878,7 @@
     {
       "name": "wb_requirements_get",
       "effect": "read",
-      "desc": "读取单条需求及其关联票与阻塞",
+      "desc": "读取单条需求及关联票与阻塞（规格复核/实施前读取需求上下文）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2069,7 +2069,7 @@
     {
       "name": "wb_artifact_get",
       "effect": "read",
-      "desc": "读取一个工作区工件",
+      "desc": "读取一个工作区工件（需求、原型等上下文；规格由 deck spec 管理）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3336,7 +3336,7 @@
     {
       "name": "wb_prototype_pages_list",
       "effect": "read",
-      "desc": "列出项目原型页面及基于最近 G2 确认快照的已确认/待确认状态",
+      "desc": "列出项目原型页面及基于最近 G2 确认快照的已确认/待确认状态（规格复核读取原型上下文）",
       "inputSchema": {
         "type": "object",
         "properties": {
