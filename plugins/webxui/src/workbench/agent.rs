@@ -1965,6 +1965,28 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
 /// 插件重启后恢复仍活跃执行的审批/提问 watch：只恢复 agent 仍在运行或
 /// 仍有 pending approval/interaction 的 open execution，避免 question 只出现在
 /// agent 面板、WebXUI 永远不生成 Decision。
+/// 从执行记录反推 flow 完成信号；恢复 watcher 时必须带上，否则会话空闲后
+/// 只会结束任务而不会唤醒正在 wait 的 flow 节点。
+fn derived_watch_signal(record: &Value) -> Option<(String, String, String)> {
+    let stage = record.get("stage").and_then(Value::as_str)?;
+    let (signal, suffix) = match stage {
+        "requirement" => ("requirement.done", "-requirement-done"),
+        "prototype" => ("prototype.generated", "-prototype-generated"),
+        "spec" => ("spec.reviewed", "-spec-reviewed"),
+        _ => return None,
+    };
+    let idempotency = record.get("idempotency_key").and_then(Value::as_str)?;
+    let run_id = idempotency.strip_suffix(&format!("-{stage}"))?;
+    if run_id.is_empty() {
+        return None;
+    }
+    Some((
+        run_id.to_string(),
+        signal.to_string(),
+        format!("{run_id}{suffix}"),
+    ))
+}
+
 pub fn recover_watches(workbench: &Workbench) -> Result<Value, String> {
     workbench
         .agent
@@ -1995,18 +2017,44 @@ pub fn recover_watches(workbench: &Workbench) -> Result<Value, String> {
             || status["pending_interactions"]
                 .as_array()
                 .is_some_and(|rows| !rows.is_empty());
+        let signal = derived_watch_signal(&record);
         if !running && !pending {
+            // 插件重启可能发生在 watcher 已空闲、但 flow 信号还没发出的窗口；
+            // 对暂停在 wait 节点的旧 run 补发一次，避免永久卡住。
+            if let Some((run_id, signal_name, signal_key)) = signal {
+                let signaled = workbench
+                    .signal_run(
+                        &run_id,
+                        &signal_name,
+                        &signal_key,
+                        json!({
+                            "source": "agent.watch.recover",
+                            "execution_id": execution_id,
+                        }),
+                    )
+                    .is_ok();
+                if signaled {
+                    recovered.push(json!({
+                        "execution_id": execution_id,
+                        "task_id": Value::Null,
+                        "state": "signaled",
+                    }));
+                }
+            }
             continue;
         }
-        match execution_watch(
-            workbench,
-            &json!({
-                "project_id": project_id,
-                "execution_id": execution_id,
-                "interval_ms": 250,
-                "max_rounds": 28800,
-            }),
-        ) {
+        let mut arguments = json!({
+            "project_id": project_id,
+            "execution_id": execution_id,
+            "interval_ms": 250,
+            "max_rounds": 28800,
+        });
+        if let Some((run_id, signal_name, signal_key)) = signal {
+            arguments["run_id"] = json!(run_id);
+            arguments["signal"] = json!(signal_name);
+            arguments["signal_key"] = json!(signal_key);
+        }
+        match execution_watch(workbench, &arguments) {
             Ok(started) => recovered.push(json!({
                 "execution_id": execution_id,
                 "task_id": started["task_id"],
@@ -2038,19 +2086,24 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
         .and_then(Value::as_u64)
         .unwrap_or(600)
         .max(1);
+    let record = load_execution(workbench.paths(), &execution_id)?;
+    let derived = derived_watch_signal(&record);
     let run_id = object
         .get("run_id")
         .and_then(Value::as_str)
-        .map(str::to_string);
+        .map(str::to_string)
+        .or_else(|| derived.as_ref().map(|(run_id, _, _)| run_id.clone()));
     let signal = object
         .get("signal")
         .and_then(Value::as_str)
-        .map(str::to_string);
+        .map(str::to_string)
+        .or_else(|| derived.as_ref().map(|(_, signal, _)| signal.clone()));
     let signal_key = object
         .get("signal_key")
         .and_then(Value::as_str)
-        .map(str::to_string);
-    let session_for_task = load_execution(workbench.paths(), &execution_id)?
+        .map(str::to_string)
+        .or_else(|| derived.as_ref().map(|(_, _, key)| key.clone()));
+    let session_for_task = record
         .get("session_id")
         .and_then(Value::as_str)
         .unwrap_or("")
