@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.94",
+  "version": "0.3.96",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -1979,7 +1979,7 @@
     {
       "name": "wb_decisions_open",
       "effect": "write",
-      "desc": "打开 Decision 待办（带 run_id+wait_id 时按二者幂等 upsert；原子写工作区文件并记修订）",
+      "desc": "打开 Decision 待办（带 run_id+wait_id 时按二者幂等；支持 questions 组合提问一次提交；原子写工作区文件并记修订）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2037,6 +2037,15 @@
           },
           "multiple": {
             "type": "boolean"
+          },
+          "questions": {
+            "type": "array"
+          },
+          "interaction_group_key": {
+            "type": "string"
+          },
+          "interactions": {
+            "type": "array"
           }
         },
         "additionalProperties": false,
@@ -2293,6 +2302,43 @@
       }
     },
     {
+      "name": "wb_prompt_render",
+      "effect": "read",
+      "desc": "渲染随包 package/prompts/<name>.md 阶段提示词模板（{{变量}} 占位，缺失变量报错）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "variables": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "wb_requirement_mode",
+      "effect": "read",
+      "desc": "需求阶段技能路线：无 requirement/spec/票据时初始需求走 wayfinder，已有产物时由 AI 在 wayfinder 与 grill-with-docs 中选择",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
       "name": "wb_flows_register",
       "effect": "write",
       "desc": "幂等注册/升级 workbench 自有 flow（带 revision CAS；内容一致不重写）",
@@ -2515,7 +2561,7 @@
     {
       "name": "wb_agent_apply_decision",
       "effect": "write",
-      "desc": "把已解决的 Decision 回写 agent：审批走 approve，提问走 chat.interaction_responses；写审计",
+      "desc": "把已解决的 Decision 回写 agent：审批走 approve，提问一次 chat.interaction_responses 回写全部问题；写审计",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2536,7 +2582,7 @@
     {
       "name": "wb_agent_interaction_check",
       "effect": "write",
-      "desc": "检查按会话的待答交互（question），幂等建 Decision（source=agent.question）并返回结果；apply=true 时建待办",
+      "desc": "把当前会话全部未答 question 聚合为一个 Decision（source=agent.question，按 session+全部交互组键幂等）；apply=true 时建待办，一次解决后批量回写",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2726,9 +2772,38 @@
       }
     },
     {
+      "name": "wb_dev_run",
+      "effect": "write",
+      "desc": "后台并发调度开发：只启动已解锁票据、一票一会话、每票加载 matt implement/tdd/code-review；全部完成或卡住后向 flow 发 development.done",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "interval_ms": {
+            "type": "integer"
+          },
+          "max_rounds": {
+            "type": "integer"
+          },
+          "max_sessions": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
       "name": "wb_dev_ticket_start",
       "effect": "write",
-      "desc": "开始一张票据：校验 ready→doing，创建/复用开发执行记录（一票一会话），返回 TDD 提示与 agent.chat 调用提示",
+      "desc": "开始一张票据：校验 ready→doing，创建/复用以 ticket 为键的执行记录与后台会话（一票一会话），返回加载 matt implement/tdd/code-review 的提示与 agent.chat 调用提示",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -93,6 +93,36 @@ function renderDecisionOptions(decision) {
   return options;
 }
 
+function renderQuestionOptions(decision, question, index) {
+  const options = document.createElement("fieldset");
+  options.className = "wb-options";
+  const legend = document.createElement("legend");
+  const ordinal = Number.isInteger(question.ordinal) ? question.ordinal : index + 1;
+  legend.textContent = `Q${ordinal} ${question.title || question.key || ""}${
+    question.multiple ? "（多选）" : ""
+  }`;
+  options.append(legend);
+  const name = `decision-${decision.id}-q${index}`;
+  for (const option of question.options || []) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = question.multiple ? "checkbox" : "radio";
+    input.name = name;
+    input.value = option.id;
+    label.append(input, document.createTextNode(option.label || option.id));
+    options.append(label);
+  }
+  return options;
+}
+
+function collectQuestionAnswers(decision, item) {
+  return (decision.questions || []).map((question, index) => {
+    const name = `decision-${CSS.escape(decision.id)}-q${index}`;
+    const checked = [...item.querySelectorAll(`input[name="${name}"]:checked`)];
+    return { key: question.key, selected: checked.map((input) => input.value) };
+  });
+}
+
 function renderFreeText() {
   const label = document.createElement("label");
   label.textContent = "自由文本";
@@ -111,9 +141,15 @@ function renderResolveAction(decision, item, handlers) {
   resolve.type = "button";
   resolve.className = "wb-btn primary";
   resolve.textContent = "提交决定";
+  const hasQuestions = Array.isArray(decision.questions) && decision.questions.length > 0;
+  resolve.textContent = hasQuestions ? "一次提交全部回答" : "提交决定";
   resolve.addEventListener("click", () => {
-    const checked = item.querySelector(`input[name="decision-${CSS.escape(decision.id)}"]:checked`);
     const free = item.querySelector('[data-role="free-text"]');
+    if (hasQuestions) {
+      handlers.onResolve(decision, { answers: collectQuestionAnswers(decision, item) });
+      return;
+    }
+    const checked = item.querySelector(`input[name="decision-${CSS.escape(decision.id)}"]:checked`);
     handlers.onResolve(decision, {
       optionId: checked?.value || "",
       freeText: free?.value || "",
@@ -149,7 +185,21 @@ function renderDecisionItem(decision, handlers) {
     item.append(recommendation);
   }
   if (decision.status === "pending") {
-    item.append(renderDecisionOptions(decision));
+    const questions = Array.isArray(decision.questions) ? decision.questions : [];
+    if (questions.length > 0) {
+      questions.forEach((question, index) => {
+        const fieldset = renderQuestionOptions(decision, question, index);
+        if (question.description) {
+          const description = document.createElement("p");
+          description.className = "wb-meta";
+          description.textContent = question.description;
+          fieldset.insertBefore(description, fieldset.children[1] || null);
+        }
+        item.append(fieldset);
+      });
+    } else {
+      item.append(renderDecisionOptions(decision));
+    }
     if (decision.allow_free_text) item.append(renderFreeText());
     item.append(renderResolveAction(decision, item, handlers));
   } else {

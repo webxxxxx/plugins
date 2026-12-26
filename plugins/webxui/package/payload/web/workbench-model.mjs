@@ -79,6 +79,30 @@ export function decisionAnswer(decision, input) {
   if (!decision || decision.status !== 'pending') {
     throw new Error('这个待办不是待决定状态');
   }
+  const questions = Array.isArray(decision.questions) ? decision.questions : [];
+  if (questions.length > 0) {
+    const submitted = Array.isArray(input?.answers) ? input.answers : [];
+    if (submitted.length !== questions.length) {
+      throw new Error('请一次回答全部问题');
+    }
+    const answers = questions.map((question, index) => {
+      const item =
+        submitted.find((answer) => answer?.key === question.key) || submitted[index];
+      const selected = Array.isArray(item?.selected)
+        ? [...new Set(item.selected.map((value) => String(value)).filter(Boolean))]
+        : [];
+      const optionIds = new Set((question.options || []).map((option) => option.id));
+      if (selected.length === 0) throw new Error(`请回答：${question.title || question.key}`);
+      if (!question.multiple && selected.length !== 1) {
+        throw new Error(`单选题只能选择一个答案：${question.title || question.key}`);
+      }
+      if (selected.some((value) => !optionIds.has(value))) {
+        throw new Error('选项不存在');
+      }
+      return { key: question.key, selected };
+    });
+    return { answers };
+  }
   const optionId = asText(input?.optionId);
   const freeText = asText(input?.freeText);
   if (optionId) {

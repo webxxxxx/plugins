@@ -196,3 +196,15 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   - 工作台前端改用 `--wx-*` 设计 token（独立 tokens 文件）、路由表/视图层拆分、去重状态文案、无 `!important`。
 - 验证：webxui 166 测试、workbench 24；agent 167、agent-core 全部通过；plugin-manager 单元 2181 通过（含 permissions 11 / daemon bridge 20 / flow_runtime 59）；`flow validate` 通过；实机 `start_stage` 条件边测试、受限安装 flow target 拒绝审计、浏览器工作台冒烟 11/11；部署 svcd 0.2.15 + webxui 0.3.94 + agent 0.41.128。
 - 已知未完成项见 ADR-0025；`tests/http/composite.rs` 一个既有失败与本次修复无关（基线可复现）。
+
+## 21. matt 流程技能、合并提问与并发开发（2026-12-26）
+
+后续开发/验收先读 `docs/adr/0026-workbench-matt-process-and-concurrent-dev.md`，其中固定的口径：
+
+- 需求阶段：初始需求走 `wayfinder`；后续新增需求由 AI 在 `wayfinder` 与 `grill-with-docs` 中判断；两条路线最后都经 `to-spec`/`to-tickets` 落到 `wb_artifact_put`（requirement/spec）与 `wb_tickets_set`（实施票）。
+- 提问：一轮对话中所有 `question` 围栏合并为一个 `source=agent.question` Decision，工作台 UI 一次提交全部问题，后端一次 `agent.chat {interaction_responses}` 回写；agent UI 从消息 metadata 回显已答状态。
+- 开发：每张已解锁 ticket 一个独立后台会话（一票一会话），已解锁票可并行；每个 ticket prompt 加载 `implement`，并按技能要求加载 `tdd` 与 `code-review`。
+- agent UI：需求、原型与每个 ticket 会话都绑定同一工作台项目并带明确标题，会话列表中可分别打开查看全部对话记录。
+- 提示词统一位置：`plugins/webxui/package/prompts/*.md`（随 webxui 插件包分发），flow 用 `webxui.wb_prompt_render` 取渲染后的 prompt，Rust `ticket_start` 用同一个 renderer；改提示词要重建/安装 webxui，不再改 flow JSON 或源码字符串。
+- flow 条件分支汇合节点（`proto_open`/`dev_run`/`req_watch`）必须声明 `join:"any"`，否则 start_stage 分支或双 chat 分支会被 `all` join 判为未就绪而跳过。
+- 验证：webxui 174 测试（workbench 29）、agent 168（新增技能可调用性测试）、workbench-ui 9、editor 4；flow validate 通过；本机部署 webxui 0.3.96 + agent 0.41.129；真实宿主验证了初始/新增需求 mode、prompt 渲染、wayfinder 技能注入、需求分支 `req_watch→req_wait`、无票据 `dev_run→signal→dev_wait→dev_check`、四个阶段/ticket 后台会话及标题在 `agent.sessions_list` 可见；临时探针已清理。

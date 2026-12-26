@@ -14,6 +14,7 @@ mod diagnostics;
 mod editor;
 mod flows;
 mod progress;
+mod prompts;
 mod release;
 mod store;
 mod tasks;
@@ -63,6 +64,9 @@ pub fn call(
         "wb_tickets_list" => artifacts::tickets_list(paths, arguments),
         "wb_ticket_update" => artifacts::ticket_update(paths, arguments),
         "wb_progress_get" => progress::progress_get(paths, arguments),
+        "wb_prompt_render" => prompts::render(workbench, arguments),
+        "wb_requirement_mode" => dev::requirement_mode(workbench, arguments),
+        "wb_dev_run" => dev::run(workbench, arguments),
         "wb_flows_register" => flows::register(host, arguments),
         "wb_flows_cleanup" => flows::cleanup(host, arguments),
         "wb_reindex" => workbench.reindex(arguments),
@@ -257,6 +261,8 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_tickets_list",
     "wb_ticket_update",
     "wb_progress_get",
+    "wb_prompt_render",
+    "wb_requirement_mode",
     "wb_flows_register",
     "wb_flows_cleanup",
     "wb_reindex",
@@ -277,6 +283,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_editor_refine_check",
     "wb_editor_submit",
     "wb_dev_next_ticket",
+    "wb_dev_run",
     "wb_dev_ticket_start",
     "wb_dev_ticket_complete",
     "wb_dev_ticket_fail",

@@ -4,7 +4,7 @@
 //! 验证结果由调用方（flow/开发执行）给出 `{build_ok, tests_ok}`；本票不直接
 //! 调 template.build（宿主构建接线在票 13/端到端补齐，见 ADR）。
 
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -14,7 +14,6 @@ use super::artifacts;
 use super::decisions;
 use super::store::{now_ms, project, require_complex, require_string, Project};
 use super::tasks::Workbench;
-use crate::components::Paths;
 
 fn ticket_of<'a>(tickets: &'a [Value], id: &str) -> Option<&'a Value> {
     tickets.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(id))
@@ -42,16 +41,29 @@ fn is_ready(ticket: &Value, done: &std::collections::BTreeSet<String>) -> bool {
             .unwrap_or(true)
 }
 
-fn dev_prompt(project: &Project, ticket: &Value) -> String {
+fn dev_prompt(
+    workbench: &Workbench,
+    project: &Project,
+    ticket: &Value,
+    execution_id: &str,
+) -> Result<String, String> {
     let id = ticket.get("id").and_then(Value::as_str).unwrap_or("");
     let title = ticket.get("title").and_then(Value::as_str).unwrap_or("");
     let description = ticket
         .get("description")
         .and_then(Value::as_str)
         .unwrap_or("（无额外描述）");
-    format!(
-        "你在 WebXUI 交付工作台的开发阶段。\n工作区：{}\n当前票据：{id} {title}\n说明：{description}\n\n要求：\n1. 先写/运行会失败的测试，再实现到测试通过（TDD）；\n2. 只改当前票据范围内的文件，保持工作区干净可提交；\n3. 不要修改需求/规格/原型工件，不要自行结票（由工作台按验收更新票据）；\n4. 完成后在回复里给出验证命令与结果摘要。",
-        project.workspace.display()
+    super::prompts::render_text(
+        workbench,
+        "dev-ticket",
+        &json!({
+            "project_id": project.id,
+            "workspace": project.workspace.display().to_string(),
+            "ticket_id": id,
+            "ticket_title": title,
+            "ticket_description": description,
+            "execution_id": execution_id,
+        }),
     )
 }
 
@@ -127,18 +139,28 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     if ticket.get("status").and_then(Value::as_str) == Some("todo") && !is_ready(&ticket, &done) {
         return Err(format!("票据 {ticket_id} 还有未完成阻塞项，不能开始"));
     }
-    // 以票据 id + 当前工作区修订作为幂等键：同一修订重复 start 复用执行记录。
-    let idempotency_key = format!("dev:{}:{}", ticket_id, listed["revision"].as_str().unwrap_or(""));
+    // 一票一会话：幂等键只用项目 + ticket id。ticket 状态更新本身会改工作区 revision，
+    // 不能把 revision 放进键里，否则同一票会不断新建会话。
+    let idempotency_key = format!("dev:{ticket_id}");
+    let purpose = format!(
+        "{ticket_id} {}",
+        ticket.get("title").and_then(Value::as_str).unwrap_or("")
+    );
     let execution = agent::execution_open(
         workbench,
         &json!({
             "project_id": project.id,
             "stage": "development",
             "ticket_id": ticket_id,
-            "purpose": ticket.get("title").cloned().unwrap_or(Value::Null),
+            "purpose": purpose,
             "idempotency_key": idempotency_key
         }),
     )?;
+    let execution_id = execution["execution"]["id"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let prompt = dev_prompt(workbench, &project, &ticket, &execution_id)?;
     if ticket.get("status").and_then(Value::as_str) != Some("doing") {
         artifacts::ticket_update(
             paths,
@@ -155,12 +177,13 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         "ticket": ticket,
         "execution": execution["execution"],
         "execution_created": execution["created"],
-        "prompt": dev_prompt(&project, &ticket),
+        "prompt": prompt.clone(),
         "agent_call_hint": {
             "capability": "chat",
             "arguments": {
                 "session_id": execution["execution"]["session_id"],
-                "prompt": dev_prompt(&project, &ticket)
+                "prompt": prompt,
+                "max_model_steps": 64
             }
         }
     }))
@@ -306,6 +329,519 @@ pub fn ticket_fail(workbench: &Workbench, arguments: &Value) -> Result<Value, St
         "status": "blocked",
         "decision": opened["decision"],
         "revision": opened["revision"],
+    }))
+}
+
+/// 需求阶段路线：初始需求（尚未同时产出 requirement/spec/票据）走 wayfinder；
+/// 已有产物的后续需求由 AI 在 wayfinder 与 grill-with-docs 中判断。
+pub fn requirement_mode(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let kinds = artifacts::artifact_list(paths, &json!({ "project_id": project.id }))?;
+    let has_kind = |kind: &str| {
+        kinds["kinds"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|value| value.as_str() == Some(kind)))
+    };
+    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project.id }))?;
+    let tickets = listed["tickets"].as_array().map(Vec::len).unwrap_or(0);
+    let requirement = has_kind("requirement");
+    let spec = has_kind("spec");
+    let initial = !(requirement && spec && tickets > 0);
+    Ok(json!({
+        "initial": initial,
+        "mode": if initial { "wayfinder" } else { "ai_choice" },
+        "existing": { "requirement": requirement, "spec": spec, "tickets": tickets },
+        "revision": listed["revision"],
+    }))
+}
+
+fn dev_executions(workbench: &Workbench, project_id: &str) -> Vec<Value> {
+    agent::list_executions(workbench.paths())
+        .into_iter()
+        .filter(|record| {
+            record.get("project_id").and_then(Value::as_str) == Some(project_id)
+                && record.get("stage").and_then(Value::as_str) == Some("development")
+                && record
+                    .get("ticket_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.is_empty())
+        })
+        .collect()
+}
+
+fn ticket_lookup(tickets: &[Value]) -> BTreeMap<String, Value> {
+    tickets
+        .iter()
+        .filter_map(|ticket| {
+            ticket
+                .get("id")
+                .and_then(Value::as_str)
+                .map(|id| (id.to_string(), ticket.clone()))
+        })
+        .collect()
+}
+
+fn execution_active(record: &Value) -> bool {
+    record.get("session_running").and_then(Value::as_bool) == Some(true)
+        || record.get("session_pending").and_then(Value::as_bool) == Some(true)
+        || (record.get("dispatched").and_then(Value::as_bool) == Some(true)
+            && record.get("status").and_then(Value::as_str) == Some("running"))
+}
+
+/// 处理一个开发会话的审批、提问 Decision 与一次回写，返回宿主最新状态。
+fn process_execution_step(
+    workbench: &Workbench,
+    project_id: &str,
+    execution_id: &str,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let _ = agent::approval_check(
+        workbench,
+        &json!({ "project_id": project_id, "execution_id": execution_id, "apply": true }),
+    )?;
+    let _ = agent::interaction_check(
+        workbench,
+        &json!({ "project_id": project_id, "execution_id": execution_id, "apply": true }),
+    )?;
+    let record = agent::load_execution(paths, execution_id)?;
+    let session_id = record
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let listed = decisions::list(paths, &json!({ "project_id": project_id }))?;
+    for decision in listed["decisions"].as_array().into_iter().flatten() {
+        let source = decision.get("source").and_then(Value::as_str);
+        if !matches!(source, Some("agent.approval" | "agent.question"))
+            || decision.get("status").and_then(Value::as_str) != Some("resolved")
+            || decision["links"]["session_id"].as_str() != Some(session_id.as_str())
+        {
+            continue;
+        }
+        let Some(decision_id) = decision.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let _ = agent::apply_decision(
+            workbench,
+            &json!({ "project_id": project_id, "decision_id": decision_id }),
+        );
+    }
+    agent::execution_get(
+        workbench,
+        &json!({ "project_id": project_id, "execution_id": execution_id }),
+    )
+}
+
+fn sync_execution(
+    workbench: &Workbench,
+    project_id: &str,
+    mut record: Value,
+    tickets: &BTreeMap<String, Value>,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let execution_id = record["id"].as_str().unwrap_or("").to_string();
+    let ticket_id = record["ticket_id"].as_str().unwrap_or("").to_string();
+    let ticket_status = tickets
+        .get(&ticket_id)
+        .and_then(|ticket| ticket.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let status = process_execution_step(workbench, project_id, &execution_id)?;
+    let running = status["session_status"]["running"] == json!(true);
+    let pending = status["pending_approvals"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty())
+        || status["pending_interactions"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty());
+    let now = now_ms();
+    record["session_running"] = json!(running);
+    record["session_pending"] = json!(pending);
+    if ticket_status == "done" {
+        if !running && !pending {
+            if record["status"].as_str() != Some("completed") {
+                record["status"] = json!("completed");
+                record["completed_at_ms"] = json!(now);
+            }
+            record["error"] = Value::Null;
+        }
+    } else if running || pending {
+        if !matches!(record["status"].as_str(), Some("failed" | "completed")) {
+            record["status"] = json!("running");
+        }
+    } else if record["dispatched"].as_bool() == Some(true)
+        && !matches!(record["status"].as_str(), Some("failed" | "completed"))
+    {
+        let started = record["started_at_ms"].as_u64().unwrap_or(0);
+        if started > 0 && now.saturating_sub(started) > DEV_RUN_GRACE_MS {
+            let reason = format!(
+                "开发会话已结束但票据 {ticket_id} 尚未完成（agent 未调用 wb_dev_ticket_complete）"
+            );
+            let _ = ticket_fail(
+                workbench,
+                &json!({
+                    "project_id": project_id,
+                    "ticket_id": ticket_id,
+                    "reason": reason,
+                    "execution_id": execution_id,
+                }),
+            );
+            record["status"] = json!("failed");
+            record["error"] = json!(reason);
+            record["session_running"] = json!(false);
+            record["session_pending"] = json!(false);
+        }
+    }
+    record["last_checked_at_ms"] = json!(now);
+    record["updated_at_ms"] = json!(now);
+    agent::save_execution(paths, &execution_id, &record)?;
+    Ok(record)
+}
+
+fn dispatch_ticket(
+    workbench: &Workbench,
+    project_id: &str,
+    ticket: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let ticket_id = ticket["id"].as_str().unwrap_or("").to_string();
+    let started = ticket_start(
+        workbench,
+        &json!({ "project_id": project_id, "ticket_id": ticket_id }),
+    )?;
+    let execution_id = started["execution"]["id"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let session_id = started["execution"]["session_id"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let prompt = started["prompt"].as_str().unwrap_or("").to_string();
+    let mut record = agent::load_execution(paths, &execution_id)?;
+    record["status"] = json!("open");
+    record["dispatched"] = json!(false);
+    record["session_running"] = json!(false);
+    record["session_pending"] = json!(false);
+    if let Some(object) = record.as_object_mut() {
+        object.remove("error");
+        object.remove("completed_at_ms");
+    }
+    let now = now_ms();
+    match workbench.agent.call(
+        "chat",
+        json!({
+            "session_id": session_id,
+            "prompt": prompt,
+            "max_model_steps": 64,
+        }),
+    ) {
+        Ok(_) => {
+            record["status"] = json!("running");
+            record["dispatched"] = json!(true);
+            record["started_at_ms"] = json!(now);
+            record["session_running"] = json!(true);
+            record["dispatch_attempts"] = json!(0);
+            record["last_dispatch_error"] = Value::Null;
+            record["updated_at_ms"] = json!(now);
+            agent::save_execution(paths, &execution_id, &record)?;
+            Ok(json!({
+                "ticket_id": ticket_id,
+                "execution_id": execution_id,
+                "session_id": session_id,
+                "started": true,
+            }))
+        }
+        Err(error) => {
+            let concurrency_limited = error.contains("最大并发会话数")
+                || error.contains("max concurrent")
+                || error.contains("max_concurrent");
+            let attempts = if concurrency_limited {
+                record["dispatch_attempts"].as_u64().unwrap_or(0)
+            } else {
+                record["dispatch_attempts"].as_u64().unwrap_or(0) + 1
+            };
+            record["dispatch_attempts"] = json!(attempts);
+            record["last_dispatch_error"] = json!(error);
+            record["dispatched"] = json!(false);
+            record["session_running"] = json!(false);
+            record["session_pending"] = json!(false);
+            if !concurrency_limited && attempts >= 20 {
+                let reason = format!("开发会话启动失败（{attempts} 次）：{error}");
+                let _ = ticket_fail(
+                    workbench,
+                    &json!({
+                        "project_id": project_id,
+                        "ticket_id": ticket_id,
+                        "reason": reason,
+                        "execution_id": execution_id,
+                    }),
+                );
+                record["status"] = json!("failed");
+                record["error"] = json!(reason);
+            } else if record["status"].as_str() != Some("failed") {
+                record["status"] = json!("open");
+            }
+            record["updated_at_ms"] = json!(now_ms());
+            agent::save_execution(paths, &execution_id, &record)?;
+            Ok(json!({
+                "ticket_id": ticket_id,
+                "execution_id": execution_id,
+                "session_id": session_id,
+                "started": false,
+                "error": error,
+            }))
+        }
+    }
+}
+
+/// 开发调度的一轮：同步所有会话的审批/提问/回写，为已解锁票据启动独立会话。
+pub(super) fn dev_tick_once(
+    workbench: &Workbench,
+    project_id: &str,
+    max_sessions: usize,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let project = project(paths, project_id)?;
+    require_complex(&project)?;
+    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project_id }))?;
+    let initial_tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+    let initial_lookup = ticket_lookup(&initial_tickets);
+    let mut synced = Vec::new();
+    for record in dev_executions(workbench, project_id) {
+        synced.push(sync_execution(workbench, project_id, record, &initial_lookup)?);
+    }
+    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project_id }))?;
+    let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+    let execution_by_ticket: BTreeMap<String, Value> = synced
+        .iter()
+        .filter_map(|record| {
+            record["ticket_id"]
+                .as_str()
+                .map(|id| (id.to_string(), record.clone()))
+        })
+        .collect();
+    let mut active_count = synced.iter().filter(|record| execution_active(record)).count();
+    let mut dispatched = BTreeSet::new();
+    let mut dispatch_errors = Vec::new();
+    for ticket in &tickets {
+        let ticket_id = ticket["id"].as_str().unwrap_or("").to_string();
+        let status = ticket["status"].as_str().unwrap_or("");
+        let ready = ticket["ready"].as_bool() == Some(true);
+        if status != "todo" && status != "doing" {
+            continue;
+        }
+        if status == "todo" && !ready {
+            continue;
+        }
+        let execution = execution_by_ticket.get(&ticket_id);
+        if execution.is_some_and(execution_active) {
+            continue;
+        }
+        if status == "doing"
+            && execution.is_some_and(|record| {
+                matches!(record["status"].as_str(), Some("failed" | "completed"))
+            })
+        {
+            continue;
+        }
+        if active_count >= max_sessions.max(1) {
+            break;
+        }
+        match dispatch_ticket(workbench, project_id, ticket) {
+            Ok(result) => {
+                if result["started"] == json!(true) {
+                    active_count += 1;
+                } else if let Some(error) = result.get("error").and_then(Value::as_str) {
+                    dispatch_errors.push(json!({ "ticket_id": ticket_id, "error": error }));
+                }
+                dispatched.insert(ticket_id);
+            }
+            Err(error) => {
+                dispatch_errors.push(json!({ "ticket_id": ticket_id, "error": error }));
+            }
+        }
+    }
+    let listed = artifacts::tickets_list(paths, &json!({ "project_id": project_id }))?;
+    let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+    let execs = dev_executions(workbench, project_id);
+    let active_count = execs.iter().filter(|record| execution_active(record)).count();
+    let ready_count = tickets
+        .iter()
+        .filter(|ticket| {
+            ticket["status"].as_str() == Some("todo") && ticket["ready"].as_bool() == Some(true)
+        })
+        .count();
+    let open_count = execs
+        .iter()
+        .filter(|record| {
+            record["status"].as_str() == Some("open")
+                && record["dispatched"].as_bool() != Some(true)
+        })
+        .count();
+    let all_done = !tickets.is_empty()
+        && tickets
+            .iter()
+            .all(|ticket| ticket["status"].as_str() == Some("done"));
+    let done = all_done && active_count == 0;
+    let stalled = !all_done && active_count == 0 && ready_count == 0 && open_count == 0;
+    let sessions: Vec<Value> = execs
+        .iter()
+        .map(|record| {
+            json!({
+                "ticket_id": record["ticket_id"],
+                "execution_id": record["id"],
+                "session_id": record["session_id"],
+                "status": record["status"],
+                "active": execution_active(record),
+                "dispatched": record["dispatched"],
+            })
+        })
+        .collect();
+    Ok(json!({
+        "done": done,
+        "stalled": stalled,
+        "all_done": all_done,
+        "active": active_count,
+        "ready": ready_count,
+        "open": open_count,
+        "tickets": {
+            "total": tickets.len(),
+            "done": tickets.iter().filter(|t| t["status"] == json!("done")).count(),
+            "doing": tickets.iter().filter(|t| t["status"] == json!("doing")).count(),
+            "blocked": tickets.iter().filter(|t| t["status"] == json!("blocked")).count(),
+            "todo": tickets.iter().filter(|t| t["status"] == json!("todo")).count(),
+        },
+        "sessions": sessions,
+        "dispatched": dispatched.into_iter().collect::<Vec<_>>(),
+        "dispatch_errors": dispatch_errors,
+    }))
+}
+
+const DEV_RUN_GRACE_MS: u64 = 2500;
+
+/// `wb_dev_run`：后台循环调度已解锁票据（一票一会话，可并发），全部完成/卡住后
+/// 向 flow 发 `development.done` 信号。flow 的 `dev_run -> dev_wait -> dev_check`
+/// 保持等待/门禁语义。
+pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project_id = require_string(object, "project_id")?.to_string();
+    let project = project(paths, &project_id)?;
+    require_complex(&project)?;
+    let run_id = object
+        .get("run_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let interval = object
+        .get("interval_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(250)
+        .clamp(50, 60_000);
+    let max_rounds = object
+        .get("max_rounds")
+        .and_then(Value::as_u64)
+        .unwrap_or(28_800)
+        .clamp(1, 1_000_000);
+    let max_sessions = object
+        .get("max_sessions")
+        .and_then(Value::as_u64)
+        .unwrap_or(4)
+        .clamp(1, 16) as usize;
+    let signal_key = format!("{run_id}-development-done-{}", now_ms());
+    let wb = workbench.clone();
+    let project_for_task = project_id.clone();
+    let run_for_task = run_id.clone();
+    let task = workbench.spawn_task(
+        "workbench.dev-run",
+        None,
+        move |context| {
+            let mut result: Result<Value, String> = Ok(json!({}));
+            let mut finished = false;
+            let mut last = json!({});
+            for round in 1..=max_rounds {
+                match dev_tick_once(&wb, &project_for_task, max_sessions) {
+                    Ok(value) => {
+                        last = value.clone();
+                        if value["done"] == json!(true) || value["stalled"] == json!(true) {
+                            result = Ok(value);
+                            finished = true;
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        result = Err(error);
+                        finished = true;
+                        break;
+                    }
+                }
+                if Workbench::sleep_task(&context.cancel, interval) {
+                    result = Ok(json!({
+                        "done": false,
+                        "stalled": false,
+                        "cancelled": true,
+                        "rounds": round,
+                        "last": last,
+                    }));
+                    finished = true;
+                    break;
+                }
+            }
+            if !finished {
+                result = Ok(json!({
+                    "done": false,
+                    "stalled": false,
+                    "reason": "max_rounds",
+                    "rounds": max_rounds,
+                    "last": last,
+                }));
+            }
+            if !run_for_task.is_empty() {
+                let payload = match &result {
+                    Ok(value) => json!({
+                        "signal": "development.done",
+                        "key": signal_key,
+                        "source": "workbench.dev_run",
+                        "ok": value["done"] == json!(true),
+                        "stalled": value["stalled"] == json!(true),
+                        "reason": value["reason"],
+                        "last": value,
+                    }),
+                    Err(error) => json!({
+                        "signal": "development.done",
+                        "key": signal_key,
+                        "source": "workbench.dev_run",
+                        "ok": false,
+                        "error": error,
+                    }),
+                };
+                let _ = wb.signal_run(
+                    &run_for_task,
+                    "development.done",
+                    &signal_key,
+                    payload,
+                );
+            }
+            result
+        },
+    )?;
+    Ok(json!({
+        "accepted": true,
+        "task_id": task.id,
+        "state": task.state,
+        "project_id": project_id,
+        "max_sessions": max_sessions,
+        "interval_ms": interval,
+        "max_rounds": max_rounds,
     }))
 }
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-26，主线票 11；当前交付 flow 定义夹具+注册；线性 happy path 已在真实宿主跑通，见 ADR 0024 的 dogfood-10（22 节点 succeeded）；失败/退回/重开分支限制仍见正文）。
+Accepted（2026-12-26，主线票 11；当前交付 flow 定义夹具+注册；线性 happy path 已在真实宿主跑通，见 ADR 0024 的 dogfood-10（22 节点 succeeded）；失败/退回/重开分支限制仍见正文）。**部分被 [ADR-0026](0026-workbench-matt-process-and-concurrent-dev.md) 更新**：需求阶段改为 `req_mode` + `wb_prompt_render` + `req_chat_init/add`（wayfinder / AI 判定）；开发阶段改为 `dev_run`（`wb_dev_run` 后台并发调度）+ `dev_wait`；提示词统一在 `package/prompts/`。节点列表与本 ADR 不同时以 ADR-0026 与 flow 定义为准。
 
 ## Context
 

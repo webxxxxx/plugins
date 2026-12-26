@@ -71,6 +71,54 @@ test("decision answer enforces options and free text", () => {
   assert.throws(() => decisionAnswer({ ...decision, status: "resolved" }, { optionId: "local" }), /不是待决定/);
 });
 
+test("decision answer groups all questions into one submission", () => {
+  const decision = {
+    status: "pending",
+    questions: [
+      {
+        key: "1:1:deploy",
+        title: "怎么部署",
+        multiple: false,
+        options: [{ id: "local", label: "本地" }, { id: "remote", label: "远端" }],
+      },
+      {
+        key: "1:2:features",
+        title: "启用功能",
+        multiple: true,
+        options: [{ id: "logs", label: "日志" }, { id: "metrics", label: "指标" }],
+      },
+    ],
+  };
+  assert.deepEqual(
+    decisionAnswer(decision, {
+      answers: [
+        { key: "1:1:deploy", selected: ["remote"] },
+        { key: "1:2:features", selected: ["logs", "metrics"] },
+      ],
+    }),
+    {
+      answers: [
+        { key: "1:1:deploy", selected: ["remote"] },
+        { key: "1:2:features", selected: ["logs", "metrics"] },
+      ],
+    },
+  );
+  assert.throws(
+    () => decisionAnswer(decision, { answers: [{ key: "1:1:deploy", selected: ["local"] }] }),
+    /全部问题/,
+  );
+  assert.throws(
+    () =>
+      decisionAnswer(decision, {
+        answers: [
+          { key: "1:1:deploy", selected: ["local", "remote"] },
+          { key: "1:2:features", selected: ["logs"] },
+        ],
+      }),
+    /单选题/,
+  );
+});
+
 test("progress/gates/tickets projections and errors", () => {
   const progress = {
     current_stage: "prototype",

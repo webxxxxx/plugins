@@ -27,6 +27,15 @@
     "webxui.wb_agent_execution_watch@0": {
       "provider": "webxui"
     },
+    "webxui.wb_prompt_render@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_requirement_mode@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_dev_run@0": {
+      "provider": "webxui"
+    },
     "webxui.wb_stage_check@0": {
       "provider": "webxui"
     }
@@ -38,6 +47,16 @@
         "kind": "value",
         "out": {
           "ok": true
+        }
+      },
+      {
+        "id": "req_mode",
+        "kind": "task",
+        "uses": "webxui.wb_requirement_mode@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          }
         }
       },
       {
@@ -60,7 +79,28 @@
         }
       },
       {
-        "id": "req_chat",
+        "id": "req_prompt_init",
+        "kind": "task",
+        "uses": "webxui.wb_prompt_render@0",
+        "in": {
+          "name": "requirement-initial",
+          "variables": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "feedback": {
+              "$default": [
+                {
+                  "$from": "/input/feedback"
+                },
+                ""
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "req_chat_init",
         "kind": "task",
         "uses": "agent.chat@0",
         "in": {
@@ -69,22 +109,65 @@
             "$from": "/nodes/req_open/out/execution/session_id"
           },
           "prompt": {
-            "$concat": [
-              "项目 id 是 ",
-              {
-                "$from": "/input/project_id"
-              },
-              "。",
-              {
-                "$default": [
-                  {
-                    "$from": "/input/feedback"
-                  },
-                  ""
-                ]
-              },
-              "你负责需求阶段。若工作台工具未加载，先调用 tools_search 搜索并加载 webxui.wb_artifact_put、webxui.wb_tickets_set。然后必须依次直接调用：webxui.wb_artifact_put 写 kind=requirement（简短摘要）、webxui.wb_artifact_put 写 kind=spec（简短规格）、webxui.wb_tickets_set 写 2 张票据（如 T1 基础实现、T2 界面/验收且 blocked_by 指向 T1）。不要运行 shell、不要读取/写入其他文件、不要重试或重写；全部调用成功后立即结束回复（回合结束会自动通知 requirement.done）。"
-            ]
+            "$from": "/nodes/req_prompt_init/out/prompt"
+          },
+          "callbacks": [
+            {
+              "service": "svcd",
+              "capability": "flow_run_signal",
+              "arguments": {
+                "id": {
+                  "$from": "/run_id"
+                },
+                "signal": "requirement.done",
+                "key": {
+                  "$concat": [
+                    {
+                      "$from": "/run_id"
+                    },
+                    "-requirement-done"
+                  ]
+                },
+                "payload": {
+                  "source": "agent.chat"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "req_prompt_add",
+        "kind": "task",
+        "uses": "webxui.wb_prompt_render@0",
+        "in": {
+          "name": "requirement-added",
+          "variables": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "feedback": {
+              "$default": [
+                {
+                  "$from": "/input/feedback"
+                },
+                ""
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "req_chat_add",
+        "kind": "task",
+        "uses": "agent.chat@0",
+        "in": {
+          "max_model_steps": 64,
+          "session_id": {
+            "$from": "/nodes/req_open/out/execution/session_id"
+          },
+          "prompt": {
+            "$from": "/nodes/req_prompt_add/out/prompt"
           },
           "callbacks": [
             {
@@ -115,6 +198,7 @@
         "id": "req_watch",
         "kind": "task",
         "uses": "webxui.wb_agent_execution_watch@0",
+        "join": "any",
         "in": {
           "project_id": {
             "$from": "/input/project_id"
@@ -199,6 +283,7 @@
         "id": "proto_open",
         "kind": "task",
         "uses": "webxui.wb_agent_execution_open@0",
+        "join": "any",
         "in": {
           "project_id": {
             "$from": "/input/project_id"
@@ -215,6 +300,27 @@
         }
       },
       {
+        "id": "proto_prompt",
+        "kind": "task",
+        "uses": "webxui.wb_prompt_render@0",
+        "in": {
+          "name": "prototype",
+          "variables": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "feedback": {
+              "$default": [
+                {
+                  "$from": "/input/feedback"
+                },
+                ""
+              ]
+            }
+          }
+        }
+      },
+      {
         "id": "proto_chat",
         "kind": "task",
         "uses": "agent.chat@0",
@@ -224,22 +330,7 @@
             "$from": "/nodes/proto_open/out/execution/session_id"
           },
           "prompt": {
-            "$concat": [
-              "项目 id 是 ",
-              {
-                "$from": "/input/project_id"
-              },
-              "。",
-              {
-                "$default": [
-                  {
-                    "$from": "/input/feedback"
-                  },
-                  ""
-                ]
-              },
-              "你负责原型阶段。若工具未加载，先调用 tools_search 搜索并加载 webxui.wb_artifact_put。必须只调用一次 webxui.wb_artifact_put 写入 kind=prototype 的原型工件：content 是 WebXUI 项目文件对象，format='webxui-file/1'，含 id、name、app、pages（最多 2 页，snapshot 保持最小），不要复制设计系统或大段现成 JSON。不要运行 shell、不要重复重写或读取其他文件；写入成功后立即结束回复（回合结束会自动通知 prototype.generated）。"
-            ]
+            "$from": "/nodes/proto_prompt/out/prompt"
           },
           "callbacks": [
             {
@@ -383,89 +474,20 @@
         }
       },
       {
-        "id": "dev_open",
+        "id": "dev_run",
         "kind": "task",
-        "uses": "webxui.wb_agent_execution_open@0",
+        "uses": "webxui.wb_dev_run@0",
+        "join": "any",
         "in": {
           "project_id": {
             "$from": "/input/project_id"
           },
-          "stage": "development",
-          "idempotency_key": {
-            "$concat": [
-              {
-                "$from": "/run_id"
-              },
-              "-development"
-            ]
-          }
-        }
-      },
-      {
-        "id": "dev_chat",
-        "kind": "task",
-        "uses": "agent.chat@0",
-        "in": {
-          "max_model_steps": 64,
-          "session_id": {
-            "$from": "/nodes/dev_open/out/execution/session_id"
-          },
-          "prompt": {
-            "$concat": [
-              "项目 id 是 ",
-              {
-                "$from": "/input/project_id"
-              },
-              "。",
-              {
-                "$default": [
-                  {
-                    "$from": "/input/feedback"
-                  },
-                  ""
-                ]
-              },
-              "你负责开发阶段。不要运行无关 shell，不要修改需求/规格/原型。若工具未加载，先调用 tools_search 搜索并加载 webxui.wb_tickets_list、webxui.wb_dev_ticket_start、webxui.wb_dev_ticket_complete。调用 webxui.wb_tickets_list 查看票据；必须循环处理直到 wb_tickets_list 中所有票据 status=done 后才能结束回复：1) 对每张 todo 且无未完成 blocked_by 的票据调用 webxui.wb_dev_ticket_start {project_id, ticket_id}；2) 实现最小可验证交付（写少量工作区文件/测试）并验证；3) 用 git add/commit 提交使工作区干净（可调用 exec，需审批）；4) 立即调用 webxui.wb_dev_ticket_complete {project_id, ticket_id, verification:{build_ok:true, tests_ok:true, summary:'...'}}；5) 再次 wb_tickets_list，确认全部 done；若还有 todo/doing 继续循环，不得中途结束。完成后直接回复，回合结束会自动通知 development.done。"
-            ]
-          },
-          "callbacks": [
-            {
-              "service": "svcd",
-              "capability": "flow_run_signal",
-              "arguments": {
-                "id": {
-                  "$from": "/run_id"
-                },
-                "signal": "development.done",
-                "key": {
-                  "$concat": [
-                    {
-                      "$from": "/run_id"
-                    },
-                    "-development-done"
-                  ]
-                },
-                "payload": {
-                  "source": "agent.chat"
-                }
-              }
-            }
-          ]
-        }
-      },
-      {
-        "id": "dev_watch",
-        "kind": "task",
-        "uses": "webxui.wb_agent_execution_watch@0",
-        "in": {
-          "project_id": {
-            "$from": "/input/project_id"
-          },
-          "execution_id": {
-            "$from": "/nodes/dev_open/out/execution/id"
+          "run_id": {
+            "$from": "/run_id"
           },
           "interval_ms": 250,
-          "max_rounds": 28800
+          "max_rounds": 28800,
+          "max_sessions": 4
         }
       },
       {
@@ -550,7 +572,7 @@
     "edges": [
       {
         "from": "start",
-        "to": "req_open",
+        "to": "req_mode",
         "when": {
           "$eq": [
             {
@@ -584,7 +606,7 @@
       },
       {
         "from": "start",
-        "to": "dev_open",
+        "to": "dev_run",
         "when": {
           "$eq": [
             {
@@ -600,11 +622,47 @@
         }
       },
       {
-        "from": "req_open",
-        "to": "req_chat"
+        "from": "req_mode",
+        "to": "req_open"
       },
       {
-        "from": "req_chat",
+        "from": "req_open",
+        "to": "req_prompt_init",
+        "when": {
+          "$eq": [
+            {
+              "$from": "/nodes/req_mode/out/initial"
+            },
+            true
+          ]
+        }
+      },
+      {
+        "from": "req_open",
+        "to": "req_prompt_add",
+        "when": {
+          "$eq": [
+            {
+              "$from": "/nodes/req_mode/out/initial"
+            },
+            false
+          ]
+        }
+      },
+      {
+        "from": "req_prompt_init",
+        "to": "req_chat_init"
+      },
+      {
+        "from": "req_prompt_add",
+        "to": "req_chat_add"
+      },
+      {
+        "from": "req_chat_init",
+        "to": "req_watch"
+      },
+      {
+        "from": "req_chat_add",
         "to": "req_watch"
       },
       {
@@ -633,6 +691,10 @@
       },
       {
         "from": "proto_open",
+        "to": "proto_prompt"
+      },
+      {
+        "from": "proto_prompt",
         "to": "proto_chat"
       },
       {
@@ -665,7 +727,7 @@
       },
       {
         "from": "gate2",
-        "to": "dev_open",
+        "to": "dev_run",
         "when": {
           "$eq": [
             {
@@ -676,15 +738,7 @@
         }
       },
       {
-        "from": "dev_open",
-        "to": "dev_chat"
-      },
-      {
-        "from": "dev_chat",
-        "to": "dev_watch"
-      },
-      {
-        "from": "dev_watch",
+        "from": "dev_run",
         "to": "dev_wait"
       },
       {

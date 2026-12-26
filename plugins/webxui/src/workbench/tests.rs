@@ -1,6 +1,6 @@
 //! 票 07 workbench 领域/能力测试（真实文件系统 + 假 flow 宿主 + 真实后台任务）。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -655,6 +655,13 @@ impl FakeAgent {
         row["session_id"] = json!(session_id);
         state.interactions.push(row);
     }
+
+    fn set_running(&self, session_id: &str, running: bool) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(session) = state.sessions.get_mut(session_id) {
+            session["running"] = json!(running);
+        }
+    }
 }
 
 impl super::agent::AgentHost for FakeAgent {
@@ -671,7 +678,11 @@ impl super::agent::AgentHost for FakeAgent {
                 let id = format!("session-fake-{}", state.seq);
                 state.sessions.insert(
                     id.clone(),
-                    json!({ "session_id": id, "running": true }),
+                    json!({
+                        "session_id": id,
+                        "running": true,
+                        "title": arguments["title"]
+                    }),
                 );
                 Ok(json!({ "ok": true, "session_id": id }))
             }
@@ -727,6 +738,8 @@ impl super::agent::AgentHost for FakeAgent {
                     if let Some(session) = state.sessions.get_mut(session_id) {
                         session["running"] = json!(false);
                     }
+                } else if let Some(session) = state.sessions.get_mut(session_id) {
+                    session["running"] = json!(true);
                 }
                 Ok(json!({ "ok": true, "accepted": true }))
             }
@@ -1411,6 +1424,9 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         "webxui.wb_decisions_open@0",
         "webxui.wb_artifact_get@0",
         "webxui.wb_editor_refine_check@0",
+        "webxui.wb_prompt_render@0",
+        "webxui.wb_requirement_mode@0",
+        "webxui.wb_dev_run@0",
     ] {
         assert!(bindings.contains_key(key), "missing fixed binding {key}");
     }
@@ -1432,6 +1448,13 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         .find(|node| node["id"] == json!("gate3_rule"))
         .expect("gate3 rule");
     assert_eq!(gate3["out"]["source"], json!("rule"));
+    for id in ["proto_open", "dev_run", "req_watch"] {
+        let node = nodes
+            .iter()
+            .find(|node| node["id"] == json!(id))
+            .unwrap_or_else(|| panic!("missing node {id}"));
+        assert_eq!(node["join"], json!("any"), "{id} joins conditional branches");
+    }
     let signals: Vec<String> = nodes
         .iter()
         .filter(|node| node["kind"] == json!("wait"))
@@ -1451,10 +1474,16 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         }
     }
     let edges = value["graph"]["edges"].as_array().expect("edges");
-    assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("req_open") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("req_mode") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("req_mode") && edge["to"] == json!("req_open")));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("req_open") && edge["to"] == json!("req_prompt_init") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("req_open") && edge["to"] == json!("req_prompt_add") && edge.get("when").is_some()));
     assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("proto_open") && edge.get("when").is_some()));
     assert!(edges.iter().any(|edge| edge["from"] == json!("gate1") && edge["to"] == json!("proto_open") && edge.get("when").is_some()));
-    assert!(edges.iter().any(|edge| edge["from"] == json!("gate2") && edge["to"] == json!("dev_open") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("dev_run") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("gate2") && edge["to"] == json!("dev_run") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("dev_run") && edge["to"] == json!("dev_wait")));
+    assert!(!edges.iter().any(|edge| edge["from"] == json!("dev_chat") || edge["to"] == json!("dev_chat")));
 
     let host = FakeHost::default();
     let registered = flows::register(
@@ -1504,7 +1533,10 @@ fn dev_stage_selects_ready_ticket_requires_tdd_verification_and_handles_failure(
     let session_id = started["execution"]["session_id"].as_str().expect("session");
     assert!(session_id.starts_with("session-fake-"));
     let prompt = started["prompt"].as_str().expect("prompt");
-    assert!(prompt.contains("TDD"), "{prompt}");
+    assert!(prompt.starts_with("/implement "), "{prompt}");
+    assert!(prompt.contains("tdd"), "{prompt}");
+    assert!(prompt.contains("code-review"), "{prompt}");
+    assert!(prompt.contains("matt"), "{prompt}");
     assert!(prompt.contains(workspace.to_string_lossy().as_ref()), "{prompt}");
     assert_eq!(started["agent_call_hint"]["arguments"]["session_id"], json!(session_id));
     let execution_id = started["execution"]["id"].as_str().expect("exec id").to_string();
@@ -2095,21 +2127,32 @@ fn agent_execution_watch_creates_and_applies_interaction_decision() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(applied, "watch did not write interaction_responses back to the agent");
-    let after = call_ok(
-        &wb,
-        &host,
-        "wb_agent_execution_get",
-        json!({"project_id": "p1", "execution_id": execution_id}),
-    );
-    let audit = after["execution"]["interaction_audit"]
-        .as_array()
-        .expect("interaction audit");
-    assert!(audit.iter().any(|entry| {
-        entry["decision_id"] == json!(decision_id)
-            && entry["interaction_id"] == json!("deploy")
-            && entry["selected"] == json!(["remote"])
-            && entry["applied"] == json!(true)
-    }));
+    let matches_audit = |after: &Value| {
+        after["execution"]["interaction_audit"]
+            .as_array()
+            .is_some_and(|audit| {
+                audit.iter().any(|entry| {
+                    entry["decision_id"] == json!(decision_id)
+                        && entry["interaction_id"] == json!("deploy")
+                        && entry["selected"] == json!(["remote"])
+                        && entry["applied"] == json!(true)
+                })
+            })
+    };
+    let mut after = Value::Null;
+    for _ in 0..300 {
+        after = call_ok(
+            &wb,
+            &host,
+            "wb_agent_execution_get",
+            json!({"project_id": "p1", "execution_id": execution_id}),
+        );
+        if matches_audit(&after) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(matches_audit(&after), "decision_id={decision_id} after={after}");
     let again = call_ok(
         &wb,
         &host,
@@ -2128,4 +2171,322 @@ fn agent_execution_watch_creates_and_applies_interaction_decision() {
     }
     assert_eq!(task["state"], json!("completed"), "{task}");
     assert_eq!(task["result"]["stopped"], json!("idle"), "{task}");
+}
+
+#[test]
+fn requirement_mode_uses_wayfinder_first_then_ai_choice() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let initial = call_ok(&wb, &host, "wb_requirement_mode", json!({"project_id": "p1"}));
+    assert_eq!(initial["initial"], json!(true), "{initial}");
+    assert_eq!(initial["mode"], json!("wayfinder"));
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "requirement", "content": "todo app"}),
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "spec", "content": "spec"}),
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_tickets_set",
+        json!({"project_id": "p1", "tickets": [{"id": "T1", "title": "基础"}]}),
+    );
+    let later = call_ok(&wb, &host, "wb_requirement_mode", json!({"project_id": "p1"}));
+    assert_eq!(later["initial"], json!(false), "{later}");
+    assert_eq!(later["mode"], json!("ai_choice"), "{later}");
+    assert_eq!(later["existing"]["tickets"], json!(1));
+}
+
+#[test]
+fn prompt_templates_render_and_reject_missing_variables() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let initial = call_ok(
+        &wb,
+        &host,
+        "wb_prompt_render",
+        json!({
+            "name": "requirement-initial",
+            "variables": {"project_id": "p1", "feedback": "上次门退回意见：补充验收"}
+        }),
+    );
+    let prompt = initial["prompt"].as_str().expect("prompt");
+    assert!(prompt.starts_with("/wayfinder "), "{prompt}");
+    assert!(prompt.contains("p1"));
+    assert!(prompt.contains("to-spec"));
+    assert!(prompt.contains("to-tickets"));
+    assert!(prompt.contains("补充验收"));
+    assert!(!prompt.contains("{{"));
+    let added = call_ok(
+        &wb,
+        &host,
+        "wb_prompt_render",
+        json!({"name": "requirement-added", "variables": {"project_id": "p1", "feedback": ""}}),
+    );
+    let added_prompt = added["prompt"].as_str().expect("added prompt");
+    assert!(added_prompt.contains("wayfinder"));
+    assert!(added_prompt.contains("grill-with-docs"));
+    assert!(added_prompt.contains("wb_tickets_set"));
+    let prototype = call_ok(
+        &wb,
+        &host,
+        "wb_prompt_render",
+        json!({"name": "prototype", "variables": {"project_id": "p1", "feedback": ""}}),
+    );
+    assert!(prototype["prompt"].as_str().expect("proto").contains("kind=prototype"));
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_prompt_render",
+        json!({"name": "requirement-initial", "variables": {"project_id": "p1"}}),
+    );
+    assert!(error.contains("未替换变量"), "{error}");
+}
+
+#[test]
+fn grouped_questions_become_one_decision_and_one_writeback() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "question-group");
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id").to_string();
+    let session_id = opened["execution"]["session_id"].as_str().expect("session id").to_string();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "deploy",
+            "sourceMessageIndex": 1,
+            "ordinal": 1,
+            "title": "怎么部署",
+            "multiple": false,
+            "options": [{"id": "local", "label": "本地"}, {"id": "remote", "label": "远端"}]
+        }),
+    );
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "features",
+            "sourceMessageIndex": 1,
+            "ordinal": 2,
+            "title": "启用功能",
+            "multiple": true,
+            "options": [{"id": "logs", "label": "日志"}, {"id": "metrics", "label": "指标"}]
+        }),
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_agent_interaction_check",
+        json!({"project_id": "p1", "execution_id": execution_id, "apply": true}),
+    );
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    let rows: Vec<Value> = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["source"] == json!("agent.question"))
+        .cloned()
+        .collect();
+    assert_eq!(rows.len(), 1, "two questions in one turn must open one Decision: {listed}");
+    let decision = &rows[0];
+    let questions = decision["questions"].as_array().expect("questions");
+    assert_eq!(questions.len(), 2);
+    assert_eq!(decision["links"]["interaction_group_key"].as_str().is_some(), true);
+    assert_eq!(decision["links"]["interactions"].as_array().unwrap().len(), 2);
+    let decision_id = decision["id"].as_str().expect("decision id").to_string();
+    let key1 = questions[0]["key"].as_str().expect("key1").to_string();
+    let key2 = questions[1]["key"].as_str().expect("key2").to_string();
+    call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({
+            "project_id": "p1",
+            "id": decision_id,
+            "source": "human",
+            "answer": {"answers": [
+                {"key": key1, "selected": ["remote"]},
+                {"key": key2, "selected": ["logs", "metrics"]}
+            ]}
+        }),
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_agent_apply_decision",
+        json!({"project_id": "p1", "decision_id": decision_id}),
+    );
+    let chat = agent
+        .calls()
+        .into_iter()
+        .rev()
+        .find(|(capability, _)| capability == "chat")
+        .expect("chat writeback");
+    let responses = chat.1["interaction_responses"].as_array().expect("responses");
+    assert_eq!(responses.len(), 2, "{chat:?}");
+    assert_eq!(responses[0]["interactionId"], json!("deploy"));
+    assert_eq!(responses[0]["selected"], json!(["remote"]));
+    assert_eq!(responses[1]["interactionId"], json!("features"));
+    assert_eq!(responses[1]["selected"], json!(["logs", "metrics"]));
+    let after = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_get",
+        json!({"project_id": "p1", "execution_id": execution_id}),
+    );
+    let audit = after["execution"]["interaction_audit"].as_array().expect("audit");
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|entry| entry["decision_id"] == json!(decision_id))
+            .count(),
+        2
+    );
+    let again = call_ok(
+        &wb,
+        &host,
+        "wb_agent_apply_decision",
+        json!({"project_id": "p1", "decision_id": decision_id}),
+    );
+    assert_eq!(again["already_applied"], json!(true));
+}
+
+#[test]
+fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_tickets_set",
+        json!({
+            "project_id": "p1",
+            "tickets": [
+                {"id": "a", "title": "A 基础"},
+                {"id": "b", "title": "B 并行"},
+                {"id": "c", "title": "C 下游", "blocked_by": ["a"]}
+            ]
+        }),
+    );
+    let first = super::dev::dev_tick_once(&wb, "p1", 4).expect("first tick");
+    assert_eq!(first["done"], json!(false), "{first}");
+    assert_eq!(first["active"], json!(2), "{first}");
+    let sessions = first["sessions"].as_array().expect("sessions");
+    assert_eq!(sessions.len(), 2, "only a and b are unlocked: {first}");
+    let ticket_ids: Vec<&str> = sessions
+        .iter()
+        .filter_map(|row| row["ticket_id"].as_str())
+        .collect();
+    assert!(ticket_ids.contains(&"a") && ticket_ids.contains(&"b"));
+    assert!(!ticket_ids.contains(&"c"));
+    let session_ids: BTreeSet<&str> = sessions
+        .iter()
+        .filter_map(|row| row["session_id"].as_str())
+        .collect();
+    assert_eq!(session_ids.len(), 2);
+    let chat_calls: Vec<Value> = agent
+        .calls()
+        .into_iter()
+        .filter(|(capability, _)| capability == "chat")
+        .map(|(_, arguments)| arguments)
+        .collect();
+    assert_eq!(chat_calls.len(), 2);
+    for call in &chat_calls {
+        let prompt = call["prompt"].as_str().expect("prompt");
+        assert!(prompt.starts_with("/implement "), "{prompt}");
+        assert!(prompt.contains("tdd") && prompt.contains("code-review"), "{prompt}");
+    }
+    let mut execution_by_ticket = BTreeMap::new();
+    for session in sessions {
+        let ticket_id = session["ticket_id"].as_str().expect("ticket").to_string();
+        let execution_id = session["execution_id"].as_str().expect("exec").to_string();
+        let session_id = session["session_id"].as_str().expect("session").to_string();
+        execution_by_ticket.insert(ticket_id, (execution_id, session_id));
+    }
+    for ticket_id in ["a", "b"] {
+        let (execution_id, _) = execution_by_ticket.get(ticket_id).expect("execution");
+        call_ok(
+            &wb,
+            &host,
+            "wb_dev_ticket_complete",
+            json!({
+                "project_id": "p1",
+                "ticket_id": ticket_id,
+                "execution_id": execution_id,
+                "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"}
+            }),
+        );
+    }
+    for (_, session_id) in execution_by_ticket.values() {
+        agent.set_running(session_id, false);
+    }
+    let second = super::dev::dev_tick_once(&wb, "p1", 4).expect("second tick");
+    assert_eq!(second["dispatched"], json!(["c"]), "{second}");
+    let tickets = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    let status = |id: &str| {
+        tickets["tickets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|ticket| ticket["id"] == json!(id))
+            .and_then(|ticket| ticket["status"].as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(status("a"), "done");
+    assert_eq!(status("b"), "done");
+    assert_eq!(status("c"), "doing");
+    let sessions = second["sessions"].as_array().expect("sessions");
+    let c_session = sessions
+        .iter()
+        .find(|row| row["ticket_id"] == json!("c"))
+        .expect("c session");
+    let c_execution = c_session["execution_id"].as_str().expect("c exec").to_string();
+    let c_session_id = c_session["session_id"].as_str().expect("c session").to_string();
+    assert!(!session_ids.contains(c_session_id.as_str()), "c needs its own new session");
+    call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_complete",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "c",
+            "execution_id": c_execution,
+            "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"}
+        }),
+    );
+    agent.set_running(&c_session_id, false);
+    let third = super::dev::dev_tick_once(&wb, "p1", 4).expect("third tick");
+    assert_eq!(third["done"], json!(true), "{third}");
+    assert_eq!(third["active"], json!(0), "{third}");
+    let session_new_titles: Vec<String> = agent
+        .calls()
+        .into_iter()
+        .filter(|(capability, _)| capability == "session_new")
+        .filter_map(|(_, arguments)| arguments["title"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(session_new_titles.len(), 3, "{session_new_titles:?}");
+    for expected in ["a A 基础", "b B 并行", "c C 下游"] {
+        assert!(
+            session_new_titles.iter().any(|title| title == expected),
+            "missing session title {expected}: {session_new_titles:?}"
+        );
+    }
 }

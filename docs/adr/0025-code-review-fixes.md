@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-26；delivery-workbench-v1 主线两轴 `/code-review` 修复，票 15）。
+Accepted（2026-12-26；delivery-workbench-v1 主线两轴 `/code-review` 修复，票 15）。**部分被 [ADR-0026](0026-workbench-matt-process-and-concurrent-dev.md) 更新**：agent 提问由“每个 question 围栏一个 Decision”改为“一轮全部未答 question 聚合为一个 Decision、一次回写”；确认 `wb_prompt_render` 统一管理 flow/开发提示词；开发流改为 `wb_dev_run` 并发一票一会话。
 
 ## Context
 

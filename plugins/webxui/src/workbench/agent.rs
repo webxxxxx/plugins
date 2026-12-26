@@ -73,6 +73,37 @@ pub(super) fn save_execution(paths: &Paths, id: &str, record: &Value) -> Result<
     atomic_write(&execution_path(paths, id), &bytes)
 }
 
+/// 列出全部执行记录（开发调度按 project/stage 过滤；记录量小，直接扫码）。
+pub(super) fn list_executions(paths: &Paths) -> Vec<Value> {
+    let dir = executions_dir(paths);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        if let Ok(record) = serde_json::from_slice::<Value>(&bytes) {
+            rows.push(record);
+        }
+    }
+    rows.sort_by(|left, right| {
+        let key = |value: &Value| {
+            (
+                value.get("created_at_ms").and_then(Value::as_u64).unwrap_or(0),
+                value.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
+            )
+        };
+        key(left).cmp(&key(right))
+    });
+    rows
+}
+
 fn find_by_session(paths: &Paths, session_id: &str) -> Result<Option<Value>, String> {
     let dir = executions_dir(paths);
     let Ok(entries) = fs::read_dir(&dir) else {
@@ -170,6 +201,22 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         let record = load_execution(paths, &id)?;
         return Ok(json!({ "execution": record, "created": false }));
     }
+    let stage = object.get("stage").and_then(Value::as_str).unwrap_or("");
+    let explicit_title = object
+        .get("purpose")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let title: String = explicit_title
+        .unwrap_or_else(|| match stage {
+            "requirement" => format!("需求拆解 · {}", project.title),
+            "prototype" => format!("原型生成 · {}", project.title),
+            _ => format!("{} {stage}", project.title),
+        })
+        .chars()
+        .take(160)
+        .collect();
     let session_id = match object
         .get("session_id")
         .and_then(Value::as_str)
@@ -189,7 +236,7 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
                 .to_string();
             let created = workbench.agent.call(
                 "session_new",
-                json!({ "project": name, "active": false }),
+                json!({ "project": name, "active": false, "title": title }),
             )?;
             created
                 .get("session_id")
@@ -413,9 +460,9 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
     }))
 }
 
-/// 把 agent 的待答 question 交互映射成 Decision（幂等）：同一 session +
-/// 来源消息索引 + 题号只建一条；解决后的回写由 watch/apply_decision 走
-/// `chat.interaction_responses`。
+/// 把 agent 当前未答的全部 question 交互聚合成 **一个** Decision：
+/// session + 排序后的全部 interaction 引用作为幂等组键。一个 question 围栏对应
+/// 一道题；一轮里的多道题只建一个 Decision，回写时一次提交全部 response。
 pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let paths = workbench.paths();
     let object = arguments
@@ -440,7 +487,8 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
         .unwrap_or_default();
     let stage = record.get("stage").cloned().unwrap_or(Value::Null);
     let ticket_id = record.get("ticket_id").cloned().unwrap_or(Value::Null);
-    let mut results = Vec::new();
+    let mut questions = Vec::new();
+    let mut refs = Vec::new();
     for interaction in interactions {
         let kind = interaction
             .get("kind")
@@ -452,22 +500,58 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        if interaction_id.is_empty() {
+            continue;
+        }
         let source_index = interaction
             .get("sourceMessageIndex")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        if interaction_id.is_empty() {
-            continue;
-        }
-        let existing = find_interaction_decision(
+        let ordinal = interaction
+            .get("ordinal")
+            .and_then(Value::as_u64)
+            .unwrap_or(questions.len() as u64 + 1);
+        let multiple = interaction
+            .get("multiple")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let title = interaction
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("agent 提问")
+            .to_string();
+        let key = format!("{source_index}:{ordinal}:{interaction_id}");
+        questions.push(json!({
+            "key": key,
+            "kind": kind,
+            "interaction_id": interaction_id,
+            "source_message_index": source_index,
+            "ordinal": ordinal,
+            "title": title,
+            "description": interaction.get("description").cloned().unwrap_or(Value::Null),
+            "multiple": multiple,
+            "options": interaction.get("options").cloned().unwrap_or(json!([])),
+        }));
+        refs.push(format!("{kind}:{source_index}:{ordinal}:{interaction_id}"));
+    }
+    let mut decision_id = String::new();
+    let mut action = "decision_needed";
+    if !questions.is_empty() {
+        let group_key = super::store::stable_hash(&format!(
+            "{}|{}",
+            session_id,
+            refs.join("|")
+        ))[..12]
+            .to_string();
+        let existing = find_interaction_group_decision(
             paths,
             &project,
             &session_id,
-            &kind,
-            &interaction_id,
-            source_index,
+            &group_key,
+            questions.as_slice(),
         )?;
-        let (decision_id, action) = match existing {
+        let (id, state) = match existing {
             Some((id, status)) => {
                 let action = if status == "pending" {
                     "decision_pending"
@@ -477,34 +561,66 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
                 (id, action)
             }
             None if apply => {
-                let question = interaction
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.trim().is_empty())
-                    .unwrap_or("agent 提问")
-                    .to_string();
-                let options = interaction
-                    .get("options")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+                let single = questions.len() == 1;
+                let question = if single {
+                    questions[0]["title"]
+                        .as_str()
+                        .unwrap_or("agent 提问")
+                        .to_string()
+                } else {
+                    format!("请一次回答本轮 {} 个问题", questions.len())
+                };
+                let legacy = |key: &str, value: Value| -> Value {
+                    if single {
+                        questions[0].get(key).cloned().unwrap_or(value)
+                    } else {
+                        Value::Null
+                    }
+                };
+                let legacy_key = |key: &str| -> Value {
+                    if single {
+                        questions[0].get(key).cloned().unwrap_or(Value::Null)
+                    } else {
+                        Value::Null
+                    }
+                };
+                let legacy_interaction_id = if single {
+                    Value::String(questions[0]["interaction_id"].as_str().unwrap_or("").to_string())
+                } else {
+                    Value::Null
+                };
+                let options = if single {
+                    questions[0]["options"].clone()
+                } else {
+                    json!([])
+                };
                 let opened = decisions::open(
                     paths,
                     &json!({
                         "project_id": project.id,
                         "question": question,
                         "options": options,
+                        "questions": questions.clone(),
                         "allow_free_text": false,
                         "resolver": {"kind": "human", "auto": false},
                         "source": "agent.question",
                         "session_id": session_id,
                         "stage": stage.clone(),
                         "ticket_id": ticket_id.clone(),
-                        "node": format!("interaction:{kind}:{interaction_id}"),
-                        "interaction_kind": kind,
-                        "interaction_id": interaction_id,
-                        "source_message_index": source_index,
-                        "multiple": interaction.get("multiple").cloned().unwrap_or(Value::Null),
+                        "node": format!("interaction-group:{group_key}"),
+                        "interaction_kind": legacy_key("kind"),
+                        "interaction_id": legacy_interaction_id,
+                        "source_message_index": legacy_key("source_message_index"),
+                        "multiple": legacy("multiple", Value::Null),
+                        "interaction_group_key": group_key,
+                        "interactions": questions.iter().map(|q| json!({
+                            "key": q.get("key"),
+                            "kind": q.get("kind"),
+                            "interaction_id": q.get("interaction_id"),
+                            "source_message_index": q.get("source_message_index"),
+                            "ordinal": q.get("ordinal"),
+                            "multiple": q.get("multiple"),
+                        })).collect::<Vec<_>>(),
                     }),
                 )?;
                 let id = opened["decision"]["id"]
@@ -522,14 +638,22 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
             }
             None => (String::new(), "decision_needed"),
         };
-        results.push(json!({
-            "kind": kind,
-            "interaction_id": interaction_id,
-            "source_message_index": source_index,
-            "decision_id": decision_id,
-            "action": action,
-        }));
+        decision_id = id;
+        action = state;
     }
+    let results: Vec<Value> = questions
+        .iter()
+        .map(|question| {
+            json!({
+                "kind": question.get("kind").cloned().unwrap_or(json!("question")),
+                "interaction_id": question.get("interaction_id").cloned().unwrap_or(Value::Null),
+                "source_message_index": question.get("source_message_index").cloned().unwrap_or(json!(0)),
+                "decision_id": decision_id,
+                "action": action,
+                "group": !decision_id.is_empty(),
+            })
+        })
+        .collect();
     record["updated_at_ms"] = json!(now_ms());
     let execution_id = record["id"].as_str().unwrap_or("").to_string();
     save_execution(paths, &execution_id, &record)?;
@@ -549,27 +673,31 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
     }))
 }
 
-fn find_interaction_decision(
+fn find_interaction_group_decision(
     paths: &Paths,
     project: &Project,
     session_id: &str,
-    kind: &str,
-    interaction_id: &str,
-    source_index: u64,
+    group_key: &str,
+    questions: &[Value],
 ) -> Result<Option<(String, String)>, String> {
     let listed = decisions::list(paths, &json!({ "project_id": project.id }))?;
     let found = listed["decisions"].as_array().and_then(|decisions| {
         decisions.iter().find_map(|decision| {
+            if decision.get("source").and_then(Value::as_str) != Some("agent.question") {
+                return None;
+            }
             let links = decision.get("links")?;
-            let matches = decision.get("source").and_then(Value::as_str) == Some("agent.question")
-                && links.get("session_id").and_then(Value::as_str) == Some(session_id)
-                && links.get("interaction_id").and_then(Value::as_str) == Some(interaction_id)
-                && links.get("source_message_index").and_then(Value::as_u64) == Some(source_index)
-                && links
-                    .get("interaction_kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("question")
-                    == kind;
+            if links.get("session_id").and_then(Value::as_str) != Some(session_id) {
+                return None;
+            }
+            let matches = links.get("interaction_group_key").and_then(Value::as_str)
+                == Some(group_key)
+                || (questions.len() == 1
+                    && links.get("interaction_group_key").is_none_or(Value::is_null)
+                    && links.get("interaction_id").and_then(Value::as_str)
+                        == questions[0].get("interaction_id").and_then(Value::as_str)
+                    && links.get("source_message_index").and_then(Value::as_u64)
+                        == questions[0].get("source_message_index").and_then(Value::as_u64));
             matches.then(|| {
                 (
                     decision.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
@@ -725,38 +853,93 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
                 "already_applied": true,
             }));
         }
-        let kind = links
-            .get("interaction_kind")
-            .and_then(Value::as_str)
-            .unwrap_or("question")
-            .to_string();
-        let interaction_id = links
-            .get("interaction_id")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| format!("Decision {decision_id} 没有关联 interaction_id"))?
-            .to_string();
-        let source_index = links
-            .get("source_message_index")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
         let answer = decision.get("answer").cloned().unwrap_or(json!({}));
-        let selected: Vec<String> = if let Some(values) =
-            answer.get("values").and_then(Value::as_array)
-        {
-            values
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
+        let mut responses: Vec<Value> = Vec::new();
+        if let Some(answers) = answer.get("answers").and_then(Value::as_array) {
+            for item in answers {
+                let kind = item
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("question")
+                    .to_string();
+                let interaction_id = item
+                    .get("interaction_id")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        format!("Decision {decision_id} 的 answers 项缺少 interaction_id")
+                    })?
+                    .to_string();
+                let source_index = item
+                    .get("source_message_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let selected: Vec<String> = item
+                    .get("selected")
+                    .and_then(Value::as_array)
+                    .map(|values| {
+                        values
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if selected.is_empty() {
+                    return Err(format!(
+                        "Decision {decision_id} 的问题 {interaction_id} 没有可回写的选择"
+                    ));
+                }
+                responses.push(json!({
+                    "kind": kind,
+                    "interactionId": interaction_id,
+                    "sourceMessageIndex": source_index,
+                    "selected": selected,
+                }));
+            }
         } else {
-            answer
-                .get("value")
+            // 兼容旧单题 Decision（没有 answer.answers，只有 links 的单题字段）。
+            let kind = links
+                .get("interaction_kind")
                 .and_then(Value::as_str)
-                .map(|value| vec![value.to_string()])
-                .unwrap_or_default()
-        };
-        if selected.is_empty() {
+                .unwrap_or("question")
+                .to_string();
+            let interaction_id = links
+                .get("interaction_id")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| format!("Decision {decision_id} 没有关联 interaction_id"))?
+                .to_string();
+            let source_index = links
+                .get("source_message_index")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let selected: Vec<String> = if let Some(values) =
+                answer.get("values").and_then(Value::as_array)
+            {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            } else {
+                answer
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .map(|value| vec![value.to_string()])
+                    .unwrap_or_default()
+            };
+            if selected.is_empty() {
+                return Err(format!("Decision {decision_id} 没有可回写的交互选择"));
+            }
+            responses.push(json!({
+                "kind": kind,
+                "interactionId": interaction_id,
+                "sourceMessageIndex": source_index,
+                "selected": selected,
+            }));
+        }
+        if responses.is_empty() {
             return Err(format!("Decision {decision_id} 没有可回写的交互选择"));
         }
         let reply = workbench.agent.call(
@@ -764,33 +947,32 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
             json!({
                 "session_id": session_id,
                 "prompt": "",
-                "interaction_responses": [{
-                    "kind": kind,
-                    "interactionId": interaction_id,
-                    "sourceMessageIndex": source_index,
-                    "selected": selected,
-                }],
+                "max_model_steps": 64,
+                "interaction_responses": responses,
             }),
         )?;
         let current = current_revision(&project.workspace);
+        let now = now_ms();
         if let Some(audit) = record
             .get_mut("interaction_audit")
             .and_then(Value::as_array_mut)
         {
-            audit.push(json!({
-                "decision_id": decision_id,
-                "session_id": session_id,
-                "kind": kind,
-                "interaction_id": interaction_id,
-                "source_message_index": source_index,
-                "selected": selected,
-                "applied": true,
-                "source": "decision",
-                "revision": current,
-                "at_ms": now_ms(),
-            }));
+            for response in &responses {
+                audit.push(json!({
+                    "decision_id": decision_id,
+                    "session_id": session_id,
+                    "kind": response.get("kind").cloned().unwrap_or(json!("question")),
+                    "interaction_id": response.get("interactionId").cloned().unwrap_or(Value::Null),
+                    "source_message_index": response.get("sourceMessageIndex").cloned().unwrap_or(json!(0)),
+                    "selected": response.get("selected").cloned().unwrap_or(json!([])),
+                    "applied": true,
+                    "source": "decision",
+                    "revision": current,
+                    "at_ms": now,
+                }));
+            }
         }
-        record["updated_at_ms"] = json!(now_ms());
+        record["updated_at_ms"] = json!(now);
         let id = record["id"].as_str().unwrap_or("").to_string();
         save_execution(paths, &id, &record)?;
         return Ok(json!({

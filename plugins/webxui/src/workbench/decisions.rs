@@ -111,6 +111,90 @@ fn normalize_options(value: Option<&Value>) -> Result<Vec<Value>, String> {
     Ok(options)
 }
 
+/// 组合提问：把 agent 一轮里的多个 question 规格化成 Decision 的 `questions`。
+/// 每个问题必须带选项；key 缺省用 `来源索引:题号:interaction_id`，用于一次回写时对齐。
+fn normalize_questions(value: Option<&Value>) -> Result<Vec<Value>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let items = value
+        .as_array()
+        .ok_or_else(|| "questions 必须是数组".to_string())?;
+    if items.len() > 16 {
+        return Err("questions 最多 16 项".to_string());
+    }
+    let mut questions = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let map = item
+            .as_object()
+            .ok_or_else(|| format!("questions[{index}] 必须是对象"))?;
+        let interaction_id = map
+            .get("interaction_id")
+            .and_then(Value::as_str)
+            .or_else(|| map.get("interactionId").and_then(Value::as_str))
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| format!("questions[{index}] 缺少 interaction_id"))?
+            .to_string();
+        let source_message_index = map
+            .get("source_message_index")
+            .or_else(|| map.get("sourceMessageIndex"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let ordinal = map
+            .get("ordinal")
+            .and_then(Value::as_u64)
+            .unwrap_or(index as u64 + 1);
+        let kind = map
+            .get("kind")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("question")
+            .to_string();
+        let title = map
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("未命名问题")
+            .to_string();
+        let multiple = map
+            .get("multiple")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let options = normalize_options(map.get("options"))?;
+        if options.is_empty() {
+            return Err(format!("questions[{index}] 缺少 options"));
+        }
+        let key = map
+            .get("key")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{source_message_index}:{ordinal}:{interaction_id}"));
+        if questions
+            .iter()
+            .any(|question: &Value| question.get("key").and_then(Value::as_str) == Some(key.as_str()))
+        {
+            return Err(format!("questions 的 key 重复：{key}"));
+        }
+        questions.push(json!({
+            "key": key,
+            "kind": kind,
+            "interaction_id": interaction_id,
+            "source_message_index": source_message_index,
+            "ordinal": ordinal,
+            "title": title,
+            "description": map.get("description").cloned().unwrap_or(Value::Null),
+            "multiple": multiple,
+            "options": options,
+        }));
+    }
+    Ok(questions)
+}
+
 fn normalize_resolver(value: Option<&Value>) -> Result<Value, String> {
     let Some(value) = value else {
         return Ok(json!({ "kind": "human", "auto": false }));
@@ -251,6 +335,7 @@ pub fn open(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "wb_decisions_open 需要非空 question（或 title）".to_string())?
         .to_string();
+    let questions = normalize_questions(object.get("questions"))?;
     let options = normalize_options(object.get("options"))?;
     let allow_free_text = object
         .get("allow_free_text")
@@ -284,6 +369,12 @@ pub fn open(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         "interaction_id": object.get("interaction_id").cloned().unwrap_or(Value::Null),
         "source_message_index": object.get("source_message_index").cloned().unwrap_or(Value::Null),
         "multiple": object.get("multiple").cloned().unwrap_or(Value::Null),
+        // 组合提问的幂等键与全部 interaction 引用；单题时仍同时写旧 interaction_* 字段。
+        "interaction_group_key": object
+            .get("interaction_group_key")
+            .cloned()
+            .unwrap_or(Value::Null),
+        "interactions": object.get("interactions").cloned().unwrap_or(Value::Null),
         "revision": current_revision(&project.workspace),
     });
     let mut decision = json!({
@@ -291,6 +382,7 @@ pub fn open(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         "project_id": project.id,
         "question": question,
         "options": options,
+        "questions": questions,
         "allow_free_text": allow_free_text,
         "ai_recommendation": object.get("ai_recommendation").cloned().unwrap_or(Value::Null),
         "resolver": resolver,
@@ -385,7 +477,223 @@ fn check_pending(decision: &Value, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn question_selected_texts(raw: &Value) -> Result<Vec<String>, String> {
+    let items = match raw {
+        Value::String(text) => vec![Value::String(text.clone())],
+        Value::Array(items) => items.clone(),
+        Value::Object(map) => match option_field(
+            map,
+            &["selected", "values", "option_ids", "optionIds", "value", "option_id", "optionId"],
+        ) {
+            Some(Value::Array(items)) => items.clone(),
+            Some(Value::String(text)) => vec![Value::String(text.clone())],
+            Some(Value::Null) | None => Vec::new(),
+            Some(_) => return Err("题目的选择必须是字符串或字符串数组".to_string()),
+        },
+        _ => return Err("题目的选择必须是字符串、字符串数组或对象".to_string()),
+    };
+    let mut texts = Vec::new();
+    for item in items {
+        let text = item
+            .as_str()
+            .ok_or_else(|| "题目的选项必须是字符串".to_string())?
+            .to_string();
+        texts.push(text);
+    }
+    Ok(texts)
+}
+
+fn parse_question_answer(
+    question: &Value,
+    raw: &Value,
+) -> Result<(Vec<String>, Vec<Value>), String> {
+    let options = question
+        .get("options")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let multiple = question
+        .get("multiple")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let texts = question_selected_texts(raw)?;
+    if texts.is_empty() {
+        return Err(format!(
+            "问题 {} 没有选择任何选项",
+            question.get("title").and_then(Value::as_str).unwrap_or("?")
+        ));
+    }
+    let mut selected = Vec::new();
+    let mut labels = Vec::new();
+    for text in texts {
+        let option = options
+            .iter()
+            .find(|option| {
+                option.get("id").and_then(Value::as_str) == Some(text.as_str())
+                    || option.get("label").and_then(Value::as_str) == Some(text.as_str())
+            })
+            .ok_or_else(|| format!("选项不存在：{text}"))?;
+        let id = option
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if selected.contains(&id) {
+            return Err(format!("重复选项：{id}"));
+        }
+        selected.push(id);
+        labels.push(option.get("label").cloned().unwrap_or(Value::Null));
+    }
+    if !multiple && selected.len() != 1 {
+        return Err(format!(
+            "问题 {} 是单选，必须恰好选择一个选项",
+            question.get("title").and_then(Value::as_str).unwrap_or("?")
+        ));
+    }
+    Ok((selected, labels))
+}
+
+fn find_question_index(questions: &[Value], item: &Value) -> Result<usize, String> {
+    let map = item
+        .as_object()
+        .ok_or_else(|| "answers 的每一项必须是对象".to_string())?;
+    if let Some(key) = map
+        .get("key")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        return questions
+            .iter()
+            .position(|question| question.get("key").and_then(Value::as_str) == Some(key))
+            .ok_or_else(|| format!("问题 key 不存在：{key}"));
+    }
+    let interaction_id = map
+        .get("interaction_id")
+        .or_else(|| map.get("interactionId"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "answers 项需要 key 或 interaction_id".to_string())?;
+    let source = map
+        .get("source_message_index")
+        .or_else(|| map.get("sourceMessageIndex"))
+        .and_then(Value::as_u64);
+    let ordinal = map.get("ordinal").and_then(Value::as_u64);
+    let matches: Vec<usize> = questions
+        .iter()
+        .enumerate()
+        .filter(|(_, question)| {
+            question.get("interaction_id").and_then(Value::as_str) == Some(interaction_id)
+                && source.is_none_or(|value| {
+                    question.get("source_message_index").and_then(Value::as_u64) == Some(value)
+                })
+                && ordinal.is_none_or(|value| {
+                    question.get("ordinal").and_then(Value::as_u64) == Some(value)
+                })
+        })
+        .map(|(index, _)| index)
+        .collect();
+    match matches.as_slice() {
+        [index] => Ok(*index),
+        [] => Err(format!("找不到问题：{interaction_id}")),
+        _ => Err(format!("问题 {interaction_id} 不唯一，请带 key")),
+    }
+}
+
+fn parse_questions_answer(questions: &[Value], raw: &Value) -> Result<Value, String> {
+    let has_answers = raw
+        .as_object()
+        .and_then(|map| map.get("answers"))
+        .is_some_and(Value::is_array);
+    if questions.len() == 1 && !has_answers {
+        let question = &questions[0];
+        let (ids, labels) = parse_question_answer(question, raw)?;
+        let mut answer = json!({
+            "answers": [{
+                "key": question.get("key").cloned().unwrap_or(Value::Null),
+                "kind": question.get("kind").cloned().unwrap_or(json!("question")),
+                "interaction_id": question.get("interaction_id").cloned().unwrap_or(Value::Null),
+                "source_message_index": question.get("source_message_index").cloned().unwrap_or(json!(0)),
+                "ordinal": question.get("ordinal").cloned().unwrap_or(json!(1)),
+                "selected": ids.clone(),
+                "labels": labels.clone(),
+            }],
+            "values": ids,
+            "labels": labels,
+        });
+        if answer["values"].as_array().is_some_and(|items| items.len() == 1) {
+            answer["value"] = answer["values"][0].clone();
+            answer["label"] = answer["labels"][0].clone();
+        }
+        return Ok(answer);
+    }
+    let items = match raw {
+        Value::Object(map) => {
+            if let Some(answers) = map.get("answers").and_then(Value::as_array) {
+                answers.clone()
+            } else if questions.len() == 1 {
+                vec![raw.clone()]
+            } else {
+                return Err("组合提问的 answer 需要 answers 数组".to_string());
+            }
+        }
+        _ if questions.len() == 1 => vec![raw.clone()],
+        _ => return Err("组合提问的 answer 需要 answers 数组".to_string()),
+    };
+    let mut selected: Vec<Option<(Vec<String>, Vec<Value>)>> =
+        vec![None; questions.len()];
+    for item in items {
+        let index = find_question_index(questions, &item)?;
+        if selected[index].is_some() {
+            return Err(format!("问题重复回答：{index}"));
+        }
+        let raw_selected = item
+            .get("selected")
+            .or_else(|| item.get("values"))
+            .or_else(|| item.get("option_ids"))
+            .or_else(|| item.get("optionIds"))
+            .or_else(|| item.get("value"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        selected[index] = Some(parse_question_answer(&questions[index], &raw_selected)?);
+    }
+    if selected.iter().any(Option::is_none) {
+        return Err("组合提问必须一次回答全部问题".to_string());
+    }
+    let mut answers = Vec::new();
+    for (question, choice) in questions.iter().zip(selected.into_iter()) {
+        let (ids, labels) = choice.expect("all questions answered");
+        answers.push(json!({
+            "key": question.get("key").cloned().unwrap_or(Value::Null),
+            "kind": question.get("kind").cloned().unwrap_or(json!("question")),
+            "interaction_id": question.get("interaction_id").cloned().unwrap_or(Value::Null),
+            "source_message_index": question.get("source_message_index").cloned().unwrap_or(json!(0)),
+            "ordinal": question.get("ordinal").cloned().unwrap_or(json!(1)),
+            "selected": ids,
+            "labels": labels,
+        }));
+    }
+    let mut answer = json!({ "answers": answers });
+    if questions.len() == 1 {
+        let first = answer["answers"][0].clone();
+        answer["values"] = first["selected"].clone();
+        answer["labels"] = first["labels"].clone();
+        if first["selected"].as_array().is_some_and(|items| items.len() == 1) {
+            answer["value"] = first["selected"][0].clone();
+            answer["label"] = first["labels"][0].clone();
+        }
+    }
+    Ok(answer)
+}
+
 fn parse_answer(decision: &Value, raw: &Value) -> Result<Value, String> {
+    let questions = decision
+        .get("questions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if !questions.is_empty() {
+        return parse_questions_answer(&questions, raw);
+    }
     let options = decision
         .get("options")
         .and_then(Value::as_array)

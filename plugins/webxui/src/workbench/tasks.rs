@@ -4,11 +4,12 @@
 //! `{accepted:true,task_id}`，页面关闭仍可完成；同项目重复提交按
 //! idempotency key 复用 running/completed 任务；任务记录持久化在插件 data。
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use svcd_plugin::{BackgroundRuntime, Context, TaskCancel, TaskContext, TaskInfo, TaskState};
+use svcd_plugin::{BackgroundRuntime, Context, Peer, TaskCancel, TaskContext, TaskInfo, TaskState};
 
 use super::agent::{AgentHost, NoopAgentHost, PeerAgentHost};
 use super::store::{now_ms, project, require_string};
@@ -19,6 +20,10 @@ pub struct Workbench {
     pub(super) paths: Paths,
     tasks: BackgroundRuntime,
     pub(super) agent: Arc<dyn AgentHost>,
+    /// 后台任务结束时向 flow 发信号用；测试替身为 None。
+    peer: Option<Peer>,
+    /// 随包 `package/prompts/` 目录；构造时探测一次。
+    prompts_dir: Option<PathBuf>,
 }
 
 impl Workbench {
@@ -27,11 +32,20 @@ impl Workbench {
     }
 
     pub fn new(paths: &Paths, context: &Context) -> Self {
+        let prompts_dir = context
+            .plugin_dir()
+            .and_then(|dir| super::prompts::resolve_package_subdir(dir, "prompts"));
         Workbench {
             paths: paths.clone(),
             tasks: BackgroundRuntime::new(context),
             agent: Arc::new(PeerAgentHost::new(context.peer())),
+            peer: Some(context.peer()),
+            prompts_dir,
         }
+    }
+
+    pub(super) fn prompts_dir(&self) -> Option<&Path> {
+        self.prompts_dir.as_deref()
     }
 
     pub fn for_tests(paths: &Paths) -> Self {
@@ -44,7 +58,44 @@ impl Workbench {
             paths: paths.clone(),
             tasks: BackgroundRuntime::with_dir(Some(tasks_dir), svcd_plugin::Cancel::default(), 4),
             agent,
+            peer: None,
+            prompts_dir: Some(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("package")
+                    .join("prompts"),
+            ),
         }
+    }
+
+    /// 向 flow run 投递信号（开发后台调度结束时唤醒 dev_wait）。测试替身没有 peer 时为空操作。
+    pub(super) fn signal_run(
+        &self,
+        run_id: &str,
+        signal: &str,
+        key: &str,
+        payload: Value,
+    ) -> Result<Value, String> {
+        let Some(peer) = self.peer.as_ref() else {
+            return Ok(json!({ "ok": false, "skipped": "test-host" }));
+        };
+        let raw = peer
+            .call(
+                "svcd",
+                "flow_run_signal",
+                json!({
+                    "id": run_id,
+                    "name": signal,
+                    "key": key,
+                    "payload": payload,
+                }),
+            )
+            .map_err(|error| format!("投递 flow 信号失败：{error}"))?;
+        Ok(match raw {
+            Value::String(text) => {
+                serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))
+            }
+            other => other,
+        })
     }
 
     pub(crate) fn spawn_task<F>(

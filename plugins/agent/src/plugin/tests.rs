@@ -327,6 +327,25 @@
     }
 
     #[test]
+    fn workbench_workflow_skills_are_model_invocable() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("package/payload/skills/matt-pocock-skills");
+        let catalog = agent_core::SkillCatalog::load_from_dir(&root).expect("load matt skills");
+        let visible: Vec<String> = catalog
+            .model_visible()
+            .into_iter()
+            .map(|skill| skill.name)
+            .collect();
+        for name in ["wayfinder", "grill-with-docs", "to-spec", "to-tickets"] {
+            assert!(visible.iter().any(|skill| skill == name), "missing {name}: {visible:?}");
+        }
+        assert!(
+            !visible.iter().any(|skill| skill == "implement"),
+            "implement stays slash-command-only; dev sessions load it explicitly"
+        );
+    }
+
+    #[test]
     fn enabling_extension_updates_active_session_prompt() {
         let temp = tempfile::tempdir().expect("tempdir");
         std::fs::write(
