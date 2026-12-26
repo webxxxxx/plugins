@@ -1512,6 +1512,11 @@ $("wb-project-tabs")?.addEventListener("click", (event) => {
   if (!button) return;
   setActiveTab(button.dataset.wbTab);
 });
+$("wb-prototype-submit")?.addEventListener("click", () =>
+  run(async () => {
+    await submitPrototype();
+  }),
+);
 $("wb-prototype-page-new").addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
