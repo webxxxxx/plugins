@@ -552,6 +552,17 @@ function openPrototypeInWebxuiEditor(page) {
 function renderPrototypePageList() {
   renderPrototypePages(state.prototypePages, {
     onOpenEditor: openPrototypeInWebxuiEditor,
+    onSubmit(page) {
+      run(async () => {
+        const bound = await call("wb_bind_workspace", { project_id: state.selected });
+        await call("wb_prototype_submit", {
+          project_id: state.selected,
+          content: bound.content,
+        });
+        await loadSelected();
+        $("wb-prototype-pages-meta").textContent = "原型已提交，等待 G2 确认";
+      });
+    },
     onConfirm(page) {
       run(async () => {
         await call("wb_prototype_page_confirm", {

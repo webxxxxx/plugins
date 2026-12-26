@@ -40,6 +40,12 @@ export function renderPrototypePages(pages, handlers) {
       if (!page.confirmed) {
         bar.append(
           iconButton({
+            icon: "submit",
+            label: `提交原型 ${page.title || page.name}`,
+            title: "提交原型到 flow",
+            onClick: () => handlers.onSubmit(page),
+          }),
+          iconButton({
             icon: "check",
             label: `确认页面 ${page.title || page.name}`,
             title: "确认页面",
