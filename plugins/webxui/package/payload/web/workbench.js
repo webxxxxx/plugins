@@ -367,7 +367,7 @@ function renderRequirementAttachmentList(requirement) {
   renderAttachmentButtons($("wb-requirement-attachments"), attachments);
   const meta = $("wb-requirement-attachments-meta");
   if (meta) {
-    meta.textContent = attachments.length ? `${attachments.length} 个附件` : "支持图片与文件";
+    meta.textContent = attachments.length ? `${attachments.length} 个附件` : "支持图片与文件，可粘贴截图";
   }
 }
 
@@ -424,7 +424,7 @@ function renderPendingFiles(kind) {
   const meta = $(`${prefix}-files-meta`);
   if (!list || !meta) return;
   list.hidden = files.length === 0;
-  meta.textContent = files.length ? `${files.length} 个文件待上传` : "支持图片或文件，可多选";
+  meta.textContent = files.length ? `${files.length} 个文件待上传` : "支持图片或文件，可多选，可粘贴截图";
   list.replaceChildren(
     ...files.map((file, index) => {
       const item = document.createElement("li");
@@ -1225,6 +1225,72 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("wb-todo-drawer")?.hidden) {
     $("wb-todo-drawer").hidden = true;
     $("wb-todo-toggle")?.setAttribute("aria-expanded", "false");
+  }
+});
+
+function pastedFiles(event) {
+  const clipboard = event.clipboardData;
+  if (!clipboard) return [];
+  const files = [];
+  for (const item of clipboard.items ?? []) {
+    if (item.kind !== "file") continue;
+    const raw = item.getAsFile();
+    if (!raw) continue;
+    if (raw.name) {
+      files.push(raw);
+      continue;
+    }
+    const extensions = {
+      "image/png": ".png",
+      "image/jpeg": ".jpg",
+      "image/webp": ".webp",
+      "image/gif": ".gif",
+    };
+    const extension = extensions[raw.type] || ".png";
+    files.push(
+      new File([raw], `screenshot-${Date.now()}${extension}`, {
+        type: raw.type || "image/png",
+      }),
+    );
+  }
+  if (files.length === 0 && clipboard.files?.length) {
+    files.push(...clipboard.files);
+  }
+  return files;
+}
+
+document.addEventListener("paste", (event) => {
+  const files = pastedFiles(event);
+  if (files.length === 0) return;
+  const requirementEditor = $("wb-requirement-editor");
+  if (requirementEditor?.hasAttribute("open")) {
+    event.preventDefault();
+    addPendingFiles("requirement", files);
+    return;
+  }
+  const workItemEditor = $("wb-work-item-editor");
+  if (workItemEditor?.hasAttribute("open")) {
+    event.preventDefault();
+    addPendingFiles("workItem", files);
+    return;
+  }
+  if ($("wb-attachment-preview") && !$("wb-attachment-preview").hidden) return;
+  if (state.detail?.type === "requirement") {
+    const requirement = selectedRequirement();
+    if (!requirement) return;
+    event.preventDefault();
+    run(async () => {
+      await uploadRequirementFiles(files);
+    });
+    return;
+  }
+  if (state.detail?.type === "ticket") {
+    const item = state.tickets.find((row) => String(row.id) === String(state.detail.id));
+    if (!item) return;
+    event.preventDefault();
+    run(async () => {
+      await uploadWorkItemFiles(item, files);
+    });
   }
 });
 setActiveTab(activeTab);
