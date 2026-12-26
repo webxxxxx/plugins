@@ -353,6 +353,20 @@ pub fn artifact_attach(paths: &Paths, arguments: &Value) -> Result<Value, String
     }))
 }
 
+/// 读取工件 content 的文本：兼容旧纯文本与 `{text, attachments}` 对象。
+pub fn artifact_text(project: &Project, kind: &str) -> Option<String> {
+    let bytes = fs::read(artifact_path(project, kind)).ok()?;
+    let artifact = serde_json::from_slice::<Value>(&bytes).ok()?;
+    match artifact.get("content")? {
+        Value::String(text) => Some(text.clone()),
+        Value::Object(object) => object
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        _ => None,
+    }
+}
+
 /// 读取工件 content.attachments 里的附件清单；供需求阶段把它传给 agent.chat。
 pub fn artifact_attachments(project: &Project, kind: &str) -> Vec<Value> {
     let path = artifact_path(project, kind);

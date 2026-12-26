@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use svcd_plugin::Peer;
 
 use super::agent_rules::{classify_approval, short_text};
+use super::artifacts;
 use super::decisions;
 use super::store::{
     atomic_write, current_revision, now_ms, project, require_complex, require_string, Project,
@@ -171,6 +172,26 @@ fn emit_event(kind: &str, project_id: &str, payload: Value) {
     );
 }
 
+fn title_excerpt(text: &str, max_chars: usize) -> Option<String> {
+    let line = text
+        .lines()
+        .map(|line| {
+            line.trim()
+                .trim_start_matches(|ch| matches!(ch, '#' | '-' | '*' | ' '))
+                .trim()
+        })
+        .find(|line| !line.is_empty())?;
+    let collapsed = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let mut title: String = collapsed.chars().take(max_chars).collect();
+    if collapsed.chars().count() > max_chars {
+        title.push('…');
+    }
+    Some(title)
+}
+
 pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let paths = workbench.paths();
     let object = arguments
@@ -210,10 +231,14 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
+    // 需求/原型标题取 requirement 正文摘要，而不是写死项目名；重跑时内容变了标题也会变。
+    let content_topic = artifacts::artifact_text(&project, "requirement")
+        .and_then(|text| title_excerpt(&text, 24))
+        .unwrap_or_else(|| project.title.clone());
     let title: String = explicit_title
         .unwrap_or_else(|| match stage {
-            "requirement" => format!("需求拆解 · {}", project.title),
-            "prototype" => format!("原型生成 · {}", project.title),
+            "requirement" => format!("需求拆解 · {content_topic}"),
+            "prototype" => format!("原型生成 · {content_topic}"),
             _ => format!("{} {stage}", project.title),
         })
         .chars()
@@ -226,6 +251,23 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
     {
         Some(session_id) => session_id.to_string(),
         None => {
+            // 重启需求/原型流程时旧会话保留为历史并自动归档，不删除；默认会话列表里
+            // 不会再把旧 run 和新 run 显示成两个同名会话。
+            if matches!(stage, "requirement" | "prototype") {
+                for old in list_executions(paths) {
+                    let same = old.get("project_id").and_then(Value::as_str)
+                        == Some(project.id.as_str())
+                        && old.get("stage").and_then(Value::as_str) == Some(stage);
+                    if same {
+                        if let Some(old_session) = old.get("session_id").and_then(Value::as_str) {
+                            let _ = workbench.agent.call(
+                                "session_archive",
+                                json!({ "session_id": old_session }),
+                            );
+                        }
+                    }
+                }
+            }
             let opened = workbench.agent.call(
                 "project_open",
                 json!({ "path": project.workspace.to_string_lossy() }),

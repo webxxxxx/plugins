@@ -1155,6 +1155,64 @@ fn agent_execution_open_creates_background_session_and_is_idempotent() {
 }
 
 #[test]
+fn execution_open_titles_from_requirement_and_archives_previous_stage_session() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let _ = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({
+            "project_id": "p1",
+            "kind": "requirement",
+            "content": "开发一个类似的todo系统",
+        }),
+    );
+    let first = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "requirement",
+            "idempotency_key": "run-1-requirement",
+        }),
+    );
+    let first_session = first["execution"]["session_id"]
+        .as_str()
+        .expect("first session")
+        .to_string();
+    let calls = agent.calls();
+    assert!(calls.iter().any(|(capability, args)| {
+        capability == "session_new"
+            && args["title"] == json!("需求拆解 · 开发一个类似的todo系统")
+    }));
+
+    let second = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "requirement",
+            "idempotency_key": "run-2-requirement",
+        }),
+    );
+    let second_session = second["execution"]["session_id"]
+        .as_str()
+        .expect("second session")
+        .to_string();
+    assert_ne!(first_session, second_session);
+    let calls = agent.calls();
+    assert!(calls.iter().any(|(capability, args)| {
+        capability == "session_archive" && args["session_id"] == json!(first_session)
+    }));
+}
+
+#[test]
 fn agent_approval_rules_auto_approve_safe_and_bridge_risky_to_decisions() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());

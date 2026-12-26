@@ -237,3 +237,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - **审批重复**（webxui 0.3.101）：`execution_watch` 原来先跑 `approval_check`/`interaction_check`，再回写已解决 Decision；人工刚批准、agent 尚未收到 `approve` 时，下一轮会为同一 `tool_call_id` 再开一张 pending Decision。修复：先把 resolved Decision 回写 agent，再做 pending 检查；`find_approval_decision` 对同一 `session_id + tool_call_id` 的 `pending/resolved` Decision 复用原记录（`cancelled` 除外），不再新建重复审批。已决定的历史卡仍保留为审计记录。
 - **宿主工具被拒**（agent 0.41.132）：`host_tools` 默认是开的，`D:\a\test` 也在 agent 项目登记里；但 core 在构建时把 `known_projects` 固化进宿主工具目录，`project_open` 新登记外部项目后没有重建 core，导致 `ensure_workspace` 判定“宿主工具未在当前项目启用”。修复：`project_open`/`project_create`/`project_rename`/`project_migrate`/`project_delete` 成功后，若项目登记变化则重建 core（新会话使用新 core）。
 - 验证：webxui 0.3.101 + agent 0.41.132 部署；webxui `cargo test` 179 项（workbench 34）、agent `cargo test` 169 项通过；真实宿主用 `agent.project_open` 新建外部项目后直接创建会话调用 `webxui.wb_project_list` 成功，不再出现“宿主工具未在当前项目启用”；test 项目重新启动需求 flow 后已能正常调用 webxui/deck 宿主工具，旧的重复/过期 Decision 已取消，当前新的 `deck.init_tracker` 写审批留给用户处理。
+
+## 25. 图片预览、会话标题与旧会话归档（2026-12-26）
+
+- 图片预览 480KB 不是产品策略：插件单帧 JSON 硬上限是 1 MiB（SDK `MAX_FRAME_BYTES`），原图要 base64（约 4/3）+ JSON 字段，所以旧 `file_preview` 只能直接回传约 480KB 以内的原图。agent 0.41.133 改为：大图先按最长边 1600 逐级缩小并编码 JPEG，保证预览响应不超过单帧；原始文件不改。agent UI 不再把任何预览失败都显示成“图片文件已被清理”，而是显示真实失败原因。
+- 旧会话重启不删除：workbench 新的 requirement/prototype 执行会先调用 `agent.session_archive` 归档同项目同阶段旧会话，旧会话保留在归档中（agent UI 默认隐藏，可切换显示），不会删除。
+- 会话标题按内容生成：requirement/prototype 会话标题不再写死 `需求拆解 · 项目名`，而是取 requirement 正文首行摘要（最多 24 字）加阶段前缀，例如 `需求拆解 · 开发一个类似的todo系统`；开发票据仍使用票据标题。
+- 验证：agent 0.41.133、webxui 0.3.102 部署；agent `cargo test` 169 项、webxui `cargo test` 180 项（workbench 35）通过；真实宿主对 746145 字节的需求截图 `file_preview` 成功返回 JPEG 缩略图（JSON 响应约 155KB）；test 项目旧需求会话已归档、新会话标题为 `需求拆解 · 开发一个类似的todo系统`，默认只显示一个会话。
