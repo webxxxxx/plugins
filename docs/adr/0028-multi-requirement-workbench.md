@@ -4,6 +4,8 @@
 
 Accepted（2026-12-27；设计经 grill-with-docs 确认，已按票 01–11 实现，webxui 0.3.118；部分取代 [ADR-0027](0027-workbench-deck-tracker-single-source.md) 中“effort 固定为项目 slug”的部分）。
 
+> 2026-12-27 更新：宿主 flow 校验禁止图内回边，原“完成核对 → dev_run”回边与 complete_* 节点已从随包 flow 移除，`dev_check` 后直接进入 `gate3_rule`；完成核对能力与 API 仍在，但流程编排不再使用。相关事件化与 flow 轮询收敛见 #127。
+
 ## Context
 
 当前工作台把 requirement 当成项目唯一的 artifact，保存需求即自动启动一条项目级 flow；G2 之后 spec-review 拆实施票；原型页没有逐页确认状态；开发 tab 没有手动新增票；发布只有记录没有手动入口。
