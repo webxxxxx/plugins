@@ -26,7 +26,7 @@ pub(super) fn state_payload(
 }
 
 /// 只在有宿主桥时异步发布状态事件；无桥的测试/独立模式保持静默。
-pub(super) fn publish_if(
+pub(super) fn publish_state_if(
     enabled: bool,
     host_client: &Arc<SvcdPluginClient>,
     session_id: SessionId,

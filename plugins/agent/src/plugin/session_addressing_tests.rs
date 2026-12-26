@@ -100,6 +100,23 @@ fn make_plugin_with_host_events(
     auto_approve: bool,
     host_events: bool,
 ) -> (AgentPlugin, Arc<StdMutex<Vec<Value>>>) {
+    make_plugin_with_options(temp, base_url, auto_approve, host_events, false)
+}
+
+fn make_plugin_with_failing_publish(
+    temp: &Path,
+    base_url: String,
+) -> (AgentPlugin, Arc<StdMutex<Vec<Value>>>) {
+    make_plugin_with_options(temp, base_url, true, true, true)
+}
+
+fn make_plugin_with_options(
+    temp: &Path,
+    base_url: String,
+    auto_approve: bool,
+    host_events: bool,
+    fail_events_publish: bool,
+) -> (AgentPlugin, Arc<StdMutex<Vec<Value>>>) {
     let calls = Arc::new(StdMutex::new(Vec::new()));
     let recorded = Arc::clone(&calls);
     let client = Arc::new(SvcdPluginClient::new().with_host_caller(
@@ -112,6 +129,11 @@ fn make_plugin_with_host_events(
                     "capability": capability,
                     "arguments": arguments,
                 }));
+            if fail_events_publish && capability == "events_publish" {
+                return Err(agent_core::PluginError::Failed(
+                    "host event publish failed".to_string(),
+                ));
+            }
             match capability {
                 "flow_run_signal" => Ok(json!({"ok": true})),
                 "services" => Ok(json!({"services": []})),
@@ -361,6 +383,35 @@ fn session_state_events_are_not_published_without_host_bridge() {
             .all(|call| call["capability"] != "events_publish"),
         "plugin without host bridge must stay silent"
     );
+}
+
+#[test]
+fn session_state_event_publish_failure_does_not_break_turn() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        write_response(stream, "200 OK", &text_sse("reply"));
+    });
+    let (mut plugin, host_calls) = make_plugin_with_failing_publish(temp.path(), base_url);
+    let created = call_json(&mut plugin, "session_new", &json!({}));
+    let session_id = created["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    call_json(
+        &mut plugin,
+        "chat",
+        &json!({"session_id": session_id, "prompt": "hi"}),
+    );
+    wait_until("turn done despite publish failure", || {
+        let state = call_json(&mut plugin, "state", &json!({"session_id": session_id}));
+        state["running"] == json!(false)
+            && state["messages"].as_array().is_some_and(|rows| rows.len() >= 2)
+    });
+    assert!(host_calls
+        .lock()
+        .expect("calls")
+        .iter()
+        .any(|call| call["capability"] == "events_publish"));
 }
 
 #[test]

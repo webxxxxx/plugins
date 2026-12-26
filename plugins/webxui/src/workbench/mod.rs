@@ -205,6 +205,7 @@ fn resolve_decision(
     if decision.get("status").and_then(Value::as_str) != Some("resolved") {
         return Ok(resolved);
     }
+    workbench.notify_wake();
     maybe_confirm_prototype(paths, &decision);
     if let Some(flow_submit) = sync_flow_decision(host, &decision) {
         resolved["flow_submit"] = flow_submit;
@@ -212,7 +213,6 @@ fn resolve_decision(
     if let Some(action) = handle_failure_decision(workbench, host, paths, &decision)? {
         resolved["failure_action"] = action;
     }
-    workbench.notify_wake();
     Ok(resolved)
 }
 

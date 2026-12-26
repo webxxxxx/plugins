@@ -82,7 +82,7 @@ pub(super) fn handle_event(workbench: &Workbench, topic: &str, mut payload: Valu
         "agent.question.requested" | "agent.question.resolved" => {
             agent::question_event(workbench, &payload)
         }
-        SESSION_STATE_CHANGED => Ok(json!({ "woke": true })),
+        SESSION_STATE_CHANGED => Ok(Value::Null),
         _ => return,
     };
     if let Err(error) = result {

@@ -2211,7 +2211,7 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                     break;
                 }
                 match wb.wait_for_wake(&mut wake_seen, &context.cancel, fallback) {
-                    WakeResult::Event | WakeResult::Timeout => {}
+                    WakeResult::Woken | WakeResult::Timeout => {}
                     WakeResult::Cancelled => {
                         return Ok(json!({
                             "execution_id": execution_for_task,

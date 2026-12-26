@@ -10,7 +10,7 @@ const CANCEL_CHECK_INTERVAL_MS: u64 = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum WakeResult {
-    Event,
+    Woken,
     Timeout,
     Cancelled,
 }
@@ -63,8 +63,8 @@ impl WorkbenchWake {
                 return WakeResult::Timeout;
             }
             let slice = remaining.min(Duration::from_millis(CANCEL_CHECK_INTERVAL_MS));
-            if self.wait_slice(seen, slice) == WakeResult::Event {
-                return WakeResult::Event;
+            if self.wait_slice(seen, slice) == WakeResult::Woken {
+                return WakeResult::Woken;
             }
         }
     }
@@ -77,7 +77,7 @@ impl WorkbenchWake {
             .unwrap_or_else(|error| error.into_inner());
         if *guard != *seen {
             *seen = *guard;
-            return WakeResult::Event;
+            return WakeResult::Woken;
         }
         let (guard, _) = self
             .inner
@@ -86,7 +86,7 @@ impl WorkbenchWake {
             .unwrap_or_else(|error| error.into_inner());
         if *guard != *seen {
             *seen = *guard;
-            return WakeResult::Event;
+            return WakeResult::Woken;
         }
         WakeResult::Timeout
     }
@@ -107,7 +107,7 @@ mod tests {
         });
         assert_eq!(
             wake.wait_slice(&mut seen, Duration::from_secs(5)),
-            WakeResult::Event
+            WakeResult::Woken
         );
         thread.join().expect("notifier");
         assert_eq!(wake.wait_slice(&mut seen, Duration::from_millis(10)), WakeResult::Timeout);
@@ -121,7 +121,7 @@ mod tests {
         assert!(wake.generation() > seen);
         assert_eq!(
             wake.wait_slice(&mut seen, Duration::from_secs(5)),
-            WakeResult::Event
+            WakeResult::Woken
         );
         assert_eq!(seen, wake.generation());
     }

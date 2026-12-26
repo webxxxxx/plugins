@@ -247,6 +247,7 @@ pub fn ticket_complete(workbench: &Workbench, arguments: &Value) -> Result<Value
         &project.workspace,
         &format!("chore: complete ticket {ticket_id}"),
     )?;
+    workbench.notify_wake();
     let mut execution_updated = Value::Null;
     if let Some(execution_id) = object
         .get("execution_id")
@@ -262,7 +263,6 @@ pub fn ticket_complete(workbench: &Workbench, arguments: &Value) -> Result<Value
         execution_updated = record;
     }
     let progress = super::progress::progress_get(workbench, &json!({ "project_id": project.id }))?;
-    workbench.notify_wake();
     Ok(json!({
         "project_id": project.id,
         "ticket": ticket_id,
@@ -303,6 +303,7 @@ pub fn ticket_fail(workbench: &Workbench, arguments: &Value) -> Result<Value, St
         &project.workspace,
         &format!("chore: fail ticket {ticket_id}"),
     )?;
+    workbench.notify_wake();
     let execution_id = object
         .get("execution_id")
         .and_then(Value::as_str)
@@ -338,7 +339,6 @@ pub fn ticket_fail(workbench: &Workbench, arguments: &Value) -> Result<Value, St
             "question_reason": reason
         }),
     )?;
-    workbench.notify_wake();
     Ok(json!({
         "project_id": project.id,
         "ticket": ticket_id,
@@ -1062,7 +1062,7 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
                     break;
                 }
                 match wb.wait_for_wake(&mut wake_seen, &context.cancel, fallback) {
-                    WakeResult::Event | WakeResult::Timeout => {}
+                    WakeResult::Woken | WakeResult::Timeout => {}
                     WakeResult::Cancelled => {
                         result = Ok(json!({
                             "done": false,
