@@ -48,7 +48,7 @@ function field(label, value) {
   return row;
 }
 
-function attachmentList(attachments, handlers) {
+function attachmentList(attachments, handlers, item) {
   const list = document.createElement("ul");
   list.className = "wb-attachments";
   const rows = Array.isArray(attachments) ? attachments : [];
@@ -61,6 +61,7 @@ function attachmentList(attachments, handlers) {
   renderAttachmentList(list, rows, {
     onOpen: (attachment) => handlers.ViewAttachment(attachment),
     blobIdFor: (attachment) => handlers.AttachmentBlobId(attachment),
+    onRemove: (attachment, index) => handlers.RemoveAttachment(item, attachment, index),
   });
   return list;
 }
@@ -83,11 +84,11 @@ export function renderTicketDetail(item, handlers) {
   meta.append(
     field("来源需求", item.requirement_title || item.requirement_id || "未归属"),
     field("effort", item.effort || "—"),
-    field("说明", item.description || "（无说明）"),
+    field("说明", item.description || item.body || "（无说明）"),
   );
   root.append(title, statusLine, meta);
   const attachments = section("附件");
-  attachments.append(attachmentList(item.attachments, handlers));
+  attachments.append(attachmentList(item.attachments, handlers, item));
   const input = document.createElement("input");
   input.type = "file";
   input.multiple = true;

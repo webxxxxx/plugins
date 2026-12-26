@@ -483,6 +483,48 @@ pub fn work_item_create(workbench: &Workbench, arguments: &Value) -> Result<Valu
     }))
 }
 
+/// 读取单张票据详情：列表快照只带摘要，正文/评论等完整内容按需从 deck 取。
+pub fn work_item_get(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let ticket_id = require_string(object, "ticket_id")?.to_string();
+    let effort = super::requirements::scope_effort(&project, object)?;
+    let tickets = tracker::ticket_rows_for_effort(workbench, &project, &effort)?;
+    let mut ticket = ticket_of(&tickets, &ticket_id)
+        .cloned()
+        .ok_or_else(|| format!("deck tracker 里找不到票据：{ticket_id}"))?;
+    let detail = tracker::ticket_detail_for_effort(workbench, &project, &effort, &ticket_id)?;
+    if let Some(body) = detail.get("body").and_then(Value::as_str) {
+        ticket["description"] = json!(body);
+        ticket["body"] = json!(body);
+    }
+    if let Some(row) = super::requirements::load_rows(&project)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|row| row.get("effort").and_then(Value::as_str) == Some(effort.as_str()))
+    {
+        if let Some(id) = row.get("id").and_then(Value::as_str) {
+            ticket["requirement_id"] = json!(id);
+            ticket["requirement_title"] = row
+                .get("title")
+                .cloned()
+                .unwrap_or_else(|| json!(id));
+        }
+    }
+    ticket["attachments"] =
+        json!(super::attachments::issue_attachments(&project, &effort, &ticket_id));
+    Ok(json!({
+        "project_id": project.id,
+        "ticket": ticket,
+        "revision": current_revision(&project.workspace),
+        "tracker": "deck",
+    }))
+}
+
 /// 手动“实施”单张票：启动该票的单个 agent 会话；已认领/未解锁的票拒绝重复启动。
 pub fn work_item_implement(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let paths = workbench.paths();

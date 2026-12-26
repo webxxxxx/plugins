@@ -77,7 +77,12 @@ pub fn call(
         "wb_requirement_route" => requirements::route(paths, arguments),
         "wb_requirements_deck_detail" => requirements::deck_detail(workbench, arguments),
         "wb_requirements_attach" => requirements::attach(paths, arguments),
+        "wb_requirements_attachment_remove" => requirements::remove_attachment(paths, arguments),
         "wb_work_item_attach" => attachments::work_item_attach(workbench, arguments),
+        "wb_work_item_attachment_remove" => {
+            attachments::work_item_remove_attachment(workbench, arguments)
+        }
+        "wb_work_item_get" => dev::work_item_get(workbench, arguments),
         "wb_completion_check" => requirements::completion_check(workbench, arguments),
         "wb_revision_get" => store::revision_get(paths, arguments),
         "wb_revision_check" => store::revision_check(paths, arguments),
@@ -644,7 +649,10 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_requirement_route",
     "wb_requirements_deck_detail",
     "wb_requirements_attach",
+    "wb_requirements_attachment_remove",
     "wb_work_item_attach",
+    "wb_work_item_attachment_remove",
+    "wb_work_item_get",
     "wb_completion_check",
     "wb_revision_get",
     "wb_revision_check",

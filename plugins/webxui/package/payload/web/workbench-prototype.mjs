@@ -1,7 +1,7 @@
 // 原型页面 CRUD 的 DOM 渲染：页面列表（含 G2 确认状态）与页面编辑表单。
 
 import { iconButton } from "./workbench-icons.mjs";
-import { closeModal, openModal } from "./workbench-dialogs.mjs";
+import { closeDialog, openDialog } from "./dialogs.mjs";
 
 function byId(id) {
   return document.getElementById(id);
@@ -83,7 +83,7 @@ export function renderPrototypePages(pages, handlers) {
 
 export function renderPrototypePageEditor(page, isNew) {
   const editor = byId("wb-prototype-page-editor");
-  openModal(editor);
+  openDialog(editor);
   byId("wb-prototype-page-editor-title").textContent = isNew ? "新增页面" : `编辑页面 ${page?.name || ""}`;
   byId("wb-prototype-page-name").value = page?.name || "";
   byId("wb-prototype-page-title-input").value = page?.title || "";
@@ -99,7 +99,7 @@ export function renderPrototypePageEditor(page, isNew) {
 }
 
 export function hidePrototypePageEditor() {
-  closeModal(byId("wb-prototype-page-editor"));
+  closeDialog(byId("wb-prototype-page-editor"));
   byId("wb-prototype-page-editor-meta").textContent = "";
 }
 

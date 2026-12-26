@@ -1,7 +1,7 @@
 // 开发 tab 的工作项渲染：实施票与 bug 聚合列表、类型筛选、实施按钮与新增表单。
 
 import { iconButton } from "./workbench-icons.mjs";
-import { closeModal, openModal } from "./workbench-dialogs.mjs";
+import { closeDialog, openDialog } from "./dialogs.mjs";
 
 const STATUS_LABELS = {
   todo: "待实施",
@@ -94,7 +94,7 @@ export function renderWorkItems(items, filter, handlers) {
 
 export function renderWorkItemForm(requirements) {
   const editor = byId("wb-work-item-editor");
-  openModal(editor);
+  openDialog(editor);
   const select = byId("wb-work-item-requirement");
   const options = [
     { value: "", label: "不关联需求（未归属开发）" },
@@ -121,7 +121,7 @@ export function renderWorkItemForm(requirements) {
 }
 
 export function hideWorkItemForm() {
-  closeModal(byId("wb-work-item-editor"));
+  closeDialog(byId("wb-work-item-editor"));
 }
 
 export function readWorkItemForm() {

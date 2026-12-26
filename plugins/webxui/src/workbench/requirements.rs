@@ -43,9 +43,13 @@ fn load_store(project: &Project) -> Result<Value, String> {
     }
 }
 
-fn save_store(project: &Project, store: &Value, message: &str) -> Result<Value, String> {
+fn write_store(project: &Project, store: &Value) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(store).map_err(|error| error.to_string())?;
-    atomic_write(&store_path(project), &bytes)?;
+    atomic_write(&store_path(project), &bytes)
+}
+
+fn save_store(project: &Project, store: &Value, message: &str) -> Result<Value, String> {
+    write_store(project, store)?;
     commit(&project.workspace, message)
 }
 
@@ -972,6 +976,50 @@ pub fn attach(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         "requirement_id": id,
         "attachment": attachment,
         "attachments": rows,
+        "revision": current_revision(&project.workspace),
+    }))
+}
+
+/// 删除需求附件：只移除需求记录里的引用；文件仍被其他需求/工件引用时保留。
+pub fn remove_attachment(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let id = require_string(object, "requirement_id")?.to_string();
+    let mut store = load_store(&project)?;
+    let array = store
+        .get_mut("requirements")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| "需求存储损坏".to_string())?;
+    let row = array
+        .iter_mut()
+        .find(|row| row.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        .ok_or_else(|| format!("需求不存在：{id}"))?;
+    let attachments = row
+        .get("attachments")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let index = super::attachments::attachment_index(&attachments, arguments)?;
+    let mut remaining = attachments;
+    let removed = remaining.remove(index);
+    row["attachments"] = json!(remaining);
+    row["updated_at_ms"] = json!(now_ms());
+    write_store(&project, &store)?;
+    if let Some(path) = removed.get("path").and_then(Value::as_str) {
+        super::attachments::remove_unreferenced_file(&project, path);
+    }
+    commit(
+        &project.workspace,
+        &format!("chore: remove attachment from requirement {id}"),
+    )?;
+    Ok(json!({
+        "project_id": project.id,
+        "requirement_id": id,
+        "removed": removed,
+        "attachments": remaining,
         "revision": current_revision(&project.workspace),
     }))
 }

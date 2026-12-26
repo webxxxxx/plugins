@@ -190,6 +190,8 @@ textarea { resize: vertical; }
 .wb-attachment-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-attachment-state { color: var(--wx-color-muted); font-size: var(--wx-font-size-xs); }
 .wb-attachment .wb-btn { padding: var(--wx-space-1) var(--wx-space-2); font-size: var(--wx-font-size-xs); }
+.wb-attachment.is-image { position: relative; }
+.wb-attachment-remove:hover { border-color: var(--wx-color-danger); color: var(--wx-color-danger-text); }
 .wb-options { display: grid; gap: var(--wx-space-2); margin: var(--wx-space-3) 0; }
 .wb-options label { display: flex; align-items: center; gap: var(--wx-space-3); margin: 0; }
 .wb-actions { display: flex; gap: var(--wx-space-2); flex-wrap: wrap; margin-top: var(--wx-space-3); }
@@ -238,8 +240,6 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-blocker-list { display: grid; gap: var(--wx-space-1); margin-top: var(--wx-space-2); }
 .wb-deck-doc { margin: var(--wx-space-3) 0; }
 .wb-deck-doc-body {
-  max-height: 240px;
-  overflow: auto;
   margin: 0;
   padding: var(--wx-space-3);
   background: var(--wx-color-surface-2);
@@ -316,6 +316,14 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-attachments .wb-btn { padding: var(--wx-space-1) var(--wx-space-2); }
 .wb-attachments.has-images { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); align-items: start; }
 .wb-attachments.has-images .wb-attachment.is-image { display: block; padding: 0; border: 0; background: transparent; }
+.wb-attachments.has-images .wb-attachment.is-image .wb-attachment-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  background: var(--wx-color-surface);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
+}
 .wb-attachments.has-images .wb-attachment:not(.is-image) { grid-column: 1 / -1; }
 .wb-attachment-thumb {
   display: flex;
@@ -590,37 +598,13 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-detail-section .wb-list li:last-child { border-bottom: 0; }
 .wb-detail-section .wb-attachments { margin-top: 0; }
 
-/* 弹框表单：只保留一层卡片，按钮右对齐 */
-.wb-dialog {
-  width: min(600px, calc(100vw - 32px));
-  max-height: min(86vh, 860px);
-  padding: var(--wx-space-5);
-  border: 1px solid var(--wx-color-border);
-  border-radius: var(--wx-radius-4, 12px);
-  background: var(--wx-color-surface);
-  color: var(--wx-color-text);
-  box-shadow: 0 24px 64px rgb(15 23 48 / 24%);
-  overflow: auto;
-}
-.wb-dialog::backdrop { background: rgb(15 23 48 / 35%); }
+/* 弹框宽度与工作台表单细节；头部、正文滚动、底部操作外壳由 dialogs.css 统一提供。 */
+.wb-dialog { width: min(600px, calc(100vw - 32px)); }
 .wb-dialog h4 { margin: 0 0 var(--wx-space-4); font-size: var(--wx-font-size-lg); }
 .wb-dialog label { margin-top: var(--wx-space-3); }
 .wb-dialog label:first-of-type { margin-top: 0; }
-.wb-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--wx-space-3); margin-bottom: var(--wx-space-3); }
-.wb-dialog-head h4 { margin: 0; }
-.wb-dialog-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--wx-space-2);
-  margin-top: var(--wx-space-5);
-  padding-top: var(--wx-space-4);
-  border-top: 1px solid var(--wx-color-border);
-}
-.wb-dialog-actions .wb-meta { margin: 0 auto 0 0; }
-.wb-dialog-actions .wb-btn { min-width: 72px; padding: var(--wx-space-2) var(--wx-space-4); }
-#wb-release-modal, #wb-prototype-artifact-dialog { width: min(680px, calc(100vw - 32px)); }
-#wb-requirement-deck-detail { width: min(760px, calc(100vw - 32px)); }
+.wb-dialog .dialog-actions .wb-meta { margin: 0 auto 0 0; }
+.wb-dialog .dialog-actions .wb-btn { min-width: 72px; padding: var(--wx-space-2) var(--wx-space-4); }
 .wb-dialog .wb-blockers { margin: var(--wx-space-4) 0 0; }
 .wb-form-attachments { display: flex; align-items: center; gap: var(--wx-space-2); flex-wrap: wrap; margin-top: var(--wx-space-4); }
 .wb-form-attachments .wb-meta { margin: 0; }

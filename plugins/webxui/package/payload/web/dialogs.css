@@ -1,0 +1,179 @@
+/* 全局弹框外壳：项目页与交付工作台共用。
+   原生 dialog 与自定义 .dialog-card 同构：头部固定（右上角 x）、正文独立滚动、
+   底部操作区固定，关闭按钮不会随正文滚走。 */
+
+dialog,
+.dialog-card {
+  --dialog-surface: var(--wx-color-surface, var(--surface, #fff));
+  --dialog-surface-2: var(--wx-color-surface-2, var(--surface-2, #f9fafb));
+  --dialog-border: var(--wx-color-border, var(--border, #e5e7eb));
+  --dialog-text: var(--wx-color-text, var(--text, #111827));
+  --dialog-muted: var(--wx-color-muted, var(--muted, #6b7280));
+  --dialog-primary: var(--wx-color-primary, var(--primary, #2563eb));
+  width: min(560px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: min(86vh, 860px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--dialog-border);
+  border-radius: 14px;
+  background: var(--dialog-surface);
+  color: var(--dialog-text);
+  font-family: var(--wx-font-sans, system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif);
+  font-size: 14px;
+  line-height: 1.5;
+  box-shadow: 0 24px 64px rgb(15 23 48 / 24%);
+  overflow: hidden;
+}
+
+dialog[open],
+.dialog-card {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.dialog-wide,
+.dialog-card.dialog-wide {
+  width: min(720px, calc(100vw - 32px));
+}
+
+dialog.dialog-detail,
+.dialog-card.dialog-detail {
+  width: min(900px, calc(100vw - 32px));
+}
+
+dialog::backdrop {
+  background: rgb(15 23 48 / 38%);
+  backdrop-filter: blur(2px);
+}
+
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgb(15 23 48 / 38%);
+  overflow: auto;
+}
+
+dialog > form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+
+.dialog-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--dialog-border);
+  background: var(--dialog-surface);
+}
+
+.dialog-head h2,
+.dialog-head h3,
+.dialog-head h4 {
+  min-width: 0;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.dialog-close {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: -4px -6px -4px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dialog-muted);
+  cursor: pointer;
+}
+
+.dialog-close:hover {
+  background: color-mix(in srgb, var(--dialog-text) 8%, transparent);
+  color: var(--dialog-text);
+}
+
+.dialog-close:focus-visible {
+  outline: 2px solid var(--dialog-primary);
+  outline-offset: 2px;
+}
+
+.dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dialog-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 20px 16px;
+  border-top: 1px solid var(--dialog-border);
+  background: var(--dialog-surface);
+}
+
+.dialog-actions .btn,
+.dialog-actions .wb-btn {
+  min-width: 72px;
+}
+
+@media (max-width: 640px) {
+  dialog,
+  .dialog-card,
+  dialog.dialog-wide,
+  .dialog-card.dialog-wide,
+  dialog.dialog-detail,
+  .dialog-card.dialog-detail {
+    width: calc(100vw - 20px);
+    max-width: calc(100vw - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+
+  .dialog-overlay {
+    align-items: flex-start;
+    padding: 10px;
+  }
+
+  .dialog-head {
+    padding: 14px 16px 12px;
+  }
+
+  .dialog-body {
+    padding: 14px 16px;
+  }
+
+  .dialog-actions {
+    flex-wrap: wrap;
+    padding: 12px 16px;
+  }
+
+  .dialog-actions .btn,
+  .dialog-actions .wb-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 40px;
+  }
+}

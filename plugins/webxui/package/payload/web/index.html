@@ -9,6 +9,7 @@
   <title>WebxUI · 项目</title>
   <link rel="icon" type="image/svg+xml" href="webxui.svg" />
   <link rel="stylesheet" href="projects/app.css" />
+  <link rel="stylesheet" href="dialogs.css?v=0.3.156" />
 </head>
 <body>
   <div class="app">
@@ -56,7 +57,7 @@
 
   <dialog id="form-dialog" aria-labelledby="form-title">
     <form method="dialog">
-      <div class="dialog-head"><h2 id="form-title">新建项目</h2></div>
+      <div class="dialog-head"><h2 id="form-title">新建项目</h2><button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="dialog-body" id="form-body"></div>
       <div class="dialog-actions">
         <button class="btn" type="button" id="form-cancel">取消</button>
@@ -67,7 +68,7 @@
 
   <dialog id="import-dialog" aria-labelledby="import-title">
     <form method="dialog">
-      <div class="dialog-head"><h2 id="import-title">项目已存在</h2></div>
+      <div class="dialog-head"><h2 id="import-title">项目已存在</h2><button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="dialog-body"><p id="import-text"></p></div>
       <div class="dialog-actions">
         <button class="btn" type="button" id="import-cancel">取消</button>
@@ -77,9 +78,9 @@
     </form>
   </dialog>
 
-  <dialog id="publish-dialog" aria-labelledby="publish-title">
+  <dialog class="dialog-wide" id="publish-dialog" aria-labelledby="publish-title">
     <form method="dialog">
-      <div class="dialog-head"><h2 id="publish-title">发布应用</h2></div>
+      <div class="dialog-head"><h2 id="publish-title">发布应用</h2><button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="dialog-body publish-body">
         <div class="field">
           <label for="publish-id">应用 id</label>
@@ -163,7 +164,7 @@
 
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">
     <form method="dialog">
-      <div class="dialog-head"><h2 id="confirm-title">删除</h2></div>
+      <div class="dialog-head"><h2 id="confirm-title">删除</h2><button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="dialog-body"><p id="confirm-text"></p></div>
       <div class="dialog-actions">
         <button class="btn" type="button" id="confirm-cancel">取消</button>

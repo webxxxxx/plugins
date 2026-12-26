@@ -2,7 +2,7 @@
 // 状态与 RPC 编排留在 workbench.js；这里只负责把已有数据渲染成 DOM。
 
 import { iconButton } from "./workbench-icons.mjs";
-import { closeModal, openModal } from "./workbench-dialogs.mjs";
+import { closeDialog, openDialog } from "./dialogs.mjs";
 
 const STATUS_LABELS = {
   pending: "待实施",
@@ -225,7 +225,7 @@ export function renderRequirementDetail(requirement, handlers) {
 
 export function renderRequirementEditor({ editingId, requirements, requirement, title, body, blockers }) {
   const editor = byId("wb-requirement-editor");
-  openModal(editor);
+  openDialog(editor);
   byId("wb-requirement-editor-title").textContent = editingId ? "编辑需求" : "新增需求";
   byId("wb-requirement-title").value = title ?? requirement?.title ?? "";
   byId("wb-requirement-body").value = body ?? requirement?.body ?? "";
@@ -235,7 +235,7 @@ export function renderRequirementEditor({ editingId, requirements, requirement, 
 }
 
 export function hideRequirementEditor() {
-  closeModal(byId("wb-requirement-editor"));
+  closeDialog(byId("wb-requirement-editor"));
   byId("wb-requirement-form-meta").textContent = "";
 }
 
@@ -259,7 +259,7 @@ function documentBlock(title, doc) {
 export function renderRequirementDeckDetail(detail) {
   const panel = byId("wb-requirement-deck-detail");
   if (!detail || detail.available === false) {
-    openModal(panel);
+    openDialog(panel);
     byId("wb-deck-detail-meta").textContent = detail?.message || "还没有 deck 地图";
     byId("wb-deck-detail-map").replaceChildren();
     byId("wb-deck-detail-spec").replaceChildren();
@@ -267,7 +267,7 @@ export function renderRequirementDeckDetail(detail) {
     byId("wb-deck-detail-issues-empty").hidden = false;
     return;
   }
-  openModal(panel);
+  openDialog(panel);
   byId("wb-deck-detail-meta").textContent = `需求 ${detail.requirement_id} · effort ${detail.effort} · deck snapshot`;
   byId("wb-deck-detail-map").replaceChildren(documentBlock("地图 map.md", detail.map));
   byId("wb-deck-detail-spec").replaceChildren(documentBlock("规格 spec.md", detail.spec));
@@ -284,5 +284,5 @@ export function renderRequirementDeckDetail(detail) {
 }
 
 export function hideRequirementDeckDetail() {
-  closeModal(byId("wb-requirement-deck-detail"));
+  closeDialog(byId("wb-requirement-deck-detail"));
 }

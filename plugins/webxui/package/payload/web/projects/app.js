@@ -5,6 +5,7 @@
  * 所有数据都走插件能力（list_files / get_file / create_file / save_file /
  * import_file / delete_file / render），页面本身不缓存任何服务端状态的副本。
  */
+import { bindDialogDismiss, closeDialog, openDialog } from "../dialogs.mjs";
 import { pluginUI } from "../plugin-ui.mjs";
 import { createTreeFold } from "./tree-fold.js";
 import {
@@ -15,6 +16,8 @@ import {
   saveTablePlan,
   softDeletedCounts,
 } from "./table-actions.js";
+
+bindDialogDismiss(document);
 
 const ui = pluginUI();
 const $ = (id) => document.getElementById(id);
@@ -826,18 +829,6 @@ async function renderStage() {
   showOverview(file);
 }
 
-// ---------- 对话框 ----------
-
-function openDialog(dialog) {
-  if (typeof dialog.showModal === "function") dialog.showModal();
-  else dialog.setAttribute("open", "");
-}
-
-function closeDialog(dialog) {
-  if (typeof dialog.close === "function") dialog.close();
-  else dialog.removeAttribute("open");
-}
-
 function formDialog({ title, submit = "确定", fields }) {
   return new Promise((resolve) => {
     const dialog = $("form-dialog");
@@ -1530,37 +1521,42 @@ function renderTableDesigner(file) {
     .join("");
 
   const previewHtml = plan
-    ? `<div class="designer-preview-backdrop" data-designer-preview-backdrop>
-      <section class="designer-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="designer-preview-title" data-table-preview>
-        <h3 id="designer-preview-title">保存前预览</h3>
-        <p>待执行迁移：${
-          (plan.plan.newMigrations ?? []).length === 0
-            ? "无结构变更（仅更新元数据）"
-            : (plan.plan.newMigrations ?? []).map((m) => `v${m.version} ${escapeHtml(m.name)}`).join("、")
-        }</p>
-        ${
-          (plan.blockers ?? []).length > 0
-            ? `<div class="preview-error" role="alert">${plan.blockers
-                .map((message) => `<p>${escapeHtml(message)}</p>`)
-                .join("")}</div>`
-            : ""
-        }
-        ${
-          (plan.plan.breaking ?? []).length > 0
-            ? `<div class="preview-breaking"><strong>破坏性变更（需要确认）</strong><ul>${plan.plan.breaking
-                .map((item) => `<li>${escapeHtml(item.message ?? item.code)}</li>`)
-                .join("")}</ul></div>`
-            : ""
-        }
-        ${
-          (plan.plan.affectedPages ?? []).length > 0
-            ? `<p class="preview-refs">受影响的智能组件：${plan.plan.affectedPages
-                .map((ref) => `${escapeHtml(ref.page)}#${escapeHtml(ref.componentId)}`)
-                .join("、")}</p>`
-            : ""
-        }
-        <pre class="sql-preview">${escapeHtml(plan.plan.sql || "（无结构变更，仅更新元数据）")}</pre>
-        <div class="section-actions">
+    ? `<div class="dialog-overlay" data-designer-preview-backdrop>
+      <section class="dialog-card dialog-wide designer-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="designer-preview-title" data-table-preview>
+        <div class="dialog-head">
+          <h2 id="designer-preview-title">保存前预览</h2>
+          <button type="button" class="dialog-close" data-overview-action="cancel-preview" aria-label="关闭" title="关闭"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </div>
+        <div class="dialog-body">
+          <p>待执行迁移：${
+            (plan.plan.newMigrations ?? []).length === 0
+              ? "无结构变更（仅更新元数据）"
+              : (plan.plan.newMigrations ?? []).map((m) => `v${m.version} ${escapeHtml(m.name)}`).join("、")
+          }</p>
+          ${
+            (plan.blockers ?? []).length > 0
+              ? `<div class="preview-error" role="alert">${plan.blockers
+                  .map((message) => `<p>${escapeHtml(message)}</p>`)
+                  .join("")}</div>`
+              : ""
+          }
+          ${
+            (plan.plan.breaking ?? []).length > 0
+              ? `<div class="preview-breaking"><strong>破坏性变更（需要确认）</strong><ul>${plan.plan.breaking
+                  .map((item) => `<li>${escapeHtml(item.message ?? item.code)}</li>`)
+                  .join("")}</ul></div>`
+              : ""
+          }
+          ${
+            (plan.plan.affectedPages ?? []).length > 0
+              ? `<p class="preview-refs">受影响的智能组件：${plan.plan.affectedPages
+                  .map((ref) => `${escapeHtml(ref.page)}#${escapeHtml(ref.componentId)}`)
+                  .join("、")}</p>`
+              : ""
+          }
+          <pre class="sql-preview">${escapeHtml(plan.plan.sql || "（无结构变更，仅更新元数据）")}</pre>
+        </div>
+        <div class="dialog-actions">
           <button type="button" class="btn" data-overview-action="cancel-preview">返回修改</button>
           <button type="button" class="btn primary" data-overview-action="confirm-save" ${
             (plan.blockers ?? []).length > 0 ? "disabled" : ""
@@ -1789,8 +1785,9 @@ function openCopyDialog(file) {
     }
     const dialog = document.createElement("dialog");
     dialog.className = "copy-dialog";
+    dialog.setAttribute("aria-labelledby", "copy-title");
     dialog.innerHTML = `<form method="dialog">
-      <div class="dialog-head"><h2>从公共项目复制数据表</h2></div>
+      <div class="dialog-head"><h2 id="copy-title">从公共项目复制数据表</h2><button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="dialog-body">
         <div class="field">
           <label for="copy-source">选择数据表</label>
@@ -1817,10 +1814,8 @@ function openCopyDialog(file) {
       </div>
     </form>`;
     document.body.append(dialog);
-    const close = () => {
-      dialog.close();
-      dialog.remove();
-    };
+    dialog.addEventListener("close", () => dialog.remove());
+    const close = () => closeDialog(dialog);
     const sourceSelect = dialog.querySelector("#copy-source");
     const hint = dialog.querySelector("#copy-hint");
     async function refreshHint() {
@@ -1844,10 +1839,6 @@ function openCopyDialog(file) {
     }
     sourceSelect.addEventListener("change", () => void refreshHint());
     dialog.querySelector("#copy-cancel").addEventListener("click", close);
-    dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      close();
-    });
     dialog.querySelector("form").addEventListener("submit", (event) => {
       event.preventDefault();
       const entry = entries[Number(sourceSelect.value)];

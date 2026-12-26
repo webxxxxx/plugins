@@ -62,6 +62,7 @@ struct FakeTracker {
 #[derive(Default)]
 struct FakeTrackerState {
     snapshot: Value,
+    detail_bodies: BTreeMap<String, String>,
 }
 
 impl FakeTracker {
@@ -73,6 +74,15 @@ impl FakeTracker {
 
     fn set_snapshot(&self, snapshot: Value) {
         self.state.lock().unwrap().snapshot = snapshot;
+    }
+
+    /// 模拟真实 deck：snapshot 只带摘要，issue_get 才返回完整正文。
+    fn set_detail_body(&self, effort: &str, key: &str, body: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .detail_bodies
+            .insert(format!("{effort}:{key}"), body.to_string());
     }
 
     fn ticket_status(&self, effort: &str, number: u64) -> String {
@@ -184,7 +194,7 @@ impl TrackerHost for FakeTracker {
 
     fn issue_get(&self, _workspace: &Path, effort: &str, key: &str) -> Result<Value, String> {
         let state = self.state.lock().unwrap();
-        state
+        let mut issue = state
             .snapshot
             .get("efforts")
             .and_then(Value::as_array)
@@ -200,7 +210,11 @@ impl TrackerHost for FakeTracker {
                     || issue.get("id").and_then(Value::as_str) == Some(key)
             })
             .cloned()
-            .ok_or_else(|| format!("fake deck: issue not found {key}"))
+            .ok_or_else(|| format!("fake deck: issue not found {key}"))?;
+        if let Some(body) = state.detail_bodies.get(&format!("{effort}:{key}")) {
+            issue["body"] = json!(body);
+        }
+        Ok(issue)
     }
 
     fn issue_create(&self, arguments: Value) -> Result<Value, String> {
@@ -623,6 +637,38 @@ fn requirement_attachment_is_copied_and_exposed_for_requirement_chat() {
     );
     assert_eq!(fetched["artifact"]["content"]["text"], json!("参考截图"));
     assert_eq!(fetched["artifact"]["content"]["attachments"][0]["name"], json!("shot.png"));
+}
+
+#[test]
+fn work_item_get_reads_full_body_from_tracker_detail() {
+    let paths = paths();
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A", "todo", &[], None)],
+    ));
+    tracker.set_detail_body("demo-app", "1", "完整 ticket 正文");
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let listed = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    assert_eq!(listed["tickets"][0]["description"], json!("A 说明"));
+    let detail = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_get",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    assert_eq!(detail["ticket"]["title"], json!("A"));
+    assert_eq!(detail["ticket"]["description"], json!("完整 ticket 正文"));
+    assert_eq!(detail["ticket"]["body"], json!("完整 ticket 正文"));
+    let missing = call_err(
+        &wb,
+        &host,
+        "wb_work_item_get",
+        json!({"project_id": "p1", "ticket_id": "999", "effort": "demo-app"}),
+    );
+    assert!(missing.contains("找不到票据"), "{missing}");
 }
 
 #[test]
@@ -1517,6 +1563,33 @@ fn requirement_and_issue_attachments_are_stored_and_viewable() {
     .expect("view requirement attachment");
     assert!(view_path.is_file());
     assert_eq!(mime, "image/png");
+    let stale = call_err(
+        &wb,
+        &host,
+        "wb_requirements_attachment_remove",
+        json!({
+            "project_id": "p1",
+            "requirement_id": req_id,
+            "index": 0,
+            "path": ".scratch/demo-app/attachments/requirement/other.png",
+        }),
+    );
+    assert!(stale.contains("附件列表已变化"), "{stale}");
+    let removed = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_attachment_remove",
+        json!({
+            "project_id": "p1",
+            "requirement_id": req_id,
+            "index": 0,
+            "path": req_path,
+        }),
+    );
+    assert_eq!(removed["attachments"], json!([]));
+    assert!(!workspace.join(&req_path).exists(), "orphan requirement attachment removed");
+    let listed = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    assert_eq!(listed["requirements"][0]["attachments"], json!([]));
     let invalid = super::attachments::view_file(
         &paths,
         &json!({"project_id": "p1", "path": "../outside.png"}),
@@ -1562,6 +1635,28 @@ fn requirement_and_issue_attachments_are_stored_and_viewable() {
     .expect("view issue attachment");
     assert!(issue_file.is_file());
     assert_eq!(issue_mime, "image/png");
+    let removed_bug = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_attachment_remove",
+        json!({
+            "project_id": "p1",
+            "ticket_id": ticket_id,
+            "effort": "demo-app-unassigned",
+            "index": 0,
+            "path": issue_path,
+        }),
+    );
+    assert_eq!(removed_bug["attachments"], json!([]));
+    assert!(!workspace.join(issue_path).exists(), "orphan issue attachment removed");
+    let tickets = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    let bug_row = tickets["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == json!("bug"))
+        .expect("bug row");
+    assert_eq!(bug_row["attachments"], json!([]));
 }
 
 #[test]

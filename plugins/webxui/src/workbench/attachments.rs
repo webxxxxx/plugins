@@ -42,6 +42,112 @@ fn index_key(effort: &str, ticket_id: &str) -> String {
     format!("{effort}/{ticket_id}")
 }
 
+/// 用 index + path 定位附件；列表已变化时拒绝，避免按旧位置删错。
+pub(super) fn attachment_index(rows: &[Value], arguments: &Value) -> Result<usize, String> {
+    let path = arguments
+        .as_object()
+        .and_then(|object| object.get("path"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(raw) = arguments
+        .as_object()
+        .and_then(|object| object.get("index"))
+    {
+        let index = raw
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or_else(|| "附件 index 必须是非负整数".to_string())?;
+        let row = rows
+            .get(index)
+            .ok_or_else(|| "附件不存在；请刷新后重试".to_string())?;
+        if let Some(path) = path {
+            if row.get("path").and_then(Value::as_str) != Some(path) {
+                return Err("附件列表已变化，请刷新后重试".to_string());
+            }
+        }
+        return Ok(index);
+    }
+    let path = path.ok_or_else(|| "需要附件 path 或 index".to_string())?;
+    rows.iter()
+        .position(|row| row.get("path").and_then(Value::as_str) == Some(path))
+        .ok_or_else(|| "附件不存在；请刷新后重试".to_string())
+}
+
+fn attachment_file_referenced(project: &Project, relative: &str) -> bool {
+    let requirement_path = project
+        .workspace
+        .join(".workbench")
+        .join("requirements.json");
+    if let Ok(bytes) = fs::read(&requirement_path) {
+        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+            let referenced = value
+                .get("requirements")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .flat_map(|row| {
+                    row.get("attachments")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                })
+                .any(|row| row.get("path").and_then(Value::as_str) == Some(relative));
+            if referenced {
+                return true;
+            }
+        }
+    }
+    if load_issue_index(project)
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .any(|row| row.get("path").and_then(Value::as_str) == Some(relative))
+    {
+        return true;
+    }
+    let artifacts = project
+        .workspace
+        .join(".scratch")
+        .join(&project.slug)
+        .join("artifacts");
+    if let Ok(entries) = fs::read_dir(&artifacts) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else { continue };
+            let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+                continue;
+            };
+            if value
+                .get("content")
+                .and_then(|content| content.get("attachments"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|row| row.get("path").and_then(Value::as_str) == Some(relative))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 删除不再被需求、票据或工件引用的附件文件；只允许项目附件目录内。
+pub(super) fn remove_unreferenced_file(project: &Project, relative: &str) {
+    let prefix = format!(".scratch/{}/attachments/", project.slug);
+    if !relative.starts_with(&prefix) || relative.contains("..") {
+        return;
+    }
+    if attachment_file_referenced(project, relative) {
+        return;
+    }
+    let _ = fs::remove_file(project.workspace.join(relative));
+}
+
 pub(super) fn issue_attachments(project: &Project, effort: &str, ticket_id: &str) -> Vec<Value> {
     load_issue_index(project)
         .get(&index_key(effort, ticket_id))
@@ -110,6 +216,55 @@ pub fn work_item_attach(workbench: &Workbench, arguments: &Value) -> Result<Valu
         "ticket_id": ticket_id,
         "attachment": attachment,
         "attachments": issue_attachments(&project, &effort, &ticket_id),
+        "revision": current_revision(&project.workspace),
+    }))
+}
+
+/// 删除 bug/实施票附件：移除 issue 附件索引里的引用，无其他引用时删文件。
+pub fn work_item_remove_attachment(
+    workbench: &Workbench,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let effort = super::requirements::scope_effort(&project, object)?;
+    let ticket_id = require_string(object, "ticket_id")?.to_string();
+    let key = index_key(&effort, &ticket_id);
+    let mut index = load_issue_index(&project);
+    let rows = index
+        .get(&key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if rows.is_empty() {
+        return Err(format!("票据还没有附件：{ticket_id}"));
+    }
+    let at = attachment_index(&rows, arguments)?;
+    let mut remaining = rows;
+    let removed = remaining.remove(at);
+    if remaining.is_empty() {
+        index.remove(&key);
+    } else {
+        index.insert(key, json!(remaining));
+    }
+    save_issue_index(&project, &index)?;
+    if let Some(path) = removed.get("path").and_then(Value::as_str) {
+        remove_unreferenced_file(&project, path);
+    }
+    commit(
+        &project.workspace,
+        &format!("chore: remove attachment from {ticket_id}"),
+    )?;
+    Ok(json!({
+        "project_id": project.id,
+        "effort": effort,
+        "ticket_id": ticket_id,
+        "removed": removed,
+        "attachments": remaining,
         "revision": current_revision(&project.workspace),
     }))
 }

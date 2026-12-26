@@ -375,15 +375,24 @@ pub(super) fn ticket_body(
     ticket_body_for_effort(workbench, project, &project.slug, key)
 }
 
+pub(super) fn ticket_detail_for_effort(
+    workbench: &Workbench,
+    project: &Project,
+    effort_slug: &str,
+    key: &str,
+) -> Result<Value, String> {
+    workbench
+        .tracker
+        .issue_get(&project.workspace, effort_slug, key)
+}
+
 pub(super) fn ticket_body_for_effort(
     workbench: &Workbench,
     project: &Project,
     effort_slug: &str,
     key: &str,
 ) -> Result<Option<String>, String> {
-    let detail = workbench
-        .tracker
-        .issue_get(&project.workspace, effort_slug, key)?;
+    let detail = ticket_detail_for_effort(workbench, project, effort_slug, key)?;
     Ok(detail
         .get("body")
         .and_then(Value::as_str)

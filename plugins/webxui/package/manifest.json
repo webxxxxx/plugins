@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.155",
+  "version": "0.3.156",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -3473,6 +3473,33 @@
       }
     },
     {
+      "name": "wb_work_item_get",
+      "effect": "read",
+      "desc": "读取单张票据详情（按需从 deck 取完整正文与附件）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "ticket_id"
+        ]
+      }
+    },
+    {
       "name": "wb_release_prepare",
       "effect": "read",
       "desc": "发布弹框准备数据：工作区、平台、未完成/已完成票据列表",
@@ -3524,6 +3551,33 @@
       }
     },
     {
+      "name": "wb_requirements_attachment_remove",
+      "effect": "write",
+      "desc": "删除需求附件（按 index/path 定位，移除引用并在无其他引用时删除文件）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "requirement_id"
+        ]
+      }
+    },
+    {
       "name": "wb_work_item_attach",
       "effect": "write",
       "desc": "给 bug/实施票挂图片/附件（直接关联 deck issue 的 effort+ticket，不建独立副本）",
@@ -3557,6 +3611,39 @@
           "project_id",
           "ticket_id",
           "name"
+        ]
+      }
+    },
+    {
+      "name": "wb_work_item_attachment_remove",
+      "effect": "write",
+      "desc": "删除 bug/实施票附件（按 index/path 定位，移除引用并在无其他引用时删除文件）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "ticket_id"
         ]
       }
     },

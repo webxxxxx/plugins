@@ -27,7 +27,7 @@ import { buildWorkbenchPath, matchWorkbenchPath } from "./workbench-routes.mjs";
 import { syncSystemTheme } from "./workbench-theme.mjs";
 import { renderDecisions, renderProjects } from "./workbench-view.mjs";
 import { iconButton } from "./workbench-icons.mjs";
-import { closeModal, openModal } from "./workbench-dialogs.mjs";
+import { bindDialogDismiss, closeDialog, openDialog } from "./dialogs.mjs";
 import { isImageAttachment, renderAttachmentList } from "./workbench-attachments.mjs";
 import {
   renderReleaseDetail,
@@ -41,6 +41,8 @@ import {
   renderWorkItemForm,
   renderWorkItems,
 } from "./workbench-workitems.mjs";
+
+bindDialogDismiss(document);
 
 const ui = pluginUI();
 const $ = (id) => document.getElementById(id);
@@ -68,6 +70,7 @@ const state = {
   releasePrepare: null,
   releases: [],
   detail: null,
+  ticketDetail: null,
   decisionFilter: "pending",
   requirementPendingFiles: [],
   workItemPendingFiles: [],
@@ -206,10 +209,54 @@ function ticketDetailHandlers() {
         await viewAttachment(attachment);
       });
     },
+    RemoveAttachment(item, attachment, index) {
+      run(async () => {
+        await call("wb_work_item_attachment_remove", {
+          project_id: state.selected,
+          ticket_id: item.id,
+          effort: item.effort || "",
+          ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
+          index,
+          path: attachment.path,
+        });
+        await loadSelected();
+      });
+    },
     AttachmentBlobId(attachment) {
       return attachmentBlobId(attachment);
     },
   };
+}
+
+function findDetailTicket() {
+  const detail = state.detail;
+  if (!detail || detail.type !== "ticket") return null;
+  return (
+    state.tickets.find(
+      (row) =>
+        String(row.id) === String(detail.id) &&
+        (!detail.effort || (row.effort || "") === detail.effort),
+    ) || null
+  );
+}
+
+function mergedDetailTicket(item) {
+  const detail = state.ticketDetail;
+  if (
+    !detail ||
+    String(detail.id) !== String(item.id) ||
+    (detail.effort || "") !== (item.effort || "")
+  ) {
+    return item;
+  }
+  // 列表行是最新的状态/附件；详情缓存只补列表快照没有的完整正文。
+  const merged = { ...detail, ...item };
+  const body = detail.description ?? detail.body;
+  if (body !== undefined && body !== null) {
+    merged.description = body;
+    merged.body = body;
+  }
+  return merged;
 }
 
 function renderDetailPage() {
@@ -222,8 +269,8 @@ function renderDetailPage() {
     renderRequirementDetail(requirement);
     renderRequirementAttachmentList(requirement);
   } else if (state.detail.type === "ticket") {
-    const item = state.tickets.find((row) => String(row.id) === String(state.detail.id));
-    if (item) renderTicketDetail(item, ticketDetailHandlers());
+    const item = findDetailTicket();
+    if (item) renderTicketDetail(mergedDetailTicket(item), ticketDetailHandlers());
     else renderTicketDetailEmpty();
   } else if (state.detail.type === "release") {
     const row = state.releases.find((entry) => String(entry.version) === String(state.detail.id));
@@ -240,6 +287,7 @@ function showDetailPage() {
 
 async function backFromDetail() {
   state.detail = null;
+  state.ticketDetail = null;
   $("wb-detail-page").hidden = true;
   hideDetailContainers();
   await loadSelected();
@@ -301,6 +349,7 @@ async function deleteRequirement(requirement) {
   hideRequirementDeckDetail();
   if (state.detail?.type === "requirement" && String(state.detail.id) === String(requirement.id)) {
     state.detail = null;
+    state.ticketDetail = null;
     $("wb-detail-page").hidden = true;
     $("wb-project-view").hidden = false;
     hideDetailContainers();
@@ -360,16 +409,34 @@ async function attachmentBlobId(attachment) {
   return blobId;
 }
 
-function renderAttachmentButtons(container, attachments) {
+function renderAttachmentButtons(container, attachments, onRemove) {
   renderAttachmentList(container, attachments, {
     onOpen: (attachment) => viewAttachment(attachment),
     blobIdFor: attachmentBlobId,
+    ...(onRemove ? { onRemove } : {}),
   });
 }
 
 function renderRequirementAttachmentList(requirement) {
   const attachments = requirement?.attachments || [];
-  renderAttachmentButtons($("wb-requirement-attachments"), attachments);
+  renderAttachmentButtons(
+    $("wb-requirement-attachments"),
+    attachments,
+    requirement
+      ? (attachment, index) => {
+          run(async () => {
+            if (!state.selected) return;
+            await call("wb_requirements_attachment_remove", {
+              project_id: state.selected,
+              requirement_id: requirement.id,
+              index,
+              path: attachment.path,
+            });
+            await loadSelected();
+          });
+        }
+      : undefined,
+  );
   const meta = $("wb-requirement-attachments-meta");
   if (meta) {
     meta.textContent = attachments.length ? `${attachments.length} 个附件` : "支持图片与文件，可粘贴截图";
@@ -513,8 +580,21 @@ function renderWorkItemList() {
       });
     },
     onOpenDetail(item) {
-      state.detail = { type: "ticket", id: item.id };
+      const detail = { type: "ticket", id: item.id, effort: item.effort || "" };
+      state.detail = detail;
+      state.ticketDetail = null;
       showDetailPage();
+      // 列表快照只有摘要；详情正文按需从 deck 读取，避免列表每行都取全文。
+      run(async () => {
+        const fetched = await call("wb_work_item_get", {
+          project_id: state.selected,
+          ticket_id: item.id,
+          effort: item.effort || "",
+        });
+        if (state.detail !== detail) return;
+        state.ticketDetail = fetched.ticket || null;
+        renderDetailPage();
+      });
     },
   });
 }
@@ -580,7 +660,7 @@ function renderReleasePrepare(prepare) {
     }),
   );
   $("wb-release-status").textContent = "";
-  openModal($("wb-release-modal"));
+  openDialog($("wb-release-modal"));
 }
 
 async function waitForWorkbenchTask(taskId, onRunning) {
@@ -723,6 +803,7 @@ async function loadSelected() {
   $("wb-detail-page").hidden = !project || !state.detail;
   if (!project) {
     state.detail = null;
+    state.ticketDetail = null;
     hideDetailContainers();
     renderProjectList();
     return;
@@ -754,7 +835,7 @@ async function loadSelected() {
     $("wb-releases").replaceChildren();
     $("wb-releases-empty").hidden = false;
     $("wb-release-open").disabled = true;
-    closeModal($("wb-release-modal"));
+    closeDialog($("wb-release-modal"));
     state.requirements = [];
     state.selectedRequirementId = null;
     state.requirementEditingId = null;
@@ -812,7 +893,7 @@ async function loadSelected() {
     ? `共 ${releaseRows.length} 个版本`
     : "";
   $("wb-release-open").disabled = false;
-  closeModal($("wb-release-modal"));
+  closeDialog($("wb-release-modal"));
   $("wb-releases-empty").hidden = releaseRows.length > 0;
   $("wb-releases").replaceChildren(
     ...releaseRows
@@ -885,6 +966,7 @@ async function loadSelected() {
 async function selectProject(id) {
   state.selected = id;
   state.detail = null;
+  state.ticketDetail = null;
   writeHashProject(id);
   await run(async () => {
     await loadSelected();
@@ -999,7 +1081,6 @@ $("wb-requirement-form-files").addEventListener("change", (event) => {
   event.target.value = "";
   addPendingFiles("requirement", files);
 });
-$("wb-deck-detail-close").addEventListener("click", hideRequirementDeckDetail);
 $("wb-detail-back").addEventListener("click", () =>
   run(async () => {
     await backFromDetail();
@@ -1034,7 +1115,7 @@ $("wb-release-open").addEventListener("click", () =>
   }),
 );
 $("wb-release-cancel").addEventListener("click", () => {
-  closeModal($("wb-release-modal"));
+  closeDialog($("wb-release-modal"));
   state.releasePrepare = null;
 });
 $("wb-release-target-kind").addEventListener("change", syncReleaseTargetFields);
@@ -1059,7 +1140,7 @@ $("wb-release-run").addEventListener("click", () =>
       await waitForWorkbenchTask(accepted.task_id, () => {
         status.textContent = "正在构建并发布当前工作区快照…";
       });
-      closeModal($("wb-release-modal"));
+      closeDialog($("wb-release-modal"));
       state.releasePrepare = null;
       await loadSelected();
       if ($("wb-release-meta")) $("wb-release-meta").textContent = "手动发布完成";
@@ -1290,7 +1371,7 @@ document.addEventListener("paste", (event) => {
     return;
   }
   if (state.detail?.type === "ticket") {
-    const item = state.tickets.find((row) => String(row.id) === String(state.detail.id));
+    const item = findDetailTicket();
     if (!item) return;
     event.preventDefault();
     run(async () => {
