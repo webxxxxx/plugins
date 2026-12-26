@@ -1044,9 +1044,11 @@ pub fn implement(
         }
         assign_effort(paths, &project, &id)?;
     }
-    // 失败重试按当前 deck 事实选择起点：还没 spec 从需求阶段重来，没票从规格复核，
-    // 有票则重新开发；原型/G2 阶段可继续原型。
-    let start_stage = if existing_effort.is_none() {
+    // 失败重试不能只看 deck 里有没有 spec：旧失败 run 可能已经建空 spec。
+    // 非 headless 项目只有在真实的 G2 确认快照存在时才允许从 spec/开发续跑；
+    // 否则从需求阶段重来，确保 G1、原型、G2 不会被跳过。
+    let g2_confirmed = project.headless || super::prototype::has_confirmation(&project);
+    let start_stage = if existing_effort.is_none() || !g2_confirmed {
         "requirement"
     } else if matches!(status.as_str(), "prototype" | "g2") {
         "prototype"

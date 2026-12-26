@@ -108,7 +108,7 @@ pub(super) fn list_executions(paths: &Paths) -> Vec<Value> {
     rows
 }
 
-fn find_by_session(paths: &Paths, session_id: &str) -> Result<Option<Value>, String> {
+pub(super) fn find_by_session(paths: &Paths, session_id: &str) -> Result<Option<Value>, String> {
     let dir = executions_dir(paths);
     let Ok(entries) = fs::read_dir(&dir) else {
         return Ok(None);

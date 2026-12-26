@@ -99,7 +99,7 @@ pub fn call(
         }
         "wb_decisions_get" => decisions::get(paths, arguments),
         "wb_decisions_suggest" => decisions::suggest(paths, arguments),
-        "wb_decisions_resolve" => resolve_decision(host, paths, arguments),
+        "wb_decisions_resolve" => resolve_decision(workbench, host, paths, arguments),
         "wb_decisions_reopen" => decisions::reopen(paths, arguments),
         "wb_decisions_cancel" => decisions::cancel(paths, arguments),
         "wb_tickets_list" => tickets_list(workbench, arguments),
@@ -187,6 +187,7 @@ fn maybe_confirm_prototype(paths: &crate::components::Paths, decision: &Value) {
 /// 解决 Decision；若它来自 flow.on_pause（links 带 run_id/wait_id），把答案对齐提交给
 /// flow 人工节点。对齐失败不回滚 Decision，只在结果里带 flow_submit 错误。
 fn resolve_decision(
+    workbench: &Workbench,
     host: &dyn FlowHost,
     paths: &crate::components::Paths,
     arguments: &Value,
@@ -200,7 +201,183 @@ fn resolve_decision(
     if let Some(flow_submit) = sync_flow_decision(host, &decision) {
         resolved["flow_submit"] = flow_submit;
     }
+    if let Some(action) = handle_failure_decision(workbench, host, paths, &decision)? {
+        resolved["failure_action"] = action;
+    }
     Ok(resolved)
+}
+
+fn active_run_for(host: &dyn FlowHost, project_id: &str, requirement_id: &str) -> Option<String> {
+    let listed = host
+        .list_runs(json!({ "flow": "webxui.workbench.pipeline", "limit": 1000 }))
+        .ok()?;
+    let runs = listed
+        .as_array()
+        .cloned()
+        .or_else(|| listed.get("runs").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+    for run in runs {
+        if !matches!(
+            run.get("status").and_then(Value::as_str),
+            Some("queued" | "running" | "paused")
+        ) {
+            continue;
+        }
+        let Some(run_id) = run
+            .get("run_id")
+            .or_else(|| run.get("id"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let Ok(full) = host.get_run(json!({ "id": run_id })) else {
+            continue;
+        };
+        let input = full.get("input").cloned().unwrap_or(json!({}));
+        if input.get("project_id").and_then(Value::as_str) == Some(project_id)
+            && input.get("requirement_id").and_then(Value::as_str) == Some(requirement_id)
+        {
+            return Some(run_id.to_string());
+        }
+    }
+    None
+}
+
+/// 票据失败 decision 的处理：重排队票据并从正确的门禁之后重新起 run。
+/// 非 headless 且没有 G2 确认快照时从 requirement 起跑，绝不直接跳 spec。
+fn handle_failure_decision(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    paths: &crate::components::Paths,
+    decision: &Value,
+) -> Result<Option<Value>, String> {
+    if decision.get("source").and_then(Value::as_str) != Some("agent.failure") {
+        return Ok(None);
+    }
+    let project_id = decision
+        .get("project_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "失败 Decision 缺少 project_id".to_string())?;
+    let project = project(paths, project_id)?;
+    require_complex(&project)?;
+    let action = decision["answer"]["value"]
+        .as_str()
+        .unwrap_or("cancel")
+        .to_string();
+    if action == "cancel" {
+        return Ok(Some(json!({
+            "action": action,
+            "started": false,
+            "reason": "cancelled",
+        })));
+    }
+    if !matches!(action.as_str(), "retry" | "ai" | "back") {
+        return Ok(Some(json!({
+            "action": action,
+            "started": false,
+            "reason": "unknown_action",
+        })));
+    }
+    let links = decision.get("links").cloned().unwrap_or(json!({}));
+    let ticket_id = links
+        .get("ticket_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let record = links
+        .get("session_id")
+        .and_then(Value::as_str)
+        .map(|session_id| agent::find_by_session(paths, session_id))
+        .transpose()?
+        .flatten();
+    let requirement_id = record
+        .as_ref()
+        .and_then(|row| row.get("requirement_id"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let effort = record
+        .as_ref()
+        .and_then(|row| row.get("effort"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let (Some(requirement_id), Some(effort)) = (requirement_id, effort) else {
+        return Ok(Some(json!({
+            "action": action,
+            "started": false,
+            "reason": "missing_requirement_or_effort",
+        })));
+    };
+    let mut requeued = false;
+    if !ticket_id.is_empty() {
+        if let Ok(tickets) = tracker::ticket_rows_for_effort(workbench, &project, &effort) {
+            let done = tickets.iter().any(|ticket| {
+                ticket.get("id").and_then(Value::as_str) == Some(ticket_id.as_str())
+                    && ticket.get("status").and_then(Value::as_str) == Some("done")
+            });
+            if !done {
+                let _ = tracker::mark_ticket_status_for_effort(
+                    workbench, &project, &effort, &ticket_id, "todo",
+                )?;
+                requeued = true;
+            }
+        }
+    }
+    if let Some(active_run) = active_run_for(host, project_id, &requirement_id) {
+        return Ok(Some(json!({
+            "action": action,
+            "started": false,
+            "requeued": requeued,
+            "reason": "active_run",
+            "run_id": active_run,
+        })));
+    }
+    let g2_confirmed = project.headless || crate::workbench::prototype::has_confirmation(&project);
+    let start_stage = if !g2_confirmed {
+        "requirement"
+    } else if action == "back" {
+        "spec"
+    } else {
+        let snapshot = tracker::snapshot(workbench, &project).unwrap_or_else(|_| json!({"efforts": []}));
+        let effort_row = snapshot
+            .get("efforts")
+            .and_then(Value::as_array)
+            .and_then(|efforts| {
+                efforts
+                    .iter()
+                    .find(|row| row.get("slug").and_then(Value::as_str) == Some(effort.as_str()))
+            });
+        let has_spec = effort_row
+            .and_then(|row| row.get("spec"))
+            .is_some_and(|spec| spec.is_object());
+        let has_tickets = effort_row
+            .and_then(|row| row.get("issues"))
+            .and_then(Value::as_array)
+            .is_some_and(|issues| !issues.is_empty());
+        if has_tickets {
+            "development"
+        } else if has_spec {
+            "spec"
+        } else {
+            "requirement"
+        }
+    };
+    let started = host.start_run(json!({
+        "flow": "webxui.workbench.pipeline",
+        "input": {
+            "project_id": project.id,
+            "requirement_id": requirement_id,
+            "effort": effort,
+            "start_stage": start_stage,
+            "reason": format!("failure_action_{action}"),
+        },
+    }))?;
+    Ok(Some(json!({
+        "action": action,
+        "started": true,
+        "requeued": requeued,
+        "start_stage": start_stage,
+        "run": started,
+    })))
 }
 
 fn gate_stage(links: &Value) -> &str {

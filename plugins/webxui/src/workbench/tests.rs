@@ -1195,9 +1195,10 @@ fn failed_flow_error_surfaces_and_implement_retries_from_spec() {
         json!({"project_id": "p1", "requirement_id": req_id}),
     );
     assert_eq!(retried["retry"], json!(true));
-    assert_eq!(retried["start_stage"], json!("spec"));
+    // 没有 G1/G2（没有原型确认快照）时绝不能从 spec 跳过需求与门禁。
+    assert_eq!(retried["start_stage"], json!("requirement"));
     let start = host.starts.lock().unwrap().last().cloned().expect("retry run");
-    assert_eq!(start["input"]["start_stage"], json!("spec"));
+    assert_eq!(start["input"]["start_stage"], json!("requirement"));
     assert_eq!(start["input"]["effort"], json!(effort));
     assert_eq!(start["input"]["requirement_id"], json!(req_id));
 }

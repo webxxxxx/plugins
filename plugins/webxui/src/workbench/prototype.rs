@@ -47,6 +47,16 @@ fn confirmation(project: &Project) -> Option<Value> {
     serde_json::from_slice::<Value>(&bytes).ok()
 }
 
+/// 项目是否已有真实的 G2 确认快照（而不是只有 deck 里提前建出来的 spec）。
+pub(super) fn has_confirmation(project: &Project) -> bool {
+    confirmation(project).is_some_and(|value| {
+        value
+            .get("pages")
+            .and_then(Value::as_array)
+            .is_some_and(|pages| !pages.is_empty())
+    })
+}
+
 fn confirmed_page_hashes(project: &Project) -> std::collections::BTreeMap<String, String> {
     confirmation(project)
         .and_then(|value| value.get("pages").and_then(Value::as_array).cloned())
