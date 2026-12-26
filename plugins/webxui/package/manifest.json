@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.128",
+  "version": "0.3.129",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -3615,6 +3615,27 @@
         "additionalProperties": false,
         "required": [
           "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_prototype_page_confirm",
+      "effect": "write",
+      "desc": "确认单个原型页面：把当前页面快照并入 G2 确认快照，页面状态变为已确认",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "name"
         ]
       }
     }

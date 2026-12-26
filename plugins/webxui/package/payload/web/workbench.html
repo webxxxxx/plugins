@@ -93,10 +93,7 @@
 
             <section class="wb-tab-panel" aria-label="原型页面" data-wb-panel="prototype" hidden>
               <div class="wb-toolbar">
-                <div class="wb-toolbar-left">
-                  <p class="wb-meta wb-toolbar-meta" id="wb-prototype-pages-meta"></p>
-                  <button class="wb-link" id="wb-prototype-artifact-open" type="button">原型工件</button>
-                </div>
+                <p class="wb-meta wb-toolbar-meta" id="wb-prototype-pages-meta"></p>
                 <button class="wb-icon-btn primary" id="wb-prototype-page-new" type="button" title="新增页面" aria-label="新增页面"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
               </div>
               <div class="wb-table-wrap">
@@ -301,19 +298,6 @@
     <h4>票据</h4>
     <ul class="wb-list" id="wb-deck-detail-issues"></ul>
     <p class="wb-empty" id="wb-deck-detail-issues-empty">暂无票据。</p>
-  </dialog>
-
-  <dialog class="wb-dialog" id="wb-prototype-artifact-dialog">
-    <h4>原型工件 JSON</h4>
-    <p class="wb-meta" id="wb-prototype-meta"></p>
-    <label for="wb-prototype-editor">原型内容（JSON，可直接调整后提交）</label>
-    <textarea id="wb-prototype-editor" rows="14" spellcheck="false"></textarea>
-    <p class="wb-meta">原型工件生成后，可在 WebXUI 编辑器里调整并提交；提交信号会推进到 G2。</p>
-    <div class="wb-dialog-actions">
-      <span class="wb-meta" id="wb-prototype-submit-meta"></span>
-      <button class="wb-btn" id="wb-prototype-artifact-close" type="button">关闭</button>
-      <button class="wb-btn primary" id="wb-submit-prototype" type="button">提交原型</button>
-    </div>
   </dialog>
 
   <div class="wb-attachment-preview" id="wb-attachment-preview" hidden role="dialog" aria-modal="true" aria-labelledby="wb-attachment-preview-title">

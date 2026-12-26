@@ -259,7 +259,8 @@ body {
 
 .row.selected .row-title { color: var(--primary); }
 
-.row.complex .row-icon { color: var(--primary); }
+.row.complex .row-icon { color: var(--muted); }
+.row.complex.selected .row-icon { color: var(--primary); }
 .row.complex-child { min-height: 28px; }
 .row.complex-child .row-icon { color: var(--muted); }
 .row.complex-leaf { min-height: 26px; font-size: 12px; }

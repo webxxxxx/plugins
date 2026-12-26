@@ -143,6 +143,64 @@ pub fn list(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     Ok(result)
 }
 
+/// 单页确认：把当前页面快照并入 G2 确认快照；只影响该页，不改变页面内容。
+pub fn confirm_page(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    if project.headless {
+        return Err("无页面应用（headless）不使用原型页面".to_string());
+    }
+    let name = require_string(object, "name")?.to_string();
+    let doc = read_doc(&project)?;
+    let page = doc
+        .get("pages")
+        .and_then(Value::as_array)
+        .and_then(|pages| {
+            pages
+                .iter()
+                .find(|row| row.get("name").and_then(Value::as_str) == Some(name.as_str()))
+        })
+        .cloned()
+        .ok_or_else(|| format!("页面不存在：{name}"))?;
+    let mut confirmed = confirmed_page_hashes(&project);
+    confirmed.insert(name.clone(), page_hash(&page));
+    let pages: Vec<Value> = doc
+        .get("pages")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let page_name = row.get("name").and_then(Value::as_str)?;
+                    let hash = confirmed.get(page_name)?;
+                    Some(json!({
+                        "name": page_name,
+                        "title": row.get("title").and_then(Value::as_str).unwrap_or(page_name),
+                        "hash": hash,
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let record = json!({
+        "project_id": project.id,
+        "confirmed_at_ms": now_ms(),
+        "revision": current_revision(&project.workspace),
+        "pages": pages,
+    });
+    let bytes = serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?;
+    atomic_write(&confirmation_path(&project), &bytes)?;
+    let _ = commit(&project.workspace, &format!("chore: confirm prototype page {name}"));
+    Ok(json!({
+        "confirmed": name,
+        "pages": view(&project, &doc)["pages"],
+        "confirmation": record,
+        "revision": current_revision(&project.workspace),
+    }))
+}
+
 pub fn save(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()

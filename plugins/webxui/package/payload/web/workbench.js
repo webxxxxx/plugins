@@ -552,6 +552,15 @@ function openPrototypeInWebxuiEditor(page) {
 function renderPrototypePageList() {
   renderPrototypePages(state.prototypePages, {
     onOpenEditor: openPrototypeInWebxuiEditor,
+    onConfirm(page) {
+      run(async () => {
+        await call("wb_prototype_page_confirm", {
+          project_id: state.selected,
+          name: page.name,
+        });
+        await loadSelected();
+      });
+    },
     onEdit(page) {
       state.prototypeEditingName = page.name;
       renderPrototypePageEditor(page, false);
@@ -663,16 +672,12 @@ async function loadSelected() {
     renderWorkItemList();
     $("wb-work-item-new").disabled = true;
     hideWorkItemForm();
-    $("wb-prototype-meta").textContent = "简单项目不进入原型阶段";
     state.prototypePages = [];
     state.prototypeEditingName = null;
     renderPrototypePageList();
     hidePrototypePageEditor();
     $("wb-prototype-page-new").disabled = true;
-    $("wb-prototype-artifact-open").disabled = true;
-    $("wb-prototype-editor").value = "";
-    $("wb-prototype-editor").disabled = true;
-    $("wb-submit-prototype").disabled = true;
+    $("wb-prototype-pages-meta").textContent = "简单项目不进入原型阶段";
     $("wb-release-meta").textContent = "简单项目使用 WebXUI 编辑器里的发布入口";
     state.releases = [];
     $("wb-releases").replaceChildren();
@@ -690,13 +695,12 @@ async function loadSelected() {
     renderProjectList();
     return;
   }
-  const [progress, decisions, tickets, requirements, prototype, prototypePageList, releases] =
+  const [progress, decisions, tickets, requirements, prototypePageList, releases] =
     await Promise.all([
       call("wb_progress_get", { project_id: project.id }),
       call("wb_decisions_list", { project_id: project.id }),
       call("wb_tickets_list", { project_id: project.id }),
       call("wb_requirements_list", { project_id: project.id }).catch(() => ({ requirements: [] })),
-      call("wb_artifact_get", { project_id: project.id, kind: "prototype" }).catch(() => null),
       call("wb_prototype_pages_list", { project_id: project.id }).catch(() => ({ pages: [] })),
       call("wb_releases_list", { project_id: project.id }).catch(() => null),
     ]);
@@ -717,37 +721,19 @@ async function loadSelected() {
   hideWorkItemForm();
   renderWorkItemList();
   renderRequirementUi();
-  const prototypeContent = prototype?.artifact?.content;
-  const prototypePages = Array.isArray(prototypeContent?.pages) ? prototypeContent.pages : [];
   if (project.headless) {
-    $("wb-prototype-meta").textContent = "无页面应用（headless）· 跳过原型/G2";
     state.prototypePages = [];
     state.prototypeEditingName = null;
     $("wb-prototype-page-new").disabled = true;
-    $("wb-prototype-artifact-open").disabled = true;
     hidePrototypePageEditor();
     renderPrototypePageList();
     $("wb-prototype-pages-meta").textContent = "无页面应用，无需页面";
-    $("wb-prototype-editor").value = "";
-    $("wb-prototype-editor").disabled = true;
-    $("wb-submit-prototype").disabled = true;
-    $("wb-prototype-submit-meta").textContent = "";
   } else {
-    $("wb-prototype-meta").textContent = prototype
-      ? `原型工件 ${prototypePages.length} 页 · 修订 ${prototype.revision}`
-      : "还没有原型工件";
     state.prototypePages = prototypePageList?.pages || [];
     state.prototypeEditingName = null;
     $("wb-prototype-page-new").disabled = false;
-    $("wb-prototype-artifact-open").disabled = false;
     hidePrototypePageEditor();
     renderPrototypePageList();
-    $("wb-prototype-editor").value = prototypeContent
-      ? JSON.stringify(prototypeContent, null, 2)
-      : "";
-    $("wb-prototype-editor").disabled = !prototype;
-    $("wb-submit-prototype").disabled = !prototype;
-    $("wb-prototype-submit-meta").textContent = "";
   }
   const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
   state.releases = releaseRows;
@@ -937,12 +923,6 @@ $("wb-requirement-detail-deck").addEventListener("click", () =>
     if (requirement) await openRequirementDeck(requirement);
   }),
 );
-$("wb-prototype-artifact-open").addEventListener("click", () =>
-  openModal($("wb-prototype-artifact-dialog")),
-);
-$("wb-prototype-artifact-close").addEventListener("click", () =>
-  closeModal($("wb-prototype-artifact-dialog")),
-);
 $("wb-requirement-attachment-add").addEventListener("click", () =>
   $("wb-requirement-attachment-files").click(),
 );
@@ -1093,31 +1073,6 @@ $("wb-save-prototype-page").addEventListener("click", () =>
     });
     state.prototypeEditingName = null;
     await loadSelected();
-  }),
-);
-$("wb-submit-prototype")?.addEventListener("click", () =>
-  run(async () => {
-    if (!state.selected) return;
-    try {
-      let content;
-      const raw = $("wb-prototype-editor").value.trim();
-      if (raw) {
-        content = JSON.parse(raw);
-        if (!content || typeof content !== "object" || Array.isArray(content)) {
-          throw new Error("原型内容必须是 JSON 对象");
-        }
-      }
-      const result = await call("wb_prototype_submit", {
-        project_id: state.selected,
-        ...(content ? { content } : {}),
-      });
-      await loadSelected();
-      $("wb-prototype-submit-meta").textContent = result.submitted?.submitted
-        ? "已提交，等待 G2"
-        : "已提交原型";
-    } catch (error) {
-      $("wb-prototype-submit-meta").textContent = errorMessage(error);
-    }
   }),
 );
 $("wb-todo-toggle")?.addEventListener("click", () => {

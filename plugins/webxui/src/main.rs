@@ -183,6 +183,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_prototype_pages_list",
     "wb_prototype_page_save",
     "wb_prototype_page_delete",
+    "wb_prototype_page_confirm",
     "wb_dev_next_ticket",
     "wb_dev_run",
     "wb_dev_ticket_start",

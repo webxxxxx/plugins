@@ -37,6 +37,16 @@ export function renderPrototypePages(pages, handlers) {
       actions.className = "wb-col-actions";
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
+      if (!page.confirmed) {
+        bar.append(
+          iconButton({
+            icon: "check",
+            label: `确认页面 ${page.title || page.name}`,
+            title: "确认页面",
+            onClick: () => handlers.onConfirm(page),
+          }),
+        );
+      }
       bar.append(
         iconButton({
           icon: "openEditor",

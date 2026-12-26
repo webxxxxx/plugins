@@ -1089,6 +1089,14 @@ fn prototype_pages_crud_status_follows_g2_confirmation_snapshot() {
     );
     assert_eq!(saved["page"]["status"], json!("draft"));
     assert_eq!(saved["page"]["confirmed"], json!(false));
+    let one = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_page_confirm",
+        json!({"project_id": "p1", "name": "home"}),
+    );
+    assert_eq!(one["pages"][0]["status"], json!("confirmed"));
+    assert_eq!(one["confirmed"], json!("home"));
     super::prototype::confirm_snapshot(&paths, "p1").expect("confirm snapshot");
     let confirmed = call_ok(
         &wb,
