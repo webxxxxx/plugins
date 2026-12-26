@@ -36,7 +36,7 @@ mod refine_config;
 mod refine_sessions;
 mod snippets;
 mod tables;
-mod workspace_publish;
+pub(crate) mod workspace_publish;
 mod workbench;
 
 use components::Paths;
@@ -1530,7 +1530,16 @@ impl Webui {
                 object.remove("build");
             }
             export_args["outDir"] = json!(export_root.to_string_lossy());
-            let output = self.publish_project(&export_args)?;
+            let packaging = arguments
+                .get("packaging")
+                .and_then(Value::as_str)
+                .unwrap_or("composite");
+            let standard = packaging == "standard";
+            let output = if standard {
+                self.export_project_source(&export_args)?
+            } else {
+                self.publish_project(&export_args)?
+            };
             let text = match output {
                 ToolOutcome::Text(text) => text,
                 ToolOutcome::Blob { .. } => {
@@ -1544,6 +1553,29 @@ impl Webui {
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "导出应用工程没有返回目录".to_string())?;
+            if standard {
+                // 标准 spk 的 AOT 前端产物在 export_project_source 中写到
+                // webxui/targets/aot；直接发布时先放进插件包的 payload/web。
+                let aot_root = PathBuf::from(project_dir)
+                    .join("webxui")
+                    .join("targets")
+                    .join("aot");
+                if aot_root.is_dir() {
+                    for (relative, bytes) in read_tree(&aot_root)? {
+                        let target = PathBuf::from(project_dir)
+                            .join("package")
+                            .join("payload")
+                            .join("web")
+                            .join(&relative);
+                        if let Some(parent) = target.parent() {
+                            std::fs::create_dir_all(parent)
+                                .map_err(|error| error.to_string())?;
+                        }
+                        std::fs::write(&target, bytes)
+                            .map_err(|error| format!("写入 {} 失败：{error}", target.display()))?;
+                    }
+                }
+            }
             let platforms: Vec<String> = exported
                 .get("platforms")
                 .and_then(Value::as_array)
@@ -1701,6 +1733,28 @@ impl Webui {
             .unwrap_or("thin")
             .to_string();
         let ws = workspace_publish::read_workspace(&root)?;
+        let decision = workspace_publish::packaging_decision(&ws);
+        let detected = decision
+            .get("packaging")
+            .and_then(Value::as_str)
+            .unwrap_or("standard");
+        let requested = arguments
+            .get("packaging")
+            .and_then(Value::as_str)
+            .unwrap_or("auto");
+        let packaging = match requested {
+            "auto" | "" => detected,
+            "standard" | "composite" => {
+                if requested == "standard" && detected != "standard" {
+                    return Err(
+                        "存在 plugin 依赖或 flow 依赖，不能按标准 spk 打包；请使用 composite 或 auto"
+                            .to_string(),
+                    );
+                }
+                requested
+            }
+            other => return Err(format!("packaging 必须是 auto/standard/composite，收到 {other}")),
+        };
         let platform = arguments
             .get("platform")
             .and_then(Value::as_str)
@@ -1793,6 +1847,7 @@ impl Webui {
                 "id": file_id,
                 "mode": mode,
                 "target": target,
+                "packaging": packaging,
                 "app": assembly.app,
                 "descriptors": assembly.descriptors,
                 "flowDefinitions": assembly.flow_definitions,
@@ -1830,6 +1885,9 @@ impl Webui {
             "publishedAtMs": released_at,
             "mode": mode,
             "platform": platform,
+            "packaging": packaging,
+            "pluginDependencies": decision.get("plugin_dependencies"),
+            "flowDependencies": decision.get("flow_dependencies"),
             "target": value.get("target"),
             "components": built.iter().map(|component| json!({
                 "id": component.id,
@@ -2320,27 +2378,25 @@ impl Webui {
             text.into_bytes()
         };
 
-        // AOT 目标：复用现有站点导出。
-        let mut export_args = json!({ "file": id });
-        if !entry_page.is_empty() {
-            export_args["entryPage"] = json!(entry_page);
-        }
-        let export = self.export_site(&export_args)?;
-        let export_id = export
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "AOT 导出没有返回 id".to_string())?
-            .to_string();
-        let aot_files = read_tree(&self.exports_dir.join(&export_id))?;
-        // runtime 目标：当前版本导出入口页的 A2UI runtime 站点（内置组件）。
-        if entry_page.is_empty() {
-            return Err("项目没有入口页面；先 page_add 并在 app.entryPage 指定入口".to_string());
-        }
-        let runtime_files = self.edit.project_export_runtime_entries(
-            &self.paths,
-            &self.engine,
-            &json!({ "id": id, "entryPage": entry_page }),
-        )?;
+        // AOT/runtime 目标：无页面（headless）标准插件跳过前端站点导出。
+        let (aot_files, runtime_files) = if entry_page.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            let export_args = json!({ "file": id, "entryPage": entry_page });
+            let export = self.export_site(&export_args)?;
+            let export_id = export
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "AOT 导出没有返回 id".to_string())?
+                .to_string();
+            let aot_files = read_tree(&self.exports_dir.join(&export_id))?;
+            let runtime_files = self.edit.project_export_runtime_entries(
+                &self.paths,
+                &self.engine,
+                &json!({ "id": id, "entryPage": entry_page }),
+            )?;
+            (aot_files, runtime_files)
+        };
 
         let cargo = format!(
             "[package]\nname = \"{app_id}\"\nversion = \"{version}\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\nsvcd-plugin = {{ path = \"../../sdk/rust\" }}\nserde_json = \"1\"\n\n[[bin]]\nname = \"{app_id}\"\npath = \"src/main.rs\"\n"
@@ -2380,7 +2436,7 @@ fn main() -> Exit {
 "#;
         let build_sh = r#"#!/bin/sh
 # 用法：./build.sh [aot|runtime]
-# 生成 package/payload/web 后调用 plugin-tools build 打包标准 spk。
+# 生成 package/payload/web（有页面时）后调用 plugin-tools build 打包标准 spk。
 set -eu
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 TARGET=${1:-aot}
@@ -2389,14 +2445,16 @@ case "$TARGET" in
   *) echo "用法: ./build.sh [aot|runtime]" >&2; exit 2 ;;
 esac
 rm -rf "$DIR/package/payload/web"
-mkdir -p "$DIR/package/payload/web"
-cp -R "$DIR/webxui/targets/$TARGET/." "$DIR/package/payload/web/"
+if [ -d "$DIR/webxui/targets/$TARGET" ]; then
+  mkdir -p "$DIR/package/payload/web"
+  cp -R "$DIR/webxui/targets/$TARGET/." "$DIR/package/payload/web/"
+fi
 exec plugin-tools build --dir "$DIR"
 "#;
         let readme = format!(
             "# {name}\n\nWebXUI 导出的可开发 spk 插件工程，无 Node 构建依赖。\n\n- `webxui/project.json`：项目源（页面、表、元数据）\n- `webxui/assets/`：项目资源\n- `webxui/targets/aot/`：预生成 AOT 站点\n- `webxui/targets/runtime/`：预生成入口页 A2UI runtime 站点\n- `src/main.rs`、`package/manifest.json`：你的后台能力代码与声明（二次导出不会覆盖）\n\n在 `plugins/plugins/<id>/` 下构建：\n\n```sh\n./build.sh aot      # 使用 AOT 前端产物并打包 spk\n./build.sh runtime  # 使用 A2UI runtime 前端产物并打包 spk\n```\n\n需要本机 `plugin-tools` 与 Rust 工具链；`svcd-plugin` 依赖按 plugins 仓布局 `../../sdk/rust`。\n"
         );
-        let manifest = json!({
+        let mut manifest = json!({
             "schema": 1,
             "id": app_id,
             "name": name,
@@ -2404,7 +2462,6 @@ exec plugin-tools build --dir "$DIR"
             "desc": desc,
             "protocol": 1,
             "exec": { "path": format!("payload/bin/{app_id}"), "ready": "notify" },
-            "ui": { "type": "web", "entry": "index.html" },
             "capabilities": [{
                 "name": "ping",
                 "desc": "示例能力：回显 message，用于验证插件协议",
@@ -2415,6 +2472,9 @@ exec plugin-tools build --dir "$DIR"
                 }
             }]
         });
+        if !entry_page.is_empty() {
+            manifest["ui"] = json!({ "type": "web", "entry": "index.html" });
+        }
 
         let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
         entries.push((
@@ -2451,11 +2511,11 @@ exec plugin-tools build --dir "$DIR"
                 entries.push((format!("webxui/assets/{path}"), bytes));
             }
         }
-        for (path, bytes) in aot_files {
-            entries.push((format!("webxui/targets/aot/{path}"), bytes));
+        for (path, bytes) in &aot_files {
+            entries.push((format!("webxui/targets/aot/{path}"), bytes.clone()));
         }
-        for (path, bytes) in runtime_files {
-            entries.push((format!("webxui/targets/runtime/{path}"), bytes));
+        for (path, bytes) in &runtime_files {
+            entries.push((format!("webxui/targets/runtime/{path}"), bytes.clone()));
         }
 
         if let Some(out) = arguments.get("outDir").and_then(Value::as_str) {
@@ -2478,6 +2538,7 @@ exec plugin-tools build --dir "$DIR"
                     "path": target.to_string_lossy(),
                     "targets": ["aot", "runtime"],
                     "entryPage": entry_page,
+                    "platforms": platforms,
                     "files": entries.len(),
                     "preserved": preserved_paths,
                     "note": "在 plugins 仓的 plugins/<id>/ 下运行 build.sh [aot|runtime] 构建 spk"

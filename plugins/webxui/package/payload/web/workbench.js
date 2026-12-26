@@ -345,6 +345,13 @@ function renderReleasePrepare(prepare) {
   );
   select.value = prepare.default_platform;
   $("wb-release-mode").value = "thin";
+  $("wb-release-packaging").value = "auto";
+  const detected = prepare.packaging === "standard" ? "标准 spk" : "复合 spk";
+  const pluginDeps = (prepare.plugin_dependencies || []).join("、") || "无";
+  const flowDeps = (prepare.flow_dependencies || []).join("、") || "无";
+  $("wb-release-packaging-meta").textContent = `自动检测：${detected}（plugin 依赖：${pluginDeps}；flow 依赖：${flowDeps}）${
+    prepare.packaging_reason ? ` · ${prepare.packaging_reason}` : ""
+  }`;
   $("wb-release-target-kind").value = "local";
   $("wb-release-target-path").value = "";
   $("wb-release-target-repo").value = "";
@@ -799,6 +806,7 @@ $("wb-release-run").addEventListener("click", () =>
         workspace: state.releasePrepare.workspace,
         platform: $("wb-release-platform").value,
         mode: $("wb-release-mode").value,
+        packaging: $("wb-release-packaging").value,
         target,
       });
       if (!accepted?.task_id) throw new Error("发布任务没有返回 task_id");

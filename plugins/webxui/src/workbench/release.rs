@@ -137,12 +137,24 @@ pub fn prepare(workbench: &Workbench, arguments: &Value) -> Result<Value, String
         .or_else(|| host_platform().map(str::to_string))
         .unwrap_or_else(|| SUPPORTED_PLATFORMS[4].to_string());
     let tickets = ticket_summary(workbench, &project);
+    let packaging = crate::workspace_publish::read_workspace(&project.workspace)
+        .map(|ws| crate::workspace_publish::packaging_decision(&ws))
+        .unwrap_or_else(|_| json!({
+            "packaging": "composite",
+            "plugin_dependencies": [],
+            "flow_dependencies": [],
+            "reason": "工作区装配信息暂时不可读，按复合 spk 保守处理"
+        }));
     Ok(json!({
         "project_id": project.id,
         "workspace": project.workspace.to_string_lossy(),
         "app": app,
         "platforms": SUPPORTED_PLATFORMS,
         "default_platform": default_platform,
+        "packaging": packaging["packaging"],
+        "plugin_dependencies": packaging["plugin_dependencies"],
+        "flow_dependencies": packaging["flow_dependencies"],
+        "packaging_reason": packaging["reason"],
         "target": {"kind": "local"},
         "tickets": tickets,
         "open_tickets": tickets["open"],

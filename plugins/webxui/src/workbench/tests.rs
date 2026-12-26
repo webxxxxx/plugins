@@ -1266,6 +1266,18 @@ fn release_prepare_lists_open_completed_and_attach_records_completed_tickets() {
     assert_eq!(prepared["completed_count"], json!(1));
     assert_eq!(prepared["open_tickets"][0]["title"], json!("未完成票"));
     assert!(prepared["platforms"].as_array().unwrap().contains(&json!("x86_64-pc-windows-msvc")));
+    assert_eq!(prepared["packaging"], json!("standard"));
+    let flows = workspace.join("package").join("flows");
+    fs::create_dir_all(&flows).unwrap();
+    fs::write(flows.join("demo-app.flow.json"), r#"{"id":"demo-app.flow","version":"1.0.0"}"#).unwrap();
+    let composite = call_ok(
+        &wb,
+        &host,
+        "wb_release_prepare",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(composite["packaging"], json!("composite"));
+    assert_eq!(composite["flow_dependencies"][0], json!("demo-app.flow"));
 
     let releases = workspace.join("releases");
     fs::create_dir_all(&releases).unwrap();
@@ -1451,6 +1463,7 @@ fn headless_project_skips_prototype_and_allows_empty_release() {
         json!({"project_id": "p-headless"}),
     );
     assert_eq!(release["tickets"]["open_count"], json!(0));
+    assert_eq!(release["packaging"], json!("standard"));
     let renamed = call_ok(
         &wb,
         &host,

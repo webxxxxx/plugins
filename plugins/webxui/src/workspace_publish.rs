@@ -263,6 +263,42 @@ pub fn read_workspace(root: &Path) -> Result<WorkspaceApp, String> {
     })
 }
 
+/// 打包形态判定：没有任何 plugin 依赖且没有任何 flow 依赖 → 标准 spk；
+/// 有 plugin 组件/依赖或 flow → 复合 spk。
+pub fn packaging_decision(ws: &WorkspaceApp) -> Value {
+    let mut plugin_deps: BTreeSet<String> = BTreeSet::new();
+    for component in &ws.components {
+        plugin_deps.insert(component.id.clone());
+        plugin_deps.extend(component.dependencies.iter().cloned());
+    }
+    if let Some(rows) = ws.app.get("dependencies").and_then(Value::as_array) {
+        plugin_deps.extend(rows.iter().filter_map(Value::as_str).map(str::to_string));
+    }
+    let mut flow_deps: BTreeSet<String> = ws
+        .flows
+        .iter()
+        .map(|(id, _)| id.clone())
+        .collect();
+    if let Some(rows) = ws.app.get("flows").and_then(Value::as_array) {
+        flow_deps.extend(rows.iter().filter_map(Value::as_str).map(str::to_string));
+    }
+    let packaging = if plugin_deps.is_empty() && flow_deps.is_empty() {
+        "standard"
+    } else {
+        "composite"
+    };
+    json!({
+        "packaging": packaging,
+        "plugin_dependencies": plugin_deps.into_iter().collect::<Vec<_>>(),
+        "flow_dependencies": flow_deps.into_iter().collect::<Vec<_>>(),
+        "reason": if packaging == "standard" {
+            "无 plugin 依赖且无 flow 依赖，默认标准 spk"
+        } else {
+            "存在 plugin 依赖或 flow 依赖，使用复合 spk"
+        },
+    })
+}
+
 /// 服务端装配：宿主描述符 + target 宿主能力 + 工作区组件/flow → descriptors、
 /// 依赖闭包计划与 flow 定义。
 pub fn assemble(
