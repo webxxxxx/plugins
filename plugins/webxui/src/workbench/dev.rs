@@ -851,11 +851,29 @@ pub fn stage_check(workbench: &Workbench, arguments: &Value) -> Result<Value, St
                     "需求阶段缺少 deck spec：请在项目 deck tracker 的 spec.md 写规格".to_string(),
                 );
             }
+            Ok(json!({
+                "ok": true,
+                "stage": "requirement",
+                "artifacts": ["requirement", "spec"],
+                "revision": current_revision(&project.workspace),
+                "tracker": "deck",
+            }))
+        }
+        "spec" => {
+            artifacts::artifact_get(
+                paths,
+                &json!({ "project_id": project.id, "kind": "requirement" }),
+            )?;
+            let snapshot = tracker::snapshot(workbench, &project)?;
+            if tracker::spec_doc(&snapshot, &project).is_none() {
+                return Err(
+                    "规格复核阶段缺少 deck spec：请先修复并写入 spec.md".to_string(),
+                );
+            }
             let tickets = tracker::ticket_rows_from(&snapshot, &project);
             if tickets.is_empty() {
                 return Err(
-                    "需求阶段缺少 deck 票据（实施票）：请用 deck 工具（to-tickets）建 spec-ticket"
-                        .to_string(),
+                    "规格复核后还没有 deck 实施票：请用 to-tickets 建 spec-ticket".to_string(),
                 );
             }
             let open = tickets
@@ -863,11 +881,11 @@ pub fn stage_check(workbench: &Workbench, arguments: &Value) -> Result<Value, St
                 .filter(|ticket| ticket.get("status").and_then(Value::as_str) != Some("done"))
                 .count();
             if open == 0 {
-                return Err("需求阶段票据全部已完成，但没有可开发的票据".to_string());
+                return Err("规格复核后票据全部已完成，但没有可开发的票据".to_string());
             }
             Ok(json!({
                 "ok": true,
-                "stage": "requirement",
+                "stage": "spec",
                 "artifacts": ["requirement", "spec"],
                 "tickets": { "total": tickets.len(), "open": open },
                 "revision": current_revision(&project.workspace),

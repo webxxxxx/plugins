@@ -266,7 +266,7 @@
             "project_id": {
               "$from": "/input/project_id"
             },
-            "question": "确认需求拆解与票据",
+            "question": "确认需求与规格（G1）",
             "options": [
               {
                 "id": "approve",
@@ -464,7 +464,7 @@
             "options": [
               {
                 "id": "approve",
-                "label": "确认，进入开发"
+                "label": "确认原型，复核规格并拆票"
               },
               {
                 "id": "rework",
@@ -483,6 +483,117 @@
               "$from": "/run_id"
             }
           }
+        }
+      },
+      {
+        "id": "spec_open",
+        "kind": "task",
+        "uses": "webxui.wb_agent_execution_open@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "stage": "spec",
+          "idempotency_key": {
+            "$concat": [
+              {
+                "$from": "/run_id"
+              },
+              "-spec"
+            ]
+          }
+        }
+      },
+      {
+        "id": "spec_prompt",
+        "kind": "task",
+        "uses": "webxui.wb_prompt_render@0",
+        "in": {
+          "name": "spec-review",
+          "variables": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "feedback": {
+              "$default": [
+                {
+                  "$from": "/input/feedback"
+                },
+                ""
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "spec_chat",
+        "kind": "task",
+        "uses": "agent.chat@0",
+        "in": {
+          "max_model_steps": 64,
+          "session_id": {
+            "$from": "/nodes/spec_open/out/execution/session_id"
+          },
+          "prompt": {
+            "$from": "/nodes/spec_prompt/out/prompt"
+          },
+          "callbacks": [
+            {
+              "service": "svcd",
+              "capability": "flow_run_signal",
+              "arguments": {
+                "id": {
+                  "$from": "/run_id"
+                },
+                "signal": "spec.reviewed",
+                "key": {
+                  "$concat": [
+                    {
+                      "$from": "/run_id"
+                    },
+                    "-spec-reviewed"
+                  ]
+                },
+                "payload": {
+                  "source": "agent.chat"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "spec_watch",
+        "kind": "task",
+        "uses": "webxui.wb_agent_execution_watch@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "execution_id": {
+            "$from": "/nodes/spec_open/out/execution/id"
+          },
+          "interval_ms": 250,
+          "max_rounds": 28800
+        }
+      },
+      {
+        "id": "spec_done_wait",
+        "kind": "wait",
+        "for": {
+          "signal": "spec.reviewed"
+        },
+        "timeout_secs": 3600
+      },
+      {
+        "id": "spec_check",
+        "kind": "task",
+        "uses": "webxui.wb_stage_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "stage": "spec"
         }
       },
       {
@@ -738,7 +849,7 @@
       },
       {
         "from": "gate2",
-        "to": "dev_run",
+        "to": "spec_open",
         "when": {
           "$eq": [
             {
@@ -763,6 +874,47 @@
       {
         "from": "gate3_rule",
         "to": "gate4"
+      },
+      {
+        "from": "start",
+        "to": "spec_open",
+        "when": {
+          "$eq": [
+            {
+              "$default": [
+                {
+                  "$from": "/input/start_stage"
+                },
+                ""
+              ]
+            },
+            "spec"
+          ]
+        }
+      },
+      {
+        "from": "spec_open",
+        "to": "spec_prompt"
+      },
+      {
+        "from": "spec_prompt",
+        "to": "spec_chat"
+      },
+      {
+        "from": "spec_chat",
+        "to": "spec_watch"
+      },
+      {
+        "from": "spec_watch",
+        "to": "spec_done_wait"
+      },
+      {
+        "from": "spec_done_wait",
+        "to": "spec_check"
+      },
+      {
+        "from": "spec_check",
+        "to": "dev_run"
       }
     ]
   }

@@ -271,3 +271,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 侧栏资源真实展开：新增只读能力 `wb_project_resources`（webxui 0.3.106），从复杂项目 `<workspace>/webxui/current.json` 读取 pages/tables、从 `package/flows/*.json` 读取后端 flows；首页展开复杂项目时显示 `页面 (N)`、`数据表 (M)`、`后端 (K)` 及对应具体条目，页面/表/flow 点击进入对应 tab 分组。
 - 当前剩余：原型/发布 tab 目前是摘要/占位，等原型→开发接线和发布流程调整后接入；原型编辑器提交信号尚未接通。
 - 验证：webxui 0.3.106 部署；`wb_project_resources` Rust 测试通过（pages/tables/flows 读取）；真实浏览器（Edge headless）冒烟通过：首页无“工”入口、识别 2 个复杂项目、展开子项为“需求/页面/数据表/后端”、点击项目后 iframe 显示 4 个 tab 和“待办 1”角标、切换原型 tab 可见；无 console/page error。
+
+## 29. 拆票后移到 G2 之后与原型提交接线（2026-12-27）
+
+- 需求阶段不再拆实施票：requirement-initial / requirement-added prompt 只要求 wayfinder + to-spec 更新 map/spec，明确不要调用 to-tickets；`wb_stage_check stage=requirement` 只检查 requirement artifact + deck spec，不再要求票据。
+- G1 标签改为“确认需求与规格（G1）”；G2 标签选项改为“确认原型，复核规格并拆票”。
+- G2 之后新增流程节点：`spec_open → spec_prompt → spec_chat → spec_watch → spec_done_wait(spec.reviewed) → spec_check → dev_run`。新增 `spec-review` prompt：读取 requirement + prototype，先修复 deck spec，再加载 to-tickets 建/调整 spec-ticket；`wb_stage_check stage=spec` 要求 spec + 至少一张未完成实施票；`spec_open` 使用 stage `spec`，会话标题“规格复核 · 需求摘要”，旧 spec 会话自动归档。start_stage 支持 `spec` 直接起这条复核路径。
+- 原型提交接线：新增 `wb_prototype_submit` 能力，把 prototype 工件写入 `webxui/current.json`（带 base_revision CAS），从原型 execution 的 idempotency_key 解析 run_id 并发 `prototype.submitted` 信号；工作台原型 tab 增加“提交原型”按钮。这样不再需要手工拼 flow notify，G2 才能在提交后出现。
+- 验证：webxui 0.3.107 部署；workbench 37 测试通过；flow fixture 断言 gate2→spec_open→spec_check→dev_run，且 gate2 不再直连 dev_run；新增 prototype/submit 测试验证 current.json 写入与 prototype.submitted 信号；需求 prompt 断言不再要求 spec-ticket。

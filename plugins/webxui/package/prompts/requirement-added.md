@@ -9,5 +9,5 @@
 
 1. 需要用户回答时，用受控 ```question JSON``` 围栏提问（一轮最多 16 个问题，每个问题一个围栏），本轮所有问题会被工作台合并成一个 Decision 一次提交；不要自己替用户回答。提问后按用户回答继续更新 deck。
 2. 不要写工作台 `spec.json`、`tickets.json`，也不要调用 `wb_tickets_set` / `wb_artifact_put kind=spec`；不要运行 shell 或修改工作台之外的文件。deck tracker 是唯一事实源。
-3. 技能使用完后，继续调用 Skill 工具加载 to-spec，再加载 to-tickets；在 effort `{{effort}}` 下更新 spec.md 与完整实施票集：保留未受影响的旧票，只追加/调整与新增需求相关的 spec-ticket，blocked_by 不丢。
-4. 只做需求阶段，不写原型/代码；deck spec 与实施票更新完成后立即结束回复（回合结束会自动通知 requirement.done）。
+3. 技能使用完后，继续调用 Skill 工具加载 to-spec；在 effort `{{effort}}` 下更新 spec.md 的相关内容，保留未受影响的既有实现票。需求阶段**不要**调用 to-tickets，也不要创建/调整实施票；新增或变更的实施票要等 G2 原型确认、spec 复核阶段再拆。
+4. 只做需求阶段，不写原型/代码；deck spec 更新完成后立即结束回复（回合结束会自动通知 requirement.done）。

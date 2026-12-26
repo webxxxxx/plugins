@@ -14,6 +14,7 @@ use std::path::PathBuf;
 
 use serde_json::{json, Map, Value};
 
+use super::artifacts;
 use super::flows::FlowHost;
 use super::store::{
     atomic_write, check_base, commit, current_revision, now_ms, now_secs, project,
@@ -412,6 +413,61 @@ pub fn refine_check(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         "fixed": fixed,
         "fixes": fixes,
         "fix_count": fixes.len(),
+    }))
+}
+
+/// 把已生成的原型工件提交为当前 WebXUI 项目，并给原型阶段 flow 发
+/// `prototype.submitted`；工作台「提交原型」按钮按此走，不要求用户手工拼 flow id。
+pub fn submit_prototype(
+    paths: &Paths,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let fetched = artifacts::artifact_get(
+        paths,
+        &json!({ "project_id": project.id, "kind": "prototype" }),
+    )?;
+    let content = fetched["artifact"]["content"].clone();
+    let execution = super::agent::list_executions(paths)
+        .into_iter()
+        .filter(|row| {
+            row.get("project_id").and_then(Value::as_str) == Some(project.id.as_str())
+                && row.get("stage").and_then(Value::as_str) == Some("prototype")
+        })
+        .max_by_key(|row| row.get("created_at_ms").and_then(Value::as_u64).unwrap_or(0))
+        .ok_or_else(|| "没有找到原型阶段的执行记录，请先启动原型流程".to_string())?;
+    let idempotency = execution
+        .get("idempotency_key")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let run_id = idempotency
+        .strip_suffix("-prototype")
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "原型执行记录缺少 flow run_id".to_string())?;
+    let submitted = submit(
+        paths,
+        host,
+        &json!({
+            "project_id": project.id,
+            "content": content,
+            "base_revision": current_revision(&project.workspace),
+            "message": "chore: submit prototype",
+            "notify": {
+                "run_id": run_id,
+                "signal": "prototype.submitted",
+                "key": format!("{run_id}-prototype-submitted"),
+            },
+        }),
+    )?;
+    Ok(json!({
+        "submitted": submitted,
+        "run_id": run_id,
+        "execution_id": execution.get("id").cloned().unwrap_or(Value::Null),
     }))
 }
 

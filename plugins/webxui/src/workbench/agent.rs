@@ -239,6 +239,7 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         .unwrap_or_else(|| match stage {
             "requirement" => format!("需求拆解 · {content_topic}"),
             "prototype" => format!("原型生成 · {content_topic}"),
+            "spec" => format!("规格复核 · {content_topic}"),
             _ => format!("{} {stage}", project.title),
         })
         .chars()
@@ -253,7 +254,7 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         None => {
             // 重启需求/原型流程时旧会话保留为历史并自动归档，不删除；默认会话列表里
             // 不会再把旧 run 和新 run 显示成两个同名会话。
-            if matches!(stage, "requirement" | "prototype") {
+            if matches!(stage, "requirement" | "prototype" | "spec") {
                 for old in list_executions(paths) {
                     let same = old.get("project_id").and_then(Value::as_str)
                         == Some(project.id.as_str())

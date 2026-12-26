@@ -1868,6 +1868,56 @@ fn editor_binding_draft_submit_is_cas_and_emits_flow_signal() {
 }
 
 #[test]
+fn prototype_submit_writes_current_and_signals_flow() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, agent);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({
+            "project_id": "p1",
+            "kind": "prototype",
+            "content": {
+                "format": "webxui-file/1",
+                "id": "p1",
+                "name": "Demo App",
+                "pages": [{"name": "home", "title": "首页"}]
+            }
+        }),
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "prototype",
+            "idempotency_key": "run-1-prototype"
+        }),
+    );
+    let submitted = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_submit",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(submitted["run_id"], json!("run-1"));
+    assert_eq!(submitted["submitted"]["submitted"], json!(true));
+    let current: Value =
+        serde_json::from_slice(&fs::read(workspace.join("webxui").join("current.json")).unwrap())
+            .unwrap();
+    assert_eq!(current["pages"][0]["name"], json!("home"));
+    let signals = host.signals.lock().unwrap().clone();
+    let last = signals.last().expect("prototype signal");
+    assert_eq!(last["id"], json!("run-1"));
+    assert_eq!(last["signal"], json!("prototype.submitted"));
+}
+
+#[test]
 fn editor_refine_check_validates_without_writing() {
     let paths = paths();
     let wb = workbench(&paths);
@@ -1977,7 +2027,10 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("proto_open") && edge.get("when").is_some()));
     assert!(edges.iter().any(|edge| edge["from"] == json!("gate1") && edge["to"] == json!("proto_open") && edge.get("when").is_some()));
     assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("dev_run") && edge.get("when").is_some()));
-    assert!(edges.iter().any(|edge| edge["from"] == json!("gate2") && edge["to"] == json!("dev_run") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("gate2") && edge["to"] == json!("spec_open") && edge.get("when").is_some()));
+    assert!(!edges.iter().any(|edge| edge["from"] == json!("gate2") && edge["to"] == json!("dev_run")));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("spec_check") && edge["to"] == json!("dev_run")));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("spec_watch") && edge["to"] == json!("spec_done_wait")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("dev_run") && edge["to"] == json!("dev_wait")));
     assert!(!edges.iter().any(|edge| edge["from"] == json!("dev_chat") || edge["to"] == json!("dev_chat")));
 
@@ -2241,13 +2294,21 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
         json!({"project_id": "p1", "kind": "requirement", "content": "需求"}),
     );
     tracker.set_snapshot(deck_snapshot("demo-app", Some("规格"), &[]));
-    let err = call_err(
+    let ok = call_ok(
         &wb,
         &host,
         "wb_stage_check",
         json!({"project_id": "p1", "stage": "requirement"}),
     );
-    assert!(err.contains("票据"), "{err}");
+    assert_eq!(ok["ok"], json!(true));
+    assert_eq!(ok["tracker"], json!("deck"));
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_stage_check",
+        json!({"project_id": "p1", "stage": "spec"}),
+    );
+    assert!(err.contains("实施票"), "{err}");
     tracker.set_snapshot(deck_snapshot(
         "demo-app",
         Some("规格"),
@@ -2260,7 +2321,7 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
         &wb,
         &host,
         "wb_stage_check",
-        json!({"project_id": "p1", "stage": "requirement"}),
+        json!({"project_id": "p1", "stage": "spec"}),
     );
     assert_eq!(ok["ok"], json!(true));
     assert_eq!(ok["tickets"]["total"], json!(2));
@@ -2725,7 +2786,8 @@ fn prompt_templates_render_and_reject_missing_variables() {
     assert!(prompt.contains("deck_context"));
     assert!(prompt.contains("to-spec"));
     assert!(prompt.contains("to-tickets"));
-    assert!(prompt.contains("spec-ticket"));
+    assert!(prompt.contains("不要"));
+    assert!(prompt.contains("G2"));
     assert!(prompt.contains("补充验收"));
     assert!(!prompt.contains("{{"));
     assert!(!prompt.contains("不要使用 deck"));
@@ -2742,7 +2804,9 @@ fn prompt_templates_render_and_reject_missing_variables() {
     assert!(added_prompt.contains("wayfinder"));
     assert!(added_prompt.contains("grill-with-docs"));
     assert!(added_prompt.contains("deck_context"));
-    assert!(added_prompt.contains("spec-ticket"));
+    assert!(added_prompt.contains("to-tickets"));
+    assert!(added_prompt.contains("不要"));
+    assert!(added_prompt.contains("G2"));
     let prototype = call_ok(
         &wb,
         &host,

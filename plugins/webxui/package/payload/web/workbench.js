@@ -245,6 +245,7 @@ async function loadSelected() {
     updateTodoBadge();
     renderTickets(state.tickets);
     $("wb-prototype-meta").textContent = "简单项目不进入原型阶段";
+    $("wb-submit-prototype").disabled = true;
     $("wb-release-meta").textContent = "简单项目使用 WebXUI 编辑器里的发布入口";
     $("wb-releases").replaceChildren();
     $("wb-releases-empty").hidden = false;
@@ -298,6 +299,8 @@ async function loadSelected() {
   $("wb-prototype-meta").textContent = prototype
     ? `原型工件 ${prototypePages} 页 · 修订 ${prototype.revision}`
     : "还没有原型工件";
+  $("wb-submit-prototype").disabled = !prototype;
+  $("wb-prototype-submit-meta").textContent = "";
   const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
   $("wb-release-meta").textContent = releaseRows.length
     ? `已发布 ${releaseRows.length} 个版本`
@@ -496,6 +499,20 @@ $("wb-project-tabs")?.addEventListener("click", (event) => {
   if (!button) return;
   setActiveTab(button.dataset.wbTab);
 });
+$("wb-submit-prototype")?.addEventListener("click", () =>
+  run(async () => {
+    if (!state.selected) return;
+    try {
+      const result = await call("wb_prototype_submit", { project_id: state.selected });
+      await loadSelected();
+      $("wb-prototype-submit-meta").textContent = result.submitted?.submitted
+        ? "已提交，等待 G2"
+        : "已提交原型";
+    } catch (error) {
+      $("wb-prototype-submit-meta").textContent = errorMessage(error);
+    }
+  }),
+);
 $("wb-todo-toggle")?.addEventListener("click", () => {
   const drawer = $("wb-todo-drawer");
   if (!drawer) return;

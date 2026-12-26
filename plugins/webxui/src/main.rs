@@ -162,6 +162,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_editor_draft_discard",
     "wb_editor_refine_check",
     "wb_editor_submit",
+    "wb_prototype_submit",
     "wb_dev_next_ticket",
     "wb_dev_run",
     "wb_dev_ticket_start",
