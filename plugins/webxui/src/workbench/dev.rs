@@ -655,11 +655,6 @@ fn process_execution_step(
     execution_id: &str,
 ) -> Result<Value, String> {
     let paths = workbench.paths();
-    // 审批由 agent 事件驱动；提问暂时保留轮询。
-    let _ = agent::interaction_check(
-        workbench,
-        &json!({ "project_id": project_id, "execution_id": execution_id, "apply": true }),
-    )?;
     let record = agent::load_execution(paths, execution_id)?;
     let session_id = record
         .get("session_id")

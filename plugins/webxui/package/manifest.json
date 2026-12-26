@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.158",
+  "version": "0.3.159",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -2689,7 +2689,7 @@
     {
       "name": "wb_agent_approval_check",
       "effect": "write",
-      "desc": "轮询执行会话的待审批：内置安全规则自动批准并写审计；不安全审批建 Decision（按 session_id+tool_call_id 幂等）或返回待决定",
+      "desc": "核对执行会话的待审批（事件入口与刷新兜底）：内置安全规则自动批准并写审计；不安全审批建 Decision（按 session_id+tool_call_id 幂等）或返回待决定",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2709,44 +2709,6 @@
         "additionalProperties": false,
         "required": [
           "project_id"
-        ]
-      }
-    },
-    {
-      "name": "wb_agent_approval_event",
-      "effect": "write",
-      "desc": "agent 主动推送审批事件（requested/resolved）：requested 触发审批规则并建 Decision，resolved 直接关闭对应待审批 Decision",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "session_id": {
-            "type": "string"
-          },
-          "event": {
-            "type": "string",
-            "enum": [
-              "requested",
-              "resolved"
-            ]
-          },
-          "tool_call_id": {
-            "type": "string"
-          },
-          "decision": {
-            "type": "string",
-            "enum": [
-              "approve",
-              "deny"
-            ]
-          },
-          "reason": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "session_id",
-          "event"
         ]
       }
     },

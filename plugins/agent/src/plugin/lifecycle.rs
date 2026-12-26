@@ -97,17 +97,16 @@ impl AgentPlugin {
         let notify_runtime = runtime.handle().clone();
         bridge.set_notifier(Arc::new(move |event, payload| {
             let client = Arc::clone(&notify_client);
-            let event = event.to_string();
+            let topic = format!("agent.approval.{event}");
             notify_runtime.spawn(async move {
-                let mut arguments = payload;
-                if let Some(object) = arguments.as_object_mut() {
-                    object.insert("event".to_string(), json!(event));
-                }
                 if let Err(error) = client
-                    .call("webxui.wb_agent_approval_event", arguments)
+                    .call(
+                        "svcd.events_publish",
+                        json!({ "topic": topic, "payload": payload }),
+                    )
                     .await
                 {
-                    log_warn!("通知 WebXUI 审批事件失败：{error}");
+                    log_warn!("发布 agent 审批事件失败：{error}");
                 }
             });
         }));
@@ -218,6 +217,7 @@ impl AgentPlugin {
             extension_refreshed_at: StdMutex::new(None),
             interactions: InteractionKindRegistry::builtin(),
             tool_metrics: Arc::new(StdMutex::new(ToolCallMetrics::default())),
+            question_events: StdMutex::new(HashMap::new()),
         })
     }
 }

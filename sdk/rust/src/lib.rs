@@ -528,6 +528,35 @@ impl Peer {
         self.call_with_timeout(service, capability, arguments, DEFAULT_CALL_TIMEOUT)
     }
 
+    /// 发布一条插件事件到宿主事件总线。
+    ///
+    /// `topic` 必须是 `<当前插件 id>.<event>`；无订阅者时宿主仍返回成功，
+    /// 事件只进入有界环。事件是通知不是事实源，消费方需按需回源。
+    pub fn publish_event(&self, topic: &str, payload: Value) -> Result<u64, CallError> {
+        let value = self.call(
+            "svcd",
+            "events_publish",
+            json!({ "topic": topic, "payload": payload }),
+        )?;
+        Ok(value.get("seq").and_then(Value::as_u64).unwrap_or(0))
+    }
+
+    /// 订阅宿主事件，返回建立订阅时的游标 `seq`；再次调用替换 topic 集合。
+    pub fn subscribe_events(&self, topics: &[String]) -> Result<u64, CallError> {
+        let value = self.call(
+            "svcd",
+            "events_subscribe",
+            json!({ "topics": topics }),
+        )?;
+        Ok(value.get("seq").and_then(Value::as_u64).unwrap_or(0))
+    }
+
+    /// 取消当前插件的宿主事件订阅。
+    pub fn unsubscribe_events(&self) -> Result<(), CallError> {
+        self.call("svcd", "events_unsubscribe", json!({}))?;
+        Ok(())
+    }
+
     /// [`Peer::call`] with an explicit plugin-side deadline.
     ///
     /// The frame keeps the legacy shape (no `timeout_ms`): the host applies
