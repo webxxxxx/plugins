@@ -132,3 +132,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - agent-core 单回合模型步数上限 64（`MAX_MODEL_STEPS_PER_TURN`），超限回合以 protocol error 失败结束，
   callbacks 仍会按失败状态通知；已部署 agent 0.41.127（166 测试 + core 27 测试通过）。
 - 后续可将上限外露为 agent 配置/会话参数。dev 阶段真实 dogfood 仍需在护栏生效后重试。
+
+## 14. dev 阶段 dogfood（dogfood-7，2026-12-26）
+
+- 真实 agent 完成票据 T1/T2/T3（T4 停在 doing），`development.done` 唤醒 `dev_wait` 后
+  `dev_check` 正确失败（票据未全 done），flow 停在 dev_check；随后已清理 run/项目/工作区。
+- 说明 agent 已能按 dev prompt 使用 `wb_tickets_*` 循环并提交工作区改动；但 dev 回合未完成全部票据，
+  全链路（dev_check 通过 → gate3_rule → gate4 → publish）仍需重试/调优。

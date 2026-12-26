@@ -103,3 +103,18 @@ Accepted（2026-12-26；真实宿主 complex 流水线需求阶段跑通，G1 De
   `dev_check`（固定绑定 `webxui.wb_stage_check@0`），防止模型漏写工件/票据或票据未完成就过门。
 - 测试 `stage_check_requires_artifacts_tickets_prototype_and_done_tickets`；workbench 21 项测试通过；
   webxui 重新构建/替换部署，flow 已自动同步（22 个节点）。
+
+## 追加：dev 阶段真实 dogfood（dogfood-7，部分通过 + 门禁失败路径）
+
+- 需求阶段：真实模型写 requirement/spec 工件与 4 张票据，`req_check` 通过后到达 gate1；
+- G1 Decision 解决自动 submit，原型阶段真实模型写 prototype 工件，`proto_check` 通过；
+  `wb_editor_draft_save` + `wb_editor_submit notify prototype.submitted` 唤醒 `proto_edit_wait`，
+  `proto_read/proto_refine` 通过、gate2 生成；G2 Decision 解决自动 submit 进入 dev；
+- dev 阶段：真实模型按 prompt 调 `wb_tickets_list` → `wb_dev_ticket_start` →
+  `wb_dev_ticket_complete`，完成 T1/T2/T3（T4 为 doing），回合结束后回调 `development.done`
+  唤醒 `dev_wait`；`dev_check` 因 T4 未完成而失败，flow 停在 dev_check（没有跳过门禁）。
+  dogfood-7 期间 agent 单 turn 使用约 1.2M tokens；dev_chat 回合结束（是否触达 64 步上限/自然结束
+  未单独核对），已 cancel run、清理项目/工作区/执行记录。
+- 遗留：dev 阶段要完成全部票据（T4）并在 `dev_check` 通过后到达 G3/G4/publish；需要给 dev prompt
+  增加更明确的票据完成/提交指引与模型预算配置；flow 目前只看到 `development.done` 信号，未区分
+  callbacks 的 `status=failed`，失败也只会在 dev_check 暴露。
