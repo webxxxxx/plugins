@@ -2423,6 +2423,13 @@ fn agent_execution_watch_runs_in_background_and_auto_approves() {
         .expect("session id")
         .to_string();
     agent.push_pending(&session_id, "call-bg", "read_file", json!({"path": "README.md"}));
+    // 审批改为 agent 事件触发，不再由 watch 轮询发现。
+    call_ok(
+        &wb,
+        &host,
+        "wb_agent_approval_event",
+        json!({"session_id": session_id, "event": "requested"}),
+    );
     let watch = call_ok(
         &wb,
         &host,
@@ -2460,6 +2467,11 @@ fn agent_execution_watch_runs_in_background_and_auto_approves() {
         .iter()
         .any(|entry| entry["tool_call_id"] == json!("call-bg")
             && entry["decision"] == json!("approved")));
+    assert!(agent
+        .calls()
+        .iter()
+        .any(|(capability, arguments)| capability == "approve"
+            && arguments["tool_call_id"] == json!("call-bg")));
 }
 
 #[test]
@@ -2476,6 +2488,18 @@ fn agent_execution_watch_applies_resolved_approval_decision() {
         .expect("session id")
         .to_string();
     agent.push_pending(&session_id, "call-dec-watch", "exec", json!({"argv": ["cmd.exe", "/c", "dir"]}));
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_agent_approval_event",
+        json!({"session_id": session_id, "event": "requested"}),
+    );
+    let decision_id = checked["results"]
+        .as_array()
+        .and_then(|rows| rows.first())
+        .and_then(|row| row["decision_id"].as_str())
+        .expect("approval decision was not opened")
+        .to_string();
     let watch = call_ok(
         &wb,
         &host,
@@ -2489,21 +2513,6 @@ fn agent_execution_watch_applies_resolved_approval_decision() {
     );
     assert_eq!(watch["accepted"], json!(true));
     let task_id = watch["task_id"].as_str().expect("task id").to_string();
-    let mut decision_id = String::new();
-    for _ in 0..300 {
-        let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
-        if let Some(row) = listed["decisions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|row| row["source"] == json!("agent.approval"))
-        {
-            decision_id = row["id"].as_str().expect("decision id").to_string();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(!decision_id.is_empty(), "approval decision was not opened");
     call_ok(
         &wb,
         &host,

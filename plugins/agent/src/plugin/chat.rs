@@ -534,16 +534,25 @@ impl AgentPlugin {
         }
         // 外部 UI（WebXUI Decision、approve 能力）批准/拒绝后，agent 面板也要移除
         // 同一张待审批卡；否则两个审批界面会不同步。
+        let decision_text = match decision {
+            ApprovalDecision::Approve => "approve",
+            ApprovalDecision::Deny => "deny",
+        };
         emit(
             "notifications/message",
             json!({
                 "type": "approval_resolved",
                 "session_id": key.0.to_string(),
                 "tool_call_id": key.1.clone(),
-                "decision": match decision {
-                    ApprovalDecision::Approve => "approve",
-                    ApprovalDecision::Deny => "deny",
-                },
+                "decision": decision_text,
+            }),
+        );
+        self.bridge.notify(
+            "resolved",
+            json!({
+                "session_id": key.0.to_string(),
+                "tool_call_id": key.1.clone(),
+                "decision": decision_text,
             }),
         );
         if let Some(((session_id, _), tool_name)) = remember_target {

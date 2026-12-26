@@ -169,6 +169,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_agent_execution_open",
     "wb_agent_execution_get",
     "wb_agent_approval_check",
+    "wb_agent_approval_event",
     "wb_agent_approve",
     "wb_agent_apply_decision",
     "wb_agent_interaction_check",

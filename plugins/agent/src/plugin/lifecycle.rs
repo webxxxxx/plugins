@@ -93,6 +93,24 @@ impl AgentPlugin {
             .enable_all()
             .build()
             .map_err(|error| format!("创建 tokio runtime 失败：{error}"))?;
+        let notify_client = Arc::clone(&host_client);
+        let notify_runtime = runtime.handle().clone();
+        bridge.set_notifier(Arc::new(move |event, payload| {
+            let client = Arc::clone(&notify_client);
+            let event = event.to_string();
+            notify_runtime.spawn(async move {
+                let mut arguments = payload;
+                if let Some(object) = arguments.as_object_mut() {
+                    object.insert("event".to_string(), json!(event));
+                }
+                if let Err(error) = client
+                    .call("webxui.wb_agent_approval_event", arguments)
+                    .await
+                {
+                    log_warn!("通知 WebXUI 审批事件失败：{error}");
+                }
+            });
+        }));
         jobs.attach_remote_backend(
             runtime.handle().clone(),
             Arc::new(HostJobBackend::new(Arc::clone(&host_client))),

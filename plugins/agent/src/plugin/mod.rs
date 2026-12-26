@@ -199,6 +199,7 @@ struct ApprovalBridge {
     timeout_secs: AtomicU64,
     policies: StdMutex<HashMap<SessionId, SessionPolicy>>,
     remembered: StdMutex<HashMap<SessionId, HashSet<String>>>,
+    notifier: StdMutex<Option<Arc<dyn Fn(&str, Value) + Send + Sync>>>,
 }
 
 

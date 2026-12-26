@@ -685,6 +685,120 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
     }))
 }
 
+/// agent 事件入口：审批出现/解决/超时时由 agent 主动调用，替代后台轮询。
+pub fn approval_event(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let session_id = require_string(object, "session_id")?;
+    let event = require_string(object, "event")?;
+    let Some(record) = find_by_session(paths, session_id)? else {
+        return Ok(json!({ "ignored": "unknown_session" }));
+    };
+    let execution_id = record
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "执行记录缺少 id".to_string())?
+        .to_string();
+    let project_id = record
+        .get("project_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "执行记录缺少 project_id".to_string())?
+        .to_string();
+    let project = project(paths, &project_id)?;
+    require_complex(&project)?;
+    if event == "requested" {
+        return approval_check(
+            workbench,
+            &json!({
+                "project_id": project_id,
+                "execution_id": execution_id,
+                "apply": true,
+            }),
+        );
+    }
+    if event != "resolved" {
+        return Ok(json!({ "ignored": "unknown_event" }));
+    }
+    let tool_call_id = require_string(object, "tool_call_id")?;
+    let decision = require_string(object, "decision")?;
+    if !matches!(decision, "approve" | "deny") {
+        return Err("decision 必须是 approve 或 deny".to_string());
+    }
+    let listed = decisions::list(paths, &json!({ "project_id": project_id }))?;
+    let pending = listed["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|decision_row| {
+            decision_row.get("status").and_then(Value::as_str) == Some("pending")
+                && decision_row.get("source").and_then(Value::as_str) == Some("agent.approval")
+                && decision_row["links"]["session_id"].as_str() == Some(session_id)
+                && decision_row["links"]["tool_call_id"].as_str() == Some(tool_call_id)
+        })
+        .cloned();
+    let Some(pending) = pending else {
+        return Ok(json!({ "resolved": false, "ignored": "no_pending_decision" }));
+    };
+    let decision_id = pending
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Decision 缺少 id".to_string())?
+        .to_string();
+    let timed_out = object.get("reason").and_then(Value::as_str) == Some("timeout");
+    let rationale = match (decision, timed_out) {
+        ("approve", _) => "已在 agent 中批准",
+        (_, true) => "agent 审批超时，自动拒绝",
+        _ => "已在 agent 中拒绝",
+    };
+    let resolved = decisions::resolve(
+        paths,
+        &json!({
+            "project_id": project_id,
+            "id": decision_id,
+            "answer": { "optionId": decision },
+            "source": if timed_out { "rule" } else { "human" },
+            "rationale": rationale,
+        }),
+    )?;
+    let mut record = record;
+    let stage = record.get("stage").cloned().unwrap_or(Value::Null);
+    let ticket_id = record.get("ticket_id").cloned().unwrap_or(Value::Null);
+    push_audit(
+        &mut record,
+        json!({
+            "rule_id": if timed_out { "agent_timeout" } else { "agent_ui" },
+            "tool_name": pending.get("tool_name").cloned().unwrap_or(Value::Null),
+            "tool_call_id": tool_call_id,
+            "session_id": session_id,
+            "stage": stage,
+            "ticket_id": ticket_id,
+            "decision": if decision == "approve" { "approved" } else { "denied" },
+            "source": if timed_out { "timeout" } else { "agent_ui" },
+            "decision_id": decision_id,
+            "revision": resolved.get("revision").cloned().unwrap_or(Value::Null),
+            "at_ms": now_ms(),
+        }),
+    );
+    record["updated_at_ms"] = json!(now_ms());
+    save_execution(paths, &execution_id, &record)?;
+    emit_event(
+        "agent.approval.checked",
+        &project_id,
+        json!({
+            "execution_id": execution_id,
+            "session_id": session_id,
+            "results": [{ "action": "decision_resolved", "decision_id": decision_id }],
+        }),
+    );
+    Ok(json!({
+        "resolved": true,
+        "decision_id": decision_id,
+        "decision": decision,
+    }))
+}
+
 /// 把 agent 当前未答的全部 question 交互聚合成 **一个** Decision：
 /// session + 排序后的全部 interaction 引用作为幂等组键。一个 question 围栏对应
 /// 一道题；一轮里的多道题只建一个 Decision，回写时一次提交全部 response。
@@ -1664,16 +1778,8 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                         );
                     }
                 }
-                // agent 插件短暂不可用/重启时不要让 watch 任务直接失败退出；
-                // 继续轮询，等 agent 回来后仍能桥接 pending approval/question。
-                let _ = approval_check(
-                    &wb,
-                    &json!({
-                        "project_id": project_for_task,
-                        "execution_id": execution_for_task,
-                        "apply": true
-                    }),
-                );
+                // 审批由 agent 事件驱动（wb_agent_approval_event），这里不再轮询
+                // approval_check；提问暂时仍轮询 interaction_check。
                 let _ = interaction_check(
                     &wb,
                     &json!({

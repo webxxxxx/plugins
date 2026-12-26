@@ -8,6 +8,26 @@ impl ApprovalBridge {
             timeout_secs: AtomicU64::new(timeout.as_secs().max(1)),
             policies: StdMutex::new(HashMap::new()),
             remembered: StdMutex::new(HashMap::new()),
+            notifier: StdMutex::new(None),
+        }
+    }
+
+    /// 审批事件通知（WebXUI 审批桥）；失败不能影响 agent 审批本身。
+    pub(super) fn set_notifier(&self, notifier: Arc<dyn Fn(&str, Value) + Send + Sync>) {
+        *self
+            .notifier
+            .lock()
+            .expect("approval notifier lock poisoned") = Some(notifier);
+    }
+
+    pub(super) fn notify(&self, event: &str, payload: Value) {
+        let notifier = self
+            .notifier
+            .lock()
+            .expect("approval notifier lock poisoned")
+            .clone();
+        if let Some(notifier) = notifier {
+            notifier(event, payload);
         }
     }
 
@@ -282,6 +302,17 @@ impl ApprovalHandler for ApprovalBridge {
                 },
             }),
         );
+        self.notify(
+            "requested",
+            json!({
+                "session_id": session_id,
+                "tool_call_id": request.tool_call_id,
+                "tool_name": request.tool_name,
+                "arguments": request.arguments,
+                "requires_write": request.requires_write,
+                "permission": request.permission,
+            }),
+        );
         let timeout = Duration::from_secs(self.timeout_secs.load(Ordering::Relaxed).max(1));
         match tokio::time::timeout(timeout, receiver).await {
             Ok(Ok(decision)) => decision,
@@ -297,6 +328,15 @@ impl ApprovalHandler for ApprovalBridge {
                         "type": "approval_timeout",
                         "session_id": session_id,
                         "tool_call_id": tool_call_id,
+                    }),
+                );
+                self.notify(
+                    "resolved",
+                    json!({
+                        "session_id": session_id,
+                        "tool_call_id": tool_call_id,
+                        "decision": "deny",
+                        "reason": "timeout",
                     }),
                 );
                 ApprovalDecision::Deny
