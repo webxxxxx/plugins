@@ -3629,6 +3629,75 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
 }
 
 #[test]
+fn decisions_list_paginates_and_history_orders_desc() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let mut ids = Vec::new();
+    for index in 0..3 {
+        let opened = call_ok(
+            &wb,
+            &host,
+            "wb_decisions_open",
+            json!({
+                "project_id": "p1",
+                "question": format!("问题 {index}"),
+                "options": [
+                    {"id": "local", "label": "本地"},
+                    {"id": "remote", "label": "远端"}
+                ],
+                "allow_free_text": false,
+                "resolver": {"kind": "human", "auto": false},
+                "source": "agent.question"
+            }),
+        );
+        ids.push(opened["decision"]["id"].as_str().expect("id").to_string());
+    }
+    for index in [0, 2] {
+        call_ok(
+            &wb,
+            &host,
+            "wb_decisions_resolve",
+            json!({"project_id": "p1", "id": ids[index], "answer": "local", "source": "human"}),
+        );
+    }
+    let first = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_list",
+        json!({"project_id": "p1", "history": true, "order": "desc", "limit": 1, "offset": 0}),
+    );
+    assert_eq!(first["total"], json!(2), "{first}");
+    assert_eq!(first["pending"], json!(1), "{first}");
+    assert_eq!(first["history"], json!(2), "{first}");
+    assert_eq!(first["decisions"].as_array().unwrap().len(), 1, "{first}");
+    assert_eq!(first["has_more"], json!(true), "{first}");
+    let second = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_list",
+        json!({"project_id": "p1", "history": true, "order": "desc", "limit": 1, "offset": 1}),
+    );
+    assert_eq!(second["decisions"].as_array().unwrap().len(), 1, "{second}");
+    assert_eq!(second["has_more"], json!(false), "{second}");
+    assert_ne!(
+        first["decisions"][0]["id"],
+        second["decisions"][0]["id"],
+        "pages must not overlap"
+    );
+    let pending = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_list",
+        json!({"project_id": "p1", "status": "pending", "order": "asc", "limit": 1}),
+    );
+    assert_eq!(pending["pending"], json!(1), "{pending}");
+    assert_eq!(pending["decisions"].as_array().unwrap().len(), 1, "{pending}");
+    assert_eq!(pending["has_more"], json!(false), "{pending}");
+}
+
+#[test]
 fn decisions_auto_resolve_and_suggest() {
     let paths = paths();
     let wb = workbench(&paths);

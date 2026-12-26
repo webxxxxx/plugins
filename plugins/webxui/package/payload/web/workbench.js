@@ -59,7 +59,14 @@ const state = {
   projects: [],
   selected: requestedProject || null,
   progress: null,
-  decisions: [],
+  pendingDecisions: [],
+  historyDecisions: [],
+  decisionCounts: { pending: 0, history: 0 },
+  historyOffset: 0,
+  historyHasMore: false,
+  historyLoaded: false,
+  historyLoading: false,
+  historyProject: null,
   decisionsJson: null,
   tickets: [],
   requirements: [],
@@ -187,7 +194,7 @@ function setActiveTab(tab) {
 }
 
 function updateTodoBadge() {
-  const pending = (state.decisions || []).filter((row) => row.status === "pending").length;
+  const pending = Number(state.decisionCounts?.pending ?? 0);
   const badge = $("wb-todo-badge");
   if (!badge) return;
   badge.textContent = String(pending);
@@ -869,9 +876,7 @@ function rememberDecisionDrafts() {
     if (draft.checks.length > 0 || draft.free) decisionDraftCache.set(id, draft);
     else decisionDraftCache.delete(id);
   }
-  const pendingIds = new Set(
-    (state.decisions || []).filter((row) => row.status === "pending").map((row) => row.id),
-  );
+  const pendingIds = new Set((state.pendingDecisions || []).map((row) => row.id));
   for (const id of [...decisionDraftCache.keys()]) {
     if (!pendingIds.has(id)) decisionDraftCache.delete(id);
   }
@@ -892,7 +897,9 @@ function restoreDecisionDrafts() {
 
 function renderDecisionList({ preserve = false } = {}) {
   if (preserve) rememberDecisionDrafts();
-  renderDecisions(state.decisions, decisionHandlers, state.decisionFilter);
+  const rows =
+    state.decisionFilter === "history" ? state.historyDecisions : state.pendingDecisions;
+  renderDecisions(rows, decisionHandlers, state.decisionFilter, state.decisionCounts);
   for (const button of document.querySelectorAll("[data-decision-filter]")) {
     const active = button.dataset.decisionFilter === state.decisionFilter;
     button.classList.toggle("active", active);
@@ -902,15 +909,73 @@ function renderDecisionList({ preserve = false } = {}) {
   updateTodoBadge();
 }
 
+function resetDecisionPages() {
+  state.historyDecisions = [];
+  state.historyOffset = 0;
+  state.historyHasMore = false;
+  state.historyLoaded = false;
+  state.historyLoading = false;
+}
+
+async function loadPendingDecisions(project) {
+  const listed = await call("wb_decisions_list", {
+    project_id: project.id,
+    status: "pending",
+    order: "asc",
+    limit: 200,
+  });
+  const next = listed.decisions || [];
+  state.pendingDecisions = next;
+  state.decisionsJson = JSON.stringify(next);
+  state.decisionCounts = {
+    pending: Number(listed.pending ?? next.length),
+    history: Number(listed.history ?? state.decisionCounts.history ?? 0),
+  };
+  return listed;
+}
+
+async function loadHistoryPage(reset = false) {
+  const project = selectedProject();
+  if (!project || project.kind !== "complex" || state.historyLoading) return;
+  if (!reset && !state.historyHasMore) return;
+  state.historyLoading = true;
+  try {
+    const offset = reset ? 0 : state.historyOffset;
+    const listed = await call("wb_decisions_list", {
+      project_id: project.id,
+      history: true,
+      order: "desc",
+      limit: 20,
+      offset,
+    });
+    const rows = listed.decisions || [];
+    state.historyDecisions = reset ? rows : [...state.historyDecisions, ...rows];
+    state.historyOffset = offset + rows.length;
+    state.historyHasMore = Boolean(listed.has_more);
+    state.historyLoaded = true;
+    state.decisionCounts = {
+      pending: Number(listed.pending ?? state.decisionCounts.pending ?? 0),
+      history: Number(listed.history ?? state.decisionCounts.history ?? 0),
+    };
+    renderDecisionList({ preserve: !reset });
+    updateTodoBadge();
+  } finally {
+    state.historyLoading = false;
+  }
+}
+
 async function refreshDecisions() {
   const project = selectedProject();
   if (!project || project.kind !== "complex") return;
-  const listed = await call("wb_decisions_list", { project_id: project.id });
-  const next = listed.decisions || [];
-  const decisionsJson = JSON.stringify(next);
-  if (decisionsJson === state.decisionsJson) return;
-  state.decisions = next;
-  state.decisionsJson = decisionsJson;
+  const previousHistory = Number(state.decisionCounts?.history ?? 0);
+  const listed = await loadPendingDecisions(project);
+  const historyChanged = Number(listed.history ?? 0) !== previousHistory;
+  if (historyChanged) {
+    resetDecisionPages();
+    if (state.decisionFilter === "history") {
+      await loadHistoryPage(true);
+    }
+  }
   renderDecisionList({ preserve: true });
   updateTodoBadge();
   const progress = await call("wb_progress_get", { project_id: project.id }).catch(() => null);
@@ -937,7 +1002,11 @@ async function loadSelected() {
   const complex = project.kind === "complex";
   if (!complex) {
     state.progress = null;
-    state.decisions = [];
+    state.pendingDecisions = [];
+    state.historyDecisions = [];
+    state.decisionCounts = { pending: 0, history: 0 };
+    resetDecisionPages();
+    state.historyProject = project.id;
     state.decisionsJson = "";
     state.tickets = [];
     renderDecisionList();
@@ -968,10 +1037,16 @@ async function loadSelected() {
     renderProjectList();
     return;
   }
+  const previousHistoryCount = Number(state.decisionCounts?.history ?? 0);
   const [progress, decisions, tickets, requirements, prototypePageList, releases] =
     await Promise.all([
       call("wb_progress_get", { project_id: project.id }),
-      call("wb_decisions_list", { project_id: project.id }),
+      call("wb_decisions_list", {
+        project_id: project.id,
+        status: "pending",
+        order: "asc",
+        limit: 200,
+      }),
       call("wb_tickets_list", { project_id: project.id }),
       call("wb_requirements_list", { project_id: project.id }).catch(() => ({ requirements: [] })),
       call("wb_prototype_pages_list", { project_id: project.id }).catch(() => ({ pages: [] })),
@@ -981,15 +1056,30 @@ async function loadSelected() {
   const nextDecisions = decisions.decisions || [];
   const decisionsJson = JSON.stringify(nextDecisions);
   const decisionsChanged = decisionsJson !== state.decisionsJson;
-  state.decisions = nextDecisions;
+  const projectChanged = state.historyProject !== project.id;
+  const historyCountChanged = Number(decisions.history ?? 0) !== previousHistoryCount;
+  state.pendingDecisions = nextDecisions;
   state.decisionsJson = decisionsJson;
+  state.decisionCounts = {
+    pending: Number(decisions.pending ?? nextDecisions.length),
+    history: Number(decisions.history ?? previousHistoryCount),
+  };
+  if (projectChanged || historyCountChanged) resetDecisionPages();
+  state.historyProject = project.id;
   state.tickets = tickets.tickets || [];
   state.requirements = requirements?.requirements || [];
   if (state.selectedRequirementId && !state.requirements.some((row) => row.id === state.selectedRequirementId)) {
     state.selectedRequirementId = null;
   }
   $("wb-requirement-new").disabled = false;
-  if (decisionsChanged) renderDecisionList({ preserve: true });
+  if (
+    state.decisionFilter === "history" &&
+    (projectChanged || historyCountChanged || !state.historyLoaded)
+  ) {
+    await loadHistoryPage(true);
+  } else if (decisionsChanged || projectChanged || historyCountChanged) {
+    renderDecisionList({ preserve: true });
+  }
   $("wb-work-item-new").disabled = false;
   hideWorkItemForm();
   renderWorkItemList();
@@ -1448,8 +1538,28 @@ for (const button of document.querySelectorAll("[data-decision-filter]")) {
   button.addEventListener("click", () => {
     state.decisionFilter = button.dataset.decisionFilter;
     renderDecisionList({ preserve: true });
+    if (state.decisionFilter === "history" && !state.historyLoaded) {
+      run(async () => {
+        await loadHistoryPage(true);
+      });
+    }
   });
 }
+const todoDrawer = $("wb-todo-drawer");
+todoDrawer?.addEventListener("scroll", () => {
+  if (
+    state.decisionFilter !== "history" ||
+    state.historyLoading ||
+    !state.historyHasMore
+  ) {
+    return;
+  }
+  if (todoDrawer.scrollTop + todoDrawer.clientHeight >= todoDrawer.scrollHeight - 96) {
+    run(async () => {
+      await loadHistoryPage(false);
+    });
+  }
+});
 $("wb-todo-close")?.addEventListener("click", () => {
   $("wb-todo-drawer").hidden = true;
   $("wb-todo-toggle")?.setAttribute("aria-expanded", "false");

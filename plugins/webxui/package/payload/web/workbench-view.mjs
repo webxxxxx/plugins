@@ -331,13 +331,13 @@ function renderDecisionItem(decision, handlers) {
   return item;
 }
 
-export function renderDecisions(decisions, handlers, filter = "pending") {
+export function renderDecisions(decisions, handlers, filter = "pending", counts = null) {
   const rows = Array.isArray(decisions) ? decisions : [];
-  const pending = rows.filter((row) => row.status === "pending").length;
+  const pending = counts?.pending ?? rows.filter((row) => row.status === "pending").length;
   const visible = rows.filter((row) =>
     filter === "history" ? row.status !== "pending" : row.status === "pending",
   );
-  const history = rows.length - pending;
+  const history = counts?.history ?? rows.length - pending;
   byId("wb-decisions-count").textContent = `待处理 ${pending} · 历史 ${history}`;
   const empty = byId("wb-decisions-empty");
   empty.hidden = visible.length > 0;

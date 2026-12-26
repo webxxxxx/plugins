@@ -2260,7 +2260,7 @@
     {
       "name": "wb_decisions_list",
       "effect": "read",
-      "desc": "列出 Decision 待办（可按 status 过滤）",
+      "desc": "列出 Decision 待办（可按 status/history 过滤，支持 order/offset/limit 分页）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2269,6 +2269,22 @@
           },
           "status": {
             "type": "string"
+          },
+          "history": {
+            "type": "boolean"
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ]
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
           }
         },
         "additionalProperties": false,

@@ -446,15 +446,61 @@ pub fn list(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
     let status = object.get("status").and_then(Value::as_str);
-    let rows: Vec<Value> = all_decisions(&project)?
+    let history_only = object.get("history").and_then(Value::as_bool).unwrap_or(false);
+    let order = object.get("order").and_then(Value::as_str).unwrap_or("asc");
+    let offset = object.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let limit = object
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|value| value as usize);
+    let all = all_decisions(&project)?;
+    let pending_count = all
+        .iter()
+        .filter(|decision| decision.get("status").and_then(Value::as_str) == Some("pending"))
+        .count();
+    let history_count = all.len().saturating_sub(pending_count);
+    let mut rows: Vec<Value> = all
         .into_iter()
         .filter(|decision| {
-            status.is_none_or(|status| decision.get("status").and_then(Value::as_str) == Some(status))
+            let row_status = decision.get("status").and_then(Value::as_str);
+            if let Some(status) = status {
+                return row_status == Some(status);
+            }
+            if history_only {
+                return row_status != Some("pending");
+            }
+            true
         })
         .collect();
+    if order == "desc" {
+        rows.sort_by(|left, right| {
+            let key = |value: &Value| {
+                (
+                    value
+                        .get("updated_at_ms")
+                        .or_else(|| value.get("created_at_ms"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                    value.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
+                )
+            };
+            key(right).cmp(&key(left))
+        });
+    }
+    let total = rows.len();
+    let page: Vec<Value> = rows
+        .into_iter()
+        .skip(offset)
+        .take(limit.unwrap_or(usize::MAX))
+        .collect();
     Ok(json!({
-        "decisions": rows,
-        "total": rows.len(),
+        "decisions": page,
+        "total": total,
+        "pending": pending_count,
+        "history": history_count,
+        "offset": offset,
+        "limit": limit,
+        "has_more": offset.saturating_add(page.len()) < total,
         "revision": current_revision(&project.workspace),
     }))
 }
