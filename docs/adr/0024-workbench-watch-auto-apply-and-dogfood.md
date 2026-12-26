@@ -55,3 +55,17 @@ Accepted（2026-12-26；真实宿主 complex 流水线需求阶段跑通，G1 De
 - proto 阶段（`proto_chat` 后编辑提交信号、`proto_read` 原型工件、`proto_refine`、G2）与 dev 阶段真实模型
   dogfood 未跑通；`proto_read` 需要的原型工件由 agent 写入的约定尚未在 prompt/工具编排里闭环。
 - 真实 store 本地安装与回滚、零依赖 app 导出清单、旧 catalog 包 effect 问题仍待处理。
+
+## 追加：workbench Decision 与 flow 人工节点对账
+
+- `FlowHost` 增加 `submit_run`（PeerFlowHost 经宿主 `svcd.flow_run_submit`；测试 FakeHost 记录提交）。
+- `wb_decisions_resolve` 在 Decision 解决后检查 `links.run_id` + `links.wait_id`（flow.on_pause 生成的
+  Decision 都带）：把答案映射成人工节点表单 `{ok: true|false}`（approve/publish/confirm/ok/yes 为 true，
+  其余为 false）提交给 flow；提交失败不回滚 Decision，只在结果里附 `flow_submit` 错误。
+  普通 Decision（无 run_id/wait_id）不触发 flow 提交。
+- 测试 `flow_on_pause_decision_resolve_submits_gate_answer_to_flow`（workbench 20 项通过）。
+- 真实宿主 dogfood-4：G1 Decision 经 `wb_decisions_resolve` 解决后返回
+  `flow_submit: {attempted:true, ok:true, accepted:true}`，无需手动 `flow submit`；flow 从 gate1 自动
+  推进到 proto_open/proto_chat/proto_watch/proto_gen_wait。测试项目/run 已清理。
+- 限制：答案到表单映射目前只覆盖 `{ok:boolean}`（本流水线 gate 表单）；通用人工节点表单字段映射
+  后续需要 on_pause/form 契约扩展。

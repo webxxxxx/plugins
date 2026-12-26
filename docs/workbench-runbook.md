@@ -113,3 +113,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   `proto_edit_wait` → `proto_read → proto_refine` → `gate2` 启动并生成 G2 Decision；
 - 已知限制：flow 表单提交与 workbench Decision（flow.on_pause）尚未自动对账，G1/G2 Decision
   仍保持 pending；测试 run/项目已清理。
+
+## 11. Decision→flow submit 对账（2026-12-26）
+
+- workbench `wb_decisions_resolve` 对带 `links.run_id/wait_id` 的 Decision（flow.on_pause 生成）自动
+  调用宿主 `svcd.flow_run_submit`，将答案映射为 `{ok:true|false}`；普通 Decision 不触发。
+- 真实宿主验证：解决 G1 Decision 后返回 `flow_submit.ok=true`，flow 无需手动 `flow submit` 即推进到
+  proto_open/proto_chat/proto_watch/proto_gen_wait。

@@ -52,7 +52,7 @@ pub fn call(
         "wb_decisions_open" => decisions::open(paths, arguments),
         "wb_decisions_list" => decisions::list(paths, arguments),
         "wb_decisions_get" => decisions::get(paths, arguments),
-        "wb_decisions_resolve" => decisions::resolve(paths, arguments),
+        "wb_decisions_resolve" => resolve_decision(host, paths, arguments),
         "wb_decisions_reopen" => decisions::reopen(paths, arguments),
         "wb_decisions_cancel" => decisions::cancel(paths, arguments),
         "wb_tickets_set" => artifacts::tickets_set(paths, arguments),
@@ -86,6 +86,53 @@ pub fn call(
         "wb_diagnostics" => diagnostics::diagnostics(workbench, host, arguments),
         other => Err(format!("unknown workbench capability: {other}")),
     }
+}
+
+/// 解决 Decision；若它来自 flow.on_pause（links 带 run_id/wait_id），把答案对齐提交给
+/// flow 人工节点。对齐失败不回滚 Decision，只在结果里带 flow_submit 错误。
+fn resolve_decision(
+    host: &dyn FlowHost,
+    paths: &crate::components::Paths,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let mut resolved = decisions::resolve(paths, arguments)?;
+    let decision = resolved["decision"].clone();
+    if decision.get("status").and_then(Value::as_str) != Some("resolved") {
+        return Ok(resolved);
+    }
+    let links = decision.get("links").cloned().unwrap_or(json!({}));
+    let run_id = links.get("run_id").and_then(Value::as_str);
+    let wait_id = links.get("wait_id").and_then(Value::as_str);
+    let (Some(run_id), Some(wait_id)) = (run_id, wait_id) else {
+        return Ok(resolved);
+    };
+    let value = decision
+        .get("answer")
+        .and_then(|answer| answer.get("value"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let ok = matches!(value, "approve" | "publish" | "confirm" | "ok" | "yes");
+    match host.submit_run(json!({
+        "id": run_id,
+        "wait_id": wait_id,
+        "values": { "ok": ok },
+    })) {
+        Ok(submitted) => {
+            resolved["flow_submit"] = json!({
+                "attempted": true,
+                "ok": true,
+                "result": submitted,
+            });
+        }
+        Err(error) => {
+            resolved["flow_submit"] = json!({
+                "attempted": true,
+                "ok": false,
+                "error": error,
+            });
+        }
+    }
+    Ok(resolved)
 }
 
 pub const CAPABILITIES: &[&str] = &[

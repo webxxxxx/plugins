@@ -20,6 +20,10 @@ pub trait FlowHost {
     fn signal_run(&self, _arguments: Value) -> Result<Value, String> {
         Err("当前 flow 宿主不支持 signal（测试/未接线）".to_string())
     }
+    /// 提交人工节点答案（Decision 解决后对齐 flow 等待；走宿主 `svcd.flow_run_submit`）。
+    fn submit_run(&self, _arguments: Value) -> Result<Value, String> {
+        Err("当前 flow 宿主不支持 submit（测试/未接线）".to_string())
+    }
 }
 
 fn id_of(entry: &Value) -> Result<String, String> {

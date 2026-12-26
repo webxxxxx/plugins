@@ -54,6 +54,7 @@ struct FakeHost {
     flows: Mutex<BTreeMap<String, (Value, String)>>,
     calls: Mutex<Vec<String>>,
     signals: Mutex<Vec<Value>>,
+    submits: Mutex<Vec<Value>>,
     seq: AtomicU64,
 }
 
@@ -95,6 +96,12 @@ impl FlowHost for FakeHost {
     fn signal_run(&self, arguments: Value) -> Result<Value, String> {
         self.calls.lock().unwrap().push("signal".to_string());
         self.signals.lock().unwrap().push(arguments);
+        Ok(json!({ "accepted": true }))
+    }
+
+    fn submit_run(&self, arguments: Value) -> Result<Value, String> {
+        self.calls.lock().unwrap().push("submit".to_string());
+        self.submits.lock().unwrap().push(arguments);
         Ok(json!({ "accepted": true }))
     }
 }
@@ -995,6 +1002,67 @@ fn agent_execution_watch_applies_resolved_approval_decision() {
         .iter()
         .any(|(capability, arguments)| capability == "approve"
             && arguments["tool_call_id"] == json!("call-dec-watch")));
+}
+
+#[test]
+fn flow_on_pause_decision_resolve_submits_gate_answer_to_flow() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    for (option, expected_ok) in [("approve", true), ("rework", false)] {
+        let opened = call_ok(
+            &wb,
+            &host,
+            "wb_decisions_open",
+            json!({
+                "project_id": "p1",
+                "question": "确认需求拆解与票据",
+                "options": [
+                    {"id": "approve", "label": "确认，进入原型"},
+                    {"id": "rework", "label": "退回修改需求"}
+                ],
+                "allow_free_text": false,
+                "source": "flow.on_pause",
+                "run_id": format!("run-{option}"),
+                "wait_id": "gate1#1",
+                "stage": "requirement",
+                "gate": "G1"
+            }),
+        );
+        let decision_id = opened["decision"]["id"].as_str().expect("decision id");
+        let resolved = call_ok(
+            &wb,
+            &host,
+            "wb_decisions_resolve",
+            json!({"project_id": "p1", "id": decision_id, "answer": option, "source": "human"}),
+        );
+        assert_eq!(resolved["decision"]["status"], json!("resolved"));
+        assert_eq!(resolved["flow_submit"]["attempted"], json!(true));
+        assert_eq!(resolved["flow_submit"]["ok"], json!(true));
+        let submits = host.submits.lock().unwrap().clone();
+        let last = submits.last().expect("flow submit");
+        assert_eq!(last["id"], json!(format!("run-{option}")));
+        assert_eq!(last["wait_id"], json!("gate1#1"));
+        assert_eq!(last["values"]["ok"], json!(expected_ok));
+    }
+    // 普通 Decision（无 run_id/wait_id）不提交 flow。
+    let plain = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({"project_id": "p1", "question": "普通问题", "options": [{"id": "approve", "label": "好"}]}),
+    );
+    let plain_id = plain["decision"]["id"].as_str().expect("plain id");
+    let before = host.submits.lock().unwrap().len();
+    let resolved = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": plain_id, "answer": "approve", "source": "human"}),
+    );
+    assert!(resolved.get("flow_submit").is_none(), "{resolved}");
+    assert_eq!(host.submits.lock().unwrap().len(), before);
 }
 
 #[test]

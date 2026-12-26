@@ -3101,6 +3101,14 @@ impl workbench::FlowHost for PeerFlowHost<'_> {
             .call("svcd", "flow_run_signal", arguments)
             .map_err(|error| format!("投递 flow 信号失败：{error}"))
     }
+
+    fn submit_run(&self, arguments: Value) -> Result<Value, String> {
+        let raw = self
+            .peer
+            .call("svcd", "flow_run_submit", arguments)
+            .map_err(|error| format!("提交 flow 人工答案失败：{error}"))?;
+        peer_json(raw)
+    }
 }
 
 fn main() -> Exit {
