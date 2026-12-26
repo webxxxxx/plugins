@@ -1,0 +1,239 @@
+{
+  "ir": "flow/2.0",
+  "id": "workbench.pipeline",
+  "version": "1.0.0",
+  "meta": {
+    "title": "交付工作台流水线 v1",
+    "desc": "需求拆解 → G1 → 原型生成/编辑器提交/refine → G2 → 开发执行 → G3 规则门 → G4 发布确认。固定 bindings 指向 webxui/agent/svcd 能力；on_pause 只建 Decision，重任务交给工作台后台任务。"
+  },
+  "contract": {},
+  "interface": {},
+  "bindings": {
+    "webxui.wb_agent_execution_open@0": { "provider": "webxui" },
+    "agent.chat@0": { "provider": "agent" },
+    "webxui.wb_decisions_open@0": { "provider": "webxui" },
+    "webxui.wb_artifact_get@0": { "provider": "webxui" },
+    "webxui.wb_editor_refine_check@0": { "provider": "webxui" }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "req_open",
+        "kind": "task",
+        "uses": "webxui.wb_agent_execution_open@0",
+        "in": {
+          "project_id": { "$from": "/input/project_id" },
+          "stage": "requirement",
+          "idempotency_key": { "$concat": [{ "$from": "/run_id" }, "-requirement"] }
+        }
+      },
+      {
+        "id": "req_chat",
+        "kind": "task",
+        "uses": "agent.chat@0",
+        "in": {
+          "session_id": { "$from": "/nodes/req_open/out/execution/session_id" },
+          "prompt": "拆解需求，产出规格与票据（先写规格/票据工件，再等待确认）。",
+          "notify": {
+            "run_id": { "$from": "/run_id" },
+            "signal": "requirement.done",
+            "key": { "$concat": [{ "$from": "/run_id" }, "-requirement-done"] }
+          }
+        }
+      },
+      {
+        "id": "req_wait",
+        "kind": "wait",
+        "for": { "signal": "requirement.done" },
+        "timeout_secs": 7200
+      },
+      {
+        "id": "gate1",
+        "kind": "human",
+        "form": {
+          "schema": {
+            "type": "object",
+            "properties": { "ok": { "type": "boolean" } }
+          }
+        },
+        "on_pause": {
+          "uses": "webxui.wb_decisions_open@0",
+          "in": {
+            "project_id": { "$from": "/input/project_id" },
+            "question": "确认需求拆解与票据",
+            "options": [
+              { "id": "approve", "label": "确认，进入原型" },
+              { "id": "rework", "label": "退回修改需求" }
+            ],
+            "allow_free_text": true,
+            "resolver": { "kind": "human", "auto": false },
+            "source": "flow.on_pause",
+            "stage": "requirement",
+            "gate": "G1",
+            "run_id": { "$from": "/run_id" }
+          }
+        }
+      },
+      {
+        "id": "proto_open",
+        "kind": "task",
+        "uses": "webxui.wb_agent_execution_open@0",
+        "in": {
+          "project_id": { "$from": "/input/project_id" },
+          "stage": "prototype",
+          "idempotency_key": { "$concat": [{ "$from": "/run_id" }, "-prototype"] }
+        }
+      },
+      {
+        "id": "proto_chat",
+        "kind": "task",
+        "uses": "agent.chat@0",
+        "in": {
+          "session_id": { "$from": "/nodes/proto_open/out/execution/session_id" },
+          "prompt": "生成/更新 WebXUI 原型页面与工件，完成后发出 prototype.generated。",
+          "notify": {
+            "run_id": { "$from": "/run_id" },
+            "signal": "prototype.generated",
+            "key": { "$concat": [{ "$from": "/run_id" }, "-prototype-generated"] }
+          }
+        }
+      },
+      {
+        "id": "proto_gen_wait",
+        "kind": "wait",
+        "for": { "signal": "prototype.generated" },
+        "timeout_secs": 3600
+      },
+      {
+        "id": "proto_edit_wait",
+        "kind": "wait",
+        "for": { "signal": "prototype.submitted" },
+        "timeout_secs": 86400
+      },
+      {
+        "id": "proto_read",
+        "kind": "task",
+        "uses": "webxui.wb_artifact_get@0",
+        "in": {
+          "project_id": { "$from": "/input/project_id" },
+          "kind": "prototype"
+        }
+      },
+      {
+        "id": "proto_refine",
+        "kind": "task",
+        "uses": "webxui.wb_editor_refine_check@0",
+        "in": {
+          "project_id": { "$from": "/input/project_id" },
+          "content": { "$from": "/nodes/proto_read/out/artifact/content" }
+        }
+      },
+      {
+        "id": "gate2",
+        "kind": "human",
+        "form": {
+          "schema": {
+            "type": "object",
+            "properties": { "ok": { "type": "boolean" } }
+          }
+        },
+        "on_pause": {
+          "uses": "webxui.wb_decisions_open@0",
+          "in": {
+            "project_id": { "$from": "/input/project_id" },
+            "question": "确认原型（G2）",
+            "options": [
+              { "id": "approve", "label": "确认，进入开发" },
+              { "id": "rework", "label": "退回继续编辑" }
+            ],
+            "allow_free_text": true,
+            "resolver": { "kind": "human", "auto": false },
+            "source": "flow.on_pause",
+            "stage": "prototype",
+            "gate": "G2",
+            "run_id": { "$from": "/run_id" }
+          }
+        }
+      },
+      {
+        "id": "dev_open",
+        "kind": "task",
+        "uses": "webxui.wb_agent_execution_open@0",
+        "in": {
+          "project_id": { "$from": "/input/project_id" },
+          "stage": "development",
+          "idempotency_key": { "$concat": [{ "$from": "/run_id" }, "-development"] }
+        }
+      },
+      {
+        "id": "dev_chat",
+        "kind": "task",
+        "uses": "agent.chat@0",
+        "in": {
+          "session_id": { "$from": "/nodes/dev_open/out/execution/session_id" },
+          "prompt": "按票据（blockers-first、一票一会话、TDD）开发并验证；完成后发出 development.done。",
+          "notify": {
+            "run_id": { "$from": "/run_id" },
+            "signal": "development.done",
+            "key": { "$concat": [{ "$from": "/run_id" }, "-development-done"] }
+          }
+        }
+      },
+      {
+        "id": "dev_wait",
+        "kind": "wait",
+        "for": { "signal": "development.done" },
+        "timeout_secs": 7200
+      },
+      {
+        "id": "gate3_rule",
+        "kind": "value",
+        "out": { "passed": true, "source": "rule", "gate": "G3" }
+      },
+      {
+        "id": "gate4",
+        "kind": "human",
+        "form": {
+          "schema": {
+            "type": "object",
+            "properties": { "ok": { "type": "boolean" } }
+          }
+        },
+        "on_pause": {
+          "uses": "webxui.wb_decisions_open@0",
+          "in": {
+            "project_id": { "$from": "/input/project_id" },
+            "question": "确认发布（G4）",
+            "options": [
+              { "id": "publish", "label": "确认发布" },
+              { "id": "cancel", "label": "暂不发布" }
+            ],
+            "allow_free_text": false,
+            "resolver": { "kind": "human", "auto": false },
+            "source": "flow.on_pause",
+            "stage": "release",
+            "gate": "G4",
+            "run_id": { "$from": "/run_id" }
+          }
+        }
+      }
+    ],
+    "edges": [
+      { "from": "req_open", "to": "req_chat" },
+      { "from": "req_chat", "to": "req_wait" },
+      { "from": "req_wait", "to": "gate1" },
+      { "from": "gate1", "to": "proto_open" },
+      { "from": "proto_open", "to": "proto_chat" },
+      { "from": "proto_chat", "to": "proto_gen_wait" },
+      { "from": "proto_gen_wait", "to": "proto_edit_wait" },
+      { "from": "proto_edit_wait", "to": "proto_read" },
+      { "from": "proto_read", "to": "proto_refine" },
+      { "from": "proto_refine", "to": "gate2" },
+      { "from": "gate2", "to": "dev_open" },
+      { "from": "dev_open", "to": "dev_chat" },
+      { "from": "dev_chat", "to": "dev_wait" },
+      { "from": "dev_wait", "to": "gate3_rule" },
+      { "from": "gate3_rule", "to": "gate4" }
+    ]
+  }
+}

@@ -1045,3 +1045,72 @@ fn editor_refine_check_validates_without_writing() {
     let after = fs::read(workspace.join("webxui").join("current.json")).expect("current");
     assert_eq!(before, after, "refine_check 不落盘");
 }
+
+#[test]
+fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
+    let value: Value = serde_json::from_str(include_str!(
+        "../../package/flows/workbench.pipeline.json"
+    ))
+    .expect("pipeline fixture json");
+    assert_eq!(value["ir"], json!("flow/2.0"));
+    assert_eq!(value["id"], json!("workbench.pipeline"));
+    let bindings = value["bindings"].as_object().expect("bindings");
+    for key in [
+        "webxui.wb_agent_execution_open@0",
+        "agent.chat@0",
+        "webxui.wb_decisions_open@0",
+        "webxui.wb_artifact_get@0",
+        "webxui.wb_editor_refine_check@0",
+    ] {
+        assert!(bindings.contains_key(key), "missing fixed binding {key}");
+    }
+    let nodes = value["graph"]["nodes"].as_array().expect("nodes");
+    for gate in ["gate1", "gate2", "gate4"] {
+        let node = nodes
+            .iter()
+            .find(|node| node["id"] == json!(gate))
+            .unwrap_or_else(|| panic!("missing gate {gate}"));
+        assert_eq!(node["kind"], json!("human"));
+        assert_eq!(
+            node["on_pause"]["uses"],
+            json!("webxui.wb_decisions_open@0"),
+            "{gate} on_pause"
+        );
+    }
+    let gate3 = nodes
+        .iter()
+        .find(|node| node["id"] == json!("gate3_rule"))
+        .expect("gate3 rule");
+    assert_eq!(gate3["out"]["source"], json!("rule"));
+    let signals: Vec<String> = nodes
+        .iter()
+        .filter(|node| node["kind"] == json!("wait"))
+        .filter_map(|node| node["for"]["signal"].as_str().map(str::to_string))
+        .collect();
+    assert!(signals.contains(&"requirement.done".to_string()));
+    assert!(signals.contains(&"prototype.generated".to_string()));
+    assert!(signals.contains(&"prototype.submitted".to_string()));
+    assert!(signals.contains(&"development.done".to_string()));
+    for node in nodes.iter().filter(|node| node["kind"] == json!("task")) {
+        assert!(
+            node["uses"].as_str().is_some_and(|uses| uses.contains('@')),
+            "task uses missing major: {node}"
+        );
+    }
+
+    let host = FakeHost::default();
+    let registered = flows::register(
+        &host,
+        &json!({"definitions": [{"id": value["id"], "definition": value}]}),
+    )
+    .expect("register pipeline");
+    assert_eq!(registered["flows"][0]["action"], json!("upserted"));
+    let dir = temp_dir("pipeline-flows");
+    fs::write(
+        dir.join("workbench.pipeline.json"),
+        serde_json::to_vec(&value).unwrap(),
+    )
+    .expect("fixture file");
+    let synced = flows::sync_directory(&host, &dir).expect("sync packaged flows");
+    assert_eq!(synced["flows"][0]["action"], json!("unchanged"));
+}
