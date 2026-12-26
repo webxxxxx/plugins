@@ -48,7 +48,7 @@ function field(label, value) {
   return row;
 }
 
-function attachmentList(attachments, handlers, item) {
+function attachmentList(attachments, handlers) {
   const list = document.createElement("ul");
   list.className = "wb-attachments";
   const rows = Array.isArray(attachments) ? attachments : [];
@@ -61,7 +61,6 @@ function attachmentList(attachments, handlers, item) {
   renderAttachmentList(list, rows, {
     onOpen: (attachment) => handlers.ViewAttachment(attachment),
     blobIdFor: (attachment) => handlers.AttachmentBlobId(attachment),
-    onRemove: (attachment, index) => handlers.RemoveAttachment(item, attachment, index),
   });
   return list;
 }
@@ -88,7 +87,7 @@ export function renderTicketDetail(item, handlers) {
   );
   root.append(title, statusLine, meta);
   const attachments = section("附件");
-  attachments.append(attachmentList(item.attachments, handlers, item));
+  attachments.append(attachmentList(item.attachments, handlers));
   const input = document.createElement("input");
   input.type = "file";
   input.multiple = true;

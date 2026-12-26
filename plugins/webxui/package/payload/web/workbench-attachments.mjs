@@ -6,13 +6,13 @@ export function isImageAttachment(attachment) {
   return /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(String(attachment?.name || ""));
 }
 
-export function renderAttachmentList(container, attachments, { onOpen, blobIdFor, onRemove }) {
+export function renderAttachmentList(container, attachments, { onOpen, blobIdFor }) {
   const rows = Array.isArray(attachments) ? attachments : [];
   const hasImages = rows.some(isImageAttachment);
   container.hidden = rows.length === 0;
   container.classList.toggle("has-images", hasImages);
   container.replaceChildren(
-    ...rows.map((attachment, index) => {
+    ...rows.map((attachment) => {
       const item = document.createElement("li");
       const name = attachment.name || "附件";
       const image = isImageAttachment(attachment);
@@ -51,20 +51,6 @@ export function renderAttachmentList(container, attachments, { onOpen, blobIdFor
         open.title = name;
         open.addEventListener("click", () => onOpen(attachment));
         item.append(open);
-      }
-      if (typeof onRemove === "function") {
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.className = "wb-btn wb-attachment-remove";
-        remove.textContent = "移除";
-        remove.title = "移除附件";
-        remove.setAttribute("aria-label", `移除附件 ${name}`);
-        remove.addEventListener("click", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          onRemove(attachment, index);
-        });
-        item.append(remove);
       }
       return item;
     }),

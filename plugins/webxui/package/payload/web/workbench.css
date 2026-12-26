@@ -190,8 +190,6 @@ textarea { resize: vertical; }
 .wb-attachment-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-attachment-state { color: var(--wx-color-muted); font-size: var(--wx-font-size-xs); }
 .wb-attachment .wb-btn { padding: var(--wx-space-1) var(--wx-space-2); font-size: var(--wx-font-size-xs); }
-.wb-attachment.is-image { position: relative; }
-.wb-attachment-remove:hover { border-color: var(--wx-color-danger); color: var(--wx-color-danger-text); }
 .wb-options { display: grid; gap: var(--wx-space-2); margin: var(--wx-space-3) 0; }
 .wb-options label { display: flex; align-items: center; gap: var(--wx-space-3); margin: 0; }
 .wb-actions { display: flex; gap: var(--wx-space-2); flex-wrap: wrap; margin-top: var(--wx-space-3); }
@@ -316,14 +314,6 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-attachments .wb-btn { padding: var(--wx-space-1) var(--wx-space-2); }
 .wb-attachments.has-images { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); align-items: start; }
 .wb-attachments.has-images .wb-attachment.is-image { display: block; padding: 0; border: 0; background: transparent; }
-.wb-attachments.has-images .wb-attachment.is-image .wb-attachment-remove {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  z-index: 1;
-  background: var(--wx-color-surface);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
-}
 .wb-attachments.has-images .wb-attachment:not(.is-image) { grid-column: 1 / -1; }
 .wb-attachment-thumb {
   display: flex;
@@ -609,6 +599,7 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-form-attachments { display: flex; align-items: center; gap: var(--wx-space-2); flex-wrap: wrap; margin-top: var(--wx-space-4); }
 .wb-form-attachments .wb-meta { margin: 0; }
 .wb-form-attachments .wb-attachments { flex-basis: 100%; margin-top: var(--wx-space-1); }
+.wb-form-attachments[hidden] { display: none; }
 .wb-dialog .wb-blocker-list { max-height: 180px; overflow: auto; }
 
 @media (max-width: 720px) {

@@ -73,6 +73,8 @@ const state = {
   ticketDetail: null,
   decisionFilter: "pending",
   requirementPendingFiles: [],
+  requirementExistingAttachments: [],
+  requirementRemovedAttachments: [],
   workItemPendingFiles: [],
   attachmentPreviewUrl: null,
 };
@@ -209,19 +211,6 @@ function ticketDetailHandlers() {
         await viewAttachment(attachment);
       });
     },
-    RemoveAttachment(item, attachment, index) {
-      run(async () => {
-        await call("wb_work_item_attachment_remove", {
-          project_id: state.selected,
-          ticket_id: item.id,
-          effort: item.effort || "",
-          ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
-          index,
-          path: attachment.path,
-        });
-        await loadSelected();
-      });
-    },
     AttachmentBlobId(attachment) {
       return attachmentBlobId(attachment);
     },
@@ -321,11 +310,14 @@ function editRequirement(requirement) {
   renderRequirementUi();
   hideRequirementDeckDetail();
   resetPendingFiles("requirement");
+  state.requirementExistingAttachments = [...(requirement.attachments || [])];
+  state.requirementRemovedAttachments = [];
   renderRequirementEditor({
     editingId: requirement.id,
     requirements: state.requirements,
     requirement,
   });
+  renderRequirementExistingAttachments();
 }
 
 async function implementRequirement(requirement) {
@@ -409,34 +401,16 @@ async function attachmentBlobId(attachment) {
   return blobId;
 }
 
-function renderAttachmentButtons(container, attachments, onRemove) {
+function renderAttachmentButtons(container, attachments) {
   renderAttachmentList(container, attachments, {
     onOpen: (attachment) => viewAttachment(attachment),
     blobIdFor: attachmentBlobId,
-    ...(onRemove ? { onRemove } : {}),
   });
 }
 
 function renderRequirementAttachmentList(requirement) {
   const attachments = requirement?.attachments || [];
-  renderAttachmentButtons(
-    $("wb-requirement-attachments"),
-    attachments,
-    requirement
-      ? (attachment, index) => {
-          run(async () => {
-            if (!state.selected) return;
-            await call("wb_requirements_attachment_remove", {
-              project_id: state.selected,
-              requirement_id: requirement.id,
-              index,
-              path: attachment.path,
-            });
-            await loadSelected();
-          });
-        }
-      : undefined,
-  );
+  renderAttachmentButtons($("wb-requirement-attachments"), attachments);
   const meta = $("wb-requirement-attachments-meta");
   if (meta) {
     meta.textContent = attachments.length ? `${attachments.length} 个附件` : "支持图片与文件，可粘贴截图";
@@ -483,6 +457,39 @@ async function uploadRequirementFiles(files) {
 async function uploadWorkItemFiles(item, files) {
   await attachWorkItemFiles(item, files);
   await loadSelected();
+}
+
+function renderRequirementExistingAttachments() {
+  const wrap = $("wb-requirement-form-existing");
+  const list = $("wb-requirement-form-existing-list");
+  const meta = $("wb-requirement-form-existing-meta");
+  if (!wrap || !list || !meta) return;
+  const attachments = state.requirementExistingAttachments;
+  wrap.hidden = attachments.length === 0;
+  list.hidden = attachments.length === 0;
+  meta.textContent = attachments.length ? `已有附件 ${attachments.length} 个` : "";
+  list.replaceChildren(
+    ...attachments.map((attachment, index) => {
+      const item = document.createElement("li");
+      item.className = "wb-attachment";
+      const name = document.createElement("span");
+      name.className = "wb-attachment-name";
+      name.textContent = attachment.name || "附件";
+      name.title = attachment.name || "附件";
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "wb-btn";
+      remove.textContent = "移除";
+      remove.setAttribute("aria-label", `移除附件 ${attachment.name || "附件"}`);
+      remove.addEventListener("click", () => {
+        state.requirementRemovedAttachments.push(attachment);
+        state.requirementExistingAttachments.splice(index, 1);
+        renderRequirementExistingAttachments();
+      });
+      item.append(name, remove);
+      return item;
+    }),
+  );
 }
 
 function pendingFilesFor(kind) {
@@ -1029,6 +1036,8 @@ $("wb-requirement-new").addEventListener("click", () =>
     state.requirementEditingId = null;
     hideRequirementDeckDetail();
     resetPendingFiles("requirement");
+    state.requirementExistingAttachments = [];
+    state.requirementRemovedAttachments = [];
     renderRequirementEditor({
       editingId: null,
       requirements: state.requirements,
@@ -1036,11 +1045,15 @@ $("wb-requirement-new").addEventListener("click", () =>
       body: "",
       blockers: [],
     });
+    renderRequirementExistingAttachments();
   }),
 );
 $("wb-cancel-requirement").addEventListener("click", () => {
   state.requirementEditingId = null;
   resetPendingFiles("requirement");
+  state.requirementExistingAttachments = [];
+  state.requirementRemovedAttachments = [];
+  renderRequirementExistingAttachments();
   hideRequirementEditor();
 });
 $("wb-save-requirement").addEventListener("click", () =>
@@ -1056,6 +1069,7 @@ $("wb-save-requirement").addEventListener("click", () =>
     };
     const editingId = state.requirementEditingId;
     const files = [...state.requirementPendingFiles];
+    const removedAttachments = editingId ? [...state.requirementRemovedAttachments] : [];
     const saved = editingId
       ? await call("wb_requirements_update", {
           ...args,
@@ -1065,8 +1079,20 @@ $("wb-save-requirement").addEventListener("click", () =>
     const requirementId = saved.requirement?.id || editingId || state.selectedRequirementId;
     state.requirementEditingId = null;
     state.selectedRequirementId = requirementId;
+    state.requirementExistingAttachments = [];
+    state.requirementRemovedAttachments = [];
     hideRequirementEditor();
     resetPendingFiles("requirement");
+    renderRequirementExistingAttachments();
+    if (requirementId && removedAttachments.length > 0) {
+      for (const attachment of removedAttachments) {
+        await call("wb_requirements_attachment_remove", {
+          project_id: state.selected,
+          requirement_id: requirementId,
+          path: attachment.path,
+        });
+      }
+    }
     if (requirementId && files.length > 0) {
       await attachRequirementFiles(requirementId, files);
     }
