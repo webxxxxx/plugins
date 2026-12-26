@@ -448,6 +448,7 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   line-height: 1;
   transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
+.wb-icon-btn[hidden] { display: none; }
 .wb-icon-btn svg { display: block; width: 16px; height: 16px; }
 .wb-icon-btn:hover { border-color: var(--wx-color-primary); color: var(--wx-color-primary); }
 .wb-icon-btn.primary { background: var(--wx-color-primary); border-color: var(--wx-color-primary); color: var(--wx-color-primary-contrast); }
