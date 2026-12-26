@@ -749,6 +749,127 @@ fn project_resources_reads_pages_tables_and_backend_flows() {
 }
 
 #[test]
+fn requirements_crud_blockers_cycles_and_completion_from_deck_spec() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "做一个待办应用\n支持新增与完成"}),
+    );
+    let req_id = created["requirement"]["id"].as_str().expect("requirement id").to_string();
+    assert_eq!(created["requirement"]["status"], json!("pending"));
+    assert_eq!(created["requirement"]["effort"], Value::Null);
+    assert_eq!(created["requirement"]["title"], json!("做一个待办应用"));
+    assert!(!workspace
+        .join(".scratch")
+        .join("demo-app-req-0001")
+        .exists());
+
+    let second = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "title": "第二条", "body": "第二条原始需求"}),
+    );
+    let second_id = second["requirement"]["id"].as_str().expect("second id").to_string();
+    let blocked = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_update",
+        json!({"project_id": "p1", "requirement_id": second_id, "blocked_by": [req_id]}),
+    );
+    assert_eq!(blocked["requirement"]["status"], json!("blocked"));
+    assert_eq!(blocked["requirement"]["blocked"], json!(true));
+
+    let cycle = call_err(
+        &wb,
+        &host,
+        "wb_requirements_update",
+        json!({"project_id": "p1", "requirement_id": req_id, "blocked_by": [second_id]}),
+    );
+    assert!(cycle.contains("循环"), "{cycle}");
+
+    let dependent = call_err(
+        &wb,
+        &host,
+        "wb_requirements_delete",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    assert!(dependent.contains("阻塞引用"), "{dependent}");
+
+    let project = store::project(&paths, "p1").expect("project");
+    let effort = super::requirements::assign_effort(&paths, &project, &req_id)
+        .expect("assign effort");
+    assert_eq!(effort, "demo-app-req-0001");
+    let mut snapshot = deck_snapshot(
+        &effort,
+        Some("规格"),
+        &[(1, "修复缺陷", "done", &[], None)],
+    );
+    snapshot["efforts"][0]["issues"][0]["type"] = json!("bug");
+    tracker.set_snapshot(snapshot.clone());
+    let checking = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_list",
+        json!({"project_id": "p1"}),
+    );
+    let first_row = checking["requirements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(req_id))
+        .unwrap();
+    assert_eq!(first_row["status"], json!("completion_check"));
+    assert_eq!(first_row["related_tickets"][0]["kind"], json!("bug"));
+    let second_row = checking["requirements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(second_id))
+        .unwrap();
+    assert_eq!(second_row["status"], json!("blocked"));
+
+    snapshot["efforts"][0]["spec"]["status"] = json!("closed");
+    tracker.set_snapshot(snapshot);
+    let completed = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_list",
+        json!({"project_id": "p1"}),
+    );
+    let first_row = completed["requirements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(req_id))
+        .unwrap();
+    assert_eq!(first_row["status"], json!("completed"));
+    let second_row = completed["requirements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(second_id))
+        .unwrap();
+    assert_eq!(second_row["status"], json!("pending"));
+    assert_eq!(second_row["blocked"], json!(false));
+
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_delete",
+        json!({"project_id": "p1", "requirement_id": second_id}),
+    );
+    assert_eq!(deleted["deleted"], json!(second_id));
+}
+
+#[test]
 fn simple_projects_can_upgrade_once_to_complex() {
     let paths = paths();
     let wb = workbench(&paths);

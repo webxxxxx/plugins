@@ -16,6 +16,7 @@ mod flows;
 mod progress;
 mod prompts;
 mod release;
+mod requirements;
 mod store;
 mod tasks;
 mod tracker;
@@ -49,6 +50,11 @@ pub fn call(
         }
         "wb_project_resources" => store::resources(paths, arguments),
         "wb_project_upgrade" => store::upgrade_project(paths, arguments),
+        "wb_requirements_list" => requirements::list(workbench, host, arguments),
+        "wb_requirements_get" => requirements::get(workbench, host, arguments),
+        "wb_requirements_create" => requirements::create(workbench, host, arguments),
+        "wb_requirements_update" => requirements::update(workbench, host, arguments),
+        "wb_requirements_delete" => requirements::delete(workbench, host, arguments),
         "wb_revision_get" => store::revision_get(paths, arguments),
         "wb_revision_check" => store::revision_check(paths, arguments),
         "wb_artifact_put" => artifact_put(workbench, arguments),
@@ -305,6 +311,11 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_project_get",
     "wb_project_resources",
     "wb_project_upgrade",
+    "wb_requirements_list",
+    "wb_requirements_get",
+    "wb_requirements_create",
+    "wb_requirements_update",
+    "wb_requirements_delete",
     "wb_revision_get",
     "wb_revision_check",
     "wb_artifact_put",

@@ -1841,6 +1841,128 @@
       }
     },
     {
+      "name": "wb_requirements_list",
+      "effect": "read",
+      "desc": "列出项目多需求记录（原始输入、派生状态、阻塞与关联票）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_requirements_get",
+      "effect": "read",
+      "desc": "读取单条需求及其关联票与阻塞",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "requirement_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_requirements_create",
+      "effect": "write",
+      "desc": "新增原始需求记录（不自动实施、不创建 deck effort）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "blocked_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "wb_requirements_update",
+      "effect": "write",
+      "desc": "修改需求原始输入/标题/阻塞依赖（拒绝循环）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "blocked_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "requirement_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_requirements_delete",
+      "effect": "write",
+      "desc": "删除需求记录（流程中/有依赖方/有未完成票时拒绝；不删除 deck 历史）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "requirement_id"
+        ]
+      }
+    },
+    {
       "name": "wb_revision_get",
       "effect": "read",
       "desc": "读取项目当前修订（revision/seq/hash/git）",

@@ -1,0 +1,858 @@
+//! 项目级需求记录（多需求工作台）：原始输入、阻塞依赖与派生状态。
+//!
+//! 事实源放在 `<workspace>/.workbench/requirements.json`；deck 仍是每个需求
+//! effort 的 map/spec/ticket 事实源。需求状态不落盘，由 flow/effort/deck spec
+//! 派生；需求完成的唯一判据是该需求 deck spec 容器关闭。
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
+
+use serde_json::{json, Value};
+
+use super::flows::FlowHost;
+use super::store::{
+    atomic_write, commit, current_revision, now_ms, project, require_complex, require_string,
+    Project,
+};
+use super::tasks::Workbench;
+use super::tracker;
+use crate::components::Paths;
+
+fn store_path(project: &Project) -> PathBuf {
+    project.workspace.join(".workbench").join("requirements.json")
+}
+
+fn load_store(project: &Project) -> Result<Value, String> {
+    let path = store_path(project);
+    match fs::read(&path) {
+        Ok(bytes) => {
+            let value: Value = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("{} 不是有效 JSON：{error}", path.display()))?;
+            if value.get("requirements").and_then(Value::as_array).is_none() {
+                return Err(format!("{} 缺少 requirements 数组", path.display()));
+            }
+            Ok(value)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(json!({
+            "version": 1,
+            "next_id": 1,
+            "requirements": []
+        })),
+        Err(error) => Err(format!("读取需求记录失败：{error}")),
+    }
+}
+
+fn save_store(project: &Project, store: &Value, message: &str) -> Result<Value, String> {
+    let bytes = serde_json::to_vec_pretty(store).map_err(|error| error.to_string())?;
+    atomic_write(&store_path(project), &bytes)?;
+    commit(&project.workspace, message)
+}
+
+fn rows(store: &Value) -> Vec<Value> {
+    store
+        .get("requirements")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn find_row<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
+    rows.iter()
+        .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+}
+
+fn string_list(value: Option<&Value>, field: &str) -> Result<Vec<String>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let array = value
+        .as_array()
+        .ok_or_else(|| format!("{field} 必须是需求 id 数组"))?;
+    let mut seen = BTreeSet::new();
+    let mut rows = Vec::new();
+    for item in array {
+        let id = item
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| format!("{field} 只能包含非空需求 id"))?;
+        if !seen.insert(id.to_string()) {
+            return Err(format!("{field} 包含重复需求 id：{id}"));
+        }
+        rows.push(id.to_string());
+    }
+    Ok(rows)
+}
+
+fn title_from_body(body: &str) -> String {
+    let line = body
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("需求");
+    let mut out = String::new();
+    for ch in line.chars() {
+        if out.chars().count() >= 40 {
+            break;
+        }
+        out.push(ch);
+    }
+    out.trim().to_string()
+}
+
+fn validate_dependencies(
+    rows: &[Value],
+    current_id: Option<&str>,
+    blocked_by: &[String],
+) -> Result<(), String> {
+    let known: BTreeSet<String> = rows
+        .iter()
+        .filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    for blocker in blocked_by {
+        if Some(blocker.as_str()) == current_id {
+            return Err("需求不能阻塞自己".to_string());
+        }
+        if !known.contains(blocker) {
+            return Err(format!("blocked_by 引用了不存在的需求：{blocker}"));
+        }
+    }
+    let Some(current_id) = current_id else {
+        return Ok(());
+    };
+    // 新边 current_id → blocker；检查 blocker 是否已经（直接/间接）依赖 current_id。
+    let graph: BTreeMap<String, Vec<String>> = rows
+        .iter()
+        .filter_map(|row| {
+            let id = row.get("id").and_then(Value::as_str)?.to_string();
+            let deps = row
+                .get("blocked_by")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some((id, deps))
+        })
+        .collect();
+    for blocker in blocked_by {
+        let mut seen = BTreeSet::new();
+        let mut queue = vec![blocker.clone()];
+        while let Some(id) = queue.pop() {
+            if id == current_id {
+                return Err(format!("blocked_by 会形成循环依赖：{current_id} ↔ {blocker}"));
+            }
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if let Some(next) = graph.get(&id) {
+                queue.extend(next.iter().cloned());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn closed_status(status: Option<&str>) -> bool {
+    let Some(status) = status else {
+        return false;
+    };
+    matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "done"
+            | "closed"
+            | "resolved"
+            | "cancelled"
+            | "canceled"
+            | "wontfix"
+            | "completed"
+            | "fixed"
+            | "archived"
+            | "已关闭"
+            | "已完成"
+            | "已解决"
+            | "完成"
+            | "关闭"
+    )
+}
+
+fn effort_slug(project: &Project, requirement_id: &str) -> String {
+    format!("{}-{}", project.slug, requirement_id)
+}
+
+fn effort_of<'a>(snapshot: &'a Value, slug: &str) -> Option<&'a Value> {
+    snapshot
+        .get("efforts")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|effort| effort.get("slug").and_then(Value::as_str) == Some(slug))
+}
+
+fn spec_closed(effort: &Value) -> bool {
+    effort
+        .get("spec")
+        .filter(|spec| spec.is_object())
+        .and_then(|spec| spec.get("status"))
+        .and_then(Value::as_str)
+        .is_some_and(|status| closed_status(Some(status)))
+}
+
+fn issue_is_wayfinder(issue: &Value) -> bool {
+    issue
+        .get("labels")
+        .and_then(Value::as_array)
+        .is_some_and(|labels| {
+            labels
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|label| label.starts_with("wayfinder:"))
+        })
+}
+
+fn issue_kind(issue: &Value) -> &'static str {
+    if issue.get("type").and_then(Value::as_str) == Some("bug") {
+        return "bug";
+    }
+    let labels = issue
+        .get("labels")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if labels.iter().any(|label| *label == "bug") {
+        "bug"
+    } else {
+        "ticket"
+    }
+}
+
+fn issue_key(issue: &Value) -> String {
+    issue
+        .get("number")
+        .and_then(Value::as_u64)
+        .map(|number| number.to_string())
+        .or_else(|| issue.get("slug").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default()
+}
+
+fn related_tickets(snapshot: &Value, slug: &str) -> Vec<Value> {
+    let Some(effort) = effort_of(snapshot, slug) else {
+        return Vec::new();
+    };
+    effort
+        .get("issues")
+        .and_then(Value::as_array)
+        .map(|issues| {
+            issues
+                .iter()
+                .filter(|issue| !issue_is_wayfinder(issue))
+                .map(|issue| {
+                    json!({
+                        "id": issue_key(issue),
+                        "title": issue.get("title").cloned().unwrap_or(Value::Null),
+                        "kind": issue_kind(issue),
+                        "open": issue.get("isOpen").and_then(Value::as_bool).unwrap_or(true),
+                        "status": issue.get("status").cloned().unwrap_or(Value::Null),
+                        "labels": issue.get("labels").cloned().unwrap_or(json!([])),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn run_node_stage(node: &str) -> Option<&'static str> {
+    let node = node.trim();
+    if node.starts_with("complete_") {
+        return Some("completion_check");
+    }
+    if node.starts_with("dev_") {
+        return Some("development");
+    }
+    if node.starts_with("spec_") {
+        return Some("spec_review");
+    }
+    if node.starts_with("proto_") || node.starts_with("complete_") {
+        return Some("prototype");
+    }
+    if node == "gate2" {
+        return Some("g2");
+    }
+    if node == "gate1" {
+        return Some("g1");
+    }
+    if node.starts_with("req_") || node == "start" {
+        return Some("requirement_breaking");
+    }
+    None
+}
+
+fn node_ids_in(value: &Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    for key in ["node", "node_id", "paused_node", "current_node"] {
+        if let Some(node) = value.get(key).and_then(Value::as_str) {
+            ids.push(node.to_string());
+        }
+    }
+    if let Some(node) = value
+        .get("paused")
+        .and_then(|paused| paused.get("node"))
+        .and_then(Value::as_str)
+    {
+        ids.push(node.to_string());
+    }
+    if let Some(nodes) = value.get("nodes") {
+        match nodes {
+            Value::Array(rows) => {
+                for row in rows {
+                    let Some(id) = row
+                        .get("id")
+                        .or_else(|| row.get("node"))
+                        .and_then(Value::as_str)
+                    else {
+                        continue;
+                    };
+                    let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+                    if !matches!(status, "succeeded" | "skipped" | "done") {
+                        ids.push(id.to_string());
+                    }
+                }
+            }
+            Value::Object(map) => {
+                for (id, row) in map {
+                    let status = row
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if !matches!(status, "succeeded" | "skipped" | "done") {
+                        ids.push(id.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    ids
+}
+
+fn stage_priority(stage: &str) -> u8 {
+    match stage {
+        "completion_check" => 7,
+        "development" => 6,
+        "spec_review" => 5,
+        "g2" => 4,
+        "prototype" => 3,
+        "g1" => 2,
+        "requirement_breaking" => 1,
+        _ => 0,
+    }
+}
+
+fn active_stage_for(
+    host: &dyn FlowHost,
+    project_id: &str,
+    requirement_id: &str,
+) -> Option<&'static str> {
+    let listed = host.list_runs(json!({ "flow": "webxui.workbench.pipeline", "limit": 1000 })).ok()?;
+    let runs = listed
+        .as_array()
+        .cloned()
+        .or_else(|| listed.get("runs").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+    let mut stages: Vec<&'static str> = Vec::new();
+    for run in runs {
+        let status = run.get("status").and_then(Value::as_str).unwrap_or("");
+        if !matches!(status, "queued" | "running" | "paused") {
+            continue;
+        }
+        let Some(run_id) = run
+            .get("run_id")
+            .or_else(|| run.get("id"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let full = host.get_run(json!({ "id": run_id })).ok()?;
+        let input = full.get("input").cloned().unwrap_or(Value::Null);
+        if input.get("project_id").and_then(Value::as_str) != Some(project_id) {
+            continue;
+        }
+        if input.get("requirement_id").and_then(Value::as_str) != Some(requirement_id) {
+            continue;
+        }
+        let mut found: Option<&'static str> = None;
+        for node in node_ids_in(&full) {
+            if let Some(stage) = run_node_stage(&node) {
+                if found.is_none_or(|current| stage_priority(stage) > stage_priority(current)) {
+                    found = Some(stage);
+                }
+            }
+        }
+        if found.is_none() {
+            if let Some(start) = input.get("start_stage").and_then(Value::as_str) {
+                found = match start {
+                    "requirement" => Some("requirement_breaking"),
+                    "prototype" => Some("prototype"),
+                    "spec" => Some("spec_review"),
+                    "development" => Some("development"),
+                    _ => None,
+                };
+            }
+        }
+        stages.extend(found);
+    }
+    stages.into_iter().max_by_key(|stage| stage_priority(stage))
+}
+
+struct Derived {
+    rows: BTreeMap<String, Value>,
+    snapshot: Value,
+    statuses: BTreeMap<String, (String, bool, Vec<String>)>,
+}
+
+fn derive(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    project: &Project,
+) -> Result<Derived, String> {
+    let store = load_store(project)?;
+    let rows = rows(&store);
+    let snapshot = tracker::snapshot(workbench, project).unwrap_or_else(|_| json!({"efforts": []}));
+    let mut by_id = BTreeMap::new();
+    for row in &rows {
+        if let Some(id) = row.get("id").and_then(Value::as_str) {
+            by_id.insert(id.to_string(), row.clone());
+        }
+    }
+    // 先算完成（只看 deck spec 是否关闭）。
+    let mut completed: BTreeSet<String> = BTreeSet::new();
+    for (id, row) in &by_id {
+        let slug = row
+            .get("effort")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| effort_slug(project, id));
+        let exists = row.get("effort").and_then(Value::as_str).is_some();
+        if exists {
+            if let Some(effort) = effort_of(&snapshot, &slug) {
+                if spec_closed(effort) {
+                    completed.insert(id.clone());
+                }
+            }
+        }
+    }
+    let mut statuses = BTreeMap::new();
+    for (id, row) in &by_id {
+        let blocked_by: Vec<String> = row
+            .get("blocked_by")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let unmet: Vec<String> = blocked_by
+            .iter()
+            .filter(|blocker| !completed.contains(*blocker))
+            .cloned()
+            .collect();
+        let is_blocked = !unmet.is_empty();
+        let has_effort = row.get("effort").and_then(Value::as_str).is_some();
+        let stage = if is_blocked || completed.contains(id) {
+            None
+        } else if has_effort {
+            active_stage_for(host, &project.id, id)
+        } else {
+            None
+        };
+        let status = if completed.contains(id) {
+            "completed".to_string()
+        } else if is_blocked {
+            "blocked".to_string()
+        } else if let Some(stage) = stage {
+            stage.to_string()
+        } else if !has_effort {
+            "pending".to_string()
+        } else {
+            let slug = row.get("effort").and_then(Value::as_str).unwrap_or("");
+            match effort_of(&snapshot, slug) {
+                None => "requirement_breaking".to_string(),
+                Some(effort) => {
+                    let Some(spec) = effort.get("spec").filter(|spec| spec.is_object()) else {
+                        statuses.insert(id.clone(), ("requirement_breaking".to_string(), false, unmet));
+                        continue;
+                    };
+                    if closed_status(spec.get("status").and_then(Value::as_str)) {
+                        "completed".to_string()
+                    } else {
+                        let issues: Vec<&Value> = effort
+                            .get("issues")
+                            .and_then(Value::as_array)
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .filter(|issue| !issue_is_wayfinder(issue))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if issues.is_empty() {
+                            "spec_review".to_string()
+                        } else if issues
+                            .iter()
+                            .any(|issue| issue.get("isOpen").and_then(Value::as_bool).unwrap_or(true))
+                        {
+                            "development".to_string()
+                        } else {
+                            "completion_check".to_string()
+                        }
+                    }
+                }
+            }
+        };
+        statuses.insert(id.clone(), (status, is_blocked, unmet));
+    }
+    Ok(Derived {
+        rows: by_id,
+        snapshot,
+        statuses,
+    })
+}
+
+fn requirement_view(derived: &Derived, project: &Project, row: &Value) -> Value {
+    let id = row.get("id").and_then(Value::as_str).unwrap_or("");
+    let (status, blocked, unmet) = derived
+        .statuses
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| ("pending".to_string(), false, Vec::new()));
+    let effort = row.get("effort").and_then(Value::as_str).map(str::to_string);
+    let related = effort
+        .as_deref()
+        .map(|slug| related_tickets(&derived.snapshot, slug))
+        .unwrap_or_default();
+    json!({
+        "id": id,
+        "title": row.get("title").cloned().unwrap_or(Value::Null),
+        "body": row.get("body").cloned().unwrap_or(Value::Null),
+        "blocked_by": row.get("blocked_by").cloned().unwrap_or(json!([])),
+        "blocked": blocked,
+        "blocked_by_unmet": unmet,
+        "status": status,
+        "effort": effort,
+        "effort_default": effort_slug(project, id),
+        "created_at_ms": row.get("created_at_ms").cloned().unwrap_or(Value::Null),
+        "updated_at_ms": row.get("updated_at_ms").cloned().unwrap_or(Value::Null),
+        "related_tickets": related,
+        "revision": current_revision(&project.workspace),
+    })
+}
+
+fn list_views(workbench: &Workbench, host: &dyn FlowHost, project: &Project) -> Result<Vec<Value>, String> {
+    let derived = derive(workbench, host, project)?;
+    Ok(derived
+        .rows
+        .values()
+        .map(|row| requirement_view(&derived, project, row))
+        .collect())
+}
+
+fn view_for(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    project: &Project,
+    id: &str,
+) -> Result<Value, String> {
+    let derived = derive(workbench, host, project)?;
+    let row = derived
+        .rows
+        .get(id)
+        .ok_or_else(|| format!("需求不存在：{id}"))?;
+    Ok(requirement_view(&derived, project, row))
+}
+
+fn active_status(status: &str) -> bool {
+    matches!(
+        status,
+        "requirement_breaking"
+            | "g1"
+            | "prototype"
+            | "g2"
+            | "spec_review"
+            | "development"
+            | "completion_check"
+    )
+}
+
+pub fn list(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let rows = list_views(workbench, host, &project)?;
+    Ok(json!({
+        "project_id": project.id,
+        "requirements": rows,
+        "total": rows.len(),
+        "revision": current_revision(&project.workspace),
+        "tracker": "deck",
+    }))
+}
+
+pub fn get(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let id = require_string(object, "requirement_id")?;
+    let requirement = view_for(workbench, host, &project, id)?;
+    Ok(json!({
+        "project_id": project.id,
+        "requirement": requirement,
+        "revision": current_revision(&project.workspace),
+        "tracker": "deck",
+    }))
+}
+
+pub fn create(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let body = require_string(object, "body")?.trim().to_string();
+    let title = object
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| title_from_body(&body));
+    let blocked_by = string_list(object.get("blocked_by"), "blocked_by")?;
+    let mut store = load_store(&project)?;
+    let existing = rows(&store);
+    validate_dependencies(&existing, None, &blocked_by)?;
+    let next_id = store.get("next_id").and_then(Value::as_u64).unwrap_or(1);
+    let id = format!("req-{next_id:04}");
+    let now = now_ms();
+    let record = json!({
+        "id": id,
+        "title": title,
+        "body": body,
+        "blocked_by": blocked_by,
+        "effort": Value::Null,
+        "created_at_ms": now,
+        "updated_at_ms": now,
+    });
+    if let Some(array) = store.get_mut("requirements").and_then(Value::as_array_mut) {
+        array.push(record);
+    }
+    store["next_id"] = json!(next_id + 1);
+    save_store(&project, &store, &format!("chore: create requirement {id}"))?;
+    let requirement = view_for(workbench, host, &project, &id)?;
+    Ok(json!({
+        "project_id": project.id,
+        "requirement": requirement,
+        "revision": current_revision(&project.workspace),
+        "tracker": "deck",
+    }))
+}
+
+pub fn update(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let id = require_string(object, "requirement_id")?.to_string();
+    let mut store = load_store(&project)?;
+    let existing_rows = rows(&store);
+    if find_row(&existing_rows, &id).is_none() {
+        return Err(format!("需求不存在：{id}"));
+    }
+    let blocked_by = if object.contains_key("blocked_by") {
+        let next = string_list(object.get("blocked_by"), "blocked_by")?;
+        validate_dependencies(&existing_rows, Some(&id), &next)?;
+        Some(next)
+    } else {
+        None
+    };
+    if let Some(body) = object.get("body").and_then(Value::as_str) {
+        if body.trim().is_empty() {
+            return Err("需求正文不能为空".to_string());
+        }
+    }
+    let array = store
+        .get_mut("requirements")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| "需求存储损坏".to_string())?;
+    let row = array
+        .iter_mut()
+        .find(|row| row.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        .ok_or_else(|| format!("需求不存在：{id}"))?;
+    if let Some(body) = object.get("body").and_then(Value::as_str) {
+        row["body"] = json!(body.trim());
+    }
+    if let Some(title) = object.get("title").and_then(Value::as_str) {
+        let title = title.trim();
+        if !title.is_empty() {
+            row["title"] = json!(title);
+        }
+    }
+    if let Some(blocked_by) = blocked_by {
+        row["blocked_by"] = json!(blocked_by);
+    }
+    row["updated_at_ms"] = json!(now_ms());
+    save_store(&project, &store, &format!("chore: update requirement {id}"))?;
+    let requirement = view_for(workbench, host, &project, &id)?;
+    Ok(json!({
+        "project_id": project.id,
+        "requirement": requirement,
+        "revision": current_revision(&project.workspace),
+        "tracker": "deck",
+    }))
+}
+
+pub fn delete(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let id = require_string(object, "requirement_id")?.to_string();
+    let mut store = load_store(&project)?;
+    let existing_rows = rows(&store);
+    let Some(row) = find_row(&existing_rows, &id) else {
+        return Err(format!("需求不存在：{id}"));
+    };
+    let view = view_for(workbench, host, &project, &id)?;
+    let status = view.get("status").and_then(Value::as_str).unwrap_or("");
+    if active_status(status) {
+        return Err(format!("需求 {id} 正在流程中（{status}），不能删除"));
+    }
+    let dependents: Vec<String> = existing_rows
+        .iter()
+        .filter(|other| {
+            other
+                .get("blocked_by")
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(id.as_str())))
+        })
+        .filter_map(|other| other.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    if !dependents.is_empty() {
+        return Err(format!(
+            "需求 {id} 被其他需求阻塞引用，先清除依赖：{}",
+            dependents.join("、")
+        ));
+    }
+    if let Some(effort) = row.get("effort").and_then(Value::as_str) {
+        let snapshot = tracker::snapshot(workbench, &project).unwrap_or_else(|_| json!({"efforts": []}));
+        if let Some(effort) = effort_of(&snapshot, effort) {
+            let open: Vec<String> = effort
+                .get("issues")
+                .and_then(Value::as_array)
+                .map(|issues| {
+                    issues
+                        .iter()
+                        .filter(|issue| !issue_is_wayfinder(issue))
+                        .filter(|issue| issue.get("isOpen").and_then(Value::as_bool).unwrap_or(true))
+                        .map(issue_key)
+                        .filter(|key| !key.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !open.is_empty() {
+                return Err(format!(
+                    "需求 {id} 还有未完成实施票，不能删除：{}",
+                    open.join("、")
+                ));
+            }
+        }
+    }
+    if let Some(array) = store.get_mut("requirements").and_then(Value::as_array_mut) {
+        array.retain(|row| row.get("id").and_then(Value::as_str) != Some(id.as_str()));
+    }
+    save_store(&project, &store, &format!("chore: delete requirement {id}"))?;
+    Ok(json!({
+        "project_id": project.id,
+        "deleted": id,
+        "revision": current_revision(&project.workspace),
+        "note": "仅删除工作台需求记录，不退级或删除已有 deck effort/历史工件",
+    }))
+}
+
+/// 供实施/flow 阶段内部使用：设置需求的 deck effort 并保持完成状态派生。
+pub(super) fn assign_effort(
+    paths: &Paths,
+    project: &Project,
+    requirement_id: &str,
+) -> Result<String, String> {
+    let mut store = load_store(project)?;
+    let slug = effort_slug(project, requirement_id);
+    let array = store
+        .get_mut("requirements")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| "需求存储损坏".to_string())?;
+    let row = array
+        .iter_mut()
+        .find(|row| row.get("id").and_then(Value::as_str) == Some(requirement_id))
+        .ok_or_else(|| format!("需求不存在：{requirement_id}"))?;
+    if let Some(existing) = row.get("effort").and_then(Value::as_str) {
+        if !existing.trim().is_empty() {
+            return Ok(existing.to_string());
+        }
+    }
+    row["effort"] = json!(slug);
+    row["updated_at_ms"] = json!(now_ms());
+    let paths = paths;
+    let bytes = serde_json::to_vec_pretty(&store).map_err(|error| error.to_string())?;
+    atomic_write(&store_path(project), &bytes)?;
+    let _ = paths;
+    commit(
+        &project.workspace,
+        &format!("chore: assign effort to requirement {requirement_id}"),
+    )?;
+    Ok(slug)
+}
+
+pub(super) fn load_rows(project: &Project) -> Result<Vec<Value>, String> {
+    Ok(rows(&load_store(project)?))
+}
+
+pub(super) fn effort_id(project: &Project, id: &str) -> String {
+    effort_slug(project, id)
+}
