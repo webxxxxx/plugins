@@ -111,6 +111,45 @@ function run(action) {
   return next;
 }
 
+function confirmAction({ title = "确认", message, confirmText = "确定", cancelText = "取消", danger = true, focusConfirm = false }) {
+  return new Promise((resolve) => {
+    const dialog = $("wb-confirm-dialog");
+    if (!dialog) {
+      resolve(false);
+      return;
+    }
+    $("wb-confirm-title").textContent = title;
+    $("wb-confirm-text").textContent = message;
+    const cancel = $("wb-confirm-cancel");
+    const ok = $("wb-confirm-ok");
+    cancel.textContent = cancelText;
+    ok.textContent = confirmText;
+    ok.classList.toggle("danger", danger);
+    ok.classList.toggle("primary", !danger);
+    const cleanup = () => {
+      dialog.removeEventListener("close", onClose);
+      cancel.removeEventListener("click", onCancel);
+      ok.removeEventListener("click", onConfirm);
+    };
+    const finish = (value) => {
+      cleanup();
+      resolve(value);
+    };
+    const onClose = () => finish(false);
+    const onCancel = () => closeDialog(dialog);
+    const onConfirm = () => {
+      cleanup();
+      closeDialog(dialog);
+      resolve(true);
+    };
+    dialog.addEventListener("close", onClose);
+    cancel.addEventListener("click", onCancel);
+    ok.addEventListener("click", onConfirm);
+    openDialog(dialog);
+    (focusConfirm ? ok : cancel).focus();
+  });
+}
+
 function selectedProject() {
   return state.projects.find((project) => project.id === state.selected) || null;
 }
@@ -165,6 +204,7 @@ const decisionHandlers = {
         answer,
         source: "human",
       });
+      decisionDraftCache.delete(decision.id);
       await loadSelected();
     });
   },
@@ -331,7 +371,12 @@ async function implementRequirement(requirement) {
 }
 
 async function deleteRequirement(requirement) {
-  if (!confirm(`删除需求“${requirement.title || requirement.id}”？关联 deck 历史不会级联删除。`)) return;
+  const ok = await confirmAction({
+    title: "删除需求",
+    message: `删除需求“${requirement.title || requirement.id}”？关联 deck 历史不会级联删除。`,
+    confirmText: "删除",
+  });
+  if (!ok) return;
   await call("wb_requirements_delete", {
     project_id: state.selected,
     requirement_id: requirement.id,
@@ -777,7 +822,11 @@ function renderPrototypePageList() {
       state.prototypeEditingName = page.name;
       renderPrototypePageEditor(page, false);
     },
-    onDelete: deletePrototypePage,
+    onDelete(page) {
+      run(async () => {
+        await deletePrototypePage(page);
+      });
+    },
   });
   const confirmed = state.prototypePages.filter((page) => page.confirmed).length;
   $("wb-prototype-pages-meta").textContent = state.prototypePages.length
@@ -788,11 +837,13 @@ function renderPrototypePageList() {
 async function deletePrototypePage(page) {
   if (!state.selected) return;
   const confirmed = page.confirmed === true;
-  if (
-    confirmed &&
-    !confirm(`页面“${page.name}”已确认且项目可能有关联票据/开发，确定删除？`)
-  ) {
-    return;
+  if (confirmed) {
+    const ok = await confirmAction({
+      title: "删除已确认页面",
+      message: `页面“${page.name}”已确认且项目可能有关联票据/开发，删除后不可恢复。确定删除？`,
+      confirmText: "删除",
+    });
+    if (!ok) return;
   }
   await call("wb_prototype_page_delete", {
     project_id: state.selected,
@@ -812,33 +863,48 @@ function captureDecisionDrafts() {
       ...item.querySelectorAll('input[type="radio"]:checked, input[type="checkbox"]:checked'),
     ].map((input) => `${input.name}\u0000${input.value}`);
     const free = item.querySelector('[data-role="free-text"]')?.value || "";
-    if (checks.length > 0 || free) drafts.set(id, { checks, free });
+    drafts.set(id, { checks, free });
   }
   return drafts;
 }
 
-function restoreDecisionDrafts(drafts) {
-  if (!drafts || drafts.size === 0) return;
+const decisionDraftCache = new Map();
+
+function rememberDecisionDrafts() {
+  for (const [id, draft] of captureDecisionDrafts()) {
+    if (draft.checks.length > 0 || draft.free) decisionDraftCache.set(id, draft);
+    else decisionDraftCache.delete(id);
+  }
+  const pendingIds = new Set(
+    (state.decisions || []).filter((row) => row.status === "pending").map((row) => row.id),
+  );
+  for (const id of [...decisionDraftCache.keys()]) {
+    if (!pendingIds.has(id)) decisionDraftCache.delete(id);
+  }
+}
+
+function restoreDecisionDrafts() {
   for (const item of $("wb-decisions").querySelectorAll("li[data-decision-id]")) {
-    const draft = drafts.get(item.dataset.decisionId);
+    const draft = decisionDraftCache.get(item.dataset.decisionId);
     if (!draft) continue;
     for (const input of item.querySelectorAll('input[type="radio"], input[type="checkbox"]')) {
       if (draft.checks.includes(`${input.name}\u0000${input.value}`)) input.checked = true;
     }
     const free = item.querySelector('[data-role="free-text"]');
     if (free && draft.free) free.value = draft.free;
+    item.dispatchEvent(new Event("change", { bubbles: true }));
   }
 }
 
 function renderDecisionList({ preserve = false } = {}) {
-  const drafts = preserve ? captureDecisionDrafts() : null;
+  if (preserve) rememberDecisionDrafts();
   renderDecisions(state.decisions, decisionHandlers, state.decisionFilter);
   for (const button of document.querySelectorAll("[data-decision-filter]")) {
     const active = button.dataset.decisionFilter === state.decisionFilter;
     button.classList.toggle("active", active);
     button.setAttribute("aria-selected", String(active));
   }
-  if (drafts) restoreDecisionDrafts(drafts);
+  restoreDecisionDrafts();
   updateTodoBadge();
 }
 
@@ -1079,7 +1145,14 @@ $("wb-create-form").addEventListener("submit", (event) => {
 $("wb-upgrade").addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
-    if (!confirm("升级为复杂项目会新增 .workbench 与 .scratch 目录，已有页面/表/文件保留。继续？")) return;
+    const ok = await confirmAction({
+      title: "升级为复杂项目",
+      message: "升级为复杂项目会新增 .workbench 与 .scratch 目录，已有页面/表/文件保留。继续？",
+      confirmText: "升级",
+      danger: false,
+      focusConfirm: true,
+    });
+    if (!ok) return;
     await call("wb_project_upgrade", { project_id: state.selected });
     await refreshNow();
   }),

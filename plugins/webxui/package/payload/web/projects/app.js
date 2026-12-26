@@ -73,6 +73,16 @@ const ICONS = {
     '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.5 6h11M2.5 9.5h11M6 6v7.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',
   copy:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 10.5V3.8A1.3 1.3 0 0 1 4.3 2.5h6.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  back:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3.5 5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  check:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.3 6.4 11.6 13 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  arrowUp:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  arrowDown:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M4.5 9 8 12.5 11.5 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  close:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
 };
 
 const PUBLISH_PLATFORMS = [
@@ -572,6 +582,7 @@ function showOverview(file) {
   $("preview").hidden = true;
   const panel = $("overview");
   panel.classList.remove("overview-clean");
+  panel.classList.remove("overview-designer");
   panel.hidden = false;
   const doc = state.docs.get(file.id);
   const tables = Array.isArray(doc?.tables) ? doc.tables : [];
@@ -661,6 +672,7 @@ function renderSimpleGroup(file, group) {
   $("stage-empty").hidden = true;
   const panel = $("overview");
   panel.classList.add("overview-clean");
+  panel.classList.remove("overview-designer");
   panel.hidden = false;
   const doc = state.docs.get(file.id);
   const pages = Array.isArray(doc?.pages) ? doc.pages : [];
@@ -1450,27 +1462,29 @@ function fieldConfigHtml(field, index) {
         (option, optionIndex) => `<div class="option-row" data-option-row data-field-index="${index}" data-option-index="${optionIndex}">
           <input data-option-prop="value" value="${escapeHtml(option.value ?? "")}" placeholder="value（稳定）" aria-label="选项 value" />
           <input data-option-prop="label" value="${escapeHtml(option.label ?? "")}" placeholder="显示文字" aria-label="选项 label" />
-          <button type="button" class="btn danger" data-designer-action="remove-option" data-index="${index}" data-option-index="${optionIndex}">移除</button>
+          <button type="button" class="icon-btn danger" data-designer-action="remove-option" data-index="${index}" data-option-index="${optionIndex}" title="移除选项" aria-label="移除选项 ${optionIndex + 1}">${ICONS.close}</button>
         </div>`,
       )
       .join("");
-    return `<div class="field-config-group"><span class="field-config-label">枚举选项</span>${options || '<p class="empty-note">至少需要一个选项</p>'}<button type="button" class="btn" data-designer-action="add-option" data-index="${index}">添加选项</button></div>`;
+    return `<div class="field-options">
+      <div class="field-options-head">
+        <span class="field-config-label">枚举选项</span>
+        <button type="button" class="icon-btn overview-icon-btn" data-designer-action="add-option" data-index="${index}" title="添加选项" aria-label="添加选项">${ICONS.plus}</button>
+      </div>
+      <div class="option-list">${options || '<p class="empty-note">至少需要一个选项</p>'}</div>
+    </div>`;
   }
   if (type === "number") {
-    return `<div class="field-config-grid">
-      <label class="check-row"><input type="checkbox" data-field-prop="integer" ${field.integer ? "checked" : ""} /> 整数</label>
-      <label>最小值<input type="number" data-field-prop="min" value="${escapeHtml(field.min ?? "")}" /></label>
-      <label>最大值<input type="number" data-field-prop="max" value="${escapeHtml(field.max ?? "")}" /></label>
-    </div>`;
+    return `<label class="flag-pill"><input type="checkbox" data-field-prop="integer" ${field.integer ? "checked" : ""} /><span>整数</span></label>
+      <label class="inline-field field-num"><span>最小值</span><input type="number" data-field-prop="min" value="${escapeHtml(field.min ?? "")}" /></label>
+      <label class="inline-field field-num"><span>最大值</span><input type="number" data-field-prop="max" value="${escapeHtml(field.max ?? "")}" /></label>`;
   }
   if (type === "text" || type === "longText") {
-    return `<div class="field-config-grid">
-      <label>最小长度<input type="number" min="0" data-field-prop="minLength" value="${escapeHtml(field.minLength ?? "")}" /></label>
-      <label>最大长度<input type="number" min="0" data-field-prop="maxLength" value="${escapeHtml(field.maxLength ?? "")}" /></label>
-    </div>`;
+    return `<label class="inline-field field-num"><span>最小长度</span><input type="number" min="0" data-field-prop="minLength" value="${escapeHtml(field.minLength ?? "")}" /></label>
+      <label class="inline-field field-num"><span>最大长度</span><input type="number" min="0" data-field-prop="maxLength" value="${escapeHtml(field.maxLength ?? "")}" /></label>`;
   }
   if (type === "file") {
-    return `<div class="field-config-grid"><label>文件说明 / 限制<input data-field-prop="fileNote" value="${escapeHtml(field.fileNote ?? "")}" placeholder="只保存 URL 或引用，不上传文件字节" /></label></div>`;
+    return `<label class="inline-field field-wide"><span>文件说明</span><input data-field-prop="fileNote" value="${escapeHtml(field.fileNote ?? "")}" placeholder="只保存 URL 或引用，不上传文件字节" /></label>`;
   }
   return "";
 }
@@ -1484,38 +1498,40 @@ function renderTableDesigner(file) {
   $("stage-empty").hidden = true;
   $("preview").hidden = true;
   const panel = $("overview");
+  panel.classList.remove("overview-clean");
+  panel.classList.add("overview-designer");
   panel.hidden = false;
   const plan = state.pendingPlan;
   const fieldsHtml = draft.fields
     .map((field, index) => {
       const type = field.type || "text";
       const keyDisabled = !draft.isNew && field._existing ? "disabled" : "";
+      const fieldLabel = escapeHtml(field.name || field.key || `字段 ${index + 1}`);
       const typeOptions = FIELD_TYPES.map(
         ([value, label]) => `<option value="${value}" ${type === value ? "selected" : ""}>${label}</option>`,
       ).join("");
       return `<article class="field-card" data-field-card data-field-index="${index}">
-        <header class="field-card-head">
-          <strong>${escapeHtml(field.name || field.key || `字段 ${index + 1}`)}</strong>
-          <span class="section-actions">
-            <button type="button" class="btn" data-designer-action="field-up" data-index="${index}" ${index === 0 ? "disabled" : ""}>上移</button>
-            <button type="button" class="btn" data-designer-action="field-down" data-index="${index}" ${index === draft.fields.length - 1 ? "disabled" : ""}>下移</button>
-            <button type="button" class="btn danger" data-designer-action="field-remove" data-index="${index}">删除字段</button>
+        <div class="field-row">
+          <span class="field-index" title="第 ${index + 1} 个字段">${index + 1}</span>
+          <label class="inline-field field-name"><span>显示名</span><input data-field-prop="name" value="${escapeHtml(field.name ?? "")}" placeholder="显示名" aria-label="显示名" /></label>
+          <label class="inline-field field-key"><span>key</span><input data-field-prop="key" value="${escapeHtml(field.key ?? "")}" ${keyDisabled} placeholder="例如 status" aria-label="key" /></label>
+          <label class="inline-field field-type"><span>类型</span><select data-field-prop="type" aria-label="类型">${typeOptions}</select></label>
+          <label class="inline-field field-default"><span>默认值</span><input data-field-prop="default" value="${escapeHtml(field.default ?? "")}" placeholder="${type === "boolean" ? "true / false" : "可选"}" aria-label="默认值" /></label>
+          ${type === "enum" ? "" : fieldConfigHtml(field, index)}
+          <div class="field-flags">
+            <label class="flag-pill"><input type="checkbox" data-field-prop="required" ${field.required ? "checked" : ""} /><span>必填</span></label>
+            <label class="flag-pill"><input type="checkbox" data-field-prop="unique" ${field.unique ? "checked" : ""} /><span>唯一</span></label>
+            <label class="flag-pill" title="列表/表单可见"><input type="checkbox" data-field-prop="visible" ${field.visible !== false ? "checked" : ""} /><span>可见</span></label>
+            <label class="flag-pill"><input type="checkbox" data-field-prop="editable" ${field.editable !== false ? "checked" : ""} /><span>可编辑</span></label>
+            <label class="flag-pill"><input type="checkbox" data-field-prop="filterable" ${field.filterable !== false ? "checked" : ""} /><span>可筛选</span></label>
+          </div>
+          <span class="field-actions">
+            <button type="button" class="icon-btn" data-designer-action="field-up" data-index="${index}" title="上移" aria-label="上移字段 ${fieldLabel}" ${index === 0 ? "disabled" : ""}>${ICONS.arrowUp}</button>
+            <button type="button" class="icon-btn" data-designer-action="field-down" data-index="${index}" title="下移" aria-label="下移字段 ${fieldLabel}" ${index === draft.fields.length - 1 ? "disabled" : ""}>${ICONS.arrowDown}</button>
+            <button type="button" class="icon-btn danger" data-designer-action="field-remove" data-index="${index}" title="删除字段" aria-label="删除字段 ${fieldLabel}">${ICONS.trash}</button>
           </span>
-        </header>
-        <div class="field-grid">
-          <label>显示名<input data-field-prop="name" value="${escapeHtml(field.name ?? "")}" /></label>
-          <label>key<input data-field-prop="key" value="${escapeHtml(field.key ?? "")}" ${keyDisabled} placeholder="例如 status" /></label>
-          <label>类型<select data-field-prop="type">${typeOptions}</select></label>
-          <label>默认值<input data-field-prop="default" value="${escapeHtml(field.default ?? "")}" placeholder="${type === "boolean" ? "true / false，可选" : "可选"}" /></label>
         </div>
-        <div class="field-flags">
-          <label class="check-row"><input type="checkbox" data-field-prop="required" ${field.required ? "checked" : ""} /> 必填</label>
-          <label class="check-row"><input type="checkbox" data-field-prop="unique" ${field.unique ? "checked" : ""} /> 唯一</label>
-          <label class="check-row"><input type="checkbox" data-field-prop="visible" ${field.visible !== false ? "checked" : ""} /> 列表/表单可见</label>
-          <label class="check-row"><input type="checkbox" data-field-prop="editable" ${field.editable !== false ? "checked" : ""} /> 可编辑</label>
-          <label class="check-row"><input type="checkbox" data-field-prop="filterable" ${field.filterable !== false ? "checked" : ""} /> 可筛选</label>
-        </div>
-        ${fieldConfigHtml(field, index)}
+        ${type === "enum" ? fieldConfigHtml(field, index) : ""}
       </article>`;
     })
     .join("");
@@ -1573,24 +1589,24 @@ function renderTableDesigner(file) {
         <p class="empty-note">${draft.isNew ? "保存时生成 schemaVersion 1 与建表迁移。" : `key：${escapeHtml(draft.key)}（保存后不可变）· 当前 schemaVersion v${draft.schemaVersion ?? 1}`}</p>
       </div>
       <span class="section-actions">
-        <button type="button" class="btn" data-overview-action="back-to-overview">返回项目</button>
-        <button type="button" class="btn primary" data-overview-action="preview-save">保存</button>
+        <button type="button" class="icon-btn overview-icon-btn" data-overview-action="back-to-overview" title="返回项目" aria-label="返回项目">${ICONS.back}</button>
+        <button type="button" class="icon-btn overview-icon-btn primary" data-overview-action="preview-save" title="保存" aria-label="保存">${ICONS.check}</button>
       </span>
     </header>
     <section class="designer-section">
       <h3>基础</h3>
-      <div class="field-grid">
-        <label>显示名<input data-table-prop="name" value="${escapeHtml(draft.name ?? "")}" placeholder="例如 订单" /></label>
-        <label>key<input data-table-prop="key" value="${escapeHtml(draft.key ?? "")}" ${draft.isNew ? "" : "disabled"} placeholder="例如 orders" /></label>
-        <label class="wide">说明<input data-table-prop="description" value="${escapeHtml(draft.description ?? "")}" placeholder="可选" /></label>
+      <div class="designer-inline">
+        <label class="inline-field base-name"><span>显示名</span><input data-table-prop="name" value="${escapeHtml(draft.name ?? "")}" placeholder="例如 订单" /></label>
+        <label class="inline-field base-key"><span>key</span><input data-table-prop="key" value="${escapeHtml(draft.key ?? "")}" ${draft.isNew ? "" : "disabled"} placeholder="例如 orders" /></label>
+        <label class="inline-field base-desc"><span>说明</span><input data-table-prop="description" value="${escapeHtml(draft.description ?? "")}" placeholder="可选" /></label>
       </div>
     </section>
     <section class="designer-section">
       <div class="section-head">
-        <h3>字段（${draft.fields.length}）</h3>
-        <button type="button" class="btn" data-designer-action="add-field">新增字段</button>
+        <h3>字段 <span class="field-count">${draft.fields.length}</span></h3>
+        <button type="button" class="icon-btn overview-icon-btn" data-designer-action="add-field" title="新增字段" aria-label="新增字段">${ICONS.plus}</button>
       </div>
-      <div class="field-list">${fieldsHtml || '<p class="empty-note">还没有字段；点「新增字段」开始设计。</p>'}</div>
+      <div class="field-list">${fieldsHtml || '<p class="empty-note">还没有字段；点右上角 + 开始设计。</p>'}</div>
     </section>
     <section class="designer-section">
       <h3>系统字段</h3>
