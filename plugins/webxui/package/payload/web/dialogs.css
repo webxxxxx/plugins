@@ -43,8 +43,7 @@ dialog.dialog-detail,
 }
 
 dialog::backdrop {
-  background: rgb(15 23 48 / 38%);
-  backdrop-filter: blur(2px);
+  background: rgb(15 23 48 / 48%);
 }
 
 .dialog-overlay {
