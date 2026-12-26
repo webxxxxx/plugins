@@ -16,6 +16,10 @@ pub trait FlowHost {
     fn put_flow(&self, id: &str, definition: &Value, revision: Option<&str>) -> Result<Value, String>;
     /// 删除自有 flow 及其 run。
     fn delete_flow(&self, id: &str) -> Result<Value, String>;
+    /// 向 run 投递信号（编辑器提交/取消等；走宿主 `svcd.flow_run_signal`）。
+    fn signal_run(&self, _arguments: Value) -> Result<Value, String> {
+        Err("当前 flow 宿主不支持 signal（测试/未接线）".to_string())
+    }
 }
 
 fn id_of(entry: &Value) -> Result<String, String> {

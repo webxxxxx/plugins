@@ -53,6 +53,7 @@ fn call_err(workbench: &Workbench, host: &dyn FlowHost, name: &str, arguments: V
 struct FakeHost {
     flows: Mutex<BTreeMap<String, (Value, String)>>,
     calls: Mutex<Vec<String>>,
+    signals: Mutex<Vec<Value>>,
     seq: AtomicU64,
 }
 
@@ -89,6 +90,12 @@ impl FlowHost for FakeHost {
             .remove(id)
             .ok_or_else(|| format!("flow {id} not found"))?;
         Ok(json!({ "id": id, "deleted": true }))
+    }
+
+    fn signal_run(&self, arguments: Value) -> Result<Value, String> {
+        self.calls.lock().unwrap().push("signal".to_string());
+        self.signals.lock().unwrap().push(arguments);
+        Ok(json!({ "accepted": true }))
     }
 }
 
@@ -898,4 +905,143 @@ fn agent_execution_watch_runs_in_background_and_auto_approves() {
         .iter()
         .any(|entry| entry["tool_call_id"] == json!("call-bg")
             && entry["decision"] == json!("approved")));
+}
+
+#[test]
+fn editor_binding_draft_submit_is_cas_and_emits_flow_signal() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let bound = call_ok(
+        &wb,
+        &host,
+        "wb_bind_workspace",
+        json!({"project_id": "p1"}),
+    );
+    let binding = bound["binding_id"].as_str().expect("binding id").to_string();
+    assert!(binding.starts_with("bind-"));
+    let roots = bound["roots"].as_object().expect("roots");
+    for key in ["project", "pages", "assets", "versions", "tables", "exports", "refine", "flows", "artifacts", "decisions"] {
+        assert!(roots.contains_key(key), "missing root {key}");
+    }
+    assert!(workspace.join("webxui").join("assets").is_dir());
+    assert!(workspace.join("webxui").join("exports").is_dir());
+
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_editor_draft_open",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(opened["resumed"], json!(false));
+    let base = opened["base_revision"].as_str().expect("base").to_string();
+    let before = call_ok(&wb, &host, "wb_revision_get", json!({"project_id": "p1"}));
+    let draft_content = json!({
+        "format": "webxui-file/1",
+        "id": "p1",
+        "name": "Demo App",
+        "pages": [
+            {"name": "home", "title": "首页", "snapshot": {"surfaceId": "home", "components": []}},
+            {"name": "home"},
+            {"title": "缺名字"}
+        ]
+    });
+    let saved = call_ok(
+        &wb,
+        &host,
+        "wb_editor_draft_save",
+        json!({"project_id": "p1", "content": draft_content}),
+    );
+    assert_eq!(saved["saved"], json!(true));
+    assert_eq!(saved["stale"], json!(false));
+    let after_draft = call_ok(&wb, &host, "wb_revision_get", json!({"project_id": "p1"}));
+    assert_eq!(
+        after_draft["revision"], before["revision"],
+        "草稿保存不产生工作区修订"
+    );
+
+    // 外部写导致 base 过期 → 提交 stale，不覆盖。
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "requirement", "content": "外部修改"}),
+    );
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_editor_submit",
+        json!({"project_id": "p1", "base_revision": base, "notify": {"run_id": "run-1"}}),
+    );
+    assert!(err.contains("stale_revision"), "{err}");
+    assert!(host.signals.lock().unwrap().is_empty(), "stale 不投信号");
+    let current = call_ok(&wb, &host, "wb_revision_get", json!({"project_id": "p1"}));
+    let current_base = current["revision"].as_str().expect("current base").to_string();
+    let submitted = call_ok(
+        &wb,
+        &host,
+        "wb_editor_submit",
+        json!({
+            "project_id": "p1",
+            "base_revision": current_base,
+            "notify": {"run_id": "run-1", "signal": "prototype.submitted", "key": "submit-1"}
+        }),
+    );
+    assert_eq!(submitted["submitted"], json!(true));
+    assert_eq!(submitted["validation"]["ok"], json!(true));
+    assert!(submitted["fix_count"].as_u64().unwrap_or(0) >= 3, "{submitted}");
+    let file: Value = serde_json::from_slice(
+        &fs::read(workspace.join("webxui").join("current.json")).expect("current.json"),
+    )
+    .expect("json");
+    let pages = file["pages"].as_array().expect("pages");
+    assert_eq!(pages.len(), 3);
+    let names: Vec<&str> = pages.iter().filter_map(|page| page["name"].as_str()).collect();
+    assert_eq!(names, ["home", "home-2", "page-3"]);
+    assert!(pages[1]["title"].is_string());
+    assert!(pages[1]["snapshot"]["components"].is_array());
+    assert_eq!(file["format"], json!("webxui-file/1"));
+    let submitted_rev = submitted["revision"]["revision"].as_str().expect("rev").to_string();
+    assert_ne!(submitted_rev, current_base);
+    let signals = host.signals.lock().unwrap().clone();
+    assert_eq!(signals.len(), 1);
+    assert_eq!(signals[0]["id"], json!("run-1"));
+    assert_eq!(signals[0]["signal"], json!("prototype.submitted"));
+    assert_eq!(signals[0]["key"], json!("submit-1"));
+    assert_eq!(signals[0]["payload"]["revision"], json!(submitted_rev));
+    assert!(!workspace.join(".workbench").join("editor-draft.json").exists());
+
+    // 再次打开是新草稿；discard 删掉草稿。
+    let reopened = call_ok(&wb, &host, "wb_editor_draft_open", json!({"project_id": "p1"}));
+    assert_eq!(reopened["resumed"], json!(false));
+    let discarded = call_ok(&wb, &host, "wb_editor_draft_discard", json!({"project_id": "p1"}));
+    assert_eq!(discarded["discarded"], json!(true));
+}
+
+#[test]
+fn editor_refine_check_validates_without_writing() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let before = fs::read(workspace.join("webxui").join("current.json")).expect("current");
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_editor_refine_check",
+        json!({"project_id": "p1", "content": {"format": "other/1", "pages": []}}),
+    );
+    assert!(err.contains("format"), "{err}");
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_editor_refine_check",
+        json!({"project_id": "p1", "content": {"pages": [{"name": "a"}]}}),
+    );
+    assert_eq!(checked["ok"], json!(true));
+    assert!(checked["fix_count"].as_u64().unwrap_or(0) >= 2);
+    assert_eq!(checked["fixed"]["format"], json!("webxui-file/1"));
+    let after = fs::read(workspace.join("webxui").join("current.json")).expect("current");
+    assert_eq!(before, after, "refine_check 不落盘");
 }

@@ -2475,6 +2475,128 @@
           "execution_id"
         ]
       }
+    },
+    {
+      "name": "wb_bind_workspace",
+      "effect": "read",
+      "desc": "把编辑器全部根（pages/assets/versions/tables/exports/refine/flows/components/artifacts/decisions）绑定到项目工作区 webxui/ 并校验；返回 binding_id 与 roots",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_editor_draft_open",
+      "effect": "write",
+      "desc": "打开/恢复原型编辑草稿（写 .workbench/editor-draft.json，不产生工作区修订）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_editor_draft_save",
+      "effect": "write",
+      "desc": "保存编辑器草稿（不产生修订；返回是否已相对当前修订过期）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "content": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "content"
+        ]
+      }
+    },
+    {
+      "name": "wb_editor_draft_discard",
+      "effect": "write",
+      "desc": "丢弃编辑器草稿（恢复打开前版本）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_editor_refine_check",
+      "effect": "write",
+      "desc": "对原型项目文件做校验+确定性修复（不落盘，返回 fixed/fixes）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "content": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "content"
+        ]
+      }
+    },
+    {
+      "name": "wb_editor_submit",
+      "effect": "write",
+      "desc": "明确提交原型：base_revision CAS（过期返回 stale_revision）→校验/确定性修复→写 webxui/current.json→生成一次工作区修订；可选 notify 经 svcd.flow_run_signal 投递提交信号",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "content": {
+            "type": "object"
+          },
+          "base_revision": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "notify": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
     }
   ]
 }

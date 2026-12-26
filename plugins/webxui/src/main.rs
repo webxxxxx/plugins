@@ -146,6 +146,12 @@ const CAPABILITIES: &[&str] = &[
     "wb_agent_approve",
     "wb_agent_apply_decision",
     "wb_agent_execution_watch",
+    "wb_bind_workspace",
+    "wb_editor_draft_open",
+    "wb_editor_draft_save",
+    "wb_editor_draft_discard",
+    "wb_editor_refine_check",
+    "wb_editor_submit",
 ];
 
 /// One `render` result must stay well under the host's 1 MiB frame cap.
@@ -2876,6 +2882,12 @@ impl workbench::FlowHost for PeerFlowHost<'_> {
         self.peer
             .call("svcd", "flow_def_delete", json!({ "id": id }))
             .map_err(|error| format!("删除 flow {id} 失败：{error}"))
+    }
+
+    fn signal_run(&self, arguments: Value) -> Result<Value, String> {
+        self.peer
+            .call("svcd", "flow_run_signal", arguments)
+            .map_err(|error| format!("投递 flow 信号失败：{error}"))
     }
 }
 

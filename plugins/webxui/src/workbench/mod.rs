@@ -9,6 +9,7 @@ mod agent;
 mod agent_rules;
 mod artifacts;
 mod decisions;
+mod editor;
 mod flows;
 mod progress;
 mod store;
@@ -67,6 +68,12 @@ pub fn call(
         "wb_agent_approve" => agent::approve(workbench, arguments),
         "wb_agent_apply_decision" => agent::apply_decision(workbench, arguments),
         "wb_agent_execution_watch" => agent::execution_watch(workbench, arguments),
+        "wb_bind_workspace" => editor::bind(paths, arguments),
+        "wb_editor_draft_open" => editor::draft_open(paths, arguments),
+        "wb_editor_draft_save" => editor::draft_save(paths, arguments),
+        "wb_editor_draft_discard" => editor::draft_discard(paths, arguments),
+        "wb_editor_refine_check" => editor::refine_check(paths, arguments),
+        "wb_editor_submit" => editor::submit(paths, host, arguments),
         other => Err(format!("unknown workbench capability: {other}")),
     }
 }
@@ -103,6 +110,12 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_agent_approve",
     "wb_agent_apply_decision",
     "wb_agent_execution_watch",
+    "wb_bind_workspace",
+    "wb_editor_draft_open",
+    "wb_editor_draft_save",
+    "wb_editor_draft_discard",
+    "wb_editor_refine_check",
+    "wb_editor_submit",
 ];
 
 #[cfg(test)]
