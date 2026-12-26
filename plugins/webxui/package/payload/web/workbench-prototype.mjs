@@ -1,6 +1,7 @@
 // 原型页面 CRUD 的 DOM 渲染：页面列表（含 G2 确认状态）与页面编辑表单。
 
 import { iconButton } from "./workbench-icons.mjs";
+import { closeModal, openModal } from "./workbench-dialogs.mjs";
 
 function byId(id) {
   return document.getElementById(id);
@@ -20,10 +21,11 @@ export function renderPrototypePages(pages, handlers) {
       main.className = "wb-cell-main";
       const title = document.createElement("strong");
       title.textContent = page.title || page.name;
-      const name = document.createElement("div");
-      name.className = "wb-cell-sub";
-      name.textContent = page.name;
-      main.append(title, name);
+      main.append(title);
+
+      const nameCell = document.createElement("td");
+      nameCell.className = "wb-cell-mono";
+      nameCell.textContent = page.name;
 
       const statusCell = document.createElement("td");
       const badge = document.createElement("span");
@@ -57,7 +59,7 @@ export function renderPrototypePages(pages, handlers) {
         }),
       );
       actions.append(bar);
-      item.append(main, statusCell, actions);
+      item.append(main, nameCell, statusCell, actions);
       return item;
     }),
   );
@@ -65,7 +67,7 @@ export function renderPrototypePages(pages, handlers) {
 
 export function renderPrototypePageEditor(page, isNew) {
   const editor = byId("wb-prototype-page-editor");
-  editor.hidden = false;
+  openModal(editor);
   byId("wb-prototype-page-editor-title").textContent = isNew ? "新增页面" : `编辑页面 ${page?.name || ""}`;
   byId("wb-prototype-page-name").value = page?.name || "";
   byId("wb-prototype-page-title-input").value = page?.title || "";
@@ -76,7 +78,7 @@ export function renderPrototypePageEditor(page, isNew) {
 }
 
 export function hidePrototypePageEditor() {
-  byId("wb-prototype-page-editor").hidden = true;
+  closeModal(byId("wb-prototype-page-editor"));
   byId("wb-prototype-page-editor-meta").textContent = "";
 }
 

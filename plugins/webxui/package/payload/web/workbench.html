@@ -76,224 +76,245 @@
           </nav>
 
           <div class="wb-columns">
-            <section class="wb-panel" aria-labelledby="wb-requirements-title" data-wb-panel="requirement">
-              <div class="wb-table-head">
-                <h3 id="wb-requirements-title">需求</h3>
-                <button class="wb-icon-btn primary" id="wb-requirement-new" type="button" title="新增需求" aria-label="新增需求">
-                  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
-                </button>
+            <section class="wb-tab-panel" aria-label="需求" data-wb-panel="requirement">
+              <div class="wb-toolbar">
+                <p class="wb-meta wb-toolbar-meta" id="wb-requirements-meta"></p>
+                <button class="wb-icon-btn primary" id="wb-requirement-new" type="button" title="新增需求" aria-label="新增需求"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
               </div>
-              <p class="wb-meta" id="wb-requirements-meta"></p>
               <div class="wb-table-wrap">
                 <table class="wb-table">
-                  <thead><tr><th>需求</th><th>状态</th><th class="wb-col-actions">操作</th></tr></thead>
+                  <colgroup><col style="width:30%" /><col style="width:42%" /><col style="width:14%" /><col style="width:14%" /></colgroup>
+                  <thead><tr><th>标题</th><th>说明</th><th>状态</th><th class="wb-col-actions">操作</th></tr></thead>
                   <tbody id="wb-requirements" aria-live="polite"></tbody>
                 </table>
               </div>
               <p class="wb-empty" id="wb-requirements-empty">还没有需求记录。</p>
-
-              <div class="wb-req-editor" id="wb-requirement-editor" hidden>
-                <h4 id="wb-requirement-editor-title">新增需求</h4>
-                <label for="wb-requirement-title">标题（可选）</label>
-                <input id="wb-requirement-title" type="text" maxlength="120" />
-                <label for="wb-requirement-body">原始需求</label>
-                <textarea id="wb-requirement-body" rows="6" placeholder="写下原始需求"></textarea>
-                <fieldset class="wb-blockers">
-                  <legend>被这些需求阻塞（全部完成后才能实施）</legend>
-                  <div id="wb-requirement-blockers" class="wb-blocker-list"></div>
-                </fieldset>
-                <div class="wb-row">
-                  <button class="wb-btn primary" id="wb-save-requirement" type="button">保存需求</button>
-                  <button class="wb-btn" id="wb-cancel-requirement" type="button">取消</button>
-                  <span class="wb-meta" id="wb-requirement-form-meta"></span>
-                </div>
-              </div>
-
-              <div class="wb-req-detail" id="wb-requirement-detail" hidden>
-                <div class="wb-row">
-                  <h4 id="wb-requirement-detail-title"></h4>
-                  <span class="wb-badge" id="wb-requirement-detail-status"></span>
-                </div>
-                <p class="wb-meta" id="wb-requirement-detail-blocked"></p>
-                <pre class="wb-requirement-body" id="wb-requirement-detail-body"></pre>
-                <div class="wb-row">
-                  <input id="wb-requirement-attachment-files" type="file" multiple hidden />
-                  <button class="wb-btn" id="wb-requirement-attachment-add" type="button">添加图片/附件</button>
-                  <span class="wb-meta" id="wb-requirement-attachments-meta"></span>
-                </div>
-                <ul class="wb-attachments" id="wb-requirement-attachments" hidden></ul>
-                <p class="wb-meta" id="wb-requirement-detail-meta"></p>
-                <h4>相关 ticket</h4>
-                <ul class="wb-list" id="wb-requirement-detail-tickets" aria-live="polite"></ul>
-                <p class="wb-empty" id="wb-requirement-detail-tickets-empty">暂无相关 ticket。</p>
-              </div>
-
-              <div class="wb-deck-detail" id="wb-requirement-deck-detail" hidden>
-                <div class="wb-row">
-                  <h4>deck 地图详情</h4>
-                  <button class="wb-btn" id="wb-deck-detail-close" type="button">关闭</button>
-                </div>
-                <p class="wb-meta" id="wb-deck-detail-meta"></p>
-                <div id="wb-deck-detail-map"></div>
-                <div id="wb-deck-detail-spec"></div>
-                <h4>票据</h4>
-                <ul class="wb-list" id="wb-deck-detail-issues"></ul>
-                <p class="wb-empty" id="wb-deck-detail-issues-empty">暂无票据。</p>
-              </div>
             </section>
 
-            <section class="wb-panel" aria-labelledby="wb-prototype-title" data-wb-panel="prototype" hidden>
-              <div class="wb-table-head">
-                <h3 id="wb-prototype-title">原型页面</h3>
-                <button class="wb-icon-btn primary" id="wb-prototype-page-new" type="button" title="新增页面" aria-label="新增页面">
-                  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
-                </button>
+            <section class="wb-tab-panel" aria-label="原型页面" data-wb-panel="prototype" hidden>
+              <div class="wb-toolbar">
+                <div class="wb-toolbar-left">
+                  <p class="wb-meta wb-toolbar-meta" id="wb-prototype-pages-meta"></p>
+                  <button class="wb-link" id="wb-prototype-artifact-open" type="button">原型工件</button>
+                </div>
+                <button class="wb-icon-btn primary" id="wb-prototype-page-new" type="button" title="新增页面" aria-label="新增页面"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
               </div>
-              <p class="wb-meta" id="wb-prototype-pages-meta"></p>
               <div class="wb-table-wrap">
                 <table class="wb-table">
-                  <thead><tr><th>页面</th><th>状态</th><th class="wb-col-actions">操作</th></tr></thead>
+                  <colgroup><col style="width:36%" /><col style="width:32%" /><col style="width:16%" /><col style="width:16%" /></colgroup>
+                  <thead><tr><th>标题</th><th>页面名</th><th>状态</th><th class="wb-col-actions">操作</th></tr></thead>
                   <tbody id="wb-prototype-pages" aria-live="polite"></tbody>
                 </table>
               </div>
               <p class="wb-empty" id="wb-prototype-pages-empty">还没有原型页面。</p>
-              <div class="wb-req-editor" id="wb-prototype-page-editor" hidden>
-                <h4 id="wb-prototype-page-editor-title">新增页面</h4>
-                <label for="wb-prototype-page-name">页面 name</label>
-                <input id="wb-prototype-page-name" type="text" maxlength="120" />
-                <label for="wb-prototype-page-title-input">页面标题</label>
-                <input id="wb-prototype-page-title-input" type="text" maxlength="120" />
-                <label for="wb-prototype-page-snapshot">页面 snapshot（JSON）</label>
-                <textarea id="wb-prototype-page-snapshot" rows="8" spellcheck="false"></textarea>
-                <div class="wb-row">
-                  <button class="wb-btn primary" id="wb-save-prototype-page" type="button">保存页面</button>
-                  <button class="wb-btn" id="wb-cancel-prototype-page" type="button">取消</button>
-                  <span class="wb-meta" id="wb-prototype-page-editor-meta"></span>
-                </div>
-              </div>
-              <details class="wb-artifact-details">
-                <summary>原型工件 JSON（提交用）</summary>
-                <p class="wb-meta" id="wb-prototype-meta"></p>
-                <label for="wb-prototype-editor">原型内容（JSON，可直接调整后提交）</label>
-                <textarea id="wb-prototype-editor" rows="10" spellcheck="false"></textarea>
-                <p class="wb-meta">原型工件生成后，在 WebXUI 编辑器里调整并提交；提交信号会推进到 G2。</p>
-                <div class="wb-row">
-                  <button class="wb-btn primary" id="wb-submit-prototype" type="button">提交原型</button>
-                  <span class="wb-meta" id="wb-prototype-submit-meta"></span>
-                </div>
-              </details>
             </section>
 
-            <section class="wb-panel" aria-labelledby="wb-tickets-title" data-wb-panel="development" hidden>
-              <div class="wb-table-head">
-                <h3 id="wb-tickets-title">开发票据</h3>
+            <section class="wb-tab-panel" aria-label="开发票据" data-wb-panel="development" hidden>
+              <div class="wb-toolbar">
+                <p class="wb-meta wb-toolbar-meta" id="wb-tickets-meta"></p>
                 <div class="wb-table-tools">
-                  <label class="wb-inline-field" for="wb-work-item-filter">类型</label>
-                  <select id="wb-work-item-filter">
-                    <option value="all">全部</option>
+                  <select id="wb-work-item-filter" aria-label="按类型筛选">
+                    <option value="all">全部类型</option>
                     <option value="ticket">实施票</option>
                     <option value="bug">缺陷</option>
                   </select>
-                  <button class="wb-icon-btn primary" id="wb-work-item-new" type="button" title="新增票据" aria-label="新增票据">
-                    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
-                  </button>
+                  <button class="wb-icon-btn primary" id="wb-work-item-new" type="button" title="新增票据" aria-label="新增票据"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
                 </div>
               </div>
-              <p class="wb-meta" id="wb-tickets-meta"></p>
               <div class="wb-table-wrap">
                 <table class="wb-table">
-                  <thead><tr><th>票据</th><th>类型</th><th>状态</th><th class="wb-col-actions">操作</th></tr></thead>
+                  <colgroup><col style="width:10%" /><col style="width:44%" /><col style="width:14%" /><col style="width:14%" /><col style="width:18%" /></colgroup>
+                  <thead><tr><th>编号</th><th>标题</th><th>类型</th><th>状态</th><th class="wb-col-actions">操作</th></tr></thead>
                   <tbody id="wb-tickets" aria-live="polite"></tbody>
                 </table>
               </div>
               <p class="wb-empty" id="wb-tickets-empty">暂无实施票或缺陷。</p>
-              <div class="wb-req-editor" id="wb-work-item-editor" hidden>
-                <h4>新增票据</h4>
-                <label for="wb-work-item-kind">类型</label>
-                <select id="wb-work-item-kind">
-                  <option value="ticket">实施票（spec-ticket）</option>
-                  <option value="bug">缺陷（deck bug）</option>
-                </select>
-                <label for="wb-work-item-requirement">关联需求（可选）</label>
-                <select id="wb-work-item-requirement"></select>
-                <label for="wb-work-item-title">标题</label>
-                <input id="wb-work-item-title" type="text" maxlength="120" />
-                <label for="wb-work-item-body">说明</label>
-                <textarea id="wb-work-item-body" rows="5"></textarea>
-                <div class="wb-row">
-                  <button class="wb-btn primary" id="wb-save-work-item" type="button">创建</button>
-                  <button class="wb-btn" id="wb-cancel-work-item" type="button">取消</button>
-                  <span class="wb-meta" id="wb-work-item-editor-meta"></span>
-                </div>
-              </div>
             </section>
 
-            <section class="wb-panel" aria-labelledby="wb-releases-title" data-wb-panel="release" hidden>
-              <div class="wb-table-head">
-                <h3 id="wb-releases-title">发布记录</h3>
-                <button class="wb-icon-btn primary" id="wb-release-open" type="button" title="手动发布" aria-label="手动发布">
-                  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
-                </button>
+            <section class="wb-tab-panel" aria-label="发布记录" data-wb-panel="release" hidden>
+              <div class="wb-toolbar">
+                <p class="wb-meta wb-toolbar-meta" id="wb-release-meta"></p>
+                <button class="wb-icon-btn primary" id="wb-release-open" type="button" title="手动发布" aria-label="手动发布"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
               </div>
-              <p class="wb-meta" id="wb-release-meta"></p>
               <div class="wb-table-wrap">
                 <table class="wb-table">
+                  <colgroup><col style="width:28%" /><col style="width:38%" /><col style="width:16%" /><col style="width:18%" /></colgroup>
                   <thead><tr><th>版本</th><th>发布时间</th><th>状态</th><th class="wb-col-actions">操作</th></tr></thead>
                   <tbody id="wb-releases" aria-live="polite"></tbody>
                 </table>
               </div>
               <p class="wb-empty" id="wb-releases-empty">还没有发布记录。</p>
-              <div class="wb-req-editor" id="wb-release-modal" hidden>
-                <h4>手动发布</h4>
-                <p class="wb-meta">打包当前工作区快照；不会等待未完成票据，也不做按票隔离。</p>
-                <label for="wb-release-platform">平台</label>
-                <select id="wb-release-platform"></select>
-                <label for="wb-release-mode">发布模式</label>
-                <select id="wb-release-mode">
-                  <option value="thin">thin</option>
-                  <option value="fat">fat</option>
-                </select>
-                <label for="wb-release-packaging">打包形态</label>
-                <select id="wb-release-packaging">
-                  <option value="auto">自动检测</option>
-                  <option value="standard">标准 spk</option>
-                  <option value="composite">复合 spk</option>
-                </select>
-                <p class="wb-meta" id="wb-release-packaging-meta"></p>
-                <label for="wb-release-target-kind">发布目标</label>
-                <select id="wb-release-target-kind">
-                  <option value="local">本地目录 / store 配置</option>
-                  <option value="github">GitHub</option>
-                  <option value="gitee">Gitee</option>
-                </select>
-                <div id="wb-release-target-local">
-                  <label for="wb-release-target-path">本地发布目录（可选，留空用 store 配置）</label>
-                  <input id="wb-release-target-path" type="text" maxlength="400" placeholder="例如 D:\catalogs\local" />
-                </div>
-                <div id="wb-release-target-remote" hidden>
-                  <label for="wb-release-target-repo">目标仓库 owner/repo（可选）</label>
-                  <input id="wb-release-target-repo" type="text" maxlength="200" placeholder="webxxxxx/plugins" />
-                  <label for="wb-release-target-branch">分支</label>
-                  <input id="wb-release-target-branch" type="text" maxlength="128" value="main" />
-                  <label class="wb-check"><input id="wb-release-target-official" type="checkbox" checked /> 官方仓库直接提交（取消勾选则 fork + PR）</label>
-                </div>
-                <div id="wb-release-open-wrap" hidden>
-                  <h4>未完成票据</h4>
-                  <p class="wb-meta" id="wb-release-open-meta"></p>
-                  <ul class="wb-list" id="wb-release-open-tickets"></ul>
-                </div>
-                <div class="wb-row">
-                  <button class="wb-btn primary" id="wb-release-run" type="button">确认发布</button>
-                  <button class="wb-btn" id="wb-release-cancel" type="button">取消</button>
-                  <span class="wb-meta" id="wb-release-status"></span>
-                </div>
-              </div>
             </section>
+          </div>
+        </div>
+
+        <div id="wb-detail-page" hidden>
+          <div class="wb-detail-bar">
+            <button class="wb-back-btn" id="wb-detail-back" type="button" aria-label="返回列表">
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>
+              <span>返回列表</span>
+            </button>
+          </div>
+          <div id="wb-detail-body">
+            <div class="wb-requirement-detail" id="wb-requirement-detail" hidden>
+              <h2 class="wb-detail-title" id="wb-requirement-detail-title"></h2>
+              <div class="wb-detail-status-line">
+                <span class="wb-badge" id="wb-requirement-detail-status"></span>
+                <span class="wb-meta" id="wb-requirement-detail-meta"></span>
+              </div>
+              <p class="wb-meta" id="wb-requirement-detail-blocked"></p>
+              <pre class="wb-requirement-body" id="wb-requirement-detail-body"></pre>
+              <section class="wb-detail-section">
+                <div class="wb-section-head">
+                  <h3>附件</h3>
+                  <div class="wb-section-actions">
+                    <input id="wb-requirement-attachment-files" type="file" multiple hidden />
+                    <button class="wb-btn" id="wb-requirement-attachment-add" type="button">添加图片/附件</button>
+                    <span class="wb-meta" id="wb-requirement-attachments-meta"></span>
+                  </div>
+                </div>
+                <ul class="wb-attachments" id="wb-requirement-attachments" hidden></ul>
+              </section>
+              <section class="wb-detail-section">
+                <div class="wb-section-head">
+                  <h3>相关 ticket</h3>
+                  <button class="wb-btn" id="wb-requirement-detail-deck" type="button">deck 地图</button>
+                </div>
+                <ul class="wb-list" id="wb-requirement-detail-tickets" aria-live="polite"></ul>
+                <p class="wb-empty" id="wb-requirement-detail-tickets-empty">暂无相关 ticket。</p>
+              </section>
+            </div>
+            <div id="wb-ticket-detail" hidden></div>
+            <div id="wb-release-detail" hidden></div>
           </div>
         </div>
       </section>
     </main>
   </div>
+
+  <dialog class="wb-dialog" id="wb-requirement-editor">
+    <h4 id="wb-requirement-editor-title">新增需求</h4>
+    <label for="wb-requirement-title">标题（可选）</label>
+    <input id="wb-requirement-title" type="text" maxlength="120" />
+    <label for="wb-requirement-body">原始需求</label>
+    <textarea id="wb-requirement-body" rows="7" placeholder="写下原始需求"></textarea>
+    <fieldset class="wb-blockers">
+      <legend>被这些需求阻塞（全部完成后才能实施）</legend>
+      <div id="wb-requirement-blockers" class="wb-blocker-list"></div>
+    </fieldset>
+    <div class="wb-dialog-actions">
+      <span class="wb-meta" id="wb-requirement-form-meta"></span>
+      <button class="wb-btn" id="wb-cancel-requirement" type="button">取消</button>
+      <button class="wb-btn primary" id="wb-save-requirement" type="button">保存需求</button>
+    </div>
+  </dialog>
+
+  <dialog class="wb-dialog" id="wb-prototype-page-editor">
+    <h4 id="wb-prototype-page-editor-title">新增页面</h4>
+    <label for="wb-prototype-page-name">页面 name</label>
+    <input id="wb-prototype-page-name" type="text" maxlength="120" />
+    <label for="wb-prototype-page-title-input">页面标题</label>
+    <input id="wb-prototype-page-title-input" type="text" maxlength="120" />
+    <label for="wb-prototype-page-snapshot">页面 snapshot（JSON）</label>
+    <textarea id="wb-prototype-page-snapshot" rows="10" spellcheck="false"></textarea>
+    <div class="wb-dialog-actions">
+      <span class="wb-meta" id="wb-prototype-page-editor-meta"></span>
+      <button class="wb-btn" id="wb-cancel-prototype-page" type="button">取消</button>
+      <button class="wb-btn primary" id="wb-save-prototype-page" type="button">保存页面</button>
+    </div>
+  </dialog>
+
+  <dialog class="wb-dialog" id="wb-work-item-editor">
+    <h4 id="wb-work-item-editor-title">新增票据</h4>
+    <label for="wb-work-item-kind">类型</label>
+    <select id="wb-work-item-kind">
+      <option value="ticket">实施票（spec-ticket）</option>
+      <option value="bug">缺陷（deck bug）</option>
+    </select>
+    <label for="wb-work-item-requirement">关联需求（可选）</label>
+    <select id="wb-work-item-requirement"></select>
+    <label for="wb-work-item-title">标题</label>
+    <input id="wb-work-item-title" type="text" maxlength="120" />
+    <label for="wb-work-item-body">说明</label>
+    <textarea id="wb-work-item-body" rows="7"></textarea>
+    <div class="wb-dialog-actions">
+      <span class="wb-meta" id="wb-work-item-editor-meta"></span>
+      <button class="wb-btn" id="wb-cancel-work-item" type="button">取消</button>
+      <button class="wb-btn primary" id="wb-save-work-item" type="button">创建</button>
+    </div>
+  </dialog>
+
+  <dialog class="wb-dialog" id="wb-release-modal">
+    <h4>手动发布</h4>
+    <p class="wb-meta">打包当前工作区快照；不会等待未完成票据，也不做按票隔离。</p>
+    <label for="wb-release-platform">平台</label>
+    <select id="wb-release-platform"></select>
+    <label for="wb-release-mode">发布模式</label>
+    <select id="wb-release-mode">
+      <option value="thin">thin</option>
+      <option value="fat">fat</option>
+    </select>
+    <label for="wb-release-packaging">打包形态</label>
+    <select id="wb-release-packaging">
+      <option value="auto">自动检测</option>
+      <option value="standard">标准 spk</option>
+      <option value="composite">复合 spk</option>
+    </select>
+    <p class="wb-meta" id="wb-release-packaging-meta"></p>
+    <label for="wb-release-target-kind">发布目标</label>
+    <select id="wb-release-target-kind">
+      <option value="local">本地目录 / store 配置</option>
+      <option value="github">GitHub</option>
+      <option value="gitee">Gitee</option>
+    </select>
+    <div id="wb-release-target-local">
+      <label for="wb-release-target-path">本地发布目录（可选，留空用 store 配置）</label>
+      <input id="wb-release-target-path" type="text" maxlength="400" placeholder="例如 D:\catalogs\local" />
+    </div>
+    <div id="wb-release-target-remote" hidden>
+      <label for="wb-release-target-repo">目标仓库 owner/repo（可选）</label>
+      <input id="wb-release-target-repo" type="text" maxlength="200" placeholder="webxxxxx/plugins" />
+      <label for="wb-release-target-branch">分支</label>
+      <input id="wb-release-target-branch" type="text" maxlength="128" value="main" />
+      <label class="wb-check"><input id="wb-release-target-official" type="checkbox" checked /> 官方仓库直接提交（取消勾选则 fork + PR）</label>
+    </div>
+    <div id="wb-release-open-wrap" hidden>
+      <h4>未完成票据</h4>
+      <p class="wb-meta" id="wb-release-open-meta"></p>
+      <ul class="wb-list" id="wb-release-open-tickets"></ul>
+    </div>
+    <div class="wb-dialog-actions">
+      <span class="wb-meta" id="wb-release-status"></span>
+      <button class="wb-btn" id="wb-release-cancel" type="button">取消</button>
+      <button class="wb-btn primary" id="wb-release-run" type="button">确认发布</button>
+    </div>
+  </dialog>
+
+  <dialog class="wb-dialog" id="wb-requirement-deck-detail">
+    <div class="wb-dialog-head">
+      <h4>deck 地图详情</h4>
+      <button class="wb-btn" id="wb-deck-detail-close" type="button">关闭</button>
+    </div>
+    <p class="wb-meta" id="wb-deck-detail-meta"></p>
+    <div id="wb-deck-detail-map"></div>
+    <div id="wb-deck-detail-spec"></div>
+    <h4>票据</h4>
+    <ul class="wb-list" id="wb-deck-detail-issues"></ul>
+    <p class="wb-empty" id="wb-deck-detail-issues-empty">暂无票据。</p>
+  </dialog>
+
+  <dialog class="wb-dialog" id="wb-prototype-artifact-dialog">
+    <h4>原型工件 JSON</h4>
+    <p class="wb-meta" id="wb-prototype-meta"></p>
+    <label for="wb-prototype-editor">原型内容（JSON，可直接调整后提交）</label>
+    <textarea id="wb-prototype-editor" rows="14" spellcheck="false"></textarea>
+    <p class="wb-meta">原型工件生成后，可在 WebXUI 编辑器里调整并提交；提交信号会推进到 G2。</p>
+    <div class="wb-dialog-actions">
+      <span class="wb-meta" id="wb-prototype-submit-meta"></span>
+      <button class="wb-btn" id="wb-prototype-artifact-close" type="button">关闭</button>
+      <button class="wb-btn primary" id="wb-submit-prototype" type="button">提交原型</button>
+    </div>
+  </dialog>
 
   <div class="wb-attachment-preview" id="wb-attachment-preview" hidden role="dialog" aria-modal="true" aria-labelledby="wb-attachment-preview-title">
     <div class="wb-row">
@@ -306,23 +327,20 @@
 
   <aside class="wb-todo-drawer" id="wb-todo-drawer" hidden aria-label="决策待办">
     <div class="wb-todo-head">
-      <h3>决策待办</h3>
-      <button class="wb-btn" id="wb-todo-close" type="button">关闭</button>
+      <div>
+        <h3>决策待办</h3>
+        <p class="wb-meta" id="wb-decisions-count"></p>
+      </div>
+      <button class="wb-icon-btn" id="wb-todo-close" type="button" title="关闭待办" aria-label="关闭待办">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
     </div>
-    <p class="wb-meta" id="wb-decisions-count"></p>
+    <div class="wb-segment" role="tablist" aria-label="待办筛选">
+      <button class="wb-segment-btn active" id="wb-decision-filter-pending" type="button" role="tab" aria-selected="true" data-decision-filter="pending">待处理</button>
+      <button class="wb-segment-btn" id="wb-decision-filter-history" type="button" role="tab" aria-selected="false" data-decision-filter="history">历史</button>
+    </div>
     <ul class="wb-list" id="wb-decisions" aria-live="polite"></ul>
     <p class="wb-empty" id="wb-decisions-empty">暂无待办。</p>
-    <details id="wb-add-decision">
-      <summary>手动添加待办</summary>
-      <form id="wb-decision-form" novalidate>
-        <label for="wb-decision-question">问题</label>
-        <input id="wb-decision-question" type="text" required />
-        <label for="wb-decision-options">选项（每行一个，可写 <code>id|标签</code>）</label>
-        <textarea id="wb-decision-options" rows="3"></textarea>
-        <label class="wb-check"><input id="wb-decision-free" type="checkbox" /> 允许自由文本</label>
-        <button class="wb-btn primary" type="submit">添加待办</button>
-      </form>
-    </details>
   </aside>
   <script type="module" src="workbench.js"></script>
 </body>

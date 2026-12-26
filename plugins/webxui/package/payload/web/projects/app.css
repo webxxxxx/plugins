@@ -408,6 +408,25 @@ body {
 
 .overview-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 
+.overview.overview-clean {
+  max-width: 760px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.overview-clean .overview-section { margin-top: 14px; padding-top: 0; border-top: 0; }
+.overview-clean .overview-list { gap: 0; }
+.overview-clean .overview-row {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 10px 2px;
+  background: transparent;
+}
+.overview-clean .overview-row:last-child { border-bottom: 0; }
+
 .preview-frame {
   display: block;
   width: 100%;

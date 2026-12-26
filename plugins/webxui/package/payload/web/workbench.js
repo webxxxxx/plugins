@@ -5,7 +5,6 @@
 import { pluginUI } from "./plugin-ui.mjs";
 import {
   decisionAnswer,
-  decisionOpenArgs,
   errorMessage,
   projectCreateArgs,
 } from "./workbench-model.mjs";
@@ -28,6 +27,13 @@ import { buildWorkbenchPath, matchWorkbenchPath } from "./workbench-routes.mjs";
 import { syncSystemTheme } from "./workbench-theme.mjs";
 import { renderDecisions, renderProjects } from "./workbench-view.mjs";
 import { iconButton } from "./workbench-icons.mjs";
+import { closeModal, openModal } from "./workbench-dialogs.mjs";
+import {
+  renderReleaseDetail,
+  renderReleaseDetailEmpty,
+  renderTicketDetail,
+  renderTicketDetailEmpty,
+} from "./workbench-details.mjs";
 import {
   hideWorkItemForm,
   readWorkItemForm,
@@ -59,6 +65,9 @@ const state = {
   prototypePages: [],
   prototypeEditingName: null,
   releasePrepare: null,
+  releases: [],
+  detail: null,
+  decisionFilter: "pending",
   attachmentPreviewUrl: null,
 };
 
@@ -163,6 +172,83 @@ function renderProjectList() {
   renderProjects(state.projects, state.selected, { onSelectProject: selectProject });
 }
 
+function hideDetailContainers() {
+  $("wb-requirement-detail").hidden = true;
+  $("wb-ticket-detail").hidden = true;
+  $("wb-release-detail").hidden = true;
+  renderTicketDetailEmpty();
+  renderReleaseDetailEmpty();
+}
+
+function ticketDetailHandlers() {
+  return {
+    Implement(item) {
+      run(async () => {
+        await call("wb_work_item_implement", {
+          project_id: state.selected,
+          ticket_id: item.id,
+          effort: item.effort || "",
+          ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
+        });
+        await loadSelected();
+      });
+    },
+    Attach(item, files) {
+      run(async () => {
+        await uploadWorkItemFiles(item, files);
+      });
+    },
+    ViewAttachment(attachment) {
+      run(async () => {
+        await viewAttachment(attachment);
+      });
+    },
+  };
+}
+
+function renderDetailPage() {
+  if (!state.detail) return;
+  hideDetailContainers();
+  if (state.detail.type === "requirement") {
+    const requirement = selectedRequirement();
+    if (!requirement) return;
+    $("wb-requirement-detail").hidden = false;
+    renderRequirementDetail(requirement);
+    renderRequirementAttachmentList(requirement);
+  } else if (state.detail.type === "ticket") {
+    const item = state.tickets.find((row) => String(row.id) === String(state.detail.id));
+    if (item) renderTicketDetail(item, ticketDetailHandlers());
+    else renderTicketDetailEmpty();
+  } else if (state.detail.type === "release") {
+    const row = state.releases.find((entry) => String(entry.version) === String(state.detail.id));
+    if (row) renderReleaseDetail(row);
+    else renderReleaseDetailEmpty();
+  }
+}
+
+function showDetailPage() {
+  $("wb-project-view").hidden = true;
+  $("wb-detail-page").hidden = false;
+  renderDetailPage();
+}
+
+async function backFromDetail() {
+  state.detail = null;
+  $("wb-detail-page").hidden = true;
+  hideDetailContainers();
+  await loadSelected();
+}
+
+function openRequirementDetail(id) {
+  state.selectedRequirementId = id;
+  state.requirementEditingId = null;
+  hideRequirementEditor();
+  hideRequirementDeckDetail();
+  renderRequirementUi();
+  state.detail = { type: "requirement", id };
+  showDetailPage();
+}
+
 function selectedRequirement() {
   return state.requirements.find((row) => row.id === state.selectedRequirementId) || null;
 }
@@ -206,6 +292,12 @@ async function deleteRequirement(requirement) {
   state.selectedRequirementId = null;
   hideRequirementEditor();
   hideRequirementDeckDetail();
+  if (state.detail?.type === "requirement" && String(state.detail.id) === String(requirement.id)) {
+    state.detail = null;
+    $("wb-detail-page").hidden = true;
+    $("wb-project-view").hidden = false;
+    hideDetailContainers();
+  }
   await loadSelected();
 }
 
@@ -220,7 +312,7 @@ async function openRequirementDeck(requirement) {
 function renderRequirementUi() {
   renderRequirementList(state.requirements, state.selectedRequirementId, {
     onSelect(id) {
-      selectRequirement(id);
+      openRequirementDetail(id);
     },
     onImplement(requirement) {
       run(async () => {
@@ -360,15 +452,9 @@ function renderWorkItemList() {
         await loadSelected();
       });
     },
-    onAttach(item, files) {
-      run(async () => {
-        await uploadWorkItemFiles(item, files);
-      });
-    },
-    onViewAttachment(attachment) {
-      run(async () => {
-        await viewAttachment(attachment);
-      });
+    onOpenDetail(item) {
+      state.detail = { type: "ticket", id: item.id };
+      showDetailPage();
     },
   });
 }
@@ -434,7 +520,7 @@ function renderReleasePrepare(prepare) {
     }),
   );
   $("wb-release-status").textContent = "";
-  $("wb-release-modal").hidden = false;
+  openModal($("wb-release-modal"));
 }
 
 async function waitForWorkbenchTask(taskId, onRunning) {
@@ -519,7 +605,12 @@ function restoreDecisionDrafts(drafts) {
 
 function renderDecisionList({ preserve = false } = {}) {
   const drafts = preserve ? captureDecisionDrafts() : null;
-  renderDecisions(state.decisions, decisionHandlers);
+  renderDecisions(state.decisions, decisionHandlers, state.decisionFilter);
+  for (const button of document.querySelectorAll("[data-decision-filter]")) {
+    const active = button.dataset.decisionFilter === state.decisionFilter;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  }
   if (drafts) restoreDecisionDrafts(drafts);
   updateTodoBadge();
 }
@@ -542,8 +633,11 @@ async function refreshDecisions() {
 async function loadSelected() {
   const project = selectedProject();
   $("wb-no-project").hidden = Boolean(project);
-  $("wb-project-view").hidden = !project;
+  $("wb-project-view").hidden = !project || Boolean(state.detail);
+  $("wb-detail-page").hidden = !project || !state.detail;
   if (!project) {
+    state.detail = null;
+    hideDetailContainers();
     renderProjectList();
     return;
   }
@@ -569,14 +663,16 @@ async function loadSelected() {
     renderPrototypePageList();
     hidePrototypePageEditor();
     $("wb-prototype-page-new").disabled = true;
+    $("wb-prototype-artifact-open").disabled = true;
     $("wb-prototype-editor").value = "";
     $("wb-prototype-editor").disabled = true;
     $("wb-submit-prototype").disabled = true;
     $("wb-release-meta").textContent = "简单项目使用 WebXUI 编辑器里的发布入口";
+    state.releases = [];
     $("wb-releases").replaceChildren();
     $("wb-releases-empty").hidden = false;
     $("wb-release-open").disabled = true;
-    $("wb-release-modal").hidden = true;
+    closeModal($("wb-release-modal"));
     state.requirements = [];
     state.selectedRequirementId = null;
     state.requirementEditingId = null;
@@ -622,6 +718,7 @@ async function loadSelected() {
     state.prototypePages = [];
     state.prototypeEditingName = null;
     $("wb-prototype-page-new").disabled = true;
+    $("wb-prototype-artifact-open").disabled = true;
     hidePrototypePageEditor();
     renderPrototypePageList();
     $("wb-prototype-pages-meta").textContent = "无页面应用，无需页面";
@@ -636,6 +733,7 @@ async function loadSelected() {
     state.prototypePages = prototypePageList?.pages || [];
     state.prototypeEditingName = null;
     $("wb-prototype-page-new").disabled = false;
+    $("wb-prototype-artifact-open").disabled = false;
     hidePrototypePageEditor();
     renderPrototypePageList();
     $("wb-prototype-editor").value = prototypeContent
@@ -646,23 +744,34 @@ async function loadSelected() {
     $("wb-prototype-submit-meta").textContent = "";
   }
   const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
+  state.releases = releaseRows;
   $("wb-release-meta").textContent = releaseRows.length
     ? `共 ${releaseRows.length} 个版本`
     : "";
   $("wb-release-open").disabled = false;
-  $("wb-release-modal").hidden = true;
+  closeModal($("wb-release-modal"));
   $("wb-releases-empty").hidden = releaseRows.length > 0;
   $("wb-releases").replaceChildren(
     ...releaseRows
       .slice()
       .reverse()
-      .flatMap((row) => {
+      .map((row) => {
         const item = document.createElement("tr");
         item.className = "wb-table-row";
+        const openDetail = () => {
+          state.detail = { type: "release", id: row.version };
+          showDetailPage();
+        };
+        item.addEventListener("click", (event) => {
+          if (!event.target.closest("button")) openDetail();
+        });
         const version = document.createElement("td");
         version.className = "wb-cell-main";
-        const versionTitle = document.createElement("strong");
+        const versionTitle = document.createElement("button");
+        versionTitle.type = "button";
+        versionTitle.className = "wb-link";
         versionTitle.textContent = row.version || "?";
+        versionTitle.addEventListener("click", openDetail);
         version.append(versionTitle);
         const published = document.createElement("td");
         published.textContent = row.publishedAtMs
@@ -677,36 +786,27 @@ async function loadSelected() {
         actions.className = "wb-col-actions";
         const bar = document.createElement("div");
         bar.className = "wb-table-actions";
-        const detailRow = document.createElement("tr");
-        detailRow.className = "wb-detail-row";
-        detailRow.hidden = true;
-        const detailCell = document.createElement("td");
-        detailCell.colSpan = 4;
-        const completed = Array.isArray(row.completedTickets) ? row.completedTickets : [];
-        const open = Array.isArray(row.openTickets) ? row.openTickets : [];
-        const parts = [
-          row.releasePath ? `发布路径：${row.releasePath}` : "",
-          row.packaging ? `打包形态：${row.packaging}` : "",
-          row.gitHead ? `git：${String(row.gitHead).slice(0, 12)}` : "",
-          `已完成票 ${completed.length}${completed.length ? `（${completed.map((ticket) => `#${ticket.id}`).join("、")}）` : ""}`,
-          `未完成票 ${open.length}`,
-        ].filter(Boolean);
-        detailCell.textContent = parts.join(" · ");
-        detailRow.append(detailCell);
-        const detail = iconButton({
-          icon: "info",
-          label: `查看发布 ${row.version || ""} 详情`,
-          title: "查看发布详情",
-          onClick: () => {
-            detailRow.hidden = !detailRow.hidden;
-          },
-        });
-        bar.append(detail);
+        bar.append(
+          iconButton({
+            icon: "info",
+            label: `查看发布 ${row.version || ""} 详情`,
+            title: "查看发布详情",
+            onClick: openDetail,
+          }),
+        );
         actions.append(bar);
         item.append(version, published, status, actions);
-        return [item, detailRow];
+        return item;
       }),
   );
+  if (state.detail) {
+    $("wb-project-view").hidden = true;
+    $("wb-detail-page").hidden = false;
+    renderDetailPage();
+  } else {
+    $("wb-project-view").hidden = false;
+    $("wb-detail-page").hidden = true;
+  }
   updateTodoBadge();
   renderProjectList();
   if (!autoPublishConsumed && urlParams.get("publish") === "1") {
@@ -721,6 +821,7 @@ async function loadSelected() {
 
 async function selectProject(id) {
   state.selected = id;
+  state.detail = null;
   writeHashProject(id);
   await run(async () => {
     await loadSelected();
@@ -819,6 +920,23 @@ $("wb-save-requirement").addEventListener("click", () =>
   }),
 );
 $("wb-deck-detail-close").addEventListener("click", hideRequirementDeckDetail);
+$("wb-detail-back").addEventListener("click", () =>
+  run(async () => {
+    await backFromDetail();
+  }),
+);
+$("wb-requirement-detail-deck").addEventListener("click", () =>
+  run(async () => {
+    const requirement = selectedRequirement();
+    if (requirement) await openRequirementDeck(requirement);
+  }),
+);
+$("wb-prototype-artifact-open").addEventListener("click", () =>
+  openModal($("wb-prototype-artifact-dialog")),
+);
+$("wb-prototype-artifact-close").addEventListener("click", () =>
+  closeModal($("wb-prototype-artifact-dialog")),
+);
 $("wb-requirement-attachment-add").addEventListener("click", () =>
   $("wb-requirement-attachment-files").click(),
 );
@@ -839,7 +957,7 @@ $("wb-release-open").addEventListener("click", () =>
   }),
 );
 $("wb-release-cancel").addEventListener("click", () => {
-  $("wb-release-modal").hidden = true;
+  closeModal($("wb-release-modal"));
   state.releasePrepare = null;
 });
 $("wb-release-target-kind").addEventListener("change", syncReleaseTargetFields);
@@ -864,7 +982,7 @@ $("wb-release-run").addEventListener("click", () =>
       await waitForWorkbenchTask(accepted.task_id, () => {
         status.textContent = "正在构建并发布当前工作区快照…";
       });
-      $("wb-release-modal").hidden = true;
+      closeModal($("wb-release-modal"));
       state.releasePrepare = null;
       await loadSelected();
       if ($("wb-release-meta")) $("wb-release-meta").textContent = "手动发布完成";
@@ -892,19 +1010,6 @@ $("wb-save-work-item").addEventListener("click", () =>
     await loadSelected();
   }),
 );
-$("wb-decision-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  run(async () => {
-    const args = decisionOpenArgs(state.selected, {
-      question: $("wb-decision-question").value,
-      options: $("wb-decision-options").value,
-      allowFreeText: $("wb-decision-free").checked,
-    });
-    await call("wb_decisions_open", args);
-    $("wb-decision-form").reset();
-    await loadSelected();
-  });
-});
 window.addEventListener("hashchange", () => {
   const fromHash = readHashProject();
   if (fromHash && fromHash !== state.selected) {
@@ -1016,6 +1121,12 @@ $("wb-todo-toggle")?.addEventListener("click", () => {
   drawer.hidden = !open;
   $("wb-todo-toggle").setAttribute("aria-expanded", String(open));
 });
+for (const button of document.querySelectorAll("[data-decision-filter]")) {
+  button.addEventListener("click", () => {
+    state.decisionFilter = button.dataset.decisionFilter;
+    renderDecisionList({ preserve: true });
+  });
+}
 $("wb-todo-close")?.addEventListener("click", () => {
   $("wb-todo-drawer").hidden = true;
   $("wb-todo-toggle")?.setAttribute("aria-expanded", "false");

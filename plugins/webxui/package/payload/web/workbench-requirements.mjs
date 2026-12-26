@@ -2,6 +2,7 @@
 // 状态与 RPC 编排留在 workbench.js；这里只负责把已有数据渲染成 DOM。
 
 import { iconButton } from "./workbench-icons.mjs";
+import { closeModal, openModal } from "./workbench-dialogs.mjs";
 
 const STATUS_LABELS = {
   pending: "待实施",
@@ -65,15 +66,19 @@ export function renderRequirementList(requirements, selectedId, handlers) {
       title.className = "wb-link";
       title.textContent = requirement.title || requirement.id;
       title.addEventListener("click", select);
+      main.append(title);
+
+      const description = document.createElement("td");
+      description.className = "wb-cell-description";
       const body = document.createElement("div");
       body.className = "wb-cell-sub";
-      body.textContent = excerpt(requirement.body, 90);
-      main.append(title, body);
+      body.textContent = excerpt(requirement.body, 120) || "—";
+      description.append(body);
       if (requirement.blocked) {
         const blocked = document.createElement("div");
         blocked.className = "wb-cell-sub wb-cell-warning";
         blocked.textContent = `被阻塞：${(requirement.blocked_by_unmet || []).join("、") || "有未完成的前置需求"}`;
-        main.append(blocked);
+        description.append(blocked);
       }
 
       const statusCell = document.createElement("td");
@@ -119,7 +124,7 @@ export function renderRequirementList(requirements, selectedId, handlers) {
         }),
       );
       actions.append(bar);
-      item.append(main, statusCell, actions);
+      item.append(main, description, statusCell, actions);
       return item;
     }),
   );
@@ -198,7 +203,7 @@ export function renderRequirementDetail(requirement, handlers) {
 
 export function renderRequirementEditor({ editingId, requirements, requirement, title, body, blockers }) {
   const editor = byId("wb-requirement-editor");
-  editor.hidden = false;
+  openModal(editor);
   byId("wb-requirement-editor-title").textContent = editingId ? "编辑需求" : "新增需求";
   byId("wb-requirement-title").value = title ?? requirement?.title ?? "";
   byId("wb-requirement-body").value = body ?? requirement?.body ?? "";
@@ -208,7 +213,7 @@ export function renderRequirementEditor({ editingId, requirements, requirement, 
 }
 
 export function hideRequirementEditor() {
-  byId("wb-requirement-editor").hidden = true;
+  closeModal(byId("wb-requirement-editor"));
   byId("wb-requirement-form-meta").textContent = "";
 }
 
@@ -232,7 +237,7 @@ function documentBlock(title, doc) {
 export function renderRequirementDeckDetail(detail) {
   const panel = byId("wb-requirement-deck-detail");
   if (!detail || detail.available === false) {
-    panel.hidden = false;
+    openModal(panel);
     byId("wb-deck-detail-meta").textContent = detail?.message || "还没有 deck 地图";
     byId("wb-deck-detail-map").replaceChildren();
     byId("wb-deck-detail-spec").replaceChildren();
@@ -240,7 +245,7 @@ export function renderRequirementDeckDetail(detail) {
     byId("wb-deck-detail-issues-empty").hidden = false;
     return;
   }
-  panel.hidden = false;
+  openModal(panel);
   byId("wb-deck-detail-meta").textContent = `需求 ${detail.requirement_id} · effort ${detail.effort} · deck snapshot`;
   byId("wb-deck-detail-map").replaceChildren(documentBlock("地图 map.md", detail.map));
   byId("wb-deck-detail-spec").replaceChildren(documentBlock("规格 spec.md", detail.spec));
@@ -257,5 +262,5 @@ export function renderRequirementDeckDetail(detail) {
 }
 
 export function hideRequirementDeckDetail() {
-  byId("wb-requirement-deck-detail").hidden = true;
+  closeModal(byId("wb-requirement-deck-detail"));
 }

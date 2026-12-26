@@ -145,48 +145,58 @@ function renderReopenAction(decision, handlers) {
 
 function renderDecisionItem(decision, handlers) {
   const item = document.createElement("li");
+  item.className = decision.status === "pending" ? "wb-decision pending" : "wb-decision resolved";
   item.dataset.decisionId = decision.id;
   const variant = decision.status === "pending" ? "pending" : "done";
   const status = STATUS_LABELS[decision.status] || decision.status;
-  item.append(
-    createItemTitle(decision.question || decision.id, createBadge(status, variant)),
-  );
+  const title = createItemTitle(decision.question || decision.id, createBadge(status, variant));
+  if (decision.status !== "pending") {
+    const row = document.createElement("div");
+    row.className = "wb-decision-resolved";
+    row.append(title, renderReopenAction(decision, handlers));
+    item.append(row);
+    return item;
+  }
+  item.append(title);
   if (decision.ai_recommendation?.answer) {
     const recommendation = document.createElement("p");
     recommendation.className = "wb-meta";
     recommendation.textContent = `AI 建议：${JSON.stringify(decision.ai_recommendation.answer)}`;
     item.append(recommendation);
   }
-  if (decision.status === "pending") {
-    const questions = Array.isArray(decision.questions) ? decision.questions : [];
-    if (questions.length > 0) {
-      questions.forEach((question, index) => {
-        const fieldset = renderQuestionOptions(decision, question, index);
-        if (question.description) {
-          const description = document.createElement("p");
-          description.className = "wb-meta";
-          description.textContent = question.description;
-          fieldset.insertBefore(description, fieldset.children[1] || null);
-        }
-        item.append(fieldset);
-      });
-    } else {
-      item.append(renderDecisionOptions(decision));
-    }
-    if (decision.allow_free_text) item.append(renderFreeText());
-    item.append(renderResolveAction(decision, item, handlers));
+  const questions = Array.isArray(decision.questions) ? decision.questions : [];
+  if (questions.length > 0) {
+    questions.forEach((question, index) => {
+      const fieldset = renderQuestionOptions(decision, question, index);
+      if (question.description) {
+        const description = document.createElement("p");
+        description.className = "wb-meta";
+        description.textContent = question.description;
+        fieldset.insertBefore(description, fieldset.children[1] || null);
+      }
+      item.append(fieldset);
+    });
   } else {
-    item.append(renderReopenAction(decision, handlers));
+    item.append(renderDecisionOptions(decision));
   }
+  if (decision.allow_free_text) item.append(renderFreeText());
+  item.append(renderResolveAction(decision, item, handlers));
   return item;
 }
 
-export function renderDecisions(decisions, handlers) {
-  const pending = decisions.filter((row) => row.status === "pending").length;
-  byId("wb-decisions-count").textContent = `待决定 ${pending} · 共 ${decisions.length}`;
-  byId("wb-decisions-empty").hidden = decisions.length > 0;
+export function renderDecisions(decisions, handlers, filter = "pending") {
+  const rows = Array.isArray(decisions) ? decisions : [];
+  const pending = rows.filter((row) => row.status === "pending").length;
+  const visible = rows.filter((row) =>
+    filter === "history" ? row.status !== "pending" : row.status === "pending",
+  );
+  const history = rows.length - pending;
+  byId("wb-decisions-count").textContent = `待处理 ${pending} · 历史 ${history}`;
+  const empty = byId("wb-decisions-empty");
+  empty.hidden = visible.length > 0;
+  empty.textContent = filter === "history" ? "暂无历史待办。" : "当前没有待处理的待办。";
   byId("wb-decisions").replaceChildren(
-    ...decisions.map((decision) => renderDecisionItem(decision, handlers)),
+    ...visible.map((decision) => renderDecisionItem(decision, handlers)),
   );
 }
 

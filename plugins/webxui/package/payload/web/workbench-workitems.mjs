@@ -1,6 +1,7 @@
 // 开发 tab 的工作项渲染：实施票与 bug 聚合列表、类型筛选、实施按钮与新增表单。
 
 import { iconButton } from "./workbench-icons.mjs";
+import { closeModal, openModal } from "./workbench-dialogs.mjs";
 
 const STATUS_LABELS = {
   todo: "待实施",
@@ -32,36 +33,27 @@ export function renderWorkItems(items, filter, handlers) {
     ...rows.map((item) => {
       const row = document.createElement("tr");
       row.className = "wb-table-row";
+      const openDetail = () => handlers.onOpenDetail(item);
+      row.addEventListener("click", (event) => {
+        if (!event.target.closest("button")) openDetail();
+      });
 
-      const main = document.createElement("td");
-      main.className = "wb-cell-main";
-      const title = document.createElement("strong");
-      title.textContent = `#${item.id} ${item.title || ""}`;
-      const metaLine = document.createElement("div");
-      metaLine.className = "wb-cell-sub";
-      metaLine.textContent = `来源需求：${item.requirement_title || item.requirement_id || "未归属"} · effort ${item.effort || ""}`;
-      main.append(title, metaLine);
-      const attachments = Array.isArray(item.attachments) ? item.attachments : [];
-      if (attachments.length > 0) {
-        const attachmentList = document.createElement("div");
-        attachmentList.className = "wb-cell-attachments";
-        attachmentList.replaceChildren(
-          ...attachments.map((attachment) => {
-            const open = document.createElement("button");
-            open.type = "button";
-            open.className = "wb-link wb-attachment-link";
-            open.textContent = attachment.name || "附件";
-            open.title = attachment.name || "附件";
-            open.addEventListener("click", () => handlers.onViewAttachment(attachment));
-            return open;
-          }),
-        );
-        main.append(attachmentList);
-      }
+      const idCell = document.createElement("td");
+      idCell.className = "wb-cell-id";
+      idCell.textContent = `#${item.id}`;
+
+      const titleCell = document.createElement("td");
+      titleCell.className = "wb-cell-main";
+      const title = document.createElement("button");
+      title.type = "button";
+      title.className = "wb-link";
+      title.textContent = item.title || "（无标题）";
+      title.addEventListener("click", openDetail);
+      titleCell.append(title);
 
       const kindCell = document.createElement("td");
       const kind = document.createElement("span");
-      kind.className = `wb-badge ${item.kind === "bug" ? "danger" : "pending"}`;
+      kind.className = "wb-kind";
       kind.textContent = item.kind === "bug" ? "缺陷" : "实施票";
       kindCell.append(kind);
 
@@ -75,15 +67,6 @@ export function renderWorkItems(items, filter, handlers) {
       actions.className = "wb-col-actions";
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
-      const fileInput = document.createElement("input");
-      fileInput.type = "file";
-      fileInput.multiple = true;
-      fileInput.hidden = true;
-      fileInput.addEventListener("change", () => {
-        const files = Array.from(fileInput.files ?? []);
-        fileInput.value = "";
-        handlers.onAttach(item, files);
-      });
       const implement = iconButton({
         icon: "play",
         label: `实施票据 #${item.id}`,
@@ -95,15 +78,15 @@ export function renderWorkItems(items, filter, handlers) {
         disabled: !(item.status === "todo" && item.ready === true),
         onClick: () => handlers.onImplement(item),
       });
-      const attach = iconButton({
-        icon: "paperclip",
-        label: `为票据 #${item.id} 添加图片/附件`,
-        title: "添加图片/附件",
-        onClick: () => fileInput.click(),
+      const detail = iconButton({
+        icon: "info",
+        label: `查看票据 #${item.id} 详情`,
+        title: "查看详情",
+        onClick: openDetail,
       });
-      bar.append(implement, attach, fileInput);
+      bar.append(implement, detail);
       actions.append(bar);
-      row.append(main, kindCell, statusCell, actions);
+      row.append(idCell, titleCell, kindCell, statusCell, actions);
       return row;
     }),
   );
@@ -111,7 +94,7 @@ export function renderWorkItems(items, filter, handlers) {
 
 export function renderWorkItemForm(requirements) {
   const editor = byId("wb-work-item-editor");
-  editor.hidden = false;
+  openModal(editor);
   const select = byId("wb-work-item-requirement");
   const options = [
     { value: "", label: "不关联需求（未归属开发）" },
@@ -138,7 +121,7 @@ export function renderWorkItemForm(requirements) {
 }
 
 export function hideWorkItemForm() {
-  byId("wb-work-item-editor").hidden = true;
+  closeModal(byId("wb-work-item-editor"));
 }
 
 export function readWorkItemForm() {

@@ -583,6 +583,7 @@ function showOverview(file) {
   $("stage-empty").hidden = true;
   $("preview").hidden = true;
   const panel = $("overview");
+  panel.classList.remove("overview-clean");
   panel.hidden = false;
   const doc = state.docs.get(file.id);
   const tables = Array.isArray(doc?.tables) ? doc.tables : [];
@@ -671,6 +672,7 @@ function renderSimpleGroup(file, group) {
   $("preview").hidden = true;
   $("stage-empty").hidden = true;
   const panel = $("overview");
+  panel.classList.add("overview-clean");
   panel.hidden = false;
   const doc = state.docs.get(file.id);
   const pages = Array.isArray(doc?.pages) ? doc.pages : [];
