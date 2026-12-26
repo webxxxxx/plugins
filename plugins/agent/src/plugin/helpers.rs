@@ -533,7 +533,9 @@ pub(super) async fn pump_run(
     host_client: Arc<SvcdPluginClient>,
     notify: Option<ChatNotify>,
     callbacks: Vec<ChatCallback>,
+    host_events_enabled: bool,
 ) {
+    session_events::publish_if(host_events_enabled, &host_client, session_id, turn_id, "running", None);
     let now_ms = || {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -725,6 +727,7 @@ pub(super) async fn pump_run(
             "running": false,
         }),
     );
+    session_events::publish_if(host_events_enabled, &host_client, session_id, turn_id, "idle", Some(turn_status));
     if let Some(notify) = &notify {
         notify_flow(&host_client, notify, turn_status, session_id, turn_id).await;
     }

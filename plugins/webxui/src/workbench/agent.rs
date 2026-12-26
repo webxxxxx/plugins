@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use svcd_plugin::Peer;
@@ -19,6 +20,7 @@ use super::store::{
     atomic_write, current_revision, now_ms, project, require_complex, require_string, Project,
 };
 use super::tasks::Workbench;
+use super::wake::WakeResult;
 use crate::components::Paths;
 
 /// 宿主 agent 能力调用接缝（生产走插件桥 `agent.*`；测试可注入假实现）。
@@ -2046,7 +2048,6 @@ pub fn recover_watches(workbench: &Workbench) -> Result<Value, String> {
         let mut arguments = json!({
             "project_id": project_id,
             "execution_id": execution_id,
-            "interval_ms": 250,
             "max_rounds": 28800,
         });
         if let Some((run_id, signal_name, signal_key)) = signal {
@@ -2079,7 +2080,7 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
     let interval = object
         .get("interval_ms")
         .and_then(Value::as_u64)
-        .unwrap_or(1000)
+        .unwrap_or(15_000)
         .max(1);
     let max_rounds = object
         .get("max_rounds")
@@ -2117,14 +2118,9 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
         move |context| {
             let mut applied_decisions: std::collections::BTreeSet<String> =
                 std::collections::BTreeSet::new();
+            let mut wake_seen = wb.wake_generation();
+            let fallback = Duration::from_millis(interval);
             for round in 1..=max_rounds {
-                if Workbench::sleep_task(&context.cancel, interval) {
-                    return Ok(json!({
-                        "execution_id": execution_for_task,
-                        "rounds": round,
-                        "stopped": "cancelled",
-                    }));
-                }
                 // Decision 被人工解决后先回写 agent（审批走 approve，提问走
                 // chat.interaction_responses；否则代理会一直等审批/等回答）。
                 // 必须先回写再检查 pending：否则人工刚解决、agent 尚未收到 approve 时，
@@ -2166,51 +2162,63 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                     }
                 }
                 // 审批/提问由宿主事件驱动，这里只处理已验证的 Decision 回写与生命周期状态。
-                let Ok(status) = execution_get(
+                if let Ok(status) = execution_get(
                     &wb,
                     &json!({
                         "project_id": project_for_task,
                         "execution_id": execution_for_task
                     }),
-                ) else {
-                    continue;
-                };
-                let running = status["session_status"]["running"] == json!(true);
-                let pending = status["pending_approvals"]
-                    .as_array()
-                    .map(|rows| !rows.is_empty())
-                    .unwrap_or(false)
-                    || status["pending_interactions"]
+                ) {
+                    let running = status["session_status"]["running"] == json!(true);
+                    let pending = status["pending_approvals"]
                         .as_array()
                         .map(|rows| !rows.is_empty())
-                        .unwrap_or(false);
-                if !running && !pending {
-                    let mut signaled = false;
-                    if let (Some(run_id), Some(signal), Some(signal_key)) =
-                        (run_id.as_deref(), signal.as_deref(), signal_key.as_deref())
-                    {
-                        signaled = wb
-                            .signal_run(
-                                run_id,
-                                signal,
-                                signal_key,
-                                json!({
-                                    "source": "agent.watch",
-                                    "execution_id": execution_for_task,
-                                    "rounds": round,
-                                }),
-                            )
-                            .ok()
-                            .is_some_and(|value| {
-                                value.get("ok").and_then(Value::as_bool) != Some(false)
-                            });
+                        .unwrap_or(false)
+                        || status["pending_interactions"]
+                            .as_array()
+                            .map(|rows| !rows.is_empty())
+                            .unwrap_or(false);
+                    if !running && !pending {
+                        let mut signaled = false;
+                        if let (Some(run_id), Some(signal), Some(signal_key)) =
+                            (run_id.as_deref(), signal.as_deref(), signal_key.as_deref())
+                        {
+                            signaled = wb
+                                .signal_run(
+                                    run_id,
+                                    signal,
+                                    signal_key,
+                                    json!({
+                                        "source": "agent.watch",
+                                        "execution_id": execution_for_task,
+                                        "rounds": round,
+                                    }),
+                                )
+                                .ok()
+                                .is_some_and(|value| {
+                                    value.get("ok").and_then(Value::as_bool) != Some(false)
+                                });
+                        }
+                        return Ok(json!({
+                            "execution_id": execution_for_task,
+                            "rounds": round,
+                            "stopped": "idle",
+                            "signaled": signaled,
+                        }));
                     }
-                    return Ok(json!({
-                        "execution_id": execution_for_task,
-                        "rounds": round,
-                        "stopped": "idle",
-                        "signaled": signaled,
-                    }));
+                }
+                if round == max_rounds {
+                    break;
+                }
+                match wb.wait_for_wake(&mut wake_seen, &context.cancel, fallback) {
+                    WakeResult::Event | WakeResult::Timeout => {}
+                    WakeResult::Cancelled => {
+                        return Ok(json!({
+                            "execution_id": execution_for_task,
+                            "rounds": round,
+                            "stopped": "cancelled",
+                        }));
+                    }
                 }
             }
             Ok(json!({

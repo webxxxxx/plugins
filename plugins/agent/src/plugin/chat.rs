@@ -408,6 +408,7 @@ impl AgentPlugin {
                 let data_dir = self.data_dir.clone();
                 let tool_metrics = Arc::clone(&self.tool_metrics);
                 let host_client = Arc::clone(&self.host_client);
+                let host_events_enabled = self.extension_host_available;
                 self.runtime.spawn(async move {
                     pump_run(
                         state,
@@ -423,6 +424,7 @@ impl AgentPlugin {
                         host_client,
                         notify,
                         callbacks,
+                        host_events_enabled,
                     )
                     .await;
                 });

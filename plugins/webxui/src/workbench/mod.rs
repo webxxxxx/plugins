@@ -23,6 +23,7 @@ mod requirements;
 mod store;
 mod tasks;
 mod tracker;
+mod wake;
 
 pub use agent::recover_watches;
 pub use host_events::spawn as spawn_host_event_listener;
@@ -211,6 +212,7 @@ fn resolve_decision(
     if let Some(action) = handle_failure_decision(workbench, host, paths, &decision)? {
         resolved["failure_action"] = action;
     }
+    workbench.notify_wake();
     Ok(resolved)
 }
 

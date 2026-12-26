@@ -15,6 +15,7 @@ use super::agent::{AgentHost, PeerAgentHost};
 #[cfg(test)]
 use super::agent::NoopAgentHost;
 use super::store::{now_ms, project, require_string};
+use super::wake::{WakeResult, WorkbenchWake};
 use crate::components::Paths;
 
 #[derive(Clone)]
@@ -28,6 +29,8 @@ pub struct Workbench {
     prompts_dir: Option<PathBuf>,
     /// deck tracker 适配；生产走宿主桥，测试用替身。
     pub(super) tracker: Arc<dyn super::tracker::TrackerHost>,
+    /// 进程内唤醒：后台 watch/dev_run 等待事件或低频兜底时被叫醒。
+    wake: WorkbenchWake,
 }
 
 impl Workbench {
@@ -46,6 +49,7 @@ impl Workbench {
             peer: Some(context.peer()),
             prompts_dir,
             tracker: Arc::new(super::tracker::PeerTrackerHost::new(context.peer())),
+            wake: WorkbenchWake::default(),
         }
     }
 
@@ -92,12 +96,30 @@ impl Workbench {
                     .join("prompts"),
             ),
             tracker,
+            wake: WorkbenchWake::default(),
         }
     }
 
     #[cfg(test)]
     pub fn with_tracker(paths: &Paths, tracker: Arc<dyn super::tracker::TrackerHost>) -> Self {
         Self::with_agent_tracker(paths, Arc::new(NoopAgentHost), tracker)
+    }
+
+    pub(super) fn wake_generation(&self) -> u64 {
+        self.wake.generation()
+    }
+
+    pub(super) fn notify_wake(&self) {
+        self.wake.notify();
+    }
+
+    pub(super) fn wait_for_wake(
+        &self,
+        seen: &mut u64,
+        cancel: &TaskCancel,
+        timeout: Duration,
+    ) -> WakeResult {
+        self.wake.wait(seen, cancel, timeout)
     }
 
     /// 向 flow run 投递信号（开发后台调度结束时唤醒 dev_wait）。测试替身没有 peer 时为空操作。
@@ -141,10 +163,6 @@ impl Workbench {
         F: FnOnce(TaskContext) -> Result<Value, String> + Send + 'static,
     {
         self.tasks.spawn(kind, idempotency_key, work)
-    }
-
-    pub(super) fn sleep_task(cancel: &TaskCancel, ms: u64) -> bool {
-        cancel.sleep(Duration::from_millis(ms))
     }
 
     pub fn reindex(&self, arguments: &Value) -> Result<Value, String> {
