@@ -1,4 +1,4 @@
-/implement 项目 id 是 {{project_id}}。工作区：{{workspace}}。当前票据：{{ticket_id}} {{ticket_title}}
+/implement 项目 id 是 {{project_id}}，需求 id 是 {{requirement_id}}，effort 是 {{effort}}。工作区：{{workspace}}。当前票据：{{ticket_id}} {{ticket_title}}
 说明：{{ticket_description}}
 
 按 matt 标准开发流程完成这一张票据：

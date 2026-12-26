@@ -38,6 +38,9 @@
     },
     "webxui.wb_stage_check@0": {
       "provider": "webxui"
+    },
+    "webxui.wb_completion_check@0": {
+      "provider": "webxui"
     }
   },
   "graph": {
@@ -56,6 +59,12 @@
         "in": {
           "project_id": {
             "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
           }
         }
       },
@@ -75,6 +84,12 @@
               },
               "-requirement"
             ]
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
           }
         }
       },
@@ -98,7 +113,19 @@
                 },
                 ""
               ]
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "requirement_body": {
+              "$from": "/nodes/req_mode/out/requirement_body"
             }
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
           }
         }
       },
@@ -162,7 +189,19 @@
                 },
                 ""
               ]
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "requirement_body": {
+              "$from": "/nodes/req_mode/out/requirement_body"
             }
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
           }
         }
       },
@@ -287,6 +326,12 @@
             "gate": "G1",
             "run_id": {
               "$from": "/run_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
             }
           }
         }
@@ -308,6 +353,12 @@
               },
               "-prototype"
             ]
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
           }
         }
       },
@@ -328,7 +379,19 @@
                 },
                 ""
               ]
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
             }
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
           }
         }
       },
@@ -400,7 +463,13 @@
           "project_id": {
             "$from": "/input/project_id"
           },
-          "stage": "prototype"
+          "stage": "prototype",
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          }
         }
       },
       {
@@ -481,6 +550,12 @@
             "gate": "G2",
             "run_id": {
               "$from": "/run_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
             }
           }
         }
@@ -501,6 +576,12 @@
               },
               "-spec"
             ]
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
           }
         }
       },
@@ -521,7 +602,19 @@
                 },
                 ""
               ]
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
             }
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
           }
         }
       },
@@ -593,7 +686,141 @@
           "project_id": {
             "$from": "/input/project_id"
           },
-          "stage": "spec"
+          "stage": "spec",
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          }
+        }
+      },
+      {
+        "id": "complete_open",
+        "kind": "task",
+        "uses": "webxui.wb_agent_execution_open@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "stage": "complete",
+          "idempotency_key": {
+            "$concat": [
+              {
+                "$from": "/run_id"
+              },
+              "-complete"
+            ]
+          }
+        }
+      },
+      {
+        "id": "complete_prompt",
+        "kind": "task",
+        "uses": "webxui.wb_prompt_render@0",
+        "in": {
+          "name": "spec-complete",
+          "variables": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
+            },
+            "feedback": {
+              "$default": [
+                {
+                  "$from": "/input/feedback"
+                },
+                ""
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "complete_chat",
+        "kind": "task",
+        "uses": "agent.chat@0",
+        "in": {
+          "max_model_steps": 64,
+          "session_id": {
+            "$from": "/nodes/complete_open/out/execution/session_id"
+          },
+          "prompt": {
+            "$from": "/nodes/complete_prompt/out/prompt"
+          },
+          "callbacks": [
+            {
+              "service": "svcd",
+              "capability": "flow_run_signal",
+              "arguments": {
+                "id": {
+                  "$from": "/run_id"
+                },
+                "signal": "completion.checked",
+                "key": {
+                  "$concat": [
+                    {
+                      "$from": "/run_id"
+                    },
+                    "-completion-checked"
+                  ]
+                },
+                "payload": {
+                  "source": "agent.chat"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "complete_watch",
+        "kind": "task",
+        "uses": "webxui.wb_agent_execution_watch@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "execution_id": {
+            "$from": "/nodes/complete_open/out/execution/id"
+          },
+          "interval_ms": 250,
+          "max_rounds": 28800
+        }
+      },
+      {
+        "id": "complete_wait",
+        "kind": "wait",
+        "for": {
+          "signal": "completion.checked"
+        },
+        "timeout_secs": 3600
+      },
+      {
+        "id": "complete_check",
+        "kind": "task",
+        "uses": "webxui.wb_completion_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          }
         }
       },
       {
@@ -609,7 +836,13 @@
             "$from": "/run_id"
           },
           "interval_ms": 250,
-          "max_rounds": 28800
+          "max_rounds": 28800,
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          }
         }
       },
       {
@@ -628,7 +861,13 @@
           "project_id": {
             "$from": "/input/project_id"
           },
-          "stage": "development"
+          "stage": "development",
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          }
         }
       },
       {
@@ -686,6 +925,12 @@
             "gate": "G4",
             "run_id": {
               "$from": "/run_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
             }
           }
         }
@@ -868,10 +1113,6 @@
         "to": "dev_check"
       },
       {
-        "from": "dev_check",
-        "to": "gate3_rule"
-      },
-      {
         "from": "gate3_rule",
         "to": "gate4"
       },
@@ -915,6 +1156,54 @@
       {
         "from": "spec_check",
         "to": "dev_run"
+      },
+      {
+        "from": "dev_check",
+        "to": "complete_open"
+      },
+      {
+        "from": "complete_open",
+        "to": "complete_prompt"
+      },
+      {
+        "from": "complete_prompt",
+        "to": "complete_chat"
+      },
+      {
+        "from": "complete_chat",
+        "to": "complete_watch"
+      },
+      {
+        "from": "complete_watch",
+        "to": "complete_wait"
+      },
+      {
+        "from": "complete_wait",
+        "to": "complete_check"
+      },
+      {
+        "from": "complete_check",
+        "to": "gate3_rule",
+        "when": {
+          "$eq": [
+            {
+              "$from": "/nodes/complete_check/out/action"
+            },
+            "done"
+          ]
+        }
+      },
+      {
+        "from": "complete_check",
+        "to": "dev_run",
+        "when": {
+          "$eq": [
+            {
+              "$from": "/nodes/complete_check/out/action"
+            },
+            "continue_dev"
+          ]
+        }
       }
     ]
   }

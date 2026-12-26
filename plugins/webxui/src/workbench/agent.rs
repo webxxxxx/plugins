@@ -225,21 +225,41 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         return Ok(json!({ "execution": record, "created": false }));
     }
     let stage = object.get("stage").and_then(Value::as_str).unwrap_or("");
+    let requirement_id = object
+        .get("requirement_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty());
     let explicit_title = object
         .get("purpose")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
-    // 需求/原型标题取 requirement 正文摘要，而不是写死项目名；重跑时内容变了标题也会变。
-    let content_topic = artifacts::artifact_text(&project, "requirement")
-        .and_then(|text| title_excerpt(&text, 24))
+    // 需求/原型标题取当前需求正文摘要，而不是写死项目名；重跑时内容变了标题也会变。
+    let requirement_topic = requirement_id.and_then(|id| {
+        super::requirements::load_rows(&project)
+            .ok()?
+            .into_iter()
+            .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+            .and_then(|row| {
+                row.get("body")
+                    .and_then(Value::as_str)
+                    .or_else(|| row.get("title").and_then(Value::as_str))
+                    .and_then(|text| title_excerpt(text, 24))
+            })
+    });
+    let content_topic = requirement_topic
+        .or_else(|| {
+            artifacts::artifact_text(&project, "requirement")
+                .and_then(|text| title_excerpt(&text, 24))
+        })
         .unwrap_or_else(|| project.title.clone());
     let title: String = explicit_title
         .unwrap_or_else(|| match stage {
             "requirement" => format!("需求拆解 · {content_topic}"),
             "prototype" => format!("原型生成 · {content_topic}"),
             "spec" => format!("规格复核 · {content_topic}"),
+            "complete" => format!("完成核对 · {content_topic}"),
             _ => format!("{} {stage}", project.title),
         })
         .chars()
@@ -254,11 +274,13 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         None => {
             // 重启需求/原型流程时旧会话保留为历史并自动归档，不删除；默认会话列表里
             // 不会再把旧 run 和新 run 显示成两个同名会话。
-            if matches!(stage, "requirement" | "prototype" | "spec") {
+            if matches!(stage, "requirement" | "prototype" | "spec" | "complete") {
                 for old in list_executions(paths) {
                     let same = old.get("project_id").and_then(Value::as_str)
                         == Some(project.id.as_str())
-                        && old.get("stage").and_then(Value::as_str) == Some(stage);
+                        && old.get("stage").and_then(Value::as_str) == Some(stage)
+                        && old.get("requirement_id").and_then(Value::as_str)
+                            == requirement_id;
                     if same {
                         if let Some(old_session) = old.get("session_id").and_then(Value::as_str) {
                             let _ = workbench.agent.call(
@@ -296,6 +318,8 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         "project_id": project.id,
         "stage": object.get("stage").cloned().unwrap_or(Value::Null),
         "ticket_id": object.get("ticket_id").cloned().unwrap_or(Value::Null),
+        "requirement_id": object.get("requirement_id").cloned().unwrap_or(Value::Null),
+        "effort": object.get("effort").cloned().unwrap_or(Value::Null),
         "purpose": object.get("purpose").cloned().unwrap_or(Value::Null),
         "session_id": session_id,
         "workspace": project.workspace.to_string_lossy(),

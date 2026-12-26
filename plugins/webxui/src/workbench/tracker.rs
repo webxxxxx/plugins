@@ -16,6 +16,7 @@ use super::tasks::Workbench;
 pub trait TrackerHost: Send + Sync {
     fn snapshot(&self, workspace: &Path) -> Result<Value, String>;
     fn issue_get(&self, workspace: &Path, effort: &str, key: &str) -> Result<Value, String>;
+    fn issue_create(&self, arguments: Value) -> Result<Value, String>;
     fn issue_update(&self, arguments: Value) -> Result<Value, String>;
     fn issue_patch(&self, arguments: Value) -> Result<Value, String>;
 }
@@ -71,6 +72,11 @@ impl TrackerHost for PeerTrackerHost {
         Self::unwrap_payload(raw)
     }
 
+    fn issue_create(&self, arguments: Value) -> Result<Value, String> {
+        let raw = self.call("issue_create", arguments)?;
+        Self::unwrap_payload(raw)
+    }
+
     fn issue_update(&self, arguments: Value) -> Result<Value, String> {
         let raw = self.call("issue_update", arguments)?;
         Self::unwrap_payload(raw)
@@ -96,6 +102,10 @@ impl TrackerHost for NoopTrackerHost {
         Err("deck tracker 宿主未配置（测试替身或桥不可用）".to_string())
     }
 
+    fn issue_create(&self, _arguments: Value) -> Result<Value, String> {
+        Err("deck tracker 宿主未配置（测试替身或桥不可用）".to_string())
+    }
+
     fn issue_update(&self, _arguments: Value) -> Result<Value, String> {
         Err("deck tracker 宿主未配置（测试替身或桥不可用）".to_string())
     }
@@ -110,22 +120,34 @@ pub(super) fn snapshot(workbench: &Workbench, project: &Project) -> Result<Value
 }
 
 pub(super) fn effort_for<'a>(snapshot: &'a Value, project: &Project) -> Option<&'a Value> {
+    effort_by_slug(snapshot, &project.slug)
+}
+
+pub(super) fn effort_by_slug<'a>(snapshot: &'a Value, slug: &str) -> Option<&'a Value> {
     snapshot
         .get("efforts")
         .and_then(Value::as_array)?
         .iter()
-        .find(|effort| effort.get("slug").and_then(Value::as_str) == Some(project.slug.as_str()))
+        .find(|effort| effort.get("slug").and_then(Value::as_str) == Some(slug))
 }
 
 pub(super) fn spec_doc(snapshot: &Value, project: &Project) -> Option<Value> {
-    effort_for(snapshot, project)
+    spec_doc_for(snapshot, &project.slug)
+}
+
+pub(super) fn spec_doc_for(snapshot: &Value, effort_slug: &str) -> Option<Value> {
+    effort_by_slug(snapshot, effort_slug)
         .and_then(|effort| effort.get("spec"))
         .filter(|value| value.is_object())
         .cloned()
 }
 
 pub(super) fn map_doc(snapshot: &Value, project: &Project) -> Option<Value> {
-    effort_for(snapshot, project)
+    map_doc_for(snapshot, &project.slug)
+}
+
+pub(super) fn map_doc_for(snapshot: &Value, effort_slug: &str) -> Option<Value> {
+    effort_by_slug(snapshot, effort_slug)
         .and_then(|effort| effort.get("map"))
         .filter(|value| value.is_object())
         .cloned()
@@ -214,7 +236,11 @@ fn issue_map(effort: &Value) -> (Vec<Value>, std::collections::BTreeMap<String, 
 
 /// 把 deck effort 里的实施票（排除 wayfinder 地图/决策票）映射成工作台票据行。
 pub(super) fn ticket_rows_from(snapshot: &Value, project: &Project) -> Vec<Value> {
-    let Some(effort) = effort_for(snapshot, project) else {
+    ticket_rows_for_slug(snapshot, &project.slug)
+}
+
+pub(super) fn ticket_rows_for_slug(snapshot: &Value, effort_slug: &str) -> Vec<Value> {
+    let Some(effort) = effort_by_slug(snapshot, effort_slug) else {
         return Vec::new();
     };
     let (issues, by_id, open_by_id) = issue_map(effort);
@@ -252,6 +278,8 @@ pub(super) fn ticket_rows_from(snapshot: &Value, project: &Project) -> Vec<Value
             "title": issue.get("title").cloned().unwrap_or(Value::Null),
             "description": issue.get("body").cloned().unwrap_or(Value::Null),
             "status": status,
+            "kind": if issue.get("type").and_then(Value::as_str) == Some("bug") || labels(&issue).iter().any(|label| label == "bug") { "bug" } else { "ticket" },
+            "effort": effort_slug,
             "blocked_by": blocked_by,
             "ready": ready,
             "tracker_id": issue.get("id").cloned().unwrap_or(Value::Null),
@@ -271,8 +299,16 @@ pub(super) fn ticket_rows_from(snapshot: &Value, project: &Project) -> Vec<Value
 }
 
 pub(super) fn ticket_rows(workbench: &Workbench, project: &Project) -> Result<Vec<Value>, String> {
+    ticket_rows_for_effort(workbench, project, &project.slug)
+}
+
+pub(super) fn ticket_rows_for_effort(
+    workbench: &Workbench,
+    project: &Project,
+    effort_slug: &str,
+) -> Result<Vec<Value>, String> {
     let snapshot = snapshot(workbench, project)?;
-    Ok(ticket_rows_from(&snapshot, project))
+    Ok(ticket_rows_for_slug(&snapshot, effort_slug))
 }
 
 pub(super) fn map_issue_rows(snapshot: &Value, project: &Project) -> Vec<Value> {
@@ -302,7 +338,11 @@ pub(super) fn map_issue_rows(snapshot: &Value, project: &Project) -> Vec<Value> 
 }
 
 fn find_issue<'a>(snapshot: &'a Value, project: &Project, key: &str) -> Option<&'a Value> {
-    let effort = effort_for(snapshot, project)?;
+    find_issue_in_effort(snapshot, &project.slug, key)
+}
+
+fn find_issue_in_effort<'a>(snapshot: &'a Value, effort_slug: &str, key: &str) -> Option<&'a Value> {
+    let effort = effort_by_slug(snapshot, effort_slug)?;
     effort
         .get("issues")
         .and_then(Value::as_array)?
@@ -311,8 +351,17 @@ fn find_issue<'a>(snapshot: &'a Value, project: &Project, key: &str) -> Option<&
 }
 
 pub(super) fn issue_id(workbench: &Workbench, project: &Project, key: &str) -> Result<String, String> {
+    issue_id_for_effort(workbench, project, &project.slug, key)
+}
+
+pub(super) fn issue_id_for_effort(
+    workbench: &Workbench,
+    project: &Project,
+    effort_slug: &str,
+    key: &str,
+) -> Result<String, String> {
     let snapshot = snapshot(workbench, project)?;
-    find_issue(&snapshot, project, key)
+    find_issue_in_effort(&snapshot, effort_slug, key)
         .and_then(|issue| issue.get("id").and_then(Value::as_str))
         .map(str::to_string)
         .ok_or_else(|| format!("deck tracker 里找不到票据：{key}"))
@@ -323,9 +372,18 @@ pub(super) fn ticket_body(
     project: &Project,
     key: &str,
 ) -> Result<Option<String>, String> {
+    ticket_body_for_effort(workbench, project, &project.slug, key)
+}
+
+pub(super) fn ticket_body_for_effort(
+    workbench: &Workbench,
+    project: &Project,
+    effort_slug: &str,
+    key: &str,
+) -> Result<Option<String>, String> {
     let detail = workbench
         .tracker
-        .issue_get(&project.workspace, &project.slug, key)?;
+        .issue_get(&project.workspace, effort_slug, key)?;
     Ok(detail
         .get("body")
         .and_then(Value::as_str)
@@ -339,7 +397,17 @@ pub(super) fn mark_ticket_status(
     key: &str,
     status: &str,
 ) -> Result<Value, String> {
-    let id = issue_id(workbench, project, key)?;
+    mark_ticket_status_for_effort(workbench, project, &project.slug, key, status)
+}
+
+pub(super) fn mark_ticket_status_for_effort(
+    workbench: &Workbench,
+    project: &Project,
+    effort_slug: &str,
+    key: &str,
+    status: &str,
+) -> Result<Value, String> {
+    let id = issue_id_for_effort(workbench, project, effort_slug, key)?;
     let deck_status = match status {
         "todo" => "open",
         "doing" => "claimed",
@@ -360,10 +428,20 @@ pub(super) fn close_ticket(
     key: &str,
     comment: &str,
 ) -> Result<Value, String> {
-    let _ = issue_id(workbench, project, key)?;
+    close_ticket_for_effort(workbench, project, &project.slug, key, comment)
+}
+
+pub(super) fn close_ticket_for_effort(
+    workbench: &Workbench,
+    project: &Project,
+    effort_slug: &str,
+    key: &str,
+    comment: &str,
+) -> Result<Value, String> {
+    let _ = issue_id_for_effort(workbench, project, effort_slug, key)?;
     workbench.tracker.issue_patch(json!({
         "workspace": project.workspace.to_string_lossy(),
-        "effort": project.slug,
+        "effort": effort_slug,
         "key": key,
         "comment": comment,
         "close": true,
@@ -377,10 +455,20 @@ pub(super) fn comment_ticket(
     key: &str,
     comment: &str,
 ) -> Result<Value, String> {
-    let _ = issue_id(workbench, project, key)?;
+    comment_ticket_for_effort(workbench, project, &project.slug, key, comment)
+}
+
+pub(super) fn comment_ticket_for_effort(
+    workbench: &Workbench,
+    project: &Project,
+    effort_slug: &str,
+    key: &str,
+    comment: &str,
+) -> Result<Value, String> {
+    let _ = issue_id_for_effort(workbench, project, effort_slug, key)?;
     workbench.tracker.issue_patch(json!({
         "workspace": project.workspace.to_string_lossy(),
-        "effort": project.slug,
+        "effort": effort_slug,
         "key": key,
         "comment": comment,
     }))

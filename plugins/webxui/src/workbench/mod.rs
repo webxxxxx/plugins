@@ -55,6 +55,8 @@ pub fn call(
         "wb_requirements_create" => requirements::create(workbench, host, arguments),
         "wb_requirements_update" => requirements::update(workbench, host, arguments),
         "wb_requirements_delete" => requirements::delete(workbench, host, arguments),
+        "wb_requirements_implement" => requirements::implement(workbench, host, arguments),
+        "wb_completion_check" => requirements::completion_check(workbench, arguments),
         "wb_revision_get" => store::revision_get(paths, arguments),
         "wb_revision_check" => store::revision_check(paths, arguments),
         "wb_artifact_put" => artifact_put(workbench, arguments),
@@ -223,6 +225,12 @@ fn sync_flow_decision(host: &dyn FlowHost, decision: &Value) -> Option<Value> {
         "from_run": run_id,
         "answer": value,
     });
+    if let Some(requirement_id) = links.get("requirement_id").cloned() {
+        input["requirement_id"] = requirement_id;
+    }
+    if let Some(effort) = links.get("effort").cloned() {
+        input["effort"] = effort;
+    }
     if !feedback.trim().is_empty() {
         input["feedback"] = json!(format!("上次门退回意见：{}", feedback.trim()));
     }
@@ -316,6 +324,8 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_requirements_create",
     "wb_requirements_update",
     "wb_requirements_delete",
+    "wb_requirements_implement",
+    "wb_completion_check",
     "wb_revision_get",
     "wb_revision_check",
     "wb_artifact_put",

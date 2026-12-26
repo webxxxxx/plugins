@@ -815,6 +815,139 @@ pub fn delete(
     }))
 }
 
+/// 点击“实施”：创建该需求专属 deck effort（空 map/spec）并启动需求级 flow。
+pub fn implement(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let id = require_string(object, "requirement_id")?.to_string();
+    let store = load_store(&project)?;
+    let row = find_row(&rows(&store), &id)
+        .cloned()
+        .ok_or_else(|| format!("需求不存在：{id}"))?;
+    if let Some(existing) = row.get("effort").and_then(Value::as_str) {
+        if !existing.trim().is_empty() {
+            return Err(format!("需求 {id} 已创建 deck effort（{existing}），不能重复实施"));
+        }
+    }
+    let derived = derive(workbench, host, &project)?;
+    let (status, _, unmet) = derived
+        .statuses
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| ("pending".to_string(), false, Vec::new()));
+    if !unmet.is_empty() {
+        return Err(format!("需求 {id} 被其他需求阻塞：{}", unmet.join("、")));
+    }
+    if active_status(&status) {
+        return Err(format!("需求 {id} 已有活跃流程（{status}）"));
+    }
+    for (other_id, (other_status, _, _)) in &derived.statuses {
+        if other_id != &id && matches!(other_status.as_str(), "prototype" | "g2") {
+            return Err(format!(
+                "项目已有需求 {other_id} 处于原型/G2 阶段；同一项目同时只允许一条需求做原型"
+            ));
+        }
+    }
+    let effort = effort_slug(&project, &id);
+    let title = row
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("需求");
+    for kind in ["map", "spec"] {
+        workbench.tracker.issue_create(json!({
+            "workspace": project.workspace.to_string_lossy(),
+            "effort": effort,
+            "kind": kind,
+            "title": title,
+            "body": Value::Null,
+        }))?;
+    }
+    assign_effort(paths, &project, &id)?;
+    let started = host.start_run(json!({
+        "flow": "webxui.workbench.pipeline",
+        "input": {
+            "project_id": project.id,
+            "requirement_id": id,
+            "effort": effort,
+            "start_stage": "requirement",
+            "reason": "requirement_implement",
+        },
+    }))?;
+    let requirement = view_for(workbench, host, &project, &id)?;
+    Ok(json!({
+        "project_id": project.id,
+        "requirement": requirement,
+        "effort": effort,
+        "run": started,
+        "started": true,
+    }))
+}
+
+/// 完成核对节点：spec 已关闭 → done；spec 未关闭但有未完成修复票 → 继续开发；
+/// 都没有 → 需人工（报错让 flow 停在核对节点）。
+pub fn completion_check(
+    workbench: &Workbench,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let effort = scope_effort(&project, object)?;
+    let snapshot = tracker::snapshot(workbench, &project)?;
+    let Some(effort_row) = effort_of(&snapshot, &effort) else {
+        return Err(format!("deck tracker 里找不到需求 effort：{effort}"));
+    };
+    if spec_closed(effort_row) {
+        return Ok(json!({
+            "action": "done",
+            "spec_closed": true,
+            "open_tickets": 0,
+            "effort": effort,
+            "revision": current_revision(&project.workspace),
+        }));
+    }
+    let open: Vec<Value> = effort_row
+        .get("issues")
+        .and_then(Value::as_array)
+        .map(|issues| {
+            issues
+                .iter()
+                .filter(|issue| !issue_is_wayfinder(issue))
+                .filter(|issue| issue.get("isOpen").and_then(Value::as_bool).unwrap_or(true))
+                .map(|issue| {
+                    json!({
+                        "id": issue_key(issue),
+                        "title": issue.get("title").cloned().unwrap_or(Value::Null),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if !open.is_empty() {
+        return Ok(json!({
+            "action": "continue_dev",
+            "spec_closed": false,
+            "open_tickets": open.len(),
+            "tickets": open,
+            "effort": effort,
+            "revision": current_revision(&project.workspace),
+        }));
+    }
+    Err("完成核对未通过：spec 未关闭且没有新的修复票，需人工处理".to_string())
+}
+
 /// 供实施/flow 阶段内部使用：设置需求的 deck effort 并保持完成状态派生。
 pub(super) fn assign_effort(
     paths: &Paths,
@@ -855,4 +988,32 @@ pub(super) fn load_rows(project: &Project) -> Result<Vec<Value>, String> {
 
 pub(super) fn effort_id(project: &Project, id: &str) -> String {
     effort_slug(project, id)
+}
+
+pub(super) fn scope_effort(project: &Project, object: &serde_json::Map<String, Value>) -> Result<String, String> {
+    if let Some(effort) = object
+        .get("effort")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return Ok(effort.to_string());
+    }
+    let Some(requirement_id) = object
+        .get("requirement_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(project.slug.clone());
+    };
+    let rows = load_rows(project)?;
+    let row = find_row(&rows, requirement_id)
+        .ok_or_else(|| format!("需求不存在：{requirement_id}"))?;
+    Ok(row
+        .get("effort")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| effort_slug(project, requirement_id)))
 }

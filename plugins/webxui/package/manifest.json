@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.109",
+  "version": "0.3.110",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -1849,6 +1849,12 @@
         "properties": {
           "project_id": {
             "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -1868,6 +1874,9 @@
             "type": "string"
           },
           "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
             "type": "string"
           }
         },
@@ -1899,6 +1908,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -1932,6 +1947,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "effort": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -2384,6 +2402,12 @@
         "properties": {
           "project_id": {
             "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -2454,6 +2478,12 @@
         "type": "object",
         "properties": {
           "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
             "type": "string"
           }
         },
@@ -2606,6 +2636,12 @@
             "type": "string"
           },
           "idempotency_key": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
             "type": "string"
           }
         },
@@ -2934,6 +2970,12 @@
         "properties": {
           "project_id": {
             "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -2960,6 +3002,12 @@
           },
           "max_rounds": {
             "type": "integer"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -2979,6 +3027,12 @@
             "type": "string"
           },
           "ticket_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
             "type": "string"
           }
         },
@@ -3007,6 +3061,12 @@
           },
           "verification": {
             "type": "object"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -3034,6 +3094,12 @@
             "type": "string"
           },
           "reason": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
             "type": "string"
           }
         },
@@ -3146,9 +3212,16 @@
             "type": "string",
             "enum": [
               "requirement",
+              "spec",
               "prototype",
               "development"
             ]
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
           }
         },
         "required": [
@@ -3156,6 +3229,50 @@
           "stage"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_requirements_implement",
+      "effect": "write",
+      "desc": "实施需求：创建需求专属 deck effort（空 map/spec）并启动需求级 flow",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "requirement_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_completion_check",
+      "effect": "read",
+      "desc": "完成核对节点检查：spec 关闭→done；仍有未完成修复票→continue_dev；否则失败需人工",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
       }
     }
   ]

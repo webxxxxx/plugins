@@ -1,6 +1,10 @@
-项目 id 是 {{project_id}}。{{feedback}}
+项目 id 是 {{project_id}}，需求 id 是 {{requirement_id}}。{{feedback}}
 
-本次是在已有项目上新增需求。先读取已有 requirement 工件（webxui.wb_artifact_get kind=requirement）与 deck tracker（deck_context / deck_issue_list / deck_map_snapshot），effort 固定用 `{{effort}}`；保留未受影响的既有实现票。若 requirement 工件不存在，用 webxui.wb_artifact_put 写 kind=requirement 的本次新增需求原文（只写 requirement，不写 spec）；若已有 `{text, attachments}` 对象，更新时保留其中的 `attachments`，不要删除用户上传的图片/附件。然后由你判断路线：
+本次新增需求原文：
+
+{{requirement_body}}
+
+本次是在已有项目上新增需求。先调用 webxui.wb_requirements_get（project_id={{project_id}}, requirement_id={{requirement_id}}）读取原始需求/附件，并读取 deck tracker（deck_context / deck_issue_list / deck_map_snapshot），effort 固定用 `{{effort}}`；保留未受影响的既有实现票。然后由你判断路线：
 
 - 如果新增需求规模大、需要多个会话或共享决策地图（wayfinder 适用），调用 Skill 工具加载 wayfinder；
 - 否则调用 Skill 工具加载 grill-with-docs，按它继续调用 grilling 与 domain-modeling。

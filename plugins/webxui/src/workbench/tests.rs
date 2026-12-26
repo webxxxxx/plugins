@@ -203,6 +203,94 @@ impl TrackerHost for FakeTracker {
             .ok_or_else(|| format!("fake deck: issue not found {key}"))
     }
 
+    fn issue_create(&self, arguments: Value) -> Result<Value, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "issue_create args object".to_string())?;
+        let effort = object
+            .get("effort")
+            .and_then(Value::as_str)
+            .unwrap_or("demo-app")
+            .to_string();
+        let kind = object.get("kind").and_then(Value::as_str).unwrap_or("issue");
+        let title = object.get("title").and_then(Value::as_str).unwrap_or("");
+        let mut state = self.state.lock().unwrap();
+        let efforts = state
+            .snapshot
+            .get_mut("efforts")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| "snapshot has no efforts".to_string())?;
+        let index = match efforts
+            .iter()
+            .position(|row| row.get("slug").and_then(Value::as_str) == Some(effort.as_str()))
+        {
+            Some(index) => index,
+            None => {
+                efforts.push(json!({
+                    "slug": effort,
+                    "title": effort,
+                    "path": format!(".scratch/{effort}"),
+                    "open": {"kind": "folder", "path": format!(".scratch/{effort}")},
+                    "map": null,
+                    "spec": null,
+                    "issues": []
+                }));
+                efforts.len() - 1
+            }
+        };
+        let row = &mut efforts[index];
+        if matches!(kind, "map" | "spec") {
+            row[kind] = json!({
+                "path": format!(".scratch/{effort}/{kind}.md"),
+                "title": title,
+                "status": "open",
+                "labels": [],
+                "body": "",
+                "open": {"kind": "file", "path": format!(".scratch/{effort}/{kind}.md")},
+                "frontmatter": {}
+            });
+            return Ok(json!({
+                "key": if kind == "map" { effort } else { format!("{effort}/spec") },
+                "title": title,
+                "type": kind
+            }));
+        }
+        let issues = row
+            .get_mut("issues")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| "effort missing issues".to_string())?;
+        let number = issues
+            .iter()
+            .filter_map(|issue| issue.get("number").and_then(Value::as_u64))
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let id = format!(".scratch/{effort}/issues/{number:02}-new.md");
+        let labels = match kind {
+            "bug" => json!(["bug", "needs-triage"]),
+            _ => json!(["ready-for-agent"]),
+        };
+        issues.push(json!({
+            "id": id,
+            "path": id,
+            "effort": effort,
+            "number": number,
+            "slug": "new",
+            "title": title,
+            "status": "open",
+            "isOpen": true,
+            "type": json!(if kind == "bug" { Some("bug") } else { None }),
+            "labels": labels,
+            "assignees": [],
+            "blockedBy": [],
+            "blockedByIds": [],
+            "partOf": format!("{effort}/spec"),
+            "commentsCount": 0,
+            "body": object.get("body").cloned().unwrap_or(json!("")),
+        }));
+        Ok(json!({"key": number.to_string(), "title": title, "type": kind}))
+    }
+
     fn issue_update(&self, arguments: Value) -> Result<Value, String> {
         let mut state = self.state.lock().unwrap();
         let id = arguments.get("id").and_then(Value::as_str).unwrap_or("");
@@ -867,6 +955,101 @@ fn requirements_crud_blockers_cycles_and_completion_from_deck_spec() {
         json!({"project_id": "p1", "requirement_id": second_id}),
     );
     assert_eq!(deleted["deleted"], json!(second_id));
+}
+
+#[test]
+fn requirement_implement_scopes_effort_and_completion_check_actions() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    tracker.set_snapshot(json!({"efforts": []}));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "多需求测试需求"}),
+    );
+    let req_id = created["requirement"]["id"].as_str().expect("req id").to_string();
+    let second = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "被阻塞需求"}),
+    );
+    let second_id = second["requirement"]["id"].as_str().expect("second id").to_string();
+    call_ok(
+        &wb,
+        &host,
+        "wb_requirements_update",
+        json!({"project_id": "p1", "requirement_id": second_id, "blocked_by": [req_id]}),
+    );
+    let blocked = call_err(
+        &wb,
+        &host,
+        "wb_requirements_implement",
+        json!({"project_id": "p1", "requirement_id": second_id}),
+    );
+    assert!(blocked.contains("阻塞"), "{blocked}");
+
+    let implemented = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_implement",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    let effort = implemented["effort"].as_str().expect("effort").to_string();
+    assert_eq!(effort, format!("demo-app-{req_id}"));
+    let start = host.starts.lock().unwrap().last().cloned().expect("started run");
+    assert_eq!(start["input"]["requirement_id"], json!(req_id));
+    assert_eq!(start["input"]["effort"], json!(effort));
+    let snapshot = tracker.state.lock().unwrap().snapshot.clone();
+    let row = snapshot["efforts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["slug"] == json!(effort))
+        .expect("effort row");
+    assert!(row["map"].is_object());
+    assert!(row["spec"].is_object());
+    let mode = call_ok(
+        &wb,
+        &host,
+        "wb_requirement_mode",
+        json!({"project_id": "p1", "requirement_id": req_id, "effort": effort}),
+    );
+    assert_eq!(mode["effort"], json!(effort));
+    assert_eq!(mode["requirement_id"], json!(req_id));
+
+    tracker
+        .issue_create(json!({"effort": effort, "kind": "spec-ticket", "title": "修复"}))
+        .expect("fake ticket create");
+    let check_open = call_ok(
+        &wb,
+        &host,
+        "wb_completion_check",
+        json!({"project_id": "p1", "requirement_id": req_id, "effort": effort}),
+    );
+    assert_eq!(check_open["action"], json!("continue_dev"));
+    let mut done = snapshot;
+    done["efforts"][0]["spec"]["status"] = json!("closed");
+    tracker.set_snapshot(done);
+    let check_done = call_ok(
+        &wb,
+        &host,
+        "wb_completion_check",
+        json!({"project_id": "p1", "requirement_id": req_id, "effort": effort}),
+    );
+    assert_eq!(check_done["action"], json!("done"));
+    tracker.set_snapshot(json!({"efforts": []}));
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_completion_check",
+        json!({"project_id": "p1", "requirement_id": req_id, "effort": effort}),
+    );
+    assert!(err.contains("effort"), "{err}");
 }
 
 #[test]
@@ -2153,6 +2336,10 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     assert!(edges.iter().any(|edge| edge["from"] == json!("spec_check") && edge["to"] == json!("dev_run")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("spec_watch") && edge["to"] == json!("spec_done_wait")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("dev_run") && edge["to"] == json!("dev_wait")));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("dev_check") && edge["to"] == json!("complete_open")));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("complete_check") && edge["to"] == json!("gate3_rule") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("complete_check") && edge["to"] == json!("dev_run") && edge.get("when").is_some()));
+    assert!(!edges.iter().any(|edge| edge["from"] == json!("dev_check") && edge["to"] == json!("gate3_rule")));
     assert!(!edges.iter().any(|edge| edge["from"] == json!("dev_chat") || edge["to"] == json!("dev_chat")));
 
     let host = FakeHost::default();
@@ -2895,7 +3082,9 @@ fn prompt_templates_render_and_reject_missing_variables() {
             "name": "requirement-initial",
             "variables": {
                 "project_id": "p1",
-                "effort": "demo-app",
+                "requirement_id": "req-0001",
+                "requirement_body": "做一个待办应用",
+                "effort": "demo-app-req-0001",
                 "feedback": "上次门退回意见：补充验收"
             }
         }),
@@ -2918,7 +3107,13 @@ fn prompt_templates_render_and_reject_missing_variables() {
         "wb_prompt_render",
         json!({
             "name": "requirement-added",
-            "variables": {"project_id": "p1", "effort": "demo-app", "feedback": ""}
+            "variables": {
+                "project_id": "p1",
+                "requirement_id": "req-0001",
+                "requirement_body": "新增筛选需求",
+                "effort": "demo-app-req-0001",
+                "feedback": ""
+            }
         }),
     );
     let added_prompt = added["prompt"].as_str().expect("added prompt");
@@ -2932,7 +3127,7 @@ fn prompt_templates_render_and_reject_missing_variables() {
         &wb,
         &host,
         "wb_prompt_render",
-        json!({"name": "prototype", "variables": {"project_id": "p1", "feedback": ""}}),
+        json!({"name": "prototype", "variables": {"project_id": "p1", "requirement_id": "req-0001", "effort": "demo-app-req-0001", "feedback": ""}}),
     );
     assert!(prototype["prompt"].as_str().expect("proto").contains("kind=prototype"));
     let error = call_err(

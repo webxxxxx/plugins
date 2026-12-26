@@ -281,3 +281,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 验证：webxui 0.3.107 部署；workbench 37 测试通过；flow fixture 断言 gate2→spec_open→spec_check→dev_run，且 gate2 不再直连 dev_run；新增 prototype/submit 测试验证 current.json 写入与 prototype.submitted 信号；需求 prompt 断言不再要求 spec-ticket。
 - webxui 0.3.108：原型 tab 展示 prototype 工件的实际页面列表；发布 tab 继续展示 releases 列表。
 - webxui 0.3.109：原型 tab 增加原型内容 JSON 编辑框，`wb_prototype_submit` 支持可选 `content`（编辑后的 WebXUI 项目文件覆盖 prototype 工件内容）；提交后写入 current.json 并发 prototype.submitted。当前原型的编辑/提交面是 workbench 原型 tab；可视化 WebXUI 编辑器绑定工作区草稿（ADR-0016 iframe/postMessage 接线）仍作为后续增强，不影响原型→G2→spec 复核→to-tickets→开发的流程连通性。
+
+## 30. 多需求工作台实现（ADR-0028，工单 01/02）
+
+- 实施票在 `.scratch/multi-requirement-workbench/`（spec 00，实施票 01–08）；01 需求记录模型、02 需求级 effort/flow、03 需求 UI、04 原型页 CRUD、05 开发 tab、06 发布、07 端到端验证、08 需求/bug 附件。
+- 01（webxui 0.3.109 之后提交）：新增 `wb_requirements_list/get/create/update/delete`；`.workbench/requirements.json` 存原始需求、blocked_by、effort 等；生命周期状态从 deck spec 关闭、阻塞关系和当前 effort/flow 派生；保存不自动实施、不创建占位 effort。
+- 02（webxui 0.3.110）：新增 `wb_requirements_implement`（创建需求专属 effort + 空 map/spec、设置 requirement.effort、按 requirement_id 启动 flow）与 `wb_completion_check`；flow 所有阶段节点接收 requirement_id/effort，新增 `complete_open → complete_prompt → complete_chat → complete_watch → complete_wait → complete_check`，完成后路由到 gate3_rule 或回 dev_run；`wb_requirement_mode`/`wb_stage_check`/`wb_dev_run`/`wb_dev_*`/`wb_agent_execution_open` 支持按需求 effort 作用域；prompt 增加 requirement_id/effort/requirement_body 与 spec-complete；测试覆盖实现建 effort/启动 run、阻塞需求拒绝、完成核对 done/continue_dev。
+- 新建需求未实施不建占位 map/spec；`wb_requirements_implement` 时创建。需求/项目仍兼容旧的 project-slug flow 参数（缺省回退项目 slug）。
