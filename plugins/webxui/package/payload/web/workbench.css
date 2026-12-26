@@ -252,3 +252,10 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   white-space: pre-wrap;
   font-family: inherit;
 }
+
+/* ---------- 原型页面 ---------- */
+.wb-page-item { display: grid; gap: var(--wx-space-2); }
+.wb-page-head { display: flex; align-items: center; gap: var(--wx-space-2); flex-wrap: wrap; }
+.wb-page-head strong { flex: 1; min-width: 0; }
+.wb-artifact-details { margin-top: var(--wx-space-4); }
+.wb-artifact-details summary { cursor: pointer; color: var(--wx-color-muted); }

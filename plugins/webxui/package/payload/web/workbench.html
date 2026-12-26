@@ -145,14 +145,37 @@
             <section class="wb-panel" aria-labelledby="wb-prototype-title" data-wb-panel="prototype" hidden>
               <h3 id="wb-prototype-title">原型设计</h3>
               <p class="wb-meta" id="wb-prototype-meta"></p>
-              <ul class="wb-list" id="wb-prototype-pages" aria-live="polite"></ul>
-              <label for="wb-prototype-editor">原型内容（JSON，可直接调整后提交）</label>
-              <textarea id="wb-prototype-editor" rows="10" spellcheck="false"></textarea>
-              <p class="wb-meta">原型工件生成后，在 WebXUI 编辑器里调整并提交；提交信号会推进到 G2。</p>
               <div class="wb-row">
-                <button class="wb-btn primary" id="wb-submit-prototype" type="button">提交原型</button>
-                <span class="wb-meta" id="wb-prototype-submit-meta"></span>
+                <h4>原型页面</h4>
+                <button class="wb-btn primary" id="wb-prototype-page-new" type="button">新增页面</button>
+                <span class="wb-meta" id="wb-prototype-pages-meta"></span>
               </div>
+              <ul class="wb-list" id="wb-prototype-pages" aria-live="polite"></ul>
+              <p class="wb-empty" id="wb-prototype-pages-empty">还没有原型页面。</p>
+              <div class="wb-req-editor" id="wb-prototype-page-editor" hidden>
+                <h4 id="wb-prototype-page-editor-title">新增页面</h4>
+                <label for="wb-prototype-page-name">页面 name</label>
+                <input id="wb-prototype-page-name" type="text" maxlength="120" />
+                <label for="wb-prototype-page-title-input">页面标题</label>
+                <input id="wb-prototype-page-title-input" type="text" maxlength="120" />
+                <label for="wb-prototype-page-snapshot">页面 snapshot（JSON）</label>
+                <textarea id="wb-prototype-page-snapshot" rows="8" spellcheck="false"></textarea>
+                <div class="wb-row">
+                  <button class="wb-btn primary" id="wb-save-prototype-page" type="button">保存页面</button>
+                  <button class="wb-btn" id="wb-cancel-prototype-page" type="button">取消</button>
+                  <span class="wb-meta" id="wb-prototype-page-editor-meta"></span>
+                </div>
+              </div>
+              <details class="wb-artifact-details">
+                <summary>原型工件 JSON（提交用）</summary>
+                <label for="wb-prototype-editor">原型内容（JSON，可直接调整后提交）</label>
+                <textarea id="wb-prototype-editor" rows="10" spellcheck="false"></textarea>
+                <p class="wb-meta">原型工件生成后，在 WebXUI 编辑器里调整并提交；提交信号会推进到 G2。</p>
+                <div class="wb-row">
+                  <button class="wb-btn primary" id="wb-submit-prototype" type="button">提交原型</button>
+                  <span class="wb-meta" id="wb-prototype-submit-meta"></span>
+                </div>
+              </details>
             </section>
 
             <section class="wb-panel" aria-labelledby="wb-tickets-title" data-wb-panel="development" hidden>

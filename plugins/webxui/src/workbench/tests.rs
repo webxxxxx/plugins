@@ -1063,6 +1063,104 @@ fn requirement_implement_scopes_effort_and_completion_check_actions() {
 }
 
 #[test]
+fn prototype_pages_crud_status_follows_g2_confirmation_snapshot() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    tracker.set_snapshot(json!({"efforts": []}));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let listed = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_pages_list",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(listed["total"], json!(0));
+
+    let saved = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_page_save",
+        json!({
+            "project_id": "p1",
+            "page": {"name": "home", "title": "首页", "snapshot": {"surfaceId": "home", "components": []}}
+        }),
+    );
+    assert_eq!(saved["page"]["status"], json!("draft"));
+    assert_eq!(saved["page"]["confirmed"], json!(false));
+    super::prototype::confirm_snapshot(&paths, "p1").expect("confirm snapshot");
+    let confirmed = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_pages_list",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(confirmed["pages"][0]["status"], json!("confirmed"));
+    assert_eq!(confirmed["confirmed"], json!(1));
+
+    let changed = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_page_save",
+        json!({
+            "project_id": "p1",
+            "original_name": "home",
+            "page": {"name": "home", "title": "首页 v2", "snapshot": {"surfaceId": "home", "components": []}}
+        }),
+    );
+    assert_eq!(changed["page"]["status"], json!("draft"));
+
+    let _ = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_page_save",
+        json!({
+            "project_id": "p1",
+            "page": {"name": "about", "title": "关于", "snapshot": {"surfaceId": "about", "components": []}}
+        }),
+    );
+    let duplicate = call_err(
+        &wb,
+        &host,
+        "wb_prototype_page_save",
+        json!({
+            "project_id": "p1",
+            "page": {"name": "about", "title": "重复", "snapshot": {"surfaceId": "about", "components": []}}
+        }),
+    );
+    assert!(duplicate.contains("已存在"), "{duplicate}");
+
+    super::prototype::confirm_snapshot(&paths, "p1").expect("confirm snapshot 2");
+    tracker.set_snapshot(deck_snapshot(
+        "demo-app",
+        Some("规格"),
+        &[(1, "页面开发", "todo", &[], None)],
+    ));
+    let guarded = call_err(
+        &wb,
+        &host,
+        "wb_prototype_page_delete",
+        json!({"project_id": "p1", "name": "home"}),
+    );
+    assert!(guarded.contains("confirm"), "{guarded}");
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_page_delete",
+        json!({"project_id": "p1", "name": "home", "confirm": true}),
+    );
+    assert_eq!(deleted["deleted"], json!("home"));
+    let after = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_pages_list",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(after["total"], json!(1));
+}
+
+#[test]
 fn simple_projects_can_upgrade_once_to_complex() {
     let paths = paths();
     let wb = workbench(&paths);

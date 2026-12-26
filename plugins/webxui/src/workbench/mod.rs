@@ -15,6 +15,7 @@ mod editor;
 mod flows;
 mod progress;
 mod prompts;
+mod prototype;
 mod release;
 mod requirements;
 mod store;
@@ -100,6 +101,9 @@ pub fn call(
         "wb_editor_refine_check" => editor::refine_check(paths, arguments),
         "wb_editor_submit" => editor::submit(paths, host, arguments),
         "wb_prototype_submit" => editor::submit_prototype(paths, host, arguments),
+        "wb_prototype_pages_list" => prototype::list(paths, arguments),
+        "wb_prototype_page_save" => prototype::save(paths, arguments),
+        "wb_prototype_page_delete" => prototype::delete(workbench, paths, arguments),
         "wb_dev_next_ticket" => dev::next_ticket(workbench, arguments),
         "wb_dev_ticket_start" => dev::ticket_start(workbench, arguments),
         "wb_dev_ticket_complete" => dev::ticket_complete(workbench, arguments),
@@ -122,11 +126,30 @@ fn open_decision(
     let mut opened = decisions::open(paths, arguments)?;
     let decision = opened["decision"].clone();
     if decision.get("status").and_then(Value::as_str) == Some("resolved") {
+        maybe_confirm_prototype(paths, &decision);
         if let Some(flow_submit) = sync_flow_decision(host, &decision) {
             opened["flow_submit"] = flow_submit;
         }
     }
     Ok(opened)
+}
+
+fn maybe_confirm_prototype(paths: &crate::components::Paths, decision: &Value) {
+    let links = decision.get("links").cloned().unwrap_or(json!({}));
+    if links.get("gate").and_then(Value::as_str) != Some("G2") {
+        return;
+    }
+    let value = decision
+        .get("answer")
+        .and_then(|answer| answer.get("value"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !matches!(value, "approve" | "confirm" | "ok" | "yes") {
+        return;
+    }
+    if let Some(project_id) = decision.get("project_id").and_then(Value::as_str) {
+        let _ = prototype::confirm_snapshot(paths, project_id);
+    }
 }
 
 /// 解决 Decision；若它来自 flow.on_pause（links 带 run_id/wait_id），把答案对齐提交给
@@ -141,6 +164,7 @@ fn resolve_decision(
     if decision.get("status").and_then(Value::as_str) != Some("resolved") {
         return Ok(resolved);
     }
+    maybe_confirm_prototype(paths, &decision);
     if let Some(flow_submit) = sync_flow_decision(host, &decision) {
         resolved["flow_submit"] = flow_submit;
     }
@@ -369,6 +393,9 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_editor_refine_check",
     "wb_editor_submit",
     "wb_prototype_submit",
+    "wb_prototype_pages_list",
+    "wb_prototype_page_save",
+    "wb_prototype_page_delete",
     "wb_dev_next_ticket",
     "wb_dev_run",
     "wb_dev_ticket_start",
