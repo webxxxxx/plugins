@@ -1,0 +1,453 @@
+#![cfg(test)]
+//! S4 前置 spike 的集成测试：后台会话寻址、审批/交互按会话查询与回写、
+//! chat.notify 三路径通知（真实协议外壳 + mock 模型 + 假宿主）。
+
+use super::*;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc;
+use std::sync::Mutex as TestMutex;
+use std::thread;
+use std::time::Duration;
+use svcd_plugin::ToolOutcome;
+
+fn text_sse(text: &str) -> String {
+    format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({"choices": [{"index": 0, "delta": {"content": text}}]}),
+        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
+    )
+}
+
+fn read_request(stream: &mut TcpStream) -> String {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("read timeout");
+    let mut data = Vec::new();
+    let mut buffer = [0_u8; 4096];
+    loop {
+        let count = stream.read(&mut buffer).expect("read request");
+        if count == 0 {
+            break;
+        }
+        data.extend_from_slice(&buffer[..count]);
+        if let Some(position) = data.windows(4).position(|window| window == b"\r\n\r\n") {
+            let headers = String::from_utf8_lossy(&data[..position]).to_ascii_lowercase();
+            let length = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if data.len() >= position + 4 + length {
+                return String::from_utf8_lossy(&data).into_owned();
+            }
+        }
+    }
+    String::from_utf8_lossy(&data).into_owned()
+}
+
+fn write_response(stream: &mut TcpStream, status: &str, body: &str) {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{body}"
+    );
+    let _ = stream.write_all(response.as_bytes());
+    let _ = stream.flush();
+}
+
+fn start_model(
+    handler: impl Fn(usize, &str, &mut TcpStream) + Send + 'static,
+) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
+    let address = listener.local_addr().expect("mock address");
+    thread::spawn(move || {
+        for (index, stream) in listener.incoming().enumerate() {
+            let Ok(mut stream) = stream else { return };
+            let request = read_request(&mut stream);
+            handler(index, &request, &mut stream);
+        }
+    });
+    format!("http://{address}/v1")
+}
+
+fn call_json(plugin: &mut AgentPlugin, name: &str, arguments: &Value) -> Value {
+    let ToolOutcome::Text(text) = plugin.call(name, arguments) else {
+        panic!("{name} should return text");
+    };
+    serde_json::from_str(&text).expect("json result")
+}
+
+fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if ready() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn make_plugin(
+    temp: &Path,
+    base_url: String,
+    auto_approve: bool,
+) -> (AgentPlugin, Arc<StdMutex<Vec<Value>>>) {
+    let calls = Arc::new(StdMutex::new(Vec::new()));
+    let recorded = Arc::clone(&calls);
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+        move |service, capability, arguments| {
+            recorded
+                .lock()
+                .expect("host call lock")
+                .push(json!({
+                    "service": service,
+                    "capability": capability,
+                    "arguments": arguments,
+                }));
+            match capability {
+                "flow_run_signal" => Ok(json!({"ok": true})),
+                "services" => Ok(json!({"services": []})),
+                _ => Ok(json!({})),
+            }
+        },
+    ));
+    let config = Config {
+        base_url,
+        model: "mock-model".to_string(),
+        auto_approve,
+        host_tools: false,
+        web_tools: false,
+        max_concurrent_sessions: 4,
+        ..Config::default()
+    };
+    let plugin = AgentPlugin::new_with_host_client(config, temp, None, client, false)
+        .expect("plugin");
+    (plugin, calls)
+}
+
+fn flow_signal_calls(calls: &Arc<StdMutex<Vec<Value>>>) -> Vec<Value> {
+    calls
+        .lock()
+        .expect("calls")
+        .iter()
+        .filter(|call| call["capability"] == "flow_run_signal")
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn background_session_chat_is_addressable_without_stealing_active() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let base_url = start_model(move |_index, _request, stream| {
+        let _ = release_rx.recv();
+        write_response(stream, "200 OK", &text_sse("background reply"));
+    });
+    let (mut plugin, host_calls) = make_plugin(temp.path(), base_url, true);
+
+    let active = call_json(&mut plugin, "session_new", &json!({}));
+    let active_id = active["session_id"].as_str().expect("active id").to_string();
+    let background = call_json(&mut plugin, "session_new", &json!({"active": false}));
+    assert_eq!(background["active"], json!(false));
+    let background_id = background["session_id"].as_str().expect("bg id").to_string();
+    assert_ne!(active_id, background_id);
+
+    // active 未被抢走。
+    let state = call_json(&mut plugin, "state", &json!({}));
+    assert_eq!(state["session_id"], json!(active_id));
+
+    let accepted = call_json(
+        &mut plugin,
+        "chat",
+        &json!({
+            "session_id": background_id,
+            "prompt": "先说一半",
+            "notify": {
+                "run_id": "run-1",
+                "wait_id": "wait-1",
+                "signal": "agent.turn_done",
+                "key": "k1"
+            }
+        }),
+    );
+    assert_eq!(accepted["accepted"], json!(true));
+    assert_eq!(accepted["session_id"], json!(background_id));
+    wait_until("background session running", || {
+        let status = call_json(
+            &mut plugin,
+            "session_status",
+            &json!({"session_id": background_id}),
+        );
+        status["running"] == json!(true)
+    });
+    let status = call_json(
+        &mut plugin,
+        "session_status",
+        &json!({"session_id": background_id}),
+    );
+    assert_eq!(status["active"], json!(false));
+    assert_eq!(status["background"], json!(true));
+
+    // state 可按后台 session_id 读，且不切换 active。
+    let background_state = call_json(
+        &mut plugin,
+        "state",
+        &json!({"session_id": background_id}),
+    );
+    assert_eq!(background_state["session_id"], json!(background_id));
+    assert_eq!(background_state["running"], json!(true));
+    let active_state = call_json(
+        &mut plugin,
+        "session_state",
+        &json!({"session_id": active_id}),
+    );
+    assert_eq!(active_state["session_id"], json!(active_id));
+    assert_eq!(active_state["running"], json!(false));
+    let still_active = call_json(&mut plugin, "state", &json!({}));
+    assert_eq!(still_active["session_id"], json!(active_id));
+
+    release_tx.send(()).expect("release model");
+    wait_until("flow notify completed", || {
+        flow_signal_calls(&host_calls)
+            .iter()
+            .any(|call| call["arguments"]["payload"]["status"] == "completed")
+    });
+    let notify = flow_signal_calls(&host_calls)
+        .into_iter()
+        .find(|call| call["arguments"]["payload"]["status"] == "completed")
+        .expect("completed notify");
+    assert_eq!(notify["service"], json!("svcd"));
+    assert_eq!(notify["arguments"]["id"], json!("run-1"));
+    assert_eq!(notify["arguments"]["wait_id"], json!("wait-1"));
+    assert_eq!(notify["arguments"]["payload"]["session_id"], json!(background_id));
+    assert_eq!(notify["arguments"]["payload"]["key"], json!("k1"));
+    assert_eq!(notify["arguments"]["payload"]["signal"], json!("agent.turn_done"));
+
+    // 回合结束后的会话仍可读只读视图/状态（不在内存里则是 background=false）。
+    let done_status = call_json(
+        &mut plugin,
+        "session_status",
+        &json!({"session_id": background_id}),
+    );
+    assert_eq!(done_status["running"], json!(false));
+    let view = call_json(
+        &mut plugin,
+        "session_view",
+        &json!({"session_id": background_id}),
+    );
+    assert_eq!(view["session_id"], json!(background_id));
+    assert_eq!(view["messages_total"], json!(2));
+}
+
+#[test]
+fn interaction_questions_are_pending_by_session_and_answer_via_chat() {
+    const QUESTION: &str = "```question\n{\"id\":\"deploy\",\"title\":\"怎么部署\",\"options\":[{\"id\":\"local\",\"label\":\"本地\"},{\"id\":\"remote\",\"label\":\"远端\"}]}\n```";
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(move |index, _request, stream| {
+        let body = if index == 0 {
+            text_sse(QUESTION)
+        } else {
+            text_sse("收到选择")
+        };
+        write_response(stream, "200 OK", &body);
+    });
+    let (mut plugin, _calls) = make_plugin(temp.path(), base_url, true);
+    let created = call_json(&mut plugin, "session_new", &json!({}));
+    let session_id = created["session_id"].as_str().expect("session id").to_string();
+    call_json(&mut plugin, "chat", &json!({"prompt": "提问"}));
+    wait_until("question turn done", || {
+        let state = call_json(&mut plugin, "state", &json!({}));
+        state["running"] == json!(false)
+            && state["messages"].as_array().is_some_and(|rows| rows.len() >= 2)
+    });
+
+    let pending = call_json(
+        &mut plugin,
+        "pending_interactions",
+        &json!({"session_id": session_id}),
+    );
+    let items = pending["pending_interactions"].as_array().expect("pending");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["kind"], json!("question"));
+    assert_eq!(items[0]["interactionId"], json!("deploy"));
+    assert_eq!(items[0]["options"][0]["id"], json!("local"));
+
+    // 回写走 chat.interaction_responses（按 session_id 寻址）。
+    let accepted = call_json(
+        &mut plugin,
+        "chat",
+        &json!({
+            "session_id": session_id,
+            "prompt": "",
+            "interaction_responses": [{
+                "kind": "question",
+                "interactionId": "deploy",
+                "sourceMessageIndex": 1,
+                "selected": ["remote"]
+            }]
+        }),
+    );
+    assert_eq!(accepted["accepted"], json!(true));
+    wait_until("interaction answer processed", || {
+        let pending = call_json(
+            &mut plugin,
+            "pending_interactions",
+            &json!({"session_id": session_id}),
+        );
+        pending["pending_interactions"]
+            .as_array()
+            .is_some_and(|rows| rows.is_empty())
+    });
+}
+
+#[test]
+fn pending_approvals_and_approve_work_for_a_background_session() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let outside = temp.path().join("outside-workspace.txt");
+    let target = outside.to_string_lossy().to_string();
+    let base_url = start_model(move |index, request, stream| {
+        let body = if index == 0 {
+            let args = json!({"path": target, "content": "hello"}).to_string();
+            format!(
+                "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                json!({"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "call_write_1", "type": "function",
+                    "function": {"name": "write_file", "arguments": args}
+                }]}}]}),
+                json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
+            )
+        } else {
+            let _ = request.contains("\"role\":\"tool\"");
+            text_sse("done")
+        };
+        write_response(stream, "200 OK", &body);
+    });
+    let (mut plugin, _calls) = make_plugin(temp.path(), base_url, false);
+    let created = call_json(&mut plugin, "session_new", &json!({"active": false}));
+    let session_id = created["session_id"].as_str().expect("session id").to_string();
+    call_json(
+        &mut plugin,
+        "chat",
+        &json!({"session_id": session_id, "prompt": "写一个文件"}),
+    );
+    wait_until("approval pending", || {
+        let pending = call_json(
+            &mut plugin,
+            "pending_approvals",
+            &json!({"session_id": session_id}),
+        );
+        pending["pending_approvals"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    });
+    let pending = call_json(
+        &mut plugin,
+        "pending_approvals",
+        &json!({"session_id": session_id}),
+    );
+    let tool_call_id = pending["pending_approvals"][0]["tool_call_id"]
+        .as_str()
+        .expect("tool_call_id")
+        .to_string();
+    assert_eq!(pending["pending_approvals"][0]["session_id"], json!(session_id));
+
+    let approved = call_json(
+        &mut plugin,
+        "approve",
+        &json!({
+            "session_id": session_id,
+            "tool_call_id": tool_call_id,
+            "decision": "approve",
+            "remember": true
+        }),
+    );
+    assert_eq!(approved["ok"], json!(true));
+    wait_until("background turn finished", || {
+        let status = call_json(
+            &mut plugin,
+            "session_status",
+            &json!({"session_id": session_id}),
+        );
+        status["running"] == json!(false)
+    });
+    let pending = call_json(
+        &mut plugin,
+        "pending_approvals",
+        &json!({"session_id": session_id}),
+    );
+    assert!(pending["pending_approvals"]
+        .as_array()
+        .is_some_and(|rows| rows.is_empty()));
+}
+
+#[test]
+fn notify_reports_failed_and_cancelled_turns() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(move |_index, _request, stream| {
+        write_response(stream, "401 Unauthorized", r#"{"error":{"message":"bad key"}}"#);
+    });
+
+    // 失败路径：401 模型错误 → failed 通知。
+    let (mut plugin, calls) = make_plugin(temp.path(), base_url.clone(), true);
+    let created = call_json(&mut plugin, "session_new", &json!({"active": false}));
+    let session_id = created["session_id"].as_str().expect("session id").to_string();
+    call_json(
+        &mut plugin,
+        "chat",
+        &json!({
+            "session_id": session_id,
+            "prompt": "会失败",
+            "notify": {"run_id": "run-fail", "wait_id": "wait-fail", "key": "kf"}
+        }),
+    );
+    wait_until("failed notify", || {
+        flow_signal_calls(&calls)
+            .iter()
+            .any(|call| call["arguments"]["payload"]["status"] == "failed")
+    });
+
+    // 取消路径：slow 模型保持连接，按 session_id cancel → cancelled 通知。
+    // 换一个总是缓慢响应的模型服务，避免复用上面的 401 模式。
+    let cancel_base = start_model(move |_index, _request, stream| {
+        let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(header.as_bytes());
+        let _ = stream.write_all(
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"working\"}}]}\n\n",
+        );
+        let _ = stream.flush();
+        // 保持流打开，让 cancel 发生在模型流中途；客户端中止连接后核心应产出 Cancelled。
+        thread::sleep(Duration::from_secs(3));
+        let _ = stream.write_all(b"data: [DONE]\n\n");
+        let _ = stream.flush();
+    });
+    let (mut plugin2, calls2) = make_plugin(temp.path(), cancel_base, true);
+    let created = call_json(&mut plugin2, "session_new", &json!({"active": false}));
+    let cancel_id = created["session_id"].as_str().expect("session id").to_string();
+    call_json(
+        &mut plugin2,
+        "chat",
+        &json!({
+            "session_id": cancel_id,
+            "prompt": "会被取消",
+            "notify": {"run_id": "run-cancel", "wait_id": "wait-cancel", "key": "kc"}
+        }),
+    );
+    wait_until("cancel target running", || {
+        let status = call_json(
+            &mut plugin2,
+            "session_status",
+            &json!({"session_id": cancel_id}),
+        );
+        status["running"] == json!(true)
+    });
+    let cancelled = call_json(
+        &mut plugin2,
+        "cancel",
+        &json!({"session_id": cancel_id}),
+    );
+    assert_eq!(cancelled["cancelling"], json!(true));
+    wait_until("cancelled notify", || {
+        flow_signal_calls(&calls2)
+            .iter()
+            .any(|call| call["arguments"]["payload"]["status"] == "cancelled")
+    });
+}

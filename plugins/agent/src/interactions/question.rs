@@ -4,7 +4,7 @@ use agent_core::{Message, Role};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{InteractionKind, InteractionResponse};
+use super::{InteractionKind, InteractionKindRegistry, InteractionResponse};
 
 const MAX_ID_CHARS: usize = 64;
 const MAX_TITLE_CHARS: usize = 300;
@@ -158,6 +158,50 @@ pub fn parse_questions(content: &str) -> Result<Vec<QuestionDefinition>, String>
         }
     }
     Ok(definitions)
+}
+
+/// 尚未回答的 question 交互（来源消息索引、题号、题目与选项）。
+pub fn pending_questions_json(messages: &[Message]) -> Value {
+    let answered: std::collections::BTreeSet<(usize, String)> =
+        InteractionKindRegistry::existing_responses(messages)
+            .into_iter()
+            .filter(|response| response.kind == "question")
+            .map(|response| (response.source_message_index, response.interaction_id))
+            .collect();
+    let mut ordinal = 0_usize;
+    let mut entries = Vec::new();
+    for (index, message) in messages.iter().enumerate() {
+        if message.role == Role::User {
+            ordinal = 0;
+            continue;
+        }
+        if message.role != Role::Assistant || !message.content.contains("question") {
+            continue;
+        }
+        let Ok(definitions) = parse_questions(&message.content) else {
+            continue;
+        };
+        for definition in definitions {
+            ordinal += 1;
+            if answered.contains(&(index, definition.id.clone())) {
+                continue;
+            }
+            entries.push(json!({
+                "kind": "question",
+                "interactionId": definition.id,
+                "sourceMessageIndex": index,
+                "ordinal": ordinal,
+                "title": definition.title,
+                "description": definition.description,
+                "multiple": definition.multiple,
+                "options": definition.options.iter().map(|option| json!({
+                    "id": option.id,
+                    "label": option.label,
+                })).collect::<Vec<_>>(),
+            }));
+        }
+    }
+    Value::Array(entries)
 }
 
 /// 计算每个问题在所属用户轮内的连续题号（跨同一轮的多个 assistant 消息，

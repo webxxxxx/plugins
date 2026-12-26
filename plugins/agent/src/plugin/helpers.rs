@@ -530,6 +530,8 @@ pub(super) async fn pump_run(
     session_overrides: Arc<StdMutex<SessionOverrides>>,
     data_dir: PathBuf,
     tool_metrics: Arc<StdMutex<ToolCallMetrics>>,
+    host_client: Arc<SvcdPluginClient>,
+    notify: Option<ChatNotify>,
 ) {
     let now_ms = || {
         SystemTime::now()
@@ -542,7 +544,9 @@ pub(super) async fn pump_run(
         session_turn_started_at(&state, session_id)
     }
     .unwrap_or_else(now_ms);
+    let mut turn_status: Option<&'static str> = None;
     while let Some(event) = run.next().await {
+        turn_status = turn_status_for(&event, turn_status);
         if let AgentEvent::ToolCallCompleted {
             tool_name,
             success,
@@ -671,11 +675,13 @@ pub(super) async fn pump_run(
         .as_ref()
         .map(|loaded| crate::interactions::question::question_ordinals_json(&loaded.messages))
         .unwrap_or_else(|| json!([]));
+    let turn_status = turn_status.unwrap_or("failed");
     let context = session.context_usage().await;
     emit(
         "notifications/message",
         json!({
             "type": "turn_done",
+            "status": turn_status,
             "session_id": session_id.to_string(),
             "turn_id": turn_id.to_string(),
             "messages": messages,
@@ -718,5 +724,8 @@ pub(super) async fn pump_run(
             "running": false,
         }),
     );
+    if let Some(notify) = &notify {
+        notify_flow(&host_client, notify, turn_status, session_id, turn_id).await;
+    }
 }
 

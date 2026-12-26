@@ -47,20 +47,30 @@
     },
     {
       "name": "state",
-      "desc": "读取当前活动会话及完整消息记录；没有活动会话时新建一个",
+      "desc": "读取活动或指定 session_id 的会话状态与完整消息记录（指定会话时须驻留内存，不切换 active）；没有活动会话且未指定时新建一个",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "additionalProperties": false
       },
       "effect": "write"
     },
     {
       "name": "session_state",
-      "desc": "读取当前活动会话的轻量状态（不包含 sessions/projects 列表），供切换会话后按需刷新",
+      "desc": "读取活动或指定 session_id 的会话轻量状态（不含 sessions/projects 列表），不切换 active",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "additionalProperties": false
       },
       "effect": "write"
@@ -654,6 +664,51 @@
       "effect": "write"
     },
     {
+      "name": "session_status",
+      "desc": "按会话 id 轻量读取运行态/项目/待审批数量与最近策略；不加载 transcript、不写会话、不切换 active",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "pending_approvals",
+      "desc": "按会话 id 查询等待中的工具审批（活动或后台会话；不切换 active）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "pending_interactions",
+      "desc": "按会话 id 查询尚未回答的 question 交互（来源消息索引、题号、题目与选项；回写走 chat.interaction_responses）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
       "name": "background_tasks",
       "desc": "汇总当前主会话运行回合与后台任务（进程 job 与调用作业；子会话数据走 subagent_children）",
       "inputSchema": {
@@ -980,7 +1035,7 @@
     },
     {
       "name": "session_new",
-      "desc": "新建会话；可传 project 指定已登记项目，缺省使用当前会话项目/活动项目/已有已登记项目/默认 default 项目",
+      "desc": "新建会话；active=false 时建到后台不切换活动会话（摘要重复/空会话复用只对 active=true 生效）；返回 session_id",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -988,6 +1043,11 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64
+          },
+          "active": {
+            "type": "boolean",
+            "default": true,
+            "description": "false：新会话放后台，不抢 active"
           }
         },
         "additionalProperties": false
@@ -1125,7 +1185,7 @@
     },
     {
       "name": "chat",
-      "desc": "启动用户回合，或 steer=true 在运行中插话（在下一个模型步骤并入当前回合）；携带 interaction_responses 时提交受控选择结果（可无文字）；立即返回 accepted，后续事件经 notifications/message 推送",
+      "desc": "启动用户回合（可用 session_id 指定活动或后台会话），或 steer=true 插话；携带 interaction_responses 提交受控选择结果；立即返回 accepted；可用 notify 在回合终态（成功/失败/取消）经宿主 svcd.flow_run_signal 通知 flow",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1178,6 +1238,36 @@
               ],
               "additionalProperties": false
             }
+          },
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "notify": {
+            "type": "object",
+            "description": "回合终态通知 flow：调用宿主 svcd.flow_run_signal（run_id=flow run id；wait_id 当前宿主信号接口需要；signal/key 供 flow 判定）",
+            "properties": {
+              "run_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "wait_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "signal": {
+                "type": "string",
+                "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "run_id"
+            ],
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -1186,17 +1276,22 @@
     },
     {
       "name": "cancel",
-      "desc": "取消当前活动会话正在运行的回合",
+      "desc": "取消活动会话或指定 session_id（活动/后台驻留会话）正在运行的回合",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "additionalProperties": false
       },
       "effect": "write"
     },
     {
       "name": "approve",
-      "desc": "批准或拒绝一个等待中的工具调用审批请求",
+      "desc": "批准或拒绝一个等待中的工具调用审批请求（可用 session_id 指定活动或后台会话；remember 仅在同会话内记住该工具授权）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1210,6 +1305,14 @@
               "approve",
               "deny"
             ]
+          },
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "remember": {
+            "type": "boolean",
+            "description": "仅批准时有效：在本会话内记住此工具授权（需求 revision/会话结束前有效）"
           }
         },
         "required": [
@@ -1471,7 +1574,6 @@
       "desc": "订阅 Agent 会话事件流（transcript/state/turn_done/agent_event 等）",
       "effect": "read",
       "kind": "stream",
-      "effect": "read",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -1500,7 +1602,9 @@
             ]
           }
         },
-        "required": ["type"],
+        "required": [
+          "type"
+        ],
         "additionalProperties": true
       }
     }

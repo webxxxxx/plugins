@@ -52,7 +52,7 @@ impl AgentPlugin {
         for key in object.keys() {
             if !matches!(
                 key.as_str(),
-                "prompt" | "attachments" | "steer" | "interaction_responses"
+                "prompt" | "attachments" | "steer" | "interaction_responses" | "session_id" | "notify"
             ) {
                 return Err(format!("unknown argument: {key}"));
             }
@@ -62,6 +62,11 @@ impl AgentPlugin {
             Some(Value::Bool(value)) => *value,
             Some(_) => return Err("steer must be a boolean".to_string()),
         };
+        let requested_session = optional_session_id(object)?;
+        let notify = ChatNotify::parse(object.get("notify"))?;
+        if steer && notify.is_some() {
+            return Err("运行中插话不支持 notify".to_string());
+        }
         let interaction_responses =
             InteractionKindRegistry::parse_responses(object.get("interaction_responses"))?;
         if steer && !interaction_responses.is_empty() {
@@ -122,7 +127,7 @@ impl AgentPlugin {
         }
         let original_prompt = prompt.clone();
         let started = self.runtime.block_on(async {
-            let session = self.ensure_session().await?;
+            let session = self.resolve_chat_session(requested_session).await?;
             let session_id = session.id();
             let workspace_canon = std::fs::canonicalize(session.workspace())
                 .map_err(|error| format!("当前项目工作区不可用：{error}"))?;
@@ -235,15 +240,7 @@ impl AgentPlugin {
             }
             self.sync_session_policy(session_id);
             let mut state = self.state.lock().await;
-            let running = {
-                let Some(active) = state.active.as_ref() else {
-                    return Err("没有活动会话".to_string());
-                };
-                if active.id != session_id {
-                    return Err("活动会话状态不一致".to_string());
-                }
-                active.running
-            };
+            let running = session_running(&state, session_id);
             if running {
                 if !steer {
                     return Err("agent 正在运行，等待当前回合结束或先停止".to_string());
@@ -265,20 +262,17 @@ impl AgentPlugin {
                 ));
             }
             let generation = {
-                let Some(active) = state.active.as_mut() else {
-                    return Err("没有活动会话".to_string());
+                let Some(target) = session_active_mut(&mut state, session_id) else {
+                    return Err("会话不在内存中".to_string());
                 };
-                if active.id != session_id {
-                    return Err("活动会话状态不一致".to_string());
-                }
-                active.running = true;
-                active.turn_started_at_ms = Some(
+                target.running = true;
+                target.turn_started_at_ms = Some(
                     SystemTime::now()
                         .duration_since(UNIX_EPOCH)
                         .unwrap_or_default()
                         .as_millis() as u64,
                 );
-                active.generation
+                target.generation
             };
             drop(state);
             let is_context_command = matches!(original_prompt.trim(), "/compact" | "/clear");
@@ -325,10 +319,10 @@ impl AgentPlugin {
                 Ok(run) => run,
                 Err(error) => {
                     let mut state = self.state.lock().await;
-                    if let Some(active) = state.active.as_mut() {
-                        if active.id == session_id && active.generation == generation {
-                            active.running = false;
-                            active.turn_started_at_ms = None;
+                    if let Some(target) = session_active_mut(&mut state, session_id) {
+                        if target.generation == generation {
+                            target.running = false;
+                            target.turn_started_at_ms = None;
                         }
                     }
                     return Err(format!("启动回合失败：{error}"));
@@ -363,6 +357,7 @@ impl AgentPlugin {
                 session_id,
                 turn_id,
                 title_prompt,
+                notify,
             })
         })?;
         match started {
@@ -380,12 +375,14 @@ impl AgentPlugin {
                 session_id,
                 turn_id,
                 title_prompt,
+                notify,
             } => {
                 let state = Arc::clone(&self.state);
                 let store = Arc::clone(&self.store);
                 let session_overrides = Arc::clone(&self.session_overrides);
                 let data_dir = self.data_dir.clone();
                 let tool_metrics = Arc::clone(&self.tool_metrics);
+                let host_client = Arc::clone(&self.host_client);
                 self.runtime.spawn(async move {
                     pump_run(
                         state,
@@ -398,6 +395,8 @@ impl AgentPlugin {
                         session_overrides,
                         data_dir,
                         tool_metrics,
+                        host_client,
+                        notify,
                     )
                     .await;
                 });
@@ -416,13 +415,41 @@ impl AgentPlugin {
     }
 
 
-    pub(super) fn cancel(&self) -> Result<String, String> {
+    pub(super) fn cancel(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if key != "session_id" {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested = optional_session_id(object)?;
         self.runtime.block_on(async {
             let state = self.state.lock().await;
-            if let Some(active) = &state.active {
-                active.session.cancel_runs();
+            let (session, session_id) = match requested {
+                None => {
+                    let Some(active) = state.active.as_ref() else {
+                        return Ok(json!({"ok": true, "cancelling": false}).to_string());
+                    };
+                    (Some(Arc::clone(&active.session)), Some(active.id))
+                }
+                Some(id) => {
+                    let session = session_arc(&state, id);
+                    (session, Some(id))
+                }
+            };
+            if let Some(session) = session {
+                session.cancel_runs();
+                Ok(json!({
+                    "ok": true,
+                    "cancelling": true,
+                    "session_id": session_id.map(|id| id.to_string()),
+                })
+                .to_string())
+            } else {
+                Err(format!("会话不在运行或不存在：{}", requested.unwrap_or_else(|| SessionId::from(0))))
             }
-            Ok(json!({"ok": true, "cancelling": true}).to_string())
         })
     }
 

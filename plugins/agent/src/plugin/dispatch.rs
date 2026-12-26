@@ -22,7 +22,7 @@ impl Plugin for AgentPlugin {
         }
         let result = match name {
             "status" => self.status_json(),
-            "state" => self.state_json(),
+            "state" => self.state_json(arguments),
             "session_state" => self.session_state_json(arguments),
             "history_turns" => self.history_turns(arguments),
             "slash_suggestions" => self.slash_suggestions(arguments),
@@ -44,6 +44,9 @@ impl Plugin for AgentPlugin {
             "jobs_remove" => self.jobs_remove(arguments),
             "subagent_children" => self.subagent_children(arguments),
             "session_view" => self.session_view(arguments),
+            "session_status" => self.session_status(arguments),
+            "pending_approvals" => self.pending_approvals(arguments),
+            "pending_interactions" => self.pending_interactions(arguments),
             "session_audit" => self.session_audit(arguments),
             "retry_turn" => self.retry_turn(arguments),
             "background_tasks" => self.background_tasks(arguments),
@@ -83,7 +86,7 @@ impl Plugin for AgentPlugin {
             "session_rewind" => self.session_rewind(arguments),
             "file_suggest" => self.file_suggest(arguments),
             "chat" => self.chat(arguments),
-            "cancel" => self.cancel(),
+            "cancel" => self.cancel(arguments),
             "approve" => self.approve(arguments),
             other => Err(format!("unknown tool: {other}")),
         };

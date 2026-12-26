@@ -239,6 +239,9 @@ impl AgentPlugin {
             let end = limit
                 .map(|limit| (start + limit).min(message_total))
                 .unwrap_or(message_total);
+            let pending_approvals = self.bridge.pending_for_session(session_id);
+            let pending_interactions =
+                crate::interactions::question::pending_questions_json(&loaded.messages);
             let (messages, trimmed, _) =
                 messages_json_for_frame(&loaded.messages[start..end]);
             let actual_start = start + trimmed;
@@ -271,6 +274,8 @@ impl AgentPlugin {
                 "agent_mode": summary.4,
                 "user_prompts": summary.5,
                 "user_attachments": summary.6,
+                "pending_approvals": pending_approvals,
+                "pending_interactions": pending_interactions,
             })
             .to_string())
         })

@@ -120,39 +120,54 @@ impl AgentPlugin {
     }
 
 
-    pub(super) fn state_json(&self) -> Result<String, String> {
+    pub(super) fn state_json(&self, arguments: &Value) -> Result<String, String> {
+        let requested = state_session_argument(arguments)?;
         self.runtime.block_on(async {
-            self.state_value().await.map(|value| value.to_string())
+            self.state_value_with_lists(true, requested)
+                .await
+                .map(|value| value.to_string())
         })
     }
 
     /// 读取当前会话状态；不包含会话/项目列表，供切换会话后独立调用。
-    pub(super) async fn session_state_value(&self) -> Result<Value, String> {
-        self.state_value_with_lists(false).await
+    pub(super) async fn session_state_value(
+        &self,
+        requested: Option<SessionId>,
+    ) -> Result<Value, String> {
+        self.state_value_with_lists(false, requested).await
     }
 
-    /// 读取当前会话状态 JSON。
+    /// 读取当前（或指定驻留）会话状态 JSON。
     pub(super) fn session_state_json(&self, arguments: &Value) -> Result<String, String> {
-        let object = arguments
-            .as_object()
-            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-        if let Some(key) = object.keys().next() {
-            return Err(format!("unknown argument: {key}"));
-        }
+        let requested = state_session_argument(arguments)?;
         self.runtime.block_on(async {
-            self.session_state_value()
+            self.session_state_value(requested)
                 .await
                 .map(|value| value.to_string())
         })
     }
 
     pub(super) async fn state_value(&self) -> Result<Value, String> {
-        self.state_value_with_lists(true).await
+        self.state_value_with_lists(true, None).await
     }
 
-    async fn state_value_with_lists(&self, include_lists: bool) -> Result<Value, String> {
+    async fn state_value_with_lists(
+        &self,
+        include_lists: bool,
+        requested: Option<SessionId>,
+    ) -> Result<Value, String> {
         {
-            let session = self.ensure_session().await?;
+            let session = match requested {
+                None => self.ensure_session().await?,
+                Some(id) => {
+                    let state = self.state.lock().await;
+                    session_arc(&state, id).ok_or_else(|| {
+                        format!(
+                            "会话 {id} 当前不在内存中；用 session_view 或 session_status 读只读视图"
+                        )
+                    })?
+                }
+            };
             let session_id = session.id();
             let transcript_fingerprint = self.transcript_fingerprint(session_id);
             let loaded = match self.store.load_session_shared(session_id).await {
@@ -217,6 +232,10 @@ impl AgentPlugin {
                 })
                 .unwrap_or_else(|| json!([]));
             let pending_approvals = self.bridge.pending_for_session(session_id);
+            let pending_interactions = loaded
+                .as_ref()
+                .map(|loaded| crate::interactions::question::pending_questions_json(&loaded.messages))
+                .unwrap_or_else(|| json!([]));
             let session_metas = include_lists.then(|| self.catalog.metas());
             let sessions = if let Some(session_metas) = session_metas.as_deref() {
                 Some(
@@ -372,6 +391,7 @@ impl AgentPlugin {
                 "context_savings": context_savings,
                 "context_policy": context_policy_json(&policy),
                 "pending_approvals": pending_approvals,
+                "pending_interactions": pending_interactions,
                 "last_user_at": last_user_at,
                 "user_message_times": user_message_times,
                 "session_auto_approve": session_auto_approve,
@@ -401,6 +421,18 @@ impl AgentPlugin {
         }
     }
 
+}
+
+fn state_session_argument(arguments: &Value) -> Result<Option<SessionId>, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    for key in object.keys() {
+        if key != "session_id" {
+            return Err(format!("unknown argument: {key}"));
+        }
+    }
+    optional_session_id(object)
 }
 
 pub(super) fn compactions_json(records: &[SessionRecord]) -> Value {

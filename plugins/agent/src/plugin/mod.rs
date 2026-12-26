@@ -72,6 +72,8 @@ mod session_ops;
 use session_ops::*;
 mod session_view;
 use session_view::*;
+mod session_addressing;
+use session_addressing::*;
 mod sessions;
 use sessions::*;
 mod snapshot;
@@ -102,6 +104,9 @@ pub const CAPABILITIES: &[&str] = &[
     "status",
     "state",
     "session_state",
+    "session_status",
+    "pending_approvals",
+    "pending_interactions",
     "history_turns",
     "subagent_children",
     "session_view",
@@ -482,6 +487,7 @@ enum ChatStart {
         session_id: SessionId,
         turn_id: TurnId,
         title_prompt: Option<String>,
+        notify: Option<ChatNotify>,
     },
     Steered {
         session_id: SessionId,
@@ -607,6 +613,8 @@ mod provider_tests;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod session_addressing_tests;
 
 #[cfg(test)]
 mod ungrouped_tests;

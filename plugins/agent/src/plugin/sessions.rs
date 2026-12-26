@@ -152,10 +152,11 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if !matches!(key.as_str(), "project" | "title") {
+            if !matches!(key.as_str(), "project" | "title" | "active") {
                 return Err(format!("unknown argument: {key}"));
             }
         }
+        let active = session_new_active(object)?;
         let explicit_title = match object.get("title") {
             None => None,
             Some(Value::String(value)) => {
@@ -182,6 +183,18 @@ impl AgentPlugin {
         };
         let previous_active = self.active_session_id();
         let result: Result<String, String> = self.runtime.block_on(async {
+            if !active {
+                let active_project = {
+                    let state = self.state.lock().await;
+                    self.active_project_from_state(&state)
+                };
+                return self
+                    .create_background_session(
+                        explicit_project.as_deref(),
+                        active_project.as_deref(),
+                    )
+                    .await;
+            }
             let (project, active_empty) = {
                 let state = self.state.lock().await;
                 let active_project = self.active_project_from_state(&state);
@@ -276,7 +289,9 @@ impl AgentPlugin {
                     }
                     self.save_session_overrides()?;
                 }
-                self.inherit_session_policy(previous_active, target)?;
+                if active {
+                    self.inherit_session_policy(previous_active, target)?;
+                }
             }
         }
         Ok(result)
