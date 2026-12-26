@@ -752,211 +752,14 @@ function renderPublishPlan(plan) {
   host.textContent = lines.join("\n");
 }
 
-function pluginViewPlugins(doc) {
-  const found = new Set();
-  const walk = (value) => {
-    if (Array.isArray(value)) {
-      for (const item of value) walk(item);
-      return;
-    }
-    if (value === null || typeof value !== "object") return;
-    if (
-      value.component === "PluginView" &&
-      typeof value.plugin === "string" &&
-      value.plugin.trim() !== ""
-    ) {
-      found.add(value.plugin.trim());
-    }
-    for (const child of Object.values(value)) walk(child);
-  };
-  for (const page of doc?.pages ?? []) walk(page?.snapshot);
-  return [...found];
-}
-
-async function fetchDescriptors(extraPlugins = []) {
-  const descriptors = await ui.hostRequest("editor/descriptors");
-  // 已安装的复合应用在服务表里也以 plugin 出现，并暴露自身命名空间能力；
-  // 发布别的应用时不能把它当作可打包的插件依赖或 flow 的唯一 provider。
-  try {
-    const services = await ui.hostRequest("services");
-    const rows = Array.isArray(services?.services)
-      ? services.services
-      : Array.isArray(services)
-        ? services
-        : [];
-    const appIds = new Set(
-      rows
-        .filter((row) => row !== null && typeof row === "object" && Array.isArray(row.components))
-        .map((row) => row.id)
-        .filter((id) => typeof id === "string" && id !== ""),
-    );
-    if (appIds.size > 0) {
-      if (Array.isArray(descriptors?.capabilities)) {
-        descriptors.capabilities = descriptors.capabilities.filter(
-          (row) => !appIds.has(row?.plugin),
-        );
-      }
-      for (const flow of descriptors?.flows ?? []) {
-        if (Array.isArray(flow?.dependencies)) {
-          flow.dependencies = flow.dependencies.filter(
-            (dependency) => !appIds.has(dependency?.service ?? dependency?.id),
-          );
-        }
-        for (const binding of flow?.bindings ?? []) {
-          if (!Array.isArray(binding?.providers)) continue;
-          const providers = binding.providers.filter((id) => !appIds.has(id));
-          binding.providers = providers;
-          if (
-            providers.length === 1 &&
-            (binding.default === null ||
-              binding.default === undefined ||
-              appIds.has(binding.default?.provider))
-          ) {
-            binding.default = { provider: providers[0] };
-          } else if (binding.default && appIds.has(binding.default?.provider)) {
-            binding.default = null;
-          }
-        }
-      }
-    }
-  } catch {
-    // 服务列表读不到时保持原样；正常插件能力/flow 检查不受影响。
-  }
-  // 发布检查要区分「宿主提供，不打包」的能力：描述符只列插件能力，
-  // 内置 file/script/url、core 服务与 svcd 管理工具从目标目录补成宿主能力行。
-  try {
-    const targets = await ui.hostRequest("flows/targets");
-    const capabilities = Array.isArray(descriptors?.capabilities)
-      ? descriptors.capabilities
-      : (descriptors.capabilities = []);
-    const known = new Set(
-      capabilities
-        .map((row) => row?.address)
-        .filter((address) => typeof address === "string" && address !== ""),
-    );
-    for (const target of targets?.targets ?? []) {
-      if (target?.kind === "plugin") continue;
-      const service = typeof target?.service === "string" ? target.service : "";
-      const capability = typeof target?.capability === "string" ? target.capability : "";
-      if (service === "" || capability === "") continue;
-      const address = `${service}.${capability}`;
-      if (known.has(address)) continue;
-      known.add(address);
-      const serviceKind =
-        service === "svcd"
-          ? "management"
-          : service === "svc"
-            ? "core"
-            : service === "file" || service === "script" || service === "url"
-              ? "builtin"
-              : "core";
-      capabilities.push({
-        kind: "capability",
-        hostProvided: true,
-        serviceKind,
-        service,
-        plugin: service,
-        pluginName: service,
-        name: capability,
-        address,
-        version: typeof target?.version === "string" ? target.version : "",
-        platforms: [],
-      });
-    }
-  } catch {
-    // 宿主不支持目标目录时保持原描述符；计划会把缺失能力照旧列为缺项。
-  }
-  // 能力描述符不带插件 manifest 的 dependencies；把可达插件的 manifest 取回附上，
-  // 计划才能把「被调用插件 → manifest dependencies」也闭包进去。
-  const plugins = {};
-  const queue = [...extraPlugins];
-  for (const capability of descriptors?.capabilities ?? []) {
-    if (typeof capability?.plugin === "string") queue.push(capability.plugin);
-  }
-  for (const flow of descriptors?.flows ?? []) {
-    for (const dependency of flow?.dependencies ?? []) {
-      if (dependency?.serviceKind !== "plugin") continue;
-      const id = dependency?.service ?? dependency?.id;
-      if (typeof id === "string") queue.push(id);
-    }
-  }
-  const seen = new Set();
-  while (queue.length > 0) {
-    const id = queue.shift();
-    if (seen.has(id)) continue;
-    seen.add(id);
-    try {
-      const manifest = await ui.hostRequest(`plugins/${encodeURIComponent(id)}/manifest`);
-      if (manifest === null || typeof manifest !== "object") continue;
-      plugins[id] = manifest;
-      for (const dependency of manifest.dependencies ?? []) {
-        if (typeof dependency === "string") queue.push(dependency);
-      }
-    } catch {
-      // 未安装的插件留给计划列为缺项，或由 flow 描述符的 dependency 补出版本。
-    }
-  }
-  return { ...descriptors, plugins };
-}
-
-async function fetchFlowDefinition(id) {
-  const response = await ui.hostRequest(`flows/${encodeURIComponent(id)}/definition`);
-  const definition = response?.definition;
-  if (definition === null || typeof definition !== "object") {
-    throw new Error(`flow ${id} 没有定义`);
-  }
-  return definition;
-}
-
-/** 本机已安装版本经宿主 export 取 `.spk` 并传成 blob；取不到时留给后台走商城。 */
-async function collectInstalledPackages(requirements) {
-  const packages = [];
-  const fields = {};
-  let index = 0;
-  for (const req of requirements ?? []) {
-    try {
-      const manifest = await ui.hostRequest(`plugins/${encodeURIComponent(req.id)}/manifest`);
-      if (
-        manifest?.id !== req.id ||
-        manifest?.version !== req.version ||
-        manifest?.platform !== req.platform
-      ) {
-        continue;
-      }
-      const response = await fetch(`/api/v1/export/${encodeURIComponent(req.id)}/spk`, {
-        credentials: "same-origin",
-        headers: { "x-svcd-csrf": "1" },
-      });
-      if (!response.ok) continue;
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      const uploaded = await ui.uploadBlob(
-        new File([bytes], `${req.id}-${req.version}-${req.platform}.spk`, {
-          type: "application/octet-stream",
-        }),
-      );
-      if (typeof uploaded?.id !== "string") continue;
-      const field = `pkg${index}`;
-      index += 1;
-      fields[field] = ui.blobArg(uploaded.id);
-      packages.push({ id: req.id, version: req.version, platform: req.platform, field });
-    } catch {
-      // 这个平台本机没有匹配版本；后台再按精确版本问商城。
-    }
-  }
-  return { packages, fields };
-}
-
 async function refreshPublishPlan() {
   if (publishFileId === null) return;
   const meta = readPublishMeta();
   try {
-    const descriptors = await fetchDescriptors(
-      pluginViewPlugins(state.docs.get(publishFileId)),
-    );
+    // 前端只传参数；描述符/依赖/flow 定义由服务端装配。
     const plan = await invoke("publish_plan", {
       id: publishFileId,
       app: meta,
-      descriptors,
       target: readPublishTarget(),
     });
     if (typeof plan.publish?.nextVersion === "string" && plan.publish.nextVersion !== "") {
@@ -1037,13 +840,9 @@ async function runPublish() {
   try {
     host.className = "publish-plan";
     host.textContent = "正在检查发布目标与版本…";
-    const descriptors = await fetchDescriptors(
-      pluginViewPlugins(state.docs.get(publishFileId)),
-    );
     const plan = await invoke("publish_plan", {
       id: publishFileId,
       app: meta,
-      descriptors,
       target,
     });
     renderPublishPlan(plan);
@@ -1051,22 +850,13 @@ async function runPublish() {
       toast("发布前检查未通过，先处理缺项");
       return;
     }
-    host.textContent = "正在读取 flow 定义与依赖组件…";
-    const flowDefinitions = {};
-    for (const flow of plan.flows ?? []) {
-      flowDefinitions[flow.id] = await fetchFlowDefinition(flow.id);
-    }
-    const { packages, fields } = await collectInstalledPackages(plan.requirements);
     host.textContent = `正在构建并发布 ${meta.id}@${plan.publish.nextVersion}（${targetLabel(plan.publish.target)}）…`;
+    // 发布输入装配、flow 定义、依赖包解析全部在服务端完成；前端只发起调用。
     const args = {
       id: publishFileId,
       mode,
       app: meta,
       target,
-      descriptors,
-      flowDefinitions,
-      packages,
-      ...fields,
     };
     const view = await ui.runJob("webxui", "publish_app", args, {
       timeoutMs: 600000,

@@ -1191,7 +1191,7 @@ impl Webui {
             .cloned()
             .or_else(|| file.get("app").cloned())
             .unwrap_or_else(|| json!({}));
-        let descriptors = self.descriptors_argument(arguments.get("descriptors"))?;
+        let descriptors = self.descriptors_for(arguments)?;
         let mut planned = publish::plan(&file, &raw, &descriptors);
         if let Some(target) = arguments.get("target") {
             if planned.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -1598,18 +1598,145 @@ impl Webui {
         Ok(output)
     }
 
-    /// 描述符由工作台页面从宿主 `/api/v1/editor/descriptors` 取回后传入；
-    /// 插件的 `svcd.call` 桥只到 core 组件，服务面 `svcd.*` 不在其中。
+    /// 描述符由宿主提供。UI 与直接接口都不再传 descriptors：由服务端经
+    /// `svcd.flow_descriptors` / `svcd.flow_targets` / `svcd.plugin_manifest`
+    /// 装配（调用方仍可显式传 descriptors 走离线/测试路径）。
     fn descriptors_argument(&self, value: Option<&Value>) -> Result<Value, String> {
         value
             .filter(|value| value.is_object())
             .cloned()
-            .ok_or_else(|| {
-                "需要宿主描述符 descriptors（由工作台从 /api/v1/editor/descriptors 取回后传入）"
-                    .to_string()
-            })
+            .ok_or_else(|| "descriptors 必须是对象".to_string())
     }
 
+    fn descriptors_for(&self, arguments: &Value) -> Result<Value, String> {
+        match arguments.get("descriptors") {
+            Some(value) => self.descriptors_argument(Some(value)),
+            None => self.server_descriptors(),
+        }
+    }
+
+    /// 服务端装配发布输入：宿主能力 + 宿主提供的能力行 + 可达插件 manifest
+    /// （含传递 dependencies）。编译/依赖闭包仍由 publish::plan 计算。
+    fn server_descriptors(&self) -> Result<Value, String> {
+        let host = PeerHostSource {
+            peer: self.peer.clone(),
+        };
+        let mut descriptors = workspace_publish::HostSource::editor_descriptors(&host)?;
+        if !descriptors.is_object() {
+            return Err("宿主编辑器描述符不是对象".to_string());
+        }
+        let targets = workspace_publish::HostSource::flow_targets(&host)?;
+        let target_rows = targets
+            .get("targets")
+            .and_then(Value::as_array)
+            .cloned()
+            .or_else(|| targets.as_array().cloned())
+            .unwrap_or_default();
+        let mut capabilities = descriptors
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut known: std::collections::BTreeSet<String> = capabilities
+            .iter()
+            .filter_map(|row| row.get("address").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect();
+        for target in &target_rows {
+            let Some(service) = target.get("service").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(capability) = target.get("capability").and_then(Value::as_str) else {
+                continue;
+            };
+            if target.get("kind").and_then(Value::as_str) == Some("plugin") {
+                continue;
+            }
+            let address = format!("{service}.{capability}");
+            if !known.insert(address.clone()) {
+                continue;
+            }
+            let service_kind = target
+                .get("serviceKind")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| match service {
+                    "svcd" => "management".to_string(),
+                    "svc" => "core".to_string(),
+                    "file" | "script" | "url" => "builtin".to_string(),
+                    _ => "core".to_string(),
+                });
+            capabilities.push(json!({
+                "kind": "capability",
+                "hostProvided": true,
+                "serviceKind": service_kind,
+                "service": service,
+                "plugin": service,
+                "pluginName": service,
+                "name": capability,
+                "address": address,
+                "version": target.get("version").and_then(Value::as_str).unwrap_or(""),
+                "platforms": [],
+            }));
+        }
+        descriptors["capabilities"] = Value::Array(capabilities.clone());
+        let mut queue: Vec<String> = Vec::new();
+        for capability in &capabilities {
+            if let Some(plugin) = capability.get("plugin").and_then(Value::as_str) {
+                queue.push(plugin.to_string());
+            }
+        }
+        for flow in descriptors
+            .get("flows")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            for dependency in flow
+                .get("dependencies")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if dependency.get("serviceKind").and_then(Value::as_str) != Some("plugin") {
+                    continue;
+                }
+                if let Some(id) = dependency
+                    .get("service")
+                    .and_then(Value::as_str)
+                    .or_else(|| dependency.get("id").and_then(Value::as_str))
+                {
+                    queue.push(id.to_string());
+                }
+            }
+        }
+        let mut plugins = serde_json::Map::new();
+        let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        while let Some(id) = queue.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let Ok(view) = host.call("plugin_manifest", json!({ "id": id })) else {
+                continue;
+            };
+            for dependency in view
+                .get("dependencies")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(id) = dependency.as_str() {
+                    queue.push(id.to_string());
+                }
+            }
+            plugins.insert(id, view);
+        }
+        descriptors["plugins"] = Value::Object(plugins);
+        Ok(descriptors)
+    }
+
+    /// 读取 flow 定义：显式 flowDefinitions 优先（离线/测试），否则向宿主查
+    /// （webxui 已获发布装配所需的只读 flow_def 权限）。
     fn flow_definition(&self, id: &str, arguments: &Value) -> Result<Value, String> {
         if let Some(definition) = arguments
             .get("flowDefinitions")
@@ -1618,7 +1745,24 @@ impl Webui {
         {
             return Ok(definition.clone());
         }
-        Err(format!("缺少 flowDefinitions.{id}（由工作台从宿主读取后传入）"))
+        match self.peer.call("svcd", "flow_def", json!({ "id": id })) {
+            Ok(value) => {
+                let view = peer_json(value)?;
+                if let Some(definition) = view.get("definition").filter(|value| value.is_object()) {
+                    return Ok(definition.clone());
+                }
+            }
+            Err(error) => {
+                let text = error.to_string();
+                if !(text.contains("not found")
+                    || text.contains("不存在")
+                    || text.contains("404"))
+                {
+                    return Err(format!("读取 flow {id} 失败：{text}"));
+                }
+            }
+        }
+        Err(format!("缺少 flow {id} 的定义（宿主与入参都没有）"))
     }
 
     /// 商城精确版本下载：启动 store.download job，轮询到结束后读宿主临时目录里的包。
@@ -2112,7 +2256,7 @@ exec plugin-tools build --dir "$DIR"
             .cloned()
             .or_else(|| file.get("app").cloned())
             .unwrap_or_else(|| json!({}));
-        let descriptors = self.descriptors_argument(arguments.get("descriptors"))?;
+        let descriptors = self.descriptors_for(arguments)?;
         let planned = publish::plan(&file, &raw, &descriptors);
         if planned.get("ok").and_then(Value::as_bool) != Some(true) {
             let errors = planned
