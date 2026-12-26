@@ -927,8 +927,11 @@ fn read_loop<D: runtime::Dispatcher, R: BufRead>(
             continue;
         }
         if text.len() > MAX_FRAME_BYTES {
+            // 超限帧是一个普通协议错误：回错误后继续读下一帧，不让单帧
+            // 打断整个协议循环（宿主侧把大结果转成 $blob，但畸形/旧宿主
+            // 仍可能发来大帧）。
             reply_error(&Value::Null, -32700, "frame exceeds the 1 MiB limit");
-            return;
+            continue;
         }
         let frame: Value = match serde_json::from_str(text) {
             Ok(frame) => frame,

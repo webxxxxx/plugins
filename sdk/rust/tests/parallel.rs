@@ -10,7 +10,9 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use svcd_plugin::{serve_on_parallel, CallCancel, Context, ParallelPlugin, ToolOutcome};
+use svcd_plugin::{
+    serve_on_parallel, CallCancel, Context, ParallelPlugin, ToolOutcome, MAX_FRAME_BYTES,
+};
 
 #[derive(Clone, Default)]
 struct Capture(Arc<Mutex<Vec<u8>>>);
@@ -199,9 +201,29 @@ fn cancellation() {
     assert_eq!(reply["result"]["content"][0]["text"], json!("cancelled"));
 }
 
+/// 一帧超过 1 MiB 时回协议错误但继续服务；下一帧仍被正常应答。
+fn oversized_frame_keeps_loop_alive() {
+    struct Echo;
+    impl ParallelPlugin for Echo {
+        const CAPABILITIES: &'static [&'static str] = &["ping"];
+
+        fn call(&self, _name: &str, _arguments: &Value) -> ToolOutcome {
+            ToolOutcome::text("pong")
+        }
+    }
+
+    let huge = "x".repeat(MAX_FRAME_BYTES + 64);
+    let replies = serve_frames(Echo, &[huge, call_frame(9, "ping")]);
+    assert_eq!(replies.len(), 2, "oversized frame must not stop the loop: {replies:?}");
+    assert_eq!(replies[0]["error"]["code"], json!(-32700));
+    assert_eq!(replies[1]["id"], json!(9));
+    assert_eq!(replies[1]["result"]["isError"], json!(false));
+}
+
 #[test]
 fn parallel_serve_overlaps_isolates_and_cancels() {
     overlap();
     panic_isolation();
     cancellation();
+    oversized_frame_keeps_loop_alive();
 }
