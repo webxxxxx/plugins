@@ -20,6 +20,16 @@ impl Plugin for AgentPlugin {
                 }
             }
         }
+        let projects_before = matches!(
+            name,
+            "project_open" | "project_create" | "project_rename" | "project_migrate" | "project_delete"
+        )
+        .then(|| {
+            self.project_snapshot()
+                .into_iter()
+                .map(|project| (project.name, project.path))
+                .collect::<Vec<_>>()
+        });
         let result = match name {
             "status" => self.status_json(),
             "state" => self.state_json(arguments),
@@ -92,6 +102,20 @@ impl Plugin for AgentPlugin {
         };
         match result {
             Ok(text) => {
+                if let Some(before) = projects_before {
+                    let after = self
+                        .project_snapshot()
+                        .into_iter()
+                        .map(|project| (project.name, project.path))
+                        .collect::<Vec<_>>();
+                    // 宿主工具目录按 known_projects 缓存项目范围；项目登记变化后重建
+                    // core，否则刚 project_open 的项目会被 ensure_workspace 判为未启用。
+                    if before != after {
+                        if let Err(error) = self.rebuild_core_for_new_sessions() {
+                            log_warn!("项目登记变化后重建 core 失败：{error}");
+                        }
+                    }
+                }
                 if matches!(name, "project_select" | "project_open" | "project_create") {
                     self.ensure_prefetch_for_active_project();
                 }

@@ -231,3 +231,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 需求 initial/added prompt 要求更新 requirement 工件时保留已有 `attachments` 字段，不能删除用户附件。
 - 验证：webxui `cargo test` 178 项（workbench 33）、`node scripts/workbench-ui-test.mjs` 11 项通过；真实宿主上传 blob → `wb_artifact_attach` → 保存 `{text,attachments}` → `wb_requirement_mode` 返回附件路径通过；真实宿主 `wb_pipeline_start` 启动 test 项目需求 flow 并创建“需求拆解 · test”会话通过；本机部署 webxui 0.3.100。
 - 启动流程：工作台页保存需求后自动调用 `wb_pipeline_start`（需求阶段）；页面也提供“启动流程”按钮。同一项目已有 queued/running/paused run 时返回 `started:false, reason:active_run`，不重复启动；无活跃 run 时从 requirement 启动 `webxui.workbench.pipeline`。当前 WebXUI 保存需求本身不再只写工件。
+
+## 24. 审批重复与宿主工具项目缓存修复（2026-12-26）
+
+- **审批重复**（webxui 0.3.101）：`execution_watch` 原来先跑 `approval_check`/`interaction_check`，再回写已解决 Decision；人工刚批准、agent 尚未收到 `approve` 时，下一轮会为同一 `tool_call_id` 再开一张 pending Decision。修复：先把 resolved Decision 回写 agent，再做 pending 检查；`find_approval_decision` 对同一 `session_id + tool_call_id` 的 `pending/resolved` Decision 复用原记录（`cancelled` 除外），不再新建重复审批。已决定的历史卡仍保留为审计记录。
+- **宿主工具被拒**（agent 0.41.132）：`host_tools` 默认是开的，`D:\a\test` 也在 agent 项目登记里；但 core 在构建时把 `known_projects` 固化进宿主工具目录，`project_open` 新登记外部项目后没有重建 core，导致 `ensure_workspace` 判定“宿主工具未在当前项目启用”。修复：`project_open`/`project_create`/`project_rename`/`project_migrate`/`project_delete` 成功后，若项目登记变化则重建 core（新会话使用新 core）。
+- 验证：webxui 0.3.101 + agent 0.41.132 部署；webxui `cargo test` 179 项（workbench 34）、agent `cargo test` 169 项通过；真实宿主用 `agent.project_open` 新建外部项目后直接创建会话调用 `webxui.wb_project_list` 成功，不再出现“宿主工具未在当前项目启用”；test 项目重新启动需求 flow 后已能正常调用 webxui/deck 宿主工具，旧的重复/过期 Decision 已取消，当前新的 `deck.init_tracker` 写审批留给用户处理。
