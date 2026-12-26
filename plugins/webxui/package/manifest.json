@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.163",
+  "version": "0.3.164",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -2806,7 +2806,7 @@
     {
       "name": "wb_agent_execution_watch",
       "effect": "write",
-      "desc": "后台任务：周期性检查/自动批准待审批、建待答交互 Decision 并回写已解决 Decision，直到会话空闲且无待审批/待答或取消（同执行幂等）",
+      "desc": "后台任务：检查并回写已解决的审批/提问 Decision，直到会话空闲且无待审批/待答；配置 run_id/signal/signal_key 时在空闲后向 flow 发完成信号（同执行幂等）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2821,6 +2821,15 @@
           },
           "max_rounds": {
             "type": "integer"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "signal": {
+            "type": "string"
+          },
+          "signal_key": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
