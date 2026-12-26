@@ -2095,6 +2095,34 @@ impl FakeAgent {
         }));
     }
 
+    fn push_interaction_response(
+        &self,
+        session_id: &str,
+        source_index: u64,
+        interaction_id: &str,
+        selected: &[&str],
+    ) {
+        let mut state = self.state.lock().unwrap();
+        let Some(session) = state.sessions.get_mut(session_id) else {
+            return;
+        };
+        let messages = session
+            .as_object_mut()
+            .expect("session object")
+            .entry("messages")
+            .or_insert_with(|| json!([]));
+        messages.as_array_mut().expect("messages").push(json!({
+            "role": "user",
+            "content": "",
+            "interaction_responses": [{
+                "kind": "question",
+                "interactionId": interaction_id,
+                "sourceMessageIndex": source_index,
+                "selected": selected,
+            }],
+        }));
+    }
+
     fn push_interaction(&self, session_id: &str, interaction: Value) {
         let mut state = self.state.lock().unwrap();
         if let Some(session) = state.sessions.get_mut(session_id) {
@@ -2213,11 +2241,15 @@ impl super::agent::AgentHost for FakeAgent {
                     .get(session_id)
                     .cloned()
                     .ok_or_else(|| format!("no session {session_id}"))?;
+                let messages = session["messages"].as_array().cloned().unwrap_or_default();
+                let total = session["messages_total"]
+                    .as_u64()
+                    .unwrap_or(messages.len() as u64);
                 Ok(json!({
                     "ok": true,
                     "session_id": session_id,
-                    "messages": [],
-                    "messages_total": session["messages_total"].as_u64().unwrap_or(0),
+                    "messages": messages,
+                    "messages_total": total,
                 }))
             }
             "session_archive" => {
@@ -4326,6 +4358,137 @@ fn question_event_cancels_decision_answered_outside_webxui() {
         json!({"project_id": "p1", "execution_id": execution_id}),
     );
     assert_eq!(execution["pending_interactions"], json!([]));
+}
+
+#[test]
+fn question_event_resolves_decision_answered_in_agent() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "question-agent-answer");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "deploy",
+            "sourceMessageIndex": 1,
+            "ordinal": 1,
+            "title": "怎么部署",
+            "multiple": false,
+            "options": [{"id": "local", "label": "本地"}, {"id": "remote", "label": "远端"}]
+        }),
+    );
+    super::agent::question_event(
+        &wb,
+        &json!({ "session_id": session_id, "event": "requested" }),
+    )
+    .expect("question requested");
+    let decision_id = super::decisions::list(&paths, &json!({"project_id": "p1"}))
+        .expect("decisions")["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == json!("agent.question"))
+        .and_then(|row| row["id"].as_str())
+        .expect("decision id")
+        .to_string();
+    // 模拟用户直接在 agent UI 里作答：问题从 pending 消失，回答写进 transcript。
+    agent
+        .state
+        .lock()
+        .unwrap()
+        .interactions
+        .retain(|row| row["session_id"].as_str() != Some(session_id.as_str()));
+    agent.push_interaction_response(&session_id, 1, "deploy", &["remote"]);
+    super::agent::question_event(
+        &wb,
+        &json!({ "session_id": session_id, "event": "resolved" }),
+    )
+    .expect("question resolved");
+    let row = super::decisions::list(&paths, &json!({"project_id": "p1"}))
+        .expect("decisions")["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(decision_id))
+        .cloned()
+        .expect("decision");
+    assert_eq!(row["status"], json!("resolved"), "{row}");
+    assert_eq!(row["answer"]["answers"][0]["selected"], json!(["remote"]), "{row}");
+}
+
+#[test]
+fn question_event_backfills_cancelled_decision_answered_in_agent() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "question-backfill");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "deploy",
+            "sourceMessageIndex": 7,
+            "ordinal": 1,
+            "title": "怎么部署",
+            "multiple": false,
+            "options": [{"id": "local", "label": "本地"}, {"id": "remote", "label": "远端"}]
+        }),
+    );
+    super::agent::question_event(
+        &wb,
+        &json!({ "session_id": session_id, "event": "requested" }),
+    )
+    .expect("question requested");
+    let decision_id = super::decisions::list(&paths, &json!({"project_id": "p1"}))
+        .expect("decisions")["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == json!("agent.question"))
+        .and_then(|row| row["id"].as_str())
+        .expect("decision id")
+        .to_string();
+    agent
+        .state
+        .lock()
+        .unwrap()
+        .interactions
+        .retain(|row| row["session_id"].as_str() != Some(session_id.as_str()));
+    // 旧逻辑先 cancel；回答已写进 transcript，下一轮事件/对账应回填成 resolved。
+    super::agent::question_event(
+        &wb,
+        &json!({ "session_id": session_id, "event": "resolved" }),
+    )
+    .expect("question cancelled");
+    agent.push_interaction_response(&session_id, 7, "deploy", &["remote"]);
+    super::agent::question_event(
+        &wb,
+        &json!({ "session_id": session_id, "event": "resolved" }),
+    )
+    .expect("question backfilled");
+    let row = super::decisions::list(&paths, &json!({"project_id": "p1"}))
+        .expect("decisions")["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(decision_id))
+        .cloned()
+        .expect("decision");
+    assert_eq!(row["status"], json!("resolved"), "{row}");
+    assert_eq!(row["answer"]["answers"][0]["selected"], json!(["remote"]), "{row}");
 }
 
 #[test]

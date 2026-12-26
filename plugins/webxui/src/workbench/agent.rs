@@ -994,6 +994,7 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
         )
     };
     let mut changed = cancel_stale_question_decisions(
+        workbench,
         paths,
         &project,
         &session_id,
@@ -1138,21 +1139,73 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
     }))
 }
 
-/// 在 agent 界面直接回答了 question、或会话已结束时，关闭 WebXUI 仍 pending
-/// 的旧 question Decision；当前仍对应的分组不关闭。返回是否发生变更。
+fn agent_interaction_responses(
+    workbench: &Workbench,
+    session_id: &str,
+) -> std::collections::BTreeMap<(u64, String), Vec<String>> {
+    let mut found = std::collections::BTreeMap::new();
+    let Ok(view) = workbench.agent.call(
+        "session_view",
+        json!({ "session_id": session_id }),
+    ) else {
+        return found;
+    };
+    for message in view["messages"].as_array().into_iter().flatten() {
+        for response in message["interaction_responses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let Some(interaction_id) = response.get("interactionId").and_then(Value::as_str) else {
+                continue;
+            };
+            let source = response
+                .get("sourceMessageIndex")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let selected: Vec<String> = response
+                .get("selected")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !selected.is_empty() {
+                found.insert((source, interaction_id.to_string()), selected);
+            }
+        }
+    }
+    found
+}
+
+/// agent 界面直接回答了 question 时，优先把 transcript 里的答案写回 Decision
+/// （历史可显示勾选态）；transcript 没有完整答案时才取消旧 Decision。
 fn cancel_stale_question_decisions(
+    workbench: &Workbench,
     paths: &Paths,
     project: &Project,
     session_id: &str,
     current_group_key: Option<&str>,
     questions: &[Value],
 ) -> Result<bool, String> {
+    let responses = agent_interaction_responses(workbench, session_id);
     let listed = decisions::list(paths, &json!({ "project_id": project.id }))?;
     let mut changed = false;
     for decision in listed["decisions"].as_array().into_iter().flatten() {
-        if decision.get("source").and_then(Value::as_str) != Some("agent.question")
-            || decision.get("status").and_then(Value::as_str) != Some("pending")
-        {
+        if decision.get("source").and_then(Value::as_str) != Some("agent.question") {
+            continue;
+        }
+        let status = decision
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let cancelled_without_answer =
+            status == "cancelled" && decision.get("answer").is_none_or(Value::is_null);
+        if status != "pending" && !cancelled_without_answer {
             continue;
         }
         let links = decision.get("links").cloned().unwrap_or(json!({}));
@@ -1171,12 +1224,66 @@ fn cancel_stale_question_decisions(
                 == questions[0]
                     .get("source_message_index")
                     .and_then(Value::as_u64));
-        if same_group {
+        if status == "pending" && same_group {
             continue;
         }
         let Some(id) = decision.get("id").and_then(Value::as_str) else {
             continue;
         };
+        let decision_questions = decision
+            .get("questions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let answers: Option<Vec<Value>> = decision_questions
+            .iter()
+            .map(|question| {
+                let interaction_id = question.get("interaction_id").and_then(Value::as_str)?;
+                let source = question
+                    .get("source_message_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let selected = responses.get(&(source, interaction_id.to_string()))?;
+                Some(json!({
+                    "key": question.get("key"),
+                    "interaction_id": interaction_id,
+                    "selected": selected,
+                }))
+            })
+            .collect();
+        if let Some(answers) = answers {
+            // 旧版本直接 cancel 的历史 Decision 没有 answer；agent transcript 现已
+            // 有完整答案时重开并回填，保证 WebXUI 历史能看到勾选项。
+            if status == "cancelled" {
+                let reopened = decisions::reopen(
+                    paths,
+                    &json!({ "project_id": project.id, "id": id }),
+                );
+                if reopened.is_err() {
+                    continue;
+                }
+            }
+            let resolved = decisions::resolve(
+                paths,
+                &json!({
+                    "project_id": project.id,
+                    "id": id,
+                    "source": "human",
+                    "rationale": "在 agent 界面直接回答",
+                    "answer": { "answers": answers },
+                }),
+            );
+            if resolved.is_ok() {
+                changed = true;
+                continue;
+            }
+            if status == "cancelled" {
+                continue;
+            }
+        }
+        if status == "cancelled" {
+            continue;
+        }
         decisions::cancel(
             paths,
             &json!({
