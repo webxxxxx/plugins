@@ -245,6 +245,7 @@ async function loadSelected() {
     updateTodoBadge();
     renderTickets(state.tickets);
     $("wb-prototype-meta").textContent = "简单项目不进入原型阶段";
+    $("wb-prototype-pages").replaceChildren();
     $("wb-submit-prototype").disabled = true;
     $("wb-release-meta").textContent = "简单项目使用 WebXUI 编辑器里的发布入口";
     $("wb-releases").replaceChildren();
@@ -295,10 +296,17 @@ async function loadSelected() {
     ? `已保存修订 ${requirement.revision}`
     : "还没有需求工件";
   const prototypeContent = prototype?.artifact?.content;
-  const prototypePages = Array.isArray(prototypeContent?.pages) ? prototypeContent.pages.length : 0;
+  const prototypePages = Array.isArray(prototypeContent?.pages) ? prototypeContent.pages : [];
   $("wb-prototype-meta").textContent = prototype
-    ? `原型工件 ${prototypePages} 页 · 修订 ${prototype.revision}`
+    ? `原型工件 ${prototypePages.length} 页 · 修订 ${prototype.revision}`
     : "还没有原型工件";
+  $("wb-prototype-pages").replaceChildren(
+    ...prototypePages.map((page) => {
+      const item = document.createElement("li");
+      item.textContent = `${page.title || page.name || "未命名页面"}${page.name ? ` · ${page.name}` : ""}`;
+      return item;
+    }),
+  );
   $("wb-submit-prototype").disabled = !prototype;
   $("wb-prototype-submit-meta").textContent = "";
   const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
