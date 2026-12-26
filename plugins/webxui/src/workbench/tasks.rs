@@ -53,6 +53,12 @@ impl Workbench {
         self.prompts_dir.as_deref()
     }
 
+    /// 随包 flow 目录（与 prompts 同级）；启动同步失败时，实施需求前还能再同步一次。
+    pub(super) fn flows_dir(&self) -> Option<PathBuf> {
+        let dir = self.prompts_dir.as_ref()?.parent()?.join("workbench-flows");
+        dir.is_dir().then_some(dir)
+    }
+
     #[cfg(test)]
     pub fn for_tests(paths: &Paths) -> Self {
         Self::with_agent(paths, Arc::new(NoopAgentHost))

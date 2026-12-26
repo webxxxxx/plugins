@@ -563,6 +563,18 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   font-size: var(--wx-font-size-sm);
   line-height: 1.7;
 }
+.wb-flow-error {
+  margin: 0 0 var(--wx-space-4);
+  padding: var(--wx-space-3) var(--wx-space-4);
+  border: 1px solid var(--wx-color-danger, #fecaca);
+  border-radius: var(--wx-radius-2);
+  background: var(--wx-color-danger-soft, #fef2f2);
+  color: var(--wx-color-danger, #b42318);
+  font-size: var(--wx-font-size-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.wb-cell-error { color: var(--wx-color-danger, #b42318); }
 .wb-detail-section { margin-top: var(--wx-space-5); padding-top: var(--wx-space-4); border-top: 1px solid var(--wx-color-border); }
 .wb-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--wx-space-3); margin-bottom: var(--wx-space-3); }
 .wb-section-head h3 { margin: 0; font-size: var(--wx-font-size-sm); font-weight: 600; color: var(--wx-color-text); }

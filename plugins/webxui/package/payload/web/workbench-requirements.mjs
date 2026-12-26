@@ -80,6 +80,13 @@ export function renderRequirementList(requirements, selectedId, handlers) {
         blocked.textContent = `被阻塞：${(requirement.blocked_by_unmet || []).join("、") || "有未完成的前置需求"}`;
         description.append(blocked);
       }
+      if (requirement.flow_error?.message) {
+        const error = document.createElement("div");
+        error.className = "wb-cell-sub wb-cell-error";
+        error.textContent = `流程失败：${requirement.flow_error.message}`;
+        error.title = error.textContent;
+        description.append(error);
+      }
 
       const statusCell = document.createElement("td");
       statusCell.append(textBadge(requirementStatusLabel(requirement.status), statusTone(requirement.status)));
@@ -88,16 +95,25 @@ export function renderRequirementList(requirements, selectedId, handlers) {
       actions.className = "wb-col-actions";
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
+      const active = requirement.flow_active === true;
+      const retry = requirement.status === "stopped_failed" || (!active && requirement.status !== "pending");
       bar.append(
         iconButton({
           icon: "play",
-          label: `实施需求 ${requirement.title || requirement.id}`,
+          label: `${retry ? "重新启动流程" : "实施需求"} ${requirement.title || requirement.id}`,
           title: requirement.blocked
             ? "被前置需求阻塞，暂无实施"
-            : requirement.status !== "pending"
-              ? `当前状态：${requirementStatusLabel(requirement.status)}`
-              : "实施需求",
-          disabled: requirement.status !== "pending" || requirement.blocked === true,
+            : active
+              ? "流程正在运行"
+              : retry
+                ? requirement.status === "stopped_failed"
+                  ? "流程失败，重新启动"
+                  : "继续/重新启动流程"
+                : "实施需求",
+          disabled:
+            requirement.blocked === true ||
+            active ||
+            requirement.status === "completed",
           onClick: () => handlers.onImplement(requirement),
         }),
         iconButton({
@@ -187,6 +203,12 @@ export function renderRequirementDetail(requirement, handlers) {
   byId("wb-requirement-detail-meta").textContent = requirement.effort
     ? `effort：${requirement.effort}`
     : "尚未实施，暂无 deck effort";
+  const flowError = byId("wb-requirement-detail-flow-error");
+  if (flowError) {
+    const message = requirement.flow_error?.message || "";
+    flowError.hidden = !message;
+    flowError.textContent = message ? `流程失败：${message}` : "";
+  }
   const tickets = Array.isArray(requirement.related_tickets) ? requirement.related_tickets : [];
   byId("wb-requirement-detail-tickets-empty").hidden = tickets.length > 0;
   byId("wb-requirement-detail-tickets").replaceChildren(

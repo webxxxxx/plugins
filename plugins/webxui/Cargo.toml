@@ -1,6 +1,6 @@
 [package]
 name = "webxui"
-version = "0.3.144"
+version = "0.3.149"
 edition = "2021"
 publish = false
 

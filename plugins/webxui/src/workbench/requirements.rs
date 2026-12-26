@@ -412,6 +412,72 @@ struct Derived {
     rows: BTreeMap<String, Value>,
     snapshot: Value,
     statuses: BTreeMap<String, (String, bool, Vec<String>)>,
+    active: BTreeSet<String>,
+    flow_errors: BTreeMap<String, Value>,
+}
+
+fn run_error_message(run: &Value) -> String {
+    match run.get("error") {
+        Some(Value::String(message)) => message.clone(),
+        Some(Value::Object(error)) => error
+            .get("detail")
+            .and_then(Value::as_str)
+            .or_else(|| error.get("message").and_then(Value::as_str))
+            .unwrap_or("流程执行失败")
+            .to_string(),
+        _ => "流程执行失败".to_string(),
+    }
+}
+
+/// 每个需求最近一条 flow run（不论状态），用于把 flow 失败原因同步到需求。 
+fn latest_runs_for_project(host: &dyn FlowHost, project_id: &str) -> BTreeMap<String, Value> {
+    let mut latest: BTreeMap<String, (String, Value)> = BTreeMap::new();
+    let Ok(listed) = host.list_runs(json!({
+        "flow": "webxui.workbench.pipeline",
+        "limit": 1000,
+    })) else {
+        return BTreeMap::new();
+    };
+    let runs = listed
+        .as_array()
+        .cloned()
+        .or_else(|| listed.get("runs").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+    for run in runs {
+        let Some(run_id) = run
+            .get("run_id")
+            .or_else(|| run.get("id"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let Ok(full) = host.get_run(json!({ "id": run_id })) else {
+            continue;
+        };
+        let input = full.get("input").cloned().unwrap_or(Value::Null);
+        if input.get("project_id").and_then(Value::as_str) != Some(project_id) {
+            continue;
+        }
+        let Some(requirement_id) = input.get("requirement_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let started_at = full
+            .get("started_at")
+            .or_else(|| run.get("started_at"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let replace = latest
+            .get(requirement_id)
+            .is_none_or(|(previous, _)| started_at >= *previous);
+        if replace {
+            latest.insert(requirement_id.to_string(), (started_at, full));
+        }
+    }
+    latest
+        .into_iter()
+        .map(|(id, (_, run))| (id, run))
+        .collect()
 }
 
 fn derive(
@@ -446,6 +512,7 @@ fn derive(
         }
     }
     let mut statuses = BTreeMap::new();
+    let mut active = BTreeSet::new();
     for (id, row) in &by_id {
         let blocked_by: Vec<String> = row
             .get("blocked_by")
@@ -472,6 +539,9 @@ fn derive(
         } else {
             None
         };
+        if stage.is_some() {
+            active.insert(id.clone());
+        }
         let status = if completed.contains(id) {
             "completed".to_string()
         } else if is_blocked {
@@ -518,10 +588,48 @@ fn derive(
         };
         statuses.insert(id.clone(), (status, is_blocked, unmet));
     }
+    // flow 运行失败时，不能只依赖前端派生状态：把最近一次 run 的失败原因挂到需求上，
+    // 并把没有活跃 run 的需求标成 stopped_failed，让 UI 能显示错误并允许重试。
+    let latest_runs = latest_runs_for_project(host, &project.id);
+    let mut flow_errors = BTreeMap::new();
+    for (id, row) in &by_id {
+        if row
+            .get("effort")
+            .and_then(Value::as_str)
+            .is_none_or(|value| value.trim().is_empty())
+        {
+            continue;
+        }
+        let Some(run) = latest_runs.get(id) else {
+            continue;
+        };
+        if active.contains(id) {
+            continue;
+        }
+        if run.get("status").and_then(Value::as_str) != Some("failed") {
+            continue;
+        }
+        if let Some((status, _, _)) = statuses.get_mut(id) {
+            if status != "completed" {
+                *status = "stopped_failed".to_string();
+            }
+        }
+        flow_errors.insert(
+            id.clone(),
+            json!({
+                "run_id": run.get("run_id").or_else(|| run.get("id")).cloned().unwrap_or(Value::Null),
+                "message": run_error_message(run),
+                "started_at": run.get("started_at").cloned().unwrap_or(Value::Null),
+                "finished_at": run.get("finished_at").cloned().unwrap_or(Value::Null),
+            }),
+        );
+    }
     Ok(Derived {
         rows: by_id,
         snapshot,
         statuses,
+        active,
+        flow_errors,
     })
 }
 
@@ -551,6 +659,8 @@ fn requirement_view(derived: &Derived, project: &Project, row: &Value) -> Value 
         "created_at_ms": row.get("created_at_ms").cloned().unwrap_or(Value::Null),
         "updated_at_ms": row.get("updated_at_ms").cloned().unwrap_or(Value::Null),
         "related_tickets": related,
+        "flow_active": derived.active.contains(id),
+        "flow_error": derived.flow_errors.get(id).cloned().unwrap_or(Value::Null),
         "revision": current_revision(&project.workspace),
     })
 }
@@ -879,15 +989,21 @@ pub fn implement(
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
     let id = require_string(object, "requirement_id")?.to_string();
+    // 先确保宿主 flow 与随包定义一致；失败时立即报错，不创建空 agent 会话。
+    if let Some(dir) = workbench.flows_dir() {
+        super::flows::sync_directory(host, &dir)
+            .map_err(|error| format!("工作台 flow 同步失败，未启动流程：{error}"))?;
+    }
     let store = load_store(&project)?;
     let row = find_row(&rows(&store), &id)
         .cloned()
         .ok_or_else(|| format!("需求不存在：{id}"))?;
-    if let Some(existing) = row.get("effort").and_then(Value::as_str) {
-        if !existing.trim().is_empty() {
-            return Err(format!("需求 {id} 已创建 deck effort（{existing}），不能重复实施"));
-        }
-    }
+    let existing_effort = row
+        .get("effort")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
     let derived = derive(workbench, host, &project)?;
     let (status, _, unmet) = derived
         .statuses
@@ -897,7 +1013,10 @@ pub fn implement(
     if !unmet.is_empty() {
         return Err(format!("需求 {id} 被其他需求阻塞：{}", unmet.join("、")));
     }
-    if active_status(&status) {
+    if status == "completed" {
+        return Err(format!("需求 {id} 已完成，不能重新实施"));
+    }
+    if active_stage_for(host, &project.id, &id).is_some() {
         return Err(format!("需求 {id} 已有活跃流程（{status}）"));
     }
     for (other_id, (other_status, _, _)) in &derived.statuses {
@@ -907,30 +1026,57 @@ pub fn implement(
             ));
         }
     }
-    let effort = effort_slug(&project, &id);
+    let effort = existing_effort.clone().unwrap_or_else(|| effort_slug(&project, &id));
     let title = row
         .get("title")
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
         .unwrap_or("需求");
-    for kind in ["map", "spec"] {
-        workbench.tracker.issue_create(json!({
-            "workspace": project.workspace.to_string_lossy(),
-            "effort": effort,
-            "kind": kind,
-            "title": title,
-            "body": Value::Null,
-        }))?;
+    if existing_effort.is_none() {
+        for kind in ["map", "spec"] {
+            workbench.tracker.issue_create(json!({
+                "workspace": project.workspace.to_string_lossy(),
+                "effort": effort,
+                "kind": kind,
+                "title": title,
+                "body": Value::Null,
+            }))?;
+        }
+        assign_effort(paths, &project, &id)?;
     }
-    assign_effort(paths, &project, &id)?;
+    // 失败重试按当前 deck 事实选择起点：还没 spec 从需求阶段重来，没票从规格复核，
+    // 有票则重新开发；原型/G2 阶段可继续原型。
+    let start_stage = if existing_effort.is_none() {
+        "requirement"
+    } else if matches!(status.as_str(), "prototype" | "g2") {
+        "prototype"
+    } else if matches!(status.as_str(), "requirement_breaking" | "g1") {
+        "requirement"
+    } else {
+        let snapshot = tracker::snapshot(workbench, &project)?;
+        match effort_of(&snapshot, &effort) {
+            Some(effort_row) if spec_doc_for_snapshot(effort_row) => {
+                if effort_row
+                    .get("issues")
+                    .and_then(Value::as_array)
+                    .is_some_and(|issues| issues.is_empty())
+                {
+                    "spec"
+                } else {
+                    "development"
+                }
+            }
+            _ => "requirement",
+        }
+    };
     let started = host.start_run(json!({
         "flow": "webxui.workbench.pipeline",
         "input": {
             "project_id": project.id,
             "requirement_id": id,
             "effort": effort,
-            "start_stage": "requirement",
-            "reason": "requirement_implement",
+            "start_stage": start_stage,
+            "reason": if existing_effort.is_some() { "requirement_retry" } else { "requirement_implement" },
         },
     }))?;
     let requirement = view_for(workbench, host, &project, &id)?;
@@ -940,7 +1086,16 @@ pub fn implement(
         "effort": effort,
         "run": started,
         "started": true,
+        "retry": existing_effort.is_some(),
+        "start_stage": start_stage,
     }))
+}
+
+fn spec_doc_for_snapshot(effort_row: &Value) -> bool {
+    let exists = effort_row
+        .get("spec")
+        .is_some_and(|value| !value.is_null() && value != &Value::Bool(false));
+    exists
 }
 
 /// 需求详情的 deck 地图详情：打开该需求 effort 的 map/spec/issues 只读视图。

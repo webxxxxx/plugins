@@ -1063,6 +1063,68 @@ fn requirement_implement_scopes_effort_and_completion_check_actions() {
 }
 
 #[test]
+fn failed_flow_error_surfaces_and_implement_retries_from_spec() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    tracker.set_snapshot(json!({"efforts": []}));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "失败后重试"}),
+    );
+    let req_id = created["requirement"]["id"].as_str().expect("req id").to_string();
+    let implemented = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_implement",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    let effort = implemented["effort"].as_str().expect("effort").to_string();
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-fail",
+        "status": "failed",
+        "started_at": "2026-01-01T00:00:00Z",
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-fail".to_string(),
+        json!({
+            "run_id": "run-fail",
+            "status": "failed",
+            "started_at": "2026-01-01T00:00:00Z",
+            "finished_at": "2026-01-01T00:00:01Z",
+            "input": {
+                "project_id": "p1",
+                "requirement_id": req_id,
+                "effort": effort,
+                "start_stage": "requirement"
+            },
+            "error": {"class": "implementation_error", "detail": "提示词渲染失败"}
+        }),
+    );
+    let listed = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    let row = &listed["requirements"][0];
+    assert_eq!(row["status"], json!("stopped_failed"));
+    assert_eq!(row["flow_error"]["message"], json!("提示词渲染失败"));
+    assert_eq!(row["flow_active"], json!(false));
+    let retried = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_implement",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    assert_eq!(retried["retry"], json!(true));
+    assert_eq!(retried["start_stage"], json!("spec"));
+    let start = host.starts.lock().unwrap().last().cloned().expect("retry run");
+    assert_eq!(start["input"]["start_stage"], json!("spec"));
+    assert_eq!(start["input"]["effort"], json!(effort));
+    assert_eq!(start["input"]["requirement_id"], json!(req_id));
+}
+
+#[test]
 fn prototype_pages_crud_status_follows_g2_confirmation_snapshot() {
     let paths = paths();
     let tracker = Arc::new(FakeTracker::default());
@@ -2781,7 +2843,7 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         .find(|node| node["id"] == json!("gate3_rule"))
         .expect("gate3 rule");
     assert_eq!(gate3["out"]["source"], json!("rule"));
-    for id in ["proto_open", "dev_run", "req_watch"] {
+    for id in ["proto_open", "dev_run", "req_watch", "spec_open"] {
         let node = nodes
             .iter()
             .find(|node| node["id"] == json!(id))
@@ -2833,11 +2895,49 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     assert!(edges.iter().any(|edge| edge["from"] == json!("spec_check") && edge["to"] == json!("dev_run")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("spec_watch") && edge["to"] == json!("spec_done_wait")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("dev_run") && edge["to"] == json!("dev_wait")));
-    assert!(edges.iter().any(|edge| edge["from"] == json!("dev_check") && edge["to"] == json!("complete_open")));
-    assert!(edges.iter().any(|edge| edge["from"] == json!("complete_check") && edge["to"] == json!("gate3_rule") && edge.get("when").is_some()));
-    assert!(edges.iter().any(|edge| edge["from"] == json!("complete_check") && edge["to"] == json!("dev_run") && edge.get("when").is_some()));
-    assert!(!edges.iter().any(|edge| edge["from"] == json!("dev_check") && edge["to"] == json!("gate3_rule")));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("dev_check") && edge["to"] == json!("gate3_rule")));
     assert!(!edges.iter().any(|edge| edge["from"] == json!("dev_chat") || edge["to"] == json!("dev_chat")));
+    // 宿主校验禁止图内环：不得再出现 complete_check -> dev_run 这类回边。
+    let mut graph: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    for edge in edges {
+        graph
+            .entry(edge["from"].as_str().unwrap_or("").to_string())
+            .or_default()
+            .push(edge["to"].as_str().unwrap_or("").to_string());
+    }
+    fn has_cycle(
+        node: &str,
+        graph: &std::collections::BTreeMap<String, Vec<String>>,
+        visiting: &mut std::collections::BTreeSet<String>,
+        done: &mut std::collections::BTreeSet<String>,
+    ) -> bool {
+        if done.contains(node) {
+            return false;
+        }
+        if !visiting.insert(node.to_string()) {
+            return true;
+        }
+        for next in graph.get(node).into_iter().flatten() {
+            if has_cycle(next, graph, visiting, done) {
+                return true;
+            }
+        }
+        visiting.remove(node);
+        done.insert(node.to_string());
+        false
+    }
+    let mut visiting = std::collections::BTreeSet::new();
+    let mut done = std::collections::BTreeSet::new();
+    for node in nodes {
+        if has_cycle(
+            node["id"].as_str().unwrap_or(""),
+            &graph,
+            &mut visiting,
+            &mut done,
+        ) {
+            panic!("pipeline flow must be acyclic for host validation");
+        }
+    }
 
     let host = FakeHost::default();
     let registered = flows::register(
