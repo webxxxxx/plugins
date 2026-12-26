@@ -139,3 +139,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   `dev_check` 正确失败（票据未全 done），flow 停在 dev_check；随后已清理 run/项目/工作区。
 - 说明 agent 已能按 dev prompt 使用 `wb_tickets_*` 循环并提交工作区改动；但 dev 回合未完成全部票据，
   全链路（dev_check 通过 → gate3_rule → gate4 → publish）仍需重试/调优。
+
+## 15. 真实本地安装验证（2026-12-26）
+
+- 用 unified `webxui.publish` 发布带 flow 的小应用 `e2e-install-app@0.1.0`（签名 dev valid/trusted），
+  用宿主 `plugin install <spk> --strategy replace` 安装成功（`plugin list` 出现 0.1.0），
+  再 `plugin uninstall e2e-install-app --purge --force` 清理成功；测试 flow/项目/catalog 包与索引
+  均已移除。产物安装/卸载闭环验证通过；**回滚重装**仍需 workspace `releases/` 元数据与上一版本包
+  测试（真实 store 签名与本地安装本身已通过）。

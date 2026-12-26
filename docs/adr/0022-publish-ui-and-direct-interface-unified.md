@@ -69,3 +69,10 @@ S3 的 `publish_workspace` 已在服务端装配工作区发布，但旧 WebXUI 
   走 store；UI 不再上传本机 spk 作为兜底）仍需后续接线。
 - 工作区/工作台发布 UI 的按钮与状态尚未接到统一接口；本轮统一的是旧项目发布对话框与
   服务端直接接口的装配入口。
+
+## 追加：真实本地安装验证
+
+- `e2e-install-app@0.1.0` 经 canonical `publish` 产出的签名 valid/trusted SPK 可用宿主
+  `plugin install --strategy replace` 安装（列表出现，状态 stopped），并可用
+  `plugin uninstall --purge --force` 清理；测试 flow/项目/catalog 包/索引已清理。
+- 仍待：上一版本重装/回滚（需要 workspace releases 元数据与两个版本）与真实 store 远程签名发布。
