@@ -28,7 +28,7 @@ import { syncSystemTheme } from "./workbench-theme.mjs";
 import { renderDecisions, renderProjects } from "./workbench-view.mjs";
 import { iconButton } from "./workbench-icons.mjs";
 import { closeModal, openModal } from "./workbench-dialogs.mjs";
-import { renderAttachmentList } from "./workbench-attachments.mjs";
+import { isImageAttachment, renderAttachmentList } from "./workbench-attachments.mjs";
 import {
   renderReleaseDetail,
   renderReleaseDetailEmpty,
@@ -484,13 +484,18 @@ async function viewAttachment(attachment) {
   state.attachmentPreviewUrl = url;
   const image = $("wb-attachment-preview-image");
   const mime = attachment.mime || blob.type || "";
-  image.hidden = !String(mime).startsWith("image/");
+  const isImage = isImageAttachment(attachment) || String(mime).startsWith("image/");
+  image.hidden = !isImage;
   if (!image.hidden) image.src = url;
-  const download = $("wb-attachment-preview-download");
-  download.href = url;
-  download.download = attachment.name || "attachment";
-  download.textContent = `下载 ${attachment.name || "附件"}`;
-  $("wb-attachment-preview-title").textContent = attachment.name || "附件";
+  const file = $("wb-attachment-preview-file");
+  file.hidden = isImage;
+  if (!isImage) {
+    const download = $("wb-attachment-preview-download");
+    download.href = url;
+    download.download = attachment.name || "attachment";
+    download.textContent = "下载附件";
+    $("wb-attachment-preview-title").textContent = attachment.name || "附件";
+  }
   $("wb-attachment-preview").hidden = false;
 }
 
@@ -1017,6 +1022,9 @@ $("wb-requirement-attachment-files").addEventListener("change", (event) => {
   });
 });
 $("wb-attachment-preview-close").addEventListener("click", closeAttachmentPreview);
+$("wb-attachment-preview").addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) closeAttachmentPreview();
+});
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("wb-attachment-preview")?.hidden) closeAttachmentPreview();
 });

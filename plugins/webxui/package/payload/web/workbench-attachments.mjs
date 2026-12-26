@@ -29,11 +29,7 @@ export function renderAttachmentList(container, attachments, { onOpen, blobIdFor
         img.alt = name;
         img.loading = "lazy";
         frame.append(img);
-        const caption = document.createElement("span");
-        caption.className = "wb-attachment-caption";
-        caption.textContent = name;
-        caption.title = name;
-        open.append(frame, caption);
+        open.append(frame);
         open.addEventListener("click", () => onOpen(attachment));
         item.append(open);
         void blobIdFor(attachment)
