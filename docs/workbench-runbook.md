@@ -279,4 +279,5 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - G2 之后新增流程节点：`spec_open → spec_prompt → spec_chat → spec_watch → spec_done_wait(spec.reviewed) → spec_check → dev_run`。新增 `spec-review` prompt：读取 requirement + prototype，先修复 deck spec，再加载 to-tickets 建/调整 spec-ticket；`wb_stage_check stage=spec` 要求 spec + 至少一张未完成实施票；`spec_open` 使用 stage `spec`，会话标题“规格复核 · 需求摘要”，旧 spec 会话自动归档。start_stage 支持 `spec` 直接起这条复核路径。
 - 原型提交接线：新增 `wb_prototype_submit` 能力，把 prototype 工件写入 `webxui/current.json`（带 base_revision CAS），从原型 execution 的 idempotency_key 解析 run_id 并发 `prototype.submitted` 信号；工作台原型 tab 增加“提交原型”按钮。这样不再需要手工拼 flow notify，G2 才能在提交后出现。
 - 验证：webxui 0.3.107 部署；workbench 37 测试通过；flow fixture 断言 gate2→spec_open→spec_check→dev_run，且 gate2 不再直连 dev_run；新增 prototype/submit 测试验证 current.json 写入与 prototype.submitted 信号；需求 prompt 断言不再要求 spec-ticket。
-- webxui 0.3.108：原型 tab 展示 prototype 工件的实际页面列表；发布 tab 继续展示 releases 列表。真正的 WebXUI 可视化编辑器绑定工作区（草稿桥接）仍是后续项，当前原型确认以“提交原型”按钮提交工件并推进 G2 为准。
+- webxui 0.3.108：原型 tab 展示 prototype 工件的实际页面列表；发布 tab 继续展示 releases 列表。
+- webxui 0.3.109：原型 tab 增加原型内容 JSON 编辑框，`wb_prototype_submit` 支持可选 `content`（编辑后的 WebXUI 项目文件覆盖 prototype 工件内容）；提交后写入 current.json 并发 prototype.submitted。当前原型的编辑/提交面是 workbench 原型 tab；可视化 WebXUI 编辑器绑定工作区草稿（ADR-0016 iframe/postMessage 接线）仍作为后续增强，不影响原型→G2→spec 复核→to-tickets→开发的流程连通性。

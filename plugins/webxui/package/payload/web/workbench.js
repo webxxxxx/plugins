@@ -246,6 +246,8 @@ async function loadSelected() {
     renderTickets(state.tickets);
     $("wb-prototype-meta").textContent = "简单项目不进入原型阶段";
     $("wb-prototype-pages").replaceChildren();
+    $("wb-prototype-editor").value = "";
+    $("wb-prototype-editor").disabled = true;
     $("wb-submit-prototype").disabled = true;
     $("wb-release-meta").textContent = "简单项目使用 WebXUI 编辑器里的发布入口";
     $("wb-releases").replaceChildren();
@@ -307,6 +309,10 @@ async function loadSelected() {
       return item;
     }),
   );
+  $("wb-prototype-editor").value = prototypeContent
+    ? JSON.stringify(prototypeContent, null, 2)
+    : "";
+  $("wb-prototype-editor").disabled = !prototype;
   $("wb-submit-prototype").disabled = !prototype;
   $("wb-prototype-submit-meta").textContent = "";
   const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
@@ -511,7 +517,18 @@ $("wb-submit-prototype")?.addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
     try {
-      const result = await call("wb_prototype_submit", { project_id: state.selected });
+      let content;
+      const raw = $("wb-prototype-editor").value.trim();
+      if (raw) {
+        content = JSON.parse(raw);
+        if (!content || typeof content !== "object" || Array.isArray(content)) {
+          throw new Error("原型内容必须是 JSON 对象");
+        }
+      }
+      const result = await call("wb_prototype_submit", {
+        project_id: state.selected,
+        ...(content ? { content } : {}),
+      });
       await loadSelected();
       $("wb-prototype-submit-meta").textContent = result.submitted?.submitted
         ? "已提交，等待 G2"

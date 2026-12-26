@@ -432,7 +432,10 @@ pub fn submit_prototype(
         paths,
         &json!({ "project_id": project.id, "kind": "prototype" }),
     )?;
-    let content = fetched["artifact"]["content"].clone();
+    let content = match object.get("content").filter(|value| value.is_object()) {
+        Some(content) => content.clone(),
+        None => fetched["artifact"]["content"].clone(),
+    };
     let execution = super::agent::list_executions(paths)
         .into_iter()
         .filter(|row| {
