@@ -808,7 +808,10 @@ async function submitPrototype() {
 
 function renderPrototypePageList() {
   const submit = $("wb-prototype-submit");
-  if (submit) submit.hidden = (state.prototypePages?.length ?? 0) === 0;
+  if (submit) {
+    const pages = state.prototypePages || [];
+    submit.hidden = !pages.some((page) => page.confirmed === true);
+  }
   renderPrototypePages(state.prototypePages, {
     onOpenEditor: openPrototypeInWebxuiEditor,
     onSubmit(page) {
