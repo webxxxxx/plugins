@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.113",
+  "version": "0.3.114",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -3419,6 +3419,26 @@
         "required": [
           "project_id",
           "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_release_prepare",
+      "effect": "read",
+      "desc": "发布弹框准备数据：工作区、平台、未完成/已完成票据列表",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
         ]
       }
     }

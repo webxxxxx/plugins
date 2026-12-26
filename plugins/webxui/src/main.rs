@@ -183,6 +183,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_dev_ticket_fail",
     "wb_stage_check",
     "wb_releases_list",
+    "wb_release_prepare",
     "wb_release_rollback_plan",
     "wb_diagnostics",
 ];
@@ -1823,6 +1824,12 @@ impl Webui {
             "result": value.get("result"),
         });
         let release_path = workspace_publish::write_release_metadata(&root, &metadata)?;
+        let completed_tickets = workbench::attach_completed_tickets(
+            &self.workbench,
+            &root,
+            &release_path,
+        )
+        .unwrap_or(Value::Null);
         let mut output = value;
         if let Some(object) = output.as_object_mut() {
             object.insert("workspace".to_string(), json!(root.to_string_lossy()));
@@ -1830,6 +1837,7 @@ impl Webui {
                 "releasePath".to_string(),
                 json!(release_path.to_string_lossy()),
             );
+            object.insert("completedTickets".to_string(), completed_tickets);
         }
         Ok(output)
     }

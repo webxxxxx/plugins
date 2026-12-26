@@ -214,10 +214,51 @@
             </section>
 
             <section class="wb-panel" aria-labelledby="wb-releases-title" data-wb-panel="release" hidden>
-              <h3 id="wb-releases-title">发布</h3>
+              <div class="wb-row">
+                <h3 id="wb-releases-title">发布</h3>
+                <button class="wb-btn primary" id="wb-release-open" type="button">手动发布</button>
+              </div>
               <p class="wb-meta" id="wb-release-meta"></p>
               <ul class="wb-list" id="wb-releases" aria-live="polite"></ul>
               <p class="wb-empty" id="wb-releases-empty">还没有发布记录。</p>
+              <div class="wb-req-editor" id="wb-release-modal" hidden>
+                <h4>手动发布</h4>
+                <p class="wb-meta">打包当前工作区快照；不会等待未完成票据，也不做按票隔离。</p>
+                <label for="wb-release-platform">平台</label>
+                <select id="wb-release-platform"></select>
+                <label for="wb-release-mode">发布模式</label>
+                <select id="wb-release-mode">
+                  <option value="thin">thin</option>
+                  <option value="fat">fat</option>
+                </select>
+                <label for="wb-release-target-kind">发布目标</label>
+                <select id="wb-release-target-kind">
+                  <option value="local">本地目录 / store 配置</option>
+                  <option value="github">GitHub</option>
+                  <option value="gitee">Gitee</option>
+                </select>
+                <div id="wb-release-target-local">
+                  <label for="wb-release-target-path">本地发布目录（可选，留空用 store 配置）</label>
+                  <input id="wb-release-target-path" type="text" maxlength="400" placeholder="例如 D:\catalogs\local" />
+                </div>
+                <div id="wb-release-target-remote" hidden>
+                  <label for="wb-release-target-repo">目标仓库 owner/repo（可选）</label>
+                  <input id="wb-release-target-repo" type="text" maxlength="200" placeholder="webxxxxx/plugins" />
+                  <label for="wb-release-target-branch">分支</label>
+                  <input id="wb-release-target-branch" type="text" maxlength="128" value="main" />
+                  <label class="wb-check"><input id="wb-release-target-official" type="checkbox" checked /> 官方仓库直接提交（取消勾选则 fork + PR）</label>
+                </div>
+                <div id="wb-release-open-wrap" hidden>
+                  <h4>未完成票据</h4>
+                  <p class="wb-meta" id="wb-release-open-meta"></p>
+                  <ul class="wb-list" id="wb-release-open-tickets"></ul>
+                </div>
+                <div class="wb-row">
+                  <button class="wb-btn primary" id="wb-release-run" type="button">确认发布</button>
+                  <button class="wb-btn" id="wb-release-cancel" type="button">取消</button>
+                  <span class="wb-meta" id="wb-release-status"></span>
+                </div>
+              </div>
             </section>
           </div>
         </div>

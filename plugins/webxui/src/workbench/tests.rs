@@ -1242,6 +1242,44 @@ fn work_items_create_aggregate_and_manual_implement() {
 }
 
 #[test]
+fn release_prepare_lists_open_completed_and_attach_records_completed_tickets() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    tracker.set_snapshot(deck_snapshot(
+        "demo-app",
+        Some("规格"),
+        &[
+            (1, "已完成票", "done", &[], None),
+            (2, "未完成票", "todo", &[], None),
+        ],
+    ));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let prepared = call_ok(
+        &wb,
+        &host,
+        "wb_release_prepare",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(prepared["open_count"], json!(1));
+    assert_eq!(prepared["completed_count"], json!(1));
+    assert_eq!(prepared["open_tickets"][0]["title"], json!("未完成票"));
+    assert!(prepared["platforms"].as_array().unwrap().contains(&json!("x86_64-pc-windows-msvc")));
+
+    let releases = workspace.join("releases");
+    fs::create_dir_all(&releases).unwrap();
+    let release_path = releases.join("1.0.0.json");
+    fs::write(&release_path, r#"{"version":"1.0.0","publishedAtMs":1}"#).unwrap();
+    let attached =
+        super::release::attach_completed_tickets(&wb, &workspace, &release_path).expect("attach");
+    assert_eq!(attached.as_array().unwrap().len(), 1);
+    let saved: Value = serde_json::from_slice(&fs::read(&release_path).unwrap()).unwrap();
+    assert_eq!(saved["completedTickets"][0]["title"], json!("已完成票"));
+    assert_eq!(saved["openTicketCount"], json!(1));
+}
+
+#[test]
 fn simple_projects_can_upgrade_once_to_complex() {
     let paths = paths();
     let wb = workbench(&paths);

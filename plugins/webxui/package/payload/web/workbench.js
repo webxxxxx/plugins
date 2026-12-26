@@ -61,6 +61,7 @@ const state = {
   requirementEditingId: null,
   prototypePages: [],
   prototypeEditingName: null,
+  releasePrepare: null,
 };
 
 async function call(name, args = {}) {
@@ -190,6 +191,78 @@ function renderWorkItemList() {
   });
 }
 
+function releaseTarget() {
+  const kind = $("wb-release-target-kind").value;
+  const target = { kind };
+  if (kind === "local") {
+    const path = $("wb-release-target-path").value.trim();
+    if (path) target.path = path;
+    return target;
+  }
+  const repo = $("wb-release-target-repo").value.trim();
+  const branch = $("wb-release-target-branch").value.trim();
+  if (repo) target.repo = repo;
+  if (branch) target.branch = branch;
+  target.official = $("wb-release-target-official").checked;
+  return target;
+}
+
+function syncReleaseTargetFields() {
+  const kind = $("wb-release-target-kind").value;
+  $("wb-release-target-local").hidden = kind !== "local";
+  $("wb-release-target-remote").hidden = kind === "local";
+}
+
+function renderReleasePrepare(prepare) {
+  state.releasePrepare = prepare;
+  const select = $("wb-release-platform");
+  select.replaceChildren(
+    ...(prepare.platforms || [prepare.default_platform]).map((platform) => {
+      const option = document.createElement("option");
+      option.value = platform;
+      option.textContent = platform;
+      return option;
+    }),
+  );
+  select.value = prepare.default_platform;
+  $("wb-release-mode").value = "thin";
+  $("wb-release-target-kind").value = "local";
+  $("wb-release-target-path").value = "";
+  $("wb-release-target-repo").value = "";
+  $("wb-release-target-branch").value = "main";
+  $("wb-release-target-official").checked = true;
+  syncReleaseTargetFields();
+  const open = prepare.open_tickets || [];
+  $("wb-release-open-wrap").hidden = open.length === 0;
+  $("wb-release-open-meta").textContent = open.length
+    ? `发布仍会继续，但以下 ${open.length} 项未完成；发布记录会保存当时已完成 ${prepare.completed_count || 0} 项。`
+    : `当前没有未完成票据；发布记录会保存已完成 ${prepare.completed_count || 0} 项。`;
+  $("wb-release-open-tickets").replaceChildren(
+    ...open.map((ticket) => {
+      const item = document.createElement("li");
+      item.textContent = `#${ticket.id} [${ticket.kind === "bug" ? "缺陷" : "实施票"}] ${ticket.title || ""}`;
+      return item;
+    }),
+  );
+  $("wb-release-status").textContent = "";
+  $("wb-release-modal").hidden = false;
+}
+
+async function waitForWorkbenchTask(taskId, onRunning) {
+  const deadline = Date.now() + 30 * 60 * 1000;
+  for (;;) {
+    if (Date.now() > deadline) throw new Error("发布任务超过 30 分钟仍未完成");
+    const got = await call("wb_tasks_get", { id: taskId });
+    const task = got.task || {};
+    if (task.state === "completed") return task.result || {};
+    if (task.state === "failed") throw new Error(task.error || "发布失败");
+    if (task.state === "interrupted") throw new Error("发布任务被插件重启中断，请重试");
+    if (task.state === "cancelled") throw new Error("发布任务已取消");
+    if (task.state === "running") onRunning();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
 function renderPrototypePageList() {
   renderPrototypePages(state.prototypePages, {
     onEdit(page) {
@@ -310,6 +383,8 @@ async function loadSelected() {
     $("wb-release-meta").textContent = "简单项目使用 WebXUI 编辑器里的发布入口";
     $("wb-releases").replaceChildren();
     $("wb-releases-empty").hidden = false;
+    $("wb-release-open").disabled = true;
+    $("wb-release-modal").hidden = true;
     state.requirements = [];
     state.selectedRequirementId = null;
     state.requirementEditingId = null;
@@ -372,6 +447,8 @@ async function loadSelected() {
   $("wb-release-meta").textContent = releaseRows.length
     ? `已发布 ${releaseRows.length} 个版本`
     : "还没有发布记录";
+  $("wb-release-open").disabled = false;
+  $("wb-release-modal").hidden = true;
   $("wb-releases-empty").hidden = releaseRows.length > 0;
   $("wb-releases").replaceChildren(
     ...releaseRows
@@ -379,7 +456,10 @@ async function loadSelected() {
       .reverse()
       .map((row) => {
         const item = document.createElement("li");
-        item.textContent = `${row.version || "?"} · ${row.publishedAtMs ? new Date(row.publishedAtMs).toLocaleString() : ""}`;
+        const completed = Array.isArray(row.completedTickets) ? row.completedTickets.length : null;
+        item.textContent = `${row.version || "?"} · ${row.publishedAtMs ? new Date(row.publishedAtMs).toLocaleString() : ""}${
+          completed === null ? "" : ` · 已完成票 ${completed}`
+        }`;
         return item;
       }),
   );
@@ -538,6 +618,49 @@ $("wb-requirement-deck").addEventListener("click", () =>
   }),
 );
 $("wb-deck-detail-close").addEventListener("click", hideRequirementDeckDetail);
+$("wb-release-open").addEventListener("click", () =>
+  run(async () => {
+    if (!state.selected) return;
+    const prepare = await call("wb_release_prepare", { project_id: state.selected });
+    renderReleasePrepare(prepare);
+  }),
+);
+$("wb-release-cancel").addEventListener("click", () => {
+  $("wb-release-modal").hidden = true;
+  state.releasePrepare = null;
+});
+$("wb-release-target-kind").addEventListener("change", syncReleaseTargetFields);
+$("wb-release-run").addEventListener("click", () =>
+  run(async () => {
+    if (!state.selected || !state.releasePrepare) return;
+    const status = $("wb-release-status");
+    const button = $("wb-release-run");
+    button.disabled = true;
+    try {
+      status.textContent = "正在提交发布任务…";
+      const target = releaseTarget();
+      const accepted = await call("publish_workspace", {
+        workspace: state.releasePrepare.workspace,
+        platform: $("wb-release-platform").value,
+        mode: $("wb-release-mode").value,
+        target,
+      });
+      if (!accepted?.task_id) throw new Error("发布任务没有返回 task_id");
+      status.textContent = "正在构建并发布当前工作区快照…";
+      await waitForWorkbenchTask(accepted.task_id, () => {
+        status.textContent = "正在构建并发布当前工作区快照…";
+      });
+      $("wb-release-modal").hidden = true;
+      state.releasePrepare = null;
+      await loadSelected();
+      if ($("wb-release-meta")) $("wb-release-meta").textContent = "手动发布完成";
+    } catch (error) {
+      status.textContent = errorMessage(error);
+    } finally {
+      button.disabled = false;
+    }
+  }),
+);
 $("wb-work-item-filter").addEventListener("change", renderWorkItemList);
 $("wb-work-item-new").addEventListener("click", () =>
   run(async () => {

@@ -24,6 +24,7 @@ mod tracker;
 
 pub use agent::recover_watches;
 pub use flows::{FlowHost, sync_directory};
+pub use release::attach_completed_tickets;
 pub(crate) use tasks::task_to_json;
 pub use tasks::Workbench;
 
@@ -112,6 +113,7 @@ pub fn call(
         "wb_dev_ticket_fail" => dev::ticket_fail(workbench, arguments),
         "wb_stage_check" => dev::stage_check(workbench, arguments),
         "wb_releases_list" => release::list(paths, arguments),
+        "wb_release_prepare" => release::prepare(workbench, arguments),
         "wb_release_rollback_plan" => release::rollback_plan(paths, arguments),
         "wb_diagnostics" => diagnostics::diagnostics(workbench, host, arguments),
         other => Err(format!("unknown workbench capability: {other}")),
@@ -483,6 +485,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_dev_ticket_fail",
     "wb_stage_check",
     "wb_releases_list",
+    "wb_release_prepare",
     "wb_release_rollback_plan",
     "wb_diagnostics",
 ];
