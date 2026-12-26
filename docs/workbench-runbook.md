@@ -120,3 +120,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   调用宿主 `svcd.flow_run_submit`，将答案映射为 `{ok:true|false}`；普通 Decision 不触发。
 - 真实宿主验证：解决 G1 Decision 后返回 `flow_submit.ok=true`，flow 无需手动 `flow submit` 即推进到
   proto_open/proto_chat/proto_watch/proto_gen_wait。
+
+## 12. 原型阶段模型长循环（dogfood-5，2026-12-26）
+
+- `dogfood-5` 在 proto_chat 进入模型长循环（3.2M tokens、189 Decisions）被中止并清理；已加严
+  req/proto prompt（必须写工件/票据、最多 2 页最小 snapshot、只写一次、不重试），并计划给 agent/turn
+  增加 token/工具调用预算与超时取消。dev 阶段真实执行仍未验证。

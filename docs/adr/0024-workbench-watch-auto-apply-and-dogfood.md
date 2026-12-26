@@ -69,3 +69,17 @@ Accepted（2026-12-26；真实宿主 complex 流水线需求阶段跑通，G1 De
   推进到 proto_open/proto_chat/proto_watch/proto_gen_wait。测试项目/run 已清理。
 - 限制：答案到表单映射目前只覆盖 `{ok:boolean}`（本流水线 gate 表单）；通用人工节点表单字段映射
   后续需要 on_pause/form 契约扩展。
+
+## 追加：dogfood-5 原型阶段模型循环与 prompt 加固
+
+- 真实 run `dogfood-5`：需求阶段完成后（artifact/tickets 由模型按 prompt 写入，但本 turn 未产生票据），
+  G1 解决自动推进到 proto_chat；原型阶段模型在写原型工件/编辑草稿时进入长循环
+  （单 turn 累计约 3.2M tokens、189 个 Decision），未在合理时间内结束；已 cancel run/agent session、
+  取消任务并清理项目/工作区。
+- 原因观察：模型反复生成/重写大型 WebXUI snapshot，工具调用走审批/Decision 路径后继续重试；缺少
+  agent turn token/工具调用预算护栏，长循环会阻塞后台会话与流程。
+- 加固：`req_chat` prompt 明确必须写 requirement/spec 工件并至少 3 张票据、完成后立即结束；
+  `proto_chat` prompt 限制最多 2 页/最小 snapshot、只写一次、禁止重试重写；`dev_chat` prompt 说明
+  `wb_dev_next_ticket/wb_dev_ticket_start/wb_dev_ticket_complete` 票据循环（dev 阶段真实执行未验证）。
+- 待办：给 agent/flow 增加 turn 级 token/工具调用上限与超时取消，避免真实模型长循环；
+  票据写入与工件写入需要更强的结果校验（flow 在 gate1 前校验 artifact/tickets 非空）。
