@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-27）。实施跟踪 #127；宿主事件发布/订阅能力跟踪 [plugin-manager#1179](https://github.com/webxxxxx/plugin-manager/issues/1179)。部分取代 ADR-0023 中点对点 `chat.callbacks` 的审批/提问用途。
+Accepted（2026-12-27）。已实现：host 0.2.16 + agent 0.41.138 + webxui 0.3.156；实施跟踪 #127；宿主事件发布/订阅能力跟踪 [plugin-manager#1179](https://github.com/webxxxxx/plugin-manager/issues/1179)。部分取代 ADR-0023 中点对点 `chat.callbacks` 的审批/提问用途。
 
 ## Context
 

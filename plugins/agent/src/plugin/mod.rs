@@ -352,6 +352,7 @@ struct McpServer {
 /// 顶层宿主工具数量上限；超出部分继续走 tools_search 目录。
 mod host_tools;
 mod host_events;
+mod question_events;
 use host_tools::*;
 
 const HOST_RESIDENT_TOOL_LIMIT: usize = 16;
@@ -533,6 +534,8 @@ pub struct AgentPlugin {
     extension_refreshed_at: StdMutex<Option<Instant>>,
     interactions: InteractionKindRegistry,
     tool_metrics: Arc<StdMutex<ToolCallMetrics>>,
+    /// 每个会话上一轮 emit_transcript 时已发布的待回答 question key。
+    question_events: StdMutex<HashMap<String, HashSet<String>>>,
 }
 
 

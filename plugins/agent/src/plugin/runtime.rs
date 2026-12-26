@@ -530,18 +530,20 @@ impl AgentPlugin {
     }
 
     pub(super) async fn emit_transcript(&self, session_id: SessionId, usage: Usage) {
-        let (messages, messages_total, messages_offset, user_turns_before) =
+        let (messages, messages_total, messages_offset, user_turns_before, pending_questions) =
             match self.store.load_session_shared(session_id).await {
                 Ok(Some(loaded)) => {
                     let (messages, offset, before) = messages_json_for_frame(&loaded.messages);
-                    (messages, loaded.messages.len(), offset, before)
+                    let pending = crate::interactions::question::pending_questions_json(&loaded.messages);
+                    (messages, loaded.messages.len(), offset, before, pending)
                 }
-                Ok(None) => (json!([]), 0, 0, 0),
+                Ok(None) => (json!([]), 0, 0, 0, json!([])),
                 Err(error) => {
                     log_warn!("读取会话日志失败：{error}");
-                    (json!([]), 0, 0, 0)
+                    (json!([]), 0, 0, 0, json!([]))
                 }
             };
+        self.publish_question_transition(session_id, &pending_questions);
         emit(
             "notifications/message",
             json!({

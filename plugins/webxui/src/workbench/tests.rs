@@ -1160,7 +1160,7 @@ fn decisions_list_recovers_missed_approval_request_event() {
         "requires_write": true,
         "permission": "write",
     }));
-    // 模拟 requested 事件丢失：没有调用 wb_agent_approval_event，只刷新待办。
+    // 模拟 requested 事件丢失：没有触发 approval_event，只刷新待办。
     let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
     let decisions = listed["decisions"].as_array().expect("decisions");
     assert!(decisions.iter().any(|row| {
@@ -2454,12 +2454,11 @@ fn agent_execution_watch_runs_in_background_and_auto_approves() {
         .to_string();
     agent.push_pending(&session_id, "call-bg", "read_file", json!({"path": "README.md"}));
     // 审批改为 agent 事件触发，不再由 watch 轮询发现。
-    call_ok(
+    super::agent::approval_event(
         &wb,
-        &host,
-        "wb_agent_approval_event",
-        json!({"session_id": session_id, "event": "requested"}),
-    );
+        &json!({"session_id": session_id, "event": "requested"}),
+    )
+    .expect("approval event");
     let watch = call_ok(
         &wb,
         &host,
@@ -2518,12 +2517,11 @@ fn agent_execution_watch_applies_resolved_approval_decision() {
         .expect("session id")
         .to_string();
     agent.push_pending(&session_id, "call-dec-watch", "exec", json!({"argv": ["cmd.exe", "/c", "dir"]}));
-    let checked = call_ok(
+    let checked = super::agent::approval_event(
         &wb,
-        &host,
-        "wb_agent_approval_event",
-        json!({"session_id": session_id, "event": "requested"}),
-    );
+        &json!({"session_id": session_id, "event": "requested"}),
+    )
+    .expect("approval event");
     let decision_id = checked["results"]
         .as_array()
         .and_then(|rows| rows.first())
@@ -3970,6 +3968,78 @@ fn grouped_questions_become_one_decision_and_one_writeback() {
         json!({"project_id": "p1", "decision_id": decision_id}),
     );
     assert_eq!(again["already_applied"], json!(true));
+}
+
+#[test]
+fn question_event_cancels_decision_answered_outside_webxui() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "question-direct");
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "deploy",
+            "sourceMessageIndex": 1,
+            "ordinal": 1,
+            "title": "怎么部署",
+            "multiple": false,
+            "options": [{"id": "local", "label": "本地"}]
+        }),
+    );
+    super::agent::question_event(
+        &wb,
+        &json!({ "session_id": session_id, "event": "requested" }),
+    )
+    .expect("question requested");
+    let decision_id = {
+        let rows = super::decisions::list(&paths, &json!({"project_id": "p1"}))
+            .expect("decisions");
+        let row = rows["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["source"] == json!("agent.question"))
+            .expect("question decision");
+        assert_eq!(row["status"], json!("pending"));
+        row["id"].as_str().expect("id").to_string()
+    };
+    // 模拟用户直接去 agent UI 回答了问题：pending_interactions 变空。
+    agent
+        .state
+        .lock()
+        .unwrap()
+        .interactions
+        .retain(|row| row["session_id"].as_str() != Some(session_id.as_str()));
+    super::agent::question_event(
+        &wb,
+        &json!({ "session_id": session_id, "event": "resolved" }),
+    )
+    .expect("question resolved");
+    let rows = super::decisions::list(&paths, &json!({"project_id": "p1"}))
+        .expect("decisions");
+    let row = rows["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(decision_id))
+        .expect("decision");
+    assert_eq!(row["status"], json!("cancelled"), "{row}");
+    let execution = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_get",
+        json!({"project_id": "p1", "execution_id": execution_id}),
+    );
+    assert_eq!(execution["pending_interactions"], json!([]));
 }
 
 #[test]

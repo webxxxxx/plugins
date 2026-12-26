@@ -14,6 +14,7 @@ mod dev;
 mod diagnostics;
 mod editor;
 mod flows;
+mod host_events;
 mod progress;
 mod prompts;
 mod prototype;
@@ -24,6 +25,7 @@ mod tasks;
 mod tracker;
 
 pub use agent::recover_watches;
+pub use host_events::spawn as spawn_host_event_listener;
 pub use flows::{FlowHost, sync_directory};
 pub use attachments::view_file as attachment_file;
 pub use release::attach_completed_tickets;
@@ -120,7 +122,6 @@ pub fn call(
         "wb_agent_execution_open" => agent::execution_open(workbench, arguments),
         "wb_agent_execution_get" => agent::execution_get(workbench, arguments),
         "wb_agent_approval_check" => agent::approval_check(workbench, arguments),
-        "wb_agent_approval_event" => agent::approval_event(workbench, arguments),
         "wb_agent_approve" => agent::approve(workbench, arguments),
         "wb_agent_apply_decision" => agent::apply_decision(workbench, arguments),
         "wb_agent_interaction_check" => agent::interaction_check(workbench, arguments),
@@ -678,7 +679,6 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_agent_execution_open",
     "wb_agent_execution_get",
     "wb_agent_approval_check",
-    "wb_agent_approval_event",
     "wb_agent_approve",
     "wb_agent_apply_decision",
     "wb_agent_interaction_check",

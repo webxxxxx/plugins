@@ -169,7 +169,6 @@ const CAPABILITIES: &[&str] = &[
     "wb_agent_execution_open",
     "wb_agent_execution_get",
     "wb_agent_approval_check",
-    "wb_agent_approval_event",
     "wb_agent_approve",
     "wb_agent_apply_decision",
     "wb_agent_interaction_check",
@@ -3519,6 +3518,9 @@ fn main() -> Exit {
     let peer = context.peer();
     let temp_dir = context.temp_dir().map(PathBuf::from);
     let workbench = workbench::Workbench::new(&paths, &context);
+    if let Some(receiver) = context.host_events() {
+        workbench::spawn_host_event_listener(peer.clone(), receiver, workbench.clone());
+    }
     // 启动时幂等同步随包 flow（目录不存在为空操作；失败记日志不阻止启动）。
     // Peer 通道要等 serve 启动后才可用，所以放在后台线程重试同步，不阻塞启动。
     if let Some(dir) = context.plugin_dir().and_then(|plugin_dir| {

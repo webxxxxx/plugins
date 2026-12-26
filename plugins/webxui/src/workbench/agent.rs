@@ -799,6 +799,51 @@ pub fn approval_event(workbench: &Workbench, arguments: &Value) -> Result<Value,
     }))
 }
 
+/// 对所有已登记复杂项目做一次补查（WebXUI 启动、订阅 Reset 时）。
+pub fn reconcile_all(workbench: &Workbench) -> Result<Value, String> {
+    let listed = super::store::list_projects(workbench.paths())?;
+    let mut projects = 0_u64;
+    for project in listed["projects"].as_array().into_iter().flatten() {
+        if project.get("kind").and_then(Value::as_str) != Some("complex") {
+            continue;
+        }
+        let Some(id) = project.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let _ = reconcile_approvals(workbench, &json!({ "project_id": id }));
+        projects += 1;
+    }
+    Ok(json!({ "projects": projects }))
+}
+
+/// question 事件入口：只触发一次按 execution 的对账，幂等。
+pub fn question_event(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let session_id = require_string(object, "session_id")?;
+    let Some(record) = find_by_session(paths, session_id)? else {
+        return Ok(json!({ "ignored": "unknown_session" }));
+    };
+    let execution_id = record
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "执行记录缺少 id".to_string())?;
+    let project_id = record
+        .get("project_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "执行记录缺少 project_id".to_string())?;
+    interaction_check(
+        workbench,
+        &json!({
+            "project_id": project_id,
+            "execution_id": execution_id,
+            "apply": true,
+        }),
+    )
+}
+
 /// 把 agent 当前未答的全部 question 交互聚合成 **一个** Decision：
 /// session + 排序后的全部 interaction 引用作为幂等组键。一个 question 围栏对应
 /// 一道题；一轮里的多道题只建一个 Decision，回写时一次提交全部 response。
@@ -874,16 +919,25 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
         }));
         refs.push(format!("{kind}:{source_index}:{ordinal}:{interaction_id}"));
     }
+    let group_key = if questions.is_empty() {
+        None
+    } else {
+        Some(
+            super::store::stable_hash(&format!("{}|{}", session_id, refs.join("|")))[..12]
+                .to_string(),
+        )
+    };
+    let mut changed = cancel_stale_question_decisions(
+        paths,
+        &project,
+        &session_id,
+        group_key.as_deref(),
+        &questions,
+    )?;
     let mut decision_id = String::new();
     let mut action = "decision_needed";
-    let mut changed = false;
     if !questions.is_empty() {
-        let group_key = super::store::stable_hash(&format!(
-            "{}|{}",
-            session_id,
-            refs.join("|")
-        ))[..12]
-            .to_string();
+        let group_key = group_key.clone().unwrap_or_default();
         let existing = find_interaction_group_decision(
             paths,
             &project,
@@ -1018,6 +1072,59 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
     }))
 }
 
+/// 在 agent 界面直接回答了 question、或会话已结束时，关闭 WebXUI 仍 pending
+/// 的旧 question Decision；当前仍对应的分组不关闭。返回是否发生变更。
+fn cancel_stale_question_decisions(
+    paths: &Paths,
+    project: &Project,
+    session_id: &str,
+    current_group_key: Option<&str>,
+    questions: &[Value],
+) -> Result<bool, String> {
+    let listed = decisions::list(paths, &json!({ "project_id": project.id }))?;
+    let mut changed = false;
+    for decision in listed["decisions"].as_array().into_iter().flatten() {
+        if decision.get("source").and_then(Value::as_str) != Some("agent.question")
+            || decision.get("status").and_then(Value::as_str) != Some("pending")
+        {
+            continue;
+        }
+        let links = decision.get("links").cloned().unwrap_or(json!({}));
+        if links.get("session_id").and_then(Value::as_str) != Some(session_id) {
+            continue;
+        }
+        let same_group = current_group_key.is_some_and(|key| {
+            links.get("interaction_group_key").and_then(Value::as_str) == Some(key)
+        }) || (questions.len() == 1
+            && links
+                .get("interaction_group_key")
+                .is_none_or(Value::is_null)
+            && links.get("interaction_id").and_then(Value::as_str)
+                == questions[0].get("interaction_id").and_then(Value::as_str)
+            && links.get("source_message_index").and_then(Value::as_u64)
+                == questions[0]
+                    .get("source_message_index")
+                    .and_then(Value::as_u64));
+        if same_group {
+            continue;
+        }
+        let Some(id) = decision.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        decisions::cancel(
+            paths,
+            &json!({
+                "project_id": project.id,
+                "id": id,
+                "source": "agent",
+                "reason": "question answered outside WebXUI",
+            }),
+        )?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
 fn find_interaction_group_decision(
     paths: &Paths,
     project: &Project,
@@ -1029,6 +1136,12 @@ fn find_interaction_group_decision(
     let found = listed["decisions"].as_array().and_then(|decisions| {
         decisions.iter().find_map(|decision| {
             if decision.get("source").and_then(Value::as_str) != Some("agent.question") {
+                return None;
+            }
+            if !matches!(
+                decision.get("status").and_then(Value::as_str),
+                Some("pending" | "resolved")
+            ) {
                 return None;
             }
             let links = decision.get("links")?;
@@ -1236,16 +1349,13 @@ pub fn reconcile_approvals(workbench: &Workbench, arguments: &Value) -> Result<V
         let Some(execution_id) = record.get("id").and_then(Value::as_str) else {
             continue;
         };
-        if approval_check(
-            workbench,
-            &json!({
-                "project_id": project.id,
-                "execution_id": execution_id,
-                "apply": true,
-            }),
-        )
-        .is_ok()
-        {
+        let args = json!({
+            "project_id": project.id,
+            "execution_id": execution_id,
+            "apply": true,
+        });
+        let _ = interaction_check(workbench, &args);
+        if approval_check(workbench, &args).is_ok() {
             checked_executions += 1;
         }
     }
@@ -1811,16 +1921,7 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                         );
                     }
                 }
-                // 审批由 agent 事件驱动（wb_agent_approval_event），这里不再轮询
-                // approval_check；提问暂时仍轮询 interaction_check。
-                let _ = interaction_check(
-                    &wb,
-                    &json!({
-                        "project_id": project_for_task,
-                        "execution_id": execution_for_task,
-                        "apply": true
-                    }),
-                );
+                // 审批/提问由宿主事件驱动，这里只处理已验证的 Decision 回写与生命周期状态。
                 let Ok(status) = execution_get(
                     &wb,
                     &json!({
