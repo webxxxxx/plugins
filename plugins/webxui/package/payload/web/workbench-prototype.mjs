@@ -81,7 +81,12 @@ export function renderPrototypePageEditor(page, isNew) {
   byId("wb-prototype-page-editor-title").textContent = isNew ? "新增页面" : `编辑页面 ${page?.name || ""}`;
   byId("wb-prototype-page-name").value = page?.name || "";
   byId("wb-prototype-page-title-input").value = page?.title || "";
-  const snapshot = page?.snapshot ?? { surfaceId: page?.name || "", components: [] };
+  // 列表 API 把原始页面（含 snapshot）放在 page.page 下；兼容直接传页面对象的调用。
+  const source = page?.page ?? page;
+  const snapshot = source?.snapshot ?? page?.snapshot ?? {
+    surfaceId: source?.name || page?.name || "",
+    components: [],
+  };
   byId("wb-prototype-page-snapshot").value = JSON.stringify(snapshot, null, 2);
   byId("wb-prototype-page-editor-meta").textContent = isNew ? "" : page?.name || "";
   byId("wb-prototype-page-name").focus();

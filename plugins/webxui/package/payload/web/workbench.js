@@ -996,6 +996,24 @@ $("wb-save-work-item").addEventListener("click", () =>
     await loadSelected();
   }),
 );
+// 从 WebXUI 编辑器标签页切回工作台时重新拉一次数据，避免原型页面列表/编辑弹框
+// 继续使用打开编辑器前的旧 snapshot。表单弹框打开期间不刷新，避免打断输入。
+let lastReturnRefresh = 0;
+async function refreshOnReturn() {
+  if (document.hidden || !state.selected) return;
+  if (document.querySelector("dialog[open]")) return;
+  const now = Date.now();
+  if (now - lastReturnRefresh < 500) return;
+  lastReturnRefresh = now;
+  await run(async () => {
+    await loadSelected();
+  });
+}
+window.addEventListener("focus", () => void refreshOnReturn());
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) void refreshOnReturn();
+});
+
 window.addEventListener("hashchange", () => {
   const fromHash = readHashProject();
   if (fromHash && fromHash !== state.selected) {
