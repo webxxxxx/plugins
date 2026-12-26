@@ -217,6 +217,44 @@ export function renderDecisions(decisions, handlers) {
   );
 }
 
+export function renderRequirementAttachments(existing, pending, handlers) {
+  const list = byId("wb-requirement-attachments");
+  const rows = [
+    ...(existing || []).map((attachment, index) => ({
+      name: attachment?.name || "附件",
+      stateLabel: "已保存",
+      onRemove: () => handlers.onRemoveExisting(index),
+    })),
+    ...(pending || []).map((file, index) => ({
+      name: file?.name || "附件",
+      stateLabel: "待上传",
+      onRemove: () => handlers.onRemovePending(index),
+    })),
+  ];
+  list.hidden = rows.length === 0;
+  list.replaceChildren(
+    ...rows.map((row) => {
+      const item = document.createElement("li");
+      item.className = "wb-attachment";
+      const name = document.createElement("span");
+      name.className = "wb-attachment-name";
+      name.textContent = row.name;
+      name.title = row.name;
+      const stateLabel = document.createElement("span");
+      stateLabel.className = "wb-attachment-state";
+      stateLabel.textContent = row.stateLabel;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "wb-btn";
+      remove.textContent = "移除";
+      remove.setAttribute("aria-label", `移除附件 ${row.name}`);
+      remove.addEventListener("click", row.onRemove);
+      item.append(name, stateLabel, remove);
+      return item;
+    }),
+  );
+}
+
 export function renderTickets(tickets) {
   const rows = ticketRows(tickets);
   const done = rows.filter((row) => row.status === "done").length;

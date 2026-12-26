@@ -114,6 +114,9 @@
           "prompt": {
             "$from": "/nodes/req_prompt_init/out/prompt"
           },
+          "attachments": {
+            "$from": "/nodes/req_mode/out/attachments"
+          },
           "callbacks": [
             {
               "service": "svcd",
@@ -174,6 +177,9 @@
           },
           "prompt": {
             "$from": "/nodes/req_prompt_add/out/prompt"
+          },
+          "attachments": {
+            "$from": "/nodes/req_mode/out/attachments"
           },
           "callbacks": [
             {

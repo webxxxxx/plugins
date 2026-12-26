@@ -3,9 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
+use svcd_plugin::blob::{blob_argument, BlobArg};
 
 use super::flows::FlowHost;
 use super::store::{
@@ -218,6 +219,160 @@ pub fn artifact_get(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         "artifact": artifact,
         "revision": current_revision(&project.workspace),
     }))
+}
+
+const MAX_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_IMAGE_ATTACHMENT_BYTES: u64 = 8 * 1024 * 1024;
+
+fn attachment_mime(name: &str, mime: Option<&str>) -> String {
+    if let Some(value) = mime.map(str::trim).filter(|value| !value.is_empty()) {
+        return value.to_ascii_lowercase();
+    }
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "pdf" => "application/pdf",
+        "txt" | "log" => "text/plain",
+        "md" => "text/markdown",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+    .to_string()
+}
+
+fn attachment_extension(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .filter(|ext| {
+            !ext.is_empty()
+                && ext.len() <= 12
+                && ext.chars().all(|ch| ch.is_ascii_alphanumeric())
+        })
+        .map(|ext| format!(".{}", ext.to_ascii_lowercase()))
+        .unwrap_or_default()
+}
+
+fn attachment_hash(blob: &BlobArg) -> Result<String, String> {
+    let raw = blob
+        .id
+        .strip_prefix("sha256:")
+        .ok_or_else(|| "附件 blob 缺少 sha256 内容 id".to_string())?;
+    if raw.len() < 16
+        || !raw
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ('a'..='f').contains(&ch))
+    {
+        return Err("附件 blob 内容 id 不是合法的 sha256".to_string());
+    }
+    Ok(raw[..16].to_string())
+}
+
+/// 把宿主 blob 复制为工作区内的工件附件（不提交；随后 `wb_artifact_put`
+/// 保存 content 时一起进同一个修订）。附件路径相对项目工作区，需求阶段的
+/// agent.chat 会把图片作为视觉输入、其他文件列成可读路径。
+pub fn artifact_attach(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let kind = require_string(object, "kind")?;
+    validate_name(kind, "kind")?;
+    let raw_name = require_string(object, "name")?;
+    let name = Path::new(raw_name)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "附件名无效".to_string())?;
+    if name.chars().count() > 200 {
+        return Err("附件名不能超过 200 个字符".to_string());
+    }
+    let mime = attachment_mime(name, object.get("mime").and_then(Value::as_str));
+    let blob = blob_argument(arguments, "blob")?
+        .ok_or_else(|| "wb_artifact_attach 需要 blob（先 uploadBlob，再传 blobArg）".to_string())?;
+    if blob.size == 0 {
+        return Err("不能上传空附件".to_string());
+    }
+    let is_image = mime.starts_with("image/");
+    let limit = if is_image {
+        MAX_IMAGE_ATTACHMENT_BYTES
+    } else {
+        MAX_ATTACHMENT_BYTES
+    };
+    if blob.size > limit {
+        return Err(format!(
+            "{}附件不能超过 {} MiB",
+            if is_image { "图片" } else { "单个" },
+            limit / 1024 / 1024
+        ));
+    }
+    let hash = attachment_hash(&blob)?;
+    let stored = format!("{hash}{}", attachment_extension(name));
+    let dir = scratch_dir(&project).join("attachments").join(kind);
+    fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+    let target = dir.join(&stored);
+    if !target.is_file() {
+        let temp = dir.join(format!("{stored}.tmp"));
+        let mut source = blob.open()?;
+        let mut file =
+            fs::File::create(&temp).map_err(|error| format!("create {}: {error}", temp.display()))?;
+        let copied = std::io::copy(&mut source, &mut file)
+            .map_err(|error| format!("copy {}: {error}", blob.path.display()))?;
+        drop(file);
+        if copied == 0 || copied != blob.size {
+            let _ = fs::remove_file(&temp);
+            return Err("附件写入失败或大小不一致".to_string());
+        }
+        fs::rename(&temp, &target)
+            .map_err(|error| format!("rename {}: {error}", target.display()))?;
+    }
+    let relative = format!(
+        ".scratch/{}/attachments/{}/{}",
+        project.slug, kind, stored
+    );
+    Ok(json!({
+        "attachment": {
+            "name": name,
+            "path": relative,
+            "mime": mime,
+            "kind": if is_image { "image" } else { "other" },
+            "size": blob.size,
+        },
+        "revision": current_revision(&project.workspace),
+    }))
+}
+
+/// 读取工件 content.attachments 里的附件清单；供需求阶段把它传给 agent.chat。
+pub fn artifact_attachments(project: &Project, kind: &str) -> Vec<Value> {
+    let path = artifact_path(project, kind);
+    let Ok(bytes) = fs::read(&path) else {
+        return Vec::new();
+    };
+    let Ok(artifact) = serde_json::from_slice::<Value>(&bytes) else {
+        return Vec::new();
+    };
+    artifact
+        .get("content")
+        .and_then(|content| content.get("attachments"))
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| row.get("path").and_then(Value::as_str).is_some())
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn artifact_list(paths: &Paths, arguments: &Value) -> Result<Value, String> {

@@ -221,3 +221,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 待办角标仍只统计工作台 pending Decision；deck 的 spec/map/实施票在开发 tab 与 agent UI 的 deck「任务面板」查看（同一份文件，无需同步）。
 - 不做历史迁移；旧 `spec.json`/`tickets.json` 不参与读取。`wb_diagnostics` 对复杂项目增加 `deck_tracker` required 检查。
 - 验证（2026-12-26）：webxui 0.3.98 + agent 0.41.130 部署；webxui `cargo test` 176 项（workbench 31）、agent `cargo test` 169 项通过；flow `wb_flows_register` upsert 成功；真实宿主探针验证 `wb_tracker_snapshot`/`wb_requirement_mode`/`wb_stage_check`/`wb_diagnostics`，以及 `wb_dev_ticket_fail`（deck blocked + comment）与 `wb_dev_ticket_complete`（deck closed + comment、progress done、development 门通过）。agent 0.41.130 拆分 `max_loaded_sessions` 后，`wb_dev_ticket_start` 的真实 agent 会话路径验证成功（会话创建、deck claimed），并清理了会话/执行记录/项目登记/临时目录；agent UI 面板读取同一 deck snapshot。0.3.98 已移除工作台 `wb_dev_run` 的 `max_sessions` 固定并发参数/flow 输入，并发只由 agent `max_concurrent_sessions` 控制。
+
+## 23. WebXUI 需求图片/附件（2026-12-26）
+
+- 工作台页的“需求工件”面板支持添加图片/附件或 Ctrl+V 粘贴截图；最多 8 个，图片 ≤8MB，其他附件 ≤20MB；保存前可移除。
+- requirement 工件 content 兼容旧纯文本与新 `{text, attachments:[{name,path,mime,kind,size}]}`；没有附件时仍保存纯文本。
+- 新能力 `wb_artifact_attach`：接收宿主 blob，校验大小/类型后复制到 `.scratch/<slug>/attachments/<kind>/<hash>.<ext>`，返回附件元数据；随后 `wb_artifact_put` 保存 requirement，附件文件与工件一起进入同一次 git 修订。
+- `wb_requirement_mode` 返回 requirement 附件清单；flow 的 `req_chat_init` / `req_chat_add` 把 `/nodes/req_mode/out/attachments` 传给 `agent.chat`。Agent 侧图片会作为视觉输入，其他文件按路径列给模型，供文件工具读取。
+- 需求 initial/added prompt 要求更新 requirement 工件时保留已有 `attachments` 字段，不能删除用户附件。
+- 验证：webxui `cargo test` 177 项（workbench 32）、`node scripts/workbench-ui-test.mjs` 11 项通过；真实宿主上传 blob → `wb_artifact_attach` → 保存 `{text,attachments}` → `wb_requirement_mode` 返回附件路径通过；本机部署 webxui 0.3.99。

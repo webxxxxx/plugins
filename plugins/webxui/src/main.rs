@@ -125,6 +125,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_revision_check",
     "wb_artifact_put",
     "wb_artifact_get",
+    "wb_artifact_attach",
     "wb_artifact_list",
     "wb_artifacts_graph",
     "wb_artifacts_reconcile",

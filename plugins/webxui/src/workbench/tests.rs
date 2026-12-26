@@ -478,6 +478,66 @@ fn artifacts_bump_revision_and_stale_bases_are_rejected() {
 }
 
 #[test]
+fn requirement_attachment_is_copied_and_exposed_for_requirement_chat() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let source = temp_dir("requirement-attachment-source");
+    let source_file = source.join("shot.png");
+    fs::write(&source_file, b"png-bytes").expect("source attachment");
+    let blob = json!({
+        "$blob": format!("sha256:{}", "a".repeat(64)),
+        "path": source_file.to_string_lossy(),
+        "size": 9,
+    });
+    let attached = call_ok(
+        &wb,
+        &host,
+        "wb_artifact_attach",
+        json!({
+            "project_id": "p1",
+            "kind": "requirement",
+            "name": "shot.png",
+            "mime": "image/png",
+            "blob": blob,
+        }),
+    );
+    assert_eq!(attached["attachment"]["kind"], json!("image"));
+    assert_eq!(attached["attachment"]["size"], json!(9));
+    let path = attached["attachment"]["path"].as_str().expect("attachment path");
+    assert!(path.starts_with(".scratch/demo-app/attachments/requirement/"), "{path}");
+    assert_eq!(
+        fs::read(workspace.join(path)).expect("copied attachment"),
+        b"png-bytes"
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({
+            "project_id": "p1",
+            "kind": "requirement",
+            "content": {
+                "text": "参考截图",
+                "attachments": [attached["attachment"]],
+            },
+        }),
+    );
+    let mode = call_ok(&wb, &host, "wb_requirement_mode", json!({"project_id": "p1"}));
+    assert_eq!(mode["attachments"].as_array().unwrap().len(), 1);
+    assert_eq!(mode["attachments"][0]["path"], json!(path));
+    let fetched = call_ok(
+        &wb,
+        &host,
+        "wb_artifact_get",
+        json!({"project_id": "p1", "kind": "requirement"}),
+    );
+    assert_eq!(fetched["artifact"]["content"]["text"], json!("参考截图"));
+    assert_eq!(fetched["artifact"]["content"]["attachments"][0]["name"], json!("shot.png"));
+}
+
+#[test]
 fn tickets_validate_blockers_and_progress_is_derived() {
     let paths = paths();
     let tracker = FakeTracker::seeded(deck_snapshot(
@@ -1677,6 +1737,17 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
             .find(|node| node["id"] == json!(id))
             .unwrap_or_else(|| panic!("missing node {id}"));
         assert_eq!(node["join"], json!("any"), "{id} joins conditional branches");
+    }
+    for id in ["req_chat_init", "req_chat_add"] {
+        let node = nodes
+            .iter()
+            .find(|node| node["id"] == json!(id))
+            .unwrap_or_else(|| panic!("missing node {id}"));
+        assert_eq!(
+            node["in"]["attachments"]["$from"],
+            json!("/nodes/req_mode/out/attachments"),
+            "{id} passes requirement attachments"
+        );
     }
     let signals: Vec<String> = nodes
         .iter()

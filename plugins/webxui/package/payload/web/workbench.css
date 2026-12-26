@@ -123,6 +123,19 @@ textarea { resize: vertical; }
 .wb-gates { list-style: none; padding: 0; margin: 0; display: flex; gap: var(--wx-space-3); flex-wrap: wrap; }
 .wb-gates li { font-size: var(--wx-font-size-xs); color: var(--wx-color-muted); }
 .wb-gates li.done { color: var(--wx-color-success); }
+.wb-attachments { list-style: none; margin: var(--wx-space-3) 0 0; padding: 0; display: grid; gap: var(--wx-space-2); }
+.wb-attachment {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+  padding: var(--wx-space-2) var(--wx-space-3);
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-3);
+  background: var(--wx-color-surface-2);
+}
+.wb-attachment-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-attachment-state { color: var(--wx-color-muted); font-size: var(--wx-font-size-xs); }
+.wb-attachment .wb-btn { padding: var(--wx-space-1) var(--wx-space-2); font-size: var(--wx-font-size-xs); }
 .wb-options { display: grid; gap: var(--wx-space-2); margin: var(--wx-space-3) 0; }
 .wb-options label { display: flex; align-items: center; gap: var(--wx-space-3); margin: 0; }
 .wb-actions { display: flex; gap: var(--wx-space-2); flex-wrap: wrap; margin-top: var(--wx-space-3); }

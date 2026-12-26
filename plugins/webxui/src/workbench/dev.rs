@@ -343,6 +343,7 @@ pub fn requirement_mode(workbench: &Workbench, arguments: &Value) -> Result<Valu
         "initial": initial,
         "mode": if initial { "wayfinder" } else { "ai_choice" },
         "effort": project.slug,
+        "attachments": artifacts::artifact_attachments(&project, "requirement"),
         "existing": {
             "requirement": requirement,
             "spec": spec,

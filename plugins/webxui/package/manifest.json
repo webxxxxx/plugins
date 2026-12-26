@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.98",
+  "version": "0.3.99",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -1915,6 +1915,39 @@
         "required": [
           "project_id",
           "kind"
+        ]
+      }
+    },
+    {
+      "name": "wb_artifact_attach",
+      "effect": "write",
+      "desc": "把宿主 blob 复制为工件附件（当前用于 requirement）：保存到 .scratch/<slug>/attachments/<kind>/，返回 name/path/mime/kind/size；图片≤8MB、其他≤20MB；写入工件 content.attachments 后由 wb_artifact_put 一起提交",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "blob": {
+            "type": "object",
+            "description": "$blob：网页端先 uploadBlob 上传原始文件，再传 blobArg(id)，后台复制进工作区附件目录"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "kind",
+          "name",
+          "blob"
         ]
       }
     },

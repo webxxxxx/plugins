@@ -7,7 +7,10 @@ import {
   decisionAnswer,
   decisionOpenArgs,
   errorMessage,
+  parseRequirementContent,
   projectCreateArgs,
+  requirementContentForSave,
+  validateRequirementFiles,
 } from "./workbench-model.mjs";
 import { buildWorkbenchPath, matchWorkbenchPath } from "./workbench-routes.mjs";
 import { syncSystemTheme } from "./workbench-theme.mjs";
@@ -15,6 +18,7 @@ import {
   renderDecisions,
   renderProgress,
   renderProjects,
+  renderRequirementAttachments,
   renderTickets,
 } from "./workbench-view.mjs";
 
@@ -27,6 +31,8 @@ const state = {
   decisions: [],
   tickets: [],
   requirement: null,
+  requirementAttachments: [],
+  requirementFiles: [],
 };
 
 async function call(name, args = {}) {
@@ -100,6 +106,35 @@ function renderProjectList() {
   renderProjects(state.projects, state.selected, { onSelectProject: selectProject });
 }
 
+function renderRequirementAttachmentList() {
+  renderRequirementAttachments(state.requirementAttachments, state.requirementFiles, {
+    onRemoveExisting(index) {
+      state.requirementAttachments.splice(index, 1);
+      renderRequirementAttachmentList();
+    },
+    onRemovePending(index) {
+      state.requirementFiles.splice(index, 1);
+      renderRequirementAttachmentList();
+    },
+  });
+}
+
+function addRequirementFiles(files) {
+  const project = selectedProject();
+  if (!project || project.kind !== "complex") return;
+  const check = validateRequirementFiles(
+    state.requirementAttachments.length + state.requirementFiles.length,
+    files,
+  );
+  if (!check.ok) {
+    showError(check.error);
+    return;
+  }
+  state.requirementFiles.push(...files);
+  showError(null);
+  renderRequirementAttachmentList();
+}
+
 function renderDecisionList() {
   renderDecisions(state.decisions, decisionHandlers);
 }
@@ -126,7 +161,12 @@ async function loadSelected() {
     renderTickets(state.tickets);
     $("wb-requirement").disabled = true;
     $("wb-save-requirement").disabled = true;
+    $("wb-add-requirement-files").disabled = true;
+    $("wb-requirement-files").disabled = true;
     $("wb-requirement").value = "";
+    state.requirementAttachments = [];
+    state.requirementFiles = [];
+    renderRequirementAttachmentList();
     $("wb-requirement-meta").textContent = "简单项目不进入需求/流水线；需要时先升级为复杂项目。";
     renderProjectList();
     return;
@@ -146,8 +186,13 @@ async function loadSelected() {
   renderTickets(state.tickets);
   $("wb-requirement").disabled = false;
   $("wb-save-requirement").disabled = false;
-  const content = requirement?.artifact?.content;
-  $("wb-requirement").value = typeof content === "string" ? content : content ? JSON.stringify(content, null, 2) : "";
+  $("wb-add-requirement-files").disabled = false;
+  $("wb-requirement-files").disabled = false;
+  const parsedRequirement = parseRequirementContent(requirement?.artifact?.content);
+  state.requirementAttachments = parsedRequirement.attachments;
+  state.requirementFiles = [];
+  $("wb-requirement").value = parsedRequirement.text;
+  renderRequirementAttachmentList();
   $("wb-requirement-meta").textContent = requirement
     ? `已保存修订 ${requirement.revision}`
     : "还没有需求工件";
@@ -214,15 +259,44 @@ $("wb-upgrade").addEventListener("click", () =>
 $("wb-save-requirement").addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
+    const attachments = [...state.requirementAttachments];
+    for (const file of [...state.requirementFiles]) {
+      const blob = await ui.uploadBlob(file);
+      const uploaded = await call("wb_artifact_attach", {
+        project_id: state.selected,
+        kind: "requirement",
+        name: file.name || "attachment",
+        mime: file.type || "application/octet-stream",
+        blob: ui.blobArg(blob.id),
+      });
+      if (!uploaded.attachment) throw new Error("附件上传没有返回附件元数据");
+      attachments.push(uploaded.attachment);
+    }
+    const content = requirementContentForSave($("wb-requirement").value, attachments);
     await call("wb_artifact_put", {
       project_id: state.selected,
       kind: "requirement",
-      content: $("wb-requirement").value,
+      content,
       message: "chore: update requirement",
     });
+    state.requirementFiles = [];
     await loadSelected();
   }),
 );
+$("wb-add-requirement-files").addEventListener("click", () =>
+  $("wb-requirement-files").click(),
+);
+$("wb-requirement-files").addEventListener("change", (event) => {
+  const files = Array.from(event.target.files ?? []);
+  event.target.value = "";
+  addRequirementFiles(files);
+});
+$("wb-requirement").addEventListener("paste", (event) => {
+  const files = Array.from(event.clipboardData?.files ?? []);
+  if (files.length === 0) return;
+  event.preventDefault();
+  addRequirementFiles(files);
+});
 $("wb-decision-form").addEventListener("submit", (event) => {
   event.preventDefault();
   run(async () => {

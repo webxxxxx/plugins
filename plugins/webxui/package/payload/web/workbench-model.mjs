@@ -29,6 +29,53 @@ export const TICKET_STATUS_LABELS = {
   done: '完成',
 };
 
+export const REQUIREMENT_ATTACHMENT_MAX_FILES = 8;
+export const REQUIREMENT_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+export const REQUIREMENT_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+
+/** requirement 工件 content 兼容旧文本与新 `{text, attachments}` 对象。 */
+export function parseRequirementContent(content) {
+  if (typeof content === 'string') return { text: content, attachments: [] };
+  if (content && typeof content === 'object' && !Array.isArray(content)) {
+    return {
+      text: typeof content.text === 'string' ? content.text : '',
+      attachments: Array.isArray(content.attachments) ? content.attachments : [],
+    };
+  }
+  return { text: '', attachments: [] };
+}
+
+/** 保存时没有附件就保持纯文本，有附件才写 `{text, attachments}`。 */
+export function requirementContentForSave(text, attachments) {
+  const rows = Array.isArray(attachments) ? attachments : [];
+  return rows.length > 0 ? { text: String(text ?? ''), attachments: rows } : String(text ?? '');
+}
+
+/** 前端先校验附件数量/大小；服务端仍会再校验一次。 */
+export function validateRequirementFiles(existingCount, files) {
+  const incoming = Array.from(files ?? []);
+  const existing = Number.isFinite(Number(existingCount)) ? Math.max(0, Number(existingCount)) : 0;
+  if (existing + incoming.length > REQUIREMENT_ATTACHMENT_MAX_FILES) {
+    return { ok: false, error: `最多添加 ${REQUIREMENT_ATTACHMENT_MAX_FILES} 个附件` };
+  }
+  for (const file of incoming) {
+    const name = String(file?.name || '附件');
+    const size = Number(file?.size || 0);
+    if (!Number.isFinite(size) || size <= 0) {
+      return { ok: false, error: `附件为空或大小无效：${name}` };
+    }
+    const image = String(file?.type || '').toLowerCase().startsWith('image/');
+    const limit = image ? REQUIREMENT_IMAGE_MAX_BYTES : REQUIREMENT_ATTACHMENT_MAX_BYTES;
+    if (size > limit) {
+      return {
+        ok: false,
+        error: `${image ? '图片' : '附件'}过大（最大 ${limit / 1024 / 1024}MB）：${name}`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
 function asText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }

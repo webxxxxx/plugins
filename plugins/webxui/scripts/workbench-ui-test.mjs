@@ -7,9 +7,12 @@ import {
   errorMessage,
   gateRows,
   nextStageLabel,
+  parseRequirementContent,
   progressRows,
   projectCreateArgs,
+  requirementContentForSave,
   ticketRows,
+  validateRequirementFiles,
 } from "../package/payload/web/workbench-model.mjs";
 import {
   WORKBENCH_ROUTES,
@@ -142,6 +145,36 @@ test("progress/gates/tickets projections and errors", () => {
   assert.equal(rows[1].ready, false);
   assert.equal(errorMessage(new Error("stale_revision: 期望基于 r1")), "stale_revision: 期望基于 r1");
   assert.equal(errorMessage(null), "未知错误");
+});
+
+test("requirement content maps text and attachments both ways", () => {
+  const old = parseRequirementContent("纯文本需求");
+  assert.deepEqual(old, { text: "纯文本需求", attachments: [] });
+  const attachment = { name: "shot.png", path: ".scratch/demo/attachments/requirement/a.png" };
+  const parsed = parseRequirementContent({ text: "看图", attachments: [attachment] });
+  assert.deepEqual(parsed, { text: "看图", attachments: [attachment] });
+  assert.equal(requirementContentForSave("纯文本", []), "纯文本");
+  assert.deepEqual(requirementContentForSave("看图", [attachment]), {
+    text: "看图",
+    attachments: [attachment],
+  });
+});
+
+test("requirement attachment validation enforces count and size limits", () => {
+  assert.deepEqual(validateRequirementFiles(0, []), { ok: true });
+  assert.equal(
+    validateRequirementFiles(8, [{ name: "a.png", type: "image/png", size: 1 }]).ok,
+    false,
+  );
+  assert.equal(
+    validateRequirementFiles(0, [{ name: "a.png", type: "image/png", size: 8 * 1024 * 1024 + 1 }]).ok,
+    false,
+  );
+  assert.equal(
+    validateRequirementFiles(0, [{ name: "a.pdf", type: "application/pdf", size: 20 * 1024 * 1024 }]).ok,
+    true,
+  );
+  assert.equal(validateRequirementFiles(0, [{ name: "empty.txt", type: "text/plain", size: 0 }]).ok, false);
 });
 
 test("route table builds and matches project path", () => {
