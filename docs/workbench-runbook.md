@@ -126,3 +126,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - `dogfood-5` 在 proto_chat 进入模型长循环（3.2M tokens、189 Decisions）被中止并清理；已加严
   req/proto prompt（必须写工件/票据、最多 2 页最小 snapshot、只写一次、不重试），并计划给 agent/turn
   增加 token/工具调用预算与超时取消。dev 阶段真实执行仍未验证。
+
+## 13. agent 长循环护栏（2026-12-26）
+
+- agent-core 单回合模型步数上限 64（`MAX_MODEL_STEPS_PER_TURN`），超限回合以 protocol error 失败结束，
+  callbacks 仍会按失败状态通知；已部署 agent 0.41.127（166 测试 + core 27 测试通过）。
+- 后续可将上限外露为 agent 配置/会话参数。dev 阶段真实 dogfood 仍需在护栏生效后重试。

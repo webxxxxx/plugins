@@ -83,3 +83,12 @@ Accepted（2026-12-26；真实宿主 complex 流水线需求阶段跑通，G1 De
   `wb_dev_next_ticket/wb_dev_ticket_start/wb_dev_ticket_complete` 票据循环（dev 阶段真实执行未验证）。
 - 待办：给 agent/flow 增加 turn 级 token/工具调用上限与超时取消，避免真实模型长循环；
   票据写入与工件写入需要更强的结果校验（flow 在 gate1 前校验 artifact/tickets 非空）。
+
+## 追加：agent 回合模型步数预算
+
+- agent-core `session/run.rs` 增加 `MAX_MODEL_STEPS_PER_TURN = 64`：单用户回合累计模型步数超过
+  上限时以 `CoreError::Model(Protocol("turn exceeded max model steps..."))` 结束回合（failed 终态，
+  callbacks 按失败路径通知），防止模型因工具结果/审批反复重试进入长循环（dogfood-5 曾单 turn
+  3.2M tokens、189 Decisions）。
+- agent 全量 166 测试通过；core 27 测试通过；agent 插件重新构建/替换部署（0.41.127）。
+- 当前上限是编译期常量，后续可提升为 agent config/manifest 可配（如 max_turn_steps）并按会话覆盖。
