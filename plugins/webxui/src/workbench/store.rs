@@ -281,26 +281,39 @@ fn ensure_gitignore(root: &Path) -> Result<(), String> {
     atomic_write(&path, body.as_bytes())
 }
 
+/// 插件进程的 stdin/stdout 是 JSON-RPC 管道：子进程必须断开标准流并避免在
+/// Windows 上创建 console，否则 git config 之类的子命令会挂在继承的管道上。
+fn git_command(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command
+        .args(args)
+        .current_dir(root)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command
+}
+
 fn ensure_git(root: &Path) -> bool {
     if root.join(".git").is_dir() {
         return true;
     }
-    let init = Command::new("git")
-        .arg("init")
-        .arg("-q")
-        .current_dir(root)
-        .status();
+    let init = git_command(root, &["init", "-q"]).status();
     if !init.is_ok_and(|status| status.success()) {
         return false;
     }
-    let _ = Command::new("git")
-        .args(["config", "user.name", "svcd-workbench"])
-        .current_dir(root)
-        .status();
-    let _ = Command::new("git")
-        .args(["config", "user.email", "workbench@localhost"])
-        .current_dir(root)
-        .status();
+    let config = root.join(".git").join("config");
+    let mut text = fs::read_to_string(&config).unwrap_or_default();
+    if !text.contains("[user]") {
+        text.push_str("\n[user]\n\tname = svcd-workbench\n\temail = workbench@localhost\n");
+        let _ = fs::write(&config, text);
+    }
     true
 }
 
@@ -308,25 +321,15 @@ fn git_commit(root: &Path, message: &str) -> Option<String> {
     if !ensure_git(root) {
         return None;
     }
-    let add = Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(root)
-        .status();
-    if !add.is_ok_and(|status| status.success()) {
+    let add = git_command(root, &["add", "-A"]).output();
+    if !add.is_ok_and(|output| output.status.success()) {
         return None;
     }
-    let commit = Command::new("git")
-        .args(["commit", "-q", "--allow-empty", "-m", message])
-        .current_dir(root)
-        .status();
-    if !commit.is_ok_and(|status| status.success()) {
+    let commit = git_command(root, &["commit", "-q", "--allow-empty", "-m", message]).output();
+    if !commit.is_ok_and(|output| output.status.success()) {
         return None;
     }
-    let head = Command::new("git")
-        .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(root)
-        .output()
-        .ok()?;
+    let head = git_command(root, &["rev-parse", "--short", "HEAD"]).output().ok()?;
     let sha = String::from_utf8_lossy(&head.stdout).trim().to_string();
     (!sha.is_empty()).then_some(sha)
 }

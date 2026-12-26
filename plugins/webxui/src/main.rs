@@ -2866,7 +2866,11 @@ impl workbench::FlowHost for PeerFlowHost<'_> {
             Ok(value) => Ok(Some(value)),
             Err(error) => {
                 let text = error.to_string();
-                if text.contains("not found") || text.contains("不存在") || text.contains("404") {
+                if text.contains("not found")
+                    || text.contains("不存在")
+                    || text.contains("404")
+                    || text.contains("不属于插件")
+                {
                     Ok(None)
                 } else {
                     Err(format!("读取 flow {id} 失败：{text}"))
@@ -3007,14 +3011,36 @@ fn main() -> Exit {
     let temp_dir = context.temp_dir().map(PathBuf::from);
     let workbench = workbench::Workbench::new(&paths, &context);
     // 启动时幂等同步随包 flow（目录不存在为空操作；失败记日志不阻止启动）。
-    if let Some(dir) = context
-        .plugin_dir()
-        .map(|plugin_dir| plugin_dir.join("package").join("flows"))
-    {
-        let host = PeerFlowHost { peer: &peer };
-        if let Err(error) = workbench::sync_directory(&host, &dir) {
-            log_error!("workbench flow sync: {error}");
+    // Peer 通道要等 serve 启动后才可用，所以放在后台线程重试同步，不阻塞启动。
+    if let Some(dir) = context.plugin_dir().and_then(|plugin_dir| {
+        let direct = plugin_dir.join("workbench-flows");
+        if direct.is_dir() {
+            return Some(direct);
         }
+        if let Ok(version) = std::fs::read_to_string(plugin_dir.join("current")) {
+            let versioned = plugin_dir.join(version.trim()).join("workbench-flows");
+            if versioned.is_dir() {
+                return Some(versioned);
+            }
+        }
+        let packaged = plugin_dir.join("package").join("workbench-flows");
+        packaged.is_dir().then_some(packaged)
+    }) {
+        let sync_peer = peer.clone();
+        std::thread::spawn(move || {
+            let host = PeerFlowHost {
+                peer: &sync_peer,
+            };
+            let mut last = String::new();
+            for _ in 0..20 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                match workbench::sync_directory(&host, &dir) {
+                    Ok(_) => return,
+                    Err(error) => last = error,
+                }
+            }
+            log_error!("workbench flow sync: {last}");
+        });
     }
     svcd_plugin::serve(
         context,

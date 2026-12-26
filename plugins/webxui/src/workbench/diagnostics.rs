@@ -102,13 +102,13 @@ pub fn diagnostics(
         Err(error) => push("agent", false, true, format!("agent 插件不可用：{error}")),
     }
 
-    match host.flow_def("workbench.pipeline") {
-        Ok(Some(_)) => push("flow_registered", true, true, "flow workbench.pipeline 已注册".into()),
+    match host.flow_def("webxui.workbench.pipeline") {
+        Ok(Some(_)) => push("flow_registered", true, true, "flow webxui.workbench.pipeline 已注册".into()),
         Ok(None) => push(
             "flow_registered",
             false,
             true,
-            "flow workbench.pipeline 未注册：重启/重载 webxui 触发 package/flows 同步，或调用 wb_flows_register".into(),
+            "flow webxui.workbench.pipeline 未注册：重启/重载 webxui 触发 package/workbench-flows 同步，或调用 wb_flows_register".into(),
         ),
         Err(error) => push("flow_registered", false, true, format!("读取 flow 失败：{error}")),
     }

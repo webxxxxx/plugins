@@ -59,9 +59,19 @@ fn git_dirty(workspace: &Path) -> bool {
     if !workspace.join(".git").is_dir() {
         return false;
     }
-    std::process::Command::new("git")
+    let mut command = std::process::Command::new("git");
+    command
         .args(["status", "--porcelain"])
         .current_dir(workspace)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command
         .output()
         .map(|output| output.status.success() && !output.stdout.is_empty())
         .unwrap_or(false)

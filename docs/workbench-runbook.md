@@ -25,7 +25,7 @@ template/store 等未安装到本机 daemon），以下命令需在有宿主的�
 {"name": "wb_diagnostics", "arguments": {"project_id": "<项目 id>"}}
 ```
 
-返回 `checks`（git/项目/工作区布局/agent 可达/flow 是否注册）与 `manual` 手动前置清单；
+返回 `checks`（git/项目/工作区布局/agent 可达/flow `webxui.workbench.pipeline` 是否注册）与 `manual` 手动前置清单；
 `ok=false` 时按 `missing` 与各 check 的 `detail` 修复。诊断不会自动修改宿主配置、签名或权限。
 
 ## 3. 静态/纯逻辑测试（本仓库可离线执行）
@@ -62,7 +62,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 1. `wb_project_create kind=complex`（或在工作台 UI 创建并确认）→ 工作区生成 `webxui/`、
    `.workbench/`、`.scratch/<slug>/` 与初始修订。
-2. `wb_diagnostics` 通过 → 注册 `workbench.pipeline`（启动时自动同步 package/flows）。
+2. `wb_diagnostics` 通过 → 注册 `webxui.workbench.pipeline`（启动后后台自动同步随包 workbench-flows）。
 3. 起 flow run（固定 bindings 指向 webxui/agent；需真实 flow 目标解析与 on_pause 回调）：
    需求拆解 → G1 Decision → 原型生成 → 编辑器提交信号 `prototype.submitted` →
    `wb_editor_refine_check` → G2 → 开发（`wb_dev_*` 票据循环）→ G3 rule → G4 Decision。

@@ -114,7 +114,9 @@ pub fn cleanup(host: &dyn FlowHost, arguments: &Value) -> Result<Value, String> 
     Ok(json!({ "deleted": deleted, "total": deleted.len() }))
 }
 
-/// 启动时把插件包 `package/flows/*.json` 同步进宿主（幂等；目录不存在/为空时为空操作）。
+/// 启动时把插件包 `package/workbench-flows/*.json` 同步进宿主（幂等；目录不存在/为空时为空操作）。
+/// 不放在 `package/flows/`：打包器会把含 `flows/` 的包识别为复合应用，宿主将不再
+/// 启动插件自身的 exec；工作台自有 flow 只是启动时注册的宿主 flow 定义。
 pub fn sync_directory(host: &dyn FlowHost, dir: &Path) -> Result<Value, String> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,

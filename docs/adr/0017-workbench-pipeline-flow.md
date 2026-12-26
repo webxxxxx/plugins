@@ -15,8 +15,8 @@ flow 注册/升级/清理生命周期。
 
 ## Decision
 
-1. **随包 flow 定义**：新增 `package/flows/workbench.pipeline.json`（`flow/2.0`，
-   id `workbench.pipeline`），由票 07 的 `workbench::sync_directory` 在插件启动时幂等
+1. **随包 flow 定义**：新增 `package/workbench-flows/workbench.pipeline.json`（`flow/2.0`，
+   id `webxui.workbench.pipeline`（插件自有 flow 的宿主约定前缀）），由票 07 的 `workbench::sync_directory` 在插件启动时幂等
    同步到宿主（`svcd.flow_def_put`，归属由 S1 记录为 webxui）。
 2. **固定 bindings**（应用 flow 不接受客户端绑定）：`webxui.wb_agent_execution_open@0 → webxui`、
    `agent.chat@0 → agent`、`webxui.wb_decisions_open@0 → webxui`、

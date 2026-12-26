@@ -87,8 +87,9 @@ try {
   for (let i = 0; i < 100; i += 1) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
-      if (list.length) {
-        socket = new WebSocket(list[0].webSocketDebuggerUrl);
+      const page = list.find((target) => target.type === "page");
+      if (page) {
+        socket = new WebSocket(page.webSocketDebuggerUrl);
         break;
       }
     } catch {
@@ -123,7 +124,12 @@ try {
     await waitFor(`Boolean(document.querySelector('a[href="workbench.html"]'))`),
   );
   await send("Page.navigate", { url: `${BASE}workbench.html` });
-  expect("工作台页加载", await waitFor(`Boolean(document.getElementById('wb-create-form'))`));
+  expect(
+    "工作台页加载",
+    await waitFor(
+      `Boolean(document.getElementById('wb-create-form')) && document.documentElement.dataset.workbenchReady === '1'`,
+    ),
+  );
 
   await evaluate(`(() => {
     const set = (id, value) => {
@@ -220,8 +226,14 @@ try {
     // ignore
   }
   edge.kill();
-  rmSync(profile, { recursive: true, force: true });
-  rmSync(workspace, { recursive: true, force: true });
+  await sleep(300);
+  for (const dir of [profile, workspace]) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      // 临时目录清理失败不影响冒烟结果
+    }
+  }
   const failed = results.filter((row) => !row.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
   process.exit(failed.length ? 1 : 0);

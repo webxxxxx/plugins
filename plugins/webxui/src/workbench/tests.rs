@@ -1050,11 +1050,11 @@ fn editor_refine_check_validates_without_writing() {
 #[test]
 fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     let value: Value = serde_json::from_str(include_str!(
-        "../../package/flows/workbench.pipeline.json"
+        "../../package/workbench-flows/workbench.pipeline.json"
     ))
     .expect("pipeline fixture json");
     assert_eq!(value["ir"], json!("flow/2.0"));
-    assert_eq!(value["id"], json!("workbench.pipeline"));
+    assert_eq!(value["id"], json!("webxui.workbench.pipeline"));
     let bindings = value["bindings"].as_object().expect("bindings");
     for key in [
         "webxui.wb_agent_execution_open@0",
@@ -1303,11 +1303,11 @@ fn diagnostics_reports_prerequisites_and_manual_checklist() {
     let host = FakeHost::default();
     let (_created, _workspace) = create_project(&wb, &host, "complex");
     let definition = json!({
-        "ir": "flow/2.0", "id": "workbench.pipeline", "version": "1.0.0",
+        "ir": "flow/2.0", "id": "webxui.workbench.pipeline", "version": "1.0.0",
         "contract": {}, "interface": {},
         "graph": {"nodes": [{"id": "v", "kind": "value", "out": {"ok": true}}], "edges": []}
     });
-    flows::register(&host, &json!({"definitions": [{"id": "workbench.pipeline", "definition": definition}]}))
+    flows::register(&host, &json!({"definitions": [{"id": "webxui.workbench.pipeline", "definition": definition}]}))
         .expect("register pipeline");
     let report = call_ok(
         &wb,

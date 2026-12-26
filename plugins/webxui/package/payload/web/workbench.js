@@ -22,7 +22,6 @@ const state = {
   decisions: [],
   tickets: [],
   requirement: null,
-  busy: false,
 };
 
 async function call(name, args = {}) {
@@ -41,17 +40,20 @@ function showError(error) {
   box.textContent = errorMessage(error);
 }
 
-async function run(action) {
-  if (state.busy) return;
-  state.busy = true;
-  showError(null);
-  try {
-    await action();
-  } catch (error) {
-    showError(error);
-  } finally {
-    state.busy = false;
-  }
+let runChain = Promise.resolve();
+
+function run(action) {
+  // 串行排队而不是丢弃：页面初次加载/刷新进行中时用户点创建，也要按顺序执行。
+  const next = runChain.then(async () => {
+    showError(null);
+    try {
+      await action();
+    } catch (error) {
+      showError(error);
+    }
+  });
+  runChain = next.catch(() => {});
+  return next;
 }
 
 function selectedProject() {
@@ -304,24 +306,28 @@ async function selectProject(id) {
   });
 }
 
+async function refreshNow() {
+  const listed = await call("wb_project_list");
+  state.projects = listed.projects || [];
+  if (state.selected && !state.projects.some((project) => project.id === state.selected)) {
+    state.selected = null;
+    writeHashProject(null);
+  }
+  if (!state.selected) {
+    const fromHash = readHashProject();
+    if (fromHash && state.projects.some((project) => project.id === fromHash)) {
+      state.selected = fromHash;
+    } else if (state.projects.length === 1) {
+      state.selected = state.projects[0].id;
+      writeHashProject(state.selected);
+    }
+  }
+  await loadSelected();
+}
+
 async function refresh() {
   await run(async () => {
-    const listed = await call("wb_project_list");
-    state.projects = listed.projects || [];
-    if (state.selected && !state.projects.some((project) => project.id === state.selected)) {
-      state.selected = null;
-      writeHashProject(null);
-    }
-    if (!state.selected) {
-      const fromHash = readHashProject();
-      if (fromHash && state.projects.some((project) => project.id === fromHash)) {
-        state.selected = fromHash;
-      } else if (state.projects.length === 1) {
-        state.selected = state.projects[0].id;
-        writeHashProject(state.selected);
-      }
-    }
-    await loadSelected();
+    await refreshNow();
   });
 }
 
@@ -338,7 +344,7 @@ $("wb-create-form").addEventListener("submit", (event) => {
     $("wb-create-form").reset();
     state.selected = created.project.id;
     writeHashProject(state.selected);
-    await refresh();
+    await refreshNow();
   });
 });
 $("wb-upgrade").addEventListener("click", () =>
@@ -346,7 +352,7 @@ $("wb-upgrade").addEventListener("click", () =>
     if (!state.selected) return;
     if (!confirm("升级为复杂项目会新增 .workbench 与 .scratch 目录，已有页面/表/文件保留。继续？")) return;
     await call("wb_project_upgrade", { project_id: state.selected });
-    await refresh();
+    await refreshNow();
   }),
 );
 $("wb-save-requirement").addEventListener("click", () =>
@@ -401,3 +407,4 @@ try {
 }
 
 refresh();
+document.documentElement.dataset.workbenchReady = "1";

@@ -36,9 +36,11 @@ impl PeerAgentHost {
 
 impl AgentHost for PeerAgentHost {
     fn call(&self, capability: &str, arguments: Value) -> Result<Value, String> {
-        self.peer
+        let raw = self
+            .peer
             .call("agent", capability, arguments)
-            .map_err(|error| format!("agent.{capability} 失败：{error}"))
+            .map_err(|error| format!("agent.{capability} 失败：{error}"))?;
+        crate::peer_json(raw).map_err(|error| format!("agent.{capability} 失败：{error}"))
     }
 }
 

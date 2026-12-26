@@ -2732,7 +2732,7 @@
     {
       "name": "wb_diagnostics",
       "effect": "read",
-      "desc": "检查可自动验证的前置（git/项目工作区布局/agent 可达/workbench.pipeline 已注册），并返回 template/store/turso/openai/Rust/安装权限/技能目录等手动前置清单；不自动改配置",
+      "desc": "检查可自动验证的前置（git/项目工作区布局/agent 可达/webxui.workbench.pipeline 已注册），并返回 template/store/turso/openai/Rust/安装权限/技能目录等手动前置清单；不自动改配置",
       "inputSchema": {
         "type": "object",
         "properties": {
