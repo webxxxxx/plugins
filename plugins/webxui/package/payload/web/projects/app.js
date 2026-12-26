@@ -1986,7 +1986,7 @@ async function newProject() {
       { name: "name", label: "项目名称", value: "", placeholder: "例如 官网首页" },
       {
         name: "headless",
-        label: "无页面应用（headless，复杂项目跳过原型/G2，发布允许空页面）",
+        label: "无页面应用（跳过原型/G2）",
         type: "checkbox",
         value: false,
       },
@@ -2000,7 +2000,7 @@ async function newProject() {
       },
       {
         name: "public",
-        label: "公共项目（其他项目可以查看并复制本项目的表；修改不跟随已复制出去的副本）",
+        label: "公共项目（可查看/复制表）",
         type: "checkbox",
         value: false,
       },
@@ -2170,7 +2170,7 @@ async function editProjectInfo(file) {
       { name: "name", label: "项目名称", value: file.name, placeholder: "例如 官网首页" },
       {
         name: "public",
-        label: "公共项目（其他项目可以查看并复制本项目的表；修改不跟随已复制出去的副本）",
+        label: "公共项目（可查看/复制表）",
         type: "checkbox",
         value: file.visibility === "public",
       },
@@ -2394,7 +2394,7 @@ async function renameComplexProject(project) {
       { name: "title", label: "项目名称", value: project.title || "", placeholder: "项目名称" },
       {
         name: "headless",
-        label: "无页面应用（headless，跳过原型/G2，发布允许空页面）",
+        label: "无页面应用（跳过原型/G2）",
         type: "checkbox",
         value: project.headless === true,
       },
@@ -2423,7 +2423,7 @@ async function renameComplexProject(project) {
 async function deleteComplexProject(project) {
   const ok = await confirmDialog({
     title: "删除项目",
-    text: `删除项目登记「${project.title || project.id}」？工作区文件会保留，不会级联删除。`,
+    text: `删除项目登记「${project.title || project.id}」？会同步清理关联的 agent 执行记录和会话；工作区文件保留，不会级联删除。`,
   });
   if (!ok) return;
   setBusy(true);
@@ -2433,7 +2433,7 @@ async function deleteComplexProject(project) {
     state.expanded.delete(project.id);
     state.resources.delete(project.id);
     await refresh();
-    toast("已删除项目登记（工作区文件保留）", "success");
+    toast("已删除项目登记并清理 agent 会话（工作区文件保留）", "success");
   } catch (error) {
     fail(error);
   } finally {

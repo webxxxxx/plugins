@@ -55,7 +55,18 @@ pub fn call(
         "wb_project_resources" => store::resources(paths, arguments),
         "wb_project_upgrade" => store::upgrade_project(paths, arguments),
         "wb_project_rename" => store::rename_project(paths, arguments),
-        "wb_project_delete" => store::delete_project(paths, arguments),
+        "wb_project_delete" => {
+            let project_id = require_string(object, "project_id")?;
+            let project = store::project(paths, project_id)?;
+            require_complex(&project)?;
+            let agent_cleanup = agent::cleanup_project(workbench, project_id)?;
+            let mut deleted = store::delete_project(paths, arguments)?;
+            deleted["agent_cleanup"] = agent_cleanup;
+            deleted["note"] = json!(
+                "已删除工作台项目登记并清理 agent 执行记录/会话；工作区文件保留"
+            );
+            Ok(deleted)
+        }
         "wb_project_export" => store::export_project(paths, arguments),
         "wb_requirements_list" => requirements::list(workbench, host, arguments),
         "wb_requirements_get" => requirements::get(workbench, host, arguments),

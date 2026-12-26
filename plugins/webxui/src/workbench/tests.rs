@@ -1428,6 +1428,42 @@ fn complex_project_rename_export_and_delete_keep_workspace() {
 }
 
 #[test]
+fn project_delete_cleans_agent_execution_records_and_sessions() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "delete-agent-cleanup");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.set_running(&session_id, false);
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(deleted["agent_cleanup"]["executions"], json!(1));
+    assert_eq!(deleted["agent_cleanup"]["sessions"], json!([session_id]));
+    let calls = agent.calls();
+    assert!(calls.iter().any(|(capability, _)| capability == "session_delete"));
+    assert!(calls.iter().any(|(capability, _)| capability == "project_delete"));
+    let executions = paths.data.join("workbench").join("executions");
+    let remaining = std::fs::read_dir(&executions)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(remaining, 0);
+}
+
+#[test]
 fn headless_project_skips_prototype_and_allows_empty_release() {
     let paths = paths();
     let wb = workbench(&paths);
@@ -1848,6 +1884,12 @@ impl super::agent::AgentHost for FakeAgent {
                 }
                 Ok(json!({ "ok": true, "accepted": true }))
             }
+            "session_delete" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                state.sessions.remove(session_id);
+                Ok(json!({ "ok": true, "deleted": session_id }))
+            }
+            "project_delete" => Ok(json!({ "ok": true, "deleted": true })),
             "status" => Ok(json!({ "ok": true, "model": "fake-model" })),
             "approve" => {
                 let session_id = arguments["session_id"].as_str().unwrap_or("");

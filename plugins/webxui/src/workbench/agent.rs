@@ -5,6 +5,7 @@
 //! active=false`（先 `project_open` 登记工作区），审批/交互/状态都按
 //! `session_id` 寻址。
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -190,6 +191,95 @@ fn title_excerpt(text: &str, max_chars: usize) -> Option<String> {
         title.push('…');
     }
     Some(title)
+}
+
+/// 删除项目前清理工作台侧的 agent 资产：执行记录、关联 agent 会话和 agent 项目登记。
+/// 工作区文件仍由调用方保留；若关联会话正在运行则拒绝删除，避免后台继续写入。
+pub(super) fn cleanup_project(workbench: &Workbench, project_id: &str) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let records: Vec<Value> = list_executions(paths)
+        .into_iter()
+        .filter(|record| {
+            record.get("project_id").and_then(Value::as_str) == Some(project_id)
+        })
+        .collect();
+    let mut sessions: BTreeSet<String> = BTreeSet::new();
+    for record in &records {
+        if let Some(session_id) = record.get("session_id").and_then(Value::as_str) {
+            sessions.insert(session_id.to_string());
+        }
+    }
+    let agent_project_name = if records.is_empty() {
+        None
+    } else {
+        let project = project(paths, project_id)?;
+        let opened = workbench
+            .agent
+            .call(
+                "project_open",
+                json!({ "path": project.workspace.to_string_lossy() }),
+            )
+            .map_err(|error| format!("准备清理 agent 项目失败：{error}"))?;
+        opened
+            .get("project")
+            .and_then(|project| project.get("name"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    for session_id in &sessions {
+        match workbench.agent.call(
+            "session_status",
+            json!({ "session_id": session_id }),
+        ) {
+            Ok(value)
+                if value.get("running").and_then(Value::as_bool) == Some(true) =>
+            {
+                return Err(format!(
+                    "agent 会话 {session_id} 正在运行，请先停止后再删除项目"
+                ));
+            }
+            Ok(_) => {}
+            Err(error)
+                if error.contains("不存在") || error.contains("no session") => {}
+            Err(error) => return Err(format!("检查 agent 会话失败：{error}")),
+        }
+    }
+    let mut deleted_sessions = Vec::new();
+    for session_id in &sessions {
+        match workbench.agent.call(
+            "session_delete",
+            json!({ "session_id": session_id }),
+        ) {
+            Ok(_) => deleted_sessions.push(session_id.clone()),
+            Err(error)
+                if error.contains("不存在") || error.contains("no session") => {}
+            Err(error) => return Err(format!("删除 agent 会话失败：{error}")),
+        }
+    }
+    let mut project_cleanup_error = Value::Null;
+    if let Some(name) = agent_project_name.as_deref() {
+        if let Err(error) = workbench.agent.call(
+            "project_delete",
+            json!({ "name": name, "delete_scratch": false }),
+        ) {
+            project_cleanup_error = json!(error);
+        }
+    }
+    let mut removed_executions = 0_u64;
+    for record in &records {
+        let Some(id) = record.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let path = execution_path(paths, id);
+        if fs::remove_file(&path).is_ok() {
+            removed_executions += 1;
+        }
+    }
+    Ok(json!({
+        "executions": removed_executions,
+        "sessions": deleted_sessions,
+        "project_cleanup_error": project_cleanup_error,
+    }))
 }
 
 pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
