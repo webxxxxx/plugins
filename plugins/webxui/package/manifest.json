@@ -2302,6 +2302,179 @@
           "id"
         ]
       }
+    },
+    {
+      "name": "wb_agent_execution_open",
+      "effect": "write",
+      "desc": "为项目/阶段/票据创建执行记录与会话（session_new active=false；project_open 登记工作区），或复用已有记录；不发送 chat",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_agent_execution_get",
+      "effect": "read",
+      "desc": "读取执行记录 + 按 session_id 的轻量会话状态/待审批/待答交互（不切换 active）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_agent_approval_check",
+      "effect": "write",
+      "desc": "轮询执行会话的待审批：内置安全规则自动批准并写审计；不安全审批建 Decision（按 session_id+tool_call_id 幂等）或返回待决定",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "apply": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_agent_approve",
+      "effect": "write",
+      "desc": "手动批准/拒绝审批（按 session_id；remember 仅同一会话/当前工作区修订内有效）并写审计",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "tool_call_id": {
+            "type": "string"
+          },
+          "tool_name": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "deny"
+            ]
+          },
+          "remember": {
+            "type": "boolean"
+          },
+          "rationale": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "tool_call_id",
+          "decision"
+        ]
+      }
+    },
+    {
+      "name": "wb_agent_apply_decision",
+      "effect": "write",
+      "desc": "把已解决的审批 Decision（approve/deny）回写 agent approve 并写审计",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "decision_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "decision_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_agent_execution_watch",
+      "effect": "write",
+      "desc": "后台任务：周期性检查/自动批准待审批，直到会话空闲且无待审批或取消（同执行幂等）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "interval_ms": {
+            "type": "integer"
+          },
+          "max_rounds": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "execution_id"
+        ]
+      }
     }
   ]
 }

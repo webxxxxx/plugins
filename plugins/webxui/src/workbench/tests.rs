@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -538,4 +538,364 @@ fn workspace_file_hash_is_stable_and_git_is_best_effort() {
     if let Ok(output) = status {
         assert!(output.status.success() || record["git"].is_null());
     }
+}
+
+#[derive(Default)]
+struct FakeAgent {
+    state: Mutex<FakeAgentState>,
+}
+
+#[derive(Default)]
+struct FakeAgentState {
+    seq: u64,
+    sessions: BTreeMap<String, Value>,
+    pending: Vec<Value>,
+    calls: Vec<(String, Value)>,
+}
+
+impl FakeAgent {
+    fn calls(&self) -> Vec<(String, Value)> {
+        self.state.lock().unwrap().calls.clone()
+    }
+
+    fn push_pending(&self, session_id: &str, tool_call_id: &str, tool_name: &str, arguments: Value) {
+        self.state.lock().unwrap().pending.push(json!({
+            "session_id": session_id,
+            "tool_call_id": tool_call_id,
+            "tool_name": tool_name,
+            "arguments": arguments,
+            "requires_write": true,
+            "permission": "write",
+        }));
+    }
+}
+
+impl super::agent::AgentHost for FakeAgent {
+    fn call(&self, capability: &str, arguments: Value) -> Result<Value, String> {
+        let mut state = self.state.lock().unwrap();
+        state.calls.push((capability.to_string(), arguments.clone()));
+        match capability {
+            "project_open" => Ok(json!({
+                "ok": true,
+                "project": { "name": "fake-project", "path": arguments["path"] }
+            })),
+            "session_new" => {
+                state.seq += 1;
+                let id = format!("session-fake-{}", state.seq);
+                state.sessions.insert(
+                    id.clone(),
+                    json!({ "session_id": id, "running": true }),
+                );
+                Ok(json!({ "ok": true, "session_id": id }))
+            }
+            "session_status" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                let session = state
+                    .sessions
+                    .get(session_id)
+                    .cloned()
+                    .ok_or_else(|| format!("no session {session_id}"))?;
+                Ok(json!({
+                    "ok": true,
+                    "session_id": session_id,
+                    "running": session["running"],
+                }))
+            }
+            "pending_approvals" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                let rows: Vec<Value> = state
+                    .pending
+                    .iter()
+                    .filter(|row| row["session_id"].as_str() == Some(session_id))
+                    .cloned()
+                    .collect();
+                Ok(json!({ "ok": true, "session_id": session_id, "pending_approvals": rows }))
+            }
+            "pending_interactions" => Ok(json!({ "ok": true, "pending_interactions": [] })),
+            "approve" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                let tool_call_id = arguments["tool_call_id"].as_str().unwrap_or("");
+                state.pending.retain(|row| {
+                    !(row["session_id"].as_str() == Some(session_id)
+                        && row["tool_call_id"].as_str() == Some(tool_call_id))
+                });
+                let remaining = state
+                    .pending
+                    .iter()
+                    .any(|row| row["session_id"].as_str() == Some(session_id));
+                if !remaining {
+                    if let Some(session) = state.sessions.get_mut(session_id) {
+                        session["running"] = json!(false);
+                    }
+                }
+                Ok(json!({ "ok": true, "approved": true }))
+            }
+            other => Err(format!("fake agent does not provide {other}")),
+        }
+    }
+}
+
+fn agent_workbench(paths: &Paths, agent: Arc<FakeAgent>) -> Workbench {
+    Workbench::with_agent(paths, agent)
+}
+
+fn open_execution(wb: &Workbench, host: &FakeHost, key: &str) -> Value {
+    call_ok(
+        wb,
+        host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "development",
+            "ticket_id": "t1",
+            "idempotency_key": key
+        }),
+    )
+}
+
+#[test]
+fn agent_execution_open_creates_background_session_and_is_idempotent() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (created, workspace) = create_project(&wb, &host, "complex");
+    assert_eq!(created["created"], json!(true));
+    let opened = open_execution(&wb, &host, "dev-1");
+    let execution = opened["execution"].clone();
+    assert_eq!(opened["created"], json!(true));
+    let session_id = execution["session_id"].as_str().expect("session id");
+    assert!(session_id.starts_with("session-fake-"));
+    let calls = agent.calls();
+    assert!(calls.iter().any(|(cap, args)| cap == "project_open"
+        && args["path"] == json!(workspace.to_string_lossy())));
+    assert!(calls.iter().any(|(cap, args)| cap == "session_new"
+        && args["project"] == json!("fake-project")
+        && args["active"] == json!(false)));
+    let again = open_execution(&wb, &host, "dev-1");
+    assert_eq!(again["created"], json!(false));
+    assert_eq!(again["execution"]["session_id"], json!(session_id));
+    let got = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_get",
+        json!({"project_id": "p1", "session_id": session_id}),
+    );
+    assert_eq!(got["session_status"]["running"], json!(true));
+    assert_eq!(got["pending_approvals"], json!([]));
+}
+
+#[test]
+fn agent_approval_rules_auto_approve_safe_and_bridge_risky_to_decisions() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let _ = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "dev-2");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_pending(&session_id, "call-read", "read_file", json!({"path": "a.txt"}));
+    agent.push_pending(&session_id, "call-write", "write_file", json!({"path": "src/lib.rs"}));
+    agent.push_pending(
+        &session_id,
+        "call-outside",
+        "write_file",
+        json!({"path": "C:\\outside\\evil.txt"}),
+    );
+    agent.push_pending(&session_id, "call-cmd", "run_command", json!({"command": "rm -rf"}));
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_agent_approval_check",
+        json!({"project_id": "p1", "session_id": session_id, "apply": true}),
+    );
+    let results = checked["results"].as_array().expect("results");
+    let action = |id: &str| {
+        results
+            .iter()
+            .find(|row| row["tool_call_id"] == json!(id))
+            .and_then(|row| row["action"].as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(action("call-read"), "auto_approved");
+    assert_eq!(action("call-write"), "auto_approved");
+    assert_eq!(action("call-outside"), "decision_pending");
+    assert_eq!(action("call-cmd"), "decision_pending");
+    let audit = checked["execution"]["approval_audit"]
+        .as_array()
+        .expect("audit");
+    assert!(audit
+        .iter()
+        .any(|entry| entry["rule_id"] == json!("read_only_tool")));
+    assert!(audit
+        .iter()
+        .any(|entry| entry["rule_id"] == json!("workspace_write")));
+    let decisions_listed = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_list",
+        json!({"project_id": "p1", "status": "pending"}),
+    );
+    let decisions = decisions_listed["decisions"].as_array().expect("decisions");
+    assert_eq!(decisions.len(), 2);
+    let outside_id = decisions
+        .iter()
+        .find(|decision| decision["links"]["tool_call_id"] == json!("call-outside"))
+        .and_then(|decision| decision["id"].as_str())
+        .expect("outside decision")
+        .to_string();
+    assert!(decisions.iter().all(|decision| decision["links"]["session_id"] == json!(session_id)));
+
+    // 再检查一次：已存在的 pending Decision 不重复建。
+    let again = call_ok(
+        &wb,
+        &host,
+        "wb_agent_approval_check",
+        json!({"project_id": "p1", "session_id": session_id, "apply": true}),
+    );
+    let again_rows = again["results"].as_array().expect("results");
+    assert_eq!(again_rows.len(), 2, "安全项已被批准移出待审批");
+    assert_eq!(
+        call_ok(
+            &wb,
+            &host,
+            "wb_decisions_list",
+            json!({"project_id": "p1", "status": "pending"})
+        )["total"],
+        json!(2),
+        "危险审批不重复建 Decision"
+    );
+
+    call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": outside_id, "answer": "deny", "source": "human"}),
+    );
+    let applied = call_ok(
+        &wb,
+        &host,
+        "wb_agent_apply_decision",
+        json!({"project_id": "p1", "decision_id": outside_id}),
+    );
+    assert_eq!(applied["agent"]["ok"], json!(true));
+    let calls = agent.calls();
+    assert!(calls.iter().any(|(cap, args)| cap == "approve"
+        && args["session_id"] == json!(session_id)
+        && args["tool_call_id"] == json!("call-outside")
+        && args["decision"] == json!("deny")));
+    let audit = applied["execution"]["approval_audit"]
+        .as_array()
+        .expect("audit");
+    assert!(audit
+        .iter()
+        .any(|entry| entry["decision_id"] == json!(outside_id)
+            && entry["decision"] == json!("deny")));
+}
+
+#[test]
+fn agent_manual_approve_remember_expires_when_workspace_revision_changes() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "dev-3");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_pending(&session_id, "call-manual", "run_command", json!({"command": "make"}));
+    let approved = call_ok(
+        &wb,
+        &host,
+        "wb_agent_approve",
+        json!({
+            "project_id": "p1",
+            "session_id": session_id,
+            "tool_call_id": "call-manual",
+            "tool_name": "run_command",
+            "decision": "approve",
+            "remember": true,
+            "rationale": "用户确认"
+        }),
+    );
+    assert_eq!(approved["execution"]["remembered"].as_array().unwrap().len(), 1);
+    assert_eq!(approved["execution"]["approval_audit"][0]["remember"], json!(true));
+    let calls = agent.calls();
+    assert!(calls.iter().any(|(cap, args)| cap == "approve"
+        && args["remember"] == json!(true)
+        && args["decision"] == json!("approve")));
+
+    // 工作区修订变化后旧 remember 失效（下一次检查会清掉）。
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "dev", "content": "next revision"}),
+    );
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_agent_approval_check",
+        json!({"project_id": "p1", "session_id": session_id, "apply": false}),
+    );
+    assert_eq!(checked["execution"]["remembered"], json!([]));
+}
+
+#[test]
+fn agent_execution_watch_runs_in_background_and_auto_approves() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "dev-4");
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_pending(&session_id, "call-bg", "read_file", json!({"path": "README.md"}));
+    let watch = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 5,
+            "max_rounds": 100
+        }),
+    );
+    assert_eq!(watch["accepted"], json!(true));
+    let task_id = watch["task_id"].as_str().expect("task id").to_string();
+    let mut task = Value::Null;
+    for _ in 0..200 {
+        let got = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        task = got["task"].clone();
+        if task["state"] == json!("completed") || task["state"] == json!("failed") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+    assert_eq!(task["result"]["stopped"], json!("idle"), "{task}");
+    let after = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_get",
+        json!({"project_id": "p1", "execution_id": execution_id}),
+    );
+    let audit = after["execution"]["approval_audit"]
+        .as_array()
+        .expect("audit");
+    assert!(audit
+        .iter()
+        .any(|entry| entry["tool_call_id"] == json!("call-bg")
+            && entry["decision"] == json!("approved")));
 }

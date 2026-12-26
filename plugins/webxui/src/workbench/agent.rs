@@ -1,0 +1,651 @@
+//! agent 执行器与审批规则接入（票 08）。
+//!
+//! 工作台只负责执行记录、安全默认审批规则、审批轮询与 Decision 桥；不包装
+//! `agent.chat`、不编排 flow、不切 active。创建会话用 S4 的 `session_new
+//! active=false`（先 `project_open` 登记工作区），审批/交互/状态都按
+//! `session_id` 寻址。
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde_json::{json, Value};
+use svcd_plugin::Peer;
+
+use super::agent_rules::{classify_approval, short_text};
+use super::decisions;
+use super::store::{
+    atomic_write, current_revision, now_ms, project, require_complex, require_string, Project,
+};
+use super::tasks::Workbench;
+use crate::components::Paths;
+
+/// 宿主 agent 能力调用接缝（生产走插件桥 `agent.*`；测试可注入假实现）。
+pub trait AgentHost: Send + Sync {
+    fn call(&self, capability: &str, arguments: Value) -> Result<Value, String>;
+}
+
+pub struct PeerAgentHost {
+    peer: Peer,
+}
+
+impl PeerAgentHost {
+    pub fn new(peer: Peer) -> Self {
+        PeerAgentHost { peer }
+    }
+}
+
+impl AgentHost for PeerAgentHost {
+    fn call(&self, capability: &str, arguments: Value) -> Result<Value, String> {
+        self.peer
+            .call("agent", capability, arguments)
+            .map_err(|error| format!("agent.{capability} 失败：{error}"))
+    }
+}
+
+pub struct NoopAgentHost;
+
+impl AgentHost for NoopAgentHost {
+    fn call(&self, capability: &str, _arguments: Value) -> Result<Value, String> {
+        Err(format!(
+            "agent 宿主未配置（测试替身不提供 {capability}）"
+        ))
+    }
+}
+
+fn executions_dir(paths: &Paths) -> PathBuf {
+    paths.data.join("workbench").join("executions")
+}
+
+fn execution_path(paths: &Paths, id: &str) -> PathBuf {
+    executions_dir(paths).join(format!("{id}.json"))
+}
+
+fn load_execution(paths: &Paths, id: &str) -> Result<Value, String> {
+    let path = execution_path(paths, id);
+    let bytes = fs::read(&path).map_err(|error| format!("执行记录 {id} 不存在或不可读：{error}"))?;
+    serde_json::from_slice(&bytes).map_err(|error| format!("执行记录 {id} 不是有效 JSON：{error}"))
+}
+
+fn save_execution(paths: &Paths, id: &str, record: &Value) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(record).map_err(|error| error.to_string())?;
+    atomic_write(&execution_path(paths, id), &bytes)
+}
+
+fn find_by_session(paths: &Paths, session_id: &str) -> Result<Option<Value>, String> {
+    let dir = executions_dir(paths);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Ok(None);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        if record.get("session_id").and_then(Value::as_str) == Some(session_id) {
+            return Ok(Some(record));
+        }
+    }
+    Ok(None)
+}
+
+fn load_for_args(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    if let Some(id) = object
+        .get("execution_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        let project_id = require_string(object, "project_id")?;
+        let record = load_execution(paths, id)?;
+        if record.get("project_id").and_then(Value::as_str) != Some(project_id) {
+            return Err(format!("执行记录 {id} 不属于项目 {project_id}"));
+        }
+        return Ok(record);
+    }
+    if let Some(session_id) = object
+        .get("session_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        if let Some(record) = find_by_session(paths, session_id)? {
+            return Ok(record);
+        }
+        return Err(format!("没有 session_id {session_id} 对应的执行记录"));
+    }
+    Err("需要 execution_id 或 session_id".to_string())
+}
+
+fn emit_event(kind: &str, project_id: &str, payload: Value) {
+    svcd_plugin::emit(
+        "notifications/message",
+        json!({
+            "type": "workbench/event",
+            "event": kind,
+            "project_id": project_id,
+            "payload": payload,
+            "at_ms": now_ms(),
+        }),
+    );
+}
+
+pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let idempotency_key = object
+        .get("idempotency_key")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty());
+    let id = match idempotency_key {
+        Some(key) => format!(
+            "exec-{}",
+            &super::store::stable_hash(&format!("{}|{}", project.id, key))[..12]
+        ),
+        None => format!(
+            "exec-{}-{}",
+            now_ms(),
+            &super::store::stable_hash(&format!(
+                "{}|{}|{}",
+                project.id,
+                object.get("stage").and_then(Value::as_str).unwrap_or(""),
+                object.get("ticket_id").and_then(Value::as_str).unwrap_or("")
+            ))[..6]
+        ),
+    };
+    let existing_path = execution_path(paths, &id);
+    if existing_path.is_file() {
+        let record = load_execution(paths, &id)?;
+        return Ok(json!({ "execution": record, "created": false }));
+    }
+    let session_id = match object
+        .get("session_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        Some(session_id) => session_id.to_string(),
+        None => {
+            let opened = workbench.agent.call(
+                "project_open",
+                json!({ "path": project.workspace.to_string_lossy() }),
+            )?;
+            let name = opened
+                .get("project")
+                .and_then(|project| project.get("name"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("agent.project_open 没有返回项目名：{opened}"))?
+                .to_string();
+            let created = workbench.agent.call(
+                "session_new",
+                json!({ "project": name, "active": false }),
+            )?;
+            created
+                .get("session_id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("agent.session_new 没有返回 session_id：{created}"))?
+                .to_string()
+        }
+    };
+    let now = now_ms();
+    let record = json!({
+        "id": id,
+        "project_id": project.id,
+        "stage": object.get("stage").cloned().unwrap_or(Value::Null),
+        "ticket_id": object.get("ticket_id").cloned().unwrap_or(Value::Null),
+        "purpose": object.get("purpose").cloned().unwrap_or(Value::Null),
+        "session_id": session_id,
+        "workspace": project.workspace.to_string_lossy(),
+        "status": "open",
+        "idempotency_key": idempotency_key,
+        "revision": current_revision(&project.workspace),
+        "approval_audit": [],
+        "remembered": [],
+        "created_at_ms": now,
+        "updated_at_ms": now,
+    });
+    save_execution(paths, &id, &record)?;
+    emit_event(
+        "agent.execution.opened",
+        &project.id,
+        json!({ "execution_id": id, "session_id": record["session_id"], "stage": record["stage"] }),
+    );
+    Ok(json!({ "execution": record, "created": true }))
+}
+
+pub fn execution_get(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let record = load_for_args(paths, arguments)?;
+    let session_id = record
+        .get("session_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "执行记录缺少 session_id".to_string())?
+        .to_string();
+    let status = workbench
+        .agent
+        .call("session_status", json!({ "session_id": session_id }))?;
+    let pending = workbench
+        .agent
+        .call("pending_approvals", json!({ "session_id": session_id }))?;
+    let interactions = workbench
+        .agent
+        .call("pending_interactions", json!({ "session_id": session_id }))
+        .unwrap_or_else(|_| json!({ "pending_interactions": [] }));
+    Ok(json!({
+        "execution": record,
+        "session_status": status,
+        "pending_approvals": pending.get("pending_approvals").cloned().unwrap_or(json!([])),
+        "pending_interactions": interactions.get("pending_interactions").cloned().unwrap_or(json!([])),
+    }))
+}
+
+pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let mut record = load_for_args(paths, arguments)?;
+    let apply = object.get("apply").and_then(Value::as_bool).unwrap_or(true);
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let session_id = record
+        .get("session_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "执行记录缺少 session_id".to_string())?
+        .to_string();
+    let current = current_revision(&project.workspace);
+    // 需求/工作区修订变化后，旧的 remember 记录失效。
+    if let Some(remembered) = record.get_mut("remembered").and_then(Value::as_array_mut) {
+        remembered.retain(|entry| entry.get("revision").and_then(Value::as_str) == Some(current.as_str()));
+    }
+    let pending = workbench
+        .agent
+        .call("pending_approvals", json!({ "session_id": session_id }))?;
+    let approvals = pending
+        .get("pending_approvals")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut results = Vec::new();
+    let stage = record.get("stage").cloned().unwrap_or(Value::Null);
+    let ticket_id = record.get("ticket_id").cloned().unwrap_or(Value::Null);
+    for approval in approvals {
+        let tool_call_id = approval
+            .get("tool_call_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let tool_name = approval
+            .get("tool_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let args = approval.get("arguments").cloned().unwrap_or(Value::Null);
+        let (action, rule_id, reason) = classify_approval(&tool_name, &args, &project.workspace);
+        let now = now_ms();
+        let mut row = json!({
+            "tool_call_id": tool_call_id,
+            "tool_name": tool_name,
+            "rule_id": rule_id,
+            "reason": reason,
+            "arguments_summary": short_text(&args, 240),
+        });
+        if action == "auto_approve" {
+            if apply {
+                match workbench.agent.call(
+                    "approve",
+                    json!({
+                        "session_id": session_id,
+                        "tool_call_id": tool_call_id,
+                        "decision": "approve",
+                        "remember": false
+                    }),
+                ) {
+                    Ok(_) => {
+                        row["action"] = json!("auto_approved");
+                        row["applied"] = json!(true);
+                        push_audit(
+                            &mut record,
+                            json!({
+                                "rule_id": rule_id,
+                                "tool_name": tool_name,
+                                "tool_call_id": tool_call_id,
+                                "session_id": session_id,
+                                "stage": stage,
+                                "ticket_id": ticket_id,
+                                "decision": "approved",
+                                "source": "rule",
+                                "revision": current,
+                                "at_ms": now,
+                            }),
+                        );
+                    }
+                    Err(error) => {
+                        row["action"] = json!("approve_failed");
+                        row["error"] = json!(error);
+                    }
+                }
+            } else {
+                row["action"] = json!("auto_approve");
+                row["applied"] = json!(false);
+            }
+        } else {
+            let existing = find_open_approval_decision(paths, &project, &session_id, &tool_call_id)?;
+            let decision_id = match existing {
+                Some(id) => id,
+                None if apply => {
+                    let opened = decisions::open(
+                        paths,
+                        &json!({
+                            "project_id": project.id,
+                            "question": format!("agent 请求执行 {tool_name}，是否批准？"),
+                            "options": [
+                                {"id": "approve", "label": "批准"},
+                                {"id": "deny", "label": "拒绝"}
+                            ],
+                            "allow_free_text": false,
+                            "resolver": {"kind": "human", "auto": false},
+                            "source": "agent.approval",
+                            "session_id": session_id,
+                            "tool_call_id": tool_call_id,
+                            "stage": stage.clone(),
+                            "ticket_id": ticket_id.clone(),
+                            "node": format!("approval:{tool_call_id}")
+                        }),
+                    )?;
+                    let id = opened["decision"]["id"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string();
+                    push_audit(
+                        &mut record,
+                        json!({
+                            "rule_id": rule_id,
+                            "tool_name": tool_name,
+                            "tool_call_id": tool_call_id,
+                            "session_id": session_id,
+                            "stage": stage,
+                            "ticket_id": ticket_id,
+                            "decision": "decision_opened",
+                            "decision_id": id,
+                            "source": "rule",
+                            "revision": current,
+                            "at_ms": now,
+                        }),
+                    );
+                    id
+                }
+                None => String::new(),
+            };
+            row["action"] = json!(if decision_id.is_empty() {
+                "decision_needed"
+            } else {
+                "decision_pending"
+            });
+            row["decision_id"] = json!(decision_id);
+        }
+        results.push(row);
+    }
+    record["updated_at_ms"] = json!(now_ms());
+    save_execution(paths, &record["id"].as_str().unwrap_or("").to_string(), &record)?;
+    let execution_id = record["id"].as_str().unwrap_or("").to_string();
+    emit_event(
+        "agent.approval.checked",
+        &project.id,
+        json!({ "execution_id": execution_id, "session_id": session_id, "results": results }),
+    );
+    Ok(json!({
+        "execution_id": execution_id,
+        "execution": record,
+        "results": results,
+    }))
+}
+
+fn push_audit(record: &mut Value, entry: Value) {
+    if let Some(audit) = record.get_mut("approval_audit").and_then(Value::as_array_mut) {
+        audit.push(entry);
+    }
+}
+
+fn find_open_approval_decision(
+    paths: &Paths,
+    project: &Project,
+    session_id: &str,
+    tool_call_id: &str,
+) -> Result<Option<String>, String> {
+    let listed = decisions::list(paths, &json!({ "project_id": project.id }))?;
+    let found = listed["decisions"].as_array().and_then(|decisions| {
+        decisions.iter().find_map(|decision| {
+            let links = decision.get("links")?;
+            let matches = decision.get("status").and_then(Value::as_str) == Some("pending")
+                && links.get("session_id").and_then(Value::as_str) == Some(session_id)
+                && links.get("tool_call_id").and_then(Value::as_str) == Some(tool_call_id);
+            matches.then(|| decision.get("id").and_then(Value::as_str).unwrap_or("").to_string())
+        })
+    });
+    Ok(found)
+}
+
+pub fn approve(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let mut record = load_for_args(paths, arguments)?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let session_id = record
+        .get("session_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "执行记录缺少 session_id".to_string())?
+        .to_string();
+    let tool_call_id = require_string(object, "tool_call_id")?.to_string();
+    let decision = require_string(object, "decision")?.to_string();
+    if !matches!(decision.as_str(), "approve" | "deny") {
+        return Err("decision 必须是 approve 或 deny".to_string());
+    }
+    let remember = object
+        .get("remember")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let current = current_revision(&project.workspace);
+    let agent_reply = workbench.agent.call(
+        "approve",
+        json!({
+            "session_id": session_id,
+            "tool_call_id": tool_call_id,
+            "decision": decision,
+            "remember": remember && decision == "approve",
+        }),
+    )?;
+    let now = now_ms();
+    let stage = record.get("stage").cloned().unwrap_or(Value::Null);
+    let ticket_id = record.get("ticket_id").cloned().unwrap_or(Value::Null);
+    push_audit(
+        &mut record,
+        json!({
+            "rule_id": "manual",
+            "tool_name": object.get("tool_name").cloned().unwrap_or(Value::Null),
+            "tool_call_id": tool_call_id,
+            "session_id": session_id,
+            "stage": stage,
+            "ticket_id": ticket_id,
+            "decision": decision,
+            "remember": remember,
+            "source": object.get("source").and_then(Value::as_str).unwrap_or("human"),
+            "rationale": object.get("rationale").cloned().unwrap_or(Value::Null),
+            "revision": current,
+            "at_ms": now,
+        }),
+    );
+    if remember && decision == "approve" {
+        if let Some(remembered) = record.get_mut("remembered").and_then(Value::as_array_mut) {
+            remembered.push(json!({
+                "session_id": session_id,
+                "tool_call_id": tool_call_id,
+                "revision": current,
+                "at_ms": now,
+            }));
+        }
+    }
+    record["updated_at_ms"] = json!(now);
+    let id = record["id"].as_str().unwrap_or("").to_string();
+    save_execution(paths, &id, &record)?;
+    Ok(json!({
+        "execution_id": id,
+        "execution": record,
+        "agent": agent_reply,
+    }))
+}
+
+pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let decision_id = require_string(object, "decision_id")?;
+    let fetched = decisions::get(
+        paths,
+        &json!({ "project_id": project.id, "id": decision_id }),
+    )?;
+    let decision = fetched["decision"].clone();
+    if decision.get("status").and_then(Value::as_str) != Some("resolved") {
+        return Err(format!("Decision {decision_id} 尚未解决，不能回写 agent"));
+    }
+    let value = decision
+        .get("answer")
+        .and_then(|answer| answer.get("value"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !matches!(value, "approve" | "deny") {
+        return Err(format!("Decision {decision_id} 的答案不是 approve/deny：{value}"));
+    }
+    let links = decision.get("links").cloned().unwrap_or(json!({}));
+    let session_id = links
+        .get("session_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("Decision {decision_id} 没有关联 session_id"))?
+        .to_string();
+    let tool_call_id = links
+        .get("tool_call_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("Decision {decision_id} 没有关联 tool_call_id"))?
+        .to_string();
+    let mut record = find_by_session(paths, &session_id)?
+        .ok_or_else(|| format!("没有 session_id {session_id} 对应的执行记录"))?;
+    let reply = workbench.agent.call(
+        "approve",
+        json!({
+            "session_id": session_id,
+            "tool_call_id": tool_call_id,
+            "decision": value,
+            "remember": false
+        }),
+    )?;
+    let current = current_revision(&project.workspace);
+    push_audit(
+        &mut record,
+        json!({
+            "rule_id": "decision",
+            "tool_call_id": tool_call_id,
+            "session_id": session_id,
+            "decision": value,
+            "decision_id": decision_id,
+            "source": "decision",
+            "revision": current,
+            "at_ms": now_ms(),
+        }),
+    );
+    record["updated_at_ms"] = json!(now_ms());
+    let id = record["id"].as_str().unwrap_or("").to_string();
+    save_execution(paths, &id, &record)?;
+    Ok(json!({ "execution_id": id, "execution": record, "agent": reply }))
+}
+
+pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project_id = require_string(object, "project_id")?.to_string();
+    let execution_id = require_string(object, "execution_id")?.to_string();
+    let _ = load_execution(workbench.paths(), &execution_id)?;
+    let interval = object
+        .get("interval_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(200)
+        .max(1);
+    let max_rounds = object
+        .get("max_rounds")
+        .and_then(Value::as_u64)
+        .unwrap_or(600)
+        .max(1);
+    let wb = workbench.clone();
+    let project_for_task = project_id.clone();
+    let execution_for_task = execution_id.clone();
+    let task = workbench.spawn_task(
+        "workbench.approval-watch",
+        Some(&format!("watch:{execution_id}")),
+        move |context| {
+            for round in 1..=max_rounds {
+                if Workbench::sleep_task(&context.cancel, interval) {
+                    return Ok(json!({
+                        "execution_id": execution_for_task,
+                        "rounds": round,
+                        "stopped": "cancelled",
+                    }));
+                }
+                approval_check(
+                    &wb,
+                    &json!({
+                        "project_id": project_for_task,
+                        "execution_id": execution_for_task,
+                        "apply": true
+                    }),
+                )?;
+                let status = execution_get(
+                    &wb,
+                    &json!({
+                        "project_id": project_for_task,
+                        "execution_id": execution_for_task
+                    }),
+                )?;
+                let running = status["session_status"]["running"] == json!(true);
+                let pending = status["pending_approvals"]
+                    .as_array()
+                    .map(|rows| !rows.is_empty())
+                    .unwrap_or(false);
+                if !running && !pending {
+                    return Ok(json!({
+                        "execution_id": execution_for_task,
+                        "rounds": round,
+                        "stopped": "idle",
+                    }));
+                }
+            }
+            Ok(json!({
+                "execution_id": execution_for_task,
+                "rounds": max_rounds,
+                "stopped": "max_rounds",
+            }))
+        },
+    )?;
+    Ok(json!({
+        "accepted": true,
+        "task_id": task.id,
+        "state": task.state,
+        "execution_id": execution_id,
+    }))
+}

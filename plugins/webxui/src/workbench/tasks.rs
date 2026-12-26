@@ -4,15 +4,21 @@
 //! `{accepted:true,task_id}`，页面关闭仍可完成；同项目重复提交按
 //! idempotency key 复用 running/completed 任务；任务记录持久化在插件 data。
 
-use serde_json::{json, Value};
-use svcd_plugin::{BackgroundRuntime, Context, TaskInfo};
+use std::sync::Arc;
+use std::time::Duration;
 
+use serde_json::{json, Value};
+use svcd_plugin::{BackgroundRuntime, Context, TaskContext, TaskInfo};
+
+use super::agent::{AgentHost, NoopAgentHost, PeerAgentHost};
 use super::store::{now_ms, project, require_string};
 use crate::components::Paths;
 
+#[derive(Clone)]
 pub struct Workbench {
     pub(super) paths: Paths,
     tasks: BackgroundRuntime,
+    pub(super) agent: Arc<dyn AgentHost>,
 }
 
 impl Workbench {
@@ -24,15 +30,37 @@ impl Workbench {
         Workbench {
             paths: paths.clone(),
             tasks: BackgroundRuntime::new(context),
+            agent: Arc::new(PeerAgentHost::new(context.peer())),
         }
     }
 
     pub fn for_tests(paths: &Paths) -> Self {
+        Self::with_agent(paths, Arc::new(NoopAgentHost))
+    }
+
+    pub fn with_agent(paths: &Paths, agent: Arc<dyn AgentHost>) -> Self {
         let tasks_dir = paths.data.join("workbench-tasks");
         Workbench {
             paths: paths.clone(),
             tasks: BackgroundRuntime::with_dir(Some(tasks_dir), svcd_plugin::Cancel::default(), 4),
+            agent,
         }
+    }
+
+    pub(super) fn spawn_task<F>(
+        &self,
+        kind: &str,
+        idempotency_key: Option<&str>,
+        work: F,
+    ) -> Result<TaskInfo, String>
+    where
+        F: FnOnce(TaskContext) -> Result<Value, String> + Send + 'static,
+    {
+        self.tasks.spawn(kind, idempotency_key, work)
+    }
+
+    pub(super) fn sleep_task(cancel: &svcd_plugin::TaskCancel, ms: u64) -> bool {
+        cancel.sleep(Duration::from_millis(ms))
     }
 
     pub fn reindex(&self, arguments: &Value) -> Result<Value, String> {

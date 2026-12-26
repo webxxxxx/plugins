@@ -140,6 +140,12 @@ const CAPABILITIES: &[&str] = &[
     "wb_tasks_list",
     "wb_tasks_get",
     "wb_tasks_cancel",
+    "wb_agent_execution_open",
+    "wb_agent_execution_get",
+    "wb_agent_approval_check",
+    "wb_agent_approve",
+    "wb_agent_apply_decision",
+    "wb_agent_execution_watch",
 ];
 
 /// One `render` result must stay well under the host's 1 MiB frame cap.

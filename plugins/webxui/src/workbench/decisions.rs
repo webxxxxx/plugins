@@ -206,6 +206,7 @@ pub fn open(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         "gate": object.get("gate").cloned().unwrap_or(Value::Null),
         "ticket_id": object.get("ticket_id").cloned().unwrap_or(Value::Null),
         "session_id": object.get("session_id").cloned().unwrap_or(Value::Null),
+        "tool_call_id": object.get("tool_call_id").cloned().unwrap_or(Value::Null),
         "work_item": object.get("work_item").cloned().unwrap_or(Value::Null),
         "revision": current_revision(&project.workspace),
     });

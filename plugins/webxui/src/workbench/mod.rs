@@ -5,6 +5,8 @@
 //! 机制与后台任务接线。流程编排在 flow（票 11），本模块只提供领域能力与 UI
 //! 事件来源；不新建仓库、不引入第二份事实源。
 
+mod agent;
+mod agent_rules;
 mod artifacts;
 mod decisions;
 mod flows;
@@ -59,6 +61,12 @@ pub fn call(
         "wb_tasks_list" => workbench.tasks_list(),
         "wb_tasks_get" => workbench.task_get(arguments),
         "wb_tasks_cancel" => workbench.task_cancel(arguments),
+        "wb_agent_execution_open" => agent::execution_open(workbench, arguments),
+        "wb_agent_execution_get" => agent::execution_get(workbench, arguments),
+        "wb_agent_approval_check" => agent::approval_check(workbench, arguments),
+        "wb_agent_approve" => agent::approve(workbench, arguments),
+        "wb_agent_apply_decision" => agent::apply_decision(workbench, arguments),
+        "wb_agent_execution_watch" => agent::execution_watch(workbench, arguments),
         other => Err(format!("unknown workbench capability: {other}")),
     }
 }
@@ -89,6 +97,12 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_tasks_list",
     "wb_tasks_get",
     "wb_tasks_cancel",
+    "wb_agent_execution_open",
+    "wb_agent_execution_get",
+    "wb_agent_approval_check",
+    "wb_agent_approve",
+    "wb_agent_apply_decision",
+    "wb_agent_execution_watch",
 ];
 
 #[cfg(test)]
