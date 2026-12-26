@@ -189,7 +189,6 @@ export function renderRequirementDetail(requirement, handlers = {}) {
   }
   detail.hidden = false;
   byId("wb-requirement-detail-title").textContent = requirement.title || requirement.id;
-  byId("wb-requirement-detail-id").textContent = requirement.id || "";
   const deckButton = byId("wb-requirement-detail-deck");
   if (deckButton) deckButton.hidden = !requirement.effort;
   const status = byId("wb-requirement-detail-status");
