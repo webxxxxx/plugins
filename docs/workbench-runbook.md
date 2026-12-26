@@ -252,3 +252,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - agent 0.41.136：`agent.approve` 成功后发 `approval_resolved` 事件；agent UI 收到后从 `pendingApprovals` 和 DOM 移除对应审批卡。这样在 WebXUI 里批准/拒绝后，agent 面板的同一张弹框同步消失。
 - 没有开启全局/会话 `auto_approve`：agent 现有 `auto_approve` 配置是有的（config 默认 false，可按会话设置），但它会让 agent 跳过审批事件，WebXUI 就不会再产生审批 Decision；当前设计是 WebXUI Decision 作为审批入口，agent 面板只保留同一审批的镜像并通过 `approval_resolved` 同步。若后面决定让工作台会话自审批，需要单独加一个显式的 workbench 配置，而不是默认打开。
 - 验证：真实 workbench SSE 订阅在 6 秒内只收到 2 个事件（`agent.execution.opened` 1 次、`agent.approval.checked` 1 次），不再出现每轮持续刷新；webxui 0.3.103 + agent 0.41.136 部署；webxui `cargo test` 180 项（workbench 35）、agent `cargo test` 169 项通过。
+
+## 27. question 只在 agent 侧出现、WebXUI 不显示（2026-12-26）
+
+- 根因：workbench 的 `workbench.approval-watch` 是内存后台任务，webxui 插件重启会把正在运行的 watch 标成 `interrupted`（如 `plugin restarted before the task finished`）；agent 会话继续运行并输出 `question` 围栏后，没有 watch 再调用 `wb_agent_interaction_check`，所以 Decision 根本没生成，刷新页面只读已有 Decision，自然看不到。agent 临时不可用时 watch 的 `?` 也会让任务直接 `failed`。
+- webxui 0.3.104：
+  - watch 循环对 approval/interaction check、execution_get 的瞬时 agent 错误改为继续下一轮，不再直接退出；agent 恢复后仍能桥接 pending 审批/提问。
+  - 插件启动后台线程调用 `recover_watches`：扫描 open execution，若对应 agent 会话 `running` 或仍有 pending approval/interaction，则用原 idempotency key 重新启动 watch（`interrupted`/`failed` 任务按 SDK 规则可重试）；启动时若 agent 未就绪则重试 20 次。
+  - flow run 本身若因插件重启已失败，恢复 watch 只能补出 Decision/回写 answer；需要继续原流程时仍需重新启动 pipeline。
+- 验证：webxui 0.3.104 部署后，test1 项目此轮 pending 的 agent question 被恢复 watch 捕获，WebXUI 出现 `agent.question` Decision “请一次回答本轮 14 个问题”，`watch:exec-c1e3763d0c22` 任务恢复为 running；webxui `cargo test` 180 项通过。

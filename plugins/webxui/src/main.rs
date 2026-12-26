@@ -3447,6 +3447,26 @@ fn main() -> Exit {
             log_error!("workbench flow sync: {last}");
         });
     }
+    let recover_workbench = workbench.clone();
+    std::thread::spawn(move || {
+        let mut last = String::new();
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            match workbench::recover_watches(&recover_workbench) {
+                Ok(result) => {
+                    if result["recovered"]
+                        .as_array()
+                        .is_some_and(|rows| !rows.is_empty())
+                    {
+                        log_info!("workbench watch recovery: {result}");
+                    }
+                    return;
+                }
+                Err(error) => last = error,
+            }
+        }
+        log_error!("workbench watch recovery: {last}");
+    });
     svcd_plugin::serve(
         context,
         Webui {

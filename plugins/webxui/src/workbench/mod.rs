@@ -20,6 +20,7 @@ mod store;
 mod tasks;
 mod tracker;
 
+pub use agent::recover_watches;
 pub use flows::{FlowHost, sync_directory};
 pub(crate) use tasks::task_to_json;
 pub use tasks::Workbench;

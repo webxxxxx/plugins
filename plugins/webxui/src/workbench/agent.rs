@@ -1090,6 +1090,65 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
     Ok(json!({ "execution_id": id, "execution": record, "agent": reply }))
 }
 
+/// 插件重启后恢复仍活跃执行的审批/提问 watch：只恢复 agent 仍在运行或
+/// 仍有 pending approval/interaction 的 open execution，避免 question 只出现在
+/// agent 面板、WebXUI 永远不生成 Decision。
+pub fn recover_watches(workbench: &Workbench) -> Result<Value, String> {
+    workbench
+        .agent
+        .call("status", json!({}))
+        .map_err(|error| format!("agent.status 失败：{error}"))?;
+    let mut recovered = Vec::new();
+    let mut skipped = Vec::new();
+    for record in list_executions(workbench.paths()) {
+        if record.get("status").and_then(Value::as_str) != Some("open") {
+            continue;
+        }
+        let Some(project_id) = record.get("project_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(execution_id) = record.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(status) = execution_get(
+            workbench,
+            &json!({ "project_id": project_id, "execution_id": execution_id }),
+        ) else {
+            continue;
+        };
+        let running = status["session_status"]["running"] == json!(true);
+        let pending = status["pending_approvals"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+            || status["pending_interactions"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty());
+        if !running && !pending {
+            continue;
+        }
+        match execution_watch(
+            workbench,
+            &json!({
+                "project_id": project_id,
+                "execution_id": execution_id,
+                "interval_ms": 250,
+                "max_rounds": 28800,
+            }),
+        ) {
+            Ok(started) => recovered.push(json!({
+                "execution_id": execution_id,
+                "task_id": started["task_id"],
+                "state": started["state"],
+            })),
+            Err(error) => skipped.push(json!({
+                "execution_id": execution_id,
+                "error": error,
+            })),
+        }
+    }
+    Ok(json!({ "recovered": recovered, "skipped": skipped }))
+}
+
 pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()
@@ -1163,29 +1222,33 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                         );
                     }
                 }
-                approval_check(
+                // agent 插件短暂不可用/重启时不要让 watch 任务直接失败退出；
+                // 继续轮询，等 agent 回来后仍能桥接 pending approval/question。
+                let _ = approval_check(
                     &wb,
                     &json!({
                         "project_id": project_for_task,
                         "execution_id": execution_for_task,
                         "apply": true
                     }),
-                )?;
-                interaction_check(
+                );
+                let _ = interaction_check(
                     &wb,
                     &json!({
                         "project_id": project_for_task,
                         "execution_id": execution_for_task,
                         "apply": true
                     }),
-                )?;
-                let status = execution_get(
+                );
+                let Ok(status) = execution_get(
                     &wb,
                     &json!({
                         "project_id": project_for_task,
                         "execution_id": execution_for_task
                     }),
-                )?;
+                ) else {
+                    continue;
+                };
                 let running = status["session_status"]["running"] == json!(true);
                 let pending = status["pending_approvals"]
                     .as_array()
