@@ -846,14 +846,14 @@ function formDialog({ title, submit = "确定", fields }) {
     $("form-body").innerHTML = fields
       .map((field) =>
         field.type === "checkbox"
-          ? `<label class="check-row field-checkbox">
+          ? `<label class="check-row field-checkbox" data-field="${field.name}">
               <input id="field-${field.name}" name="${field.name}" type="checkbox" ${
                 field.value === true ? "checked" : ""
               } />
               <span>${escapeHtml(field.label)}</span>
             </label>`
           : field.type === "select"
-            ? `<div class="field">
+            ? `<div class="field" data-field="${field.name}">
                 <label for="field-${field.name}">${escapeHtml(field.label)}</label>
                 <select id="field-${field.name}" name="${field.name}">
                   ${(field.options ?? [])
@@ -867,7 +867,7 @@ function formDialog({ title, submit = "确定", fields }) {
                 </select>
               </div>`
             : `
-          <div class="field">
+          <div class="field" data-field="${field.name}">
             <label for="field-${field.name}">${escapeHtml(field.label)}</label>
             <input id="field-${field.name}" name="${field.name}" value="${escapeHtml(
               field.value ?? "",
@@ -878,9 +878,31 @@ function formDialog({ title, submit = "确定", fields }) {
       )
       .join("");
 
+    const readValues = (form) => {
+      const data = Object.fromEntries(new FormData(form).entries());
+      const values = {};
+      for (const field of fields) {
+        values[field.name] =
+          field.type === "checkbox"
+            ? Object.prototype.hasOwnProperty.call(data, field.name)
+            : String(data[field.name] ?? "").trim();
+      }
+      return values;
+    };
+    const syncVisibility = () => {
+      const form = dialog.querySelector("form");
+      if (form === null) return;
+      const values = readValues(form);
+      for (const field of fields) {
+        if (typeof field.showIf !== "function") continue;
+        const node = dialog.querySelector(`[data-field="${field.name}"]`);
+        if (node !== null) node.hidden = !field.showIf(values);
+      }
+    };
     const cleanup = () => {
       dialog.removeEventListener("close", onClose);
       dialog.removeEventListener("submit", onSubmit);
+      dialog.removeEventListener("change", syncVisibility);
       $("form-cancel").removeEventListener("click", onCancel);
     };
     const finish = (value) => {
@@ -891,21 +913,16 @@ function formDialog({ title, submit = "确定", fields }) {
     const onClose = () => finish(null);
     const onSubmit = (event) => {
       event.preventDefault();
-      const data = Object.fromEntries(new FormData(event.target).entries());
-      const values = {};
-      for (const field of fields) {
-        values[field.name] =
-          field.type === "checkbox"
-            ? Object.prototype.hasOwnProperty.call(data, field.name)
-            : String(data[field.name] ?? "").trim();
-      }
+      const values = readValues(event.target);
       cleanup();
       closeDialog(dialog);
       resolve(values);
     };
     dialog.addEventListener("close", onClose);
     dialog.addEventListener("submit", onSubmit);
+    dialog.addEventListener("change", syncVisibility);
     $("form-cancel").addEventListener("click", onCancel);
+    syncVisibility();
     openDialog(dialog);
     dialog.querySelector("input")?.focus();
   });
@@ -1997,12 +2014,14 @@ async function newProject() {
         placeholder: "D:\\work\\my-app",
         required: false,
         maxlength: 400,
+        showIf: (values) => values.kind === "complex",
       },
       {
         name: "public",
         label: "公共项目（可查看/复制表）",
         type: "checkbox",
         value: false,
+        showIf: (values) => values.kind === "simple",
       },
     ],
   });

@@ -317,6 +317,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 删除复杂项目时同步清理工作台侧 agent 执行记录（`data/workbench/executions/*.json`）、同项目关联/手动创建的 agent 会话（按 `sessions_list` 的 project/workspace 匹配）和 agent 项目登记（`session_delete` + `project_delete(delete_scratch:false)`）；有会话正在运行时拒绝删除；工作区文件（`webxui/`、`.workbench/`、`.scratch/`、组件、flow、发布记录、git）仍保留。简单项目继续由 `delete_file` 清理文件数据。
 - 新建/编辑弹框文案缩短：`无页面应用（跳过原型/G2）`、`公共项目（可查看/复制表）`，避免复选框文字换行。
 - 创建需求和票据（实施票/缺陷）时支持直接选择图片/截图等附件：弹框内暂存文件列表（可移除），保存后自动调用 `wb_requirements_attach` / `wb_work_item_attach` 上传并关联；创建后详情仍可继续添加/查看附件。
+- 新建项目弹框按项目类型联动：简单项目隐藏“工作区绝对路径”，复杂项目隐藏“公共项目”勾选；切换项目类型即时生效。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。
 
