@@ -3161,6 +3161,27 @@ await runCheck(
         ),
     );
 
+    const panelFiles = new DataTransfer();
+    panelFiles.items.add(
+      new File([new Uint8Array([1, 2, 3, 4])], 'req-shot.png', { type: 'image/png' }),
+    );
+    iframe?.contentWindow?.__sendPanelMessage?.({
+      source: 'agent-panel',
+      version: 1,
+      type: 'newSession',
+      text: '带图需求',
+      title: '带图需求',
+      attachments: [...panelFiles.files],
+    });
+    await new Promise((r) => setTimeout(r, 800));
+    body.dataset.panelattachments = String(
+      (globalThis.__uploadedBlobs ?? []).some((item) => item.name === 'req-shot.png') &&
+        (globalThis.__pluginArgs ?? []).some(
+          (call) => call.name === 'attachment_upload' && call.args?.name === 'req-shot.png',
+        ) &&
+        document.querySelectorAll('.agent-attachment-image').length === 1,
+    );
+
     iframe?.contentWindow?.__sendPanelMessage?.({
       source: 'agent-panel',
       version: 1,
@@ -3303,6 +3324,7 @@ await runCheck(
     paneltheme: 'true',
     panelfill: 'true',
     panelsession: 'true',
+    panelattachments: 'true',
     panelsend: 'true',
     panelopenfile: 'true',
     panelopenfilereveal: 'true',

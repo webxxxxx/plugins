@@ -59,6 +59,7 @@ function createPanel() {
     remoteHasMore: false,
     chooserOpen: false,
     chooserCurrentSession: false,
+    chooserFiles: [],
     detailBackStack: [],
     pendingView: null,
     error: '',
@@ -1268,35 +1269,51 @@ function createPanel() {
 环境信息（知道的话写上 OS 版本、软件版本、运行环境）：`;
   }
 
-  function openNewSessionWithText(text, notice) {
+  function resetChooser() {
     state.chooserOpen = false;
     state.chooserCurrentSession = false;
+    state.chooserFiles = [];
+  }
+
+  function openNewSessionWithText(text, notice, attachments = []) {
+    resetChooser();
     render();
-    sendToHost({ type: 'newSession', text });
+    sendToHost({
+      type: 'newSession',
+      text,
+      ...(attachments.length ? { attachments } : {}),
+    });
     showNotice(notice);
   }
 
-  function insertCurrentSessionWithText(text, notice) {
-    state.chooserOpen = false;
-    state.chooserCurrentSession = false;
+  function insertCurrentSessionWithText(text, notice, attachments = []) {
+    resetChooser();
     render();
-    sendToHost({ type: 'insertPrompt', text, send: false });
+    sendToHost({
+      type: 'insertPrompt',
+      text,
+      send: false,
+      ...(attachments.length ? { attachments } : {}),
+    });
     sendToHost({ type: 'close' });
     showNotice(notice);
   }
 
   function promptNewRequirement(kind, currentSession = false) {
     const text = newRequirementPrompt(kind);
+    const attachments = [...state.chooserFiles];
     if (currentSession) {
       insertCurrentSessionWithText(
         text,
-        kind === 'spec' ? '已把实施地图提示词填入当前输入框' : '已把探索地图提示词填入当前输入框',
+        kind === 'spec' ? '已把实施地图提示词填入当前输入框' : '已把探索地图提示词填入输入框',
+        attachments,
       );
       return;
     }
     openNewSessionWithText(
       text,
       kind === 'spec' ? '已在新会话中填入实施地图提示词' : '已在新会话中填入探索地图提示词',
+      attachments,
     );
   }
 
@@ -2430,6 +2447,7 @@ function createPanel() {
       );
       const row = el('div', 'deck-init-row');
       const createButton = actionButton('创建需求', () => {
+        state.chooserFiles = [];
         state.chooserOpen = true;
         state.chooserCurrentSession = true;
         render();
@@ -2449,13 +2467,34 @@ function createPanel() {
     renderOverlays();
   }
 
+  const MAX_CHOOSER_ATTACHMENTS = 8;
+  const MAX_CHOOSER_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
+  function addChooserFiles(fileList) {
+    const incoming = Array.from(fileList ?? []).filter(Boolean);
+    if (incoming.length === 0) return false;
+    const valid = incoming.filter((file) => file.size <= MAX_CHOOSER_ATTACHMENT_BYTES);
+    if (valid.length < incoming.length) showNotice('附件过大：单个文件最大 20MB');
+    if (valid.length === 0) return false;
+    const room = MAX_CHOOSER_ATTACHMENTS - state.chooserFiles.length;
+    if (room <= 0) {
+      showNotice(`最多添加 ${MAX_CHOOSER_ATTACHMENTS} 个附件`);
+      return false;
+    }
+    const accepted = valid.slice(0, room);
+    if (valid.length > accepted.length) {
+      showNotice(`最多添加 ${MAX_CHOOSER_ATTACHMENTS} 个附件`);
+    }
+    state.chooserFiles = [...state.chooserFiles, ...accepted];
+    return accepted.length > 0;
+  }
+
   function renderChooser() {
     if (!state.chooserOpen) return;
     const backdrop = el('div', 'deck-chooser-backdrop');
     backdrop.addEventListener('click', (event) => {
       if (event.target === backdrop) {
-        state.chooserOpen = false;
-        state.chooserCurrentSession = false;
+        resetChooser();
         render();
       }
     });
@@ -2469,12 +2508,63 @@ function createPanel() {
     close.title = '关闭';
     close.setAttribute('aria-label', '关闭');
     close.addEventListener('click', () => {
-      state.chooserOpen = false;
-      state.chooserCurrentSession = false;
+      resetChooser();
       render();
     });
     head.append(close);
     chooser.append(head);
+    const attachRow = el('div', 'deck-chooser-attachments');
+    const fileInput = document.createElement('input');
+    fileInput.id = 'deck-chooser-files';
+    fileInput.type = 'file';
+    fileInput.multiple = true;
+    fileInput.hidden = true;
+    fileInput.addEventListener('change', () => {
+      const files = Array.from(fileInput.files ?? []);
+      fileInput.value = '';
+      if (addChooserFiles(files)) render();
+    });
+    const attachButton = el('button', 'deck-chooser-attach', '添加图片/附件');
+    attachButton.type = 'button';
+    attachButton.addEventListener('click', () => fileInput.click());
+    attachRow.append(
+      fileInput,
+      attachButton,
+      el('span', 'deck-chooser-hint', '支持粘贴截图，最多 8 个，单个 ≤20MB'),
+    );
+    if (state.chooserFiles.length > 0) {
+      const fileList = el('ul', 'deck-chooser-file-list');
+      state.chooserFiles.forEach((file, index) => {
+        const item = el('li', 'deck-chooser-file');
+        const name = el(
+          'span',
+          'deck-chooser-file-name',
+          file.name || `screenshot-${index + 1}.png`,
+        );
+        name.title = name.textContent;
+        const remove = el('button', 'deck-chooser-file-remove', '×');
+        remove.type = 'button';
+        remove.title = '移除附件';
+        remove.setAttribute('aria-label', `移除附件 ${name.textContent}`);
+        remove.addEventListener('click', () => {
+          state.chooserFiles = state.chooserFiles.filter(
+            (_, fileIndex) => fileIndex !== index,
+          );
+          render();
+        });
+        item.append(name, remove);
+        fileList.append(item);
+      });
+      attachRow.append(fileList);
+    }
+    chooser.append(attachRow);
+    chooser.tabIndex = -1;
+    chooser.addEventListener('paste', (event) => {
+      const files = Array.from(event.clipboardData?.files ?? []);
+      if (files.length === 0) return;
+      event.preventDefault();
+      if (addChooserFiles(files)) render();
+    });
     const cards = [
       {
         kind: 'explore',
@@ -2508,6 +2598,7 @@ function createPanel() {
     }
     backdrop.append(chooser);
     document.body.append(backdrop);
+    chooser.focus({ preventScroll: true });
   }
 
   function renderOverlays() {
@@ -2529,13 +2620,17 @@ function createPanel() {
     });
     byId('close_button')?.addEventListener('click', () => sendToHost({ type: 'close' }));
     byId('new_requirement_button')?.addEventListener('click', () => {
-      state.chooserOpen = !state.chooserOpen;
-      state.chooserCurrentSession = false;
+      if (state.chooserOpen) {
+        resetChooser();
+      } else {
+        state.chooserFiles = [];
+        state.chooserOpen = true;
+        state.chooserCurrentSession = false;
+      }
       render();
     });
     byId('new_bug_button')?.addEventListener('click', () => {
-      state.chooserOpen = false;
-      state.chooserCurrentSession = false;
+      resetChooser();
       promptNewBug();
     });
     globalThis.addEventListener('message', (event) => applyHostMessage(event.data));
@@ -2572,8 +2667,7 @@ function createPanel() {
     globalThis.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       if (state.chooserOpen) {
-        state.chooserOpen = false;
-        state.chooserCurrentSession = false;
+        resetChooser();
         render();
       } else if (state.picker.open) closeLocationPicker();
       else if (state.backendPicker.open) closeBackendPicker();

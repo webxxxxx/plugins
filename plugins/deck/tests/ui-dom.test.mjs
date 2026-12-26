@@ -1487,6 +1487,13 @@ await runCheck(
     const cards = [...document.querySelectorAll('.deck-chooser-card')].map((node) =>
       node.querySelector('.deck-chooser-card-eyebrow')?.textContent,
     );
+    const fileInput = document.getElementById('deck-chooser-files');
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' }));
+    fileInput.files = transfer.files;
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const attachmentRows = document.querySelectorAll('.deck-chooser-file').length;
     document.querySelector('.deck-chooser-card[data-entry-card="explore"]')?.click();
     await new Promise((r) => setTimeout(r, 120));
     const exploreMessage = JSON.parse(body.dataset.messages ?? '[]')
@@ -1509,6 +1516,9 @@ await runCheck(
         Boolean(bugButton) &&
         Boolean(chooser) &&
         cards.join(',') === '探索地图,实施地图' &&
+        attachmentRows === 1 &&
+        exploreMessage?.attachments?.length === 1 &&
+        specMessage?.attachments === undefined &&
         exploreMessage?.text?.includes('/wayfinder') &&
         exploreMessage?.text?.includes('需求描述：') &&
         exploreMessage?.text?.includes('D:/work/real-repo') &&

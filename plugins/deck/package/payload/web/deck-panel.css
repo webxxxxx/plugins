@@ -544,4 +544,14 @@ html[data-theme="dark"] .deck-parent-ticket.is-spec { color: #93c5fd; background
 .deck-chooser-card-body { font-size: 11px; line-height: 1.5; color: var(--deck-muted); }
 html[data-theme="dark"] .deck-chooser-card-eyebrow { color: #c4b5fd; }
 html[data-theme="dark"] .deck-chooser-card.is-spec .deck-chooser-card-eyebrow { color: #93c5fd; }
+.deck-chooser:focus { outline: none; }
+.deck-chooser-attachments { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.deck-chooser-attach { border: 1px dashed var(--deck-border); border-radius: 8px; background: var(--deck-surface-2); color: var(--deck-text); padding: 5px 8px; font-size: 11px; cursor: pointer; }
+.deck-chooser-attach:hover { border-color: var(--deck-primary); color: var(--deck-primary); }
+.deck-chooser-hint { font-size: 10px; color: var(--deck-muted); }
+.deck-chooser-file-list { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; gap: 4px; }
+.deck-chooser-file { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px; border: 1px solid var(--deck-border); border-radius: 6px; background: var(--deck-surface-2); color: var(--deck-text); font-size: 11px; }
+.deck-chooser-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-chooser-file-remove { border: 0; background: transparent; color: var(--deck-muted); font-size: 13px; line-height: 1; padding: 0 2px; cursor: pointer; }
+.deck-chooser-file-remove:hover { color: var(--deck-text); }
 .deck-load-more { padding: 6px 2px 10px; text-align: center; color: var(--deck-muted); font-size: 11px; }

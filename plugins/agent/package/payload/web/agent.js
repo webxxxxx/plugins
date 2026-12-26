@@ -30,8 +30,8 @@ const panelHost = createPanelHost({
   renderIcon: (name, size = 14) =>
     iconSvg(ICON_PATHS[name] ? name : 'layers', size),
   actions: {
-    insertPrompt: (text, options) => panelInsertPrompt(text, options),
-    newSession: (text, title) => panelNewSession(text, title),
+    insertPrompt: (text, options) => panelInsertPromptWithFiles(text, options),
+    newSession: (text, title, attachments) => panelNewSession(text, title, attachments),
     openFile: (path, options) => openFilePath(path, options),
     revealPath: (path, options) => revealFilePath(path, options),
     notify: (message, level) => showToast(message, level === 'error' ? 6000 : 4000),
@@ -587,6 +587,16 @@ function ensurePanelRegions() {
     regions.composer = node;
   }
   return regions;
+}
+
+async function panelInsertPromptWithFiles(
+  text,
+  { send = false, attachments = [] } = {},
+) {
+  if (Array.isArray(attachments) && attachments.length > 0) {
+    await uploadFiles(attachments);
+  }
+  return panelInsertPrompt(text, { send });
 }
 
 function panelInsertPrompt(text, { send = false } = {}) {
@@ -8970,9 +8980,12 @@ async function newSession() {
   }
 }
 
-async function panelNewSession(text, title = '') {
+async function panelNewSession(text, title = '', attachments = []) {
   try {
     await createNewSession(title);
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      await uploadFiles(attachments);
+    }
     if (!panelInsertPrompt(text, { send: false })) {
       showToast('新会话已创建，但当前无法填入提示词，请切换回主会话', 5000);
     }

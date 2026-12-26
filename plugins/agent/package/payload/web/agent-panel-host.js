@@ -360,15 +360,18 @@ export function createPanelHost({
       return;
     }
     if (message.type === 'insertPrompt') {
-      Promise.resolve(actions.insertPrompt?.(message.text, { send: message.send })).catch(
-        (error) => console.warn('面板插入提示词失败', error),
-      );
+      Promise.resolve(
+        actions.insertPrompt?.(message.text, {
+          send: message.send,
+          attachments: message.attachments,
+        }),
+      ).catch((error) => console.warn('面板插入提示词失败', error));
       return;
     }
     if (message.type === 'newSession') {
-      Promise.resolve(actions.newSession?.(message.text, message.title)).catch((error) =>
-        console.warn('面板新建会话失败', error),
-      );
+      Promise.resolve(
+        actions.newSession?.(message.text, message.title, message.attachments),
+      ).catch((error) => console.warn('面板新建会话失败', error));
       return;
     }
     if (message.type === 'openFile') {

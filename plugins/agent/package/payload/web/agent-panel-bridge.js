@@ -7,6 +7,8 @@ export const PANEL_MAX_PROMPT_CHARS = 8000;
 export const PANEL_MAX_TITLE_CHARS = 160;
 export const PANEL_MAX_PATH_CHARS = 4096;
 export const PANEL_MAX_NOTIFY_CHARS = 1000;
+const PANEL_MAX_ATTACHMENTS = 8;
+const PANEL_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const PANEL_MAX_TOKEN_CHARS = 512;
 const PANEL_MAX_TTL_SECS = 7 * 24 * 60 * 60;
 
@@ -26,12 +28,12 @@ const PANEL_SCHEMAS = {
   ready: { fields: [], required: [], permission: null },
   close: { fields: [], required: [], permission: null },
   insertPrompt: {
-    fields: ['text', 'send'],
+    fields: ['text', 'send', 'attachments'],
     required: ['text'],
     permission: 'composer.insert',
   },
   newSession: {
-    fields: ['text', 'title'],
+    fields: ['text', 'title', 'attachments'],
     required: ['text'],
     permission: 'composer.insert',
   },
@@ -66,6 +68,32 @@ function validPath(value) {
     validText(value, PANEL_MAX_PATH_CHARS) &&
     !/[\u0000-\u001f\u007f]/.test(value)
   );
+}
+
+function validPanelAttachments(value) {
+  if (value === undefined) return { ok: true, attachments: [] };
+  if (!Array.isArray(value)) return { ok: false, error: 'attachments 必须是数组' };
+  if (value.length > PANEL_MAX_ATTACHMENTS) {
+    return { ok: false, error: `attachments 最多 ${PANEL_MAX_ATTACHMENTS} 个文件` };
+  }
+  for (const item of value) {
+    if (
+      !isObject(item) ||
+      !validText(item.name, 255) ||
+      typeof item.size !== 'number' ||
+      !Number.isFinite(item.size) ||
+      item.size < 0 ||
+      item.size > PANEL_MAX_ATTACHMENT_BYTES ||
+      typeof item.arrayBuffer !== 'function' ||
+      (item.type !== undefined && typeof item.type !== 'string')
+    ) {
+      return {
+        ok: false,
+        error: `attachments 每项必须是 ≤20MB 的文件（最多 ${PANEL_MAX_ATTACHMENTS} 个）`,
+      };
+    }
+  }
+  return { ok: true, attachments: value };
 }
 
 /**
@@ -114,9 +142,16 @@ export function validatePanelMessage(raw, permissions = []) {
     if (raw.send !== undefined && typeof raw.send !== 'boolean') {
       return { ok: false, error: 'insertPrompt.send 必须是布尔值' };
     }
+    const attachments = validPanelAttachments(raw.attachments);
+    if (!attachments.ok) return attachments;
     return {
       ok: true,
-      message: { type: raw.type, text: raw.text, send: raw.send === true },
+      message: {
+        type: raw.type,
+        text: raw.text,
+        send: raw.send === true,
+        ...(attachments.attachments.length ? { attachments: attachments.attachments } : {}),
+      },
     };
   }
   if (raw.type === 'newSession') {
@@ -132,12 +167,15 @@ export function validatePanelMessage(raw, permissions = []) {
         return { ok: false, error: 'newSession.title 必须为 1..160 个非空字符' };
       }
     }
+    const attachments = validPanelAttachments(raw.attachments);
+    if (!attachments.ok) return attachments;
     return {
       ok: true,
       message: {
         type: raw.type,
         text: raw.text,
         ...(raw.title === undefined ? {} : { title: raw.title.trim() }),
+        ...(attachments.attachments.length ? { attachments: attachments.attachments } : {}),
       },
     };
   }
