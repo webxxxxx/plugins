@@ -68,6 +68,8 @@ const state = {
   releases: [],
   detail: null,
   decisionFilter: "pending",
+  requirementPendingFiles: [],
+  workItemPendingFiles: [],
   attachmentPreviewUrl: null,
 };
 
@@ -266,6 +268,7 @@ function editRequirement(requirement) {
   state.requirementEditingId = requirement.id;
   renderRequirementUi();
   hideRequirementDeckDetail();
+  resetPendingFiles("requirement");
   renderRequirementEditor({
     editingId: requirement.id,
     requirements: state.requirements,
@@ -368,23 +371,21 @@ function renderRequirementAttachmentList(requirement) {
   }
 }
 
-async function uploadRequirementFiles(files) {
-  const requirement = selectedRequirement();
-  if (!requirement || !state.selected) return;
+async function attachRequirementFiles(requirementId, files) {
+  if (!state.selected) return;
   for (const file of files) {
     const blob = await ui.uploadBlob(file);
     await call("wb_requirements_attach", {
       project_id: state.selected,
-      requirement_id: requirement.id,
+      requirement_id: requirementId,
       name: file.name || "attachment",
       mime: file.type || "application/octet-stream",
       blob: ui.blobArg(blob.id),
     });
   }
-  await loadSelected();
 }
 
-async function uploadWorkItemFiles(item, files) {
+async function attachWorkItemFiles(item, files) {
   if (!state.selected) return;
   for (const file of files) {
     const blob = await ui.uploadBlob(file);
@@ -398,7 +399,64 @@ async function uploadWorkItemFiles(item, files) {
       blob: ui.blobArg(blob.id),
     });
   }
+}
+
+async function uploadRequirementFiles(files) {
+  const requirement = selectedRequirement();
+  if (!requirement) return;
+  await attachRequirementFiles(requirement.id, files);
   await loadSelected();
+}
+
+async function uploadWorkItemFiles(item, files) {
+  await attachWorkItemFiles(item, files);
+  await loadSelected();
+}
+
+function pendingFilesFor(kind) {
+  return kind === "requirement" ? state.requirementPendingFiles : state.workItemPendingFiles;
+}
+
+function renderPendingFiles(kind) {
+  const prefix = kind === "requirement" ? "wb-requirement-form" : "wb-work-item-form";
+  const files = pendingFilesFor(kind);
+  const list = $(`${prefix}-file-list`);
+  const meta = $(`${prefix}-files-meta`);
+  if (!list || !meta) return;
+  list.hidden = files.length === 0;
+  meta.textContent = files.length ? `${files.length} 个文件待上传` : "支持图片或文件，可多选";
+  list.replaceChildren(
+    ...files.map((file, index) => {
+      const item = document.createElement("li");
+      item.className = "wb-attachment";
+      const name = document.createElement("span");
+      name.className = "wb-attachment-name";
+      name.textContent = file.name || "附件";
+      name.title = file.name || "附件";
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "wb-btn";
+      remove.textContent = "移除";
+      remove.setAttribute("aria-label", `移除待上传文件 ${file.name || "附件"}`);
+      remove.addEventListener("click", () => {
+        files.splice(index, 1);
+        renderPendingFiles(kind);
+      });
+      item.append(name, remove);
+      return item;
+    }),
+  );
+}
+
+function addPendingFiles(kind, files) {
+  pendingFilesFor(kind).push(...files);
+  renderPendingFiles(kind);
+}
+
+function resetPendingFiles(kind) {
+  if (kind === "requirement") state.requirementPendingFiles = [];
+  else state.workItemPendingFiles = [];
+  renderPendingFiles(kind);
 }
 
 function closeAttachmentPreview() {
@@ -886,6 +944,7 @@ $("wb-requirement-new").addEventListener("click", () =>
     if (!state.selected) return;
     state.requirementEditingId = null;
     hideRequirementDeckDetail();
+    resetPendingFiles("requirement");
     renderRequirementEditor({
       editingId: null,
       requirements: state.requirements,
@@ -897,6 +956,7 @@ $("wb-requirement-new").addEventListener("click", () =>
 );
 $("wb-cancel-requirement").addEventListener("click", () => {
   state.requirementEditingId = null;
+  resetPendingFiles("requirement");
   hideRequirementEditor();
 });
 $("wb-save-requirement").addEventListener("click", () =>
@@ -910,18 +970,33 @@ $("wb-save-requirement").addEventListener("click", () =>
       body,
       blocked_by: selectedBlockers(),
     };
-    const saved = state.requirementEditingId
+    const editingId = state.requirementEditingId;
+    const files = [...state.requirementPendingFiles];
+    const saved = editingId
       ? await call("wb_requirements_update", {
           ...args,
-          requirement_id: state.requirementEditingId,
+          requirement_id: editingId,
         })
       : await call("wb_requirements_create", args);
+    const requirementId = saved.requirement?.id || editingId || state.selectedRequirementId;
     state.requirementEditingId = null;
-    state.selectedRequirementId = saved.requirement?.id || state.selectedRequirementId;
+    state.selectedRequirementId = requirementId;
     hideRequirementEditor();
+    resetPendingFiles("requirement");
+    if (requirementId && files.length > 0) {
+      await attachRequirementFiles(requirementId, files);
+    }
     await loadSelected();
   }),
 );
+$("wb-requirement-form-attach").addEventListener("click", () =>
+  $("wb-requirement-form-files").click(),
+);
+$("wb-requirement-form-files").addEventListener("change", (event) => {
+  const files = Array.from(event.target.files ?? []);
+  event.target.value = "";
+  addPendingFiles("requirement", files);
+});
 $("wb-deck-detail-close").addEventListener("click", hideRequirementDeckDetail);
 $("wb-detail-back").addEventListener("click", () =>
   run(async () => {
@@ -994,19 +1069,44 @@ $("wb-work-item-filter").addEventListener("change", renderWorkItemList);
 $("wb-work-item-new").addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
+    resetPendingFiles("workItem");
     renderWorkItemForm(state.requirements);
   }),
 );
-$("wb-cancel-work-item").addEventListener("click", hideWorkItemForm);
+$("wb-cancel-work-item").addEventListener("click", () => {
+  resetPendingFiles("workItem");
+  hideWorkItemForm();
+});
 $("wb-save-work-item").addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
     const args = readWorkItemForm();
-    await call("wb_work_item_create", { project_id: state.selected, ...args });
+    const files = [...state.workItemPendingFiles];
+    const created = await call("wb_work_item_create", { project_id: state.selected, ...args });
+    const createdKey = created.created?.key || created.created?.id;
     hideWorkItemForm();
+    resetPendingFiles("workItem");
+    if (createdKey && files.length > 0) {
+      await attachWorkItemFiles(
+        {
+          id: createdKey,
+          effort: created.effort || "",
+          requirement_id: created.requirement_id || "",
+        },
+        files,
+      );
+    }
     await loadSelected();
   }),
 );
+$("wb-work-item-form-attach").addEventListener("click", () =>
+  $("wb-work-item-form-files").click(),
+);
+$("wb-work-item-form-files").addEventListener("change", (event) => {
+  const files = Array.from(event.target.files ?? []);
+  event.target.value = "";
+  addPendingFiles("workItem", files);
+});
 // 从 WebXUI 编辑器标签页切回工作台时重新拉一次数据，避免原型页面列表/编辑弹框
 // 继续使用打开编辑器前的旧 snapshot。表单弹框打开期间不刷新，避免打断输入。
 let lastReturnRefresh = 0;

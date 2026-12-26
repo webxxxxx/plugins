@@ -201,6 +201,12 @@
     <input id="wb-requirement-title" type="text" maxlength="120" />
     <label for="wb-requirement-body">原始需求</label>
     <textarea id="wb-requirement-body" rows="7" placeholder="写下原始需求"></textarea>
+    <div class="wb-form-attachments">
+      <input id="wb-requirement-form-files" type="file" multiple hidden />
+      <button class="wb-btn" id="wb-requirement-form-attach" type="button">添加图片/截图</button>
+      <span class="wb-meta" id="wb-requirement-form-files-meta">支持图片或文件，可多选</span>
+      <ul class="wb-attachments" id="wb-requirement-form-file-list" hidden></ul>
+    </div>
     <fieldset class="wb-blockers">
       <legend>被这些需求阻塞（全部完成后才能实施）</legend>
       <div id="wb-requirement-blockers" class="wb-blocker-list"></div>
@@ -240,6 +246,12 @@
     <input id="wb-work-item-title" type="text" maxlength="120" />
     <label for="wb-work-item-body">说明</label>
     <textarea id="wb-work-item-body" rows="7"></textarea>
+    <div class="wb-form-attachments">
+      <input id="wb-work-item-form-files" type="file" multiple hidden />
+      <button class="wb-btn" id="wb-work-item-form-attach" type="button">添加图片/截图</button>
+      <span class="wb-meta" id="wb-work-item-form-files-meta">支持图片或文件，可多选</span>
+      <ul class="wb-attachments" id="wb-work-item-form-file-list" hidden></ul>
+    </div>
     <div class="wb-dialog-actions">
       <span class="wb-meta" id="wb-work-item-editor-meta"></span>
       <button class="wb-btn" id="wb-cancel-work-item" type="button">取消</button>

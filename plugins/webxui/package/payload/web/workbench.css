@@ -527,6 +527,9 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 #wb-release-modal, #wb-prototype-artifact-dialog { width: min(680px, calc(100vw - 32px)); }
 #wb-requirement-deck-detail { width: min(760px, calc(100vw - 32px)); }
 .wb-dialog .wb-blockers { margin: var(--wx-space-4) 0 0; }
+.wb-form-attachments { display: flex; align-items: center; gap: var(--wx-space-2); flex-wrap: wrap; margin-top: var(--wx-space-4); }
+.wb-form-attachments .wb-meta { margin: 0; }
+.wb-form-attachments .wb-attachments { flex-basis: 100%; margin-top: var(--wx-space-1); }
 .wb-dialog .wb-blocker-list { max-height: 180px; overflow: auto; }
 
 @media (max-width: 720px) {
