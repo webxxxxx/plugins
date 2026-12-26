@@ -229,4 +229,5 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 新能力 `wb_artifact_attach`：接收宿主 blob，校验大小/类型后复制到 `.scratch/<slug>/attachments/<kind>/<hash>.<ext>`，返回附件元数据；随后 `wb_artifact_put` 保存 requirement，附件文件与工件一起进入同一次 git 修订。
 - `wb_requirement_mode` 返回 requirement 附件清单；flow 的 `req_chat_init` / `req_chat_add` 把 `/nodes/req_mode/out/attachments` 传给 `agent.chat`。Agent 侧图片会作为视觉输入，其他文件按路径列给模型，供文件工具读取。
 - 需求 initial/added prompt 要求更新 requirement 工件时保留已有 `attachments` 字段，不能删除用户附件。
-- 验证：webxui `cargo test` 177 项（workbench 32）、`node scripts/workbench-ui-test.mjs` 11 项通过；真实宿主上传 blob → `wb_artifact_attach` → 保存 `{text,attachments}` → `wb_requirement_mode` 返回附件路径通过；本机部署 webxui 0.3.99。
+- 验证：webxui `cargo test` 178 项（workbench 33）、`node scripts/workbench-ui-test.mjs` 11 项通过；真实宿主上传 blob → `wb_artifact_attach` → 保存 `{text,attachments}` → `wb_requirement_mode` 返回附件路径通过；真实宿主 `wb_pipeline_start` 启动 test 项目需求 flow 并创建“需求拆解 · test”会话通过；本机部署 webxui 0.3.100。
+- 启动流程：工作台页保存需求后自动调用 `wb_pipeline_start`（需求阶段）；页面也提供“启动流程”按钮。同一项目已有 queued/running/paused run 时返回 `started:false, reason:active_run`，不重复启动；无活跃 run 时从 requirement 启动 `webxui.workbench.pipeline`。当前 WebXUI 保存需求本身不再只写工件。

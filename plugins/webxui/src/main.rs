@@ -143,6 +143,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_requirement_mode",
     "wb_flows_register",
     "wb_flows_cleanup",
+    "wb_pipeline_start",
     "wb_reindex",
     "wb_tasks_list",
     "wb_tasks_get",

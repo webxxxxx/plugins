@@ -143,6 +143,7 @@ async function loadSelected() {
   const project = selectedProject();
   $("wb-no-project").hidden = Boolean(project);
   $("wb-project-view").hidden = !project;
+  $("wb-pipeline-meta").textContent = "";
   if (!project) {
     renderProjectList();
     return;
@@ -161,6 +162,7 @@ async function loadSelected() {
     renderTickets(state.tickets);
     $("wb-requirement").disabled = true;
     $("wb-save-requirement").disabled = true;
+    $("wb-start-pipeline").disabled = true;
     $("wb-add-requirement-files").disabled = true;
     $("wb-requirement-files").disabled = true;
     $("wb-requirement").value = "";
@@ -186,6 +188,7 @@ async function loadSelected() {
   renderTickets(state.tickets);
   $("wb-requirement").disabled = false;
   $("wb-save-requirement").disabled = false;
+  $("wb-start-pipeline").disabled = false;
   $("wb-add-requirement-files").disabled = false;
   $("wb-requirement-files").disabled = false;
   const parsedRequirement = parseRequirementContent(requirement?.artifact?.content);
@@ -256,6 +259,13 @@ $("wb-upgrade").addEventListener("click", () =>
     await refreshNow();
   }),
 );
+async function startPipeline() {
+  if (!state.selected) return;
+  const started = await call("wb_pipeline_start", { project_id: state.selected });
+  await loadSelected();
+  $("wb-pipeline-meta").textContent = started.started ? "流程已启动" : "流程已在进行中";
+}
+
 $("wb-save-requirement").addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
@@ -281,6 +291,12 @@ $("wb-save-requirement").addEventListener("click", () =>
     });
     state.requirementFiles = [];
     await loadSelected();
+    await startPipeline();
+  }),
+);
+$("wb-start-pipeline").addEventListener("click", () =>
+  run(async () => {
+    await startPipeline();
   }),
 );
 $("wb-add-requirement-files").addEventListener("click", () =>

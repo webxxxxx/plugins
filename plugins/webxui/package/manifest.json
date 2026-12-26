@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.99",
+  "version": "0.3.100",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -2355,6 +2355,31 @@
         "additionalProperties": false,
         "required": [
           "ids"
+        ]
+      }
+    },
+    {
+      "name": "wb_pipeline_start",
+      "effect": "write",
+      "desc": "启动工作台 pipeline（默认 requirement 阶段）；若同一项目已有 queued/running/paused 的 run 则不重复启动，返回 started=false/active_run",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "start_stage": {
+            "type": "string",
+            "enum": [
+              "requirement",
+              "prototype",
+              "development"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
         ]
       }
     },

@@ -749,6 +749,60 @@ fn simple_projects_can_upgrade_once_to_complex() {
 }
 
 #[test]
+fn pipeline_start_starts_requirement_once_and_skips_active_run() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_pipeline_start",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(started["started"], json!(true), "{started}");
+    assert_eq!(started["start_stage"], json!("requirement"));
+    assert_eq!(host.starts.lock().unwrap().len(), 1);
+    let first_call = host.starts.lock().unwrap().last().cloned().expect("start call");
+    assert_eq!(
+        first_call["flow"],
+        json!("webxui.workbench.pipeline"),
+        "{first_call}"
+    );
+    assert_eq!(
+        first_call["input"]["project_id"],
+        json!("p1"),
+        "{first_call}"
+    );
+    assert_eq!(
+        first_call["input"]["start_stage"],
+        json!("requirement"),
+        "{first_call}"
+    );
+
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-active",
+        "status": "paused",
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-active".to_string(),
+        json!({
+            "run_id": "run-active",
+            "input": { "project_id": "p1" },
+        }),
+    );
+    let again = call_ok(
+        &wb,
+        &host,
+        "wb_pipeline_start",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(again["started"], json!(false), "{again}");
+    assert_eq!(again["reason"], json!("active_run"), "{again}");
+    assert_eq!(host.starts.lock().unwrap().len(), 1, "active run 不重复启动");
+}
+
+#[test]
 fn flow_sync_is_idempotent_and_cleanup_deletes_owned_flows() {
     let host = FakeHost::default();
     let definition = json!({

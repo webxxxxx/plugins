@@ -9,6 +9,9 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+use super::store::{project, require_complex, require_string};
+use crate::components::Paths;
+
 pub trait FlowHost {
     /// 读一份 flow 定义：不存在返回 `None`；存在返回 `{definition, revision}`。
     fn flow_def(&self, id: &str) -> Result<Option<Value>, String>;
@@ -98,6 +101,84 @@ pub fn sync_one(host: &dyn FlowHost, entry: &Value) -> Result<Value, String> {
 }
 
 /// `wb_flows_register {definitions:[{id?, definition, revision?}]}`：逐份幂等同步。
+/// 启动工作台 pipeline；若该项目已有 queued/running/paused 的 run 则不重复启动。
+pub fn start_pipeline(
+    host: &dyn FlowHost,
+    paths: &Paths,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let start_stage = match object
+        .get("start_stage")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        None => "requirement",
+        Some(value) if matches!(value, "requirement" | "prototype" | "development") => value,
+        Some(other) => {
+            return Err(format!(
+                "start_stage 必须是 requirement/prototype/development，收到 {other}"
+            ))
+        }
+    };
+    let listed = host.list_runs(json!({
+        "flow": "webxui.workbench.pipeline",
+        "limit": 1000,
+    }))?;
+    let runs = listed
+        .as_array()
+        .cloned()
+        .or_else(|| listed.get("runs").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+    for run in runs {
+        let status = run.get("status").and_then(Value::as_str).unwrap_or("");
+        if !matches!(status, "queued" | "running" | "paused") {
+            continue;
+        }
+        let Some(run_id) = run
+            .get("run_id")
+            .or_else(|| run.get("id"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let full = host.get_run(json!({ "id": run_id }))?;
+        if full
+            .get("input")
+            .and_then(|input| input.get("project_id"))
+            .and_then(Value::as_str)
+            == Some(project.id.as_str())
+        {
+            return Ok(json!({
+                "project_id": project.id,
+                "started": false,
+                "reason": "active_run",
+                "start_stage": start_stage,
+                "run": full,
+            }));
+        }
+    }
+    let started = host.start_run(json!({
+        "flow": "webxui.workbench.pipeline",
+        "input": {
+            "project_id": project.id,
+            "start_stage": start_stage,
+            "reason": "pipeline_start",
+        },
+    }))?;
+    Ok(json!({
+        "project_id": project.id,
+        "started": true,
+        "start_stage": start_stage,
+        "run": started,
+    }))
+}
+
 pub fn register(host: &dyn FlowHost, arguments: &Value) -> Result<Value, String> {
     let definitions = arguments
         .get("definitions")
