@@ -370,6 +370,7 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
         .cloned()
         .unwrap_or_default();
     let mut results = Vec::new();
+    let mut changed = false;
     let stage = record.get("stage").cloned().unwrap_or(Value::Null);
     let ticket_id = record.get("ticket_id").cloned().unwrap_or(Value::Null);
     for approval in approvals {
@@ -407,6 +408,7 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
                     Ok(_) => {
                         row["action"] = json!("auto_approved");
                         row["applied"] = json!(true);
+                        changed = true;
                         push_audit(
                             &mut record,
                             json!({
@@ -426,6 +428,7 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
                     Err(error) => {
                         row["action"] = json!("approve_failed");
                         row["error"] = json!(error);
+                        changed = true;
                     }
                 }
             } else {
@@ -476,6 +479,7 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
                             "at_ms": now,
                         }),
                     );
+                    changed = true;
                     (id, Some("pending".to_string()))
                 }
                 None => (String::new(), None),
@@ -494,11 +498,15 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
     record["updated_at_ms"] = json!(now_ms());
     save_execution(paths, &record["id"].as_str().unwrap_or("").to_string(), &record)?;
     let execution_id = record["id"].as_str().unwrap_or("").to_string();
-    emit_event(
-        "agent.approval.checked",
-        &project.id,
-        json!({ "execution_id": execution_id, "session_id": session_id, "results": results }),
-    );
+    // 轮询本身不是变化：只有真的新开审批/自动放行/回写失败才发事件，
+    // 否则 UI 会被每轮 checked 事件持续触发整页刷新。
+    if changed {
+        emit_event(
+            "agent.approval.checked",
+            &project.id,
+            json!({ "execution_id": execution_id, "session_id": session_id, "results": results }),
+        );
+    }
     Ok(json!({
         "execution_id": execution_id,
         "execution": record,
@@ -583,6 +591,7 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
     }
     let mut decision_id = String::new();
     let mut action = "decision_needed";
+    let mut changed = false;
     if !questions.is_empty() {
         let group_key = super::store::stable_hash(&format!(
             "{}|{}",
@@ -684,6 +693,9 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
             }
             None => (String::new(), "decision_needed"),
         };
+        if state == "decision_opened" {
+            changed = true;
+        }
         decision_id = id;
         action = state;
     }
@@ -703,15 +715,17 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
     record["updated_at_ms"] = json!(now_ms());
     let execution_id = record["id"].as_str().unwrap_or("").to_string();
     save_execution(paths, &execution_id, &record)?;
-    emit_event(
-        "agent.interaction.checked",
-        &project.id,
-        json!({
-            "execution_id": execution_id,
-            "session_id": session_id,
-            "results": results,
-        }),
-    );
+    if changed {
+        emit_event(
+            "agent.interaction.checked",
+            &project.id,
+            json!({
+                "execution_id": execution_id,
+                "session_id": session_id,
+                "results": results,
+            }),
+        );
+    }
     Ok(json!({
         "execution_id": execution_id,
         "execution": record,

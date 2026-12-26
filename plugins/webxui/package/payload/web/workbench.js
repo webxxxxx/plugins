@@ -29,6 +29,7 @@ const state = {
   selected: null,
   progress: null,
   decisions: [],
+  decisionsJson: null,
   tickets: [],
   requirement: null,
   requirementAttachments: [],
@@ -135,8 +136,55 @@ function addRequirementFiles(files) {
   renderRequirementAttachmentList();
 }
 
-function renderDecisionList() {
+function captureDecisionDrafts() {
+  const drafts = new Map();
+  const root = $("wb-decisions");
+  if (!root) return drafts;
+  for (const item of root.querySelectorAll("li[data-decision-id]")) {
+    const id = item.dataset.decisionId;
+    const checks = [
+      ...item.querySelectorAll('input[type="radio"]:checked, input[type="checkbox"]:checked'),
+    ].map((input) => `${input.name}\u0000${input.value}`);
+    const free = item.querySelector('[data-role="free-text"]')?.value || "";
+    if (checks.length > 0 || free) drafts.set(id, { checks, free });
+  }
+  return drafts;
+}
+
+function restoreDecisionDrafts(drafts) {
+  if (!drafts || drafts.size === 0) return;
+  for (const item of $("wb-decisions").querySelectorAll("li[data-decision-id]")) {
+    const draft = drafts.get(item.dataset.decisionId);
+    if (!draft) continue;
+    for (const input of item.querySelectorAll('input[type="radio"], input[type="checkbox"]')) {
+      if (draft.checks.includes(`${input.name}\u0000${input.value}`)) input.checked = true;
+    }
+    const free = item.querySelector('[data-role="free-text"]');
+    if (free && draft.free) free.value = draft.free;
+  }
+}
+
+function renderDecisionList({ preserve = false } = {}) {
+  const drafts = preserve ? captureDecisionDrafts() : null;
   renderDecisions(state.decisions, decisionHandlers);
+  if (drafts) restoreDecisionDrafts(drafts);
+}
+
+async function refreshDecisions() {
+  const project = selectedProject();
+  if (!project || project.kind !== "complex") return;
+  const listed = await call("wb_decisions_list", { project_id: project.id });
+  const next = listed.decisions || [];
+  const decisionsJson = JSON.stringify(next);
+  if (decisionsJson === state.decisionsJson) return;
+  state.decisions = next;
+  state.decisionsJson = decisionsJson;
+  renderDecisionList({ preserve: true });
+  const progress = await call("wb_progress_get", { project_id: project.id }).catch(() => null);
+  if (progress) {
+    state.progress = progress;
+    renderProgress(progress);
+  }
 }
 
 async function loadSelected() {
@@ -156,6 +204,7 @@ async function loadSelected() {
   if (!complex) {
     state.progress = null;
     state.decisions = [];
+    state.decisionsJson = "";
     state.tickets = [];
     renderProgress(state.progress);
     renderDecisionList();
@@ -180,11 +229,15 @@ async function loadSelected() {
     call("wb_artifact_get", { project_id: project.id, kind: "requirement" }).catch(() => null),
   ]);
   state.progress = progress;
-  state.decisions = decisions.decisions || [];
+  const nextDecisions = decisions.decisions || [];
+  const decisionsJson = JSON.stringify(nextDecisions);
+  const decisionsChanged = decisionsJson !== state.decisionsJson;
+  state.decisions = nextDecisions;
+  state.decisionsJson = decisionsJson;
   state.tickets = tickets.tickets || [];
   state.requirement = requirement;
   renderProgress(state.progress);
-  renderDecisionList();
+  if (decisionsChanged) renderDecisionList({ preserve: true });
   renderTickets(state.tickets);
   $("wb-requirement").disabled = false;
   $("wb-save-requirement").disabled = false;
@@ -334,8 +387,26 @@ window.addEventListener("hashchange", () => {
   }
 });
 
-// 工作台事件只触发刷新（节流），不把事件当事实源。
+// 工作台事件只触发必要的刷新（节流），不把事件当事实源。
 let refreshTimer = null;
+let pendingRefresh = null;
+function scheduleWorkbenchRefresh(kind) {
+  if (kind === "full") pendingRefresh = "full";
+  else if (!pendingRefresh) pendingRefresh = kind;
+  if (refreshTimer) return;
+  refreshTimer = setTimeout(async () => {
+    const next = pendingRefresh;
+    pendingRefresh = null;
+    refreshTimer = null;
+    if (next === "decisions") {
+      await run(async () => {
+        await refreshDecisions();
+      });
+    } else {
+      await refresh();
+    }
+  }, 300);
+}
 try {
   ui.subscribe({
     onMessage: (method, params) => {
@@ -344,8 +415,14 @@ try {
         params?.type === "workbench/event" &&
         (!state.selected || !params.project_id || params.project_id === state.selected);
       if (!isWorkbench) return;
-      clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => refresh(), 300);
+      if (
+        params.event === "agent.approval.checked" ||
+        params.event === "agent.interaction.checked"
+      ) {
+        scheduleWorkbenchRefresh("decisions");
+      } else {
+        scheduleWorkbenchRefresh("full");
+      }
     },
   });
 } catch {

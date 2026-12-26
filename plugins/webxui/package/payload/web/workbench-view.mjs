@@ -173,6 +173,7 @@ function renderReopenAction(decision, handlers) {
 
 function renderDecisionItem(decision, handlers) {
   const item = document.createElement("li");
+  item.dataset.decisionId = decision.id;
   const variant = decision.status === "pending" ? "pending" : "done";
   const status = STATUS_LABELS[decision.status] || decision.status;
   item.append(

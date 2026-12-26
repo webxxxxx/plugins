@@ -244,3 +244,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 旧会话重启不删除：workbench 新的 requirement/prototype 执行会先调用 `agent.session_archive` 归档同项目同阶段旧会话，旧会话保留在归档中（agent UI 默认隐藏，可切换显示），不会删除。
 - 会话标题按内容生成：requirement/prototype 会话标题不再写死 `需求拆解 · 项目名`，而是取 requirement 正文首行摘要（最多 24 字）加阶段前缀，例如 `需求拆解 · 开发一个类似的todo系统`；开发票据仍使用票据标题。
 - 验证：agent 0.41.135、webxui 0.3.102 部署；agent `cargo test` 169 项、webxui `cargo test` 180 项（workbench 35）通过；真实宿主对 746145 字节的需求截图调用 `file_blob` 返回 sha256 blob id，`/api/v1/blobs/<id>` 流式返回 746145 字节且与工作区原图逐字节一致，插件 UI RPC 返回 `structuredContent.$blob`；test 项目旧需求会话归档、新会话标题为 `需求拆解 · 开发一个类似的todo系统`。
+
+## 26. 待办事件驱动与审批双端同步（2026-12-26）
+
+- 待办疯狂刷新的根因：`execution_watch` 每轮都调用 `wb_agent_approval_check` / `wb_agent_interaction_check`，每次轮询都发 `workbench/event`；workbench 页订阅后 300ms 防抖被连续重置，于是整页反复 `loadSelected()`，`renderDecisions` 用 `replaceChildren` 重建 radio，用户无法保持选中。
+- webxui 0.3.103：审批/提问 check 只在真实变化时发事件（新开 Decision、自动放行、审批回写失败；已存在 pending 不再重复发）。workbench 页收到 `agent.approval.checked` / `agent.interaction.checked` 只做 `wb_decisions_list` + 进度局部刷新；事件若含新 decision 才重绘待办，并在重绘前后保存/恢复已选 radio、checkbox 与自由文本草稿。
+- agent 0.41.136：`agent.approve` 成功后发 `approval_resolved` 事件；agent UI 收到后从 `pendingApprovals` 和 DOM 移除对应审批卡。这样在 WebXUI 里批准/拒绝后，agent 面板的同一张弹框同步消失。
+- 没有开启全局/会话 `auto_approve`：agent 现有 `auto_approve` 配置是有的（config 默认 false，可按会话设置），但它会让 agent 跳过审批事件，WebXUI 就不会再产生审批 Decision；当前设计是 WebXUI Decision 作为审批入口，agent 面板只保留同一审批的镜像并通过 `approval_resolved` 同步。若后面决定让工作台会话自审批，需要单独加一个显式的 workbench 配置，而不是默认打开。
+- 验证：真实 workbench SSE 订阅在 6 秒内只收到 2 个事件（`agent.execution.opened` 1 次、`agent.approval.checked` 1 次），不再出现每轮持续刷新；webxui 0.3.103 + agent 0.41.136 部署；webxui `cargo test` 180 项（workbench 35）、agent `cargo test` 169 项通过。
