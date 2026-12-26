@@ -40,3 +40,18 @@ Accepted（2026-12-26；本机 svcd 0.2.15 + webxui 0.3.93 + agent 0.41.127 覆�
 
 - 本机真实 dogfood 的 simple WebXUI 项目发布、complex 流水线真实起 run（agent.chat 模型调用、on_pause Decision 闭环、G3 构建/测试判定、G4 后真实 publish_workspace/store 发布/安装/回滚）未完整跑通；需要 template 真实组件构建与 store 签名/本地安装配置（本机已有 store/template/openai cores，但签名密钥/流程未验证）。
 - 票 09–13 在关闭说明/ADR 记录的接线缺口仍存在（编辑器换绑、flow 失败/退回分支、发布异步/宿主 manifest/受限安装）。票 14 保持 open。
+
+## 补充：为什么 git 会卡住，以及 webxui 的运行模式
+
+- webxui 的 `package/manifest.json` 没写 `modes`，按宿主规则默认就是 `["service"]`：宿主长期持有它的
+  stdin/stdout 做 JSON-RPC，`Plugin`（`&mut self`）在 SDK `serve` 里是四个 worker 但一次只跑一个
+  call（单 mutex 串行）。所以一个挂住的子进程会阻塞 webxui 的所有后续能力调用——这与实机观察到的
+  “wb_project_create 超时后 wb_project_list 也超时”一致。
+- 根因：插件进程里直接 `Command::status()` 起的子进程继承了插件的 JSON-RPC 标准流；Windows 下还会
+  创建 console，`git config` 这类命令会挂住。修复是让子进程断开 stdio（stdin/stdout/stderr 不与协议
+  管道共享）、`GIT_TERMINAL_PROMPT=0`、`CREATE_NO_WINDOW`，初始化直接写 `.git/config`；`git_head`、
+  诊断的 `git --version`、`plugin-tools build` 子进程也统一按此处理。
+- 把耗时任务放进自己的线程仍然必要，但“线程里同步等待”不会解除 `Plugin` 单调用串行造成的阻塞；
+  长任务需要是真正的后台任务/job（accepted + task_id 或 BackgroundRuntime），例如发布/模板构建
+  应走 ticket 13 的后台异步化，而不是在能力调用里同步等待。workbench 已有 `wb_tasks_*`/
+  BackgroundRuntime 承载 approval-watch/reindex；publish 的异步化仍待接线。

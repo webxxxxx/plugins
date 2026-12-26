@@ -10,8 +10,18 @@ use super::tasks::Workbench;
 use crate::components::Paths;
 
 fn command_available(program: &str, args: &[&str]) -> bool {
-    std::process::Command::new(program)
+    let mut command = std::process::Command::new(program);
+    command
         .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command
         .output()
         .map(|output| output.status.success())
         .unwrap_or(false)

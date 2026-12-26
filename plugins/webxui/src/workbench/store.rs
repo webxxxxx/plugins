@@ -304,8 +304,8 @@ fn ensure_git(root: &Path) -> bool {
     if root.join(".git").is_dir() {
         return true;
     }
-    let init = git_command(root, &["init", "-q"]).status();
-    if !init.is_ok_and(|status| status.success()) {
+    let init = git_command(root, &["init", "-q"]).output();
+    if !init.is_ok_and(|output| output.status.success()) {
         return false;
     }
     let config = root.join(".git").join("config");

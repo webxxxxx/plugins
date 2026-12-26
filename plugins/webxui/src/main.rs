@@ -3341,12 +3341,20 @@ impl workspace_publish::HostSource for PeerHostSource {
 
 /// 工作区当前 git revision（发布元数据用）；非 git 工作区返回 `None`。
 fn git_head(root: &Path) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let mut command = std::process::Command::new("git");
+    command
         .arg("-C")
         .arg(root)
         .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()?;
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -3446,11 +3454,19 @@ fn temp_dir() -> Result<PathBuf, String> {
 /// 结果，绝不写 stdout（那是插件协议通道）。
 fn run_plugin_tools_build(project: &Path) -> Result<Value, String> {
     let bin = std::env::var("SVCD_PLUGIN_TOOLS_BIN").unwrap_or_else(|_| "plugin-tools".to_string());
-    let output = std::process::Command::new(&bin)
+    let mut command = std::process::Command::new(&bin);
+    command
         .arg("build")
         .arg("--dir")
         .arg(project)
         .current_dir(project)
+        .stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command
         .output()
         .map_err(|error| {
             format!(
