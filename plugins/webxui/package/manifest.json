@@ -1017,7 +1017,7 @@
     {
       "name": "publish_app",
       "effect": "write",
-      "desc": "发布应用闭环（兼容别名，推荐用 publish）：store 解析目标与下一版本 -> 更新应用元数据 -> template core 构建未签名包 -> store 本地签名/更新 catalog 或远程提交/PR",
+      "desc": "发布应用闭环（兼容别名，推荐用 publish）：store 解析目标与下一版本 -> 更新应用元数据 -> template core 构建未签名包 -> store 本地签名/更新 catalog 或远程提交/PR；立即返回 accepted+task_id，后台任务结果用 wb_tasks_get 查询",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1612,7 +1612,7 @@
     {
       "name": "publish_workspace",
       "effect": "write",
-      "desc": "工作区发布（兼容别名，推荐用 publish）：服务端从工作区装配 descriptors/flowDefinitions/组件包，构建工作区 Rust 组件与 flows，再复用统一发布引擎；同步执行，异步/安装/回滚由主线接线",
+      "desc": "工作区发布（兼容别名，推荐用 publish）：服务端从工作区装配 descriptors/flowDefinitions/组件包，构建工作区 Rust 组件与 flows，再复用统一发布引擎；立即返回 accepted+task_id，后台任务结果用 wb_tasks_get 查询",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2856,7 +2856,7 @@
     {
       "name": "publish",
       "effect": "write",
-      "desc": "统一发布入口（UI 与直接接口共用）：传 workspace 发布工作区（组件/flows/依赖闭包/构建/store），传 id 发布 WebXUI 项目；装配、flow 定义、插件 manifest/依赖包都在服务端解析，前端只传 id/workspace/target/mode/app",
+      "desc": "统一发布入口（UI 与直接接口共用）：传 workspace 发布工作区（组件/flows/依赖闭包/构建/store），传 id 发布 WebXUI 项目；装配、flow 定义、插件 manifest/依赖包都在服务端解析，前端只传 id/workspace/target/mode/app；立即返回 accepted+task_id，后台任务结果用 wb_tasks_get 查询",
       "inputSchema": {
         "type": "object",
         "properties": {

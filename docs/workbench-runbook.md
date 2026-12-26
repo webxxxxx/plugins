@@ -75,7 +75,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 > 下列是编写时的待办清单，部分已由后续真实宿主验证推进；不要把它当作当前状态。
 
 
-- `publish_workspace` 异步任务化、真实 store 签名/本地安装/回滚重装 E2E（本地签名发布、安装/卸载、双版本回滚重装已在 §15–§17 验证；异步任务化仍待）。
+- `publish_workspace` 异步任务化、真实 store 签名/本地安装/回滚重装 E2E（本地签名发布、安装/卸载、双版本回滚重装已在 §15–§17 验证；`publish`/`publish_app`/`publish_workspace` 已改为 BackgroundRuntime accepted+task_id，UI 经 `wb_tasks_get` 轮询，见 ADR 0010/0021 修订）。
 - 宿主 `svcd.plugin_manifest` 传递依赖查询与 webxui 受限 `svcd.install` 权限（票 14/15 已实现，见 ADR-0025）。
 - 现有 WebXUI 编辑器换绑工作区根与 iframe/postMessage 实接线。
 - 流水线 flow 的端到端执行、失败/退回/重开分支、G3 真实构建/测试判定（端到端已在 §19 跑通；gate 退回/取消与 `start_stage` 条件边由票 15 补齐，见 §20；G3 仍是 value 规则门）。

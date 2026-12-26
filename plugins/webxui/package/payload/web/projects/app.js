@@ -836,6 +836,21 @@ async function savePublishMeta() {
   }
 }
 
+async function waitForPublishTask(taskId, host, label) {
+  for (;;) {
+    const got = await invoke("wb_tasks_get", { id: taskId });
+    const task = got.task ?? {};
+    if (task.state === "completed") return task.result ?? {};
+    if (task.state === "failed") throw new Error(task.error || "发布失败");
+    if (task.state === "interrupted") {
+      throw new Error("发布任务被插件重启中断，请重试");
+    }
+    if (task.state === "cancelled") throw new Error("发布任务已取消");
+    if (task.state === "running") host.textContent = `正在构建并发布 ${label}…`;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
 async function runPublish() {
   if (publishFileId === null) return;
   const meta = readPublishMeta();
@@ -883,6 +898,14 @@ async function runPublish() {
     let info = view.result ?? {};
     if (info && typeof info === "object" && typeof info.$blob === "string") {
       info = JSON.parse(await ui.http.text(`/api/v1/blobs/${encodeURIComponent(info.$blob)}`));
+    }
+    if (info && typeof info === "object" && info.accepted && typeof info.task_id === "string") {
+      host.textContent = `已提交发布任务，正在构建并发布 ${meta.id}@${plan.publish.nextVersion}（${targetLabel(plan.publish.target)}）…`;
+      info = await waitForPublishTask(
+        info.task_id,
+        host,
+        `${meta.id}@${plan.publish.nextVersion}（${targetLabel(plan.publish.target)}）`,
+      );
     }
     const published = info.result ?? {};
     const where =

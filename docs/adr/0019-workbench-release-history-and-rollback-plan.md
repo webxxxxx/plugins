@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-26，主线票 13；发布历史/回滚计划领域能力已交付；宿主 manifest 查询、store 签名/本地安装/回滚重装已有 ADR 0022 的真实宿主追加验证；真实异步发布仍未接线，见限制）。
+Accepted（2026-12-26，主线票 13；发布历史/回滚计划领域能力已交付；宿主 manifest 查询、store 签名/本地安装/回滚重装已有 ADR 0022 的真实宿主追加验证；`publish`/`publish_app`/`publish_workspace` 改为 BackgroundRuntime accepted+task_id，见修订）。
 
 ## Context
 
@@ -45,3 +45,10 @@ S3（ADR-0011）已落地 `workspace_publish` 装配层与同步 `publish_worksp
 - 真实 store 签名发布、本地安装（受限 `svcd.install` 权限）、上一版本重装/回滚 E2E、发布产物
   运行冒烟、失败/签名失败/安装失败分支、审计与幂等未验证；简单项目发布回归未在本票执行。
 - assets/静态文件打包迁移未新增；外部依赖缺失的错误分支未专项测试。
+
+## 修订（2026-12-26）：发布能力异步化
+
+webxui 的 `publish`/`publish_app`/`publish_workspace` 已立即返回 `accepted + task_id`，实际工作由
+`BackgroundRuntime` 的隔离 Webui 快照完成（独立导出目录/缓存，共享 Engine worker 池）；页面经
+`wb_tasks_get` 轮询，任务重启标 `interrupted`。本 ADR 中“发布仍是同步能力 / 异步化留后续”的
+描述由本条取代；任务级取消仍依赖宿主作业或重启，publish 内部暂不检查 TaskCancel。

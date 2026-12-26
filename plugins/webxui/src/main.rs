@@ -209,6 +209,14 @@ impl Plugin for Webui {
     const CAPABILITIES: &'static [&'static str] = CAPABILITIES;
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+        // 发布是长任务：先返回 accepted + task_id，实际工作在 BackgroundRuntime
+        // 里的隔离快照上完成，不占用 Plugin 单锁；进度/结果由 wb_tasks_* 查询。
+        if matches!(name, "publish" | "publish_app" | "publish_workspace") {
+            return match self.start_publish_task(name, arguments) {
+                Ok(value) => ToolOutcome::text(value.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            };
+        }
         match name {
             "pages" => ToolOutcome::text(pages_json()),
             "render" => match self.render(arguments) {
@@ -415,18 +423,6 @@ impl Plugin for Webui {
                 Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
-            "publish_app" => match self.publish_app(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "publish_workspace" => match self.publish_workspace(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "publish" => match self.publish_unified(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
             "export_project_source" => match self.export_project_source(arguments) {
                 Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
@@ -548,6 +544,72 @@ impl Plugin for Webui {
 }
 
 impl Webui {
+    /// 为一个发布后台任务构造隔离的 Webui 快照：Engine 是共享 worker 池的
+    /// 廉价克隆，导出状态/缓存/临时目录各自独立，避免与主插件线程互相覆盖。
+    fn publish_snapshot(&self) -> Result<(Webui, PathBuf), String> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let base = self
+            .exports_dir
+            .parent()
+            .unwrap_or(&self.exports_dir)
+            .join(format!("publish-task-{}-{stamp}", std::process::id()));
+        let exports_dir = base.join("exports");
+        let export_cache_dir = base.join("export-cache");
+        std::fs::create_dir_all(&exports_dir)
+            .map_err(|error| format!("创建发布导出目录失败：{error}"))?;
+        std::fs::create_dir_all(&export_cache_dir)
+            .map_err(|error| format!("创建发布缓存目录失败：{error}"))?;
+        Ok((
+            Webui {
+                engine: self.engine.clone(),
+                workbench: self.workbench.clone(),
+                paths: self.paths.clone(),
+                preview: None,
+                export_engine: None,
+                export_version: None,
+                ui_pack_revision: self.ui_pack_revision.clone(),
+                exports_dir,
+                export_cache_dir,
+                peer: self.peer.clone(),
+                config_path: self.config_path.clone(),
+                edit: EditService::new(),
+                temp_dir: self.temp_dir.clone(),
+            },
+            base,
+        ))
+    }
+
+    fn start_publish_task(&self, name: &str, arguments: &Value) -> Result<Value, String> {
+        let (mut snapshot, base) = self.publish_snapshot()?;
+        let arguments = arguments.clone();
+        let capability = name.to_string();
+        let cleanup = base.clone();
+        let task = match self.workbench.spawn_task("workbench.publish", None, move |_context| {
+            let result = match capability.as_str() {
+                "publish_app" => snapshot.publish_app(&arguments),
+                "publish_workspace" => snapshot.publish_workspace(&arguments),
+                _ => snapshot.publish_unified(&arguments),
+            };
+            let _ = std::fs::remove_dir_all(&cleanup);
+            result
+        }) {
+            Ok(task) => task,
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&base);
+                return Err(error);
+            }
+        };
+        Ok(json!({
+            "accepted": true,
+            "task_id": task.id,
+            "state": task.state,
+            "task": serde_json::to_value(&task).unwrap_or_else(|_| json!({ "id": task.id, "state": task.state })),
+        }))
+    }
+
     fn write_blob(&self, bytes: &[u8], name: &str, mime: &str) -> Result<ToolOutcome, String> {
         let temp = self
             .temp_dir
@@ -5021,6 +5083,114 @@ mod tests {
         out.resize(out.len().div_ceil(512) * 512, 0);
         out.extend_from_slice(&[0u8; 1024]);
         out
+    }
+
+    #[test]
+    fn publish_snapshot_isolates_export_state_from_the_main_plugin() {
+        let base = components::resolve_paths_for_selftest().expect("web root");
+        let data = std::env::temp_dir().join(format!(
+            "webxui-publish-snapshot-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        ));
+        let paths = Paths {
+            web: base.web,
+            data: data.clone(),
+        };
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let context = Context::from_env();
+        let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
+        let webui = Webui {
+            engine,
+            workbench: workbench::Workbench::for_tests(&paths),
+            paths: paths.clone(),
+            preview: None,
+            export_engine: None,
+            export_version: None,
+            ui_pack_revision: Some("rev-test".to_string()),
+            exports_dir: exports_dir.clone(),
+            export_cache_dir: export_cache_dir.clone(),
+            peer: context.peer(),
+            config_path: None,
+            edit: EditService::new(),
+            temp_dir: None,
+        };
+        let (snapshot, root) = webui.publish_snapshot().expect("publish snapshot");
+        assert_ne!(snapshot.exports_dir, webui.exports_dir);
+        assert_ne!(snapshot.export_cache_dir, webui.export_cache_dir);
+        assert!(snapshot.exports_dir.starts_with(&root), "{root:?}");
+        assert!(snapshot.export_cache_dir.starts_with(&root), "{root:?}");
+        assert!(snapshot.export_engine.is_none());
+        assert!(snapshot.export_version.is_none());
+        assert_eq!(snapshot.ui_pack_revision.as_deref(), Some("rev-test"));
+        assert!(snapshot.preview.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn publish_capability_accepts_and_settles_through_workbench_tasks() {
+        let base = components::resolve_paths_for_selftest().expect("web root");
+        let data = std::env::temp_dir().join(format!(
+            "webxui-publish-task-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default()
+        ));
+        let paths = Paths {
+            web: base.web,
+            data: data.clone(),
+        };
+        let engine = Engine::spawn(paths.clone()).expect("engine");
+        let context = Context::from_env();
+        let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
+        let mut webui = Webui {
+            engine,
+            workbench: workbench::Workbench::for_tests(&paths),
+            paths: paths.clone(),
+            preview: None,
+            export_engine: None,
+            export_version: None,
+            ui_pack_revision: None,
+            exports_dir,
+            export_cache_dir,
+            peer: context.peer(),
+            config_path: None,
+            edit: EditService::new(),
+            temp_dir: None,
+        };
+        let outcome = webui.call(
+            "publish",
+            &json!({"id": "missing", "target": {"kind": "local"}}),
+        );
+        let started = match outcome {
+            ToolOutcome::Text(text) => serde_json::from_str::<Value>(&text).expect("accepted json"),
+            ToolOutcome::Error(error) => panic!("publish should be accepted first: {error}"),
+            ToolOutcome::Blob { .. } => panic!("publish should accept first"),
+        };
+        assert_eq!(started["accepted"], true, "{started}");
+        let task_id = started["task_id"].as_str().expect("task id").to_string();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let view = webui
+                .workbench
+                .task_get(&json!({ "id": task_id }))
+                .expect("task view");
+            let task = &view["task"];
+            if task["state"] != "running" {
+                assert_eq!(task["state"], "failed", "{view}");
+                assert!(task["error"].as_str().is_some_and(|text| !text.is_empty()));
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "publish task did not settle");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

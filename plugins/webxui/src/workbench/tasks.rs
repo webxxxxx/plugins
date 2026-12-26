@@ -47,7 +47,7 @@ impl Workbench {
         }
     }
 
-    pub(super) fn spawn_task<F>(
+    pub(crate) fn spawn_task<F>(
         &self,
         kind: &str,
         idempotency_key: Option<&str>,
