@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   decisionAnswer,
   decisionOpenArgs,
+  decisionStatusLabel,
   errorMessage,
   gateRows,
   nextStageLabel,
@@ -246,6 +247,22 @@ test("deck markdown parses headings, lists, code and inline spans", () => {
   assert.equal(tokens[1].text, " 和 ");
   assert.equal(tokens[2].type, "code");
   assert.equal(tokens[4].type, "link");
+});
+
+
+test("approval history status distinguishes approve and deny", () => {
+  assert.deepEqual(
+    decisionStatusLabel({ source: "agent.approval", status: "resolved", answer: { value: "approve", label: "批准" } }),
+    { text: "已批准", variant: "done" },
+  );
+  assert.deepEqual(
+    decisionStatusLabel({ source: "agent.approval", status: "resolved", answer: { value: "deny", label: "拒绝" } }),
+    { text: "已拒绝", variant: "danger" },
+  );
+  assert.equal(
+    decisionStatusLabel({ source: "agent.question", status: "resolved", answer: { value: "deny" } }),
+    null,
+  );
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

@@ -235,3 +235,12 @@ export function selectedQuestionOptions(decision, question) {
   }
   return typeof decision?.answer?.value === 'string' ? [decision.answer.value] : [];
 }
+
+/** 审批类历史 Decision 的状态文案：resolved + approve/deny 明确显示批准/拒绝。 */
+export function decisionStatusLabel(decision) {
+  if (decision?.source !== "agent.approval" || decision?.status !== "resolved") return null;
+  const raw = String(decision?.answer?.value ?? decision?.answer?.label ?? "").trim().toLowerCase();
+  if (["approve", "approved", "批准", "允许"].includes(raw)) return { text: "已批准", variant: "done" };
+  if (["deny", "denied", "reject", "拒绝"].includes(raw)) return { text: "已拒绝", variant: "danger" };
+  return null;
+}

@@ -1,7 +1,7 @@
 // 交付工作台视图层（票 09）：只把传入数据渲染成 DOM，用户动作交给回调；
 // 不读控制器 state、不调用 RPC。与 workbench.js 分层，保持每个函数 ≤60 行。
 
-import { STATUS_LABELS, selectedQuestionOptions, ticketRows } from "./workbench-model.mjs";
+import { STATUS_LABELS, decisionStatusLabel, selectedQuestionOptions, ticketRows } from "./workbench-model.mjs";
 
 const byId = (id) => document.getElementById(id);
 
@@ -248,8 +248,9 @@ function renderDecisionItem(decision, handlers) {
   const item = document.createElement("li");
   item.className = decision.status === "pending" ? "wb-decision pending" : "wb-decision resolved";
   item.dataset.decisionId = decision.id;
-  const variant = decision.status === "pending" ? "pending" : "done";
-  const status = STATUS_LABELS[decision.status] || decision.status;
+  const approvalStatus = decisionStatusLabel(decision);
+  const variant = decision.status === "pending" ? "pending" : approvalStatus?.variant || "done";
+  const status = approvalStatus?.text || STATUS_LABELS[decision.status] || decision.status;
   const title = createItemTitle(decision.question || decision.id, createBadge(status, variant));
   if (decision.status !== "pending") {
     const row = document.createElement("div");
