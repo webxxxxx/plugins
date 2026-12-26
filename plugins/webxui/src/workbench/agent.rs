@@ -391,9 +391,9 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
                 row["applied"] = json!(false);
             }
         } else {
-            let existing = find_open_approval_decision(paths, &project, &session_id, &tool_call_id)?;
-            let decision_id = match existing {
-                Some(id) => id,
+            let existing = find_approval_decision(paths, &project, &session_id, &tool_call_id)?;
+            let (decision_id, existing_status) = match existing {
+                Some((id, status)) => (id, Some(status)),
                 None if apply => {
                     let opened = decisions::open(
                         paths,
@@ -434,12 +434,14 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
                             "at_ms": now,
                         }),
                     );
-                    id
+                    (id, Some("pending".to_string()))
                 }
-                None => String::new(),
+                None => (String::new(), None),
             };
             row["action"] = json!(if decision_id.is_empty() {
                 "decision_needed"
+            } else if existing_status.as_deref() == Some("resolved") {
+                "decision_resolved"
             } else {
                 "decision_pending"
             });
@@ -721,20 +723,26 @@ fn push_audit(record: &mut Value, entry: Value) {
     }
 }
 
-fn find_open_approval_decision(
+fn find_approval_decision(
     paths: &Paths,
     project: &Project,
     session_id: &str,
     tool_call_id: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, String)>, String> {
     let listed = decisions::list(paths, &json!({ "project_id": project.id }))?;
     let found = listed["decisions"].as_array().and_then(|decisions| {
         decisions.iter().find_map(|decision| {
             let links = decision.get("links")?;
-            let matches = decision.get("status").and_then(Value::as_str) == Some("pending")
+            let status = decision.get("status").and_then(Value::as_str).unwrap_or("");
+            let matches = matches!(status, "pending" | "resolved")
                 && links.get("session_id").and_then(Value::as_str) == Some(session_id)
                 && links.get("tool_call_id").and_then(Value::as_str) == Some(tool_call_id);
-            matches.then(|| decision.get("id").and_then(Value::as_str).unwrap_or("").to_string())
+            matches.then(|| {
+                (
+                    decision.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
+                    status.to_string(),
+                )
+            })
         })
     });
     Ok(found)
@@ -1065,24 +1073,10 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                         "stopped": "cancelled",
                     }));
                 }
-                approval_check(
-                    &wb,
-                    &json!({
-                        "project_id": project_for_task,
-                        "execution_id": execution_for_task,
-                        "apply": true
-                    }),
-                )?;
-                interaction_check(
-                    &wb,
-                    &json!({
-                        "project_id": project_for_task,
-                        "execution_id": execution_for_task,
-                        "apply": true
-                    }),
-                )?;
-                // Decision 被人工解决后自动回写 agent（审批走 approve，提问走
+                // Decision 被人工解决后先回写 agent（审批走 approve，提问走
                 // chat.interaction_responses；否则代理会一直等审批/等回答）。
+                // 必须先回写再检查 pending：否则人工刚解决、agent 尚未收到 approve 时，
+                // 下一轮 approval_check 会为同一个 tool_call_id 再建一张重复 Decision。
                 if let Ok(listed) = super::decisions::list(
                     wb.paths(),
                     &json!({ "project_id": project_for_task }),
@@ -1113,6 +1107,22 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                         );
                     }
                 }
+                approval_check(
+                    &wb,
+                    &json!({
+                        "project_id": project_for_task,
+                        "execution_id": execution_for_task,
+                        "apply": true
+                    }),
+                )?;
+                interaction_check(
+                    &wb,
+                    &json!({
+                        "project_id": project_for_task,
+                        "execution_id": execution_for_task,
+                        "apply": true
+                    }),
+                )?;
                 let status = execution_get(
                     &wb,
                     &json!({

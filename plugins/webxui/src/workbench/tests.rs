@@ -1267,6 +1267,68 @@ fn agent_approval_rules_auto_approve_safe_and_bridge_risky_to_decisions() {
 }
 
 #[test]
+fn approval_check_reuses_resolved_decision_while_agent_is_still_pending() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let _ = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "dev-race");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_pending(
+        &session_id,
+        "call-race",
+        "run_command",
+        json!({"command": "rm -rf"}),
+    );
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_agent_approval_check",
+        json!({"project_id": "p1", "session_id": session_id, "apply": true}),
+    );
+    let decision_id = checked["results"][0]["decision_id"]
+        .as_str()
+        .expect("decision id")
+        .to_string();
+    let resolved = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({
+            "project_id": "p1",
+            "id": decision_id,
+            "answer": "approve",
+            "source": "human",
+        }),
+    );
+    assert_eq!(resolved["decision"]["status"], json!("resolved"));
+    // 人工已批准，但 watch 还没把 approve 回写给 agent；下一轮检查不能再开一张。
+    let again = call_ok(
+        &wb,
+        &host,
+        "wb_agent_approval_check",
+        json!({"project_id": "p1", "session_id": session_id, "apply": true}),
+    );
+    assert_eq!(again["results"][0]["action"], json!("decision_resolved"));
+    assert_eq!(again["results"][0]["decision_id"], json!(decision_id));
+    let listed = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_list",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(
+        listed["decisions"].as_array().expect("decisions").len(),
+        1,
+        "同一 tool_call_id 只能有一张审批 Decision：{listed}"
+    );
+}
+
+#[test]
 fn agent_manual_approve_remember_expires_when_workspace_revision_changes() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
