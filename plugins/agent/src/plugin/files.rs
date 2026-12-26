@@ -1,4 +1,37 @@
 use super::*;
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
+use image::ExtendedColorType;
+use std::io::Cursor;
+
+/// 大图预览：按 1MB 单帧上限生成 JPEG 缩略图，避免把原图 base64 直接塞进响应。
+fn image_preview(bytes: &[u8]) -> Result<(String, Vec<u8>), String> {
+    let source =
+        image::load_from_memory(bytes).map_err(|error| format!("图片解码失败：{error}"))?;
+    let mut side = 1600_u32;
+    loop {
+        let resized = if source.width() > side || source.height() > side {
+            source.resize(side, side, FilterType::Triangle)
+        } else {
+            source.clone()
+        };
+        let rgb = resized.to_rgb8();
+        let mut out = Vec::new();
+        let mut cursor = Cursor::new(&mut out);
+        JpegEncoder::new_with_quality(&mut cursor, 80)
+            .encode(
+                rgb.as_raw(),
+                rgb.width(),
+                rgb.height(),
+                ExtendedColorType::Rgb8,
+            )
+            .map_err(|error| format!("图片编码失败：{error}"))?;
+        if out.len() <= PREVIEW_MAX_BYTES as usize || side <= 320 {
+            return Ok(("image/jpeg".to_string(), out));
+        }
+        side = (side * 3 / 4).max(320);
+    }
+}
 
 impl AgentPlugin {
     pub(super) async fn resolve_file_path(
@@ -182,14 +215,20 @@ impl AgentPlugin {
             let metadata = std::fs::metadata(&canonical)
                 .map_err(|error| format!("读取文件元数据失败：{error}"))?;
             let size = metadata.len();
-            if size > PREVIEW_MAX_BYTES {
+            let mime = mime_for_path(&canonical);
+            let large_image = mime.starts_with("image/") && size > PREVIEW_MAX_BYTES;
+            if size > PREVIEW_MAX_BYTES && !large_image {
                 return Err(format!(
                     "文件过大，无法预览：{size} 字节（上限 {PREVIEW_MAX_BYTES} 字节）"
                 ));
             }
+            if large_image && size > UPLOAD_MAX_BYTES {
+                return Err(format!(
+                    "图片过大，无法预览：{size} 字节（上限 {UPLOAD_MAX_BYTES} 字节）"
+                ));
+            }
             let bytes =
                 std::fs::read(&canonical).map_err(|error| format!("读取文件失败：{error}"))?;
-            let mime = mime_for_path(&canonical);
             let kind = classify_file_kind(&canonical, &bytes);
             let name = canonical
                 .file_name()
@@ -208,8 +247,20 @@ impl AgentPlugin {
             if kind == "text" {
                 result["text"] = json!(String::from_utf8_lossy(&bytes));
             } else if kind == "image" {
-                let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                result["data_url"] = json!(format!("data:{mime};base64,{encoded}"));
+                let (preview_mime, preview_bytes, resized) = if size > PREVIEW_MAX_BYTES {
+                    let (preview_mime, preview_bytes) = image_preview(&bytes)?;
+                    (preview_mime, preview_bytes, true)
+                } else {
+                    (mime.to_string(), bytes.clone(), false)
+                };
+                let encoded =
+                    base64::engine::general_purpose::STANDARD.encode(&preview_bytes);
+                result["mime"] = json!(preview_mime);
+                result["size"] = json!(preview_bytes.len());
+                result["data_url"] = json!(format!("data:{preview_mime};base64,{encoded}"));
+                if resized {
+                    result["preview_resized"] = json!(true);
+                }
             }
             Ok(result.to_string())
         })

@@ -122,6 +122,7 @@ const view = {
   presetsCache: null,
   activePreset: 'standard',
   imagePreviews: new Map(),
+  imagePreviewErrors: new Map(),
   imageLightbox: null,
   sessionQuery: '',
   sessionSearchResults: null,
@@ -4383,10 +4384,12 @@ function ensureImagePreview(path) {
       const data = JSON.parse(raw);
       const url = data.kind === 'image' && data.data_url ? data.data_url : null;
       view.imagePreviews.set(path, url);
+      if (!url) view.imagePreviewErrors.set(path, '返回内容不是可预览图片');
       return url;
     })
-    .catch(() => {
+    .catch((error) => {
       view.imagePreviews.set(path, null);
+      view.imagePreviewErrors.set(path, error?.message || String(error) || '图片预览失败');
       return null;
     });
   view.imagePreviews.set(path, promise);
@@ -4431,7 +4434,15 @@ function openImageLightbox(url, name) {
 async function openImageAttachment(attachment) {
   const url = await ensureImagePreview(attachment.path);
   if (url) openImageLightbox(url, attachment.name);
-  else showToast(`图片文件已被清理：${attachment.name || attachment.path}`, 5000);
+  else {
+    const reason = view.imagePreviewErrors.get(attachment.path);
+    showToast(
+      reason
+        ? `图片无法预览：${reason}`
+        : `图片文件不存在或已被清理：${attachment.name || attachment.path}`,
+      5000,
+    );
+  }
 }
 
 function createImageThumb(attachment, extraClass = '') {
@@ -4451,10 +4462,11 @@ function createImageThumb(attachment, extraClass = '') {
   ensureImagePreview(attachment.path).then((url) => {
     if (!button.isConnected) return;
     if (!url) {
+      const reason = view.imagePreviewErrors.get(attachment.path) || '图片预览失败';
       button.classList.add('failed');
-      button.title = '图片文件已被清理';
-      button.setAttribute('aria-label', '图片文件已被清理');
-      placeholder.textContent = '图片文件已被清理';
+      button.title = reason;
+      button.setAttribute('aria-label', reason);
+      placeholder.textContent = '图片无法预览';
       return;
     }
     const image = document.createElement('img');
@@ -8419,6 +8431,7 @@ function applyState(data) {
     view.contextMaintenance = [];
     view.contextSavings = null;
     view.imagePreviews.clear();
+    view.imagePreviewErrors.clear();
   }
   view.running = Boolean(data.running);
   if (view.running) {

@@ -1,6 +1,6 @@
 [package]
 name = "agent"
-version = "0.41.132"
+version = "0.41.133"
 edition = "2021"
 publish = false
 description = "编程 agent 插件：agent-core 运行时与原生网页工作台"
@@ -14,6 +14,7 @@ agent-core = { path = "core" }
 async-trait = "0.1"
 base64 = "0.22"
 futures = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 svcd-plugin = { path = "../../sdk/rust" }

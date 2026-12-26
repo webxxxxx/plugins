@@ -4065,6 +4065,31 @@
             .expect("data url")
             .starts_with("data:image/png;base64,"));
 
+        let large = image::RgbImage::from_fn(1200, 900, |x, y| {
+            let mut value = (x as u32)
+                .wrapping_mul(0x9E37_79B1)
+                ^ (y as u32).wrapping_mul(0x85EB_CA77)
+                ^ 0xA5A5_A5A5;
+            value ^= value >> 16;
+            value = value.wrapping_mul(0x7FEB_352D);
+            value ^= value >> 15;
+            image::Rgb([value as u8, (value >> 8) as u8, (value >> 16) as u8])
+        });
+        large.save(workspace.join("large.png")).expect("large png");
+        assert!(
+            std::fs::metadata(workspace.join("large.png"))
+                .expect("large metadata")
+                .len()
+                > PREVIEW_MAX_BYTES
+        );
+        let large_preview =
+            call_json(&mut plugin, "file_preview", &json!({"path": "large.png"}));
+        assert_eq!(large_preview["kind"], "image");
+        assert_eq!(large_preview["preview_resized"], json!(true));
+        let large_url = large_preview["data_url"].as_str().expect("large data url");
+        assert!(large_url.starts_with("data:image/jpeg;base64,"));
+        assert!(large_url.len() < 1024 * 1024, "preview must fit one frame");
+
         let binary = call_json(&mut plugin, "file_preview", &json!({"path": "data.bin"}));
         assert_eq!(binary["kind"], "other");
         assert!(binary.get("text").is_none());
