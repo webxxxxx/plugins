@@ -27,7 +27,7 @@ simple 项目现有的建页面/表/绑能力/发布路径，同时给 complex �
      `wb_artifact_get(requirement)` 并渲染阶段条、G1–G4 门、当前阶段与修订、决策列表、
      票据列表与需求编辑器；保存需求走 `wb_artifact_put`（生成修订）；
    - 决策待办：pending 显示选项 radio + 可选自由文本 +「提交决定」→
-     `wb_decisions_resolve`；resolved/cancelled 显示「重开」→ `wb_decisions_reopen`；
+     `wb_decisions_resolve`；resolved/cancelled 历史只读（不再提供「重开」入口，避免下游 agent/flow 已推进后重新作答）；
      显示 AI 建议；空态/数量；
    - 简单项目：显示「升级为复杂项目」按钮（确认后 `wb_project_upgrade`），不显示需求/
      流水线编辑，说明 simple 不进流水线；「打开 WebXUI 编辑器」回到现有项目页；

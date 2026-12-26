@@ -343,6 +343,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - watch 写回重试：已解决的 question/approval Decision 写回 agent.chat 时，如果恰好遇到会话仍在运行而失败，旧逻辑已把 decision 记入 applied 集合导致永不重试（第二轮 9 题 WebXUI resolved 但 agent 历史未勾选/未继续的根因）；现在写回成功才记 applied，失败下一轮继续重试（webxui 0.3.164）。
 - agent 界面直接回答 question 同步：读取 agent transcript 里的 interaction_responses，按 Decision.questions 组装完整 answer 并用 human 来源 resolve；旧版本已 cancel 且无 answer 的 question Decision，在 transcript 有完整答案时重开并回填，保证 WebXUI 历史显示勾选项；只有缺答案时才保持 cancel（webxui 0.3.165）。
 - 历史答案卡折叠（webxui 0.3.165）：历史待办的答案卡默认折叠，点击标题行/题数展开或收起（aria-expanded + aria-controls）；展开后的卡片为只读态，选项输入全部 disabled、无 hover/pointer 反馈，不改变已选答案，重开按钮保持独立。验证：Edge headless 冒烟 35 项通过（含历史默认折叠、展开只读、点击不改变已选、收起与重开保留）。
+- 待办历史只读：移除历史卡片上的「重开」按钮/回调（后端 `wb_decisions_reopen` 能力保留给运维 API，UI 不再入口），避免 agent/flow 已处理后重开会造成历史与运行态不一致（webxui 0.3.166）。
 - 新建项目弹框按项目类型联动：简单项目隐藏“工作区绝对路径”，复杂项目隐藏“公共项目”勾选；切换项目类型即时生效。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。

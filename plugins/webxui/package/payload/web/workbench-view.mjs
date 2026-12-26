@@ -221,41 +221,6 @@ function renderResolveAction(decision, item, handlers) {
   return actions;
 }
 
-function renderReopenAction(decision, handlers) {
-  const actions = document.createElement("div");
-  actions.className = "wb-actions";
-  const reopen = document.createElement("button");
-  reopen.type = "button";
-  reopen.className = "wb-btn";
-  reopen.textContent = "重开";
-  reopen.addEventListener("click", () => handlers.onReopen(decision));
-  actions.append(reopen);
-  return actions;
-}
-
-const HISTORY_CHEVRON =
-  '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5 8 10.5l4-4"/></svg>';
-
-function createHistoryToggle(decision, status, variant, count, bodyId) {
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "wb-item-title wb-history-toggle";
-  toggle.setAttribute("aria-expanded", "false");
-  toggle.setAttribute("aria-controls", bodyId);
-  toggle.title = "查看答案";
-  const text = document.createElement("span");
-  text.className = "wb-history-title";
-  text.textContent = decision.question || decision.id;
-  const countLabel = document.createElement("span");
-  countLabel.className = "wb-history-count";
-  countLabel.textContent = `${count} 题`;
-  const chevron = document.createElement("span");
-  chevron.className = "wb-history-chevron";
-  chevron.innerHTML = HISTORY_CHEVRON;
-  toggle.append(text, createBadge(status, variant), countLabel, chevron);
-  return toggle;
-}
-
 function renderDecisionItem(decision, handlers) {
   const item = document.createElement("li");
   item.className = decision.status === "pending" ? "wb-decision pending" : "wb-decision resolved";
@@ -268,7 +233,7 @@ function renderDecisionItem(decision, handlers) {
     row.className = "wb-decision-resolved";
     const historyQuestions = Array.isArray(decision.questions) ? decision.questions : [];
     if (historyQuestions.length === 0) {
-      row.append(title, renderReopenAction(decision, handlers));
+      row.append(title);
       item.append(row);
       return item;
     }
@@ -295,7 +260,7 @@ function renderDecisionItem(decision, handlers) {
       toggle.title = expanded ? "查看答案" : "收起答案";
       body.hidden = expanded;
     });
-    row.append(toggle, renderReopenAction(decision, handlers));
+    row.append(toggle);
     item.append(row, body);
     return item;
   }

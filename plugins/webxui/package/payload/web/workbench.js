@@ -208,12 +208,6 @@ const decisionHandlers = {
       await loadSelected();
     });
   },
-  onReopen(decision) {
-    run(async () => {
-      await call("wb_decisions_reopen", { project_id: state.selected, id: decision.id });
-      await loadSelected();
-    });
-  },
 };
 
 function renderProjectList() {
