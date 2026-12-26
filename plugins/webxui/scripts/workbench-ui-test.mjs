@@ -20,6 +20,10 @@ import {
   buildWorkbenchPath,
   matchWorkbenchPath,
 } from "../package/payload/web/workbench-routes.mjs";
+import {
+  parseInlineTokens,
+  parseMarkdownBlocks,
+} from "../package/payload/web/workbench-markdown.mjs";
 
 let passed = 0;
 function test(name, fn) {
@@ -223,6 +227,25 @@ test("route build clears params and rejects unknown routes", () => {
   assert.equal(buildWorkbenchPath("project", { id: "" }), "");
   assert.equal(buildWorkbenchPath("project"), "");
   assert.throws(() => buildWorkbenchPath("missing", { id: "x" }), /未知工作台路由/);
+});
+
+
+test("deck markdown parses headings, lists, code and inline spans", () => {
+  const blocks = parseMarkdownBlocks(
+    "## 目的\n\n- **粗体** 和 `code`\n- 第二项\n\n```ts\nconst x = 1;\n```",
+  );
+  assert.equal(blocks[0].type, "heading");
+  assert.equal(blocks[0].level, 2);
+  assert.equal(blocks[1].type, "list");
+  assert.equal(blocks[1].items.length, 2);
+  assert.equal(blocks[2].type, "code");
+  assert.equal(blocks[2].language, "ts");
+  const tokens = parseInlineTokens("**粗体** 和 `code` 与 [链接](https://example.com)");
+  assert.equal(tokens[0].type, "strong");
+  assert.equal(tokens[0].text, "粗体");
+  assert.equal(tokens[1].text, " 和 ");
+  assert.equal(tokens[2].type, "code");
+  assert.equal(tokens[4].type, "link");
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

@@ -3,6 +3,7 @@
 
 import { iconButton } from "./workbench-icons.mjs";
 import { closeDialog, openDialog } from "./dialogs.mjs";
+import { renderMarkdown } from "./workbench-markdown.mjs";
 
 const STATUS_LABELS = {
   pending: "待实施",
@@ -249,9 +250,9 @@ function documentBlock(title, doc) {
   head.append(h4);
   if (doc) head.append(textBadge(String(doc.status || "open")));
   section.append(head);
-  const body = document.createElement("pre");
-  body.className = "wb-deck-doc-body";
-  body.textContent = doc ? doc.body || doc.title || "（空）" : "（还没有）";
+  const body = document.createElement("div");
+  body.className = "wb-deck-doc-body wb-markdown";
+  renderMarkdown(body, doc ? doc.body || doc.title || "（空）" : "（还没有）");
   section.append(body);
   return section;
 }

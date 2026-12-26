@@ -249,6 +249,43 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   font-family: inherit;
 }
 
+.wb-deck-doc-body.wb-markdown { white-space: normal; overflow-wrap: anywhere; }
+.wb-markdown > :first-child { margin-top: 0; }
+.wb-markdown > :last-child { margin-bottom: 0; }
+.wb-markdown h1, .wb-markdown h2, .wb-markdown h3, .wb-markdown h4, .wb-markdown h5, .wb-markdown h6 {
+  margin: 14px 0 6px;
+  line-height: 1.35;
+}
+.wb-markdown h1 { font-size: 20px; }
+.wb-markdown h2 { font-size: 17px; }
+.wb-markdown h3 { font-size: 15px; }
+.wb-markdown p { margin: 8px 0; line-height: 1.7; }
+.wb-markdown ul, .wb-markdown ol { margin: 8px 0; padding-left: 22px; }
+.wb-markdown li { margin: 4px 0; line-height: 1.65; }
+.wb-markdown code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgb(15 23 42 / 7%);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+.wb-markdown pre {
+  margin: 10px 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: rgb(15 23 42 / 6%);
+}
+.wb-markdown pre code { padding: 0; background: transparent; }
+.wb-markdown blockquote {
+  margin: 10px 0;
+  padding: 2px 12px;
+  border-left: 3px solid var(--wx-color-border);
+  color: var(--wx-color-muted);
+}
+.wb-markdown a { color: var(--wx-color-primary, #2563eb); text-decoration: underline; }
+.wb-markdown hr { margin: 14px 0; border: 0; border-top: 1px solid var(--wx-color-border); }
+
 /* ---------- 原型页面 ---------- */
 .wb-page-item { display: grid; gap: var(--wx-space-2); }
 .wb-page-head { display: flex; align-items: center; gap: var(--wx-space-2); flex-wrap: wrap; }
