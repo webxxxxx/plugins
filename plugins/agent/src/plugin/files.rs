@@ -267,6 +267,69 @@ impl AgentPlugin {
     }
 
 
+    /// 把工作区/内部附件作为宿主 blob 返回：浏览器可直接下载原文件，
+    /// 不受插件单帧 1MiB 的 base64 限制。
+    pub(super) fn file_blob(&self, arguments: &Value) -> Result<ToolOutcome, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "session_id" | "path" | "workspace") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let session_id = optional_session_id(object)?;
+        let workspace = object
+            .get("workspace")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let raw_path = object
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "path must be a non-empty string".to_string())?
+            .to_string();
+        let (canonical, _) = self.runtime.block_on(async {
+            self.resolve_file_path(session_id, &raw_path, workspace.as_deref())
+                .await
+        })?;
+        let metadata =
+            std::fs::metadata(&canonical).map_err(|error| format!("读取文件元数据失败：{error}"))?;
+        if !metadata.is_file() {
+            return Err("目标不是文件".to_string());
+        }
+        if metadata.len() > svcd_plugin::blob::MAX_BLOB_BYTES {
+            return Err(format!(
+                "文件过大，无法预览：{} 字节（上限 {} 字节）",
+                metadata.len(),
+                svcd_plugin::blob::MAX_BLOB_BYTES
+            ));
+        }
+        let temp = std::env::var_os("SVCD_TEMP_DIR")
+            .map(PathBuf::from)
+            .ok_or_else(|| "没有 SVCD_TEMP_DIR：文件 blob 只能在宿主里返回".to_string())?;
+        let name = canonical
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("file");
+        let mime = mime_for_path(&canonical);
+        let mut writer = svcd_plugin::blob::BlobWriter::create_in(&temp, name, mime)?;
+        let mut file = std::fs::File::open(&canonical)
+            .map_err(|error| format!("打开文件失败：{error}"))?;
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let count = std::io::Read::read(&mut file, &mut buffer)
+                .map_err(|error| format!("读取文件失败：{error}"))?;
+            if count == 0 {
+                break;
+            }
+            writer.write_all(&buffer[..count])?;
+        }
+        Ok(writer.finish())
+    }
+
     pub(super) fn file_download(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()

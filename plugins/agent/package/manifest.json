@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.41.133",
+  "version": "0.41.135",
   "minSvcd": "0.2.14",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP/工具组项目分配、宿主工具目录（search/describe/call）与常驻白名单、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、长工具调用自动转后台、统一后台 Jobs（进程/调用作业）与 Skills；前端工作台参考 DSH",
   "category": "tools",
@@ -793,6 +793,34 @@
         "additionalProperties": false
       },
       "effect": "write"
+    },
+    {
+      "name": "file_blob",
+      "desc": "把工作区/内部附件作为宿主 blob 返回，供 UI 流式下载/预览；不受 1MiB JSON 帧限制（blob 上限 512MiB）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "可选：面板关联的 tracker 工作区绝对路径"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
     },
     {
       "name": "reveal_path",

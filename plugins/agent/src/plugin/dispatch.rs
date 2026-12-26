@@ -20,6 +20,12 @@ impl Plugin for AgentPlugin {
                 }
             }
         }
+        if name == "file_blob" {
+            return match self.file_blob(arguments) {
+                Ok(outcome) => outcome,
+                Err(error) => ToolOutcome::error(error),
+            };
+        }
         let projects_before = matches!(
             name,
             "project_open" | "project_create" | "project_rename" | "project_migrate" | "project_delete"

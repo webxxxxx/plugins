@@ -4090,6 +4090,28 @@
         assert!(large_url.starts_with("data:image/jpeg;base64,"));
         assert!(large_url.len() < 1024 * 1024, "preview must fit one frame");
 
+        std::env::set_var("SVCD_TEMP_DIR", temp.path());
+        let blob = plugin.call(
+            "file_blob",
+            &json!({"session_id": state["session_id"], "path": "large.png"}),
+        );
+        std::env::remove_var("SVCD_TEMP_DIR");
+        let ToolOutcome::Blob {
+            path: blob_path,
+            name: blob_name,
+            mime_type,
+        } = blob
+        else {
+            panic!("file_blob should return a blob");
+        };
+        assert_eq!(blob_name, "large.png");
+        assert_eq!(mime_type, "image/png");
+        assert_eq!(
+            std::fs::read(&blob_path).expect("blob bytes"),
+            std::fs::read(workspace.join("large.png")).expect("original bytes"),
+            "file_blob must stream the original file without resizing"
+        );
+
         let binary = call_json(&mut plugin, "file_preview", &json!({"path": "data.bin"}));
         assert_eq!(binary["kind"], "other");
         assert!(binary.get("text").is_none());

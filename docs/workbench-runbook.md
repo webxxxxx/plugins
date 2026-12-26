@@ -240,7 +240,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 ## 25. 图片预览、会话标题与旧会话归档（2026-12-26）
 
-- 图片预览 480KB 不是产品策略：插件单帧 JSON 硬上限是 1 MiB（SDK `MAX_FRAME_BYTES`），原图要 base64（约 4/3）+ JSON 字段，所以旧 `file_preview` 只能直接回传约 480KB 以内的原图。agent 0.41.133 改为：大图先按最长边 1600 逐级缩小并编码 JPEG，保证预览响应不超过单帧；原始文件不改。agent UI 不再把任何预览失败都显示成“图片文件已被清理”，而是显示真实失败原因。
+- 图片预览 480KB 不是产品策略：插件单帧 JSON 硬上限是 1 MiB（SDK `MAX_FRAME_BYTES`），原图要 base64（约 4/3）+ JSON 字段，所以旧 `file_preview` 只能直接回传约 480KB 以内的原图。agent 0.41.135 的 UI 图片预览、文件打开与下载改走 `file_blob`：插件返回宿主 blob id，浏览器从 `/api/v1/blobs/<id>` 流式读取原文件，图片用 blob URL 显示，不再受单帧限制（blob 上限 512MiB，附件上传仍按 agent/requirement 的限制）。`file_preview` 仅为兼容 API 保留，大图仍返回缩略图；agent UI 不再把预览失败误报为“图片文件已被清理”，显示真实原因。
 - 旧会话重启不删除：workbench 新的 requirement/prototype 执行会先调用 `agent.session_archive` 归档同项目同阶段旧会话，旧会话保留在归档中（agent UI 默认隐藏，可切换显示），不会删除。
 - 会话标题按内容生成：requirement/prototype 会话标题不再写死 `需求拆解 · 项目名`，而是取 requirement 正文首行摘要（最多 24 字）加阶段前缀，例如 `需求拆解 · 开发一个类似的todo系统`；开发票据仍使用票据标题。
-- 验证：agent 0.41.133、webxui 0.3.102 部署；agent `cargo test` 169 项、webxui `cargo test` 180 项（workbench 35）通过；真实宿主对 746145 字节的需求截图 `file_preview` 成功返回 JPEG 缩略图（JSON 响应约 155KB）；test 项目旧需求会话已归档、新会话标题为 `需求拆解 · 开发一个类似的todo系统`，默认只显示一个会话。
+- 验证：agent 0.41.135、webxui 0.3.102 部署；agent `cargo test` 169 项、webxui `cargo test` 180 项（workbench 35）通过；真实宿主对 746145 字节的需求截图调用 `file_blob` 返回 sha256 blob id，`/api/v1/blobs/<id>` 流式返回 746145 字节且与工作区原图逐字节一致，插件 UI RPC 返回 `structuredContent.$blob`；test 项目旧需求会话归档、新会话标题为 `需求拆解 · 开发一个类似的todo系统`。

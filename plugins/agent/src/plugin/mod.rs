@@ -118,6 +118,7 @@ pub const CAPABILITIES: &[&str] = &[
     "background_tasks",
     "background_tasks_clear",
     "file_preview",
+    "file_blob",
     "file_download",
     "reveal_path",
     "presets_list",

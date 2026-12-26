@@ -123,6 +123,7 @@ const view = {
   activePreset: 'standard',
   imagePreviews: new Map(),
   imagePreviewErrors: new Map(),
+  imageObjectUrls: [],
   imageLightbox: null,
   sessionQuery: '',
   sessionSearchResults: null,
@@ -2161,12 +2162,26 @@ function setActiveFileTab(key) {
 
 function closeFileTab(key) {
   if (view.activeTab === key) saveFileTabScroll(key);
+  const closing = view.fileTabs.find((tab) => tab.key === key);
+  releaseFileTabUrls(closing);
   view.fileTabs = view.fileTabs.filter((tab) => tab.key !== key);
   if (view.activeTab === key) {
     setActiveTab('main');
   } else {
     renderChatTabs();
   }
+}
+
+function releaseFileTabUrls(tab) {
+  const url = tab?.data?.data_url;
+  if (typeof url === 'string' && url.startsWith('blob:')) URL.revokeObjectURL(url);
+}
+
+function releaseImageObjectUrls() {
+  for (const url of view.imageObjectUrls ?? []) {
+    if (typeof url === 'string' && url.startsWith('blob:')) URL.revokeObjectURL(url);
+  }
+  view.imageObjectUrls = [];
 }
 
 function renderFilePage(tab) {
@@ -4375,16 +4390,53 @@ function isImageAttachment(attachment) {
   );
 }
 
-function ensureImagePreview(path) {
+async function fetchFileBlob(filePath, options = {}) {
+  const result = await ui.invokeResult(
+    'file_blob',
+    {
+      session_id: view.sessionId,
+      path: filePath,
+      ...(options?.workspace ? { workspace: options.workspace } : {}),
+    },
+    { timeoutMs: 120000 },
+  );
+  if (result.isError) throw new Error(result.text || '读取文件失败');
+  const id = result.structuredContent?.$blob;
+  if (typeof id !== 'string' || !id.startsWith('sha256:')) {
+    throw new Error(result.text || '没有返回文件 blob');
+  }
+  const response = await fetch(`/api/v1/blobs/${id}`, { credentials: 'same-origin' });
+  if (!response.ok) throw new Error(`读取文件失败：HTTP ${response.status}`);
+  return response.blob();
+}
+
+function rememberImageObjectUrl(url) {
+  view.imageObjectUrls.push(url);
+  return url;
+}
+
+function ensureImagePreview(path, mimeHint = '') {
   if (!path) return Promise.resolve(null);
   if (view.imagePreviews.has(path)) return Promise.resolve(view.imagePreviews.get(path));
-  const promise = ui
-    .invoke('file_preview', { session_id: view.sessionId, path }, { timeoutMs: 30000 })
-    .then((raw) => {
-      const data = JSON.parse(raw);
-      const url = data.kind === 'image' && data.data_url ? data.data_url : null;
+  const hint = String(mimeHint || '');
+  const promise = fetchFileBlob(path)
+    .then((blob) => {
+      const declared = String(blob.type || '');
+      if (
+        !declared.startsWith('image/') &&
+        !hint.startsWith('image/') &&
+        !isImagePath(path)
+      ) {
+        throw new Error('返回内容不是图片');
+      }
+      const mime = declared.startsWith('image/')
+        ? declared
+        : hint.startsWith('image/')
+          ? hint
+          : imageMimeForPath(path);
+      const imageBlob = declared.startsWith('image/') ? blob : new Blob([blob], { type: mime });
+      const url = rememberImageObjectUrl(URL.createObjectURL(imageBlob));
       view.imagePreviews.set(path, url);
-      if (!url) view.imagePreviewErrors.set(path, '返回内容不是可预览图片');
       return url;
     })
     .catch((error) => {
@@ -4432,7 +4484,7 @@ function openImageLightbox(url, name) {
 }
 
 async function openImageAttachment(attachment) {
-  const url = await ensureImagePreview(attachment.path);
+  const url = await ensureImagePreview(attachment.path, attachment.mime);
   if (url) openImageLightbox(url, attachment.name);
   else {
     const reason = view.imagePreviewErrors.get(attachment.path);
@@ -4459,7 +4511,7 @@ function createImageThumb(attachment, extraClass = '') {
     event.stopPropagation();
     openImageAttachment(attachment);
   });
-  ensureImagePreview(attachment.path).then((url) => {
+  ensureImagePreview(attachment.path, attachment.mime).then((url) => {
     if (!button.isConnected) return;
     if (!url) {
       const reason = view.imagePreviewErrors.get(attachment.path) || '图片预览失败';
@@ -6455,28 +6507,79 @@ function formatFileSize(size) {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function isImagePath(path) {
+  return /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(String(path || ''));
+}
+
+function imageMimeForPath(path) {
+  const extension = String(path || '').toLowerCase().split('.').pop();
+  return (
+    {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      gif: 'image/gif',
+      webp: 'image/webp',
+      bmp: 'image/bmp',
+      svg: 'image/svg+xml',
+      avif: 'image/avif',
+    }[extension] || 'application/octet-stream'
+  );
+}
+
+function isTextPath(path) {
+  return /\.(txt|md|markdown|json|jsonc|toml|yaml|yml|xml|html|htm|css|js|mjs|cjs|ts|tsx|jsx|rs|py|go|java|c|cpp|h|hpp|sh|sql|log|csv)$/i.test(
+    String(path || ''),
+  );
+}
+
+function saveDownloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 async function openFilePath(filePath, options = {}) {
   if (!filePath) return;
   try {
-    const raw = await ui.invoke(
-      'file_preview',
-      {
-        session_id: view.sessionId,
-        path: filePath,
-        ...(options?.workspace ? { workspace: options.workspace } : {}),
-      },
-      { timeoutMs: 30000 },
-    );
-    const data = JSON.parse(raw);
-    if (data.kind === 'other') {
-      await downloadFilePath(filePath, options);
+    const blob = await fetchFileBlob(filePath, options);
+    const declared = String(blob.type || '');
+    const image = declared.startsWith('image/') || isImagePath(filePath);
+    const text =
+      !image &&
+      (declared.startsWith('text/') || declared === 'application/json' || isTextPath(filePath));
+    const name = baseName(filePath);
+    if (!image && !text) {
+      saveDownloadBlob(blob, name);
       return;
     }
-    const path = data.path || filePath;
+    const mime = image
+      ? declared.startsWith('image/')
+        ? declared
+        : imageMimeForPath(filePath)
+      : declared.startsWith('text/') || declared === 'application/json'
+        ? declared
+        : 'text/plain';
+    const data = image
+      ? {
+          kind: 'image',
+          data_url: rememberImageObjectUrl(URL.createObjectURL(blob)),
+          name,
+          size: blob.size,
+          mime,
+        }
+      : { kind: 'text', text: await blob.text(), name, size: blob.size, mime };
+    const path = filePath;
     const workspace = typeof options?.workspace === 'string' ? options.workspace : '';
     const key = workspace ? `file:${workspace}:${path}` : `file:${path}`;
     let tab = view.fileTabs.find((item) => item.key === key);
     if (tab) {
+      releaseFileTabUrls(tab);
       tab.data = data;
       tab.name = data.name || baseName(path);
       tab.workspace = workspace;
@@ -6498,32 +6601,8 @@ async function openFilePath(filePath, options = {}) {
 
 async function downloadFilePath(filePath, options = {}) {
   try {
-    const raw = await ui.invoke(
-      'file_download',
-      {
-        session_id: view.sessionId,
-        path: filePath,
-        ...(options?.workspace ? { workspace: options.workspace } : {}),
-      },
-      { timeoutMs: 60000 },
-    );
-    const data = JSON.parse(raw);
-    const binary = atob(data.base64 ?? '');
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
-    const blob = new Blob([bytes], {
-      type: data.mime || 'application/octet-stream',
-    });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = data.name || baseName(filePath);
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    const blob = await fetchFileBlob(filePath, options);
+    saveDownloadBlob(blob, baseName(filePath));
   } catch (error) {
     showToast(`下载文件失败：${error.message ?? error}`, 6000);
   }
@@ -8414,6 +8493,7 @@ function applyState(data) {
   if (previousSession && data.session_id && previousSession !== data.session_id) {
     view.followBottom = true;
     view.childTabs = [];
+    for (const tab of view.fileTabs) releaseFileTabUrls(tab);
     view.fileTabs = [];
     view.fileScroll.clear();
     view.tabScroll.clear();
@@ -8432,6 +8512,7 @@ function applyState(data) {
     view.contextSavings = null;
     view.imagePreviews.clear();
     view.imagePreviewErrors.clear();
+    releaseImageObjectUrls();
   }
   view.running = Boolean(data.running);
   if (view.running) {
