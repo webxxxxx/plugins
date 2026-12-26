@@ -9482,6 +9482,24 @@ function handleMessage(method, params) {
         appendApproval(request);
       }
       break;
+    case 'approval_resolved': {
+      if (params.session_id && view.sessionId && params.session_id !== view.sessionId) {
+        break;
+      }
+      const toolCallId = String(params.tool_call_id || '');
+      if (toolCallId) {
+        view.pendingApprovals = view.pendingApprovals.filter(
+          (item) =>
+            item.tool_call_id !== toolCallId ||
+            (params.session_id && item.session_id && item.session_id !== params.session_id),
+        );
+        const node = messagesEl()?.querySelector(
+          `[data-approval-id="${CSS.escape(toolCallId)}"]`,
+        );
+        node?.remove();
+      }
+      break;
+    }
     case 'approval_timeout': {
       if (params.session_id && view.sessionId && params.session_id !== view.sessionId) {
         break;
