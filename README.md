@@ -54,18 +54,18 @@ icons/...              可选：包图标
 ```
 
 - 你的代码是 `exec` 指向的那个进程；宿主负责 spawn、就绪探测、崩溃重启、停止、日志轮转。
-- 能力和宿主说话走 **stdout 上的 JSON-RPC**（协议 1）或 **带 stream 的分帧管道**（协议 3）。
-- UI 是包里的静态文件，由宿主反代到 `/plugin-ui/<id>/...`。**插件自己不开 HTTP/WebSocket 服务。**
+- 协议通道是宿主给的 stdio 管道：协议 1 是 JSON-RPC NDJSON，协议 3 是带 stream 的分帧。服务型 Rust SDK 在 `serve`/`multiplex::serve` 启动时把协议流复制为私有、不可继承的句柄，并把公共 stdin/stdout 改为惰性流（见 §0.2）；wire 形状不变。
+- UI 是包里的静态文件，由宿主反代到 `/plugin-ui/<id>/...`。**插件不提供面向用户的 HTTP/WebSocket 入口服务**；本机内部预览（如 webxui `/p`）是受控例外，安全边界见对应插件 README。
 - 配置由宿主管理：包里的 `config` 是模板，活动副本在 `<插件安装目录>/config`；保存前宿主会跑 `configCheck`。
 - 生命周期钩子不是“第二个进程”，而是宿主在固定时点运行的一次性动作。
 
 ### 0.2 三条最容易让包失效的边界
 
-**stdout 只写协议。** 日志、调试输出、`print` / `console.log` 一律写 stderr。stderr 是宿主的日志通道，会落到 `<logs>/<id>.log` 并轮转。Rust 用 `log_info!` / `log_warn!` / `log_error!`；shell 用 `echo ... >&2`。
+**协议由服务型 SDK 私有持有，业务日志写 stderr。** Rust SDK 的 `serve`/`multiplex::serve` 启动时把协议流复制为私有、不可继承的句柄，并把公共 stdin/stdout 改为惰性流（stdin 空设备、stdout 指向 stderr）；子进程打印或继承标准流不会污染协议，插件自己的 `print` 也不会写入协议。日志仍走 stderr（`log_info!` / `log_warn!` / `log_error!`；shell 用 `echo ... >&2`）。`oneshot`/能力 hook 是另一套契约：stdin 收参数、stdout 是结果，不经过接管。C/shell/PowerShell 协议壳目前仍直接使用标准流，迁移中。
 
 **`package/` 是唯一打包根，打包器不过滤任何文件。** `src/`、`Cargo.toml`、`target/`、`dist/`、`.gitkeep` 只要放进 `package/`，就会进 `.spk`。源码和构建配置必须留在它外面。
 
-**插件进程不自己起 HTTP 服务，也不互相调用能力。** 单端口模型由宿主独占；插件之间没有能力调用通道。需要通信就走宿主的管理面或让页面协调。
+**插件不自己起面向用户的 HTTP/WebSocket 入口，也不直连其他插件。** 单端口对外模型由宿主独占；跨服务能力调用只走宿主 `svcd.call` 桥（core 或其他插件均可，不能调自己，按 spawn 票据鉴权）。页面只能调本插件的 `/rpc`，访问其他服务由插件代理。内部预览服务（如 webxui 的 `/p`）是受控本机例外，不作为插件间通信通道，安全边界见对应插件 README。
 
 ### 0.3 仓库里有什么
 
@@ -642,7 +642,7 @@ exec "$HERE/service" --foreground
 | 项 | 协议 1 | 协议 3 |
 | --- | --- | --- |
 | 帧 | 一行一个 JSON（NDJSON） | `u32 len \| u32 stream_id \| payload` |
-| JSON-RPC | stdin/stdout | stream 0 |
+| JSON-RPC | 宿主给的 stdio 管道（Rust SDK 服务入口私有接管） | stream 0 |
 | raw 流 | 没有 | stream ≥ 1，配给 `/raw` WebSocket 订阅者 |
 | SDK | `svcd_plugin::serve` | `svcd_plugin::multiplex::serve` |
 | 适用 | 只调用 + 推送 | 调用 + 推送 + 二进制流 |
@@ -1193,7 +1193,7 @@ manifest 写 `"protocol": 3`。协议 3 的 stream 0 还是同一套 JSON-RPC；
 默认 64）。服务进程继承 daemon 的环境（只有 hook 环境是清空的），在启动 `svcd` 前导出
 即可；超界会被夹到边界，非法值回退默认。
 
-每次调用的截止时间由宿主给：`Invocation.timeout` 默认 30s、上限 300s，到点宿主发
+每次调用的截止时间由宿主给：`Invocation.timeout` 默认 30s；硬上限由宿主 `max_timeout` 控制（当前默认 600s），到点宿主发
 `notifications/cancelled`；插件侧通过 `CallCancel` 感知并提前退出，这就是这一层的
 per-call deadline。
 | `Plugin::status()` | `svc status` 的一行摘要 |
@@ -1204,8 +1204,9 @@ per-call deadline。
 | `Context::{config_path, config_json}` | 活动配置路径 / 按 JSON 解析 |
 | `Context::{plugin_dir, data_dir, log_dir, temp_dir}` | 三个目录和 `<plugin>/data` |
 | `Context::cancel()` | 取消令牌 |
-| `Context::peer()` | 拿一个 `Peer`，用于调宿主托管的 core 能力（`svcd.call`） |
-| `Peer::call(service, capability, args)` | 调一个 core 能力并等结果；无票据时 `CallError::Unavailable` |
+| `BackgroundRuntime::new(&context)` | 常驻/幂等后台任务运行时；`spawn(kind, key, work)` 不占能力调用线程 |
+| `Context::peer()` | 拿一个 `Peer`，用于调已注册服务的能力（core 或其他插件；`svcd.call`） |
+| `Peer::call(service, capability, args)` | 调一个已注册服务的能力并等结果（能力值，不是 MCP 信封）；无票据时 `CallError::Unavailable` |
 | `Peer::call_with_timeout(..)` | 同上，带插件侧截止时间（不传 `timeout_ms`，旧行为不变） |
 | `Peer::call_with_budget(..)` / `Peer::call_with_budget_ms(..)` | 在 `svcd.call` 帧携带可选 `timeout_ms` 执行预算（`None` 保持旧形状）；插件侧安全超时 = 预算 + `CALL_SAFETY_MARGIN`（5s） |
 | `CallError::{Unavailable, Unauthorized, NotCapability, Invalid, Failed, Timeout, Closed}` | 失败类别；`Failed.failure` 是宿主的重试类别 |
@@ -1238,34 +1239,39 @@ match self.peer.call("store", "search", json!({ "kind": "plugin" })) {
 }
 ```
 
-宿主在 spawn 时发 `SVCD_PLUGIN_TOKEN`，`Peer` 自动带上；票据只活这一次 spawn。没有票据（手跑、core 服务）一律 `Unavailable`。默认 60s 插件侧超时，宿主自己还有调用超时；需要显式执行预算时用 `call_with_budget` / `call_with_budget_ms`，帧里携带可选 `timeout_ms`（旧调用不传时请求/结果形状不变），插件侧安全网按预算 + 5s 余量等待。`CallError::Failed.failure` 是宿主的重试类别。`tools/call` 的 worker 池会把插件对象串行化，不要在一个能力里等另一个 `tools/call`，后台线程可以各自 `peer.call`。完整错误码表见 plugin-manager 的 `docs/plugin-bridge.md`。
+宿主在 spawn 时发 `SVCD_PLUGIN_TOKEN`，`Context::from_env` 读出后立即从进程环境移除（`Peer` 在内存里持有），子进程不会继承票据；票据只活这一次 spawn。没有票据（手跑、core 服务）一律 `Unavailable`。默认 60s 插件侧超时，宿主自己还有调用超时；需要显式执行预算时用 `call_with_budget` / `call_with_budget_ms`，帧里携带可选 `timeout_ms`（旧调用不传时请求/结果形状不变），插件侧安全网按预算 + 5s 余量等待。`CallError::Failed.failure` 是宿主的重试类别。`result` 是宿主按 ADR-0051 投影后的能力值：插件/slot/hook 目标的 MCP 信封已由宿主解包，`isError:true` 会变成 JSON-RPC 错误帧，插件不需要再判断 `content`/`isError`。完整错误码表见 plugin-manager 的 `docs/plugin-bridge.md`。
 
 线程与上限：
 
 - `WORKER_THREADS = 4`，`QUEUE_DEPTH = 64`；队列满时 `-32603`；
 - 单帧 1 MiB；`STOP_BUDGET = 9s`，宿主 10 秒后强杀；
-- `Plugin` 被 `Mutex` 串行化；不要起自己的线程做阻塞操作；
+- `Plugin` 被 `Mutex` 串行化；长能力/常驻后台职责用 `BackgroundRuntime`（或宿主调用作业）承载并立即返回，不要用裸线程绕过插件锁；
 - `Context::config_json` **只解析 JSON**；TOML/YAML 配置请自己用对应 crate。
 
 #### 错误、日志与 panic
 
 - 可预期的失败用 `ToolOutcome::error("原因")`，不要 `panic!`、不要 `unwrap()` 用户输入。
-- 日志走 `log_*!`（stderr）；stdout 只由 SDK 写协议。
+- 日志走 `log_*!`（stderr）；协议由 SDK 私有通道写，公共 stdout 已被重定向，不要依赖它传数据。
 - SDK 安装了 panic hook，panic 会写 stderr；但 panic 仍会中止 handler，能返回错误就返回错误。
 
 #### 后台任务与推送
 
+常驻或幂等后台职责用 `BackgroundRuntime`，不要自己裸起线程承载任务：
+
 ```rust
-let cancel = context.cancel();
-std::thread::spawn(move || {
-    let mut ticker = cancel.ticker(Duration::from_secs(5));
-    while ticker.wait() {
+use svcd_plugin::BackgroundRuntime;
+
+let tasks = BackgroundRuntime::new(&context);
+let task = tasks.spawn("ticker", Some("tick-5s"), |task| {
+    while !task.cancel.sleep(Duration::from_secs(5)) {
         svcd_plugin::emit("notifications/message", json!({ "type": "tick" }));
     }
-});
+    Ok(json!({"ok": true}))
+})?;
+// 长能力返回 {accepted:true, task_id: task.id, state:"running"}，实际工作留给后台任务。
 ```
 
-宿主的 UI 订阅队列有界（512 条），慢客户端会丢最旧的；`emit` 不会阻塞插件。
+长能力不应在能力调用线程里同步等待：立即返回 `accepted + task_id`，或使用宿主调用作业；否则 `Plugin` 的全局锁会挡住同插件其他能力（含 `on_pause` 回调）。宿主的 UI 订阅队列有界（512 条），慢客户端会丢最旧的；`emit` 不会阻塞插件。
 
 #### 大对象
 
@@ -2413,7 +2419,7 @@ gh pr checks --watch
 - [ ] `inputSchema` 和 handler 的参数检查一致；错误返回 `isError`，不 panic；
 - [ ] `package/` 里没有源码、`Cargo.toml`、`target/`、`.gitkeep`；
 - [ ] 入口脚本有可执行位；脚本之间用 `sh "$HERE/x.sh"`；
-- [ ] stdout 只写协议；日志写 stderr；
+- [ ] 协议由 SDK 私有通道持有（Rust）；日志写 stderr；子进程不继承协议句柄；
 - [ ] `exec.ready` 与插件形态匹配（脚本常驻用 `exec`，协议插件用 `notify`）；
 - [ ] 有 `config` 就有 `configCheck`；schema 与模板的键、范围、可选值同步；
 - [ ] 生命周期钩子幂等，`start` 会退出，`stop` 不杀进程；
@@ -2440,8 +2446,8 @@ python tools/tag.py all patch              # v*
 
 | 做不到 | 说明 |
 | --- | --- |
-| 插件之间互相调能力 | 宿主没有开放这条通道；daemon socket 只有 `svc.*` 管理方法 |
-| 插件自起 HTTP 服务 | 单端口模型由宿主独占；UI 走宿主反代 |
+| 插件之间直连/自建能力通道 | 只能经宿主 `svcd.call` 桥（core 或其他插件，不能调自己，按 spawn 票据鉴权）；daemon socket 只有管理方法 |
+| 插件自起面向用户的 HTTP/WebSocket 入口 | 单端口对外模型由宿主独占；UI 走宿主反代。本机内部预览等受控例外必须在其 README 记录安全边界（如 webxui 预览） |
 | 宿主级定时调度 | 没有 cron；定时器在进程内，重启归零 |
 | 权限隔离 | 插件以安装者权限运行；隔离是未决问题 |
 | 跨目标构建靠工具自动猜 | `plugin-tools build --platform` 只改清单盖章和 `build.json` 的 `{platform}`；工具链表在 `tools/cross-env.sh`，交叉工具链要自己装 |
@@ -2450,7 +2456,7 @@ python tools/tag.py all patch              # v*
 
 其他约束：
 
-- **依赖保持最小**：Rust 插件与 SDK 只用 `serde` / `serde_json`；shell 只用 POSIX。SDK 不提供 HTTP 客户端、数据库或调度器。`plugins/agent/core` 的 `agent-core` 是按 Spec #964 单独批准的核心库例外，使用 tokio / reqwest 等库内依赖，不加入 SDK；插件壳/打包完成后，插件二进制仍遵守该依赖约定。
+- **依赖保持最小**：Rust 插件与 SDK 只用 `serde` / `serde_json` / `base64`（SDK 传输分块）；shell 只用 POSIX。SDK 不提供 HTTP 客户端、数据库或调度器。`plugins/agent/core` 的 `agent-core` 是按 Spec #964 单独批准的核心库例外，使用 tokio / reqwest 等库内依赖，不加入 SDK；插件壳/打包完成后，插件二进制仍遵守该依赖约定。
 - **agent-core 是库，agent 插件是壳**：`plugins/agent/core` 仍是 `agent-core` 库；`plugins/agent` 现在是可安装的 `agent` SPK 插件（Rust 服务壳 + WebXUI 工作台 + 会话/审批/SSE 闭环）。插件构建和安装见 `plugins/agent/README.md`。
 - **agent-core 可通过宿主调用 SPK 工具插件**：`SvcdPluginClient` 通过 `POST /api/v1/call` 调用已安装插件能力；`PluginTool` 把能力适配为 `Tool`，`PluginTool::web_search` / `web_fetch` 分别对应 `web-search.search` / `web-fetch.fetch`，`CoreConfig::with_web_plugin_tools` 一次注册；需要本机 svcd 正在运行，回环默认免密，LAN 或启用密码时用 `with_password`。
 - **agent-core 默认提供模型可见的 `subagent` 工具**：模型可派发 read/write 子代理；read 默认共享父会话 workspace，write 必须提供独立 worktree/workspace 并由子代理取得写租约；结果以 JSON 回传 `output`、`session_id`、`workspace`、`access`、`usage` 与事件摘要。`ToolContext` 携带可选 `SubagentSpawner`，会话执行工具时注入；原有 `Session::spawn_subagent` 运行时保持不变。

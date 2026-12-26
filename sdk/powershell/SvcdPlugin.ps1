@@ -9,6 +9,10 @@
 #
 # stdout is the protocol. Log with Write-SvcdLog, which writes to stderr and is
 # captured by svcd into <logs>/<id>.log.
+#
+# Channel-ownership note: this PowerShell shell still speaks directly on
+# stdin/stdout and does not yet claim private non-inheritable handles like the
+# Rust SDK; disconnect child stdio until it gets the same takeover.
 
 $ErrorActionPreference = 'Stop'
 

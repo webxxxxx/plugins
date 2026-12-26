@@ -17,6 +17,10 @@
 # object. Whatever it prints on stdout becomes the capability's text result;
 # its stderr goes straight to svcd's log, so log with `echo ... >&2`.
 #
+# Channel-ownership note: this shell still speaks directly on
+# stdin/stdout and does not yet claim private non-inheritable handles like the
+# Rust SDK; disconnect child stdio until it gets the same takeover.
+#
 # Scope: this shell is for wrapping existing CLIs whose output is text. There is
 # no JSON parser in POSIX sh; a plugin that needs to dig into `arguments` beyond
 # a flat string field should be written in Rust instead.
@@ -29,7 +33,8 @@ svcd_json_escape() {
     LC_ALL=C sed -e 's/\\/\\\\/g' \
                    -e 's/"/\\"/g' \
                    -e 's/	/\\t/g' \
-                   -e 's//\\r/g' |
+                   -e 's/
+/\\r/g' |
     LC_ALL=C awk 'BEGIN { ORS = "" } { if (NR > 1) printf "\\n"; printf "%s", $0 }'
 }
 

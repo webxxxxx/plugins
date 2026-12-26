@@ -37,6 +37,10 @@ _Avoid_: 返回值校验、结果 schema
 魔数与大小，不做转格式或转尺寸。
 _Avoid_: 图标资源、logo
 
+**协议通道（Protocol channel）**:
+宿主和插件之间传协议帧的 stdio 管道；wire 上是协议 1 或协议 3。服务型 Rust SDK 在 `serve` 启动时把它复制为私有、不可继承的句柄，把公共 stdin/stdout 改为惰性流（stdin 空设备、stdout 指向 stderr），所以子进程和业务打印不会污染协议；`oneshot`/能力 hook 使用 stdin 参数、stdout 结果的独立契约。
+_Avoid_: 把公共 stdout 当协议通道、子进程可继承的协议管道
+
 **协议 3（Protocol 3）**:
 宿主与插件之间的一种传输：`u32 payload_len | u32 stream_id | payload` 帧；stream 0 承载 JSON-RPC
 （能力调用、通知、ping），stream ≥ 1 是不透明字节，配给 `/raw` 的 WebSocket 订阅者。一条管道
@@ -49,7 +53,7 @@ _Avoid_: 控制流、主通道
 
 **raw 流（Raw stream）**:
 协议 3 里 stream ≥ 1 的通道：插件按 stream 写不透明字节，宿主转给该 stream 的 `/raw` 订阅者。
-关流对插件目前不可见（见「关流通知」），往死流写的帧被丢弃。
+关流对插件可见：宿主在订阅者离开或插件往死流写数据时发控制流 close（SDK 回调 `raw_closed`），插件也可用 `Streams::close` 主动关流；本地 close 后该流拒后续帧，往死流写的帧由宿主回 close，不再静默丢弃。
 _Avoid_: 二进制通道、WebSocket 直连
 
 **控制流（control stream）**:

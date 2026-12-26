@@ -57,7 +57,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
 use crate::runtime::{Action, Dispatcher, Parallel, Pool};
-use crate::{install_panic_hook, install_sink, Sink};
+use crate::{claimed_stdio, install_panic_hook, install_sink, Sink};
 use crate::{Context, Exit, ParallelPlugin, Plugin, STOP_BUDGET};
 
 /// Bytes in front of every payload: `u32 len | u32 stream_id`.
@@ -280,14 +280,16 @@ impl<P: ParallelRawPlugin> RawHost for Parallel<P> {
     }
 }
 
-/// Serve protocol 3 over stdin/stdout until the host stops or stdin closes.
+/// Serve protocol 3 until the host stops or the protocol channel closes.
+/// Takes ownership of the process stdio protocol channel (see the crate docs).
 pub fn serve<P: RawPlugin>(context: Context, plugin: P) -> Exit {
     serve_with(context, plugin, Limits::default())
 }
 
 /// [`serve`] with explicit limits (for a host that raised `ws_raw_max_bytes`).
 pub fn serve_with<P: RawPlugin>(context: Context, plugin: P, limits: Limits) -> Exit {
-    serve_on(io::stdin(), io::stdout(), context, plugin, limits)
+    let (reader, writer) = claimed_stdio();
+    serve_on(reader, writer, context, plugin, limits)
 }
 
 /// Serve protocol 3 over a reader/writer pair. Public for tests and for
@@ -319,7 +321,8 @@ pub fn serve_parallel_with<P: ParallelRawPlugin>(
     plugin: P,
     limits: Limits,
 ) -> Exit {
-    serve_on_parallel(io::stdin(), io::stdout(), context, plugin, limits)
+    let (reader, writer) = claimed_stdio();
+    serve_on_parallel(reader, writer, context, plugin, limits)
 }
 
 /// [`serve_parallel`] over a reader/writer pair.

@@ -20,9 +20,10 @@
 //!   `svcd.flow_run_signal`（webxui 的桥权限由宿主侧 S1 授权）。
 //!
 //! 长能力不应在能力调用线程里同步做：能力应立刻返回 `{accepted:true,
-//! task_id}`，实际工作在后台任务里完成；这样 30s 的调用预算不会切掉长任务，
-//! 也不会阻塞同插件的其他能力（含 `on_pause` 回调）——前提是插件用
-//! `serve_parallel`/`ParallelPlugin` 或把长工作放进后台任务后立刻返回。
+//! task_id}`，实际工作在后台任务里完成；这样 30s 的调用预算不会切掉长任务。
+//! 注意：能力调用本身仍受 `Plugin`/`ParallelPlugin` 的串行/并行约束，宿主调用
+//! 作业只改变调用方等待方式，不解除插件级锁；长工作放后台任务、能力立即返回，
+//! 才能让同插件其他能力（含 `on_pause` 回调）继续服务。
 
 use std::collections::HashMap;
 use std::fs;

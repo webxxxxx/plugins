@@ -56,6 +56,11 @@ src/main.rs               ← 你的代码
 
 C / shell / PowerShell 模板仍只支持协议 1 的 JSON 线；raw 只有 Rust SDK 有。
 
+Rust SDK 的服务入口（`serve` / `serve_parallel` / `multiplex::serve*`）在启动时把宿主给的
+协议 stdio 复制为私有、不可继承的句柄，并把公共 stdin/stdout 改为惰性流（stdout 指向 stderr）；
+子进程不会再继承协议，业务 `println!` 也不会污染协议。日志仍走 stderr；`oneshot`/能力 hook
+的 stdin/stdout 契约不变。其他语言 SDK 仍直接使用标准流，迁移前需自行断开子进程 stdio。
+
 ## 命令（在仓库根或插件目录内都行）
 
 ```bash

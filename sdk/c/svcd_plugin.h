@@ -14,6 +14,12 @@
  * stdout is the protocol. Log with svcd_log(), which writes to stderr — the
  * host captures it and rotates it into <logs>/<id>.log.
  *
+ * Channel-ownership note: this C shell still speaks directly on stdin/stdout.
+ * Unlike the Rust SDK, it does not yet claim private non-inheritable protocol
+ * handles, so a child process that inherits stdio can still hold or corrupt the
+ * channel; disconnect child stdio (or move to the Rust SDK) until this shell
+ * gets the same takeover.
+ *
  * Scope: a flat JSON scanner, not a general JSON parser. `arguments` is handed
  * to the handler as a raw JSON substring, so capabilities that need real JSON
  * handling should be written in Rust.

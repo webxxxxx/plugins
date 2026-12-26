@@ -51,9 +51,9 @@ anydoc.convert
 最后按原页码顺序拼成一份。跨页结构（跨页表格、脚注、目录链接）在混合路径里会退化成
 逐页拼接——纯文字 PDF 不走这条路，没有这个损失。
 
-**插件之间没有调用通道**（宿主没有开放，`README.md` §“插件不互相调能力”），所以
-这条路是 `examples/anydoc-to-markdown.flow.json` 里的 flow 编排，本插件不直接调
-另一个插件。
+跨插件调用可以经宿主 `svcd.call` 桥（core 或其他插件，不能调自己；见仓库 README 的
+`Peer` 一节），也可以交给 flow 编排。这个示例选择用 `examples/anydoc-to-markdown.flow.json`
+做多步编排与重试，本插件不直接耦合另一个插件。
 
 `examples/anydoc-to-markdown.flow.json` 就是这条 flow：
 

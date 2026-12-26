@@ -7,9 +7,10 @@
 // capability is forwarded over `svcd.call` and the core's text result is handed
 // back unchanged, so the page needs no rewrite.
 //
-// The core result is an MCP `tools/call` envelope. The page's `ui.invoke` reads
-// the text blocks, so a text block is re-emitted as text (the proxy's own
-// envelope is built by the SDK); an error keeps the core's message.
+// The host projects `svcd.call` results to capability values (ADR-0051), so the
+// core's JSON comes back as a JSON value (or plain string for text results).
+// The page's `ui.invoke` wants text, so string values pass through and other
+// values are rendered as JSON text; failures arrive as `CallError`.
 
 use serde_json::Value;
 use svcd_plugin::{CallError, Context, Exit, Peer, Plugin, ToolOutcome};
@@ -49,31 +50,15 @@ impl Plugin for StoreUi {
     }
 }
 
-/// Turn the core's `tools/call` envelope into this proxy's own outcome.
+/// Turn the core's projected capability value into this proxy's own outcome.
 ///
-/// The page wants the text; a single or multi text block becomes the text
-/// result, `isError` keeps the core's text as the error, and anything else
-/// (a `$blob`/structured result the page does not use) is passed as JSON text
-/// rather than silently dropped.
+/// The page wants text: a string result passes through, every other value
+/// (objects, arrays, null) is rendered as JSON text rather than dropped.
 fn project(result: Value) -> ToolOutcome {
-    let text = text_of(&result);
-    if result.get("isError").and_then(Value::as_bool) == Some(true) {
-        return ToolOutcome::error(text.unwrap_or_else(|| "系统组件 store 调用失败".to_string()));
+    match result {
+        Value::String(text) => ToolOutcome::text(text),
+        other => ToolOutcome::text(other.to_string()),
     }
-    match text {
-        Some(text) => ToolOutcome::text(text),
-        None => ToolOutcome::text(result.to_string()),
-    }
-}
-
-fn text_of(result: &Value) -> Option<String> {
-    let blocks = result.get("content")?.as_array()?;
-    let parts: Vec<&str> = blocks
-        .iter()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|block| block.get("text").and_then(Value::as_str))
-        .collect();
-    (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
 /// The store core is host-managed, so "missing" and "not running" are the same
@@ -86,6 +71,7 @@ fn store_error(error: CallError) -> String {
         CallError::Unavailable => {
             "本宿主不支持插件调 core（svcd.call 桥不可用），先升级 svcd".to_string()
         }
+        CallError::Failed { message, .. } => format!("系统组件 store 调用失败：{message}"),
         other => format!("系统组件 store 调用失败：{other}"),
     }
 }
@@ -140,34 +126,19 @@ mod tests {
     }
 
     #[test]
-    fn a_text_envelope_becomes_the_page_text() {
-        let outcome = project(json!({
-            "content": [{ "type": "text", "text": "{\"items\":[]}" }],
-            "isError": false
-        }));
+    fn a_json_capability_value_becomes_page_text() {
+        let outcome = project(json!({"version": "0.2.0"}));
         match outcome {
-            ToolOutcome::Text(text) => assert_eq!(text, "{\"items\":[]}"),
+            ToolOutcome::Text(text) => assert_eq!(text, "{\"version\":\"0.2.0\"}"),
             _ => panic!("expected text"),
         }
     }
 
     #[test]
-    fn an_error_envelope_keeps_the_core_message() {
-        let outcome = project(json!({
-            "content": [{ "type": "text", "text": "目录不可达" }],
-            "isError": true
-        }));
+    fn a_plain_text_value_passes_through_without_quotes() {
+        let outcome = project(json!("目录不可达"));
         match outcome {
-            ToolOutcome::Error(text) => assert_eq!(text, "目录不可达"),
-            _ => panic!("expected an error"),
-        }
-    }
-
-    #[test]
-    fn a_non_text_result_is_passed_as_json() {
-        let outcome = project(json!({ "version": "0.2.0" }));
-        match outcome {
-            ToolOutcome::Text(text) => assert_eq!(text, "{\"version\":\"0.2.0\"}"),
+            ToolOutcome::Text(text) => assert_eq!(text, "目录不可达"),
             _ => panic!("expected text"),
         }
     }

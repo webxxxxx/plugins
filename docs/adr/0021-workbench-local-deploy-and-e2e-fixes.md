@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-26；本机 svcd 0.2.15 + webxui 0.3.93 + agent 0.41.127 覆盖部署，workbench 领域/UI 实测通过；simple 发布与完整流水线 dogfood 仍未完成）。
+Accepted（2026-12-26；本机 svcd 0.2.15 + webxui 0.3.93 + agent 0.41.127 覆盖部署，workbench 领域/UI 实测通过；simple 发布与完整流水线 dogfood 的后续结果见 ADR 0024）。
 
 ## Context
 
@@ -23,7 +23,7 @@ Accepted（2026-12-26；本机 svcd 0.2.15 + webxui 0.3.93 + agent 0.41.127 覆�
 2. **启动时同步 Peer 未就绪**：插件 main 在 `serve` 前直接调 `svcd.flow_def_put` 会失败且不重试。改为后台线程每 250ms 重试（最多 20 次）；`flow_def` 读遇到宿主返回“不属于插件”（尚未登记）按不存在处理，从而首次能 `put_flow` 创建自有 flow。
 3. **flow id**：宿主插件自有 flow 约定为 `<plugin>.<id>`，发布定义为 `webxui.workbench.pipeline`；`wb_flows_cleanup` 清理/`diagnostics` 检查同一 id。曾因早期手动注册留下 owner 记录但 flow 文件缺失，导致 put 被拒；移除陈旧 owner（已备份）后由启动同步重新登记。
 4. **插件进程内 git 子进程挂起**：真实宿主里 `wb_project_create` 的 `git config user.name/email` 挂在继承的 JSON-RPC 标准流/console 上（30s 超时，文件半写）。修复：所有 git 子进程 `stdin/stdout/stderr` 断开、`GIT_TERMINAL_PROMPT=0`、Windows `CREATE_NO_WINDOW`；初始化用直接写 `.git/config` 的 user 段替代两次 `git config`。`dev.rs` 的 `git status --porcelain` 同样处理。
-5. **agent 能力返回值是 MCP 信封**：`PeerAgentHost` 直接把信封 `{content:[{type:text,text:"{...}"}]}` 当对象，`project_open` 报“没有返回项目名”。改为经 `crate::peer_json` 解包/判 `isError` 后再解析。修复后真实 `wb_dev_ticket_start` 创建 agent 后台会话、`wb_agent_execution_get` 正常。
+5. **agent 能力返回值是 MCP 信封**：`PeerAgentHost` 直接把信封 `{content:[{type:text,text:"{...}"}]}` 当对象，`project_open` 报“没有返回项目名”。当时改为经 `crate::peer_json` 解包/判 `isError` 后再解析；根因是宿主桥漏投影，后续已在 `svcd.call` 同步回复补统一投影（见本节修订）。修复后真实 `wb_dev_ticket_start` 创建 agent 后台会话、`wb_agent_execution_get` 正常。
 6. **工作台 UI 初始化竞态**（实机 Edge 冒烟发现）：
    - `run()` 在 `state.busy` 时丢弃动作；创建成功后内部再调 `refresh()` 也被丢弃（点击无反应）。改为 Promise 串行队列，且拆 `refreshNow()` 供已持锁动作直接调用；
    - 页面模块脚本加载前表单已被提交（原生提交清空表单），加 `document.documentElement.dataset.workbenchReady = "1"` 标记，冒烟等该标记；
@@ -55,3 +55,9 @@ Accepted（2026-12-26；本机 svcd 0.2.15 + webxui 0.3.93 + agent 0.41.127 覆�
   长任务需要是真正的后台任务/job（accepted + task_id 或 BackgroundRuntime），例如发布/模板构建
   应走 ticket 13 的后台异步化，而不是在能力调用里同步等待。workbench 已有 `wb_tasks_*`/
   BackgroundRuntime 承载 approval-watch/reindex；publish 的异步化仍待接线。
+
+## 修订（2026-12-26）：止血与系统修复的边界
+
+- 第 4 条里“让 git 子进程断开 stdio”是插件侧止血；系统根因是服务型 SDK 把协议通道放在进程公共 stdio 上，子进程默认继承协议句柄。Rust SDK 已在 `serve`/`multiplex::serve` 启动时把协议流复制为私有、不可继承句柄并把公共 stdin/stdout 重定向（见 ADR-0025）；C/shell/PowerShell 协议壳待迁移。插件内既有子进程断流保留为纵深防御。
+- 第 5 条的 MCP 信封解包是宿主桥漏投影的临时补丁；宿主 `svcd.call` 同步回复已补统一投影（plugin-manager #1178），插件侧 `peer_json` 可在后续清理。
+- 第 6 条之后的长任务问题仍在：宿主调用作业只改变调用方等待/交付方式，不解除 webxui `Plugin` 单锁；publish 等能力异步化仍待接线。

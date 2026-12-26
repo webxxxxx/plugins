@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-26，主线票 14；诊断/runbook 已交付，端到端验收仍未完成，见未完成）。
+Accepted（2026-12-26，主线票 14；诊断/runbook 已交付；后续真实宿主 dogfood-10 全链路已跑通，见 ADR 0024；其余未完成项见正文与 runbook）。
 
 ## Context
 

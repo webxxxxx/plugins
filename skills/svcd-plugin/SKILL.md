@@ -11,9 +11,9 @@ description: 创建或修改 svcd .spk 插件时用的执行手册：先选语�
 
 ## 0. 三条硬约束
 
-1. **stdout 只写协议。** 日志/调试/`print`/`console.log` 一律 stderr。Rust 用 `log_*!`，shell 用 `echo >&2`。
+1. **协议由服务型 SDK 私有持有，日志/调试写 stderr。** Rust SDK 的 `serve`/`multiplex::serve` 启动时接管协议句柄并把公共 stdout 重定向到 stderr；子进程不再继承协议。日志用 `log_*!`，shell 用 `echo >&2`。C/shell/PowerShell 协议壳目前仍直接使用标准流。
 2. **`package/` 是唯一打包根，打包器不过滤文件。** `src/`、`Cargo.toml`、`target/`、`dist/`、`.gitkeep` 放进去就会进 `.spk`。
-3. **插件进程不自己起 HTTP/WebSocket 服务，也不互相调能力。** UI 由宿主反代到 `/plugin-ui/<id>/`；插件只跑被监督的 `exec`。
+3. **插件不自己起面向用户的 HTTP/WebSocket 入口，也不直连其他插件。** UI 由宿主反代到 `/plugin-ui/<id>/`；跨服务能力调用只走宿主 `svcd.call` 桥（core 或其他插件均可，不能调自己，按 spawn 票据鉴权）。内部本机预览例外须在其 README 记录安全边界。
 
 另外：插件默认是一个**前台进程**，不能自我 daemonize；入口脚本准备完要 `exec` 真正的服务，不要“看护脚本 + 本体”两层。
 
@@ -156,7 +156,7 @@ plugin-tools check dist/my-plugin-0.1.0-x86_64-unknown-linux-musl.spk
 
 | API | 用途 |
 | --- | --- |
-| `serve(ctx, plugin)` | 协议 1 循环、工作池、取消、自动 ping/status/shutdown |
+| `serve(ctx, plugin)` | 协议 1 循环、工作池、取消、自动 ping/status/shutdown；启动时接管协议 stdio（私有句柄，公共流重定向） |
 | `serve_parallel(ctx, plugin)` | 同上，但 `ParallelPlugin::call(&self)` 不拿插件锁，多个 worker 真正并行 |
 | `oneshot_parallel(plugin, cap)` | 双模式（service+tool）里 `ParallelPlugin` 的一次性入口 |
 | `multiplex::serve(ctx, plugin)` | 协议 3；需实现 `RawPlugin`（串行） |
@@ -167,16 +167,17 @@ plugin-tools check dist/my-plugin-0.1.0-x86_64-unknown-linux-musl.spk
 | `CallCancel::is_cancelled()` / `sleep(d)` | 宿主取消这条调用（超时）或服务停止时触发 |
 | `ToolOutcome::{text, error, Blob}` | 文本 / 错误 / `$blobPath` 大结果 |
 | `Context::{config_json, config_path, data_dir, temp_dir, cancel}` | 配置、目录、取消令牌 |
-| `Context::peer()` + `Peer::call(service, capability, args)` | 调宿主托管的 core 能力；无票据时 `Unavailable`，默认 60s 插件侧超时 |
+| `BackgroundRuntime::new(&context)` | 常驻/幂等后台任务；`spawn(kind, key, work)` 不占能力调用线程 |
+| `Context::peer()` + `Peer::call(service, capability, args)` | 调已注册服务的能力（core 或其他插件，不能调自己）；返回能力值；无票据时 `Unavailable`，默认 60s 插件侧超时 |
 | `emit(method, params)` | 推送 SSE/WS |
 | `log_info!/warn!/error!` | 只写 stderr |
 | `blob_argument` / `BlobWriter` | `$blob` 输入 / 大结果输出 |
 | `file_argument` / `FileArg::open` | `$file` 文件包，按 part 流式读 |
-| `Cancel::ticker` | 后台周期任务；必须观察取消 |
+| `Cancel::ticker` / `TaskCancel::sleep` | 后台周期任务/等待；必须观察取消 |
 
 规则：
 
-- handler 在线程池里，`Plugin` 被 `Mutex` 串行化；不要做十几秒阻塞，不要自己起线程做阻塞活。
+- handler 在线程池里，`Plugin` 被 `Mutex` 串行化；不要把十几秒阻塞或长任务放在能力里，用 `BackgroundRuntime`（返回 accepted + task_id）或宿主调用作业；不要用裸线程绕过插件锁。
 - 要真正并行（不同数据库、不同文件各自跑）就实现 `ParallelPlugin` + `serve_parallel`：
   `call(&self)`、无插件级锁，4 个 worker 同时进；代价是插件必须 `Sync`，可变状态得自己锁。
   需要独占会话的（MCP 连接、懒加载模型缓存）留在 `Plugin`，别硬转。
@@ -440,7 +441,7 @@ plugin uninstall <id>
 - [ ] 有配置则保存一次，`configCheck` 好/坏用例都试过；
 - [ ] 有生命周期则 start/stop 各跑一次，stop 后没有残留进程/规则；
 - [ ] 有托盘则用 `svc ui` 打开桌面客户端，至少点一次菜单项；`call` 能启动并调用，`state` 分组能刷新；
-- [ ] `package/` 没有源码/构建产物；脚本有可执行位；stdout 没有日志；
+- [ ] `package/` 没有源码/构建产物；脚本有可执行位；协议/日志分流（Rust 由 SDK 接管）；子进程不污染协议；
 - [ ] manifest 能力与代码分支一致。
 
 ## 9. 提交 PR 前

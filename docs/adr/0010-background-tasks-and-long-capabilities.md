@@ -35,3 +35,8 @@ SDK 已有 `ParallelPlugin`/`serve_parallel`、`Peer`（插件调宿主能力）
 - webxui workbench 模块启动时创建 `BackgroundRuntime`，注册自动 resolver、审批轮询、对账、git 提交、发布/构建任务的常驻/异步任务；长能力按第 2 条返回 accepted + task_id。
 - workbench 的 `wb_*` 能力暴露任务状态与审计；`main` 改为 `serve_parallel`（或把长工作全部移入后台任务）。
 - flow 完成信号由任务闭包调 `svcd.flow_run_signal`（需 S1 权限与 S3 发布/事件契约），UI 由宿主镜像 `background/task` 或聚合事件刷新。
+
+## 修订（2026-12-26）：当前接线状态
+
+- webxui workbench 已用 `BackgroundRuntime` 承载 approval-watch、reindex 等任务；`wb_*` 已暴露任务视图。
+- webxui `main` 仍是 `serve(context, App)`，不是 `serve_parallel`；宿主调用作业只改变调用方等待方式，不解除 `Plugin` 单锁。`publish`/构建等长能力仍在能力线程里同步执行，异步化（accepted + task_id）继续待接线。

@@ -40,3 +40,6 @@ plugin-tools check dist/xxx.spk
 
 POSIX sh 里没有 JSON 解析器，所以这个壳只给 handler 两样东西：能力名，和原样的
 `arguments` 字符串。参数是扁平字符串时够用；需要真正解析 JSON 的插件请用 Rust 模板。
+
+
+shell 协议壳目前仍直接使用标准流，未像 Rust SDK 那样接管私有协议句柄；handler 或它启动的子进程不要从 stdin 读协议、不要把调试输出写进 stdout，子进程需自行断开 stdio。

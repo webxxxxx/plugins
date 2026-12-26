@@ -2,17 +2,24 @@
 //!
 //! Two transports ship here:
 //!
-//! * [`serve`] speaks protocol 1: newline-delimited JSON-RPC 2.0 on
-//!   stdin/stdout, the shape every template and sample used before protocol 3.
+//! * [`serve`] speaks protocol 1: newline-delimited JSON-RPC 2.0, the shape
+//!   every template and sample used before protocol 3.
 //! * [`multiplex::serve`] speaks protocol 3: `u32 len | u32 stream_id | payload`
 //!   frames, with stream 0 carrying the same JSON-RPC and streams >= 1 carrying
 //!   raw bytes. A protocol-3 plugin serves calls, notifications and `/raw` from
 //!   one pipe.
 //!
+//! The service entry points take ownership of the process's stdio protocol
+//! channel before starting any workers: the protocol streams are duplicated
+//! into private non-inheritable handles, public stdin becomes the null device
+//! and public stdout points at stderr. Child processes and stray `println!`
+//! calls therefore cannot read, corrupt or hold the protocol pipe. Use
+//! [`serve_on`] / `serve_on_parallel` (and their `multiplex` counterparts) when
+//! the caller already owns explicit streams (tests, embeddings).
+//!
 //! Both share this page's contract: framing and the 1 MiB cap, the readiness
-//! probe, the `tools/call` shape, out-of-order replies keyed by id, the
-//! cancellation token every background worker must observe, and keeping stdout
-//! exclusively for the protocol.
+//! probe, the `tools/call` shape, out-of-order replies keyed by id, and the
+//! cancellation token every background worker must observe.
 //!
 //! A plugin author implements [`Plugin`] (plus [`multiplex::RawPlugin`] when it
 //! speaks protocol 3) and nothing else. A plugin whose capabilities are safe to
@@ -27,6 +34,8 @@ use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+mod channel;
 
 pub mod background;
 pub mod blob;
@@ -355,6 +364,9 @@ impl Context {
     /// Never fails: outside the host (a frame-level test, or running the binary
     /// by hand) the identity falls back and the paths stay absent.
     ///
+    /// `SVCD_PLUGIN_TOKEN` is taken into memory and removed from the process
+    /// environment so child processes cannot inherit the service credential.
+    ///
     /// A plugin child gets three directories and nothing else — the plugin
     /// directory, the log directory and the transient root. The daemon's own
     /// data and config roots are not exported: a plugin writes its state under
@@ -362,6 +374,10 @@ impl Context {
     pub fn from_env() -> Self {
         let env = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
         let plugin_dir = env("SVCD_PLUGIN_DIR").map(PathBuf::from);
+        // The spawn token is a capability of this process's runtime. Take it
+        // before any child can inherit it; Peer keeps the value in memory.
+        let token = env("SVCD_PLUGIN_TOKEN");
+        std::env::remove_var("SVCD_PLUGIN_TOKEN");
         let data_dir = plugin_dir.as_ref().map(|dir| dir.join("data"));
         let queue = Arc::new(HostEventQueue::new());
         let host_event_rx = HostEventReceiver {
@@ -378,7 +394,7 @@ impl Context {
             log_dir: env("SVCD_LOG_DIR").map(PathBuf::from),
             temp_dir: env("SVCD_TEMP_DIR").map(PathBuf::from),
             cancel: Cancel::default(),
-            peer: Peer::from_token(env("SVCD_PLUGIN_TOKEN")),
+            peer: Peer::from_token(token),
             host_event_queue: queue,
             host_event_rx: Mutex::new(Some(host_event_rx)),
         }
@@ -855,15 +871,33 @@ pub trait ParallelPlugin: Send + Sync + 'static {
     }
 }
 
-/// Serve protocol 1 until stdin closes or the host asks us to stop.
+/// Serve protocol 1 until the protocol channel closes or the host asks us to
+/// stop. Takes ownership of the process stdio protocol channel (see the crate
+/// docs); use [`serve_on`] for explicit streams.
 pub fn serve<P: Plugin>(context: Context, plugin: P) -> Exit {
-    serve_on(io::stdin(), io::stdout(), context, plugin)
+    let (reader, writer) = claimed_stdio();
+    serve_on(reader, writer, context, plugin)
+}
+
+/// Take the process stdio into private protocol handles and replace the public
+/// standard streams with inert ones. Exits non-zero rather than serving on a
+/// channel a child process could inherit.
+pub(crate) fn claimed_stdio() -> (std::fs::File, std::fs::File) {
+    match channel::claim() {
+        Ok(pair) => pair,
+        Err(error) => {
+            eprintln!("svcd-plugin: cannot take ownership of the protocol stdio: {error}");
+            std::process::exit(1);
+        }
+    }
 }
 
 /// Serve a [`ParallelPlugin`]: every worker calls `call(&self)` directly, with
-/// no plugin-wide lock, so concurrent capability calls actually overlap.
+/// no plugin-wide lock, so concurrent capability calls actually overlap. Takes
+/// ownership of the process stdio protocol channel like [`serve`].
 pub fn serve_parallel<P: ParallelPlugin>(context: Context, plugin: P) -> Exit {
-    serve_on_parallel(io::stdin(), io::stdout(), context, plugin)
+    let (reader, writer) = claimed_stdio();
+    serve_on_parallel(reader, writer, context, plugin)
 }
 
 /// [`serve`] over an explicit reader/writer pair. Public for tests and for

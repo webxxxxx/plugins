@@ -1,7 +1,6 @@
 # 交付工作台 v1 宿主前置与端到端运行手册
 
-本手册对应票 14 的宿主引导/验收部分。**当前环境没有可用的真实 svcd 宿主安装（webxui/agent/
-template/store 等未安装到本机 daemon），以下命令需在有宿主的环境中执行。**
+本手册对应票 14 的宿主引导/验收部分。初始版本编写时本机尚无真实 svcd 宿主安装；**当前状态见 §8–§19 的真实宿主验证记录（含发布/安装/回滚与 dogfood-10 全链路 22 节点 succeeded）**。以下前置与命令仍是新环境复现步骤；正文按时间追加，早期段落里的“未完成/未验证”以后续记录和 ADR 0024 为准。
 
 ## 1. 宿主前置
 
@@ -34,7 +33,7 @@ template/store 等未安装到本机 daemon），以下命令需在有宿主的�
 cd plugins/webxui
 node scripts/workbench-ui-test.mjs       # 4 组 UI 纯逻辑
 node scripts/workbench-editor-test.mjs   # 4 组 postMessage 协议
-cargo test workbench::tests              # 17 组领域能力测试（真实文件系统+假宿主）
+cargo test workbench::tests              # 领域能力测试（真实文件系统+假宿主；数量以实际输出为准）
 ```
 
 ## 4. 浏览器冒烟（需要真实宿主）
@@ -58,7 +57,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 3. 验收：页面/表可用、发布产物可安装；工作台页面中 simple 项目只显示升级入口，不显示需求/
    流水线编辑。
 
-## 6. complex 项目 dogfood 目标路径（未在本环境验证）
+## 6. complex 项目 dogfood 目标路径（初始验收路径；后续真实结果见 §9–§19）
 
 1. `wb_project_create kind=complex`（或在工作台 UI 创建并确认）→ 工作区生成 `webxui/`、
    `.workbench/`、`.scratch/<slug>/` 与初始修订。
@@ -71,7 +70,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 5. 固定输入/断言脚本化；当前仓库尚未提供完整 host+store+template 的 dogfood 自动化脚本，
    这是票 14 的剩余工作。
 
-## 7. 已知未完成项（阻塞端到端验收）
+## 7. 初始未完成项（历史记录；最新完成情况见 §8–§19 与 ADR 0024）
+
+> 下列是编写时的待办清单，部分已由后续真实宿主验证推进；不要把它当作当前状态。
+
 
 - `publish_workspace` 异步任务化、真实 store 签名/本地安装/回滚重装 E2E。
 - 宿主 `svcd.plugin_manifest` 传递依赖查询与 webxui 受限 `svcd.install` 权限。
@@ -112,7 +114,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   `notify{run_id, signal:"prototype.submitted", key}` 经 `svcd.flow_run_signal` 唤醒
   `proto_edit_wait` → `proto_read → proto_refine` → `gate2` 启动并生成 G2 Decision；
 - 已知限制：flow 表单提交与 workbench Decision（flow.on_pause）尚未自动对账，G1/G2 Decision
-  仍保持 pending；测试 run/项目已清理。
+  仍保持 pending（后续 §11 已补自动对账并验证）；测试 run/项目已清理。
 
 ## 11. Decision→flow submit 对账（2026-12-26）
 
@@ -125,7 +127,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - `dogfood-5` 在 proto_chat 进入模型长循环（3.2M tokens、189 Decisions）被中止并清理；已加严
   req/proto prompt（必须写工件/票据、最多 2 页最小 snapshot、只写一次、不重试），并计划给 agent/turn
-  增加 token/工具调用预算与超时取消。dev 阶段真实执行仍未验证。
+  增加 token/工具调用预算与超时取消。dev 阶段真实执行最初仍未验证（后续见 §14、§19）。
 
 ## 13. agent 长循环护栏（2026-12-26）
 

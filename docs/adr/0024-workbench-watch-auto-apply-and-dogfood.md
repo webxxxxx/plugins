@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-26；真实宿主 complex 流水线需求阶段跑通，G1 Decision 生成；proto/dev 阶段仍待）。
+Accepted（2026-12-26；真实宿主 complex 流水线已跑通需求/原型/开发阶段，dogfood-10 全链路 22 节点 succeeded；发布执行与真实模型稳定性限制见正文）。
 
 ## Context
 

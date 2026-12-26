@@ -3371,51 +3371,13 @@ fn git_head(root: &Path) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// `svcd.call` results arrive as MCP content parts for tool-mode components and
-/// as direct values from service components. Normalize both so a JSON result
-/// is an object/array either way.
+/// `svcd.call` returns a host-projected capability value (ADR-0051). Text
+/// results may still arrive as JSON strings, so parse strings into JSON when
+/// possible and pass every other value through unchanged.
 fn peer_json(value: Value) -> Result<Value, String> {
-    let parse_text = |text: &str| -> Value {
-        serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.to_string()))
-    };
     match value {
-        Value::String(text) => Ok(parse_text(&text)),
-        Value::Object(map) => {
-            // A slot/tool capability reports failure inside the MCP envelope
-            // (`content` + `isError: true`) rather than as a JSON-RPC error.
-            // Check the flag before reading `content`, or the error text would
-            // be parsed as a successful result.
-            if map.get("isError").and_then(Value::as_bool) == Some(true) {
-                let detail = map
-                    .get("content")
-                    .and_then(Value::as_array)
-                    .map(|content| {
-                        content
-                            .iter()
-                            .filter_map(|item| item.get("text").and_then(Value::as_str))
-                            .collect::<Vec<_>>()
-                            .join("")
-                    })
-                    .filter(|text| !text.is_empty())
-                    .unwrap_or_else(|| "系统组件返回错误".to_string());
-                return Err(detail);
-            }
-            if let Some(structured) = map.get("structuredContent").cloned() {
-                if !structured.is_null() {
-                    return Ok(structured);
-                }
-            }
-            if let Some(content) = map.get("content").and_then(Value::as_array) {
-                let text = content
-                    .iter()
-                    .filter_map(|item| item.get("text").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("");
-                if !text.is_empty() {
-                    return Ok(parse_text(&text));
-                }
-            }
-            Ok(Value::Object(map))
+        Value::String(text) => {
+            Ok(serde_json::from_str::<Value>(&text).unwrap_or_else(|_| Value::String(text)))
         }
         other => Ok(other),
     }
@@ -5177,24 +5139,14 @@ mod tests {
     }
 
     #[test]
-    fn peer_results_are_unwrapped_from_content_or_strings() {
-        let content = json!({
-            "content": [{"type": "text", "text": "{\"ok\":true,\"nextVersion\":\"0.1.2\"}"}]
-        });
-        let value = peer_json(content).unwrap();
-        assert_eq!(value["ok"], true);
-        assert_eq!(value["nextVersion"], "0.1.2");
-        let direct = peer_json(json!({"ok": true})).unwrap();
+    fn peer_results_pass_through_or_parse_json_strings() {
+        let direct = peer_json(json!({"ok": true, "nextVersion": "0.1.2"})).unwrap();
         assert_eq!(direct["ok"], true);
+        assert_eq!(direct["nextVersion"], "0.1.2");
         let string = peer_json(json!("{\"job\":{\"phase\":\"ready\"}}")).unwrap();
         assert_eq!(string["job"]["phase"], "ready");
-        assert!(peer_json(json!({"isError": true})).is_err());
-        let failed = peer_json(json!({
-            "content": [{"type": "text", "text": "签名密钥不可用"}],
-            "isError": true
-        }))
-        .expect_err("an MCP error envelope must not parse its text as a result");
-        assert!(failed.contains("签名密钥不可用"), "{failed}");
+        let plain = peer_json(json!("签名密钥不可用")).unwrap();
+        assert_eq!(plain, json!("签名密钥不可用"));
     }
     #[test]
     fn export_project_source_writes_buildable_scaffold_with_both_targets() {

@@ -32,6 +32,6 @@ Linux / macOS 用 `pwsh`。同一个项目里不能混两个家族——不是�
 
 ## 边界
 
-- stdin/stdout 是协议：日志用 `Write-SvcdLog`（写 stderr），不要 `Write-Output`。
+- stdin/stdout 是协议：日志用 `Write-SvcdLog`（写 stderr），不要 `Write-Output`。PowerShell 协议壳目前仍直接使用标准流，未像 Rust SDK 那样接管私有协议句柄；子进程需自行断开 stdio。
 - 能力清单 `$Capabilities` 必须与 manifest 的 `capabilities[].name` 一致。
 - `interpreter.version` 留空：`powershell --version` 并不是合法参数，写了会被探测失败。
