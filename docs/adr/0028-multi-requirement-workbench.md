@@ -57,6 +57,13 @@ Accepted（2026-12-27；设计经 grill-with-docs 确认，尚未实现；部分
 - deck bug 是普通 issue（kind=bug），新增、编辑、认领、关闭都走 deck 的 issue 能力；与实施票同走票据实施路径。bug 放在某需求 effort 时出现在该需求的相关 ticket 中，并且因为 deck 关闭 spec 时检查该 effort 全部 issue，未关闭 bug 会阻塞该需求完成；放在未归属 effort 的 bug 不阻塞任何需求。两边（deck 面板 / 开发 tab）的 bug 状态以同一 deck snapshot 为准。
 - 完成核对发现的实现缺陷建 bug，spec 验收范围缺失建 spec-ticket；两者都落在对应需求 effort。
 
+### 4.5 图片与附件
+
+- 需求记录与 bug 都支持上传图片/附件，并在系统内查看（图片预览、文件下载）。实施票复用同一附件能力。
+- 需求附件挂在需求记录上，文件保存在项目工作区的附件区；bug 仍是 deck issue，附件随该 deck issue 归属/读取，不另建独立 bug 副本；deck 面板与 WebXUI 开发 tab 共享同一 issue 身份。
+- 提供附件查看能力（宿主 blob，避免大图走单帧 base64），只允许读取工作区允许的附件目录；不在 workbench 复制独立 bug 附件数据。
+- 关联实施票 03（需求侧）、05（bug 侧）、08（统一附件票）。
+
 ### 5. 发布
 
 - 发布 tab 显示 releases 记录并提供手动发布弹框。

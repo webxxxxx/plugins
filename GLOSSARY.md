@@ -118,3 +118,7 @@ _Avoid_: 故障需求、需求 bug、workbench bug 表
 **手动发布（Manual publish）**:
 不依赖 G4 的发布入口，打包当前工作区快照并写入 releases 记录；未完成 ticket 只警告不阻止，记录当时已完成的 ticket 列表，不做按 ticket 隔离打包。
 _Avoid_: 强制发布、G4 发布
+
+**附件（Attachment）**:
+挂在需求记录或 deck issue（尤其是 bug）上的图片/文件；文件保存在工作区附件区，元数据随所属对象读取；系统通过宿主 blob 提供预览/下载，不把大图编码进 JSON 帧。bug 附件随 deck issue 身份同步，不建独立 bug 附件副本。
+_Avoid_: 文件块、图片 base64、独立 bug 附件表
