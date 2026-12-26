@@ -28,6 +28,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub mod background;
 pub mod blob;
 pub mod file;
 pub mod multiplex;
@@ -35,6 +36,10 @@ pub mod transfer;
 
 mod runtime;
 
+pub use background::{
+    BackgroundRuntime, TaskCancel, TaskContext, TaskInfo, TaskState, BACKGROUND_TASKS_EVENT,
+    DEFAULT_MAX_BACKGROUND_TASKS,
+};
 pub use blob::{BlobArg, BlobWriter};
 pub use file::{file_argument, FileArg, PartReader};
 pub use transfer::FileStore;
