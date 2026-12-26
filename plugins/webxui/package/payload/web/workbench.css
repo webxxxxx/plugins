@@ -713,6 +713,65 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-decision-resolved .wb-item-title { margin: 0; min-width: 0; }
 .wb-decision-resolved .wb-actions { margin-top: 0; flex: 0 0 auto; }
 .wb-decision .wb-item-title { margin: 0 4px 10px; font-size: var(--wx-font-size-sm); line-height: 1.45; }
+.wb-decision-resolved .wb-history-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wb-history-toggle:hover .wb-history-title { color: var(--wx-color-text); }
+.wb-history-toggle:focus-visible { outline: 2px solid var(--wx-color-focus-ring); outline-offset: 3px; border-radius: 6px; }
+.wb-history-title { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.wb-history-count {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: var(--wx-radius-full);
+  background: var(--wx-color-surface-2);
+  color: var(--wx-color-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.wb-history-chevron {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  color: var(--wx-color-muted);
+  transition: transform var(--wx-motion-fast) var(--wx-motion-ease);
+}
+.wb-history-toggle[aria-expanded="true"] .wb-history-chevron { transform: rotate(180deg); }
+.wb-history-answers { margin-top: 10px; }
+.wb-history-answers .wb-question + .wb-question { margin-top: 8px; }
+.wb-question.readonly {
+  background: var(--wx-color-surface-2);
+  box-shadow: none;
+}
+.wb-question.readonly .wb-option,
+.wb-question.readonly .wb-option input {
+  cursor: default;
+}
+.wb-question.readonly .wb-option:hover {
+  border-color: var(--wx-color-border);
+  background: var(--wx-color-surface);
+}
+.wb-question.readonly .wb-option:has(input:checked),
+.wb-question.readonly .wb-option:has(input:checked):hover {
+  border-color: color-mix(in srgb, var(--wx-color-primary) 38%, var(--wx-color-border));
+  background: var(--wx-color-primary-soft);
+  box-shadow: none;
+}
+.wb-question.readonly .wb-option input:disabled { opacity: 0.85; }
+.wb-question.readonly .wb-option:hover input:disabled:not(:checked) { border-color: var(--wx-color-border); }
 .wb-decision-tool {
   margin: var(--wx-space-2) 0 var(--wx-space-3);
   padding: var(--wx-space-2) var(--wx-space-3);
