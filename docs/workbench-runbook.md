@@ -75,11 +75,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 > 下列是编写时的待办清单，部分已由后续真实宿主验证推进；不要把它当作当前状态。
 
 
-- `publish_workspace` 异步任务化、真实 store 签名/本地安装/回滚重装 E2E。
-- 宿主 `svcd.plugin_manifest` 传递依赖查询与 webxui 受限 `svcd.install` 权限。
+- `publish_workspace` 异步任务化、真实 store 签名/本地安装/回滚重装 E2E（本地签名发布、安装/卸载、双版本回滚重装已在 §15–§17 验证；异步任务化仍待）。
+- 宿主 `svcd.plugin_manifest` 传递依赖查询与 webxui 受限 `svcd.install` 权限（票 14/15 已实现，见 ADR-0025）。
 - 现有 WebXUI 编辑器换绑工作区根与 iframe/postMessage 实接线。
-- 流水线 flow 的端到端执行、失败/退回/重开分支、G3 真实构建/测试判定。
-- 技能目录自动物化/配置、dogfood 脚本化验收与报告。
+- 流水线 flow 的端到端执行、失败/退回/重开分支、G3 真实构建/测试判定（端到端已在 §19 跑通；gate 退回/取消与 `start_stage` 条件边由票 15 补齐，见 §20；G3 仍是 value 规则门）。
+- 技能目录自动物化/配置、dogfood 脚本化验收与报告（本机已手工物化 41 个 SKILL.md，自动物化/脚本化仍待）。
 
 ## 8. 真实发布验证记录（2026-12-26，本机宿主）
 
@@ -120,6 +120,8 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - workbench `wb_decisions_resolve` 对带 `links.run_id/wait_id` 的 Decision（flow.on_pause 生成）自动
   调用宿主 `svcd.flow_run_submit`，将答案映射为 `{ok:true|false}`；普通 Decision 不触发。
+  票 15 起改为肯定答案提交 `{ok:true, answer, feedback}`、否定答案取消旧 run 并按阶段从
+  `start_stage` 重启（G4 只取消），见 ADR-0025 与 §20。
 - 真实宿主验证：解决 G1 Decision 后返回 `flow_submit.ok=true`，flow 无需手动 `flow submit` 即推进到
   proto_open/proto_chat/proto_watch/proto_gen_wait。
 
@@ -131,9 +133,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 ## 13. agent 长循环护栏（2026-12-26）
 
-- agent-core 单回合模型步数上限 64（`MAX_MODEL_STEPS_PER_TURN`），超限回合以 protocol error 失败结束，
-  callbacks 仍会按失败状态通知；已部署 agent 0.41.127（166 测试 + core 27 测试通过）。
-- 后续可将上限外露为 agent 配置/会话参数。dev 阶段真实 dogfood 仍需在护栏生效后重试。
+- 初始实现曾在 agent-core 全局写死单回合模型步数上限 64；票 15 审查后收窄为 `agent.chat` 的可选
+  `max_model_steps`（缺省不限，workbench flow 三次 chat 显式传 64），超限仍以 protocol error 结束回合、
+  callbacks 按失败状态通知。已部署 agent 0.41.128（167 测试 + core 27 测试通过）。
+- 普通 UI 会话不传 `max_model_steps` 时不再受限；dev 阶段真实 dogfood 在护栏下重试的记录见 §14、§19。
 
 ## 14. dev 阶段 dogfood（dogfood-7，2026-12-26）
 
@@ -177,3 +180,19 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复 prompt 注入 `project_id`（`$concat` + `/input/project_id`），避免模型误用 workspace 路径；
 - 66 个 Decision 全部 resolved，progress 的 requirement/prototype/development 阶段完成；
   release 仍需 G4 后执行 publish；测试项目/工作区/执行记录已清理。
+
+## 20. code-review 修复（票 15，2026-12-26）
+
+- 审查发现与完整决策见 `docs/adr/0025-code-review-fixes.md`；两轴共 17 项：Standards 3 硬违规 + 5 判断项，Spec 5 缺失/部分 + 1 范围蔓延 + 3 实现错误。
+- 关键行为变化：
+  - G1/G2 门退回：取消旧 run，从 `requirement`/`prototype` 起新根 run，`feedback` 写入新 run input 并注入阶段 prompt；G4 暂不发布只取消不重启；flow 的 `start` 节点 + `when` 条件边支持 `start_stage`，gate 推进边要求 `ok==true`。
+  - `wb_editor_submit` 强制 `base_revision` CAS；`svcd.job_*` 桥调用落审计；宿主抽取 flow 归属检查 helper。
+  - agent 提问经 `wb_agent_interaction_check` 幂等建 `source=agent.question` Decision，解决后由 `wb_agent_apply_decision`/watch 通过 `agent.chat {interaction_responses}` 回写（`interaction_audit` 去重）；watch 同时等待审批/待答交互。
+  - 新增 `wb_decisions_suggest`；`resolver.auto=true` 有调用方建议或 rule 缺省项时自动定案并写 audit；无建议保持 pending。flow 自动定案也立即 submit/取消重启。
+  - 工件内容变化把下游标 stale（`stale_by`）；新增 `wb_artifacts_graph` 与 `wb_artifacts_reconcile`（取消同项目活跃 run + 按最早受影响阶段启动新 run）。
+  - 发布元数据补 `previous_release`、`releasedAt`、`gitHead`、组件 `sha256`。
+  - agent 步数上限改为 `chat.max_model_steps` 可选参数（workbench flow=64），普通会话默认不限。
+  - 宿主 `svcd.install` 对 webxui 仅在 `allow_insecure_install=true` 且路径在 catalog / webxui data / 工作台注册 workspace 内放行；桥与 flow target 一致审计。
+  - 工作台前端改用 `--wx-*` 设计 token（独立 tokens 文件）、路由表/视图层拆分、去重状态文案、无 `!important`。
+- 验证：webxui 166 测试、workbench 24；agent 167、agent-core 全部通过；plugin-manager 单元 2181 通过（含 permissions 11 / daemon bridge 20 / flow_runtime 59）；`flow validate` 通过；实机 `start_stage` 条件边测试、受限安装 flow target 拒绝审计、浏览器工作台冒烟 11/11；部署 svcd 0.2.15 + webxui 0.3.94 + agent 0.41.128。
+- 已知未完成项见 ADR-0025；`tests/http/composite.rs` 一个既有失败与本次修复无关（基线可复现）。

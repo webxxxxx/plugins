@@ -59,10 +59,21 @@ impl AgentPlugin {
                     | "session_id"
                     | "notify"
                     | "callbacks"
+                    | "max_model_steps"
             ) {
                 return Err(format!("unknown argument: {key}"));
             }
         }
+        let max_model_steps = match object.get("max_model_steps") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .filter(|steps| *steps > 0)
+                    .ok_or_else(|| "max_model_steps must be a positive integer".to_string())?
+                    as usize,
+            ),
+        };
         let steer = match object.get("steer") {
             None => false,
             Some(Value::Bool(value)) => *value,
@@ -320,7 +331,12 @@ impl AgentPlugin {
                 session.retry_last_step().await
             } else {
                 session
-                    .run_with_images_and_metadata(model_prompt, images, interaction_metadata)
+                    .run_with_images_and_metadata_limit(
+                        model_prompt,
+                        images,
+                        interaction_metadata,
+                        max_model_steps,
+                    )
                     .await
             } {
                 Ok(run) => run,

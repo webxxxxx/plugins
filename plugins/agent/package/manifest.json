@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.41.127",
+  "version": "0.41.128",
   "minSvcd": "0.2.14",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP/工具组项目分配、宿主工具目录（search/describe/call）与常驻白名单、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、长工具调用自动转后台、统一后台 Jobs（进程/调用作业）与 Skills；前端工作台参考 DSH",
   "category": "tools",
@@ -1185,7 +1185,7 @@
     },
     {
       "name": "chat",
-      "desc": "启动用户回合（可用 session_id 指定活动或后台会话），或 steer=true 插话；携带 interaction_responses 提交受控选择结果；立即返回 accepted；回合终态（成功/失败/取消）可用 callbacks 添加任意宿主能力回调，或保留 notify 兼容 flow；无 callbacks/notify 的普通 UI 会话不触发回调",
+      "desc": "启动用户回合（可用 session_id 指定活动或后台会话），或 steer=true 插话；携带 interaction_responses 提交受控选择结果；可选 max_model_steps 仅对本回合生效，缺省不限；立即返回 accepted；回合终态（成功/失败/取消）可用 callbacks 添加任意宿主能力回调，或保留 notify 兼容 flow；无 callbacks/notify 的普通 UI 会话不触发回调",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1242,6 +1242,11 @@
           "session_id": {
             "type": "string",
             "minLength": 1
+          },
+          "max_model_steps": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "可选：单回合模型步数上限（workbench flow 传 64 防长循环）；缺省/0 之外必须为正整数，普通会话不传则不限制"
           },
           "notify": {
             "type": "object",

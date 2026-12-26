@@ -516,3 +516,57 @@ fn chat_callbacks_are_parameter_driven_and_get_terminal_event() {
     thread::sleep(Duration::from_millis(100));
     assert_eq!(flow_signal_calls(&host_calls).len(), before);
 }
+
+#[test]
+fn chat_max_model_steps_is_opt_in_and_aborts_a_tool_loop() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        let args = json!({"path": "README.md"}).to_string();
+        let body = format!(
+            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{
+                "index": 0, "id": "call_loop", "type": "function",
+                "function": {"name": "read_file", "arguments": args}
+            }]}}]}),
+            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
+        );
+        write_response(stream, "200 OK", &body);
+    });
+    let (mut plugin, host_calls) = make_plugin(temp.path(), base_url, true);
+    let created = call_json(&mut plugin, "session_new", &json!({"active": false}));
+    let session_id = created["session_id"].as_str().expect("session id").to_string();
+    let accepted = call_json(
+        &mut plugin,
+        "chat",
+        &json!({
+            "session_id": session_id,
+            "prompt": "循环读取",
+            "max_model_steps": 2,
+            "callbacks": [{
+                "service": "svcd",
+                "capability": "flow_run_signal",
+                "arguments": {"id": "run-limit", "signal": "limit.done", "key": "key-limit"}
+            }]
+        }),
+    );
+    assert_eq!(accepted["accepted"], json!(true));
+    wait_until("step-limit turn finished", || {
+        let status = call_json(
+            &mut plugin,
+            "session_status",
+            &json!({"session_id": session_id}),
+        );
+        status["running"] == json!(false)
+    });
+    wait_until("step-limit failed callback", || {
+        flow_signal_calls(&host_calls)
+            .iter()
+            .any(|call| call["arguments"]["status"] == "failed")
+    });
+    let call = flow_signal_calls(&host_calls)
+        .into_iter()
+        .find(|call| call["arguments"]["id"] == json!("run-limit"))
+        .expect("limit callback");
+    assert_eq!(call["arguments"]["status"], json!("failed"));
+    assert_eq!(call["arguments"]["event"]["status"], json!("failed"));
+}

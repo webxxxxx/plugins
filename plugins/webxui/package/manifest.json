@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.93",
+  "version": "0.3.94",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -1880,6 +1880,13 @@
           },
           "message": {
             "type": "string"
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "可选显式上游工件 kinds；缺省按 requirement→spec→prototype→dev→release 依赖图"
           }
         },
         "additionalProperties": false,
@@ -1920,6 +1927,47 @@
         "properties": {
           "project_id": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_artifacts_graph",
+      "effect": "read",
+      "desc": "返回工件依赖图、stale 状态与可选 kind 的影响清单（下游/stale 下游）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "可选：返回该工件变化后的影响清单"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_artifacts_reconcile",
+      "effect": "write",
+      "desc": "过期对账：按 stale 工件最早受影响阶段取消同项目活跃 run，并从 start_stage 起新根 run（restart=false 只取消不重启）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "restart": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -1977,6 +2025,18 @@
           },
           "base_revision": {
             "type": "string"
+          },
+          "interaction_kind": {
+            "type": "string"
+          },
+          "interaction_id": {
+            "type": "string"
+          },
+          "source_message_index": {
+            "type": "integer"
+          },
+          "multiple": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -2010,6 +2070,27 @@
       "name": "wb_decisions_get",
       "effect": "read",
       "desc": "读取一个 Decision",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "wb_decisions_suggest",
+      "effect": "read",
+      "desc": "读取 Decision 的 AI/规则建议（不落盘、不改变状态）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2434,7 +2515,7 @@
     {
       "name": "wb_agent_apply_decision",
       "effect": "write",
-      "desc": "把已解决的审批 Decision（approve/deny）回写 agent approve 并写审计",
+      "desc": "把已解决的 Decision 回写 agent：审批走 approve，提问走 chat.interaction_responses；写审计",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2453,9 +2534,35 @@
       }
     },
     {
+      "name": "wb_agent_interaction_check",
+      "effect": "write",
+      "desc": "检查按会话的待答交互（question），幂等建 Decision（source=agent.question）并返回结果；apply=true 时建待办",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "apply": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
       "name": "wb_agent_execution_watch",
       "effect": "write",
-      "desc": "后台任务：周期性检查/自动批准待审批，直到会话空闲且无待审批或取消（同执行幂等）",
+      "desc": "后台任务：周期性检查/自动批准待审批、建待答交互 Decision 并回写已解决 Decision，直到会话空闲且无待审批/待答或取消（同执行幂等）",
       "inputSchema": {
         "type": "object",
         "properties": {

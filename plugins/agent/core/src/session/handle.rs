@@ -267,6 +267,17 @@ impl Session {
         prompt: impl Into<String>,
         images: Vec<ImageInput>,
     ) -> Result<Run, CoreError> {
+        self.run_with_images_and_limit(prompt, images, None).await
+    }
+
+    /// 带可选模型步数上限的回合：`None` 表示不限（普通会话默认）；
+    /// workbench flow 通过 `chat.max_model_steps` 显式传入，避免长循环拖垮宿主。
+    pub async fn run_with_images_and_limit(
+        &self,
+        prompt: impl Into<String>,
+        images: Vec<ImageInput>,
+        max_model_steps: Option<usize>,
+    ) -> Result<Run, CoreError> {
         let prompt = prompt.into();
         let trimmed = prompt.trim_start().to_string();
         if prompt.trim() == "/compact" {
@@ -305,14 +316,23 @@ impl Session {
                             images,
                             None,
                             true,
+                            max_model_steps,
                         )
                         .await;
                 }
                 None => {}
             }
         }
-        self.run_with_context(prompt, Vec::new(), CancelToken::new(), images, None, true)
-            .await
+        self.run_with_context(
+            prompt,
+            Vec::new(),
+            CancelToken::new(),
+            images,
+            None,
+            true,
+            max_model_steps,
+        )
+        .await
     }
 
     /// 重试上一回合失败/中断的模型步骤：不追加新的 user 消息，直接沿用当前历史继续调用模型。
@@ -324,6 +344,7 @@ impl Session {
             Vec::new(),
             None,
             false,
+            None,
         )
         .await
     }
@@ -338,11 +359,34 @@ impl Session {
         images: Vec<ImageInput>,
         metadata: Option<Value>,
     ) -> Result<Run, CoreError> {
-        if metadata.is_none() {
-            return self.run_with_images(prompt, images).await;
-        }
-        self.run_with_context(prompt, Vec::new(), CancelToken::new(), images, metadata, true)
+        self.run_with_images_and_metadata_limit(prompt, images, metadata, None)
             .await
+    }
+
+    /// 带元数据 + 可选模型步数上限的回合；`max_model_steps` 只在调用方
+    /// 显式传入时生效（workbench flow 传 64），普通会话不受影响。
+    pub async fn run_with_images_and_metadata_limit(
+        &self,
+        prompt: impl Into<String>,
+        images: Vec<ImageInput>,
+        metadata: Option<Value>,
+        max_model_steps: Option<usize>,
+    ) -> Result<Run, CoreError> {
+        if metadata.is_none() {
+            return self
+                .run_with_images_and_limit(prompt, images, max_model_steps)
+                .await;
+        }
+        self.run_with_context(
+            prompt,
+            Vec::new(),
+            CancelToken::new(),
+            images,
+            metadata,
+            true,
+            max_model_steps,
+        )
+        .await
     }
 
     /// 异步手动压缩：立即返回事件流，摘要请求在后台执行，避免阻塞插件 RPC 调度。
@@ -401,7 +445,7 @@ impl Session {
         prompt: impl Into<String>,
         cancel: CancelToken,
     ) -> Result<Run, CoreError> {
-        self.run_with_context(prompt, Vec::new(), cancel, Vec::new(), None, true)
+        self.run_with_context(prompt, Vec::new(), cancel, Vec::new(), None, true, None)
             .await
     }
 
@@ -413,6 +457,7 @@ impl Session {
         images: Vec<ImageInput>,
         metadata: Option<Value>,
         persist_user: bool,
+        max_model_steps: Option<usize>,
     ) -> Result<Run, CoreError> {
         let (turn_id, tx, rx) = {
             let mut state = self
@@ -443,6 +488,7 @@ impl Session {
                     task_cancel,
                     tx,
                     persist_user,
+                    max_model_steps,
                 )
                 .await;
             inner

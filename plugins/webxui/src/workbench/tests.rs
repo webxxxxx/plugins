@@ -55,6 +55,10 @@ struct FakeHost {
     calls: Mutex<Vec<String>>,
     signals: Mutex<Vec<Value>>,
     submits: Mutex<Vec<Value>>,
+    cancels: Mutex<Vec<Value>>,
+    starts: Mutex<Vec<Value>>,
+    runs: Mutex<Vec<Value>>,
+    run_views: Mutex<BTreeMap<String, Value>>,
     seq: AtomicU64,
 }
 
@@ -103,6 +107,35 @@ impl FlowHost for FakeHost {
         self.calls.lock().unwrap().push("submit".to_string());
         self.submits.lock().unwrap().push(arguments);
         Ok(json!({ "accepted": true }))
+    }
+
+    fn list_runs(&self, _arguments: Value) -> Result<Value, String> {
+        self.calls.lock().unwrap().push("list_runs".to_string());
+        Ok(Value::Array(self.runs.lock().unwrap().clone()))
+    }
+
+    fn get_run(&self, arguments: Value) -> Result<Value, String> {
+        self.calls.lock().unwrap().push("get_run".to_string());
+        let id = arguments["id"].as_str().unwrap_or("").to_string();
+        Ok(self
+            .run_views
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| json!({ "run_id": id, "input": {} })))
+    }
+
+    fn cancel_run(&self, arguments: Value) -> Result<Value, String> {
+        self.calls.lock().unwrap().push("cancel_run".to_string());
+        self.cancels.lock().unwrap().push(arguments);
+        Ok(json!({ "accepted": true }))
+    }
+
+    fn start_run(&self, arguments: Value) -> Result<Value, String> {
+        self.calls.lock().unwrap().push("start_run".to_string());
+        self.starts.lock().unwrap().push(arguments);
+        Ok(json!({ "id": "run-new", "accepted": true }))
     }
 }
 
@@ -564,6 +597,7 @@ struct FakeAgentState {
     seq: u64,
     sessions: BTreeMap<String, Value>,
     pending: Vec<Value>,
+    interactions: Vec<Value>,
     calls: Vec<(String, Value)>,
 }
 
@@ -581,6 +615,16 @@ impl FakeAgent {
             "requires_write": true,
             "permission": "write",
         }));
+    }
+
+    fn push_interaction(&self, session_id: &str, interaction: Value) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(session) = state.sessions.get_mut(session_id) {
+            session["running"] = json!(false);
+        }
+        let mut row = interaction;
+        row["session_id"] = json!(session_id);
+        state.interactions.push(row);
     }
 }
 
@@ -625,7 +669,38 @@ impl super::agent::AgentHost for FakeAgent {
                     .collect();
                 Ok(json!({ "ok": true, "session_id": session_id, "pending_approvals": rows }))
             }
-            "pending_interactions" => Ok(json!({ "ok": true, "pending_interactions": [] })),
+            "pending_interactions" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                let rows: Vec<Value> = state
+                    .interactions
+                    .iter()
+                    .filter(|row| row["session_id"].as_str() == Some(session_id))
+                    .cloned()
+                    .collect();
+                Ok(json!({ "ok": true, "pending_interactions": rows }))
+            }
+            "chat" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                if let Some(responses) =
+                    arguments.get("interaction_responses").and_then(Value::as_array)
+                {
+                    for response in responses {
+                        let kind = response["kind"].as_str().unwrap_or("question");
+                        let interaction_id = response["interactionId"].as_str().unwrap_or("");
+                        let source_index = response["sourceMessageIndex"].as_u64().unwrap_or(0);
+                        state.interactions.retain(|row| {
+                            !(row["session_id"].as_str() == Some(session_id)
+                                && row["kind"].as_str().unwrap_or("question") == kind
+                                && row["interactionId"].as_str() == Some(interaction_id)
+                                && row["sourceMessageIndex"].as_u64() == Some(source_index))
+                        });
+                    }
+                    if let Some(session) = state.sessions.get_mut(session_id) {
+                        session["running"] = json!(false);
+                    }
+                }
+                Ok(json!({ "ok": true, "accepted": true }))
+            }
             "status" => Ok(json!({ "ok": true, "model": "fake-model" })),
             "approve" => {
                 let session_id = arguments["session_id"].as_str().unwrap_or("");
@@ -1010,42 +1085,121 @@ fn flow_on_pause_decision_resolve_submits_gate_answer_to_flow() {
     let wb = workbench(&paths);
     let host = FakeHost::default();
     let (_created, _workspace) = create_project(&wb, &host, "complex");
-    for (option, expected_ok) in [("approve", true), ("rework", false)] {
-        let opened = call_ok(
-            &wb,
-            &host,
-            "wb_decisions_open",
-            json!({
-                "project_id": "p1",
-                "question": "确认需求拆解与票据",
-                "options": [
-                    {"id": "approve", "label": "确认，进入原型"},
-                    {"id": "rework", "label": "退回修改需求"}
-                ],
-                "allow_free_text": false,
-                "source": "flow.on_pause",
-                "run_id": format!("run-{option}"),
-                "wait_id": "gate1#1",
-                "stage": "requirement",
-                "gate": "G1"
-            }),
-        );
-        let decision_id = opened["decision"]["id"].as_str().expect("decision id");
-        let resolved = call_ok(
-            &wb,
-            &host,
-            "wb_decisions_resolve",
-            json!({"project_id": "p1", "id": decision_id, "answer": option, "source": "human"}),
-        );
-        assert_eq!(resolved["decision"]["status"], json!("resolved"));
-        assert_eq!(resolved["flow_submit"]["attempted"], json!(true));
-        assert_eq!(resolved["flow_submit"]["ok"], json!(true));
-        let submits = host.submits.lock().unwrap().clone();
-        let last = submits.last().expect("flow submit");
-        assert_eq!(last["id"], json!(format!("run-{option}")));
-        assert_eq!(last["wait_id"], json!("gate1#1"));
-        assert_eq!(last["values"]["ok"], json!(expected_ok));
-    }
+
+    // 肯定答案（G1 approve）：提交 {ok:true, answer, feedback}，不取消/重启。
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "确认需求拆解与票据",
+            "options": [
+                {"id": "approve", "label": "确认，进入原型"},
+                {"id": "rework", "label": "退回修改需求"}
+            ],
+            "allow_free_text": true,
+            "source": "flow.on_pause",
+            "run_id": "run-approve",
+            "wait_id": "gate1#1",
+            "stage": "requirement",
+            "gate": "G1"
+        }),
+    );
+    let decision_id = opened["decision"]["id"].as_str().expect("decision id");
+    let resolved = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": decision_id, "answer": "approve", "source": "human"}),
+    );
+    assert_eq!(resolved["decision"]["status"], json!("resolved"));
+    assert_eq!(resolved["flow_submit"]["attempted"], json!(true));
+    assert_eq!(resolved["flow_submit"]["ok"], json!(true));
+    assert_eq!(resolved["flow_submit"]["action"], json!("submit"));
+    let last = host.submits.lock().unwrap().last().cloned().expect("flow submit");
+    assert_eq!(last["id"], json!("run-approve"));
+    assert_eq!(last["wait_id"], json!("gate1#1"));
+    assert_eq!(last["values"]["ok"], json!(true));
+    assert_eq!(last["values"]["answer"], json!("approve"));
+    assert!(host.cancels.lock().unwrap().is_empty());
+    assert!(host.starts.lock().unwrap().is_empty());
+
+    // 否定答案（G1 rework）：不 submit ok:false；取消旧 run 并从 requirement 重启。
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "确认需求拆解与票据",
+            "options": [
+                {"id": "approve", "label": "确认，进入原型"},
+                {"id": "rework", "label": "退回修改需求"}
+            ],
+            "allow_free_text": true,
+            "source": "flow.on_pause",
+            "run_id": "run-rework",
+            "wait_id": "gate1#1",
+            "stage": "requirement",
+            "gate": "G1"
+        }),
+    );
+    let decision_id = opened["decision"]["id"].as_str().expect("decision id");
+    let submit_count = host.submits.lock().unwrap().len();
+    let resolved = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": decision_id, "answer": "rework", "source": "human"}),
+    );
+    assert_eq!(resolved["decision"]["status"], json!("resolved"));
+    assert_eq!(resolved["flow_submit"]["action"], json!("restart"));
+    assert_eq!(resolved["flow_submit"]["start_stage"], json!("requirement"));
+    assert_eq!(resolved["flow_submit"]["ok"], json!(true));
+    assert_eq!(host.submits.lock().unwrap().len(), submit_count);
+    let cancel = host.cancels.lock().unwrap().last().cloned().expect("cancel");
+    assert_eq!(cancel["id"], json!("run-rework"));
+    let started = host.starts.lock().unwrap().last().cloned().expect("restart");
+    assert_eq!(started["flow"], json!("webxui.workbench.pipeline"));
+    assert_eq!(started["input"]["project_id"], json!("p1"));
+    assert_eq!(started["input"]["start_stage"], json!("requirement"));
+
+    // G4 暂不发布：只取消旧 run，不重启。
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "确认发布（G4）",
+            "options": [
+                {"id": "publish", "label": "确认发布"},
+                {"id": "cancel", "label": "暂不发布"}
+            ],
+            "allow_free_text": false,
+            "source": "flow.on_pause",
+            "run_id": "run-cancel",
+            "wait_id": "gate4#1",
+            "stage": "release",
+            "gate": "G4"
+        }),
+    );
+    let decision_id = opened["decision"]["id"].as_str().expect("decision id");
+    let start_count = host.starts.lock().unwrap().len();
+    let resolved = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": decision_id, "answer": "cancel", "source": "human"}),
+    );
+    assert_eq!(resolved["flow_submit"]["action"], json!("cancel"));
+    assert_eq!(host.starts.lock().unwrap().len(), start_count);
+    assert_eq!(
+        host.cancels.lock().unwrap().last().unwrap()["id"],
+        json!("run-cancel")
+    );
+
     // 普通 Decision（无 run_id/wait_id）不提交 flow。
     let plain = call_ok(
         &wb,
@@ -1175,6 +1329,15 @@ fn editor_binding_draft_submit_is_cas_and_emits_flow_signal() {
     assert_eq!(reopened["resumed"], json!(false));
     let discarded = call_ok(&wb, &host, "wb_editor_draft_discard", json!({"project_id": "p1"}));
     assert_eq!(discarded["discarded"], json!(true));
+
+    // 无草稿且直接提交 content 时必须带 base_revision，不能绕过 CAS。
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_editor_submit",
+        json!({"project_id": "p1", "content": draft_content}),
+    );
+    assert!(err.contains("base_revision"), "{err}");
 }
 
 #[test]
@@ -1254,7 +1417,15 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
             node["uses"].as_str().is_some_and(|uses| uses.contains('@')),
             "task uses missing major: {node}"
         );
+        if node["uses"] == json!("agent.chat@0") {
+            assert_eq!(node["in"]["max_model_steps"], json!(64), "chat step guard {node}");
+        }
     }
+    let edges = value["graph"]["edges"].as_array().expect("edges");
+    assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("req_open") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("proto_open") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("gate1") && edge["to"] == json!("proto_open") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("gate2") && edge["to"] == json!("dev_open") && edge.get("when").is_some()));
 
     let host = FakeHost::default();
     let registered = flows::register(
@@ -1576,4 +1747,356 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
         json!({"project_id": "p1", "stage": "development"}),
     );
     assert_eq!(ok["tickets"]["done"], json!(2));
+}
+
+#[test]
+fn decisions_auto_resolve_and_suggest() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+
+    // rule + auto=true + default_option：open 时直接定案并写审计。
+    let rule = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "规则自动",
+            "options": [
+                {"id": "approve", "label": "通过"},
+                {"id": "rework", "label": "退回"}
+            ],
+            "resolver": {"kind": "rule", "auto": true, "default_option": "approve", "rationale": "规则通过"},
+            "source": "rule"
+        }),
+    );
+    assert_eq!(rule["decision"]["status"], json!("resolved"), "{rule}");
+    assert_eq!(rule["auto_resolved"], json!(true));
+    assert_eq!(rule["decision"]["resolution"]["source"], json!("rule"));
+    assert_eq!(rule["decision"]["resolution"]["rationale"], json!("规则通过"));
+    assert_eq!(rule["decision"]["answer"]["value"], json!("approve"));
+
+    // ai + auto=false：保持 pending，wb_decisions_suggest 返回调用方提供的建议。
+    let ai = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "AI 建议",
+            "options": [
+                {"id": "local", "label": "本地"},
+                {"id": "remote", "label": "远端"}
+            ],
+            "resolver": {"kind": "ai", "auto": false},
+            "ai_recommendation": {
+                "answer": {"value": "remote", "label": "远端"},
+                "rationale": "推荐远端",
+                "confidence": 0.8
+            },
+            "source": "ai"
+        }),
+    );
+    assert_eq!(ai["decision"]["status"], json!("pending"));
+    let ai_id = ai["decision"]["id"].as_str().expect("ai id");
+    let suggested = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_suggest",
+        json!({"project_id": "p1", "id": ai_id}),
+    );
+    assert_eq!(suggested["suggestion"]["answer"]["value"], json!("remote"));
+    assert_eq!(suggested["suggestion"]["source"], json!("ai"));
+    assert_eq!(suggested["suggestion"]["rationale"], json!("推荐远端"));
+    assert_eq!(suggested["suggestion"]["confidence"], json!(0.8));
+    assert_eq!(suggested["decision"]["status"], json!("pending"));
+
+    // ai + auto=true：直接采用 AI 建议定案并保留 rationale/confidence 审计。
+    let auto = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "AI 自动",
+            "options": [
+                {"id": "local", "label": "本地"},
+                {"id": "remote", "label": "远端"}
+            ],
+            "resolver": {"kind": "ai", "auto": true},
+            "ai_recommendation": {
+                "answer": {"value": "remote", "label": "远端"},
+                "rationale": "推荐远端",
+                "confidence": 0.8
+            },
+            "source": "ai"
+        }),
+    );
+    assert_eq!(auto["decision"]["status"], json!("resolved"), "{auto}");
+    assert_eq!(auto["decision"]["resolution"]["source"], json!("ai"));
+    assert_eq!(auto["decision"]["resolution"]["rationale"], json!("推荐远端"));
+    assert_eq!(auto["decision"]["resolution"]["confidence"], json!(0.8));
+    assert_eq!(auto["decision"]["answer"]["value"], json!("remote"));
+}
+
+#[test]
+fn artifacts_stale_propagation_graph_and_reconcile() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    for (kind, content) in [
+        ("requirement", json!("需求 v1")),
+        ("spec", json!("规格 v1")),
+        ("prototype", json!({"pages": [{"name": "home"}]})),
+        ("dev", json!("开发 v1")),
+    ] {
+        call_ok(
+            &wb,
+            &host,
+            "wb_artifact_put",
+            json!({
+                "project_id": "p1",
+                "kind": kind,
+                "content": content,
+            }),
+        );
+    }
+
+    // 已有一个同项目的 paused run（带完整 input 供对账过滤）。
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-old",
+        "flow": "webxui.workbench.pipeline",
+        "status": "paused"
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-old".to_string(),
+        json!({
+            "run_id": "run-old",
+            "input": {"project_id": "p1"}
+        }),
+    );
+
+    // 上游 requirement 内容变化 → 已存在的下游全部 stale。
+    let changed = call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "requirement", "content": "需求 v2"}),
+    );
+    let stale = changed["stale_artifacts"].as_array().expect("stale list");
+    for kind in ["spec", "prototype", "dev"] {
+        assert!(stale.iter().any(|row| row == kind), "{kind}: {changed}");
+        let got = call_ok(
+            &wb,
+            &host,
+            "wb_artifact_get",
+            json!({"project_id": "p1", "kind": kind}),
+        );
+        assert_eq!(got["artifact"]["stale"], json!(true), "{got}");
+        assert!(
+            got["artifact"]["stale_by"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("requirement")),
+            "{got}"
+        );
+    }
+
+    let graph = call_ok(
+        &wb,
+        &host,
+        "wb_artifacts_graph",
+        json!({"project_id": "p1", "kind": "requirement"}),
+    );
+    let down = graph["impact"]["downstream"].as_array().expect("downstream");
+    for kind in ["spec", "prototype", "dev"] {
+        assert!(down.iter().any(|row| row == kind), "{kind}: {graph}");
+        assert!(
+            graph["impact"]["stale_downstream"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(kind)),
+            "{kind}: {graph}"
+        );
+    }
+
+    // 对账：取消同项目旧 run，并从最早受影响阶段（requirement）起新 run。
+    let reconciled = call_ok(
+        &wb,
+        &host,
+        "wb_artifacts_reconcile",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(reconciled["reconciled"], json!(true), "{reconciled}");
+    assert_eq!(reconciled["start_stage"], json!("requirement"));
+    assert_eq!(reconciled["cancelled"].as_array().unwrap().len(), 1);
+    assert_eq!(reconciled["cancelled"][0]["id"], json!("run-old"));
+    assert_eq!(reconciled["started"]["id"], json!("run-new"));
+    assert_eq!(
+        host.cancels.lock().unwrap().last().unwrap()["id"],
+        json!("run-old")
+    );
+    let started = host.starts.lock().unwrap().last().cloned().expect("start");
+    assert_eq!(started["input"]["project_id"], json!("p1"));
+    assert_eq!(started["input"]["start_stage"], json!("requirement"));
+
+    // 重写 spec 清除自身 stale，但会把下游 prototype/dev 标 stale。
+    let spec = call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "spec", "content": "规格 v2"}),
+    );
+    assert_eq!(spec["artifact"]["stale"], json!(false));
+    let prototype = call_ok(
+        &wb,
+        &host,
+        "wb_artifact_get",
+        json!({"project_id": "p1", "kind": "prototype"}),
+    );
+    assert_eq!(prototype["artifact"]["stale"], json!(true));
+
+    // restart=false：只取消不重启。
+    let starts_before = host.starts.lock().unwrap().len();
+    let reconciled = call_ok(
+        &wb,
+        &host,
+        "wb_artifacts_reconcile",
+        json!({"project_id": "p1", "restart": false}),
+    );
+    assert_eq!(reconciled["started"], json!(null));
+    assert_eq!(host.starts.lock().unwrap().len(), starts_before);
+}
+
+#[test]
+fn agent_execution_watch_creates_and_applies_interaction_decision() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "interaction-1");
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id").to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "deploy",
+            "sourceMessageIndex": 1,
+            "ordinal": 1,
+            "title": "怎么部署",
+            "multiple": false,
+            "options": [
+                {"id": "local", "label": "本地"},
+                {"id": "remote", "label": "远端"}
+            ]
+        }),
+    );
+    let watch = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 10,
+            "max_rounds": 400
+        }),
+    );
+    let task_id = watch["task_id"].as_str().expect("task id").to_string();
+    let mut decision_id = String::new();
+    for _ in 0..300 {
+        let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+        if let Some(row) = listed["decisions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["source"] == json!("agent.question"))
+        {
+            decision_id = row["id"].as_str().expect("decision id").to_string();
+            assert_eq!(row["links"]["interaction_id"], json!("deploy"));
+            assert_eq!(row["options"].as_array().unwrap().len(), 2);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!decision_id.is_empty(), "interaction decision was not opened");
+
+    // 幂等：再次检查不重复建 Decision。
+    call_ok(
+        &wb,
+        &host,
+        "wb_agent_interaction_check",
+        json!({"project_id": "p1", "execution_id": execution_id, "apply": true}),
+    );
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    assert_eq!(
+        listed["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["source"] == json!("agent.question"))
+            .count(),
+        1
+    );
+
+    call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": decision_id, "answer": "remote", "source": "human"}),
+    );
+    let mut applied = false;
+    for _ in 0..300 {
+        if agent.calls().iter().any(|(capability, arguments)| {
+            capability == "chat"
+                && arguments["interaction_responses"][0]["interactionId"] == json!("deploy")
+                && arguments["interaction_responses"][0]["selected"] == json!(["remote"])
+        }) {
+            applied = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(applied, "watch did not write interaction_responses back to the agent");
+    let after = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_get",
+        json!({"project_id": "p1", "execution_id": execution_id}),
+    );
+    let audit = after["execution"]["interaction_audit"]
+        .as_array()
+        .expect("interaction audit");
+    assert!(audit.iter().any(|entry| {
+        entry["decision_id"] == json!(decision_id)
+            && entry["interaction_id"] == json!("deploy")
+            && entry["selected"] == json!(["remote"])
+            && entry["applied"] == json!(true)
+    }));
+    let again = call_ok(
+        &wb,
+        &host,
+        "wb_agent_apply_decision",
+        json!({"project_id": "p1", "decision_id": decision_id}),
+    );
+    assert_eq!(again["already_applied"], json!(true));
+    let mut task = Value::Null;
+    for _ in 0..200 {
+        let got = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        task = got["task"].clone();
+        if task["state"] == json!("completed") || task["state"] == json!("failed") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+    assert_eq!(task["result"]["stopped"], json!("idle"), "{task}");
 }

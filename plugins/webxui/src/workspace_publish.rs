@@ -625,6 +625,7 @@ pub struct BuiltComponent {
     pub version: String,
     pub platform: String,
     pub spk: PathBuf,
+    pub sha256: String,
 }
 
 /// 把已构建的组件产物接进计划 requirements → `publish_app` 的 packages/fields。
@@ -998,6 +999,7 @@ mod tests {
             version: "0.1.0".into(),
             platform: PLATFORM.into(),
             spk: spk.clone(),
+            sha256: publish::sha256_hex(b"fake-spk-bytes"),
         }];
         let (packages, fields) = closure_packages(&assembly, &built).expect("packages");
         assert_eq!(packages.len(), 1);

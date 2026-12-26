@@ -24,6 +24,22 @@ pub trait FlowHost {
     fn submit_run(&self, _arguments: Value) -> Result<Value, String> {
         Err("当前 flow 宿主不支持 submit（测试/未接线）".to_string())
     }
+    /// 列出本插件自有 flow 的 run（对账/过期重算用；走 `svcd.flow_runs_list`）。
+    fn list_runs(&self, _arguments: Value) -> Result<Value, String> {
+        Err("当前 flow 宿主不支持 list_runs（测试/未接线）".to_string())
+    }
+    /// 读取一条 run 的完整投影（对账时按 input.project_id 过滤；走 `svcd.flow_run`）。
+    fn get_run(&self, _arguments: Value) -> Result<Value, String> {
+        Err("当前 flow 宿主不支持 get_run（测试/未接线）".to_string())
+    }
+    /// 取消一条 run（退回/过期重算/暂不发布；走 `svcd.flow_cancel`）。
+    fn cancel_run(&self, _arguments: Value) -> Result<Value, String> {
+        Err("当前 flow 宿主不支持 cancel_run（测试/未接线）".to_string())
+    }
+    /// 从指定阶段起一条新根 run（退回/过期重算；走 `svcd.flow_runs_start`）。
+    fn start_run(&self, _arguments: Value) -> Result<Value, String> {
+        Err("当前 flow 宿主不支持 start_run（测试/未接线）".to_string())
+    }
 }
 
 fn id_of(entry: &Value) -> Result<String, String> {

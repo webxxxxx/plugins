@@ -49,9 +49,12 @@ pub fn call(
         "wb_artifact_put" => artifacts::artifact_put(paths, arguments),
         "wb_artifact_get" => artifacts::artifact_get(paths, arguments),
         "wb_artifact_list" => artifacts::artifact_list(paths, arguments),
-        "wb_decisions_open" => decisions::open(paths, arguments),
+        "wb_artifacts_graph" => artifacts::graph(paths, arguments),
+        "wb_artifacts_reconcile" => artifacts::reconcile(host, paths, arguments),
+        "wb_decisions_open" => open_decision(host, paths, arguments),
         "wb_decisions_list" => decisions::list(paths, arguments),
         "wb_decisions_get" => decisions::get(paths, arguments),
+        "wb_decisions_suggest" => decisions::suggest(paths, arguments),
         "wb_decisions_resolve" => resolve_decision(host, paths, arguments),
         "wb_decisions_reopen" => decisions::reopen(paths, arguments),
         "wb_decisions_cancel" => decisions::cancel(paths, arguments),
@@ -70,6 +73,7 @@ pub fn call(
         "wb_agent_approval_check" => agent::approval_check(workbench, arguments),
         "wb_agent_approve" => agent::approve(workbench, arguments),
         "wb_agent_apply_decision" => agent::apply_decision(workbench, arguments),
+        "wb_agent_interaction_check" => agent::interaction_check(workbench, arguments),
         "wb_agent_execution_watch" => agent::execution_watch(workbench, arguments),
         "wb_bind_workspace" => editor::bind(paths, arguments),
         "wb_editor_draft_open" => editor::draft_open(paths, arguments),
@@ -89,6 +93,23 @@ pub fn call(
     }
 }
 
+/// `wb_decisions_open` 的包装：auto resolver 直接定案后，若该 Decision 来自
+/// flow.on_pause，也立即把答案对齐给 flow（避免自动门需要第二次人工触发）。
+fn open_decision(
+    host: &dyn FlowHost,
+    paths: &crate::components::Paths,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let mut opened = decisions::open(paths, arguments)?;
+    let decision = opened["decision"].clone();
+    if decision.get("status").and_then(Value::as_str) == Some("resolved") {
+        if let Some(flow_submit) = sync_flow_decision(host, &decision) {
+            opened["flow_submit"] = flow_submit;
+        }
+    }
+    Ok(opened)
+}
+
 /// 解决 Decision；若它来自 flow.on_pause（links 带 run_id/wait_id），把答案对齐提交给
 /// flow 人工节点。对齐失败不回滚 Decision，只在结果里带 flow_submit 错误。
 fn resolve_decision(
@@ -101,39 +122,115 @@ fn resolve_decision(
     if decision.get("status").and_then(Value::as_str) != Some("resolved") {
         return Ok(resolved);
     }
+    if let Some(flow_submit) = sync_flow_decision(host, &decision) {
+        resolved["flow_submit"] = flow_submit;
+    }
+    Ok(resolved)
+}
+
+fn gate_stage(links: &Value) -> &str {
+    match links.get("stage").and_then(Value::as_str) {
+        Some("prototype") => "prototype",
+        Some("development") => "development",
+        Some("release") => "release",
+        _ => "requirement",
+    }
+}
+
+/// 把已解决 Decision 的答案同步给 flow：肯定答案提交 `{ok:true, answer, feedback}`；
+/// 否定答案不再提交 `ok:false`（会被 human 节点忽略而继续推进），而是取消旧 run，
+/// 对 G1/G2 的退回从所属阶段起一条新根 run，对 G4 的暂不发布只取消不重启。
+fn sync_flow_decision(host: &dyn FlowHost, decision: &Value) -> Option<Value> {
     let links = decision.get("links").cloned().unwrap_or(json!({}));
-    let run_id = links.get("run_id").and_then(Value::as_str);
-    let wait_id = links.get("wait_id").and_then(Value::as_str);
-    let (Some(run_id), Some(wait_id)) = (run_id, wait_id) else {
-        return Ok(resolved);
-    };
-    let value = decision
-        .get("answer")
-        .and_then(|answer| answer.get("value"))
+    let run_id = links.get("run_id").and_then(Value::as_str)?;
+    let wait_id = links.get("wait_id").and_then(Value::as_str)?;
+    let answer = decision.get("answer").cloned().unwrap_or(json!({}));
+    let value = answer
+        .get("value")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let feedback = answer
+        .get("free_text")
         .and_then(Value::as_str)
         .unwrap_or("");
     let ok = matches!(value, "approve" | "publish" | "confirm" | "ok" | "yes");
-    match host.submit_run(json!({
-        "id": run_id,
-        "wait_id": wait_id,
-        "values": { "ok": ok },
-    })) {
-        Ok(submitted) => {
-            resolved["flow_submit"] = json!({
+    if ok {
+        return Some(match host.submit_run(json!({
+            "id": run_id,
+            "wait_id": wait_id,
+            "values": { "ok": true, "answer": value, "feedback": feedback },
+        })) {
+            Ok(submitted) => json!({
                 "attempted": true,
                 "ok": true,
+                "action": "submit",
                 "result": submitted,
-            });
-        }
-        Err(error) => {
-            resolved["flow_submit"] = json!({
+            }),
+            Err(error) => json!({
                 "attempted": true,
                 "ok": false,
+                "action": "submit",
                 "error": error,
-            });
-        }
+            }),
+        });
     }
-    Ok(resolved)
+    let stage = gate_stage(&links);
+    let gate = links.get("gate").and_then(Value::as_str).unwrap_or("");
+    let cancel_only = gate == "G4" || stage == "release" || value == "cancel";
+    let cancelled = host.cancel_run(json!({
+        "id": run_id,
+        "reason": format!("gate decision {gate}/{value}: rework or cancel"),
+    }));
+    let cancelled = match cancelled {
+        Ok(result) => result,
+        Err(error) => {
+            return Some(json!({
+                "attempted": true,
+                "ok": false,
+                "action": "cancel",
+                "error": error,
+            }));
+        }
+    };
+    if cancel_only {
+        return Some(json!({
+            "attempted": true,
+            "ok": true,
+            "action": "cancel",
+            "cancelled": cancelled,
+        }));
+    }
+    let mut input = json!({
+        "project_id": decision.get("project_id").cloned().unwrap_or(Value::Null),
+        "start_stage": stage,
+        "reason": "gate_rework",
+        "from_run": run_id,
+        "answer": value,
+    });
+    if !feedback.trim().is_empty() {
+        input["feedback"] = json!(format!("上次门退回意见：{}", feedback.trim()));
+    }
+    match host.start_run(json!({
+        "flow": "webxui.workbench.pipeline",
+        "input": input,
+    })) {
+        Ok(started) => Some(json!({
+            "attempted": true,
+            "ok": true,
+            "action": "restart",
+            "start_stage": stage,
+            "cancelled": cancelled,
+            "started": started,
+        })),
+        Err(error) => Some(json!({
+            "attempted": true,
+            "ok": false,
+            "action": "restart",
+            "start_stage": stage,
+            "cancelled": cancelled,
+            "error": error,
+        })),
+    }
 }
 
 pub const CAPABILITIES: &[&str] = &[
@@ -146,9 +243,12 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_artifact_put",
     "wb_artifact_get",
     "wb_artifact_list",
+    "wb_artifacts_graph",
+    "wb_artifacts_reconcile",
     "wb_decisions_open",
     "wb_decisions_list",
     "wb_decisions_get",
+    "wb_decisions_suggest",
     "wb_decisions_resolve",
     "wb_decisions_reopen",
     "wb_decisions_cancel",
@@ -167,6 +267,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_agent_approval_check",
     "wb_agent_approve",
     "wb_agent_apply_decision",
+    "wb_agent_interaction_check",
     "wb_agent_execution_watch",
     "wb_bind_workspace",
     "wb_editor_draft_open",

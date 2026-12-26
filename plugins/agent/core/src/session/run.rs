@@ -1,9 +1,5 @@
 use super::*;
 
-/// 单个用户回合最多允许的模型步数（防止模型因工具结果/审批反复重试进入长循环）。
-/// 超限以协议错误结束回合（终态 failed，callbacks 仍按失败路径通知）。
-const MAX_MODEL_STEPS_PER_TURN: usize = 64;
-
 impl SessionInner {
     pub(super) async fn run_turn(
         self: Arc<Self>,
@@ -13,6 +9,7 @@ impl SessionInner {
         cancel: CancelToken,
         tx: mpsc::Sender<AgentEvent>,
         persist_user: bool,
+        max_model_steps: Option<usize>,
     ) {
         if tx.send(AgentEvent::TurnStarted { turn_id }).await.is_err() {
             return;
@@ -48,13 +45,15 @@ impl SessionInner {
 
         'turn: loop {
             model_steps += 1;
-            if model_steps > MAX_MODEL_STEPS_PER_TURN {
-                let error = CoreError::Model(ModelError::Protocol(format!(
-                    "turn exceeded max model steps ({MAX_MODEL_STEPS_PER_TURN}); aborted to stop a retry loop"
-                )));
-                self.persist_turn_error(turn_id, &error).await;
-                let _ = tx.send(AgentEvent::Error { turn_id, error }).await;
-                return;
+            if let Some(limit) = max_model_steps {
+                if model_steps > limit {
+                    let error = CoreError::Model(ModelError::Protocol(format!(
+                        "turn exceeded max model steps ({limit}); aborted to stop a retry loop"
+                    )));
+                    self.persist_turn_error(turn_id, &error).await;
+                    let _ = tx.send(AgentEvent::Error { turn_id, error }).await;
+                    return;
+                }
             }
             if let Err(error) = self.deliver_steering(turn_id, &tx).await {
                 send_store_error(&tx, turn_id, error).await;

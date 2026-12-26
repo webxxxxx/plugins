@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-26；真实宿主 complex 流水线已跑通需求/原型/开发阶段，dogfood-10 全链路 22 节点 succeeded；发布执行与真实模型稳定性限制见正文）。
+Accepted（2026-12-26；真实宿主 complex 流水线已跑通需求/原型/开发阶段，dogfood-10 全链路 22 节点 succeeded；发布执行与真实模型稳定性限制见正文。后续 code-review 修复见 ADR-0025：gate 否定分支、提问 Decision、自动 resolver、stale 对账、受限安装与按 chat 的步数上限）。
 
 ## Context
 
@@ -60,8 +60,9 @@ Accepted（2026-12-26；真实宿主 complex 流水线已跑通需求/原型/开
 
 - `FlowHost` 增加 `submit_run`（PeerFlowHost 经宿主 `svcd.flow_run_submit`；测试 FakeHost 记录提交）。
 - `wb_decisions_resolve` 在 Decision 解决后检查 `links.run_id` + `links.wait_id`（flow.on_pause 生成的
-  Decision 都带）：把答案映射成人工节点表单 `{ok: true|false}`（approve/publish/confirm/ok/yes 为 true，
-  其余为 false）提交给 flow；提交失败不回滚 Decision，只在结果里附 `flow_submit` 错误。
+  Decision 都带）：肯定答案提交 `{ok:true, answer, feedback}`；否定答案取消旧 run，G1/G2 从
+  `start_stage` 起新根 run，G4 只取消（见 ADR-0025，取代原先只提交 `{ok: true|false}` 的映射）；
+  提交失败不回滚 Decision，只在结果里附 `flow_submit` 错误。
   普通 Decision（无 run_id/wait_id）不触发 flow 提交。
 - 测试 `flow_on_pause_decision_resolve_submits_gate_answer_to_flow`（workbench 20 项通过）。
 - 真实宿主 dogfood-4：G1 Decision 经 `wb_decisions_resolve` 解决后返回
@@ -86,12 +87,12 @@ Accepted（2026-12-26；真实宿主 complex 流水线已跑通需求/原型/开
 
 ## 追加：agent 回合模型步数预算
 
-- agent-core `session/run.rs` 增加 `MAX_MODEL_STEPS_PER_TURN = 64`：单用户回合累计模型步数超过
-  上限时以 `CoreError::Model(Protocol("turn exceeded max model steps..."))` 结束回合（failed 终态，
-  callbacks 按失败路径通知），防止模型因工具结果/审批反复重试进入长循环（dogfood-5 曾单 turn
-  3.2M tokens、189 Decisions）。
-- agent 全量 166 测试通过；core 27 测试通过；agent 插件重新构建/替换部署（0.41.127）。
-- 当前上限是编译期常量，后续可提升为 agent config/manifest 可配（如 max_turn_steps）并按会话覆盖。
+- 历史实现曾在 agent-core `session/run.rs` 写死 `MAX_MODEL_STEPS_PER_TURN = 64`（见后续修复）：
+  单用户回合累计模型步数超过上限时以 `CoreError::Model(Protocol("turn exceeded max model steps..."))`
+  结束回合（failed 终态，callbacks 按失败路径通知），防止模型因工具结果/审批反复重试进入长循环
+  （dogfood-5 曾单 turn 3.2M tokens、189 Decisions）。
+- 审查发现该全局上限改变了普通 UI 会话、超出票面范围；ADR-0025 已改为 `agent.chat` 可选
+  `max_model_steps`，workbench flow 显式传 64，普通会话缺省不限（agent 167 测试通过）。
 
 ## 追加：阶段门禁检查 wb_stage_check
 

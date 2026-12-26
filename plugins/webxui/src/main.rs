@@ -125,9 +125,12 @@ const CAPABILITIES: &[&str] = &[
     "wb_artifact_put",
     "wb_artifact_get",
     "wb_artifact_list",
+    "wb_artifacts_graph",
+    "wb_artifacts_reconcile",
     "wb_decisions_open",
     "wb_decisions_list",
     "wb_decisions_get",
+    "wb_decisions_suggest",
     "wb_decisions_resolve",
     "wb_decisions_reopen",
     "wb_decisions_cancel",
@@ -146,6 +149,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_agent_approval_check",
     "wb_agent_approve",
     "wb_agent_apply_decision",
+    "wb_agent_interaction_check",
     "wb_agent_execution_watch",
     "wb_bind_workspace",
     "wb_editor_draft_open",
@@ -1558,6 +1562,10 @@ impl Webui {
                     .get("spk")
                     .and_then(Value::as_str)
                     .ok_or_else(|| format!("template build 没有返回组件 {} 的 spk 路径", component.id))?;
+                let spk_path = PathBuf::from(spk);
+                let spk_bytes = std::fs::read(&spk_path).map_err(|error| {
+                    format!("读取组件产物 {} 失败：{error}", spk_path.display())
+                })?;
                 built.push(workspace_publish::BuiltComponent {
                     id: package
                         .get("id")
@@ -1574,7 +1582,8 @@ impl Webui {
                         .and_then(Value::as_str)
                         .unwrap_or(&platform)
                         .to_string(),
-                    spk: PathBuf::from(spk),
+                    sha256: publish::sha256_hex(&spk_bytes),
+                    spk: spk_path,
                 });
             }
             let (packages, fields) = workspace_publish::closure_packages(&assembly, &built)?;
@@ -1627,11 +1636,19 @@ impl Webui {
             .get("version")
             .and_then(Value::as_str)
             .ok_or_else(|| "发布结果缺少 version".to_string())?;
+        let previous_release = workspace_publish::previous_release(&root, version)?
+            .and_then(|release| release.get("version").cloned())
+            .unwrap_or(Value::Null);
+        let git_head = git_head(&root);
+        let released_at = workspace_publish::now_ms();
         let metadata = json!({
             "appId": value.get("appId"),
             "version": version,
-            "sourceRevision": git_head(&root),
-            "publishedAtMs": workspace_publish::now_ms(),
+            "previous_release": previous_release,
+            "releasedAt": released_at,
+            "gitHead": git_head,
+            "sourceRevision": git_head,
+            "publishedAtMs": released_at,
             "mode": mode,
             "platform": platform,
             "target": value.get("target"),
@@ -1640,6 +1657,7 @@ impl Webui {
                 "version": component.version,
                 "platform": component.platform,
                 "spk": component.spk.to_string_lossy(),
+                "sha256": component.sha256,
             })).collect::<Vec<_>>(),
             "flows": assembly.planned.get("flows").cloned().unwrap_or(json!([])),
             "result": value.get("result"),
@@ -3108,6 +3126,38 @@ impl workbench::FlowHost for PeerFlowHost<'_> {
             .peer
             .call("svcd", "flow_run_submit", arguments)
             .map_err(|error| format!("提交 flow 人工答案失败：{error}"))?;
+        peer_json(raw)
+    }
+
+    fn list_runs(&self, arguments: Value) -> Result<Value, String> {
+        let raw = self
+            .peer
+            .call("svcd", "flow_runs_list", arguments)
+            .map_err(|error| format!("列出 flow run 失败：{error}"))?;
+        peer_json(raw)
+    }
+
+    fn get_run(&self, arguments: Value) -> Result<Value, String> {
+        let raw = self
+            .peer
+            .call("svcd", "flow_run", arguments)
+            .map_err(|error| format!("读取 flow run 失败：{error}"))?;
+        peer_json(raw)
+    }
+
+    fn cancel_run(&self, arguments: Value) -> Result<Value, String> {
+        let raw = self
+            .peer
+            .call("svcd", "flow_cancel", arguments)
+            .map_err(|error| format!("取消 flow run 失败：{error}"))?;
+        peer_json(raw)
+    }
+
+    fn start_run(&self, arguments: Value) -> Result<Value, String> {
+        let raw = self
+            .peer
+            .call("svcd", "flow_runs_start", arguments)
+            .map_err(|error| format!("启动 flow run 失败：{error}"))?;
         peer_json(raw)
     }
 }

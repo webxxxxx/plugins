@@ -11,6 +11,11 @@ import {
   projectCreateArgs,
   ticketRows,
 } from "../package/payload/web/workbench-model.mjs";
+import {
+  WORKBENCH_ROUTES,
+  buildWorkbenchPath,
+  matchWorkbenchPath,
+} from "../package/payload/web/workbench-routes.mjs";
 
 let passed = 0;
 function test(name, fn) {
@@ -89,6 +94,35 @@ test("progress/gates/tickets projections and errors", () => {
   assert.equal(rows[1].ready, false);
   assert.equal(errorMessage(new Error("stale_revision: 期望基于 r1")), "stale_revision: 期望基于 r1");
   assert.equal(errorMessage(null), "未知错误");
+});
+
+test("route table builds and matches project path", () => {
+  assert.equal(WORKBENCH_ROUTES.project.name, "project");
+  assert.equal(buildWorkbenchPath("project", { id: "proj-1" }), "#project=proj-1");
+  assert.deepEqual(matchWorkbenchPath("#project=proj-1"), {
+    name: "project",
+    params: { id: "proj-1" },
+  });
+});
+
+test("route round-trips encoded ids", () => {
+  const id = "项目 a/b?c&d=1#x%";
+  const path = buildWorkbenchPath("project", { id });
+  assert.equal(path, `#project=${encodeURIComponent(id)}`);
+  assert.deepEqual(matchWorkbenchPath(path), { name: "project", params: { id } });
+});
+
+test("missing, empty and unknown hashes do not match", () => {
+  for (const hash of ["", "#", "#unknown=1", "#project=", "#foo=bar", "#project=%E0%A4%A", null, undefined]) {
+    assert.equal(matchWorkbenchPath(hash), null, `hash ${String(hash)}`);
+  }
+});
+
+test("route build clears params and rejects unknown routes", () => {
+  assert.equal(buildWorkbenchPath("project", {}), "");
+  assert.equal(buildWorkbenchPath("project", { id: "" }), "");
+  assert.equal(buildWorkbenchPath("project"), "");
+  assert.throws(() => buildWorkbenchPath("missing", { id: "x" }), /未知工作台路由/);
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

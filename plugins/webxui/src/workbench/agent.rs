@@ -211,6 +211,7 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         "idempotency_key": idempotency_key,
         "revision": current_revision(&project.workspace),
         "approval_audit": [],
+        "interaction_audit": [],
         "remembered": [],
         "created_at_ms": now,
         "updated_at_ms": now,
@@ -412,6 +413,178 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
     }))
 }
 
+/// 把 agent 的待答 question 交互映射成 Decision（幂等）：同一 session +
+/// 来源消息索引 + 题号只建一条；解决后的回写由 watch/apply_decision 走
+/// `chat.interaction_responses`。
+pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let mut record = load_for_args(paths, arguments)?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let apply = object.get("apply").and_then(Value::as_bool).unwrap_or(true);
+    let session_id = record
+        .get("session_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "执行记录缺少 session_id".to_string())?
+        .to_string();
+    let pending = workbench
+        .agent
+        .call("pending_interactions", json!({ "session_id": session_id }))?;
+    let interactions = pending
+        .get("pending_interactions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let stage = record.get("stage").cloned().unwrap_or(Value::Null);
+    let ticket_id = record.get("ticket_id").cloned().unwrap_or(Value::Null);
+    let mut results = Vec::new();
+    for interaction in interactions {
+        let kind = interaction
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("question")
+            .to_string();
+        let interaction_id = interaction
+            .get("interactionId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let source_index = interaction
+            .get("sourceMessageIndex")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if interaction_id.is_empty() {
+            continue;
+        }
+        let existing = find_interaction_decision(
+            paths,
+            &project,
+            &session_id,
+            &kind,
+            &interaction_id,
+            source_index,
+        )?;
+        let (decision_id, action) = match existing {
+            Some((id, status)) => {
+                let action = if status == "pending" {
+                    "decision_pending"
+                } else {
+                    "decision_resolved"
+                };
+                (id, action)
+            }
+            None if apply => {
+                let question = interaction
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or("agent 提问")
+                    .to_string();
+                let options = interaction
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let opened = decisions::open(
+                    paths,
+                    &json!({
+                        "project_id": project.id,
+                        "question": question,
+                        "options": options,
+                        "allow_free_text": false,
+                        "resolver": {"kind": "human", "auto": false},
+                        "source": "agent.question",
+                        "session_id": session_id,
+                        "stage": stage.clone(),
+                        "ticket_id": ticket_id.clone(),
+                        "node": format!("interaction:{kind}:{interaction_id}"),
+                        "interaction_kind": kind,
+                        "interaction_id": interaction_id,
+                        "source_message_index": source_index,
+                        "multiple": interaction.get("multiple").cloned().unwrap_or(Value::Null),
+                    }),
+                )?;
+                let id = opened["decision"]["id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                (
+                    id,
+                    if opened["decision"]["status"].as_str() == Some("resolved") {
+                        "decision_resolved"
+                    } else {
+                        "decision_opened"
+                    },
+                )
+            }
+            None => (String::new(), "decision_needed"),
+        };
+        results.push(json!({
+            "kind": kind,
+            "interaction_id": interaction_id,
+            "source_message_index": source_index,
+            "decision_id": decision_id,
+            "action": action,
+        }));
+    }
+    record["updated_at_ms"] = json!(now_ms());
+    let execution_id = record["id"].as_str().unwrap_or("").to_string();
+    save_execution(paths, &execution_id, &record)?;
+    emit_event(
+        "agent.interaction.checked",
+        &project.id,
+        json!({
+            "execution_id": execution_id,
+            "session_id": session_id,
+            "results": results,
+        }),
+    );
+    Ok(json!({
+        "execution_id": execution_id,
+        "execution": record,
+        "results": results,
+    }))
+}
+
+fn find_interaction_decision(
+    paths: &Paths,
+    project: &Project,
+    session_id: &str,
+    kind: &str,
+    interaction_id: &str,
+    source_index: u64,
+) -> Result<Option<(String, String)>, String> {
+    let listed = decisions::list(paths, &json!({ "project_id": project.id }))?;
+    let found = listed["decisions"].as_array().and_then(|decisions| {
+        decisions.iter().find_map(|decision| {
+            let links = decision.get("links")?;
+            let matches = decision.get("source").and_then(Value::as_str) == Some("agent.question")
+                && links.get("session_id").and_then(Value::as_str) == Some(session_id)
+                && links.get("interaction_id").and_then(Value::as_str) == Some(interaction_id)
+                && links.get("source_message_index").and_then(Value::as_u64) == Some(source_index)
+                && links
+                    .get("interaction_kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("question")
+                    == kind;
+            matches.then(|| {
+                (
+                    decision.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
+                    decision
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                )
+            })
+        })
+    });
+    Ok(found)
+}
+
 fn push_audit(record: &mut Value, entry: Value) {
     if let Some(audit) = record.get_mut("approval_audit").and_then(Value::as_array_mut) {
         audit.push(entry);
@@ -525,6 +698,107 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
     if decision.get("status").and_then(Value::as_str) != Some("resolved") {
         return Err(format!("Decision {decision_id} 尚未解决，不能回写 agent"));
     }
+    let links = decision.get("links").cloned().unwrap_or(json!({}));
+    let session_id = links
+        .get("session_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("Decision {decision_id} 没有关联 session_id"))?
+        .to_string();
+    let mut record = find_by_session(paths, &session_id)?
+        .ok_or_else(|| format!("没有 session_id {session_id} 对应的执行记录"))?;
+    if decision.get("source").and_then(Value::as_str) == Some("agent.question") {
+        let already_applied = record
+            .get("interaction_audit")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| {
+                rows.iter().any(|row| {
+                    row.get("decision_id").and_then(Value::as_str) == Some(decision_id)
+                        && row.get("applied").and_then(Value::as_bool) == Some(true)
+                })
+            });
+        if already_applied {
+            let id = record["id"].as_str().unwrap_or("").to_string();
+            return Ok(json!({
+                "execution_id": id,
+                "execution": record,
+                "already_applied": true,
+            }));
+        }
+        let kind = links
+            .get("interaction_kind")
+            .and_then(Value::as_str)
+            .unwrap_or("question")
+            .to_string();
+        let interaction_id = links
+            .get("interaction_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| format!("Decision {decision_id} 没有关联 interaction_id"))?
+            .to_string();
+        let source_index = links
+            .get("source_message_index")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let answer = decision.get("answer").cloned().unwrap_or(json!({}));
+        let selected: Vec<String> = if let Some(values) =
+            answer.get("values").and_then(Value::as_array)
+        {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        } else {
+            answer
+                .get("value")
+                .and_then(Value::as_str)
+                .map(|value| vec![value.to_string()])
+                .unwrap_or_default()
+        };
+        if selected.is_empty() {
+            return Err(format!("Decision {decision_id} 没有可回写的交互选择"));
+        }
+        let reply = workbench.agent.call(
+            "chat",
+            json!({
+                "session_id": session_id,
+                "prompt": "",
+                "interaction_responses": [{
+                    "kind": kind,
+                    "interactionId": interaction_id,
+                    "sourceMessageIndex": source_index,
+                    "selected": selected,
+                }],
+            }),
+        )?;
+        let current = current_revision(&project.workspace);
+        if let Some(audit) = record
+            .get_mut("interaction_audit")
+            .and_then(Value::as_array_mut)
+        {
+            audit.push(json!({
+                "decision_id": decision_id,
+                "session_id": session_id,
+                "kind": kind,
+                "interaction_id": interaction_id,
+                "source_message_index": source_index,
+                "selected": selected,
+                "applied": true,
+                "source": "decision",
+                "revision": current,
+                "at_ms": now_ms(),
+            }));
+        }
+        record["updated_at_ms"] = json!(now_ms());
+        let id = record["id"].as_str().unwrap_or("").to_string();
+        save_execution(paths, &id, &record)?;
+        return Ok(json!({
+            "execution_id": id,
+            "execution": record,
+            "agent": reply,
+        }));
+    }
     let value = decision
         .get("answer")
         .and_then(|answer| answer.get("value"))
@@ -533,21 +807,12 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
     if !matches!(value, "approve" | "deny") {
         return Err(format!("Decision {decision_id} 的答案不是 approve/deny：{value}"));
     }
-    let links = decision.get("links").cloned().unwrap_or(json!({}));
-    let session_id = links
-        .get("session_id")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| format!("Decision {decision_id} 没有关联 session_id"))?
-        .to_string();
     let tool_call_id = links
         .get("tool_call_id")
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| format!("Decision {decision_id} 没有关联 tool_call_id"))?
         .to_string();
-    let mut record = find_by_session(paths, &session_id)?
-        .ok_or_else(|| format!("没有 session_id {session_id} 对应的执行记录"))?;
     let reply = workbench.agent.call(
         "approve",
         json!({
@@ -624,14 +889,25 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                         "apply": true
                     }),
                 )?;
-                // Decision 被人工解决后自动回写 agent（否则代理会一直等审批）。
+                interaction_check(
+                    &wb,
+                    &json!({
+                        "project_id": project_for_task,
+                        "execution_id": execution_for_task,
+                        "apply": true
+                    }),
+                )?;
+                // Decision 被人工解决后自动回写 agent（审批走 approve，提问走
+                // chat.interaction_responses；否则代理会一直等审批/等回答）。
                 if let Ok(listed) = super::decisions::list(
                     wb.paths(),
                     &json!({ "project_id": project_for_task }),
                 ) {
                     for decision in listed["decisions"].as_array().into_iter().flatten() {
-                        if decision.get("source").and_then(Value::as_str) != Some("agent.approval")
-                            || decision.get("status").and_then(Value::as_str) != Some("resolved")
+                        if !matches!(
+                            decision.get("source").and_then(Value::as_str),
+                            Some("agent.approval" | "agent.question")
+                        ) || decision.get("status").and_then(Value::as_str) != Some("resolved")
                         {
                             continue;
                         }
@@ -664,7 +940,11 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                 let pending = status["pending_approvals"]
                     .as_array()
                     .map(|rows| !rows.is_empty())
-                    .unwrap_or(false);
+                    .unwrap_or(false)
+                    || status["pending_interactions"]
+                        .as_array()
+                        .map(|rows| !rows.is_empty())
+                        .unwrap_or(false);
                 if !running && !pending {
                     return Ok(json!({
                         "execution_id": execution_for_task,

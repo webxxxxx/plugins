@@ -430,10 +430,9 @@ pub fn submit(paths: &Paths, host: &dyn FlowHost, arguments: &Value) -> Result<V
             draft
                 .as_ref()
                 .and_then(|draft| draft.get("base_revision").and_then(Value::as_str).map(str::to_string))
-        });
-    if let Some(base) = base.as_deref() {
-        check_base(&project.workspace, Some(base))?;
-    }
+        })
+        .ok_or_else(|| "wb_editor_submit 需要 base_revision（或带 base_revision 的草稿）".to_string())?;
+    check_base(&project.workspace, Some(&base))?;
     let content = match object.get("content").filter(|value| value.is_object()) {
         Some(content) => content.clone(),
         None => draft
