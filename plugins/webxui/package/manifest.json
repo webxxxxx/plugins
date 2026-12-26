@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.116",
+  "version": "0.3.117",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -1771,6 +1771,9 @@
           },
           "slug": {
             "type": "string"
+          },
+          "headless": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -3543,6 +3546,9 @@
           },
           "title": {
             "type": "string"
+          },
+          "headless": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -3573,6 +3579,23 @@
       "name": "wb_project_export",
       "effect": "read",
       "desc": "导出复杂项目当前 webxui/current.json 为 .wxui 内容",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_requirement_route",
+      "effect": "read",
+      "desc": "G1 后路由：有页面项目去原型，无页面（headless）项目直接去规格复核",
       "inputSchema": {
         "type": "object",
         "properties": {

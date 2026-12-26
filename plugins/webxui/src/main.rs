@@ -131,6 +131,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_requirements_update",
     "wb_requirements_delete",
     "wb_requirements_implement",
+    "wb_requirement_route",
     "wb_requirements_deck_detail",
     "wb_requirements_attach",
     "wb_work_item_attach",

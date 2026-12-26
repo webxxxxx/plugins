@@ -1993,6 +1993,12 @@ async function newProject() {
       },
       { name: "name", label: "项目名称", value: "", placeholder: "例如 官网首页" },
       {
+        name: "headless",
+        label: "无页面应用（headless，复杂项目跳过原型/G2，发布允许空页面）",
+        type: "checkbox",
+        value: false,
+      },
+      {
         name: "workspace",
         label: "工作区绝对路径（仅复杂项目需要）",
         value: "",
@@ -2020,6 +2026,7 @@ async function newProject() {
         workspace,
         title: values.name,
         kind: "complex",
+        headless: values.headless === true,
       });
       await loadFiles();
       await selectComplex(created.project.id, "requirement");
@@ -2396,12 +2403,25 @@ async function renameComplexProject(project) {
     submit: "保存",
     fields: [
       { name: "title", label: "项目名称", value: project.title || "", placeholder: "项目名称" },
+      {
+        name: "headless",
+        label: "无页面应用（headless，跳过原型/G2，发布允许空页面）",
+        type: "checkbox",
+        value: project.headless === true,
+      },
     ],
   });
-  if (values === null || values.title.trim() === "" || values.title.trim() === project.title) return;
+  if (values === null || values.title.trim() === "") return;
+  const nextTitle = values.title.trim();
+  const nextHeadless = values.headless === true;
+  if (nextTitle === project.title && nextHeadless === (project.headless === true)) return;
   setBusy(true);
   try {
-    await invoke("wb_project_rename", { project_id: project.id, title: values.title.trim() });
+    await invoke("wb_project_rename", {
+      project_id: project.id,
+      title: nextTitle,
+      headless: nextHeadless,
+    });
     await refresh();
     toast("项目已重命名", "success");
   } catch (error) {

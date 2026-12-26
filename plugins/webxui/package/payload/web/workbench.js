@@ -475,7 +475,9 @@ async function loadSelected() {
     return;
   }
   $("wb-project-title").textContent = project.title || project.id;
-  $("wb-project-meta").textContent = `${project.id} · ${project.kind} · ${project.workspace}`;
+  $("wb-project-meta").textContent = `${project.id} · ${project.kind}${
+    project.headless ? " · 无页面（跳过原型/G2）" : ""
+  } · ${project.workspace}`;
   $("wb-upgrade").hidden = project.kind !== "simple";
   $("wb-open-editor").href = "index.html";
   const complex = project.kind === "complex";
@@ -548,20 +550,34 @@ async function loadSelected() {
   renderRequirementUi();
   const prototypeContent = prototype?.artifact?.content;
   const prototypePages = Array.isArray(prototypeContent?.pages) ? prototypeContent.pages : [];
-  $("wb-prototype-meta").textContent = prototype
-    ? `原型工件 ${prototypePages.length} 页 · 修订 ${prototype.revision}`
-    : "还没有原型工件";
-  state.prototypePages = prototypePageList?.pages || [];
-  state.prototypeEditingName = null;
-  $("wb-prototype-page-new").disabled = false;
-  hidePrototypePageEditor();
-  renderPrototypePageList();
-  $("wb-prototype-editor").value = prototypeContent
-    ? JSON.stringify(prototypeContent, null, 2)
-    : "";
-  $("wb-prototype-editor").disabled = !prototype;
-  $("wb-submit-prototype").disabled = !prototype;
-  $("wb-prototype-submit-meta").textContent = "";
+  if (project.headless) {
+    $("wb-prototype-meta").textContent = "无页面应用（headless）· 跳过原型/G2";
+    state.prototypePages = [];
+    state.prototypeEditingName = null;
+    $("wb-prototype-page-new").disabled = true;
+    hidePrototypePageEditor();
+    renderPrototypePageList();
+    $("wb-prototype-pages-meta").textContent = "无页面应用，无需页面";
+    $("wb-prototype-editor").value = "";
+    $("wb-prototype-editor").disabled = true;
+    $("wb-submit-prototype").disabled = true;
+    $("wb-prototype-submit-meta").textContent = "";
+  } else {
+    $("wb-prototype-meta").textContent = prototype
+      ? `原型工件 ${prototypePages.length} 页 · 修订 ${prototype.revision}`
+      : "还没有原型工件";
+    state.prototypePages = prototypePageList?.pages || [];
+    state.prototypeEditingName = null;
+    $("wb-prototype-page-new").disabled = false;
+    hidePrototypePageEditor();
+    renderPrototypePageList();
+    $("wb-prototype-editor").value = prototypeContent
+      ? JSON.stringify(prototypeContent, null, 2)
+      : "";
+    $("wb-prototype-editor").disabled = !prototype;
+    $("wb-submit-prototype").disabled = !prototype;
+    $("wb-prototype-submit-meta").textContent = "";
+  }
   const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
   $("wb-release-meta").textContent = releaseRows.length
     ? `已发布 ${releaseRows.length} 个版本`
@@ -635,6 +651,7 @@ $("wb-create-form").addEventListener("submit", (event) => {
       workspace: $("wb-workspace").value,
       title: $("wb-title").value,
       kind: $("wb-kind").value,
+      headless: $("wb-headless").checked,
     });
     const created = await call("wb_project_create", args);
     $("wb-create-form").reset();

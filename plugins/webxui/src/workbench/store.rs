@@ -23,6 +23,7 @@ pub struct Project {
     pub workspace: PathBuf,
     pub title: String,
     pub kind: String,
+    pub headless: bool,
     pub slug: String,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
@@ -35,6 +36,7 @@ impl Project {
             "workspace": self.workspace.to_string_lossy(),
             "title": self.title,
             "kind": self.kind,
+            "headless": self.headless,
             "slug": self.slug,
             "created_at_ms": self.created_at_ms,
             "updated_at_ms": self.updated_at_ms,
@@ -150,6 +152,10 @@ fn parse_project(id: &str, value: &Value) -> Result<Project, String> {
             .and_then(Value::as_str)
             .unwrap_or("simple")
             .to_string(),
+        headless: object
+            .get("headless")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         slug: object
             .get("slug")
             .and_then(Value::as_str)
@@ -201,6 +207,9 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         .get_mut(id)
         .ok_or_else(|| format!("项目不存在：{id}"))?;
     row["title"] = json!(title);
+    if let Some(headless) = object.get("headless").and_then(Value::as_bool) {
+        row["headless"] = json!(headless);
+    }
     row["updated_at_ms"] = json!(now_ms());
     save_registry(paths, &registry)?;
     let project_file = existing.workspace.join(".workbench").join("project.json");
@@ -208,6 +217,9 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         if let Ok(mut meta) = serde_json::from_slice::<Value>(&bytes) {
             if meta.is_object() {
                 meta["title"] = json!(title);
+                if let Some(headless) = object.get("headless").and_then(Value::as_bool) {
+                    meta["headless"] = json!(headless);
+                }
                 meta["updated_at_ms"] = json!(now_ms());
                 if let Ok(bytes) = serde_json::to_vec_pretty(&meta) {
                     let _ = atomic_write(&project_file, &bytes);
@@ -693,6 +705,11 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     if !PROJECT_KINDS.contains(&kind.as_str()) {
         return Err(format!("kind 必须是 simple 或 complex，收到 {kind}"));
     }
+    let headless = kind == "complex"
+        && object
+            .get("headless")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     let slug = object
         .get("slug")
         .and_then(Value::as_str)
@@ -742,6 +759,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
             "id": id,
             "title": title,
             "kind": kind,
+            "headless": headless,
             "slug": slug,
             "created_at_ms": now_ms(),
         });
@@ -756,6 +774,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         workspace,
         title,
         kind,
+        headless,
         slug,
         created_at_ms: now,
         updated_at_ms: now,
@@ -799,6 +818,7 @@ pub fn upgrade_project(paths: &Paths, arguments: &Value) -> Result<Value, String
         "id": id,
         "title": project.title,
         "kind": "complex",
+        "headless": project.headless,
         "slug": slug,
         "created_at_ms": project.created_at_ms,
         "upgraded_at_ms": now_ms(),

@@ -428,6 +428,9 @@ pub fn submit_prototype(
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
+    if project.headless {
+        return Err("无页面应用（headless）跳过原型阶段，不需要提交原型".to_string());
+    }
     let fetched = artifacts::artifact_get(
         paths,
         &json!({ "project_id": project.id, "kind": "prototype" }),

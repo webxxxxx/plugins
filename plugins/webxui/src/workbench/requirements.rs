@@ -991,6 +991,20 @@ pub fn deck_detail(
     }))
 }
 
+/// G1 之后的路由：有页面项目进入原型；无页面（headless）项目直接进入规格复核。
+pub fn route(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    Ok(json!({
+        "project_id": project.id,
+        "headless": project.headless,
+        "next": if project.headless { "spec" } else { "prototype" },
+    }))
+}
+
 /// 完成核对节点：spec 已关闭 → done；spec 未关闭但有未完成修复票 → 继续开发；
 /// 都没有 → 需人工（报错让 flow 停在核对节点）。
 pub fn completion_check(

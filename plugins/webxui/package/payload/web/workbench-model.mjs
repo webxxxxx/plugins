@@ -89,7 +89,9 @@ export function projectCreateArgs(form) {
   }
   const kind = form?.kind === 'complex' ? 'complex' : 'simple';
   const title = asText(form?.title) || '未命名项目';
-  return { workspace, title, kind };
+  const args = { workspace, title, kind };
+  if (kind === 'complex' && form?.headless === true) args.headless = true;
+  return args;
 }
 
 /** 手动添加 Decision 表单 → wb_decisions_open 参数。 */

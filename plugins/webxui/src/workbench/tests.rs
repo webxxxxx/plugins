@@ -1408,6 +1408,66 @@ fn complex_project_rename_export_and_delete_keep_workspace() {
 }
 
 #[test]
+fn headless_project_skips_prototype_and_allows_empty_release() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let workspace = temp_dir("headless-workspace");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p-headless",
+            "workspace": workspace.to_string_lossy(),
+            "title": "Headless App",
+            "kind": "complex",
+            "headless": true,
+        }),
+    );
+    assert_eq!(created["project"]["headless"], json!(true));
+    let route = call_ok(
+        &wb,
+        &host,
+        "wb_requirement_route",
+        json!({"project_id": "p-headless"}),
+    );
+    assert_eq!(route["next"], json!("spec"));
+    assert_eq!(route["headless"], json!(true));
+    let rejected = call_err(
+        &wb,
+        &host,
+        "wb_prototype_page_save",
+        json!({
+            "project_id": "p-headless",
+            "page": {"name": "home", "title": "首页"}
+        }),
+    );
+    assert!(rejected.contains("无页面"), "{rejected}");
+    let release = call_ok(
+        &wb,
+        &host,
+        "wb_release_prepare",
+        json!({"project_id": "p-headless"}),
+    );
+    assert_eq!(release["tickets"]["open_count"], json!(0));
+    let renamed = call_ok(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({"project_id": "p-headless", "title": "Headless App 2", "headless": false}),
+    );
+    assert_eq!(renamed["project"]["headless"], json!(false));
+    let route_web = call_ok(
+        &wb,
+        &host,
+        "wb_requirement_route",
+        json!({"project_id": "p-headless"}),
+    );
+    assert_eq!(route_web["next"], json!("prototype"));
+}
+
+#[test]
 fn simple_projects_can_upgrade_once_to_complex() {
     let paths = paths();
     let wb = workbench(&paths);
@@ -2684,7 +2744,10 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     assert!(edges.iter().any(|edge| edge["from"] == json!("req_open") && edge["to"] == json!("req_prompt_init") && edge.get("when").is_some()));
     assert!(edges.iter().any(|edge| edge["from"] == json!("req_open") && edge["to"] == json!("req_prompt_add") && edge.get("when").is_some()));
     assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("proto_open") && edge.get("when").is_some()));
-    assert!(edges.iter().any(|edge| edge["from"] == json!("gate1") && edge["to"] == json!("proto_open") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("gate1") && edge["to"] == json!("requirement_route") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("requirement_route") && edge["to"] == json!("proto_open") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("requirement_route") && edge["to"] == json!("spec_open") && edge.get("when").is_some()));
+    assert!(!edges.iter().any(|edge| edge["from"] == json!("gate1") && edge["to"] == json!("proto_open")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("dev_run") && edge.get("when").is_some()));
     assert!(edges.iter().any(|edge| edge["from"] == json!("gate2") && edge["to"] == json!("spec_open") && edge.get("when").is_some()));
     assert!(!edges.iter().any(|edge| edge["from"] == json!("gate2") && edge["to"] == json!("dev_run")));

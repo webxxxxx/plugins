@@ -41,6 +41,9 @@
     },
     "webxui.wb_completion_check@0": {
       "provider": "webxui"
+    },
+    "webxui.wb_requirement_route@0": {
+      "provider": "webxui"
     }
   },
   "graph": {
@@ -333,6 +336,16 @@
             "effort": {
               "$from": "/input/effort"
             }
+          }
+        }
+      },
+      {
+        "id": "requirement_route",
+        "kind": "task",
+        "uses": "webxui.wb_requirement_route@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
           }
         }
       },
@@ -1045,18 +1058,6 @@
         "to": "gate1"
       },
       {
-        "from": "gate1",
-        "to": "proto_open",
-        "when": {
-          "$eq": [
-            {
-              "$from": "/nodes/gate1/out/ok"
-            },
-            true
-          ]
-        }
-      },
-      {
         "from": "proto_open",
         "to": "proto_prompt"
       },
@@ -1202,6 +1203,42 @@
               "$from": "/nodes/complete_check/out/action"
             },
             "continue_dev"
+          ]
+        }
+      },
+      {
+        "from": "gate1",
+        "to": "requirement_route",
+        "when": {
+          "$eq": [
+            {
+              "$from": "/nodes/gate1/out/ok"
+            },
+            true
+          ]
+        }
+      },
+      {
+        "from": "requirement_route",
+        "to": "proto_open",
+        "when": {
+          "$eq": [
+            {
+              "$from": "/nodes/requirement_route/out/next"
+            },
+            "prototype"
+          ]
+        }
+      },
+      {
+        "from": "requirement_route",
+        "to": "spec_open",
+        "when": {
+          "$eq": [
+            {
+              "$from": "/nodes/requirement_route/out/next"
+            },
+            "spec"
           ]
         }
       }

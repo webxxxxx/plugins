@@ -136,6 +136,7 @@ pub fn list(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     require_complex(&project)?;
     let doc = read_doc(&project)?;
     let mut result = view(&project, &doc);
+    result["headless"] = json!(project.headless);
     result["confirmation"] = confirmation(&project)
         .map(|value| json!({"confirmed_at_ms": value.get("confirmed_at_ms"), "pages": value.get("pages")}))
         .unwrap_or(Value::Null);
@@ -148,6 +149,9 @@ pub fn save(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
+    if project.headless {
+        return Err("无页面应用（headless）不使用原型页面".to_string());
+    }
     let original_name = object
         .get("original_name")
         .and_then(Value::as_str)
@@ -217,6 +221,9 @@ pub fn delete(
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
+    if project.headless {
+        return Err("无页面应用（headless）不使用原型页面".to_string());
+    }
     let name = require_string(object, "name")?.to_string();
     let confirm = object.get("confirm").and_then(Value::as_bool).unwrap_or(false);
     let mut doc = read_doc(&project)?;
