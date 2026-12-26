@@ -1889,6 +1889,22 @@ impl super::agent::AgentHost for FakeAgent {
                 state.sessions.remove(session_id);
                 Ok(json!({ "ok": true, "deleted": session_id }))
             }
+            "sessions_list" => {
+                let sessions: Vec<Value> = state
+                    .sessions
+                    .iter()
+                    .map(|(id, session)| {
+                        json!({
+                            "id": id,
+                            "title": session["title"],
+                            "project": "fake-project",
+                            "running": session["running"],
+                            "workspace": "fake-workspace",
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "ok": true, "sessions": sessions }))
+            }
             "project_delete" => Ok(json!({ "ok": true, "deleted": true })),
             "status" => Ok(json!({ "ok": true, "model": "fake-model" })),
             "approve" => {

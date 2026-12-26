@@ -209,22 +209,43 @@ pub(super) fn cleanup_project(workbench: &Workbench, project_id: &str) -> Result
             sessions.insert(session_id.to_string());
         }
     }
-    let agent_project_name = if records.is_empty() {
-        None
-    } else {
-        let project = project(paths, project_id)?;
-        let opened = workbench
-            .agent
-            .call(
-                "project_open",
-                json!({ "path": project.workspace.to_string_lossy() }),
-            )
-            .map_err(|error| format!("准备清理 agent 项目失败：{error}"))?;
-        opened
-            .get("project")
-            .and_then(|project| project.get("name"))
-            .and_then(Value::as_str)
-            .map(str::to_string)
+    let project = project(paths, project_id)?;
+    let agent_project_name = match workbench.agent.call(
+        "project_open",
+        json!({ "path": project.workspace.to_string_lossy() }),
+    ) {
+        Ok(opened) => {
+            let name = opened
+                .get("project")
+                .and_then(|project| project.get("name"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            // 除执行记录关联的会话外，同工作区手动创建的 agent 会话也一并清理。
+            // 只按 workspace 路径匹配，避免按项目名误删其它路径下的同名项目会话。
+            if let Ok(listed) = workbench.agent.call("sessions_list", json!({})) {
+                let workspace = project.workspace.to_string_lossy();
+                for row in listed
+                    .get("sessions")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let same_project = row.get("workspace").and_then(Value::as_str)
+                        == Some(workspace.as_ref());
+                    if same_project {
+                        if let Some(session_id) = row.get("id").and_then(Value::as_str) {
+                            sessions.insert(session_id.to_string());
+                        }
+                    }
+                }
+            }
+            name
+        }
+        Err(_error) if records.is_empty() => {
+            // 仅删除登记、没有工作台执行记录时，agent 不可用不阻塞删除。
+            None
+        }
+        Err(error) => return Err(format!("准备清理 agent 项目失败：{error}")),
     };
     for session_id in &sessions {
         match workbench.agent.call(
