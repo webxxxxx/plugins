@@ -137,30 +137,7 @@
           },
           "attachments": {
             "$from": "/nodes/req_mode/out/attachments"
-          },
-          "callbacks": [
-            {
-              "service": "svcd",
-              "capability": "flow_run_signal",
-              "arguments": {
-                "id": {
-                  "$from": "/run_id"
-                },
-                "signal": "requirement.done",
-                "key": {
-                  "$concat": [
-                    {
-                      "$from": "/run_id"
-                    },
-                    "-requirement-done"
-                  ]
-                },
-                "payload": {
-                  "source": "agent.chat"
-                }
-              }
-            }
-          ]
+          }
         }
       },
       {
@@ -207,30 +184,7 @@
           },
           "attachments": {
             "$from": "/nodes/req_mode/out/attachments"
-          },
-          "callbacks": [
-            {
-              "service": "svcd",
-              "capability": "flow_run_signal",
-              "arguments": {
-                "id": {
-                  "$from": "/run_id"
-                },
-                "signal": "requirement.done",
-                "key": {
-                  "$concat": [
-                    {
-                      "$from": "/run_id"
-                    },
-                    "-requirement-done"
-                  ]
-                },
-                "payload": {
-                  "source": "agent.chat"
-                }
-              }
-            }
-          ]
+          }
         }
       },
       {
@@ -246,7 +200,19 @@
             "$from": "/nodes/req_open/out/execution/id"
           },
           "interval_ms": 1000,
-          "max_rounds": 28800
+          "max_rounds": 28800,
+          "run_id": {
+            "$from": "/run_id"
+          },
+          "signal": "requirement.done",
+          "signal_key": {
+            "$concat": [
+              {
+                "$from": "/run_id"
+              },
+              "-requirement-done"
+            ]
+          }
         }
       },
       {
@@ -404,30 +370,7 @@
           },
           "prompt": {
             "$from": "/nodes/proto_prompt/out/prompt"
-          },
-          "callbacks": [
-            {
-              "service": "svcd",
-              "capability": "flow_run_signal",
-              "arguments": {
-                "id": {
-                  "$from": "/run_id"
-                },
-                "signal": "prototype.generated",
-                "key": {
-                  "$concat": [
-                    {
-                      "$from": "/run_id"
-                    },
-                    "-prototype-generated"
-                  ]
-                },
-                "payload": {
-                  "source": "agent.chat"
-                }
-              }
-            }
-          ]
+          }
         }
       },
       {
@@ -442,7 +385,19 @@
             "$from": "/nodes/proto_open/out/execution/id"
           },
           "interval_ms": 1000,
-          "max_rounds": 28800
+          "max_rounds": 28800,
+          "run_id": {
+            "$from": "/run_id"
+          },
+          "signal": "prototype.generated",
+          "signal_key": {
+            "$concat": [
+              {
+                "$from": "/run_id"
+              },
+              "-prototype-generated"
+            ]
+          }
         }
       },
       {
@@ -622,30 +577,7 @@
           },
           "prompt": {
             "$from": "/nodes/spec_prompt/out/prompt"
-          },
-          "callbacks": [
-            {
-              "service": "svcd",
-              "capability": "flow_run_signal",
-              "arguments": {
-                "id": {
-                  "$from": "/run_id"
-                },
-                "signal": "spec.reviewed",
-                "key": {
-                  "$concat": [
-                    {
-                      "$from": "/run_id"
-                    },
-                    "-spec-reviewed"
-                  ]
-                },
-                "payload": {
-                  "source": "agent.chat"
-                }
-              }
-            }
-          ]
+          }
         }
       },
       {
@@ -660,7 +592,19 @@
             "$from": "/nodes/spec_open/out/execution/id"
           },
           "interval_ms": 1000,
-          "max_rounds": 28800
+          "max_rounds": 28800,
+          "run_id": {
+            "$from": "/run_id"
+          },
+          "signal": "spec.reviewed",
+          "signal_key": {
+            "$concat": [
+              {
+                "$from": "/run_id"
+              },
+              "-spec-reviewed"
+            ]
+          }
         }
       },
       {

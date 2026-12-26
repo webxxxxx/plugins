@@ -215,3 +215,23 @@ export function errorMessage(error) {
 export function nextStageLabel(progress) {
   return STAGE_LABELS[progress?.current_stage] || progress?.current_stage || '未知';
 }
+
+/** 已解决 question 的勾选态：优先 answer.answers，兼容旧单题 answer.value/values。 */
+export function selectedQuestionOptions(decision, question) {
+  const answers = decision?.answer?.answers;
+  if (Array.isArray(answers)) {
+    const row = answers.find(
+      (answer) =>
+        answer &&
+        (answer.key === question?.key ||
+          (question?.interaction_id && answer.interaction_id === question.interaction_id)),
+    );
+    return Array.isArray(row?.selected) ? row.selected.map((value) => String(value)) : [];
+  }
+  const questions = Array.isArray(decision?.questions) ? decision.questions : [];
+  if (questions.length !== 1) return [];
+  if (Array.isArray(decision?.answer?.values)) {
+    return decision.answer.values.map((value) => String(value));
+  }
+  return typeof decision?.answer?.value === 'string' ? [decision.answer.value] : [];
+}

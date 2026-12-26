@@ -1,7 +1,7 @@
 // 交付工作台视图层（票 09）：只把传入数据渲染成 DOM，用户动作交给回调；
 // 不读控制器 state、不调用 RPC。与 workbench.js 分层，保持每个函数 ≤60 行。
 
-import { STATUS_LABELS, ticketRows } from "./workbench-model.mjs";
+import { STATUS_LABELS, selectedQuestionOptions, ticketRows } from "./workbench-model.mjs";
 
 const byId = (id) => document.getElementById(id);
 
@@ -18,6 +18,82 @@ function createItemTitle(text, ...badges) {
   title.textContent = text;
   title.append(...badges);
   return title;
+}
+
+function questionOrdinal(question, index) {
+  return Number.isInteger(question.ordinal) ? question.ordinal : index + 1;
+}
+
+/** 题目自带 "Q10 ..." 时去掉重复题号，题号统一由卡片徽标展示。 */
+function questionTitleText(question, index, ordinal) {
+  const raw = String(question.title || question.key || "").trim();
+  const duplicate = new RegExp(`^[Qq]\\s*${ordinal}(?!\\d)\\s*[.、．:：)）\\-]?\\s*`);
+  const stripped = raw.replace(duplicate, "").trim();
+  return stripped || raw || `问题 ${ordinal}`;
+}
+
+function createOptionLabel(option, name, multiple, checked = false, disabled = false) {
+  const label = document.createElement("label");
+  label.className = "wb-option";
+  const input = document.createElement("input");
+  input.type = multiple ? "checkbox" : "radio";
+  input.name = name;
+  input.value = option.id;
+  input.checked = checked;
+  input.disabled = disabled;
+  const text = document.createElement("span");
+  text.className = "wb-option-text";
+  text.textContent = option.label || option.id;
+  label.append(input, text);
+  return label;
+}
+
+function renderOptionRows(options, name, multiple, selected = [], disabled = false) {
+  const rows = document.createElement("div");
+  rows.className = "wb-options";
+  const chosen = new Set(selected);
+  for (const option of options || []) {
+    rows.append(createOptionLabel(option, name, multiple, chosen.has(option.id), disabled));
+  }
+  return rows;
+}
+
+function renderAnswerProgress() {
+  const meta = document.createElement("div");
+  meta.className = "wb-answer-meta";
+  const text = document.createElement("span");
+  text.className = "wb-answer-progress";
+  text.dataset.role = "answer-progress";
+  const track = document.createElement("span");
+  track.className = "wb-answer-track";
+  const fill = document.createElement("span");
+  fill.className = "wb-answer-fill";
+  fill.dataset.role = "answer-fill";
+  track.append(fill);
+  meta.append(text, track);
+  return meta;
+}
+
+function syncAnswerProgress(item) {
+  const cards = [...item.querySelectorAll(".wb-question")];
+  if (cards.length === 0) return;
+  let answered = 0;
+  for (const card of cards) {
+    const done = [...card.querySelectorAll('input[type="radio"], input[type="checkbox"]')].some(
+      (input) => input.checked,
+    );
+    card.classList.toggle("answered", done);
+    if (done) answered += 1;
+  }
+  const progress = item.querySelector('[data-role="answer-progress"]');
+  if (progress) {
+    progress.textContent =
+      answered === cards.length ? `已全部回答 ${answered}/${cards.length}` : `已回答 ${answered}/${cards.length}`;
+  }
+  const fill = item.querySelector('[data-role="answer-fill"]');
+  if (fill) fill.style.width = `${cards.length ? (answered / cards.length) * 100 : 0}%`;
+  const submit = item.querySelector(".wb-decision-actions .wb-btn.primary");
+  if (submit) submit.disabled = answered < cards.length;
 }
 
 function renderProjectItem(project, selectedId, handlers) {
@@ -53,38 +129,52 @@ function renderDecisionOptions(decision) {
   const legend = document.createElement("legend");
   legend.textContent = "选择答案";
   options.append(legend);
+  const name = `decision-${decision.id}`;
   for (const option of decision.options || []) {
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "radio";
-    input.name = `decision-${decision.id}`;
-    input.value = option.id;
-    label.append(input, document.createTextNode(option.label || option.id));
-    options.append(label);
+    options.append(createOptionLabel(option, name, false));
   }
   return options;
 }
 
-function renderQuestionOptions(decision, question, index) {
-  const options = document.createElement("fieldset");
-  options.className = "wb-options";
-  const legend = document.createElement("legend");
-  const ordinal = Number.isInteger(question.ordinal) ? question.ordinal : index + 1;
-  legend.textContent = `Q${ordinal} ${question.title || question.key || ""}${
-    question.multiple ? "（多选）" : ""
-  }`;
-  options.append(legend);
-  const name = `decision-${decision.id}-q${index}`;
-  for (const option of question.options || []) {
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = question.multiple ? "checkbox" : "radio";
-    input.name = name;
-    input.value = option.id;
-    label.append(input, document.createTextNode(option.label || option.id));
-    options.append(label);
+function renderQuestionOptions(decision, question, index, selected = [], readOnly = false) {
+  const card = document.createElement("section");
+  card.className = selected.length > 0 ? "wb-question answered" : "wb-question";
+  const ordinal = questionOrdinal(question, index);
+  const titleText = questionTitleText(question, index, ordinal);
+  card.setAttribute("aria-label", `Q${ordinal} ${titleText}`);
+
+  const head = document.createElement("div");
+  head.className = "wb-question-head";
+  const ordinalBadge = document.createElement("span");
+  ordinalBadge.className = "wb-question-num";
+  ordinalBadge.textContent = `Q${ordinal}`;
+  const title = document.createElement("h4");
+  title.className = "wb-question-title";
+  title.textContent = titleText;
+  head.append(ordinalBadge, title);
+  if (question.multiple) {
+    const tag = document.createElement("span");
+    tag.className = "wb-question-tag";
+    tag.textContent = "多选";
+    head.append(tag);
   }
-  return options;
+  card.append(head);
+  if (question.description) {
+    const description = document.createElement("p");
+    description.className = "wb-question-desc";
+    description.textContent = question.description;
+    card.append(description);
+  }
+  card.append(
+    renderOptionRows(
+      question.options,
+      `decision-${decision.id}-q${index}`,
+      question.multiple,
+      selected,
+      readOnly,
+    ),
+  );
+  return card;
 }
 
 function collectQuestionAnswers(decision, item) {
@@ -97,6 +187,7 @@ function collectQuestionAnswers(decision, item) {
 
 function renderFreeText() {
   const label = document.createElement("label");
+  label.className = "wb-free-text";
   label.textContent = "自由文本";
   const input = document.createElement("input");
   input.type = "text";
@@ -108,13 +199,12 @@ function renderFreeText() {
 
 function renderResolveAction(decision, item, handlers) {
   const actions = document.createElement("div");
-  actions.className = "wb-actions";
+  actions.className = "wb-actions wb-decision-actions";
   const resolve = document.createElement("button");
   resolve.type = "button";
   resolve.className = "wb-btn primary";
-  resolve.textContent = "提交决定";
+  resolve.textContent = "提交";
   const hasQuestions = Array.isArray(decision.questions) && decision.questions.length > 0;
-  resolve.textContent = hasQuestions ? "一次提交全部回答" : "提交决定";
   resolve.addEventListener("click", () => {
     const free = item.querySelector('[data-role="free-text"]');
     if (hasQuestions) {
@@ -155,6 +245,18 @@ function renderDecisionItem(decision, handlers) {
     row.className = "wb-decision-resolved";
     row.append(title, renderReopenAction(decision, handlers));
     item.append(row);
+    const historyQuestions = Array.isArray(decision.questions) ? decision.questions : [];
+    historyQuestions.forEach((question, index) => {
+      item.append(
+        renderQuestionOptions(
+          decision,
+          question,
+          index,
+          selectedQuestionOptions(decision, question),
+          true,
+        ),
+      );
+    });
     return item;
   }
   item.append(title);
@@ -184,22 +286,20 @@ function renderDecisionItem(decision, handlers) {
     item.append(recommendation);
   }
   const questions = Array.isArray(decision.questions) ? decision.questions : [];
+  if (questions.length > 0) item.append(renderAnswerProgress());
   if (questions.length > 0) {
     questions.forEach((question, index) => {
-      const fieldset = renderQuestionOptions(decision, question, index);
-      if (question.description) {
-        const description = document.createElement("p");
-        description.className = "wb-meta";
-        description.textContent = question.description;
-        fieldset.insertBefore(description, fieldset.children[1] || null);
-      }
-      item.append(fieldset);
+      item.append(renderQuestionOptions(decision, question, index));
     });
   } else {
     item.append(renderDecisionOptions(decision));
   }
   if (decision.allow_free_text) item.append(renderFreeText());
   item.append(renderResolveAction(decision, item, handlers));
+  if (questions.length > 0) {
+    item.addEventListener("change", () => syncAnswerProgress(item));
+    syncAnswerProgress(item);
+  }
   return item;
 }
 

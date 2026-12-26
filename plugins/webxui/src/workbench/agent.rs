@@ -1931,6 +1931,18 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
         .and_then(Value::as_u64)
         .unwrap_or(600)
         .max(1);
+    let run_id = object
+        .get("run_id")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let signal = object
+        .get("signal")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let signal_key = object
+        .get("signal_key")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let session_for_task = load_execution(workbench.paths(), &execution_id)?
         .get("session_id")
         .and_then(Value::as_str)
@@ -1975,16 +1987,22 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                         let Some(decision_id) = decision.get("id").and_then(Value::as_str) else {
                             continue;
                         };
-                        if !applied_decisions.insert(decision_id.to_string()) {
+                        if applied_decisions.contains(decision_id) {
                             continue;
                         }
-                        let _ = apply_decision(
+                        // agent.chat 可能因为会话正在运行而暂时失败；成功才记已回写，
+                        // 失败留到下一轮重试，避免 Decision 已 resolve 但 agent 永远收不到答案。
+                        if apply_decision(
                             &wb,
                             &json!({
                                 "project_id": project_for_task,
                                 "decision_id": decision_id,
                             }),
-                        );
+                        )
+                        .is_ok()
+                        {
+                            applied_decisions.insert(decision_id.to_string());
+                        }
                     }
                 }
                 // 审批/提问由宿主事件驱动，这里只处理已验证的 Decision 回写与生命周期状态。
@@ -2007,10 +2025,31 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                         .map(|rows| !rows.is_empty())
                         .unwrap_or(false);
                 if !running && !pending {
+                    let mut signaled = false;
+                    if let (Some(run_id), Some(signal), Some(signal_key)) =
+                        (run_id.as_deref(), signal.as_deref(), signal_key.as_deref())
+                    {
+                        signaled = wb
+                            .signal_run(
+                                run_id,
+                                signal,
+                                signal_key,
+                                json!({
+                                    "source": "agent.watch",
+                                    "execution_id": execution_for_task,
+                                    "rounds": round,
+                                }),
+                            )
+                            .ok()
+                            .is_some_and(|value| {
+                                value.get("ok").and_then(Value::as_bool) != Some(false)
+                            });
+                    }
                     return Ok(json!({
                         "execution_id": execution_for_task,
                         "rounds": round,
                         "stopped": "idle",
+                        "signaled": signaled,
                     }));
                 }
             }

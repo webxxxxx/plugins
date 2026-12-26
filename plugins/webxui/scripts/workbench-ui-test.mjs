@@ -11,6 +11,7 @@ import {
   progressRows,
   projectCreateArgs,
   requirementContentForSave,
+  selectedQuestionOptions,
   ticketRows,
   validateRequirementFiles,
 } from "../package/payload/web/workbench-model.mjs";
@@ -72,6 +73,24 @@ test("decision answer enforces options and free text", () => {
     /不允许自由文本/,
   );
   assert.throws(() => decisionAnswer({ ...decision, status: "resolved" }, { optionId: "local" }), /不是待决定/);
+});
+
+test("resolved question history keeps selected options", () => {
+  const decision = {
+    status: "resolved",
+    questions: [
+      { key: "30:1:deploy", interaction_id: "deploy", options: [{ id: "local" }] },
+      { key: "30:2:features", interaction_id: "features", options: [{ id: "logs" }] },
+    ],
+    answer: {
+      answers: [
+        { key: "30:1:deploy", interaction_id: "deploy", selected: ["local"] },
+        { key: "30:2:features", interaction_id: "features", selected: ["logs"] },
+      ],
+    },
+  };
+  assert.deepEqual(selectedQuestionOptions(decision, decision.questions[0]), ["local"]);
+  assert.deepEqual(selectedQuestionOptions(decision, decision.questions[1]), ["logs"]);
 });
 
 test("decision answer groups all questions into one submission", () => {

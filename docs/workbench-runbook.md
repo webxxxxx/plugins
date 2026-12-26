@@ -335,6 +335,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 编辑器附件缩略图（webxui 0.3.158）：需求编辑弹框的已有附件和需求/票据创建弹框的待上传附件中，图片只显示缩略图，不再显示文件名，移除 × 固定在缩略图右上角；非图片文件保留文件名与移除按钮。验证：`cargo test` 195 项通过；`workbench-ui-test` 11 项通过；Edge headless 冒烟 27 项通过（全部弹框 X/固定头部/正文滚动、编辑弹框与待上传图片缩略图及右上角 X、需求图片附件移除并保存、待上传文件移除、bug 正文显示、详情页不显示删除按钮、项目页弹框统一、无 console/page error）。
 - 修复多需求流程 `req_check` 漏传需求范围：补上 `requirement_id`/`effort` 入参，`wb_stage_check` 不再回退读取旧 `artifacts/requirement.json`，避免 os error 3；加随包 flow 回归断言（webxui 0.3.160）。
 - 需求会话清理：删除需求时清理该需求的执行记录，空 agent 会话直接删除、非空会话归档；重新实施前清掉上次失败留下的空会话，避免需求列表/agent UI 堆积空壳会话（webxui 0.3.161）。
+- 修复 G1 提前弹出：需求/原型/规格阶段不再用 `agent.chat` 的回合结束回调发完成信号（agent 提问后回合也会结束）；改由 `wb_agent_execution_watch` 在 session 空闲且无 pending approval/question 时调用 `wb.signal_run`，flow 的 req_watch/proto_watch/spec_watch 带 run_id/signal/signal_key；chat 节点移除 callbacks，避免 grilling 未答就进入下一阶段（webxui 0.3.163）。
+- 待办历史 question 勾选态：已解决 question Decision 的历史卡片按 `answer.answers`（兼容旧单题 answer.value/values）渲染已选项并禁用编辑；新增 selectedQuestionOptions 纯函数和 UI 测试（webxui 0.3.163）。
+- 待办答题卡（webxui 0.3.163）：提交按钮由「一次提交全部回答」改为「提交」；多选题/单题改为题号徽标卡片（去掉题干重复 Q 前缀、多选标签、说明、选中态选项卡片），顶部显示已回答进度条，未答完禁用提交，切换待处理/历史保留作答草稿；需求/原型已确认页面删除与简单项目升级改用统一确认弹框（固定头部、右上角 X、危险操作红色按钮，取消默认聚焦），不再调用原生 confirm。
+- 数据表设计器（webxui 0.3.163）：基础信息与字段表单改为内联 flex + wrap，字段行由约 5 行压缩到 1–2 行（宽屏一行、放不下自动换行）；顶部返回/保存、新增字段、字段上移/下移/删除、枚举选项添加/移除改为图标按钮并保留 title/aria-label；补字段序号、字段计数、胶囊复选开关和枚举选项区，设计器最大宽度 1120。
+- 验证（webxui 0.3.163）：`workbench-ui-test` 12 项通过；Edge headless 冒烟 30 项通过（3 题答题卡布局/去重题号/进度/禁用提交/切换筛选保留草稿、需求删除确认取消与确认、已确认原型页删除确认、原生 confirm 未调用、数据表设计器字段布局/图标按钮/类型切换/枚举选项增删/上移保留值、无 console/page error）。
+- watch 写回重试：已解决的 question/approval Decision 写回 agent.chat 时，如果恰好遇到会话仍在运行而失败，旧逻辑已把 decision 记入 applied 集合导致永不重试（第二轮 9 题 WebXUI resolved 但 agent 历史未勾选/未继续的根因）；现在写回成功才记 applied，失败下一轮继续重试（webxui 0.3.163）。
 - 新建项目弹框按项目类型联动：简单项目隐藏“工作区绝对路径”，复杂项目隐藏“公共项目”勾选；切换项目类型即时生效。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。

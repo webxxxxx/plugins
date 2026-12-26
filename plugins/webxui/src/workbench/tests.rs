@@ -3141,6 +3141,29 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         "req_check must pass requirement scope so stage_check does not fall back to legacy artifact"
     );
     assert_eq!(req_check["in"]["effort"]["$from"], json!("/input/effort"));
+    for (id, signal) in [
+        ("req_watch", "requirement.done"),
+        ("proto_watch", "prototype.generated"),
+        ("spec_watch", "spec.reviewed"),
+    ] {
+        let node = nodes
+            .iter()
+            .find(|node| node["id"] == json!(id))
+            .unwrap_or_else(|| panic!("missing watch node {id}"));
+        assert_eq!(node["in"]["run_id"]["$from"], json!("/run_id"), "{id}");
+        assert_eq!(node["in"]["signal"], json!(signal), "{id}");
+        assert!(node["in"]["signal_key"]["$concat"].is_array(), "{id}");
+    }
+    for id in ["req_chat_init", "req_chat_add", "proto_chat", "spec_chat"] {
+        let node = nodes
+            .iter()
+            .find(|node| node["id"] == json!(id))
+            .unwrap_or_else(|| panic!("missing chat node {id}"));
+        assert!(
+            node["in"].get("callbacks").is_none(),
+            "{id} must not signal flow completion on turn end; pending questions would advance early"
+        );
+    }
     for id in ["proto_open", "dev_run", "req_watch", "spec_open"] {
         let node = nodes
             .iter()
@@ -4144,6 +4167,93 @@ fn grouped_questions_become_one_decision_and_one_writeback() {
         json!({"project_id": "p1", "decision_id": decision_id}),
     );
     assert_eq!(again["already_applied"], json!(true));
+}
+
+#[test]
+fn agent_execution_watch_retries_failed_interaction_writeback() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "interaction-retry");
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id").to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "deploy",
+            "sourceMessageIndex": 1,
+            "ordinal": 1,
+            "title": "怎么部署",
+            "multiple": false,
+            "options": [{"id": "local", "label": "本地"}, {"id": "remote", "label": "远端"}]
+        }),
+    );
+    super::agent::question_event(
+        &wb,
+        &json!({"session_id": session_id, "event": "requested"}),
+    )
+    .expect("question requested");
+    let listed = super::decisions::list(&paths, &json!({"project_id": "p1"})).expect("decisions");
+    let decision_id = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == json!("agent.question"))
+        .and_then(|row| row["id"].as_str())
+        .expect("decision id")
+        .to_string();
+    call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": decision_id, "answer": "remote", "source": "human"}),
+    );
+    // 第一轮回写时 agent 正忙：watcher 不能把该 decision 标记为已处理而放弃重试。
+    agent.fail_chat_on_call(1);
+    let watch = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 5,
+            "max_rounds": 200
+        }),
+    );
+    let task_id = watch["task_id"].as_str().expect("task id").to_string();
+    let mut applied = false;
+    for _ in 0..400 {
+        let after = call_ok(
+            &wb,
+            &host,
+            "wb_agent_execution_get",
+            json!({"project_id": "p1", "execution_id": execution_id}),
+        );
+        if after["execution"]["interaction_audit"]
+            .as_array()
+            .is_some_and(|audit| {
+                audit.iter().any(|entry| {
+                    entry["decision_id"] == json!(decision_id)
+                        && entry["applied"] == json!(true)
+                })
+            })
+        {
+            applied = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(applied, "watcher did not retry the failed interaction writeback");
+    let task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+    assert_eq!(task["task"]["state"], json!("completed"), "{task}");
+    assert!(task["task"]["result"]["stopped"] == json!("idle"), "{task}");
 }
 
 #[test]
