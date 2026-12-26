@@ -3060,6 +3060,16 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         .find(|node| node["id"] == json!("gate3_rule"))
         .expect("gate3 rule");
     assert_eq!(gate3["out"]["source"], json!("rule"));
+    let req_check = nodes
+        .iter()
+        .find(|node| node["id"] == json!("req_check"))
+        .expect("req_check node");
+    assert_eq!(
+        req_check["in"]["requirement_id"]["$from"],
+        json!("/input/requirement_id"),
+        "req_check must pass requirement scope so stage_check does not fall back to legacy artifact"
+    );
+    assert_eq!(req_check["in"]["effort"]["$from"], json!("/input/effort"));
     for id in ["proto_open", "dev_run", "req_watch", "spec_open"] {
         let node = nodes
             .iter()

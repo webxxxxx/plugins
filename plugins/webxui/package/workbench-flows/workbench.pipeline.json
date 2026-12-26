@@ -265,7 +265,13 @@
           "project_id": {
             "$from": "/input/project_id"
           },
-          "stage": "requirement"
+          "stage": "requirement",
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          }
         }
       },
       {
