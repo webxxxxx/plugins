@@ -35,6 +35,7 @@ mod refine_config;
 mod refine_sessions;
 mod snippets;
 mod tables;
+mod workspace_publish;
 
 use components::Paths;
 use edit::EditService;
@@ -96,6 +97,7 @@ const CAPABILITIES: &[&str] = &[
     "publish_plan",
     "publish_project",
     "publish_app",
+    "publish_workspace",
     "export_project_source",
     "export_aot_source",
     "project_create",
@@ -362,6 +364,10 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "publish_app" => match self.publish_app(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "publish_workspace" => match self.publish_workspace(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
@@ -1376,6 +1382,167 @@ impl Webui {
         })();
         let _ = std::fs::remove_dir_all(&export_root);
         result
+    }
+
+    /// 工作区发布（S3 前置 spike）：服务端装配 descriptors/flowDefinitions/
+    /// 组件包，然后复用现有 `publish_app` 引擎完成构建、store 签名发布。
+    ///
+    /// 工作区布局与装配逻辑在 `workspace_publish`；这里只做宿主适配（经插件桥
+    /// 调 `svcd.flow_descriptors`/`flow_targets`/`flow_def`、`template.build`）、
+    /// 临时物化项目文件与发布元数据落盘。同步执行；异步 job/本地安装/回滚
+    /// 重装按 ADR 留给主线接线。
+    fn publish_workspace(&mut self, arguments: &Value) -> Result<Value, String> {
+        let workspace = arguments
+            .get("workspace")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "publish_workspace 需要 workspace（绝对路径）".to_string())?;
+        let root = PathBuf::from(workspace);
+        let target = arguments
+            .get("target")
+            .cloned()
+            .ok_or_else(|| "publish_workspace 需要 target（本地目录 / GitHub / Gitee）".to_string())?;
+        let mode = arguments
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("thin")
+            .to_string();
+        let ws = workspace_publish::read_workspace(&root)?;
+        let platform = arguments
+            .get("platform")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| ws.platforms.first().cloned())
+            .ok_or_else(|| "publish_workspace 需要 platform（应用 platforms 为空时）".to_string())?;
+        let host = PeerHostSource {
+            peer: self.peer.clone(),
+        };
+        let assembly = workspace_publish::assemble(&ws, &host, &platform)?;
+        let temp = temp_dir()?;
+        let stamp = workspace_publish::now_ms();
+        let work = (|| -> Result<(Value, Vec<workspace_publish::BuiltComponent>), String> {
+            let mut built = Vec::new();
+            for component in &assembly.components {
+                let stage = temp.join(format!("ws-component-{}-{stamp}", component.id));
+                let built_value = peer_json(
+                    self.peer
+                        .call_with_budget(
+                            "template",
+                            "build",
+                            json!({
+                                "dir": component.dir.to_string_lossy(),
+                                "platform": platform,
+                                "stage": stage.to_string_lossy(),
+                                "verify": true,
+                            }),
+                            Duration::from_secs(300),
+                        )
+                        .map_err(template_error)?,
+                )?;
+                let package = built_value
+                    .get("packages")
+                    .and_then(Value::as_array)
+                    .and_then(|rows| rows.first())
+                    .ok_or_else(|| format!("template build 没有为组件 {} 产出包", component.id))?;
+                let spk = package
+                    .get("spk")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("template build 没有返回组件 {} 的 spk 路径", component.id))?;
+                built.push(workspace_publish::BuiltComponent {
+                    id: package
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&component.id)
+                        .to_string(),
+                    version: package
+                        .get("version")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&component.version)
+                        .to_string(),
+                    platform: package
+                        .get("platform")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&platform)
+                        .to_string(),
+                    spk: PathBuf::from(spk),
+                });
+            }
+            let (packages, fields) = workspace_publish::closure_packages(&assembly, &built)?;
+
+            // 现有 publish_project 以 WebXUI 文件 id 读取项目；在 bind_workspace
+            // 落地前，把工作区项目临时物化成一个合成 id，发布后清掉。
+            let file_id = workspace_publish::workspace_file_id(&root);
+            let pages = assembly
+                .project_file
+                .get("pages")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            files::save_with_tokens(
+                &self.paths,
+                &file_id,
+                assembly
+                    .project_file
+                    .get("name")
+                    .and_then(Value::as_str),
+                &pages,
+                assembly.project_file.get("tokens"),
+                None,
+                None,
+            )?;
+            files::save_app(&self.paths, &file_id, &assembly.app)?;
+            let mut publish_args = json!({
+                "id": file_id,
+                "mode": mode,
+                "target": target,
+                "app": assembly.app,
+                "descriptors": assembly.descriptors,
+                "flowDefinitions": assembly.flow_definitions,
+                "packages": packages,
+            });
+            if let Some(object) = publish_args.as_object_mut() {
+                if let Some(fields) = fields.as_object() {
+                    for (key, value) in fields {
+                        object.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            let result = self.publish_app(&publish_args);
+            let _ = std::fs::remove_dir_all(crate::files::file_root(&self.paths, &file_id));
+            result.map(|value| (value, built))
+        })();
+        let _ = std::fs::remove_dir_all(&temp);
+        let (value, built) = work?;
+        let version = value
+            .get("version")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "发布结果缺少 version".to_string())?;
+        let metadata = json!({
+            "appId": value.get("appId"),
+            "version": version,
+            "sourceRevision": git_head(&root),
+            "publishedAtMs": workspace_publish::now_ms(),
+            "mode": mode,
+            "platform": platform,
+            "target": value.get("target"),
+            "components": built.iter().map(|component| json!({
+                "id": component.id,
+                "version": component.version,
+                "platform": component.platform,
+                "spk": component.spk.to_string_lossy(),
+            })).collect::<Vec<_>>(),
+            "flows": assembly.planned.get("flows").cloned().unwrap_or(json!([])),
+            "result": value.get("result"),
+        });
+        let release_path = workspace_publish::write_release_metadata(&root, &metadata)?;
+        let mut output = value;
+        if let Some(object) = output.as_object_mut() {
+            object.insert("workspace".to_string(), json!(root.to_string_lossy()));
+            object.insert(
+                "releasePath".to_string(),
+                json!(release_path.to_string_lossy()),
+            );
+        }
+        Ok(output)
     }
 
     /// 描述符由工作台页面从宿主 `/api/v1/editor/descriptors` 取回后传入；
@@ -2802,6 +2969,54 @@ fn template_error(error: CallError) -> String {
         }
         other => format!("系统组件 template 调用失败：{other}"),
     }
+}
+
+/// 工作区发布装配的宿主数据来源：经插件桥调 `svcd` 的只读管理工具。
+struct PeerHostSource {
+    peer: Peer,
+}
+
+impl PeerHostSource {
+    fn call(&self, capability: &str, arguments: Value) -> Result<Value, String> {
+        let value = self
+            .peer
+            .call_with_budget("svcd", capability, arguments, Duration::from_secs(60))
+            .map_err(|error| format!("宿主管理接口 {capability} 调用失败：{error}"))?;
+        peer_json(value)
+    }
+}
+
+impl workspace_publish::HostSource for PeerHostSource {
+    fn editor_descriptors(&self) -> Result<Value, String> {
+        self.call("flow_descriptors", json!({}))
+    }
+
+    fn flow_targets(&self) -> Result<Value, String> {
+        self.call("flow_targets", json!({}))
+    }
+
+    fn flow_definition(&self, id: &str) -> Result<Option<Value>, String> {
+        let value = self.call("flow_def", json!({ "id": id }))?;
+        Ok(value
+            .get("definition")
+            .filter(|definition| definition.is_object())
+            .cloned())
+    }
+}
+
+/// 工作区当前 git revision（发布元数据用）；非 git 工作区返回 `None`。
+fn git_head(root: &Path) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!text.is_empty()).then_some(text)
 }
 
 /// `svcd.call` results arrive as MCP content parts for tool-mode components and

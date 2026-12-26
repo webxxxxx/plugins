@@ -1607,6 +1607,22 @@
       }
     },
     {
+      "name": "publish_workspace",
+      "effect": "write",
+      "desc": "工作区发布（S3 spike）：服务端从工作区装配 descriptors/flowDefinitions/组件包，构建工作区 Rust 组件与 flows，再复用 publish_app 引擎发布；同步执行，异步/安装/回滚由主线接线",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": { "type": "string", "minLength": 1 },
+          "platform": { "type": "string" },
+          "mode": { "type": "string", "enum": ["thin", "fat"], "default": "thin" },
+          "target": { "type": "object" }
+        },
+        "required": ["workspace", "target"],
+        "additionalProperties": true
+      }
+    },
+    {
       "name": "export_project_source",
       "effect": "write",
       "desc": "导出可继续开发的 spk 源码工程（标准插件目录 + webxui 项目源 + AOT/runtime 目标 + build.sh 双目标构建）；可写目录或返回 zip blob",
