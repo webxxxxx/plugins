@@ -78,3 +78,18 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 现有 WebXUI 编辑器换绑工作区根与 iframe/postMessage 实接线。
 - 流水线 flow 的端到端执行、失败/退回/重开分支、G3 真实构建/测试判定。
 - 技能目录自动物化/配置、dogfood 脚本化验收与报告。
+
+## 8. 真实发布验证记录（2026-12-26，本机宿主）
+
+- 通过 canonical `webxui.publish`（`id` 模式，`target={kind:"local"}`）验证了带 flow 依赖的 simple 项目：
+  `publish_plan` 返回 dependencies/flows/版本计划 → `publish` 成功，catalog 产出
+  `e2e-pub3-app-0.1.10-x86_64-pc-windows-msvc.spk`（7 files，签名 `dev` valid/trusted），再次
+  `publish_plan` 显示 `autoBumped:true`、`nextVersion:0.1.1`；测试包/flow/项目已清理。
+- 发现两个待解决前置问题：
+  1. **零依赖、零 flow 的 WebXUI 应用**导出清单既无 `exec.path` 也无 `components`/`flows`，
+     `template.build` 的 `plugin bundle` 报
+     `manifest is missing exec.path; a single plugin needs one, a composite app declares components[]`；
+     当前需至少带一个 flow 或组件才能打包，属于 template/export 产物规则问题。
+  2. catalog 旧包（如 `ddns-0.1.18`）的 capabilities 未声明 `effect`，新宿主
+     `plugin bundle` 校验报 `component ddns capability status must declare effect ("read" or "write")`；
+     需要重建/升级 catalog 包，不是发布接口问题。
