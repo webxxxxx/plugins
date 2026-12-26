@@ -64,6 +64,7 @@ fn run(peer: Peer, receiver: HostEventReceiver, workbench: Workbench) {
 }
 
 fn handle_event(workbench: &Workbench, topic: &str, mut payload: Value) {
+    log_info!("收到宿主事件 {topic}");
     let Some(event) = topic.rsplit('.').next() else {
         return;
     };
