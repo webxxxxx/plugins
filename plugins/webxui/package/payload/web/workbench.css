@@ -1034,3 +1034,32 @@ body {
 .wb-main { background: transparent; }
 .wb-project-head h2, .wb-detail-title { color: var(--wx-color-text); }
 .wb-table thead th { color: #667085; }
+
+/* 通用短时操作反馈 */
+.wb-toast-region {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 250;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.wb-toast {
+  max-width: min(420px, 86vw);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: #111827;
+  color: #f8fafc;
+  font-size: var(--wx-font-size-sm);
+  line-height: 1.4;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 22%);
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+.wb-toast.show { opacity: 1; transform: translateY(0); }
+.wb-toast.success { background: #15803d; }
+.wb-toast.error { background: #b91c1c; }

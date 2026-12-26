@@ -102,6 +102,21 @@ function showError(error) {
   box.textContent = errorMessage(error);
 }
 
+function showToast(message, { type = "info", duration = 2200 } = {}) {
+  const region = $("wb-toast-region");
+  if (!region || !message) return;
+  while (region.children.length >= 3) region.firstElementChild?.remove();
+  const toast = document.createElement("div");
+  toast.className = `wb-toast ${type}`;
+  toast.textContent = errorMessage(message);
+  region.append(toast);
+  requestAnimationFrame(() => toast.classList.add("show"));
+  setTimeout(() => {
+    toast.classList.remove("show");
+    setTimeout(() => toast.remove(), 220);
+  }, duration);
+}
+
 let runChain = Promise.resolve();
 
 function run(action) {
@@ -797,13 +812,24 @@ function openPrototypeInWebxuiEditor(page) {
 }
 
 async function submitPrototype() {
-  const bound = await call("wb_bind_workspace", { project_id: state.selected });
-  await call("wb_prototype_submit", {
-    project_id: state.selected,
-    content: bound.content,
-  });
-  await loadSelected();
-  $("wb-prototype-pages-meta").textContent = "原型已提交，等待 G2 确认";
+  const button = $("wb-prototype-submit");
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  try {
+    const bound = await call("wb_bind_workspace", { project_id: state.selected });
+    await call("wb_prototype_submit", {
+      project_id: state.selected,
+      content: bound.content,
+    });
+    await loadSelected();
+    $("wb-prototype-pages-meta").textContent = "原型已提交，等待 G2 确认";
+    showToast("原型已提交，等待 G2 确认", { type: "success" });
+  } catch (error) {
+    showToast(errorMessage(error), { type: "error", duration: 3200 });
+    throw error;
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 function renderPrototypePageList() {
@@ -826,6 +852,7 @@ function renderPrototypePageList() {
           name: page.name,
         });
         await loadSelected();
+        showToast(`页面「${page.title || page.name}」已确认`, { type: "success" });
       });
     },
     onEdit(page) {
