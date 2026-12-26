@@ -152,6 +152,10 @@ const CAPABILITIES: &[&str] = &[
     "wb_editor_draft_discard",
     "wb_editor_refine_check",
     "wb_editor_submit",
+    "wb_dev_next_ticket",
+    "wb_dev_ticket_start",
+    "wb_dev_ticket_complete",
+    "wb_dev_ticket_fail",
 ];
 
 /// One `render` result must stay well under the host's 1 MiB frame cap.

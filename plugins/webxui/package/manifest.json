@@ -2597,6 +2597,100 @@
           "project_id"
         ]
       }
+    },
+    {
+      "name": "wb_dev_next_ticket",
+      "effect": "read",
+      "desc": "按票据阻塞边选择下一张可做的 todo 票据（blockers-first）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_dev_ticket_start",
+      "effect": "write",
+      "desc": "开始一张票据：校验 ready→doing，创建/复用开发执行记录（一票一会话），返回 TDD 提示与 agent.chat 调用提示",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_dev_ticket_complete",
+      "effect": "write",
+      "desc": "票据完成：要求 verification.build_ok/tests_ok 均为真、工作区无未提交改动、票据处于 doing；置 done 并更新执行记录/progress",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "verification": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "ticket_id",
+          "verification"
+        ]
+      }
+    },
+    {
+      "name": "wb_dev_ticket_fail",
+      "effect": "write",
+      "desc": "票据失败：置 blocked、创建 retry/ai/back/cancel Decision（source agent.failure）并记录失败",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "ticket_id",
+          "reason"
+        ]
+      }
     }
   ]
 }

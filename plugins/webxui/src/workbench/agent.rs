@@ -60,13 +60,13 @@ fn execution_path(paths: &Paths, id: &str) -> PathBuf {
     executions_dir(paths).join(format!("{id}.json"))
 }
 
-fn load_execution(paths: &Paths, id: &str) -> Result<Value, String> {
+pub(super) fn load_execution(paths: &Paths, id: &str) -> Result<Value, String> {
     let path = execution_path(paths, id);
     let bytes = fs::read(&path).map_err(|error| format!("执行记录 {id} 不存在或不可读：{error}"))?;
     serde_json::from_slice(&bytes).map_err(|error| format!("执行记录 {id} 不是有效 JSON：{error}"))
 }
 
-fn save_execution(paths: &Paths, id: &str, record: &Value) -> Result<(), String> {
+pub(super) fn save_execution(paths: &Paths, id: &str, record: &Value) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(record).map_err(|error| error.to_string())?;
     atomic_write(&execution_path(paths, id), &bytes)
 }

@@ -272,6 +272,15 @@ fn write_webxui_skeleton(root: &Path, project_id: &str, title: &str, slug: &str)
     atomic_write(&path, &bytes)
 }
 
+fn ensure_gitignore(root: &Path) -> Result<(), String> {
+    let path = root.join(".gitignore");
+    if path.exists() {
+        return Ok(());
+    }
+    let body = ".workbench/revision.json\n.workbench/index.json\n.workbench/editor-draft.json\ntarget/\n";
+    atomic_write(&path, body.as_bytes())
+}
+
 fn ensure_git(root: &Path) -> bool {
     if root.join(".git").is_dir() {
         return true;
@@ -534,6 +543,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         });
         let bytes = serde_json::to_vec_pretty(&meta).map_err(|error| error.to_string())?;
         atomic_write(&workspace.join(".workbench").join("project.json"), &bytes)?;
+        ensure_gitignore(&workspace)?;
         let _ = commit(&workspace, "chore: initialize complex workbench project");
     }
     let now = now_ms();
@@ -595,6 +605,7 @@ pub fn upgrade_project(paths: &Paths, arguments: &Value) -> Result<Value, String
         updated_at_ms: now_ms(),
         ..project.clone()
     };
+    ensure_gitignore(&workspace)?;
     let record = commit(&workspace, "chore: upgrade project to complex")?;
     let mut registry = load_registry(paths)?;
     registry.insert(id, updated.to_json());

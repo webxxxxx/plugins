@@ -1114,3 +1114,116 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     let synced = flows::sync_directory(&host, &dir).expect("sync packaged flows");
     assert_eq!(synced["flows"][0]["action"], json!("unchanged"));
 }
+
+#[test]
+fn dev_stage_selects_ready_ticket_requires_tdd_verification_and_handles_failure() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_tickets_set",
+        json!({
+            "project_id": "p1",
+            "tickets": [
+                {"id": "a", "title": "A 基础能力"},
+                {"id": "b", "title": "B 下游", "blocked_by": ["a"]}
+            ]
+        }),
+    );
+    let next = call_ok(&wb, &host, "wb_dev_next_ticket", json!({"project_id": "p1"}));
+    assert_eq!(next["ticket"]["id"], json!("a"));
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_start",
+        json!({"project_id": "p1", "ticket_id": "a"}),
+    );
+    assert_eq!(started["ticket"]["id"], json!("a"));
+    let session_id = started["execution"]["session_id"].as_str().expect("session");
+    assert!(session_id.starts_with("session-fake-"));
+    let prompt = started["prompt"].as_str().expect("prompt");
+    assert!(prompt.contains("TDD"), "{prompt}");
+    assert!(prompt.contains(workspace.to_string_lossy().as_ref()), "{prompt}");
+    assert_eq!(started["agent_call_hint"]["arguments"]["session_id"], json!(session_id));
+    let execution_id = started["execution"]["id"].as_str().expect("exec id").to_string();
+
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_dev_ticket_complete",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "a",
+            "execution_id": execution_id,
+            "verification": {"build_ok": true, "tests_ok": false}
+        }),
+    );
+    assert!(err.contains("验证未通过"), "{err}");
+
+    // 工作区有未提交改动 → 不能结票。
+    fs::write(workspace.join("uncommitted.txt"), "dirty").expect("dirty file");
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_dev_ticket_complete",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "a",
+            "execution_id": execution_id,
+            "verification": {"build_ok": true, "tests_ok": true}
+        }),
+    );
+    assert!(err.contains("未提交改动"), "{err}");
+    fs::remove_file(workspace.join("uncommitted.txt")).expect("clean");
+
+    let completed = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_complete",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "a",
+            "execution_id": execution_id,
+            "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"}
+        }),
+    );
+    assert_eq!(completed["execution"]["status"], json!("completed"));
+    assert_eq!(completed["progress"]["tickets"]["done"], json!(1));
+    let next = call_ok(&wb, &host, "wb_dev_next_ticket", json!({"project_id": "p1"}));
+    assert_eq!(next["ticket"]["id"], json!("b"));
+    let started_b = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_start",
+        json!({"project_id": "p1", "ticket_id": "b"}),
+    );
+    assert_eq!(started_b["ticket"]["id"], json!("b"));
+    let execution_b = started_b["execution"]["id"].as_str().expect("exec b").to_string();
+    let failed = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_fail",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "b",
+            "execution_id": execution_b,
+            "reason": "构建失败"
+        }),
+    );
+    assert_eq!(failed["status"], json!("blocked"));
+    assert_eq!(failed["decision"]["source"], json!("agent.failure"));
+    assert_eq!(failed["decision"]["links"]["ticket_id"], json!("b"));
+    let options: Vec<&str> = failed["decision"]["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert_eq!(options, ["retry", "ai", "back", "cancel"]);
+    assert!(agent.calls().iter().any(|(cap, args)| cap == "session_new"
+        && args["active"] == json!(false)));
+}

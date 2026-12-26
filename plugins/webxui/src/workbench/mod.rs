@@ -9,6 +9,7 @@ mod agent;
 mod agent_rules;
 mod artifacts;
 mod decisions;
+mod dev;
 mod editor;
 mod flows;
 mod progress;
@@ -74,6 +75,10 @@ pub fn call(
         "wb_editor_draft_discard" => editor::draft_discard(paths, arguments),
         "wb_editor_refine_check" => editor::refine_check(paths, arguments),
         "wb_editor_submit" => editor::submit(paths, host, arguments),
+        "wb_dev_next_ticket" => dev::next_ticket(workbench, arguments),
+        "wb_dev_ticket_start" => dev::ticket_start(workbench, arguments),
+        "wb_dev_ticket_complete" => dev::ticket_complete(workbench, arguments),
+        "wb_dev_ticket_fail" => dev::ticket_fail(workbench, arguments),
         other => Err(format!("unknown workbench capability: {other}")),
     }
 }
@@ -116,6 +121,10 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_editor_draft_discard",
     "wb_editor_refine_check",
     "wb_editor_submit",
+    "wb_dev_next_ticket",
+    "wb_dev_ticket_start",
+    "wb_dev_ticket_complete",
+    "wb_dev_ticket_fail",
 ];
 
 #[cfg(test)]
