@@ -9,7 +9,12 @@ const MAX_OPTIONS = 50;
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 function cleanText(value, max) {
-  return typeof value === 'string' && value.length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    value.length <= max &&
+    !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)
+  );
 }
 
 function parseQuestion(code) {

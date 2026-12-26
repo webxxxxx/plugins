@@ -2459,7 +2459,7 @@ html[data-theme="dark"] .agent-mermaid-rendered { border-color: #26313f; backgro
 .agent-question-number { flex: none; margin-right: 6px; color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; font-weight: 650; }
 .agent-question-title { font-size: 14px; font-weight: 650; color: inherit; }
 .agent-question-mode { margin-left: 2px; padding: 0; border: 0; background: transparent; color: #6b7280; font-size: 12px; font-weight: 500; line-height: inherit; }
-.agent-question-description { margin-top: 5px; font-size: 13px; color: #5b6677; line-height: 1.6; }
+.agent-question-description { margin-top: 5px; font-size: 13px; color: #5b6677; line-height: 1.6; white-space: pre-wrap; }
 .agent-question-options { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
 .agent-question-option { display: flex; align-items: center; gap: 8px; padding: 5px 0; border: 0; border-radius: 0; background: transparent; font-size: 14px; line-height: 1.6; color: inherit; cursor: pointer; }
 .agent-question:not(.is-readonly):not(.is-answered) .agent-question-option:hover { color: #1d4ed8; }

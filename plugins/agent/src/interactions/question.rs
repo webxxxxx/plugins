@@ -63,7 +63,11 @@ fn valid_slug(value: &str) -> bool {
 }
 
 fn clean_text(value: &str, max: usize) -> bool {
-    !value.is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
+    !value.trim().is_empty()
+        && value.chars().count() <= max
+        && !value
+            .chars()
+            .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
 }
 
 fn parse_question(code: &str) -> Result<QuestionDefinition, String> {
@@ -367,4 +371,12 @@ mod tests {
         assert!(!serialized.contains("A"));
         assert!(!serialized.contains("标题"));
     }
+    #[test]
+    fn multiline_description_is_accepted() {
+        let content = "```question\n{\"id\":\"q1\",\"title\":\"多行\",\"description\":\"第一行\\n第二行\",\"options\":[{\"id\":\"a\",\"label\":\"A\"}]}\n```";
+        let definitions = parse_questions(content).expect("multiline question");
+        assert_eq!(definitions.len(), 1);
+        assert!(definitions[0].description.as_deref().unwrap().contains('\n'));
+    }
+
 }
