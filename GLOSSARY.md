@@ -90,3 +90,31 @@ _Avoid_: 版本、里程碑
 **应用工程（App project）**:
 WebXUI 导出、按本仓插件目录布局组织的工程（`.plugin.json`、`build.json`/`build.sh`、`package/`，含静态 UI 产物、flow 定义、依赖组件 `.spk` 或引用锁）；由 `plugin-tools build` → 宿主 `plugin bundle` 打成复合应用包。导出时页面里的能力/flow 地址与 flow bindings 已改写成应用命名空间，工程不依赖宿主另装同名插件。见 ADR-0008。
 _Avoid_: 项目（那是 WebXUI 的编辑单元）、应用包（包是 `.spk` 产物）
+
+**需求（Requirement）**:
+工作台里一条原始用户输入的需求记录，是多需求项目的交付单位；有自己的身份、状态、阻塞依赖和完成记录。需求不是 deck issue，map/spec 是它关联的 deck effort 里的内容。需求完成以该 effort 的 deck spec 容器关闭为准，不由 G3/G4 自动推导。
+_Avoid_: 需求票、deck 需求（deck 的“需求”列表是 map/spec 容器视图）、用户故事
+
+**需求 effort**:
+一条需求专属的 deck effort，包含该需求的 map.md、spec.md 与 issues/；在需求点击“实施”时创建，未实施需求没有占位 effort。一个项目的多个需求各有独立 effort。
+_Avoid_: 项目 effort、共享 spec
+
+**需求阻塞（Blocked requirement）**:
+需求记录上的 `blocked_by` 依赖：指向同项目其他需求；所有 blocker 需求完成后才解除；保存时拒绝循环依赖；satisfy 以 blocker 的 spec 容器关闭为准，与 deck/matt ticket 阻塞的“全部 blocker closed 才 unblocked”语义一致。
+_Avoid_: 手工阻塞状态、项目阻塞
+
+**完成核对（Completion check）**:
+`dev_check` 之后由 flow 触发的核对节点/agent；读 spec、ticket 与实现证据。通过才关闭 spec（需求随之完成）；有缺口则生成新的 spec-ticket 或 bug 并回到开发；spec 未关闭且没有新票时需人工处理。deck 面板的“完成”按钮是同一核对语义的 deck 原生入口，不是一键置完成。
+_Avoid_: 自动完成、G3、需求验收（验收是核对动作的一部分）
+
+**未归属开发 effort**:
+项目级 deck effort，用于没有关联需求/规格的手动 ticket 或 bug；进入开发 tab 的聚合列表，但不阻塞任何需求完成。
+_Avoid_: 公共需求、垃圾桶
+
+**缺陷票（Bug）**:
+deck 的普通 issue（kind=bug），不是 map/spec 容器，也不是 spec-ticket；在开发 tab 与实施票合并展示、筛选用类型区分，可手动新增和实施。缺陷放在某个需求 effort 时会阻塞该需求 spec 关闭；放在未归属 effort 时不阻塞需求。
+_Avoid_: 故障需求、需求 bug
+
+**手动发布（Manual publish）**:
+不依赖 G4 的发布入口，打包当前工作区快照并写入 releases 记录；未完成 ticket 只警告不阻止，记录当时已完成的 ticket 列表，不做按 ticket 隔离打包。
+_Avoid_: 强制发布、G4 发布

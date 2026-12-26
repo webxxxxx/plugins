@@ -1,0 +1,82 @@
+# 多需求工作台：需求 effort、完成核对与缺陷处理
+
+## Status
+
+Accepted（2026-12-27；设计经 grill-with-docs 确认，尚未实现；部分取代 [ADR-0027](0027-workbench-deck-tracker-single-source.md) 中“effort 固定为项目 slug”的部分）。
+
+## Context
+
+当前工作台把 requirement 当成项目唯一的 artifact，保存需求即自动启动一条项目级 flow；G2 之后 spec-review 拆实施票；原型页没有逐页确认状态；开发 tab 没有手动新增票；发布只有记录没有手动入口。
+
+新的需求要求：
+
+- 一个项目可有多条需求，原始输入可增删改；新增需求不自动实施；每条需求有独立状态与阻塞关系；
+- 每条需求对应自己的 deck map/spec，可打开 deck 地图详情；需求详情显示相关 ticket；
+- 需求与开发支持并行；被其他需求阻塞的需求不能实施；
+- G2 确认后复核 spec 再 to-tickets；原型页面可 CRUD 并显示确认状态；
+- 开发 tab 显示实施票，也可新增实施票/缺陷，可手动实施；
+- 发布 tab 显示发布记录，提供发布弹框，可手动发布；
+- bug 是 deck 中的普通缺陷票，需要明确落点。
+
+已核对事实：deck 的“需求”列表是各 effort 的 map/spec 容器视图；容器在子票全部关闭后出现“完成”按钮，该按钮注入完成核对提示词而不是直接改状态；`blockedBy` 只作用于 task ticket；关闭 spec 时 deck 检查该 effort 下所有 issue 是否关闭；matt 的规则是 ticket 的所有 blocker closed 才 unblocked。deck/matt 都没有 requirement 级 blocked_by。
+
+## Decision
+
+### 1. 需求记录与 deck effort
+
+- workbench 维护项目级需求记录：原始用户输入、状态、`blocked_by`、关联 deck effort、创建/更新时间等。deck 继续作为 map/spec/ticket 的事实源。
+- 需求与 deck effort 1:1 关联；effort id 为 `<project-slug>-<req-id>`。新增/编辑/保存需求不自动实施。
+- 未实施（待实施）的需求不创建占位 effort/map/spec；需求详情的 deck 地图入口禁用并提示“尚未实施，暂无 deck 地图”。
+- 点击“实施”时创建需求 effort 和空 map.md/spec.md，然后启动该需求的 flow。未实施、被阻塞或已有活跃 flow 的需求禁用实施按钮。
+- 需求 `blocked_by` 引用同项目需求；全部 blocker 的 spec 容器关闭（blocker 需求已完成）才解除；保存时拒绝循环依赖；删除受阻需求或清除依赖前不允许删除 blocker。
+
+### 2. 需求状态与完成核对
+
+- 需求状态由 flow、deck 状态和 `blocked_by` 派生：待实施 / 已阻塞 / 需求拆解中 / 待确认需求(G1) / 原型设计中 / 待确认原型(G2) / 规格复核拆票中 / 开发中 / 完成核对中 / 已完成 / 已停止或失败。
+- 需求 `已完成` 以该需求的 deck spec 容器关闭为准；map 关闭不改变需求完成状态；G3/G4 不自动设置需求完成。
+- `dev_check` 后新增完成核对节点：`complete_open → complete_prompt → complete_chat → complete_watch → complete_check`。
+  - 新 `spec-complete` prompt 对齐 deck spec 完成语义：读 spec、ticket、实现证据；通过才关闭 spec；有实现缺陷建 bug，有 spec 验收范围缺口建 spec-ticket，不关闭 spec。
+  - `complete_check`：spec 已关闭 → `gate3_rule → gate4`；生成了新的未完成票 → 回 `dev_run`；spec 未关闭且没有新票 → 节点失败/需人工，不自动循环。
+- 完成核对生成的修复票自动进入开发调度；人工新增票保留手动“实施”按钮。
+- workbench 不提供单独的“完成需求”按钮；deck 面板的“完成”按钮仍是 deck 原生触发入口，以 spec 关闭为唯一完成状态。
+
+### 3. 并行与原型
+
+- 同一项目允许多条需求并行开发（各自 flow/effort/ticket）。
+- 原型页面是项目级共享资源，在原型 tab CRUD；页面状态从最近一次 G2 通过的快照派生：快照中且未变的页面为已确认，新增或修改过的页面为待确认；G2 整批确认快照。
+- 同一项目同一时间只允许一条需求处于原型设计或待确认原型 G2 阶段，避免并行原型互相覆盖；其他需求可在待实施/需求拆解/开发。
+- 删除已确认且有关联实施票/开发的页面需确认。
+- 页面内容编辑沿用现有原型内容编辑入口；WebXUI 可视化编辑器绑定工作区草稿仍为后续项。
+
+### 4. 开发 tab 与缺陷
+
+- 开发 tab 聚合显示项目下全部实施票与缺陷，带来源需求列；支持类型筛选（全部/实施票/缺陷）和类型徽标；新增票据弹窗支持创建实施票和缺陷。
+- 手动新增 ticket 时需求/规格关联可选；都不选时写入项目级“未归属开发”effort。
+- 每张 ready 的票都有“实施”按钮，点击只启动该票的单个会话；已 claimed 的票不重复启动。`dev_run` 自动派发 ready 票保留，手动新增/核对生成的票进入正常 ready 队列。
+- deck bug 是普通 issue（kind=bug），与实施票同走票据实施路径。bug 放在某需求 effort 时出现在该需求的相关 ticket 中，并且因为 deck 关闭 spec 时检查该 effort 全部 issue，未关闭 bug 会阻塞该需求完成；放在未归属 effort 的 bug 不阻塞任何需求。
+- 完成核对发现的实现缺陷建 bug，spec 验收范围缺失建 spec-ticket；两者都落在对应需求 effort。
+
+### 5. 发布
+
+- 发布 tab 显示 releases 记录并提供手动发布弹框。
+- 手动发布打包当前工作区快照，不要求所有 ticket 完成；弹窗列出未完成 ticket 并警告；发布记录记录当时已完成的 ticket 列表；不做按 ticket 隔离打包或回滚。
+- 手动发布独立于 G4；G4 只用于流程内发布确认；二者共用同一发布实现与 releases 记录。
+
+### 6. UI 入口
+
+- 需求 tab：原始需求列表（增删改）、实施按钮、状态、阻塞标记、相关 ticket、deck 地图入口。
+- 原型 tab：页面 CRUD、页面确认状态、G2 状态。
+- 开发 tab：实施票/缺陷聚合列表、类型筛选、新增（含 bug）、单票实施。
+- 发布 tab：发布记录与手动发布弹框。
+- 外层四 tab 与待办角标保持现有融合布局。
+
+## Consequences
+
+- 需要扩展 requirement 存储与 CRUD 能力、需求 effort 创建、flow 按需求运行与完成核对节点、页面状态派生、开发票 CRUD/手动实施、发布弹框。
+- ADR-0027 的“effort 固定为项目 slug”被本 ADR 取代；deck 仍是 map/spec/ticket 唯一 tracker。旧项目级 map/spec 不做迁移，按历史数据处理。
+- 同一项目多需求并行开发时，需求 effort 互相隔离；原型阶段按项目串行；共享工作区的发布是当前快照语义。
+- 完成核对可能产生修复票循环，需以“spec 关闭/需人工”收敛，不能把所有票 done 当成自动完成。
+
+## Verification
+
+设计阶段已确认：前序 `wb_project_resources` 与 UI 融合、G2 后 spec-review 流程、proto.submit 已有实现与测试（webxui 0.3.109，182 测试通过）；本 ADR 的多需求模型尚未实现。
