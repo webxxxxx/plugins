@@ -1004,6 +1004,56 @@ fn requirements_crud_blockers_cycles_and_completion_from_deck_spec() {
 }
 
 #[test]
+fn deleting_requirement_removes_empty_agent_session_and_execution() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = Arc::new(FakeTracker::default());
+    tracker.set_snapshot(json!({"efforts": []}));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "会被删除的测试需求"}),
+    );
+    let req_id = created["requirement"]["id"].as_str().expect("req id");
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "requirement",
+            "requirement_id": req_id,
+            "idempotency_key": "req-clean-session",
+        }),
+    );
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id");
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_delete",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    assert_eq!(deleted["deleted"], json!(req_id));
+    assert!(agent.calls().iter().any(|(capability, arguments)| {
+        capability == "session_delete" && arguments["session_id"] == json!(session_id)
+    }));
+    let gone = call_err(
+        &wb,
+        &host,
+        "wb_agent_execution_get",
+        json!({"project_id": "p1", "execution_id": execution_id}),
+    );
+    assert!(gone.contains("执行记录") || gone.contains("不存在"), "{gone}");
+}
+
+#[test]
 fn requirement_implement_scopes_effort_and_completion_check_actions() {
     let paths = paths();
     let tracker = Arc::new(FakeTracker::default());
@@ -2155,6 +2205,27 @@ impl super::agent::AgentHost for FakeAgent {
                     session["running"] = json!(true);
                 }
                 Ok(json!({ "ok": true, "accepted": true }))
+            }
+            "session_view" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                let session = state
+                    .sessions
+                    .get(session_id)
+                    .cloned()
+                    .ok_or_else(|| format!("no session {session_id}"))?;
+                Ok(json!({
+                    "ok": true,
+                    "session_id": session_id,
+                    "messages": [],
+                    "messages_total": session["messages_total"].as_u64().unwrap_or(0),
+                }))
+            }
+            "session_archive" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                if let Some(session) = state.sessions.get_mut(session_id) {
+                    session["archived"] = json!(true);
+                }
+                Ok(json!({ "ok": true, "archived": session_id }))
             }
             "session_delete" => {
                 let session_id = arguments["session_id"].as_str().unwrap_or("");

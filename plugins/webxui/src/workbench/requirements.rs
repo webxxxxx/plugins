@@ -923,11 +923,19 @@ pub fn delete(
         array.retain(|row| row.get("id").and_then(Value::as_str) != Some(id.as_str()));
     }
     save_store(&project, &store, &format!("chore: delete requirement {id}"))?;
+    let cleanup = super::agent::cleanup_requirement_sessions(
+        workbench,
+        &project.id,
+        &id,
+        true,
+        true,
+    )?;
     Ok(json!({
         "project_id": project.id,
         "deleted": id,
         "revision": current_revision(&project.workspace),
-        "note": "仅删除工作台需求记录，不退级或删除已有 deck effort/历史工件",
+        "cleanup": cleanup,
+        "note": "仅删除工作台需求记录，不退级或删除已有 deck effort/历史工件；关联的空 agent 会话直接删除，非空会话归档，执行记录清理",
     }))
 }
 
@@ -1074,6 +1082,8 @@ pub fn implement(
             ));
         }
     }
+    // 重新实施时先清掉上一次失败留下的空 agent 会话，避免需求会话列表堆积空壳。
+    let _ = super::agent::cleanup_requirement_sessions(workbench, &project.id, &id, false, false);
     let effort = existing_effort.clone().unwrap_or_else(|| effort_slug(&project, &id));
     let title = row
         .get("title")

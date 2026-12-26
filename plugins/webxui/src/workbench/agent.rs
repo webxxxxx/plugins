@@ -195,6 +195,72 @@ fn title_excerpt(text: &str, max_chars: usize) -> Option<String> {
 
 /// 删除项目前清理工作台侧的 agent 资产：执行记录、关联 agent 会话和 agent 项目登记。
 /// 工作区文件仍由调用方保留；若关联会话正在运行则拒绝删除，避免后台继续写入。
+/// 清理某个需求关联的 agent 会话/执行记录。`archive_non_empty=false` 时只删
+/// 空会话（供重试/重新实施前清理）；`remove_executions` 控制是否删除执行记录。
+pub(super) fn cleanup_requirement_sessions(
+    workbench: &Workbench,
+    project_id: &str,
+    requirement_id: &str,
+    archive_non_empty: bool,
+    remove_executions: bool,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let records: Vec<Value> = list_executions(paths)
+        .into_iter()
+        .filter(|record| {
+            record.get("project_id").and_then(Value::as_str) == Some(project_id)
+                && record.get("requirement_id").and_then(Value::as_str) == Some(requirement_id)
+        })
+        .collect();
+    let mut sessions: BTreeSet<String> = BTreeSet::new();
+    for record in &records {
+        if let Some(session_id) = record.get("session_id").and_then(Value::as_str) {
+            sessions.insert(session_id.to_string());
+        }
+    }
+    let mut deleted_sessions = Vec::new();
+    let mut archived_sessions = Vec::new();
+    for session_id in sessions {
+        let empty = workbench
+            .agent
+            .call(
+                "session_view",
+                json!({ "session_id": session_id, "limit": 1 }),
+            )
+            .ok()
+            .and_then(|view| view.get("messages_total").and_then(Value::as_u64))
+            .is_some_and(|total| total == 0);
+        if empty {
+            let _ = workbench.agent.call(
+                "session_delete",
+                json!({ "session_id": session_id }),
+            );
+            deleted_sessions.push(session_id);
+        } else if archive_non_empty {
+            let _ = workbench.agent.call(
+                "session_archive",
+                json!({ "session_id": session_id }),
+            );
+            archived_sessions.push(session_id);
+        }
+    }
+    let mut removed_executions = 0_u64;
+    if remove_executions {
+        for record in &records {
+            if let Some(id) = record.get("id").and_then(Value::as_str) {
+                if fs::remove_file(execution_path(paths, id)).is_ok() {
+                    removed_executions += 1;
+                }
+            }
+        }
+    }
+    Ok(json!({
+        "deleted_sessions": deleted_sessions,
+        "archived_sessions": archived_sessions,
+        "executions": removed_executions,
+    }))
+}
+
 pub(super) fn cleanup_project(workbench: &Workbench, project_id: &str) -> Result<Value, String> {
     let paths = workbench.paths();
     let records: Vec<Value> = list_executions(paths)
