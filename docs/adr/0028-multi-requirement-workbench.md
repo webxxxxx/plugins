@@ -51,9 +51,10 @@ Accepted（2026-12-27；设计经 grill-with-docs 确认，尚未实现；部分
 ### 4. 开发 tab 与缺陷
 
 - 开发 tab 聚合显示项目下全部实施票与缺陷，带来源需求列；支持类型筛选（全部/实施票/缺陷）和类型徽标；新增票据弹窗支持创建实施票和缺陷。
+- bug 的创建不另起一套模型：开发 tab 的新增 bug 直接调用 deck 的 issue_create(kind=bug)，沿用 deck 的字段、标签（bug/needs-triage）与校验；deck 面板与 WebXUI 开发 tab 读取同一份 deck snapshot，是同一张票的两种入口，不做独立 bug 存储，也不做两套数据同步。关联需求时写入该需求 effort；不关联时写入未归属开发 effort。
 - 手动新增 ticket 时需求/规格关联可选；都不选时写入项目级“未归属开发”effort。
 - 每张 ready 的票都有“实施”按钮，点击只启动该票的单个会话；已 claimed 的票不重复启动。`dev_run` 自动派发 ready 票保留，手动新增/核对生成的票进入正常 ready 队列。
-- deck bug 是普通 issue（kind=bug），与实施票同走票据实施路径。bug 放在某需求 effort 时出现在该需求的相关 ticket 中，并且因为 deck 关闭 spec 时检查该 effort 全部 issue，未关闭 bug 会阻塞该需求完成；放在未归属 effort 的 bug 不阻塞任何需求。
+- deck bug 是普通 issue（kind=bug），新增、编辑、认领、关闭都走 deck 的 issue 能力；与实施票同走票据实施路径。bug 放在某需求 effort 时出现在该需求的相关 ticket 中，并且因为 deck 关闭 spec 时检查该 effort 全部 issue，未关闭 bug 会阻塞该需求完成；放在未归属 effort 的 bug 不阻塞任何需求。两边（deck 面板 / 开发 tab）的 bug 状态以同一 deck snapshot 为准。
 - 完成核对发现的实现缺陷建 bug，spec 验收范围缺失建 spec-ticket；两者都落在对应需求 effort。
 
 ### 5. 发布
