@@ -261,3 +261,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   - 插件启动后台线程调用 `recover_watches`：扫描 open execution，若对应 agent 会话 `running` 或仍有 pending approval/interaction，则用原 idempotency key 重新启动 watch（`interrupted`/`failed` 任务按 SDK 规则可重试）；启动时若 agent 未就绪则重试 20 次。
   - flow run 本身若因插件重启已失败，恢复 watch 只能补出 Decision/回写 answer；需要继续原流程时仍需重新启动 pipeline。
 - 验证：webxui 0.3.104 部署后，test1 项目此轮 pending 的 agent question 被恢复 watch 捕获，WebXUI 出现 `agent.question` Decision “请一次回答本轮 14 个问题”，`watch:exec-c1e3763d0c22` 任务恢复为 running；webxui `cargo test` 180 项通过。
+
+## 28. WebXUI 首页融合第一版（2026-12-27）
+
+- 首页 `index.html` 移除“工”入口；项目树同时加载简单 `.wxui` 项目（`list_files`）与工作台项目（`wb_project_list`）。
+- 项目类型用图标和 meta 区分：简单项目保留文件夹图标；复杂项目用四格图标、meta 显示“复杂”。复杂项目展开显示 `需求 / 页面 / 数据表 / 后端` 分组，简单工作台项目只显示 `页面 / 数据表`。
+- 复杂项目点击后在首页主窗口内嵌 `workbench.html?embed=1&project=<id>&tab=<tab>`，不再跳走；工作台 embed 模式隐藏自身顶栏和项目侧栏，主窗口内显示四个 tab（需求 / 原型设计 / 开发 / 发布）和右侧待办按钮，待办按钮打开右侧 Decision 抽屉并显示 pending 角标。
+- 新建项目弹窗支持选择简单/复杂；复杂项目要求填写工作区绝对路径并调用 `wb_project_create`；简单项目仍走原 `create_file`。打开 `.wxui` 入口不变；复杂项目从首页列表打开。
+- 当前是融合第一版：复杂项目侧栏的 `需求/页面/数据表/后端` 还是导航分组（页面/数据表具体条目、后端 flows 内容尚未展开）；原型/发布 tab 目前是摘要/占位，等原型→开发接线和发布流程调整后接入。
+- 验证：webxui 0.3.105 部署；真实浏览器（Edge headless）冒烟通过：首页无“工”入口、识别 2 个复杂项目、展开子项为“需求/页面/数据表/后端”、点击项目后 iframe 显示 4 个 tab 和“待办 1”角标、切换原型 tab 可见；无 console/page error。

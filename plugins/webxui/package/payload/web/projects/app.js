@@ -27,6 +27,7 @@ const FILE_FORMAT = "webxui-file/1";
 let stageSeq = 0;
 const state = {
   files: [],
+  complexes: [],
   docs: new Map(),
   selected: null,
   expanded: new Set(),
@@ -42,6 +43,12 @@ const state = {
 const ICONS = {
   folder:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.6h4.6A1.5 1.5 0 0 1 14 6.1v5.4A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+  complex:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="2.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9.5" width="5" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="9.5" width="5" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
+  spec:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h5.2L12 5.3v8.2A1 1 0 0 1 11 14.5H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 8.2h5M5.5 10.6h3.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  backend:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="3.4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="6.3" width="11" height="3.4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="10.1" width="11" height="3.4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',
   page:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h5.2L12 5.3v8.2A1 1 0 0 1 11 14.5H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M9 2.7v2.8h2.8" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
   chevron:
@@ -144,7 +151,7 @@ function remember() {
     localStorage.removeItem(STORE_KEY);
     return;
   }
-  const { kind, fileId, page, tableId } = state.selected;
+  const { kind, fileId, page, tableId, tab, group } = state.selected;
   localStorage.setItem(
     STORE_KEY,
     JSON.stringify({
@@ -152,6 +159,8 @@ function remember() {
       fileId,
       page: page ?? null,
       tableId: tableId ?? null,
+      tab: tab ?? null,
+      group: group ?? null,
       expanded: [...state.expanded],
     }),
   );
@@ -164,12 +173,21 @@ function restore() {
     const saved = JSON.parse(raw);
     if (Array.isArray(saved.expanded)) state.expanded = new Set(saved.expanded);
     if (typeof saved.fileId === "string") {
-      const kind = saved.kind === "page" ? "page" : saved.kind === "table" ? "table" : "project";
+      const kind =
+        saved.kind === "page"
+          ? "page"
+          : saved.kind === "table"
+            ? "table"
+            : saved.kind === "complex"
+              ? "complex"
+              : "project";
       state.selected = {
         kind,
         fileId: saved.fileId,
         ...(typeof saved.page === "string" ? { page: saved.page } : {}),
         ...(typeof saved.tableId === "string" ? { tableId: saved.tableId } : {}),
+        ...(typeof saved.tab === "string" ? { tab: saved.tab } : {}),
+        ...(typeof saved.group === "string" ? { group: saved.group } : {}),
       };
     }
   } catch {
@@ -191,14 +209,22 @@ async function invoke(name, args) {
 }
 
 async function loadFiles() {
-  const { files } = await invoke("list_files");
+  const [{ files }, listed] = await Promise.all([
+    invoke("list_files"),
+    invoke("wb_project_list").catch(() => ({ projects: [] })),
+  ]);
   state.files = files;
+  state.complexes = Array.isArray(listed?.projects) ? listed.projects : [];
   for (const file of state.files) {
     if (!state.docs.has(file.id)) continue;
     if (state.docs.get(file.id).revision !== file.revision) state.docs.delete(file.id);
   }
-  if (state.selected !== null && !state.files.some((file) => file.id === state.selected.fileId)) {
-    state.selected = null;
+  if (state.selected !== null) {
+    if (state.selected.kind === "complex") {
+      if (!state.complexes.some((project) => project.id === state.selected.fileId)) state.selected = null;
+    } else if (!state.files.some((file) => file.id === state.selected.fileId)) {
+      state.selected = null;
+    }
   }
 }
 
@@ -210,8 +236,13 @@ async function loadDoc(id) {
 }
 
 function selectedFile() {
-  if (state.selected === null) return null;
+  if (state.selected === null || state.selected.kind === "complex") return null;
   return state.files.find((file) => file.id === state.selected.fileId) ?? null;
+}
+
+function selectedComplex() {
+  if (state.selected?.kind !== "complex") return null;
+  return state.complexes.find((project) => project.id === state.selected.fileId) ?? null;
 }
 
 function selectedPage() {
@@ -318,9 +349,45 @@ function tableRow(file, table) {
     </div>`;
 }
 
+function complexRow(project) {
+  const expanded = state.expanded.has(project.id);
+  const selected = state.selected?.kind === "complex" && state.selected.fileId === project.id;
+  const complex = project.kind !== "simple";
+  return `
+    <div class="row complex${selected ? " selected" : ""}${expanded ? " expanded" : ""}"
+         role="treeitem" tabindex="0"
+         data-kind="complex" data-id="${escapeHtml(project.id)}"
+         aria-expanded="${expanded}" aria-selected="${selected}"
+         title="${complex ? "复杂项目：需求 → 原型 → 开发 → 发布" : "简单项目：页面 + 数据表"}">
+      <button class="row-chevron" type="button" data-action="toggle-complex" aria-label="${
+        expanded ? "收起" : "展开"
+      } ${escapeHtml(project.title || project.id)}">${ICONS.chevron}</button>
+      <span class="row-icon">${complex ? ICONS.complex : ICONS.folder}</span>
+      <span class="row-title" title="${escapeHtml(project.title || project.id)}">${escapeHtml(
+        project.title || project.id,
+      )}</span>
+      <span class="row-meta">${complex ? "复杂" : "简单"}</span>
+    </div>`;
+}
+
+function complexChildRow(project, tab, label, icon) {
+  const selected =
+    state.selected?.kind === "complex" &&
+    state.selected.fileId === project.id &&
+    state.selected.tab === tab &&
+    state.selected.group === label;
+  return `
+    <div class="row complex-child${selected ? " selected" : ""}" role="treeitem" tabindex="0"
+         data-kind="complex-child" data-id="${escapeHtml(project.id)}" data-tab="${escapeHtml(tab)}"
+         data-group="${escapeHtml(label)}" aria-selected="${selected}">
+      <span class="row-icon">${icon}</span>
+      <span class="row-title">${escapeHtml(label)}</span>
+    </div>`;
+}
+
 function renderTree() {
   const tree = $("tree");
-  tree.innerHTML = state.files
+  const simple = state.files
     .map((file) => {
       const expanded = state.expanded.has(file.id);
       const doc = state.docs.get(file.id);
@@ -335,12 +402,48 @@ function renderTree() {
       }</li>`;
     })
     .join("");
-  $("tree-empty").hidden = state.files.length > 0;
+  const complex = state.complexes
+    .map((project) => {
+      const expanded = state.expanded.has(project.id);
+      const children = expanded
+        ? (project.kind === "simple"
+            ? [
+                complexChildRow(project, "prototype", "页面", ICONS.page),
+                complexChildRow(project, "development", "数据表", ICONS.table),
+              ]
+            : [
+                complexChildRow(project, "requirement", "需求", ICONS.spec),
+                complexChildRow(project, "prototype", "页面", ICONS.page),
+                complexChildRow(project, "development", "数据表", ICONS.table),
+                complexChildRow(project, "development", "后端", ICONS.backend),
+              ]
+          ).join("")
+        : "";
+      return `<li class="tree-group" role="none">${complexRow(project)}${
+        children === "" ? "" : `<ul class="children" role="group">${children}</ul>`
+      }</li>`;
+    })
+    .join("");
+  tree.innerHTML = `${complex}${simple}`;
+  $("tree-empty").hidden = state.files.length + state.complexes.length > 0;
 }
 
 // ---------- 主窗口 ----------
 
 function renderCrumbs() {
+  const complex = selectedComplex();
+  if (complex !== null) {
+    const tabLabels = {
+      requirement: "需求",
+      prototype: "原型设计",
+      development: "开发",
+      release: "发布",
+    };
+    $("crumbs").innerHTML = `${escapeHtml(complex.title || complex.id)}<span aria-hidden="true">/</span><strong>${escapeHtml(
+      tabLabels[state.selected.tab] || "需求",
+    )}</strong>`;
+    return;
+  }
   const file = selectedFile();
   const page = selectedPage();
   const table = selectedTable();
@@ -356,12 +459,16 @@ function renderCrumbs() {
 }
 
 function showEmpty() {
+  $("complex-frame").hidden = true;
+  $("stage-body").classList.remove("is-complex");
   $("overview").hidden = true;
   $("preview").hidden = true;
   $("stage-empty").hidden = false;
 }
 
 function showOverview(file) {
+  $("complex-frame").hidden = true;
+  $("stage-body").classList.remove("is-complex");
   $("stage-empty").hidden = true;
   $("preview").hidden = true;
   const panel = $("overview");
@@ -449,6 +556,8 @@ function showOverview(file) {
 
 function showBlank(page, seq) {
   if (seq !== undefined && seq !== stageSeq) return;
+  $("complex-frame").hidden = true;
+  $("stage-body").classList.remove("is-complex");
   $("preview").hidden = true;
   $("overview").hidden = true;
   $("stage-empty").hidden = false;
@@ -459,6 +568,8 @@ function showBlank(page, seq) {
 
 async function renderPreview(file, page, seq) {
   if (seq !== stageSeq) return;
+  $("complex-frame").hidden = true;
+  $("stage-body").classList.remove("is-complex");
   $("stage-empty").hidden = true;
   $("overview").hidden = true;
   const frame = $("preview");
@@ -479,9 +590,31 @@ async function renderPreview(file, page, seq) {
   frame.src = preview.toString();
 }
 
+function renderComplexStage(project) {
+  stageSeq += 1;
+  $("overview").hidden = true;
+  $("preview").hidden = true;
+  $("stage-empty").hidden = true;
+  $("stage-body").classList.add("is-complex");
+  const frame = $("complex-frame");
+  const query = new URLSearchParams({
+    embed: "1",
+    project: project.id,
+    tab: state.selected.tab || "requirement",
+  });
+  const next = `workbench.html?${query.toString()}`;
+  frame.hidden = false;
+  if (frame.getAttribute("src") !== next) frame.setAttribute("src", next);
+}
+
 async function renderStage() {
   const seq = (stageSeq += 1);
   renderCrumbs();
+  const complex = selectedComplex();
+  if (complex !== null) {
+    renderComplexStage(complex);
+    return;
+  }
   const file = selectedFile();
   if (file === null) {
     showEmpty();
@@ -525,7 +658,21 @@ function formDialog({ title, submit = "确定", fields }) {
               } />
               <span>${escapeHtml(field.label)}</span>
             </label>`
-          : `
+          : field.type === "select"
+            ? `<div class="field">
+                <label for="field-${field.name}">${escapeHtml(field.label)}</label>
+                <select id="field-${field.name}" name="${field.name}">
+                  ${(field.options ?? [])
+                    .map(
+                      (option) =>
+                        `<option value="${escapeHtml(option.value)}" ${
+                          option.value === field.value ? "selected" : ""
+                        }>${escapeHtml(option.label)}</option>`,
+                    )
+                    .join("")}
+                </select>
+              </div>`
+            : `
           <div class="field">
             <label for="field-${field.name}">${escapeHtml(field.label)}</label>
             <input id="field-${field.name}" name="${field.name}" value="${escapeHtml(
@@ -1552,7 +1699,9 @@ async function copyPublicTable(file, entry, name, copyData) {
 
 async function refresh() {
   await loadFiles();
-  if (state.selected !== null) await loadDoc(state.selected.fileId).catch(() => null);
+  if (state.selected !== null && state.selected.kind !== "complex") {
+    await loadDoc(state.selected.fileId).catch(() => null);
+  }
   renderTree();
   await renderStage();
   remember();
@@ -1567,6 +1716,17 @@ async function selectProject(id, { expand = true } = {}) {
   renderTree();
   await renderStage();
   remember();
+}
+
+async function selectComplex(id, tab = "requirement", group = undefined) {
+  state.expanded.add(id);
+  state.selected = { kind: "complex", fileId: id, tab, ...(group ? { group } : {}) };
+  state.designer = null;
+  state.pendingPlan = null;
+  renderTree();
+  await renderStage();
+  remember();
+  if (treeFold.isMobile()) treeFold.set(true);
 }
 
 async function selectPage(fileId, page) {
@@ -1594,7 +1754,25 @@ async function newProject() {
     title: "新建项目",
     submit: "创建",
     fields: [
+      {
+        name: "kind",
+        label: "项目类型",
+        type: "select",
+        value: "simple",
+        options: [
+          { value: "simple", label: "简单项目（页面 + 数据表）" },
+          { value: "complex", label: "复杂项目（需求 → 原型 → 开发 → 发布）" },
+        ],
+      },
       { name: "name", label: "项目名称", value: "", placeholder: "例如 官网首页" },
+      {
+        name: "workspace",
+        label: "工作区绝对路径（仅复杂项目需要）",
+        value: "",
+        placeholder: "D:\\work\\my-app",
+        required: false,
+        maxlength: 400,
+      },
       {
         name: "public",
         label: "公共项目（其他项目可以查看并复制本项目的表；修改不跟随已复制出去的副本）",
@@ -1606,6 +1784,20 @@ async function newProject() {
   if (values === null || values.name === "") return;
   setBusy(true);
   try {
+    if (values.kind === "complex") {
+      const workspace = values.workspace.trim();
+      if (workspace === "") {
+        throw new Error("复杂项目需要工作区绝对路径");
+      }
+      const created = await invoke("wb_project_create", {
+        workspace,
+        title: values.name,
+        kind: "complex",
+      });
+      await loadFiles();
+      await selectComplex(created.project.id, "requirement");
+      return;
+    }
     const taken = new Set(state.files.map((file) => file.id));
     const created = await invoke("create_file", {
       id: uniqueId(slug(values.name), taken),
@@ -1958,6 +2150,29 @@ $("tree").addEventListener("click", async (event) => {
   const row = event.target.closest(".row");
   if (row === null || state.busy) return;
   const fileId = row.dataset.id;
+  if (row.dataset.kind === "complex") {
+    if (action !== null) {
+      event.stopPropagation();
+      if (action.dataset.action === "toggle-complex") {
+        if (state.expanded.has(fileId)) state.expanded.delete(fileId);
+        else state.expanded.add(fileId);
+        renderTree();
+        remember();
+      }
+      return;
+    }
+    const currentTab =
+      state.selected?.kind === "complex" && state.selected.fileId === fileId
+        ? state.selected.tab
+        : "requirement";
+    await selectComplex(fileId, currentTab);
+    return;
+  }
+  if (row.dataset.kind === "complex-child") {
+    if (action !== null) return;
+    await selectComplex(fileId, row.dataset.tab || "requirement", row.dataset.group);
+    return;
+  }
   if (action !== null) {
     event.stopPropagation();
     const name = action.dataset.action;
@@ -1991,7 +2206,14 @@ $("tree").addEventListener("click", async (event) => {
 
 $("tree").addEventListener("dblclick", (event) => {
   const row = event.target.closest(".row");
-  if (row !== null && row.dataset.kind !== "table") openEditor(row.dataset.id, row.dataset.page);
+  if (
+    row !== null &&
+    row.dataset.kind !== "table" &&
+    row.dataset.kind !== "complex" &&
+    row.dataset.kind !== "complex-child"
+  ) {
+    openEditor(row.dataset.id, row.dataset.page);
+  }
 });
 
 // ---------- 主窗口事件（总览 / 数据表设计器） ----------
@@ -2139,19 +2361,27 @@ async function boot() {
   restore();
   try {
     await loadFiles();
-    if (state.selected !== null && state.files.some((file) => file.id === state.selected.fileId)) {
+    const selectedComplex =
+      state.selected?.kind === "complex" &&
+      state.complexes.some((project) => project.id === state.selected.fileId);
+    if (selectedComplex) {
+      state.expanded.add(state.selected.fileId);
+    } else if (state.selected !== null && state.files.some((file) => file.id === state.selected.fileId)) {
       const doc = await loadDoc(state.selected.fileId).catch(() => null);
       if (state.selected.kind === "table") {
         const table = (doc?.tables ?? []).find((entry) => entry.tableId === state.selected.tableId);
         if (table !== undefined) state.designer = draftFromTable(table, false);
         else state.selected = { kind: "project", fileId: state.selected.fileId };
       }
+    } else if (state.files[0] !== undefined) {
+      state.selected = { kind: "project", fileId: state.files[0].id };
+      state.expanded.add(state.selected.fileId);
+      await loadDoc(state.selected.fileId).catch(() => null);
+    } else if (state.complexes[0] !== undefined) {
+      state.selected = { kind: "complex", fileId: state.complexes[0].id, tab: "requirement" };
+      state.expanded.add(state.selected.fileId);
     } else {
-      state.selected = state.files[0] === undefined ? null : { kind: "project", fileId: state.files[0].id };
-      if (state.selected !== null) {
-        state.expanded.add(state.selected.fileId);
-        await loadDoc(state.selected.fileId).catch(() => null);
-      }
+      state.selected = null;
     }
     const params = new URLSearchParams(location.search);
     const requestedFile = params.get("file");

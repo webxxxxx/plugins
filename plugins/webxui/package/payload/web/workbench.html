@@ -60,9 +60,20 @@
             </div>
             <div class="wb-head-actions">
               <button class="wb-btn" id="wb-upgrade" type="button" hidden>升级为复杂项目</button>
-              <button class="wb-btn" id="wb-open-editor" type="button">打开 WebXUI 编辑器</button>
+              <a class="wb-btn" id="wb-open-editor" href="index.html">打开 WebXUI 编辑器</a>
             </div>
           </header>
+
+          <nav class="wb-tabs" id="wb-project-tabs" role="tablist" aria-label="项目阶段">
+            <button class="wb-tab" type="button" role="tab" data-wb-tab="requirement" aria-selected="true">需求</button>
+            <button class="wb-tab" type="button" role="tab" data-wb-tab="prototype" aria-selected="false">原型设计</button>
+            <button class="wb-tab" type="button" role="tab" data-wb-tab="development" aria-selected="false">开发</button>
+            <button class="wb-tab" type="button" role="tab" data-wb-tab="release" aria-selected="false">发布</button>
+            <span class="wb-tab-spacer"></span>
+            <button class="wb-todo-toggle" id="wb-todo-toggle" type="button" aria-controls="wb-todo-drawer" aria-expanded="false">
+              待办 <span class="wb-todo-badge" id="wb-todo-badge" hidden></span>
+            </button>
+          </nav>
 
           <section class="wb-panel" aria-labelledby="wb-progress-title">
             <h3 id="wb-progress-title">阶段与门</h3>
@@ -72,25 +83,7 @@
           </section>
 
           <div class="wb-columns">
-            <section class="wb-panel" aria-labelledby="wb-decisions-title">
-              <h3 id="wb-decisions-title">决策待办</h3>
-              <p class="wb-meta" id="wb-decisions-count"></p>
-              <ul class="wb-list" id="wb-decisions" aria-live="polite"></ul>
-              <p class="wb-empty" id="wb-decisions-empty">暂无待办。</p>
-              <details id="wb-add-decision">
-                <summary>手动添加待办</summary>
-                <form id="wb-decision-form" novalidate>
-                  <label for="wb-decision-question">问题</label>
-                  <input id="wb-decision-question" type="text" required />
-                  <label for="wb-decision-options">选项（每行一个，可写 <code>id|标签</code>）</label>
-                  <textarea id="wb-decision-options" rows="3"></textarea>
-                  <label class="wb-check"><input id="wb-decision-free" type="checkbox" /> 允许自由文本</label>
-                  <button class="wb-btn primary" type="submit">添加待办</button>
-                </form>
-              </details>
-            </section>
-
-            <section class="wb-panel" aria-labelledby="wb-artifact-title">
+            <section class="wb-panel" aria-labelledby="wb-artifact-title" data-wb-panel="requirement">
               <h3 id="wb-artifact-title">需求工件</h3>
               <label for="wb-requirement">需求内容</label>
               <textarea id="wb-requirement" rows="8" placeholder="写下需求；保存会生成一次工作区修订，Ctrl+V 可粘贴截图"></textarea>
@@ -112,17 +105,51 @@
               </div>
             </section>
 
-            <section class="wb-panel" aria-labelledby="wb-tickets-title">
-              <h3 id="wb-tickets-title">票据</h3>
+            <section class="wb-panel" aria-labelledby="wb-prototype-title" data-wb-panel="prototype" hidden>
+              <h3 id="wb-prototype-title">原型设计</h3>
+              <p class="wb-meta" id="wb-prototype-meta"></p>
+              <p class="wb-meta">原型工件生成后，在 WebXUI 编辑器里调整并提交；提交信号会推进到 G2。</p>
+            </section>
+
+            <section class="wb-panel" aria-labelledby="wb-tickets-title" data-wb-panel="development" hidden>
+              <h3 id="wb-tickets-title">实施票</h3>
               <p class="wb-meta" id="wb-tickets-meta"></p>
               <ul class="wb-list" id="wb-tickets" aria-live="polite"></ul>
               <p class="wb-empty" id="wb-tickets-empty">暂无票据（由需求拆解产出）。</p>
+            </section>
+
+            <section class="wb-panel" aria-labelledby="wb-releases-title" data-wb-panel="release" hidden>
+              <h3 id="wb-releases-title">发布</h3>
+              <p class="wb-meta" id="wb-release-meta"></p>
+              <ul class="wb-list" id="wb-releases" aria-live="polite"></ul>
+              <p class="wb-empty" id="wb-releases-empty">还没有发布记录。</p>
             </section>
           </div>
         </div>
       </section>
     </main>
   </div>
+
+  <aside class="wb-todo-drawer" id="wb-todo-drawer" hidden aria-label="决策待办">
+    <div class="wb-todo-head">
+      <h3>决策待办</h3>
+      <button class="wb-btn" id="wb-todo-close" type="button">关闭</button>
+    </div>
+    <p class="wb-meta" id="wb-decisions-count"></p>
+    <ul class="wb-list" id="wb-decisions" aria-live="polite"></ul>
+    <p class="wb-empty" id="wb-decisions-empty">暂无待办。</p>
+    <details id="wb-add-decision">
+      <summary>手动添加待办</summary>
+      <form id="wb-decision-form" novalidate>
+        <label for="wb-decision-question">问题</label>
+        <input id="wb-decision-question" type="text" required />
+        <label for="wb-decision-options">选项（每行一个，可写 <code>id|标签</code>）</label>
+        <textarea id="wb-decision-options" rows="3"></textarea>
+        <label class="wb-check"><input id="wb-decision-free" type="checkbox" /> 允许自由文本</label>
+        <button class="wb-btn primary" type="submit">添加待办</button>
+      </form>
+    </details>
+  </aside>
   <script type="module" src="workbench.js"></script>
 </body>
 </html>

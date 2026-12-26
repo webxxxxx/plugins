@@ -24,9 +24,18 @@ import {
 
 const ui = pluginUI();
 const $ = (id) => document.getElementById(id);
+const urlParams = new URLSearchParams(location.search);
+const embedded = urlParams.get("embed") === "1";
+const requestedProject = urlParams.get("project");
+const requestedTab = ["requirement", "prototype", "development", "release"].includes(
+  urlParams.get("tab") || "",
+)
+  ? urlParams.get("tab")
+  : "requirement";
+if (embedded) document.getElementById("wb-app")?.classList.add("wb-embed");
 const state = {
   projects: [],
-  selected: null,
+  selected: requestedProject || null,
   progress: null,
   decisions: [],
   decisionsJson: null,
@@ -78,8 +87,31 @@ function readHashProject() {
 }
 
 function writeHashProject(id) {
+  if (embedded) return;
   const next = buildWorkbenchPath("project", { id });
   if (location.hash !== next) history.replaceState(null, "", next || location.pathname + location.search);
+}
+
+let activeTab = requestedTab;
+
+function setActiveTab(tab) {
+  activeTab = tab;
+  for (const button of $("wb-project-tabs")?.querySelectorAll("[data-wb-tab]") ?? []) {
+    const active = button.dataset.wbTab === tab;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  }
+  for (const panel of document.querySelectorAll("[data-wb-panel]")) {
+    panel.hidden = panel.dataset.wbPanel !== tab;
+  }
+}
+
+function updateTodoBadge() {
+  const pending = (state.decisions || []).filter((row) => row.status === "pending").length;
+  const badge = $("wb-todo-badge");
+  if (!badge) return;
+  badge.textContent = String(pending);
+  badge.hidden = pending === 0;
 }
 
 const decisionHandlers = {
@@ -168,6 +200,7 @@ function renderDecisionList({ preserve = false } = {}) {
   const drafts = preserve ? captureDecisionDrafts() : null;
   renderDecisions(state.decisions, decisionHandlers);
   if (drafts) restoreDecisionDrafts(drafts);
+  updateTodoBadge();
 }
 
 async function refreshDecisions() {
@@ -180,6 +213,7 @@ async function refreshDecisions() {
   state.decisions = next;
   state.decisionsJson = decisionsJson;
   renderDecisionList({ preserve: true });
+  updateTodoBadge();
   const progress = await call("wb_progress_get", { project_id: project.id }).catch(() => null);
   if (progress) {
     state.progress = progress;
@@ -208,7 +242,12 @@ async function loadSelected() {
     state.tickets = [];
     renderProgress(state.progress);
     renderDecisionList();
+    updateTodoBadge();
     renderTickets(state.tickets);
+    $("wb-prototype-meta").textContent = "简单项目不进入原型阶段";
+    $("wb-release-meta").textContent = "简单项目使用 WebXUI 编辑器里的发布入口";
+    $("wb-releases").replaceChildren();
+    $("wb-releases-empty").hidden = false;
     $("wb-requirement").disabled = true;
     $("wb-save-requirement").disabled = true;
     $("wb-start-pipeline").disabled = true;
@@ -222,11 +261,13 @@ async function loadSelected() {
     renderProjectList();
     return;
   }
-  const [progress, decisions, tickets, requirement] = await Promise.all([
+  const [progress, decisions, tickets, requirement, prototype, releases] = await Promise.all([
     call("wb_progress_get", { project_id: project.id }),
     call("wb_decisions_list", { project_id: project.id }),
     call("wb_tickets_list", { project_id: project.id }),
     call("wb_artifact_get", { project_id: project.id, kind: "requirement" }).catch(() => null),
+    call("wb_artifact_get", { project_id: project.id, kind: "prototype" }).catch(() => null),
+    call("wb_releases_list", { project_id: project.id }).catch(() => null),
   ]);
   state.progress = progress;
   const nextDecisions = decisions.decisions || [];
@@ -252,6 +293,27 @@ async function loadSelected() {
   $("wb-requirement-meta").textContent = requirement
     ? `已保存修订 ${requirement.revision}`
     : "还没有需求工件";
+  const prototypeContent = prototype?.artifact?.content;
+  const prototypePages = Array.isArray(prototypeContent?.pages) ? prototypeContent.pages.length : 0;
+  $("wb-prototype-meta").textContent = prototype
+    ? `原型工件 ${prototypePages} 页 · 修订 ${prototype.revision}`
+    : "还没有原型工件";
+  const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
+  $("wb-release-meta").textContent = releaseRows.length
+    ? `已发布 ${releaseRows.length} 个版本`
+    : "还没有发布记录";
+  $("wb-releases-empty").hidden = releaseRows.length > 0;
+  $("wb-releases").replaceChildren(
+    ...releaseRows
+      .slice()
+      .reverse()
+      .map((row) => {
+        const item = document.createElement("li");
+        item.textContent = `${row.version || "?"} · ${row.publishedAtMs ? new Date(row.publishedAtMs).toLocaleString() : ""}`;
+        return item;
+      }),
+  );
+  updateTodoBadge();
   renderProjectList();
 }
 
@@ -429,6 +491,29 @@ try {
   // SSE 不可用时不阻塞页面，仍可手动刷新。
 }
 
+$("wb-project-tabs")?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-wb-tab]");
+  if (!button) return;
+  setActiveTab(button.dataset.wbTab);
+});
+$("wb-todo-toggle")?.addEventListener("click", () => {
+  const drawer = $("wb-todo-drawer");
+  if (!drawer) return;
+  const open = drawer.hidden;
+  drawer.hidden = !open;
+  $("wb-todo-toggle").setAttribute("aria-expanded", String(open));
+});
+$("wb-todo-close")?.addEventListener("click", () => {
+  $("wb-todo-drawer").hidden = true;
+  $("wb-todo-toggle")?.setAttribute("aria-expanded", "false");
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("wb-todo-drawer")?.hidden) {
+    $("wb-todo-drawer").hidden = true;
+    $("wb-todo-toggle")?.setAttribute("aria-expanded", "false");
+  }
+});
+setActiveTab(activeTab);
 syncSystemTheme();
 refresh();
 document.documentElement.dataset.workbenchReady = "1";
