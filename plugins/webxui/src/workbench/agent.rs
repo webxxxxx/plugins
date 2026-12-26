@@ -1224,6 +1224,31 @@ pub fn reconcile_approvals(workbench: &Workbench, arguments: &Value) -> Result<V
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
+    // 事件只是通知，可能丢失；刷新待办时对本项目 open execution 做一次补查，
+    // 找回丢失的 requested 事件（自动批准规则/Decision 创建仍走 approval_check）。
+    let mut checked_executions = 0_u64;
+    for record in list_executions(paths) {
+        if record.get("project_id").and_then(Value::as_str) != Some(project.id.as_str())
+            || record.get("status").and_then(Value::as_str) != Some("open")
+        {
+            continue;
+        }
+        let Some(execution_id) = record.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if approval_check(
+            workbench,
+            &json!({
+                "project_id": project.id,
+                "execution_id": execution_id,
+                "apply": true,
+            }),
+        )
+        .is_ok()
+        {
+            checked_executions += 1;
+        }
+    }
     let listed = decisions::list(paths, &json!({ "project_id": project.id }))?;
     let rows: Vec<Value> = listed["decisions"]
         .as_array()
@@ -1236,7 +1261,11 @@ pub fn reconcile_approvals(workbench: &Workbench, arguments: &Value) -> Result<V
         .cloned()
         .collect();
     if rows.is_empty() {
-        return Ok(json!({ "updated": 0, "resolved": 0 }));
+        return Ok(json!({
+            "updated": 0,
+            "resolved": 0,
+            "checked_executions": checked_executions,
+        }));
     }
     let mut by_session: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for decision in rows {
@@ -1332,7 +1361,11 @@ pub fn reconcile_approvals(workbench: &Workbench, arguments: &Value) -> Result<V
             }
         }
     }
-    Ok(json!({ "updated": updated, "resolved": resolved_count }))
+    Ok(json!({
+        "updated": updated,
+        "resolved": resolved_count,
+        "checked_executions": checked_executions,
+    }))
 }
 
 fn find_approval_decision(

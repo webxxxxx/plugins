@@ -1141,6 +1141,36 @@ fn approval_shows_real_tool_and_syncs_direct_agent_approval() {
 }
 
 #[test]
+fn decisions_list_recovers_missed_approval_request_event() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "missed-approval-event");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.state.lock().unwrap().pending.push(json!({
+        "session_id": session_id,
+        "tool_call_id": "call-missed",
+        "tool_name": "exec",
+        "arguments": {"argv": ["cmd.exe", "/c", "dir"]},
+        "requires_write": true,
+        "permission": "write",
+    }));
+    // 模拟 requested 事件丢失：没有调用 wb_agent_approval_event，只刷新待办。
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    let decisions = listed["decisions"].as_array().expect("decisions");
+    assert!(decisions.iter().any(|row| {
+        row["source"] == json!("agent.approval")
+            && row["links"]["tool_call_id"] == json!("call-missed")
+            && row["status"] == json!("pending")
+    }));
+}
+
+#[test]
 fn failed_flow_error_surfaces_and_implement_retries_from_spec() {
     let paths = paths();
     let tracker = Arc::new(FakeTracker::default());
