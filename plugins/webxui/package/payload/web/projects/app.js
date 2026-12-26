@@ -181,7 +181,11 @@ function restore() {
             ? "table"
             : saved.kind === "complex"
               ? "complex"
-              : "project";
+              : saved.kind === "simple-pages"
+                ? "simple-pages"
+                : saved.kind === "simple-tables"
+                  ? "simple-tables"
+                  : "project";
       state.selected = {
         kind,
         fileId: saved.fileId,
@@ -285,12 +289,6 @@ function projectRow(file) {
       }</span>
       <span class="row-meta">${file.pages} 页${file.tableCount ? ` · ${file.tableCount} 表` : ""}</span>
       <span class="row-actions">
-        <button class="icon-btn" type="button" data-action="new-page" title="新建页面" aria-label="在 ${escapeHtml(
-          file.name,
-        )} 里新建页面">${ICONS.plus}</button>
-        <button class="icon-btn" type="button" data-action="new-table" title="新建数据表" aria-label="在 ${escapeHtml(
-          file.name,
-        )} 里新建数据表">${ICONS.table}</button>
         <button class="icon-btn" type="button" data-action="publish" title="发布应用工程" aria-label="发布 ${escapeHtml(
           file.name,
         )}">${ICONS.publish}</button>
@@ -375,6 +373,32 @@ function complexRow(project) {
         project.title || project.id,
       )}</span>
       <span class="row-meta">${complex ? "复杂" : "简单"}</span>
+      <span class="row-actions">
+        <button class="icon-btn" type="button" data-action="publish" title="发布项目" aria-label="发布 ${escapeHtml(
+          project.title || project.id,
+        )}">${ICONS.publish}</button>
+        <button class="icon-btn" type="button" data-action="export" title="导出 .wxui" aria-label="导出 ${escapeHtml(
+          project.title || project.id,
+        )}">${ICONS.download}</button>
+        <button class="icon-btn" type="button" data-action="rename" title="重命名项目" aria-label="重命名 ${escapeHtml(
+          project.title || project.id,
+        )}">${ICONS.pencil}</button>
+        <button class="icon-btn danger" type="button" data-action="delete" title="删除项目登记" aria-label="删除 ${escapeHtml(
+          project.title || project.id,
+        )}">${ICONS.trash}</button>
+      </span>
+    </div>`;
+}
+
+function simpleGroupRow(file, group, label, icon) {
+  const kind = group === "pages" ? "simple-pages" : "simple-tables";
+  const selected = state.selected?.kind === kind && state.selected.fileId === file.id;
+  return `
+    <div class="row simple-group${selected ? " selected" : ""}" role="treeitem" tabindex="0"
+         data-kind="simple-group" data-id="${escapeHtml(file.id)}" data-group="${escapeHtml(group)}"
+         aria-selected="${selected}">
+      <span class="row-icon">${icon}</span>
+      <span class="row-title">${escapeHtml(label)}</span>
     </div>`;
 }
 
@@ -426,12 +450,16 @@ function renderTree() {
     .map((file) => {
       const expanded = state.expanded.has(file.id);
       const doc = state.docs.get(file.id);
-      const pages = expanded && doc !== undefined ? (doc.pages ?? []).map((page) => pageRow(file, page)).join("") : "";
-      const tables =
-        expanded && doc !== undefined && Array.isArray(doc.tables) && doc.tables.length > 0
-          ? doc.tables.map((table) => tableRow(file, table)).join("")
-          : "";
-      const children = `${pages}${tables}`;
+      const pages = Array.isArray(doc?.pages) ? doc.pages : [];
+      const tables = Array.isArray(doc?.tables) ? doc.tables : [];
+      const children = expanded
+        ? `${simpleGroupRow(file, "pages", `页面 (${pages.length})`, ICONS.page)}${simpleGroupRow(
+            file,
+            "tables",
+            `数据表 (${tables.length})`,
+            ICONS.table,
+          )}`
+        : "";
       return `<li class="tree-group" role="none">${projectRow(file)}${
         children === "" ? "" : `<ul class="children" role="group">${children}</ul>`
       }</li>`;
@@ -522,6 +550,16 @@ function renderCrumbs() {
   const table = selectedTable();
   if (file === null) {
     $("crumbs").innerHTML = "<span>未选择项目</span>";
+    return;
+  }
+  const simpleGroupLabel =
+    state.selected?.kind === "simple-pages"
+      ? "页面"
+      : state.selected?.kind === "simple-tables"
+        ? "数据表"
+        : null;
+  if (simpleGroupLabel !== null) {
+    $("crumbs").innerHTML = `${escapeHtml(file.name)}<span aria-hidden="true">/</span><strong>${simpleGroupLabel}</strong>`;
     return;
   }
   const trail = [escapeHtml(file.name)];
@@ -627,6 +665,93 @@ function showOverview(file) {
   `;
 }
 
+function renderSimpleGroup(file, group) {
+  $("complex-frame").hidden = true;
+  $("stage-body").classList.remove("is-complex");
+  $("preview").hidden = true;
+  $("stage-empty").hidden = true;
+  const panel = $("overview");
+  panel.hidden = false;
+  const doc = state.docs.get(file.id);
+  const pages = Array.isArray(doc?.pages) ? doc.pages : [];
+  const tables = Array.isArray(doc?.tables) ? doc.tables : [];
+  if (group === "pages") {
+    panel.innerHTML = `
+      <div class="overview-head">
+        <div class="overview-identity">
+          <h2>页面 · ${escapeHtml(file.name)}</h2>
+          <p>项目 <code>${escapeHtml(file.id)}</code> · 共 ${pages.length} 个页面</p>
+        </div>
+        <div class="overview-actions">
+          <button type="button" class="btn" data-overview-action="back-to-overview">返回项目</button>
+          <button type="button" class="btn primary" data-overview-action="new-page">新建页面</button>
+        </div>
+      </div>
+      <section class="overview-section" data-pages-section>
+        ${
+          pages.length === 0
+            ? '<p class="empty-note">还没有页面；点右上角「新建页面」。</p>'
+            : `<ul class="overview-list">${pages
+                .map(
+                  (page) => `<li class="overview-row">
+                    <button type="button" class="overview-main" data-overview-action="open-page" data-page="${escapeHtml(
+                      page.name,
+                    )}">
+                      <strong>${escapeHtml(page.title ?? page.name)}</strong>
+                      <code>${escapeHtml(page.name)}</code>
+                    </button>
+                    <button type="button" class="icon-btn overview-icon-btn" data-overview-action="edit-page" data-page="${escapeHtml(
+                      page.name,
+                    )}" title="在编辑器里打开" aria-label="编辑 ${escapeHtml(page.title ?? page.name)}">${ICONS.external}</button>
+                    <button type="button" class="icon-btn overview-icon-btn" data-overview-action="rename-page" data-page="${escapeHtml(
+                      page.name,
+                    )}" title="重命名页面" aria-label="重命名 ${escapeHtml(page.title ?? page.name)}">${ICONS.pencil}</button>
+                    <button type="button" class="icon-btn overview-icon-btn danger" data-overview-action="delete-page" data-page="${escapeHtml(
+                      page.name,
+                    )}" title="删除页面" aria-label="删除页面 ${escapeHtml(page.title ?? page.name)}">${ICONS.trash}</button>
+                  </li>`,
+                )
+                .join("")}</ul>`
+        }
+      </section>`;
+    return;
+  }
+  panel.innerHTML = `
+    <div class="overview-head">
+      <div class="overview-identity">
+        <h2>数据表 · ${escapeHtml(file.name)}</h2>
+        <p>项目 <code>${escapeHtml(file.id)}</code> · 共 ${tables.length} 张表</p>
+      </div>
+      <div class="overview-actions">
+        <button type="button" class="btn" data-overview-action="back-to-overview">返回项目</button>
+        <button type="button" class="btn" data-overview-action="copy-public-table">从公共项目复制</button>
+        <button type="button" class="btn primary" data-overview-action="new-table">新建数据表</button>
+      </div>
+    </div>
+    <section class="overview-section" data-tables-section>
+      ${
+        tables.length === 0
+          ? '<p class="empty-note">还没有数据表；点右上角「新建数据表」。</p>'
+          : `<ul class="overview-list">${tables
+              .map(
+                (table) => `<li class="overview-row">
+                  <button type="button" class="overview-main" data-overview-action="edit-table" data-table-id="${escapeHtml(
+                    table.tableId,
+                  )}">
+                    <strong>${escapeHtml(table.name)}</strong>
+                    <code>${escapeHtml(table.key)}</code>
+                    <span>${(table.fields ?? []).length} 字段 · v${table.schemaVersion ?? 1}</span>
+                  </button>
+                  <button type="button" class="icon-btn overview-icon-btn danger" data-overview-action="delete-table" data-table-id="${escapeHtml(
+                    table.tableId,
+                  )}" title="删除数据表" aria-label="删除数据表 ${escapeHtml(table.name)}">${ICONS.trash}</button>
+                </li>`,
+              )
+              .join("")}</ul>`
+      }
+    </section>`;
+}
+
 function showBlank(page, seq) {
   if (seq !== undefined && seq !== stageSeq) return;
   $("complex-frame").hidden = true;
@@ -675,6 +800,7 @@ function renderComplexStage(project) {
     project: project.id,
     tab: state.selected.tab || "requirement",
   });
+  if (state.selected.action === "publish") query.set("publish", "1");
   const next = `workbench.html?${query.toString()}`;
   frame.hidden = false;
   if (frame.getAttribute("src") !== next) frame.setAttribute("src", next);
@@ -700,6 +826,10 @@ async function renderStage() {
   }
   if (state.selected?.kind === "table") {
     renderTableDesigner(file);
+    return;
+  }
+  if (state.selected?.kind === "simple-pages" || state.selected?.kind === "simple-tables") {
+    renderSimpleGroup(file, state.selected.kind === "simple-pages" ? "pages" : "tables");
     return;
   }
   showOverview(file);
@@ -1791,9 +1921,32 @@ async function selectProject(id, { expand = true } = {}) {
   remember();
 }
 
-async function selectComplex(id, tab = "requirement", group = undefined) {
+async function selectSimpleGroup(fileId, group) {
+  const file = state.files.find((entry) => entry.id === fileId);
+  if (file === undefined) return;
+  await loadDoc(fileId).catch(() => null);
+  state.expanded.add(fileId);
+  state.selected = {
+    kind: group === "pages" ? "simple-pages" : "simple-tables",
+    fileId,
+  };
+  state.designer = null;
+  state.pendingPlan = null;
+  renderTree();
+  await renderStage();
+  remember();
+  if (treeFold.isMobile()) treeFold.set(true);
+}
+
+async function selectComplex(id, tab = "requirement", group = undefined, action = undefined) {
   state.expanded.add(id);
-  state.selected = { kind: "complex", fileId: id, tab, ...(group ? { group } : {}) };
+  state.selected = {
+    kind: "complex",
+    fileId: id,
+    tab,
+    ...(group ? { group } : {}),
+    ...(action ? { action } : {}),
+  };
   state.designer = null;
   state.pendingPlan = null;
   await loadComplexResources(id);
@@ -2217,6 +2370,68 @@ async function importProject(event) {
   }
 }
 
+async function exportComplexProject(project) {
+  try {
+    const result = await invoke("wb_project_export", { project_id: project.id });
+    const blob = new Blob([`${JSON.stringify(result.content, null, 2)}\n`], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = result.filename || `${project.title || project.id}.wxui`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`已导出 ${link.download}`, "success");
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function renameComplexProject(project) {
+  const values = await formDialog({
+    title: "重命名项目",
+    submit: "保存",
+    fields: [
+      { name: "title", label: "项目名称", value: project.title || "", placeholder: "项目名称" },
+    ],
+  });
+  if (values === null || values.title.trim() === "" || values.title.trim() === project.title) return;
+  setBusy(true);
+  try {
+    await invoke("wb_project_rename", { project_id: project.id, title: values.title.trim() });
+    await refresh();
+    toast("项目已重命名", "success");
+  } catch (error) {
+    fail(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function deleteComplexProject(project) {
+  const ok = await confirmDialog({
+    title: "删除项目",
+    text: `删除项目登记「${project.title || project.id}」？工作区文件会保留，不会级联删除。`,
+  });
+  if (!ok) return;
+  setBusy(true);
+  try {
+    await invoke("wb_project_delete", { project_id: project.id });
+    if (state.selected?.fileId === project.id) state.selected = null;
+    state.expanded.delete(project.id);
+    state.resources.delete(project.id);
+    await refresh();
+    toast("已删除项目登记（工作区文件保留）", "success");
+  } catch (error) {
+    fail(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
 // ---------- 事件 ----------
 
 $("tree").addEventListener("click", async (event) => {
@@ -2227,7 +2442,10 @@ $("tree").addEventListener("click", async (event) => {
   if (row.dataset.kind === "complex") {
     if (action !== null) {
       event.stopPropagation();
-      if (action.dataset.action === "toggle-complex") {
+      const name = action.dataset.action;
+      const project = state.complexes.find((entry) => entry.id === fileId);
+      if (project === undefined) return;
+      if (name === "toggle-complex") {
         if (state.expanded.has(fileId)) state.expanded.delete(fileId);
         else {
           state.expanded.add(fileId);
@@ -2235,6 +2453,14 @@ $("tree").addEventListener("click", async (event) => {
         }
         renderTree();
         remember();
+      } else if (name === "publish") {
+        await selectComplex(fileId, "release", undefined, "publish");
+      } else if (name === "export") {
+        await exportComplexProject(project);
+      } else if (name === "rename") {
+        await renameComplexProject(project);
+      } else if (name === "delete") {
+        await deleteComplexProject(project);
       }
       return;
     }
@@ -2248,6 +2474,11 @@ $("tree").addEventListener("click", async (event) => {
   if (row.dataset.kind === "complex-child") {
     if (action !== null) return;
     await selectComplex(fileId, row.dataset.tab || "requirement", row.dataset.group);
+    return;
+  }
+  if (row.dataset.kind === "simple-group") {
+    if (action !== null) return;
+    await selectSimpleGroup(fileId, row.dataset.group);
     return;
   }
   if (action !== null) {
@@ -2287,7 +2518,8 @@ $("tree").addEventListener("dblclick", (event) => {
     row !== null &&
     row.dataset.kind !== "table" &&
     row.dataset.kind !== "complex" &&
-    row.dataset.kind !== "complex-child"
+    row.dataset.kind !== "complex-child" &&
+    row.dataset.kind !== "simple-group"
   ) {
     openEditor(row.dataset.id, row.dataset.page);
   }
@@ -2317,6 +2549,8 @@ $("overview").addEventListener("click", (event) => {
     else if (overviewAction === "new-page") void newPage(file.id);
     else if (overviewAction === "delete-page") void deletePage(file.id, target.dataset.page);
     else if (overviewAction === "open-page") void selectPage(file.id, target.dataset.page);
+    else if (overviewAction === "edit-page") openEditor(file.id, target.dataset.page);
+    else if (overviewAction === "rename-page") void renamePage(file, target.dataset.page);
     else if (overviewAction === "edit-project") void editProjectInfo(file);
     else if (overviewAction === "back-to-overview") void selectProject(file.id);
     else if (overviewAction === "preview-save") void previewTableSave();
@@ -2445,7 +2679,9 @@ async function boot() {
       state.expanded.add(state.selected.fileId);
     } else if (state.selected !== null && state.files.some((file) => file.id === state.selected.fileId)) {
       const doc = await loadDoc(state.selected.fileId).catch(() => null);
-      if (state.selected.kind === "table") {
+      if (state.selected.kind === "simple-pages" || state.selected.kind === "simple-tables") {
+        // 保留页面/数据表分组视图，文档已加载。
+      } else if (state.selected.kind === "table") {
         const table = (doc?.tables ?? []).find((entry) => entry.tableId === state.selected.tableId);
         if (table !== undefined) state.designer = draftFromTable(table, false);
         else state.selected = { kind: "project", fileId: state.selected.fileId };

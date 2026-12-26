@@ -189,6 +189,94 @@ pub fn project(paths: &Paths, id: &str) -> Result<Project, String> {
         .ok_or_else(|| format!("项目不存在：{id}"))
 }
 
+pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let id = require_string(object, "project_id")?;
+    let title = require_string(object, "title")?.trim().to_string();
+    let existing = project(paths, id)?;
+    let mut registry = load_registry(paths)?;
+    let row = registry
+        .get_mut(id)
+        .ok_or_else(|| format!("项目不存在：{id}"))?;
+    row["title"] = json!(title);
+    row["updated_at_ms"] = json!(now_ms());
+    save_registry(paths, &registry)?;
+    let project_file = existing.workspace.join(".workbench").join("project.json");
+    if let Ok(bytes) = fs::read(&project_file) {
+        if let Ok(mut meta) = serde_json::from_slice::<Value>(&bytes) {
+            if meta.is_object() {
+                meta["title"] = json!(title);
+                meta["updated_at_ms"] = json!(now_ms());
+                if let Ok(bytes) = serde_json::to_vec_pretty(&meta) {
+                    let _ = atomic_write(&project_file, &bytes);
+                }
+            }
+        }
+    }
+    let _ = commit(&existing.workspace, &format!("chore: rename project {id}"));
+    let updated = project(paths, id)?;
+    Ok(json!({
+        "project": updated.to_json(),
+        "revision": current_revision(&updated.workspace),
+    }))
+}
+
+pub fn delete_project(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let id = require_string(object, "project_id")?;
+    let project = project(paths, id)?;
+    require_complex(&project)?;
+    let mut registry = load_registry(paths)?;
+    if registry.remove(id).is_none() {
+        return Err(format!("项目不存在：{id}"));
+    }
+    save_registry(paths, &registry)?;
+    Ok(json!({
+        "project_id": id,
+        "deleted": true,
+        "workspace": project.workspace.to_string_lossy(),
+        "workspace_kept": true,
+        "note": "只删除工作台项目登记；工作区文件保留",
+    }))
+}
+
+pub fn export_project(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let id = require_string(object, "project_id")?;
+    let project = project(paths, id)?;
+    require_complex(&project)?;
+    let path = project.workspace.join("webxui").join("current.json");
+    let bytes = fs::read(&path).map_err(|error| format!("读取项目文件失败：{error}"))?;
+    let content: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("项目文件不是有效 JSON：{error}"))?;
+    let safe_name: String = project
+        .title
+        .chars()
+        .map(|ch| {
+            if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else if ch.is_whitespace() {
+                '-'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let filename = format!("{}.wxui", safe_name.trim());
+    Ok(json!({
+        "project_id": project.id,
+        "filename": if filename == ".wxui" { format!("{}.wxui", project.slug) } else { filename },
+        "content": content,
+        "revision": current_revision(&project.workspace),
+    }))
+}
+
 pub fn require_complex(project: &Project) -> Result<(), String> {
     if project.kind == "complex" {
         Ok(())

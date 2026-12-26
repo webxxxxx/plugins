@@ -1374,6 +1374,40 @@ fn requirement_and_issue_attachments_are_stored_and_viewable() {
 }
 
 #[test]
+fn complex_project_rename_export_and_delete_keep_workspace() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let renamed = call_ok(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({"project_id": "p1", "title": "新项目名"}),
+    );
+    assert_eq!(renamed["project"]["title"], json!("新项目名"));
+    let exported = call_ok(
+        &wb,
+        &host,
+        "wb_project_export",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(exported["content"]["format"], json!("webxui-file/1"));
+    assert_eq!(exported["filename"], json!("新项目名.wxui"));
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(deleted["deleted"], json!(true));
+    assert_eq!(deleted["workspace_kept"], json!(true));
+    assert!(workspace.is_dir(), "workspace files are kept");
+    let listed = call_ok(&wb, &host, "wb_project_list", json!({}));
+    assert_eq!(listed["total"], json!(0));
+}
+
+#[test]
 fn simple_projects_can_upgrade_once_to_complex() {
     let paths = paths();
     let wb = workbench(&paths);

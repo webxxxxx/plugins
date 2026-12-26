@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.115",
+  "version": "0.3.116",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -3528,6 +3528,61 @@
         "required": [
           "project_id",
           "path"
+        ]
+      }
+    },
+    {
+      "name": "wb_project_rename",
+      "effect": "write",
+      "desc": "修改复杂项目标题（不改 project_id/工作区）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "title"
+        ]
+      }
+    },
+    {
+      "name": "wb_project_delete",
+      "effect": "write",
+      "desc": "删除复杂项目登记（不删除工作区文件）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_project_export",
+      "effect": "read",
+      "desc": "导出复杂项目当前 webxui/current.json 为 .wxui 内容",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
         ]
       }
     }

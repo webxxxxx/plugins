@@ -113,6 +113,13 @@ function writeHashProject(id) {
 }
 
 let activeTab = requestedTab;
+let autoPublishConsumed = false;
+
+async function openReleaseModal() {
+  if (!state.selected) return;
+  const prepare = await call("wb_release_prepare", { project_id: state.selected });
+  renderReleasePrepare(prepare);
+}
 
 function setActiveTab(tab) {
   activeTab = tab;
@@ -577,6 +584,14 @@ async function loadSelected() {
   );
   updateTodoBadge();
   renderProjectList();
+  if (!autoPublishConsumed && urlParams.get("publish") === "1") {
+    autoPublishConsumed = true;
+    try {
+      await openReleaseModal();
+    } catch (error) {
+      showError(error);
+    }
+  }
 }
 
 async function selectProject(id) {
@@ -746,9 +761,7 @@ document.addEventListener("keydown", (event) => {
 });
 $("wb-release-open").addEventListener("click", () =>
   run(async () => {
-    if (!state.selected) return;
-    const prepare = await call("wb_release_prepare", { project_id: state.selected });
-    renderReleasePrepare(prepare);
+    await openReleaseModal();
   }),
 );
 $("wb-release-cancel").addEventListener("click", () => {
