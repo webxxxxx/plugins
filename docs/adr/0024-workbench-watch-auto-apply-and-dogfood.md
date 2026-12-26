@@ -37,6 +37,19 @@ Accepted（2026-12-26；真实宿主 complex 流水线需求阶段跑通，G1 De
   watch 生成/等待 Decision→resolve→watch 自动回写 approve，audit 带 source=decision/decision_id；agent approve 被调用）；
   workbench 测试累计 19 项通过；flow fixture 绑定/节点测试通过。
 
+## 追加：原型阶段 dogfood 通过
+
+- 更新 `req_chat`/`proto_chat` prompt，明确要求 agent 直接调 `webxui.wb_artifact_put` 写
+  requirement/spec/prototype 工件（prototype content 为 WebXUI 项目文件对象），不运行 shell；
+  避免无关 exec 审批，需求阶段在真实模型中数秒完成。
+- 真实 run `run-1798279987530-2`：requirement 阶段零风险审批 → gate1；G1 经 `flow submit`
+  推进 → proto_open/proto_chat/proto_watch；agent 写入 prototype 工件（17KB、含 pages/snapshot），
+  回合回调用 `prototype.generated` 唤醒 proto_gen_wait；`wb_editor_draft_save` 保存原型 +
+  `wb_editor_submit notify{run_id,signal:"prototype.submitted"}` 唤醒 proto_edit_wait；
+  proto_read → proto_refine（13 项修复? 实际 fix_count 见日志）→ gate2 启动，on_pause 生成 G2 Decision。
+- 发现的限制：flow submit 已推进 gate1，但 workbench 侧 flow.on_pause Decision 仍 pending
+  （G1/G2 Decision 与 flow 表单答案未做自动对账）；测试 run/项目已 cancel/清理。
+
 ## 仍待完成
 
 - proto 阶段（`proto_chat` 后编辑提交信号、`proto_read` 原型工件、`proto_refine`、G2）与 dev 阶段真实模型

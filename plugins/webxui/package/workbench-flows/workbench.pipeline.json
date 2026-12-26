@@ -57,7 +57,7 @@
           "session_id": {
             "$from": "/nodes/req_open/out/execution/session_id"
           },
-          "prompt": "拆解需求，产出规格与票据（先写规格/票据工件，再等待确认）。",
+          "prompt": "你负责需求阶段：直接调用工作台能力 webxui.wb_artifact_put 写入 kind=requirement 的需求摘要、kind=spec 的规格（对象或字符串均可）；调用 webxui.wb_tickets_set 写入后续票据（id/title/blocked_by）。不要运行 shell 命令、不要修改其他文件；完成后直接回复，回合结束会自动通知 requirement.done。",
           "callbacks": [
             {
               "service": "svcd",
@@ -177,7 +177,7 @@
           "session_id": {
             "$from": "/nodes/proto_open/out/execution/session_id"
           },
-          "prompt": "生成/更新 WebXUI 原型页面与工件，完成后发出 prototype.generated。",
+          "prompt": "你负责原型阶段：调用 webxui.wb_artifact_put 写入 kind=prototype 的原型工件，content 必须是 WebXUI 项目文件对象（至少包含 format:'webxui-file/1', id, name, app, pages，pages 含 name/title/snapshot）。不要运行 shell 命令、不要修改需求/规格；完成后直接回复，回合结束会自动通知 prototype.generated；随后等待编辑器提交信号 prototype.submitted。",
           "callbacks": [
             {
               "service": "svcd",

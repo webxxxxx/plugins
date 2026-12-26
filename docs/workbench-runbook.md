@@ -102,3 +102,14 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   `callbacks → svcd.flow_run_signal` 送达 `req_wait`，flow 推进到 `gate1`，on_pause 生成 G1 Decision。
 - 注意：审批 Decision 目前由脚本/人工 `wb_decisions_resolve` 解决（工作台 UI 审批/回写入口尚未接线）；
   `proto` 阶段需要 agent 先写原型工件，当前 prompt 未强制调用 `wb_artifact_put prototype`，后续需补。
+
+## 10. 原型阶段 dogfood 记录（2026-12-26）
+
+- `flow submit <run> <wait_id> --values '{"ok":true}'` 推进 gate1 后，`proto_open → proto_chat →
+  proto_watch` 真实模型写入 `webxui.wb_artifact_put kind=prototype`（WebXUI 项目文件对象），
+  回合回调 `prototype.generated` 唤醒 `proto_gen_wait`；
+- `wb_editor_draft_save` 保存原型 → `wb_editor_submit` 带
+  `notify{run_id, signal:"prototype.submitted", key}` 经 `svcd.flow_run_signal` 唤醒
+  `proto_edit_wait` → `proto_read → proto_refine` → `gate2` 启动并生成 G2 Decision；
+- 已知限制：flow 表单提交与 workbench Decision（flow.on_pause）尚未自动对账，G1/G2 Decision
+  仍保持 pending；测试 run/项目已清理。
