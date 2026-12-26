@@ -17,6 +17,12 @@
 # object. Whatever it prints on stdout becomes the capability's text result;
 # its stderr goes straight to svcd's log, so log with `echo ... >&2`.
 #
+# svcd_plugin_serve claims the protocol channel: protocol stdin/stdout are
+# moved to private descriptors, public stdin becomes /dev/null and public
+# stdout points at stderr. Each handler runs in a re-executed child shell with
+# the protocol descriptors closed and a temp notification file on fd 4, so
+# handler output and subprocesses cannot read or corrupt the host channel.
+#
 # Scope: this shell is for wrapping existing CLIs whose output is text. There is
 # no JSON parser in POSIX sh; a plugin that needs to dig into `arguments` beyond
 # a flat string field should be written in Rust instead.
@@ -26,10 +32,11 @@ SVCD_MAX_FRAME_BYTES=1048576
 
 # Escape stdin text for use inside a JSON string literal.
 svcd_json_escape() {
+    _svcd_cr=$(printf '\r')
     LC_ALL=C sed -e 's/\\/\\\\/g' \
                    -e 's/"/\\"/g' \
                    -e 's/	/\\t/g' \
-                   -e 's//\\r/g' |
+                   -e "s/$_svcd_cr/\\\\r/g" |
     LC_ALL=C awk 'BEGIN { ORS = "" } { if (NR > 1) printf "\\n"; printf "%s", $0 }'
 }
 
@@ -68,13 +75,13 @@ svcd_raw_field() {
 
 svcd_reply_result() {
     [ -z "$1" ] && return 0
-    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"
+    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2" >&4
 }
 
 svcd_reply_error() {
     [ -z "$1" ] && return 0
     _svcd_message=$(printf '%s' "$3" | svcd_json_escape)
-    printf '{"jsonrpc":"2.0","id":%s,"error":{"code":%s,"message":"%s"}}\n' "$1" "$2" "$_svcd_message"
+    printf '{"jsonrpc":"2.0","id":%s,"error":{"code":%s,"message":"%s"}}\n' "$1" "$2" "$_svcd_message" >&4
 }
 
 # Push a notification to the host; it mirrors it to UI subscribers over SSE and
@@ -127,7 +134,39 @@ svcd_plugin_serve() {
     _svcd_handler=$1
     trap 'exit 0' TERM INT
 
-    while IFS= read -r _svcd_frame || [ -n "$_svcd_frame" ]; do
+    if [ "${SVCD_PLUGIN_ONESHOT:-}" = "1" ]; then
+        _svcd_cap=${SVCD_PLUGIN_ONESHOT_CAP:-}
+        _svcd_args_file=${SVCD_PLUGIN_ONESHOT_ARGS:-}
+        _svcd_out_file=${SVCD_PLUGIN_ONESHOT_OUT:-}
+        _svcd_meta_file=${SVCD_PLUGIN_ONESHOT_META:-}
+        unset SVCD_PLUGIN_ONESHOT SVCD_PLUGIN_ONESHOT_CAP SVCD_PLUGIN_ONESHOT_ARGS SVCD_PLUGIN_ONESHOT_OUT SVCD_PLUGIN_ONESHOT_META
+        SVCD_BLOB_PATH=""
+        SVCD_BLOB_NAME=""
+        SVCD_BLOB_MIME=""
+        if [ -r "$_svcd_args_file" ]; then
+            _svcd_args=$(cat "$_svcd_args_file")
+        else
+            _svcd_args='{}'
+        fi
+        "$_svcd_handler" "$_svcd_cap" "$_svcd_args" > "$_svcd_out_file"
+        _svcd_code=$?
+        {
+            printf '%s\n' "$_svcd_code"
+            printf '%s\n' "$SVCD_BLOB_PATH"
+            printf '%s\n' "$SVCD_BLOB_NAME"
+            printf '%s\n' "$SVCD_BLOB_MIME"
+        } > "$_svcd_meta_file"
+        return "$_svcd_code"
+    fi
+
+    # Protocol descriptors: 4 = replies/notifications, 5 = requests. The public
+    # standard streams become inert so children and stray prints are harmless.
+    exec 4>&1
+    exec 5<&0
+    exec 0</dev/null
+    exec 1>&2
+
+    while IFS= read -r _svcd_frame <&5 || [ -n "$_svcd_frame" ]; do
         [ -z "$_svcd_frame" ] && continue
 
         _svcd_method=$(svcd_field "$_svcd_frame" method)
@@ -151,22 +190,41 @@ svcd_plugin_serve() {
                 LC_ALL=C sed -n 's/.*"arguments"[[:space:]]*:[[:space:]]*\({.*}\).*/\1/p' | head -n 1)
             [ -z "$_svcd_args" ] && _svcd_args='{}'
 
-            # fd 3 is the real stderr: the handler's own logs bypass the capture.
-            # The handler runs in *this* shell (stdout to a temp file, not a
-            # command substitution), so a handler that wants to return a blob can
-            # set SVCD_BLOB_PATH and have the loop see it.
-            SVCD_BLOB_PATH=""
-            SVCD_BLOB_NAME=""
-            SVCD_BLOB_MIME=""
-            # The host's transient root when there is one: a bare /tmp would be a
-            # file outside both the plugin directory and the host's own temp
-            # tree, and a shared /tmp with a predictable name is somebody else's
-            # symlink to play with.
-            _svcd_out_file="${SVCD_TEMP_DIR:-${TMPDIR:-/tmp}}/svcd-reply.$$"
-            "$_svcd_handler" "$_svcd_name" "$_svcd_args" > "$_svcd_out_file" 2>&3
-            _svcd_code=$?
-            _svcd_out=$(cat "$_svcd_out_file")
-            rm -f "$_svcd_out_file"
+            _svcd_base="${SVCD_TEMP_DIR:-${TMPDIR:-/tmp}}/svcd-reply.$$"
+            _svcd_out_file="$_svcd_base.out"
+            _svcd_args_file="$_svcd_base.args"
+            _svcd_meta_file="$_svcd_base.meta"
+            _svcd_notify_file="$_svcd_base.notify"
+            printf '%s' "$_svcd_args" > "$_svcd_args_file"
+            : > "$_svcd_notify_file"
+            rm -f "$_svcd_out_file" "$_svcd_meta_file"
+
+            # Re-exec this entry script in a child shell. Protocol descriptors
+            # 3/5 are closed, stdin is /dev/null, and fd 4 is a temp file: the
+            # handler (and anything it spawns) never owns the host channel.
+            SVCD_PLUGIN_ONESHOT=1 \
+            SVCD_PLUGIN_ONESHOT_CAP="$_svcd_name" \
+            SVCD_PLUGIN_ONESHOT_ARGS="$_svcd_args_file" \
+            SVCD_PLUGIN_ONESHOT_OUT="$_svcd_out_file" \
+            SVCD_PLUGIN_ONESHOT_META="$_svcd_meta_file" \
+                sh "$0" </dev/null >/dev/null 3<&- 4>"$_svcd_notify_file" 5<&-
+            _svcd_child_code=$?
+
+            cat "$_svcd_notify_file" >&4
+
+            if [ -r "$_svcd_meta_file" ]; then
+                _svcd_code=$(sed -n '1p' "$_svcd_meta_file")
+                SVCD_BLOB_PATH=$(sed -n '2p' "$_svcd_meta_file")
+                SVCD_BLOB_NAME=$(sed -n '3p' "$_svcd_meta_file")
+                SVCD_BLOB_MIME=$(sed -n '4p' "$_svcd_meta_file")
+            else
+                _svcd_code=$_svcd_child_code
+                SVCD_BLOB_PATH=""
+                SVCD_BLOB_NAME=""
+                SVCD_BLOB_MIME=""
+            fi
+            _svcd_out=$(cat "$_svcd_out_file" 2>/dev/null)
+            rm -f "$_svcd_out_file" "$_svcd_args_file" "$_svcd_meta_file" "$_svcd_notify_file"
 
             if [ -n "$SVCD_BLOB_PATH" ]; then
                 svcd_reply_result "$_svcd_id" \
@@ -175,7 +233,7 @@ svcd_plugin_serve() {
             fi
 
             _svcd_text=$(printf '%s' "$_svcd_out" | svcd_json_escape)
-            if [ "$_svcd_code" -eq 0 ]; then
+            if [ "$_svcd_code" = "0" ]; then
                 svcd_reply_result "$_svcd_id" \
                     "{\"content\":[{\"type\":\"text\",\"text\":\"$_svcd_text\"}],\"isError\":false}"
             else
@@ -193,8 +251,3 @@ svcd_plugin_serve() {
     done
 }
 
-# The handler needs the real stderr even though its stdout is captured, and
-# svcd_notify needs the real stdout even while that capture is in effect, so open
-# both before the loop starts.
-exec 3>&2
-exec 4>&1

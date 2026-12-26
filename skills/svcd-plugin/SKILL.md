@@ -11,7 +11,7 @@ description: 创建或修改 svcd .spk 插件时用的执行手册：先选语�
 
 ## 0. 三条硬约束
 
-1. **协议由服务型 SDK 私有持有，日志/调试写 stderr。** Rust SDK 的 `serve`/`multiplex::serve` 启动时接管协议句柄并把公共 stdout 重定向到 stderr；子进程不再继承协议。日志用 `log_*!`，shell 用 `echo >&2`。C/shell/PowerShell 协议壳目前仍直接使用标准流。
+1. **协议由服务型 SDK 私有持有，日志/调试写 stderr。** Rust SDK 的 `serve`/`multiplex::serve` 启动时接管协议句柄并把公共 stdout 重定向到 stderr；子进程不再继承协议。日志用 `log_*!`，shell 用 `echo >&2`。C、PowerShell 与 shell 协议壳也已接管。
 2. **`package/` 是唯一打包根，打包器不过滤文件。** `src/`、`Cargo.toml`、`target/`、`dist/`、`.gitkeep` 放进去就会进 `.spk`。
 3. **插件不自己起面向用户的 HTTP/WebSocket 入口，也不直连其他插件。** UI 由宿主反代到 `/plugin-ui/<id>/`；跨服务能力调用只走宿主 `svcd.call` 桥（core 或其他插件均可，不能调自己，按 spawn 票据鉴权）。内部本机预览例外须在其 README 记录安全边界。
 

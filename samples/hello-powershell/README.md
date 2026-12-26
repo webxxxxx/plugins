@@ -32,7 +32,7 @@ plugin start hello-powershell
 
 ## 边界
 
-- stdin/stdout 是协议：日志走 `Write-SvcdLog`，**不要** `Write-Output`。PowerShell 协议壳目前仍直接使用标准流（Rust SDK 已接管私有协议句柄）；子进程需自行断开 stdio。
+- 协议由 SDK 私有通道持有：日志走 `Write-SvcdLog`，**不要** `Write-Output`。PowerShell 协议壳与 Rust SDK 一样在启动时接管私有协议句柄。
 - `interpreter.version` 留空：`powershell --version` 不是合法参数，写了会导致安装被拒。
 - 能力清单 `$Capabilities` 必须与 manifest 的 `capabilities[].name` 一致。
 

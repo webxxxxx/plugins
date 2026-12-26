@@ -42,4 +42,4 @@ POSIX sh 里没有 JSON 解析器，所以这个壳只给 handler 两样东西�
 `arguments` 字符串。参数是扁平字符串时够用；需要真正解析 JSON 的插件请用 Rust 模板。
 
 
-shell 协议壳目前仍直接使用标准流，未像 Rust SDK 那样接管私有协议句柄；handler 或它启动的子进程不要从 stdin 读协议、不要把调试输出写进 stdout，子进程需自行断开 stdio。
+shell 协议壳在 `svcd_plugin_serve` 启动时接管协议描述符，handler 在关闭协议描述符的子 shell 中执行；handler 的 stdin 为空设备、stdout 作为结果文本捕获。

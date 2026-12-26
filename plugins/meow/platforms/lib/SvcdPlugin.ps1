@@ -1,16 +1,135 @@
 # SvcdPlugin.ps1 - the protocol shell for PowerShell plugins.
 #
-# The control channel is newline-delimited JSON-RPC 2.0 on stdout/stdin, with no
-# handshake. This file owns framing, the readiness probe, the shutdown request
-# and the MCP result shape. A plugin author writes one handler:
+# The control channel is newline-delimited JSON-RPC 2.0 on the host's stdio
+# pipes, with no handshake. This file owns framing, the readiness probe, the
+# shutdown request and the MCP result shape. A plugin author writes one handler:
 #
 #   . "$PSScriptRoot/../lib/SvcdPlugin.ps1"
 #   Invoke-SvcdPlugin -Handler ${function:Invoke-Capability} -Capabilities @('echo')
 #
-# stdout is the protocol. Log with Write-SvcdLog, which writes to stderr and is
-# captured by svcd into <logs>/<id>.log.
+# After Invoke-SvcdPlugin claims the channel, protocol replies use a private
+# stream and public stdout points at stderr. Log with Write-SvcdLog, which
+# writes to stderr and is captured by svcd into <logs>/<id>.log.
+#
+# Invoke-SvcdPlugin claims the host's stdio protocol channel before serving:
+# the protocol streams are moved to private handles (non-inheritable on
+# Windows, close-on-exec on Unix) and the public stdin/stdout become inert
+# (stdin -> NUL, stdout -> stderr). Handler/child output cannot corrupt the
+# protocol; log with Write-SvcdLog (stderr).
 
 $ErrorActionPreference = 'Stop'
+
+# --- protocol channel ownership ----------------------------------------
+
+$script:SvcdProtocolIn = $null
+$script:SvcdProtocolOut = $null
+$script:SvcdProtocolClaimed = $false
+$script:SvcdNullIn = $null
+
+function Initialize-SvcdProtocol {
+    if ($script:SvcdProtocolClaimed) { return }
+
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $isUnix = ($PSVersionTable.PSEdition -eq 'Core') -and (-not $IsWindows)
+
+    if (-not ('SvcdProtocolNative' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class SvcdProtocolNative {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GetStdHandle(int nStdHandle);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetStdHandle(int nStdHandle, IntPtr hHandle);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool DuplicateHandle(IntPtr hSourceProcessHandle, IntPtr hSourceHandle,
+        IntPtr hTargetProcessHandle, out IntPtr lpTargetHandle, uint dwDesiredAccess,
+        bool bInheritHandle, uint dwOptions);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetHandleInformation(IntPtr hObject, uint dwMask, uint dwFlags);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr CreateFileW(string lpFileName, uint dwDesiredAccess,
+        uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition,
+        uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+    [DllImport("libc", SetLastError = true)]
+    public static extern int dup(int fd);
+    [DllImport("libc", SetLastError = true)]
+    public static extern int dup2(int oldfd, int newfd);
+    [DllImport("libc", SetLastError = true)]
+    public static extern int fcntl(int fd, int cmd, int arg);
+    [DllImport("libc", SetLastError = true, CharSet = CharSet.Ansi)]
+    public static extern int open(string pathname, int flags);
+    [DllImport("libc", SetLastError = true)]
+    public static extern int close(int fd);
+}
+'@
+    }
+
+    if ($isUnix) {
+        $inFd = [SvcdProtocolNative]::dup(0)
+        if ($inFd -lt 0) { throw 'cannot duplicate stdin for the protocol channel' }
+        if ([SvcdProtocolNative]::fcntl($inFd, 2, 1) -lt 0) { throw 'cannot mark protocol stdin close-on-exec' }
+        $outFd = [SvcdProtocolNative]::dup(1)
+        if ($outFd -lt 0) { throw 'cannot duplicate stdout for the protocol channel' }
+        if ([SvcdProtocolNative]::fcntl($outFd, 2, 1) -lt 0) { throw 'cannot mark protocol stdout close-on-exec' }
+        $nullFd = [SvcdProtocolNative]::open('/dev/null', 0)
+        if ($nullFd -lt 0 -or [SvcdProtocolNative]::dup2($nullFd, 0) -lt 0 -or
+            [SvcdProtocolNative]::dup2(2, 1) -lt 0) {
+            throw 'cannot redirect public stdio to inert streams'
+        }
+        if ($nullFd -ge 0) { [SvcdProtocolNative]::close($nullFd) | Out-Null }
+        $safeIn = New-Object Microsoft.Win32.SafeHandles.SafeFileHandle([IntPtr]$inFd, $true)
+        $safeOut = New-Object Microsoft.Win32.SafeHandles.SafeFileHandle([IntPtr]$outFd, $true)
+        $inStream = New-Object System.IO.FileStream($safeIn, [System.IO.FileAccess]::Read)
+        $outStream = New-Object System.IO.FileStream($safeOut, [System.IO.FileAccess]::Write)
+        $script:SvcdProtocolIn = New-Object System.IO.StreamReader($inStream, $utf8)
+        $script:SvcdProtocolOut = New-Object System.IO.StreamWriter($outStream, $utf8)
+    } else {
+        # Capture the protocol streams while they still point at the host pipes.
+        $inStream = [Console]::OpenStandardInput()
+        $outStream = [Console]::OpenStandardOutput()
+        $script:SvcdProtocolIn = New-Object System.IO.StreamReader($inStream, $utf8)
+        $script:SvcdProtocolOut = New-Object System.IO.StreamWriter($outStream, $utf8)
+
+        $oldIn = [SvcdProtocolNative]::GetStdHandle(-10)
+        $oldOut = [SvcdProtocolNative]::GetStdHandle(-11)
+        $oldErr = [SvcdProtocolNative]::GetStdHandle(-12)
+        if ($oldIn -eq [IntPtr]::Zero -or $oldIn -eq [IntPtr](-1) -or
+            $oldOut -eq [IntPtr]::Zero -or $oldOut -eq [IntPtr](-1) -or
+            $oldErr -eq [IntPtr]::Zero -or $oldErr -eq [IntPtr](-1)) {
+            throw 'standard handles are not available for the protocol channel'
+        }
+        if (-not [SvcdProtocolNative]::SetHandleInformation($oldIn, 1, 0) -or
+            -not [SvcdProtocolNative]::SetHandleInformation($oldOut, 1, 0)) {
+            throw 'cannot clear inherit flag on the protocol handles'
+        }
+        $nul = [SvcdProtocolNative]::CreateFileW('NUL', [uint32]2147483648, [uint32]3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+        if ($nul -eq [IntPtr]::Zero -or $nul -eq [IntPtr](-1)) {
+            throw 'cannot open NUL for inert stdin'
+        }
+        if (-not [SvcdProtocolNative]::SetHandleInformation($nul, 1, 1)) {
+            throw 'cannot make NUL stdin inheritable'
+        }
+        $logOut = [IntPtr]::Zero
+        if (-not [SvcdProtocolNative]::DuplicateHandle([SvcdProtocolNative]::GetCurrentProcess(), $oldErr,
+                [SvcdProtocolNative]::GetCurrentProcess(), [ref]$logOut, 0, $true, 2)) {
+            throw 'cannot duplicate stderr for the log stream'
+        }
+        if (-not [SvcdProtocolNative]::SetStdHandle(-10, $nul) -or
+            -not [SvcdProtocolNative]::SetStdHandle(-11, $logOut)) {
+            throw 'cannot replace public standard handles'
+        }
+    }
+
+    if ($null -ne $script:SvcdProtocolOut) { $script:SvcdProtocolOut.AutoFlush = $true }
+    [Console]::SetOut([Console]::Error)
+    $script:SvcdNullIn = New-Object System.IO.StreamReader((New-Object System.IO.MemoryStream))
+    [Console]::SetIn($script:SvcdNullIn)
+    $script:SvcdProtocolClaimed = $true
+}
 
 function Get-SvcdContext {
     # A plugin child gets three directories: its install directory, the log
@@ -38,8 +157,8 @@ function Write-SvcdLog {
 function Send-SvcdMessage {
     param([Parameter(Mandatory = $true)]$Message)
     $json = $Message | ConvertTo-Json -Compress -Depth 32
-    [Console]::Out.WriteLine($json)
-    [Console]::Out.Flush()
+    $script:SvcdProtocolOut.WriteLine($json)
+    $script:SvcdProtocolOut.Flush()
 }
 
 function Send-SvcdResult {
@@ -82,8 +201,9 @@ function Invoke-SvcdPlugin {
     } catch {
         # Older hosts: leave the console encoding alone.
     }
+    Initialize-SvcdProtocol
 
-    while ($null -ne ($line = [Console]::In.ReadLine())) {
+    while ($null -ne ($line = $script:SvcdProtocolIn.ReadLine())) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
 
         try {

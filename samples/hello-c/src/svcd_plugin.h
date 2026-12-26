@@ -1,7 +1,7 @@
 /* svcd_plugin.h — the protocol shell for C plugins.
  *
- * The control channel is newline-delimited JSON-RPC 2.0 on stdin/stdout, with
- * no handshake. This header owns everything the protocol demands, so a plugin
+ * The control channel is newline-delimited JSON-RPC 2.0 on the host's stdio
+ * pipes, with no handshake. This header owns everything the protocol demands, so a plugin
  * author writes one handler and nothing else:
  *
  *     static svcd_outcome handle(const char *name, const char *args_json, void *user);
@@ -11,8 +11,15 @@
  *         return svcd_serve(&context, handle, NULL, CAPABILITIES);
  *     }
  *
- * stdout is the protocol. Log with svcd_log(), which writes to stderr — the
- * host captures it and rotates it into <logs>/<id>.log.
+ * After svcd_serve claims stdio, protocol replies go over a private stream;
+ * public stdout is redirected to stderr. Log with svcd_log(), which writes to
+ * stderr — the host captures it and rotates it into <logs>/<id>.log.
+ *
+ * `svcd_serve` takes ownership of the protocol channel: it duplicates stdin and
+ * stdout into private handles, marks them non-inheritable / close-on-exec, and
+ * replaces the public standard streams (stdin -> NUL, stdout -> stderr) before
+ * the first handler or child process runs. Log with svcd_log(); handler stdout
+ * is no longer the protocol (the runtime owns a private protocol stream).
  *
  * Scope: a flat JSON scanner, not a general JSON parser. `arguments` is handed
  * to the handler as a raw JSON substring, so capabilities that need real JSON
@@ -21,20 +28,36 @@
 #ifndef SVCD_PLUGIN_H
 #define SVCD_PLUGIN_H
 
+#ifndef _WIN32
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#endif
+
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #ifdef _WIN32
 #include <direct.h>
+#include <fcntl.h>
+#include <io.h>
+#include <windows.h>
 #define svcd_mkdir(path) _mkdir(path)
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #define svcd_mkdir(path) mkdir(path, 0755)
 #endif
 
 #define SVCD_MAX_FRAME_BYTES (1024 * 1024)
+
+/* Private protocol streams claimed by svcd_serve. */
+static FILE *svcd_protocol_in = NULL;
+static FILE *svcd_protocol_out = NULL;
 
 typedef struct {
     char id[64];
@@ -344,42 +367,212 @@ static void svcd_write_string(FILE *out, const char *text) {
 
 /* --- protocol ------------------------------------------------------ */
 
+static FILE *svcd_protocol_writer(void) {
+    return svcd_protocol_out != NULL ? svcd_protocol_out : stdout;
+}
+
+static FILE *svcd_protocol_reader(void) {
+    return svcd_protocol_in != NULL ? svcd_protocol_in : stdin;
+}
+
+/* Take private, non-inheritable ownership of stdin/stdout and leave the public
+ * standard streams inert (stdin -> NUL, stdout -> stderr). Must run before any
+ * handler or child process exists. Returns 0 on success. */
+static int svcd_claim_stdio(void) {
+#ifdef _WIN32
+    HANDLE old_in = GetStdHandle(STD_INPUT_HANDLE);
+    HANDLE old_out = GetStdHandle(STD_OUTPUT_HANDLE);
+    HANDLE old_err = GetStdHandle(STD_ERROR_HANDLE);
+    HANDLE private_in = NULL;
+    HANDLE private_out = NULL;
+    HANDLE nul = NULL;
+    HANDLE log_out = NULL;
+    FILE *nul_file = NULL;
+
+    if (old_in == NULL || old_in == INVALID_HANDLE_VALUE || old_out == NULL ||
+        old_out == INVALID_HANDLE_VALUE || old_err == NULL || old_err == INVALID_HANDLE_VALUE) {
+        return -1;
+    }
+    if (!DuplicateHandle(GetCurrentProcess(), old_in, GetCurrentProcess(), &private_in, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS)) {
+        return -1;
+    }
+    if (!DuplicateHandle(GetCurrentProcess(), old_out, GetCurrentProcess(), &private_out, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS)) {
+        CloseHandle(private_in);
+        return -1;
+    }
+    if (!SetHandleInformation(old_in, HANDLE_FLAG_INHERIT, 0) ||
+        !SetHandleInformation(old_out, HANDLE_FLAG_INHERIT, 0)) {
+        CloseHandle(private_in);
+        CloseHandle(private_out);
+        return -1;
+    }
+    nul = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                      OPEN_EXISTING, 0, NULL);
+    if (nul == NULL || nul == INVALID_HANDLE_VALUE) {
+        CloseHandle(private_in);
+        CloseHandle(private_out);
+        return -1;
+    }
+    if (!SetHandleInformation(nul, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
+        CloseHandle(nul);
+        CloseHandle(private_in);
+        CloseHandle(private_out);
+        return -1;
+    }
+    if (!DuplicateHandle(GetCurrentProcess(), old_err, GetCurrentProcess(), &log_out, 0, TRUE,
+                         DUPLICATE_SAME_ACCESS)) {
+        CloseHandle(nul);
+        CloseHandle(private_in);
+        CloseHandle(private_out);
+        return -1;
+    }
+    if (!SetStdHandle(STD_INPUT_HANDLE, nul) || !SetStdHandle(STD_OUTPUT_HANDLE, log_out)) {
+        CloseHandle(log_out);
+        CloseHandle(nul);
+        CloseHandle(private_in);
+        CloseHandle(private_out);
+        return -1;
+    }
+
+    /* Keep the CRT's public stdio on the inert streams too: printf() in a
+     * handler belongs in the log, not on the protocol channel. */
+    nul_file = fopen("NUL", "rb");
+    if (nul_file == NULL || _dup2(_fileno(nul_file), 0) != 0 ||
+        _dup2(_fileno(stderr), 1) != 0) {
+        if (nul_file != NULL) {
+            fclose(nul_file);
+        }
+        CloseHandle(log_out);
+        CloseHandle(nul);
+        CloseHandle(private_in);
+        CloseHandle(private_out);
+        return -1;
+    }
+    fclose(nul_file);
+
+    int in_fd = _open_osfhandle((intptr_t)private_in, _O_RDONLY | _O_BINARY);
+    if (in_fd < 0) {
+        CloseHandle(private_in);
+        CloseHandle(private_out);
+        return -1;
+    }
+    int out_fd = _open_osfhandle((intptr_t)private_out, _O_WRONLY | _O_BINARY);
+    if (out_fd < 0) {
+        _close(in_fd);
+        CloseHandle(private_out);
+        return -1;
+    }
+    svcd_protocol_in = _fdopen(in_fd, "rb");
+    svcd_protocol_out = _fdopen(out_fd, "wb");
+    if (svcd_protocol_in == NULL || svcd_protocol_out == NULL) {
+        if (svcd_protocol_in != NULL) {
+            fclose(svcd_protocol_in);
+            svcd_protocol_in = NULL;
+        } else {
+            _close(in_fd);
+        }
+        if (svcd_protocol_out != NULL) {
+            fclose(svcd_protocol_out);
+            svcd_protocol_out = NULL;
+        } else {
+            _close(out_fd);
+        }
+        return -1;
+    }
+    /* The NUL/log handles stay open for the process lifetime: SetStdHandle and
+     * the CRT do not own them after this function returns. */
+    return 0;
+#else
+    int private_in = dup(0);
+    if (private_in < 0) {
+        return -1;
+    }
+    if (fcntl(private_in, F_SETFD, FD_CLOEXEC) < 0) {
+        close(private_in);
+        return -1;
+    }
+    int private_out = dup(1);
+    if (private_out < 0) {
+        close(private_in);
+        return -1;
+    }
+    if (fcntl(private_out, F_SETFD, FD_CLOEXEC) < 0) {
+        close(private_in);
+        close(private_out);
+        return -1;
+    }
+    int devnull = open("/dev/null", O_RDONLY);
+    if (devnull < 0 || dup2(devnull, 0) < 0 || dup2(2, 1) < 0) {
+        if (devnull >= 0) {
+            close(devnull);
+        }
+        close(private_in);
+        close(private_out);
+        return -1;
+    }
+    close(devnull);
+    svcd_protocol_in = fdopen(private_in, "rb");
+    svcd_protocol_out = fdopen(private_out, "wb");
+    if (svcd_protocol_in == NULL || svcd_protocol_out == NULL) {
+        if (svcd_protocol_in != NULL) {
+            fclose(svcd_protocol_in);
+            svcd_protocol_in = NULL;
+        } else {
+            close(private_in);
+        }
+        if (svcd_protocol_out != NULL) {
+            fclose(svcd_protocol_out);
+            svcd_protocol_out = NULL;
+        } else {
+            close(private_out);
+        }
+        return -1;
+    }
+    return 0;
+#endif
+}
+
 static void svcd_reply_result(const char *id, const char *result_json) {
     if (id == NULL) {
         return;
     }
-    printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%s}\n", id, result_json);
-    fflush(stdout);
+    FILE *out = svcd_protocol_writer();
+    fprintf(out, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%s}\n", id, result_json);
+    fflush(out);
 }
 
 static void svcd_reply_error(const char *id, int code, const char *message) {
-    printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":%d,\"message\":", id == NULL ? "null" : id,
-           code);
-    svcd_write_string(stdout, message);
-    fputs("}}\n", stdout);
-    fflush(stdout);
+    FILE *out = svcd_protocol_writer();
+    fprintf(out, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":%d,\"message\":",
+            id == NULL ? "null" : id, code);
+    svcd_write_string(out, message);
+    fputs("}}\n", out);
+    fflush(out);
 }
 
 static void svcd_reply_outcome(const char *id, svcd_outcome outcome) {
+    FILE *out = svcd_protocol_writer();
     if (outcome.kind == 2) {
-        printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"$blobPath\":",
-               id == NULL ? "null" : id);
-        svcd_write_string(stdout, outcome.path == NULL ? "" : outcome.path);
-        fputs(",\"name\":", stdout);
-        svcd_write_string(stdout, outcome.name == NULL ? "blob" : outcome.name);
-        fputs(",\"mimeType\":", stdout);
-        svcd_write_string(stdout, outcome.mime == NULL ? "application/octet-stream" : outcome.mime);
-        fputs("}}\n", stdout);
-        fflush(stdout);
+        fprintf(out, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"$blobPath\":",
+                id == NULL ? "null" : id);
+        svcd_write_string(out, outcome.path == NULL ? "" : outcome.path);
+        fputs(",\"name\":", out);
+        svcd_write_string(out, outcome.name == NULL ? "blob" : outcome.name);
+        fputs(",\"mimeType\":", out);
+        svcd_write_string(out, outcome.mime == NULL ? "application/octet-stream" : outcome.mime);
+        fputs("}}\n", out);
+        fflush(out);
         svcd_outcome_free(&outcome);
         return;
     }
 
-    printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":",
-           id == NULL ? "null" : id);
-    svcd_write_string(stdout, outcome.text == NULL ? "" : outcome.text);
-    printf("}],\"isError\":%s}}\n", outcome.kind == 1 ? "true" : "false");
-    fflush(stdout);
+    fprintf(out, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":",
+            id == NULL ? "null" : id);
+    svcd_write_string(out, outcome.text == NULL ? "" : outcome.text);
+    fprintf(out, "}],\"isError\":%s}}\n", outcome.kind == 1 ? "true" : "false");
+    fflush(out);
     svcd_outcome_free(&outcome);
 }
 
@@ -442,8 +635,11 @@ static char *svcd_read_line(FILE *in) {
 static int svcd_serve(svcd_context *context, svcd_handler handler, void *user,
                       const char *const *capabilities) {
     (void)context;
+    if (svcd_claim_stdio() != 0) {
+        return 1;
+    }
     char *line;
-    while ((line = svcd_read_line(stdin)) != NULL) {
+    while ((line = svcd_read_line(svcd_protocol_reader())) != NULL) {
         if (line[0] == '\0') {
             free(line);
             continue;
@@ -486,10 +682,11 @@ static int svcd_serve(svcd_context *context, svcd_handler handler, void *user,
 }
 
 static int svcd_notify(const char *method, const char *params_json) {
-    printf("{\"jsonrpc\":\"2.0\",\"method\":");
-    svcd_write_string(stdout, method);
-    printf(",\"params\":%s}\n", params_json == NULL ? "null" : params_json);
-    fflush(stdout);
+    FILE *out = svcd_protocol_writer();
+    fprintf(out, "{\"jsonrpc\":\"2.0\",\"method\":");
+    svcd_write_string(out, method);
+    fprintf(out, ",\"params\":%s}\n", params_json == NULL ? "null" : params_json);
+    fflush(out);
     return 0;
 }
 

@@ -58,6 +58,6 @@ Accepted（2026-12-26；本机 svcd 0.2.15 + webxui 0.3.93 + agent 0.41.127 覆�
 
 ## 修订（2026-12-26）：止血与系统修复的边界
 
-- 第 4 条里“让 git 子进程断开 stdio”是插件侧止血；系统根因是服务型 SDK 把协议通道放在进程公共 stdio 上，子进程默认继承协议句柄。Rust SDK 已在 `serve`/`multiplex::serve` 启动时把协议流复制为私有、不可继承句柄并把公共 stdin/stdout 重定向（见 ADR-0025）；C/shell/PowerShell 协议壳待迁移。插件内既有子进程断流保留为纵深防御。
+- 第 4 条里“让 git 子进程断开 stdio”是插件侧止血；系统根因是服务型 SDK 把协议通道放在进程公共 stdio 上，子进程默认继承协议句柄。Rust SDK 已在 `serve`/`multiplex::serve` 启动时把协议流复制为私有、不可继承句柄并把公共 stdin/stdout 重定向；C、PowerShell 与 shell 协议壳已跟进（见 ADR-0025）。插件内既有子进程断流保留为纵深防御。
 - 第 5 条的 MCP 信封解包是宿主桥漏投影的临时补丁；宿主 `svcd.call` 同步回复已补统一投影（plugin-manager #1178），插件侧 `peer_json` 可在后续清理。
 - 第 6 条之后的长任务问题仍在：宿主调用作业只改变调用方等待/交付方式，不解除 webxui `Plugin` 单锁；publish 等能力异步化仍待接线。

@@ -24,7 +24,7 @@ plugin start hello-shell
 
 ## 三个 shell 特有的约定
 
-1. **日志走 stderr**：`echo … >&2`。stdout 是协议，写一行日志就断一条连接。shell 协议壳目前仍直接使用标准流（Rust SDK 已接管私有协议句柄）；子进程需自行断开 stdio。
+1. **日志走 stderr**：`echo … >&2`。协议由 SDK 私有描述符持有；shell 协议壳在启动时接管协议描述符，handler 在关闭协议描述符的子 shell 中执行。
 2. **大结果靠变量**：handler 里设置 `SVCD_BLOB_PATH` / `SVCD_BLOB_NAME` /
    `SVCD_BLOB_MIME`，SDK 会把回复换成 `{"$blobPath": …}`。handler 在**同一个 shell**
    里执行（stdout 重定向到临时文件），所以变量能传回来。

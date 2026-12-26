@@ -61,7 +61,7 @@ icons/...              可选：包图标
 
 ### 0.2 三条最容易让包失效的边界
 
-**协议由服务型 SDK 私有持有，业务日志写 stderr。** Rust SDK 的 `serve`/`multiplex::serve` 启动时把协议流复制为私有、不可继承的句柄，并把公共 stdin/stdout 改为惰性流（stdin 空设备、stdout 指向 stderr）；子进程打印或继承标准流不会污染协议，插件自己的 `print` 也不会写入协议。日志仍走 stderr（`log_info!` / `log_warn!` / `log_error!`；shell 用 `echo ... >&2`）。`oneshot`/能力 hook 是另一套契约：stdin 收参数、stdout 是结果，不经过接管。C/shell/PowerShell 协议壳目前仍直接使用标准流，迁移中。
+**协议由服务型 SDK 私有持有，业务日志写 stderr。** Rust SDK 的 `serve`/`multiplex::serve` 启动时把协议流复制为私有、不可继承的句柄，并把公共 stdin/stdout 改为惰性流（stdin 空设备、stdout 指向 stderr）；子进程打印或继承标准流不会污染协议，插件自己的 `print` 也不会写入协议。日志仍走 stderr（`log_info!` / `log_warn!` / `log_error!`；shell 用 `echo ... >&2`）。`oneshot`/能力 hook 是另一套契约：stdin 收参数、stdout 是结果，不经过接管。C、PowerShell 与 shell 协议壳也已接管协议通道。
 
 **`package/` 是唯一打包根，打包器不过滤任何文件。** `src/`、`Cargo.toml`、`target/`、`dist/`、`.gitkeep` 只要放进 `package/`，就会进 `.spk`。源码和构建配置必须留在它外面。
 
@@ -1323,8 +1323,8 @@ svcd_plugin_serve handle
 限制：
 
 - POSIX sh 没有 JSON 解析器；`arguments` 是原样字符串。扁平字符串参数可以用 `svcd_field`，复杂 JSON 请换 Rust。
-- 日志一律 `echo ... >&2`；stdout 是协议。
-- handler 在**当前 shell**里执行，stdout 被临时文件捕获，所以 handler 里设置的 `SVCD_BLOB_PATH` 能被循环看到；`svcd_notify` 写到 fd 4，不会被捕获。
+- 日志一律 `echo ... >&2`；协议由 SDK 私有描述符持有，handler 的 stdout 是结果文本。
+- handler 在**子 shell**里执行（每次调用重新执行入口脚本，协议描述符已关闭），stdout 被临时文件捕获；handler 设置的 `SVCD_BLOB_PATH` / `SVCD_BLOB_NAME` / `SVCD_BLOB_MIME` 经元数据临时文件回传，`svcd_notify` 写到 fd 4 的临时通知文件，由父 shell 转交协议流。
 - 脚本里的兄弟脚本用 `sh "$HERE/x.sh"` 调用，不要依赖可执行位。
 - `sh` 解释器不要写 `version`。
 
@@ -1375,7 +1375,7 @@ int main(void) {
 - 头文件是**扁平 JSON 扫描器**，不是通用解析器；需要真解析 JSON 就换 Rust。
 - 没有 raw / 协议 3；C 模板固定协议 1。
 - `svcd.status` 固定 `running`，没有 status 回调。
-- stdout 是协议；日志用 `svcd_log`。
+- 协议由 SDK 私有通道持有；日志用 `svcd_log`（stderr）。
 
 ### 6.4 PowerShell
 

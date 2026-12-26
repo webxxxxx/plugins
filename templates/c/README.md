@@ -40,5 +40,5 @@ musl 目标用 `tools/cross/install.sh <triple>` 一步到位：它下 musl.cc �
 
 - `svcd_plugin.h` 是**扁平 JSON 扫描器**，不是通用解析器：`arguments` 以原样字符串
   交给 handler，取字段用 `svcd_string()`。需要真正解析 JSON 的插件请用 Rust 模板。
-- stdout 是协议；日志用 `svcd_log()`（写 stderr）。C 协议壳目前仍直接使用标准流，未像 Rust SDK 那样接管私有协议句柄；子进程需自行断开 stdio。
+- 协议由 SDK 私有通道持有：`svcd_serve` 启动时接管协议句柄（公共 stdout 重定向到 stderr），子进程不再继承协议；日志用 `svcd_log()`（写 stderr）。
 - 能力清单 `CAPABILITIES[]` 必须与 manifest 的 `capabilities[].name` 一致。
