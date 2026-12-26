@@ -331,7 +331,8 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 事件丢失兜底：`wb_decisions_list` 对账时还会扫描本项目 open execution，逐个补做一次审批检查（找回丢失的 requested 事件）；resolved 事件丢失则由 `session_audit`/`pending_approvals` 对账关闭旧 Decision。因此事件是通知，agent 的 pending/audit 状态仍是事实源；无接收者时 agent 审批本身不受影响，最终按超时策略处理。
 - 弹框统一（webxui 0.3.156）：项目页与交付工作台共用 `dialogs.css` / `dialogs.mjs` 外壳，所有原生 dialog 与数据表保存前预览统一为固定头部、右上角 X、正文独立滚动、底部操作区；点击 X/遮罩/Esc 均可关闭。deck 地图详情取消文档块内层滚动，只保留弹框正文统一滚动。
 - 票据详情正文（webxui 0.3.157）：新增 `wb_work_item_get`，开发 tab 打开 ticket/bug 详情时按需从 deck 取完整正文（列表仍只读摘要）。
-- 附件删除移入编辑弹框（webxui 0.3.157）：需求编辑弹框显示已有附件（含图片与文件）并可逐个移除，点击保存后再生效；创建需求/票据时待上传列表继续支持移除。详情页只保留查看与添加附件，不再显示移除按钮。后端保留 `wb_requirements_attachment_remove` / `wb_work_item_attachment_remove`，无其他引用时同步清理附件文件。验证：`cargo test` 195 项通过；`workbench-ui-test` 11 项通过；Edge headless 冒烟 26 项通过（全部弹框 X/固定头部/正文滚动、需求编辑弹框已有图片附件移除并保存、票据创建弹框待上传文件移除、bug 正文显示、详情页不显示删除按钮、项目页弹框统一、无 console/page error）。
+- 附件删除移入编辑弹框（webxui 0.3.157）：需求编辑弹框显示已有附件（含图片与文件）并可逐个移除，点击保存后再生效；创建需求/票据时待上传列表继续支持移除。详情页只保留查看与添加附件，不再显示移除按钮。后端保留 `wb_requirements_attachment_remove` / `wb_work_item_attachment_remove`，无其他引用时同步清理附件文件。
+- 编辑器附件缩略图（webxui 0.3.158）：需求编辑弹框的已有附件和需求/票据创建弹框的待上传附件中，图片只显示缩略图，不再显示文件名，移除 × 固定在缩略图右上角；非图片文件保留文件名与移除按钮。验证：`cargo test` 195 项通过；`workbench-ui-test` 11 项通过；Edge headless 冒烟 27 项通过（全部弹框 X/固定头部/正文滚动、编辑弹框与待上传图片缩略图及右上角 X、需求图片附件移除并保存、待上传文件移除、bug 正文显示、详情页不显示删除按钮、项目页弹框统一、无 console/page error）。
 - 新建项目弹框按项目类型联动：简单项目隐藏“工作区绝对路径”，复杂项目隐藏“公共项目”勾选；切换项目类型即时生效。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。

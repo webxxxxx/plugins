@@ -459,6 +459,88 @@ async function uploadWorkItemFiles(item, files) {
   await loadSelected();
 }
 
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("读取图片预览失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function editableAttachmentEntries(rows, kind) {
+  return (rows || []).map((row) => {
+    const name = row?.name || "附件";
+    if (kind === "file") {
+      return {
+        source: row,
+        name,
+        image: isImageAttachment({ name, mime: row?.type || "" }),
+        load: () => readFileAsDataUrl(row),
+      };
+    }
+    return {
+      source: row,
+      name,
+      image: isImageAttachment(row),
+      load: () => attachmentBlobId(row).then((blobId) => `/api/v1/blobs/${blobId}`),
+    };
+  });
+}
+
+function renderEditableAttachmentList(container, entries, onRemove) {
+  const rows = Array.isArray(entries) ? entries : [];
+  const hasImages = rows.some((entry) => entry.image);
+  container.hidden = rows.length === 0;
+  container.classList.toggle("has-images", hasImages);
+  container.replaceChildren(
+    ...rows.map((entry, index) => {
+      const item = document.createElement("li");
+      item.className = `wb-attachment${entry.image ? " is-image" : ""}`;
+      if (entry.image) {
+        const frame = document.createElement("span");
+        frame.className = "wb-attachment-thumb-frame";
+        const image = document.createElement("img");
+        image.alt = entry.name;
+        image.loading = "lazy";
+        frame.append(image);
+        item.append(frame);
+        Promise.resolve()
+          .then(() => entry.load())
+          .then((source) => {
+            if (item.isConnected) image.src = source;
+          })
+          .catch(() => {
+            if (!item.isConnected) return;
+            image.hidden = true;
+            frame.classList.add("is-error");
+            frame.textContent = "无法读取";
+          });
+      } else {
+        const name = document.createElement("span");
+        name.className = "wb-attachment-name";
+        name.textContent = entry.name;
+        name.title = entry.name;
+        item.append(name);
+      }
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `移除附件 ${entry.name}`);
+      remove.title = "移除附件";
+      if (entry.image) {
+        remove.className = "wb-attachment-remove";
+        remove.textContent = "×";
+      } else {
+        remove.className = "wb-btn";
+        remove.textContent = "移除";
+      }
+      remove.addEventListener("click", () => onRemove(entry, index));
+      item.append(remove);
+      return item;
+    }),
+  );
+}
+
 function renderRequirementExistingAttachments() {
   const wrap = $("wb-requirement-form-existing");
   const list = $("wb-requirement-form-existing-list");
@@ -466,29 +548,15 @@ function renderRequirementExistingAttachments() {
   if (!wrap || !list || !meta) return;
   const attachments = state.requirementExistingAttachments;
   wrap.hidden = attachments.length === 0;
-  list.hidden = attachments.length === 0;
   meta.textContent = attachments.length ? `已有附件 ${attachments.length} 个` : "";
-  list.replaceChildren(
-    ...attachments.map((attachment, index) => {
-      const item = document.createElement("li");
-      item.className = "wb-attachment";
-      const name = document.createElement("span");
-      name.className = "wb-attachment-name";
-      name.textContent = attachment.name || "附件";
-      name.title = attachment.name || "附件";
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "wb-btn";
-      remove.textContent = "移除";
-      remove.setAttribute("aria-label", `移除附件 ${attachment.name || "附件"}`);
-      remove.addEventListener("click", () => {
-        state.requirementRemovedAttachments.push(attachment);
-        state.requirementExistingAttachments.splice(index, 1);
-        renderRequirementExistingAttachments();
-      });
-      item.append(name, remove);
-      return item;
-    }),
+  renderEditableAttachmentList(
+    list,
+    editableAttachmentEntries(attachments, "saved"),
+    (entry, index) => {
+      state.requirementRemovedAttachments.push(entry.source);
+      state.requirementExistingAttachments.splice(index, 1);
+      renderRequirementExistingAttachments();
+    },
   );
 }
 
@@ -502,28 +570,14 @@ function renderPendingFiles(kind) {
   const list = $(`${prefix}-file-list`);
   const meta = $(`${prefix}-files-meta`);
   if (!list || !meta) return;
-  list.hidden = files.length === 0;
   meta.textContent = files.length ? `${files.length} 个文件待上传` : "支持图片或文件，可多选，可粘贴截图";
-  list.replaceChildren(
-    ...files.map((file, index) => {
-      const item = document.createElement("li");
-      item.className = "wb-attachment";
-      const name = document.createElement("span");
-      name.className = "wb-attachment-name";
-      name.textContent = file.name || "附件";
-      name.title = file.name || "附件";
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "wb-btn";
-      remove.textContent = "移除";
-      remove.setAttribute("aria-label", `移除待上传文件 ${file.name || "附件"}`);
-      remove.addEventListener("click", () => {
-        files.splice(index, 1);
-        renderPendingFiles(kind);
-      });
-      item.append(name, remove);
-      return item;
-    }),
+  renderEditableAttachmentList(
+    list,
+    editableAttachmentEntries(files, "file"),
+    (entry, index) => {
+      files.splice(index, 1);
+      renderPendingFiles(kind);
+    },
   );
 }
 
