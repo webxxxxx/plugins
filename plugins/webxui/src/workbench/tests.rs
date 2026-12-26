@@ -619,6 +619,7 @@ impl super::agent::AgentHost for FakeAgent {
                 Ok(json!({ "ok": true, "session_id": session_id, "pending_approvals": rows }))
             }
             "pending_interactions" => Ok(json!({ "ok": true, "pending_interactions": [] })),
+            "status" => Ok(json!({ "ok": true, "model": "fake-model" })),
             "approve" => {
                 let session_id = arguments["session_id"].as_str().unwrap_or("");
                 let tool_call_id = arguments["tool_call_id"].as_str().unwrap_or("");
@@ -1291,4 +1292,41 @@ fn releases_history_and_rollback_plan_use_workspace_metadata() {
         json!({"project_id": "p1", "to_version": "9.9.9"}),
     );
     assert!(missing.contains("9.9.9"), "{missing}");
+}
+
+
+#[test]
+fn diagnostics_reports_prerequisites_and_manual_checklist() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let definition = json!({
+        "ir": "flow/2.0", "id": "workbench.pipeline", "version": "1.0.0",
+        "contract": {}, "interface": {},
+        "graph": {"nodes": [{"id": "v", "kind": "value", "out": {"ok": true}}], "edges": []}
+    });
+    flows::register(&host, &json!({"definitions": [{"id": "workbench.pipeline", "definition": definition}]}))
+        .expect("register pipeline");
+    let report = call_ok(
+        &wb,
+        &host,
+        "wb_diagnostics",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(report["ok"], json!(true), "{report}");
+    let checks = report["checks"].as_array().expect("checks");
+    for id in ["git", "project", "workspace", "workbench_layout", "agent", "flow_registered"] {
+        let check = checks
+            .iter()
+            .find(|row| row["id"] == json!(id))
+            .unwrap_or_else(|| panic!("missing check {id}"));
+        assert_eq!(check["ok"], json!(true), "{id}: {check}");
+    }
+    let manual = report["manual"].as_array().expect("manual");
+    assert!(manual.iter().any(|row| row.as_str().unwrap_or("").contains("store")));
+    assert!(manual.iter().any(|row| row.as_str().unwrap_or("").contains("skills_root")));
+    let no_project = call_ok(&wb, &host, "wb_diagnostics", json!({}));
+    assert!(no_project["checks"].as_array().unwrap().iter().any(|row| row["id"] == json!("agent")));
 }

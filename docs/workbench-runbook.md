@@ -1,0 +1,80 @@
+# 交付工作台 v1 宿主前置与端到端运行手册
+
+本手册对应票 14 的宿主引导/验收部分。**当前环境没有可用的真实 svcd 宿主安装（webxui/agent/
+template/store 等未安装到本机 daemon），以下命令需在有宿主的环境中执行。**
+
+## 1. 宿主前置
+
+- 顶层插件：`webxui`（包含 workbench 模块与 UI）、`agent`（S4 会话寻址/审批/交互）。
+- 系统组件：`template`（构建工作区 Rust 组件）、`store`（签名发布/下载）、`turso`（表数据）、
+  `openai`（complex 项目硬依赖；未配置时可降级，见规格）。
+- 本机工具：`git`、Rust 工具链（组件构建）。
+- 宿主配置：
+  - `allow_insecure_install = true`（开发验证未签名安装；生产签名发布不需要）
+  - `flow_max_runs` 调高（≥ 暂停根 run 数 + 1）
+  - store 本地签名密钥（发布前按 store 文档配置）
+- 技能目录：把 `agent` 包 `payload/skills/matt-pocock-skills` 与 `plugins` 仓根 `skills/`
+  （svcd-plugin / WebXUI 技能）汇总到共享目录，并设 agent `skills_root` 指向它；本票未自动
+  物化/写入配置，需人工或后续引导命令完成。
+
+## 2. 健康检查
+
+安装并启用插件后，在插件页/能力调用中执行：
+
+```json
+{"name": "wb_diagnostics", "arguments": {"project_id": "<项目 id>"}}
+```
+
+返回 `checks`（git/项目/工作区布局/agent 可达/flow 是否注册）与 `manual` 手动前置清单；
+`ok=false` 时按 `missing` 与各 check 的 `detail` 修复。诊断不会自动修改宿主配置、签名或权限。
+
+## 3. 静态/纯逻辑测试（本仓库可离线执行）
+
+```bash
+cd plugins/webxui
+node scripts/workbench-ui-test.mjs       # 4 组 UI 纯逻辑
+node scripts/workbench-editor-test.mjs   # 4 组 postMessage 协议
+cargo test workbench::tests              # 17 组领域能力测试（真实文件系统+假宿主）
+```
+
+## 4. 浏览器冒烟（需要真实宿主）
+
+```bash
+# 工作台 UI：项目页入口 → 创建项目 → 需求 → 待办回答/重开 → simple 升级
+PLUGIN_URL=http://127.0.0.1:8787/plugin-ui/webxui/<token>/ \
+  node plugins/webxui/scripts/workbench-smoke.mjs
+
+# 既有发布对话框冒烟
+PLUGIN_URL=... node plugins/webxui/scripts/publish-smoke.mjs
+```
+
+Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`，可用
+`BROWSER_PATH` 覆盖。
+
+## 5. simple 项目 tracer bullet
+
+1. 在 WebXUI 项目页创建/打开 simple 项目（现有路径，不经过工作台流水线）。
+2. 新建页面/表、绑定能力/flow，使用既有编辑器与发布对话框发布。
+3. 验收：页面/表可用、发布产物可安装；工作台页面中 simple 项目只显示升级入口，不显示需求/
+   流水线编辑。
+
+## 6. complex 项目 dogfood 目标路径（未在本环境验证）
+
+1. `wb_project_create kind=complex`（或在工作台 UI 创建并确认）→ 工作区生成 `webxui/`、
+   `.workbench/`、`.scratch/<slug>/` 与初始修订。
+2. `wb_diagnostics` 通过 → 注册 `workbench.pipeline`（启动时自动同步 package/flows）。
+3. 起 flow run（固定 bindings 指向 webxui/agent；需真实 flow 目标解析与 on_pause 回调）：
+   需求拆解 → G1 Decision → 原型生成 → 编辑器提交信号 `prototype.submitted` →
+   `wb_editor_refine_check` → G2 → 开发（`wb_dev_*` 票据循环）→ G3 rule → G4 Decision。
+4. 通过 G4 后执行 `publish_workspace`（需真实 template/store/签名），检查 `releases/<version>.json`、
+   本地安装与 `wb_release_rollback_plan` 重装上一版本。
+5. 固定输入/断言脚本化；当前仓库尚未提供完整 host+store+template 的 dogfood 自动化脚本，
+   这是票 14 的剩余工作。
+
+## 7. 已知未完成项（阻塞端到端验收）
+
+- `publish_workspace` 异步任务化、真实 store 签名/本地安装/回滚重装 E2E。
+- 宿主 `svcd.plugin_manifest` 传递依赖查询与 webxui 受限 `svcd.install` 权限。
+- 现有 WebXUI 编辑器换绑工作区根与 iframe/postMessage 实接线。
+- 流水线 flow 的端到端执行、失败/退回/重开分支、G3 真实构建/测试判定。
+- 技能目录自动物化/配置、dogfood 脚本化验收与报告。

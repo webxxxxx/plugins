@@ -10,6 +10,7 @@ mod agent_rules;
 mod artifacts;
 mod decisions;
 mod dev;
+mod diagnostics;
 mod editor;
 mod flows;
 mod progress;
@@ -82,6 +83,7 @@ pub fn call(
         "wb_dev_ticket_fail" => dev::ticket_fail(workbench, arguments),
         "wb_releases_list" => release::list(paths, arguments),
         "wb_release_rollback_plan" => release::rollback_plan(paths, arguments),
+        "wb_diagnostics" => diagnostics::diagnostics(workbench, host, arguments),
         other => Err(format!("unknown workbench capability: {other}")),
     }
 }
@@ -130,6 +132,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_dev_ticket_fail",
     "wb_releases_list",
     "wb_release_rollback_plan",
+    "wb_diagnostics",
 ];
 
 #[cfg(test)]
