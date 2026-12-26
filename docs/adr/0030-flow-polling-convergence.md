@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed（2026-12-27；待实施票与验证）。补充 [ADR-0029](0029-sdk-event-bus-and-agent-events.md) 中“flow 轮询收敛”的未完成部分。
+Proposed（2026-12-27；实施票 [#128](https://github.com/webxxxxx/plugins/issues/128)，待验证后转 Accepted）。补充 [ADR-0029](0029-sdk-event-bus-and-agent-events.md) 中“flow 轮询收敛”的未完成部分。
 
 ## Context
 
