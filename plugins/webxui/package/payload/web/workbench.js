@@ -7,6 +7,7 @@ import {
   decisionAnswer,
   errorMessage,
   projectCreateArgs,
+  prototypeSubmitVisible,
 } from "./workbench-model.mjs";
 import {
   hideRequirementDeckDetail,
@@ -810,6 +811,10 @@ function openPrototypeInWebxuiEditor(page) {
 }
 
 async function submitPrototype() {
+  if (!prototypeSubmitVisible(state.prototypePages, state.requirements)) {
+    showToast("当前流程不在原型阶段，不能重复提交原型", { type: "info" });
+    return;
+  }
   const button = $("wb-prototype-submit");
   if (button?.disabled) return;
   if (button) button.disabled = true;
@@ -833,8 +838,7 @@ async function submitPrototype() {
 function renderPrototypePageList() {
   const submit = $("wb-prototype-submit");
   if (submit) {
-    const pages = state.prototypePages || [];
-    submit.hidden = !pages.some((page) => page.confirmed === true);
+    submit.hidden = !prototypeSubmitVisible(state.prototypePages, state.requirements);
   }
   renderPrototypePages(state.prototypePages, {
     onOpenEditor: openPrototypeInWebxuiEditor,

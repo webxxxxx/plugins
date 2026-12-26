@@ -356,6 +356,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - deck 详情滚动优化：移除弹框 `dialog::backdrop` 的全屏 `backdrop-filter: blur`（长 Markdown 滚动时避免持续重算整屏模糊），改为纯色遮罩；同版本 0.3.167 原地更新。
 - 附件缩略图：缩小为 72px 高/约 96px 列，图片统一 `object-fit: contain` 完整显示原图而不是按原始尺寸裁剪左上角（同版本 0.3.167 原地更新）。
 - 审批历史状态文案：`agent.approval` 类型 resolved Decision 按 answer.value 显示“已批准”（绿色）或“已拒绝”（红色），不再统一显示“已决定”；含超时自动拒绝（webxui 0.3.167 原地更新）。
+- 原型提交按钮按阶段显示：仅当存在已确认页面且仍有需求处于“原型设计中”时显示；进入 G2/开发等后续阶段自动隐藏，提交函数本身也会拒绝重复提交并 toast 提示；补纯函数测试（同版本 0.3.167 原地更新）。
 - 新建项目弹框按项目类型联动：简单项目隐藏“工作区绝对路径”，复杂项目隐藏“公共项目”勾选；切换项目类型即时生效。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。

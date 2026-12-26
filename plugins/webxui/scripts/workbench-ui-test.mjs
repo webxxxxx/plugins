@@ -11,6 +11,7 @@ import {
   parseRequirementContent,
   progressRows,
   projectCreateArgs,
+  prototypeSubmitVisible,
   requirementContentForSave,
   selectedQuestionOptions,
   ticketRows,
@@ -263,6 +264,15 @@ test("approval history status distinguishes approve and deny", () => {
     decisionStatusLabel({ source: "agent.question", status: "resolved", answer: { value: "deny" } }),
     null,
   );
+});
+
+
+test("prototype submit only shows while a requirement is in prototype stage", () => {
+  const pages = [{ confirmed: true }];
+  assert.equal(prototypeSubmitVisible(pages, [{ status: "prototype" }]), true);
+  assert.equal(prototypeSubmitVisible(pages, [{ status: "g2" }]), false);
+  assert.equal(prototypeSubmitVisible(pages, [{ status: "development" }]), false);
+  assert.equal(prototypeSubmitVisible([{ confirmed: false }], [{ status: "prototype" }]), false);
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

@@ -244,3 +244,9 @@ export function decisionStatusLabel(decision) {
   if (["deny", "denied", "reject", "拒绝"].includes(raw)) return { text: "已拒绝", variant: "danger" };
   return null;
 }
+
+/** 只有页面存在已确认项且仍有需求处于「原型设计中」阶段时，才允许提交原型进入 G2。 */
+export function prototypeSubmitVisible(pages, requirements) {
+  if (!Array.isArray(pages) || !pages.some((page) => page?.confirmed === true)) return false;
+  return (Array.isArray(requirements) ? requirements : []).some((row) => row?.status === "prototype");
+}
