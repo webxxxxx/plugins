@@ -83,7 +83,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - 通过 canonical `webxui.publish`（`id` 模式，`target={kind:"local"}`）验证了带 flow 依赖的 simple 项目：
   `publish_plan` 返回 dependencies/flows/版本计划 → `publish` 成功，catalog 产出
-  `e2e-pub3-app-0.1.10-x86_64-pc-windows-msvc.spk`（7 files，签名 `dev` valid/trusted），再次
+  `e2e-pub3-app-0.1.0-x86_64-pc-windows-msvc.spk`（7 files，签名 `dev` valid/trusted），再次
   `publish_plan` 显示 `autoBumped:true`、`nextVersion:0.1.1`；测试包/flow/项目已清理。
 - 发现两个待解决前置问题：
   1. **零依赖、零 flow 的 WebXUI 应用**导出清单既无 `exec.path` 也无 `components`/`flows`，
