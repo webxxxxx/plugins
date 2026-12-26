@@ -154,3 +154,8 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   `webxui.publish_plan/publish`（workspace 模式）连续发布 0.1.0/0.1.1，生成 releases/0.1.0.json 与
   0.1.1.json；`wb_release_rollback_plan` 指向 0.1.0 且 all_spk_exist=true；
 - 宿主先装 0.1.1 再装 0.1.0（回滚重装/降级）列表版本正确，随后卸载；测试包/索引/项目/工作区已清理。
+
+## 17. dogfood-8（2026-12-26）
+
+- req 2 票据通过 req_check/gate1；G1 自动 submit；原型模型漏写 prototype 工件，proto_check 正确失败；
+  已清理 run/项目。真实模型行为不稳定，需在验收中保留门禁失败路径与确定性 fixture。

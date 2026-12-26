@@ -60,7 +60,7 @@
           "session_id": {
             "$from": "/nodes/req_open/out/execution/session_id"
           },
-          "prompt": "你负责需求阶段。必须依次直接调用工作台能力：webxui.wb_artifact_put 写 kind=requirement（简短摘要）、webxui.wb_artifact_put 写 kind=spec（简短规格）、webxui.wb_tickets_set 写至少 3 张票据（id/title/blocked_by）。不要运行 shell、不要读取/写入其他文件、不要重试或重写；全部调用成功后立即结束回复（回合结束会自动通知 requirement.done）。",
+          "prompt": "你负责需求阶段。必须依次直接调用工作台能力：webxui.wb_artifact_put 写 kind=requirement（简短摘要）、webxui.wb_artifact_put 写 kind=spec（简短规格）、webxui.wb_tickets_set 写 2 张票据（如 T1 基础实现、T2 界面/验收且 blocked_by 指向 T1）。不要运行 shell、不要读取/写入其他文件、不要重试或重写；全部调用成功后立即结束回复（回合结束会自动通知 requirement.done）。",
           "callbacks": [
             {
               "service": "svcd",
@@ -354,7 +354,7 @@
           "session_id": {
             "$from": "/nodes/dev_open/out/execution/session_id"
           },
-          "prompt": "你负责开发阶段。不要运行无关 shell，不要修改需求/规格/原型。调用 webxui.wb_tickets_list 查看当前项目票据；按 blockers-first 对每张 ready 票据：1) 调用 webxui.wb_dev_ticket_start {project_id, ticket_id}；2) 实现该票据最小可验证交付（可写工作区内的说明/测试文件）并做验证；3) 用 git add/commit 提交工作区改动使工作区干净；4) 调用 webxui.wb_dev_ticket_complete {project_id, ticket_id, verification:{build_ok:true, tests_ok:true, summary:'...'}}；循环直到没有 todo 票据。完成后直接回复，回合结束会自动通知 development.done。",
+          "prompt": "你负责开发阶段。不要运行无关 shell，不要修改需求/规格/原型。调用 webxui.wb_tickets_list 查看票据；必须循环处理直到 wb_tickets_list 中所有票据 status=done 后才能结束回复：1) 对每张 todo 且无未完成 blocked_by 的票据调用 webxui.wb_dev_ticket_start {project_id, ticket_id}；2) 实现最小可验证交付（写少量工作区文件/测试）并验证；3) 用 git add/commit 提交使工作区干净（可调用 exec，需审批）；4) 立即调用 webxui.wb_dev_ticket_complete {project_id, ticket_id, verification:{build_ok:true, tests_ok:true, summary:'...'}}；5) 再次 wb_tickets_list，确认全部 done，若还有 todo/doing 继续循环，不得中途结束。完成后直接回复，回合结束会自动通知 development.done。",
           "callbacks": [
             {
               "service": "svcd",

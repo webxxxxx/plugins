@@ -118,3 +118,14 @@ Accepted（2026-12-26；真实宿主 complex 流水线需求阶段跑通，G1 De
 - 遗留：dev 阶段要完成全部票据（T4）并在 `dev_check` 通过后到达 G3/G4/publish；需要给 dev prompt
   增加更明确的票据完成/提交指引与模型预算配置；flow 目前只看到 `development.done` 信号，未区分
   callbacks 的 `status=failed`，失败也只会在 dev_check 暴露。
+
+## 追加：dogfood-8 与 prompt 调整
+
+- 调整 `req_chat` prompt 要求 2 张带阻塞关系的票据（缩短 dev 循环）；`dev_chat` prompt 强化为
+  “必须循环到 wb_tickets_list 全部 done 才能结束，开始某票后不得中途结束”。
+- 真实 run `dogfood-8`：需求阶段写 2 票据并通过 req_check → gate1；G1 自动 submit 进入原型；
+  原型模型本轮没有写 `kind=prototype` 工件，`proto_check` 正确失败（flow 停在 proto_check），
+  未进入 proto_edit_wait/gate2；已取消 run、清理项目/工作区/执行记录。
+- 结论：阶段门禁有效拦截模型漏写工件；真实模型输出仍不稳定（dogfood-3 成功、dogfood-5 长循环、
+  dogfood-7 T4 未完成、dogfood-8 漏原型工件）；后续需要更强的工具调用/结果校验或确定性 fixture 驱动
+  dev 阶段验收，不能把单次模型行为当作稳定测试。
