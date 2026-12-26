@@ -2822,7 +2822,7 @@
     {
       "name": "wb_agent_execution_watch",
       "effect": "write",
-      "desc": "后台任务：检查并回写已解决的审批/提问 Decision，直到会话空闲且无待审批/待答；配置 run_id/signal/signal_key 时在空闲后向 flow 发完成信号（同执行幂等）",
+      "desc": "后台任务：由宿主事件/内部写入唤醒并回写已解决的审批/提问 Decision，回查会话是否空闲；等待期间不发 RPC，interval_ms 为低频兜底对账间隔（默认 15000ms）；配置 run_id/signal/signal_key 时在空闲后向 flow 发完成信号（同执行幂等）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3024,7 +3024,7 @@
     {
       "name": "wb_dev_run",
       "effect": "write",
-      "desc": "后台调度开发：只启动已解锁票据、一票一会话、每票加载 matt implement/tdd/code-review；并发只由 agent 的 max_concurrent_sessions 控制（遇到并发拒绝就停止本轮派发，下轮重试）；全部完成或卡住后向 flow 发 development.done",
+      "desc": "后台调度开发：只启动已解锁票据、一票一会话、每票加载 matt implement/tdd/code-review；由会话/票据事件唤醒，等待期间不发 RPC，interval_ms 为低频兜底对账间隔（默认 15000ms）；并发只由 agent 的 max_concurrent_sessions 控制（遇到并发拒绝就停止本轮派发，下轮重试）；全部完成或卡住后向 flow 发 development.done",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -2638,6 +2638,144 @@ fn agent_manual_approve_remember_expires_when_workspace_revision_changes() {
 }
 
 #[test]
+fn host_session_event_wakes_local_background_tasks() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, agent);
+    let before = wb.wake_generation();
+    super::host_events::handle_event(
+        &wb,
+        "agent.session.state_changed",
+        json!({
+            "session_id": "session-fake-1",
+            "turn_id": "turn-1",
+            "running": false,
+            "state": "idle",
+            "status": "completed",
+        }),
+    );
+    assert!(
+        wb.wake_generation() > before,
+        "session state event must wake local watchers"
+    );
+}
+
+#[test]
+fn agent_execution_watch_wakes_on_event_before_fallback_interval() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "dev-watch-wake");
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let status_calls = || {
+        agent
+            .calls()
+            .into_iter()
+            .filter(|(capability, _)| capability == "session_status")
+            .count()
+    };
+    let before = status_calls();
+    let watch = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 60_000,
+            "max_rounds": 50,
+        }),
+    );
+    let task_id = watch["task_id"].as_str().expect("task id").to_string();
+    // 等初始立即检查完成，此时会话仍 running，watch 进入事件/兜底等待。
+    let mut started = false;
+    for _ in 0..200 {
+        if status_calls() > before {
+            started = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(started, "watch did not perform initial check");
+    agent.set_running(&session_id, false);
+    wb.notify_wake();
+    let mut task = Value::Null;
+    for _ in 0..200 {
+        let got = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        task = got["task"].clone();
+        if task["state"] == json!("completed") || task["state"] == json!("failed") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if task["state"] != json!("completed") {
+        let _ = call_ok(
+            &wb,
+            &host,
+            "wb_tasks_cancel",
+            json!({"id": task_id}),
+        );
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+    assert_eq!(task["result"]["stopped"], json!("idle"), "{task}");
+}
+
+#[test]
+fn agent_execution_watch_cancels_while_waiting_for_fallback() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "dev-watch-cancel");
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id");
+    let status_calls = || {
+        agent
+            .calls()
+            .into_iter()
+            .filter(|(capability, _)| capability == "session_status")
+            .count()
+    };
+    let before = status_calls();
+    let watch = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 60_000,
+            "max_rounds": 50,
+        }),
+    );
+    let task_id = watch["task_id"].as_str().expect("task id").to_string();
+    for _ in 0..200 {
+        if status_calls() > before {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let cancelled = call_ok(&wb, &host, "wb_tasks_cancel", json!({"id": task_id}));
+    assert_eq!(cancelled["cancelled"], json!(true));
+    let mut task = Value::Null;
+    for _ in 0..100 {
+        let got = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        task = got["task"].clone();
+        if task["state"] == json!("cancelled") || task["state"] == json!("completed") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("cancelled"), "{task}");
+}
+
+#[test]
 fn agent_execution_watch_runs_in_background_and_auto_approves() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
@@ -3274,7 +3412,21 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         assert_eq!(node["in"]["run_id"]["$from"], json!("/run_id"), "{id}");
         assert_eq!(node["in"]["signal"], json!(signal), "{id}");
         assert!(node["in"]["signal_key"]["$concat"].is_array(), "{id}");
+        assert_eq!(
+            node["in"]["interval_ms"],
+            json!(15000),
+            "{id} uses a low-frequency fallback; events wake it"
+        );
     }
+    let dev_run = nodes
+        .iter()
+        .find(|node| node["id"] == json!("dev_run"))
+        .expect("dev_run node");
+    assert_eq!(
+        dev_run["in"]["interval_ms"],
+        json!(15000),
+        "dev_run uses a low-frequency fallback; events wake it"
+    );
     for id in ["req_chat_init", "req_chat_add", "proto_chat", "spec_chat"] {
         let node = nodes
             .iter()
@@ -4826,4 +4978,124 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
             "missing session title {expected}: {session_new_titles:?}"
         );
     }
+}
+
+#[test]
+fn dev_run_wakes_on_ticket_completion_before_fallback_interval() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (1, "A 基础", "todo", &[], None),
+            (2, "B 下游", "todo", &[1], None),
+        ],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_dev_run",
+        json!({
+            "project_id": "p1",
+            "interval_ms": 60_000,
+            "max_rounds": 50,
+        }),
+    );
+    let task_id = started["task_id"].as_str().expect("task id").to_string();
+    let mut first_execution = Value::Null;
+    for _ in 0..300 {
+        first_execution = super::agent::list_executions(&paths)
+            .into_iter()
+            .find(|record| {
+                record["ticket_id"] == json!("1")
+                    && record["dispatched"] == json!(true)
+                    && record["status"] == json!("running")
+            })
+            .unwrap_or(Value::Null);
+        if !first_execution.is_null() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(first_execution["ticket_id"], json!("1"));
+    let first_session = first_execution["session_id"]
+        .as_str()
+        .expect("first session")
+        .to_string();
+    let first_execution_id = first_execution["id"]
+        .as_str()
+        .expect("first execution")
+        .to_string();
+    agent.set_running(&first_session, false);
+    call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_complete",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "execution_id": first_execution_id,
+            "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"}
+        }),
+    );
+
+    let mut second_execution = Value::Null;
+    for _ in 0..300 {
+        second_execution = super::agent::list_executions(&paths)
+            .into_iter()
+            .find(|record| {
+                record["ticket_id"] == json!("2")
+                    && record["dispatched"] == json!(true)
+                    && record["status"] == json!("running")
+            })
+            .unwrap_or(Value::Null);
+        if !second_execution.is_null() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        second_execution["ticket_id"],
+        json!("2"),
+        "dev_run did not wake to dispatch the unlocked ticket"
+    );
+    let second_session = second_execution["session_id"]
+        .as_str()
+        .expect("second session")
+        .to_string();
+    let second_execution_id = second_execution["id"]
+        .as_str()
+        .expect("second execution")
+        .to_string();
+    agent.set_running(&second_session, false);
+    call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_complete",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "2",
+            "execution_id": second_execution_id,
+            "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"}
+        }),
+    );
+
+    let mut task = Value::Null;
+    for _ in 0..300 {
+        let got = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        task = got["task"].clone();
+        if task["state"] == json!("completed") || task["state"] == json!("failed") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if task["state"] != json!("completed") {
+        let _ = call_ok(&wb, &host, "wb_tasks_cancel", json!({"id": task_id}));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+    assert_eq!(task["result"]["done"], json!(true), "{task}");
 }

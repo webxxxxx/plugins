@@ -23,6 +23,7 @@ mod requirements;
 mod store;
 mod tasks;
 mod tracker;
+mod wake;
 
 pub use agent::recover_watches;
 pub use host_events::spawn as spawn_host_event_listener;
@@ -204,6 +205,7 @@ fn resolve_decision(
     if decision.get("status").and_then(Value::as_str) != Some("resolved") {
         return Ok(resolved);
     }
+    workbench.notify_wake();
     maybe_confirm_prototype(paths, &decision);
     if let Some(flow_submit) = sync_flow_decision(host, &decision) {
         resolved["flow_submit"] = flow_submit;

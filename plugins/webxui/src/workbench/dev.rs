@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -15,6 +16,7 @@ use super::decisions;
 use super::store::{commit, current_revision, now_ms, project, require_complex, require_string, Project};
 use super::tasks::Workbench;
 use super::tracker;
+use super::wake::WakeResult;
 
 fn ticket_of<'a>(tickets: &'a [Value], id: &str) -> Option<&'a Value> {
     tickets.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(id))
@@ -245,6 +247,7 @@ pub fn ticket_complete(workbench: &Workbench, arguments: &Value) -> Result<Value
         &project.workspace,
         &format!("chore: complete ticket {ticket_id}"),
     )?;
+    workbench.notify_wake();
     let mut execution_updated = Value::Null;
     if let Some(execution_id) = object
         .get("execution_id")
@@ -300,6 +303,7 @@ pub fn ticket_fail(workbench: &Workbench, arguments: &Value) -> Result<Value, St
         &project.workspace,
         &format!("chore: fail ticket {ticket_id}"),
     )?;
+    workbench.notify_wake();
     let execution_id = object
         .get("execution_id")
         .and_then(Value::as_str)
@@ -472,6 +476,7 @@ pub fn work_item_create(workbench: &Workbench, arguments: &Value) -> Result<Valu
         &project.workspace,
         &format!("chore: create {} {}", if kind == "bug" { "bug" } else { "ticket" }, title),
     )?;
+    workbench.notify_wake();
     Ok(json!({
         "project_id": project.id,
         "kind": kind,
@@ -582,6 +587,7 @@ pub fn work_item_implement(workbench: &Workbench, arguments: &Value) -> Result<V
             record["started_at_ms"] = json!(now);
             record["updated_at_ms"] = json!(now);
             agent::save_execution(paths, &execution_id, &record)?;
+            workbench.notify_wake();
             Ok(json!({
                 "project_id": project.id,
                 "ticket": ticket_id,
@@ -1009,7 +1015,7 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let interval = object
         .get("interval_ms")
         .and_then(Value::as_u64)
-        .unwrap_or(1000)
+        .unwrap_or(15_000)
         .clamp(50, 60_000);
     let max_rounds = object
         .get("max_rounds")
@@ -1029,6 +1035,8 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
             let mut result: Result<Value, String> = Ok(json!({}));
             let mut finished = false;
             let mut last = json!({});
+            let mut wake_seen = wb.wake_generation();
+            let fallback = Duration::from_millis(interval);
             for round in 1..=max_rounds {
                 match dev_tick_for(
                     &wb,
@@ -1050,16 +1058,22 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
                         break;
                     }
                 }
-                if Workbench::sleep_task(&context.cancel, interval) {
-                    result = Ok(json!({
-                        "done": false,
-                        "stalled": false,
-                        "cancelled": true,
-                        "rounds": round,
-                        "last": last,
-                    }));
-                    finished = true;
+                if round == max_rounds {
                     break;
+                }
+                match wb.wait_for_wake(&mut wake_seen, &context.cancel, fallback) {
+                    WakeResult::Woken | WakeResult::Timeout => {}
+                    WakeResult::Cancelled => {
+                        result = Ok(json!({
+                            "done": false,
+                            "stalled": false,
+                            "cancelled": true,
+                            "rounds": round,
+                            "last": last,
+                        }));
+                        finished = true;
+                        break;
+                    }
                 }
             }
             if !finished {

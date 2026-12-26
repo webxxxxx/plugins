@@ -91,6 +91,32 @@ fn make_plugin(
     base_url: String,
     auto_approve: bool,
 ) -> (AgentPlugin, Arc<StdMutex<Vec<Value>>>) {
+    make_plugin_with_host_events(temp, base_url, auto_approve, false)
+}
+
+fn make_plugin_with_host_events(
+    temp: &Path,
+    base_url: String,
+    auto_approve: bool,
+    host_events: bool,
+) -> (AgentPlugin, Arc<StdMutex<Vec<Value>>>) {
+    make_plugin_with_options(temp, base_url, auto_approve, host_events, false)
+}
+
+fn make_plugin_with_failing_publish(
+    temp: &Path,
+    base_url: String,
+) -> (AgentPlugin, Arc<StdMutex<Vec<Value>>>) {
+    make_plugin_with_options(temp, base_url, true, true, true)
+}
+
+fn make_plugin_with_options(
+    temp: &Path,
+    base_url: String,
+    auto_approve: bool,
+    host_events: bool,
+    fail_events_publish: bool,
+) -> (AgentPlugin, Arc<StdMutex<Vec<Value>>>) {
     let calls = Arc::new(StdMutex::new(Vec::new()));
     let recorded = Arc::clone(&calls);
     let client = Arc::new(SvcdPluginClient::new().with_host_caller(
@@ -103,6 +129,11 @@ fn make_plugin(
                     "capability": capability,
                     "arguments": arguments,
                 }));
+            if fail_events_publish && capability == "events_publish" {
+                return Err(agent_core::PluginError::Failed(
+                    "host event publish failed".to_string(),
+                ));
+            }
             match capability {
                 "flow_run_signal" => Ok(json!({"ok": true})),
                 "services" => Ok(json!({"services": []})),
@@ -119,7 +150,7 @@ fn make_plugin(
         max_concurrent_sessions: 4,
         ..Config::default()
     };
-    let plugin = AgentPlugin::new_with_host_client(config, temp, None, client, false)
+    let plugin = AgentPlugin::new_with_host_client(config, temp, None, client, host_events)
         .expect("plugin");
     (plugin, calls)
 }
@@ -253,6 +284,134 @@ fn background_session_chat_is_addressable_without_stealing_active() {
     );
     assert_eq!(view["session_id"], json!(background_id));
     assert_eq!(view["messages_total"], json!(2));
+}
+
+#[test]
+fn session_state_events_are_published_on_turn_start_and_end() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let base_url = start_model(move |_index, _request, stream| {
+        let _ = release_rx.recv();
+        write_response(stream, "200 OK", &text_sse("reply"));
+    });
+    let (mut plugin, host_calls) =
+        make_plugin_with_host_events(temp.path(), base_url, true, true);
+    let created = call_json(&mut plugin, "session_new", &json!({}));
+    let session_id = created["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let accepted = call_json(
+        &mut plugin,
+        "chat",
+        &json!({"session_id": session_id, "prompt": "hi"}),
+    );
+    assert_eq!(accepted["accepted"], json!(true));
+    wait_until("running state event", || {
+        host_calls.lock().expect("calls").iter().any(|call| {
+            call["capability"] == "events_publish"
+                && call["arguments"]["topic"] == "agent.session.state_changed"
+                && call["arguments"]["payload"]["state"] == "running"
+        })
+    });
+    let running = host_calls
+        .lock()
+        .expect("calls")
+        .iter()
+        .find(|call| {
+            call["capability"] == "events_publish"
+                && call["arguments"]["payload"]["state"] == "running"
+        })
+        .cloned()
+        .expect("running event");
+    assert_eq!(running["service"], json!("svcd"));
+    assert_eq!(running["arguments"]["payload"]["session_id"], json!(session_id));
+    assert_eq!(running["arguments"]["payload"]["running"], json!(true));
+    assert!(running["arguments"]["payload"]["turn_id"].is_string());
+    assert!(running["arguments"]["payload"].get("status").is_none());
+
+    release_tx.send(()).expect("release model");
+    wait_until("idle state event", || {
+        host_calls.lock().expect("calls").iter().any(|call| {
+            call["capability"] == "events_publish"
+                && call["arguments"]["topic"] == "agent.session.state_changed"
+                && call["arguments"]["payload"]["state"] == "idle"
+        })
+    });
+    let idle = host_calls
+        .lock()
+        .expect("calls")
+        .iter()
+        .find(|call| {
+            call["capability"] == "events_publish"
+                && call["arguments"]["payload"]["state"] == "idle"
+        })
+        .cloned()
+        .expect("idle event");
+    assert_eq!(idle["arguments"]["payload"]["session_id"], json!(session_id));
+    assert_eq!(idle["arguments"]["payload"]["running"], json!(false));
+    assert_eq!(idle["arguments"]["payload"]["status"], json!("completed"));
+}
+
+#[test]
+fn session_state_events_are_not_published_without_host_bridge() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        write_response(stream, "200 OK", &text_sse("reply"));
+    });
+    let (mut plugin, host_calls) = make_plugin(temp.path(), base_url, true);
+    let created = call_json(&mut plugin, "session_new", &json!({}));
+    let session_id = created["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    call_json(
+        &mut plugin,
+        "chat",
+        &json!({"session_id": session_id, "prompt": "hi"}),
+    );
+    wait_until("turn done", || {
+        let state = call_json(&mut plugin, "state", &json!({"session_id": session_id}));
+        state["running"] == json!(false)
+            && state["messages"].as_array().is_some_and(|rows| rows.len() >= 2)
+    });
+    assert!(
+        host_calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .all(|call| call["capability"] != "events_publish"),
+        "plugin without host bridge must stay silent"
+    );
+}
+
+#[test]
+fn session_state_event_publish_failure_does_not_break_turn() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        write_response(stream, "200 OK", &text_sse("reply"));
+    });
+    let (mut plugin, host_calls) = make_plugin_with_failing_publish(temp.path(), base_url);
+    let created = call_json(&mut plugin, "session_new", &json!({}));
+    let session_id = created["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    call_json(
+        &mut plugin,
+        "chat",
+        &json!({"session_id": session_id, "prompt": "hi"}),
+    );
+    wait_until("turn done despite publish failure", || {
+        let state = call_json(&mut plugin, "state", &json!({"session_id": session_id}));
+        state["running"] == json!(false)
+            && state["messages"].as_array().is_some_and(|rows| rows.len() >= 2)
+    });
+    assert!(host_calls
+        .lock()
+        .expect("calls")
+        .iter()
+        .any(|call| call["capability"] == "events_publish"));
 }
 
 #[test]

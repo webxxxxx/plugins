@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed（2026-12-27；实施票 [#128](https://github.com/webxxxxx/plugins/issues/128)，待验证后转 Accepted）。补充 [ADR-0029](0029-sdk-event-bus-and-agent-events.md) 中“flow 轮询收敛”的未完成部分。
+Accepted（2026-12-27）。实施票 [#128](https://github.com/webxxxxx/plugins/issues/128)。补充 [ADR-0029](0029-sdk-event-bus-and-agent-events.md) 中“flow 轮询收敛”的未完成部分。
 
 ## Context
 
@@ -71,15 +71,24 @@ Proposed（2026-12-27；实施票 [#128](https://github.com/webxxxxx/plugins/iss
 - 正常路径的 watch/dev_run 响应由 1 秒级轮询降到事件到达后立即回查；多需求并行时不再由每个执行每秒发起会话/审批/交互 RPC。
 - 事件丢失、订阅 `Reset`、后台重启期间仍由一个兜底间隔收敛；不承诺事件零丢失，也不改变审批/提问的权威来源。
 - `WorkbenchWake` 是进程内广播，任一事件会唤醒所有当前 watch/dev_run 重新对账；任务数量预期是单项目多需求的小规模，先不做按 session 精确路由。
-- 事件可能在回合结束时和 `notify_flow` 同时触发，flow 信号仍按既有幂等 key 收敛；重复唤醒不会创建重复 Decision 或重复票据执行。
+- 事件可能在回合结束时和 `notify_flow` 同时触发，flow 信号仍按既有幂等 key 收敛；重复唤醒不会创建重复 Decision 或重复票据执行。同一回合的 running/idle 发布任务相互独立，不保证到达顺序；消费方只把事件当失效提示并回查权威状态。
 - 测试仍需用短 `interval_ms` 覆盖兜底路径，并新增长间隔下由事件唤醒的路径；真实宿主部署后需验证页面关闭时多需求并行和审批/提问的端到端流程。
 
 ## Verification
 
 - agent：回合开始/结束各发布一次 `agent.session.state_changed`，payload 含 session/turn/状态/终态；发布失败不影响回合；`extension_host_available=false` 不发布。
-- webxui：`WorkbenchWake` 事件唤醒先于超时；watch 在 60 秒兜底间隔下可被事件立即唤醒并完成；`dev_run` 在 60 秒兜底间隔下由票据完成事件唤醒派发下游票；`host_events` 收到新 topic 会唤醒且审批/提问处理不变；旧的小间隔测试和启动/Reset/重启恢复对账通过。
+- webxui：`WorkbenchWake` 事件唤醒先于超时；watch 在 60 秒兜底间隔下可被事件立即唤醒并完成；`dev_run` 在 60 秒兜底间隔下由票据完成事件唤醒派发下游票；`host_events` 收到新 topic 会唤醒且审批/提问处理不变；旧的小间隔测试通过；启动/Reset 补查后调用同一 `notify_wake`，`recover_watches` 恢复逻辑保留（本轮由宿主日志验证恢复，不新增 Reset 专用单测）。
 - flow：`workbench.pipeline.json` 校验通过，watch/dev_run 的 `interval_ms` 为 15000。
 - 宿主部署验证：页面关闭/无 WebXUI 页时审批、提问、阶段完成、开发票据推进不依赖 1 秒轮询；记录验证结果和未覆盖场景。
+
+## 实施记录（2026-12-27，票 #128）
+
+- agent 新增 `plugins/agent/src/plugin/session_events.rs`：`agent.session.state_changed` 回合开始/结束发布；`pump_run` 提取到 `plugins/agent/src/plugin/pump.rs`（同时消除 `helpers.rs` 超预算），在更新运行态后发 idle（带 `completed`/`failed`/`cancelled`），`chat.rs` 传入 `extension_host_available`；发布异步、失败 warning、无宿主桥不发布。新增测试：状态事件发布、发布失败隔离、无桥静默。
+- WebXUI 新增 `plugins/webxui/src/workbench/wake.rs`（`WorkbenchWake`）并在 `tasks.rs` 暴露 `wake_generation`/`notify_wake`/`wait_for_wake`；`host_events.rs` 订阅集合加入 `agent.session.state_changed`，每个已识别事件和 `Reset` 补查后唤醒；`mod.rs` 的 `wb_decisions_resolve`、`dev.rs` 的 `wb_dev_ticket_complete`/`wb_dev_ticket_fail`/`wb_work_item_create`/`wb_work_item_implement` 成功后唤醒。
+- `wb_agent_execution_watch` 与 `wb_dev_run` 改为立即检查 + 事件唤醒 + 低频兜底；默认兜底 15000ms；`workbench.pipeline.json` 的 `req_watch`/`proto_watch`/`spec_watch`/`dev_run` 均改为 15000ms；`recover_watches` 不再强制 250ms。等待期间无 agent/deck RPC；`max_rounds` 保留为最多唤醒/对账轮数。
+- 验证：agent `cargo test` 175 项通过（含新事件发布、失败隔离、无桥静默测试）；webxui `cargo test` 209 项通过（含 WorkbenchWake 2 项、watch 事件唤醒/取消/立即检查、dev_run 票据完成唤醒、host_events 新 topic 唤醒、pipeline 15000 断言）；flow fixture 校验通过；JSON/manifest 校验通过；`node tools/size-lint.mjs` 检查中 `helpers.rs` 已不再超预算（其余存量违规未变）。
+- 宿主部署：因存在暂停中的 `run-1798318887212-3`（wait_id `dev_wait#1`），按同版本原地更新 agent 0.41.138 / webxui 0.3.167，避免 binding 版本变化打断 run。部署后 `webxui` 日志确认“已订阅 agent 审批/提问/会话事件”，`workbench watch recovery` 正常；用新建后台会话跑一次无工具真实回合并删除，`webxui` 收到两次 `agent.session.state_changed`，原暂停 run 状态未变。直接使用 agent UI 不新增 UI 通知，只有宿主总线上的回合开始/结束两次异步发布。
+- 未覆盖：真实模型多需求并行全流程/页面关闭后的完整开发推进未在本轮重新 dogfood（需另开验收）；当前重启用过标准/复合 spk 真实 store 安装验证仍按 ADR-0028 的既有缺口处理。发布版本号待暂停 run 收口后再升。
 
 ## Out of scope
 

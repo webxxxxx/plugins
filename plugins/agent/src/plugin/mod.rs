@@ -89,6 +89,8 @@ mod dispatch;
 use dispatch::*;
 mod helpers;
 use helpers::*;
+mod pump;
+use pump::*;
 mod turn_stats;
 use turn_stats::*;
 mod title;
@@ -353,6 +355,7 @@ struct McpServer {
 mod host_tools;
 mod host_events;
 mod question_events;
+mod session_events;
 use host_tools::*;
 
 const HOST_RESIDENT_TOOL_LIMIT: usize = 16;
