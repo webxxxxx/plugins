@@ -147,6 +147,10 @@ function fail(error) {
   console.error("[workbench]", error);
 }
 
+function expandOnly(id) {
+  state.expanded = new Set(id ? [id] : []);
+}
+
 function remember() {
   if (state.selected === null) {
     localStorage.removeItem(STORE_KEY);
@@ -172,7 +176,6 @@ function restore() {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw === null) return;
     const saved = JSON.parse(raw);
-    if (Array.isArray(saved.expanded)) state.expanded = new Set(saved.expanded);
     if (typeof saved.fileId === "string") {
       const kind =
         saved.kind === "page"
@@ -194,6 +197,8 @@ function restore() {
         ...(typeof saved.tab === "string" ? { tab: saved.tab } : {}),
         ...(typeof saved.group === "string" ? { group: saved.group } : {}),
       };
+      // 项目树只展开最近打开的项目；兼容旧状态里保存的多个 expanded。
+      expandOnly(saved.fileId);
     }
   } catch {
     // 记住上次选择是锦上添花；坏了就从头开始。
@@ -1588,7 +1593,7 @@ function renderTableDesigner(file) {
 async function newTable(fileId) {
   const doc = await loadDoc(fileId).catch(() => null);
   if (doc === null) return;
-  state.expanded.add(fileId);
+  expandOnly(fileId);
   state.selected = { kind: "table", fileId, tableId: "" };
   state.designer = draftFromTable(null, true);
   state.pendingPlan = null;
@@ -1604,7 +1609,7 @@ async function selectTable(fileId, tableId) {
     await selectProject(fileId);
     return;
   }
-  state.expanded.add(fileId);
+  expandOnly(fileId);
   state.selected = { kind: "table", fileId, tableId };
   state.designer = draftFromTable(table, false);
   state.pendingPlan = null;
@@ -1864,7 +1869,7 @@ async function copyPublicTable(file, entry, name, copyData) {
     await loadFiles();
     const doc = await loadDoc(file.id);
     const saved = (doc.tables ?? []).find((table) => table.tableId === plan.table.tableId);
-    state.expanded.add(file.id);
+    expandOnly(file.id);
     if (saved !== undefined) {
       state.selected = { kind: "table", fileId: file.id, tableId: saved.tableId };
       state.designer = draftFromTable(saved, false);
@@ -1899,7 +1904,7 @@ async function refresh() {
 }
 
 async function selectProject(id, { expand = true } = {}) {
-  if (expand) state.expanded.add(id);
+  if (expand) expandOnly(id);
   state.selected = { kind: "project", fileId: id };
   state.designer = null;
   state.pendingPlan = null;
@@ -1913,7 +1918,7 @@ async function selectSimpleGroup(fileId, group) {
   const file = state.files.find((entry) => entry.id === fileId);
   if (file === undefined) return;
   await loadDoc(fileId).catch(() => null);
-  state.expanded.add(fileId);
+  expandOnly(fileId);
   state.selected = {
     kind: group === "pages" ? "simple-pages" : "simple-tables",
     fileId,
@@ -1927,7 +1932,7 @@ async function selectSimpleGroup(fileId, group) {
 }
 
 async function selectComplex(id, tab = "requirement", group = undefined, action = undefined) {
-  state.expanded.add(id);
+  expandOnly(id);
   state.selected = {
     kind: "complex",
     fileId: id,
@@ -1945,7 +1950,7 @@ async function selectComplex(id, tab = "requirement", group = undefined, action 
 }
 
 async function selectPage(fileId, page) {
-  state.expanded.add(fileId);
+  expandOnly(fileId);
   state.selected = { kind: "page", fileId, page };
   state.designer = null;
   state.pendingPlan = null;
@@ -2188,10 +2193,7 @@ async function editProjectInfo(file) {
     if (state.selected !== null && state.selected.fileId === file.id) {
       state.selected = { ...state.selected, fileId: saved.id };
     }
-    if (state.expanded.has(file.id)) {
-      state.expanded.delete(file.id);
-      state.expanded.add(saved.id);
-    }
+    if (state.expanded.has(file.id)) expandOnly(saved.id);
     await loadFiles();
     await loadDoc(saved.id);
     renderTree();
@@ -2456,7 +2458,7 @@ $("tree").addEventListener("click", async (event) => {
       if (name === "toggle-complex") {
         if (state.expanded.has(fileId)) state.expanded.delete(fileId);
         else {
-          state.expanded.add(fileId);
+          expandOnly(fileId);
           await loadComplexResources(fileId);
         }
         renderTree();
@@ -2496,7 +2498,7 @@ $("tree").addEventListener("click", async (event) => {
     if (file === undefined) return;
     if (name === "toggle") {
       if (state.expanded.has(fileId)) state.expanded.delete(fileId);
-      else state.expanded.add(fileId);
+      else expandOnly(fileId);
       await loadDoc(fileId).catch(() => null);
       renderTree();
       remember();
@@ -2684,8 +2686,9 @@ async function boot() {
       state.selected?.kind === "complex" &&
       state.complexes.some((project) => project.id === state.selected.fileId);
     if (selectedComplex) {
-      state.expanded.add(state.selected.fileId);
+      expandOnly(state.selected.fileId);
     } else if (state.selected !== null && state.files.some((file) => file.id === state.selected.fileId)) {
+      expandOnly(state.selected.fileId);
       const doc = await loadDoc(state.selected.fileId).catch(() => null);
       if (state.selected.kind === "simple-pages" || state.selected.kind === "simple-tables") {
         // 保留页面/数据表分组视图，文档已加载。
@@ -2696,11 +2699,11 @@ async function boot() {
       }
     } else if (state.files[0] !== undefined) {
       state.selected = { kind: "project", fileId: state.files[0].id };
-      state.expanded.add(state.selected.fileId);
+      expandOnly(state.selected.fileId);
       await loadDoc(state.selected.fileId).catch(() => null);
     } else if (state.complexes[0] !== undefined) {
       state.selected = { kind: "complex", fileId: state.complexes[0].id, tab: "requirement" };
-      state.expanded.add(state.selected.fileId);
+      expandOnly(state.selected.fileId);
     } else {
       state.selected = null;
     }
@@ -2712,7 +2715,7 @@ async function boot() {
         await newTable(requestedFile);
         return;
       }
-      state.expanded.add(requestedFile);
+      expandOnly(requestedFile);
       const doc = await loadDoc(requestedFile).catch(() => null);
       if (requestedTable !== null && (doc?.tables ?? []).some((table) => table.tableId === requestedTable)) {
         state.selected = { kind: "table", fileId: requestedFile, tableId: requestedTable };

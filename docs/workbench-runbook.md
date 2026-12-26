@@ -306,6 +306,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 简单项目页面/数据表视图去掉项目信息、返回项目按钮与文字操作，改为图标新增/复制，并去掉外层卡片与行卡片嵌套。
 - 企业级中性色：左侧/侧栏白色、右侧主区 `#f5f6f8`、边框 `#e4e7ec`、文本 `#101828`、次文本 `#667085`、主操作 `#2563eb`；只保留一个蓝色主操作色。
 - 复杂项目树按分组嵌套：页面只出现在“页面”分组下，数据表只在“数据表”下，后端分组只显示 flow。
+- 项目树改为单项目展开：打开/切换项目时自动收起其他项目，启动只恢复最近选中项目展开；手动展开另一个项目同样会收起旧的（兼容清理旧 localStorage 的多 expanded）。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。
 
