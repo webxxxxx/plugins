@@ -428,7 +428,33 @@ pub fn current_revision(root: &Path) -> String {
         .unwrap_or_else(|| "r0-initial".to_string())
 }
 
+/// 工作区必须是具体项目目录：根目录会让内容哈希与 `git add -A` 扫描整块盘。
+fn ensure_project_directory(path: &Path) -> Result<(), String> {
+    if path.parent().is_none() || path.file_name().is_none() {
+        return Err("工作区不能是磁盘或文件系统根目录，请填写具体的项目目录".to_string());
+    }
+    Ok(())
+}
+
+/// 工作区还不能与插件数据目录互相包含：一旦 `git add -A` 扫到 data 目录，
+/// 配置、会话与签名材料都会进版本库。写任何文件前先拒绝。
+fn ensure_usable_workspace(workspace: &Path, paths: &Paths) -> Result<(), String> {
+    let canonical = fs::canonicalize(workspace)
+        .map(normalize_path)
+        .unwrap_or_else(|_| workspace.to_path_buf());
+    ensure_project_directory(workspace)?;
+    ensure_project_directory(&canonical)?;
+    let data = fs::canonicalize(&paths.data)
+        .map(normalize_path)
+        .unwrap_or_else(|_| paths.data.clone());
+    if data.starts_with(&canonical) || canonical.starts_with(&data) {
+        return Err("工作区不能是 WebXUI 插件数据目录或其上级目录，请选择独立的项目目录".to_string());
+    }
+    Ok(())
+}
+
 pub fn commit(root: &Path, message: &str) -> Result<Value, String> {
+    ensure_project_directory(root)?;
     let previous = read_revision(root)?;
     let seq = previous
         .get("seq")
@@ -473,6 +499,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     if !workspace.is_absolute() {
         return Err("workspace 必须是绝对路径".to_string());
     }
+    ensure_usable_workspace(&workspace, paths)?;
     let title = object
         .get("title")
         .and_then(Value::as_str)
@@ -585,6 +612,7 @@ pub fn upgrade_project(paths: &Paths, arguments: &Value) -> Result<Value, String
         return Ok(json!({ "project": project.to_json(), "upgraded": false }));
     }
     let workspace = project.workspace.clone();
+    ensure_usable_workspace(&workspace, paths)?;
     let slug = project.slug.clone();
     fs::create_dir_all(workspace.join(".workbench"))
         .map_err(|error| format!("创建 .workbench 失败：{error}"))?;
@@ -671,4 +699,63 @@ pub fn write_index(project: &Project) -> Result<Value, String> {
         &bytes,
     )?;
     Ok(index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "webxui-store-{label}-{}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default(),
+            SEQ.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn workspace_rejects_root_and_plugin_data_paths() {
+        let data = temp_dir("data");
+        let paths = Paths {
+            web: PathBuf::new(),
+            data: data.clone(),
+        };
+        let project = temp_dir("project");
+        ensure_usable_workspace(&project, &paths).expect("普通项目目录应通过");
+
+        #[cfg(windows)]
+        {
+            let error = ensure_usable_workspace(Path::new("D:\\"), &paths)
+                .expect_err("磁盘根目录必须拒绝");
+            assert!(error.contains("根目录"), "{error}");
+        }
+        #[cfg(unix)]
+        {
+            let error = ensure_usable_workspace(Path::new("/"), &paths)
+                .expect_err("文件系统根目录必须拒绝");
+            assert!(error.contains("根目录"), "{error}");
+        }
+
+        for path in [data.clone(), data.parent().expect("data parent").to_path_buf()] {
+            let error = ensure_usable_workspace(&path, &paths)
+                .expect_err("插件 data 目录及上级目录必须拒绝");
+            assert!(error.contains("插件数据目录"), "{error}");
+        }
+        let nested = data.join("project");
+        fs::create_dir_all(&nested).expect("nested");
+        let error = ensure_usable_workspace(&nested, &paths)
+            .expect_err("插件 data 子目录必须拒绝");
+        assert!(error.contains("插件数据目录"), "{error}");
+
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&project);
+    }
 }

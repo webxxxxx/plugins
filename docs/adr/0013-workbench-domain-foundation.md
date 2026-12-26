@@ -18,6 +18,7 @@ Accepted（2026-12-26，主线票 07）。
 
 1. **模块与能力**：`webxui` 插件新增 `workbench` 模块（`src/workbench/{mod,store,artifacts,decisions,progress,flows,tasks}.rs`），manifest 暴露 25 个 `wb_*` 能力（项目/修订/工件/Decision/票据/进度/flow 注册清理/后台任务）。
 2. **项目与工作区布局**：
+   - 工作区必须是具体的项目目录：拒绝磁盘/文件系统根目录，以及 WebXUI 插件数据目录本身、其上级目录和子目录；`wb_project_create`、`wb_project_upgrade` 在写任何文件前校验，`commit` 对根目录再兜底。否则内容哈希与尽力 `git add -A` 会扫描整块盘或把插件 data（含配置与会话）卷进版本库，长到超过宿主 30 秒能力等待并堵住该插件的其他能力调用。
    - 项目登记在插件 data `<data>/workbench/projects.json`（可重建索引：id、workspace 绝对路径、title、kind、slug、时间）；工作区路径规范化（Windows 去掉 canonicalize 的 `\\?\` 前缀用于登记/比较）。
    - 工作区根：`<workspace>/webxui/current.json`（WebXUI 项目文件骨架）；complex 额外 `<workspace>/.workbench/project.json`、`.workbench/revision.json`、`.workbench/index.json`、`.scratch/<slug>/artifacts/<kind>.json`、`.scratch/<slug>/tickets.json`、`.scratch/<slug>/decisions/<id>.json`。simple 只有登记 + WebXUI 文件骨架，不创建 `.scratch`；`wb_project_upgrade` 只补建 complex 结构，不删已有文件；complex 不提供降级能力。
 3. **修订与变更集**：
@@ -53,3 +54,4 @@ Accepted（2026-12-26，主线票 07）。
 - 项目索引 `projects.json` 依赖创建时写入；从工作区扫描重建索引的启动对账尚未实现。
 - 票据/Decision/工件 JSON 是当前 v1 约定；若后续 UI 需要 Markdown 工件，可在不改事实源原则下投影/迁移。
 - git 提交失败不重试不阻断；复杂工作区的大文件（>8MB 预算外）不进内容哈希。
+- 每次修订仍会对整个工作区做内容哈希并尽力 `git add -A`；请把工作区指向项目目录，不要指向包含大量无关文件的上层目录。这个同步扫描可能超过宿主 30 秒的能力等待，期间该插件的其他能力会排队。

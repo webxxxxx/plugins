@@ -180,7 +180,14 @@ function restore() {
 // ---------- 能力调用 ----------
 
 async function invoke(name, args) {
-  return JSON.parse(await ui.invoke(name, args));
+  try {
+    return JSON.parse(await ui.invoke(name, args));
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      throw new Error("请求超时（30 秒）：WebXUI 插件可能正在处理耗时操作，请稍后刷新重试");
+    }
+    throw error;
+  }
 }
 
 async function loadFiles() {
