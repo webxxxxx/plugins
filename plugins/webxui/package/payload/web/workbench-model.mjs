@@ -1,0 +1,144 @@
+// 交付工作台 UI 的纯逻辑（票 09）：只做表单/投影/校验，不碰 DOM 与网络。
+// Node 可直接 import 做单测；浏览器里由 workbench.js 引用。
+
+export const STAGE_LABELS = {
+  requirement: '需求与规格',
+  prototype: '原型设计',
+  development: '开发',
+  release: '发布',
+  released: '已发布',
+};
+
+export const GATE_LABELS = {
+  G1: '拆解确认',
+  G2: '原型确认',
+  G3: '开发完成',
+  G4: '发布确认',
+};
+
+export const STATUS_LABELS = {
+  pending: '待决定',
+  resolved: '已决定',
+  cancelled: '已取消',
+};
+
+export const TICKET_STATUS_LABELS = {
+  todo: '待办',
+  doing: '进行中',
+  blocked: '阻塞',
+  done: '完成',
+};
+
+function asText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** 创建项目表单 → wb_project_create 参数；校验失败抛 Error。 */
+export function projectCreateArgs(form) {
+  const workspace = asText(form?.workspace);
+  if (!workspace) throw new Error('工作区路径不能为空');
+  if (!/^([A-Za-z]:[\\/]|\/)/.test(workspace)) {
+    throw new Error('工作区必须是绝对路径');
+  }
+  const kind = form?.kind === 'complex' ? 'complex' : 'simple';
+  const title = asText(form?.title) || '未命名项目';
+  return { workspace, title, kind };
+}
+
+/** 手动添加 Decision 表单 → wb_decisions_open 参数。 */
+export function decisionOpenArgs(projectId, form) {
+  const question = asText(form?.question);
+  if (!question) throw new Error('问题不能为空');
+  const rawOptions = asText(form?.options)
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const options = rawOptions.map((line, index) => {
+    const [id, ...rest] = line.split('|');
+    if (rest.length > 0 && asText(id)) {
+      return { id: asText(id), label: asText(rest.join('|')) };
+    }
+    return { id: `opt${index + 1}`, label: line };
+  });
+  const args = {
+    project_id: projectId,
+    question,
+    options,
+    allow_free_text: Boolean(form?.allowFreeText),
+    resolver: { kind: 'human', auto: false },
+    source: 'manual',
+  };
+  if (options.length === 0 && !args.allow_free_text) {
+    throw new Error('至少需要一个选项，或允许自由文本');
+  }
+  return args;
+}
+
+/** 待办回答控件 → wb_decisions_resolve 的 answer（与后端同样校验）。 */
+export function decisionAnswer(decision, input) {
+  if (!decision || decision.status !== 'pending') {
+    throw new Error('这个待办不是待决定状态');
+  }
+  const optionId = asText(input?.optionId);
+  const freeText = asText(input?.freeText);
+  if (optionId) {
+    const option = (decision.options || []).find(
+      (row) => row.id === optionId || row.label === optionId,
+    );
+    if (!option) throw new Error('选项不存在');
+    if (freeText && !decision.allow_free_text) {
+      throw new Error('该待办不允许自由文本');
+    }
+    const answer = { value: option.id, label: option.label };
+    if (freeText) answer.free_text = freeText;
+    return answer;
+  }
+  if (!freeText) throw new Error('请选择一个选项或填写自由文本');
+  if (!decision.allow_free_text) throw new Error('该待办不允许自由文本');
+  return { value: freeText, free_text: freeText };
+}
+
+/** 把进度投影成 UI 行（阶段顺序固定，缺字段时降级为空）。 */
+export function progressRows(progress) {
+  const stages = progress?.stages || [];
+  return stages.map((stage) => ({
+    id: stage.id,
+    label: STAGE_LABELS[stage.id] || stage.id,
+    done: Boolean(stage.done),
+  }));
+}
+
+export function gateRows(progress) {
+  const gates = progress?.gates || {};
+  return ['G1', 'G2', 'G3', 'G4'].map((id) => ({
+    id,
+    label: GATE_LABELS[id],
+    done: Boolean(gates[id]),
+  }));
+}
+
+/** 票据列表行：未完成阻塞项展示出来，UI 不自行发明 ready 规则。 */
+export function ticketRows(tickets) {
+  return (tickets || []).map((ticket) => {
+    const blockers = Array.isArray(ticket.blocked_by) ? ticket.blocked_by : [];
+    return {
+      id: ticket.id,
+      title: ticket.title || ticket.id,
+      status: ticket.status || 'todo',
+      statusLabel: TICKET_STATUS_LABELS[ticket.status] || ticket.status || 'todo',
+      blockers,
+      ready: Boolean(ticket.ready),
+    };
+  });
+}
+
+/** 服务端错误 → 一行可读文本（含 stale_revision/阻塞等业务提示）。 */
+export function errorMessage(error) {
+  if (!error) return '未知错误';
+  const text = typeof error === 'string' ? error : error.message || String(error);
+  return text.replace(/^Error:\s*/, '') || '未知错误';
+}
+
+export function nextStageLabel(progress) {
+  return STAGE_LABELS[progress?.current_stage] || progress?.current_stage || '未知';
+}

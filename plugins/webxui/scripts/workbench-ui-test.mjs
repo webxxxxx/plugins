@@ -1,0 +1,94 @@
+// 工作台 UI 纯逻辑单测（Node 内置 assert，无需浏览器）。
+//   node scripts/workbench-ui-test.mjs
+import assert from "node:assert/strict";
+import {
+  decisionAnswer,
+  decisionOpenArgs,
+  errorMessage,
+  gateRows,
+  nextStageLabel,
+  progressRows,
+  projectCreateArgs,
+  ticketRows,
+} from "../package/payload/web/workbench-model.mjs";
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed += 1;
+  console.log(`ok   ${name}`);
+}
+
+test("project create validates workspace and defaults kind/title", () => {
+  const args = projectCreateArgs({ workspace: "D:\\work\\app", title: "  ", kind: "weird" });
+  assert.deepEqual(args, { workspace: "D:\\work\\app", title: "未命名项目", kind: "simple" });
+  assert.equal(projectCreateArgs({ workspace: "/tmp/x", kind: "complex" }).kind, "complex");
+  assert.throws(() => projectCreateArgs({ workspace: "" }), /不能为空/);
+  assert.throws(() => projectCreateArgs({ workspace: "relative/path" }), /绝对路径/);
+});
+
+test("decision open parses option lines and free text guard", () => {
+  const args = decisionOpenArgs("p1", {
+    question: "选一个",
+    options: "local|本地\ndocker|Docker",
+    allowFreeText: true,
+  });
+  assert.equal(args.options.length, 2);
+  assert.equal(args.options[1].id, "docker");
+  assert.equal(args.options[1].label, "Docker");
+  assert.equal(args.allow_free_text, true);
+  assert.throws(
+    () => decisionOpenArgs("p1", { question: "空", options: "", allowFreeText: false }),
+    /至少需要一个选项/,
+  );
+  assert.throws(() => decisionOpenArgs("p1", { question: " ", options: "a" }), /问题不能为空/);
+});
+
+test("decision answer enforces options and free text", () => {
+  const decision = {
+    status: "pending",
+    allow_free_text: true,
+    options: [{ id: "local", label: "本地" }],
+  };
+  assert.deepEqual(decisionAnswer(decision, { optionId: "local" }), {
+    value: "local",
+    label: "本地",
+  });
+  assert.deepEqual(decisionAnswer(decision, { freeText: "自定义" }), {
+    value: "自定义",
+    free_text: "自定义",
+  });
+  assert.throws(() => decisionAnswer(decision, { optionId: "ghost" }), /选项不存在/);
+  assert.throws(
+    () => decisionAnswer({ ...decision, allow_free_text: false }, { freeText: "x" }),
+    /不允许自由文本/,
+  );
+  assert.throws(() => decisionAnswer({ ...decision, status: "resolved" }, { optionId: "local" }), /不是待决定/);
+});
+
+test("progress/gates/tickets projections and errors", () => {
+  const progress = {
+    current_stage: "prototype",
+    stages: [
+      { id: "requirement", done: true },
+      { id: "prototype", done: false },
+    ],
+    gates: { G1: true, G2: false, G3: false, G4: false },
+  };
+  assert.deepEqual(progressRows(progress), [
+    { id: "requirement", label: "需求与规格", done: true },
+    { id: "prototype", label: "原型设计", done: false },
+  ]);
+  assert.deepEqual(gateRows(progress).map((row) => row.done), [true, false, false, false]);
+  assert.equal(nextStageLabel(progress), "原型设计");
+  const rows = ticketRows([
+    { id: "a", title: "A", status: "done", blocked_by: [] },
+    { id: "b", title: "B", status: "todo", blocked_by: ["a"], ready: false },
+  ]);
+  assert.equal(rows[0].statusLabel, "完成");
+  assert.equal(rows[1].ready, false);
+  assert.equal(errorMessage(new Error("stale_revision: 期望基于 r1")), "stale_revision: 期望基于 r1");
+  assert.equal(errorMessage(null), "未知错误");
+});
+
+console.log(`workbench-ui: ${passed} tests passed`);
