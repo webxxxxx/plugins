@@ -36,6 +36,7 @@ mod refine_sessions;
 mod snippets;
 mod tables;
 mod workspace_publish;
+mod workbench;
 
 use components::Paths;
 use edit::EditService;
@@ -114,6 +115,31 @@ const CAPABILITIES: &[&str] = &[
     "draft_commit",
     "draft_discard",
     "page_preview_image",
+    "wb_project_create",
+    "wb_project_list",
+    "wb_project_get",
+    "wb_project_upgrade",
+    "wb_revision_get",
+    "wb_revision_check",
+    "wb_artifact_put",
+    "wb_artifact_get",
+    "wb_artifact_list",
+    "wb_decisions_open",
+    "wb_decisions_list",
+    "wb_decisions_get",
+    "wb_decisions_resolve",
+    "wb_decisions_reopen",
+    "wb_decisions_cancel",
+    "wb_tickets_set",
+    "wb_tickets_list",
+    "wb_ticket_update",
+    "wb_progress_get",
+    "wb_flows_register",
+    "wb_flows_cleanup",
+    "wb_reindex",
+    "wb_tasks_list",
+    "wb_tasks_get",
+    "wb_tasks_cancel",
 ];
 
 /// One `render` result must stay well under the host's 1 MiB frame cap.
@@ -132,6 +158,7 @@ fn current_ui_pack_revision() -> Option<String> {
 
 struct Webui {
     engine: Engine,
+    workbench: workbench::Workbench,
     paths: Paths,
     preview: Option<Preview>,
     /// 导出用的独立 QuickJS worker：导出会跑十几秒，不能占住渲染线程。
@@ -469,6 +496,13 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
+            name if workbench::CAPABILITIES.contains(&name) => {
+                let host = PeerFlowHost { peer: &self.peer };
+                match workbench::call(&self.workbench, &host, name, arguments) {
+                    Ok(output) => ToolOutcome::text(output.to_string()),
+                    Err(error) => ToolOutcome::error(error),
+                }
+            }
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -2802,6 +2836,43 @@ fn export_dirs(context: &Context, paths: &Paths) -> (PathBuf, PathBuf) {
     (root.join("exports"), root.join("export-cache"))
 }
 
+/// 工作台 flow 注册/清理走插件桥的 `svcd.*` 管理工具（S1 已给 webxui 权限）。
+struct PeerFlowHost<'a> {
+    peer: &'a Peer,
+}
+
+impl workbench::FlowHost for PeerFlowHost<'_> {
+    fn flow_def(&self, id: &str) -> Result<Option<Value>, String> {
+        match self.peer.call("svcd", "flow_def", json!({ "id": id })) {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                let text = error.to_string();
+                if text.contains("not found") || text.contains("不存在") || text.contains("404") {
+                    Ok(None)
+                } else {
+                    Err(format!("读取 flow {id} 失败：{text}"))
+                }
+            }
+        }
+    }
+
+    fn put_flow(&self, id: &str, definition: &Value, revision: Option<&str>) -> Result<Value, String> {
+        let mut arguments = json!({ "id": id, "definition": definition });
+        if let Some(revision) = revision {
+            arguments["revision"] = json!(revision);
+        }
+        self.peer
+            .call("svcd", "flow_def_put", arguments)
+            .map_err(|error| format!("写入 flow {id} 失败：{error}"))
+    }
+
+    fn delete_flow(&self, id: &str) -> Result<Value, String> {
+        self.peer
+            .call("svcd", "flow_def_delete", json!({ "id": id }))
+            .map_err(|error| format!("删除 flow {id} 失败：{error}"))
+    }
+}
+
 fn main() -> Exit {
     if std::env::args().skip(1).any(|arg| arg == "--check-config") {
         let code = refine_config::check_config();
@@ -2909,10 +2980,22 @@ fn main() -> Exit {
     }
     let peer = context.peer();
     let temp_dir = context.temp_dir().map(PathBuf::from);
+    let workbench = workbench::Workbench::new(&paths, &context);
+    // 启动时幂等同步随包 flow（目录不存在为空操作；失败记日志不阻止启动）。
+    if let Some(dir) = context
+        .plugin_dir()
+        .map(|plugin_dir| plugin_dir.join("package").join("flows"))
+    {
+        let host = PeerFlowHost { peer: &peer };
+        if let Err(error) = workbench::sync_directory(&host, &dir) {
+            log_error!("workbench flow sync: {error}");
+        }
+    }
     svcd_plugin::serve(
         context,
         Webui {
             engine,
+            workbench,
             paths,
             preview,
             export_engine,
@@ -4376,6 +4459,7 @@ mod tests {
         let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
         let mut webui = Webui {
             engine,
+            workbench: workbench::Workbench::for_tests(&paths),
             paths: paths.clone(),
             preview: None,
             export_engine: None,
@@ -4471,6 +4555,7 @@ mod tests {
         let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
         let mut webui = Webui {
             engine,
+            workbench: workbench::Workbench::for_tests(&paths),
             paths: paths.clone(),
             preview: None,
             export_engine: None,
@@ -4725,6 +4810,7 @@ mod tests {
         let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
         let mut webui = Webui {
             engine,
+            workbench: workbench::Workbench::for_tests(&paths),
             paths: paths.clone(),
             preview: None,
             export_engine: None,
@@ -4891,6 +4977,7 @@ mod tests {
         let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
         let mut webui = Webui {
             engine,
+            workbench: workbench::Workbench::for_tests(&paths),
             paths: paths.clone(),
             preview: None,
             export_engine: None,
@@ -5022,6 +5109,7 @@ mod tests {
         let (exports_dir, export_cache_dir) = export_dirs(&context, &paths);
         let mut webui = Webui {
             engine,
+            workbench: workbench::Workbench::for_tests(&paths),
             paths: paths.clone(),
             preview: None,
             export_engine: None,

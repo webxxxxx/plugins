@@ -1613,12 +1613,29 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "workspace": { "type": "string", "minLength": 1 },
-          "platform": { "type": "string" },
-          "mode": { "type": "string", "enum": ["thin", "fat"], "default": "thin" },
-          "target": { "type": "object" }
+          "workspace": {
+            "type": "string",
+            "minLength": 1
+          },
+          "platform": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "thin",
+              "fat"
+            ],
+            "default": "thin"
+          },
+          "target": {
+            "type": "object"
+          }
         },
-        "required": ["workspace", "target"],
+        "required": [
+          "workspace",
+          "target"
+        ],
         "additionalProperties": true
       }
     },
@@ -1724,6 +1741,566 @@
           "runtimeBase"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_project_create",
+      "effect": "write",
+      "desc": "创建/登记工作台项目：simple（现有 WebXUI 用法）或 complex（完整流水线）；complex 会在工作区初始化 .workbench/.scratch 与初始修订",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "simple",
+              "complex"
+            ]
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspace"
+        ]
+      }
+    },
+    {
+      "name": "wb_project_list",
+      "effect": "read",
+      "desc": "列出已登记工作台项目",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_project_get",
+      "effect": "read",
+      "desc": "读取一个工作台项目",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_project_upgrade",
+      "effect": "write",
+      "desc": "把 simple 项目升级为 complex（不降级）；保留已有工作区文件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_revision_get",
+      "effect": "read",
+      "desc": "读取项目当前修订（revision/seq/hash/git）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_revision_check",
+      "effect": "read",
+      "desc": "检查给定 revision 是否过期（stale）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "revision"
+        ]
+      }
+    },
+    {
+      "name": "wb_artifact_put",
+      "effect": "write",
+      "desc": "写入工作区工件（requirement/spec/prototype/dev/...），生成一次变更集与修订",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "content": {},
+          "base_revision": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "kind",
+          "content"
+        ]
+      }
+    },
+    {
+      "name": "wb_artifact_get",
+      "effect": "read",
+      "desc": "读取一个工作区工件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "kind"
+        ]
+      }
+    },
+    {
+      "name": "wb_artifact_list",
+      "effect": "read",
+      "desc": "列出项目已有工件类型",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_decisions_open",
+      "effect": "write",
+      "desc": "打开 Decision 待办（带 run_id+wait_id 时按二者幂等 upsert；原子写工作区文件并记修订）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array"
+          },
+          "allow_free_text": {
+            "type": "boolean"
+          },
+          "ai_recommendation": {},
+          "resolver": {
+            "type": "object"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "wait_id": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "gate": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "base_revision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "question"
+        ]
+      }
+    },
+    {
+      "name": "wb_decisions_list",
+      "effect": "read",
+      "desc": "列出 Decision 待办（可按 status 过滤）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_decisions_get",
+      "effect": "read",
+      "desc": "读取一个 Decision",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "wb_decisions_resolve",
+      "effect": "write",
+      "desc": "解决 pending Decision（选项或允许时的自由文本）；写审计与修订",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "answer": {},
+          "source": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": "string"
+          },
+          "base_revision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "id",
+          "answer"
+        ]
+      }
+    },
+    {
+      "name": "wb_decisions_reopen",
+      "effect": "write",
+      "desc": "重开 Decision 为新 revision 并回到 pending，保留历史",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "base_revision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "wb_decisions_cancel",
+      "effect": "write",
+      "desc": "取消一个 pending Decision",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "base_revision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "wb_tickets_set",
+      "effect": "write",
+      "desc": "替换项目票据集（含阻塞边，校验无环）并生成修订",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "tickets": {
+            "type": "array"
+          },
+          "base_revision": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "tickets"
+        ]
+      }
+    },
+    {
+      "name": "wb_tickets_list",
+      "effect": "read",
+      "desc": "列出票据并推导 ready/阻塞状态",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_ticket_update",
+      "effect": "write",
+      "desc": "更新单张票据（title/status/description/blocked_by）；doing/done 需阻塞项已完成",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "description": {},
+          "blocked_by": {
+            "type": "array"
+          },
+          "base_revision": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "wb_progress_get",
+      "effect": "read",
+      "desc": "从工件/Decision/票据/发布元数据推导阶段、门与进度",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_flows_register",
+      "effect": "write",
+      "desc": "幂等注册/升级 workbench 自有 flow（带 revision CAS；内容一致不重写）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "definitions": {
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "definitions"
+        ]
+      }
+    },
+    {
+      "name": "wb_flows_cleanup",
+      "effect": "write",
+      "desc": "删除本工作台拥有的 flow 及其 run",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ids"
+        ]
+      }
+    },
+    {
+      "name": "wb_reindex",
+      "effect": "write",
+      "desc": "后台任务重建项目索引（返回 accepted+task_id；同项目幂等）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_tasks_list",
+      "effect": "read",
+      "desc": "列出工作台后台任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_tasks_get",
+      "effect": "read",
+      "desc": "读取一个后台任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "wb_tasks_cancel",
+      "effect": "write",
+      "desc": "取消一个后台任务（协作式）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
       }
     }
   ]

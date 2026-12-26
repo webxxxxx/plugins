@@ -1,0 +1,142 @@
+//! workbench 自有 flow 的注册/升级/清理机制（票 07；flow 定义本体由票 11 提供）。
+//!
+//! 宿主侧权限与归属（S1 ADR-0075）保证插件只能写/删自己拥有的 flow；这里做
+//! 幂等同步：目标定义与现有一致就不重复写；不一致时带既有 revision 做 CAS
+//! 更新；删除走 `flow_def_delete`（宿主会先取消并清理 run）。
+
+use std::fs;
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+pub trait FlowHost {
+    /// 读一份 flow 定义：不存在返回 `None`；存在返回 `{definition, revision}`。
+    fn flow_def(&self, id: &str) -> Result<Option<Value>, String>;
+    /// 校验后原子写入（`revision` 为乐观并发令牌）。
+    fn put_flow(&self, id: &str, definition: &Value, revision: Option<&str>) -> Result<Value, String>;
+    /// 删除自有 flow 及其 run。
+    fn delete_flow(&self, id: &str) -> Result<Value, String>;
+}
+
+fn id_of(entry: &Value) -> Result<String, String> {
+    entry
+        .get("id")
+        .and_then(Value::as_str)
+        .or_else(|| entry.get("definition").and_then(|doc| doc.get("id")).and_then(Value::as_str))
+        .filter(|id| !id.trim().is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "flow 定义缺少 id".to_string())
+}
+
+fn revision_of(existing: &Value) -> Option<String> {
+    existing
+        .get("revision")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn same_definition(existing: &Value, desired: &Value) -> bool {
+    existing.get("definition") == Some(desired)
+}
+
+/// 同步一份 flow：已存在且内容一致视为幂等成功；否则带 revision CAS 更新。
+pub fn sync_one(host: &dyn FlowHost, entry: &Value) -> Result<Value, String> {
+    let id = id_of(entry)?;
+    let definition = entry
+        .get("definition")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| format!("flow {id} 缺少 definition 对象"))?;
+    let explicit_revision = entry.get("revision").and_then(Value::as_str);
+    let existing = if explicit_revision.is_some() {
+        None
+    } else {
+        host.flow_def(&id)?
+    };
+    if explicit_revision.is_none() {
+        if let Some(existing) = existing.as_ref() {
+            if same_definition(existing, definition) {
+                return Ok(json!({
+                    "id": id,
+                    "action": "unchanged",
+                    "revision": revision_of(existing),
+                }));
+            }
+        }
+    }
+    let owned = existing.as_ref().and_then(revision_of);
+    let revision = explicit_revision.or(owned.as_deref());
+    let stored = host.put_flow(&id, definition, revision.as_deref())?;
+    Ok(json!({
+        "id": id,
+        "action": "upserted",
+        "revision": stored.get("revision").cloned().unwrap_or(Value::Null),
+    }))
+}
+
+/// `wb_flows_register {definitions:[{id?, definition, revision?}]}`：逐份幂等同步。
+pub fn register(host: &dyn FlowHost, arguments: &Value) -> Result<Value, String> {
+    let definitions = arguments
+        .get("definitions")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "wb_flows_register 需要 definitions 数组".to_string())?;
+    let mut results = Vec::new();
+    for entry in definitions {
+        results.push(sync_one(host, entry)?);
+    }
+    Ok(json!({
+        "flows": results,
+        "total": results.len(),
+    }))
+}
+
+/// `wb_flows_cleanup {ids:[...]}`：删除本工作台注册/拥有的 flow 及其 run。
+pub fn cleanup(host: &dyn FlowHost, arguments: &Value) -> Result<Value, String> {
+    let ids = arguments
+        .get("ids")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "wb_flows_cleanup 需要 ids 数组".to_string())?;
+    if ids.is_empty() {
+        return Ok(json!({ "deleted": [], "total": 0 }));
+    }
+    let mut deleted = Vec::new();
+    for id in ids {
+        let id = id
+            .as_str()
+            .filter(|id| !id.trim().is_empty())
+            .ok_or_else(|| "ids 必须是非空字符串数组".to_string())?;
+        let outcome = host.delete_flow(id)?;
+        deleted.push(json!({ "id": id, "result": outcome }));
+    }
+    Ok(json!({ "deleted": deleted, "total": deleted.len() }))
+}
+
+/// 启动时把插件包 `package/flows/*.json` 同步进宿主（幂等；目录不存在/为空时为空操作）。
+pub fn sync_directory(host: &dyn FlowHost, dir: &Path) -> Result<Value, String> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(json!({ "flows": [], "total": 0, "skipped": "no packaged flows" }));
+        }
+        Err(error) => return Err(format!("读取 {} 失败：{error}", dir.display())),
+    };
+    let mut paths: Vec<_> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .collect();
+    paths.sort();
+    let mut definitions = Vec::new();
+    for path in paths {
+        let bytes = fs::read(&path)
+            .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+        let definition: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("{} 不是有效 JSON：{error}", path.display()))?;
+        let id = definition
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| path.file_stem().and_then(|stem| stem.to_str()).map(str::to_string))
+            .ok_or_else(|| format!("{} 缺少 id", path.display()))?;
+        definitions.push(json!({ "id": id, "definition": definition }));
+    }
+    register(host, &json!({ "definitions": definitions }))
+}

@@ -1,0 +1,660 @@
+//! 工作台领域存储（票 07）：项目登记、工作区文件/修订、工件、票据与进度推导。
+//!
+//! 事实源是工作区文件：复杂项目的需求/规格/票据/Decision 都落在
+//! `<workspace>/.scratch/<slug>/` 与 `<workspace>/.workbench/` 下；插件 data 里的
+//! `workbench/projects.json` 只是项目索引（可按工作区重建）。
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Map, Value};
+
+use crate::components::Paths;
+
+pub const PROJECT_KINDS: [&str; 2] = ["simple", "complex"];
+
+#[derive(Clone, Debug)]
+pub struct Project {
+    pub id: String,
+    pub workspace: PathBuf,
+    pub title: String,
+    pub kind: String,
+    pub slug: String,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+}
+
+impl Project {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "workspace": self.workspace.to_string_lossy(),
+            "title": self.title,
+            "kind": self.kind,
+            "slug": self.slug,
+            "created_at_ms": self.created_at_ms,
+            "updated_at_ms": self.updated_at_ms,
+        })
+    }
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+pub fn now_secs() -> u64 {
+    now_ms() / 1000
+}
+
+/// Windows 的 `canonicalize` 会加 `\\?\` 前缀；项目登记与展示用普通路径，
+/// 比较时两边都走同一规范化。
+fn normalize_path(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(stripped) => PathBuf::from(stripped),
+        None => path,
+    }
+}
+
+fn data_root(paths: &Paths) -> PathBuf {
+    paths.data.join("workbench")
+}
+
+fn registry_path(paths: &Paths) -> PathBuf {
+    data_root(paths).join("projects.json")
+}
+
+fn load_registry(paths: &Paths) -> Result<Map<String, Value>, String> {
+    let path = registry_path(paths);
+    match fs::read(&path) {
+        Ok(bytes) => {
+            let value: Value = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("{} 不是有效 JSON：{error}", path.display()))?;
+            value
+                .get("projects")
+                .and_then(Value::as_object)
+                .cloned()
+                .ok_or_else(|| format!("{} 缺少 projects 对象", path.display()))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
+        Err(error) => Err(format!("读取 {} 失败：{error}", path.display())),
+    }
+}
+
+fn save_registry(paths: &Paths, projects: &Map<String, Value>) -> Result<(), String> {
+    let path = registry_path(paths);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
+    }
+    let bytes = serde_json::to_vec_pretty(&json!({
+        "version": 1,
+        "projects": projects,
+    }))
+    .map_err(|error| error.to_string())?;
+    atomic_write(&path, &bytes)
+}
+
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
+    }
+    let temp = path.with_extension(format!(
+        "tmp-{}",
+        data_root_temp_suffix()
+    ));
+    {
+        let mut file = fs::File::create(&temp)
+            .map_err(|error| format!("写入 {} 失败：{error}", temp.display()))?;
+        file.write_all(bytes)
+            .map_err(|error| format!("写入 {} 失败：{error}", temp.display()))?;
+        file.sync_all().ok();
+    }
+    fs::rename(&temp, path).map_err(|error| format!("替换 {} 失败：{error}", path.display()))
+}
+
+fn data_root_temp_suffix() -> String {
+    format!(
+        "{}-{}",
+        std::process::id(),
+        now_ms()
+    )
+}
+
+fn parse_project(id: &str, value: &Value) -> Result<Project, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("项目 {id} 的记录不是对象"))?;
+    let workspace = object
+        .get("workspace")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("项目 {id} 缺少 workspace"))?;
+    Ok(Project {
+        id: id.to_string(),
+        workspace: PathBuf::from(workspace),
+        title: object
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        kind: object
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("simple")
+            .to_string(),
+        slug: object
+            .get("slug")
+            .and_then(Value::as_str)
+            .unwrap_or("work")
+            .to_string(),
+        created_at_ms: object
+            .get("created_at_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        updated_at_ms: object
+            .get("updated_at_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    })
+}
+
+pub fn load_projects(paths: &Paths) -> Result<BTreeMap<String, Project>, String> {
+    let registry = load_registry(paths)?;
+    let mut projects = BTreeMap::new();
+    for (id, value) in registry {
+        projects.insert(id.clone(), parse_project(&id, &value)?);
+    }
+    Ok(projects)
+}
+
+pub fn list_projects(paths: &Paths) -> Result<Value, String> {
+    let projects = load_projects(paths)?;
+    let rows: Vec<Value> = projects.values().map(Project::to_json).collect();
+    Ok(json!({ "projects": rows, "total": rows.len() }))
+}
+
+pub fn project(paths: &Paths, id: &str) -> Result<Project, String> {
+    let projects = load_projects(paths)?;
+    projects
+        .get(id)
+        .cloned()
+        .ok_or_else(|| format!("项目不存在：{id}"))
+}
+
+pub fn require_complex(project: &Project) -> Result<(), String> {
+    if project.kind == "complex" {
+        Ok(())
+    } else {
+        Err(format!(
+            "项目 {} 是 simple 项目；升级为 complex 后才能使用该能力",
+            project.id
+        ))
+    }
+}
+
+pub(super) fn require_string<'a>(object: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| format!("缺少非空字符串参数 {key}"))
+}
+
+fn slugify(title: &str, fallback: &str) -> String {
+    let mut slug = String::new();
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+        } else if !slug.ends_with('-') && !slug.is_empty() {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        fallback.to_string()
+    } else {
+        slug.chars().take(48).collect()
+    }
+}
+
+fn validate_project_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > 80
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return Err("project_id 只能包含字母、数字、- 与 _，长度 1..=80".to_string());
+    }
+    Ok(())
+}
+
+fn fnv1a(seed: u64, bytes: &[u8]) -> u64 {
+    let mut hash = seed;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+pub(super) fn stable_hash(text: &str) -> String {
+    format!("{:016x}", fnv1a(0xcbf29ce484222325, text.as_bytes()))
+}
+
+fn workspace_skeleton(project_id: &str, title: &str, slug: &str) -> Value {
+    json!({
+        "format": crate::files::FILE_FORMAT,
+        "id": project_id,
+        "name": title,
+        "revision": 1,
+        "updatedAt": now_secs(),
+        "pages": [],
+        "app": { "id": slug, "title": title }
+    })
+}
+
+fn write_webxui_skeleton(root: &Path, project_id: &str, title: &str, slug: &str) -> Result<(), String> {
+    let path = root.join("webxui").join("current.json");
+    if path.exists() {
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec_pretty(&workspace_skeleton(project_id, title, slug))
+        .map_err(|error| error.to_string())?;
+    atomic_write(&path, &bytes)
+}
+
+fn ensure_git(root: &Path) -> bool {
+    if root.join(".git").is_dir() {
+        return true;
+    }
+    let init = Command::new("git")
+        .arg("init")
+        .arg("-q")
+        .current_dir(root)
+        .status();
+    if !init.is_ok_and(|status| status.success()) {
+        return false;
+    }
+    let _ = Command::new("git")
+        .args(["config", "user.name", "svcd-workbench"])
+        .current_dir(root)
+        .status();
+    let _ = Command::new("git")
+        .args(["config", "user.email", "workbench@localhost"])
+        .current_dir(root)
+        .status();
+    true
+}
+
+fn git_commit(root: &Path, message: &str) -> Option<String> {
+    if !ensure_git(root) {
+        return None;
+    }
+    let add = Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(root)
+        .status();
+    if !add.is_ok_and(|status| status.success()) {
+        return None;
+    }
+    let commit = Command::new("git")
+        .args(["commit", "-q", "--allow-empty", "-m", message])
+        .current_dir(root)
+        .status();
+    if !commit.is_ok_and(|status| status.success()) {
+        return None;
+    }
+    let head = Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    let sha = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    (!sha.is_empty()).then_some(sha)
+}
+
+fn collect_hash_files(root: &Path, dir: &Path, rows: &mut Vec<(String, Vec<u8>)>, budget: &mut usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(|entry| entry.ok().map(|e| e.path())).collect();
+    paths.sort();
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if matches!(name, ".git" | "target" | "node_modules")
+            || path == root.join(".workbench").join("revision.json")
+            || path == root.join(".workbench").join("index.json")
+        {
+            continue;
+        }
+        if path.is_dir() {
+            collect_hash_files(root, &path, rows, budget);
+            continue;
+        }
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        if bytes.len() > *budget {
+            continue;
+        }
+        *budget -= bytes.len();
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        rows.push((relative, bytes));
+    }
+}
+
+fn workspace_hash(root: &Path) -> String {
+    let mut rows = Vec::new();
+    let mut budget = 8 * 1024 * 1024_usize;
+    collect_hash_files(root, root, &mut rows, &mut budget);
+    rows.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut hash = 0xcbf29ce484222325_u64;
+    for (name, bytes) in rows {
+        hash = fnv1a(hash, name.as_bytes());
+        hash = fnv1a(hash, &[0]);
+        hash = fnv1a(hash, &bytes);
+        hash = fnv1a(hash, &[0]);
+    }
+    format!("{:016x}", hash)
+}
+
+pub fn revision_path(root: &Path) -> PathBuf {
+    root.join(".workbench").join("revision.json")
+}
+
+pub fn read_revision(root: &Path) -> Result<Value, String> {
+    let path = revision_path(root);
+    match fs::read(&path) {
+        Ok(bytes) => {
+            let value: Value = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("{} 不是有效 JSON：{error}", path.display()))?;
+            let revision = value
+                .get("revision")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{} 缺少 revision", path.display()))?
+                .to_string();
+            Ok(json!({
+                "revision": revision,
+                "seq": value.get("seq").and_then(Value::as_u64).unwrap_or(0),
+                "hash": value.get("hash").and_then(Value::as_str).unwrap_or(""),
+                "git": value.get("git").cloned().unwrap_or(Value::Null),
+                "message": value.get("message").and_then(Value::as_str).unwrap_or(""),
+                "updated_at_ms": value.get("updated_at_ms").and_then(Value::as_u64).unwrap_or(0),
+            }))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(json!({
+            "revision": "r0-initial",
+            "seq": 0,
+            "hash": "",
+            "git": null,
+            "message": "",
+            "updated_at_ms": 0,
+        })),
+        Err(error) => Err(format!("读取 {} 失败：{error}", path.display())),
+    }
+}
+
+pub fn current_revision(root: &Path) -> String {
+    read_revision(root)
+        .ok()
+        .and_then(|value| value.get("revision").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "r0-initial".to_string())
+}
+
+pub fn commit(root: &Path, message: &str) -> Result<Value, String> {
+    let previous = read_revision(root)?;
+    let seq = previous
+        .get("seq")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        + 1;
+    let hash = workspace_hash(root);
+    let revision = format!("r{seq}-{hash}");
+    let git = git_commit(root, message);
+    let record = json!({
+        "seq": seq,
+        "hash": hash,
+        "revision": revision,
+        "git": git,
+        "message": message,
+        "updated_at_ms": now_ms(),
+    });
+    let bytes = serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?;
+    atomic_write(&revision_path(root), &bytes)?;
+    Ok(record)
+}
+
+pub fn check_base(root: &Path, base: Option<&str>) -> Result<(), String> {
+    let Some(base) = base else {
+        return Ok(());
+    };
+    let current = current_revision(root);
+    if base != current {
+        return Err(format!(
+            "stale_revision: 期望基于 {base}，当前已是 {current}；请刷新后重试"
+        ));
+    }
+    Ok(())
+}
+
+pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let workspace_raw = require_string(object, "workspace")?;
+    let workspace = PathBuf::from(workspace_raw);
+    if !workspace.is_absolute() {
+        return Err("workspace 必须是绝对路径".to_string());
+    }
+    let title = object
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| {
+            workspace
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("project")
+        })
+        .to_string();
+    let kind = object
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("simple")
+        .to_string();
+    if !PROJECT_KINDS.contains(&kind.as_str()) {
+        return Err(format!("kind 必须是 simple 或 complex，收到 {kind}"));
+    }
+    let slug = object
+        .get("slug")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| slugify(&title, "work"));
+    let canonical = fs::canonicalize(&workspace)
+        .map(normalize_path)
+        .unwrap_or_else(|_| workspace.clone());
+    let projects = load_projects(paths)?;
+    let id = match object.get("project_id").and_then(Value::as_str) {
+        Some(id) => {
+            validate_project_id(id)?;
+            id.to_string()
+        }
+        None => {
+            format!("proj-{}", &stable_hash(&canonical.to_string_lossy())[..12])
+        }
+    };
+    if let Some(existing) = projects.get(&id) {
+        if existing.workspace == canonical {
+            return Ok(json!({ "project": existing.to_json(), "created": false }));
+        }
+        return Err(format!("project_id 已被另一个工作区占用：{id}"));
+    }
+    if let Some(existing) = projects.values().find(|project| project.workspace == canonical) {
+        return Err(format!(
+            "工作区已登记为项目 {}（{}）",
+            existing.id, existing.kind
+        ));
+    }
+    fs::create_dir_all(&workspace)
+        .map_err(|error| format!("创建 {} 失败：{error}", workspace.display()))?;
+    let workspace = fs::canonicalize(&workspace)
+        .map(normalize_path)
+        .unwrap_or(workspace);
+    write_webxui_skeleton(&workspace, &id, &title, &slug)?;
+    if kind == "complex" {
+        fs::create_dir_all(workspace.join(".workbench"))
+            .map_err(|error| format!("创建 .workbench 失败：{error}"))?;
+        fs::create_dir_all(workspace.join(".scratch").join(&slug).join("artifacts"))
+            .map_err(|error| format!("创建 .scratch 失败：{error}"))?;
+        fs::create_dir_all(workspace.join(".scratch").join(&slug).join("decisions"))
+            .map_err(|error| format!("创建 decks 失败：{error}"))?;
+        let meta = json!({
+            "version": 1,
+            "id": id,
+            "title": title,
+            "kind": kind,
+            "slug": slug,
+            "created_at_ms": now_ms(),
+        });
+        let bytes = serde_json::to_vec_pretty(&meta).map_err(|error| error.to_string())?;
+        atomic_write(&workspace.join(".workbench").join("project.json"), &bytes)?;
+        let _ = commit(&workspace, "chore: initialize complex workbench project");
+    }
+    let now = now_ms();
+    let project = Project {
+        id: id.clone(),
+        workspace,
+        title,
+        kind,
+        slug,
+        created_at_ms: now,
+        updated_at_ms: now,
+    };
+    let mut registry = load_registry(paths)?;
+    registry.insert(id, project.to_json());
+    save_registry(paths, &registry)?;
+    Ok(json!({
+        "project": project.to_json(),
+        "created": true,
+        "revision": if project.kind == "complex" { read_revision(&project.workspace)? } else { Value::Null },
+    }))
+}
+
+pub fn upgrade_project(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let mut projects = load_projects(paths)?;
+    let id = require_string(
+        arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?,
+        "project_id",
+    )?
+    .to_string();
+    let project = projects
+        .get_mut(&id)
+        .ok_or_else(|| format!("项目不存在：{id}"))?;
+    if project.kind == "complex" {
+        return Ok(json!({ "project": project.to_json(), "upgraded": false }));
+    }
+    let workspace = project.workspace.clone();
+    let slug = project.slug.clone();
+    fs::create_dir_all(workspace.join(".workbench"))
+        .map_err(|error| format!("创建 .workbench 失败：{error}"))?;
+    fs::create_dir_all(workspace.join(".scratch").join(&slug).join("artifacts"))
+        .map_err(|error| format!("创建 .scratch 失败：{error}"))?;
+    fs::create_dir_all(workspace.join(".scratch").join(&slug).join("decisions"))
+        .map_err(|error| format!("创建 decks 失败：{error}"))?;
+    let meta = json!({
+        "version": 1,
+        "id": id,
+        "title": project.title,
+        "kind": "complex",
+        "slug": slug,
+        "created_at_ms": project.created_at_ms,
+        "upgraded_at_ms": now_ms(),
+    });
+    let bytes = serde_json::to_vec_pretty(&meta).map_err(|error| error.to_string())?;
+    atomic_write(&workspace.join(".workbench").join("project.json"), &bytes)?;
+    let updated = Project {
+        kind: "complex".to_string(),
+        updated_at_ms: now_ms(),
+        ..project.clone()
+    };
+    let record = commit(&workspace, "chore: upgrade project to complex")?;
+    let mut registry = load_registry(paths)?;
+    registry.insert(id, updated.to_json());
+    save_registry(paths, &registry)?;
+    Ok(json!({
+        "project": updated.to_json(),
+        "upgraded": true,
+        "revision": record,
+    }))
+}
+
+pub(super) fn scratch_dir(project: &Project) -> PathBuf {
+    project.workspace.join(".scratch").join(&project.slug)
+}
+
+pub fn revision_get(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    if project.kind != "complex" {
+        return Ok(json!({
+            "project_id": project.id,
+            "kind": project.kind,
+            "revision": null,
+            "seq": 0,
+        }));
+    }
+    let mut revision = read_revision(&project.workspace)?;
+    revision["project_id"] = json!(project.id);
+    revision["kind"] = json!(project.kind);
+    Ok(revision)
+}
+
+pub fn revision_check(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let expected = require_string(object, "revision")?;
+    let current = current_revision(&project.workspace);
+    Ok(json!({
+        "project_id": project.id,
+        "stale": expected != current,
+        "current_revision": current,
+    }))
+}
+
+pub fn write_index(project: &Project) -> Result<Value, String> {
+    let index = json!({
+        "version": 1,
+        "generated_at_ms": now_ms(),
+        "project_id": project.id,
+        "revision": current_revision(&project.workspace),
+    });
+    let bytes = serde_json::to_vec_pretty(&index).map_err(|error| error.to_string())?;
+    atomic_write(
+        &project.workspace.join(".workbench").join("index.json"),
+        &bytes,
+    )?;
+    Ok(index)
+}

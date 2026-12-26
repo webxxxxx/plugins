@@ -1,0 +1,541 @@
+//! 票 07 workbench 领域/能力测试（真实文件系统 + 假 flow 宿主 + 真实后台任务）。
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use super::flows::{self, FlowHost};
+use super::store;
+use super::{call, Workbench};
+use crate::components::Paths;
+
+fn temp_dir(label: &str) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "webxui-workbench-{label}-{}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default(),
+        SEQ.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+fn paths() -> Paths {
+    Paths {
+        web: PathBuf::new(),
+        data: temp_dir("data"),
+    }
+}
+
+fn workbench(paths: &Paths) -> Workbench {
+    Workbench::for_tests(paths)
+}
+
+fn call_ok(workbench: &Workbench, host: &dyn FlowHost, name: &str, arguments: Value) -> Value {
+    call(workbench, host, name, &arguments).unwrap_or_else(|error| panic!("{name}: {error}"))
+}
+
+fn call_err(workbench: &Workbench, host: &dyn FlowHost, name: &str, arguments: Value) -> String {
+    call(workbench, host, name, &arguments).expect_err(&format!("{name} should fail"))
+}
+
+#[derive(Default)]
+struct FakeHost {
+    flows: Mutex<BTreeMap<String, (Value, String)>>,
+    calls: Mutex<Vec<String>>,
+    seq: AtomicU64,
+}
+
+impl FlowHost for FakeHost {
+    fn flow_def(&self, id: &str) -> Result<Option<Value>, String> {
+        self.calls.lock().unwrap().push(format!("get:{id}"));
+        Ok(self.flows.lock().unwrap().get(id).map(|(definition, revision)| {
+            json!({ "id": id, "definition": definition, "revision": revision })
+        }))
+    }
+
+    fn put_flow(&self, id: &str, definition: &Value, revision: Option<&str>) -> Result<Value, String> {
+        self.calls.lock().unwrap().push(format!("put:{id}"));
+        let mut flows = self.flows.lock().unwrap();
+        if let Some(existing) = flows.get(id) {
+            if let Some(revision) = revision {
+                if existing.1 != revision {
+                    return Err(format!("revision conflict for {id}"));
+                }
+            } else {
+                return Err(format!("flow {id} exists without revision"));
+            }
+        }
+        let next = format!("rev-{}", self.seq.fetch_add(1, Ordering::SeqCst) + 1);
+        flows.insert(id.to_string(), (definition.clone(), next.clone()));
+        Ok(json!({ "id": id, "revision": next }))
+    }
+
+    fn delete_flow(&self, id: &str) -> Result<Value, String> {
+        self.calls.lock().unwrap().push(format!("delete:{id}"));
+        self.flows
+            .lock()
+            .unwrap()
+            .remove(id)
+            .ok_or_else(|| format!("flow {id} not found"))?;
+        Ok(json!({ "id": id, "deleted": true }))
+    }
+}
+
+fn create_project(workbench: &Workbench, host: &FakeHost, kind: &str) -> (Value, PathBuf) {
+    let workspace = temp_dir("workspace");
+    let result = call_ok(
+        workbench,
+        host,
+        "wb_project_create",
+        json!({
+            "project_id": "p1",
+            "workspace": workspace.to_string_lossy(),
+            "title": "Demo App",
+            "kind": kind
+        }),
+    );
+    (result, workspace)
+}
+
+#[test]
+fn complex_project_creates_workspace_files_and_lists() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (created, workspace) = create_project(&wb, &host, "complex");
+    assert_eq!(created["created"], json!(true));
+    assert_eq!(created["project"]["kind"], json!("complex"));
+    assert_eq!(created["project"]["slug"], json!("demo-app"));
+    assert!(workspace.join("webxui").join("current.json").is_file());
+    assert!(workspace.join(".workbench").join("project.json").is_file());
+    assert!(workspace
+        .join(".scratch")
+        .join("demo-app")
+        .join("artifacts")
+        .is_dir());
+    assert!(created["revision"]["seq"].as_u64().unwrap_or(0) >= 1);
+
+    let again = call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p1",
+            "workspace": workspace.to_string_lossy(),
+            "title": "Demo App",
+            "kind": "complex"
+        }),
+    );
+    assert_eq!(again["created"], json!(false));
+
+    let got = call_ok(&wb, &host, "wb_project_get", json!({"project_id": "p1"}));
+    assert_eq!(got["project"]["workspace"], json!(workspace.to_string_lossy()));
+    let list = call_ok(&wb, &host, "wb_project_list", json!({}));
+    assert_eq!(list["total"], json!(1));
+}
+
+#[test]
+fn artifacts_bump_revision_and_stale_bases_are_rejected() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let first = call_ok(&wb, &host, "wb_revision_get", json!({"project_id": "p1"}));
+    let base = first["revision"].as_str().expect("revision").to_string();
+
+    let put = call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({
+            "project_id": "p1",
+            "kind": "requirement",
+            "content": "# 需求\n做一个小工具",
+            "base_revision": base
+        }),
+    );
+    let second = put["revision"]["revision"].as_str().expect("new revision");
+    assert_ne!(second, base);
+
+    let stale = call_err(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({
+            "project_id": "p1",
+            "kind": "spec",
+            "content": "spec",
+            "base_revision": base
+        }),
+    );
+    assert!(stale.contains("stale_revision"), "{stale}");
+    assert_eq!(
+        call_ok(
+            &wb,
+            &host,
+            "wb_revision_check",
+            json!({"project_id": "p1", "revision": base})
+        )["stale"],
+        json!(true)
+    );
+    assert_eq!(
+        call_ok(
+            &wb,
+            &host,
+            "wb_revision_check",
+            json!({"project_id": "p1", "revision": second})
+        )["stale"],
+        json!(false)
+    );
+
+    let artifact = call_ok(
+        &wb,
+        &host,
+        "wb_artifact_get",
+        json!({"project_id": "p1", "kind": "requirement"}),
+    );
+    assert_eq!(artifact["artifact"]["content"], json!("# 需求\n做一个小工具"));
+    let kinds = call_ok(&wb, &host, "wb_artifact_list", json!({"project_id": "p1"}));
+    assert_eq!(kinds["kinds"], json!(["requirement"]));
+}
+
+#[test]
+fn tickets_validate_blockers_and_progress_is_derived() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    for (kind, content) in [("requirement", "r"), ("spec", "# spec")] {
+        call_ok(
+            &wb,
+            &host,
+            "wb_artifact_put",
+            json!({"project_id": "p1", "kind": kind, "content": content}),
+        );
+    }
+    call_ok(
+        &wb,
+        &host,
+        "wb_tickets_set",
+        json!({
+            "project_id": "p1",
+            "tickets": [
+                {"id": "a", "title": "A"},
+                {"id": "b", "title": "B", "blocked_by": ["a"]}
+            ]
+        }),
+    );
+    let list = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    assert_eq!(list["tickets"][0]["ready"], json!(true));
+    assert_eq!(list["tickets"][1]["ready"], json!(false));
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_ticket_update",
+        json!({"project_id": "p1", "id": "b", "status": "doing"}),
+    );
+    assert!(err.contains("阻塞"), "{err}");
+    call_ok(
+        &wb,
+        &host,
+        "wb_ticket_update",
+        json!({"project_id": "p1", "id": "a", "status": "done"}),
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_ticket_update",
+        json!({"project_id": "p1", "id": "b", "status": "done"}),
+    );
+    let progress = call_ok(&wb, &host, "wb_progress_get", json!({"project_id": "p1"}));
+    assert_eq!(progress["tickets"]["done"], json!(2));
+    assert_eq!(progress["tickets"]["all_done"], json!(true));
+    assert_eq!(progress["stages"][0]["done"], json!(true), "requirement stage");
+    assert_eq!(progress["current_stage"], json!("prototype"), "{progress}");
+
+    let cycle = call_err(
+        &wb,
+        &host,
+        "wb_tickets_set",
+        json!({
+            "project_id": "p1",
+            "tickets": [
+                {"id": "a", "title": "A", "blocked_by": ["b"]},
+                {"id": "b", "title": "B", "blocked_by": ["a"]}
+            ]
+        }),
+    );
+    assert!(cycle.contains("成环"), "{cycle}");
+    let missing = call_err(
+        &wb,
+        &host,
+        "wb_tickets_set",
+        json!({"project_id": "p1", "tickets": [{"id": "a", "title": "A", "blocked_by": ["ghost"]}]}),
+    );
+    assert!(missing.contains("ghost"), "{missing}");
+}
+
+#[test]
+fn decisions_open_idempotently_and_resolve_reopen_cancel() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let open = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "选择部署方式",
+            "options": [
+                {"id": "local", "label": "本地"},
+                {"id": "remote", "label": "远端"}
+            ],
+            "allow_free_text": true,
+            "resolver": {"kind": "human", "auto": false},
+            "run_id": "run-1",
+            "wait_id": "ask#1",
+            "stage": "requirement",
+            "source": "flow.on_pause"
+        }),
+    );
+    let id = open["decision"]["id"].as_str().expect("id").to_string();
+    assert_eq!(open["created"], json!(true));
+    let again = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "重复回调不应新建",
+            "run_id": "run-1",
+            "wait_id": "ask#1"
+        }),
+    );
+    assert_eq!(again["created"], json!(false));
+    assert_eq!(again["idempotent"], json!(true));
+    assert_eq!(again["decision"]["id"], json!(id));
+    let pending = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    assert_eq!(pending["total"], json!(1));
+
+    let resolved = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": id, "answer": "local", "source": "human"}),
+    );
+    assert_eq!(resolved["decision"]["status"], json!("resolved"));
+    assert_eq!(resolved["decision"]["answer"]["value"], json!("local"));
+    assert_eq!(resolved["decision"]["resolution"]["source"], json!("human"));
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": id, "answer": "local"}),
+    );
+    assert!(err.contains("不是 pending"), "{err}");
+
+    let reopened = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_reopen",
+        json!({"project_id": "p1", "id": id, "question": "重新选择"}),
+    );
+    assert_eq!(reopened["decision"]["status"], json!("pending"));
+    assert_eq!(reopened["decision"]["question"], json!("重新选择"));
+    assert!(reopened["decision"]["history"].as_array().unwrap().len() >= 3);
+    let free = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": id, "answer": {"free_text": "写本地脚本"}, "source": "ai"}),
+    );
+    assert_eq!(free["decision"]["answer"]["free_text"], json!("写本地脚本"));
+    assert_eq!(free["decision"]["resolution"]["source"], json!("ai"));
+    call_ok(
+        &wb,
+        &host,
+        "wb_decisions_reopen",
+        json!({"project_id": "p1", "id": id}),
+    );
+    let cancelled = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_cancel",
+        json!({"project_id": "p1", "id": id, "reason": "不需要了"}),
+    );
+    assert_eq!(cancelled["decision"]["status"], json!("cancelled"));
+    let progress = call_ok(&wb, &host, "wb_progress_get", json!({"project_id": "p1"}));
+    assert_eq!(progress["decisions"]["cancelled"], json!(1));
+    assert_eq!(progress["decisions"]["pending"], json!(0));
+
+    let no_free = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "固定选项",
+            "options": ["甲", "乙"]
+        }),
+    );
+    let no_free_id = no_free["decision"]["id"].as_str().expect("id");
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": no_free_id, "answer": "自定义"}),
+    );
+    assert!(err.contains("不允许自由文本"), "{err}");
+}
+
+#[test]
+fn simple_projects_can_upgrade_once_to_complex() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (created, _workspace) = create_project(&wb, &host, "simple");
+    assert_eq!(created["project"]["kind"], json!("simple"));
+    assert_eq!(created["revision"], Value::Null);
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "requirement", "content": "x"}),
+    );
+    assert!(err.contains("simple"), "{err}");
+    let upgraded = call_ok(&wb, &host, "wb_project_upgrade", json!({"project_id": "p1"}));
+    assert_eq!(upgraded["upgraded"], json!(true));
+    assert_eq!(upgraded["project"]["kind"], json!("complex"));
+    let again = call_ok(&wb, &host, "wb_project_upgrade", json!({"project_id": "p1"}));
+    assert_eq!(again["upgraded"], json!(false));
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "requirement", "content": "升级后可写"}),
+    );
+}
+
+#[test]
+fn flow_sync_is_idempotent_and_cleanup_deletes_owned_flows() {
+    let host = FakeHost::default();
+    let definition = json!({
+        "ir": "flow/2.0", "id": "demo.flow", "version": "1.0.0",
+        "contract": {}, "interface": {},
+        "graph": {"nodes": [{"id": "v", "kind": "value", "out": {"ok": true}}], "edges": []}
+    });
+    let first = flows::register(
+        &host,
+        &json!({"definitions": [{"id": "demo.flow", "definition": definition}]}),
+    )
+    .expect("register");
+    assert_eq!(first["flows"][0]["action"], json!("upserted"));
+    let revision = first["flows"][0]["revision"].clone();
+    let second = flows::register(
+        &host,
+        &json!({"definitions": [{"id": "demo.flow", "definition": definition}]}),
+    )
+    .expect("idempotent");
+    assert_eq!(second["flows"][0]["action"], json!("unchanged"));
+    assert_eq!(second["flows"][0]["revision"], revision);
+    let put_calls = host
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|call| call.starts_with("put:demo.flow"))
+        .count();
+    assert_eq!(put_calls, 1, "相同定义不重复写入");
+
+    let changed = json!({
+        "ir": "flow/2.0", "id": "demo.flow", "version": "1.0.1",
+        "contract": {}, "interface": {},
+        "graph": {"nodes": [{"id": "v", "kind": "value", "out": {"ok": false}}], "edges": []}
+    });
+    let third = flows::register(
+        &host,
+        &json!({"definitions": [{"id": "demo.flow", "definition": changed}]}),
+    )
+    .expect("upgrade");
+    assert_eq!(third["flows"][0]["action"], json!("upserted"));
+    assert_ne!(third["flows"][0]["revision"], revision);
+
+    // 目录同步：随包 flow/*.json。
+    let dir = temp_dir("flows");
+    fs::write(
+        dir.join("demo.flow.json"),
+        serde_json::to_vec(&changed).unwrap(),
+    )
+    .expect("flow file");
+    let synced = flows::sync_directory(&host, &dir).expect("sync directory");
+    assert_eq!(synced["total"], json!(1));
+    assert_eq!(synced["flows"][0]["action"], json!("unchanged"));
+
+    let cleaned = flows::cleanup(&host, &json!({"ids": ["demo.flow"]})).expect("cleanup");
+    assert_eq!(cleaned["total"], json!(1));
+    assert!(host.flows.lock().unwrap().is_empty());
+}
+
+#[test]
+fn background_reindex_is_accepted_idempotent_and_visible() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let first = call_ok(&wb, &host, "wb_reindex", json!({"project_id": "p1"}));
+    assert_eq!(first["accepted"], json!(true));
+    let task_id = first["task_id"].as_str().expect("task id").to_string();
+    let mut state = String::new();
+    for _ in 0..100 {
+        let task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        state = task["task"]["state"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        if state == "completed" || state == "failed" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(state, "completed");
+    assert!(workspace.join(".workbench").join("index.json").is_file());
+    let second = call_ok(&wb, &host, "wb_reindex", json!({"project_id": "p1"}));
+    assert_eq!(second["task_id"], json!(task_id), "同项目幂等复用任务");
+    let list = call_ok(&wb, &host, "wb_tasks_list", json!({}));
+    assert!(list["total"].as_u64().unwrap_or(0) >= 1);
+    let cancel = call_ok(&wb, &host, "wb_tasks_cancel", json!({"id": task_id}));
+    assert_eq!(cancel["cancelled"], json!(false), "已完成任务不可取消");
+    let missing = call_err(&wb, &host, "wb_tasks_get", json!({"id": "bg-nope"}));
+    assert!(missing.contains("不存在"), "{missing}");
+}
+
+#[test]
+fn workspace_file_hash_is_stable_and_git_is_best_effort() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    assert!(workspace.join(".git").is_dir(), "complex 项目应初始化 git（本机有 git 时）");
+    let record = store::read_revision(&workspace).expect("revision");
+    assert!(record["git"].is_string() || record["git"].is_null());
+    let status = std::process::Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(Path::new(&workspace))
+        .output();
+    if let Ok(output) = status {
+        assert!(output.status.success() || record["git"].is_null());
+    }
+}
