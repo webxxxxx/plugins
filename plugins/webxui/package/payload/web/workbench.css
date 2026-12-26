@@ -205,3 +205,50 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 
 /* 放在组件规则之后：hidden 元素不会被上面的 display 规则盖住，无需强制覆盖。 */
 [hidden] { display: none; }
+
+/* ---------- 多需求 ---------- */
+.wb-req-item { padding: 0 !important; }
+.wb-req-item.selected { border-color: var(--wx-color-primary); background: var(--wx-color-surface-2); }
+.wb-req-select {
+  display: grid;
+  gap: var(--wx-space-2);
+  width: 100%;
+  padding: var(--wx-space-3) var(--wx-space-4);
+  border: 0;
+  background: transparent;
+  color: var(--wx-color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wb-req-item-head { display: flex; align-items: center; justify-content: space-between; gap: var(--wx-space-2); }
+.wb-req-item-body { color: var(--wx-color-muted); font-size: var(--wx-font-size-sm); }
+.wb-req-editor, .wb-req-detail, .wb-deck-detail {
+  margin-top: var(--wx-space-4);
+  padding: var(--wx-space-4);
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-3);
+}
+.wb-req-editor h4, .wb-req-detail h4, .wb-deck-detail h4 { margin: 0 0 var(--wx-space-2); }
+.wb-req-detail .wb-row, .wb-deck-detail .wb-row { margin: var(--wx-space-2) 0; }
+.wb-requirement-body {
+  margin: var(--wx-space-2) 0 var(--wx-space-4);
+  padding: var(--wx-space-3);
+  background: var(--wx-color-surface-2);
+  border-radius: var(--wx-radius-2);
+  white-space: pre-wrap;
+  font-family: inherit;
+}
+.wb-blockers { margin: var(--wx-space-3) 0; border: 1px solid var(--wx-color-border); border-radius: var(--wx-radius-2); padding: var(--wx-space-2) var(--wx-space-3); }
+.wb-blocker-list { display: grid; gap: var(--wx-space-1); margin-top: var(--wx-space-2); }
+.wb-deck-doc { margin: var(--wx-space-3) 0; }
+.wb-deck-doc-body {
+  max-height: 240px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--wx-space-3);
+  background: var(--wx-color-surface-2);
+  border-radius: var(--wx-radius-2);
+  white-space: pre-wrap;
+  font-family: inherit;
+}

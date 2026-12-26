@@ -1021,6 +1021,16 @@ fn requirement_implement_scopes_effort_and_completion_check_actions() {
     );
     assert_eq!(mode["effort"], json!(effort));
     assert_eq!(mode["requirement_id"], json!(req_id));
+    let deck = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_deck_detail",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    assert_eq!(deck["available"], json!(true));
+    assert_eq!(deck["effort"], json!(effort));
+    assert!(deck["map"].is_object());
+    assert!(deck["spec"].is_object());
 
     tracker
         .issue_create(json!({"effort": effort, "kind": "spec-ticket", "title": "修复"}))

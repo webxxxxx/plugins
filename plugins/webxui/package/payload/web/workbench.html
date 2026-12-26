@@ -83,25 +83,62 @@
           </section>
 
           <div class="wb-columns">
-            <section class="wb-panel" aria-labelledby="wb-artifact-title" data-wb-panel="requirement">
-              <h3 id="wb-artifact-title">需求工件</h3>
-              <label for="wb-requirement">需求内容</label>
-              <textarea id="wb-requirement" rows="8" placeholder="写下需求；保存会生成一次工作区修订，Ctrl+V 可粘贴截图"></textarea>
-              <ul class="wb-attachments" id="wb-requirement-attachments" hidden></ul>
+            <section class="wb-panel" aria-labelledby="wb-requirements-title" data-wb-panel="requirement">
               <div class="wb-row">
-                <div class="wb-head-actions">
-                  <input id="wb-requirement-files" type="file" multiple hidden />
-                  <button class="wb-btn" id="wb-add-requirement-files" type="button">添加图片/附件</button>
-                </div>
-                <span class="wb-meta" id="wb-requirement-files-hint">支持粘贴截图；最多 8 个，图片 ≤8MB，其他 ≤20MB</span>
+                <h3 id="wb-requirements-title">需求</h3>
+                <button class="wb-btn primary" id="wb-requirement-new" type="button">新增需求</button>
               </div>
-              <div class="wb-row">
-                <div class="wb-head-actions">
+              <p class="wb-meta" id="wb-requirements-meta"></p>
+              <ul class="wb-list" id="wb-requirements" aria-live="polite"></ul>
+              <p class="wb-empty" id="wb-requirements-empty">还没有需求记录。</p>
+
+              <div class="wb-req-editor" id="wb-requirement-editor" hidden>
+                <h4 id="wb-requirement-editor-title">新增需求</h4>
+                <label for="wb-requirement-title">标题（可选）</label>
+                <input id="wb-requirement-title" type="text" maxlength="120" />
+                <label for="wb-requirement-body">原始需求</label>
+                <textarea id="wb-requirement-body" rows="6" placeholder="写下原始需求"></textarea>
+                <fieldset class="wb-blockers">
+                  <legend>被这些需求阻塞（全部完成后才能实施）</legend>
+                  <div id="wb-requirement-blockers" class="wb-blocker-list"></div>
+                </fieldset>
+                <div class="wb-row">
                   <button class="wb-btn primary" id="wb-save-requirement" type="button">保存需求</button>
-                  <button class="wb-btn" id="wb-start-pipeline" type="button">启动流程</button>
+                  <button class="wb-btn" id="wb-cancel-requirement" type="button">取消</button>
+                  <span class="wb-meta" id="wb-requirement-form-meta"></span>
                 </div>
-                <span class="wb-meta" id="wb-requirement-meta"></span>
-                <span class="wb-meta" id="wb-pipeline-meta"></span>
+              </div>
+
+              <div class="wb-req-detail" id="wb-requirement-detail" hidden>
+                <div class="wb-row">
+                  <h4 id="wb-requirement-detail-title"></h4>
+                  <span class="wb-badge" id="wb-requirement-detail-status"></span>
+                </div>
+                <p class="wb-meta" id="wb-requirement-detail-blocked"></p>
+                <pre class="wb-requirement-body" id="wb-requirement-detail-body"></pre>
+                <div class="wb-row">
+                  <button class="wb-btn primary" id="wb-requirement-implement" type="button">实施</button>
+                  <button class="wb-btn" id="wb-requirement-edit" type="button">编辑</button>
+                  <button class="wb-btn danger" id="wb-requirement-delete" type="button">删除</button>
+                  <button class="wb-btn" id="wb-requirement-deck" type="button">打开 deck 地图详情</button>
+                  <span class="wb-meta" id="wb-requirement-detail-meta"></span>
+                </div>
+                <h4>相关 ticket</h4>
+                <ul class="wb-list" id="wb-requirement-detail-tickets" aria-live="polite"></ul>
+                <p class="wb-empty" id="wb-requirement-detail-tickets-empty">暂无相关 ticket。</p>
+              </div>
+
+              <div class="wb-deck-detail" id="wb-requirement-deck-detail" hidden>
+                <div class="wb-row">
+                  <h4>deck 地图详情</h4>
+                  <button class="wb-btn" id="wb-deck-detail-close" type="button">关闭</button>
+                </div>
+                <p class="wb-meta" id="wb-deck-detail-meta"></p>
+                <div id="wb-deck-detail-map"></div>
+                <div id="wb-deck-detail-spec"></div>
+                <h4>票据</h4>
+                <ul class="wb-list" id="wb-deck-detail-issues"></ul>
+                <p class="wb-empty" id="wb-deck-detail-issues-empty">暂无票据。</p>
               </div>
             </section>
 

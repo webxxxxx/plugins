@@ -892,6 +892,54 @@ pub fn implement(
     }))
 }
 
+/// 需求详情的 deck 地图详情：打开该需求 effort 的 map/spec/issues 只读视图。
+pub fn deck_detail(
+    workbench: &Workbench,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let id = require_string(object, "requirement_id")?;
+    let rows = load_rows(&project)?;
+    let row = find_row(&rows, id).ok_or_else(|| format!("需求不存在：{id}"))?;
+    let Some(effort) = row
+        .get("effort")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return Ok(json!({
+            "available": false,
+            "reason": "not_implemented",
+            "requirement_id": id,
+            "message": "尚未实施，暂无 deck 地图",
+        }));
+    };
+    let snapshot = tracker::snapshot(workbench, &project)?;
+    if effort_of(&snapshot, effort).is_none() {
+        return Ok(json!({
+            "available": false,
+            "reason": "no_effort",
+            "requirement_id": id,
+            "effort": effort,
+            "message": "deck tracker 里还没有该需求的 effort",
+        }));
+    }
+    Ok(json!({
+        "available": true,
+        "requirement_id": id,
+        "effort": effort,
+        "map": tracker::map_doc_for(&snapshot, effort),
+        "spec": tracker::spec_doc_for(&snapshot, effort),
+        "issues": tracker::ticket_rows_for_slug(&snapshot, effort),
+        "revision": current_revision(&project.workspace),
+        "tracker": "deck",
+    }))
+}
+
 /// 完成核对节点：spec 已关闭 → done；spec 未关闭但有未完成修复票 → 继续开发；
 /// 都没有 → 需人工（报错让 flow 停在核对节点）。
 pub fn completion_check(

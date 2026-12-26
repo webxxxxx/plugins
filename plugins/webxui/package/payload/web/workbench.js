@@ -7,18 +7,23 @@ import {
   decisionAnswer,
   decisionOpenArgs,
   errorMessage,
-  parseRequirementContent,
   projectCreateArgs,
-  requirementContentForSave,
-  validateRequirementFiles,
 } from "./workbench-model.mjs";
+import {
+  hideRequirementDeckDetail,
+  hideRequirementEditor,
+  renderRequirementDeckDetail,
+  renderRequirementDetail,
+  renderRequirementEditor,
+  renderRequirementList,
+  selectedBlockers,
+} from "./workbench-requirements.mjs";
 import { buildWorkbenchPath, matchWorkbenchPath } from "./workbench-routes.mjs";
 import { syncSystemTheme } from "./workbench-theme.mjs";
 import {
   renderDecisions,
   renderProgress,
   renderProjects,
-  renderRequirementAttachments,
   renderTickets,
 } from "./workbench-view.mjs";
 
@@ -40,9 +45,9 @@ const state = {
   decisions: [],
   decisionsJson: null,
   tickets: [],
-  requirement: null,
-  requirementAttachments: [],
-  requirementFiles: [],
+  requirements: [],
+  selectedRequirementId: null,
+  requirementEditingId: null,
 };
 
 async function call(name, args = {}) {
@@ -139,33 +144,21 @@ function renderProjectList() {
   renderProjects(state.projects, state.selected, { onSelectProject: selectProject });
 }
 
-function renderRequirementAttachmentList() {
-  renderRequirementAttachments(state.requirementAttachments, state.requirementFiles, {
-    onRemoveExisting(index) {
-      state.requirementAttachments.splice(index, 1);
-      renderRequirementAttachmentList();
-    },
-    onRemovePending(index) {
-      state.requirementFiles.splice(index, 1);
-      renderRequirementAttachmentList();
-    },
-  });
+function selectedRequirement() {
+  return state.requirements.find((row) => row.id === state.selectedRequirementId) || null;
 }
 
-function addRequirementFiles(files) {
-  const project = selectedProject();
-  if (!project || project.kind !== "complex") return;
-  const check = validateRequirementFiles(
-    state.requirementAttachments.length + state.requirementFiles.length,
-    files,
-  );
-  if (!check.ok) {
-    showError(check.error);
-    return;
-  }
-  state.requirementFiles.push(...files);
-  showError(null);
-  renderRequirementAttachmentList();
+function renderRequirementUi() {
+  renderRequirementList(state.requirements, state.selectedRequirementId, {
+    onSelect(id) {
+      state.selectedRequirementId = id;
+      state.requirementEditingId = null;
+      hideRequirementEditor();
+      hideRequirementDeckDetail();
+      renderRequirementUi();
+    },
+  });
+  renderRequirementDetail(selectedRequirement());
 }
 
 function captureDecisionDrafts() {
@@ -225,7 +218,6 @@ async function loadSelected() {
   const project = selectedProject();
   $("wb-no-project").hidden = Boolean(project);
   $("wb-project-view").hidden = !project;
-  $("wb-pipeline-meta").textContent = "";
   if (!project) {
     renderProjectList();
     return;
@@ -252,24 +244,22 @@ async function loadSelected() {
     $("wb-release-meta").textContent = "简单项目使用 WebXUI 编辑器里的发布入口";
     $("wb-releases").replaceChildren();
     $("wb-releases-empty").hidden = false;
-    $("wb-requirement").disabled = true;
-    $("wb-save-requirement").disabled = true;
-    $("wb-start-pipeline").disabled = true;
-    $("wb-add-requirement-files").disabled = true;
-    $("wb-requirement-files").disabled = true;
-    $("wb-requirement").value = "";
-    state.requirementAttachments = [];
-    state.requirementFiles = [];
-    renderRequirementAttachmentList();
-    $("wb-requirement-meta").textContent = "简单项目不进入需求/流水线；需要时先升级为复杂项目。";
+    state.requirements = [];
+    state.selectedRequirementId = null;
+    state.requirementEditingId = null;
+    $("wb-requirement-new").disabled = true;
+    hideRequirementEditor();
+    hideRequirementDeckDetail();
+    renderRequirementUi();
+    $("wb-requirements-meta").textContent = "简单项目不进入需求/流水线；需要时先升级为复杂项目。";
     renderProjectList();
     return;
   }
-  const [progress, decisions, tickets, requirement, prototype, releases] = await Promise.all([
+  const [progress, decisions, tickets, requirements, prototype, releases] = await Promise.all([
     call("wb_progress_get", { project_id: project.id }),
     call("wb_decisions_list", { project_id: project.id }),
     call("wb_tickets_list", { project_id: project.id }),
-    call("wb_artifact_get", { project_id: project.id, kind: "requirement" }).catch(() => null),
+    call("wb_requirements_list", { project_id: project.id }).catch(() => ({ requirements: [] })),
     call("wb_artifact_get", { project_id: project.id, kind: "prototype" }).catch(() => null),
     call("wb_releases_list", { project_id: project.id }).catch(() => null),
   ]);
@@ -280,23 +270,18 @@ async function loadSelected() {
   state.decisions = nextDecisions;
   state.decisionsJson = decisionsJson;
   state.tickets = tickets.tickets || [];
-  state.requirement = requirement;
+  state.requirements = requirements?.requirements || [];
+  if (state.selectedRequirementId && !state.requirements.some((row) => row.id === state.selectedRequirementId)) {
+    state.selectedRequirementId = null;
+  }
+  if (!state.selectedRequirementId && state.requirements.length > 0) {
+    state.selectedRequirementId = state.requirements[0].id;
+  }
+  $("wb-requirement-new").disabled = false;
   renderProgress(state.progress);
   if (decisionsChanged) renderDecisionList({ preserve: true });
   renderTickets(state.tickets);
-  $("wb-requirement").disabled = false;
-  $("wb-save-requirement").disabled = false;
-  $("wb-start-pipeline").disabled = false;
-  $("wb-add-requirement-files").disabled = false;
-  $("wb-requirement-files").disabled = false;
-  const parsedRequirement = parseRequirementContent(requirement?.artifact?.content);
-  state.requirementAttachments = parsedRequirement.attachments;
-  state.requirementFiles = [];
-  $("wb-requirement").value = parsedRequirement.text;
-  renderRequirementAttachmentList();
-  $("wb-requirement-meta").textContent = requirement
-    ? `已保存修订 ${requirement.revision}`
-    : "还没有需求工件";
+  renderRequirementUi();
   const prototypeContent = prototype?.artifact?.content;
   const prototypePages = Array.isArray(prototypeContent?.pages) ? prototypeContent.pages : [];
   $("wb-prototype-meta").textContent = prototype
@@ -391,60 +376,100 @@ $("wb-upgrade").addEventListener("click", () =>
     await refreshNow();
   }),
 );
-async function startPipeline() {
-  if (!state.selected) return;
-  const started = await call("wb_pipeline_start", { project_id: state.selected });
-  await loadSelected();
-  $("wb-pipeline-meta").textContent = started.started ? "流程已启动" : "流程已在进行中";
-}
-
+$("wb-requirement-new").addEventListener("click", () =>
+  run(async () => {
+    if (!state.selected) return;
+    state.requirementEditingId = null;
+    hideRequirementDeckDetail();
+    renderRequirementEditor({
+      editingId: null,
+      requirements: state.requirements,
+      title: "",
+      body: "",
+      blockers: [],
+    });
+  }),
+);
+$("wb-cancel-requirement").addEventListener("click", () => {
+  state.requirementEditingId = null;
+  hideRequirementEditor();
+});
 $("wb-save-requirement").addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
-    const attachments = [...state.requirementAttachments];
-    for (const file of [...state.requirementFiles]) {
-      const blob = await ui.uploadBlob(file);
-      const uploaded = await call("wb_artifact_attach", {
-        project_id: state.selected,
-        kind: "requirement",
-        name: file.name || "attachment",
-        mime: file.type || "application/octet-stream",
-        blob: ui.blobArg(blob.id),
-      });
-      if (!uploaded.attachment) throw new Error("附件上传没有返回附件元数据");
-      attachments.push(uploaded.attachment);
-    }
-    const content = requirementContentForSave($("wb-requirement").value, attachments);
-    await call("wb_artifact_put", {
+    const body = $("wb-requirement-body").value.trim();
+    if (!body) throw new Error("需求正文不能为空");
+    const args = {
       project_id: state.selected,
-      kind: "requirement",
-      content,
-      message: "chore: update requirement",
-    });
-    state.requirementFiles = [];
+      title: $("wb-requirement-title").value.trim(),
+      body,
+      blocked_by: selectedBlockers(),
+    };
+    const saved = state.requirementEditingId
+      ? await call("wb_requirements_update", {
+          ...args,
+          requirement_id: state.requirementEditingId,
+        })
+      : await call("wb_requirements_create", args);
+    state.requirementEditingId = null;
+    state.selectedRequirementId = saved.requirement?.id || state.selectedRequirementId;
+    hideRequirementEditor();
     await loadSelected();
-    await startPipeline();
   }),
 );
-$("wb-start-pipeline").addEventListener("click", () =>
+$("wb-requirement-edit").addEventListener("click", () =>
   run(async () => {
-    await startPipeline();
+    const requirement = selectedRequirement();
+    if (!requirement) return;
+    state.requirementEditingId = requirement.id;
+    hideRequirementDeckDetail();
+    renderRequirementEditor({
+      editingId: requirement.id,
+      requirements: state.requirements,
+      requirement,
+    });
   }),
 );
-$("wb-add-requirement-files").addEventListener("click", () =>
-  $("wb-requirement-files").click(),
+$("wb-requirement-delete").addEventListener("click", () =>
+  run(async () => {
+    const requirement = selectedRequirement();
+    if (!requirement) return;
+    if (!confirm(`删除需求“${requirement.title || requirement.id}”？关联 deck 历史不会级联删除。`)) return;
+    await call("wb_requirements_delete", {
+      project_id: state.selected,
+      requirement_id: requirement.id,
+    });
+    state.selectedRequirementId = null;
+    hideRequirementEditor();
+    hideRequirementDeckDetail();
+    await loadSelected();
+  }),
 );
-$("wb-requirement-files").addEventListener("change", (event) => {
-  const files = Array.from(event.target.files ?? []);
-  event.target.value = "";
-  addRequirementFiles(files);
-});
-$("wb-requirement").addEventListener("paste", (event) => {
-  const files = Array.from(event.clipboardData?.files ?? []);
-  if (files.length === 0) return;
-  event.preventDefault();
-  addRequirementFiles(files);
-});
+$("wb-requirement-implement").addEventListener("click", () =>
+  run(async () => {
+    const requirement = selectedRequirement();
+    if (!requirement) return;
+    const result = await call("wb_requirements_implement", {
+      project_id: state.selected,
+      requirement_id: requirement.id,
+    });
+    await loadSelected();
+    const meta = $("wb-requirement-detail-meta");
+    if (meta) meta.textContent = `已启动流程 · effort ${result.effort || ""}`;
+  }),
+);
+$("wb-requirement-deck").addEventListener("click", () =>
+  run(async () => {
+    const requirement = selectedRequirement();
+    if (!requirement) return;
+    const detail = await call("wb_requirements_deck_detail", {
+      project_id: state.selected,
+      requirement_id: requirement.id,
+    });
+    renderRequirementDeckDetail(detail);
+  }),
+);
+$("wb-deck-detail-close").addEventListener("click", hideRequirementDeckDetail);
 $("wb-decision-form").addEventListener("submit", (event) => {
   event.preventDefault();
   run(async () => {

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.110",
+  "version": "0.3.111",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -3272,6 +3272,27 @@
         "additionalProperties": false,
         "required": [
           "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_requirements_deck_detail",
+      "effect": "read",
+      "desc": "读取需求对应 deck effort 的 map/spec/issues 详情（需求详情的 deck 地图入口）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "requirement_id"
         ]
       }
     }
