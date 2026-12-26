@@ -156,6 +156,8 @@ const CAPABILITIES: &[&str] = &[
     "wb_dev_ticket_start",
     "wb_dev_ticket_complete",
     "wb_dev_ticket_fail",
+    "wb_releases_list",
+    "wb_release_rollback_plan",
 ];
 
 /// One `render` result must stay well under the host's 1 MiB frame cap.

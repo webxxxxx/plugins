@@ -13,6 +13,7 @@ mod dev;
 mod editor;
 mod flows;
 mod progress;
+mod release;
 mod store;
 mod tasks;
 
@@ -79,6 +80,8 @@ pub fn call(
         "wb_dev_ticket_start" => dev::ticket_start(workbench, arguments),
         "wb_dev_ticket_complete" => dev::ticket_complete(workbench, arguments),
         "wb_dev_ticket_fail" => dev::ticket_fail(workbench, arguments),
+        "wb_releases_list" => release::list(paths, arguments),
+        "wb_release_rollback_plan" => release::rollback_plan(paths, arguments),
         other => Err(format!("unknown workbench capability: {other}")),
     }
 }
@@ -125,6 +128,8 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_dev_ticket_start",
     "wb_dev_ticket_complete",
     "wb_dev_ticket_fail",
+    "wb_releases_list",
+    "wb_release_rollback_plan",
 ];
 
 #[cfg(test)]

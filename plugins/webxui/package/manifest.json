@@ -2691,6 +2691,43 @@
           "reason"
         ]
       }
+    },
+    {
+      "name": "wb_releases_list",
+      "effect": "read",
+      "desc": "读取工作区 releases/*.json 发布历史（latest/previous/全部版本）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_release_rollback_plan",
+      "effect": "write",
+      "desc": "生成回滚（重装旧版本）计划：目标版本发布元数据、组件 spk 存在性、宿主安装参数；不直接执行安装",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "to_version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

@@ -1227,3 +1227,68 @@ fn dev_stage_selects_ready_ticket_requires_tdd_verification_and_handles_failure(
     assert!(agent.calls().iter().any(|(cap, args)| cap == "session_new"
         && args["active"] == json!(false)));
 }
+
+#[test]
+fn releases_history_and_rollback_plan_use_workspace_metadata() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let releases = workspace.join("releases");
+    fs::create_dir_all(&releases).expect("releases");
+    let spk = workspace.join("app-0.1.0.spk");
+    fs::write(&spk, b"spk").expect("spk");
+    fs::write(
+        releases.join("0.1.0.json"),
+        serde_json::to_vec(&json!({
+            "appId": "demo-app",
+            "version": "0.1.0",
+            "sourceRevision": "abc123",
+            "publishedAtMs": 100,
+            "mode": "thin",
+            "platform": "x86_64-pc-windows-msvc",
+            "components": [{"id": "demo", "version": "0.1.0", "spk": spk.to_string_lossy()}]
+        }))
+        .unwrap(),
+    )
+    .expect("release 0.1.0");
+    fs::write(
+        releases.join("0.1.1.json"),
+        serde_json::to_vec(&json!({
+            "appId": "demo-app",
+            "version": "0.1.1",
+            "sourceRevision": "def456",
+            "publishedAtMs": 200,
+            "mode": "thin",
+            "platform": "x86_64-pc-windows-msvc",
+            "components": [{"id": "demo", "version": "0.1.1", "spk": spk.to_string_lossy()}]
+        }))
+        .unwrap(),
+    )
+    .expect("release 0.1.1");
+    let listed = call_ok(&wb, &host, "wb_releases_list", json!({"project_id": "p1"}));
+    assert_eq!(listed["total"], json!(2));
+    assert_eq!(listed["latest"]["version"], json!("0.1.1"));
+    assert_eq!(listed["previous"]["version"], json!("0.1.0"));
+    let plan = call_ok(&wb, &host, "wb_release_rollback_plan", json!({"project_id": "p1"}));
+    assert_eq!(plan["from_version"], json!("0.1.1"));
+    assert_eq!(plan["to_version"], json!("0.1.0"));
+    assert_eq!(plan["action"], json!("reinstall_previous"));
+    assert_eq!(plan["install"]["requires_host_install"], json!(true));
+    assert_eq!(plan["install"]["all_spk_exist"], json!(true));
+    assert_eq!(plan["install"]["arguments"]["path"], json!(spk.to_string_lossy()));
+    let explicit = call_ok(
+        &wb,
+        &host,
+        "wb_release_rollback_plan",
+        json!({"project_id": "p1", "to_version": "0.1.1"}),
+    );
+    assert_eq!(explicit["to_version"], json!("0.1.1"));
+    let missing = call_err(
+        &wb,
+        &host,
+        "wb_release_rollback_plan",
+        json!({"project_id": "p1", "to_version": "9.9.9"}),
+    );
+    assert!(missing.contains("9.9.9"), "{missing}");
+}
