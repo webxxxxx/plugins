@@ -296,3 +296,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 09（webxui 0.3.116）：首页简单/复杂项目标题操作统一为发布、导出、重命名、删除；新增 `wb_project_rename`、`wb_project_delete`（只删登记保留工作区）、`wb_project_export`（当前 webxui/current.json 导出 .wxui）；复杂项目发布操作打开工作台发布 tab 并自动弹发布框（iframe `publish=1`）；简单项目展开只显示“页面/数据表”分组，点击分组进入带 CRUD 的页面/数据表视图；workbench 44 测试通过；Edge headless 冒烟简单/复杂标题四按钮、简单分组与 CRUD 视图、复杂发布弹框通过。
 - 10（webxui 0.3.117）：项目登记增加 `headless` 无页面模式（创建/重命名弹窗可勾选）；新增 `wb_requirement_route` 在 G1 后按项目 headless 路由到 spec_open（跳过 proto/G2）或 proto_open；flow 增加 requirement_route 节点；headless 项目的原型页 CRUD/提交原型拒绝并显示“无页面应用（headless）· 跳过原型/G2”；发布准备允许空页面；workbench 45 测试通过；Edge headless 冒烟创建 headless 复杂项目、工作台原型 tab 无页面显示与按钮禁用通过。
 - 11（webxui 0.3.118）：新增 `workspace_publish::packaging_decision`：无 plugin 依赖且无 flow 依赖 → standard，否则 composite；`publish_workspace` 支持 `packaging=auto/standard/composite`，强制 standard 且有依赖时报错；`publish_app` 在 standard 时走 `export_project_source` 标准单插件工程并复制 AOT 到 payload/web，composite 走原 `publish_project` 复合应用；`export_project_source` 支持无页面/无 UI 标准插件（跳过站点导出、无 `ui` 字段、build.sh 允许无前端产物）；`wb_release_prepare` 返回 packaging/plugin_dependencies/flow_dependencies，发布弹框显示检测结果并可选择 auto/standard/composite；release 元数据记录 packaging 与依赖清单；workbench 45 测试与 Edge headless 发布弹框检测冒烟通过。
+
+## 31. 多需求工作台收口（票 07）
+
+- 实施票 01–11 全部关闭；webxui 最终版本 0.3.118（`059b19c`）。
+- 全量 `cargo test` 190 项通过；workbench 45 项；`workbench-ui-test` 11 项、`workbench-editor-test` 4 项通过。
+- 浏览器冒烟均为 Edge headless：需求 CRUD/阻塞/状态/清理、原型页 CRUD/待确认、开发 bug 新建/筛选/实施按钮、附件需求/bug 上传与图片预览、发布弹框平台/票据提示、首页简单/复杂标题四按钮与复杂发布弹框、headless 项目原型禁用均通过；测试数据已清理。
+- 已知限制：标准/复合 spk 的真实 store 构建、安装与运行未在本机执行（依赖检测、分支代码与发布准备已验证）；未跑真实模型的多需求并行全流程；bug 附件在 deck 面板自身尚未显示（WebXUI 内可查看）；可视化 WebXUI 编辑器绑定工作区草稿仍按 ADR-0016 后续项。

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-27；设计经 grill-with-docs 确认，尚未实现；部分取代 [ADR-0027](0027-workbench-deck-tracker-single-source.md) 中“effort 固定为项目 slug”的部分）。
+Accepted（2026-12-27；设计经 grill-with-docs 确认，已按票 01–11 实现，webxui 0.3.118；部分取代 [ADR-0027](0027-workbench-deck-tracker-single-source.md) 中“effort 固定为项目 slug”的部分）。
 
 ## Context
 
@@ -87,4 +87,13 @@ Accepted（2026-12-27；设计经 grill-with-docs 确认，尚未实现；部分
 
 ## Verification
 
-设计阶段已确认：前序 `wb_project_resources` 与 UI 融合、G2 后 spec-review 流程、proto.submit 已有实现与测试（webxui 0.3.109，182 测试通过）；本 ADR 的多需求模型尚未实现。
+- 需求记录/CRUD/blocked_by/状态与每需求 effort：workbench 测试覆盖 CRUD、循环拒绝、阻塞解除、删除守卫、deck spec 关闭完成。
+- 完成核对 flow：flow fixture 覆盖 `dev_check → complete_open → complete_check → gate3_rule/dev_run`，测试覆盖实施建 effort/启动 run、阻塞拒绝、complete done/continue_dev。
+- UI 冒烟（Edge headless）：需求 CRUD/状态/阻塞/清理、原型页面 CRUD/待确认状态、开发 bug 创建/筛选/实施按钮、发布弹框平台/未完成票提示/打包检测、首页简单/复杂标题四按钮与复杂发布弹框、headless 项目原型禁用，均通过；附件需求/ bug 上传和图片预览通过。
+- 票 11 的依赖检测与发布弹框检测通过（无 plugin/flow 依赖显示标准 spk，有 flow 依赖显示复合 spk）；真实 store 全链路标准/复合 spk 构建与安装在票 07 收口时仍未执行（见 Known limits）。
+- 最终全量测试与部署：见 workbench-runbook 30/31。
+
+## Known limits
+
+- 标准/复合 spk 的真实 store 构建、安装与运行验证尚未执行；当前验证覆盖依赖判定、分支代码与发布准备。需用真实 store/本地安装环境再验证两条打包路径。
+- bug 附件元数据在 workbench 的 `.workbench/issue-attachments.json` 按 deck effort+ticket 记；deck 面板自身尚未显示附件（WebXUI 系统内可查看）。
