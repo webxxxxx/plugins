@@ -1487,3 +1487,93 @@ fn diagnostics_reports_prerequisites_and_manual_checklist() {
     let no_project = call_ok(&wb, &host, "wb_diagnostics", json!({}));
     assert!(no_project["checks"].as_array().unwrap().iter().any(|row| row["id"] == json!("agent")));
 }
+
+#[test]
+fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_stage_check",
+        json!({"project_id": "p1", "stage": "requirement"}),
+    );
+    assert!(err.contains("requirement"), "{err}");
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "requirement", "content": "需求"}),
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "spec", "content": "规格"}),
+    );
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_stage_check",
+        json!({"project_id": "p1", "stage": "requirement"}),
+    );
+    assert!(err.contains("票据"), "{err}");
+    call_ok(
+        &wb,
+        &host,
+        "wb_tickets_set",
+        json!({"project_id": "p1", "tickets": [{"id": "T1", "title": "基础"}, {"id": "T2", "title": "界面"}]}),
+    );
+    let ok = call_ok(
+        &wb,
+        &host,
+        "wb_stage_check",
+        json!({"project_id": "p1", "stage": "requirement"}),
+    );
+    assert_eq!(ok["ok"], json!(true));
+    assert_eq!(ok["tickets"]["total"], json!(2));
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_stage_check",
+        json!({"project_id": "p1", "stage": "prototype"}),
+    );
+    assert!(err.contains("prototype"), "{err}");
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "prototype", "content": {"pages": [{"name": "home"}]}}),
+    );
+    let ok = call_ok(
+        &wb,
+        &host,
+        "wb_stage_check",
+        json!({"project_id": "p1", "stage": "prototype"}),
+    );
+    assert_eq!(ok["pages"], json!(1));
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_stage_check",
+        json!({"project_id": "p1", "stage": "development"}),
+    );
+    assert!(err.contains("T1"), "{err}");
+    for id in ["T1", "T2"] {
+        call_ok(
+            &wb,
+            &host,
+            "wb_ticket_update",
+            json!({"project_id": "p1", "id": id, "status": "done"}),
+        );
+    }
+    let ok = call_ok(
+        &wb,
+        &host,
+        "wb_stage_check",
+        json!({"project_id": "p1", "stage": "development"}),
+    );
+    assert_eq!(ok["tickets"]["done"], json!(2));
+}

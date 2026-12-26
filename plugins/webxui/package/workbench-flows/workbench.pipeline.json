@@ -26,6 +26,9 @@
     },
     "webxui.wb_agent_execution_watch@0": {
       "provider": "webxui"
+    },
+    "webxui.wb_stage_check@0": {
+      "provider": "webxui"
     }
   },
   "graph": {
@@ -105,6 +108,17 @@
           "signal": "requirement.done"
         },
         "timeout_secs": 7200
+      },
+      {
+        "id": "req_check",
+        "kind": "task",
+        "uses": "webxui.wb_stage_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "stage": "requirement"
+        }
       },
       {
         "id": "gate1",
@@ -225,6 +239,17 @@
           "signal": "prototype.generated"
         },
         "timeout_secs": 3600
+      },
+      {
+        "id": "proto_check",
+        "kind": "task",
+        "uses": "webxui.wb_stage_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "stage": "prototype"
+        }
       },
       {
         "id": "proto_edit_wait",
@@ -379,6 +404,17 @@
         "timeout_secs": 7200
       },
       {
+        "id": "dev_check",
+        "kind": "task",
+        "uses": "webxui.wb_stage_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "stage": "development"
+        }
+      },
+      {
         "id": "gate3_rule",
         "kind": "value",
         "out": {
@@ -447,6 +483,10 @@
       },
       {
         "from": "req_wait",
+        "to": "req_check"
+      },
+      {
+        "from": "req_check",
         "to": "gate1"
       },
       {
@@ -467,6 +507,10 @@
       },
       {
         "from": "proto_gen_wait",
+        "to": "proto_check"
+      },
+      {
+        "from": "proto_check",
         "to": "proto_edit_wait"
       },
       {
@@ -499,6 +543,10 @@
       },
       {
         "from": "dev_wait",
+        "to": "dev_check"
+      },
+      {
+        "from": "dev_check",
         "to": "gate3_rule"
       },
       {

@@ -81,6 +81,7 @@ pub fn call(
         "wb_dev_ticket_start" => dev::ticket_start(workbench, arguments),
         "wb_dev_ticket_complete" => dev::ticket_complete(workbench, arguments),
         "wb_dev_ticket_fail" => dev::ticket_fail(workbench, arguments),
+        "wb_stage_check" => dev::stage_check(workbench, arguments),
         "wb_releases_list" => release::list(paths, arguments),
         "wb_release_rollback_plan" => release::rollback_plan(paths, arguments),
         "wb_diagnostics" => diagnostics::diagnostics(workbench, host, arguments),

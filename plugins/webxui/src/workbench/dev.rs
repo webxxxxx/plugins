@@ -308,3 +308,90 @@ pub fn ticket_fail(workbench: &Workbench, arguments: &Value) -> Result<Value, St
         "revision": opened["revision"],
     }))
 }
+
+/// 阶段门禁检查：在进入人类门/编辑等待前校验工作区事实（工件/票据/原型 pages）。
+pub fn stage_check(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let stage = require_string(object, "stage")?.to_string();
+    match stage.as_str() {
+        "requirement" => {
+            for kind in ["requirement", "spec"] {
+                artifacts::artifact_get(
+                    paths,
+                    &json!({ "project_id": project.id, "kind": kind }),
+                )?;
+            }
+            let listed = artifacts::tickets_list(paths, &json!({ "project_id": project.id }))?;
+            let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+            if tickets.is_empty() {
+                return Err("需求阶段缺少票据：请先调用 webxui.wb_tickets_set 写入票据".to_string());
+            }
+            let open = tickets
+                .iter()
+                .filter(|ticket| {
+                    matches!(
+                        ticket.get("status").and_then(Value::as_str),
+                        Some("todo") | Some("doing") | Some("blocked")
+                    )
+                })
+                .count();
+            if open == 0 {
+                return Err("需求阶段票据全部已完成，但没有可开发的票据".to_string());
+            }
+            Ok(json!({
+                "ok": true,
+                "stage": "requirement",
+                "artifacts": ["requirement", "spec"],
+                "tickets": { "total": tickets.len(), "open": open },
+                "revision": listed["revision"],
+            }))
+        }
+        "prototype" => {
+            let fetched = artifacts::artifact_get(
+                paths,
+                &json!({ "project_id": project.id, "kind": "prototype" }),
+            )?;
+            let content = &fetched["artifact"]["content"];
+            let pages = content.get("pages").and_then(Value::as_array);
+            if pages.map(|rows| rows.is_empty()).unwrap_or(true) {
+                return Err("原型工件缺少 pages（需要 WebXUI 项目文件对象）".to_string());
+            }
+            Ok(json!({
+                "ok": true,
+                "stage": "prototype",
+                "pages": pages.map(|rows| rows.len()).unwrap_or(0),
+                "revision": fetched["revision"],
+            }))
+        }
+        "development" => {
+            let listed = artifacts::tickets_list(paths, &json!({ "project_id": project.id }))?;
+            let tickets = listed["tickets"].as_array().cloned().unwrap_or_default();
+            if tickets.is_empty() {
+                return Err("开发阶段没有票据".to_string());
+            }
+            let open: Vec<String> = tickets
+                .iter()
+                .filter(|ticket| ticket.get("status").and_then(Value::as_str) != Some("done"))
+                .filter_map(|ticket| ticket.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            if !open.is_empty() {
+                return Err(format!(
+                    "开发阶段仍有未完成票据：{}",
+                    open.join(", ")
+                ));
+            }
+            Ok(json!({
+                "ok": true,
+                "stage": "development",
+                "tickets": { "total": tickets.len(), "done": tickets.len() },
+                "revision": listed["revision"],
+            }))
+        }
+        other => Err(format!("stage 必须是 requirement/prototype/development，收到 {other}")),
+    }
+}

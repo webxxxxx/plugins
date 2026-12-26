@@ -92,3 +92,14 @@ Accepted（2026-12-26；真实宿主 complex 流水线需求阶段跑通，G1 De
   3.2M tokens、189 Decisions）。
 - agent 全量 166 测试通过；core 27 测试通过；agent 插件重新构建/替换部署（0.41.127）。
 - 当前上限是编译期常量，后续可提升为 agent config/manifest 可配（如 max_turn_steps）并按会话覆盖。
+
+## 追加：阶段门禁检查 wb_stage_check
+
+- 新能力 `wb_stage_check {project_id, stage}`：
+  - requirement：必须存在 requirement/spec 工件，票据非空且至少一张 todo/doing/blocked；
+  - prototype：必须存在 kind=prototype 且 content 含非空 pages 数组的工件；
+  - development：票据非空且全部 done。
+- 流水线 flow 在 `req_wait` 后插入 `req_check`、`proto_gen_wait` 后插入 `proto_check`、`dev_wait` 后插入
+  `dev_check`（固定绑定 `webxui.wb_stage_check@0`），防止模型漏写工件/票据或票据未完成就过门。
+- 测试 `stage_check_requires_artifacts_tickets_prototype_and_done_tickets`；workbench 21 项测试通过；
+  webxui 重新构建/替换部署，flow 已自动同步（22 个节点）。

@@ -2781,6 +2781,32 @@
         },
         "additionalProperties": true
       }
+    },
+    {
+      "name": "wb_stage_check",
+      "effect": "read",
+      "desc": "阶段门禁检查：requirement 需 requirement/spec 工件与至少一张未完成票据；prototype 需含 pages 的原型工件；development 需全部票据 done",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "requirement",
+              "prototype",
+              "development"
+            ]
+          }
+        },
+        "required": [
+          "project_id",
+          "stage"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }
