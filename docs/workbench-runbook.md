@@ -319,6 +319,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 创建需求和票据（实施票/缺陷）时支持直接选择图片/截图等附件：弹框内暂存文件列表（可移除），保存后自动调用 `wb_requirements_attach` / `wb_work_item_attach` 上传并关联；创建后详情仍可继续添加/查看附件。
 - 支持 Ctrl+V 粘贴截图：需求/票据创建弹框打开时粘贴图片进入待上传列表；需求/缺陷详情页打开时粘贴图片直接上传并刷新附件。粘贴的剪贴板图片无文件名时自动命名 `screenshot-<时间戳>.<ext>`。
 - 需求与票据（含 bug）详情附件：图片附件按网格直接显示缩略图（多图并排），点击缩略图打开放大预览；非图片附件仍显示文件名按钮。共用 `workbench-attachments.mjs`，缩略图通过 `wb_attachment_get` 返回的 blob 地址加载。
+- 详情页布局改造：详情内容居中为 920px 白色卡片，标题 22px，正文用浅灰块，附件与相关 ticket 用分隔线分组；静态资源 URL 带版本参数（当前 `?v=0.3.143`），避免浏览器继续使用旧版附件渲染。
 - 新建项目弹框按项目类型联动：简单项目隐藏“工作区绝对路径”，复杂项目隐藏“公共项目”勾选；切换项目类型即时生效。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。

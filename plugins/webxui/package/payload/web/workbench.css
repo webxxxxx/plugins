@@ -492,9 +492,20 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   background: var(--wx-color-danger);
 }
 
-/* 整页详情 */
-#wb-detail-page { max-width: 960px; }
-.wb-detail-bar { margin-bottom: var(--wx-space-4); }
+/* 整页详情：居中白卡，正文/附件/关联票据分组 */
+#wb-detail-page {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 4px 0 48px;
+}
+#wb-detail-body > div:not([hidden]) {
+  padding: clamp(20px, 3vw, 32px);
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-4, 12px);
+  background: var(--wx-color-surface);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+}
+.wb-detail-bar { margin-bottom: var(--wx-space-3); }
 .wb-back-btn {
   display: inline-flex;
   align-items: center;
@@ -507,20 +518,22 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   cursor: pointer;
 }
 .wb-back-btn:hover { color: var(--wx-color-text); }
-.wb-detail-title { margin: 0 0 var(--wx-space-2); font-size: var(--wx-font-size-xxl); line-height: 1.35; overflow-wrap: anywhere; }
+.wb-detail-title { margin: 0 0 var(--wx-space-2); font-size: 22px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
 .wb-detail-status-line { display: flex; align-items: center; gap: var(--wx-space-3); flex-wrap: wrap; margin-bottom: var(--wx-space-4); }
 .wb-detail-status-line .wb-meta { margin: 0; }
 .wb-requirement-body {
   margin: 0 0 var(--wx-space-4);
   padding: var(--wx-space-4);
-  background: var(--wx-color-surface);
+  background: var(--wx-color-surface-2);
   border-radius: var(--wx-radius-2);
   white-space: pre-wrap;
   font-family: inherit;
+  font-size: var(--wx-font-size-sm);
+  line-height: 1.7;
 }
-.wb-detail-section { margin-top: var(--wx-space-5); }
+.wb-detail-section { margin-top: var(--wx-space-5); padding-top: var(--wx-space-4); border-top: 1px solid var(--wx-color-border); }
 .wb-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--wx-space-3); margin-bottom: var(--wx-space-3); }
-.wb-section-head h3 { margin: 0; font-size: var(--wx-font-size-sm); font-weight: 600; }
+.wb-section-head h3 { margin: 0; font-size: var(--wx-font-size-sm); font-weight: 600; color: var(--wx-color-text); }
 .wb-section-actions { display: flex; align-items: center; gap: var(--wx-space-2); }
 .wb-section-actions .wb-meta { margin: 0; }
 .wb-detail-fields { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 10px 16px; margin: var(--wx-space-4) 0; }
