@@ -323,6 +323,8 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 图片预览改为纯图片 lightbox：深色半透明遮罩 + 居中图片 + 右上角圆形 ×，不显示文件名/下载栏；点击遮罩或 Esc 关闭。图片缩略图去掉名称文字，只显示缩略图（aria-label/title 保留可访问名称）；非图片附件仍显示文件名与下载入口。
 - flow 校验与错误同步修复：pipeline flow 去掉了导致宿主 validation 拒绝的 `complete_check -> dev_run` 回边（完成节点移除，`dev_check -> gate3_rule`），删除无用的 `wb_completion_check`/`wb_prompt_render` 额外入参，`spec_open` 增加 `join:any` 让 `start_stage=spec` 重试可进入规格阶段；所有随包 flow 变更必须在启动时或 `wb_requirements_implement` 前同步。
 - `wb_requirements_implement` 启动前强制同步随包 flow，同步失败直接返回错误且不创建空 agent 会话；已有 effort 或失败状态的需求允许重试：按当前 deck（spec 是否存在、是否有票据）选择 `requirement/spec/development/prototype` 起点。需求详情/列表显示最近失败 run 的错误（`flow_error`），状态为 `stopped_failed`，列表可点“重新启动流程”；`flow_active` 标记当前是否有活跃 run，避免把空闲的 spec_review/development 误判为进行中。
+- agent 审批 Decision 显示真实工具名与参数摘要：`tools_call` 从 `arguments.name` 解出目标方法，`arguments.arguments` 作为参数摘要；`decision.tool_name/tool_target/tool_arguments_summary` 落盘并在待办里渲染。旧审批决策在轮询/列表时补写上下文。
+- 直接去 agent 界面批准/拒绝后，WebXUI 通过 `session_audit` 的 ToolAudit 结果回写对应 pending Decision（批准/拒绝 + rationale“已在 agent 中…”）；`wb_agent_approval_check` 与 `wb_decisions_list` 都会做一次对账，解决 watcher 已停止时的历史残留。
 - 新建项目弹框按项目类型联动：简单项目隐藏“工作区绝对路径”，复杂项目隐藏“公共项目”勾选；切换项目类型即时生效。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。

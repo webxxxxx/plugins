@@ -691,6 +691,40 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-decision-resolved .wb-item-title { margin: 0; min-width: 0; }
 .wb-decision-resolved .wb-actions { margin-top: 0; flex: 0 0 auto; }
 .wb-decision .wb-item-title { margin-bottom: var(--wx-space-2); }
+.wb-decision-tool {
+  margin: var(--wx-space-2) 0 var(--wx-space-3);
+  padding: var(--wx-space-2) var(--wx-space-3);
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-2);
+  background: var(--wx-color-surface-2);
+}
+.wb-decision-tool-name {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+  flex-wrap: wrap;
+  font-size: var(--wx-font-size-xs);
+  color: var(--wx-color-muted);
+}
+.wb-decision-tool-name code {
+  color: var(--wx-color-text);
+  font-size: var(--wx-font-size-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.wb-decision-tool-args {
+  max-height: 180px;
+  margin: var(--wx-space-2) 0 0;
+  padding: var(--wx-space-2);
+  overflow: auto;
+  border-radius: 4px;
+  background: var(--wx-color-surface);
+  color: var(--wx-color-muted);
+  font-size: var(--wx-font-size-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .wb-todo-drawer .wb-options { border: 0; margin: var(--wx-space-2) 0 var(--wx-space-3); padding: 0; gap: 2px; }
 .wb-todo-drawer .wb-options legend { padding: 0; margin-bottom: 6px; font-size: var(--wx-font-size-xs); color: var(--wx-color-muted); }
 .wb-todo-drawer .wb-options label {

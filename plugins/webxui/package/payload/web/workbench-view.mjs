@@ -158,6 +158,25 @@ function renderDecisionItem(decision, handlers) {
     return item;
   }
   item.append(title);
+  if (decision.source === "agent.approval" && (decision.tool_target || decision.tool_name)) {
+    const tool = document.createElement("div");
+    tool.className = "wb-decision-tool";
+    const method = document.createElement("div");
+    method.className = "wb-decision-tool-name";
+    const label = document.createElement("span");
+    label.textContent = "调用工具";
+    const name = document.createElement("code");
+    name.textContent = decision.tool_target || decision.tool_name;
+    method.append(label, name);
+    tool.append(method);
+    if (decision.tool_arguments_summary) {
+      const args = document.createElement("pre");
+      args.className = "wb-decision-tool-args";
+      args.textContent = decision.tool_arguments_summary;
+      tool.append(args);
+    }
+    item.append(tool);
+  }
   if (decision.ai_recommendation?.answer) {
     const recommendation = document.createElement("p");
     recommendation.className = "wb-meta";

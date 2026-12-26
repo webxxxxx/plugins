@@ -5,7 +5,7 @@
 //! active=false`（先 `project_open` 登记工作区），审批/交互/状态都按
 //! `session_id` 寻址。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -505,6 +505,11 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let pending_ids: std::collections::BTreeSet<String> = approvals
+        .iter()
+        .filter_map(|approval| approval.get("tool_call_id").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect();
     let mut results = Vec::new();
     let mut changed = false;
     let stage = record.get("stage").cloned().unwrap_or(Value::Null);
@@ -521,14 +526,18 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
             .unwrap_or("")
             .to_string();
         let args = approval.get("arguments").cloned().unwrap_or(Value::Null);
+        let (tool_target, target_args) = approval_tool_context(&tool_name, &args);
+        let context = approval_context(&tool_name, &tool_target, &target_args);
         let (action, rule_id, reason) = classify_approval(&tool_name, &args, &project.workspace);
         let now = now_ms();
         let mut row = json!({
             "tool_call_id": tool_call_id,
             "tool_name": tool_name,
+            "tool_target": tool_target,
             "rule_id": rule_id,
             "reason": reason,
             "arguments_summary": short_text(&args, 240),
+            "tool_arguments_summary": short_text(&target_args, 800),
         });
         if action == "auto_approve" {
             if apply {
@@ -574,27 +583,44 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
         } else {
             let existing = find_approval_decision(paths, &project, &session_id, &tool_call_id)?;
             let (decision_id, existing_status) = match existing {
-                Some((id, status)) => (id, Some(status)),
+                Some((id, status)) => {
+                    if status == "pending" {
+                        let mut update = context.clone();
+                        update["project_id"] = json!(project.id);
+                        update["id"] = json!(id);
+                        if decisions::set_tool_context(paths, &update)
+                            .is_ok_and(|value| value.get("changed").and_then(Value::as_bool) == Some(true))
+                        {
+                            changed = true;
+                        }
+                    }
+                    (id, Some(status))
+                }
                 None if apply => {
-                    let opened = decisions::open(
-                        paths,
-                        &json!({
-                            "project_id": project.id,
-                            "question": format!("agent 请求执行 {tool_name}，是否批准？"),
-                            "options": [
-                                {"id": "approve", "label": "批准"},
-                                {"id": "deny", "label": "拒绝"}
-                            ],
-                            "allow_free_text": false,
-                            "resolver": {"kind": "human", "auto": false},
-                            "source": "agent.approval",
-                            "session_id": session_id,
-                            "tool_call_id": tool_call_id,
-                            "stage": stage.clone(),
-                            "ticket_id": ticket_id.clone(),
-                            "node": format!("approval:{tool_call_id}")
-                        }),
-                    )?;
+                    let mut open = json!({
+                        "project_id": project.id,
+                        "question": approval_question(&tool_name, &tool_target),
+                        "options": [
+                            {"id": "approve", "label": "批准"},
+                            {"id": "deny", "label": "拒绝"}
+                        ],
+                        "allow_free_text": false,
+                        "resolver": {"kind": "human", "auto": false},
+                        "source": "agent.approval",
+                        "session_id": session_id,
+                        "tool_call_id": tool_call_id,
+                        "stage": stage.clone(),
+                        "ticket_id": ticket_id.clone(),
+                        "node": format!("approval:{tool_call_id}")
+                    });
+                    if let Some(open_object) = open.as_object_mut() {
+                        if let Some(context_object) = context.as_object() {
+                            for (key, value) in context_object {
+                                open_object.insert(key.clone(), value.clone());
+                            }
+                        }
+                    }
+                    let opened = decisions::open(paths, &open)?;
                     let id = opened["decision"]["id"]
                         .as_str()
                         .unwrap_or("")
@@ -631,6 +657,15 @@ pub fn approval_check(workbench: &Workbench, arguments: &Value) -> Result<Value,
         }
         results.push(row);
     }
+    sync_agent_ui_approvals(
+        workbench,
+        paths,
+        &project,
+        &session_id,
+        &pending_ids,
+        &mut record,
+        &mut changed,
+    )?;
     record["updated_at_ms"] = json!(now_ms());
     save_execution(paths, &record["id"].as_str().unwrap_or("").to_string(), &record)?;
     let execution_id = record["id"].as_str().unwrap_or("").to_string();
@@ -913,6 +948,277 @@ fn push_audit(record: &mut Value, entry: Value) {
     if let Some(audit) = record.get_mut("approval_audit").and_then(Value::as_array_mut) {
         audit.push(entry);
     }
+}
+
+/// 审批真正的工具名：`tools_call` 是代理入口，真正方法在 arguments.name。
+fn approval_tool_context(tool_name: &str, args: &Value) -> (String, Value) {
+    if tool_name == "tools_call" {
+        if let Some(target) = args
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return (
+                target.to_string(),
+                args.get("arguments").cloned().unwrap_or_else(|| json!({})),
+            );
+        }
+    }
+    (tool_name.to_string(), args.clone())
+}
+
+fn approval_question(tool_name: &str, target: &str) -> String {
+    if tool_name == "tools_call" && target != tool_name {
+        format!("agent 请求调用 {target}，是否批准？")
+    } else {
+        format!("agent 请求执行 {tool_name}，是否批准？")
+    }
+}
+
+fn approval_context(tool_name: &str, target: &str, target_args: &Value) -> Value {
+    json!({
+        "tool_name": tool_name,
+        "tool_target": target,
+        "tool_arguments_summary": short_text(target_args, 800),
+    })
+}
+
+/// 当前 session 里仍 pending、但 agent 侧已经没有待审批项的 Decision。
+fn stale_approval_decisions(
+    paths: &Paths,
+    project: &Project,
+    session_id: &str,
+    pending_ids: &std::collections::BTreeSet<String>,
+) -> Result<Vec<Value>, String> {
+    let listed = decisions::list(paths, &json!({ "project_id": project.id }))?;
+    Ok(listed["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|decision| {
+            decision.get("status").and_then(Value::as_str) == Some("pending")
+                && decision.get("source").and_then(Value::as_str) == Some("agent.approval")
+        })
+        .filter(|decision| {
+            let links = decision.get("links").cloned().unwrap_or(json!({}));
+            links.get("session_id").and_then(Value::as_str) == Some(session_id)
+                && links
+                    .get("tool_call_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !pending_ids.contains(id))
+        })
+        .cloned()
+        .collect())
+}
+
+/// 直接在 agent 界面批准/拒绝后，agent 的 pending approval 消失；用 session_audit
+/// 里的 ToolAudit 决策把 WebXUI 的审批 Decision 回写为已处理。
+fn sync_agent_ui_approvals(
+    workbench: &Workbench,
+    paths: &Paths,
+    project: &Project,
+    session_id: &str,
+    pending_ids: &std::collections::BTreeSet<String>,
+    record: &mut Value,
+    changed: &mut bool,
+) -> Result<(), String> {
+    let stale = stale_approval_decisions(paths, project, session_id, pending_ids)?;
+    if stale.is_empty() {
+        return Ok(());
+    }
+    let audit = workbench
+        .agent
+        .call("session_audit", json!({ "session_id": session_id }))?;
+    let entries = audit
+        .get("entries")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for decision in stale {
+        let Some(decision_id) = decision.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let links = decision.get("links").cloned().unwrap_or(json!({}));
+        let Some(tool_call_id) = links.get("tool_call_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(entry) = entries.iter().find(|entry| {
+            entry.get("tool_call_id").and_then(Value::as_str) == Some(tool_call_id)
+                && matches!(
+                    entry.get("decision").and_then(Value::as_str),
+                    Some("approve" | "deny")
+                )
+        }) else {
+            continue;
+        };
+        let outcome = entry
+            .get("decision")
+            .and_then(Value::as_str)
+            .unwrap_or("deny");
+        let rationale = if outcome == "approve" {
+            "已在 agent 中批准"
+        } else {
+            "已在 agent 中拒绝"
+        };
+        let resolved = match decisions::resolve(
+            paths,
+            &json!({
+                "project_id": project.id,
+                "id": decision_id,
+                "answer": { "optionId": outcome },
+                "source": "human",
+                "rationale": rationale,
+            }),
+        ) {
+            Ok(resolved) => resolved,
+            // 用户可能同时在 WebXUI 处理；已不是 pending 就跳过，不让轮询失败。
+            Err(_) => continue,
+        };
+        let now = now_ms();
+        push_audit(
+            record,
+            json!({
+                "rule_id": "agent_ui",
+                "tool_name": entry.get("tool_name").cloned().unwrap_or(Value::Null),
+                "tool_call_id": tool_call_id,
+                "session_id": session_id,
+                "stage": record.get("stage").cloned().unwrap_or(Value::Null),
+                "ticket_id": record.get("ticket_id").cloned().unwrap_or(Value::Null),
+                "decision": if outcome == "approve" { "approved" } else { "denied" },
+                "source": "agent_ui",
+                "decision_id": decision_id,
+                "revision": resolved
+                    .get("revision")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                "at_ms": now,
+            }),
+        );
+        *changed = true;
+    }
+    Ok(())
+}
+
+/// 每次刷新待办时对一次：给旧的审批 Decision 补工具上下文，并把已在 agent 界面
+/// 直接批准/拒绝、或 watcher 已停止的审批回写成已处理。列表读取是只读能力的封装，
+/// 但纠偏的是本地 Decision 文件；失败不影响列表返回。
+pub fn reconcile_approvals(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let listed = decisions::list(paths, &json!({ "project_id": project.id }))?;
+    let rows: Vec<Value> = listed["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|decision| {
+            decision.get("status").and_then(Value::as_str) == Some("pending")
+                && decision.get("source").and_then(Value::as_str) == Some("agent.approval")
+        })
+        .cloned()
+        .collect();
+    if rows.is_empty() {
+        return Ok(json!({ "updated": 0, "resolved": 0 }));
+    }
+    let mut by_session: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for decision in rows {
+        if let Some(session_id) = decision["links"]["session_id"].as_str() {
+            by_session
+                .entry(session_id.to_string())
+                .or_default()
+                .push(decision);
+        }
+    }
+    let mut updated = 0_u64;
+    let mut resolved_count = 0_u64;
+    for (session_id, decisions) in by_session {
+        let approvals = workbench
+            .agent
+            .call("pending_approvals", json!({ "session_id": session_id }))
+            .ok()
+            .and_then(|value| value.get("pending_approvals").cloned())
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default();
+        let pending: BTreeMap<String, Value> = approvals
+            .iter()
+            .filter_map(|approval| {
+                let id = approval.get("tool_call_id").and_then(Value::as_str)?;
+                Some((id.to_string(), approval.clone()))
+            })
+            .collect();
+        let mut audit_cache: Option<Vec<Value>> = None;
+        for decision in decisions {
+            let Some(decision_id) = decision.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(tool_call_id) = decision["links"]["tool_call_id"].as_str() else {
+                continue;
+            };
+            if let Some(approval) = pending.get(tool_call_id) {
+                let tool_name = approval
+                    .get("tool_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let args = approval.get("arguments").cloned().unwrap_or(Value::Null);
+                let (target, target_args) = approval_tool_context(tool_name, &args);
+                let mut context = approval_context(tool_name, &target, &target_args);
+                context["project_id"] = json!(project.id);
+                context["id"] = json!(decision_id);
+                if decisions::set_tool_context(paths, &context)
+                    .is_ok_and(|value| value.get("changed").and_then(Value::as_bool) == Some(true))
+                {
+                    updated += 1;
+                }
+                continue;
+            }
+            let entries = audit_cache.get_or_insert_with(|| {
+                workbench
+                    .agent
+                    .call("session_audit", json!({ "session_id": session_id }))
+                    .ok()
+                    .and_then(|value| value.get("entries").cloned())
+                    .and_then(|value| value.as_array().cloned())
+                    .unwrap_or_default()
+            });
+            let Some(entry) = entries.iter().find(|entry| {
+                entry.get("tool_call_id").and_then(Value::as_str) == Some(tool_call_id)
+                    && matches!(
+                        entry.get("decision").and_then(Value::as_str),
+                        Some("approve" | "deny")
+                    )
+            }) else {
+                continue;
+            };
+            let outcome = entry
+                .get("decision")
+                .and_then(Value::as_str)
+                .unwrap_or("deny");
+            let rationale = if outcome == "approve" {
+                "已在 agent 中批准"
+            } else {
+                "已在 agent 中拒绝"
+            };
+            if decisions::resolve(
+                paths,
+                &json!({
+                    "project_id": project.id,
+                    "id": decision_id,
+                    "answer": { "optionId": outcome },
+                    "source": "human",
+                    "rationale": rationale,
+                }),
+            )
+            .is_ok()
+            {
+                resolved_count += 1;
+            }
+        }
+    }
+    Ok(json!({ "updated": updated, "resolved": resolved_count }))
 }
 
 fn find_approval_decision(

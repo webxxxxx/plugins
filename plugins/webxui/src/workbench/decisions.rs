@@ -387,6 +387,12 @@ pub fn open(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         "ai_recommendation": object.get("ai_recommendation").cloned().unwrap_or(Value::Null),
         "resolver": resolver,
         "source": object.get("source").and_then(Value::as_str).unwrap_or("manual"),
+        "tool_name": object.get("tool_name").cloned().unwrap_or(Value::Null),
+        "tool_target": object.get("tool_target").cloned().unwrap_or(Value::Null),
+        "tool_arguments_summary": object
+            .get("tool_arguments_summary")
+            .cloned()
+            .unwrap_or(Value::Null),
         "links": links,
         "status": "pending",
         "answer": null,
@@ -854,6 +860,35 @@ fn resolve_in_place(
 
 /// 读取一条 Decision 的当前建议（不落盘、不修改状态）；`wb_decisions_suggest`
 /// 用它让 UI/调用方在 auto=false 时先看到 AI/规则建议。
+/// 补写审批 Decision 的工具上下文（旧决定没有 tool_target/参数摘要时用）。
+/// 不改状态、不动答案；只在字段真有变化时写盘并提交。
+pub fn set_tool_context(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let id = require_string(object, "id")?;
+    let mut decision = load_decision(&project, id)?;
+    let mut changed = false;
+    for key in ["tool_name", "tool_target", "tool_arguments_summary"] {
+        if let Some(value) = object.get(key) {
+            if decision.get(key) != Some(value) {
+                decision[key] = value.clone();
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        return Ok(json!({ "decision": decision, "changed": false }));
+    }
+    decision["updated_at_ms"] = json!(now_ms());
+    save_decision(&project, id, &decision)?;
+    let message = format!("chore: annotate decision {id} approval tool");
+    commit(&project.workspace, &message)?;
+    Ok(json!({ "decision": decision, "changed": true }))
+}
+
 pub fn suggest(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()

@@ -88,7 +88,15 @@ pub fn call(
         "wb_artifacts_graph" => artifacts::graph(paths, arguments),
         "wb_artifacts_reconcile" => artifacts::reconcile(host, paths, arguments),
         "wb_decisions_open" => open_decision(host, paths, arguments),
-        "wb_decisions_list" => decisions::list(paths, arguments),
+        "wb_decisions_list" => {
+            if let Ok(project_id) = require_string(object, "project_id") {
+                let _ = agent::reconcile_approvals(
+                    workbench,
+                    &json!({ "project_id": project_id }),
+                );
+            }
+            decisions::list(paths, arguments)
+        }
         "wb_decisions_get" => decisions::get(paths, arguments),
         "wb_decisions_suggest" => decisions::suggest(paths, arguments),
         "wb_decisions_resolve" => resolve_decision(host, paths, arguments),

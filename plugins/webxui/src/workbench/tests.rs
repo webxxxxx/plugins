@@ -1063,6 +1063,84 @@ fn requirement_implement_scopes_effort_and_completion_check_actions() {
 }
 
 #[test]
+fn approval_shows_real_tool_and_syncs_direct_agent_approval() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "approval-context");
+    let execution_id = opened["execution"]["id"]
+        .as_str()
+        .expect("execution id")
+        .to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let tool_call_id = "call-approval-1";
+    agent.state.lock().unwrap().pending.push(json!({
+        "session_id": session_id,
+        "tool_call_id": tool_call_id,
+        "tool_name": "tools_call",
+        "arguments": {
+            "name": "webxui.wb_artifact_put",
+            "arguments": {"kind": "spec", "body": "内容"}
+        },
+        "requires_write": true,
+        "permission": "write",
+    }));
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_agent_approval_check",
+        json!({"project_id": "p1", "execution_id": execution_id, "apply": true}),
+    );
+    let decision_id = checked["results"][0]["decision_id"]
+        .as_str()
+        .expect("decision id")
+        .to_string();
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    let decision = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(decision_id))
+        .expect("approval decision");
+    assert_eq!(decision["tool_target"], json!("webxui.wb_artifact_put"));
+    assert!(decision["question"]
+        .as_str()
+        .unwrap()
+        .contains("webxui.wb_artifact_put"));
+    assert!(decision["tool_arguments_summary"]
+        .as_str()
+        .unwrap()
+        .contains("\"kind\""));
+
+    // 模拟直接在 agent 界面批准：pending 消失，agent 审计里留下 approve。
+    {
+        let mut state = agent.state.lock().unwrap();
+        state
+            .pending
+            .retain(|row| row["tool_call_id"] != json!(tool_call_id));
+        state.audit.push(json!({
+            "tool_call_id": tool_call_id,
+            "tool_name": "tools_call",
+            "decision": "approve",
+        }));
+    }
+    let listed_again = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    let resolved = listed_again["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(decision_id))
+        .expect("resolved decision");
+    assert_eq!(resolved["status"], json!("resolved"));
+    assert_eq!(resolved["answer"]["value"], json!("approve"));
+}
+
+#[test]
 fn failed_flow_error_surfaces_and_implement_retries_from_spec() {
     let paths = paths();
     let tracker = Arc::new(FakeTracker::default());
@@ -1819,6 +1897,7 @@ struct FakeAgentState {
     sessions: BTreeMap<String, Value>,
     pending: Vec<Value>,
     interactions: Vec<Value>,
+    audit: Vec<Value>,
     calls: Vec<(String, Value)>,
     chat_calls: usize,
     fail_chat_on_call: usize,
@@ -1908,6 +1987,11 @@ impl super::agent::AgentHost for FakeAgent {
                     .collect();
                 Ok(json!({ "ok": true, "session_id": session_id, "pending_approvals": rows }))
             }
+            "session_audit" => Ok(json!({
+                "ok": true,
+                "session_id": arguments["session_id"],
+                "entries": state.audit,
+            })),
             "pending_interactions" => {
                 let session_id = arguments["session_id"].as_str().unwrap_or("");
                 let rows: Vec<Value> = state
