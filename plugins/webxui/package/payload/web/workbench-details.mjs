@@ -1,5 +1,7 @@
 // 工作台独立详情页：票据详情与发布详情；要求详情沿用需求模块的详情渲染。
 
+import { renderAttachmentList } from "./workbench-attachments.mjs";
+
 const TICKET_STATUS_LABELS = {
   todo: "待实施",
   doing: "实施中",
@@ -56,20 +58,10 @@ function attachmentList(attachments, handlers) {
     empty.textContent = "暂无附件。";
     return empty;
   }
-  list.replaceChildren(
-    ...rows.map((attachment) => {
-      const item = document.createElement("li");
-      item.className = "wb-attachment";
-      const open = document.createElement("button");
-      open.type = "button";
-      open.className = "wb-link wb-attachment-link";
-      open.textContent = attachment.name || "附件";
-      open.title = attachment.name || "附件";
-      open.addEventListener("click", () => handlers.ViewAttachment(attachment));
-      item.append(open);
-      return item;
-    }),
-  );
+  renderAttachmentList(list, rows, {
+    onOpen: (attachment) => handlers.ViewAttachment(attachment),
+    blobIdFor: (attachment) => handlers.AttachmentBlobId(attachment),
+  });
   return list;
 }
 

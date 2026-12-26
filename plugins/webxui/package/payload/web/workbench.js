@@ -28,6 +28,7 @@ import { syncSystemTheme } from "./workbench-theme.mjs";
 import { renderDecisions, renderProjects } from "./workbench-view.mjs";
 import { iconButton } from "./workbench-icons.mjs";
 import { closeModal, openModal } from "./workbench-dialogs.mjs";
+import { renderAttachmentList } from "./workbench-attachments.mjs";
 import {
   renderReleaseDetail,
   renderReleaseDetailEmpty,
@@ -205,6 +206,9 @@ function ticketDetailHandlers() {
         await viewAttachment(attachment);
       });
     },
+    AttachmentBlobId(attachment) {
+      return attachmentBlobId(attachment);
+    },
   };
 }
 
@@ -343,23 +347,24 @@ function renderRequirementUi() {
   renderRequirementAttachmentList(requirement);
 }
 
+async function attachmentBlobId(attachment) {
+  const result = await ui.invokeResult("wb_attachment_get", {
+    project_id: state.selected,
+    path: attachment.path,
+  });
+  if (result.isError) throw new Error(result.text || "读取附件失败");
+  const blobId = result.structuredContent?.$blob;
+  if (typeof blobId !== "string" || !blobId.startsWith("sha256:")) {
+    throw new Error(result.text || "附件没有返回 blob");
+  }
+  return blobId;
+}
+
 function renderAttachmentButtons(container, attachments) {
-  const rows = Array.isArray(attachments) ? attachments : [];
-  container.hidden = rows.length === 0;
-  container.replaceChildren(
-    ...rows.map((attachment) => {
-      const item = document.createElement("li");
-      item.className = "wb-attachment";
-      const open = document.createElement("button");
-      open.type = "button";
-      open.className = "wb-btn wb-attachment-name";
-      open.textContent = attachment.name || "附件";
-      open.title = attachment.name || "附件";
-      open.addEventListener("click", () => viewAttachment(attachment));
-      item.append(open);
-      return item;
-    }),
-  );
+  renderAttachmentList(container, attachments, {
+    onOpen: (attachment) => viewAttachment(attachment),
+    blobIdFor: attachmentBlobId,
+  });
 }
 
 function renderRequirementAttachmentList(requirement) {
@@ -470,15 +475,7 @@ function closeAttachmentPreview() {
 
 async function viewAttachment(attachment) {
   if (!state.selected || !attachment?.path) return;
-  const result = await ui.invokeResult("wb_attachment_get", {
-    project_id: state.selected,
-    path: attachment.path,
-  });
-  if (result.isError) throw new Error(result.text || "读取附件失败");
-  const blobId = result.structuredContent?.$blob;
-  if (typeof blobId !== "string" || !blobId.startsWith("sha256:")) {
-    throw new Error(result.text || "附件没有返回 blob");
-  }
+  const blobId = await attachmentBlobId(attachment);
   const response = await fetch(`/api/v1/blobs/${blobId}`, { credentials: "same-origin" });
   if (!response.ok) throw new Error(`读取附件失败：HTTP ${response.status}`);
   const blob = await response.blob();
