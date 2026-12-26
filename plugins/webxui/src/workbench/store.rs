@@ -490,6 +490,92 @@ pub fn check_base(root: &Path, base: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// 首页项目树/复杂项目概览用的只读资源快照：页面、数据表与后端 flows。
+pub fn resources(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    let current = fs::read(project.workspace.join("webxui").join("current.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .unwrap_or_else(|| json!({}));
+    let pages: Vec<Value> = current
+        .get("pages")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let name = row.get("name").and_then(Value::as_str)?;
+                    Some(json!({
+                        "name": name,
+                        "title": row.get("title").and_then(Value::as_str).unwrap_or(name),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let tables: Vec<Value> = current
+        .get("tables")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let id = row
+                        .get("tableId")
+                        .or_else(|| row.get("key"))
+                        .and_then(Value::as_str)?;
+                    Some(json!({
+                        "tableId": id,
+                        "key": row.get("key").and_then(Value::as_str).unwrap_or(id),
+                        "name": row.get("name").and_then(Value::as_str).unwrap_or(id),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut flows = Vec::new();
+    let flows_dir = project.workspace.join("package").join("flows");
+    if let Ok(entries) = fs::read_dir(&flows_dir) {
+        let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let value = fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .unwrap_or(Value::Null);
+            let id = value
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    path.file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .map(str::to_string)
+                });
+            let Some(id) = id else { continue; };
+            flows.push(json!({
+                "id": id,
+                "name": value
+                    .get("name")
+                    .or_else(|| value.get("title"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(&id),
+            }));
+        }
+    }
+    Ok(json!({
+        "project_id": project.id,
+        "pages": pages,
+        "tables": tables,
+        "backend": { "flows": flows },
+        "revision": current_revision(&project.workspace),
+    }))
+}
+
 pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.105",
+  "version": "0.3.106",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -1793,6 +1793,23 @@
       "name": "wb_project_get",
       "effect": "read",
       "desc": "读取一个工作台项目",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_project_resources",
+      "effect": "read",
+      "desc": "读取工作台项目的页面、数据表与后端 flows 概览（复杂项目侧栏/首页资源树）",
       "inputSchema": {
         "type": "object",
         "properties": {

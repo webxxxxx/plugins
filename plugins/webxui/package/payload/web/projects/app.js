@@ -28,6 +28,7 @@ let stageSeq = 0;
 const state = {
   files: [],
   complexes: [],
+  resources: new Map(),
   docs: new Map(),
   selected: null,
   expanded: new Set(),
@@ -215,6 +216,13 @@ async function loadFiles() {
   ]);
   state.files = files;
   state.complexes = Array.isArray(listed?.projects) ? listed.projects : [];
+  const complexIds = new Set(state.complexes.map((project) => project.id));
+  for (const id of [...state.resources.keys()]) {
+    if (!complexIds.has(id)) state.resources.delete(id);
+  }
+  for (const project of state.complexes) {
+    if (state.expanded.has(project.id)) await loadComplexResources(project.id);
+  }
   for (const file of state.files) {
     if (!state.docs.has(file.id)) continue;
     if (state.docs.get(file.id).revision !== file.revision) state.docs.delete(file.id);
@@ -370,6 +378,33 @@ function complexRow(project) {
     </div>`;
 }
 
+async function loadComplexResources(projectId) {
+  if (state.resources.has(projectId)) return state.resources.get(projectId);
+  let data = { pages: [], tables: [], backend: { flows: [] } };
+  try {
+    data = await invoke("wb_project_resources", { project_id: projectId });
+  } catch {
+    // 资源快照只是导航增强，取不到就仍显示空分组。
+  }
+  state.resources.set(projectId, data);
+  return data;
+}
+
+function complexLeafRow(project, tab, group, icon, label) {
+  const selected =
+    state.selected?.kind === "complex" &&
+    state.selected.fileId === project.id &&
+    state.selected.tab === tab &&
+    state.selected.group === group;
+  return `
+    <div class="row complex-child complex-leaf${selected ? " selected" : ""}" role="treeitem" tabindex="0"
+         data-kind="complex-child" data-id="${escapeHtml(project.id)}" data-tab="${escapeHtml(tab)}"
+         data-group="${escapeHtml(group)}" aria-selected="${selected}">
+      <span class="row-icon">${icon}</span>
+      <span class="row-title" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+    </div>`;
+}
+
 function complexChildRow(project, tab, label, icon) {
   const selected =
     state.selected?.kind === "complex" &&
@@ -405,20 +440,58 @@ function renderTree() {
   const complex = state.complexes
     .map((project) => {
       const expanded = state.expanded.has(project.id);
-      const children = expanded
-        ? (project.kind === "simple"
-            ? [
-                complexChildRow(project, "prototype", "页面", ICONS.page),
-                complexChildRow(project, "development", "数据表", ICONS.table),
-              ]
-            : [
-                complexChildRow(project, "requirement", "需求", ICONS.spec),
-                complexChildRow(project, "prototype", "页面", ICONS.page),
-                complexChildRow(project, "development", "数据表", ICONS.table),
-                complexChildRow(project, "development", "后端", ICONS.backend),
-              ]
-          ).join("")
-        : "";
+      const resource = state.resources.get(project.id) || {
+        pages: [],
+        tables: [],
+        backend: { flows: [] },
+      };
+      const pages = Array.isArray(resource.pages) ? resource.pages : [];
+      const tables = Array.isArray(resource.tables) ? resource.tables : [];
+      const flows = Array.isArray(resource.backend?.flows) ? resource.backend.flows : [];
+      const pageGroup = complexChildRow(
+        project,
+        "prototype",
+        pages.length > 0 ? `页面 (${pages.length})` : "页面",
+        ICONS.page,
+      );
+      const tableGroup = complexChildRow(
+        project,
+        "development",
+        tables.length > 0 ? `数据表 (${tables.length})` : "数据表",
+        ICONS.table,
+      );
+      const backendGroup = complexChildRow(
+        project,
+        "development",
+        flows.length > 0 ? `后端 (${flows.length})` : "后端",
+        ICONS.backend,
+      );
+      const entries = (project.kind === "simple"
+        ? [pageGroup, tableGroup]
+        : [complexChildRow(project, "requirement", "需求", ICONS.spec), pageGroup, tableGroup, backendGroup]
+      ).join("");
+      const leaves = (project.kind === "simple"
+        ? [
+            ...pages.map((page) =>
+              complexLeafRow(project, "prototype", "页面", ICONS.page, page.title || page.name),
+            ),
+            ...tables.map((table) =>
+              complexLeafRow(project, "development", "数据表", ICONS.table, table.name || table.tableId),
+            ),
+          ]
+        : [
+            ...pages.map((page) =>
+              complexLeafRow(project, "prototype", "页面", ICONS.page, page.title || page.name),
+            ),
+            ...tables.map((table) =>
+              complexLeafRow(project, "development", "数据表", ICONS.table, table.name || table.tableId),
+            ),
+            ...flows.map((flow) =>
+              complexLeafRow(project, "development", "后端", ICONS.backend, flow.name || flow.id),
+            ),
+          ]
+      ).join("");
+      const children = expanded ? `${entries}${leaves}` : "";
       return `<li class="tree-group" role="none">${complexRow(project)}${
         children === "" ? "" : `<ul class="children" role="group">${children}</ul>`
       }</li>`;
@@ -1723,6 +1796,7 @@ async function selectComplex(id, tab = "requirement", group = undefined) {
   state.selected = { kind: "complex", fileId: id, tab, ...(group ? { group } : {}) };
   state.designer = null;
   state.pendingPlan = null;
+  await loadComplexResources(id);
   renderTree();
   await renderStage();
   remember();
@@ -2155,7 +2229,10 @@ $("tree").addEventListener("click", async (event) => {
       event.stopPropagation();
       if (action.dataset.action === "toggle-complex") {
         if (state.expanded.has(fileId)) state.expanded.delete(fileId);
-        else state.expanded.add(fileId);
+        else {
+          state.expanded.add(fileId);
+          await loadComplexResources(fileId);
+        }
         renderTree();
         remember();
       }

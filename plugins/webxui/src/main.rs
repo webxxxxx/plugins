@@ -120,6 +120,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_project_create",
     "wb_project_list",
     "wb_project_get",
+    "wb_project_resources",
     "wb_project_upgrade",
     "wb_revision_get",
     "wb_revision_check",

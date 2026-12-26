@@ -47,6 +47,7 @@ pub fn call(
             let project = store::project(paths, require_string(object, "project_id")?)?;
             Ok(json!({ "project": project.to_json() }))
         }
+        "wb_project_resources" => store::resources(paths, arguments),
         "wb_project_upgrade" => store::upgrade_project(paths, arguments),
         "wb_revision_get" => store::revision_get(paths, arguments),
         "wb_revision_check" => store::revision_check(paths, arguments),
@@ -301,6 +302,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_project_create",
     "wb_project_list",
     "wb_project_get",
+    "wb_project_resources",
     "wb_project_upgrade",
     "wb_revision_get",
     "wb_revision_check",

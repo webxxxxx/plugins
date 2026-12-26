@@ -268,5 +268,6 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 项目类型用图标和 meta 区分：简单项目保留文件夹图标；复杂项目用四格图标、meta 显示“复杂”。复杂项目展开显示 `需求 / 页面 / 数据表 / 后端` 分组，简单工作台项目只显示 `页面 / 数据表`。
 - 复杂项目点击后在首页主窗口内嵌 `workbench.html?embed=1&project=<id>&tab=<tab>`，不再跳走；工作台 embed 模式隐藏自身顶栏和项目侧栏，主窗口内显示四个 tab（需求 / 原型设计 / 开发 / 发布）和右侧待办按钮，待办按钮打开右侧 Decision 抽屉并显示 pending 角标。
 - 新建项目弹窗支持选择简单/复杂；复杂项目要求填写工作区绝对路径并调用 `wb_project_create`；简单项目仍走原 `create_file`。打开 `.wxui` 入口不变；复杂项目从首页列表打开。
-- 当前是融合第一版：复杂项目侧栏的 `需求/页面/数据表/后端` 还是导航分组（页面/数据表具体条目、后端 flows 内容尚未展开）；原型/发布 tab 目前是摘要/占位，等原型→开发接线和发布流程调整后接入。
-- 验证：webxui 0.3.105 部署；真实浏览器（Edge headless）冒烟通过：首页无“工”入口、识别 2 个复杂项目、展开子项为“需求/页面/数据表/后端”、点击项目后 iframe 显示 4 个 tab 和“待办 1”角标、切换原型 tab 可见；无 console/page error。
+- 侧栏资源真实展开：新增只读能力 `wb_project_resources`（webxui 0.3.106），从复杂项目 `<workspace>/webxui/current.json` 读取 pages/tables、从 `package/flows/*.json` 读取后端 flows；首页展开复杂项目时显示 `页面 (N)`、`数据表 (M)`、`后端 (K)` 及对应具体条目，页面/表/flow 点击进入对应 tab 分组。
+- 当前剩余：原型/发布 tab 目前是摘要/占位，等原型→开发接线和发布流程调整后接入；原型编辑器提交信号尚未接通。
+- 验证：webxui 0.3.106 部署；`wb_project_resources` Rust 测试通过（pages/tables/flows 读取）；真实浏览器（Edge headless）冒烟通过：首页无“工”入口、识别 2 个复杂项目、展开子项为“需求/页面/数据表/后端”、点击项目后 iframe 显示 4 个 tab 和“待办 1”角标、切换原型 tab 可见；无 console/page error。

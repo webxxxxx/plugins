@@ -721,6 +721,34 @@ fn decisions_open_idempotently_and_resolve_reopen_cancel() {
 }
 
 #[test]
+fn project_resources_reads_pages_tables_and_backend_flows() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let current = workspace.join("webxui").join("current.json");
+    let mut doc: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
+    doc["pages"] = json!([{"name": "home", "title": "首页"}]);
+    doc["tables"] = json!([{"tableId": "todos", "key": "todos", "name": "待办"}]);
+    fs::write(&current, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    let flows = workspace.join("package").join("flows");
+    fs::create_dir_all(&flows).unwrap();
+    fs::write(flows.join("todo.json"), r#"{"id":"todo.flow","name":"待办流程"}"#).unwrap();
+
+    let listed = call_ok(
+        &wb,
+        &host,
+        "wb_project_resources",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(listed["pages"][0]["name"], json!("home"));
+    assert_eq!(listed["pages"][0]["title"], json!("首页"));
+    assert_eq!(listed["tables"][0]["tableId"], json!("todos"));
+    assert_eq!(listed["backend"]["flows"][0]["id"], json!("todo.flow"));
+    assert_eq!(listed["backend"]["flows"][0]["name"], json!("待办流程"));
+}
+
+#[test]
 fn simple_projects_can_upgrade_once_to_complex() {
     let paths = paths();
     let wb = workbench(&paths);
