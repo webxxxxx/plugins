@@ -36,3 +36,10 @@ Accepted（2026-12-26，主线票 14；诊断/runbook 已交付，端到端验�
 - 宿主引导安装/配置流程（自动或交互）未实现；诊断仅报告。
 - 流水线端到端（票 11 缺口）、编辑器换绑（票 10 缺口）、真实发布/安装/回滚（票 13 缺口）
   仍待补齐；在这些补齐并在有宿主的机器上跑通冒烟前，不能宣称端到端验收完成。
+
+## 追加：技能目录物化（本机）
+
+- `D:\svcd\data\skills` 汇总 agent 自带 matt-pocock-skills（39 个 SKILL.md）与 plugins 仓
+  `skills/svcd-plugin`、`skills/webxui`，总计 41 个 SKILL.md；
+- agent config `skills_root` 设为该目录（备份旧配置），重启 agent 后 `agent.state` 正常；
+- `wb_diagnostics` 的手动前置清单仍列出该项（不自动修改配置）。

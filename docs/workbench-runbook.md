@@ -159,3 +159,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - req 2 票据通过 req_check/gate1；G1 自动 submit；原型模型漏写 prototype 工件，proto_check 正确失败；
   已清理 run/项目。真实模型行为不稳定，需在验收中保留门禁失败路径与确定性 fixture。
+
+## 18. 技能目录物化（2026-12-26）
+
+- 已在本机建立共享技能目录 `D:\svcd\data\skills`：复制 agent 包 `payload/skills/matt-pocock-skills`
+  （39 个 SKILL.md）与 plugins 仓 `skills/svcd-plugin`、`skills/webxui`，共 41 个 SKILL.md；
+- 经 `plugin editconfig agent --file` 将 agent config 的 `skills_root` 设为 `D:/svcd/data/skills`
+  （原配置备份到 `D:\svcd\backup-workbench-20261226-172853\agent-config-before-skills.json`），
+  并重启 agent；`agent.state` 调用正常。诊断清单里的“共享技能目录/skills_root”前置在本机已满足。
