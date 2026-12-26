@@ -693,7 +693,11 @@ function renderSimpleGroup(file, group) {
                       page.name,
                     )}">
                       <strong>${escapeHtml(page.title ?? page.name)}</strong>
-                      <code>${escapeHtml(page.name)}</code>
+                      ${
+                        page.name && page.name !== (page.title ?? page.name)
+                          ? `<code>${escapeHtml(page.name)}</code>`
+                          : ""
+                      }
                     </button>
                     <button type="button" class="icon-btn overview-icon-btn" data-overview-action="edit-page" data-page="${escapeHtml(
                       page.name,
@@ -732,7 +736,11 @@ function renderSimpleGroup(file, group) {
                     table.tableId,
                   )}">
                     <strong>${escapeHtml(table.name)}</strong>
-                    <code>${escapeHtml(table.key)}</code>
+                    ${
+                      table.key && table.key !== table.name
+                        ? `<code>${escapeHtml(table.key)}</code>`
+                        : ""
+                    }
                     <span>${(table.fields ?? []).length} 字段 · v${table.schemaVersion ?? 1}</span>
                   </button>
                   <button type="button" class="icon-btn overview-icon-btn danger" data-overview-action="delete-table" data-table-id="${escapeHtml(

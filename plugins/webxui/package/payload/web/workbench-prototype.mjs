@@ -42,13 +42,13 @@ export function renderPrototypePages(pages, handlers) {
           iconButton({
             icon: "submit",
             label: `提交原型 ${page.title || page.name}`,
-            title: "提交原型到 flow",
+            title: "提交原型（进入 G2 审核，推进 flow）",
             onClick: () => handlers.onSubmit(page),
           }),
           iconButton({
             icon: "check",
             label: `确认页面 ${page.title || page.name}`,
-            title: "确认页面",
+            title: "确认页面（写入 G2 确认快照，不推进 flow）",
             onClick: () => handlers.onConfirm(page),
           }),
         );

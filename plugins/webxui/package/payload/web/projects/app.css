@@ -427,6 +427,20 @@ body {
   background: transparent;
 }
 .overview-clean .overview-row:last-child { border-bottom: 0; }
+.overview-clean .overview-row:hover { background: var(--row-hover); }
+.overview-clean .overview-row .icon-btn {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.overview-clean .overview-row .icon-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.overview-clean .overview-row .icon-btn.danger:hover {
+  background: var(--danger-weak);
+  color: var(--danger);
+}
 
 .preview-frame {
   display: block;
