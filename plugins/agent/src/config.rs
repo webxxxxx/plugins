@@ -12,8 +12,10 @@ pub const DEFAULT_BASE_URL: &str = "https://api.deepseek.com/v1";
 pub const DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
+/// 同时驻留内存的顶层根会话上限；0 表示不限。
+pub const DEFAULT_MAX_LOADED_SESSIONS: usize = 0;
 
-const CONFIG_KEYS: [&str; 37] = [
+const CONFIG_KEYS: [&str; 38] = [
     "workspace",
     "skills_root",
     "auto_approve",
@@ -25,6 +27,7 @@ const CONFIG_KEYS: [&str; 37] = [
     "host_tool_projects",
     "host_tool_loading",
     "max_concurrent_sessions",
+    "max_loaded_sessions",
     "compaction_threshold",
     "keep_recent_messages",
     "keep_recent_tokens",
@@ -120,6 +123,8 @@ pub struct Config {
     /// 宿主工具加载策略：search / upfront / auto (=auto:10%) / auto:N%。
     pub host_tool_loading: HostToolLoading,
     pub max_concurrent_sessions: usize,
+    /// 同时驻留内存的顶层根会话上限；0 表示不限。与运行并发无关。
+    pub max_loaded_sessions: usize,
     /// 0 表示按窗口自动推导（`min(0.8W, W - output_reserve - headroom)`）。
     pub compaction_threshold: u64,
     /// 0 表示自动（默认保留最近 8 条）。
@@ -186,6 +191,7 @@ impl Default for Config {
             host_tool_projects: Vec::new(),
             host_tool_loading: HostToolLoading::default(),
             max_concurrent_sessions: DEFAULT_MAX_CONCURRENT_SESSIONS,
+            max_loaded_sessions: DEFAULT_MAX_LOADED_SESSIONS,
             compaction_threshold: 0,
             keep_recent_messages: 0,
             keep_recent_tokens: 0,
@@ -352,6 +358,15 @@ impl Config {
                 return Err("max_concurrent_sessions must be between 1 and 16".to_string());
             }
             config.max_concurrent_sessions = max as usize;
+        }
+        if let Some(value) = object.get("max_loaded_sessions") {
+            let max = value
+                .as_u64()
+                .ok_or_else(|| "max_loaded_sessions must be an integer".to_string())?;
+            if max > 1024 {
+                return Err("max_loaded_sessions must be between 0 and 1024".to_string());
+            }
+            config.max_loaded_sessions = max as usize;
         }
         if let Some(value) = object.get("compaction_threshold") {
             config.compaction_threshold = integer_value(
@@ -655,6 +670,22 @@ mod tests {
         );
         assert!(Config::parse_value(&json!({"web_tools": "yes"})).is_err());
         assert!(Config::default().web_tools);
+        assert_eq!(Config::default().max_loaded_sessions, 0, "默认不限驻留根会话");
+        assert_eq!(
+            Config::parse_value(&json!({"max_loaded_sessions": 64}))
+                .expect("max_loaded_sessions")
+                .max_loaded_sessions,
+            64
+        );
+        assert_eq!(
+            Config::parse_value(&json!({"max_loaded_sessions": 0}))
+                .expect("max_loaded_sessions unlimited")
+                .max_loaded_sessions,
+            0
+        );
+        assert!(Config::parse_value(&json!({"max_loaded_sessions": 1025})).is_err());
+        assert!(Config::parse_value(&json!({"max_loaded_sessions": -1})).is_err());
+        assert!(Config::parse_value(&json!({"max_loaded_sessions": "many"})).is_err());
         assert!(
             !Config::parse_value(&json!({"host_tools": false}))
                 .expect("host_tools")

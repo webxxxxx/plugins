@@ -135,6 +135,23 @@ fn flow_signal_calls(calls: &Arc<StdMutex<Vec<Value>>>) -> Vec<Value> {
 }
 
 #[test]
+fn idle_background_sessions_do_not_consume_running_concurrency_quota() {
+    // max_concurrent_sessions=4 只限制运行中的 chat 回合；待运行的后台根会话
+    // 由独立的 max_loaded_sessions（默认 0=不限）控制，不能在建会话时被 4+1 卡住。
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (mut plugin, _calls) = make_plugin(temp.path(), "http://127.0.0.1:9/v1".to_string(), true);
+    let mut ids = Vec::new();
+    for _ in 0..8 {
+        let created = call_json(&mut plugin, "session_new", &json!({"active": false}));
+        assert_eq!(created["active"], json!(false));
+        ids.push(created["session_id"].as_str().expect("session id").to_string());
+    }
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 8, "8 个空闲后台根会话应全部创建成功");
+}
+
+#[test]
 fn background_session_chat_is_addressable_without_stealing_active() {
     let temp = tempfile::tempdir().expect("tempdir");
     let (release_tx, release_rx) = mpsc::channel::<()>();

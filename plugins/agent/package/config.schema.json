@@ -133,6 +133,15 @@
       "description": "允许同时运行的会话数量上限（1–16，默认 4）；每个会话独立占用一个运行回合，切换会话不会中断后台会话。"
     },
     {
+      "key": "max_loaded_sessions",
+      "label": "最大驻留根会话数",
+      "type": "integer",
+      "min": 0,
+      "max": 1024,
+      "default": 0,
+      "description": "允许同时驻留内存的顶层根会话数量；0 表示不限。只约束已打开或后台挂起的根会话数量，不控制运行并发（运行并发由 max_concurrent_sessions 控制）。"
+    },
+    {
       "key": "compaction_threshold",
       "label": "压缩阈值覆盖（tokens）",
       "type": "integer",

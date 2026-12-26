@@ -61,7 +61,8 @@ Accepted（2026-12-26；部分取代 [ADR-0026](0026-workbench-matt-process-and-
   - `wb_stage_check requirement` 通过，`wb_diagnostics` 的 `deck_tracker` required 检查通过；
   - `wb_dev_ticket_fail` 把 deck issue 写成 `status=blocked` 并追加失败 comment，工作台票据映射为 blocked；
   - 把票置为 claimed 并提交后，`wb_dev_ticket_complete` 关闭 deck issue（`status=closed`，映射 done，评论数增加）、progress done=1、`wb_stage_check development` 通过。
-  - agent UI 的 deck「任务面板」读取同一 workspace/effort 的 deck snapshot（面板扩展已注册，本次未另开浏览器会话；数据一致性由 deck snapshot 验证）。临时项目/registry/agent project/临时目录已清理；顶层的 agent 会话上限使 `wb_dev_ticket_start` 的真实会话创建路径未在本机探针中执行（该路径与 fail 共用 mark_ticket_status，并由单测覆盖）。
+  - agent UI 的 deck「任务面板」读取同一 workspace/effort 的 deck snapshot（面板扩展已注册，本次未另开浏览器会话；数据一致性由 deck snapshot 验证）。临时项目/registry/agent project/临时目录已清理。
+  - agent 0.41.130 拆分会话限制后，真实宿主再验 `wb_dev_ticket_start`：成功创建 agent 会话、deck issue 变为 `claimed`，并清理了会话/执行记录/项目登记；同时 `agent.status` 返回 `max_concurrent_sessions=4`、`max_loaded_sessions=0`。
 - 旧 `spec.json`/`tickets.json` 不参与读取，不做迁移。
 
 ## Known limits

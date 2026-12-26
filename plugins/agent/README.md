@@ -139,7 +139,8 @@
 | `workspace_instructions` | `true` | 读取当前项目工作区根目录的 `AGENTS.md` / `GLAD.md` 并隐藏注入模型上下文 |
 | `tool_wait_ms` | `10000` | 工具调用同步等待窗口（毫秒，100–600000）；窗口内完成按原样返回，超过后自动转后台并返回 `running + job_id`，工作继续且只执行一次。适用于 `exec`、`subagent` 与外部 MCP 工具；`jobs start` 入口不变 |
 | `auto_approve` | `false` | 自动批准工具调用；仅用于完全受信任环境 |
-| `max_concurrent_sessions` | `4` | 允许同时运行的会话数量上限（1–16）；切换会话时后台会话继续运行 |
+| `max_concurrent_sessions` | `4` | 允许同时运行的会话数量上限（1–16）；切换会话时后台会话继续运行。只限制运行中的回合，不限制根会话总数 |
+| `max_loaded_sessions` | `0` | 允许同时驻留内存的顶层根会话数量（0–1024，0 表示不限）。只限制已打开/后台挂起的根会话数量，不影响运行并发；`0` 默认不限制。 |
 | `compaction_threshold` | `0` | 压缩阈值覆盖（tokens）；`0` 按上下文窗口自动推导；上下文窗口取自 `openai` 配置里每个模型的 `context_window`（缺失时回退内置 128000） |
 | `keep_recent_messages` | `0` | 压缩后最多保留的最近消息条数；`0` 自动（8 条） |
 | `keep_recent_tokens` | `0` | 压缩后最近消息的 token 预算；`0` 自动（可用窗口的 16%） |

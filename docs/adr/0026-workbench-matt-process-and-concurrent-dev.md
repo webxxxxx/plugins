@@ -80,5 +80,6 @@ Accepted（2026-12-26；delivery-workbench-v1 流程改造，后续开发以本 
 - 初始/新增需求判定基于现有 requirement+spec+票据事实；清空这些事实会被视为初始需求。
 - `wayfinder` 的原始 issue-tracker 语义映射到工作台工件/票据上，由 prompt 约束；不引入 deck 或本地 `.scratch` 跟踪器。
 - 开发并发上限默认 4，且实际同时运行数还受 agent `max_concurrent_sessions` 限制；并发受限时后台调度会持续重试，不把该错误计入失败。
+- agent 插件另设 `max_loaded_sessions`（默认 0=不限）限制同时驻留内存的顶层根会话数；`max_concurrent_sessions` 只限制运行中的 chat 回合，不再映射成 core 的根会话上限（修复前 `max_concurrent_sessions + 1` 会让空闲后台会话占掉名额，导致建会话报“顶层会话数量已达上限”）。
 - 一轮/一个 Decision 的问题数受 agent 单次 `interaction_responses` 上限（16）约束。
 - 技能正文来自随包 matt-pocock-skills；修改的是技能可见性元数据（四个流程技能允许模型调用），不修改技能业务指令。

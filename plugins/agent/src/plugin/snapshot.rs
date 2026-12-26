@@ -58,6 +58,7 @@ impl AgentPlugin {
             "compaction_threshold": context.map(|usage| usage.compaction_threshold).unwrap_or(0),
             "context_policy": context_policy_json(&policy),
             "max_concurrent_sessions": self.config.max_concurrent_sessions,
+            "max_loaded_sessions": self.config.max_loaded_sessions,
             "tool_metrics": self
                 .tool_metrics
                 .lock()
@@ -397,6 +398,7 @@ impl AgentPlugin {
                 "session_auto_approve": session_auto_approve,
                 "agent_mode": agent_mode,
                 "max_concurrent_sessions": self.config.max_concurrent_sessions,
+                "max_loaded_sessions": self.config.max_loaded_sessions,
                 "user_prompts": user_prompts,
                 "user_attachments": user_attachments,
                 "turn_stats": turn_stats,

@@ -241,7 +241,9 @@ pub(super) fn build_core(
     }
     let context_policy = context_policy_from_config(config);
     core_config = core_config
-        .with_max_sessions(config.max_concurrent_sessions.max(1).saturating_add(1))
+        // 根会话驻留上限与运行并发分开：前者由 max_loaded_sessions 控制（0=不限），
+        // 后者只在发起 chat 回合时按 max_concurrent_sessions 检查。
+        .with_max_sessions(config.max_loaded_sessions)
         .with_shared_workspace(true)
         .with_context_storage(data_dir.join("context"))
         .with_context_policy(context_policy)
