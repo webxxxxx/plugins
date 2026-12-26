@@ -346,6 +346,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 待办历史只读：移除历史卡片上的「重开」按钮/回调（后端 `wb_decisions_reopen` 能力保留给运维 API，UI 不再入口），避免 agent/flow 已处理后重开会造成历史与运行态不一致（webxui 0.3.166）。
 - 待办历史倒序分页：`wb_decisions_list` 支持 `history` / `order` / `offset` / `limit`，返回 `pending` / `history` 总数与 `has_more`；历史按 `updated_at_ms` 倒序，首屏 20 条；前端待处理与历史分数据，历史抽屉滚动到底部才加载下一页（同版本 0.3.167 原地更新，避免打断当前 run）。
 - deck 地图/规格详情 Markdown 渲染：新增安全 DOM 渲染器 `workbench-markdown.mjs`，支持标题、段落、列表、引用、围栏代码、粗体/斜体/行内代码/链接；地图与 spec 共用该渲染；链接仅允许 http(s)/mailto/相对地址；补充解析单测（同版本 0.3.167 原地更新）。
+- 原型工件与页面同步：`wb_artifact_put(kind=prototype)` 自动同步 `webxui/current.json`；原型列表在 current 为空时从 prototype 工件回填；`wb_prototype_submit` 提交后把用户编辑后的 current 回写 prototype 工件，确保 flow 的 `proto_read → proto_refine → G2` 读到提交内容；补同步/回写测试（同版本 0.3.167 原地更新）。
 - 新建项目弹框按项目类型联动：简单项目隐藏“工作区绝对路径”，复杂项目隐藏“公共项目”勾选；切换项目类型即时生效。
 - 原型页面 WebXUI 编辑器工作区模式：`editor/index.html?workspace=1&project=<id>&file=<id>&page=<name>`；编辑器通过 `wb_bind_workspace` 读取工作区 `webxui/current.json`，保存通过 `wb_editor_submit` 写回并生成修订；旧插件文件模式不变。
 - 验证：workbench-ui-test 11 项通过；Edge headless 冒烟验证需求表列拆分、详情页/deck 弹框、各表单弹框、待办筛选与历史、无手动添加待办、数据表新建进入表设计器（未跳票据）、工作区编辑器打开 test1 页面并写回/恢复页面标题、左右配色与树分组，无 console/page error。

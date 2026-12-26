@@ -463,15 +463,34 @@ pub fn submit_prototype(
             "content": content,
             "base_revision": current_revision(&project.workspace),
             "message": "chore: submit prototype",
-            "notify": {
-                "run_id": run_id,
-                "signal": "prototype.submitted",
-                "key": format!("{run_id}-prototype-submitted"),
-            },
         }),
     )?;
+    // flow 的 proto_read 读的是 prototype 工件；用户提交后的 current.json 必须回写
+    // 工件，否则后续 proto_refine/G2 看到的仍是 agent 生成时的旧内容。
+    let current = read_current(&project)?;
+    let synced = artifacts::artifact_put(
+        paths,
+        &json!({
+            "project_id": project.id,
+            "kind": "prototype",
+            "content": current,
+            "message": "chore: sync submitted prototype",
+        }),
+    )?;
+    let signal = host.signal_run(json!({
+        "id": run_id,
+        "signal": "prototype.submitted",
+        "key": format!("{run_id}-prototype-submitted"),
+        "payload": {
+            "project_id": project.id,
+            "revision": submitted.get("revision").cloned().unwrap_or(Value::Null),
+            "submitted": true,
+        },
+    }))?;
     Ok(json!({
         "submitted": submitted,
+        "prototype": synced,
+        "signal": signal,
         "run_id": run_id,
         "execution_id": execution.get("id").cloned().unwrap_or(Value::Null),
     }))

@@ -3048,6 +3048,95 @@ fn editor_binding_draft_submit_is_cas_and_emits_flow_signal() {
 }
 
 #[test]
+fn prototype_artifact_put_syncs_current_and_pages_list() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({
+            "project_id": "p1",
+            "kind": "prototype",
+            "content": {
+                "format": "webxui-file/1",
+                "id": "p1",
+                "name": "Demo",
+                "pages": [{"name": "home", "title": "首页"}]
+            }
+        }),
+    );
+    let current: Value =
+        serde_json::from_slice(&fs::read(workspace.join("webxui").join("current.json")).unwrap())
+            .unwrap();
+    assert_eq!(current["pages"][0]["name"], json!("home"));
+    let listed = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_pages_list",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(listed["pages"][0]["name"], json!("home"));
+}
+
+#[test]
+fn prototype_submit_syncs_edited_content_back_to_artifact() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, agent);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({
+            "project_id": "p1",
+            "kind": "prototype",
+            "content": {
+                "format": "webxui-file/1",
+                "id": "p1",
+                "name": "Demo",
+                "pages": [{"name": "home", "title": "首页"}]
+            }
+        }),
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({"project_id": "p1", "stage": "prototype", "idempotency_key": "run-sync-prototype"}),
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_prototype_submit",
+        json!({
+            "project_id": "p1",
+            "content": {
+                "format": "webxui-file/1",
+                "id": "p1",
+                "name": "Demo",
+                "pages": [
+                    {"name": "home", "title": "首页"},
+                    {"name": "menu", "title": "菜单"}
+                ]
+            }
+        }),
+    );
+    let fetched = call_ok(
+        &wb,
+        &host,
+        "wb_artifact_get",
+        json!({"project_id": "p1", "kind": "prototype"}),
+    );
+    assert_eq!(fetched["artifact"]["content"]["pages"].as_array().unwrap().len(), 2);
+    assert_eq!(fetched["artifact"]["content"]["pages"][1]["name"], json!("menu"));
+}
+
+#[test]
 fn prototype_submit_writes_current_and_signals_flow() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());

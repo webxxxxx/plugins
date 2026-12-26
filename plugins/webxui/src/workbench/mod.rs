@@ -505,7 +505,21 @@ fn artifact_put(workbench: &Workbench, arguments: &Value) -> Result<Value, Strin
                 .to_string(),
         );
     }
-    artifacts::artifact_put(workbench.paths(), arguments)
+    let kind = arguments.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+    let result = artifacts::artifact_put(workbench.paths(), arguments)?;
+    if kind == "prototype" {
+        if let Some(project_id) = arguments.get("project_id").and_then(Value::as_str) {
+            if let Ok(project) = store::project(workbench.paths(), project_id) {
+                if let Some(content) = result
+                    .get("artifact")
+                    .and_then(|artifact| artifact.get("content"))
+                {
+                    let _ = prototype::sync_artifact(workbench.paths(), &project, content);
+                }
+            }
+        }
+    }
+    Ok(result)
 }
 
 fn artifact_get(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {

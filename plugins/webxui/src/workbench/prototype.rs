@@ -138,13 +138,63 @@ fn view(project: &Project, doc: &Value) -> Value {
     })
 }
 
+fn artifact_prototype_content(paths: &Paths, project: &Project) -> Option<Value> {
+    let fetched = super::artifacts::artifact_get(
+        paths,
+        &json!({ "project_id": project.id, "kind": "prototype" }),
+    )
+    .ok()?;
+    fetched
+        .get("artifact")
+        .and_then(|artifact| artifact.get("content"))
+        .cloned()
+}
+
+/// 把 prototype 工件内容同步成编辑器/原型的 current.json（用户提交前也能看到页面）。
+pub(super) fn sync_artifact(
+    paths: &Paths,
+    project: &Project,
+    content: &Value,
+) -> Result<Value, String> {
+    if project.headless || !content.is_object() {
+        return Ok(json!({ "changed": false, "skipped": true }));
+    }
+    let current = read_doc(project).unwrap_or(Value::Null);
+    if current == *content {
+        return Ok(json!({ "changed": false, "pages": view(project, &current)["pages"] }));
+    }
+    let revision = write_doc(project, content, "chore: sync prototype artifact")?;
+    Ok(json!({
+        "changed": true,
+        "pages": view(project, content)["pages"],
+        "revision": revision,
+    }))
+}
+
 pub fn list(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
-    let doc = read_doc(&project)?;
+    let mut doc = read_doc(&project)?;
+    if !project.headless
+        && doc
+            .get("pages")
+            .and_then(Value::as_array)
+            .is_none_or(|pages| pages.is_empty())
+    {
+        if let Some(content) = artifact_prototype_content(paths, &project) {
+            if content
+                .get("pages")
+                .and_then(Value::as_array)
+                .is_some_and(|pages| !pages.is_empty())
+            {
+                let _ = sync_artifact(paths, &project, &content);
+                doc = read_doc(&project).unwrap_or(doc);
+            }
+        }
+    }
     let mut result = view(&project, &doc);
     result["headless"] = json!(project.headless);
     result["confirmation"] = confirmation(&project)
