@@ -75,6 +75,8 @@ pub fn call(
         "wb_decisions_reopen" => decisions::reopen(paths, arguments),
         "wb_decisions_cancel" => decisions::cancel(paths, arguments),
         "wb_tickets_list" => tickets_list(workbench, arguments),
+        "wb_work_item_create" => dev::work_item_create(workbench, arguments),
+        "wb_work_item_implement" => dev::work_item_implement(workbench, arguments),
         "wb_tracker_snapshot" => tracker::snapshot_view(workbench, arguments),
         "wb_progress_get" => progress::progress_get(workbench, arguments),
         "wb_prompt_render" => prompts::render(workbench, arguments),
@@ -330,9 +332,85 @@ fn tickets_list(workbench: &Workbench, arguments: &Value) -> Result<Value, Strin
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
-    let tickets = tracker::ticket_rows(workbench, &project)?;
+    let snapshot = tracker::snapshot(workbench, &project)?;
+    let scoped = object
+        .get("effort")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            object
+                .get("requirement_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .and_then(|id| {
+                    requirements::load_rows(&project)
+                        .ok()
+                        .and_then(|rows| {
+                            rows.into_iter().find(|row| {
+                                row.get("id").and_then(Value::as_str) == Some(id)
+                            })
+                        })
+                        .and_then(|row| row.get("effort").and_then(Value::as_str).map(str::to_string))
+                })
+        });
+    let requirement_by_effort: std::collections::BTreeMap<String, (String, String)> =
+        requirements::load_rows(&project)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|row| {
+                let effort = row.get("effort").and_then(Value::as_str)?.to_string();
+                let id = row.get("id").and_then(Value::as_str)?.to_string();
+                let title = row
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&id)
+                    .to_string();
+                Some((effort, (id, title)))
+            })
+            .collect();
+    let mut tickets = Vec::new();
+    let effort_rows = snapshot
+        .get("efforts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for effort in effort_rows {
+        let Some(slug) = effort.get("slug").and_then(Value::as_str) else {
+            continue;
+        };
+        if scoped.as_deref().is_some_and(|value| value != slug) {
+            continue;
+        }
+        for mut row in tracker::ticket_rows_for_slug(&snapshot, slug) {
+            if let Some((id, title)) = requirement_by_effort.get(slug) {
+                row["requirement_id"] = json!(id);
+                row["requirement_title"] = json!(title);
+            }
+            if slug.ends_with("-unassigned") {
+                row["unassigned"] = json!(true);
+            }
+            tickets.push(row);
+        }
+    }
+    tickets.sort_by(|left, right| {
+        let left_key = format!(
+            "{}:{}",
+            left.get("effort").and_then(Value::as_str).unwrap_or(""),
+            left.get("id").and_then(Value::as_str).unwrap_or("")
+        );
+        let right_key = format!(
+            "{}:{}",
+            right.get("effort").and_then(Value::as_str).unwrap_or(""),
+            right.get("id").and_then(Value::as_str).unwrap_or("")
+        );
+        left_key.cmp(&right_key)
+    });
     Ok(json!({
         "tickets": tickets,
+        "total": tickets.len(),
         "revision": current_revision(&project.workspace),
         "tracker": "deck",
     }))
@@ -368,6 +446,8 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_decisions_reopen",
     "wb_decisions_cancel",
     "wb_tickets_list",
+    "wb_work_item_create",
+    "wb_work_item_implement",
     "wb_tracker_snapshot",
     "wb_progress_get",
     "wb_prompt_render",

@@ -1161,6 +1161,87 @@ fn prototype_pages_crud_status_follows_g2_confirmation_snapshot() {
 }
 
 #[test]
+fn work_items_create_aggregate_and_manual_implement() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    tracker.set_snapshot(json!({"efforts": []}));
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+
+    let bug = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_create",
+        json!({"project_id": "p1", "kind": "bug", "title": "登录失败", "body": "复现步骤"}),
+    );
+    assert_eq!(bug["effort"], json!("demo-app-unassigned"));
+    let ticket = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_create",
+        json!({"project_id": "p1", "kind": "ticket", "title": "实现筛选"}),
+    );
+    assert_eq!(ticket["effort"], json!("demo-app-unassigned"));
+    let listed = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    let rows = listed["tickets"].as_array().expect("tickets");
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|row| row["kind"] == json!("bug") && row["unassigned"] == json!(true)));
+    assert!(rows.iter().any(|row| row["kind"] == json!("ticket") && row["ready"] == json!(true)));
+
+    let requirement = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "title": "带票需求", "body": "需求正文"}),
+    );
+    let requirement_id = requirement["requirement"]["id"].as_str().unwrap().to_string();
+    call_ok(
+        &wb,
+        &host,
+        "wb_requirements_implement",
+        json!({"project_id": "p1", "requirement_id": requirement_id}),
+    );
+    let linked = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_create",
+        json!({"project_id": "p1", "kind": "ticket", "title": "关联需求的票", "requirement_id": requirement_id}),
+    );
+    assert_eq!(linked["effort"], json!(format!("demo-app-{requirement_id}")));
+    let listed = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    assert!(listed["tickets"].as_array().unwrap().iter().any(|row| {
+        row["title"] == json!("关联需求的票") && row["requirement_id"] == json!(requirement_id)
+    }));
+
+    let ticket_id = ticket["created"]["key"].as_str().expect("ticket key").to_string();
+    let implemented = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({
+            "project_id": "p1",
+            "ticket_id": ticket_id,
+            "effort": "demo-app-unassigned",
+        }),
+    );
+    assert_eq!(implemented["dispatched"], json!(true));
+    assert_eq!(agent.calls().iter().filter(|(name, _)| name == "chat").count(), 1);
+    let again = call_err(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({
+            "project_id": "p1",
+            "ticket_id": ticket_id,
+            "effort": "demo-app-unassigned",
+        }),
+    );
+    assert!(again.contains("不能手动实施"), "{again}");
+}
+
+#[test]
 fn simple_projects_can_upgrade_once_to_complex() {
     let paths = paths();
     let wb = workbench(&paths);

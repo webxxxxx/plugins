@@ -409,6 +409,162 @@ pub fn requirement_mode(workbench: &Workbench, arguments: &Value) -> Result<Valu
     }))
 }
 
+/// 开发 tab 手动新增实施票/bug：写入 deck tracker，不建独立存储。
+pub fn work_item_create(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let kind = object
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("ticket");
+    if !matches!(kind, "ticket" | "bug") {
+        return Err("kind 必须是 ticket 或 bug".to_string());
+    }
+    let title = require_string(object, "title")?.trim().to_string();
+    let body = object
+        .get("body")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let requirement_id = requirement_id_of(object);
+    let effort = if let Some(id) = requirement_id.as_deref() {
+        let rows = super::requirements::load_rows(&project)?;
+        let row = rows
+            .iter()
+            .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+            .ok_or_else(|| format!("需求不存在：{id}"))?;
+        row.get("effort")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| format!("需求尚未实施，暂无 deck effort：{id}"))?
+    } else {
+        format!("{}-unassigned", project.slug)
+    };
+    let snapshot = tracker::snapshot(workbench, &project).unwrap_or_else(|_| json!({"efforts": []}));
+    if kind == "ticket" && tracker::spec_doc_for(&snapshot, &effort).is_none() {
+        workbench.tracker.issue_create(json!({
+            "workspace": project.workspace.to_string_lossy(),
+            "effort": effort,
+            "kind": "spec",
+            "title": if effort.ends_with("-unassigned") { "未归属开发" } else { "需求规格" },
+            "body": Value::Null,
+        }))?;
+    }
+    let mut create = json!({
+        "workspace": project.workspace.to_string_lossy(),
+        "effort": effort,
+        "kind": if kind == "bug" { "bug" } else { "spec-ticket" },
+        "title": title,
+    });
+    if let Some(body) = body {
+        create["body"] = json!(body);
+    }
+    if kind == "ticket" {
+        create["parentKey"] = json!(format!("{effort}/spec"));
+    }
+    let created = workbench.tracker.issue_create(create)?;
+    commit(
+        &project.workspace,
+        &format!("chore: create {} {}", if kind == "bug" { "bug" } else { "ticket" }, title),
+    )?;
+    Ok(json!({
+        "project_id": project.id,
+        "kind": kind,
+        "effort": effort,
+        "requirement_id": requirement_id,
+        "created": created,
+        "revision": current_revision(&project.workspace),
+        "tracker": "deck",
+    }))
+}
+
+/// 手动“实施”单张票：启动该票的单个 agent 会话；已认领/未解锁的票拒绝重复启动。
+pub fn work_item_implement(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let ticket_id = require_string(object, "ticket_id")?.to_string();
+    let effort = super::requirements::scope_effort(&project, object)?;
+    let requirement_id = requirement_id_of(object);
+    let tickets = tracker::ticket_rows_for_effort(workbench, &project, &effort)?;
+    let ticket = ticket_of(&tickets, &ticket_id)
+        .cloned()
+        .ok_or_else(|| format!("deck tracker 里找不到票据：{ticket_id}"))?;
+    let status = ticket.get("status").and_then(Value::as_str).unwrap_or("");
+    if status != "todo" {
+        return Err(format!("票据 {ticket_id} 当前状态是 {status}，不能手动实施（已认领或非待实施）"));
+    }
+    if ticket.get("ready").and_then(Value::as_bool) != Some(true) {
+        return Err(format!("票据 {ticket_id} 还有未完成阻塞项，不能实施"));
+    }
+    let started = ticket_start(
+        workbench,
+        &json!({
+            "project_id": project.id,
+            "ticket_id": ticket_id,
+            "effort": effort,
+            "requirement_id": requirement_id,
+        }),
+    )?;
+    let execution_id = started["execution"]["id"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let session_id = started["execution"]["session_id"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let prompt = started["prompt"].as_str().unwrap_or("").to_string();
+    match workbench.agent.call(
+        "chat",
+        json!({
+            "session_id": session_id,
+            "prompt": prompt,
+            "max_model_steps": 64,
+        }),
+    ) {
+        Ok(_) => {
+            let mut record = agent::load_execution(paths, &execution_id)?;
+            let now = now_ms();
+            record["status"] = json!("running");
+            record["dispatched"] = json!(true);
+            record["session_running"] = json!(true);
+            record["started_at_ms"] = json!(now);
+            record["updated_at_ms"] = json!(now);
+            agent::save_execution(paths, &execution_id, &record)?;
+            Ok(json!({
+                "project_id": project.id,
+                "ticket": ticket_id,
+                "effort": effort,
+                "execution": record,
+                "dispatched": true,
+            }))
+        }
+        Err(error) => {
+            let _ = ticket_fail(
+                workbench,
+                &json!({
+                    "project_id": project.id,
+                    "ticket_id": ticket_id,
+                    "effort": effort,
+                    "requirement_id": requirement_id,
+                    "reason": error,
+                    "execution_id": execution_id,
+                }),
+            );
+            Err(format!("启动票据 {ticket_id} 会话失败：{error}"))
+        }
+    }
+}
+
 fn dev_executions_for(
     workbench: &Workbench,
     project_id: &str,

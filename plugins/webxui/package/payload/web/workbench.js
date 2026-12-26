@@ -30,8 +30,13 @@ import {
   renderDecisions,
   renderProgress,
   renderProjects,
-  renderTickets,
 } from "./workbench-view.mjs";
+import {
+  hideWorkItemForm,
+  readWorkItemForm,
+  renderWorkItemForm,
+  renderWorkItems,
+} from "./workbench-workitems.mjs";
 
 const ui = pluginUI();
 const $ = (id) => document.getElementById(id);
@@ -169,6 +174,22 @@ function renderRequirementUi() {
   renderRequirementDetail(selectedRequirement());
 }
 
+function renderWorkItemList() {
+  renderWorkItems(state.tickets, $("wb-work-item-filter").value, {
+    onImplement(item) {
+      run(async () => {
+        await call("wb_work_item_implement", {
+          project_id: state.selected,
+          ticket_id: item.id,
+          effort: item.effort || "",
+          ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
+        });
+        await loadSelected();
+      });
+    },
+  });
+}
+
 function renderPrototypePageList() {
   renderPrototypePages(state.prototypePages, {
     onEdit(page) {
@@ -274,7 +295,9 @@ async function loadSelected() {
     renderProgress(state.progress);
     renderDecisionList();
     updateTodoBadge();
-    renderTickets(state.tickets);
+    renderWorkItemList();
+    $("wb-work-item-new").disabled = true;
+    hideWorkItemForm();
     $("wb-prototype-meta").textContent = "简单项目不进入原型阶段";
     state.prototypePages = [];
     state.prototypeEditingName = null;
@@ -325,7 +348,9 @@ async function loadSelected() {
   $("wb-requirement-new").disabled = false;
   renderProgress(state.progress);
   if (decisionsChanged) renderDecisionList({ preserve: true });
-  renderTickets(state.tickets);
+  $("wb-work-item-new").disabled = false;
+  hideWorkItemForm();
+  renderWorkItemList();
   renderRequirementUi();
   const prototypeContent = prototype?.artifact?.content;
   const prototypePages = Array.isArray(prototypeContent?.pages) ? prototypeContent.pages : [];
@@ -513,6 +538,23 @@ $("wb-requirement-deck").addEventListener("click", () =>
   }),
 );
 $("wb-deck-detail-close").addEventListener("click", hideRequirementDeckDetail);
+$("wb-work-item-filter").addEventListener("change", renderWorkItemList);
+$("wb-work-item-new").addEventListener("click", () =>
+  run(async () => {
+    if (!state.selected) return;
+    renderWorkItemForm(state.requirements);
+  }),
+);
+$("wb-cancel-work-item").addEventListener("click", hideWorkItemForm);
+$("wb-save-work-item").addEventListener("click", () =>
+  run(async () => {
+    if (!state.selected) return;
+    const args = readWorkItemForm();
+    await call("wb_work_item_create", { project_id: state.selected, ...args });
+    hideWorkItemForm();
+    await loadSelected();
+  }),
+);
 $("wb-decision-form").addEventListener("submit", (event) => {
   event.preventDefault();
   run(async () => {

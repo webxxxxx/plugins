@@ -259,3 +259,8 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-page-head strong { flex: 1; min-width: 0; }
 .wb-artifact-details { margin-top: var(--wx-space-4); }
 .wb-artifact-details summary { cursor: pointer; color: var(--wx-color-muted); }
+
+/* ---------- 开发工作项 ---------- */
+.wb-work-item-head { display: flex; align-items: center; gap: var(--wx-space-2); flex-wrap: wrap; }
+.wb-work-item-head strong { flex: 1; min-width: 0; }
+.wb-inline-field { font-size: var(--wx-font-size-sm); color: var(--wx-color-muted); }

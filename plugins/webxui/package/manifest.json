@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.112",
+  "version": "0.3.113",
   "minSvcd": "0.1.92",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
@@ -3358,6 +3358,67 @@
         "required": [
           "project_id",
           "name"
+        ]
+      }
+    },
+    {
+      "name": "wb_work_item_create",
+      "effect": "write",
+      "desc": "开发 tab 手动新增实施票（spec-ticket）或缺陷（bug）；直接写 deck tracker，不建独立存储",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ticket",
+              "bug"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "title"
+        ]
+      }
+    },
+    {
+      "name": "wb_work_item_implement",
+      "effect": "write",
+      "desc": "手动实施单张 ready 票据：启动该票的单个 agent 会话；已认领/未解锁拒绝",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "ticket_id"
         ]
       }
     }
