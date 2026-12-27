@@ -544,10 +544,17 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
-            "draft_apply" => match self.edit.apply(&self.engine, arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
+            "draft_apply" => {
+                let workspace_engine = match self.workspace_engine(arguments) {
+                    Ok(engine) => engine,
+                    Err(error) => return ToolOutcome::error(error),
+                };
+                let engine = workspace_engine.as_ref().unwrap_or(&self.engine);
+                match self.edit.apply(engine, arguments) {
+                    Ok(output) => ToolOutcome::text(output.to_string()),
+                    Err(error) => ToolOutcome::error(error),
+                }
+            }
             "draft_undo" => match self.edit.undo(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
@@ -868,7 +875,9 @@ impl Webui {
                 args["format"] = json!(config.format);
             }
         }
-        self.edit.propose(&self.paths, &self.engine, &self.peer, &args)
+        let workspace_engine = self.workspace_engine(&args)?;
+        let engine = workspace_engine.as_ref().unwrap_or(&self.engine);
+        self.edit.propose(&self.paths, engine, &self.peer, &args)
     }
 
     fn refine(&self, arguments: &Value) -> Result<Value, String> {
