@@ -7,9 +7,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+
+use crate::components::Paths;
 
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
@@ -250,6 +253,80 @@ pub fn write(arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+fn run_pnpm(dir: &Path, args: &[&str]) -> Result<Output, String> {
+    let mut command = if cfg!(windows) {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "pnpm"]);
+        command
+    } else {
+        Command::new("pnpm")
+    };
+    command
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .map_err(|error| format!("执行 pnpm {} 失败：{error}（WebXUI 构建需要 Node/pnpm）", args.join(" ")))
+}
+
+fn command_result(stage: &str, output: &Output) -> Value {
+    json!({
+        "ok": output.status.success(),
+        "stage": stage,
+        "code": output.status.code(),
+        "stdout": String::from_utf8_lossy(&output.stdout),
+        "stderr": String::from_utf8_lossy(&output.stderr),
+    })
+}
+
+/// 构建已登记项目的 Svelte 前端（pnpm install + pnpm run build），产出
+/// `<workspace>/webxui/dist`；返回可读 stdout/stderr 供编辑器展示构建错误。
+pub fn build(arguments: &Value, paths: &Paths) -> Result<Value, String> {
+    let object = object(arguments, "svelte_build")?;
+    let project_id = object
+        .get("project_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "需要 project_id".to_string())?;
+    let workspace = crate::workbench::project_workspace(paths, project_id)?;
+    let root = workspace.join("webxui");
+    if !root.join("package.json").is_file() {
+        return Err(format!(
+            "项目 {} 不是标准 Vite 工程：缺少 {}",
+            project_id,
+            root.join("package.json").display()
+        ));
+    }
+    if !root.join("node_modules").is_dir() {
+        let install = run_pnpm(&root, &["install"])?;
+        let mut result = command_result("install", &install);
+        if !install.status.success() {
+            result["project_id"] = json!(project_id);
+            return Ok(result);
+        }
+    }
+    let built = run_pnpm(&root, &["run", "build"])?;
+    let mut result = command_result("build", &built);
+    result["project_id"] = json!(project_id);
+    if !built.status.success() {
+        return Ok(result);
+    }
+    let dist = root.join("dist");
+    if !dist.join("index.html").is_file() {
+        return Ok(json!({
+            "ok": false,
+            "stage": "verify",
+            "project_id": project_id,
+            "error": format!("Vite 构建完成但没有产出 {}", dist.join("index.html").display()),
+            "stdout": result.get("stdout").cloned().unwrap_or(Value::Null),
+            "stderr": result.get("stderr").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    result["dist"] = json!(dist.to_string_lossy());
+    result["preview_path"] = json!(format!("/svelte/{project_id}/"));
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +394,18 @@ mod tests {
         assert_eq!(listed["pages"][0]["name"], json!("home"));
         assert_eq!(listed["components"][0]["name"], json!("TaskCard"));
         let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn build_requires_registered_project() {
+        let paths = Paths {
+            web: PathBuf::new(),
+            data: temp_workspace("data"),
+        };
+        assert!(build(&json!({}), &paths).unwrap_err().contains("project_id"));
+        let missing = build(&json!({ "project_id": "missing" }), &paths).unwrap_err();
+        assert!(missing.contains("项目不存在"));
+        let _ = fs::remove_dir_all(&paths.data);
     }
 
     #[test]

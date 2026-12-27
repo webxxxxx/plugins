@@ -44,6 +44,12 @@ use serde_json::{json, Value};
 
 use store::{current_revision, project, require_complex, require_string};
 
+/// 按 project_id 读取已登记项目的工作区根；供 Svelte 构建/预览等能力复用，
+/// 避免接受任意绝对路径执行命令或读写文件。
+pub(crate) fn project_workspace(paths: &crate::components::Paths, project_id: &str) -> Result<std::path::PathBuf, String> {
+    Ok(store::project(paths, project_id)?.workspace)
+}
+
 /// `wb_*` 能力入口：所有能力参数必须是对象；返回 JSON 值或可读错误。
 pub fn call(
     workbench: &Workbench,

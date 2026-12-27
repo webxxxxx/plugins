@@ -187,7 +187,9 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
     let referer = header_value("referer").map(str::to_string);
     let gzip_ok = header_value("accept-encoding")
         .is_some_and(|value| value.to_ascii_lowercase().contains("gzip"));
-    if method == "GET" && (path.starts_with("/p/") || path.starts_with("/aot/")) {
+    if method == "GET"
+        && (path.starts_with("/p/") || path.starts_with("/aot/") || path.starts_with("/svelte/"))
+    {
         remember_host_origin(&ctx, query, header_value("host"));
     }
     // 局域网请求必须带宿主的有效登录会话；静态运行资源与带 token 的 plugin-ui
@@ -523,6 +525,21 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
         }
         let file = if tail.is_empty() { "index.html" } else { tail };
         return serve_export_file(&ctx.exports_dir.join(id), file);
+    }
+    if let Some(rest) = path.strip_prefix("/svelte/") {
+        if !rest.is_empty() && !rest.contains('/') {
+            return redirect(format!("/svelte/{rest}/"));
+        }
+        let (id, tail) = rest.split_once('/').unwrap_or((rest, ""));
+        if id.is_empty() || id.contains("..") || id.contains('/') {
+            return not_found("invalid project");
+        }
+        let workspace = match crate::workbench::project_workspace(&ctx.paths, id) {
+            Ok(workspace) => workspace,
+            Err(_) => return not_found("unknown project"),
+        };
+        let file = if tail.is_empty() { "index.html" } else { tail };
+        return serve_file(&workspace.join("webxui").join("dist"), file);
     }
     if let Some(rest) = path.strip_prefix("/f/") {
         return serve_project_asset(ctx, rest);
