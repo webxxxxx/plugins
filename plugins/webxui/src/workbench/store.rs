@@ -771,6 +771,15 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
             .map_err(|error| format!("创建 .scratch 失败：{error}"))?;
         fs::create_dir_all(workspace.join(".scratch").join(&slug).join("decisions"))
             .map_err(|error| format!("创建 decks 失败：{error}"))?;
+        crate::standard_project::ensure_scaffold(
+            &workspace,
+            &json!({
+                "id": slug,
+                "name": title,
+                "version": "0.1.0",
+                "desc": format!("{title} · 标准 spk 应用")
+            }),
+        )?;
         let meta = json!({
             "version": 1,
             "id": id,

@@ -617,5 +617,5 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - 问题：复杂项目标准包发布走 WebXUI AOT 临时导出，忽略项目自己的 dist/前端代码，按钮事件不生效。
 - 修复：项目根生成 package/、src/main.rs、build.sh/build.json/Cargo.toml/.plugin.json 等标准 spk 脚手架；build.sh 只同步已有 dist 到 package/payload/web + cargo 构建（不调用 Node）；本地标准包发布直接用工作区根 template.build→plugin bundle→store.publish，不再走 AOT 临时导出。
-- 验证：待实现后补充。
+- 验证：webxui 全量 cargo test 253 passed；D:\test 经 template.build 产出 spk 含项目 Vite 前端 assets 与 Rust 后端；已迁移标准结构并提交。
 
