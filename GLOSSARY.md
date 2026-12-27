@@ -131,6 +131,10 @@ _Avoid_: 强制发布、G4 发布
 挂在需求记录或 deck issue（尤其是 bug）上的图片/文件；文件保存在工作区附件区，元数据随所属对象读取；系统通过宿主 blob 提供预览/下载，不把大图编码进 JSON 帧。bug 附件随 deck issue 身份同步，不建独立 bug 附件副本。
 _Avoid_: 文件块、图片 base64、独立 bug 附件表
 
+**UI Pack（Svelte 组件包）**:
+以 `webxui.ui-pack/1` manifest 声明的已安装组件包，包内每个组件目录是标准 Svelte 5 组件 + schema v1 `component.json` + 可选 assets；索引由插件 `ui_packs` 提供，选定组件经 `ui_pack_install` 装进项目 `webxui/components/<Name>/`，构建交给项目 Vite。旧 A2UI `webxui-ui-pack/1|2` 不兼容，索引中标记 rejected 并提示重建。
+_Avoid_: A2UI UI Pack、QuickJS pack 编译
+
 **标准 spk 工程（Standard spk project）**:
 简单与复杂项目共用的标准插件工程：`package/` 打包根、`src/` 只放 Rust 后端、`webxui/` Vite + Svelte + Tailwind 前端工程根、`build.json`/`build.sh` 等标准构建文件；简单项目只跳过 workbench/需求/git 流程，不另造前端或构建模型。本地标准包发布直接把项目根交给 `template.build`，不再导出 AOT 工程。区别于本仓库早先定义的“应用工程”（见 ADR-0008/ADR-0068）。
 _Avoid_: front 工程、导出工程

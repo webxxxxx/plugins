@@ -65,7 +65,7 @@
    - `slots`: `{ [name]: { required?, description? } }`（对应 Svelte snippet/children）；
    - `events`: `{ [name]: { description?, args? } }`；
    - 归属：内置组件在 WebXUI 源码仓维护；项目组件由项目维护；UI Pack 组件由 pack 维护。构建/校验必须验证 `name` 唯一、`entry` 存在、组件文件可编译；不存在/非法的 manifest 阻塞导入/构建并给出明确错误。允许后续从 TS 类型生成 manifest，但落盘契约仍是 `component.json`。
-4. UI Pack 功能保留，仅支持新的 Svelte 组件包格式（`component.json` + `.svelte` + assets）；旧 A2UI UI Pack 历史不兼容、不迁移；旧 `ui_pack_compile`/QuickJS pack 编译下线，改由 Svelte/Vite 编译；导入/UI Pack 入口保留现有能力，但“不回归”只指入口/工作流，不保证旧 pack 内容兼容。
+4. UI Pack 功能保留，仅支持新的 Svelte 组件包格式（`component.json` + `.svelte` + assets）；旧 A2UI UI Pack 历史不兼容、不迁移；旧 `ui_pack_compile`/QuickJS pack 编译下线，改由 Svelte/Vite 编译；导入/UI Pack 入口保留现有能力，但“不回归”只指入口/工作流，不保证旧 pack 内容兼容。新包 manifest 为 `manifest.json`（`format: "webxui.ui-pack/1"`、`id`、`version`、可选 `title`/`description`、`components` 为组件目录相对路径数组）；每个组件目录含 schema v1 `component.json`、entry `.svelte` 与可选 assets，目录名与 manifest `name` 一致且包内 name 唯一。已安装包通过 `ui_packs` 索引（旧格式进 `rejected` 并提示重建），通过 `ui_pack_install` 把选定组件目录安装到目标项目 `webxui/components/<Name>/`，由项目 Vite 构建；插件不再暴露 QuickJS `ui_pack_compile`。
 
 ### 6. 原型/G2/工作台
 
