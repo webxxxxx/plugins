@@ -2014,7 +2014,7 @@ async function newProject() {
           { value: "complex", label: "复杂项目（需求 → 原型 → 开发 → 发布）" },
         ],
       },
-      { name: "name", label: "项目名称", value: "", placeholder: "例如 官网首页" },
+      { name: "name", label: "项目名称", value: "", placeholder: "例如 待办清单" },
       {
         name: "headless",
         label: "无页面应用",
@@ -2210,7 +2210,7 @@ async function editProjectInfo(file) {
         placeholder: "小写字母/数字/_-，例如 my-app",
         maxlength: 64,
       },
-      { name: "name", label: "项目名称", value: file.name, placeholder: "例如 官网首页" },
+      { name: "name", label: "项目名称", value: file.name, placeholder: "例如 待办清单" },
       {
         name: "public",
         label: "公共项目（可查看/复制表）",
