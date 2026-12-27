@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// 回合开始推送给 agent UI 的 state 通知；后台/外部启动的回合也能即时显示运行指示。
+pub(super) fn turn_started_state_message(session_id: &SessionId, turn_started_at_ms: u64) -> Value {
+    json!({
+        "type": "state",
+        "session_id": session_id.to_string(),
+        "running": true,
+        "turn_started_at_ms": turn_started_at_ms,
+    })
+}
+
 pub(super) async fn pump_run(
     state: Arc<Mutex<InnerState>>,
     store: Arc<JsonlSessionStore>,
@@ -18,7 +28,6 @@ pub(super) async fn pump_run(
     callbacks: Vec<ChatCallback>,
     host_events_enabled: bool,
 ) {
-    session_events::publish_state_if(host_events_enabled, &host_client, session_id, turn_id, "running", None);
     let now_ms = || {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -30,6 +39,11 @@ pub(super) async fn pump_run(
         session_turn_started_at(&state, session_id)
     }
     .unwrap_or_else(now_ms);
+    session_events::publish_state_if(host_events_enabled, &host_client, session_id, turn_id, "running", None);
+    emit(
+        "notifications/message",
+        turn_started_state_message(&session_id, turn_started_at_ms),
+    );
     let mut turn_status: Option<&'static str> = None;
     while let Some(event) = run.next().await {
         turn_status = turn_status_for(&event, turn_status);

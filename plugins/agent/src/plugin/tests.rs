@@ -805,6 +805,21 @@
     }
 
     #[test]
+    fn turn_started_state_message_reports_session_running_and_start_time() {
+        let session_id = SessionId::from(7);
+        let message = super::pump::turn_started_state_message(&session_id, 1_234_567_890);
+        assert_eq!(
+            message,
+            json!({
+                "type": "state",
+                "session_id": "session-7",
+                "running": true,
+                "turn_started_at_ms": 1_234_567_890_u64,
+            })
+        );
+    }
+
+    #[test]
     fn status_reports_persisted_active_session_before_resume() {
         let temp = tempfile::tempdir().expect("tempdir");
         let config = Config {
