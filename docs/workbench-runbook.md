@@ -589,3 +589,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：项目级宿主工具按已知项目根前缀匹配（取最长根）；对账覆盖 `open` 与 `running`；新建问题 Decision 时通过 `session_view` 读取持久化诊断并写入 question_reason，并在开发票据上追加 `workbench diagnosis:` deck 评论、提交主工作区；dev prompt 要求阻塞时调用 `wb_dev_ticket_fail` 写清 reason。
 - 验证：agent-core 37 passed、agent 186 passed、webxui 248 passed（含运行中问题 4 选项 + question_reason + deck 诊断评论回归）；部署后对现存 bug #6 触发补查验证。
 
+## 63. 宿主工具 canonical 名自动解析（ADR-0063）
+
+- 问题：搜索模式下 batch/顶层直接写 `webxui.wb_*` canonical 名返回 unknown；实际应走 `tools_search` → `tools_call`。
+- 修复：`resolve_tool_call` 直接查找失败时查询统一工具目录，命中则自动改写为 `tools_call {name, arguments}`，权限/审批/只读/工作区校验沿用 tools_call；batch 使用有效调用执行但结果保留原 `name`。
+- 验证：待实现后补充。
+
