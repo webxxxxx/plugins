@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T15:34:26Z",
+  "generated_at": "2026-12-27T15:40:13Z",
   "releases": [
+    {
+      "version": "0.3.197",
+      "released": "2026-12-27T15:39:18Z",
+      "notes": "- merge fix: 收尾后的提问不进入待办 (#161)\n- docs: 收窄 agent 提问进入待办的边界\n- fix(webxui): 收尾后的提问不进入待办并清理遗留决策 (#161)"
+    },
     {
       "version": "0.3.196",
       "released": "2026-12-27T15:24:50Z",
@@ -22,11 +27,6 @@
       "version": "0.3.193",
       "released": "2026-12-27T14:47:09Z",
       "notes": "- merge fix: 修复 8facfd9 之后代码审查发现 (#157)\n- fix(agent,webxui,deck): 修复 8facfd9 之后代码审查发现 (#157)"
-    },
-    {
-      "version": "0.3.192",
-      "released": "2026-12-27T14:22:44Z",
-      "notes": "- ui: 发布详情提交标题与附件行布局 (#156)"
     }
   ]
 }

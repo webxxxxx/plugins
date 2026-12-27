@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "svcd",
-  "generated_at": "2026-12-27T15:34:37Z",
+  "generated_at": "2026-12-27T15:40:21Z",
   "releases": [
     {
       "version": "0.2.15",
