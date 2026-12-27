@@ -565,6 +565,12 @@ test("release attachment actions use icons instead of text buttons", () => {
   assert.match(details, /icon:\s*"folder"/);
   assert.doesNotMatch(details, /textContent\s*=\s*"打开资源管理器"/);
   assert.doesNotMatch(details, /textContent\s*=\s*"下载"/);
+  assert.match(details, /className:\s*"ghost"/);
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/workbench.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(css, /\.wb-icon-btn\.ghost \{[^}]*border-color:\s*transparent;[^}]*background:\s*transparent;/s);
 });
 
 test("project checkboxes use short labels with tooltip hints", () => {
