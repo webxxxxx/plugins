@@ -137,10 +137,15 @@ async fn open_loading_session(
     loading: HostToolLoading,
     context_window: u64,
 ) -> (Core, agent_core::Session) {
+    let tool_catalog = Arc::new(ToolCatalog::new(vec![Arc::new(HostProvider::new(
+        catalog.clone(),
+        Arc::clone(&client),
+    ))]));
     let mut config = CoreConfig::new(provider)
         .with_data_dir(temp.path().join("data"))
         .with_context_policy(ContextPolicy::new(context_window))
-        .with_host_tool_loading(loading);
+        .with_host_tool_loading(loading)
+        .with_tool_catalog(Arc::clone(&tool_catalog));
     let deferred_names: Vec<String> = catalog
         .entries()
         .iter()
@@ -149,7 +154,7 @@ async fn open_loading_session(
     let deferred = catalog
         .clone()
         .resident_tools(Arc::clone(&client), &deferred_names);
-    for tool in meta_tools(catalog, client) {
+    for tool in tool_catalog.meta_tools() {
         config = config.with_tool(tool);
     }
     config = config.with_deferred_host_tools(deferred);
@@ -235,6 +240,83 @@ async fn search_mode_keeps_top_level_tools_stable_and_uses_meta_tools() {
     drop(requests);
     drop(session);
     drop(core);
+}
+
+#[tokio::test]
+async fn search_mode_direct_canonical_host_tool_name_resolves_through_tools_call() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let client = host_client(Arc::clone(&calls));
+    let catalog = catalog(&temp, vec![entry("webxui.list_pages", "List webxui pages")]);
+    let provider = Arc::new(StepProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "canonical-direct",
+            "webxui.list_pages",
+            json!({"project": "p"}).to_string(),
+        )]),
+        Step::Text("done".to_string()),
+    ]));
+    let (_core, session) = open_loading_session(
+        &temp,
+        catalog,
+        client,
+        Arc::clone(&provider),
+        HostToolLoading::Search,
+        100_000,
+    )
+    .await;
+    let events = run_turn(&session, "list pages").await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = provider.requests.lock().unwrap();
+    let content = tool_message_content(&requests[1], "canonical-direct");
+    assert!(content.contains("ok:\"webxui.list_pages\""), "{content}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn search_mode_batch_canonical_host_tool_name_resolves_through_tools_call() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let client = host_client(Arc::clone(&calls));
+    let catalog = catalog(&temp, vec![entry("webxui.list_pages", "List webxui pages")]);
+    let provider = Arc::new(StepProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "canonical-batch",
+            "batch",
+            json!({"calls": [
+                {"name": "webxui.list_pages", "arguments": {"project": "p"}}
+            ]})
+            .to_string(),
+        )]),
+        Step::Text("done".to_string()),
+    ]));
+    let (_core, session) = open_loading_session(
+        &temp,
+        catalog,
+        client,
+        Arc::clone(&provider),
+        HostToolLoading::Search,
+        100_000,
+    )
+    .await;
+    let events = run_turn(&session, "batch list pages").await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = provider.requests.lock().unwrap();
+    let content = tool_message_content(&requests[1], "canonical-batch");
+    let value: serde_json::Value = serde_json::from_str(&content).expect("batch json");
+    assert_eq!(value["calls"][0]["name"], json!("webxui.list_pages"));
+    assert_eq!(value["calls"][0]["ok"], json!(true), "{value}");
+    assert!(
+        value["calls"][0]["content"]
+            .as_str()
+            .is_some_and(|text| text.contains("ok:\"webxui.list_pages\"")),
+        "{value}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

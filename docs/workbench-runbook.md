@@ -593,5 +593,5 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - 问题：搜索模式下 batch/顶层直接写 `webxui.wb_*` canonical 名返回 unknown；实际应走 `tools_search` → `tools_call`。
 - 修复：`resolve_tool_call` 直接查找失败时查询统一工具目录，命中则自动改写为 `tools_call {name, arguments}`，权限/审批/只读/工作区校验沿用 tools_call；batch 使用有效调用执行但结果保留原 `name`。
-- 验证：待实现后补充。
+- 验证：agent-core 全量 cargo test passed；host_tool_loading 7 passed（新增搜索模式顶层/batch canonical 名两类用例）；部署后真实宿主验证。
 

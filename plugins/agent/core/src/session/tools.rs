@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 impl SessionInner {
     pub(super) fn resolve_tool_call(&self, call: &ToolCall) -> ResolvedToolCall {
@@ -22,15 +23,18 @@ impl SessionInner {
                 ),
             };
         }
-        let deferred_tool = self.deferred_tool(&call.name);
-        let top_level_tool = self.top_level_tool(&call.name);
-        let Some(tool) = self
+        let direct_tool = self
             .deps
             .tools
             .get(&call.name)
-            .or(top_level_tool)
-            .or(deferred_tool)
-        else {
+            .or_else(|| self.top_level_tool(&call.name))
+            .or_else(|| self.deferred_tool(&call.name));
+        let resolved = if let Some(tool) = direct_tool {
+            Some((call.clone(), tool, arguments))
+        } else {
+            self.catalog_proxy_call(call, arguments)
+        };
+        let Some((effective_call, tool, arguments)) = resolved else {
             let available: Vec<String> = self
                 .available_specs()
                 .into_iter()
@@ -68,6 +72,7 @@ impl SessionInner {
         let permission = tool.permission_for(&arguments);
         let concurrency_safe = tool.is_concurrency_safe(&arguments);
         ResolvedToolCall::Ready {
+            call: effective_call,
             tool,
             arguments,
             permission,
@@ -75,6 +80,27 @@ impl SessionInner {
         }
     }
 
+
+    /// 搜索加载模式下，顶层调用/批量子调用写宿主工具 canonical 名时，按 tools_call 的同一套
+    /// 目录查找与权限规则代理执行；返回有效调用、目标工具与展开后的参数。
+    fn catalog_proxy_call(
+        &self,
+        call: &ToolCall,
+        arguments: Value,
+    ) -> Option<(ToolCall, Arc<dyn Tool>, Value)> {
+        let catalog = self.deps.tool_catalog.as_ref()?;
+        if !catalog.has_entry(&call.name) {
+            return None;
+        }
+        let tool = self
+            .deps
+            .tools
+            .get("tools_call")
+            .or_else(|| self.top_level_tool("tools_call"))?;
+        let wrapped = json!({ "name": call.name, "arguments": arguments });
+        let effective = ToolCall::new(call.id.clone(), "tools_call", wrapped.to_string());
+        Some((effective, tool, wrapped))
+    }
 
     pub(super) async fn authorize_tool_call(
         &self,
@@ -311,14 +337,15 @@ impl SessionInner {
                 }
                 continue;
             }
-            let (tool, arguments, permission, concurrency_safe) =
+            let (effective_call, tool, arguments, permission, concurrency_safe) =
                 match self.resolve_tool_call(call) {
                     ResolvedToolCall::Ready {
+                        call,
                         tool,
                         arguments,
                         permission,
                         concurrency_safe,
-                    } => (tool, arguments, permission, concurrency_safe),
+                    } => (call, tool, arguments, permission, concurrency_safe),
                     ResolvedToolCall::Outcome {
                         success,
                         kind,
@@ -351,14 +378,20 @@ impl SessionInner {
                     return ToolLoopControl::Stop;
                 }
                 match self
-                    .authorize_tool_call(turn_id, call, permission, &arguments, cancel)
+                    .authorize_tool_call(
+                        turn_id,
+                        &effective_call,
+                        permission,
+                        &arguments,
+                        cancel,
+                    )
                     .await
                 {
                     PolicyOutcome::Allowed => {
                         let context = self.build_tool_context(cancel.clone(), tx);
                         let (_, outcome) = run_tool_call_managed(
                             index,
-                            call.clone(),
+                            effective_call.clone(),
                             tool,
                             arguments,
                             context,
@@ -378,7 +411,12 @@ impl SessionInner {
                     PolicyOutcome::Early { kind, content } => {
                         batch.ready.insert(
                             index,
-                            ToolRunOutcome::immediate(call.clone(), false, kind, content),
+                            ToolRunOutcome::immediate(
+                                effective_call.clone(),
+                                false,
+                                kind,
+                                content,
+                            ),
                         );
                         if let ToolLoopControl::Stop = self
                             .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
@@ -388,13 +426,14 @@ impl SessionInner {
                         }
                     }
                     PolicyOutcome::ApprovalDenied => {
-                        send_tool_completed(tx, turn_id, call, false, "denied", 0).await;
+                        send_tool_completed(tx, turn_id, &effective_call, false, "denied", 0)
+                            .await;
                         let _ = tx
                             .send(AgentEvent::Error {
                                 turn_id,
                                 error: CoreError::ApprovalDenied {
-                                    tool_name: call.name.clone(),
-                                    tool_call_id: call.id.clone(),
+                                    tool_name: effective_call.name.clone(),
+                                    tool_call_id: effective_call.id.clone(),
                                 },
                             })
                             .await;
@@ -432,14 +471,20 @@ impl SessionInner {
                 }
             }
             match self
-                .authorize_tool_call(turn_id, call, permission, &arguments, cancel)
+                .authorize_tool_call(
+                    turn_id,
+                    &effective_call,
+                    permission,
+                    &arguments,
+                    cancel,
+                )
                 .await
             {
                 PolicyOutcome::Allowed => {
                     let context = self.build_tool_context(cancel.clone(), tx);
                     let abort = batch.in_flight.spawn(run_tool_call_managed(
                         index,
-                        call.clone(),
+                        effective_call.clone(),
                         tool,
                         arguments,
                         context,
@@ -458,7 +503,12 @@ impl SessionInner {
                 PolicyOutcome::Early { kind, content } => {
                     batch.ready.insert(
                         index,
-                        ToolRunOutcome::immediate(call.clone(), false, kind, content),
+                        ToolRunOutcome::immediate(
+                            effective_call.clone(),
+                            false,
+                            kind,
+                            content,
+                        ),
                     );
                     if let ToolLoopControl::Stop = self
                         .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
@@ -471,13 +521,14 @@ impl SessionInner {
                     let _ = self
                         .drain_tool_batch(&mut batch, tool_calls, turn_id, tx)
                         .await;
-                    send_tool_completed(tx, turn_id, call, false, "denied", 0).await;
+                    send_tool_completed(tx, turn_id, &effective_call, false, "denied", 0)
+                        .await;
                     let _ = tx
                         .send(AgentEvent::Error {
                             turn_id,
                             error: CoreError::ApprovalDenied {
-                                tool_name: call.name.clone(),
-                                tool_call_id: call.id.clone(),
+                                tool_name: effective_call.name.clone(),
+                                tool_call_id: effective_call.id.clone(),
                             },
                         })
                         .await;

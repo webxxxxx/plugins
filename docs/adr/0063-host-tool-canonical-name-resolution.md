@@ -1,6 +1,6 @@
 # ADR-0063：搜索模式下宿主工具 canonical 名自动解析
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票 [#160](https://github.com/webxxxxx/plugins/issues/160)）
 - 关联：ADR-0043（batch 元工具）、`plugins/agent/core/src/session/{tools,batch}.rs`、`plugins/agent/core/src/tools/catalog.rs`
 
 ## 背景
@@ -25,3 +25,14 @@
 
 - `tools_call` 的 `is_concurrency_safe` 默认 false，fallback 到 tools_call 的批量读会串行执行；优先保证权限与审批语义一致，后续可单独为只读目标优化并发。
 - 调用事件/审计的工具名会记为 `tools_call`（审批与 webxui 规则已按代理入口处理），原始 capability 名仍保存在参数里。
+
+## Implementation
+
+- 实施分支 `fix/160`；`ToolCatalog::has_entry`、`ResolvedToolCall::Ready` 增加有效 `call`；`resolve_tool_call` 直接查找失败时调用 `catalog_proxy_call` 生成 `tools_call {name, arguments}` 有效调用；`tools.rs` 与 `batch.rs` 使用有效调用做授权、执行与审计，batch 子结果仍用原 `name`。
+- 测试：`host_tool_loading.rs` 增加搜索模式顶层 canonical 调用与 batch 子调用两个用例；测试 helper 传入 `with_tool_catalog`。
+
+## Verification
+
+- agent-core 全量 `cargo test` **passed**（lib 37、host_tool_loading 7 passed（含新增 2 个用例）、batch 6 等）；`cargo test --test host_tool_loading` 7 passed。
+- 待部署后真实宿主验证 batch 子调用 `webxui.wb_releases_list` 可直接返回结果。
+

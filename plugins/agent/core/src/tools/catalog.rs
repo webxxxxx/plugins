@@ -258,6 +258,11 @@ impl ToolCatalog {
         None
     }
 
+    /// 目录里是否存在 canonical 或 display_name 对应的条目。
+    pub(crate) fn has_entry(&self, name: &str) -> bool {
+        self.find(name).is_some()
+    }
+
     pub(crate) fn top_level_tools(&self, workspace: &Path, read_only: bool) -> Vec<Arc<dyn Tool>> {
         let mut tools = Vec::new();
         for provider in &self.providers {
