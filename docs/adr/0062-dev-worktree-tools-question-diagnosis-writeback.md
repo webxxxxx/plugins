@@ -1,6 +1,6 @@
 # ADR-0062：开发 worktree 的项目级宿主工具、提问待办与诊断回写
 
-- 状态：Accepted（2026-12-27；实施票 [#159](https://github.com/webxxxxx/plugins/issues/159)）
+- 状态：Accepted（2026-12-27；实施票 [#159](https://github.com/webxxxxx/plugins/issues/159)，待办边界补充见 #161）
 - 关联：ADR-0039、ADR-0051、`plugins/agent/core/src/tools/host_projects.rs`、`plugins/webxui/src/workbench/{agent,dev}.rs`、`plugins/webxui/package/prompts/dev-ticket.md`
 
 ## 背景
@@ -37,4 +37,10 @@ WebXUI 开发票据的 agent 会话在 `ticket/<key>` 的独立 worktree 里运�
 - agent-core `cargo test --lib`：**37 passed**；agent `cargo test`：**186 passed**。
 - webxui `cargo test`：**248 passed**（新增 1 个对账/诊断/4 选项测试）。
 - 待部署后真实宿主补查 bug #6 的执行记录并确认 deck 诊断评论与待办 4 选项。
+
+## 补充（2026-12-27，票 #161）：待办只接阻塞当前工作的问题
+
+- 事实：票 #2 已关闭后，agent 在同一会话追问“接着做 #3 还是 #4？”，但工作台 flow/dev_run 已自动创建/调度 #3、#4；这类收尾后的流程性提问没有业务决策价值，不应阻塞 dev_run 或占用待办。对账若在票据刚关闭、会话仍 running 时命中，仍可能生成一条 pending question Decision。
+- 决策：`interaction_check` 只同步**当前开发票据仍在 doing**的提问；execution 终态或开发票据已 done 时跳过并取消该会话遗留的 pending agent.question；`sync_execution` 在票据 done 时直接标记 completed、清 session_pending，不再等待收尾提问；dev-ticket prompt 明确 finish 后结束回合，下一张票由工作台自动调度，不要询问用户接着做哪张。
+- 取舍：完成/收尾阶段的 agent.question 只留在 agent 聊天界面，不复制到 webxui 待办；真正阻塞当前票据的提问仍会进入待办并写回诊断。
 

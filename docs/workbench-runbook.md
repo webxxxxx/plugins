@@ -595,3 +595,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：`resolve_tool_call` 直接查找失败时查询统一工具目录，命中则自动改写为 `tools_call {name, arguments}`，权限/审批/只读/工作区校验沿用 tools_call；batch 使用有效调用执行但结果保留原 `name`。
 - 验证：agent-core 全量 cargo test passed；host_tool_loading 7 passed（新增搜索模式顶层/batch canonical 名两类用例）；部署后真实宿主验证。
 
+## 64. 待办边界：收尾后的“下一张票”提问不进入待办（ADR-0062 补充）
+
+- 问题：票据 #2 已关闭后 agent 追问“接着做 #3 还是 #4”，flow 已自动创建/调度 #3、#4；这类非当前工作的 question 不应进入待办或阻塞 dev_run。
+- 修复：`interaction_check` 只同步开发票据仍处于 doing 时的提问；execution 终态或票据 done 时跳过并取消该会话遗留 pending agent.question；`sync_execution` 在票据 done 时标记 completed、清 session_pending；dev prompt 要求 finish 后直接结束，不询问下一张票。
+- 验证：待实现后补充。
+
