@@ -646,5 +646,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：问题 id 保持严格 slug；选项 id 放宽为 ASCII 字母/数字开头，其余允许 ASCII 字母/数字/`_`/`-`/`.`/`+`；补回归单测覆盖版本号与 `changelog+comment` 选项 id。
 - 验证：agent 全量 `cargo test` **187 passed**（新增 `option_ids_with_dots_and_plus_are_accepted`，含 `0.2.0` 与 `changelog+comment` 选项 id）；已发布并部署 agent 0.41.152。
 
+## 72. AI 原型质量、Express refine 报错与开发过度探查（ADR-0070）
 
+- 原型质量：`prototype.md` 要求读取参考图/基线 spec；禁止把实现说明/AC 写进 UI；动态列表带示例数据；浮层默认隐藏。todo 原型需按参考图重新生成。
+- refine 报错：Express parser 对象字面量只认 `:`，模型写 `key = value` 导致 3 次重试失败；改为对象字段兼容 `=`。
+- 开发过度探查：`dev-ticket.md` 明确禁止逆向已安装插件 payload/二进制/source-kit，要求先用平台工具落最小实现。
+- 原型重做：`wb_pipeline_start` 透传 requirement_id/effort，可从 prototype 重跑已有需求。
+- 验证：待实现后补充。
 
