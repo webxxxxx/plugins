@@ -269,6 +269,12 @@ function requirementDetailHandlers(requirement) {
         await runRequirementAction(requirement, action);
       });
     },
+    onImplement(requirement) {
+      run(async () => {
+        selectRequirement(requirement.id);
+        await implementRequirement(requirement);
+      });
+    },
     onOpenTicket(ticket) {
       openTicketDetail({
         type: "ticket",

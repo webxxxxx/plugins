@@ -11,6 +11,7 @@ import {
   flowRunStepText,
   flowStepStateLabel,
   requirementPendingFailureNote,
+  requirementRetryControl,
   requirementRetryDisabled,
 } from "./workbench-model.mjs";
 
@@ -234,6 +235,16 @@ export function renderRequirementDetail(requirement, handlers = {}) {
       .filter(Boolean)
       .join("；");
     flowError.title = flowError.textContent;
+  }
+  const retry = byId("wb-requirement-detail-retry");
+  if (retry) {
+    const control = requirementRetryControl(requirement);
+    retry.hidden = !control.visible;
+    retry.disabled = control.disabled;
+    retry.textContent = control.label;
+    retry.title = control.title;
+    retry.setAttribute("aria-label", `${control.label} ${requirement.title || requirement.id}`);
+    retry.onclick = () => handlers.onImplement?.(requirement);
   }
   renderFlowRun(requirement, handlers);
   const tickets = Array.isArray(requirement.related_tickets) ? requirement.related_tickets : [];

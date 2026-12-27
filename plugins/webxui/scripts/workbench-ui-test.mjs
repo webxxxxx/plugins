@@ -24,6 +24,7 @@ import {
   prototypeSubmitVisible,
   requirementContentForSave,
   requirementPendingFailureNote,
+  requirementRetryControl,
   requirementRetryDisabled,
   selectedQuestionOptions,
   ticketRows,
@@ -431,6 +432,41 @@ test("ticket comment timestamp and completion detection", () => {
   assert.equal(isCompletionComment({ body: "workbench verification: build_ok=true, tests_ok=true" }), true);
   assert.equal(isCompletionComment({ body: "workbench failure: tests failed" }), false);
   assert.equal(isCompletionComment({ body: "普通评论" }), false);
+});
+
+test("requirement detail retry control exposes failed and blocked states", () => {
+  const failed = requirementRetryControl({
+    status: "stopped_failed",
+    flow_active: false,
+    blocked: false,
+    pending_failure_decision: null,
+  });
+  assert.equal(failed.visible, true);
+  assert.equal(failed.disabled, false);
+  assert.equal(failed.label, "重新启动流程");
+  assert.match(failed.title, /从开发阶段续跑/);
+  const pending = requirementRetryControl({ status: "pending", flow_active: false });
+  assert.equal(pending.visible, true);
+  assert.equal(pending.label, "继续/重新启动流程");
+  const active = requirementRetryControl({ status: "development", flow_active: true });
+  assert.equal(active.visible, false);
+  assert.equal(active.disabled, true);
+  const blocked = requirementRetryControl({
+    status: "pending",
+    flow_active: false,
+    blocked: true,
+  });
+  assert.equal(blocked.disabled, true);
+  assert.match(blocked.title, /阻塞/);
+  const failureDecision = requirementRetryControl({
+    status: "stopped_failed",
+    flow_active: false,
+    pending_failure_decision: { ticket_id: "7" },
+  });
+  assert.equal(failureDecision.disabled, true);
+  assert.match(failureDecision.title, /失败票据/);
+  const completed = requirementRetryControl({ status: "completed", flow_active: false });
+  assert.equal(completed.visible, false);
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

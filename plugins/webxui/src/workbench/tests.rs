@@ -6506,6 +6506,65 @@ fn flow_sync_applies_and_removes_configured_model_step_limit() {
 }
 
 #[test]
+fn dev_tick_done_ignores_stale_pending_on_completed_tickets() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础", "todo", &[], None)],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_start",
+        json!({"project_id": "p1", "ticket_id": "1"}),
+    );
+    let execution_id = started["execution"]["id"].as_str().expect("execution").to_string();
+    let session_id = started["execution"]["session_id"]
+        .as_str()
+        .expect("session")
+        .to_string();
+    call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_complete",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "execution_id": execution_id,
+            "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"}
+        }),
+    );
+    assert_eq!(tracker.ticket_status("demo-app", 1), "resolved");
+    // 模拟旧会话结束后遗留的“下一步”pending interaction；票据已关，不应再阻塞 dev_run。
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "next-ticket",
+            "sourceMessageIndex": 1,
+            "ordinal": 1,
+            "title": "接下来做哪张？",
+            "multiple": false,
+            "options": [{"id": "stop", "label": "先停在这里"}]
+        }),
+    );
+    let tick = super::dev::dev_tick_once(&wb, "p1").expect("tick");
+    assert_eq!(tick["done"], json!(true), "{tick}");
+    assert_eq!(tick["active"], json!(0), "{tick}");
+    let execution = super::agent::list_executions(&paths)
+        .into_iter()
+        .find(|record| record["ticket_id"] == json!("1"))
+        .expect("execution record");
+    assert_eq!(execution["status"], json!("completed"));
+    assert_eq!(execution["session_pending"], json!(false));
+}
+
+#[test]
 fn flow_run_stop_cancels_dev_run_task() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
