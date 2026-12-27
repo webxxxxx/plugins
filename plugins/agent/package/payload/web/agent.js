@@ -10,6 +10,7 @@ import { renderExtensionSettings } from './agent-settings-extensions.js';
 import { createModelSelector } from './agent-model-selector.js';
 import { createProjectController } from './agent-projects.js';
 import { applySessionState, subagentStatusLabel, subagentStatusTone } from './agent-session-state.js';
+import { appendToolOutputSection, hydrateLiveToolOutput } from './agent-tool-output.js';
 
 const ui = pluginUI();
 const extensionClient = createExtensionClient((name, args, options) =>
@@ -98,6 +99,7 @@ const view = {
   unreadInterruptedSessions: new Set(loadUnreadInterruptedSessions()),
   unreadFailedSessions: new Set(loadUnreadFailedSessions()),
   sessionRunningStates: new Map(),
+  liveToolCards: new Map(),
   childTabs: [],
   fileTabs: [],
   fileScroll: new Map(),
@@ -5394,18 +5396,6 @@ function appendToolCard(container, call) {
   return details;
 }
 
-function appendToolOutputSection(body, message, toolName) {
-  const divider = document.createElement('div');
-  divider.className = 'agent-tool-divider';
-  const label = document.createElement('div');
-  label.className = 'agent-tool-io-label';
-  label.textContent = toolName === 'Skill' ? '技能正文' : '输出';
-  const content = document.createElement('div');
-  content.className = 'agent-tool-content';
-  content.innerHTML = renderMarkdown(message.content);
-  body.append(divider, label, content);
-}
-
 function appendToolOutput(details, message, toolName) {
   if (!details) return;
   if (!details._pendingOutputs) details._pendingOutputs = [];
@@ -5969,9 +5959,9 @@ function renderMessages(messages, options = {}) {
   const previousScrollTop = scroller ? scroller.scrollTop : 0;
   const follow = options.autoScroll === false ? false : view.followBottom !== false;
   clearMessages();
-  view.liveProcess = null;
-  view.liveReasoning = null;
+  view.liveProcess = view.liveReasoning = null;
   view.stream = null;
+  view.liveToolCards.clear();
   const container = messagesEl();
   if (!container) return;
   const userTimes = Array.isArray(options.userTimes) ? options.userTimes : [];
@@ -6371,7 +6361,8 @@ function renderStreamingFencePreviews(stream) {
 
 function appendStreamingTool(call) {
   const wrapper = document.createElement('div');
-  appendToolCard(wrapper, call);
+  const card = appendToolCard(wrapper, call);
+  if (call?.id) view.liveToolCards.set(call.id, card);
   const replyNode = view.stream?.node;
   const hasReply = Boolean(replyNode && String(view.stream?.text ?? '').trim());
   view.stream = null;
@@ -9378,12 +9369,21 @@ function handleAgentEvent(params) {
       break;
     }
     case 'tool_call_finished':
-      appendStreamingTool({ name: event.name, arguments: event.arguments });
+      appendStreamingTool({ id: event.id, name: event.name, arguments: event.arguments });
       if (event.name === 'subagent') window.setTimeout(refreshHeaderData, 250);
       break;
     case 'tool_call_completed':
       if (event.success !== false) notifyPanelToolWrite(event.tool_name);
       if (event.tool_name === 'subagent') window.setTimeout(refreshHeaderData, 150);
+      if (event.tool_call_id) {
+        void hydrateLiveToolOutput({
+          view,
+          toolCallId: event.tool_call_id,
+          toolName: event.tool_name,
+          invoke: (name, args, options) => ui.invoke(name, args, options),
+          appendOutput: appendToolOutput,
+        });
+      }
       break;
     case 'subagent_started': {
       const id = event.session_id;
