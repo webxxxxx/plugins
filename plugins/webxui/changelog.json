@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T13:31:59Z",
+  "generated_at": "2026-12-27T13:34:17Z",
   "releases": [
+    {
+      "version": "0.3.182",
+      "released": "2026-12-27T13:31:55Z",
+      "notes": "- merge fix: 标准 spk 构建移植 SDK 并补导出 ping effect (#146)\n- fix: 标准 spk 构建移植 SDK 并补导出 ping effect (#146)"
+    },
     {
       "version": "0.3.181",
       "released": "2026-12-27T13:25:43Z",
@@ -22,11 +27,6 @@
       "version": "0.3.178",
       "released": "2026-12-27T12:49:22Z",
       "notes": "- merge feat: 工具调用效率提示层 (#140)\n- feat: 工具调用效率提示层 (#140)"
-    },
-    {
-      "version": "0.3.177",
-      "released": "2026-12-27T12:41:54Z",
-      "notes": "- merge feat: 票据评论补时间并在详情展示 (#139)\n- feat: 票据评论补时间并在详情展示 (#139)"
     }
   ]
 }
