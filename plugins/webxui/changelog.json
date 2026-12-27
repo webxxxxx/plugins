@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T13:34:17Z",
+  "generated_at": "2026-12-27T13:42:46Z",
   "releases": [
+    {
+      "version": "0.3.183",
+      "released": "2026-12-27T13:41:58Z",
+      "notes": "- merge feat: batch 超限输出落 spill 并提示回读 (#147)\n- feat: batch 超限输出落 spill 并提示回读 (#147)"
+    },
     {
       "version": "0.3.182",
       "released": "2026-12-27T13:31:55Z",
@@ -22,11 +27,6 @@
       "version": "0.3.179",
       "released": "2026-12-27T13:02:21Z",
       "notes": "- merge fix: dev_run 残留 pending 阻塞与需求继续入口 (#142)\n- fix: dev_run 不再被已完成票据残留 pending 阻塞并补需求继续入口 (#142)"
-    },
-    {
-      "version": "0.3.178",
-      "released": "2026-12-27T12:49:22Z",
-      "notes": "- merge feat: 工具调用效率提示层 (#140)\n- feat: 工具调用效率提示层 (#140)"
     }
   ]
 }
