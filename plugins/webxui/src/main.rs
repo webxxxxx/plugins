@@ -1657,33 +1657,8 @@ impl Webui {
                         })
                         .or_else(publish_platform_host)
                         .unwrap_or_else(|| "x86_64-pc-windows-msvc".to_string());
-                    // 标准本地发布：WebXUI 用 QuickJS 把 webxui/ 页面与项目内组件编译成
-                    // AOT 交互站点，写进 package/payload/web；不依赖 Node，也不用临时导出工程。
-                    let export = self.export_site(&json!({
-                        "workspace": project_root.to_string_lossy(),
-                        "entryPage": app.get("entryPage").cloned().unwrap_or(Value::Null),
-                    }))?;
-                    let export_id = export
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| "WebXUI 前端编译没有返回导出 id".to_string())?;
-                    let tree = read_tree(&self.exports_dir.join(export_id))?;
-                    let web = project_root.join("package").join("payload").join("web");
-                    if web.exists() {
-                        std::fs::remove_dir_all(&web)
-                            .map_err(|error| format!("清理 {} 失败：{error}", web.display()))?;
-                    }
-                    std::fs::create_dir_all(&web)
-                        .map_err(|error| format!("创建 {} 失败：{error}", web.display()))?;
-                    for (relative, bytes) in tree {
-                        let target = web.join(&relative);
-                        if let Some(parent) = target.parent() {
-                            std::fs::create_dir_all(parent)
-                                .map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
-                        }
-                        std::fs::write(&target, bytes)
-                            .map_err(|error| format!("写入 {} 失败：{error}", target.display()))?;
-                    }
+                    // 标准本地发布：前端由项目内 Vite 构建（build.sh 执行）写入
+                    // package/payload/web；WebXUI 不再用 QuickJS/AOT 导出或覆盖该目录。
                     _standard_guard = Some(guard);
                     (project_root.to_string_lossy().to_string(), vec![platform])
                 } else {
