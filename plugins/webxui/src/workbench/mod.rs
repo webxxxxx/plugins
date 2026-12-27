@@ -18,6 +18,7 @@ mod host_events;
 mod progress;
 mod prompts;
 mod prototype;
+mod source_baseline;
 mod release;
 mod requirements;
 mod stop;
@@ -165,6 +166,8 @@ pub fn call(
         "wb_prototype_page_save" => prototype::save(paths, arguments),
         "wb_prototype_page_delete" => prototype::delete(workbench, paths, arguments),
         "wb_prototype_page_confirm" => prototype::confirm_page(paths, arguments),
+        "wb_prototype_source_status" => source_baseline::status(paths, arguments),
+        "wb_prototype_source_confirm" => source_baseline::confirm(host, paths, arguments),
         "wb_dev_next_ticket" => dev::next_ticket(workbench, arguments),
         "wb_dev_ticket_start" => dev::ticket_start(workbench, arguments),
         "wb_dev_ticket_finish" => dev::ticket_finish(workbench, arguments),
@@ -868,6 +871,8 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_prototype_page_save",
     "wb_prototype_page_delete",
     "wb_prototype_page_confirm",
+    "wb_prototype_source_status",
+    "wb_prototype_source_confirm",
     "wb_dev_next_ticket",
     "wb_dev_run",
     "wb_dev_ticket_start",

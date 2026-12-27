@@ -51,6 +51,19 @@ pub trait FlowHost {
     fn start_run(&self, _arguments: Value) -> Result<Value, String> {
         Err("当前 flow 宿主不支持 start_run（测试/未接线）".to_string())
     }
+    /// 当前预览服务地址（`http://127.0.0.1:<port>`）；G2 截图需要。
+    fn preview_base(&self) -> Option<String> {
+        None
+    }
+    /// 对预览页面 URL 截图（桌面 WebView2 → Obscura）；不可用时返回 `None`。
+    fn capture_url_screenshot(
+        &self,
+        _url: &str,
+        _width: u32,
+        _height: u32,
+    ) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
 }
 
 fn id_of(entry: &Value) -> Result<String, String> {

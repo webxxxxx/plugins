@@ -4057,6 +4057,40 @@
           "name"
         ]
       }
+    },
+    {
+      "name": "wb_prototype_source_status",
+      "effect": "read",
+      "desc": "读取标准 Svelte 页面源基线状态：webxui/ 依赖闭包 pageSourceHash、页面列表（#/<page> 路由）、G2 确认快照与 draft 判定（hash 不一致即 draft）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_prototype_source_confirm",
+      "effect": "write",
+      "desc": "G2 源码基线确认：构建标准工程、用工作台预览服务按 #/<page> 与 1280×900 截图到 .workbench/prototype-screenshots/、提交工作区快照并写 .workbench/prototype-confirmation.json",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ]
+      }
     }
   ]
 }
