@@ -38,8 +38,14 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `feat/141`（#141）；agent 0.41.144（只改 agent/agent-core）。
+- 新增 `plugins/agent/core/src/tools/batch.rs`（模型可见 spec + 占位 execute）；`tools/mod.rs::builtin_tools` 注册；系统提示已由 #140 提示可用 batch。
+- `plugins/agent/core/src/session/tools.rs`：`run_tool_calls` 拦截顶层 `batch` 并调用 `run_batch_tool_call`；解析 1..=10 个 calls、合成 `ToolCall` 走 `resolve_tool_call`/`authorize_tool_call`/`run_tool_call_managed`；禁止嵌套 batch；只读并发安全子调用用 JoinSet 并行（遇到写/非并发安全调用前 flush 保持顺序屏障）；写/exec/审批逐项；子调用失败/只读拒绝/审批拒绝记录为子项错误不终止回合（取消仍中止）；Skill 成功时复用 loaded_skills 去重；工具引用 union；结果 JSON `{calls:[...]}` 按单项 16KiB/总 64KiB 截断并标记 `truncated`。
+- 测试：新增 `plugins/agent/core/tests/batch_tools.rs` 5 项（只读并行合并、写子调用逐项审批、审批拒绝不阻断其他、未知/嵌套/只读拒绝、截断）；`agent/README.md` 内置工具说明更新。
+- 版本 agent 0.41.144。
 
 ## Verification
 
-待实施后回写。
+- `cargo test --test batch_tools`：**5 passed**；agent 全量 `cargo test`：**185 passed**（含既有单测；集成测试单独通过）。
+- 真实宿主（2026-12-27，agent 0.41.144）：安装目录 `agent/0.41.144/payload/bin/agent.exe` 含 batch 工具说明“一次模型调用执行多个子工具调用”（grep -a 命中 1）；真实模型对话是否调用 batch 由后续使用观察（不为此发真实模型探测）；权限/审批/并发/截断语义由核心集成测试覆盖。
+- 限制：batch 的 spec 是占位工具、执行走 session 特殊路径；子调用审批拒绝按子项失败继续（与普通顶层工具拒绝终止回合不同，已在决策说明）；嵌套 batch 拒绝；不改变 max_model_steps 计数。

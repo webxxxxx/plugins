@@ -463,3 +463,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 实施（2026-12-27，agent 0.41.143 + webxui 0.3.178）：agent 默认系统提示新增工具调用效率规则（同轮独立只读/查询放同一条回复的多个 tool_calls；有 batch 时可用；确定性多步用一条 exec/本地脚本；复用已有结果；只回判断所需摘要）。WebXUI dev-ticket.md step 2 增加对应工作台提示；复合能力 wb_dev_ticket_finish 已在 #137 落地。
 - 验证：agent `cargo test` 185 passed；webxui 全量 `cargo test` 237 passed；部署 agent 0.41.143 + webxui 0.3.178 后确认安装目录 dev-ticket.md 含批量/脚本提示、agent 二进制含“工具调用效率”文本。
 - 限制：提示是软引导；batch 工具另票实现（#141）；不改工具权限/审批/并发语义。
+
+## 44. 本地 batch 元工具（ADR-0043，票 #141）
+
+- 实施（2026-12-27，agent 0.41.144）：agent-core 新增模型可见 `batch` spec（tools/batch.rs、builtin_tools 注册）；session 层拦截展开 1..=10 个子调用，合成 ToolCall 逐个走 resolve/authorize/run（只读且并发安全子调用并行，写/非并发安全与审批串行，写/非并发调用前 flush 保持顺序）；禁止嵌套 batch；子调用未知/参数错/只读拒绝/审批拒绝作为子项错误不终止回合（取消仍中止）；Skill loaded_skills 去重、tool_references union；结果 JSON {calls}，单项约 16KiB/总 64KiB 截断 + truncated 标记；不增加 max_model_steps 计数。
+- 验证：核心集成测试 `cargo test --test batch_tools` 5 passed（只读并行、写逐项审批、审批拒绝不影响其他、未知/嵌套/只读拒绝、截断）；agent 全量 `cargo test` 185 passed；部署 agent 0.41.144 后确认安装目录二进制含 batch 工具说明文本；真实模型调用行为后续观察。
+- 限制：batch spec 为占位、执行由 session 特殊路径展开；审批拒绝按子项失败继续；不嵌套；不改权限/审批语义；max_model_steps 仍按模型请求计数。
