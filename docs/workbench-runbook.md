@@ -492,3 +492,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复（agent 0.41.145）：core registry 新增 `open_subagent_ids()`（sessions+pending 的 Subagent→session_id），Core 暴露；agent `collect_subagent_children` 用 live 打开集合覆盖子会话 `status=running`（直接/嵌套/候选），否则沿用日志末尾 done/failed/interrupted；前端 childTone 补 running/done（蓝/绿圆点）、running 文案“运行中”，头部运行数计入 visible running children；running 子会话仍不可删除。
 - 验证：agent 全量 `cargo test` 186 passed；core `--test subagent` 9 passed；UI DOM 套件 subagent naming 用例（新增 running/done 图标与头部运行点断言）通过，套件后续既有 `md expected true` 失败未改变；部署 agent 0.41.145 后确认安装资产 `payload/web/agent.js` 含 `child.status === 'running'` 分支（3 处），version 0.41.145 运行中。
 - 限制：done 无额外文案；旧孤儿子会话仍按日志末尾；生产 live 集合覆盖 core registry 中子代理。
+
+## 48. 复杂项目发布固定标准 spk + fat（ADR-0047，票 #145）
+
+- 问题：复杂项目 todo 无 plugin/flow 依赖，检测 packaging=standard；发布弹框 mode 可为 fat，publish_app 对标准包也向 template.build 传 fat:true，触发 “fat bundle applies only to a composite app project”。
+- 修复（WebXUI 0.3.181）：publish_app 用 bundle_fat(packaging, mode) 仅对非 standard 且 fat 的复合工程传 fat；标准 spk 忽略 fat（标准包本身完整）。工作台发布弹框 mode 固定 fat 且禁用、packaging 固定为检测结果（当前 standard）且禁用，并显示固定说明。
+- 测试：bundle_fat helper 单测通过；workbench-ui-test 23 passed；webxui 全量 `cargo test` 239 passed；部署 0.3.181 后静态检查发布弹框固定选项；真实 `publish_workspace(mode=fat, packaging=standard)` 已越过 fat 校验，但随后暴露 temp 标准工程缺少 `../../sdk/rust`（cargo 找不到 svcd-plugin），另行 ADR-0048 修复。

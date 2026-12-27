@@ -8,6 +8,7 @@ import {
   errorMessage,
   projectCreateArgs,
   prototypeSubmitVisible,
+  releaseFixedOptions,
 } from "./workbench-model.mjs";
 import {
   hideRequirementDeckDetail,
@@ -796,12 +797,15 @@ function renderReleasePrepare(prepare) {
     }),
   );
   select.value = prepare.default_platform;
-  $("wb-release-mode").value = "thin";
-  $("wb-release-packaging").value = "auto";
-  const detected = prepare.packaging === "standard" ? "标准 spk" : "复合 spk";
+  const fixed = releaseFixedOptions(prepare);
+  $("wb-release-mode").value = fixed.mode;
+  $("wb-release-mode").disabled = true;
+  $("wb-release-packaging").value = fixed.packaging;
+  $("wb-release-packaging").disabled = true;
+  const detected = fixed.packaging === "standard" ? "标准 spk" : "复合 spk";
   const pluginDeps = (prepare.plugin_dependencies || []).join("、") || "无";
   const flowDeps = (prepare.flow_dependencies || []).join("、") || "无";
-  $("wb-release-packaging-meta").textContent = `自动检测：${detected}（plugin 依赖：${pluginDeps}；flow 依赖：${flowDeps}）${
+  $("wb-release-packaging-meta").textContent = `复杂项目发布固定：${detected} · 模式 ${fixed.mode}（plugin 依赖：${pluginDeps}；flow 依赖：${flowDeps}）${
     prepare.packaging_reason ? ` · ${prepare.packaging_reason}` : ""
   }`;
   $("wb-release-target-kind").value = "local";

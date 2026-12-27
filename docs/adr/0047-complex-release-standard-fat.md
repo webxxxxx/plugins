@@ -35,8 +35,14 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/146`（#145 票）；WebXUI 0.3.181。
+- `main.rs` 新增 `bundle_fat(packaging, mode)`：仅 `packaging != "standard" && mode == "fat"` 返回 true；`publish_app` 用它计算 template.build 的 `fat`，标准 spk + fat 不再报错；复合包行为不变。新增单测 `bundle_fat_only_applies_to_composite_projects`。
+- `workbench-model.mjs` 新增 `releaseFixedOptions(prepare)`（mode 固定 fat；packaging 为检测到的 standard/composite）；`workbench.js::renderReleasePrepare` 使用它并将 `#wb-release-mode` / `#wb-release-packaging` 禁用，meta 显示“复杂项目发布固定：标准 spk · 模式 fat …”。
+- `workbench-ui-test.mjs` 新增 releaseFixedOptions 断言（**23 passed**）。
 
 ## Verification
 
-待实施后回写。
+- `bundle_fat_only_applies_to_composite_projects` 通过；`workbench-ui-test.mjs` **23 passed**；`node --check` model/js 通过。
+- WebXUI 全量 `cargo test`：**239 passed**（新增 bundle_fat 单测）。
+- 真实宿主（2026-12-27，webxui 0.3.181）：安装资产含 `releaseFixedOptions` 与“复杂项目发布固定”文案；用 `publish_workspace` 对当前项目实际提交 `mode=fat, packaging=standard` 发布任务：fat 校验已不再报错，任务继续到 template build 的 cargo 阶段后失败于 `no matching package named svcd-plugin`（temp 导出工程缺少 `../../sdk/rust`，属于独立问题，另票 ADR-0048 处理）；证明 fat/standard 组合已解除受阻，最终发布需 sdk 修复后完成。
+- 限制：标准 spk 本身无依赖载荷，fat 对它是无操作；复合项目仍可能按检测 composite 打包；不改变 template 契约。

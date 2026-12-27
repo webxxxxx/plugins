@@ -20,6 +20,7 @@ import {
   nextStageLabel,
   parseRequirementContent,
   popDetailStack,
+  releaseFixedOptions,
   progressRows,
   pushDetailStack,
   projectCreateArgs,
@@ -489,6 +490,18 @@ test("detail stack returns to the originating detail", () => {
     ...requirement,
   });
   assert.deepEqual(stack, [{ type: "release", id: "0.1.0" }]);
+});
+
+test("complex release options are fixed to fat and detected packaging", () => {
+  assert.deepEqual(releaseFixedOptions({ packaging: "standard" }), {
+    mode: "fat",
+    packaging: "standard",
+  });
+  assert.deepEqual(releaseFixedOptions({ packaging: "composite" }), {
+    mode: "fat",
+    packaging: "composite",
+  });
+  assert.deepEqual(releaseFixedOptions({}), { mode: "fat", packaging: "standard" });
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

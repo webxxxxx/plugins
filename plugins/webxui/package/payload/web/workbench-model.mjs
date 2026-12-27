@@ -335,6 +335,14 @@ export function requirementPendingFailureNote(requirement) {
   return `有失败票据${ticket}待处理，请先在待办中处理恢复方式`;
 }
 
+/** 复杂项目发布弹框固定选项：模式固定 fat；打包形态按检测结果（无依赖=标准 spk）。 */
+export function releaseFixedOptions(prepare) {
+  return {
+    mode: "fat",
+    packaging: prepare?.packaging === "composite" ? "composite" : "standard",
+  };
+}
+
 /** 详情来源栈：比较两个详情是否同一目标（票据按 id+effort）。 */
 export function sameDetail(detail, other) {
   if (!detail || !other || detail.type !== other.type) return false;

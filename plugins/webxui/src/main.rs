@@ -1601,7 +1601,9 @@ impl Webui {
                 .get("mode")
                 .and_then(Value::as_str)
                 .unwrap_or("thin");
-            let fat = mode == "fat";
+            // 标准 app 工程没有可嵌入的依赖组件；template/plugin-tools 明确拒绝
+            // 标准工程的 fat bundle。标准 spk 本身已是完整包，fat 对它是无操作。
+            let fat = bundle_fat(packaging, mode);
 
             let mut build_args = json!({
                 "dir": project_dir,
@@ -4924,6 +4926,11 @@ fn selftest() {
     }
 }
 
+/// 仅复合应用工程支持 fat bundle；标准 spk 无论请求模式如何都按非 fat 构建。
+fn bundle_fat(packaging: &str, mode: &str) -> bool {
+    packaging != "standard" && mode == "fat"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5922,6 +5929,14 @@ mod tests {
             .expect("no desktop")
             .is_none());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bundle_fat_only_applies_to_composite_projects() {
+        assert!(!bundle_fat("standard", "fat"));
+        assert!(!bundle_fat("standard", "thin"));
+        assert!(bundle_fat("composite", "fat"));
+        assert!(!bundle_fat("composite", "thin"));
     }
 
 }
