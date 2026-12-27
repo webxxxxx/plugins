@@ -945,35 +945,26 @@ fn interaction_diagnosis(
     session_id: &str,
     questions: &[Value],
 ) -> Option<String> {
-    let state = workbench
-        .agent
-        .call("state", json!({ "session_id": session_id }))
-        .ok()?;
-    let messages = state.get("messages")?.as_array()?;
-    let offset = state
-        .get("messages_offset")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
     let source = questions
         .iter()
         .filter_map(|question| question.get("source_message_index").and_then(Value::as_u64))
         .min()?;
-    let content_from = |message: &Value| {
-        (message.get("role").and_then(Value::as_str) == Some("assistant"))
-            .then(|| message.get("content").and_then(Value::as_str))
-            .flatten()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_string)
-    };
-    let mut content = source
-        .checked_sub(offset)
-        .and_then(|index| messages.get(index as usize))
-        .and_then(&content_from);
-    if content.is_none() {
-        content = messages.iter().rev().find_map(&content_from);
-    }
-    let content = content?;
+    // session_view 从持久化 transcript 读取，后台/未加载会话也能取到提问前正文。
+    let view = workbench
+        .agent
+        .call(
+            "session_view",
+            json!({ "session_id": session_id, "offset": source, "limit": 1 }),
+        )
+        .ok()?;
+    let messages = view.get("messages")?.as_array()?;
+    let content = messages
+        .first()
+        .filter(|message| message.get("role").and_then(Value::as_str) == Some("assistant"))
+        .and_then(|message| message.get("content").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|text| !text.is_empty())?
+        .to_string();
     let fence = ["```question", "~~~question"]
         .iter()
         .filter_map(|marker| content.find(marker))
@@ -1016,6 +1007,8 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
         .unwrap_or_default();
     let stage = record.get("stage").cloned().unwrap_or(Value::Null);
     let ticket_id = record.get("ticket_id").cloned().unwrap_or(Value::Null);
+    let effort_link = record.get("effort").cloned().unwrap_or(Value::Null);
+    let requirement_link = record.get("requirement_id").cloned().unwrap_or(Value::Null);
     let mut questions = Vec::new();
     let mut refs = Vec::new();
     for interaction in interactions {
@@ -1150,6 +1143,8 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
                         "session_id": session_id,
                         "stage": stage.clone(),
                         "ticket_id": ticket_id.clone(),
+                        "effort": effort_link.clone(),
+                        "requirement_id": requirement_link.clone(),
                         "node": format!("interaction-group:{group_key}"),
                         "interaction_kind": legacy_key("kind"),
                         "interaction_id": legacy_interaction_id,

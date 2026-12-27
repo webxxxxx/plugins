@@ -586,6 +586,6 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - 问题：Bug #6 开发会话在 worktree 里调用 `wb_*` 被拒；诊断只在聊天里，deck 仍 doing；最新 4 选项问题未进待办（待办仍是旧的 3 选项决策）。
 - 根因：宿主工具项目匹配只认项目根/直接子目录，不含 `.worktrees/` 后代；`reconcile_approvals` 只看 `status=open`，跳过开发 execution 的 `running`；`interaction_check` 不读提问前诊断正文。
-- 修复：项目级宿主工具按已知项目根前缀匹配（取最长根）；对账覆盖 `open` 与 `running`；新建问题 Decision 时写入 question_reason，并在开发票据上追加 `workbench diagnosis:` deck 评论、提交主工作区；dev prompt 要求阻塞时调用 `wb_dev_ticket_fail` 写清 reason。
+- 修复：项目级宿主工具按已知项目根前缀匹配（取最长根）；对账覆盖 `open` 与 `running`；新建问题 Decision 时通过 `session_view` 读取持久化诊断并写入 question_reason，并在开发票据上追加 `workbench diagnosis:` deck 评论、提交主工作区；dev prompt 要求阻塞时调用 `wb_dev_ticket_fail` 写清 reason。
 - 验证：agent-core 37 passed、agent 186 passed、webxui 248 passed（含运行中问题 4 选项 + question_reason + deck 诊断评论回归）；部署后对现存 bug #6 触发补查验证。
 
