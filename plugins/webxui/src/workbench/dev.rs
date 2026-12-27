@@ -1644,20 +1644,24 @@ pub fn stage_check(workbench: &Workbench, arguments: &Value) -> Result<Value, St
             }))
         }
         "prototype" => {
-            let fetched = artifacts::artifact_get(
-                paths,
-                &json!({ "project_id": project.id, "kind": "prototype" }),
-            )?;
-            let content = &fetched["artifact"]["content"];
-            let pages = content.get("pages").and_then(Value::as_array);
-            if pages.map(|rows| rows.is_empty()).unwrap_or(true) {
-                return Err("原型工件缺少 pages（需要 WebXUI 项目文件对象）".to_string());
+            let pages = super::source_baseline::pages(&project.workspace)?;
+            if pages.is_empty() {
+                return Err("webxui/pages 里没有 Svelte 页面；原型阶段需要写 webxui/pages/*.svelte".to_string());
             }
+            let invalid = crate::svelte_components::invalid_components(&project.workspace)?;
+            if !invalid.is_empty() {
+                return Err(format!(
+                    "组件清单校验失败：{} 个组件缺少或非法 component.json",
+                    invalid.len()
+                ));
+            }
+            let page_source_hash = super::source_baseline::page_source_hash(&project.workspace)?;
             Ok(json!({
                 "ok": true,
                 "stage": "prototype",
-                "pages": pages.map(|rows| rows.len()).unwrap_or(0),
-                "revision": fetched["revision"],
+                "pages": pages.len(),
+                "pageSourceHash": page_source_hash,
+                "revision": current_revision(&project.workspace),
             }))
         }
         "development" => {

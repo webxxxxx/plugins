@@ -681,3 +681,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 验证：`editor-component-guide`/`editor-express`/`editor-refine-chat` 29 passed；重建 edit-core/editor 并同步；发布 webxui 0.3.210。
 
 
+
+## 77. 原型/G2 切换 Svelte 源码基线（ADR-0075，#178）
+
+- 原型阶段不再写 `webxui/current.json` / prototype 工件：`prototype.md` 与 `skills/webxui` 改为用 `svelte_files_list/read/write` 直接写 `webxui/pages/*.svelte`、`svelte_component_manifest_write` 写 `component.json`，并用 `svelte_build` 做真实 Vite 构建校验。
+- 流程 `workbench.pipeline.json` 移除 `proto_read`（artifact_get）与 `proto_refine`（旧 refine_check），`proto_edit_wait` 直接到 `gate2`；`wb_prototype_submit` 只检查 `webxui/pages` 并发送 `prototype.submitted`（payload 带 `pageSourceHash`），不再写 current/工件。
+- 工作台原型 tab 移除页面新增/编辑/删除与 snapshot JSON 表单：`wb_prototype_pages_list` 读 `webxui/pages/*.svelte` + `wb_prototype_source_status`（draft/confirmed 由依赖闭包 hash 与 `.workbench/prototype-confirmation.json` 决定）；页面操作只保留「在 Svelte 编辑器中打开」；工具栏新增「确认 G2 源基线（构建+截图）」调用 `wb_prototype_source_confirm`；`wb_prototype_page_save/delete/confirm` 能力退役。
+- 进度/门：prototype 阶段完成与 G2 以源码基线确认快照为准（headless 跳过）；`wb_stage_check(stage=prototype)` 检查 `webxui/pages/*.svelte` 存在且组件清单有效，返回 `pageSourceHash`。
+- G2 决策通过钩子改调 `source_baseline::confirm`（构建→预览截图→git 快照→写确认文件）；`dev-ticket`/`spec-review`/`spec-complete`/`requirement-*` 提示词同步标准 Svelte/Tailwind/宿主 SDK 约束。
+- 宿主模块 SDK 随 `svelte-kit/sdk` 复制到项目 `webxui/lib/webxui/`（`host-sdk.ts`、`http.ts`、`json.ts`、`index.ts`），页面用模块 import 调用 capability/flow/plugin action。
+- 验证（本轮）：`cargo test` 全量（见提交记录）；真实宿主冒烟见票面 #178。

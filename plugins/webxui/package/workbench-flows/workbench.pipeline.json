@@ -449,30 +449,6 @@
         "timeout_secs": 86400
       },
       {
-        "id": "proto_read",
-        "kind": "task",
-        "uses": "webxui.wb_artifact_get@0",
-        "in": {
-          "project_id": {
-            "$from": "/input/project_id"
-          },
-          "kind": "prototype"
-        }
-      },
-      {
-        "id": "proto_refine",
-        "kind": "task",
-        "uses": "webxui.wb_editor_refine_check@0",
-        "in": {
-          "project_id": {
-            "$from": "/input/project_id"
-          },
-          "content": {
-            "$from": "/nodes/proto_read/out/artifact/content"
-          }
-        }
-      },
-      {
         "id": "gate2",
         "kind": "human",
         "form": {
@@ -1038,14 +1014,6 @@
       },
       {
         "from": "proto_edit_wait",
-        "to": "proto_read"
-      },
-      {
-        "from": "proto_read",
-        "to": "proto_refine"
-      },
-      {
-        "from": "proto_refine",
         "to": "gate2"
       },
       {

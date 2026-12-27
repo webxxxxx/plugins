@@ -43,7 +43,7 @@ pub fn progress_get(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     let artifacts = json!({
         "requirement": has_artifact(&project, "requirement"),
         "spec": spec_present,
-        "prototype": has_artifact(&project, "prototype"),
+        "prototype": project.headless || super::prototype::has_confirmation(&project),
         "dev": has_artifact(&project, "dev"),
         "release": has_artifact(&project, "release"),
     });
@@ -61,7 +61,7 @@ pub fn progress_get(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     let requirement_done = artifacts["requirement"] == json!(true)
         && artifacts["spec"] == json!(true)
         && total > 0;
-    let prototype_done = artifacts["prototype"] == json!(true);
+    let prototype_done = project.headless || super::prototype::has_confirmation(&project);
     let development_done = artifacts["dev"] == json!(true) || (total > 0 && done == total);
     let release_done = artifacts["release"] == json!(true) || release_metadata;
     let stages = [

@@ -1538,109 +1538,77 @@ fn agent_interrupted_cancel_and_manual_cancel_reasons_reach_requirement() {
 }
 
 #[test]
-fn prototype_pages_crud_status_follows_g2_confirmation_snapshot() {
+fn prototype_pages_list_uses_svelte_sources_and_source_baseline() {
     let paths = paths();
-    let tracker = Arc::new(FakeTracker::default());
-    tracker.set_snapshot(json!({"efforts": []}));
-    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let wb = workbench(&paths);
     let host = FakeHost::default();
-    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    fs::write(
+        workspace.join("webxui").join("pages").join("menu.svelte"),
+        "<main data-wx-id=\"menu-main\">菜单</main>\n",
+    )
+    .unwrap();
     let listed = call_ok(
         &wb,
         &host,
         "wb_prototype_pages_list",
         json!({"project_id": "p1"}),
     );
-    assert_eq!(listed["total"], json!(0));
+    let pages = listed["pages"].as_array().expect("pages");
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages[0]["name"], json!("home"));
+    assert_eq!(pages[0]["route"], json!("#/home"));
+    assert_eq!(pages[0]["status"], json!("draft"));
+    assert_eq!(pages[1]["name"], json!("menu"));
+    assert_eq!(listed["confirmed"], json!(false));
+    assert_eq!(listed["draft"], json!(true));
 
-    let saved = call_ok(
-        &wb,
-        &host,
-        "wb_prototype_page_save",
+    // 模拟 G2 源码基线确认（截图 + hash + commit）后状态变为 confirmed。
+    let hash = super::source_baseline::page_source_hash(&workspace).unwrap();
+    let shot = workspace.join(".workbench/prototype-screenshots/home-1280x900.png");
+    fs::create_dir_all(shot.parent().unwrap()).unwrap();
+    fs::write(&shot, b"\x89PNG\r\n\x1a\nfake").unwrap();
+    let screenshots = vec![
         json!({
-            "project_id": "p1",
-            "page": {"name": "home", "title": "首页", "snapshot": {"surfaceId": "home", "components": []}}
+            "page": "home",
+            "route": "#/home",
+            "viewport": {"name": "desktop", "width": 1280, "height": 900},
+            "screenshot": ".workbench/prototype-screenshots/home-1280x900.png",
         }),
-    );
-    assert_eq!(saved["page"]["status"], json!("draft"));
-    assert_eq!(saved["page"]["confirmed"], json!(false));
-    let one = call_ok(
-        &wb,
-        &host,
-        "wb_prototype_page_confirm",
-        json!({"project_id": "p1", "name": "home"}),
-    );
-    assert_eq!(one["pages"][0]["status"], json!("confirmed"));
-    assert_eq!(one["confirmed"], json!("home"));
-    super::prototype::confirm_snapshot(&paths, "p1").expect("confirm snapshot");
+        json!({
+            "page": "menu",
+            "route": "#/menu",
+            "viewport": {"name": "desktop", "width": 1280, "height": 900},
+            "screenshot": ".workbench/prototype-screenshots/home-1280x900.png",
+        }),
+    ];
+    let pages = super::source_baseline::pages(&workspace).unwrap();
+    super::source_baseline::write_confirmation(&workspace, "p1", &hash, "abc123", &pages, &screenshots)
+        .unwrap();
     let confirmed = call_ok(
         &wb,
         &host,
         "wb_prototype_pages_list",
         json!({"project_id": "p1"}),
     );
+    assert_eq!(confirmed["confirmed"], json!(true));
     assert_eq!(confirmed["pages"][0]["status"], json!("confirmed"));
-    assert_eq!(confirmed["confirmed"], json!(1));
 
-    let changed = call_ok(
-        &wb,
-        &host,
-        "wb_prototype_page_save",
-        json!({
-            "project_id": "p1",
-            "original_name": "home",
-            "page": {"name": "home", "title": "首页 v2", "snapshot": {"surfaceId": "home", "components": []}}
-        }),
-    );
-    assert_eq!(changed["page"]["status"], json!("draft"));
-
-    let _ = call_ok(
-        &wb,
-        &host,
-        "wb_prototype_page_save",
-        json!({
-            "project_id": "p1",
-            "page": {"name": "about", "title": "关于", "snapshot": {"surfaceId": "about", "components": []}}
-        }),
-    );
-    let duplicate = call_err(
-        &wb,
-        &host,
-        "wb_prototype_page_save",
-        json!({
-            "project_id": "p1",
-            "page": {"name": "about", "title": "重复", "snapshot": {"surfaceId": "about", "components": []}}
-        }),
-    );
-    assert!(duplicate.contains("已存在"), "{duplicate}");
-
-    super::prototype::confirm_snapshot(&paths, "p1").expect("confirm snapshot 2");
-    tracker.set_snapshot(deck_snapshot(
-        "demo-app",
-        Some("规格"),
-        &[(1, "页面开发", "todo", &[], None)],
-    ));
-    let guarded = call_err(
-        &wb,
-        &host,
-        "wb_prototype_page_delete",
-        json!({"project_id": "p1", "name": "home"}),
-    );
-    assert!(guarded.contains("confirm"), "{guarded}");
-    let deleted = call_ok(
-        &wb,
-        &host,
-        "wb_prototype_page_delete",
-        json!({"project_id": "p1", "name": "home", "confirm": true}),
-    );
-    assert_eq!(deleted["deleted"], json!("home"));
-    let after = call_ok(
+    fs::write(
+        workspace.join("webxui").join("pages").join("menu.svelte"),
+        "<main data-wx-id=\"menu-main\">菜单 v2</main>\n",
+    )
+    .unwrap();
+    let draft = call_ok(
         &wb,
         &host,
         "wb_prototype_pages_list",
         json!({"project_id": "p1"}),
     );
-    assert_eq!(after["total"], json!(1));
+    assert_eq!(draft["confirmed"], json!(false));
+    assert_eq!(draft["pages"][0]["status"], json!("draft"));
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
 }
 
 #[test]
@@ -2017,11 +1985,8 @@ fn headless_project_skips_prototype_and_allows_empty_release() {
     let rejected = call_err(
         &wb,
         &host,
-        "wb_prototype_page_save",
-        json!({
-            "project_id": "p-headless",
-            "page": {"name": "home", "title": "首页"}
-        }),
+        "wb_prototype_submit",
+        json!({"project_id": "p-headless"}),
     );
     assert!(rejected.contains("无页面"), "{rejected}");
     let release = call_ok(
@@ -4152,116 +4117,18 @@ fn editor_binding_draft_submit_is_cas_and_emits_flow_signal() {
 }
 
 #[test]
-fn prototype_artifact_put_syncs_current_and_pages_list() {
-    let paths = paths();
-    let wb = workbench(&paths);
-    let host = FakeHost::default();
-    let (_created, workspace) = create_project(&wb, &host, "complex");
-    call_ok(
-        &wb,
-        &host,
-        "wb_artifact_put",
-        json!({
-            "project_id": "p1",
-            "kind": "prototype",
-            "content": {
-                "format": "webxui-file/1",
-                "id": "p1",
-                "name": "Demo",
-                "pages": [{"name": "home", "title": "首页"}]
-            }
-        }),
-    );
-    let current: Value =
-        serde_json::from_slice(&fs::read(workspace.join("webxui").join("current.json")).unwrap())
-            .unwrap();
-    assert_eq!(current["pages"][0]["name"], json!("home"));
-    let listed = call_ok(
-        &wb,
-        &host,
-        "wb_prototype_pages_list",
-        json!({"project_id": "p1"}),
-    );
-    assert_eq!(listed["pages"][0]["name"], json!("home"));
-}
-
-#[test]
-fn prototype_submit_syncs_edited_content_back_to_artifact() {
-    let paths = paths();
-    let agent = Arc::new(FakeAgent::default());
-    let wb = agent_workbench(&paths, agent);
-    let host = FakeHost::default();
-    let (_created, _workspace) = create_project(&wb, &host, "complex");
-    call_ok(
-        &wb,
-        &host,
-        "wb_artifact_put",
-        json!({
-            "project_id": "p1",
-            "kind": "prototype",
-            "content": {
-                "format": "webxui-file/1",
-                "id": "p1",
-                "name": "Demo",
-                "pages": [{"name": "home", "title": "首页"}]
-            }
-        }),
-    );
-    call_ok(
-        &wb,
-        &host,
-        "wb_agent_execution_open",
-        json!({"project_id": "p1", "stage": "prototype", "idempotency_key": "run-sync-prototype"}),
-    );
-    call_ok(
-        &wb,
-        &host,
-        "wb_prototype_submit",
-        json!({
-            "project_id": "p1",
-            "content": {
-                "format": "webxui-file/1",
-                "id": "p1",
-                "name": "Demo",
-                "pages": [
-                    {"name": "home", "title": "首页"},
-                    {"name": "menu", "title": "菜单"}
-                ]
-            }
-        }),
-    );
-    let fetched = call_ok(
-        &wb,
-        &host,
-        "wb_artifact_get",
-        json!({"project_id": "p1", "kind": "prototype"}),
-    );
-    assert_eq!(fetched["artifact"]["content"]["pages"].as_array().unwrap().len(), 2);
-    assert_eq!(fetched["artifact"]["content"]["pages"][1]["name"], json!("menu"));
-}
-
-#[test]
-fn prototype_submit_writes_current_and_signals_flow() {
+fn prototype_submit_signals_flow_without_writing_current_json() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
     let wb = agent_workbench(&paths, agent);
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
-    call_ok(
-        &wb,
-        &host,
-        "wb_artifact_put",
-        json!({
-            "project_id": "p1",
-            "kind": "prototype",
-            "content": {
-                "format": "webxui-file/1",
-                "id": "p1",
-                "name": "Demo App",
-                "pages": [{"name": "home", "title": "首页"}]
-            }
-        }),
-    );
+    fs::write(
+        workspace.join("webxui").join("pages").join("menu.svelte"),
+        "<main data-wx-id=\"menu-main\">菜单</main>\n",
+    )
+    .unwrap();
+    let before = fs::read(workspace.join("webxui").join("current.json")).ok();
     call_ok(
         &wb,
         &host,
@@ -4278,16 +4145,19 @@ fn prototype_submit_writes_current_and_signals_flow() {
         "wb_prototype_submit",
         json!({"project_id": "p1"}),
     );
+    assert_eq!(submitted["submitted"], json!(true));
     assert_eq!(submitted["run_id"], json!("run-1"));
-    assert_eq!(submitted["submitted"]["submitted"], json!(true));
-    let current: Value =
-        serde_json::from_slice(&fs::read(workspace.join("webxui").join("current.json")).unwrap())
-            .unwrap();
-    assert_eq!(current["pages"][0]["name"], json!("home"));
+    assert_eq!(submitted["pages"], json!(2));
+    assert_eq!(submitted["pageSourceHash"].as_str().map(str::len), Some(64));
+    let after = fs::read(workspace.join("webxui").join("current.json")).ok();
+    assert_eq!(before, after, "submit 不再写 current.json");
     let signals = host.signals.lock().unwrap().clone();
     let last = signals.last().expect("prototype signal");
     assert_eq!(last["id"], json!("run-1"));
     assert_eq!(last["signal"], json!("prototype.submitted"));
+    assert_eq!(last["payload"]["pageSourceHash"], submitted["pageSourceHash"]);
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
 }
 
 #[test]
@@ -4831,19 +4701,19 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
     assert_eq!(ok["ok"], json!(true));
     assert_eq!(ok["tickets"]["total"], json!(2));
     assert_eq!(ok["tracker"], json!("deck"));
+    fs::remove_file(_workspace.join("webxui").join("pages").join("home.svelte")).unwrap();
     let err = call_err(
         &wb,
         &host,
         "wb_stage_check",
         json!({"project_id": "p1", "stage": "prototype"}),
     );
-    assert!(err.contains("prototype"), "{err}");
-    call_ok(
-        &wb,
-        &host,
-        "wb_artifact_put",
-        json!({"project_id": "p1", "kind": "prototype", "content": {"pages": [{"name": "home"}]}}),
-    );
+    assert!(err.contains("Svelte 页面"), "{err}");
+    fs::write(
+        _workspace.join("webxui").join("pages").join("home.svelte"),
+        "<main data-wx-id=\"home-main\">首页</main>\n",
+    )
+    .unwrap();
     let ok = call_ok(
         &wb,
         &host,
@@ -4851,6 +4721,7 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
         json!({"project_id": "p1", "stage": "prototype"}),
     );
     assert_eq!(ok["pages"], json!(1));
+    assert_eq!(ok["pageSourceHash"].as_str().map(str::len), Some(64));
     let err = call_err(
         &wb,
         &host,
@@ -5395,7 +5266,9 @@ fn prompt_templates_render_and_reject_missing_variables() {
         "wb_prompt_render",
         json!({"name": "prototype", "variables": {"project_id": "p1", "requirement_id": "req-0001", "effort": "demo-app-req-0001", "feedback": ""}}),
     );
-    assert!(prototype["prompt"].as_str().expect("proto").contains("kind=prototype"));
+    let prototype_prompt = prototype["prompt"].as_str().expect("proto");
+    assert!(prototype_prompt.contains("svelte_file_write"), "{prototype_prompt}");
+    assert!(!prototype_prompt.contains("kind=prototype"));
     let dev = call_ok(
         &wb,
         &host,

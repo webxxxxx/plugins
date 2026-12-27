@@ -743,12 +743,17 @@ pub fn install_builtin_components(
     }
     let webxui = root.join("webxui");
     let mut copied = 0usize;
-    for directory in ["components", "shared", "styles"] {
+    for (directory, destination) in [
+        ("components", webxui.join("components")),
+        ("shared", webxui.join("shared")),
+        ("styles", webxui.join("styles")),
+        ("sdk", webxui.join("lib").join("webxui")),
+    ] {
         let source = kit.join(directory);
         if !source.is_dir() {
             continue;
         }
-        copied += copy_missing_tree(&source, &webxui.join(directory))?;
+        copied += copy_missing_tree(&source, &destination)?;
     }
     // 旧项目若只有默认 app.css，补上样式入口；已有自定义内容不覆盖。
     let app_css = webxui.join("app.css");
@@ -925,6 +930,13 @@ mod tests {
         assert!(root.join("webxui/components/accessibility.ts").is_file());
         assert!(root.join("webxui/shared/text-value.ts").is_file());
         assert!(root.join("webxui/styles/tokens.css").is_file());
+        assert!(root.join("webxui/lib/webxui/host-sdk.ts").is_file());
+        let sdk = fs::read_to_string(root.join("webxui/lib/webxui/host-sdk.ts")).unwrap();
+        assert!(sdk.contains("createHostSdk"));
+        assert!(sdk.contains("./http"));
+        assert!(root.join("webxui/lib/webxui/http.ts").is_file());
+        assert!(root.join("webxui/lib/webxui/json.ts").is_file());
+        assert!(root.join("webxui/lib/webxui/index.ts").is_file());
         let manifest: Value = serde_json::from_slice(
             &fs::read(root.join("webxui/components/Button.component.json")).unwrap(),
         )

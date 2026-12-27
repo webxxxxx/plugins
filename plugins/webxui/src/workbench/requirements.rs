@@ -460,8 +460,6 @@ const FLOW_STEPS: [FlowStepDef; 8] = [
             "proto_gen_wait",
             "proto_check",
             "proto_edit_wait",
-            "proto_read",
-            "proto_refine",
         ],
     },
     FlowStepDef {
