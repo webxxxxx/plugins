@@ -43,8 +43,14 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `feat/139`（#139）；deck 0.2.43 + WebXUI 0.3.177。
+- deck：`domain::Comment` 新增 `at_ms`（camelCase `atMs`，None 跳过）；本地 markdown 写入 `<!-- deck:at_ms=... -->`，解析时识别/剥离并设置 at_ms；`append_comment` 增加时间参数，`local_markdown.rs` 的 issue_patch/close/comment_add 等写入统一 `Some(now_ms())`；`comment_from_api` 增 at_ms 参数，hosted provider 从 `created_at/createdAt/created` 解析时间；`agent_tools::issue_get` 评论项输出 `atMs`。
+- WebXUI：`PeerTrackerHost::issue_get` 请求 `"comments": 200`；`wb_work_item_get` 新增 `comment_items`（author/body/atMs）与 `comment_count`，保留原 `comments` 数量；`workbench-model.mjs` 新增 `commentTimestamp`/`isCompletionComment`；`workbench-details.mjs` 所有票据详情新增“评论”区（作者/时间/正文、空态、完成评论高亮/徽标、滚动）；CSS 使用现有 tokens；`workbench-ui-test.mjs` 增补 20 passed；FakeTracker 支持 detail comments 并在 `work_item_get` 测试断言 `comment_items/comment_count/atMs`。
+- 测试：deck 全量 **82 passed**（含新评论写/读时间与旧评论 None 的断言）；webxui 全量结果待回填；真实宿主验证待发版后补。
 
 ## Verification
 
-待实施后回写。
+- deck `cargo test`：**82 passed**。
+- WebXUI `workbench-ui-test.mjs`：**20 passed**；webxui 全量 `cargo test`：**237 passed**；work_item_get 评论通路测试通过。
+- 真实宿主（2026-12-27，deck 0.2.43 + webxui 0.3.177）：临时 git 项目创建 bug 票并调用 `wb_dev_ticket_fail` 写 workbench failure 评论，随后 `wb_work_item_get` 返回 `comments:1`（兼容计数）、`comment_count:1`、`comment_items:[{author:null, atMs:1798374859686, body:"workbench failure: ..."}]`；临时项目/目录已清理。旧评论 atMs=None / “时间未知”由 deck 解析测试与 UI 纯函数测试覆盖；完成评论高亮由纯函数 + 静态资产检查覆盖，页面目视由用户刷新确认。
+- 限制：旧评论不回填；远端仅当 API 提供可解析创建时间才显示；评论正文纯文本换行不渲染 Markdown；评论多时区域内部滚动。

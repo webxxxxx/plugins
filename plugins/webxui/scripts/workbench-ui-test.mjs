@@ -2,6 +2,7 @@
 //   node scripts/workbench-ui-test.mjs
 import assert from "node:assert/strict";
 import {
+  commentTimestamp,
   decisionAnswer,
   decisionAnswerSummary,
   decisionOpenArgs,
@@ -15,6 +16,7 @@ import {
   flowStepStateLabel,
   formatLocalTimestamp,
   gateRows,
+  isCompletionComment,
   nextStageLabel,
   parseRequirementContent,
   progressRows,
@@ -418,6 +420,17 @@ test("decision history times and answer summary are formatted", () => {
     decisionAnswerSummary({ answer: { free_text: "手写理由" } }),
     "自由文本：手写理由",
   );
+});
+
+test("ticket comment timestamp and completion detection", () => {
+  const at = new Date(2026, 11, 27, 18, 1, 28).getTime();
+  assert.equal(commentTimestamp({ atMs: at }), "2026-12-27 18:01:28");
+  assert.equal(commentTimestamp({ at_ms: at }), "2026-12-27 18:01:28");
+  assert.equal(commentTimestamp({}), "");
+  assert.equal(isCompletionComment({ body: "verified" }), true);
+  assert.equal(isCompletionComment({ body: "workbench verification: build_ok=true, tests_ok=true" }), true);
+  assert.equal(isCompletionComment({ body: "workbench failure: tests failed" }), false);
+  assert.equal(isCompletionComment({ body: "普通评论" }), false);
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

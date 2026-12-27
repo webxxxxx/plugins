@@ -63,6 +63,7 @@ struct FakeTracker {
 struct FakeTrackerState {
     snapshot: Value,
     detail_bodies: BTreeMap<String, String>,
+    detail_comments: BTreeMap<String, Value>,
 }
 
 impl FakeTracker {
@@ -83,6 +84,14 @@ impl FakeTracker {
             .unwrap()
             .detail_bodies
             .insert(format!("{effort}:{key}"), body.to_string());
+    }
+
+    fn set_detail_comments(&self, effort: &str, key: &str, comments: Value) {
+        self.state
+            .lock()
+            .unwrap()
+            .detail_comments
+            .insert(format!("{effort}:{key}"), comments);
     }
 
     fn ticket_status(&self, effort: &str, number: u64) -> String {
@@ -213,6 +222,10 @@ impl TrackerHost for FakeTracker {
             .ok_or_else(|| format!("fake deck: issue not found {key}"))?;
         if let Some(body) = state.detail_bodies.get(&format!("{effort}:{key}")) {
             issue["body"] = json!(body);
+        }
+        if let Some(comments) = state.detail_comments.get(&format!("{effort}:{key}")) {
+            issue["comments"] = comments.clone();
+            issue["commentCount"] = json!(comments.as_array().map(Vec::len).unwrap_or(0));
         }
         Ok(issue)
     }
@@ -664,6 +677,15 @@ fn work_item_get_reads_full_body_from_tracker_detail() {
         &[(1, "A", "todo", &[], None)],
     ));
     tracker.set_detail_body("demo-app", "1", "完整 ticket 正文");
+    tracker.set_detail_comments(
+        "demo-app",
+        "1",
+        json!([
+            {"author": "workbench", "atMs": 1798374000000u64, "body": "workbench failure: failed"},
+            {"author": "deck", "atMs": 1798374001000u64, "body": "verified"},
+            {"author": "deck", "body": "旧评论"}
+        ]),
+    );
     let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
     let host = FakeHost::default();
     let (_created, _workspace) = create_project(&wb, &host, "complex");
@@ -678,6 +700,10 @@ fn work_item_get_reads_full_body_from_tracker_detail() {
     assert_eq!(detail["ticket"]["title"], json!("A"));
     assert_eq!(detail["ticket"]["description"], json!("完整 ticket 正文"));
     assert_eq!(detail["ticket"]["body"], json!("完整 ticket 正文"));
+    assert_eq!(detail["ticket"]["comment_count"], json!(3));
+    assert_eq!(detail["ticket"]["comment_items"][0]["atMs"], json!(1798374000000u64));
+    assert_eq!(detail["ticket"]["comment_items"][1]["body"], json!("verified"));
+    assert!(detail["ticket"]["comment_items"][2].get("atMs").is_none());
     let missing = call_err(
         &wb,
         &host,
