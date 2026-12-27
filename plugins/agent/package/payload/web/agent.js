@@ -1337,7 +1337,7 @@ function renderHeaderPopover() {
     if (jobs.length > 0) {
       const jobsTitle = document.createElement('div');
       jobsTitle.className = 'agent-popover-title';
-      jobsTitle.textContent = '后台任务';
+      jobsTitle.textContent = '执行作业';
       headerUi.popover.append(jobsTitle);
     }
     for (const job of jobs) {

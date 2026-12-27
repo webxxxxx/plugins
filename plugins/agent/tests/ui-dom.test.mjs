@@ -1807,9 +1807,14 @@ await runCheck(
     document.querySelector('[title="查看后台任务"]')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const text = document.querySelector('.agent-header-popover')?.textContent ?? '';
+    const titles = [...document.querySelectorAll('.agent-header-popover .agent-popover-title')].map(
+      (node) => node.textContent,
+    );
     const rows = [...document.querySelectorAll('.agent-popover-job')].map((row) => row.textContent);
     body.dataset.calljobs = String(
       text.includes('后台任务') &&
+        titles.filter((title) => title === '后台任务').length === 1 &&
+        titles.includes('执行作业') &&
         rows.length === 2 &&
         rows.some((row) => row.includes('子代理') && row.includes('subagent') && row.includes('运行中')) &&
         rows.some((row) => row.includes('执行命令') && row.includes('exec') && row.includes('已中断')),
