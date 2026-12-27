@@ -879,27 +879,79 @@ impl SessionInner {
                 })
             })
             .collect();
+        let spill = if self.context_policy().spill_enabled {
+            self.spill.clone()
+        } else {
+            None
+        };
         let mut total = 0usize;
+        let mut any_truncated = false;
         let mut final_items: Vec<Value> = Vec::with_capacity(items.len());
-        for mut item in items {
+        for (index, mut item) in items.into_iter().enumerate() {
             let field = if item.get("content").is_some() {
                 "content"
             } else {
                 "error"
             };
             let text = item.get(field).and_then(Value::as_str).unwrap_or("").to_string();
-            let (clipped, per_truncated) = clip_batch_text(&text, BATCH_PER_RESULT_CHARS);
-            let remaining = BATCH_TOTAL_CHARS.saturating_sub(total);
-            let (final_text, total_truncated) = clip_batch_text(&clipped, remaining);
-            if per_truncated || total_truncated {
+            let original_chars = text.chars().count();
+            let remaining = BATCH_TOTAL_PREVIEW_CHARS.saturating_sub(total);
+            if original_chars > BATCH_PER_RESULT_PREVIEW_CHARS || original_chars > remaining {
+                any_truncated = true;
+                let name = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+                    .to_string();
+                let label = format!("batch-{}-{}-{}", call.id, index + 1, name);
+                let spill_result = match &spill {
+                    Some(store) => store
+                        .write_text(&label, &text)
+                        .await
+                        .map_err(|error| format!("写入 spill 失败：{error}")),
+                    None => Err("当前会话未启用或未配置 spill 存储".to_string()),
+                };
+                let marker = batch_spill_marker(
+                    original_chars,
+                    spill_result.as_ref().ok(),
+                    spill_result.as_ref().err().map(String::as_str),
+                );
+                let marker_chars = marker.chars().count();
+                let preview_budget =
+                    BATCH_PER_RESULT_PREVIEW_CHARS.min(remaining).saturating_sub(marker_chars);
+                let preview_chars = preview_budget.min(original_chars);
+                let preview: String = text.chars().take(preview_chars).collect();
+                let final_text = if preview.is_empty() {
+                    marker
+                } else {
+                    format!("{preview}\n\n{marker}")
+                };
+                total += final_text.chars().count();
+                item[field] = json!(final_text);
                 item["truncated"] = json!(true);
+                item["original_chars"] = json!(original_chars);
+                item["preview_chars"] = json!(preview_chars);
+                match &spill_result {
+                    Ok(file) => {
+                        item["spill_path"] = json!(file.path.to_string_lossy());
+                        if file.truncated {
+                            item["spill_truncated"] = json!(true);
+                        }
+                    }
+                    Err(error) => {
+                        item["spill_error"] = json!(error);
+                    }
+                }
+            } else {
+                total += original_chars;
             }
-            total += final_text.chars().count();
-            item[field] = json!(final_text);
             final_items.push(item);
         }
-        let content = serde_json::to_string(&json!({ "calls": final_items }))
-            .unwrap_or_else(|error| format!("batch 结果序列化失败：{error}"));
+        let content = serde_json::to_string(&json!({
+            "calls": final_items,
+            "truncated": any_truncated
+        }))
+        .unwrap_or_else(|error| format!("batch 结果序列化失败：{error}"));
         ToolRunOutcome {
             call,
             success: true,
@@ -914,17 +966,34 @@ impl SessionInner {
 }
 
 const BATCH_MAX_CALLS: usize = 10;
-const BATCH_PER_RESULT_CHARS: usize = 16 * 1024;
-const BATCH_TOTAL_CHARS: usize = 64 * 1024;
+const BATCH_PER_RESULT_PREVIEW_CHARS: usize = 8 * 1024;
+const BATCH_TOTAL_PREVIEW_CHARS: usize = 32 * 1024;
 
-fn clip_batch_text(text: &str, max_chars: usize) -> (String, bool) {
-    let count = text.chars().count();
-    if count <= max_chars {
-        return (text.to_string(), false);
+/// 子结果被截断时的明确恢复标记：完整内容在 spill 路径，或说明为何未保存。
+fn batch_spill_marker(
+    original_chars: usize,
+    spilled: Option<&crate::spill::SpillFile>,
+    spill_error: Option<&str>,
+) -> String {
+    match spilled {
+        Some(file) => {
+            let mut marker = format!(
+                "[... batch 子结果已截断：原文 {original_chars} 字符；完整内容保存到: {} ...]",
+                file.path.display()
+            );
+            if file.truncated {
+                marker.push_str("\n[... spill 文件达到单文件字节上限，保存内容也不完整 ...]");
+            }
+            marker.push_str(
+                "\n[... 使用 read_file 的 offset/limit（长单行用 byte_offset/byte_limit）或 grep 读取该文件以恢复省略内容；省略部分不可猜测 ...]",
+            );
+            marker
+        }
+        None => format!(
+            "[... batch 子结果已截断：原文 {original_chars} 字符；未保存完整内容（{}）...]\n[... 请缩小查询范围或单独调用该工具；省略部分不可猜测 ...]",
+            spill_error.unwrap_or("spill 不可用")
+        ),
     }
-    let mut clipped: String = text.chars().take(max_chars).collect();
-    clipped.push('…');
-    (clipped, true)
 }
 
 fn batch_sub_item(

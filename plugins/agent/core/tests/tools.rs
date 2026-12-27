@@ -251,6 +251,7 @@ fn builtin_registry_exposes_expected_tools() {
     assert_eq!(
         names,
         vec![
+            "batch".to_string(),
             "edit_file".to_string(),
             "exec".to_string(),
             "glob".to_string(),

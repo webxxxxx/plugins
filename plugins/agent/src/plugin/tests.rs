@@ -3044,6 +3044,8 @@
         assert!(prompt.contains("exec 命令或本地脚本"));
         assert!(prompt.contains("复用已有结果"));
         assert!(prompt.contains("只把需要判断的结果摘要带回"));
+        assert!(prompt.contains("batch 子结果出现 truncated/spill_path"));
+        assert!(prompt.contains("不要把截断预览当完整证据"));
         assert!(!prompt.contains("默认自动审批"), "系统提示不应重复运行时审批规则");
         let runtime = build_runtime_context(&config, &preset, true);
         assert!(runtime.contains("Web 工具：已启用"));

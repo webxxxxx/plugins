@@ -505,3 +505,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复（template 0.1.7 + webxui 0.3.182）：template.build 前检测 `../../sdk/rust` 解析缺失，调用模板仓 `plugin_tools::vendor_sdk` 复制 `sdk/rust` 到工程并改写 Cargo.toml 为 `sdk/rust`（仓库内项目跳过）；WebXUI `export_project_source` 的 `ping` capability 补 `"effect": "read"`。
 - 验证：template 11 单测 + 4 集成通过；webxui 导出测试通过、全量 `cargo test` 239 passed；真实 `publish_workspace(mode=fat, packaging=standard, target=local)` 成功，写入 `D:\test\releases\0.1.0.json`，spk `todo-0.1.0-x86_64-pc-windows-msvc.spk`，`wb_releases_list` total=1。
 - 限制：导出源码 zip 不预含 sdk/rust；仓库外直接 cargo build 需 `./build.sh`/template。
+
+## 50. batch 超限输出 spill 与恢复标记（ADR-0049，票 #147）
+
+- 问题：batch 原先用 clip_batch_text 对单项 16KiB/总 64KiB 硬截断，只追加 `…`，完整内容丢失，模型容易基于截断预览猜结论。
+- 修复（agent 0.41.146 + webxui 0.3.183）：单项预览 8KiB、总预览 32KiB；超限项完整原文写入会话 spill 文件，子项返回 `truncated/original_chars/preview_chars/spill_path`（spill 文件自截断加 `spill_truncated`，无存储/失败加 `spill_error`）及明确恢复标记（路径、原文长度、read_file offset/limit/byte_offset/byte_limit 或 grep 回读提示、不可猜测）；顶层 `truncated`；content/error 同样处理。batch 工具描述、agent 系统提示、webxui dev-ticket.md 追加“遇到 truncated/spill_path 按标记回读 spill，不猜测省略内容”规则；agent README 同步。
+- 测试：core batch_tools 6 passed（含 5×20,000 字符 spill 全量校验、无 spill 显式标记测试）；agent 插件全量 186 passed；core 全量通过（顺带补齐 builtin_registry_exposes_expected_tools 漏列 batch 的陈旧断言）；部署 agent 0.41.146 + webxui 0.3.183 后确认 agent.exe 与 dev-ticket.md 均含 truncated/spill_path 回读规则（grep 各命中 1）。
+- 限制：32KiB 只计预览内容，标记额外占少量字符；spill 不可用时不能恢复全文，只明确告知。
