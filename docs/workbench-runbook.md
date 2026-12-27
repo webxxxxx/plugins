@@ -607,3 +607,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 跳过只忽略待办，不回答/取消底层 flow 或 agent 会话，也不清理 worktree；已跳过的 agent.question 不会再被对账重新创建。
 - 验证：webxui 全量 cargo test 251 passed（新增 skip 状态与不重建用例）；workbench-ui 30 passed；部署 webxui 0.3.198。
 
+## 66. 工作台详情评论 Markdown 渲染（ADR-0065）
+
+- 问题：bug 详情评论是原始 Markdown。根因 `commentItem` 用 `textContent`，且引用块内的标题/列表未递归解析。
+- 修复：评论正文改用 `renderMarkdown` 并加 `wb-markdown` 类；quote 块递归渲染内部 Markdown；评论 body 去掉 `pre-wrap`。
+- 验证：待实现后补充。
+
