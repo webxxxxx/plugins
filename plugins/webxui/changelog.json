@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T12:36:49Z",
+  "generated_at": "2026-12-27T12:44:25Z",
   "releases": [
+    {
+      "version": "0.3.177",
+      "released": "2026-12-27T12:41:54Z",
+      "notes": "- merge feat: 票据评论补时间并在详情展示 (#139)\n- feat: 票据评论补时间并在详情展示 (#139)"
+    },
     {
       "version": "0.3.176",
       "released": "2026-12-27T12:35:58Z",
@@ -22,11 +27,6 @@
       "version": "0.3.173",
       "released": "2026-12-27T11:03:56Z",
       "notes": "- fix: 插件重启后恢复 workbench dev-run 任务 (#135)"
-    },
-    {
-      "version": "0.3.172",
-      "released": "2026-12-27T10:44:43Z",
-      "notes": "- merge feat: 工作台 max_model_steps 可配置并修复插件活动配置读取 (#134)\n- feat: 工作台 max_model_steps 可配置并修复插件活动配置读取 (#134)\n- docs: 记录工作台 max_model_steps 配置化 ADR"
     }
   ]
 }
