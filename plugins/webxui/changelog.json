@@ -1,8 +1,18 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T14:09:25Z",
+  "generated_at": "2026-12-27T14:16:07Z",
   "releases": [
+    {
+      "version": "0.3.188",
+      "released": "2026-12-27T14:14:15Z",
+      "notes": "- ui: 新建项目勾选项短标签与 tooltip (#152)"
+    },
+    {
+      "version": "0.3.187",
+      "released": "2026-12-27T14:11:38Z",
+      "notes": "- ui: 发布详情附件操作改用图标按钮 (#151)"
+    },
     {
       "version": "0.3.186",
       "released": "2026-12-27T14:07:41Z",
@@ -17,16 +27,6 @@
       "version": "0.3.184",
       "released": "2026-12-27T13:44:32Z",
       "notes": "- ui: 手动发布按钮改为发布 (#148)"
-    },
-    {
-      "version": "0.3.183",
-      "released": "2026-12-27T13:41:58Z",
-      "notes": "- merge feat: batch 超限输出落 spill 并提示回读 (#147)\n- feat: batch 超限输出落 spill 并提示回读 (#147)"
-    },
-    {
-      "version": "0.3.182",
-      "released": "2026-12-27T13:31:55Z",
-      "notes": "- merge fix: 标准 spk 构建移植 SDK 并补导出 ping effect (#146)\n- fix: 标准 spk 构建移植 SDK 并补导出 ping effect (#146)"
     }
   ]
 }
