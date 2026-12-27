@@ -5299,6 +5299,28 @@ fn prompt_templates_render_and_reject_missing_variables() {
         json!({"name": "prototype", "variables": {"project_id": "p1", "requirement_id": "req-0001", "effort": "demo-app-req-0001", "feedback": ""}}),
     );
     assert!(prototype["prompt"].as_str().expect("proto").contains("kind=prototype"));
+    let dev = call_ok(
+        &wb,
+        &host,
+        "wb_prompt_render",
+        json!({
+            "name": "dev-ticket",
+            "variables": {
+                "project_id": "p1",
+                "requirement_id": "req-0001",
+                "effort": "demo-app-req-0001",
+                "workspace": "D:/demo/.worktrees/1",
+                "ticket_id": "1",
+                "ticket_title": "基础能力",
+                "ticket_description": "实现基础能力",
+                "execution_id": "exec-1"
+            }
+        }),
+    );
+    let dev_prompt = dev["prompt"].as_str().expect("dev prompt");
+    assert!(dev_prompt.contains("放在同一条回复的多个 tool_calls"), "{dev_prompt}");
+    assert!(dev_prompt.contains("exec/本地脚本"), "{dev_prompt}");
+    assert!(dev_prompt.contains("wb_dev_ticket_finish"), "{dev_prompt}");
     let error = call_err(
         &wb,
         &host,

@@ -3040,6 +3040,10 @@
         assert!(prompt.contains("status=running"));
         assert!(prompt.contains("jobs wait"));
         assert!(prompt.contains("不要重复发起"));
+        assert!(prompt.contains("放在同一条回复的多个 tool_calls"));
+        assert!(prompt.contains("exec 命令或本地脚本"));
+        assert!(prompt.contains("复用已有结果"));
+        assert!(prompt.contains("只把需要判断的结果摘要带回"));
         assert!(!prompt.contains("默认自动审批"), "系统提示不应重复运行时审批规则");
         let runtime = build_runtime_context(&config, &preset, true);
         assert!(runtime.contains("Web 工具：已启用"));
