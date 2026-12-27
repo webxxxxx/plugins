@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted（2026-12-27；实施票 [#129](https://github.com/webxxxxx/plugins/issues/129)，已本地与真实宿主验证）。补充 [ADR-0030](0030-flow-polling-convergence.md) 的事件驱动后台任务契约；跨仓依赖 plugin-manager [ADR-0079](https://github.com/webxxxxx/plugin-manager/blob/main/docs/adr/0079-flow-run-changed-event.md)。
+Accepted（2026-12-27；实施票 [#129](https://github.com/webxxxxx/plugins/issues/129)，已本地与真实宿主验证）。补充 [ADR-0030](0030-flow-polling-convergence.md) 的事件驱动后台任务契约；跨仓依赖 plugin-manager [ADR-0079](https://github.com/webxxxxx/plugin-manager/blob/main/docs/adr/0079-flow-run-changed-event.md)。[ADR-0032](0032-stop-reason-and-dev-recovery-entry.md) 修正本 ADR 中需求中断原因展示与开发失败恢复入口的缺口。
 
 ## Context
 
@@ -43,7 +43,7 @@ Accepted（2026-12-27；实施票 [#129](https://github.com/webxxxxx/plugins/iss
    - `dev_run` 取消任务后不再派发新票；已启动但被停止的执行由上述协调标记。
 
 3. **需求状态暴露停止事实。**
-   - `requirements.rs` 的派生把最近 run 的 `cancelled`、`failed` 映射为 `stopped_failed`，并在 `flow_error` 中给出 `run_id`、状态与原因（取消用“流程已取消”，失败用现有错误 detail）；保留现有 UI 的“重新启动流程”入口。
+   - `requirements.rs` 的派生把最近 run 的 `cancelled`、`failed` 映射为 `stopped_failed`，并在 `flow_error` 中给出 `run_id`、状态与原因（取消用“流程已取消”，失败用现有错误 detail）；保留现有 UI 的“重新启动流程”入口。中断原因透传与开发失败恢复入口的后续修正见 [ADR-0032](0032-stop-reason-and-dev-recovery-entry.md)。
    - `paused(interrupted)` 的 run 仍属于未结束 run，不在本轮自动映射/自动恢复；沿用 host `flow.runs.recover`，避免在缺少恢复裁决时误重跑非幂等步骤。
    - 不新增自动越过门或自动重试非幂等节点的路径。
 
