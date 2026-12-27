@@ -590,7 +590,7 @@ pub fn add_original_words(text: &str, source: &str, words: &str) -> String {
 }
 
 /// 在 `## Comments` / `## 评论` 下追加一条评论；没有该节时追加到文末。
-pub fn append_comment(text: &str, body: &str, author: Option<&str>) -> String {
+pub fn append_comment(text: &str, body: &str, author: Option<&str>, at_ms: Option<u64>) -> String {
     let normalized = normalized_text(text);
     let mut lines: Vec<String> = normalized.split('\n').map(str::to_string).collect();
     let section_start = lines.iter().position(|line| is_comments_heading(line));
@@ -613,7 +613,11 @@ pub fn append_comment(text: &str, body: &str, author: Option<&str>) -> String {
         Some(author) => format!("### {author}"),
         None => format!("### comment {}", existing_comments + 1),
     };
-    let mut block = vec![String::new(), heading, String::new()];
+    let mut block = vec![String::new(), heading];
+    if let Some(at_ms) = at_ms {
+        block.push(format!("<!-- deck:at_ms={at_ms} -->"));
+    }
+    block.push(String::new());
     block.extend(body.trim_end().lines().map(str::to_string));
     block.push(String::new());
     match section_start {
@@ -867,15 +871,19 @@ mod tests {
     #[test]
     fn appends_comments_under_existing_or_new_section() {
         let source = "# 标题\n\n正文。\n";
-        let once = append_comment(source, "第一条评论", None);
+        let once = append_comment(source, "第一条评论", None, Some(1798374000000));
         assert!(once.contains("## Comments"));
         assert!(once.contains("### comment 1"));
-        let twice = append_comment(&once, "第二条评论", Some("alice"));
+        assert!(once.contains("<!-- deck:at_ms=1798374000000 -->"));
+        let twice = append_comment(&once, "第二条评论", Some("alice"), None);
         assert!(twice.contains("### comment 1"));
         assert!(twice.contains("### alice"));
         let parsed = parse_markdown(&twice, "fallback");
         assert_eq!(parsed.comments.len(), 2);
         assert_eq!(parsed.comments[0].body, "第一条评论");
+        assert_eq!(parsed.comments[0].at_ms, Some(1798374000000));
+        assert_eq!(parsed.comments[1].at_ms, None);
+        assert_eq!(parsed.comments[1].body, "第二条评论");
         assert_eq!(parsed.comments[1].author.as_deref(), Some("alice"));
         assert_eq!(parsed.comments[1].body, "第二条评论");
         assert!(!parsed.body.contains("第一条评论"));

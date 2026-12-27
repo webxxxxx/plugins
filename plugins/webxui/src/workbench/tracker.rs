@@ -67,6 +67,7 @@ impl TrackerHost for PeerTrackerHost {
                 "effort": effort,
                 "key": key,
                 "body": "full",
+                "comments": 200,
             }),
         )?;
         Self::unwrap_payload(raw)

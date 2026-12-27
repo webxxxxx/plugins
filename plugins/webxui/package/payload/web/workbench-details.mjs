@@ -2,7 +2,7 @@
 
 import { renderAttachmentList } from "./workbench-attachments.mjs";
 import { renderMarkdown } from "./workbench-markdown.mjs";
-import { ticketStatusTone } from "./workbench-model.mjs";
+import { commentTimestamp, isCompletionComment, ticketStatusTone } from "./workbench-model.mjs";
 
 const TICKET_STATUS_LABELS = {
   todo: "待实施",
@@ -79,6 +79,51 @@ function attachmentList(attachments, handlers) {
   return list;
 }
 
+function commentItem(comment) {
+  const item = document.createElement("li");
+  const completion = isCompletionComment(comment);
+  item.className = completion ? "wb-comment completion" : "wb-comment";
+  const header = document.createElement("div");
+  header.className = "wb-comment-head";
+  const author = document.createElement("span");
+  author.className = "wb-comment-author";
+  author.textContent = comment.author || "未知作者";
+  const timeText = commentTimestamp(comment) || "时间未知";
+  const time = document.createElement("span");
+  time.className = "wb-comment-time";
+  time.textContent = timeText;
+  time.title = timeText;
+  header.append(author, time);
+  if (completion) {
+    const tag = document.createElement("span");
+    tag.className = "wb-comment-tag";
+    tag.textContent = "完成";
+    header.append(tag);
+  }
+  const body = document.createElement("p");
+  body.className = "wb-comment-body";
+  body.textContent = comment.body || "";
+  item.append(header, body);
+  return item;
+}
+
+function commentsSection(item) {
+  const block = section("评论");
+  const rows = Array.isArray(item.comment_items) ? item.comment_items : [];
+  if (rows.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "wb-empty";
+    empty.textContent = "暂无评论";
+    block.append(empty);
+    return block;
+  }
+  const list = document.createElement("ol");
+  list.className = "wb-comments";
+  list.replaceChildren(...rows.map(commentItem));
+  block.append(list);
+  return block;
+}
+
 export function renderTicketDetail(item, handlers) {
   const root = byId("wb-ticket-detail");
   root.hidden = false;
@@ -100,6 +145,7 @@ export function renderTicketDetail(item, handlers) {
     markdownField("说明", item.description || item.body),
   );
   root.append(title, statusLine, meta);
+  root.append(commentsSection(item));
   const attachments = section("附件");
   attachments.append(attachmentList(item.attachments, handlers));
   const actions = document.createElement("div");

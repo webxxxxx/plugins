@@ -189,6 +189,7 @@ impl IssuesApi for FakeApi {
         let comment = Comment {
             id: format!("c{}", list.len() + 1),
             author: Some("tester".into()),
+            at_ms: Some(123),
             body: body.to_string(),
         };
         list.push(comment.clone());

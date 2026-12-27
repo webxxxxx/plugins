@@ -75,6 +75,9 @@ pub struct Comment {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+    /// 评论创建时间（毫秒）；旧评论/后端未提供时为 None。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
     pub body: String,
 }
 

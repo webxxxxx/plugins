@@ -451,3 +451,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 实施（2026-12-27，WebXUI 0.3.176）：`workbench-model.mjs` 新增 `formatLocalTimestamp`、`decisionTimes`、`decisionAnswerSummary`；`workbench-view.mjs` 所有待办项显示时间行（历史创建+处理、pending 创建，本地时间到秒、title 同值）；所有非 pending 项（含无 questions 审批类）改为原生 button 展开/收起，带 `aria-expanded`/`aria-controls`；展开面板统一包含 questions 只读选项、问题/原因/状态/来源/resolver/理由/置信度/时间/答案/工具/参数摘要/AI 建议/links、history 时间线、默认折叠原始 JSON；CSS 用现有 tokens。
 - 验证：`workbench-ui-test.mjs` **19 passed**；webxui 全量 `cargo test` **237 passed**；部署 0.3.176 后静态资产检查通过（含时间/展开函数与样式）+ 页面刷新目视（无自动化浏览器截图测试）。
 - 限制：默认折叠不持久化；时间用浏览器本地时间；不改后端 Decision 数据结构。
+
+## 42. 票据评论时间与评论区（ADR-0041，票 #139）
+
+- 实施（2026-12-27，deck 0.2.43 + webxui 0.3.177）：deck `Comment` 增加可选 `at_ms`（JSON `atMs`）；本地 markdown 新评论在标题下写 `<!-- deck:at_ms=<ms> -->`，解析时剥离并回填；旧评论 None；`append_comment` 增时间参数，issue_patch/close/comment_add 等自动带当前时间；hosted 评论从 API created_at 解析。`issue_get` comments 项带 atMs；WebXUI `PeerTrackerHost::issue_get` 传 `comments: 200`；`wb_work_item_get` 新增 `comment_items`（author/body/atMs）+ `comment_count`，保留 comments 数量；票据详情所有票据新增评论区（作者/本地时间/纯文本正文，旧评论显示“时间未知”，空态“暂无评论”，verified/workbench verification 完成评论高亮+“完成”徽标，区域内部滚动）。
+- 验证：deck `cargo test` 82 passed；`workbench-ui-test.mjs` 20 passed；webxui 全量 `cargo test` 237 passed；真实宿主（deck 0.2.43 + webxui 0.3.177）临时项目写 workbench failure 评论并读回 `comment_items/atMs` 与兼容的 comments 数量，临时资源已清理；页面刷新目视（无自动化浏览器截图测试）。
+- 限制：旧评论不回填时间；远端无 created_at 时时间未知；评论不渲染 Markdown；不改票据列表行。

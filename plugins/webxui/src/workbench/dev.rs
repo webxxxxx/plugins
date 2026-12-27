@@ -699,6 +699,16 @@ pub fn work_item_get(workbench: &Workbench, arguments: &Value) -> Result<Value, 
         ticket["description"] = json!(body);
         ticket["body"] = json!(body);
     }
+    let comment_items = detail
+        .get("comments")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    ticket["comment_count"] = json!(detail
+        .get("commentCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(comment_items.len() as u64));
+    ticket["comment_items"] = json!(comment_items);
     if let Some(row) = super::requirements::load_rows(&project)
         .unwrap_or_default()
         .into_iter()

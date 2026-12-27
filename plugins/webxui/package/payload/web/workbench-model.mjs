@@ -295,6 +295,23 @@ export function decisionAnswerSummary(decision) {
     .join('；');
 }
 
+/** 评论时间：有 atMs/at_ms 显示本地到秒，否则空（UI 显示时间未知）。 */
+export function commentTimestamp(comment) {
+  const value = Number(comment?.atMs ?? comment?.at_ms);
+  return Number.isFinite(value) && value > 0 ? formatLocalTimestamp(value) : '';
+}
+
+/** 完成类评论：deck verified 或 workbench verification。 */
+export function isCompletionComment(comment) {
+  const body = String(comment?.body ?? '').trim();
+  if (!body) return false;
+  return (
+    /(?:^|\n)\s*verified\b/i.test(body) ||
+    /(?:^|\n)\s*workbench verification\b/i.test(body) ||
+    /workbench verification:/i.test(body)
+  );
+}
+
 /** 审批类历史 Decision 的状态文案：resolved + approve/deny 明确显示批准/拒绝。 */
 export function decisionStatusLabel(decision) {
   if (decision?.source !== "agent.approval" || decision?.status !== "resolved") return null;

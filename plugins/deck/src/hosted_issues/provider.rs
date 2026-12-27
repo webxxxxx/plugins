@@ -464,7 +464,13 @@ impl HttpIssuesApi {
                 .and_then(user_login)
                 .or_else(|| value.get("author").and_then(user_login)),
         };
-        comment_from_api(id, author, body)
+        let at_ms = value
+            .get("created_at")
+            .or_else(|| value.get("createdAt"))
+            .or_else(|| value.get("created"))
+            .and_then(Value::as_str)
+            .and_then(parse_rfc3339);
+        comment_from_api(id, author, body, at_ms)
     }
 
     fn list_issue_path(&self) -> String {

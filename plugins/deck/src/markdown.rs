@@ -238,7 +238,26 @@ fn extract_comments(rest: &str) -> Vec<Comment> {
     let mut current: Option<(String, Vec<String>)> = None;
     let push_current = |current: &mut Option<(String, Vec<String>)>, out: &mut Vec<Comment>| {
         if let Some((heading, body_lines)) = current.take() {
-            let body = body_lines.join("\n").trim().to_string();
+            let mut at_ms = None;
+            let mut kept = Vec::new();
+            for line in &body_lines {
+                let trimmed = line.trim();
+                if at_ms.is_none()
+                    && trimmed.starts_with("<!-- deck:at_ms=")
+                    && trimmed.ends_with("-->")
+                {
+                    let raw = trimmed
+                        .trim_start_matches("<!-- deck:at_ms=")
+                        .trim_end_matches("-->")
+                        .trim();
+                    if let Ok(value) = raw.parse::<u64>() {
+                        at_ms = Some(value);
+                        continue;
+                    }
+                }
+                kept.push(line.clone());
+            }
+            let body = kept.join("\n").trim().to_string();
             if body.is_empty() && heading.trim().is_empty() {
                 return;
             }
@@ -257,6 +276,7 @@ fn extract_comments(rest: &str) -> Vec<Comment> {
             out.push(Comment {
                 id: format!("comment-{}", out.len() + 1),
                 author,
+                at_ms,
                 body,
             });
         }

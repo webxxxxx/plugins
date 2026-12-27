@@ -169,8 +169,18 @@ pub fn normalize_ref(raw: &str) -> String {
         .to_string()
 }
 
-pub fn comment_from_api(id: String, author: Option<String>, body: String) -> Comment {
-    Comment { id, author, body }
+pub fn comment_from_api(
+    id: String,
+    author: Option<String>,
+    body: String,
+    at_ms: Option<u64>,
+) -> Comment {
+    Comment {
+        id,
+        author,
+        at_ms,
+        body,
+    }
 }
 
 #[cfg(test)]
@@ -250,7 +260,8 @@ mod tests {
 
     #[test]
     fn comment_helper_keeps_author_optional() {
-        let comment = comment_from_api("1".into(), Some("alice".into()), "hi".into());
+        let comment = comment_from_api("1".into(), Some("alice".into()), "hi".into(), Some(42));
         assert_eq!(comment.author.as_deref(), Some("alice"));
+        assert_eq!(comment.at_ms, Some(42));
     }
 }

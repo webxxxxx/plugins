@@ -825,7 +825,13 @@ fn issue_get(backend: &dyn TrackerBackend, object: &Map<String, Value>) -> Resul
                 .comments
                 .iter()
                 .take(comment_limit)
-                .map(|comment| json!({"author": comment.author, "body": comment.body}))
+                .map(|comment| {
+                    json!({
+                        "author": comment.author,
+                        "atMs": comment.at_ms,
+                        "body": comment.body
+                    })
+                })
                 .collect();
             let data = json!({
                 "key": issue_key(&issue),
