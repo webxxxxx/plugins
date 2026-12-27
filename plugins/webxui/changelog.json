@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T14:20:47Z",
+  "generated_at": "2026-12-27T14:23:21Z",
   "releases": [
+    {
+      "version": "0.3.191",
+      "released": "2026-12-27T14:20:40Z",
+      "notes": "- ui: 发布附件图标按钮去边框 (#155)"
+    },
     {
       "version": "0.3.190",
       "released": "2026-12-27T14:18:51Z",
@@ -22,11 +27,6 @@
       "version": "0.3.187",
       "released": "2026-12-27T14:11:38Z",
       "notes": "- ui: 发布详情附件操作改用图标按钮 (#151)"
-    },
-    {
-      "version": "0.3.186",
-      "released": "2026-12-27T14:07:41Z",
-      "notes": "- fix: 补齐 workbench-view selectedQuestionOptions 导入 (#150)"
     }
   ]
 }
