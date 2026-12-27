@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T10:19:43Z",
+  "generated_at": "2026-12-27T10:31:18Z",
   "releases": [
+    {
+      "version": "0.3.171",
+      "released": "2026-12-27T10:30:51Z",
+      "notes": "- fix: 开发票据重试复用 retry_turn 避免重复用户消息 (#133)\n- feat: 工作台 run 步骤条与事件驱动控制 (#131)\n- fix: 透传 agent 中断原因并统一开发失败恢复入口 (#130)\n- feat: flow 停止传播与 agent 回合中断恢复 (#129)\n- fix(agent,webxui): 修复 #128 审查发现\n- feat(agent,webxui): 会话状态事件与后台任务事件唤醒 (#128)\n- fix(webxui): 修复隐藏图标按钮被 display 覆盖\n- fix(webxui): 原型提交仅限原型阶段\n- feat(webxui): 审批历史显示已批准或已拒绝\n- style(webxui): 缩小附件缩略图并完整显示\n- perf(webxui): 移除弹框遮罩模糊改善滚动\n- style(webxui): deck 图标移到状态行 effort 后\n- style(webxui): 轻量需求详情 deck 图标\n- fix(webxui): 详情页 Markdown、票据跳转与 deck 图标\n- fix(webxui): 规格复核读取原型页面\n- feat(webxui): 增加短时 toast 操作反馈\n- fix(webxui): 绑定原型提交按钮点击事件\n- style(webxui): 原型提交按钮与新增按钮同组右对齐\n- style(webxui): 原型提交改为图标按钮\n- fix(webxui): 补全原型提交入口\n- fix(webxui): 恢复 watcher 时补发 flow 信号\n- fix(webxui): 同步原型工件与页面数据\n- feat(webxui): deck 地图详情渲染 Markdown\n- feat(webxui): 待办历史倒序与滚动分页\n- fix(webxui): 恢复历史答案展开按钮函数\n- style(webxui): 历史待办只读，移除重开入口\n- fix(webxui): 历史答案卡默认折叠且展开后只读\n- fix(webxui): agent 直接回答问题回填历史答案\n- feat(webxui): 补齐待办答题卡样式、统一确认弹框与数据表设计器交互\n- fix(webxui): 补齐 watch 信号入参 schema\n- fix(webxui): 修复 G1 提前、question 写回重试与历史勾选态\n- fix(webxui): 清理失败需求留下的空会话\n- fix(webxui): req_check 传入需求范围\n- chore(webxui): 记录宿主事件接收并更新事件总线版本\n- merge #127: 审批/提问迁移宿主事件总线\n- feat: 审批与提问迁移到宿主事件总线\n- style(webxui): 编辑弹框图片附件只显示缩略图和右上角移除 X\n- fix(webxui): 附件删除改到需求编辑弹框\n- fix(webxui): 统一弹框并补齐票据正文与附件删除\n- fix(webxui): 事件丢失时刷新待办自动补查审批"
+    },
     {
       "version": "0.3.37",
       "released": "2026-12-18T06:59:28Z",
