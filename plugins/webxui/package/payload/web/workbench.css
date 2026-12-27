@@ -481,6 +481,19 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-icon-btn.primary:hover { filter: brightness(0.96); color: var(--wx-color-primary-contrast); }
 .wb-icon-btn.danger:hover { border-color: var(--wx-color-danger); color: var(--wx-color-danger); }
 .wb-icon-btn:disabled { opacity: var(--wx-disabled-opacity); cursor: not-allowed; }
+.wb-icon-btn.ghost {
+  width: 28px;
+  height: 28px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--wx-color-muted);
+}
+.wb-icon-btn.ghost:hover {
+  border-color: transparent;
+  background: var(--wx-color-surface-2);
+  color: var(--wx-color-text);
+}
+.wb-release-attachment-actions { display: inline-flex; align-items: center; gap: 2px; }
 .wb-table-wrap {
   overflow-x: auto;
   border: 1px solid var(--wx-color-border);

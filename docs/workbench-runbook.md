@@ -556,3 +556,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 问题：新建项目勾选项 ? tip 里括号重复显示选项名（无页面应用/快速交付）。
 - 修复（WebXUI 0.3.190）：hint/title/aria-label 改为只保留说明“跳过原型/G2”“跳过完成核对与 code review”；新建/重命名/工作台创建表单同步。
 - 验证：workbench-ui 29 passed；部署 webxui 0.3.190 后静态检查安装资产确认短 hint 与分组间距样式。
+
+## 58. 发布附件图标按钮去边框（ADR-0058，票 #155）
+
+- 问题：发布详情附件行下载/打开资源管理器图标带边框，视觉过重像 demo。
+- 修复（WebXUI 0.3.191）：附件按钮使用 `ghost` 样式（28px、透明边框与背景、muted 图标；hover 才出现浅底和正文色），附件操作组 gap 2px。
+- 验证：workbench-ui 29 passed；部署 webxui 0.3.191 后安装资产确认 ghost class 2 处与透明边框/背景样式。

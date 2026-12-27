@@ -24,8 +24,11 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/156`（#155 票）；WebXUI 0.3.191。
+- `workbench-details.mjs` 附件行两个 `iconButton` 传 `className: "ghost"`。
+- `workbench.css` 新增 `.wb-icon-btn.ghost`（28px、透明边框/背景、muted 图标；hover 浅底+正文色）与 `.wb-release-attachment-actions`（inline-flex、gap 2px）。
 
 ## Verification
 
-待实施后回写。
+- `workbench-ui-test.mjs`：**29 passed**（新增 ghost class + 透明边框/背景规则断言）。
+- 真实宿主（2026-12-27，webxui 0.3.191 运行中）：安装资产 `workbench-details.mjs` 含 `className: "ghost"`（2 处），`workbench.css` 含 `.wb-icon-btn.ghost` 透明边框/背景规则。
