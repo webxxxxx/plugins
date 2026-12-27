@@ -613,3 +613,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：评论正文改用 `renderMarkdown` 并加 `wb-markdown` 类；quote 块递归渲染内部 Markdown；评论 body 去掉 `pre-wrap`。
 - 验证：webxui 全量 cargo test 251 passed；workbench-ui 31 passed；部署 webxui 0.3.199 后安装资产确认。
 
+## 67. 复杂项目根目录标准 spk 工程与本地发布切换（ADR-0066）
+
+- 问题：复杂项目标准包发布走 WebXUI AOT 临时导出，忽略项目自己的 dist/前端代码，按钮事件不生效。
+- 修复：项目根生成 package/、src/main.rs、build.sh/build.json/Cargo.toml/.plugin.json 等标准 spk 脚手架；build.sh 只同步已有 dist 到 package/payload/web + cargo 构建（不调用 Node）；本地标准包发布直接用工作区根 template.build→plugin bundle→store.publish，不再走 AOT 临时导出。
+- 验证：待实现后补充。
+
