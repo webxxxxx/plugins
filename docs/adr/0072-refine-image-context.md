@@ -21,7 +21,20 @@
 3. **测试**：新增 refine chat 用例：先上传图片发送，再发不带附件的新指令，断言第二次 provider 输入仍带该图片且 kind=image。
 4. 重新生成 edit-core/editor 资产并同步插件，发布 webxui 新版本。
 
+## Implementation
+
+- `spikes/editor-prototype/src/refine-chat.svelte.ts`：新增 `lastUserAttachments()`；`send()` 在本次无新待发附件时沿用上一条 user 消息附件。
+- `RefineChat.svelte`：自动模式 `startAuto()` 同样沿用上一条 user 图片附件。
+- `src/edit-core/prompts/express.ts`：第 12 条改为附件图片是目标视觉，要求按图复刻布局/颜色/间距/圆角/字体/图标/背景，按图重建整页或选中子树并保留 binding/functionCall/dataModel。
+- 测试新增「后续指令沿用上一条用户消息的图片附件」。
+
 ## 取舍
 
 - 只在本次没有新附件时沿用上一条图片，避免无界累积历史图片和请求体膨胀；用户要换图仍可上传新图。
 - 不引入完整聊天历史到 refine provider（模型每轮仍是单轮视觉修改）；只补上图片上下文与视觉复刻指令。
+
+## Verification
+
+- `pnpm vitest run tests/editor-refine-chat.test.ts tests/editor-refine-auto-ui.test.ts`：**22 passed**（含新增后续指令沿用图片用例）。
+- 已重新生成 edit-core 与 editor bundle 并同步插件；发布 webxui v0.3.206 并部署。
+
