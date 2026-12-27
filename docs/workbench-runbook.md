@@ -659,5 +659,6 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 现象：新原型在编辑器预览中报 `RuntimeAdapterError: runtime 缺少 UiStore 的适配组件（implementation.web=UiStore）`。
 - 根因：新增了 UiStore catalog 与 Svelte 组件，但 `src/runtime/component-loaders.ts` 没加 `UiStore` loader，也没有 `UiStoreAdapter.svelte`。
 - 修复：新增 UiStoreAdapter（value 可写绑定、任意 JSON 默认 null），补 loader 映射；重新生成 editor 与运行时资产并同步插件。
-- 验证：待实现后补充。
+- 验证：`runtime-lazy-adapters` 4 passed；插件 `precompiled_component_clients_cover_the_builtins` 通过；发布 webxui 0.3.205 后原型预览不再缺 UiStore 适配器。
+
 
