@@ -132,30 +132,34 @@ _Avoid_: 强制发布、G4 发布
 _Avoid_: 文件块、图片 base64、独立 bug 附件表
 
 **标准 spk 工程（Standard spk project）**:
-复杂项目根目录的标准插件工程：`package/` 打包根、`src/` 只放 Rust 后端、`webxui/` 前端工程根、`build.json`/`build.sh` 等标准构建文件；本地标准包发布直接把项目根交给 `template.build`，不再导出到临时 AOT 工程。区别于本仓库早先定义的“应用工程”（WebXUI 导出的复合应用工程，见 ADR-0008/ADR-0068）。
+简单与复杂项目共用的标准插件工程：`package/` 打包根、`src/` 只放 Rust 后端、`webxui/` Vite + Svelte + Tailwind 前端工程根、`build.json`/`build.sh` 等标准构建文件；简单项目只跳过 workbench/需求/git 流程，不另造前端或构建模型。本地标准包发布直接把项目根交给 `template.build`，不再导出 AOT 工程。区别于本仓库早先定义的“应用工程”（见 ADR-0008/ADR-0068）。
 _Avoid_: front 工程、导出工程
 
 **前端工程根（Frontend project root）**:
-复杂项目里的 `webxui/` 目录：页面源 `current.json`、`pages/`、`assets/`、项目内自定义组件 `components/`、可复用 UI Pack 源 `ui-pack/`；是标准 spk 工程的唯一前端事实源，不使用 `front/`，不依赖 Vite/Node。
-_Avoid_: front、前端 dist
+项目里的 `webxui/` 目录，是 Vite + Svelte + Tailwind 前端工程：`pages/*.svelte`、`components/*.svelte`、`lib/`、`tests/`、`package.json`、`vite.config.ts` 等；是标准 spk 工程的唯一前端事实源。Node 只用于构建/预览，运行时不需要 Node；不再使用 A2UI/AOT。
+_Avoid_: front、前端 dist、无 Node 前端
 
 **页面源（Page source）**:
-以 `webxui/current.json` 为唯一事实源的 WebXUI 页面快照（含 pages、dataModel、actions）；原型确认、editor 和页面编辑工具都读写它，不复制出第二份页面 JSON。
-_Avoid_: 页面代码、页面 JSON（只指 current.json）
+`webxui/pages/*.svelte` 中的标准 Svelte 5 页面源码，是 AI 与编辑器的唯一持久化事实源；页面文档（PageDoc）只是编辑器内存中的派生投影，不落盘为第二份 JSON。
+_Avoid_: 页面 JSON、current.json（旧 A2UI 页面源）
+
+**编辑器锚点（Editor anchor）**:
+页面/组件节点上的稳定 `data-wx-id`，用于编辑器选中、边框、拖拽和测试定位；由编辑器分配，可在编辑器内显式重命名，但已有值不能被 AI/代码直接修改或删除（校验报错）。
+_Avoid_: 节点 id（未限定来源）、页面 JSON 里的组件 id
 
 **原型确认页（Confirmed prototype page）**:
-G2 时写入 `.workbench/prototype-confirmation.json` 的页面哈希快照；是开发基线且只读保留。开发票修改页面后，页面 hash 不再匹配确认快照就显示为 draft，不覆盖确认快照、不强制重走 G2。
+G2 时写入 `.workbench/prototype-confirmation.json` 的页面源码 hash 与截图基线；是开发基线且只读保留。开发票修改页面后源码 hash 不再匹配就显示为 draft，不覆盖确认快照、不强制重走 G2。
 _Avoid_: 原型草稿、已确认快照（指工件）
 
 **项目内自定义组件（Project-local component）**:
-放在 `<workspace>/webxui/components/*.svelte` 的 Svelte 5 单文件组件，由 WebXUI QuickJS 编译为客户端岛并加入项目级 catalog；不需要安装到插件 data 目录或先 `import_component`。缺失内置/UI Pack 组件时才创建。
-_Avoid_: 导入组件、UI Pack（后者是可复用安装包）
+放在 `<workspace>/webxui/components/*.svelte` 的标准 Svelte 5 组件，带 `component.json` 元数据（props/slots/events/默认值）供编辑器和 AI 使用；不需要先安装到全局，不作为 A2UI 组件包。
+_Avoid_: 导入组件、A2UI 组件包
 
 **后端状态能力（Backend state capability）**:
-标准 complex 项目 Rust 后端自带的 `state` 能力：把 JSON 状态原子写入插件 data 目录，提供 load/save/delete/get/set/patch；只负责持久化，业务规则仍由应用后端能力实现。页面通过 `functionCall` → `capability.invoke` 调用；不使用宿主 `file` 能力替代它。
-_Avoid_: 前端 store、localStorage 状态
+标准 spk 工程 Rust 后端自带的 `state` 能力：把 JSON 状态原子写入插件 data 目录，提供 load/save/delete/get/set/patch；只负责持久化，业务规则仍由应用后端能力实现。Svelte 页面通过模块化宿主 SDK 的 capability 调用访问；不使用宿主 `file` 能力替代它。
+_Avoid_: 前端 store、localStorage 状态、functionCall 状态
 
-**UiStore**:
-内置前端工具组件，只保存前端临时 UI 状态（sessionStorage：刷新保留、关标签清除），通过现有 `callComponent` 命令读写；不保存任务等持久业务数据，不暴露 `window` 全局状态桥。
-_Avoid_: 前端全局 store、状态桥
+**临时 UI 状态（Transient UI state）**:
+只存在于当前浏览器会话的前端状态（菜单开关、确认态、输入草稿等），用标准 Svelte runes 与 sessionStorage 管理（不使用 `writable` store）；不保存任务等业务数据，不作为业务持久化来源。
+_Avoid_: UiStore、前端全局 store、状态桥
 
