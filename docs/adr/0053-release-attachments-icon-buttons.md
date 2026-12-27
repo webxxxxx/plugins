@@ -22,8 +22,12 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/152`（#151 票）；WebXUI 0.3.187。
+- `workbench-icons.mjs` 新增 `download`、`folder` SVG 路径。
+- `workbench-details.mjs` import `iconButton`，发布附件操作改为图标按钮（下载/download，打开资源管理器/folder），保留 title/aria-label 与 disabled/回调语义。
+- `workbench-ui-test.mjs` 新增附件图标静态断言。
 
 ## Verification
 
-待实施后回写。
+- `workbench-ui-test.mjs`：**26 passed**；`node --check workbench-details.mjs` 通过。
+- 真实宿主（2026-12-27，webxui 0.3.187 运行中）：安装资产 `workbench-details.mjs` 含 `icon: "download"`（grep 1）、`workbench-icons.mjs` 含 `folder:`（grep 1）。

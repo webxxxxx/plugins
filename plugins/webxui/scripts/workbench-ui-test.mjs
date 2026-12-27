@@ -550,4 +550,21 @@ test("workbench-view imports every model helper it calls", () => {
   }
 });
 
+test("release attachment actions use icons instead of text buttons", () => {
+  const icons = fs.readFileSync(
+    new URL("../package/payload/web/workbench-icons.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(icons, /\bdownload:/);
+  assert.match(icons, /\bfolder:/);
+  const details = fs.readFileSync(
+    new URL("../package/payload/web/workbench-details.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(details, /icon:\s*"download"/);
+  assert.match(details, /icon:\s*"folder"/);
+  assert.doesNotMatch(details, /textContent\s*=\s*"打开资源管理器"/);
+  assert.doesNotMatch(details, /textContent\s*=\s*"下载"/);
+});
+
 console.log(`workbench-ui: ${passed} tests passed`);

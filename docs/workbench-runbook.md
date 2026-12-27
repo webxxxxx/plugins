@@ -532,3 +532,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 问题：需求详情页渲染历史待办时 `referenceError: selectedQuestionOptions is not defined`；`workbench-view.mjs` 调用了该函数但未从 `workbench-model.mjs` 导入。
 - 修复（WebXUI 0.3.186）：补 import；`workbench-ui-test.mjs` 增加 view 模块导入完整性静态断言。
 - 验证：workbench-ui 25 passed；部署 webxui 0.3.186 后安装资产 workbench-view.mjs grep selectedQuestionOptions 命中 2 处（import + 调用）。
+
+## 54. 发布详情附件操作改图标按钮（ADR-0053，票 #151）
+
+- 问题：发布详情附件行“下载”“打开资源管理器”为文字按钮，占空间且与其他操作图标不统一。
+- 修复（WebXUI 0.3.187）：`workbench-icons.mjs` 新增 `download`/`folder` 图标；`workbench-details.mjs` 附件操作改 `iconButton`（title/aria-label 保持“下载”“打开资源管理器”，功能不变）；`workbench-ui-test.mjs` 增加静态断言。
+- 验证：workbench-ui 26 passed；部署 webxui 0.3.187 后安装资产确认 details 含 download 图标、icons 含 folder 图标。

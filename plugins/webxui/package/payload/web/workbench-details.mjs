@@ -1,6 +1,7 @@
 // 工作台独立详情页：票据详情与发布详情；要求详情沿用需求模块的详情渲染。
 
 import { renderAttachmentList } from "./workbench-attachments.mjs";
+import { iconButton } from "./workbench-icons.mjs";
 import { renderMarkdown } from "./workbench-markdown.mjs";
 import { commentTimestamp, isCompletionComment, ticketStatusTone } from "./workbench-model.mjs";
 
@@ -241,19 +242,22 @@ export function renderReleaseDetail(row, handlers = {}) {
         label.title = attachment.path || attachment.name || "";
         const actions = document.createElement("span");
         actions.className = "wb-release-attachment-actions";
-        const download = document.createElement("button");
-        download.type = "button";
-        download.className = "wb-btn";
-        download.textContent = "下载";
-        download.disabled = typeof handlers.onDownloadAttachment !== "function";
-        download.addEventListener("click", () => handlers.onDownloadAttachment?.(attachment));
-        const reveal = document.createElement("button");
-        reveal.type = "button";
-        reveal.className = "wb-btn";
-        reveal.textContent = "打开资源管理器";
-        reveal.disabled = typeof handlers.onRevealAttachment !== "function";
-        reveal.addEventListener("click", () => handlers.onRevealAttachment?.(attachment));
-        actions.append(download, reveal);
+        actions.append(
+          iconButton({
+            icon: "download",
+            label: "下载",
+            title: "下载",
+            disabled: typeof handlers.onDownloadAttachment !== "function",
+            onClick: () => handlers.onDownloadAttachment?.(attachment),
+          }),
+          iconButton({
+            icon: "folder",
+            label: "打开资源管理器",
+            title: "打开资源管理器",
+            disabled: typeof handlers.onRevealAttachment !== "function",
+            onClick: () => handlers.onRevealAttachment?.(attachment),
+          }),
+        );
         item.append(label, actions);
         return item;
       }),
