@@ -78,7 +78,7 @@ fn running_dev_question_creates_todo_with_all_options_and_deck_diagnosis() {
         comments.iter().any(|(key, comment)| {
             key == "1"
                 && comment.contains("workbench diagnosis:")
-                && comment.contains("根因在发布链路")
+                && comment.contains("> ## 结论：根因在发布链路")
                 && !comment.contains("```question")
         }),
         "missing diagnosis comment: {comments:?}"
