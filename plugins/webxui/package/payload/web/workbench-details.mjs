@@ -2,6 +2,7 @@
 
 import { renderAttachmentList } from "./workbench-attachments.mjs";
 import { renderMarkdown } from "./workbench-markdown.mjs";
+import { ticketStatusTone } from "./workbench-model.mjs";
 
 const TICKET_STATUS_LABELS = {
   todo: "待实施",
@@ -88,7 +89,7 @@ export function renderTicketDetail(item, handlers) {
   const statusLine = document.createElement("div");
   statusLine.className = "wb-detail-status-line";
   statusLine.append(
-    badge(TICKET_STATUS_LABELS[item.status] || item.status || "待实施", item.status === "done" ? "done" : "pending"),
+    badge(TICKET_STATUS_LABELS[item.status] || item.status || "待实施", ticketStatusTone(item.status)),
     badge(item.kind === "bug" ? "缺陷" : "实施票", item.kind === "bug" ? "danger" : "pending"),
   );
   const meta = document.createElement("dl");

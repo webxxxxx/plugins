@@ -1,7 +1,7 @@
 // 交付工作台视图层（票 09）：只把传入数据渲染成 DOM，用户动作交给回调；
 // 不读控制器 state、不调用 RPC。与 workbench.js 分层，保持每个函数 ≤60 行。
 
-import { STATUS_LABELS, decisionStatusLabel, selectedQuestionOptions, ticketRows } from "./workbench-model.mjs";
+import { STATUS_LABELS, decisionStatusLabel, selectedQuestionOptions, ticketRows, ticketStatusTone } from "./workbench-model.mjs";
 
 const byId = (id) => document.getElementById(id);
 
@@ -397,7 +397,7 @@ export function renderTickets(tickets) {
       item.append(
         createItemTitle(
           `${ticket.id} ${ticket.title}`,
-          createBadge(ticket.statusLabel, ticket.status === "done" ? "done" : "pending"),
+          createBadge(ticket.statusLabel, ticketStatusTone(ticket.status)),
         ),
       );
       if (ticket.blockers.length) {

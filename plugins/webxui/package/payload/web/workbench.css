@@ -166,6 +166,7 @@ textarea { resize: vertical; }
 }
 .wb-badge.done { color: var(--wx-color-success); }
 .wb-badge.pending { color: var(--wx-color-primary); }
+.wb-badge.warning { color: var(--wx-color-warning); }
 .wb-badge.danger { color: var(--wx-color-danger); }
 .wb-empty { color: var(--wx-color-muted); padding: var(--wx-space-4) 0; }
 .wb-panel + .wb-panel, .wb-columns { margin-top: var(--wx-space-5); }
@@ -578,6 +579,7 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 }
 .wb-badge.done { color: var(--wx-color-success); }
 .wb-badge.pending { color: var(--wx-color-primary); }
+.wb-badge.warning { color: var(--wx-color-warning); }
 .wb-badge.danger { color: var(--wx-color-danger); }
 .wb-badge::before { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 14%, transparent); }
 .wb-todo-toggle {

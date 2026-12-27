@@ -22,6 +22,7 @@ import {
   requirementRetryDisabled,
   selectedQuestionOptions,
   ticketRows,
+  ticketStatusTone,
   validateRequirementFiles,
 } from "../package/payload/web/workbench-model.mjs";
 import {
@@ -358,6 +359,14 @@ test("flow run status and actions follow run state without polling", () => {
     "开发执行（1/2）",
   );
   assert.equal(flowRunStepText({ id: "g1", label: "G1 确认" }, {}), "G1 确认");
+});
+
+test("ticket status tones distinguish todo, doing, blocked and done", () => {
+  assert.equal(ticketStatusTone("todo"), "warning");
+  assert.equal(ticketStatusTone("doing"), "pending");
+  assert.equal(ticketStatusTone("blocked"), "danger");
+  assert.equal(ticketStatusTone("done"), "done");
+  assert.equal(ticketStatusTone("unknown"), "pending");
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

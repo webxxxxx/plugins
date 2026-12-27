@@ -2,6 +2,7 @@
 
 import { iconButton } from "./workbench-icons.mjs";
 import { closeDialog, openDialog } from "./dialogs.mjs";
+import { ticketStatusTone } from "./workbench-model.mjs";
 
 const STATUS_LABELS = {
   todo: "待实施",
@@ -59,7 +60,7 @@ export function renderWorkItems(items, filter, handlers) {
 
       const statusCell = document.createElement("td");
       const status = document.createElement("span");
-      status.className = `wb-badge ${item.status === "done" ? "done" : "pending"}`;
+      status.className = `wb-badge ${ticketStatusTone(item.status)}`;
       status.textContent = statusLabel(item.status);
       statusCell.append(status);
 

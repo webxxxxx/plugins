@@ -29,6 +29,14 @@ export const TICKET_STATUS_LABELS = {
   done: '完成',
 };
 
+/** 票据状态徽标色调：待实施 warning（琥珀）、实施中蓝色、阻塞红、完成绿。 */
+export function ticketStatusTone(status) {
+  if (status === 'done') return 'done';
+  if (status === 'blocked') return 'danger';
+  if (status === 'todo') return 'warning';
+  return 'pending';
+}
+
 export const REQUIREMENT_ATTACHMENT_MAX_FILES = 8;
 export const REQUIREMENT_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const REQUIREMENT_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
