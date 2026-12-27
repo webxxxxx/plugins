@@ -2473,6 +2473,7 @@ exec plugin-tools build --dir "$DIR"
             "exec": { "path": format!("payload/bin/{app_id}"), "ready": "notify" },
             "capabilities": [{
                 "name": "ping",
+                "effect": "read",
                 "desc": "示例能力：回显 message，用于验证插件协议",
                 "inputSchema": {
                     "type": "object",
@@ -5775,6 +5776,7 @@ mod tests {
         .expect("manifest json");
         assert_eq!(manifest["id"], "demoapp");
         assert_eq!(manifest["exec"]["path"], "payload/bin/demoapp");
+        assert_eq!(manifest["capabilities"][0]["effect"], "read");
         let _ = std::fs::remove_dir_all(&paths.data);
     }
 
