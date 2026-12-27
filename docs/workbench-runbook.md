@@ -479,3 +479,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   - `workbench-model.mjs` 新增 `requirementRetryControl(requirement)`；`workbench.html` 需求详情加 `#wb-requirement-detail-retry`；`workbench-requirements.mjs` 渲染并触发 `onImplement`；`workbench.js` 复用 `implementRequirement`（`wb_requirements_implement`，有 spec/票据时从 development 续跑）。
 - 验证：UI 纯函数测试 **21 passed**；新增 workbench 测试 `dev_tick_done_ignores_stale_pending_on_completed_tickets` 通过；webxui 全量 `cargo test` **238 passed**；部署 0.3.179 后对失败需求 `req-0003` 调用 `wb_requirements_implement`，新 run 从 development 续跑，dev-run 返回 done=true/all_done=true/active=0 并发出 development.done，流程通过 dev_check/gate3，现 paused 在 gate4（wait_input），需求 flow_error 清空。
 - 限制：不清除无关活跃会话的 pending；完成票据的残留 pending 仅被忽略并清 session_pending；详情继续按钮复用现有 implement stop/stage 选择，不提供任意阶段恢复。
+
+## 46. 详情返回来源与评论样式（ADR-0045，票 #143）
+
+- 实施（2026-12-27，WebXUI 0.3.180）：`workbench-model.mjs` 新增 sameDetail/pushDetailStack/popDetailStack；`workbench.js` 增加 `state.detailStack`（打开 requirement/ticket/release 详情时压入当前详情；backFromDetail 先 pop 恢复，栈空回项目列表；切项目/无项目/删需求清栈）；详情顶部按钮文案/aria-label 改为“返回”；评论行去掉背景/卡片边框与 `.wb-comment.completion` 绿色背景，保留“完成”绿色标签与底部分隔线。
+- 验证：`workbench-ui-test.mjs` **22 passed**；webxui 全量 `cargo test` **238 passed**；部署 0.3.180 后静态检查返回文案/detailStack/评论透明背景与无 completion 绿色规则，页面刷新目视（列表→需求→票据返回需求，再返回列表；评论无背景色）。
+- 限制：详情来源栈只在页面内存，刷新后无来源回列表；评论完成仅标签高亮。

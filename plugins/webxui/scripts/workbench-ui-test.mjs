@@ -19,13 +19,16 @@ import {
   isCompletionComment,
   nextStageLabel,
   parseRequirementContent,
+  popDetailStack,
   progressRows,
+  pushDetailStack,
   projectCreateArgs,
   prototypeSubmitVisible,
   requirementContentForSave,
   requirementPendingFailureNote,
   requirementRetryControl,
   requirementRetryDisabled,
+  sameDetail,
   selectedQuestionOptions,
   ticketRows,
   ticketStatusTone,
@@ -467,6 +470,25 @@ test("requirement detail retry control exposes failed and blocked states", () =>
   assert.match(failureDecision.title, /失败票据/);
   const completed = requirementRetryControl({ status: "completed", flow_active: false });
   assert.equal(completed.visible, false);
+});
+
+test("detail stack returns to the originating detail", () => {
+  const requirement = { type: "requirement", id: "req-0001" };
+  const ticket = { type: "ticket", id: "1", effort: "demo-app" };
+  assert.deepEqual(pushDetailStack([], null, requirement), []);
+  let stack = pushDetailStack([], requirement, ticket);
+  assert.deepEqual(stack, [requirement]);
+  const popped = popDetailStack(stack);
+  assert.deepEqual(popped.parent, requirement);
+  assert.deepEqual(popped.stack, []);
+  assert.deepEqual(popDetailStack([]), { parent: null, stack: [] });
+  assert.equal(sameDetail(ticket, { ...ticket }), true);
+  assert.equal(sameDetail(ticket, { ...ticket, effort: "other" }), false);
+  assert.equal(sameDetail(requirement, ticket), false);
+  stack = pushDetailStack([{ type: "release", id: "0.1.0" }], requirement, {
+    ...requirement,
+  });
+  assert.deepEqual(stack, [{ type: "release", id: "0.1.0" }]);
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

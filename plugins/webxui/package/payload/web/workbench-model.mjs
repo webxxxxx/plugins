@@ -335,6 +335,31 @@ export function requirementPendingFailureNote(requirement) {
   return `有失败票据${ticket}待处理，请先在待办中处理恢复方式`;
 }
 
+/** 详情来源栈：比较两个详情是否同一目标（票据按 id+effort）。 */
+export function sameDetail(detail, other) {
+  if (!detail || !other || detail.type !== other.type) return false;
+  if (String(detail.id) !== String(other.id)) return false;
+  if (detail.type === "ticket") {
+    return (detail.effort || "") === (other.effort || "");
+  }
+  return true;
+}
+
+/** 打开新详情前的栈更新：无当前详情清栈；同详情不重复压栈；否则压入当前详情。 */
+export function pushDetailStack(stack, current, next) {
+  const rows = Array.isArray(stack) ? [...stack] : [];
+  if (!current) return [];
+  if (sameDetail(current, next)) return rows;
+  return [...rows, current];
+}
+
+/** 返回上一详情：弹出栈顶；栈空返回 null。 */
+export function popDetailStack(stack) {
+  const rows = Array.isArray(stack) ? [...stack] : [];
+  const parent = rows.pop() ?? null;
+  return { parent, stack: rows };
+}
+
 /** 重试按钮在 pending failure Decision 存在时必须禁用，避免绕过 Decision 另起 run。 */
 export function requirementRetryDisabled(requirement, active) {
   return (

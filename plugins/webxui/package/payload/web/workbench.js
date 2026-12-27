@@ -25,6 +25,7 @@ import {
   renderPrototypePages,
 } from "./workbench-prototype.mjs";
 import { buildWorkbenchPath, matchWorkbenchPath } from "./workbench-routes.mjs";
+import { popDetailStack, pushDetailStack } from "./workbench-model.mjs";
 import { syncSystemTheme } from "./workbench-theme.mjs";
 import { renderDecisions, renderProjects } from "./workbench-view.mjs";
 import { iconButton } from "./workbench-icons.mjs";
@@ -78,6 +79,7 @@ const state = {
   releasePrepare: null,
   releases: [],
   detail: null,
+  detailStack: [],
   ticketDetail: null,
   decisionFilter: "pending",
   requirementPendingFiles: [],
@@ -245,9 +247,14 @@ function hideDetailContainers() {
   renderReleaseDetailEmpty();
 }
 
-function openTicketDetail(detail) {
+function beginDetail(detail) {
+  state.detailStack = pushDetailStack(state.detailStack, state.detail, detail);
   state.detail = detail;
   state.ticketDetail = null;
+}
+
+function openTicketDetail(detail) {
+  beginDetail(detail);
   showDetailPage();
   // 列表/需求关联票只有摘要；详情正文按需从 deck 读取。
   run(async () => {
@@ -367,11 +374,16 @@ function showDetailPage() {
 }
 
 async function backFromDetail() {
-  state.detail = null;
+  const { parent, stack } = popDetailStack(state.detailStack);
+  state.detailStack = stack;
+  state.detail = parent;
   state.ticketDetail = null;
-  $("wb-detail-page").hidden = true;
-  hideDetailContainers();
+  if (!parent) {
+    $("wb-detail-page").hidden = true;
+    hideDetailContainers();
+  }
   await loadSelected();
+  if (parent) showDetailPage();
 }
 
 function openRequirementDetail(id) {
@@ -380,7 +392,7 @@ function openRequirementDetail(id) {
   hideRequirementEditor();
   hideRequirementDeckDetail();
   renderRequirementUi();
-  state.detail = { type: "requirement", id };
+  beginDetail({ type: "requirement", id });
   showDetailPage();
 }
 
@@ -438,6 +450,7 @@ async function deleteRequirement(requirement) {
   hideRequirementDeckDetail();
   if (state.detail?.type === "requirement" && String(state.detail.id) === String(requirement.id)) {
     state.detail = null;
+    state.detailStack = [];
     state.ticketDetail = null;
     $("wb-detail-page").hidden = true;
     $("wb-project-view").hidden = false;
@@ -1056,6 +1069,7 @@ async function loadSelected() {
   $("wb-detail-page").hidden = !project || !state.detail;
   if (!project) {
     state.detail = null;
+    state.detailStack = [];
     state.ticketDetail = null;
     hideDetailContainers();
     renderProjectList();
@@ -1181,7 +1195,7 @@ async function loadSelected() {
         const item = document.createElement("tr");
         item.className = "wb-table-row";
         const openDetail = () => {
-          state.detail = { type: "release", id: row.version };
+          beginDetail({ type: "release", id: row.version });
           showDetailPage();
         };
         item.addEventListener("click", (event) => {
@@ -1244,6 +1258,7 @@ async function loadSelected() {
 async function selectProject(id) {
   state.selected = id;
   state.detail = null;
+  state.detailStack = [];
   state.ticketDetail = null;
   writeHashProject(id);
   await run(async () => {
