@@ -652,5 +652,6 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - refine 报错：Express parser 对象字面量只认 `:`，模型写 `key = value` 导致 3 次重试失败；改为对象字段兼容 `=`。
 - 开发过度探查：`dev-ticket.md` 明确禁止逆向已安装插件 payload/二进制/source-kit，要求先用平台工具落最小实现。
 - 原型重做：`wb_pipeline_start` 透传 requirement_id/effort，可从 prototype 重跑已有需求。
-- 验证：待实现后补充。
+- 验证：WebXUI 源码 `editor-express` 11 passed；webxui 全量 `cargo test` 253 passed；重建 editor/edit-core 并同步；部署 webxui 0.3.204 后用 `wb_pipeline_start(start_stage=prototype, requirement_id, effort)` 重做 todo 原型。
+
 

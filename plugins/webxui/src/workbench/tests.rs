@@ -2083,7 +2083,7 @@ fn pipeline_start_starts_requirement_once_and_skips_active_run() {
         &wb,
         &host,
         "wb_pipeline_start",
-        json!({"project_id": "p1"}),
+        json!({"project_id": "p1", "requirement_id": "req-0009", "effort": "test-req-0009"}),
     );
     assert_eq!(started["started"], json!(true), "{started}");
     assert_eq!(started["start_stage"], json!("requirement"));
@@ -2102,6 +2102,16 @@ fn pipeline_start_starts_requirement_once_and_skips_active_run() {
     assert_eq!(
         first_call["input"]["start_stage"],
         json!("requirement"),
+        "{first_call}"
+    );
+    assert_eq!(
+        first_call["input"]["requirement_id"],
+        json!("req-0009"),
+        "{first_call}"
+    );
+    assert_eq!(
+        first_call["input"]["effort"],
+        json!("test-req-0009"),
         "{first_call}"
     );
 

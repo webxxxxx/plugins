@@ -26,8 +26,21 @@ todo 重新生成（req-0009）过程中暴露三个体验问题：
 4. **原型重做入口**：`wb_pipeline_start` 接受可选 `requirement_id`/`effort` 并透传到 flow input；G2 后发现原型质量差时，可取消当前 run 后只从 `prototype` 阶段重跑该需求，不重做需求/规格/票据。保持原有 `project_id`/`start_stage` 行为和活跃 run 去重。
 5. **题库/文档**：更新 ADR/runbook；WebXUI 源码仓提交 parser 修复并重新生成 `edit-core.js`；插件 release 后重新生成 todo 原型并重新走 G2。
 
+## Implementation
+
+- `plugins/webxui/package/prompts/prototype.md` 重写为参考图/基线优先、禁止内部说明文字、动态列表示例数据、浮层默认隐藏等质量硬要求。
+- `plugins/webxui/package/prompts/dev-ticket.md` 增加开发阶段边界，禁止逆向已安装插件内部生成物。
+- WebXUI 源码 `src/editor/express/parser.ts` 对象字面量兼容 `=`；`tests/editor-express.test.ts` 新增用例；重新生成 `edit-core.js`、`source-kit.json`，重建 editor bundle 并同步插件 `package/payload/web/editor`。
+- `plugins/webxui/src/workbench/flows.rs` 的 `wb_pipeline_start` 透传可选 `requirement_id`/`effort`；`tests.rs` 补断言。
+
 ## 取舍
 
 - 不放宽 Express 的其它语法（`$/path = value` 仍按既有规则拒绝）；仅对象字段分隔符容错。
 - 原型示例数据只是评审态，开发阶段需改为后端 state 加载；不要求原型连真实数据。
 - `wb_pipeline_start` 仍不允许跨需求并发原型；同一项目已有活跃 run 时仍先去重，不改变调度语义。
+
+- WebXUI 源码：`pnpm vitest run tests/editor-express.test.ts` **11 passed**（含新增对象字段 `=` 用例）。
+- 插件全量 `cargo test`：**253 passed**（含 `wb_pipeline_start` 透传断言）。
+- editor bundle 已重建并同步；`edit-core.js`/`source-kit.json` 已更新。
+- 发布 webxui v0.3.204 后，用 `wb_pipeline_start(project_id, requirement_id, effort, start_stage=prototype)` 重新生成 todo 原型。
+

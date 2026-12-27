@@ -171,14 +171,29 @@ pub fn start_pipeline(
             }));
         }
     }
+    let mut input = json!({
+        "project_id": project.id,
+        "start_stage": start_stage,
+        "reason": "pipeline_start",
+        "skip_review": project.skip_review,
+    });
+    if let Some(requirement_id) = object
+        .get("requirement_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        input["requirement_id"] = json!(requirement_id);
+    }
+    if let Some(effort) = object
+        .get("effort")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        input["effort"] = json!(effort);
+    }
     let started = host.start_run(json!({
         "flow": "webxui.workbench.pipeline",
-        "input": {
-            "project_id": project.id,
-            "start_stage": start_stage,
-            "reason": "pipeline_start",
-            "skip_review": project.skip_review,
-        },
+        "input": input,
     }))?;
     Ok(json!({
         "project_id": project.id,
