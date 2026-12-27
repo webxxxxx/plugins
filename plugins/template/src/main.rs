@@ -303,6 +303,10 @@ impl Template {
                 dir.display()
             ));
         }
+        if needs_rust_sdk_vendor(&dir) {
+            let (repo, _) = self.open_repo(false)?;
+            plugin_tools::vendor_sdk(&repo, &dir, "rust")?;
+        }
         let single_platform = opt_str(arguments, "platform")?.map(str::to_string);
         let platforms = opt_platforms(arguments)?;
         if single_platform.is_some() && platforms.as_ref().is_some_and(|list| !list.is_empty()) {
@@ -901,6 +905,21 @@ fn main() -> ExitCode {
     }
 }
 
+/// 仓库外 Rust 工程：Cargo.toml 仍写 `../../sdk/rust`，但对应 sdk 不存在时需要先 vendor。
+fn needs_rust_sdk_vendor(dir: &Path) -> bool {
+    let Ok(cargo) = fs::read_to_string(dir.join("Cargo.toml")) else {
+        return false;
+    };
+    if !cargo.contains("../../sdk/rust") {
+        return false;
+    }
+    let resolved = dir
+        .parent()
+        .and_then(Path::parent)
+        .map(|base| base.join("sdk").join("rust").join("Cargo.toml"));
+    !resolved.is_some_and(|path| path.is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -960,5 +979,36 @@ mod tests {
         assert_eq!(config.default_language, "rust");
         assert_eq!(config.default_ui, "headerless");
         assert_eq!(config.build_timeout_seconds, 300);
+    }
+
+    #[test]
+    fn rust_sdk_vendor_detects_external_projects_only() {
+        let root = std::env::temp_dir().join(format!(
+            "template-sdk-vendor-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let external = root.join("publish-temp").join("todo");
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(
+            external.join("Cargo.toml"),
+            "[dependencies]\nsvcd-plugin = { path = \"../../sdk/rust\" }\n",
+        )
+        .unwrap();
+        assert!(needs_rust_sdk_vendor(&external));
+        let repo_project = root.join("plugins").join("app");
+        std::fs::create_dir_all(&repo_project).unwrap();
+        std::fs::create_dir_all(root.join("sdk").join("rust")).unwrap();
+        std::fs::write(root.join("sdk").join("rust").join("Cargo.toml"), "[]\n").unwrap();
+        std::fs::write(
+            repo_project.join("Cargo.toml"),
+            "[dependencies]\nsvcd-plugin = { path = \"../../sdk/rust\" }\n",
+        )
+        .unwrap();
+        assert!(!needs_rust_sdk_vendor(&repo_project));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

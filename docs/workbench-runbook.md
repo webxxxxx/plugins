@@ -498,3 +498,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 问题：复杂项目 todo 无 plugin/flow 依赖，检测 packaging=standard；发布弹框 mode 可为 fat，publish_app 对标准包也向 template.build 传 fat:true，触发 “fat bundle applies only to a composite app project”。
 - 修复（WebXUI 0.3.181）：publish_app 用 bundle_fat(packaging, mode) 仅对非 standard 且 fat 的复合工程传 fat；标准 spk 忽略 fat（标准包本身完整）。工作台发布弹框 mode 固定 fat 且禁用、packaging 固定为检测结果（当前 standard）且禁用，并显示固定说明。
 - 测试：bundle_fat helper 单测通过；workbench-ui-test 23 passed；webxui 全量 `cargo test` 239 passed；部署 0.3.181 后静态检查发布弹框固定选项；真实 `publish_workspace(mode=fat, packaging=standard)` 已越过 fat 校验，但随后暴露 temp 标准工程缺少 `../../sdk/rust`（cargo 找不到 svcd-plugin），另行 ADR-0048 修复。
+
+## 49. 模板构建仓库外 Rust 工程 SDK 移植（ADR-0048，票 #146）
+
+- 问题：复杂项目标准 spk 发布临时导出到 `.../publish-ws-.../<app>` 后，Cargo.toml 仍写 `../../sdk/rust`，临时目录无 sdk → `cargo exited 101: no matching package named svcd-plugin`；vendor 后又暴露导出示例 `ping` capability 缺 `effect`，`plugin bundle` 报 effect 必填。
+- 修复（template 0.1.7 + webxui 0.3.182）：template.build 前检测 `../../sdk/rust` 解析缺失，调用模板仓 `plugin_tools::vendor_sdk` 复制 `sdk/rust` 到工程并改写 Cargo.toml 为 `sdk/rust`（仓库内项目跳过）；WebXUI `export_project_source` 的 `ping` capability 补 `"effect": "read"`。
+- 验证：template 11 单测 + 4 集成通过；webxui 导出测试通过、全量 `cargo test` 239 passed；真实 `publish_workspace(mode=fat, packaging=standard, target=local)` 成功，写入 `D:\test\releases\0.1.0.json`，spk `todo-0.1.0-x86_64-pc-windows-msvc.spk`，`wb_releases_list` total=1。
+- 限制：导出源码 zip 不预含 sdk/rust；仓库外直接 cargo build 需 `./build.sh`/template。
