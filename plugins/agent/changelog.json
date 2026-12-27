@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T12:31:26Z",
+  "generated_at": "2026-12-27T12:33:31Z",
   "releases": [
+    {
+      "version": "0.41.142",
+      "released": "2026-12-27T12:32:33Z",
+      "notes": "- feat: 开发票据硬隔离 worktree 与带锁集成 (#137)"
+    },
     {
       "version": "0.41.141",
       "released": "2026-12-27T10:31:49Z",
