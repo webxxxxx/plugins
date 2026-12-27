@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T18:49:30Z",
+  "generated_at": "2026-12-27T18:51:34Z",
   "releases": [
+    {
+      "version": "0.3.208",
+      "released": "2026-12-27T18:50:33Z",
+      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/webxui-v0.3.207...webxui-v0.3.208"
+    },
     {
       "version": "0.3.207",
       "released": "2026-12-27T18:43:43Z",
@@ -22,11 +27,6 @@
       "version": "0.3.204",
       "released": "2026-12-27T18:30:47Z",
       "notes": "- fix(webxui): 原型/开发提示词质量、Express 容错与原型重做入口"
-    },
-    {
-      "version": "0.3.203",
-      "released": "2026-12-27T18:00:49Z",
-      "notes": "- merge feat: UiStore 与项目组件/workspace 页面工具\n- feat(webxui): 内置 UiStore、项目组件资产与 workspace 页面校验"
     }
   ]
 }
