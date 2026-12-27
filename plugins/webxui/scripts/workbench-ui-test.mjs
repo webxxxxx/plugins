@@ -571,6 +571,9 @@ test("release attachment actions use icons instead of text buttons", () => {
     "utf8",
   );
   assert.match(css, /\.wb-icon-btn\.ghost \{[^}]*border-color:\s*transparent;[^}]*background:\s*transparent;/s);
+  assert.match(css, /\.wb-release-attachment \{[^}]*display:\s*flex;[^}]*gap:\s*12px;/s);
+  assert.match(css, /\.wb-release-attachment-actions \{[^}]*gap:\s*4px;[^}]*margin-left:\s*auto;/s);
+  assert.match(details, /row\.status === "published" \? "发布提交" : "待发布提交"/);
 });
 
 test("project checkboxes use short labels with tooltip hints", () => {

@@ -493,7 +493,9 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   background: var(--wx-color-surface-2);
   color: var(--wx-color-text);
 }
-.wb-release-attachment-actions { display: inline-flex; align-items: center; gap: 2px; }
+.wb-release-attachment { display: flex; align-items: center; gap: 12px; }
+.wb-release-attachment-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.wb-release-attachment-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex: 0 0 auto; }
 .wb-table-wrap {
   overflow-x: auto;
   border: 1px solid var(--wx-color-border);
