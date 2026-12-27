@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T15:40:13Z",
+  "generated_at": "2026-12-27T15:49:21Z",
   "releases": [
+    {
+      "version": "0.3.198",
+      "released": "2026-12-27T15:48:07Z",
+      "notes": "- merge feat: 待办跳过与历史已跳过 (#162)\n- feat(webxui): 待办支持跳过并在历史显示已跳过 (#162)"
+    },
     {
       "version": "0.3.197",
       "released": "2026-12-27T15:39:18Z",
@@ -22,11 +27,6 @@
       "version": "0.3.194",
       "released": "2026-12-27T15:19:54Z",
       "notes": "- fix(agent,webxui): 开发 worktree 工具、问题待办与诊断回写 (#159)\n- docs: 记录开发 worktree 工具与诊断回写 ADR"
-    },
-    {
-      "version": "0.3.193",
-      "released": "2026-12-27T14:47:09Z",
-      "notes": "- merge fix: 修复 8facfd9 之后代码审查发现 (#157)\n- fix(agent,webxui,deck): 修复 8facfd9 之后代码审查发现 (#157)"
     }
   ]
 }
