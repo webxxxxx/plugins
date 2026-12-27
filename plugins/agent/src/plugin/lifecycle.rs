@@ -57,6 +57,7 @@ impl AgentPlugin {
                 receiver,
             );
         }
+        self.publish_interrupted_turns();
     }
 
     pub(super) fn new_with_host_client(
@@ -134,6 +135,7 @@ impl AgentPlugin {
         ));
         store.set_meta_observer(Arc::new(CatalogObserver::new(Arc::clone(&catalog))));
         let session_index = StdMutex::new(HashMap::new());
+        let interrupted_turns = turn_leases::recover_interrupted(&data_dir);
         let cleanup_store = Arc::clone(&store);
         runtime.spawn(async move {
             if let Err(error) = cleanup_store.cleanup_orphaned_blobs().await {
@@ -218,6 +220,7 @@ impl AgentPlugin {
             interactions: InteractionKindRegistry::builtin(),
             tool_metrics: Arc::new(StdMutex::new(ToolCallMetrics::default())),
             question_events: StdMutex::new(HashMap::new()),
+            interrupted_turns: StdMutex::new(interrupted_turns),
         })
     }
 }

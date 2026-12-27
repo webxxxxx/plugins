@@ -375,3 +375,15 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 验证：agent `cargo test` 175 项通过；webxui `cargo test` 209 项通过；新增 agent 状态事件发布/失败隔离/无桥静默测试，webxui `WorkbenchWake`、watch 事件唤醒/取消、dev_run 票据完成事件唤醒、host_events 新 topic 唤醒、pipeline 15000 断言、workbench 事件唤醒测试；flow fixture、JSON 校验通过；`helpers.rs` 无增长（`pump_run` 提取到 `pump.rs`）。
 - 宿主部署（2026-12-27）：存在暂停中的 `run-1798318887212-3`（wait_id `dev_wait#1`），按同版本原地更新 agent 0.41.138 / webxui 0.3.167，避免 binding 版本变化打断 run；部署后 `webxui` 日志确认“已订阅 agent 审批/提问/会话事件”且 `workbench watch recovery` 正常；新建后台会话跑一次无工具真实回合并删除，`webxui` 收到两次 `agent.session.state_changed`，原暂停 run 保持 `paused`/`dev_wait#1`。直接使用 agent UI 不新增 UI 通知，只多宿主总线上的回合开始/结束两次异步发布。
 - 未覆盖：真实模型多需求并行全流程与页面关闭后的完整开发推进未在本轮重新 dogfood；标准/复合 spk 真实 store 构建/安装运行仍按 ADR-0028 既有缺口处理。发布版本号待暂停 run 收口后再升。
+
+## 33. flow 停止传播与 agent 回合中断恢复（ADR-0031，票 #129）
+
+- 实施（2026-12-27）：agent 新增 `turn-leases.json` 持久化回合租约（chat 开始写 running、pump 结束清理、启动把遗留 running 转 interrupted、删除/归档会话清理）；`session_status` 新增 `interrupted`/`interrupted_turn`；启动后异步发布 `agent.turn.interrupted`（20 次 × 250ms 重试，失败只 warning，无宿主桥不发布）；`agent.cancel` 取消 run 后清掉该会话 pending approvals。版本 0.41.139。
+- WebXUI：`host_events` 订阅 7 个主题（新增 `agent.turn.interrupted`、`service.flow_run_changed`）；新增 `workbench/stop.rs` 停止协调：按 run_id（或 `<run_id>-<stage>` 幂等键；旧记录退回 project/requirement 范围）停止关联 execution/watch/dev_run、调 `agent.cancel`、取消 pending Decision、保留工作区；agent 回合中断在 req/proto/spec 阶段取消关联 flow run，在开发票据调用 `ticket_fail` 并保留 execution interrupted；`execution_watch`/`recover_watches` 检查中断与 run 停止、`dev_run` 每轮派发前回查 run；需求派生把 `cancelled`/`failed` 显示为 `stopped_failed` + `flow_error`（含 status）。`wb_agent_execution_open` 保存 `run_id`，manifest schema 与随包 pipeline 的 req/proto/spec open 同步传 `run_id`。版本 0.3.168，`minSvcd` 0.2.17。
+- 验证（本地）：agent `cargo test` 182 项通过；webxui `cargo test` 217 项通过；host ADR-0079 测试见宿主 ADR。
+- 真实宿主验证（2026-12-27；host 0.2.17 / agent 0.41.139 / webxui 0.3.168）：
+  - 取消在飞要求阶段 run `run-1798359355701-1`：webxui 日志收到 `service.flow_run_changed`，`flow.run.stopped` 记录 execution 取消、watch 任务为空、pending Decision 取消 1 张；execution 变 `cancelled`/`flow`，agent 会话 running=false，`turn-leases.json` 清空；临时需求 `req-0004` 变 `stopped_failed` 且 `flow_error.status=cancelled`/`message=流程已取消`。
+  - 强杀 agent 进程模拟回合中断（run `run-1798359471108-2`）：重启后租约转 interrupted，webxui 收到 `agent.turn.interrupted` 与 `service.flow_run_changed`，execution 标记 `interrupted`/`agent`，关联 run 取消；`session_status.interrupted=true` 并带中断 turn；临时需求已删除。
+  - 带 pending approval 的 run 取消：取消后 `pending_approvals_count` 1→0、租约清空、execution cancelled；临时需求已删除。
+- 宿主订阅踩坑：`known_plugin_namespaces` 必须把 `service.flow_run_changed` 也当宿主主题豁免，否则桥以未知命名空间拒绝订阅；已在 host 修复并补 bridge 测试（现场日志表现为订阅一直 `core calls are unavailable: no host token or bridge`）。
+- 未覆盖：`paused(manual)`/`paused(journal_limit)`/`paused(interrupted)` 人工恢复 UI；旧版无 `run_id` dev_run 任务；旧归档会话遗留租约不自动回扫；flow 停止事件查询 host 失败时由 watcher/dev_run 下一轮兜底。

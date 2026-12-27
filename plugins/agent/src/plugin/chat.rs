@@ -409,6 +409,9 @@ impl AgentPlugin {
                 let tool_metrics = Arc::clone(&self.tool_metrics);
                 let host_client = Arc::clone(&self.host_client);
                 let host_events_enabled = self.extension_host_available;
+                if let Err(error) = turn_leases::mark_running(&data_dir, session_id, turn_id) {
+                    log_warn!("记录回合租约失败：{error}");
+                }
                 self.runtime.spawn(async move {
                     pump_run(
                         state,
@@ -469,6 +472,9 @@ impl AgentPlugin {
             };
             if let Some(session) = session {
                 session.cancel_runs();
+                if let Some(id) = session_id {
+                    self.bridge.clear_pending_for_session(id);
+                }
                 Ok(json!({
                     "ok": true,
                     "cancelling": true,

@@ -668,6 +668,11 @@ impl AgentPlugin {
                     return Err("当前会话正在运行，请先停止或等待完成".to_string());
                 }
             }
+            if archived {
+                if let Err(error) = turn_leases::remove(&self.data_dir, id) {
+                    log_warn!("清理回合租约失败：{error}");
+                }
+            }
             {
                 let mut overrides = self
                     .session_overrides

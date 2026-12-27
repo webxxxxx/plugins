@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed（2026-12-27；实施票待开）。补充 [ADR-0030](0030-flow-polling-convergence.md) 的事件驱动后台任务契约；跨仓依赖 plugin-manager [ADR-0079](https://github.com/webxxxxx/plugin-manager/blob/main/docs/adr/0079-flow-run-changed-event.md)。
+Accepted（2026-12-27；实施票 [#129](https://github.com/webxxxxx/plugins/issues/129)，已本地与真实宿主验证）。补充 [ADR-0030](0030-flow-polling-convergence.md) 的事件驱动后台任务契约；跨仓依赖 plugin-manager [ADR-0079](https://github.com/webxxxxx/plugin-manager/blob/main/docs/adr/0079-flow-run-changed-event.md)。
 
 ## Context
 
@@ -36,7 +36,8 @@ Proposed（2026-12-27；实施票待开）。补充 [ADR-0030](0030-flow-polling
 2. **WebXUI 订阅 flow run 状态事件并执行本地停止协调。**
    - `host_events` 订阅 `service.flow_run_changed`；收到终态 `cancelled` / `failed` 或 `paused(interrupted)` 后按 `run_id` 查询权威 run，取 `input.project_id` / `input.requirement_id`。
    - 停止协调：取消该 run 关联的 `workbench.approval-watch` 任务与 `dev_run` 任务；对仍关联的执行记录调用 `agent.cancel`；标记执行记录 `cancelled`（flow 终态取消）或 `interrupted`、写入 `stop_reason`/`stop_source`/`stopped_at_ms`；取消关联的 pending Decision；保留工作区半成品不自动回滚；发 workbench UI 刷新事件。
-   - 关联范围优先用 run input 的 project/requirement 过滤；旧的无 requirement 范围 run 只匹配同项目且无 requirement 的执行记录，避免误停其他并行需求。
+   - 关联范围以 `run_id` 为主：执行记录自身带 `run_id`（新流程在 req/proto/spec open 与 dev_run 派票时写入，或由 `<run_id>-<stage>` 幂等键反推）；旧的无 `run_id` 执行记录退回 project/requirement 范围匹配（run input 有 requirement 时必须相同；无 requirement 只匹配无 requirement 的执行记录）。旧 run 的迟到事件因此不会误停同需求新 run 的执行记录。
+   - 旧版本遗留且没有 `dev-run:{run_id}:` 幂等键的后台 dev_run 任务无法按 run 定位（插件重启后原任务本身已丢失）；这一项作为迁移残留记录，不扩大到误杀其他 run 的任务。
    - 收到 `agent.turn.interrupted` 时：按 `session_id` 找 open 执行记录，标 `interrupted` 并取消其 watch；需求/原型/规格阶段的执行取消其关联 flow run（run_id 从 `<run_id>-<stage>` 幂等键推导），开发票据执行调用 `ticket_fail` 产生失败 Decision（不再只等宽限期）；同一执行重复事件/迟到事件幂等。
    - `execution_watch` 在每轮回查后若发现执行记录已不是 open/active 或 `session_status.interrupted=true`，停止且不发完成信号；`recover_watches` 同样检查 `interrupted` 和关联 run 是否已终态/`paused(interrupted)`，不把重启后的丢失 turn 当成功。
    - `dev_run` 取消任务后不再派发新票；已启动但被停止的执行由上述协调标记。
@@ -60,12 +61,27 @@ Proposed（2026-12-27；实施票待开）。补充 [ADR-0030](0030-flow-polling
 - 半成品工作区仍由用户决定重试/交给 AI/保留；停止不会偷偷丢弃或回滚改动。
 - 现存 `paused(manual)`/`paused(interrupted)` 的完整人工恢复 UI 与 requirement 新状态词仍留待后续；本轮先提供可靠停止与中断事实。
 
+## Implementation
+
+- 实施分支 `feat/129`（#129）；agent 0.41.139、webxui 0.3.168；webxui 的 `minSvcd` 提升到 0.2.17（依赖 host #1180 的 `service.flow_run_changed`）。
+- 新增 `agent.rs::handle_dead_execution` 统一 recover_watches / execution_watch 的中断会话与停止 run 检查；`agent::is_terminal_execution_status` 统一执行记录终态集合；`stop.rs` 的停止检查错误会记 warning；`dev.rs::dev_run_task_prefix` 统一 dev_run 任务前缀。
+- **agent 租约**：新增 `plugins/agent/src/plugin/turn_leases.rs`（data 目录 `turn-leases.json`，进程内互斥 + 原子写）；`chat` 创建 run 后 `mark_running`，`pump_run` 结束清理同一 turn_id 的租约；`new_with_host_client` 启动时 `recover_interrupted` 把遗留 running 转 interrupted 并保留；`session_ops::session_delete` 与 `sessions::set_archived(archived=true)` 删除租约；`session_addressing::session_status` 返回 `interrupted` / `interrupted_turn`；`session_events::publish_interrupted_turns` 在宿主桥可用时异步发布 `agent.turn.interrupted`，20 次 × 250ms 重试，最终只 warning；无桥不发布。`agent.cancel` 在取消 run 后同时清理该会话的 pending approvals（`bridge.clear_pending_for_session`），避免停止后残留可审批项。
+- **WebXUI 订阅与停止协调**：`host_events` 的订阅主题扩到 7 个（新增 `agent.turn.interrupted`、`service.flow_run_changed`），未知 status 不动作；`wb_agent_execution_watch` 的等待、既有审批/提问处理与 `recover_watches` 全部保留。
+- 新增 `plugins/webxui/src/workbench/stop.rs`：`apply_flow_stop` 以 run_id 匹配执行记录（记录 `run_id` 字段，或 `<run_id>-<stage>` 幂等键反推；旧记录退回 project/requirement 范围匹配；开发票据由 `dev_run`/`ticket_start` 写入 run_id），取消关联 dev_run（任务幂等键 `dev-run:{run_id}:{ms}`）、watch（`watch:{execution_id}`）、`agent.cancel`、标记 execution cancelled/failed/interrupted 并写 `stop_reason`/`stop_source`/`stopped_at_ms`，取消关联 pending Decision；`agent.turn.interrupted` 按 session 找到执行，需求/原型/规格取消关联 flow run，开发票据调用 `ticket_fail` 生成失败 Decision（传入 `execution_status=interrupted`，票据失败记录保持 interrupted 而不是被写成 failed）；工作区不自动回滚。`dev_run` 每轮派发前还回查关联 run，事件丢失/瞬时查询失败时也执行同一停止协调，不再继续派票。
+- **执行记录关联**：`wb_agent_execution_open` 保存可选 `run_id`；`package/manifest.json` 的 `wb_agent_execution_open.inputSchema` 同步接受 `run_id`（live 验证发现缺 schema 会导致 flow 同步校验失败，已补 fixture 断言）；随包 `workbench.pipeline.json` 的 `req_open`/`proto_open`/`spec_open` 传 `/run_id`；`dev_run` 把 run_id 透传给 `ticket_start`/`execution_open`。
+- **防幽灵完成**：`agent.rs` 的 `execution_watch` 在每轮检查 execution 终态、`session_status.interrupted`、关联 run 终态/`paused(interrupted)`；`recover_watches` 同样在恢复前检查，不把重启丢失的 turn 当成功；`requirements.rs` 把最近 run 的 `cancelled`/`failed` 投影为 `stopped_failed` 并写 `flow_error.status/message`，保留现有重试入口。
+- **版本与测试**：agent 新增租约/状态/重启事件发布测试和原有 175 项回归；webxui 新增停止协调、dev_run 任务取消、watcher/recover 中断、需求取消状态测试；全量结果见 Verification。
+
 ## Verification
 
-- agent：turn lease 写入/清理/启动转中断/状态暴露/中断事件发布与失败重试的测试；正常回合、失败回合、取消回合、插件重启后 status 区分。
-- WebXUI：flow run cancelled/failed 触发执行取消、watch/dev_run 取消、agent.cancel、pending Decision 取消、工作区不变；agent interrupted 在需求/原型/规格阶段取消关联 run、在开发票据生成失败 Decision；watcher/recover 不误发完成信号；需求状态 cancelled/failed 显示 stopped_failed + flow_error。
-- host：ADR-0079 的 `service.flow_run_changed` 发布与订阅测试通过。
-- 全量 `plugins/agent`、`plugins/webxui` 测试通过；真实宿主取消一条在飞 run，确认 agent 会话停止、watcher/dev_run 不再运行、没有幽灵完成信号；记录验证结果与未覆盖项。
+- agent 全量 `cargo test`：182 项通过（`turn_leases` 单测覆盖 running→interrupted 只转一次、新回合覆盖、删除清理；`session_addressing_tests` 覆盖状态暴露、重启后 `agent.turn.interrupted` 发布、失败重试、无宿主桥静默、正常回合清理租约；原有 175 项回归含失败/取消通知）。
+- webxui 全量 `cargo test`：217 项通过（停止协调取消 execution/watch/dev_run/agent 会话/pending Decision、旧 run 不误停新 run、agent 中断的需求阶段取消关联 run、开发票据保持 interrupted 并打开失败 Decision、watcher/recover 不误发完成、cancelled/failed 需求投影、manifest 接受 run_id 与 pipeline 透传）。
+- host：ADR-0079 的 `service.flow_run_changed` 发布、授权订阅与 live 验证通过；宿主单元测试与已知基线失败的说明见 ADR-0079 Verification。
+- 真实宿主（2026-12-27，host 0.2.17 / agent 0.41.139 / webxui 0.3.168）：
+  - 取消在飞要求阶段 run `run-1798359355701-1`：WebXUI 收到 `service.flow_run_changed`，`flow.run.stopped` 记录 execution 取消、watch 任务取消、pending Decision 取消 1 张；execution 状态 `cancelled`/`stop_source=flow`；agent 会话 running 变 false；`turn-leases.json` 清空；临时需求 `req-0004` 状态变 `stopped_failed` 且 `flow_error.status=cancelled`/`message=流程已取消`（验证后已删除）。
+  - 强制终止 agent 进程模拟回合中断（run `run-1798359471108-2`）：宿主自动重启 agent 后租约从 running 转 interrupted；WebXUI 收到 `agent.turn.interrupted` 与 `service.flow_run_changed`，execution 标记 `interrupted`/`stop_source=agent`，关联 run 取消并记录 `flow.run.stopped`；`session_status.interrupted=true` 且带 `interrupted_turn`；验证后临时需求已删除。
+  - 取消带 pending approval 的在飞 run：取消后 `agent.session_status.pending_approvals_count` 从 1 变为 0，租约清空，execution 为 cancelled（验证后临时需求已删除）。
+- 未覆盖/残留：`paused(manual)`、`paused(journal_limit)`、`paused(interrupted)` 的工作台暂停/恢复 UI 未做；旧版本没有 `run_id` 的 dev_run 后台任务无法按 run 定位；flow 停止事件查询 host 权威 run 失败时，运行中的 dev_run 会在下一轮回查 run 并停止派发（watcher 也在下一轮停止），但需求状态刷新依赖后续列表查询；历史已归档会话遗留的 interrupted 租约不会自动回扫（新归档会清理）。
 
 ## Out of scope
 

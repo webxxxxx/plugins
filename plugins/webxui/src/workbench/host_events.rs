@@ -1,5 +1,6 @@
-//! 宿主事件订阅：agent 的审批/提问/会话状态事件走 `svcd.events_publish` → 宿主
-//! 总线；WebXUI 只订阅主题，处理 Decision 并唤醒后台 watch/dev_run 回源对账。
+//! 宿主事件订阅：agent 的审批/提问/会话状态/中断事件与 flow run 状态事件走
+//! `svcd.events_publish` → 宿主总线；WebXUI 只订阅主题，处理 Decision、停止
+//! 协调并唤醒后台 watch/dev_run 回源对账。
 
 use serde_json::{json, Value};
 use svcd_plugin::{log_error, log_info, log_warn, HostEventReceiver, HostNotice, Peer};
@@ -7,12 +8,16 @@ use svcd_plugin::{log_error, log_info, log_warn, HostEventReceiver, HostNotice, 
 use super::{agent, Workbench};
 
 const SESSION_STATE_CHANGED: &str = "agent.session.state_changed";
-const TOPICS: [&str; 5] = [
+const TURN_INTERRUPTED: &str = "agent.turn.interrupted";
+const FLOW_RUN_CHANGED: &str = "service.flow_run_changed";
+const TOPICS: [&str; 7] = [
     "agent.approval.requested",
     "agent.approval.resolved",
     "agent.question.requested",
     "agent.question.resolved",
     SESSION_STATE_CHANGED,
+    TURN_INTERRUPTED,
+    FLOW_RUN_CHANGED,
 ];
 
 /// 启动后台订阅线程；订阅失败不阻止插件启动，旧的直接桥接/刷新对账仍可工作。
@@ -30,15 +35,15 @@ fn subscribe(peer: &Peer) -> bool {
             json!({ "topics": TOPICS }),
         ) {
             Ok(_) => {
-                log_info!("已订阅 agent 审批/提问/会话事件");
+                log_info!("已订阅 agent 审批/提问/会话/中断与 flow run 事件");
                 return true;
             }
-            Err(error) if attempt == 0 => log_warn!("订阅 agent 事件失败，稍后重试：{error}"),
+            Err(error) if attempt == 0 => log_warn!("订阅宿主事件失败，稍后重试：{error}"),
             Err(_) => {}
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
-    log_error!("订阅 agent 事件最终失败，审批/提问依赖刷新或 UI 侧对账");
+    log_error!("订阅宿主事件最终失败，审批/提问/停止协调依赖刷新或 UI 侧对账");
     false
 }
 
@@ -83,6 +88,8 @@ pub(super) fn handle_event(workbench: &Workbench, topic: &str, mut payload: Valu
             agent::question_event(workbench, &payload)
         }
         SESSION_STATE_CHANGED => Ok(Value::Null),
+        TURN_INTERRUPTED => super::stop::handle_turn_interrupted(workbench, &payload),
+        FLOW_RUN_CHANGED => super::stop::handle_flow_event(workbench, &payload),
         _ => return,
     };
     if let Err(error) = result {

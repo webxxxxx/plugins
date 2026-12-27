@@ -415,6 +415,137 @@ fn session_state_event_publish_failure_does_not_break_turn() {
 }
 
 #[test]
+fn interrupted_lease_is_exposed_in_session_status() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        write_response(stream, "200 OK", &text_sse("reply"));
+    });
+    let (mut plugin, _calls) = make_plugin(temp.path(), base_url, true);
+    let created = call_json(&mut plugin, "session_new", &json!({}));
+    let session_text = created["session_id"].as_str().expect("session id").to_string();
+    let session_id = parse_session_id(&session_text).expect("parse session id");
+    turn_leases::mark_running(temp.path(), session_id, TurnId::from(9)).expect("mark");
+    let recovered = turn_leases::recover_interrupted(temp.path());
+    assert_eq!(recovered.len(), 1);
+    let status = call_json(
+        &mut plugin,
+        "session_status",
+        &json!({"session_id": session_text}),
+    );
+    assert_eq!(status["interrupted"], json!(true));
+    assert_eq!(status["interrupted_turn"]["turn_id"], json!("turn-9"));
+    turn_leases::mark_running(temp.path(), session_id, TurnId::from(10)).expect("new turn");
+    let status = call_json(
+        &mut plugin,
+        "session_status",
+        &json!({"session_id": session_text}),
+    );
+    assert_eq!(status["interrupted"], json!(false));
+}
+
+#[test]
+fn interrupted_lease_publishes_event_after_restart() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        write_response(stream, "200 OK", &text_sse("reply"));
+    });
+    let session_id = SessionId::from(42);
+    turn_leases::mark_running(temp.path(), session_id, TurnId::from(3)).expect("mark");
+    let (plugin, host_calls) =
+        make_plugin_with_host_events(temp.path(), base_url, true, true);
+    plugin.publish_interrupted_turns();
+    wait_until("interrupted host event", || {
+        host_calls.lock().expect("calls").iter().any(|call| {
+            call["capability"] == "events_publish"
+                && call["arguments"]["topic"] == "agent.turn.interrupted"
+        })
+    });
+    let event = host_calls
+        .lock()
+        .expect("calls")
+        .iter()
+        .find(|call| {
+            call["capability"] == "events_publish"
+                && call["arguments"]["topic"] == "agent.turn.interrupted"
+        })
+        .cloned()
+        .expect("interrupted event");
+    let payload = &event["arguments"]["payload"];
+    assert_eq!(payload["session_id"], json!("session-42"));
+    assert_eq!(payload["turn_id"], json!("turn-3"));
+    assert_eq!(payload["reason"], json!("agent_restarted"));
+    assert!(payload["interrupted_at_ms"].is_number());
+}
+
+#[test]
+fn interrupted_lease_without_host_bridge_is_silent() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        write_response(stream, "200 OK", &text_sse("reply"));
+    });
+    turn_leases::mark_running(temp.path(), SessionId::from(42), TurnId::from(3))
+        .expect("mark");
+    let (plugin, calls) = make_plugin(temp.path(), base_url, true);
+    plugin.publish_interrupted_turns();
+    assert!(calls
+        .lock()
+        .expect("calls")
+        .iter()
+        .all(|call| call["capability"] != "events_publish"));
+}
+
+#[test]
+fn interrupted_lease_retries_failed_publish() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        write_response(stream, "200 OK", &text_sse("reply"));
+    });
+    turn_leases::mark_running(temp.path(), SessionId::from(42), TurnId::from(3))
+        .expect("mark");
+    let (plugin, calls) = make_plugin_with_failing_publish(temp.path(), base_url);
+    plugin.publish_interrupted_turns();
+    wait_until("interrupted publish retry", || {
+        calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .filter(|call| {
+                call["capability"] == "events_publish"
+                    && call["arguments"]["topic"] == "agent.turn.interrupted"
+            })
+            .count()
+            >= 2
+    });
+}
+
+#[test]
+fn normal_turn_clears_turn_lease() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        write_response(stream, "200 OK", &text_sse("reply"));
+    });
+    let (mut plugin, _calls) = make_plugin(temp.path(), base_url, true);
+    let created = call_json(&mut plugin, "session_new", &json!({"active": false}));
+    let session_text = created["session_id"].as_str().expect("session id").to_string();
+    call_json(
+        &mut plugin,
+        "chat",
+        &json!({"session_id": session_text, "prompt": "完成"}),
+    );
+    let path = temp.path().join("turn-leases.json");
+    wait_until("normal turn clears lease", || {
+        std::fs::read_to_string(&path)
+            .map(|text| !text.contains(&session_text))
+            .unwrap_or(true)
+    });
+    assert!(turn_leases::interrupted_for(
+        temp.path(),
+        parse_session_id(&session_text).expect("session id")
+    )
+    .is_none());
+}
+
+#[test]
 fn interaction_questions_are_pending_by_session_and_answer_via_chat() {
     const QUESTION: &str = "```question\n{\"id\":\"deploy\",\"title\":\"怎么部署\",\"options\":[{\"id\":\"local\",\"label\":\"本地\"},{\"id\":\"remote\",\"label\":\"远端\"}]}\n```";
     let temp = tempfile::tempdir().expect("tempdir");

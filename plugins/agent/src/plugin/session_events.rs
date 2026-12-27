@@ -5,6 +5,61 @@
 use super::*;
 
 pub(super) const SESSION_STATE_TOPIC: &str = "agent.session.state_changed";
+pub(super) const TURN_INTERRUPTED_TOPIC: &str = "agent.turn.interrupted";
+
+/// 中断回合事件：只带标识与时间，不携带对话内容。
+pub(super) fn interrupted_payload(lease: &TurnLease) -> Value {
+    json!({
+        "session_id": lease.session_id,
+        "turn_id": lease.turn_id,
+        "started_at_ms": lease.started_at_ms,
+        "interrupted_at_ms": lease.interrupted_at_ms,
+        "reason": "agent_restarted",
+    })
+}
+
+impl AgentPlugin {
+    /// 启动时把上次遗留的 running 租约发布为 interrupted；宿主桥可能尚未 ready，
+    /// 有限次重试，最终只记 warning，不阻塞启动。
+    pub(super) fn publish_interrupted_turns(&self) {
+        if !self.extension_host_available {
+            return;
+        }
+        let leases = self
+            .interrupted_turns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        for lease in leases {
+            let client = Arc::clone(&self.host_client);
+            let topic = TURN_INTERRUPTED_TOPIC.to_string();
+            let payload = interrupted_payload(&lease);
+            self.runtime.spawn(async move {
+                let mut last_error = None;
+                for attempt in 0..20 {
+                    match client
+                        .call(
+                            "svcd.events_publish",
+                            json!({ "topic": topic, "payload": payload }),
+                        )
+                        .await
+                    {
+                        Ok(_) => return,
+                        Err(error) => {
+                            last_error = Some(error);
+                            if attempt + 1 < 20 {
+                                tokio::time::sleep(Duration::from_millis(250)).await;
+                            }
+                        }
+                    }
+                }
+                if let Some(error) = last_error {
+                    log_warn!("发布 agent 中断回合事件失败：{error}");
+                }
+            });
+        }
+    }
+}
 
 /// 构造状态事件；`status` 只在回合结束（idle）时出现。
 pub(super) fn state_payload(

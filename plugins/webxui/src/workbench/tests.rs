@@ -1330,6 +1330,56 @@ fn failed_flow_error_surfaces_and_implement_retries_from_spec() {
 }
 
 #[test]
+fn cancelled_flow_error_surfaces_as_stopped_failed() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    tracker.set_snapshot(json!({"efforts": []}));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "取消后应可见"}),
+    );
+    let req_id = created["requirement"]["id"].as_str().expect("req id").to_string();
+    let implemented = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_implement",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    let effort = implemented["effort"].as_str().expect("effort").to_string();
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-cancel",
+        "status": "cancelled",
+        "started_at": "2026-01-01T00:00:00Z",
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-cancel".to_string(),
+        json!({
+            "run_id": "run-cancel",
+            "status": "cancelled",
+            "started_at": "2026-01-01T00:00:00Z",
+            "finished_at": "2026-01-01T00:00:01Z",
+            "input": {
+                "project_id": "p1",
+                "requirement_id": req_id,
+                "effort": effort,
+                "start_stage": "requirement"
+            }
+        }),
+    );
+    let listed = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    let row = &listed["requirements"][0];
+    assert_eq!(row["status"], json!("stopped_failed"));
+    assert_eq!(row["flow_error"]["status"], json!("cancelled"));
+    assert_eq!(row["flow_error"]["message"], json!("流程已取消"));
+    assert_eq!(row["flow_active"], json!(false));
+}
+
+#[test]
 fn prototype_pages_crud_status_follows_g2_confirmation_snapshot() {
     let paths = paths();
     let tracker = Arc::new(FakeTracker::default());
@@ -2140,6 +2190,14 @@ impl FakeAgent {
         }
     }
 
+    fn set_interrupted(&self, session_id: &str, interrupted: bool) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(session) = state.sessions.get_mut(session_id) {
+            session["running"] = json!(false);
+            session["interrupted"] = json!(interrupted);
+        }
+    }
+
     /// 让第 `call` 次 chat 调用返回 agent 并发上限错误（1-based）；0 表示不注入。
     fn fail_chat_on_call(&self, call: usize) {
         self.state.lock().unwrap().fail_chat_on_call = call;
@@ -2179,6 +2237,7 @@ impl super::agent::AgentHost for FakeAgent {
                     "ok": true,
                     "session_id": session_id,
                     "running": session["running"],
+                    "interrupted": session.get("interrupted").cloned().unwrap_or(json!(false)),
                 }))
             }
             "pending_approvals" => {
@@ -2282,6 +2341,19 @@ impl super::agent::AgentHost for FakeAgent {
             }
             "project_delete" => Ok(json!({ "ok": true, "deleted": true })),
             "status" => Ok(json!({ "ok": true, "model": "fake-model" })),
+            "cancel" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                if let Some(session) = state.sessions.get_mut(session_id) {
+                    session["running"] = json!(false);
+                }
+                state
+                    .pending
+                    .retain(|row| row["session_id"].as_str() != Some(session_id));
+                state
+                    .interactions
+                    .retain(|row| row["session_id"].as_str() != Some(session_id));
+                Ok(json!({ "ok": true, "cancelling": true, "session_id": session_id }))
+            }
             "approve" => {
                 let session_id = arguments["session_id"].as_str().unwrap_or("");
                 let tool_call_id = arguments["tool_call_id"].as_str().unwrap_or("");
@@ -2638,6 +2710,362 @@ fn agent_manual_approve_remember_expires_when_workspace_revision_changes() {
 }
 
 #[test]
+fn flow_run_stop_cancels_execution_watch_agent_and_pending_decision() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "requirement",
+            "requirement_id": "req-stop",
+            "effort": "demo-app",
+            "idempotency_key": "run-stop-requirement"
+        }),
+    );
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let watch = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 60_000,
+            "max_rounds": 50,
+            "run_id": "run-stop",
+            "signal": "requirement.done",
+            "signal_key": "run-stop-requirement-done"
+        }),
+    );
+    let task_id = watch["task_id"].as_str().expect("task id").to_string();
+    let decision = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "流程门",
+            "options": [{"id": "ok", "label": "确认"}],
+            "source": "flow.on_pause",
+            "run_id": "run-stop",
+            "wait_id": "gate1#1"
+        }),
+    );
+    let decision_id = decision["decision"]["id"].as_str().expect("decision id");
+    let run = json!({
+        "run_id": "run-stop",
+        "flow": "webxui.workbench.pipeline",
+        "status": "cancelled",
+        "input": {
+            "project_id": "p1",
+            "requirement_id": "req-stop",
+            "effort": "demo-app"
+        }
+    });
+    let stopped = super::stop::apply_flow_stop(
+        &wb,
+        "run-stop",
+        &run,
+        &json!({"status": "cancelled", "reason": "用户取消"}),
+    )
+    .expect("stop");
+    assert_eq!(stopped["stopped_executions"], json!(1), "{stopped}");
+    assert_eq!(stopped["cancelled_decisions"], json!(1), "{stopped}");
+    let record = super::agent::load_execution(&paths, execution_id).expect("record");
+    assert_eq!(record["status"], json!("cancelled"));
+    assert_eq!(record["stop_reason"], json!("用户取消"));
+    assert_eq!(record["stop_source"], json!("flow"));
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    let decision = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(decision_id))
+        .expect("decision");
+    assert_eq!(decision["status"], json!("cancelled"));
+    assert!(agent.calls().iter().any(|(capability, arguments)| {
+        capability == "cancel" && arguments["session_id"] == json!(session_id)
+    }));
+    let mut task = Value::Null;
+    for _ in 0..100 {
+        let got = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        task = got["task"].clone();
+        if task["state"] == json!("cancelled") || task["state"] == json!("completed") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("cancelled"), "{task}");
+}
+
+#[test]
+fn old_flow_stop_does_not_cancel_new_run_execution() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let old = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "requirement",
+            "run_id": "run-old",
+            "requirement_id": "req-shared",
+            "effort": "demo-app",
+            "idempotency_key": "run-old-requirement"
+        }),
+    );
+    let old_id = old["execution"]["id"].as_str().expect("old execution");
+    let new = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "prototype",
+            "run_id": "run-new",
+            "requirement_id": "req-shared",
+            "effort": "demo-app",
+            "idempotency_key": "run-new-prototype"
+        }),
+    );
+    let new_id = new["execution"]["id"].as_str().expect("new execution");
+    let run = json!({
+        "run_id": "run-old",
+        "flow": "webxui.workbench.pipeline",
+        "status": "cancelled",
+        "input": {
+            "project_id": "p1",
+            "requirement_id": "req-shared",
+            "effort": "demo-app"
+        }
+    });
+    let stopped = super::stop::apply_flow_stop(
+        &wb,
+        "run-old",
+        &run,
+        &json!({"status": "cancelled", "reason": "旧 run 取消"}),
+    )
+    .expect("stop");
+    assert_eq!(stopped["stopped_executions"], json!(1), "{stopped}");
+    let old_record = super::agent::load_execution(&paths, old_id).expect("old record");
+    let new_record = super::agent::load_execution(&paths, new_id).expect("new record");
+    assert_eq!(old_record["status"], json!("cancelled"));
+    assert_eq!(new_record["status"], json!("open"), "{new_record}");
+}
+
+#[test]
+fn agent_execution_watch_stops_on_interrupted_without_waiting_for_signals() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "requirement",
+            "requirement_id": "req-watch-int",
+            "effort": "demo-app",
+            "idempotency_key": "run-watch-int-requirement"
+        }),
+    );
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.set_interrupted(&session_id, true);
+    let watch = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 60_000,
+            "max_rounds": 50,
+            "run_id": "run-watch-int",
+            "signal": "requirement.done",
+            "signal_key": "run-watch-int-requirement-done"
+        }),
+    );
+    let task_id = watch["task_id"].as_str().expect("task id").to_string();
+    let mut record = Value::Null;
+    for _ in 0..200 {
+        record = super::agent::load_execution(&paths, execution_id).expect("record");
+        if record["status"] == json!("interrupted") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(record["status"], json!("interrupted"), "{record}");
+    let _ = task_id;
+}
+
+#[test]
+fn agent_interrupted_event_marks_execution_and_cancels_pending_decision() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "requirement",
+            "requirement_id": "req-interrupted",
+            "effort": "demo-app",
+            "idempotency_key": "run-int-requirement"
+        }),
+    );
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let decision = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "流程门",
+            "options": [{"id": "ok", "label": "确认"}],
+            "source": "flow.on_pause",
+            "run_id": "run-int",
+            "wait_id": "gate1#1"
+        }),
+    );
+    let decision_id = decision["decision"]["id"].as_str().expect("decision id");
+    let stopped = super::stop::handle_turn_interrupted(
+        &wb,
+        &json!({"session_id": session_id, "turn_id": "turn-1"}),
+    )
+    .expect("interrupted");
+    assert_eq!(
+        stopped["interrupted"].as_array().map(Vec::len),
+        Some(1),
+        "{stopped}"
+    );
+    let record = super::agent::load_execution(&paths, execution_id).expect("record");
+    assert_eq!(record["status"], json!("interrupted"));
+    assert_eq!(record["stop_source"], json!("agent"));
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    let decision = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(decision_id))
+        .expect("decision");
+    assert_eq!(decision["status"], json!("cancelled"));
+}
+
+#[test]
+fn recover_watches_marks_interrupted_session_without_signaling() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "requirement",
+            "requirement_id": "req-recover-int",
+            "effort": "demo-app",
+            "idempotency_key": "run-recover-int-requirement"
+        }),
+    );
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.set_interrupted(&session_id, true);
+    let recovered = super::recover_watches(&wb).expect("recover");
+    assert!(
+        recovered["recovered"].as_array().is_some_and(Vec::is_empty),
+        "{recovered}"
+    );
+    let record = super::agent::load_execution(&paths, execution_id).expect("record");
+    assert_eq!(record["status"], json!("interrupted"), "{record}");
+}
+
+#[test]
+fn agent_interrupted_dev_ticket_keeps_interrupted_and_opens_failure_decision() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础", "todo", &[], None)],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "development",
+            "ticket_id": "1",
+            "run_id": "run-dev-int",
+            "requirement_id": "req-dev-int",
+            "effort": "demo-app",
+            "idempotency_key": "dev:1:req-dev-int"
+        }),
+    );
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id");
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let stopped = super::stop::handle_turn_interrupted(
+        &wb,
+        &json!({"session_id": session_id, "turn_id": "turn-1"}),
+    )
+    .expect("interrupted");
+    assert_eq!(stopped["interrupted"].as_array().map(Vec::len), Some(1));
+    let record = super::agent::load_execution(&paths, execution_id).expect("record");
+    assert_eq!(record["status"], json!("interrupted"), "{record}");
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    let failure = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == json!("agent.failure"))
+        .expect("failure decision");
+    assert_eq!(failure["status"], json!("pending"));
+    assert_eq!(failure["links"]["ticket_id"], json!("1"));
+    assert_eq!(failure["links"]["session_id"], json!(session_id));
+}
+
+#[test]
 fn host_session_event_wakes_local_background_tasks() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
@@ -2657,6 +3085,16 @@ fn host_session_event_wakes_local_background_tasks() {
     assert!(
         wb.wake_generation() > before,
         "session state event must wake local watchers"
+    );
+    let before = wb.wake_generation();
+    super::host_events::handle_event(
+        &wb,
+        "service.flow_run_changed",
+        json!({"run_id": "run-x", "status": "cancelled"}),
+    );
+    assert!(
+        wb.wake_generation() > before,
+        "flow run event must wake local watchers even when run cannot be fetched"
     );
 }
 
@@ -3373,6 +3811,29 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         assert!(bindings.contains_key(key), "missing fixed binding {key}");
     }
     let nodes = value["graph"]["nodes"].as_array().expect("nodes");
+    for id in ["req_open", "proto_open", "spec_open"] {
+        let node = nodes
+            .iter()
+            .find(|node| node["id"] == json!(id))
+            .unwrap_or_else(|| panic!("missing open node {id}"));
+        assert_eq!(
+            node["in"]["run_id"]["$from"],
+            json!("/run_id"),
+            "{id} must pass run_id so stop coordination is scoped to the run"
+        );
+    }
+    let manifest: Value = serde_json::from_str(include_str!("../../package/manifest.json"))
+        .expect("manifest json");
+    let open_schema = manifest["capabilities"]
+        .as_array()
+        .expect("capabilities")
+        .iter()
+        .find(|capability| capability["name"] == json!("wb_agent_execution_open"))
+        .expect("wb_agent_execution_open schema");
+    assert!(
+        open_schema["inputSchema"]["properties"]["run_id"].is_object(),
+        "manifest must accept run_id for wb_agent_execution_open"
+    );
     for gate in ["gate1", "gate2", "gate4"] {
         let node = nodes
             .iter()
@@ -4593,7 +5054,14 @@ fn agent_execution_watch_retries_failed_interaction_writeback() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(applied, "watcher did not retry the failed interaction writeback");
-    let task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+    let mut task = Value::Null;
+    for _ in 0..400 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        if task["task"]["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(task["task"]["state"], json!("completed"), "{task}");
     assert!(task["task"]["result"]["stopped"] == json!("idle"), "{task}");
 }
@@ -4978,6 +5446,71 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
             "missing session title {expected}: {session_new_titles:?}"
         );
     }
+}
+
+#[test]
+fn flow_run_stop_cancels_dev_run_task() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础", "todo", &[], None)],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_dev_run",
+        json!({
+            "project_id": "p1",
+            "run_id": "run-stop-dev",
+            "interval_ms": 60_000,
+            "max_rounds": 50,
+        }),
+    );
+    let task_id = started["task_id"].as_str().expect("task id").to_string();
+    let mut dispatched = false;
+    for _ in 0..200 {
+        if super::agent::list_executions(&paths)
+            .into_iter()
+            .any(|record| {
+                record["ticket_id"] == json!("1") && record["dispatched"] == json!(true)
+            })
+        {
+            dispatched = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(dispatched, "dev_run did not dispatch ticket 1");
+    let run = json!({
+        "run_id": "run-stop-dev",
+        "flow": "webxui.workbench.pipeline",
+        "status": "cancelled",
+        "input": {"project_id": "p1"}
+    });
+    let stopped = super::stop::apply_flow_stop(
+        &wb,
+        "run-stop-dev",
+        &run,
+        &json!({"status": "cancelled", "reason": "用户取消"}),
+    )
+    .expect("stop");
+    assert_eq!(stopped["stopped_executions"], json!(1), "{stopped}");
+    assert_eq!(stopped["cancelled_dev_runs"], json!(1), "{stopped}");
+    let mut task = Value::Null;
+    for _ in 0..200 {
+        let got = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        task = got["task"].clone();
+        if task["state"] == json!("cancelled") || task["state"] == json!("completed") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("cancelled"), "{task}");
 }
 
 #[test]

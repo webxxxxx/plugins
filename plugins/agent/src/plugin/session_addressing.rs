@@ -260,6 +260,7 @@ impl AgentPlugin {
             let workspace = meta
                 .as_ref()
                 .map(|meta| meta.workspace.display().to_string());
+            let interrupted = turn_leases::interrupted_for(&self.data_dir, session_id);
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
@@ -270,6 +271,12 @@ impl AgentPlugin {
                 "turn_started_at_ms": turn_started_at_ms,
                 "active": active,
                 "background": background,
+                "interrupted": interrupted.is_some(),
+                "interrupted_turn": interrupted.as_ref().map(|lease| json!({
+                    "turn_id": lease.turn_id.clone(),
+                    "started_at_ms": lease.started_at_ms,
+                    "interrupted_at_ms": lease.interrupted_at_ms,
+                })),
                 "pending_approvals": pending_approvals,
                 "pending_approvals_count": pending_approvals.len(),
                 "session_auto_approve": session_auto_approve,
