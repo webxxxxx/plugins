@@ -582,3 +582,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：实时卡片按 `tool_call_id` 建映射；`tool_call_completed` 后调用 `session_state` 找到已落盘的 `role=tool` 消息，回填输出（一次短暂重试，失败由回合结束重绘兜底）；输出渲染抽到 `agent-tool-output.js`，不改 core 事件协议。
 - 验证：新增 UI DOM 用例通过（运行中工具卡片出现“输出”与结果正文）；相关过程分组/子代理用例通过；agent.js 9883 行无增长。
 
+## 62. 开发 worktree 工具、提问待办与诊断回写（ADR-0062）
+
+- 问题：Bug #6 开发会话在 worktree 里调用 `wb_*` 被拒；诊断只在聊天里，deck 仍 doing；最新 4 选项问题未进待办（待办仍是旧的 3 选项决策）。
+- 根因：宿主工具项目匹配只认项目根/直接子目录，不含 `.worktrees/` 后代；`reconcile_approvals` 只看 `status=open`，跳过开发 execution 的 `running`；`interaction_check` 不读提问前诊断正文。
+- 修复：项目级宿主工具按已知项目根前缀匹配（取最长根）；对账覆盖 `open` 与 `running`；新建问题 Decision 时写入 question_reason，并在开发票据上追加 `workbench diagnosis:` deck 评论、提交主工作区；dev prompt 要求阻塞时调用 `wb_dev_ticket_fail` 写清 reason。
+- 验证：待实现后补充。
+
