@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T10:32:16Z",
+  "generated_at": "2026-12-27T10:45:25Z",
   "releases": [
+    {
+      "version": "0.3.172",
+      "released": "2026-12-27T10:44:43Z",
+      "notes": "- merge feat: 工作台 max_model_steps 可配置并修复插件活动配置读取 (#134)\n- feat: 工作台 max_model_steps 可配置并修复插件活动配置读取 (#134)\n- docs: 记录工作台 max_model_steps 配置化 ADR"
+    },
     {
       "version": "0.3.171",
       "released": "2026-12-27T10:30:51Z",
