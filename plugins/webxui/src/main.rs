@@ -33,6 +33,7 @@ mod publish;
 mod source_export;
 mod svelte_components;
 mod svelte_pages;
+mod svelte_ui_packs;
 mod ui_packs;
 mod refine_config;
 mod workbench_config;
@@ -56,7 +57,7 @@ const CAPABILITIES: &[&str] = &[
     "remove_component",
     "component_module",
     "ui_packs",
-    "ui_pack_compile",
+    "ui_pack_install",
     "save_page",
     "list_pages",
     "get_page",
@@ -293,7 +294,7 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
-            "ui_pack_compile" => match self.ui_pack_compile(arguments) {
+            "ui_pack_install" => match self.ui_pack_install(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
@@ -1072,71 +1073,39 @@ impl Webui {
     fn ui_pack_index(&mut self) -> Result<Value, String> {
         let root = ui_packs::plugins_root_from_env()
             .ok_or_else(|| "宿主没有提供插件目录（SVCD_PLUGIN_DIR）".to_string())?;
-        let index = ui_packs::index(&root);
-        let revision = index
+        let index = svelte_ui_packs::index(&root);
+        self.ui_pack_revision = index
             .get("revision")
             .and_then(Value::as_str)
             .map(str::to_string);
-        if revision.is_some() && self.ui_pack_revision != revision {
-            self.ui_pack_revision = revision;
-            self.engine.reload()?;
-            self.export_engine = None;
-            self.export_version = None;
-        } else if revision.is_none() {
-            self.ui_pack_revision = None;
-        }
         Ok(index)
     }
 
-    /// Compile one installed UI Pack. The manifest and sources are read from the
-    /// plugin install root, never from paths supplied by the editor.
-    fn ui_pack_compile(&mut self, arguments: &Value) -> Result<Value, String> {
-        let runtime_base = arguments
-            .get("runtimeBase")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "ui_pack_compile 需要 runtimeBase".to_string())?;
-        if !runtime_base.ends_with('/')
-            || !(runtime_base.starts_with('/') || runtime_base.starts_with("http"))
-        {
-            return Err("runtimeBase 必须是绝对 URL 且以 / 结尾".to_string());
-        }
-        let requested = arguments
-            .get("manifest")
-            .and_then(Value::as_object)
-            .ok_or_else(|| "ui_pack_compile 需要 manifest".to_string())?;
-        let pack_id = requested
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "ui_pack_compile 的 manifest 缺少 id".to_string())?;
-        let pack_version = requested
-            .get("version")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "ui_pack_compile 的 manifest 缺少 version".to_string())?;
-        let plugin_id = arguments.get("pluginId").and_then(Value::as_str);
-        let root = ui_packs::plugins_root_from_env()
+    /// 把一个已安装 Svelte UI Pack 的组件目录安装进项目 `webxui/components/<Name>/`；
+    /// 编译/预览由项目自己的 Vite 构建完成，不再有 QuickJS pack 编译。
+    fn ui_pack_install(&self, arguments: &Value) -> Result<Value, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        let field = |key: &str| -> Result<String, String> {
+            object
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| format!("ui_pack_install 需要 {key}"))
+        };
+        let project_id = field("project_id")?;
+        let pack_id = field("pack_id")?;
+        let pack_version = field("pack_version")?;
+        let component = field("component")?;
+        let plugin_id = object.get("pluginId").and_then(Value::as_str);
+        let plugins_root = ui_packs::plugins_root_from_env()
             .ok_or_else(|| "宿主没有提供插件目录（SVCD_PLUGIN_DIR）".to_string())?;
-        let pack = ui_packs::find_pack(&root, plugin_id, pack_id, pack_version)
-            .ok_or_else(|| format!("找不到已安装的 UI Pack：{pack_id}@{pack_version}"))?;
-        let files = ui_packs::read_sources(&pack.root)?;
-        let cache_key = ui_packs::compile_cache_key(
-            &pack.plugin_id,
-            &pack.manifest,
-            &files,
-            runtime_base,
-        );
-        if let Some(cached) = ui_packs::cache_get(&cache_key) {
-            return serde_json::from_str(&cached)
-                .map_err(|error| format!("解析 UI Pack 编译结果: {error}"));
-        }
-        let payload = json!({
-            "files": files,
-            "pack": pack.manifest,
-            "runtimeBase": runtime_base,
-            "pluginId": pack.plugin_id,
-        });
-        let compiled = self.engine.ui_pack_compile(&payload.to_string())?;
-        ui_packs::cache_put(cache_key, compiled.clone());
-        serde_json::from_str(&compiled).map_err(|error| format!("解析 UI Pack 编译结果: {error}"))
+        let pack = svelte_ui_packs::resolve_pack(&plugins_root, plugin_id, &pack_id, &pack_version)?;
+        let workspace = crate::workbench::project_workspace(&self.paths, &project_id)?;
+        svelte_ui_packs::install_component(&pack, &workspace, &component)
     }
 
     /// Public preview URL for a saved page. The preview server listens on all
