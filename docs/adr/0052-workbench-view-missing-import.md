@@ -1,6 +1,6 @@
 # ADR-0052：修复 workbench-view 缺少 selectedQuestionOptions 导入
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/webxui/package/payload/web/workbench-view.mjs`、`plugins/webxui/scripts/workbench-ui-test.mjs`
 
 ## 背景

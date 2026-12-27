@@ -1,6 +1,6 @@
 # ADR-0043：本地 `batch` 元工具（权限感知的子调用合并）
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/agent/core/src/tools/{mod.rs,batch.rs}`、`plugins/agent/core/src/session/{tools.rs,mod.rs}`、`plugins/agent/core/tests/batch_tools.rs`
 
 ## 背景

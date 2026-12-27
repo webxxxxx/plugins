@@ -1,6 +1,6 @@
 # ADR-0046：子会话状态以 live 打开状态为准，并补齐 running/done 图标
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/agent/core/src/registry.rs`、`plugins/agent/core/src/core.rs`、`plugins/agent/src/plugin/subagents.rs`、`plugins/agent/package/payload/web/agent.js`、`plugins/agent/package/payload/web/agent.css`、`plugins/agent/tests/ui-dom.test.mjs`
 
 ## 背景

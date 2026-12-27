@@ -1,6 +1,6 @@
 # ADR-0045：详情页“返回”按来源回退；票据评论去掉背景色
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/webxui/package/payload/web/{workbench.html,workbench.js,workbench-model.mjs,workbench.css}`、`scripts/workbench-ui-test.mjs`
 
 ## 背景

@@ -1,6 +1,6 @@
 # ADR-0058：发布详情附件操作改为无边框 ghost 图标按钮
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/webxui/package/payload/web/workbench-details.mjs`、`plugins/webxui/package/payload/web/workbench.css`、`plugins/webxui/scripts/workbench-ui-test.mjs`
 
 ## 背景

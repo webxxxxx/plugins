@@ -1,6 +1,6 @@
 # ADR-0044：dev_run 不再被已完成票据的残留 pending 阻塞，需求详情补“继续/重新启动流程”入口
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/webxui/src/workbench/dev.rs`、`plugins/webxui/src/workbench/tests.rs`、`plugins/webxui/package/payload/web/{workbench-requirements.mjs,workbench-model.mjs,workbench.js,workbench.html}`
 
 ## 背景

@@ -1,6 +1,6 @@
 # ADR-0040：待办历史显示时间并展开全部历史详情
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/webxui/package/payload/web/{workbench-view.mjs,workbench-model.mjs,workbench.css}`、`scripts/workbench-ui-test.mjs`
 
 ## 背景
