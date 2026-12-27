@@ -23,7 +23,19 @@
 3. 新增组件指南测试：断言 Button 的 slots 行包含 `slotAccepts` 允许清单、Button 说明不再出现 Row/Column 组合、Approve 的 inline 限制可见。
 4. 重新生成 edit-core 与 editor 并同步插件，发布 webxui 新版本。
 
+## Implementation
+
+- `src/edit-core/component-guide.ts` 的 `slotText` 改为接收整份 manifest，按 `slotAccepts` 输出 `槽:类型（只接受 A/B/C）`。
+- `src/editor/component-notes.ts` 修正 Button/Approve 的 child 说明，补齐 Transcript/Composer/Message/ToolCall/Reasoning/ApprovalList/FilePreview/QuestionInteraction/ExtensionHost/PanelDock/PanelHost/UiStore 缺失说明。
+- `tests/editor-component-guide.test.ts` 新增受限槽位指南断言；重建 edit-core 与 editor 并同步插件。
+
 ## 取舍
 
 - 不改 `slotAccepts` 本身（Button 内嵌 Row 会产生交互元素嵌套/HTML 语义问题）；改为让契约对 AI 可见并纠正错误说明。
 - 不把全部 slotAccepts 展开成超长独立段落，只在对应组件 slots 行附允许清单，保持指南可读。
+
+## Verification
+
+- `pnpm vitest run tests/editor-component-guide.test.ts tests/editor-express.test.ts tests/editor-refine-chat.test.ts`：**28 passed**。
+- Editor 构建同步成功；发布 webxui v0.3.208 并部署。现在 Button/Approve 槽位允许清单进入 AI 指南，且组件说明不再要求把 Row 塞进 Button child。
+
