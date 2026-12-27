@@ -654,4 +654,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 原型重做：`wb_pipeline_start` 透传 requirement_id/effort，可从 prototype 重跑已有需求。
 - 验证：WebXUI 源码 `editor-express` 11 passed；webxui 全量 `cargo test` 253 passed；重建 editor/edit-core 并同步；部署 webxui 0.3.204 后用 `wb_pipeline_start(start_stage=prototype, requirement_id, effort)` 重做 todo 原型。
 
+## 73. UiStore 运行时适配器缺失（ADR-0071）
+
+- 现象：新原型在编辑器预览中报 `RuntimeAdapterError: runtime 缺少 UiStore 的适配组件（implementation.web=UiStore）`。
+- 根因：新增了 UiStore catalog 与 Svelte 组件，但 `src/runtime/component-loaders.ts` 没加 `UiStore` loader，也没有 `UiStoreAdapter.svelte`。
+- 修复：新增 UiStoreAdapter（value 可写绑定、任意 JSON 默认 null），补 loader 映射；重新生成 editor 与运行时资产并同步插件。
+- 验证：待实现后补充。
 
