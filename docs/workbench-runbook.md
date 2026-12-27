@@ -538,3 +538,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 问题：发布详情附件行“下载”“打开资源管理器”为文字按钮，占空间且与其他操作图标不统一。
 - 修复（WebXUI 0.3.187）：`workbench-icons.mjs` 新增 `download`/`folder` 图标；`workbench-details.mjs` 附件操作改 `iconButton`（title/aria-label 保持“下载”“打开资源管理器”，功能不变）；`workbench-ui-test.mjs` 增加静态断言。
 - 验证：workbench-ui 26 passed；部署 webxui 0.3.187 后安装资产确认 details 含 download 图标、icons 含 folder 图标。
+
+## 55. 新建项目勾选项短标签与 tooltip（ADR-0054，票 #152）
+
+- 问题：新建项目弹窗“无页面应用（跳过原型/G2）”“跳过完成核对与 code review（快速交付）”标签过长拥挤。
+- 修复（WebXUI 0.3.188）：projects 新建/重命名弹窗 checkbox 支持 hint，标签改“无页面应用”“快速交付”，完整说明放 `?` tooltip（title/aria-label）；工作台创建表单同步；app.css/workbench.css 增加 `.field-hint`/`.wb-hint-tip` 样式；行为字段不变。
+- 验证：workbench-ui 27 passed；部署 webxui 0.3.188 后安装资产确认 app.js 短标签“快速交付”、workbench.html 勾选项短标签+? tooltip。

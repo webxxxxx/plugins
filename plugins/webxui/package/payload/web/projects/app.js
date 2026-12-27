@@ -849,11 +849,18 @@ function formDialog({ title, submit = "确定", fields }) {
     $("form-body").innerHTML = fields
       .map((field) =>
         field.type === "checkbox"
-          ? `<label class="check-row field-checkbox" data-field="${field.name}">
+          ? `<label class="check-row field-checkbox" data-field="${field.name}"${
+              field.hint ? ` title="${escapeHtml(field.hint)}"` : ""
+            }>
               <input id="field-${field.name}" name="${field.name}" type="checkbox" ${
                 field.value === true ? "checked" : ""
               } />
               <span>${escapeHtml(field.label)}</span>
+              ${
+                field.hint
+                  ? `<span class="field-hint" title="${escapeHtml(field.hint)}" aria-label="${escapeHtml(field.hint)}">?</span>`
+                  : ""
+              }
             </label>`
           : field.type === "select"
             ? `<div class="field" data-field="${field.name}">
@@ -2010,13 +2017,15 @@ async function newProject() {
       { name: "name", label: "项目名称", value: "", placeholder: "例如 官网首页" },
       {
         name: "headless",
-        label: "无页面应用（跳过原型/G2）",
+        label: "无页面应用",
+        hint: "跳过原型/G2（无页面应用）",
         type: "checkbox",
         value: false,
       },
       {
         name: "skip_review",
-        label: "跳过完成核对与 code review（快速交付）",
+        label: "快速交付",
+        hint: "跳过完成核对与 code review（快速交付）",
         type: "checkbox",
         value: false,
         showIf: (values) => values.kind === "complex",
@@ -2428,13 +2437,15 @@ async function renameComplexProject(project) {
       { name: "title", label: "项目名称", value: project.title || "", placeholder: "项目名称" },
       {
         name: "headless",
-        label: "无页面应用（跳过原型/G2）",
+        label: "无页面应用",
+        hint: "跳过原型/G2（无页面应用）",
         type: "checkbox",
         value: project.headless === true,
       },
       {
         name: "skip_review",
-        label: "跳过完成核对与 code review（快速交付）",
+        label: "快速交付",
+        hint: "跳过完成核对与 code review（快速交付）",
         type: "checkbox",
         value: project.skip_review === true,
       },

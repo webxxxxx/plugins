@@ -25,8 +25,13 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/153`（#152 票）；WebXUI 0.3.188。
+- `projects/app.js`：`formDialog` checkbox 支持 `hint`，渲染 `?`（`.field-hint`，title/aria-label）+ label title；新建/重命名项目两个字段改为短标签 `无页面应用` / `快速交付`，hint 保留完整说明。
+- `projects/app.css`：新增 `.field-hint` 圆形提示样式。
+- `workbench.html` / `workbench.css`：工作台创建表单同步短标签 + `?` `.wb-hint-tip`，保留 title/aria-label。
+- `workbench-ui-test.mjs` 新增静态断言：短标签、hint 文案、`?` tip 存在。
 
 ## Verification
 
-待实施后回写。
+- `workbench-ui-test.mjs`：**27 passed**；`node --check projects/app.js` 通过。
+- 真实宿主（2026-12-27，webxui 0.3.188 运行中）：安装资产 `projects/app.js` 含 `label: "快速交付"`，`workbench.html` 的 `#wb-skip-review` 标签为“快速交付”（后接 `?` tooltip）。

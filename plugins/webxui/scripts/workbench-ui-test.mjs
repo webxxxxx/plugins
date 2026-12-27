@@ -567,4 +567,22 @@ test("release attachment actions use icons instead of text buttons", () => {
   assert.doesNotMatch(details, /textContent\s*=\s*"下载"/);
 });
 
+test("project checkboxes use short labels with tooltip hints", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(app, /label: "无页面应用"/);
+  assert.match(app, /label: "快速交付"/);
+  assert.match(app, /hint: "跳过原型\/G2（无页面应用）"/);
+  assert.match(app, /hint: "跳过完成核对与 code review（快速交付）"/);
+  assert.match(app, /class="field-hint"/);
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/workbench.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /id="wb-headless"[^>]*\/> 无页面应用 <span class="wb-hint-tip"/);
+  assert.match(html, /id="wb-skip-review"[^>]*\/> 快速交付 <span class="wb-hint-tip"/);
+});
+
 console.log(`workbench-ui: ${passed} tests passed`);

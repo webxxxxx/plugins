@@ -791,6 +791,19 @@ body {
 .section-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .empty-note { color: var(--muted); font-size: 13px; margin: 6px 0; }
 .check-row { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; margin: 5px 0; cursor: pointer; }
+.field-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1;
+  cursor: help;
+}
 
 .overview-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 
