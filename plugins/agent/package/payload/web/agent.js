@@ -9,6 +9,7 @@ import { createPanelHost } from './agent-panel-host.js';
 import { renderExtensionSettings } from './agent-settings-extensions.js';
 import { createModelSelector } from './agent-model-selector.js';
 import { createProjectController } from './agent-projects.js';
+import { applySessionState, subagentStatusLabel, subagentStatusTone } from './agent-session-state.js';
 
 const ui = pluginUI();
 const extensionClient = createExtensionClient((name, args, options) =>
@@ -1218,16 +1219,7 @@ function renderHeaderPopover() {
       const content = document.createElement('span');
       content.className = 'agent-subagent-open';
       const dot = document.createElement('span');
-      const childTone =
-        child.status === 'failed'
-          ? 'failed'
-          : child.status === 'interrupted'
-            ? 'interrupted'
-            : child.status === 'running'
-              ? 'running'
-              : child.status === 'done'
-                ? 'done'
-                : '';
+      const childTone = subagentStatusTone(child.status);
       dot.className = `agent-session-dot${childTone ? ` ${childTone}` : ''}`;
       const text = document.createElement('div');
       text.className = 'agent-popover-row-main';
@@ -1238,13 +1230,7 @@ function renderHeaderPopover() {
       const detail = document.createElement('span');
       detail.className = 'agent-popover-detail';
       detail.textContent = [
-        child.status === 'failed'
-          ? '失败'
-          : child.status === 'interrupted'
-            ? '已中断'
-            : child.status === 'running'
-              ? '运行中'
-              : '',
+        subagentStatusLabel(child.status),
         child.access,
         child.prompt || child.workspace,
       ]
@@ -9654,35 +9640,9 @@ function handleMessage(method, params) {
       refreshHeaderData();
       break;
     }
-    case 'state': {
-      const running = Boolean(params.running);
-      const sid = params.session_id ? String(params.session_id) : '';
-      if (params.session_id && sid !== String(view.sessionId ?? '')) {
-        if (running) {
-          view.sessionRunningStates.set(sid, true);
-          view.unreadDoneSessions.delete(sid);
-          view.unreadInterruptedSessions.delete(sid);
-          view.unreadFailedSessions.delete(sid);
-          saveUnreadSessionSets();
-          const background = view.sessions?.find((session) => String(session.id) === sid);
-          if (background) background.running = true;
-          renderSessions();
-        }
-        return;
-      }
-      view.running = running;
-      if (running && sid) view.sessionRunningStates.set(sid, true);
-      const active = view.sessions?.find((session) => String(session.id) === String(view.sessionId ?? ''));
-      if (active) active.running = running;
-      if (!view.running) view.turnStartedAt = null;
-      else {
-        const started = Number(params.turn_started_at_ms);
-        if (Number.isFinite(started) && started > 0) view.turnStartedAt = started;
-        else if (!view.turnStartedAt) view.turnStartedAt = Date.now();
-      }
-      updateChrome();
+    case 'state':
+      applySessionState(params, { view, saveUnreadSessionSets, renderSessions, updateChrome });
       break;
-    }
     case 'session_catalog_changed':
       scheduleCatalogRefresh(params);
       break;

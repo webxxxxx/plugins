@@ -216,13 +216,15 @@ fn cancel_decision(
     arguments: &Value,
 ) -> Result<Value, String> {
     let mut result = decisions::cancel(paths, arguments)?;
-    if let Some(session_id) = result["decision"]["links"]
-        .get("session_id")
-        .and_then(Value::as_str)
-    {
-        let cleanup = dev::cleanup_worktree_for_session(workbench, session_id);
-        if !cleanup.is_null() {
-            result["worktree_cleanup"] = cleanup;
+    if result["decision"].get("source").and_then(Value::as_str) == Some("agent.failure") {
+        if let Some(session_id) = result["decision"]["links"]
+            .get("session_id")
+            .and_then(Value::as_str)
+        {
+            let cleanup = dev::cleanup_worktree_for_session(workbench, session_id);
+            if !cleanup.is_null() {
+                result["worktree_cleanup"] = cleanup;
+            }
         }
     }
     workbench.notify_wake();
@@ -282,14 +284,10 @@ pub(super) fn pending_failure_decisions(
             continue;
         }
         let links = decision.get("links").cloned().unwrap_or(json!({}));
-        let Some(session_id) = links.get("session_id").and_then(Value::as_str) else {
-            continue;
-        };
-        let record = if let Some(session_id) = links.get("session_id").and_then(Value::as_str) {
-            agent::find_by_session(paths, session_id).ok().flatten()
-        } else {
-            None
-        };
+        let record = links
+            .get("session_id")
+            .and_then(Value::as_str)
+            .and_then(|session_id| agent::find_by_session(paths, session_id).ok().flatten());
         if record
             .as_ref()
             .and_then(|row| row.get("project_id").and_then(Value::as_str))

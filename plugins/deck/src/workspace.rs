@@ -7,6 +7,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const MAX_MARKDOWN_BYTES: u64 = 2 * 1024 * 1024;
 
+pub fn unix_ms() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 pub fn display_path(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
     if let Some(rest) = text.strip_prefix("//?/UNC/") {

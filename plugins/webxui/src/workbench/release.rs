@@ -200,14 +200,8 @@ fn git_tracked_dirty(root: &Path) -> bool {
     let Some(text) = git_output(root, &["status", "--porcelain", "--untracked-files=no"]) else {
         return true;
     };
-    text.lines().any(|line| {
-        let path = line.get(3..).unwrap_or("").trim();
-        // deck/workbench 元数据（spec/决策等）不是应用构建输入；允许它们未提交。
-        if path.starts_with(".scratch/") || path.starts_with(".workbench/") {
-            return false;
-        }
-        !path.is_empty()
-    })
+    text.lines()
+        .any(|line| !line.get(3..).unwrap_or("").trim().is_empty())
 }
 
 fn git_commits(root: &Path, base: Option<&str>, head: &str) -> Vec<Value> {

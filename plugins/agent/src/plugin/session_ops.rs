@@ -643,4 +643,38 @@ impl AgentPlugin {
         .to_string())
     }
 
+
+    pub(super) fn session_rename(&self, arguments: &Value) -> Result<String, String> {
+        let id = parse_session_argument(arguments, &["session_id", "title"])?;
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        let title = object
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .ok_or_else(|| "title must be a non-empty string".to_string())?
+            .to_string();
+        self.runtime.block_on(async {
+            let exists = self
+                .store
+                .load_session(id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?;
+            if exists.is_none() {
+                return Err(format!("会话不存在：{id}"));
+            }
+            {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                overrides.sessions.entry(id.to_string()).or_default().title = Some(title);
+            }
+            self.save_session_overrides()?;
+            self.notify_catalog_change("session_renamed", Some(id));
+            Ok(json!({"ok": true}).to_string())
+        })
+    }
 }

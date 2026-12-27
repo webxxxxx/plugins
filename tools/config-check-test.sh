@@ -166,6 +166,9 @@ EOF
     pdf-edit)
         cp "$REPO/plugins/pdf-edit/package/config/config.json" "$_path"
         ;;
+    webxui)
+        cp "$REPO/plugins/webxui/package/config/config.json" "$_path"
+        ;;
     *) fail "没有 $1 的好配置" ;;
     esac
     printf '%s' "$_path"
@@ -209,6 +212,10 @@ bad_fixture() { # $1=插件 → 打印路径
         ;;
     pdf-edit)
         printf '{"max_bytes": 1}\n' >"$_path"
+        ;;
+    webxui)
+        # max_model_steps 上限 100000；超出必须是配置错误，不能静默截断。
+        printf '{"workbench":{"max_model_steps":100001}}\n' >"$_path"
         ;;
     *) fail "没有 $1 的坏配置" ;;
     esac
@@ -367,6 +374,9 @@ check_plugin deck "$deck_bin" --check-config
 
 pdf_edit_bin=$(cargo_bin plugins/pdf-edit pdf-edit)
 check_plugin pdf-edit "$pdf_edit_bin" --check-config
+
+webxui_bin=$(cargo_bin plugins/webxui webxui)
+check_plugin webxui "$webxui_bin" --check-config
 # 未知配置项也必须被 configCheck 拒绝，不能等到首次能力调用才暴露。
 printf '{"unknown_field":true}\n' >"$WORK/deck.unknown"
 run_check deck "$deck_bin" "$WORK/deck.unknown" --check-config

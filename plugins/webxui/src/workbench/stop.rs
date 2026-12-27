@@ -132,6 +132,7 @@ fn cancel_pending_decisions(
     workbench: &Workbench,
     project_id: &str,
     run_id: Option<&str>,
+    requirement_id: Option<&str>,
     sessions: &BTreeSet<String>,
     reason: &str,
 ) -> usize {
@@ -160,7 +161,12 @@ fn cancel_pending_decisions(
             .get("session_id")
             .and_then(Value::as_str)
             .is_some_and(|session| sessions.contains(session));
-        if !same_run && !same_session {
+        let same_requirement_failure = decision.get("source").and_then(Value::as_str)
+            == Some("agent.failure")
+            && requirement_id.is_some_and(|requirement_id| {
+                links.get("requirement_id").and_then(Value::as_str) == Some(requirement_id)
+            });
+        if !same_run && !same_session && !same_requirement_failure {
             continue;
         }
         let Some(id) = decision.get("id").and_then(Value::as_str) else {
@@ -257,11 +263,10 @@ pub(super) fn apply_flow_stop(
         &super::dev::dev_run_task_prefix(run_id),
     );
     let mut stopped = Vec::new();
-    let mut sessions = BTreeSet::new();
+    let mut decision_sessions = BTreeSet::new();
+    let mut active_sessions = BTreeSet::new();
     for record in agent::list_executions(workbench.paths()) {
-        if !is_active_execution(&record)
-            || record.get("project_id").and_then(Value::as_str) != Some(project_id)
-        {
+        if record.get("project_id").and_then(Value::as_str) != Some(project_id) {
             continue;
         }
         let record_run = record
@@ -284,14 +289,21 @@ pub(super) fn apply_flow_stop(
         if !run_matches && !legacy_matches {
             continue;
         }
+        let active = is_active_execution(&record);
+        if let Some(session) = record.get("session_id").and_then(Value::as_str) {
+            if !session.is_empty() {
+                decision_sessions.insert(session.to_string());
+                if active {
+                    active_sessions.insert(session.to_string());
+                }
+            }
+        }
+        if !active {
+            continue;
+        }
         let Some(execution_id) = record.get("id").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(session) = record.get("session_id").and_then(Value::as_str) {
-            if !session.is_empty() {
-                sessions.insert(session.to_string());
-            }
-        }
         match stop_execution_by_id(
             workbench,
             execution_id,
@@ -309,11 +321,12 @@ pub(super) fn apply_flow_stop(
         workbench,
         project_id,
         Some(run_id),
-        &sessions,
+        requirement_id,
+        &decision_sessions,
         &reason,
     );
     let worktree_cleanup: Vec<Value> = if target_status == "cancelled" {
-        sessions
+        active_sessions
             .iter()
             .filter_map(|session| {
                 let cleanup = super::dev::cleanup_worktree_for_session(workbench, session);
@@ -395,10 +408,15 @@ pub(super) fn interrupt_execution_by_id(
         sessions.insert(session_id.clone());
     }
     if !project_id.is_empty() {
+        let requirement_id = record
+            .get("requirement_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty());
         cancel_pending_decisions(
             workbench,
             &project_id,
             run_id.as_deref(),
+            requirement_id,
             &sessions,
             reason,
         );

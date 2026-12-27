@@ -1,6 +1,6 @@
 # ADR-0060：8facfd9 之后改动的代码审查修复
 
-- 状态：Accepted（2026-12-27；审查票待开）
+- 状态：Accepted（2026-12-27；实施票 [#157](https://github.com/webxxxxx/plugins/issues/157)）
 - 关联：ADR-0031、ADR-0039、ADR-0051、`plugins/agent`、`plugins/webxui`、`plugins/deck`、`tools/config-check-test.sh`
 
 ## 背景
@@ -30,6 +30,16 @@
 - #149 按规范严格阻塞全部 tracked 元数据改动；发布前需提交 tracker/决策文件，不再以“元数据不算构建输入”为由放行。
 - 拆分只移动代码/等价映射，不改变 batch 工具行为；新子模块放在既有模块目录内以保持私有访问与现有测试约定。
 
+## Implementation
+
+- 实施分支 `fix/157`；改动落在 `plugins/agent`（`core/src/session/batch.rs`、`session/tools.rs`、`session_ops.rs`、`sessions.rs`、`agent-session-state.js`、`src/plugin/tests/`）、`plugins/webxui`（`stop.rs`、`mod.rs`、`release.rs`、`tests/review_tests.rs`）、`plugins/deck`（`workspace.rs`、`agent_tools.rs`、`local_markdown.rs`）与 `tools/config-check-test.sh`。
+- 4 项行为修复均有 WebXUI 回归测试；普通 Decision 取消不清理 worktree 用真实 worktree 场景覆盖；发布前元数据脏改动用真实 git 追踪文件覆盖。
+
 ## Verification
 
-- 待实现后补充：`size-lint`、agent 测试、webxui 测试、config-check 脚本、真实宿主检查。
+- agent `cargo test`：**186 passed**；agent-core 全量（lib 35 + 集成批次）**passed**；`node tests/ui-dom.test.mjs` 相关后台/子代理状态用例通过（全量仍有既有 `md expected true` 失败）。
+- webxui `cargo test`：**247 passed**（含新增 4 个 review_tests）；`node scripts/workbench-ui-test.mjs`：**29 passed**。
+- deck `cargo test`：**82 passed**。
+- `node tools/size-lint.mjs`：本轮新增违规清零；`tools.rs`、`sessions.rs` 均 ≤700；`tests.rs` 3853（≤基线 3936）；`agent.js` 9883（回到固定点规模）。剩余 8 项为 8facfd9 之前既有的超预算文件（agent.js/agent-panel-host.js/store.rs/file.rs/files.rs/projects.rs/mcp_provider.rs、stale whitelist），不在本票范围。
+- `webxui --check-config`：好配置（模板）退出 0，`max_model_steps=100001` 退出 1 并写 stderr；`tools/config-check-test.sh` 已加入 webxui 好/坏用例（全脚本未在本地重跑全部插件构建）。
+- 未解决次要项：`workbench_config.rs` 与 `refine_config.rs` 仍有解析/摘要骨架重复；`projects/app.js` 与 `workbench.html` 的勾选项提示标记仍分处两处。

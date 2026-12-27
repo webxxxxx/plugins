@@ -568,3 +568,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 问题：已发布详情错误显示“待发布提交”；附件行图标紧贴名称、未右对齐。
 - 修复（WebXUI 0.3.192）：已发布记录 commits 标题改“发布提交”，未发布仍“待发布提交”；附件行 flex：名称占满左对齐、操作组 margin-left:auto 右对齐，行 gap 12px、图标 gap 4px。
 - 验证：workbench-ui 29 passed；部署 webxui 0.3.192 后安装资产确认标题分支与附件右对齐样式。
+
+## 60. 8facfd9 之后代码审查修复（ADR-0060，票 #157）
+
+- 问题：flow 停止未取消失败票据的 pending Decision；无 session 的失败 Decision 对需求视图不可见；取消普通审批/提问 Decision 会清理运行中的 worktree；发布前 tracked 元数据脏改动被忽略；agent 文件规模新增超预算；ADR-0039–0059 状态未回写；`config-check-test.sh` 缺 webxui 用例。
+- 修复：`stop.rs` 收集终态 execution 的 session 并取消匹配 run/session/requirement 的失败 Decision（worktree 清理仍只针对活跃 session）；`pending_failure_decisions` 无 session 时回退 links requirement/effort；`cancel_decision` 仅 `source=agent.failure` 清理；`git_tracked_dirty` 严格检查全部 tracked 文件；agent batch 实现迁到 `session/batch.rs` 并抽出统一策略结果映射，`session_rename` 迁到 `session_ops.rs`，测试拆到 `src/plugin/tests/` 子模块，`agent.js` 抽到 `agent-session-state.js`；`config-check-test.sh` 增加 webxui 用例；deck 复用 `workspace::unix_ms`；修正 `core.rs` 注释。
+- 验证：agent 186 + core 全量、webxui 247、deck 82、workbench-ui 29 passed；size-lint 本轮新增违规清零；webxui `--check-config` 好/坏配置实测通过。
+- 未解决次要项：配置解析骨架与勾选项提示标记仍有两处重复；agent UI DOM 全量既有 `md expected true` 失败待单票处理。
