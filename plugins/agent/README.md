@@ -182,7 +182,7 @@
 | 项目、任务、MCP、预设与扩展能力 | `src/plugin/projects.rs`、`src/plugin/project_registry.rs`、`src/plugin/browse.rs`、`src/plugin/jobs.rs`、`src/plugin/mcp.rs`、`src/plugin/presets.rs`、`src/plugin/extensions.rs` |
 | Provider 配置读取、模型目录与请求路由 | `src/plugin/providers.rs`、`src/plugin/provider_config.rs`、`src/plugin/provider_models.rs` |
 | 宿主工具目录与 MCP 工具加载 | `src/plugin/host_tools.rs`、`core/src/tools/mcp_provider.rs` |
-| 会话持久化索引/活动状态 | `src/plugin/state.rs`、`src/plugin/runtime.rs`、`src/plugin/catalog.rs` |
+| 会话持久化索引/活动状态 | `src/plugin/state.rs`、`src/plugin/runtime.rs`、`src/plugin/catalog.rs`、`src/plugin/turn_leases.rs` |
 | 提示词与共享辅助 | `src/plugin/prompt.rs`、`src/plugin/helpers.rs`、`src/plugin/util.rs` |
 | 插件测试 | `src/plugin/tests.rs`、`src/plugin/provider_tests.rs`（外置测试，生产行按 0 计） |
 | Core 会话状态与生命周期 | `core/src/session/mod.rs`、`core/src/session/handle.rs` |

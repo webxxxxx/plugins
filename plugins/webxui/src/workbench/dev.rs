@@ -154,6 +154,7 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
             "project_id": project.id,
             "stage": "development",
             "ticket_id": ticket_id,
+            "run_id": object.get("run_id").cloned().unwrap_or(Value::Null),
             "requirement_id": requirement_id,
             "effort": effort,
             "purpose": purpose,
@@ -311,7 +312,12 @@ pub fn ticket_fail(workbench: &Workbench, arguments: &Value) -> Result<Value, St
     let session_id = match execution_id {
         Some(execution_id) => {
             let mut record = agent::load_execution(paths, execution_id)?;
-            record["status"] = json!("failed");
+            let status = object
+                .get("execution_status")
+                .and_then(Value::as_str)
+                .filter(|value| matches!(*value, "failed" | "interrupted"))
+                .unwrap_or("failed");
+            record["status"] = json!(status);
             record["error"] = json!(reason);
             record["updated_at_ms"] = json!(now_ms());
             agent::save_execution(paths, execution_id, &record)?;
@@ -725,11 +731,17 @@ fn sync_execution(
             record["error"] = Value::Null;
         }
     } else if running || pending {
-        if !matches!(record["status"].as_str(), Some("failed" | "completed")) {
+        if !matches!(
+            record["status"].as_str(),
+            Some("failed" | "completed" | "interrupted")
+        ) {
             record["status"] = json!("running");
         }
     } else if record["dispatched"].as_bool() == Some(true)
-        && !matches!(record["status"].as_str(), Some("failed" | "completed"))
+        && !matches!(
+            record["status"].as_str(),
+            Some("failed" | "completed" | "interrupted")
+        )
     {
         let started = record["started_at_ms"].as_u64().unwrap_or(0);
         if started > 0 && now.saturating_sub(started) > DEV_RUN_GRACE_MS {
@@ -759,12 +771,25 @@ fn sync_execution(
     Ok(record)
 }
 
+pub(super) fn dev_run_task_prefix(run_id: &str) -> String {
+    format!("dev-run:{run_id}:")
+}
+
+fn dev_run_task_key(run_id: &str) -> Option<String> {
+    if run_id.is_empty() {
+        None
+    } else {
+        Some(format!("{}{}", dev_run_task_prefix(run_id), now_ms()))
+    }
+}
+
 fn dispatch_ticket(
     workbench: &Workbench,
     project_id: &str,
     ticket: &Value,
     effort: &str,
     requirement_id: Option<&str>,
+    run_id: Option<&str>,
 ) -> Result<Value, String> {
     let paths = workbench.paths();
     let ticket_id = ticket["id"].as_str().unwrap_or("").to_string();
@@ -775,6 +800,7 @@ fn dispatch_ticket(
             "ticket_id": ticket_id,
             "effort": effort,
             "requirement_id": requirement_id,
+            "run_id": run_id,
         }),
     )?;
     let execution_id = started["execution"]["id"]
@@ -867,7 +893,7 @@ fn dispatch_ticket(
 /// 开发调度的一轮：同步所有会话的审批/提问/回写，为已解锁票据启动独立会话。
 pub(super) fn dev_tick_once(workbench: &Workbench, project_id: &str) -> Result<Value, String> {
     let project = project(workbench.paths(), project_id)?;
-    dev_tick_for(workbench, project_id, &project.slug, None)
+    dev_tick_for(workbench, project_id, &project.slug, None, None)
 }
 
 fn dev_tick_for(
@@ -875,6 +901,7 @@ fn dev_tick_for(
     project_id: &str,
     effort: &str,
     requirement_id: Option<&str>,
+    run_id: Option<&str>,
 ) -> Result<Value, String> {
     let paths = workbench.paths();
     let project = project(paths, project_id)?;
@@ -917,7 +944,7 @@ fn dev_tick_for(
         {
             continue;
         }
-        match dispatch_ticket(workbench, project_id, ticket, effort, requirement_id) {
+        match dispatch_ticket(workbench, project_id, ticket, effort, requirement_id, run_id) {
             Ok(result) => {
                 if result["started"] != json!(true) {
                     if let Some(error) = result.get("error").and_then(Value::as_str) {
@@ -1028,9 +1055,10 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let effort_for_task = effort.clone();
     let requirement_for_task = requirement_id.clone();
     let run_for_task = run_id.clone();
+    let task_key = dev_run_task_key(&run_id);
     let task = workbench.spawn_task(
         "workbench.dev-run",
-        None,
+        task_key.as_deref(),
         move |context| {
             let mut result: Result<Value, String> = Ok(json!({}));
             let mut finished = false;
@@ -1038,11 +1066,47 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
             let mut wake_seen = wb.wake_generation();
             let fallback = Duration::from_millis(interval);
             for round in 1..=max_rounds {
+                if context.cancel.is_cancelled() {
+                    result = Ok(json!({
+                        "done": false,
+                        "stalled": false,
+                        "cancelled": true,
+                        "rounds": round,
+                        "last": last,
+                    }));
+                    finished = true;
+                    break;
+                }
+                // 即使 flow 停止事件丢失/瞬时查询失败，也在每轮派发前回查 run；
+                // 发现已停止就执行同一停止协调，避免继续为已取消 run 派票。
+                if !run_for_task.is_empty() {
+                    if let Ok(run) = wb.host_flow_run(&run_for_task) {
+                        if super::stop::stop_status_for_run(&run).is_some() {
+                            let _ = super::stop::apply_flow_stop(
+                                &wb,
+                                &run_for_task,
+                                &run,
+                                &json!({"run_id": run_for_task.as_str(), "status": run["status"].clone()}),
+                            );
+                            result = Ok(json!({
+                                "done": false,
+                                "stalled": false,
+                                "cancelled": true,
+                                "run_stopped": true,
+                                "rounds": round,
+                                "last": last,
+                            }));
+                            finished = true;
+                            break;
+                        }
+                    }
+                }
                 match dev_tick_for(
                     &wb,
                     &project_for_task,
                     &effort_for_task,
                     requirement_for_task.as_deref(),
+                    Some(run_for_task.as_str()),
                 ) {
                     Ok(value) => {
                         last = value.clone();

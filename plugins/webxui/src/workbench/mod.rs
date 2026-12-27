@@ -20,6 +20,7 @@ mod prompts;
 mod prototype;
 mod release;
 mod requirements;
+mod stop;
 mod store;
 mod tasks;
 mod tracker;

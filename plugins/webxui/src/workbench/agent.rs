@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use svcd_plugin::Peer;
+use svcd_plugin::{log_warn, Peer};
 
 use super::agent_rules::{classify_approval, short_text};
 use super::artifacts;
@@ -497,6 +497,12 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         "project_id": project.id,
         "stage": object.get("stage").cloned().unwrap_or(Value::Null),
         "ticket_id": object.get("ticket_id").cloned().unwrap_or(Value::Null),
+        "run_id": object
+            .get("run_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| json!(value))
+            .unwrap_or(Value::Null),
         "requirement_id": object.get("requirement_id").cloned().unwrap_or(Value::Null),
         "effort": object.get("effort").cloned().unwrap_or(Value::Null),
         "purpose": object.get("purpose").cloned().unwrap_or(Value::Null),
@@ -1969,7 +1975,46 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
 /// agent 面板、WebXUI 永远不生成 Decision。
 /// 从执行记录反推 flow 完成信号；恢复 watcher 时必须带上，否则会话空闲后
 /// 只会结束任务而不会唤醒正在 wait 的 flow 节点。
-fn derived_watch_signal(record: &Value) -> Option<(String, String, String)> {
+pub(super) fn is_terminal_execution_status(status: &str) -> bool {
+    matches!(status, "completed" | "failed" | "cancelled" | "interrupted")
+}
+
+/// 中断会话或关联 run 已停止时收口执行记录；`Ok(None)` 表示仍应继续正常对账。
+fn handle_dead_execution(
+    workbench: &Workbench,
+    execution_id: &str,
+    status: &Value,
+    run_id: Option<&str>,
+) -> Result<Option<(&'static str, Option<&'static str>)>, String> {
+    if status["session_status"]["interrupted"] == json!(true) {
+        super::stop::interrupt_execution_by_id(
+            workbench,
+            execution_id,
+            "agent turn interrupted",
+        )?;
+        return Ok(Some(("interrupted", None)));
+    }
+    let Some(run_id) = run_id else {
+        return Ok(None);
+    };
+    let Ok(run) = workbench.host_flow_run(run_id) else {
+        return Ok(None);
+    };
+    let Some(target) = super::stop::stop_status_for_run(&run) else {
+        return Ok(None);
+    };
+    super::stop::stop_execution_by_id(
+        workbench,
+        execution_id,
+        target,
+        "流程已停止",
+        "flow",
+        true,
+    )?;
+    Ok(Some(("run_stopped", Some(target))))
+}
+
+pub(super) fn derived_watch_signal(record: &Value) -> Option<(String, String, String)> {
     let stage = record.get("stage").and_then(Value::as_str)?;
     let (signal, suffix) = match stage {
         "requirement" => ("requirement.done", "-requirement-done"),
@@ -2012,6 +2057,16 @@ pub fn recover_watches(workbench: &Workbench) -> Result<Value, String> {
         ) else {
             continue;
         };
+        let signal = derived_watch_signal(&record);
+        let run_id = signal.as_ref().map(|(run_id, _, _)| run_id.as_str());
+        match handle_dead_execution(workbench, execution_id, &status, run_id) {
+            Ok(Some(_)) => continue,
+            Ok(None) => {}
+            Err(error) => {
+                log_warn!("恢复 watcher 时检查执行 {execution_id} 停止状态失败：{error}");
+                continue;
+            }
+        }
         let running = status["session_status"]["running"] == json!(true);
         let pending = status["pending_approvals"]
             .as_array()
@@ -2019,7 +2074,6 @@ pub fn recover_watches(workbench: &Workbench) -> Result<Value, String> {
             || status["pending_interactions"]
                 .as_array()
                 .is_some_and(|rows| !rows.is_empty());
-        let signal = derived_watch_signal(&record);
         if !running && !pending {
             // 插件重启可能发生在 watcher 已空闲、但 flow 信号还没发出的窗口；
             // 对暂停在 wait 节点的旧 run 补发一次，避免永久卡住。
@@ -2169,6 +2223,44 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                         "execution_id": execution_for_task
                     }),
                 ) {
+                    let execution_state = status["execution"]["status"]
+                        .as_str()
+                        .unwrap_or("");
+                    if is_terminal_execution_status(execution_state) {
+                        return Ok(json!({
+                            "execution_id": execution_for_task,
+                            "rounds": round,
+                            "stopped": "execution_stopped",
+                            "status": execution_state,
+                        }));
+                    }
+                    match handle_dead_execution(
+                        &wb,
+                        &execution_for_task,
+                        &status,
+                        run_id.as_deref(),
+                    ) {
+                        Ok(Some((stopped, target))) => {
+                            return Ok(json!({
+                                "execution_id": execution_for_task,
+                                "rounds": round,
+                                "stopped": stopped,
+                                "status": target,
+                            }));
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            log_warn!(
+                                "检查执行 {execution_for_task} 停止状态失败：{error}"
+                            );
+                            return Ok(json!({
+                                "execution_id": execution_for_task,
+                                "rounds": round,
+                                "stopped": "stop_failed",
+                                "error": error,
+                            }));
+                        }
+                    }
                     let running = status["session_status"]["running"] == json!(true);
                     let pending = status["pending_approvals"]
                         .as_array()

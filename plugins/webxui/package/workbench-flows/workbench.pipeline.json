@@ -85,6 +85,9 @@
               "-requirement"
             ]
           },
+          "run_id": {
+            "$from": "/run_id"
+          },
           "requirement_id": {
             "$from": "/input/requirement_id"
           },
@@ -324,6 +327,9 @@
               "-prototype"
             ]
           },
+          "run_id": {
+            "$from": "/run_id"
+          },
           "requirement_id": {
             "$from": "/input/requirement_id"
           },
@@ -529,6 +535,9 @@
               },
               "-spec"
             ]
+          },
+          "run_id": {
+            "$from": "/run_id"
           },
           "requirement_id": {
             "$from": "/input/requirement_id"

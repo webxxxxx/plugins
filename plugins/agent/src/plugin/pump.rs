@@ -210,6 +210,9 @@ pub(super) async fn pump_run(
             "running": false,
         }),
     );
+    if let Err(error) = turn_leases::clear(&data_dir, session_id, turn_id) {
+        log_warn!("清理回合租约失败：{error}");
+    }
     session_events::publish_state_if(host_events_enabled, &host_client, session_id, turn_id, "idle", Some(turn_status));
     if let Some(notify) = &notify {
         notify_flow(&host_client, notify, turn_status, session_id, turn_id).await;

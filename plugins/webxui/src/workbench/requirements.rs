@@ -592,8 +592,8 @@ fn derive(
         };
         statuses.insert(id.clone(), (status, is_blocked, unmet));
     }
-    // flow 运行失败时，不能只依赖前端派生状态：把最近一次 run 的失败原因挂到需求上，
-    // 并把没有活跃 run 的需求标成 stopped_failed，让 UI 能显示错误并允许重试。
+    // flow 运行失败/取消时，不能只依赖前端派生状态：把最近一次 run 的停止原因挂到
+    // 需求上，并把没有活跃 run 的需求标成 stopped_failed，让 UI 能显示错误并允许重试。
     let latest_runs = latest_runs_for_project(host, &project.id);
     let mut flow_errors = BTreeMap::new();
     for (id, row) in &by_id {
@@ -610,9 +610,14 @@ fn derive(
         if active.contains(id) {
             continue;
         }
-        if run.get("status").and_then(Value::as_str) != Some("failed") {
+        let Some(run_status) = run.get("status").and_then(Value::as_str) else {
             continue;
-        }
+        };
+        let (message, status_label) = match run_status {
+            "failed" => (run_error_message(run), "failed"),
+            "cancelled" => ("流程已取消".to_string(), "cancelled"),
+            _ => continue,
+        };
         if let Some((status, _, _)) = statuses.get_mut(id) {
             if status != "completed" {
                 *status = "stopped_failed".to_string();
@@ -622,7 +627,8 @@ fn derive(
             id.clone(),
             json!({
                 "run_id": run.get("run_id").or_else(|| run.get("id")).cloned().unwrap_or(Value::Null),
-                "message": run_error_message(run),
+                "message": message,
+                "status": status_label,
                 "started_at": run.get("started_at").cloned().unwrap_or(Value::Null),
                 "finished_at": run.get("finished_at").cloned().unwrap_or(Value::Null),
             }),

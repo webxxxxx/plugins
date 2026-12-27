@@ -153,6 +153,75 @@ impl Workbench {
         })
     }
 
+    /// 读取权威 flow run（停止协调用）；测试替身无 peer 时返回未接线错误。
+    pub(super) fn host_flow_run(&self, run_id: &str) -> Result<Value, String> {
+        let Some(peer) = self.peer.as_ref() else {
+            return Err("当前 flow 宿主未接线".to_string());
+        };
+        let raw = peer
+            .call("svcd", "flow_run", json!({ "id": run_id }))
+            .map_err(|error| format!("读取 flow run {run_id} 失败：{error}"))?;
+        Ok(match raw {
+            Value::String(text) => {
+                serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))
+            }
+            other => other,
+        })
+    }
+
+    /// 取消关联 flow run（agent 回合中断时停止阶段 run）。
+    pub(super) fn cancel_flow_run(&self, run_id: &str, reason: &str) -> Result<Value, String> {
+        let Some(peer) = self.peer.as_ref() else {
+            return Err("当前 flow 宿主未接线".to_string());
+        };
+        peer.call(
+            "svcd",
+            "flow_cancel",
+            json!({ "id": run_id, "reason": reason }),
+        )
+        .map_err(|error| format!("取消 flow run {run_id} 失败：{error}"))
+    }
+
+    pub(super) fn cancel_task_by_key(&self, key: &str) -> bool {
+        let ids: Vec<String> = self
+            .tasks
+            .list()
+            .into_iter()
+            .filter(|task| {
+                task.state == TaskState::Running
+                    && task.idempotency_key.as_deref() == Some(key)
+            })
+            .map(|task| task.id)
+            .collect();
+        let mut cancelled = false;
+        for id in ids {
+            cancelled |= self.tasks.cancel(&id);
+        }
+        cancelled
+    }
+
+    pub(super) fn cancel_tasks_with_prefix(&self, kind: &str, prefix: &str) -> usize {
+        let ids: Vec<String> = self
+            .tasks
+            .list()
+            .into_iter()
+            .filter(|task| {
+                task.state == TaskState::Running
+                    && task.kind == kind
+                    && task
+                        .idempotency_key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with(prefix))
+            })
+            .map(|task| task.id)
+            .collect();
+        let count = ids.len();
+        for id in ids {
+            self.tasks.cancel(&id);
+        }
+        count
+    }
+
     pub(crate) fn spawn_task<F>(
         &self,
         kind: &str,

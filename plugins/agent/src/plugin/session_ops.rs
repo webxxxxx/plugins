@@ -40,6 +40,9 @@ impl AgentPlugin {
             if !deleted {
                 return Err(format!("会话不存在：{id}"));
             }
+            if let Err(error) = turn_leases::remove(&self.data_dir, id) {
+                log_warn!("清理回合租约失败：{error}");
+            }
             self.bridge.remove_session_policy(id);
             let deleted_attachments = {
                 let mut overrides = self
