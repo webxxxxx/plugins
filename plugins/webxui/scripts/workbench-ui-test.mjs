@@ -650,4 +650,27 @@ test("pending decisions can be skipped into history", () => {
 });
 
 
+test("workbench comments render markdown including quoted blocks", () => {
+  const details = fs.readFileSync(
+    new URL("../package/payload/web/workbench-details.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(details, /body\.className = "wb-comment-body wb-markdown"/);
+  assert.match(details, /renderMarkdown\(body, comment\.body \|\| ""\)/);
+  const markdown = fs.readFileSync(
+    new URL("../package/payload/web/workbench-markdown.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    markdown,
+    /const node = document\.createElement\("blockquote"\);\s*renderMarkdown\(node, block\.lines\.join\("\\n"\)\);/s,
+  );
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/workbench.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(css, /\.wb-comment-body \{[^}]*white-space:\s*normal;/s);
+});
+
+
 console.log(`workbench-ui: ${passed} tests passed`);

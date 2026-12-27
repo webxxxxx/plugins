@@ -1,6 +1,6 @@
 # ADR-0065：工作台详情评论 Markdown 渲染
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票 [#163](https://github.com/webxxxxx/plugins/issues/163)）
 - 关联：`plugins/webxui/package/payload/web/workbench-details.mjs`、`workbench-markdown.mjs`、`workbench.css`
 
 ## 背景
@@ -22,3 +22,14 @@ Bug #6 详情里 `workbench diagnosis` 评论显示成原始 Markdown（`> ## �
 ## 取舍
 
 - 历史纯文本评论也按 Markdown 渲染；普通文本不受影响，`#`/`*` 等 Markdown 字符会按语法展示。不引入新渲染依赖，沿用现有安全 DOM 渲染器。
+
+## Implementation
+
+- 实施分支 `fix/163`；`workbench-details.mjs` commentItem 使用 `div.wb-comment-body.wb-markdown` + `renderMarkdown`；`workbench-markdown.mjs` quote 分支递归 `renderMarkdown` 解析引用内块；`workbench.css` 评论 body 改 `white-space: normal`。
+- workbench-ui 增加评论 Markdown/引用递归/CSS 静态断言。
+
+## Verification
+
+- webxui 全量 `cargo test`：**251 passed**；workbench-ui：**31 passed**。
+- 部署 webxui 0.3.199 后确认安装资产包含评论 Markdown 渲染与引用递归逻辑，刷新 bug #6 详情即可看到渲染后的诊断评论。
+

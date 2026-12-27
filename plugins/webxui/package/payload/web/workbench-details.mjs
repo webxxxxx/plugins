@@ -101,9 +101,9 @@ function commentItem(comment) {
     tag.textContent = "完成";
     header.append(tag);
   }
-  const body = document.createElement("p");
-  body.className = "wb-comment-body";
-  body.textContent = comment.body || "";
+  const body = document.createElement("div");
+  body.className = "wb-comment-body wb-markdown";
+  renderMarkdown(body, comment.body || "");
   item.append(header, body);
   return item;
 }

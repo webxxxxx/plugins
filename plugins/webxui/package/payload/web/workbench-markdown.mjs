@@ -171,9 +171,7 @@ export function renderMarkdown(container, markdown) {
       container.append(node);
     } else if (block.type === "quote") {
       const node = document.createElement("blockquote");
-      const paragraph = document.createElement("p");
-      appendLines(paragraph, block.lines);
-      node.append(paragraph);
+      renderMarkdown(node, block.lines.join("\n"));
       container.append(node);
     } else if (block.type === "code") {
       const pre = document.createElement("pre");
