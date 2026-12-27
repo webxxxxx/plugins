@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "template",
-  "generated_at": "2026-12-27T13:27:32Z",
+  "generated_at": "2026-12-27T13:31:59Z",
   "releases": [
+    {
+      "version": "0.1.7",
+      "released": "2026-12-27T13:31:08Z",
+      "notes": "- merge fix: 标准 spk 构建移植 SDK 并补导出 ping effect (#146)\n- fix: 标准 spk 构建移植 SDK 并补导出 ping effect (#146)\n- fix(plugins): 能力补齐 read/write effect 并为 pdf-edit 加重配置校验"
+    },
     {
       "version": "0.1.4",
       "released": "2026-12-18T07:22:38Z",

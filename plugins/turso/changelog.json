@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "turso",
-  "generated_at": "2026-12-27T13:27:32Z",
+  "generated_at": "2026-12-27T13:31:59Z",
   "releases": [
     {
       "version": "0.4.1",
