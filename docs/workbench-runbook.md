@@ -601,3 +601,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：`interaction_check` 只同步开发票据仍处于 doing 时的提问；execution 终态或票据 done 时跳过并取消该会话遗留 pending agent.question；`sync_execution` 在票据 done 时标记 completed、清 session_pending；dev prompt 要求 finish 后直接结束，不询问下一张票。
 - 验证：webxui 全量 cargo test 249 passed（新增关闭票据后提问被取消、不进入待办用例）。
 
+## 65. 待办“跳过”状态（ADR-0064）
+
+- 新增 Decision 状态 `skipped` 与能力 `wb_decisions_skip`；pending 决策可在待办卡片点“跳过”，从当前待办移除并在历史显示“已跳过”。
+- 跳过只忽略待办，不回答/取消底层 flow 或 agent 会话，也不清理 worktree；已跳过的 agent.question 不会再被对账重新创建。
+- 验证：待实现后补充。
+
