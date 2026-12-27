@@ -2049,6 +2049,34 @@ fn headless_project_skips_prototype_and_allows_empty_release() {
 }
 
 #[test]
+fn simple_projects_use_standard_svelte_scaffold_and_can_bind_and_delete() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (created, workspace) = create_project(&wb, &host, "simple");
+    assert_eq!(created["created"], json!(true));
+    assert_eq!(created["project"]["kind"], json!("simple"));
+    assert!(workspace.join("webxui").join("package.json").is_file());
+    assert!(workspace.join("webxui").join("vite.config.ts").is_file());
+    assert!(workspace.join("webxui").join("pages").join("home.svelte").is_file());
+    assert!(workspace.join("webxui").join("components").join("Button.svelte").is_file());
+    assert!(workspace.join("webxui").join("components").join("Button.component.json").is_file());
+    assert!(workspace.join("webxui").join("styles").join("tokens.css").is_file());
+    assert!(!workspace.join("webxui").join("current.json").exists());
+    assert!(!workspace.join(".workbench").exists());
+    assert!(!workspace.join(".scratch").exists());
+
+    let bound = call_ok(&wb, &host, "wb_bind_workspace", json!({ "project_id": "p1" }));
+    assert_eq!(bound["project_id"], json!("p1"));
+    assert_eq!(bound["workspace"], json!(workspace.to_string_lossy()));
+
+    let deleted = call_ok(&wb, &host, "wb_project_delete", json!({ "project_id": "p1" }));
+    assert_eq!(deleted["deleted"], json!(true));
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
 fn simple_projects_can_upgrade_once_to_complex() {
     let paths = paths();
     let wb = workbench(&paths);

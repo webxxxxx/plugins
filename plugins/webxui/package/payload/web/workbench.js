@@ -1210,7 +1210,7 @@ async function loadSelected() {
     project.headless ? " · 无页面（跳过原型/G2）" : ""
   }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
   $("wb-upgrade").hidden = project.kind !== "simple";
-  $("wb-open-svelte-editor").hidden = project.kind !== "complex";
+  $("wb-open-svelte-editor").hidden = false;
   const complex = project.kind === "complex";
   if (!complex) {
     state.progress = null;

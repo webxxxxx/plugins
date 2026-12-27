@@ -253,7 +253,6 @@ pub fn delete_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let id = require_string(object, "project_id")?;
     let project = project(paths, id)?;
-    require_complex(&project)?;
     let mut registry = load_registry(paths)?;
     if registry.remove(id).is_none() {
         return Err(format!("项目不存在：{id}"));
@@ -763,23 +762,22 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     let workspace = fs::canonicalize(&workspace)
         .map(normalize_path)
         .unwrap_or(workspace);
-    write_webxui_skeleton(&workspace, &id, &title, &slug)?;
+    let app = json!({
+        "id": slug,
+        "name": title,
+        "version": "0.1.0",
+        "desc": format!("{title} · 标准 spk 应用")
+    });
     if kind == "complex" {
+        // 过渡期：旧工作台原型/编辑器桥仍读 current.json，#178 全部切换后删除。
+        write_webxui_skeleton(&workspace, &id, &title, &slug)?;
         fs::create_dir_all(workspace.join(".workbench"))
             .map_err(|error| format!("创建 .workbench 失败：{error}"))?;
         fs::create_dir_all(workspace.join(".scratch").join(&slug).join("artifacts"))
             .map_err(|error| format!("创建 .scratch 失败：{error}"))?;
         fs::create_dir_all(workspace.join(".scratch").join(&slug).join("decisions"))
             .map_err(|error| format!("创建 decks 失败：{error}"))?;
-        crate::standard_project::ensure_scaffold(
-            &workspace,
-            &json!({
-                "id": slug,
-                "name": title,
-                "version": "0.1.0",
-                "desc": format!("{title} · 标准 spk 应用")
-            }),
-        )?;
+        crate::standard_project::ensure_scaffold(&workspace, &app)?;
         crate::standard_project::install_builtin_components(&workspace, paths)?;
         let meta = json!({
             "version": 1,
@@ -795,6 +793,10 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         atomic_write(&workspace.join(".workbench").join("project.json"), &bytes)?;
         ensure_gitignore(&workspace)?;
         let _ = commit(&workspace, "chore: initialize complex workbench project");
+    } else {
+        // simple：标准 Vite/Svelte 工程 + 内置组件，无 .workbench/需求/git 流程。
+        crate::standard_project::ensure_scaffold(&workspace, &app)?;
+        crate::standard_project::install_builtin_components(&workspace, paths)?;
     }
     let now = now_ms();
     let project = Project {
