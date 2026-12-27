@@ -562,3 +562,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 问题：发布详情附件行下载/打开资源管理器图标带边框，视觉过重像 demo。
 - 修复（WebXUI 0.3.191）：附件按钮使用 `ghost` 样式（28px、透明边框与背景、muted 图标；hover 才出现浅底和正文色），附件操作组 gap 2px。
 - 验证：workbench-ui 29 passed；部署 webxui 0.3.191 后安装资产确认 ghost class 2 处与透明边框/背景样式。
+
+## 59. 发布详情提交标题与附件行布局（ADR-0059，票 #156）
+
+- 问题：已发布详情错误显示“待发布提交”；附件行图标紧贴名称、未右对齐。
+- 修复（WebXUI 0.3.192）：已发布记录 commits 标题改“发布提交”，未发布仍“待发布提交”；附件行 flex：名称占满左对齐、操作组 margin-left:auto 右对齐，行 gap 12px、图标 gap 4px。
+- 验证：workbench-ui 29 passed；部署 webxui 0.3.192 后安装资产确认标题分支与附件右对齐样式。

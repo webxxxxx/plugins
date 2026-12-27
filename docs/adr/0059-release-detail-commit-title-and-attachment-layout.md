@@ -25,8 +25,11 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/157`（#156 票）；WebXUI 0.3.192。
+- `workbench-details.mjs`：commits 标题按 `row.status === "published"` 输出“发布提交”否则“待发布提交”。
+- `workbench.css`：`.wb-release-attachment` flex、gap 12px；名称 flex:1、min-width:0、overflow-wrap:anywhere；操作组 margin-left:auto、gap 4px。
 
 ## Verification
 
-待实施后回写。
+- `workbench-ui-test.mjs`：**29 passed**（含提交标题分支、附件 flex/右对齐、ghost 样式断言）。
+- 真实宿主（2026-12-27，webxui 0.3.192 运行中）：安装资产 `workbench-details.mjs` 含已发布/待发布标题分支，`workbench.css` 含 `.wb-release-attachment-actions` 右对齐规则。

@@ -270,7 +270,8 @@ export function renderReleaseDetail(row, handlers = {}) {
 
   const commits = Array.isArray(row.commits) ? row.commits : [];
   if (commits.length > 0) {
-    const commitSection = section(`待发布提交（${commits.length}）`);
+    const commitTitle = row.status === "published" ? "发布提交" : "待发布提交";
+    const commitSection = section(`${commitTitle}（${commits.length}）`);
     const list = document.createElement("ul");
     list.className = "wb-list";
     list.replaceChildren(
