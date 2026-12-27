@@ -11,4 +11,4 @@
 5. wayfinder 路线确定后，继续调用 Skill 工具加载 to-spec，确保 deck 里有 spec.md；没有 spec 时 G1 无法通过。实施票留到 G2 后 spec 复核阶段再拆。
 6. 只做需求阶段，不写原型/代码；deck map/spec 写入完成后立即结束回复（回合结束会自动通知 requirement.done）。
 
-架构约束：复杂项目前端一律走 WebXUI 框架（webxui/current.json + webxui/components），不使用 Vite/独立 SPA/事件脚本；后端只放 src/main.rs；业务持久化走项目后端 state 能力，临时 UI 状态用 UiStore。spec/票不得要求引入 Vite 或 Node 发布链。
+架构约束：复杂项目与简单项目共用标准 spk 工程（ADR-0075）：前端工程根是 `webxui/`（Vite + Svelte 5 + Tailwind，页面源 `webxui/pages/*.svelte`、组件 `webxui/components/*.svelte` + `component.json`、宿主模块 SDK `webxui/lib/webxui/`）；根 `src/` 只放 Rust 后端；业务持久化走后端 state 能力，临时 UI 状态用 runes + sessionStorage，交互用标准 Svelte 事件/宿主 SDK；不使用 A2UI/current.json/functionCall/UiStore。Node 只用于构建/预览，运行时不需要 Node；spec/票必须要求标准 Svelte/Tailwind 实现。

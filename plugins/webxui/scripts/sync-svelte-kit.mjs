@@ -127,6 +127,25 @@ for (const [from, to] of styles) {
   }
   copySource(from, to);
 }
+// 宿主模块 SDK（capability / flow / plugin action）：复制进项目 lib/webxui/，
+// 让标准 Svelte 页面以模块 import 调用宿主，不使用全局状态桥。
+const sdkDir = join(target, "sdk");
+mkdirSync(sdkDir, { recursive: true });
+const sdkSource = join(sourceRoot, "svelte-editor", "host-sdk.ts");
+if (!existsSync(sdkSource)) {
+  console.error(`[sync-svelte-kit] missing ${sdkSource}`);
+  process.exit(1);
+}
+writeFileSync(
+  join(sdkDir, "host-sdk.ts"),
+  readFileSync(sdkSource, "utf8")
+    .replaceAll('from "../shared/http"', 'from "./http"')
+    .replaceAll('from "../shared/json"', 'from "./json"'),
+);
+cpSync(join(sourceRoot, "shared", "http.ts"), join(sdkDir, "http.ts"));
+cpSync(join(sourceRoot, "shared", "json.ts"), join(sdkDir, "json.ts"));
+writeFileSync(join(sdkDir, "index.ts"), 'export * from "./host-sdk";\n');
+
 writeFileSync(
   join(target, "kit.json"),
   `${JSON.stringify({ schema: 1, components: names, files: copied }, null, 2)}\n`,

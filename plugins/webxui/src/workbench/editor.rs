@@ -444,8 +444,8 @@ pub fn refine_check(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     }))
 }
 
-/// 把已生成的原型工件提交为当前 WebXUI 项目，并给原型阶段 flow 发
-/// `prototype.submitted`；工作台「提交原型」按钮按此走，不要求用户手工拼 flow id。
+/// 把工作区里的 Svelte 原型页面提交给原型阶段 flow：页面源 `webxui/pages/*.svelte`
+/// 本身就是事实源，这里不写快照/current.json，只发 `prototype.submitted` 信号。
 pub fn submit_prototype(
     paths: &Paths,
     host: &dyn FlowHost,
@@ -458,14 +458,11 @@ pub fn submit_prototype(
     if project.headless {
         return Err("无页面应用（headless）跳过原型阶段，不需要提交原型".to_string());
     }
-    let fetched = artifacts::artifact_get(
-        paths,
-        &json!({ "project_id": project.id, "kind": "prototype" }),
-    )?;
-    let content = match object.get("content").filter(|value| value.is_object()) {
-        Some(content) => content.clone(),
-        None => fetched["artifact"]["content"].clone(),
-    };
+    let pages = super::source_baseline::pages(&project.workspace)?;
+    if pages.is_empty() {
+        return Err("webxui/pages 里没有 Svelte 页面，不能提交原型".to_string());
+    }
+    let page_source_hash = super::source_baseline::page_source_hash(&project.workspace)?;
     let execution = super::agent::list_executions(paths)
         .into_iter()
         .filter(|row| {
@@ -482,41 +479,21 @@ pub fn submit_prototype(
         .strip_suffix("-prototype")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "原型执行记录缺少 flow run_id".to_string())?;
-    let submitted = submit(
-        paths,
-        host,
-        &json!({
-            "project_id": project.id,
-            "content": content,
-            "base_revision": current_revision(&project.workspace),
-            "message": "chore: submit prototype",
-        }),
-    )?;
-    // flow 的 proto_read 读的是 prototype 工件；用户提交后的 current.json 必须回写
-    // 工件，否则后续 proto_refine/G2 看到的仍是 agent 生成时的旧内容。
-    let current = read_current(&project)?;
-    let synced = artifacts::artifact_put(
-        paths,
-        &json!({
-            "project_id": project.id,
-            "kind": "prototype",
-            "content": current,
-            "message": "chore: sync submitted prototype",
-        }),
-    )?;
     let signal = host.signal_run(json!({
         "id": run_id,
         "signal": "prototype.submitted",
         "key": format!("{run_id}-prototype-submitted"),
         "payload": {
             "project_id": project.id,
-            "revision": submitted.get("revision").cloned().unwrap_or(Value::Null),
+            "pageSourceHash": page_source_hash,
             "submitted": true,
         },
     }))?;
     Ok(json!({
-        "submitted": submitted,
-        "prototype": synced,
+        "submitted": true,
+        "project_id": project.id,
+        "pageSourceHash": page_source_hash,
+        "pages": pages.len(),
         "signal": signal,
         "run_id": run_id,
         "execution_id": execution.get("id").cloned().unwrap_or(Value::Null),

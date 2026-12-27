@@ -167,10 +167,7 @@ pub fn call(
         "wb_editor_refine_check" => editor::refine_check(paths, arguments),
         "wb_editor_submit" => editor::submit(paths, host, arguments),
         "wb_prototype_submit" => editor::submit_prototype(paths, host, arguments),
-        "wb_prototype_pages_list" => prototype::list(paths, arguments),
-        "wb_prototype_page_save" => prototype::save(paths, arguments),
-        "wb_prototype_page_delete" => prototype::delete(workbench, paths, arguments),
-        "wb_prototype_page_confirm" => prototype::confirm_page(paths, arguments),
+        "wb_prototype_pages_list" => source_baseline::status(paths, arguments),
         "wb_prototype_source_status" => source_baseline::status(paths, arguments),
         "wb_prototype_source_confirm" => source_baseline::confirm(host, paths, arguments),
         "wb_dev_next_ticket" => dev::next_ticket(workbench, arguments),
@@ -197,7 +194,7 @@ fn open_decision(
     let mut opened = decisions::open(paths, arguments)?;
     let decision = opened["decision"].clone();
     if decision.get("status").and_then(Value::as_str) == Some("resolved") {
-        maybe_confirm_prototype(paths, &decision);
+        maybe_confirm_prototype(host, paths, &decision);
         if let Some(flow_submit) = sync_flow_decision(host, &decision) {
             opened["flow_submit"] = flow_submit;
         }
@@ -205,7 +202,7 @@ fn open_decision(
     Ok(opened)
 }
 
-fn maybe_confirm_prototype(paths: &crate::components::Paths, decision: &Value) {
+fn maybe_confirm_prototype(host: &dyn FlowHost, paths: &crate::components::Paths, decision: &Value) {
     let links = decision.get("links").cloned().unwrap_or(json!({}));
     if links.get("gate").and_then(Value::as_str) != Some("G2") {
         return;
@@ -219,7 +216,7 @@ fn maybe_confirm_prototype(paths: &crate::components::Paths, decision: &Value) {
         return;
     }
     if let Some(project_id) = decision.get("project_id").and_then(Value::as_str) {
-        let _ = prototype::confirm_snapshot(paths, project_id);
+        let _ = source_baseline::confirm(host, paths, &json!({ "project_id": project_id }));
     }
 }
 
@@ -268,7 +265,7 @@ fn resolve_decision(
         return Ok(resolved);
     }
     let outcome = (|| -> Result<Value, String> {
-        maybe_confirm_prototype(paths, &decision);
+        maybe_confirm_prototype(host, paths, &decision);
         if let Some(flow_submit) = sync_flow_decision(host, &decision) {
             resolved["flow_submit"] = flow_submit;
         }
@@ -660,21 +657,7 @@ fn artifact_put(workbench: &Workbench, arguments: &Value) -> Result<Value, Strin
                 .to_string(),
         );
     }
-    let kind = arguments.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
-    let result = artifacts::artifact_put(workbench.paths(), arguments)?;
-    if kind == "prototype" {
-        if let Some(project_id) = arguments.get("project_id").and_then(Value::as_str) {
-            if let Ok(project) = store::project(workbench.paths(), project_id) {
-                if let Some(content) = result
-                    .get("artifact")
-                    .and_then(|artifact| artifact.get("content"))
-                {
-                    let _ = prototype::sync_artifact(workbench.paths(), &project, content);
-                }
-            }
-        }
-    }
-    Ok(result)
+    artifacts::artifact_put(workbench.paths(), arguments)
 }
 
 fn artifact_get(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
@@ -873,9 +856,6 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_editor_submit",
     "wb_prototype_submit",
     "wb_prototype_pages_list",
-    "wb_prototype_page_save",
-    "wb_prototype_page_delete",
-    "wb_prototype_page_confirm",
     "wb_prototype_source_status",
     "wb_prototype_source_confirm",
     "wb_dev_next_ticket",

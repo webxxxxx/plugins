@@ -3640,7 +3640,7 @@
     {
       "name": "wb_prototype_pages_list",
       "effect": "read",
-      "desc": "列出项目原型页面及基于最近 G2 确认快照的已确认/待确认状态（规格复核读取原型上下文）",
+      "desc": "列出项目 Svelte 页面（webxui/pages/*.svelte）、路由与基于 G2 源码基线确认快照的已确认/draft 状态",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3651,54 +3651,6 @@
         "additionalProperties": false,
         "required": [
           "project_id"
-        ]
-      }
-    },
-    {
-      "name": "wb_prototype_page_save",
-      "effect": "write",
-      "desc": "新增/编辑原型页面（写 webxui/current.json）；original_name 表示重命名/更新旧页",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "project_id": {
-            "type": "string"
-          },
-          "original_name": {
-            "type": "string"
-          },
-          "page": {
-            "type": "object"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "project_id",
-          "page"
-        ]
-      }
-    },
-    {
-      "name": "wb_prototype_page_delete",
-      "effect": "write",
-      "desc": "删除原型页面；已确认且有关联票据时需 confirm=true",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "project_id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "confirm": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "project_id",
-          "name"
         ]
       }
     },
@@ -4034,27 +3986,6 @@
         "additionalProperties": false,
         "required": [
           "project_id"
-        ]
-      }
-    },
-    {
-      "name": "wb_prototype_page_confirm",
-      "effect": "write",
-      "desc": "确认单个原型页面：把当前页面快照并入 G2 确认快照，页面状态变为已确认",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "project_id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "project_id",
-          "name"
         ]
       }
     },
