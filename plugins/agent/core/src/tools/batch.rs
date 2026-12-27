@@ -13,7 +13,7 @@ impl Tool for BatchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "batch",
-            "一次模型调用执行多个子工具调用并合并结果：子调用逐个按当前会话权限/审批/并发规则执行，只读子调用可并行、读写/exec 串行；最多 10 个，禁止嵌套 batch；单个子调用失败不影响其它子调用（取消仍中止整批）；每个子结果约 16 KiB、总输出约 64 KiB 截断。",
+            "一次模型调用执行多个子工具调用并合并结果：子调用逐个按当前会话权限/审批/并发规则执行，只读子调用可并行、读写/exec 串行；最多 10 个，禁止嵌套 batch；单个子调用失败不影响其它子调用（取消仍中止整批）；每个子结果预览约 8 KiB、总预览约 32 KiB；超出部分完整内容写入会话 spill 文件并返回 truncated/spill_path/original_chars（或 spill_error），按标记用 read_file offset/limit（长单行 byte_offset/byte_limit）或 grep 回读，不猜测省略内容。",
             json!({
                 "type": "object",
                 "properties": {

@@ -399,7 +399,7 @@ async fn batch_reports_invalid_nested_and_readonly_denied_subcalls_without_stopp
 }
 
 #[tokio::test]
-async fn batch_truncates_large_outputs_per_call_and_total() {
+async fn batch_spills_large_outputs_with_recovery_markers() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -420,6 +420,7 @@ async fn batch_truncates_large_outputs_per_call_and_total() {
     let core = Core::new(
         CoreConfig::new(provider.clone())
             .with_data_dir(temp.path().join("data"))
+            .with_context_storage(temp.path().join("context"))
             .with_context_policy(ContextPolicy {
                 tool_result_prune_threshold_chars: 0,
                 spill_threshold_chars: 0,
@@ -438,15 +439,77 @@ async fn batch_truncates_large_outputs_per_call_and_total() {
         .collect()
         .await;
     let result = tool_result(&provider.requests, "b1");
+    assert_eq!(result["truncated"], json!(true));
     let rows = result["calls"].as_array().expect("calls");
     assert_eq!(rows.len(), 5);
     assert!(rows.iter().all(|row| row["ok"] == json!(true)));
-    assert!(rows.iter().any(|row| row["truncated"] == json!(true)));
-    let total: usize = rows
-        .iter()
-        .map(|row| row["content"].as_str().unwrap_or("").chars().count())
-        .sum();
-    assert!(total <= 64 * 1024 + rows.len());
-    assert!(rows[0]["content"].as_str().unwrap().chars().count() <= 16 * 1024 + 1);
+    let mut preview_total = 0usize;
+    for row in rows {
+        assert_eq!(row["truncated"], json!(true));
+        assert_eq!(row["original_chars"], json!(20_000));
+        let preview_chars = row["preview_chars"].as_u64().expect("preview_chars") as usize;
+        assert!(preview_chars <= 8 * 1024);
+        preview_total += preview_chars;
+        let content = row["content"].as_str().expect("content");
+        let spill_path = row["spill_path"].as_str().expect("spill_path");
+        assert!(content.contains("batch 子结果已截断"), "{content}");
+        assert!(content.contains(spill_path), "{content}");
+        assert!(content.contains("read_file"), "{content}");
+        assert_eq!(std::fs::read_to_string(spill_path).expect("spill"), "x".repeat(20_000));
+    }
+    assert!(preview_total <= 32 * 1024, "preview_total={preview_total}");
+    session.close();
+}
+
+#[tokio::test]
+async fn batch_without_spill_reports_unrecovered_truncation_explicitly() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let state = Arc::new(ToolState {
+        barrier: None,
+        active: AtomicUsize::new(0),
+        max_active: AtomicUsize::new(0),
+    });
+    let mut huge = ProbeTool::read("huge", false, state);
+    huge.body = "y".repeat(20_000);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Step::Tool(vec![batch_call(
+            "b1",
+            json!([{"name": "huge", "arguments": {}}]),
+        )]),
+        Step::Text("done".to_string()),
+    ]));
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(ContextPolicy {
+                tool_result_prune_threshold_chars: 0,
+                spill_threshold_chars: 0,
+                spill_enabled: false,
+                ..Default::default()
+            })
+            .with_tool(Arc::new(huge)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open");
+    let _events: Vec<AgentEvent> = session
+        .run("batch huge no spill")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let result = tool_result(&provider.requests, "b1");
+    assert_eq!(result["truncated"], json!(true));
+    let row = &result["calls"][0];
+    assert_eq!(row["truncated"], json!(true));
+    assert_eq!(row["original_chars"], json!(20_000));
+    assert!(row.get("spill_path").is_none());
+    assert!(row["spill_error"].as_str().is_some());
+    let content = row["content"].as_str().expect("content");
+    assert!(content.contains("未保存完整内容"), "{content}");
+    assert!(content.contains("不可猜测"), "{content}");
     session.close();
 }

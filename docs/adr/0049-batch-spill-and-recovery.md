@@ -43,8 +43,15 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/148`（#147 票）；agent 0.41.146 + webxui 0.3.183。
+- `session/tools.rs`：删除 `clip_batch_text`；`run_batch_tool_call` 结尾按 `BATCH_PER_RESULT_PREVIEW_CHARS=8*1024` / `BATCH_TOTAL_PREVIEW_CHARS=32*1024` 汇总。超限项调用 `self.spill.write_text("batch-<call.id>-<index+1>-<name>", 原文)`（仅 `context_policy().spill_enabled` 时）；写入成功项加 `truncated/original_chars/preview_chars/spill_path`（文件自截断加 `spill_truncated`），失败/无存储加 `spill_error`；预览 + `batch_spill_marker`（原文长度、路径/未保存原因、`read_file offset/limit`/`byte_offset/byte_limit`/`grep` 恢复提示、不可猜测）；顶层加 `truncated`；`content`/`error` 共用；未截断项保持原样。
+- 提示/文档：`tools/batch.rs` 描述更新为 8/32 KiB + spill 回读；`agent/src/plugin/prompt.rs` 系统提示追加 truncated/spill_path 回读规则；`webxui/package/prompts/dev-ticket.md` 同步；`agent/README.md` 更新。
+- 测试：`batch_tools.rs` 替换原截断测试为 `batch_spills_large_outputs_with_recovery_markers`（5×20,000 字符，校验顶层/子项 truncated、original_chars、preview_chars 单项≤8KiB/总和≤32KiB、spill_path 存在且全文 20,000 字符、内容含标记/路径/read_file，第五项预算 0 仍显式）；新增 `batch_without_spill_reports_unrecovered_truncation_explicitly`（`spill_enabled=false`，无 spill_path、有 spill_error、内容含“未保存完整内容/不可猜测”）；`agent/src/plugin/tests.rs` 断言系统提示含 truncated/spill_path 与“不要把截断预览当完整证据”。
 
 ## Verification
 
-待实施后回写。
+- core `cargo test --test batch_tools`：**6 passed**（新增/替换测试均通过）；core 全量 `cargo test`：通过（同时把既有 `builtin_registry_exposes_expected_tools` 漏列 `batch` 的陈旧断言补齐，`--test tools` 27 passed）。
+- agent 插件全量 `cargo test`：**186 passed**。
+- 真实宿主（2026-12-27）：部署 agent 0.41.146（运行中）+ webxui 0.3.183（运行中）；静态检查 `agent.exe` 含“batch 子结果出现 truncated/spill_path”提示（grep 命中 1），安装目录 `webxui/0.3.183/prompts/dev-ticket.md` 同规则 grep 命中 1。
+- 真实模型是否按标记回读 spill 由后续会话观察，不在本次自动化验证范围；spill 路径回读能力由 `read_file offset/limit`/`grep` 既有测试覆盖。
+- 限制：总预览预算 32 KiB 为子项内容预览之和；每条截断标记本身额外占用少量字符；spill 不可用/写入失败时只能显式告知未保存，不能恢复全文。
