@@ -435,3 +435,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 实施（2026-12-27，webxui 0.3.174）：`workbench-model.mjs` 新增 `ticketStatusTone`（todo→warning 琥珀、doing→pending 蓝、blocked→danger 红、done→done 绿）；开发 tab 列表、票据详情状态行、需求内嵌票据行统一使用；`workbench.css` 增加 `.wb-badge.warning`（两处徽标样式）。
 - 验证：`workbench-ui-test.mjs` 18 passed；webxui `cargo test` 232 passed；真实宿主安装 0.3.174 后静态资产检查通过，弹窗/列表由页面刷新后目视确认；需求自身状态颜色未改。
 - 限制：无自动化浏览器截图断言；只换色不改徽标形状/文案/后端状态。
+
+## 40. 开发票据硬隔离：每票 worktree（ADR-0039，票 #137）
+
+- 实施（2026-12-27，agent / webxui 待发版）：agent `session_new` 支持 `active=false` 可选 `workspace`（必须是项目根内已存在目录），会话实际 workspace 绑定该路径且项目归属不变。WebXUI 新增 `workbench/worktree.rs`：开发票据 `ticket_start` 自动创建/复用 `.worktrees/<key>`（默认 effort 用票号，其它 effort 用 `<effort>-<票号>`，分支 `ticket/<key>`），基线为主工作区当前分支；自动把 `.worktrees/` 写入 `.git/info/exclude`；execution 记录 `workspace/worktree_key/worktree_path/worktree_branch/base_branch`，会话创建传给 agent；非开发阶段仍用主工作区。
+- 完成入口：新增 `wb_dev_ticket_finish`（worktree 有未提交改动先 `git add -A` + commit，可选 `commit_message`；校验 verification build_ok/tests_ok；带进程内锁将票据分支 `--no-ff` 合入主分支；有 remote 则 push；关闭 deck 票据并写验证 comment；主工作区提交 tracker 状态；安全清理 worktree/本地分支；再 push tracker 提交）。`wb_dev_ticket_complete` 保留为同路径薄入口，要求 worktree 已 clean、不自动提交；无 worktree 字段的旧 execution 明确报错、不回落共享模式。
+- 冲突：merge 冲突会 `git merge --abort` 保持主工作区干净并保留 worktree/branch，错误提示要求 agent 在 worktree 内 `git merge <主分支>` 解冲突提交后重试；主工作区只由 workbench 锁内写。
+- 清理：成功 finish/complete 自动清理；失败/中断/待 Decision 保留复用；显式取消失败 Decision、取消流程（cancelled）或删除需求时按安全规则清理（有未提交改动或未合并提交则保留并记录 `worktree_cleanup`/`cleanup_error`）；tracker `.scratch` 始终只在主工作区。
+- 测试：worktree 单元测试 4 项、workbench 81 项、webxui 全量 **237 passed**、agent 全量 **185 passed**（明细见 ADR-0039 Verification）。
+- 真实宿主（2026-12-27，agent 0.41.142 + webxui 0.3.175）：临时 git 项目 + 本地 bare remote，真实 API 走通 project_create → work_item_create → ticket_start → ticket_finish：worktree/分支正确创建、`.git/info/exclude` 生效、`session_state.session_workspace` 指向 worktree、未提交文件由 finish 自动提交并合入 master、worktree/分支清理、remote master 与本地 HEAD 一致、deck 票为 done；临时项目/目录/remote 已删除。过程中确认项目已有 `.gitignore` 时不会自动补 `.workbench/*` 忽略项，真实项目需保留这些既有忽略项，否则 finish 的“主工作区 clean”检查会因 `.workbench/revision.json` 脏而拒绝。
+- 限制：不做 OS 级沙箱；`full_access` 按现有权限仍可更宽访问；不新增集成 flow 节点/技能（按推荐 A）；多需求 effort 的 worktree key 使用 effort 前缀避免票号冲突。

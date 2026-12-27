@@ -51,8 +51,21 @@ ADR-0026 的并发开发让每张已解锁票据一个独立 agent 会话，但�
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `feat/137`（#137）；agent 0.41.142 + WebXUI 0.3.175。
+- agent：`session_new` 新增 `active=false` 可选 `workspace`（项目根内已存在目录）；`create_background_session`/`open_background_session` 用该路径创建后台会话并返回实际 workspace；manifest/schema 更新；新增测试 `background_session_new_can_bind_workspace_inside_project`。
+- WebXUI：新增 `workbench/worktree.rs`（worktree key、prepare 创建/复用、`.git/info/exclude` 自动忽略、commit、带锁 merge、push_main、安全 cleanup、冲突 abort）；`ticket_start` 为开发票据创建/复用 worktree，并将 `workspace/worktree_key/worktree_path/worktree_branch/base_branch` 写入 execution、以 worktree 路径创建 agent 后台会话；`dev_prompt` 的 `{{workspace}}` 改为 worktree 路径；非开发阶段保持主工作区。
+- 关票：新增 `wb_dev_ticket_finish`（auto-commit worktree dirty + 集成/关票/清理）；`wb_dev_ticket_complete` 走同一集成路径但要求 worktree clean；manifest/CAPABILITIES/main 能力名单更新；`dev-ticket.md` 改为 worktree + finish；旧无 worktree execution 明确报错、不回落共享模式。
+- 清理：finish 成功后自动清理；失败/中断保留；`cancel_decision`、失败 Decision 的 cancel、cancelled flow stop、删除需求按 `cleanup_if_safe` 清理（有未提交/未合并提交保留并记录 `worktree_cleanup`）；tracker `.scratch` 仍只在主工作区。
+- 测试：agent 全量 **185 passed**（含 workspace override）；WebXUI worktree 单元 **4 passed**、workbench **81 passed**（含 `dev_ticket_finish_commits_worktree_merges_main_and_cleans_up`）；WebXUI 全量结果见下方验证记录（修了完整套件下 dev_run stop 测试等待窗口过短导致的偶发失败，等待从 2s 提升到 10s）。
 
 ## Verification
 
-待实施后回写。
+- agent 全量 `cargo test`：**185 passed**。
+- WebXUI `cargo test workbench::worktree::tests`：**4 passed**；`workbench::tests`：**81 passed**。
+- WebXUI 全量 `cargo test`：**237 passed**（原 232 + worktree 4 + finish 集成 1；修复完整套件下 `flow_run_stop_cancels_dev_run_task` 等待窗口过短后重跑通过）。
+- 真实宿主验证（2026-12-27；agent 0.41.142 + webxui 0.3.175）：用临时 git 项目 + 本地 bare remote，真实 API 调用 `wb_project_create` → `wb_work_item_create` → `wb_dev_ticket_start` → `wb_dev_ticket_finish`：
+  - 票据 worktree 创建在 `<项目>/.worktrees/iso-live-unassigned-1`、分支 `ticket/iso-live-unassigned-1`，`.git/info/exclude` 含 `.worktrees/`；
+  - `agent.session_state.session_workspace` 指向该 worktree（带 Windows `\\?\` 规范前缀，路径一致），项目归属不变；
+  - worktree 有未提交 `ticket-live.txt` 时 finish 自动提交并合入 `master`，主工作区文件存在、worktree 与本地分支清理干净；remote `master` 与本地 HEAD 一致（`pushed=origin`，tracker 提交也推送）；deck 票据状态为 done；
+  - 临时项目已通过 `wb_project_delete` 清理、临时目录与 bare remote 删除。
+- 限制：不做 OS 级沙箱；`full_access` 既有权限不变；无 remote 时跳过 push；无 worktree 记录的旧 execution 被新 finish/complete 拒绝；项目已有 `.gitignore` 时 `ensure_gitignore` 不会补 `.workbench/*` 忽略（既有行为；真实项目应保留 `.workbench/revision.json` 等忽略项，否则集成的“主工作区 clean”检查会报 `.workbench/revision.json` 脏）。

@@ -423,20 +423,26 @@ impl AgentPlugin {
     }
 
     /// 在指定项目新开一个会话并放进后台（不抢 active；用于 session_new active=false）。
+    /// `workspace` 必须是项目目录内的已存在目录（开发票据 worktree）；缺省用项目根。
     pub(super) async fn open_background_session(
         &self,
         explicit_project: Option<&str>,
         active_project: Option<&str>,
-    ) -> Result<(SessionId, String), String> {
+        workspace: Option<&str>,
+    ) -> Result<(SessionId, String, PathBuf), String> {
         let project = self.resolve_project_name(explicit_project, active_project)?;
         let path = self
             .project_path_named(&project)
             .filter(|path| path.is_dir())
             .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{project}"))?;
+        let session_workspace = resolve_session_workspace(&path, workspace)?;
         let mut state = self.state.lock().await;
         let session = state
             .core
-            .open_session(SessionOptions::new(&path, SessionAccess::ReadWrite))
+            .open_session(SessionOptions::new(
+                &session_workspace,
+                SessionAccess::ReadWrite,
+            ))
             .await
             .map_err(|error| format!("打开会话失败：{error}"))?;
         let id = session.id();
@@ -459,7 +465,7 @@ impl AgentPlugin {
         self.apply_session_model(&session, id);
         self.sync_session_policy(id);
         self.refresh_session_index(id).await;
-        Ok((id, project))
+        Ok((id, project, session_workspace))
     }
 
     /// `session_new active=false` 的主体：解析项目、开后台会话、发 transcript，
@@ -468,18 +474,51 @@ impl AgentPlugin {
         &self,
         explicit_project: Option<&str>,
         active_project: Option<&str>,
+        workspace: Option<&str>,
     ) -> Result<String, String> {
         let project = self.resolve_project_name(explicit_project, active_project)?;
-        let (id, project) = self.open_background_session(Some(&project), None).await?;
+        let (id, project, session_workspace) = self
+            .open_background_session(Some(&project), None, workspace)
+            .await?;
         self.emit_transcript(id, Usage::default()).await;
         Ok(json!({
             "ok": true,
             "session_id": id.to_string(),
             "project": project,
-            "workspace": self.project_display_path(&project)?,
+            "workspace": session_workspace.display().to_string(),
             "reused": false,
             "active": false,
         })
         .to_string())
     }
+}
+
+/// 后台会话的 workspace 覆盖：必须是项目根内已存在的目录。
+fn resolve_session_workspace(project_path: &Path, requested: Option<&str>) -> Result<PathBuf, String> {
+    let Some(requested) = requested.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(project_path.to_path_buf());
+    };
+    let root = std::fs::canonicalize(project_path)
+        .map_err(|error| format!("项目目录不可用：{error}"))?;
+    let candidate = {
+        let path = Path::new(requested);
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            root.join(path)
+        }
+    };
+    let target = std::fs::canonicalize(&candidate)
+        .map_err(|error| format!("workspace 不存在或不可用：{error}"))?;
+    if !target.is_dir() {
+        return Err(format!("workspace 不是目录：{}", target.display()));
+    }
+    if !target.starts_with(&root) {
+        return Err(format!(
+            "workspace 必须位于项目目录内：{} 不在 {}",
+            target.display(),
+            root.display()
+        ));
+    }
+    Ok(target)
 }

@@ -312,6 +312,17 @@ pub(super) fn apply_flow_stop(
         &sessions,
         &reason,
     );
+    let worktree_cleanup: Vec<Value> = if target_status == "cancelled" {
+        sessions
+            .iter()
+            .filter_map(|session| {
+                let cleanup = super::dev::cleanup_worktree_for_session(workbench, session);
+                (!cleanup.is_null()).then_some(cleanup)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     emit_stop_event(
         "flow.run.stopped",
         project_id,
@@ -322,6 +333,7 @@ pub(super) fn apply_flow_stop(
             "executions": stopped,
             "cancelled_decisions": cancelled_decisions,
             "cancelled_dev_runs": cancelled_dev,
+            "worktree_cleanup": worktree_cleanup,
         }),
     );
     Ok(json!({
@@ -330,6 +342,7 @@ pub(super) fn apply_flow_stop(
         "stopped_executions": stopped.len(),
         "cancelled_decisions": cancelled_decisions,
         "cancelled_dev_runs": cancelled_dev,
+        "worktree_cleanup": worktree_cleanup,
     }))
 }
 

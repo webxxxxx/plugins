@@ -480,10 +480,20 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!("agent.project_open 没有返回项目名：{opened}"))?
                 .to_string();
-            let created = workbench.agent.call(
-                "session_new",
-                json!({ "project": name, "active": false, "title": title }),
-            )?;
+            let mut session_arguments = json!({
+                "project": name,
+                "active": false,
+                "title": title,
+            });
+            if let Some(workspace) = object
+                .get("workspace")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                session_arguments["workspace"] = json!(workspace);
+            }
+            let created = workbench.agent.call("session_new", session_arguments)?;
             created
                 .get("session_id")
                 .and_then(Value::as_str)
@@ -492,6 +502,13 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         }
     };
     let now = now_ms();
+    let workspace_value = object
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| project.workspace.to_string_lossy().to_string());
     let record = json!({
         "id": id,
         "project_id": project.id,
@@ -507,7 +524,11 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         "effort": object.get("effort").cloned().unwrap_or(Value::Null),
         "purpose": object.get("purpose").cloned().unwrap_or(Value::Null),
         "session_id": session_id,
-        "workspace": project.workspace.to_string_lossy(),
+        "workspace": workspace_value,
+        "worktree_key": object.get("worktree_key").cloned().unwrap_or(Value::Null),
+        "worktree_path": object.get("worktree_path").cloned().unwrap_or(Value::Null),
+        "worktree_branch": object.get("worktree_branch").cloned().unwrap_or(Value::Null),
+        "base_branch": object.get("base_branch").cloned().unwrap_or(Value::Null),
         "status": "open",
         "idempotency_key": idempotency_key,
         "revision": current_revision(&project.workspace),

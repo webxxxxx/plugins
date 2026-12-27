@@ -1076,6 +1076,10 @@
             "type": "boolean",
             "default": true,
             "description": "false：新会话放后台，不抢 active"
+          },
+          "workspace": {
+            "type": "string",
+            "description": "可选：后台会话的工作区覆盖（必须是项目根内已存在目录，如每票 worktree）；仅 active=false 支持"
           }
         },
         "additionalProperties": false

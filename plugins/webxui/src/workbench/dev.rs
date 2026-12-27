@@ -5,7 +5,7 @@
 //! 调 template.build（宿主构建接线在票 13/端到端补齐，见 ADR）。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex as StdMutex;
 use std::time::Duration;
 
@@ -20,6 +20,7 @@ use super::store::{commit, current_revision, now_ms, project, require_complex, r
 use super::tasks::Workbench;
 use super::tracker;
 use super::wake::WakeResult;
+use super::worktree;
 
 fn ticket_of<'a>(tickets: &'a [Value], id: &str) -> Option<&'a Value> {
     tickets.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(id))
@@ -43,6 +44,7 @@ fn dev_prompt(
     execution_id: &str,
     effort: &str,
     requirement_id: Option<&str>,
+    workspace: &Path,
 ) -> Result<String, String> {
     let id = ticket.get("id").and_then(Value::as_str).unwrap_or("");
     let title = ticket.get("title").and_then(Value::as_str).unwrap_or("");
@@ -55,7 +57,7 @@ fn dev_prompt(
         "dev-ticket",
         &json!({
             "project_id": project.id,
-            "workspace": project.workspace.display().to_string(),
+            "workspace": workspace.display().to_string(),
             "ticket_id": id,
             "ticket_title": title,
             "ticket_description": description,
@@ -64,28 +66,6 @@ fn dev_prompt(
             "effort": effort,
         }),
     )
-}
-
-fn git_dirty(workspace: &Path) -> bool {
-    if !workspace.join(".git").is_dir() {
-        return false;
-    }
-    let mut command = std::process::Command::new("git");
-    command
-        .args(["status", "--porcelain"])
-        .current_dir(workspace)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    command
-        .output()
-        .map(|output| output.status.success() && !output.stdout.is_empty())
-        .unwrap_or(false)
 }
 
 pub fn next_ticket(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
@@ -151,6 +131,10 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         "{ticket_id} {}",
         ticket.get("title").and_then(Value::as_str).unwrap_or("")
     );
+    let worktree = {
+        let _guard = worktree::lock();
+        worktree::prepare(&project.workspace, &project.slug, &effort, &ticket_id)?
+    };
     let execution = agent::execution_open(
         workbench,
         &json!({
@@ -161,9 +145,26 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
             "requirement_id": requirement_id,
             "effort": effort,
             "purpose": purpose,
-            "idempotency_key": idempotency_key
+            "idempotency_key": idempotency_key,
+            "workspace": worktree.path.to_string_lossy(),
+            "worktree_key": worktree.key,
+            "worktree_path": worktree.path.to_string_lossy(),
+            "worktree_branch": worktree.branch,
+            "base_branch": worktree.base_branch
         }),
     )?;
+    if execution["created"] != json!(true)
+        && execution["execution"]
+            .get("worktree_path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .is_none()
+    {
+        return Err(format!(
+            "票据 {ticket_id} 的旧执行记录没有 worktree，共享工作区模式已停用；请重新派发该票据"
+        ));
+    }
     let execution_id = execution["execution"]["id"]
         .as_str()
         .unwrap_or("")
@@ -175,6 +176,7 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         &execution_id,
         &effort,
         requirement_id.as_deref(),
+        &worktree.path,
     )?;
     let retry = execution_has_prior_dispatch(&execution["execution"]);
     if ticket.get("status").and_then(Value::as_str) != Some("doing") {
@@ -202,7 +204,92 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     }))
 }
 
+pub fn ticket_finish(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    finish_ticket(workbench, arguments, true, "wb_dev_ticket_finish")
+}
+
 pub fn ticket_complete(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    finish_ticket(workbench, arguments, false, "wb_dev_ticket_complete")
+}
+
+/// 显式取消/删除票据时安全清理 worktree：有未提交改动或未合并提交则保留并记录原因。
+pub(super) fn cleanup_worktree_for_session(workbench: &Workbench, session_id: &str) -> Value {
+    let paths = workbench.paths();
+    let Ok(Some(mut record)) = agent::find_by_session(paths, session_id) else {
+        return Value::Null;
+    };
+    let Some(worktree_path) = record
+        .get("worktree_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+    else {
+        return Value::Null;
+    };
+    let Some(branch) = record
+        .get("worktree_branch")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+    else {
+        return Value::Null;
+    };
+    let Some(project_id) = record.get("project_id").and_then(Value::as_str) else {
+        return Value::Null;
+    };
+    let Ok(project) = project(paths, project_id) else {
+        return Value::Null;
+    };
+    let cleanup = {
+        let _guard = worktree::lock();
+        worktree::cleanup_for_record(&project.workspace, &worktree_path, &branch)
+    };
+    let cleanup_json = worktree::cleanup_result_json(&cleanup);
+    record["worktree_cleanup"] = cleanup_json.clone();
+    record["updated_at_ms"] = json!(now_ms());
+    if !cleanup_json["removed"].as_bool().unwrap_or(false) {
+        record["cleanup_error"] = cleanup_json.get("reason").cloned().unwrap_or(Value::Null);
+    }
+    if let Some(execution_id) = record.get("id").and_then(Value::as_str) {
+        if let Err(error) = agent::save_execution(paths, execution_id, &record) {
+            log_warn!("记录 worktree 清理结果失败：{error}");
+        }
+    }
+    cleanup_json
+}
+
+fn find_dev_execution(
+    paths: &crate::components::Paths,
+    project: &Project,
+    effort: &str,
+    ticket_id: &str,
+) -> Option<Value> {
+    let mut matches: Vec<Value> = agent::list_executions(paths)
+        .into_iter()
+        .filter(|record| {
+            record.get("project_id").and_then(Value::as_str) == Some(project.id.as_str())
+                && record.get("stage").and_then(Value::as_str) == Some("development")
+                && record.get("ticket_id").and_then(Value::as_str) == Some(ticket_id)
+                && record.get("effort").and_then(Value::as_str) == Some(effort)
+        })
+        .collect();
+    matches.sort_by_key(|record| {
+        record
+            .get("created_at_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    });
+    matches.pop()
+}
+
+fn finish_ticket(
+    workbench: &Workbench,
+    arguments: &Value,
+    auto_commit: bool,
+    capability: &str,
+) -> Result<Value, String> {
     let paths = workbench.paths();
     let object = arguments
         .as_object()
@@ -214,17 +301,12 @@ pub fn ticket_complete(workbench: &Workbench, arguments: &Value) -> Result<Value
     let verification = object
         .get("verification")
         .and_then(Value::as_object)
-        .ok_or_else(|| "wb_dev_ticket_complete 需要 verification 对象".to_string())?;
+        .ok_or_else(|| format!("{capability} 需要 verification 对象"))?;
     let build_ok = verification.get("build_ok").and_then(Value::as_bool).unwrap_or(false);
     let tests_ok = verification.get("tests_ok").and_then(Value::as_bool).unwrap_or(false);
     if !build_ok || !tests_ok {
         return Err(format!(
             "票据 {ticket_id} 验证未通过：build_ok={build_ok}, tests_ok={tests_ok}"
-        ));
-    }
-    if git_dirty(&project.workspace) {
-        return Err(format!(
-            "工作区还有未提交改动，先提交变更集再结票（票据 {ticket_id}）"
         ));
     }
     let tickets = tracker::ticket_rows_for_effort(workbench, &project, &effort)?;
@@ -235,6 +317,49 @@ pub fn ticket_complete(workbench: &Workbench, arguments: &Value) -> Result<Value
         return Err(format!(
             "票据 {ticket_id} 不在 doing 状态，不能直接结票（当前 {}）",
             ticket.get("status").and_then(Value::as_str).unwrap_or("?")
+        ));
+    }
+    let execution_id = object
+        .get("execution_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            find_dev_execution(paths, &project, &effort, &ticket_id)
+                .and_then(|record| record.get("id").and_then(Value::as_str).map(str::to_string))
+        })
+        .ok_or_else(|| format!("{capability} 找不到票据 {ticket_id} 的开发 execution"))?;
+    let mut record = agent::load_execution(paths, &execution_id)?;
+    let worktree_path = record
+        .get("worktree_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| {
+            format!(
+                "票据 {ticket_id} 的 execution 没有 worktree 记录，旧共享工作区模式不兼容；请重新派发该票据"
+            )
+        })?;
+    let worktree_branch = record
+        .get("worktree_branch")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("票据 {ticket_id} 的 execution 缺少 worktree_branch"))?
+        .to_string();
+    let base_branch = record
+        .get("base_branch")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or(worktree::current_branch(&project.workspace)?);
+    let worktree_path_buf = PathBuf::from(&worktree_path);
+    if !worktree_path_buf.is_dir() {
+        return Err(format!(
+            "票据 {ticket_id} 的 worktree 不存在：{worktree_path}（不能集成；请检查是否被手工清理）"
         ));
     }
     let summary = verification
@@ -250,35 +375,85 @@ pub fn ticket_complete(workbench: &Workbench, arguments: &Value) -> Result<Value
             format!("; {summary}")
         }
     );
+    let _guard = worktree::lock();
+    let commit_message = object
+        .get("commit_message")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("chore: finish ticket {ticket_id}"));
+    let worktree_commit = if auto_commit {
+        worktree::commit_worktree(&worktree_path_buf, &commit_message)?
+    } else {
+        if !worktree::worktree_clean(&worktree_path_buf)? {
+            return Err(format!(
+                "票据 {ticket_id} 的 worktree 还有未提交改动，先提交后再调用 {capability}"
+            ));
+        }
+        None
+    };
+    let merge = worktree::merge_branch(
+        &project.workspace,
+        &worktree_branch,
+        &base_branch,
+        &ticket_id,
+    )?;
+    let pushed_remote = worktree::push_main(&project.workspace, &base_branch).map_err(|error| {
+        format!(
+            "票据分支已合并到主分支，但推送失败：{error}；worktree 与分支保留，修复远端后可重试 {capability}"
+        )
+    })?;
     tracker::close_ticket_for_effort(workbench, &project, &effort, &ticket_id, &comment)?;
     let revision = commit(
         &project.workspace,
         &format!("chore: complete ticket {ticket_id}"),
     )?;
-    workbench.notify_wake();
-    let mut execution_updated = Value::Null;
-    if let Some(execution_id) = object
-        .get("execution_id")
-        .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-    {
-        let mut record = agent::load_execution(paths, execution_id)?;
-        record["status"] = json!("completed");
-        record["verification"] = Value::Object(verification.clone());
-        record["completed_at_ms"] = json!(now_ms());
-        record["updated_at_ms"] = json!(now_ms());
-        agent::save_execution(paths, execution_id, &record)?;
-        execution_updated = record;
+    let cleanup = worktree::cleanup_if_safe(
+        &project.workspace,
+        &worktree_path_buf,
+        &worktree_branch,
+        &base_branch,
+    );
+    let cleanup_json = worktree::cleanup_result_json(&cleanup);
+    if !matches!(&cleanup, Ok(result) if result.removed) {
+        log_warn!(
+            "票据 {ticket_id} 已集成但 worktree 清理未完成：{}",
+            cleanup_json
+        );
     }
+    let tracker_push = match worktree::push_main(&project.workspace, &base_branch) {
+        Ok(Some(remote)) => json!({ "pushed": true, "remote": remote }),
+        Ok(None) => json!({ "pushed": false, "remote": Value::Null }),
+        Err(error) => json!({ "pushed": false, "remote": Value::Null, "error": error }),
+    };
+    record["status"] = json!("completed");
+    record["verification"] = Value::Object(verification.clone());
+    record["completed_at_ms"] = json!(now_ms());
+    record["updated_at_ms"] = json!(now_ms());
+    record["integrated"] = json!(true);
+    record["integration"] = merge.clone();
+    record["pushed_remote"] = json!(pushed_remote);
+    record["worktree_commit"] = json!(worktree_commit);
+    record["worktree_cleanup"] = cleanup_json.clone();
+    record["tracker_push"] = tracker_push.clone();
+    record["worktree_removed"] = json!(matches!(&cleanup, Ok(result) if result.removed));
+    agent::save_execution(paths, &execution_id, &record)?;
+    workbench.notify_wake();
     let progress = super::progress::progress_get(workbench, &json!({ "project_id": project.id }))?;
     Ok(json!({
         "project_id": project.id,
         "ticket": ticket_id,
         "status": "done",
         "revision": revision["revision"],
-        "execution": execution_updated,
+        "execution": record,
         "progress": progress,
         "tracker": "deck",
+        "integration": merge,
+        "pushed_remote": pushed_remote,
+        "tracker_push": tracker_push,
+        "worktree_cleanup": cleanup_json,
+        "worktree_commit": worktree_commit,
     }))
 }
 
@@ -795,7 +970,7 @@ fn sync_execution(
         let started = record["started_at_ms"].as_u64().unwrap_or(0);
         if started > 0 && now.saturating_sub(started) > DEV_RUN_GRACE_MS {
             let reason = format!(
-                "开发会话已结束但票据 {ticket_id} 尚未完成（agent 未调用 wb_dev_ticket_complete）"
+                "开发会话已结束但票据 {ticket_id} 尚未完成（agent 未调用 wb_dev_ticket_finish）"
             );
             let _ = ticket_fail(
                 workbench,

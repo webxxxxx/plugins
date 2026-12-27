@@ -3059,7 +3059,7 @@
     {
       "name": "wb_dev_ticket_start",
       "effect": "write",
-      "desc": "开始一张 deck tracker 实施票：校验 ready→doing（写 deck status=claimed），创建/复用执行记录与后台会话（一票一会话），返回 matt implement/tdd/code-review 提示",
+      "desc": "开始一张 deck tracker 实施票：校验 ready→doing（写 deck status=claimed），创建/复用该票 worktree 与独立后台会话（会话 workspace 绑定 worktree），返回 matt implement/tdd/code-review 提示",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3084,9 +3084,47 @@
       }
     },
     {
+      "name": "wb_dev_ticket_finish",
+      "effect": "write",
+      "desc": "票据完成并集成：worktree 有未提交改动时先提交；要求 deck 票据处于 doing、verification.build_ok/tests_ok 均为真；带锁将票据分支合并到主分支（有 remote 则 push）、关闭 deck issue（closed + 验证 comment）、提交 tracker 状态并清理 worktree/本地分支",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "verification": {
+            "type": "object"
+          },
+          "commit_message": {
+            "type": "string",
+            "description": "worktree 有未提交改动时使用的提交信息；缺省使用 chore: finish ticket <id>"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "ticket_id",
+          "verification"
+        ]
+      }
+    },
+    {
       "name": "wb_dev_ticket_complete",
       "effect": "write",
-      "desc": "票据完成：要求 deck 票据处于 doing、verification.build_ok/tests_ok 均为真、工作区无未提交改动；关闭 deck issue（closed，映射 done + 验证 comment）并更新执行记录/progress",
+      "desc": "票据完成（不自动提交）：要求 worktree 已提交干净、deck 票据处于 doing、verification.build_ok/tests_ok 均为真；与 finish 相同的集成/关票/清理流程",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -192,6 +192,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_dev_next_ticket",
     "wb_dev_run",
     "wb_dev_ticket_start",
+    "wb_dev_ticket_finish",
     "wb_dev_ticket_complete",
     "wb_dev_ticket_fail",
     "wb_stage_check",

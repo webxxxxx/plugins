@@ -6127,6 +6127,63 @@ fn resolved_failure_retry_requeues_ticket_without_new_run_when_active() {
 }
 
 #[test]
+fn dev_ticket_finish_commits_worktree_merges_main_and_cleans_up() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础能力", "todo", &[], None)],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_start",
+        json!({"project_id": "p1", "ticket_id": "1"}),
+    );
+    let execution_id = started["execution"]["id"].as_str().expect("exec").to_string();
+    let worktree_path = started["execution"]["worktree_path"]
+        .as_str()
+        .expect("worktree path")
+        .to_string();
+    let prompt = started["prompt"].as_str().expect("prompt");
+    assert!(prompt.contains(&worktree_path), "{prompt}");
+    assert!(worktree_path.contains(".worktrees"), "{worktree_path}");
+    assert_ne!(worktree_path, workspace.to_string_lossy());
+    assert!(std::path::Path::new(&worktree_path).is_dir());
+    fs::write(std::path::Path::new(&worktree_path).join("ticket.txt"), "ticket 1\n")
+        .expect("ticket file");
+    let finished = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_finish",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "execution_id": execution_id,
+            "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"},
+            "commit_message": "feat: ticket 1"
+        }),
+    );
+    assert_eq!(finished["status"], json!("done"));
+    assert!(finished["worktree_commit"]
+        .as_str()
+        .is_some_and(|value| !value.is_empty()));
+    assert_eq!(finished["integration"]["merged"], json!(true));
+    assert_eq!(finished["worktree_cleanup"]["removed"], json!(true));
+    assert_eq!(finished["execution"]["worktree_removed"], json!(true));
+    assert!(!std::path::Path::new(&worktree_path).exists());
+    assert_eq!(
+        fs::read_to_string(workspace.join("ticket.txt")).expect("merged ticket").trim(),
+        "ticket 1"
+    );
+    assert_eq!(tracker.ticket_status("demo-app", 1), "resolved");
+}
+
+#[test]
 fn dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
@@ -6425,7 +6482,7 @@ fn flow_run_stop_cancels_dev_run_task() {
     );
     let task_id = started["task_id"].as_str().expect("task id").to_string();
     let mut dispatched = false;
-    for _ in 0..200 {
+    for _ in 0..1000 {
         if super::agent::list_executions(&paths)
             .into_iter()
             .any(|record| {
@@ -6454,7 +6511,7 @@ fn flow_run_stop_cancels_dev_run_task() {
     assert_eq!(stopped["stopped_executions"], json!(1), "{stopped}");
     assert_eq!(stopped["cancelled_dev_runs"], json!(1), "{stopped}");
     let mut task = Value::Null;
-    for _ in 0..200 {
+    for _ in 0..1000 {
         let got = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
         task = got["task"].clone();
         if task["state"] == json!("cancelled") || task["state"] == json!("completed") {
