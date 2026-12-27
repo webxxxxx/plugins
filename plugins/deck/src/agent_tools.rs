@@ -6,7 +6,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
@@ -54,13 +53,6 @@ fn unsupported(text: impl Into<String>, data: Value) -> Value {
         "text": text.into(),
         "data": data
     })
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
 }
 
 fn string_arg(object: &Map<String, Value>, key: &str) -> Option<String> {
@@ -648,7 +640,7 @@ fn record_work_route_for_write(
             &title,
             &state,
             action,
-            now_ms(),
+            crate::workspace::unix_ms(),
         )?;
     }
     Ok(())
@@ -1878,7 +1870,7 @@ fn issue_report(
         &ticket_key,
         &title,
         &state,
-        now_ms(),
+        crate::workspace::unix_ms(),
     )?;
     Ok(ok(
         format!("票 {ticket_key} 已上报（{title}）。"),
@@ -1905,7 +1897,7 @@ fn work_route_tool(
         &session_id,
         include_stale,
         limit,
-        now_ms(),
+        crate::workspace::unix_ms(),
     )?;
     let total = readout["total"].as_u64().unwrap_or(0);
     let returned = readout["returned"].as_u64().unwrap_or(0);

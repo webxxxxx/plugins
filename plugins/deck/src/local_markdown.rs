@@ -15,13 +15,6 @@ use crate::domain::{
     OpenInfo, Snapshot, TrackerInit, TrackerInitResult,
 };
 use crate::markdown::{is_open_status, parse_markdown, ParsedMarkdown};
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|value| value.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 use crate::markdown_write::{
     add_original_words, add_progress, append_comment, apply_metadata, new_issue_text, replace_body,
     FieldUpdate, FieldValue,
@@ -1130,12 +1123,12 @@ impl TrackerBackend for LocalMarkdownBackend {
             changed = true;
         }
         if let Some(comment) = &request.comment {
-            text = append_comment(&text, comment, None, Some(now_ms()));
+            text = append_comment(&text, comment, None, Some(crate::workspace::unix_ms()));
             changed = true;
         }
         if let Some(reason) = &request.close_reason {
             if Some(reason.as_str()) != request.comment.as_deref() {
-                text = append_comment(&text, reason, None, Some(now_ms()));
+                text = append_comment(&text, reason, None, Some(crate::workspace::unix_ms()));
                 changed = true;
             }
         }
@@ -1221,7 +1214,7 @@ impl TrackerBackend for LocalMarkdownBackend {
             );
             changed = true;
             if let Some(reason) = &request.close_reason {
-                text = append_comment(&text, reason, None, Some(now_ms()));
+                text = append_comment(&text, reason, None, Some(crate::workspace::unix_ms()));
                 changed = true;
             }
         }
@@ -1238,7 +1231,7 @@ impl TrackerBackend for LocalMarkdownBackend {
             changed = true;
         }
         if let Some(comment) = &request.comment {
-            text = append_comment(&text, comment, None, Some(now_ms()));
+            text = append_comment(&text, comment, None, Some(crate::workspace::unix_ms()));
             changed = true;
         }
         if changed {
@@ -1296,7 +1289,7 @@ impl TrackerBackend for LocalMarkdownBackend {
             }
             None => None,
         };
-        let updated = append_comment(&existing_text, &body, author.as_deref(), Some(now_ms()));
+        let updated = append_comment(&existing_text, &body, author.as_deref(), Some(crate::workspace::unix_ms()));
         self.workspace.write_atomic(&path, &updated)?;
         let (_, refreshed) = self.workspace.read_existing(&path)?;
         let parsed = parse_markdown(&refreshed, "issue");

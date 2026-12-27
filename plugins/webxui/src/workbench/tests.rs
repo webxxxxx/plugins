@@ -6975,3 +6975,5 @@ fn skip_review_project_skips_code_review_in_dev_prompt() {
     assert!(!prompt.contains("完成后调用 Skill 工具加载 code-review"), "{prompt}");
     assert!(prompt.contains("tdd"), "{prompt}");
 }
+
+mod review_tests;

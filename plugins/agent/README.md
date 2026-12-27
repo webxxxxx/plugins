@@ -185,13 +185,14 @@
 | 宿主工具目录与 MCP 工具加载 | `src/plugin/host_tools.rs`、`core/src/tools/mcp_provider.rs` |
 | 会话持久化索引/活动状态 | `src/plugin/state.rs`、`src/plugin/runtime.rs`、`src/plugin/catalog.rs`、`src/plugin/turn_leases.rs` |
 | 提示词与共享辅助 | `src/plugin/prompt.rs`、`src/plugin/helpers.rs`、`src/plugin/util.rs` |
-| 插件测试 | `src/plugin/tests.rs`、`src/plugin/provider_tests.rs`（外置测试，生产行按 0 计） |
+| 插件测试 | `src/plugin/tests.rs`、`src/plugin/tests/` 子模块、`src/plugin/provider_tests.rs`（外置测试，生产行按 0 计） |
 | Core 会话状态与生命周期 | `core/src/session/mod.rs`、`core/src/session/handle.rs` |
-| Core 模型流与工具循环 | `core/src/session/run.rs`、`core/src/session/tools.rs` |
+| Core 模型流与工具循环 | `core/src/session/run.rs`、`core/src/session/tools.rs`、`core/src/session/batch.rs` |
 | Core 压缩、摘要与维护 | `core/src/session/context.rs`、`core/src/session/summary.rs`、`core/src/session/maintenance.rs`、`core/src/session/recovery.rs` |
 | Core 回查归档与保留消息 | `core/src/session/archive.rs`、`core/src/session/retained.rs` |
 | Core 持久化与事件 | `core/src/session/persist.rs`、`core/src/session/commands.rs`、`core/src/session/hook.rs` |
 | Core 后台任务与调用作业 | `core/src/jobs/**`、`core/src/host_jobs.rs`、`core/src/session/background.rs` |
+| 前端会话状态与子代理状态展示 | `package/payload/web/agent-session-state.js` |
 
 文件预算由 `node tools/size-lint.mjs` 守护；规则见仓库根 `AGENTS.md`。
 

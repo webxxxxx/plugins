@@ -50,6 +50,7 @@ const MAX_PARALLEL_TOOL_CALLS: usize = 10;
 const TOOL_RESULT_PRUNE_MARKER: &str = "\n\n[... tool result middle pruned ...]\n\n";
 
 mod archive;
+mod batch;
 mod background;
 mod context;
 mod handle;
