@@ -515,20 +515,27 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
-            "page_apply" => match self.edit.page_apply(&self.paths, &self.engine, arguments) {
-                Ok(output) => {
-                    if output
-                        .get("installedComponents")
-                        .and_then(Value::as_array)
-                        .is_some_and(|items| !items.is_empty())
-                    {
-                        self.export_engine = None;
-                        self.export_version = None;
+            "page_apply" => {
+                let workspace_engine = match self.workspace_engine(arguments) {
+                    Ok(engine) => engine,
+                    Err(error) => return ToolOutcome::error(error),
+                };
+                let engine = workspace_engine.as_ref().unwrap_or(&self.engine);
+                match self.edit.page_apply(&self.paths, engine, arguments) {
+                    Ok(output) => {
+                        if output
+                            .get("installedComponents")
+                            .and_then(Value::as_array)
+                            .is_some_and(|items| !items.is_empty())
+                        {
+                            self.export_engine = None;
+                            self.export_version = None;
+                        }
+                        ToolOutcome::text(output.to_string())
                     }
-                    ToolOutcome::text(output.to_string())
+                    Err(error) => ToolOutcome::error(error),
                 }
-                Err(error) => ToolOutcome::error(error),
-            },
+            }
             "page_propose" => match self.page_propose(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
@@ -920,6 +927,25 @@ impl Webui {
             "cssMissing": output.css_missing,
             "ms": round1(output.ms),
         }))
+    }
+
+    /// 页面编辑在 workspace 模式下把项目内组件临时加入 catalog，避免为每个组件先全局安装。
+    fn workspace_engine(&self, arguments: &Value) -> Result<Option<Engine>, String> {
+        let Some(root) = arguments.get("workspace").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let Some(data) = crate::standard_project::prepare_components_data(
+            std::path::Path::new(root),
+            self.temp_dir.as_deref(),
+        )?
+        else {
+            return Ok(None);
+        };
+        let paths = components::Paths {
+            web: self.paths.web.clone(),
+            data,
+        };
+        Ok(Some(Engine::spawn_pool(paths, Engine::worker_count())?))
     }
 
     fn components_json(&mut self) -> Result<String, String> {
@@ -1622,6 +1648,33 @@ impl Webui {
                         })
                         .or_else(publish_platform_host)
                         .unwrap_or_else(|| "x86_64-pc-windows-msvc".to_string());
+                    // 标准本地发布：WebXUI 用 QuickJS 把 webxui/ 页面与项目内组件编译成
+                    // AOT 交互站点，写进 package/payload/web；不依赖 Node，也不用临时导出工程。
+                    let export = self.export_site(&json!({
+                        "workspace": project_root.to_string_lossy(),
+                        "entryPage": app.get("entryPage").cloned().unwrap_or(Value::Null),
+                    }))?;
+                    let export_id = export
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| "WebXUI 前端编译没有返回导出 id".to_string())?;
+                    let tree = read_tree(&self.exports_dir.join(export_id))?;
+                    let web = project_root.join("package").join("payload").join("web");
+                    if web.exists() {
+                        std::fs::remove_dir_all(&web)
+                            .map_err(|error| format!("清理 {} 失败：{error}", web.display()))?;
+                    }
+                    std::fs::create_dir_all(&web)
+                        .map_err(|error| format!("创建 {} 失败：{error}", web.display()))?;
+                    for (relative, bytes) in tree {
+                        let target = web.join(&relative);
+                        if let Some(parent) = target.parent() {
+                            std::fs::create_dir_all(parent)
+                                .map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
+                        }
+                        std::fs::write(&target, bytes)
+                            .map_err(|error| format!("写入 {} 失败：{error}", target.display()))?;
+                    }
                     _standard_guard = Some(guard);
                     (project_root.to_string_lossy().to_string(), vec![platform])
                 } else {
@@ -3019,23 +3072,54 @@ exec plugin-tools build --dir "$DIR"
             .map(str::to_string);
         let mut targets: Vec<(String, String, String, String, Option<String>)> = Vec::new();
         // 资源来源：当前文件读 live assets/；版本导出读版本冻结的 assets/。
+        // workspace 直接读工作区 webxui/current.json（标准项目前端源）。
+        let workspace = arguments
+            .get("workspace")
+            .and_then(Value::as_str)
+            .map(PathBuf::from);
         let mut asset_owner: Option<String> = None;
         let mut asset_root: Option<PathBuf> = None;
-        if let Some(file_id) = arguments.get("file").and_then(Value::as_str) {
-            // 带 version 就导出那一刻的冻结内容，否则导出当前文件。
-            let file = match version {
-                Some(value) => crate::files::get_version(&self.paths, file_id, value)?,
-                None => crate::files::get(&self.paths, file_id)?,
-            };
-            tokens = tokens.or_else(|| file.get("tokens").map(Value::to_string));
-            asset_owner = Some(file_id.to_string());
-            asset_root =
-                Some(match version {
+        let file_arg = arguments.get("file").and_then(Value::as_str);
+        let workspace_doc = match &workspace {
+            Some(root) => {
+                let path = root.join("webxui").join("current.json");
+                let bytes = std::fs::read(&path)
+                    .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+                let value: Value = serde_json::from_slice(&bytes)
+                    .map_err(|error| format!("{} 不是 JSON：{error}", path.display()))?;
+                Some(value)
+            }
+            None => None,
+        };
+        if file_arg.is_some() || workspace_doc.is_some() {
+            // 带 version 就导出那一刻的冻结内容，否则导出当前文件/工作区。
+            let (file, file_id) = if let Some(root) = &workspace {
+                let doc = workspace_doc.clone().expect("workspace doc");
+                let id = doc
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("workspace")
+                    .to_string();
+                tokens = tokens.or_else(|| doc.get("tokens").map(Value::to_string));
+                asset_owner = Some(id.clone());
+                asset_root = Some(root.join("webxui").join("assets"));
+                (doc, id)
+            } else {
+                let file_id = file_arg.expect("file arg").to_string();
+                let file = match version {
+                    Some(value) => crate::files::get_version(&self.paths, &file_id, value)?,
+                    None => crate::files::get(&self.paths, &file_id)?,
+                };
+                tokens = tokens.or_else(|| file.get("tokens").map(Value::to_string));
+                asset_owner = Some(file_id.clone());
+                asset_root = Some(match version {
                     Some(value) => crate::assets::version_assets_dir(
-                        &crate::files::version_resources(&self.paths, file_id, value),
+                        &crate::files::version_resources(&self.paths, &file_id, value),
                     ),
-                    None => crate::assets::assets_dir(&self.paths, file_id),
+                    None => crate::assets::assets_dir(&self.paths, &file_id),
                 });
+                (file, file_id)
+            };
             let pages = file
                 .get("pages")
                 .and_then(Value::as_array)
@@ -3097,7 +3181,7 @@ exec plugin-tools build --dir "$DIR"
                     if let Some((app, plugins, flows)) = &namespace {
                         publish::namespace_database(
                             &mut rewritten,
-                            &crate::tables::database_for(file_id),
+                            &crate::tables::database_for(&file_id),
                             &publish::published_database(app),
                         );
                         publish::namespace_snapshot(&mut rewritten, app, plugins, flows)?;
@@ -3151,13 +3235,27 @@ exec plugin-tools build --dir "$DIR"
             .collect::<Vec<_>>()
             .join(",");
 
-        // 版本导出要读冻结的组件目录，所以 worker 的 data 根不同。
-        let engine_paths = match (arguments.get("file").and_then(Value::as_str), version) {
-            (Some(file_id), Some(value)) => components::Paths {
+        // 版本导出读冻结组件目录；workspace 编译额外加载项目内 webxui/components。
+        let project_components = match &workspace {
+            Some(root) => crate::standard_project::prepare_components_data(
+                root,
+                self.temp_dir.as_deref(),
+            )?,
+            None => None,
+        };
+        let engine_paths = if let Some(data) = project_components {
+            components::Paths {
                 web: self.paths.web.clone(),
-                data: crate::files::version_resources(&self.paths, file_id, value),
-            },
-            _ => self.paths.clone(),
+                data,
+            }
+        } else {
+            match (file_arg, version) {
+                (Some(file_id), Some(value)) => components::Paths {
+                    web: self.paths.web.clone(),
+                    data: crate::files::version_resources(&self.paths, file_id, value),
+                },
+                _ => self.paths.clone(),
+            }
         };
         // 缓存键是稳定内容哈希：公开 id 故意混了时间/进程（防枚举），拿它做键
         // 永远命不中。标题/路由也进键；组件源码与插件构建时间也进键，否则改了
@@ -3207,10 +3305,9 @@ exec plugin-tools build --dir "$DIR"
         let dir = self.exports_dir.join(&id);
         let zip_path = self.exports_dir.join(format!("{id}.zip"));
 
-        if self.export_engine.is_none() || self.export_version != version {
-            // 当前文件直接复用启动时预热好的 worker 池；只有冻结版本才另起
-            // 一个绑定版本资源目录的单 worker。这里若无条件 spawn，会把预热
-            // 好的池换掉，第一次 AOT 预览重新付一遍 QuickJS 冷启动。
+        if workspace.is_some() || self.export_engine.is_none() || self.export_version != version {
+            // workspace 编译带项目内组件临时目录，必须用新的 worker；当前文件
+            // 才复用预热池，只有冻结版本另起绑定版本资源的单 worker。
             let spawned = if version.is_none() {
                 Engine::spawn_pool(engine_paths, Engine::worker_count())
             } else {
