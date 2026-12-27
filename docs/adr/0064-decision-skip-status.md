@@ -1,6 +1,6 @@
 # ADR-0064：待办“跳过”状态
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票 [#162](https://github.com/webxxxxx/plugins/issues/162)）
 - 关联：`plugins/webxui/src/workbench/decisions.rs`、`plugins/webxui/src/workbench/{mod,agent}.rs`、`plugins/webxui/package/payload/web/workbench-{view,model}.mjs`、`workbench.js`、`workbench.css`
 
 ## 背景
@@ -24,3 +24,16 @@
 ## 取舍
 
 - 跳过是“忽略待办”的管理动作，不等价于回答/取消：Flow gate 仍停在暂停状态，agent 会话仍可能等用户；需要推进流程时仍应回答或取消。`cancel` 语义保持不变（失败 Decision 的取消仍清理 worktree）。
+
+## Implementation
+
+- 实施分支 `fix/162`；`decisions.rs` 新增 `skip()`（pending→skipped，history source/reason，提交工作区）与 counts.skipped；`workbench` 新增 `wb_decisions_skip` 能力（manifest/main/CAPABILITIES/dispatch），跳过不清理 worktree。
+- `find_interaction_group_decision` 识别 skipped 终态，`interaction_check` 返回 `decision_skipped`，防止已跳过的 agent 提问在后续对账重新创建。
+- UI：pending 决策卡片增加“跳过”按钮并调用 `wb_decisions_skip`；`STATUS_LABELS` 增加 `skipped='已跳过'`；历史徽标/时间线/详情显示已跳过；跳过徽标使用 muted 色。
+- 测试：decisions skip 状态/历史/计数/reopen；跳过后的 agent.question 不被对账重建；workbench-ui 静态断言新增 1 条（30 passed）。
+
+## Verification
+
+- webxui 全量 `cargo test`：**251 passed**（新增 2 个 skip 回归用例）；workbench-ui：**30 passed**。
+- 待部署后真实宿主验证跳过入口与历史显示。
+

@@ -20,6 +20,7 @@ export const STATUS_LABELS = {
   pending: '待决定',
   resolved: '已决定',
   cancelled: '已取消',
+  skipped: '已跳过',
 };
 
 export const TICKET_STATUS_LABELS = {

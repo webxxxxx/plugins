@@ -2425,6 +2425,36 @@
       }
     },
     {
+      "name": "wb_decisions_skip",
+      "effect": "write",
+      "desc": "跳过 pending Decision（忽略该待办，历史显示已跳过）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "base_revision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "id"
+        ]
+      }
+    },
+    {
       "name": "wb_tickets_list",
       "effect": "read",
       "desc": "从 deck tracker 映射当前项目的实施票（spec-ticket，排除 wayfinder 地图/决策票）；status/blocked_by/ready 映射自 deck issue",

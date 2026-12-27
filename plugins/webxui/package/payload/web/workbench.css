@@ -182,6 +182,7 @@ textarea { resize: vertical; }
   border: 1px solid currentColor;
 }
 .wb-badge.done { color: var(--wx-color-success); }
+.wb-badge.skipped { color: var(--wx-color-muted); }
 .wb-badge.pending { color: var(--wx-color-primary); }
 .wb-badge.warning { color: var(--wx-color-warning); }
 .wb-comments { display: grid; gap: 10px; max-height: 320px; margin: 0; padding: 0; overflow: auto; list-style: none; }
@@ -618,6 +619,7 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   flex: 0 0 auto;
 }
 .wb-badge.done { color: var(--wx-color-success); }
+.wb-badge.skipped { color: var(--wx-color-muted); }
 .wb-badge.pending { color: var(--wx-color-primary); }
 .wb-badge.warning { color: var(--wx-color-warning); }
 .wb-badge.danger { color: var(--wx-color-danger); }

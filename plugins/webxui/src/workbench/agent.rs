@@ -1117,10 +1117,10 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
         let mut opened_diagnosis: Option<String> = None;
         let (id, state) = match existing {
             Some((id, status)) => {
-                let action = if status == "pending" {
-                    "decision_pending"
-                } else {
-                    "decision_resolved"
+                let action = match status.as_str() {
+                    "pending" => "decision_pending",
+                    "skipped" => "decision_skipped",
+                    _ => "decision_resolved",
                 };
                 (id, action)
             }
@@ -1455,7 +1455,7 @@ fn find_interaction_group_decision(
             }
             if !matches!(
                 decision.get("status").and_then(Value::as_str),
-                Some("pending" | "resolved")
+                Some("pending" | "resolved" | "skipped")
             ) {
                 return None;
             }

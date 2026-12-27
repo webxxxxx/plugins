@@ -32,6 +32,7 @@ import {
   requirementRetryDisabled,
   sameDetail,
   selectedQuestionOptions,
+  STATUS_LABELS,
   ticketRows,
   ticketStatusTone,
   validateRequirementFiles,
@@ -625,5 +626,28 @@ test("project dialog uses neutral placeholder and centered action buttons", () =
   );
   assert.match(css, /\.btn \{[^}]*justify-content:\s*center;/s);
 });
+
+test("pending decisions can be skipped into history", () => {
+  assert.equal(STATUS_LABELS.skipped, "已跳过");
+  const js = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(js, /onSkip\(decision\)/);
+  assert.match(js, /call\("wb_decisions_skip"/);
+  const view = fs.readFileSync(
+    new URL("../package/payload/web/workbench-view.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(view, /skip\.textContent = "跳过"/);
+  assert.match(view, /decision\.status === "skipped"/);
+  assert.match(view, /STATUS_LABELS\[row\.status\]/);
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/workbench.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(css, /\.wb-badge\.skipped \{/);
+});
+
 
 console.log(`workbench-ui: ${passed} tests passed`);

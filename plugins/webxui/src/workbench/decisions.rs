@@ -1,7 +1,7 @@
 //! Decision 一等工件（票 07）：打开/幂等 upsert、列表、解析、重开与取消。
 //!
 //! 每个 Decision 是工作区 `.scratch/<slug>/decisions/<id>.json`；状态机
-//! `pending → resolved | cancelled`，重开生成新 revision 回到 pending 并保留
+//! `pending → resolved | cancelled | skipped`，重开生成新 revision 回到 pending 并保留
 //! answer/resolution 历史。
 
 use std::fs;
@@ -1066,6 +1066,43 @@ pub fn cancel(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     Ok(json!({ "decision": decision, "revision": workspace_revision }))
 }
 
+pub fn skip(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    check_base(
+        &project.workspace,
+        object.get("base_revision").and_then(Value::as_str),
+    )?;
+    let id = require_string(object, "id")?;
+    let mut decision = load_decision(&project, id)?;
+    check_pending(&decision, id)?;
+    let now = now_ms();
+    let revision = decision
+        .get("revision")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        + 1;
+    decision["status"] = json!("skipped");
+    decision["revision"] = json!(revision);
+    decision["updated_at_ms"] = json!(now);
+    if let Some(history) = decision.get_mut("history").and_then(Value::as_array_mut) {
+        history.push(json!({
+            "revision": revision,
+            "status": "skipped",
+            "at_ms": now,
+            "source": object.get("source").and_then(Value::as_str).unwrap_or("skip"),
+            "reason": object.get("reason").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    save_decision(&project, id, &decision)?;
+    let message = format!("chore: skip decision {id}");
+    let workspace_revision = commit(&project.workspace, &message)?;
+    Ok(json!({ "decision": decision, "revision": workspace_revision }))
+}
+
 pub fn counts(project: &Project) -> Result<Value, String> {
     let decisions = all_decisions(project)?;
     let count = |status: &str| {
@@ -1079,5 +1116,6 @@ pub fn counts(project: &Project) -> Result<Value, String> {
         "pending": count("pending"),
         "resolved": count("resolved"),
         "cancelled": count("cancelled"),
+        "skipped": count("skipped"),
     }))
 }

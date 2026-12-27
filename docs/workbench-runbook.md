@@ -605,5 +605,5 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - 新增 Decision 状态 `skipped` 与能力 `wb_decisions_skip`；pending 决策可在待办卡片点“跳过”，从当前待办移除并在历史显示“已跳过”。
 - 跳过只忽略待办，不回答/取消底层 flow 或 agent 会话，也不清理 worktree；已跳过的 agent.question 不会再被对账重新创建。
-- 验证：待实现后补充。
+- 验证：webxui 全量 cargo test 251 passed（新增 skip 状态与不重建用例）；workbench-ui 30 passed；部署 webxui 0.3.198。
 

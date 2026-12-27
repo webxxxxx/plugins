@@ -200,6 +200,12 @@ function renderFreeText() {
 function renderResolveAction(decision, item, handlers) {
   const actions = document.createElement("div");
   actions.className = "wb-actions wb-decision-actions";
+  const skip = document.createElement("button");
+  skip.type = "button";
+  skip.className = "wb-btn";
+  skip.textContent = "跳过";
+  skip.title = "忽略这个待办，历史中记为已跳过";
+  skip.addEventListener("click", () => handlers.onSkip?.(decision));
   const resolve = document.createElement("button");
   resolve.type = "button";
   resolve.className = "wb-btn primary";
@@ -217,7 +223,7 @@ function renderResolveAction(decision, item, handlers) {
       freeText: free?.value || "",
     });
   });
-  actions.append(resolve);
+  actions.append(skip, resolve);
   return actions;
 }
 
@@ -275,7 +281,7 @@ function appendHistoryTimeline(body, decision) {
     const time = formatLocalTimestamp(row.at_ms);
     item.textContent = [
       row.revision != null ? `#${row.revision}` : "",
-      row.status || "",
+      STATUS_LABELS[row.status] || row.status || "",
       time,
       row.source || "",
       row.reason || "",
@@ -373,7 +379,12 @@ function renderDecisionItem(decision, handlers) {
   item.className = decision.status === "pending" ? "wb-decision pending" : "wb-decision resolved";
   item.dataset.decisionId = decision.id;
   const approvalStatus = decisionStatusLabel(decision);
-  const variant = decision.status === "pending" ? "pending" : approvalStatus?.variant || "done";
+  const variant =
+    decision.status === "pending"
+      ? "pending"
+      : decision.status === "skipped"
+        ? "skipped"
+        : approvalStatus?.variant || "done";
   const status = approvalStatus?.text || STATUS_LABELS[decision.status] || decision.status;
   if (decision.status !== "pending") {
     const row = document.createElement("div");
