@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T15:22:21Z",
+  "generated_at": "2026-12-27T15:23:56Z",
   "releases": [
+    {
+      "version": "0.3.195",
+      "released": "2026-12-27T15:22:49Z",
+      "notes": "- merge fix: 持久化诊断与 effort 关联补齐 (#159)\n- fix(webxui): 从持久化会话读取提问诊断并补齐 effort 关联 (#159)"
+    },
     {
       "version": "0.3.194",
       "released": "2026-12-27T15:19:54Z",
@@ -22,11 +27,6 @@
       "version": "0.3.191",
       "released": "2026-12-27T14:20:40Z",
       "notes": "- ui: 发布附件图标按钮去边框 (#155)"
-    },
-    {
-      "version": "0.3.190",
-      "released": "2026-12-27T14:18:51Z",
-      "notes": "- merge ui: 勾选项 tooltip 去重与分组间距打磨 (#154)\n- ui: 勾选项 tooltip 去重与分组间距打磨 (#154)"
     }
   ]
 }
