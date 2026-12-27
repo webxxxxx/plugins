@@ -1468,7 +1468,7 @@ pub fn implement(
     let id = require_string(object, "requirement_id")?.to_string();
     // 先确保宿主 flow 与随包定义一致；失败时立即报错，不创建空 agent 会话。
     if let Some(dir) = workbench.flows_dir() {
-        super::flows::sync_directory(host, &dir)
+        super::flows::sync_directory_with_limit(host, &dir, workbench.max_model_steps())
             .map_err(|error| format!("工作台 flow 同步失败，未启动流程：{error}"))?;
     }
     let store = load_store(&project)?;

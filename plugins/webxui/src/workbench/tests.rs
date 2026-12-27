@@ -6178,6 +6178,146 @@ fn dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat() {
 }
 
 #[test]
+fn workbench_max_model_steps_config_controls_dispatch_and_retry() {
+    for (configured, expected) in [("10", Some(10_u64)), ("0", None)] {
+        let paths = paths();
+        let agent = Arc::new(FakeAgent::default());
+        let tracker = FakeTracker::seeded(deck_snapshot(
+            "demo-app",
+            Some("# spec"),
+            &[(1, "A 基础", "todo", &[], None)],
+        ));
+        let mut wb =
+            agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+        let config_dir = temp_dir("wb-config");
+        let config_path = config_dir.join("config.json");
+        fs::write(
+            &config_path,
+            format!(r#"{{"workbench":{{"max_model_steps":{configured}}}}}"#),
+        )
+        .expect("write config");
+        wb.set_config_path(Some(config_path));
+        let host = FakeHost::default();
+        let (_created, _workspace) = create_project(&wb, &host, "complex");
+        let first = call_ok(
+            &wb,
+            &host,
+            "wb_work_item_implement",
+            json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+        );
+        let execution_id = first["execution"]["id"].as_str().expect("execution").to_string();
+        let session_id = first["execution"]["session_id"]
+            .as_str()
+            .expect("session")
+            .to_string();
+        let chat_arguments = agent
+            .calls()
+            .into_iter()
+            .find(|(name, _)| name == "chat")
+            .expect("chat call")
+            .1;
+        match expected {
+            Some(limit) => assert_eq!(chat_arguments["max_model_steps"], json!(limit)),
+            None => assert!(
+                chat_arguments.get("max_model_steps").is_none(),
+                "0 应表示不限: {chat_arguments}"
+            ),
+        }
+        let _ = execution_id;
+
+        let fail_and_requeue = || {
+            agent.set_running(&session_id, false);
+            let mut record = super::agent::load_execution(&paths, &first["execution"]["id"].as_str().expect("id")).expect("execution");
+            record["status"] = json!("failed");
+            record["dispatched"] = json!(true);
+            record["session_running"] = json!(false);
+            super::agent::save_execution(&paths, record["id"].as_str().expect("id"), &record)
+                .expect("save failed execution");
+            tracker.set_snapshot(deck_snapshot(
+                "demo-app",
+                Some("# spec"),
+                &[(1, "A 基础", "todo", &[], None)],
+            ));
+        };
+        fail_and_requeue();
+        let hint = call_ok(
+            &wb,
+            &host,
+            "wb_dev_ticket_start",
+            json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+        );
+        assert_eq!(hint["agent_call_hint"]["capability"], json!("retry_turn"));
+        match expected {
+            Some(limit) => assert_eq!(
+                hint["agent_call_hint"]["arguments"]["max_model_steps"],
+                json!(limit)
+            ),
+            None => assert!(
+                hint["agent_call_hint"]["arguments"].get("max_model_steps").is_none(),
+                "0 时 hint 不应带 max_model_steps: {hint}"
+            ),
+        }
+        fail_and_requeue();
+        call_ok(
+            &wb,
+            &host,
+            "wb_work_item_implement",
+            json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+        );
+        let retry_arguments = agent
+            .calls()
+            .into_iter()
+            .find(|(name, _)| name == "retry_turn")
+            .expect("retry call")
+            .1;
+        match expected {
+            Some(limit) => assert_eq!(retry_arguments["max_model_steps"], json!(limit)),
+            None => assert!(
+                retry_arguments.get("max_model_steps").is_none(),
+                "0 时 retry 不应带 max_model_steps: {retry_arguments}"
+            ),
+        }
+        assert_eq!(
+            agent.calls().iter().filter(|(name, _)| name == "chat").count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn flow_sync_applies_and_removes_configured_model_step_limit() {
+    let mut flow: Value = serde_json::from_str(include_str!(
+        "../../package/workbench-flows/workbench.pipeline.json"
+    ))
+    .expect("pipeline fixture json");
+    super::flows::apply_model_step_limit(&mut flow, Some(10));
+    let chat_nodes: Vec<Value> = flow["graph"]["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .filter(|node| {
+            node["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("agent.chat@"))
+        })
+        .cloned()
+        .collect();
+    assert!(!chat_nodes.is_empty());
+    for node in &chat_nodes {
+        assert_eq!(node["in"]["max_model_steps"], json!(10), "{node}");
+    }
+    super::flows::apply_model_step_limit(&mut flow, None);
+    for node in flow["graph"]["nodes"].as_array().expect("nodes") {
+        if node["uses"]
+            .as_str()
+            .is_some_and(|uses| uses.starts_with("agent.chat@"))
+        {
+            assert!(node["in"].get("max_model_steps").is_none(), "{node}");
+        }
+    }
+}
+
+#[test]
 fn flow_run_stop_cancels_dev_run_task() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());

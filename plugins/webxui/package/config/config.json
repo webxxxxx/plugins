@@ -4,5 +4,8 @@
     "max_rounds": 8,
     "max_duration_ms": 90000,
     "round_interval_ms": 1200
+  },
+  "workbench": {
+    "max_model_steps": 64
   }
 }

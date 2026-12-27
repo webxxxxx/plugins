@@ -412,3 +412,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 验证：agent `cargo test` **184 passed**；webxui `cargo test` **224 passed**。真实宿主 agent 0.41.141/webxui 0.3.171：后台临时会话 chat 后 `user_prompts=1,messages_total=2`，`retry_turn {session_id,max_model_steps:8}` 后 `user_prompts` 仍为 1、`messages_total=3`，active 会话不变；临时会话已删除。用户 pending failure Decision 保留原状。
 - 事实补充：用户会话 `session-1798320430142436702` 的 transcript 统计 turn-1 `usage=1`、turn-2 `usage=64`（64 次模型调用/assistant=64/tool=77），但用户消息只有两条；64 是单回合模型请求次数，不是用户消息或项目累计，每回合从 0 计数。`max_model_steps` 后续在 #134 改为 WebXUI 可配置（默认 64，0 不限）。
 - 限制：真实模型下 WebXUI 待办 retry 的完整链路由 webxui 单测覆盖，未替用户解决其 pending Decision；既有 UI DOM md 测试与 size-lint 基线失败见 ADR-0034。
+
+## 37. 工作台 max_model_steps 配置化（ADR-0036，票 #134）
+
+- 实施（2026-12-27，webxui 0.3.172；agent 0.41.141 不变）：新增配置 `workbench.max_model_steps`（0..=100000，默认 64，0=不限），活动配置模板与 schema、`--check-config`、README 同步；新增 `workbench_config.rs` 与活动配置路径回退（宿主插件服务未注入 `SVCD_CONFIG`，从插件安装目录 `config` 解析，同时修复运行中 refine 配置读取回落默认的问题）。
+- 作用面：开发票据 chat/retry_turn 参数与 `agent_call_hint`、交互响应 chat、主启动与 `requirements::implement` 同步 pipeline 阶段 `agent.chat` 节点（Some 写入 / None 删除 `in.max_model_steps`；改配置后下次实施或重启生效）。每回合仍由 agent-core 从 0 计数，不跨用户消息/票据/项目累计。
+- 验证：webxui `cargo test` 231 passed；`--check-config` 对 10/0/非法输入分别输出对应 summary/报错；真实宿主 0.3.172：默认配置下 `get_refine_config` 返回活动值 20/300000、四个阶段 chat 节点 64；配置 10→节点全 10；配置 0→节点省略 `max_model_steps`；恢复配置→节点回 64；活动配置已还原，临时文件已删除。
+- 事实：用户会话 transcript turn-1 usage=1、turn-2 usage=64（user_prompts=2）；64 是单回合模型调用数，不是项目累计。
+- 限制：配置改动对已注册 flow 的阶段 chat 需下次实施/重启同步；dev/重试/交互响应即时读取；未改 agent core 计数/错误文案。
