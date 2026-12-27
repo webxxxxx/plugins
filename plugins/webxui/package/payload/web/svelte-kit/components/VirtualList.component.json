@@ -1,0 +1,77 @@
+{
+  "format": "webxui.component/1",
+  "name": "VirtualList",
+  "title": "VirtualList",
+  "description": "虚拟列表：固定行高窗口化渲染 children 模板，适合树/长列表",
+  "entry": "VirtualList.svelte",
+  "props": {
+    "items": {
+      "type": "json",
+      "description": "数据项数组；用于计数与静态占位"
+    },
+    "itemHeight": {
+      "type": "number",
+      "default": 40,
+      "description": "固定行高（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "default": 320,
+      "description": "视口高度（DIP）"
+    },
+    "overscan": {
+      "type": "number",
+      "default": 4,
+      "description": "视口外多渲染的行数"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {
+    "children": {
+      "description": "子内容列表（Svelte snippet）"
+    }
+  },
+  "events": {}
+}

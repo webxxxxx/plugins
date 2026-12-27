@@ -1,0 +1,77 @@
+{
+  "format": "webxui.component/1",
+  "name": "Embed",
+  "title": "Embed",
+  "description": "嵌入网页（iframe）：在页面或弹窗内容里加载另一个页面",
+  "entry": "Embed.svelte",
+  "props": {
+    "src": {
+      "type": "string",
+      "required": true,
+      "description": "要加载的页面 URL"
+    },
+    "query": {
+      "type": "json",
+      "description": "加载参数（对象或查询串，可绑定数据）：自动转为 query string 合并进 src"
+    },
+    "title": {
+      "type": "string",
+      "default": "嵌入内容",
+      "description": "iframe 的可访问名称"
+    },
+    "height": {
+      "type": "number",
+      "default": 360,
+      "description": "嵌入区域高度（DIP）"
+    },
+    "allow": {
+      "type": "string",
+      "description": "iframe allow 属性"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {},
+  "events": {}
+}

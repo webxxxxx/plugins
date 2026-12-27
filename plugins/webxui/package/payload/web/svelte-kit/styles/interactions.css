@@ -1,0 +1,115 @@
+/*
+ * 组件交互反馈：统一悬停、按下反馈与过渡。
+ *
+ * 选择器只命中 wx-* 组件内部（或组件根自身的交互元素），不影响编辑器外壳。
+ * 颜色用主题令牌，主题切换自动跟随；开启减少动态效果时只保留颜色反馈。
+ */
+:is([class^="wx-"], [class*=" wx-"]) :is(
+    button,
+    a,
+    input,
+    select,
+    textarea,
+    [role="button"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="option"],
+    [role="treeitem"],
+    summary
+  ),
+:is(button, a, input, select, textarea, [role="button"], [role="tab"])[class^="wx-"],
+:is(button, a, input, select, textarea, [role="button"], [role="tab"])[class*=" wx-"] {
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform, scale, filter;
+  transition-duration: var(--wx-motion-fast);
+  transition-timing-function: var(--wx-motion-ease);
+}
+
+/* 文本输入类控件悬停时提亮边框；错误态保持红色边框。 */
+:is([class^="wx-"], [class*=" wx-"]) :is(input, select, textarea):not(:disabled):not([aria-invalid="true"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):hover,
+:is(input, select, textarea)[class^="wx-"]:not(:disabled):not([aria-invalid="true"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):hover,
+:is(input, select, textarea)[class*=" wx-"]:not(:disabled):not([aria-invalid="true"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):hover {
+  border-color: color-mix(in srgb, var(--wx-color-primary) 45%, var(--wx-color-border)) !important;
+}
+
+/* 可点击控件：悬停略微压暗，按下轻微缩回并加深。 */
+:is([class^="wx-"], [class*=" wx-"]) :is(button, a, [role="button"], [role="tab"], [role="menuitem"], [role="option"]):not(:disabled):not([aria-disabled="true"]):hover,
+:is(button, a, [role="button"], [role="tab"])[class^="wx-"]:not(:disabled):not([aria-disabled="true"]):hover,
+:is(button, a, [role="button"], [role="tab"])[class*=" wx-"]:not(:disabled):not([aria-disabled="true"]):hover {
+  filter: brightness(0.97);
+}
+
+:is([class^="wx-"], [class*=" wx-"]) :is([role="treeitem"]):not([aria-disabled="true"]):hover {
+  filter: brightness(0.98);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is([class^="wx-"], [class*=" wx-"]) :is(button, a, [role="button"], [role="tab"], [role="menuitem"], [role="option"]):not(:disabled):not([aria-disabled="true"]):active,
+  :is(button, a, [role="button"], [role="tab"])[class^="wx-"]:not(:disabled):not([aria-disabled="true"]):active,
+  :is(button, a, [role="button"], [role="tab"])[class*=" wx-"]:not(:disabled):not([aria-disabled="true"]):active {
+    filter: brightness(0.92);
+    scale: 0.97;
+  }
+}
+
+/* 开关、勾选、单选的可见部分补上悬停与过渡。 */
+.wx-checkbox-input,
+.wx-radio-input {
+  transition: filter var(--wx-motion-fast) var(--wx-motion-ease), transform var(--wx-motion-fast) var(--wx-motion-ease);
+}
+
+.wx-checkbox:hover:not(.is-disabled) .wx-checkbox-input,
+.wx-radio:hover:not(.is-disabled) .wx-radio-input {
+  filter: brightness(0.9);
+  transform: scale(1.08);
+}
+
+.wx-switch:hover:not(.is-disabled) .wx-switch-track {
+  filter: brightness(0.93);
+}
+
+/* 上传区悬停时描边高亮。 */
+.wx-upload-zone:not(.is-disabled):hover {
+  border-color: var(--wx-color-primary) !important;
+  background: color-mix(in srgb, var(--wx-color-primary) 5%, var(--wx-color-surface)) !important;
+}
+
+/* 可点击容器和行：悬停/按下的位移与底色反馈。 */
+.wx-card.is-clickable {
+  cursor: pointer;
+  transition: border-color var(--wx-motion-fast) var(--wx-motion-ease),
+    box-shadow var(--wx-motion-fast) var(--wx-motion-ease),
+    transform var(--wx-motion-fast) var(--wx-motion-ease);
+}
+
+.wx-card.is-clickable:hover {
+  border-color: color-mix(in srgb, var(--wx-color-primary) 40%, var(--wx-color-border));
+  box-shadow: var(--wx-shadow-popover);
+  transform: translateY(-1px);
+}
+
+.wx-card.is-clickable:active {
+  transform: translateY(0);
+}
+
+.wx-list[data-clickable="true"] > * {
+  cursor: pointer;
+  transition: filter var(--wx-motion-fast) var(--wx-motion-ease);
+}
+
+.wx-list[data-clickable="true"] > *:hover {
+  filter: brightness(0.97);
+}
+
+.wx-table-row,
+.wx-crud-table tbody tr {
+  transition: background-color var(--wx-motion-fast) var(--wx-motion-ease),
+    filter var(--wx-motion-fast) var(--wx-motion-ease);
+}
+
+.wx-table-row:hover {
+  background-color: var(--wx-color-surface-2) !important;
+}
+
+.wx-crud-table tbody tr:not(.is-selected):hover {
+  background-color: color-mix(in srgb, var(--wx-color-primary) 6%, transparent) !important;
+}

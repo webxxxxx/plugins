@@ -2035,6 +2035,7 @@ impl Webui {
                 .unwrap_or("local");
             if packaging == "standard" && target_kind == "local" {
                 crate::standard_project::ensure_scaffold(&root, &assembly.app)?;
+                crate::standard_project::install_builtin_components(&root, &self.paths)?;
                 if let Some(object) = publish_args.as_object_mut() {
                     object.insert("projectDir".to_string(), json!(root.to_string_lossy()));
                     object.insert("platform".to_string(), json!(platform));
