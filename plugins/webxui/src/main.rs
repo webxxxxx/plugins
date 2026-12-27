@@ -203,6 +203,8 @@ const CAPABILITIES: &[&str] = &[
     "wb_prototype_page_save",
     "wb_prototype_page_delete",
     "wb_prototype_page_confirm",
+    "wb_prototype_source_status",
+    "wb_prototype_source_confirm",
     "wb_dev_next_ticket",
     "wb_dev_run",
     "wb_dev_ticket_start",
@@ -625,7 +627,11 @@ impl Plugin for Webui {
                 }
             }
             name if workbench::CAPABILITIES.contains(&name) => {
-                let host = PeerFlowHost { peer: &self.peer };
+                let host = PeerFlowHost {
+                    peer: &self.peer,
+                    preview_base: self.preview.as_ref().map(|preview| preview.base.clone()),
+                    temp_dir: self.temp_dir.clone(),
+                };
                 match workbench::call(&self.workbench, &host, name, arguments) {
                     Ok(output) => ToolOutcome::text(output.to_string()),
                     Err(error) => ToolOutcome::error(error),
@@ -3521,6 +3527,8 @@ fn export_dirs(context: &Context, paths: &Paths) -> (PathBuf, PathBuf) {
 /// 工作台 flow 注册/清理走插件桥的 `svcd.*` 管理工具（S1 已给 webxui 权限）。
 struct PeerFlowHost<'a> {
     peer: &'a Peer,
+    preview_base: Option<String>,
+    temp_dir: Option<std::path::PathBuf>,
 }
 
 impl workbench::FlowHost for PeerFlowHost<'_> {
@@ -3618,6 +3626,57 @@ impl workbench::FlowHost for PeerFlowHost<'_> {
             .call("svcd", "flow_runs_start", arguments)
             .map_err(|error| format!("启动 flow run 失败：{error}"))?;
         peer_json(raw)
+    }
+
+    fn preview_base(&self) -> Option<String> {
+        self.preview_base.clone()
+    }
+
+    fn capture_url_screenshot(
+        &self,
+        url: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<Vec<u8>>, String> {
+        if let Some(temp) = self.temp_dir.as_deref() {
+            if temp.join("svcd-desktop-capture.json").is_file() {
+                match try_desktop_preview_image(temp, url, u64::from(width), u64::from(height)) {
+                    Ok(Some(bytes)) if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => {
+                        return Ok(Some(bytes));
+                    }
+                    Ok(_) => {}
+                    Err(_) => {}
+                }
+            }
+        }
+        let shot = self
+            .peer
+            .call_with_timeout(
+                "obscura",
+                "screenshot",
+                json!({
+                    "url": url,
+                    "mode": "viewport",
+                    "width": width,
+                    "height": height
+                }),
+                Duration::from_secs(60),
+            )
+            .map_err(|error| format!("Obscura 不可用：{error}"))?;
+        let parsed = peer_json(shot).map_err(|error| format!("Obscura 截图失败：{error}"))?;
+        let file = parsed
+            .get("file")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                parsed
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .and_then(|files| files.first())
+                    .and_then(Value::as_str)
+            })
+            .ok_or_else(|| "Obscura 没有返回截图文件".to_string())?;
+        let bytes = std::fs::read(file).map_err(|error| format!("读取截图失败：{error}"))?;
+        Ok(Some(bytes))
     }
 }
 
@@ -3753,6 +3812,8 @@ fn main() -> Exit {
         std::thread::spawn(move || {
             let host = PeerFlowHost {
                 peer: &sync_peer,
+                preview_base: None,
+                temp_dir: None,
             };
             let mut last = String::new();
             for _ in 0..20 {
@@ -3790,6 +3851,8 @@ fn main() -> Exit {
     std::thread::spawn(move || {
         let host = PeerFlowHost {
             peer: &recover_dev_peer,
+            preview_base: None,
+            temp_dir: None,
         };
         let mut last = String::new();
         for _ in 0..20 {
