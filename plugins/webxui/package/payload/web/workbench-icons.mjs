@@ -13,6 +13,8 @@ const PATHS = {
   paperclip:
     '<path d="M10.5 5 5.8 9.7a2 2 0 0 0 2.8 2.8L13.5 7.6a3.5 3.5 0 0 0-5-5L3.6 7.5a5 5 0 0 0 7.1 7.1l4.1-4.1"/>',
   info: '<circle cx="8" cy="8" r="6"/><path d="M8 7v4M8 5h.01"/>',
+  download: '<path d="M8 2v8M5 7l3 3 3-3M3 12.5h10"/>',
+  folder: '<path d="M2 4.5h4l1.2 1.5H14v7H2z"/>',
   map: '<path d="M2.5 4.5 6 3l4 1.7L13.5 3v9L10 13.7 6 12 2.5 13.5zM6 3v9M10 4.7v9"/>',
 };
 
