@@ -83,14 +83,13 @@ fn read_current(project: &Project) -> Result<Value, String> {
     serde_json::from_slice(&bytes).map_err(|error| format!("{} 不是有效 JSON：{error}", path.display()))
 }
 
-fn project_target(paths: &Paths, arguments: &Value, where_: &str) -> Result<Project, String> {
+fn project_target_any(paths: &Paths, arguments: &Value, where_: &str) -> Result<Project, String> {
     let project_id = arguments
         .get("project_id")
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| format!("{where_} 需要 project_id"))?;
     let mut project = project(paths, project_id)?;
-    require_complex(&project)?;
     if let Some(workspace) = arguments
         .get("workspace")
         .and_then(Value::as_str)
@@ -101,8 +100,17 @@ fn project_target(paths: &Paths, arguments: &Value, where_: &str) -> Result<Proj
         if !path.is_absolute() {
             return Err(format!("{where_} 的 workspace 必须是绝对路径"));
         }
+        if project.kind != "complex" {
+            return Err(format!("{where_}：simple 项目不支持覆盖 workspace"));
+        }
         project.workspace = path;
     }
+    Ok(project)
+}
+
+fn project_target(paths: &Paths, arguments: &Value, where_: &str) -> Result<Project, String> {
+    let project = project_target_any(paths, arguments, where_)?;
+    require_complex(&project)?;
     Ok(project)
 }
 
@@ -110,8 +118,10 @@ pub fn bind(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let project = project_target(paths, &Value::Object(object.clone()), "wb_bind_workspace")?;
-    ensure_roots(&project)?;
+    let project = project_target_any(paths, &Value::Object(object.clone()), "wb_bind_workspace")?;
+    if project.kind == "complex" {
+        ensure_roots(&project)?;
+    }
     let current = read_current(&project).unwrap_or_else(|_| {
         json!({
             "format": crate::files::FILE_FORMAT,
