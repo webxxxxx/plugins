@@ -20,7 +20,19 @@ ADR-0073 已把 catalog 的 `slotAccepts` 自动写进组件指南，并修正�
 3. `refineRepair`（express 与 ops）追加槽位允许清单与 Button/Approve inline 限制提示，保证重试时模型直接看到正确约束。
 4. 新增组件指南/提示测试断言 express/ops/refineRepair 均包含该硬提示；重建 edit-core/editor 并同步，发布 webxui 新版本。
 
+## Implementation
+
+- `src/edit-core/prompts/express.ts` 第 6 条、`ops.ts` 第 13 条追加「受限槽位还必须遵守 slots 行括号里的「只接受 …」清单...」硬提示。
+- `src/edit-core/prompts/request.ts` 的 express/ops `refineRepair` 追加 Button/Approve child inline 限制与槽位清单提示。
+- `tests/editor-component-guide.test.ts` 新增硬提示与重试提示断言。
+
 ## 取舍
 
 - 不改 `slotAccepts` 数据本身；只增加高信号提示，减少长上下文中的遗漏。
 - 仍保留校验器作为最后防线；即使模型偶发违规，也有明确错误与重试提示。
+
+## Verification
+
+- `pnpm vitest run tests/editor-component-guide.test.ts tests/editor-express.test.ts tests/editor-refine-chat.test.ts`：**29 passed**。
+- 已重建 edit-core/editor 并同步；发布 webxui v0.3.210 并部署。
+
