@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T14:19:03Z",
+  "generated_at": "2026-12-27T14:20:47Z",
   "releases": [
+    {
+      "version": "0.3.190",
+      "released": "2026-12-27T14:18:51Z",
+      "notes": "- merge ui: 勾选项 tooltip 去重与分组间距打磨 (#154)\n- ui: 勾选项 tooltip 去重与分组间距打磨 (#154)"
+    },
     {
       "version": "0.3.189",
       "released": "2026-12-27T14:16:33Z",
@@ -22,11 +27,6 @@
       "version": "0.3.186",
       "released": "2026-12-27T14:07:41Z",
       "notes": "- fix: 补齐 workbench-view selectedQuestionOptions 导入 (#150)"
-    },
-    {
-      "version": "0.3.185",
-      "released": "2026-12-27T14:05:23Z",
-      "notes": "- merge feat: 待发布记录、完成核对 flow 与 skip_review (#149)\n- feat: 待发布记录、完成核对 flow 与 skip_review (#149)"
     }
   ]
 }
