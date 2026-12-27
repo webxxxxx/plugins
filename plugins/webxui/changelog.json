@@ -1,8 +1,18 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T18:37:36Z",
+  "generated_at": "2026-12-27T18:45:05Z",
   "releases": [
+    {
+      "version": "0.3.207",
+      "released": "2026-12-27T18:43:43Z",
+      "notes": "- merge fix: refine 沿用最近带图消息\n- fix(webxui): refine 沿用最近一条带图消息"
+    },
+    {
+      "version": "0.3.206",
+      "released": "2026-12-27T18:42:31Z",
+      "notes": "- fix(webxui): refine 后续指令保留图片上下文与视觉复刻提示"
+    },
     {
       "version": "0.3.205",
       "released": "2026-12-27T18:34:34Z",
@@ -17,16 +27,6 @@
       "version": "0.3.203",
       "released": "2026-12-27T18:00:49Z",
       "notes": "- merge feat: UiStore 与项目组件/workspace 页面工具\n- feat(webxui): 内置 UiStore、项目组件资产与 workspace 页面校验"
-    },
-    {
-      "version": "0.3.202",
-      "released": "2026-12-27T17:56:53Z",
-      "notes": "- feat(webxui): 标准前端 webxui 根、state 后端、workspace 编译与工具目标\n- docs: 落账 WebXUI 标准前端与提示词/skill 调整"
-    },
-    {
-      "version": "0.3.201",
-      "released": "2026-12-27T16:20:03Z",
-      "notes": "- fix(webxui): 标准工程前端源码迁到 front，src 只放后端 (#165)"
     }
   ]
 }
