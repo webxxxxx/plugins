@@ -1,6 +1,6 @@
 # ADR-0034：agent 后台回合开始推送 state running 通知
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票 [#132](https://github.com/webxxxxx/plugins/issues/132)，已合并并部署验证）
 - 关联：ADR-0007/0012（agent UI 与会话状态）、ADR-0031（回合中断）、`plugins/agent/README.md`
 
 ## 背景
@@ -40,9 +40,17 @@
 - 后台 `running:false` 不在 `state` 处理里直接改未读状态，避免与既有 `turn_done` 刷新顺序竞争导致丢绿点；这是有意保留的不对称。
 - 不改变 `sessions_list` 的后端计算，也不改 WebXUI 重试逻辑；根因在 agent UI 状态推送与接收。
 
-## 验证
+## Implementation
 
-- UI DOM 回归：当前会话 `session-1` 与后台 `session-2` 初始均 idle；向 handler 发送 `notifications/message` `{type:"state", session_id:"session-2", running:true, turn_started_at_ms:...}` 后，`session-2` 行出现 `.agent-session-waiting .agent-session-spinner`，meta 包含 `运行中…`；当前会话 `view.running` 不被后台事件改变。修复前该测试必须红，修复后绿。
-- 现有 UI DOM 套件与 agent `cargo test` 全通过；`node tools/size-lint.mjs` 通过（注意 `agent.js` 为存量超限文件只减不增；改动应保持行数不增，必要时抽小函数或删等价代码）。
-- 真实宿主部署 agent 新版本后，确认后台启动的回合开始可被 agent UI 观察到运行指示（或通过 UI DOM 桩 + 日志/会话状态验证；若无法稳定 headless 连接真实 UI，在票面记录限制）。
-- 合并前回写本 ADR 的状态、实施与验证结果；`plugins/agent/README.md` 同步事实。
+- 实施分支 `fix/132`（#132），agent 版本 0.41.140。
+- `plugins/agent/src/plugin/pump.rs`：新增 `turn_started_state_message(session_id, turn_started_at_ms)`；`pump_run` 在读取 `turn_started_at_ms` 后、进入事件循环前 emit `notifications/message` `{type:"state", session_id, running:true, turn_started_at_ms}`；宿主事件 `agent.session.state_changed` 与结束顺序不变。
+- `plugins/agent/package/payload/web/agent.js` `handleMessage case 'state'`：后台会话 `running:true` 更新 `sessionRunningStates`、清理 unread 并持久化、更新 `view.sessions` 行 `running=true`、`renderSessions()`；后台 `running:false` 仍忽略。当前会话更新 `view.running`、会话行 running、优先使用 `turn_started_at_ms` 设 `turnStartedAt`，`updateChrome()`。
+- 测试：`plugins/agent/src/plugin/tests.rs::turn_started_state_message_reports_session_running_and_start_time`；`plugins/agent/tests/ui-dom.test.mjs` 新增 `ui-dom background session running indicator test`（放在 suite 前部，避免被既有 md 基线失败遮住），初始 idle 的后台 `session-2` 收到 state running:true 后断言行 spinner + `运行中…`，当前 `session-1` 仍 idle。
+
+## Verification
+
+- 修复前回归红：隔离运行新增 UI DOM 测试（取 `ui-dom.test.mjs` 头部 harness + 新测试块）输出 `backgroundrunning expected true, got: <body data-backgroundrunning="false" data-backgroundmeta="false" data-currentidle="true">`；修复后同一测试输出 `ui-dom background session running indicator test passed`。
+- `agent`：`cargo test` **183 passed**；`turn_started_state_message...` 单测通过。
+- 完整 UI DOM suite：新测试输出 `ui-dom background session running indicator test passed`；随后在既有 `md expected true`（文件预览 markdown 测试，`data-md="false"`）失败，已在未修改 `main` 复现同样失败（基线既有问题，与本票无关）。`node tools/size-lint.mjs` 在 main 即有 9 项既有违规，本次未新增违规项（`agent.js` 存量超限行数 9883→9906，需在后续存量治理中处理）。
+- 真实宿主：部署 agent 0.41.140 后 `agent.sessions_list`/`state` 返回的后台会话 running 状态正确；当前环境无法稳定用 headless 连接真实 agent UI（插件 UI 需认证），后台会话 state running:true 的实时 UI 渲染由 UI DOM 桩测试覆盖，真实 UI 观察列为限制。
+- 合并前已回写最终验证结果与本 ADR 状态。

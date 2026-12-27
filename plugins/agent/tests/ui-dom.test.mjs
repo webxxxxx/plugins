@@ -852,6 +852,75 @@ await runCheck(
 );
 console.log('ui-dom waiting/subagent test passed');
 
+
+const stateBackgroundSession = {
+  ...stateBase,
+  running: false,
+  sessions: [
+    {
+      id: 'session-1',
+      title: '当前会话',
+      archived: false,
+      pinned: false,
+      active: true,
+      running: false,
+      running_subagents: 0,
+      subagent_count: 0,
+      last_user_at: Date.now(),
+      project: 'proj-a',
+    },
+    {
+      id: 'session-2',
+      title: '后台会话',
+      archived: false,
+      pinned: false,
+      active: false,
+      running: false,
+      running_subagents: 0,
+      subagent_count: 0,
+      last_user_at: Date.now(),
+      project: 'proj-a',
+    },
+  ],
+};
+await runCheck(
+  browser,
+  makeStub({ state: stateBackgroundSession }),
+  `setTimeout(async () => {
+    const handler = globalThis.__agentHandlers?.[0];
+    handler?.onMessage?.('notifications/message', {
+      type: 'state',
+      session_id: 'session-2',
+      running: true,
+      turn_started_at_ms: 1700000000000,
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    const rows = [...document.querySelectorAll('.agent-session-row')];
+    const background = rows.find(
+      (row) => row.querySelector('.agent-session-title')?.textContent === '后台会话',
+    );
+    const current = rows.find(
+      (row) => row.querySelector('.agent-session-title')?.textContent === '当前会话',
+    );
+    const body = document.body;
+    body.dataset.backgroundrunning = String(
+      Boolean(background?.querySelector('.agent-session-waiting .agent-session-spinner')),
+    );
+    body.dataset.backgroundmeta = String(
+      (background?.querySelector('.agent-session-meta')?.textContent ?? '').includes('运行中…'),
+    );
+    body.dataset.currentidle = String(
+      !current?.querySelector('.agent-session-waiting') &&
+        !(current?.querySelector('.agent-session-meta')?.textContent ?? '').includes('运行中…'),
+    );
+  }, 350);`,
+  {
+    backgroundrunning: 'true',
+    backgroundmeta: 'true',
+    currentidle: 'true',
+  },
+);
+console.log('ui-dom background session running indicator test passed');
 await runCheck(
   browser,
   makeStub({ state: stateBase, subagentChildren: { ok: true, children: [], pending: [] } }),
@@ -7141,3 +7210,4 @@ await runCheck(
   { globalscrollbar: 'true' },
 );
 console.log('ui-dom global scrollbar style test passed');
+
