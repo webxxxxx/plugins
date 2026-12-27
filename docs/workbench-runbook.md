@@ -457,3 +457,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 实施（2026-12-27，deck 0.2.43 + webxui 0.3.177）：deck `Comment` 增加可选 `at_ms`（JSON `atMs`）；本地 markdown 新评论在标题下写 `<!-- deck:at_ms=<ms> -->`，解析时剥离并回填；旧评论 None；`append_comment` 增时间参数，issue_patch/close/comment_add 等自动带当前时间；hosted 评论从 API created_at 解析。`issue_get` comments 项带 atMs；WebXUI `PeerTrackerHost::issue_get` 传 `comments: 200`；`wb_work_item_get` 新增 `comment_items`（author/body/atMs）+ `comment_count`，保留 comments 数量；票据详情所有票据新增评论区（作者/本地时间/纯文本正文，旧评论显示“时间未知”，空态“暂无评论”，verified/workbench verification 完成评论高亮+“完成”徽标，区域内部滚动）。
 - 验证：deck `cargo test` 82 passed；`workbench-ui-test.mjs` 20 passed；webxui 全量 `cargo test` 237 passed；真实宿主（deck 0.2.43 + webxui 0.3.177）临时项目写 workbench failure 评论并读回 `comment_items/atMs` 与兼容的 comments 数量，临时资源已清理；页面刷新目视（无自动化浏览器截图测试）。
 - 限制：旧评论不回填时间；远端无 created_at 时时间未知；评论不渲染 Markdown；不改票据列表行。
+
+## 43. 工具调用效率提示层（ADR-0042，票 #140）
+
+- 实施（2026-12-27，agent 0.41.143 + webxui 0.3.178）：agent 默认系统提示新增工具调用效率规则（同轮独立只读/查询放同一条回复的多个 tool_calls；有 batch 时可用；确定性多步用一条 exec/本地脚本；复用已有结果；只回判断所需摘要）。WebXUI dev-ticket.md step 2 增加对应工作台提示；复合能力 wb_dev_ticket_finish 已在 #137 落地。
+- 验证：agent `cargo test` 185 passed；webxui 全量 `cargo test` 237 passed；部署 agent 0.41.143 + webxui 0.3.178 后确认安装目录 dev-ticket.md 含批量/脚本提示、agent 二进制含“工具调用效率”文本。
+- 限制：提示是软引导；batch 工具另票实现（#141）；不改工具权限/审批/并发语义。

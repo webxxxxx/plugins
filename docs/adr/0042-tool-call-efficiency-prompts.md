@@ -32,8 +32,15 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `feat/140`（#140）；agent 0.41.143 + WebXUI 0.3.178。
+- `plugins/agent/src/plugin/prompt.rs` 默认系统提示新增“工具调用效率”规则：多个互不依赖只读/查询放同一条回复的多个 tool_calls（提供 batch 时可用）、确定性多步用一条 exec/本地脚本、复用已有结果、只带回判断所需摘要。
+- `plugins/webxui/package/prompts/dev-ticket.md` step 2 增加工作台批量/脚本/复用提示；不改变 matt 流程与 finish。
+- 测试：agent prompt 单测断言新规则；WebXUI prompt 渲染测试断言 dev-ticket 含批量/脚本/finish 提示。
+- 复合能力 wb_dev_ticket_finish 已由 #137 / ADR-0039 交付，本票不重复实现。
 
 ## Verification
 
-待实施后回写。
+- agent 全量 `cargo test`：**185 passed**（含 prompt 单测新断言）。
+- WebXUI 全量 `cargo test`：**237 passed**（含 prompt 单测新断言）。
+- 真实宿主（2026-12-27，agent 0.41.143 + webxui 0.3.178）：安装目录 `webxui/0.3.178/prompts/dev-ticket.md` 含批量/脚本提示（grep 命中 1）；`agent/0.41.143/payload/bin/agent.exe` 含“工具调用效率”提示文本（grep -a 命中 1）；真实模型是否据此批量调用由后续会话观察，不在本次自动化验证范围。
+- 限制：提示层为软引导，不改变工具/权限/并发语义；batch 工具另票（#141）。
