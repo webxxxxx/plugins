@@ -336,7 +336,7 @@ impl Session {
     }
 
     /// 重试上一回合失败/中断的模型步骤：不追加新的 user 消息，直接沿用当前历史继续调用模型。
-    pub async fn retry_last_step(&self) -> Result<Run, CoreError> {
+    pub async fn retry_last_step(&self, max_model_steps: Option<usize>) -> Result<Run, CoreError> {
         self.run_with_context(
             String::new(),
             Vec::new(),
@@ -344,7 +344,7 @@ impl Session {
             Vec::new(),
             None,
             false,
-            None,
+            max_model_steps,
         )
         .await
     }

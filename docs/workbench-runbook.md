@@ -403,3 +403,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 前端：`workbench-model.mjs` 新增 `flowRunStatusLabel`/`flowRunActions`/`flowStepStateLabel`/`flowRunPauseHint`/`flowRunStepText`；需求详情顶部渲染步骤条、run 状态、当前步骤/节点、提示与按钮（running:暂停+取消；queued:取消；paused(manual):继续+取消；paused(journal_limit):压缩并继续+取消；paused(gate/wait_input/wait/interrupted):仅取消+提示；terminal 无按钮），取消用 confirmAction；步骤/按钮带 title/aria-label/aria-current；开发步骤显示 ticket done/total；操作后 `loadSelected()` 刷新。
 - 验证：host 串行单元测试 2188 passed；webxui `cargo test` 223 passed；`workbench-ui-test.mjs` 17 passed。真实宿主（host 0.2.18 / agent 0.41.139 / webxui 0.3.170）临时需求 run：WebXUI 收到 `service.flow_run_progress` 并发 `flow.run.progress`（running/paused wait/cancelled），需求 `flow_run.steps` 正确显示 requirement waiting 其余 pending、取消后 requirement cancelled；`wb_requirement_run_action` 在 paused(wait) 拒绝 pause/continue、cancel 成功并写 run.error `用户在工作台取消`；临时需求已删除，当前无活跃 run/任务。
 - 未覆盖：浏览器 headless DOM 冒烟未跑（步骤与按钮逻辑由模型单测 + 真实宿主 API 验证）；真实工作流在 agent 等待窗口是 paused(wait)，pause/continue 只由单测覆盖；paused(interrupted) 的 recover/retry UI 未做。
+
+## 36. 开发票据重试复用 retry_turn（ADR-0035，票 #133）
+
+- 实施（2026-12-27，agent 0.41.141、webxui 0.3.171；部署顺序先 agent 后 webxui）：
+  - agent `retry_turn` 支持可选 `session_id`（active 或后台会话）与 `max_model_steps`；移除仅 active 限制；`retry_last_step` 透传 max steps；UI `/retry` 无参数仍重试 active、max 缺省；`manifest.json` schema/desc 同步。
+  - WebXUI `dev.rs` 新增 `execution_has_prior_dispatch`（`dispatched==true` 或 `started_at_ms` 存在）与 `call_agent_turn`：首次开发票据派发走 `agent.chat {session_id,prompt,max_model_steps:64}`；已有派发历史的重试（`dispatch_ticket` / `work_item_implement`）走 `agent.retry_turn {session_id,max_model_steps:64}`，不重复追加 `/implement` 用户消息；`ticket_start.agent_call_hint` 同步实际能力与参数。
+- 验证：agent `cargo test` **184 passed**；webxui `cargo test` **224 passed**。真实宿主 agent 0.41.141/webxui 0.3.171：后台临时会话 chat 后 `user_prompts=1,messages_total=2`，`retry_turn {session_id,max_model_steps:8}` 后 `user_prompts` 仍为 1、`messages_total=3`，active 会话不变；临时会话已删除。用户 pending failure Decision 保留原状。
+- 事实补充：用户会话 `session-1798320430142436702` 的 transcript 统计 turn-1 `usage=1`、turn-2 `usage=64`（64 次模型调用/assistant=64/tool=77），但用户消息只有两条；64 是单回合模型请求次数，不是用户消息或项目累计，每回合从 0 计数。`max_model_steps` 后续在 #134 改为 WebXUI 可配置（默认 64，0 不限）。
+- 限制：真实模型下 WebXUI 待办 retry 的完整链路由 webxui 单测覆盖，未替用户解决其 pending Decision；既有 UI DOM md 测试与 size-lint 基线失败见 ADR-0034。

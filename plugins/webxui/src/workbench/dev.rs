@@ -174,24 +174,36 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         &effort,
         requirement_id.as_deref(),
     )?;
+    let retry = execution_has_prior_dispatch(&execution["execution"]);
     if ticket.get("status").and_then(Value::as_str) != Some("doing") {
         tracker::mark_ticket_status_for_effort(workbench, &project, &effort, &ticket_id, "doing")?;
         commit(&project.workspace, &format!("chore: start ticket {ticket_id}"))?;
         ticket["status"] = json!("doing");
     }
+    let session_id = execution["execution"]["session_id"].clone();
     Ok(json!({
         "project_id": project.id,
         "ticket": ticket,
         "execution": execution["execution"],
         "execution_created": execution["created"],
         "prompt": prompt.clone(),
-        "agent_call_hint": {
-            "capability": "chat",
-            "arguments": {
-                "session_id": execution["execution"]["session_id"],
-                "prompt": prompt,
-                "max_model_steps": 64
-            }
+        "agent_call_hint": if retry {
+            json!({
+                "capability": "retry_turn",
+                "arguments": {
+                    "session_id": session_id,
+                    "max_model_steps": 64
+                }
+            })
+        } else {
+            json!({
+                "capability": "chat",
+                "arguments": {
+                    "session_id": session_id,
+                    "prompt": prompt,
+                    "max_model_steps": 64
+                }
+            })
         }
     }))
 }
@@ -581,20 +593,15 @@ pub fn work_item_implement(workbench: &Workbench, arguments: &Value) -> Result<V
         .unwrap_or("")
         .to_string();
     let prompt = started["prompt"].as_str().unwrap_or("").to_string();
-    match workbench.agent.call(
-        "chat",
-        json!({
-            "session_id": session_id,
-            "prompt": prompt,
-            "max_model_steps": 64,
-        }),
-    ) {
+    let mut record = agent::load_execution(paths, &execution_id)?;
+    let retry = execution_has_prior_dispatch(&record);
+    match call_agent_turn(workbench, retry, &session_id, &prompt) {
         Ok(_) => {
-            let mut record = agent::load_execution(paths, &execution_id)?;
             let now = now_ms();
             record["status"] = json!("running");
             record["dispatched"] = json!(true);
             record["session_running"] = json!(true);
+            record["session_pending"] = json!(false);
             record["started_at_ms"] = json!(now);
             record["updated_at_ms"] = json!(now);
             agent::save_execution(paths, &execution_id, &record)?;
@@ -663,6 +670,38 @@ fn execution_active(record: &Value) -> bool {
         || record.get("session_pending").and_then(Value::as_bool) == Some(true)
         || (record.get("dispatched").and_then(Value::as_bool) == Some(true)
             && record.get("status").and_then(Value::as_str) == Some("running"))
+}
+
+fn execution_has_prior_dispatch(record: &Value) -> bool {
+    record.get("dispatched").and_then(Value::as_bool) == Some(true)
+        || record.get("started_at_ms").and_then(Value::as_u64).is_some()
+}
+
+/// 首次派发写入完整的 `/implement` 提示；已有派发历史的重试续接原会话，不重复追加用户消息。
+fn call_agent_turn(
+    workbench: &Workbench,
+    retry: bool,
+    session_id: &str,
+    prompt: &str,
+) -> Result<Value, String> {
+    if retry {
+        workbench.agent.call(
+            "retry_turn",
+            json!({
+                "session_id": session_id,
+                "max_model_steps": 64,
+            }),
+        )
+    } else {
+        workbench.agent.call(
+            "chat",
+            json!({
+                "session_id": session_id,
+                "prompt": prompt,
+                "max_model_steps": 64,
+            }),
+        )
+    }
 }
 
 /// 处理一个开发会话的审批、提问 Decision 与一次回写，返回宿主最新状态。
@@ -833,6 +872,7 @@ fn dispatch_ticket(
         .to_string();
     let prompt = started["prompt"].as_str().unwrap_or("").to_string();
     let mut record = agent::load_execution(paths, &execution_id)?;
+    let retry = execution_has_prior_dispatch(&record);
     record["status"] = json!("open");
     record["dispatched"] = json!(false);
     record["session_running"] = json!(false);
@@ -842,14 +882,7 @@ fn dispatch_ticket(
         object.remove("completed_at_ms");
     }
     let now = now_ms();
-    match workbench.agent.call(
-        "chat",
-        json!({
-            "session_id": session_id,
-            "prompt": prompt,
-            "max_model_steps": 64,
-        }),
-    ) {
+    match call_agent_turn(workbench, retry, &session_id, &prompt) {
         Ok(_) => {
             record["status"] = json!("running");
             record["dispatched"] = json!(true);

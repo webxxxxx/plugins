@@ -287,6 +287,75 @@ fn background_session_chat_is_addressable_without_stealing_active() {
 }
 
 #[test]
+fn background_session_retry_turn_reuses_history_without_new_user_message() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        write_response(stream, "200 OK", &text_sse("reply"));
+    });
+    let (mut plugin, _host_calls) = make_plugin(temp.path(), base_url, true);
+    let active = call_json(&mut plugin, "session_new", &json!({}));
+    let active_id = active["session_id"].as_str().expect("active id").to_string();
+    let background = call_json(&mut plugin, "session_new", &json!({"active": false}));
+    let background_id = background["session_id"]
+        .as_str()
+        .expect("background id")
+        .to_string();
+    let accepted = call_json(
+        &mut plugin,
+        "chat",
+        &json!({"session_id": background_id, "prompt": "原始输入"}),
+    );
+    assert_eq!(accepted["accepted"], json!(true));
+    wait_until("background first turn done", || {
+        let view = call_json(
+            &mut plugin,
+            "session_view",
+            &json!({"session_id": background_id}),
+        );
+        view["running"] == json!(false) && view["messages_total"].as_u64().unwrap_or(0) >= 2
+    });
+    let before = call_json(
+        &mut plugin,
+        "session_view",
+        &json!({"session_id": background_id}),
+    );
+    assert_eq!(
+        before["user_prompts"].as_array().map(Vec::len),
+        Some(1),
+        "首次 chat 只有一条用户消息"
+    );
+
+    let retried = call_json(
+        &mut plugin,
+        "retry_turn",
+        &json!({"session_id": background_id, "max_model_steps": 8}),
+    );
+    assert_eq!(retried["accepted"], json!(true), "{retried}");
+    assert_eq!(retried["session_id"], json!(background_id));
+    wait_until("background retry done", || {
+        let view = call_json(
+            &mut plugin,
+            "session_view",
+            &json!({"session_id": background_id}),
+        );
+        view["running"] == json!(false) && view["messages_total"].as_u64().unwrap_or(0) >= 3
+    });
+    let after = call_json(
+        &mut plugin,
+        "session_view",
+        &json!({"session_id": background_id}),
+    );
+    assert_eq!(
+        after["user_prompts"].as_array().map(Vec::len),
+        Some(1),
+        "retry_turn 不能新增用户消息: {after}"
+    );
+    assert_eq!(after["messages_total"], json!(3));
+    let state = call_json(&mut plugin, "state", &json!({}));
+    assert_eq!(state["session_id"], json!(active_id), "retry 后台会话不抢 active");
+}
+
+#[test]
 fn session_state_events_are_published_on_turn_start_and_end() {
     let temp = tempfile::tempdir().expect("tempdir");
     let (release_tx, release_rx) = mpsc::channel::<()>();

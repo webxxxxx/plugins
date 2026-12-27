@@ -2386,6 +2386,13 @@ impl super::agent::AgentHost for FakeAgent {
                     .collect();
                 Ok(json!({ "ok": true, "pending_interactions": rows }))
             }
+            "retry_turn" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                if let Some(session) = state.sessions.get_mut(session_id) {
+                    session["running"] = json!(true);
+                }
+                Ok(json!({ "ok": true, "accepted": true }))
+            }
             "chat" => {
                 state.chat_calls += 1;
                 if state.fail_chat_on_call != 0 && state.chat_calls == state.fail_chat_on_call {
@@ -6034,6 +6041,140 @@ fn resolved_failure_retry_requeues_ticket_without_new_run_when_active() {
     assert_eq!(tracker.ticket_status("demo-app", 1), "open");
     assert!(host.starts.lock().unwrap().is_empty(), "不应另起 run");
     assert!(wb.wake_generation() > before, "重新排队后必须唤醒等待方");
+}
+
+#[test]
+fn dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础", "todo", &[], None)],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let first = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    let execution_id = first["execution"]["id"].as_str().expect("execution").to_string();
+    let session_id = first["execution"]["session_id"]
+        .as_str()
+        .expect("session")
+        .to_string();
+    let calls = agent.calls();
+    assert_eq!(
+        calls.iter().filter(|(name, _)| name == "chat").count(),
+        1,
+        "首次实施走 chat: {calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|(name, _)| name != "retry_turn"),
+        "首次实施不应走 retry_turn: {calls:?}"
+    );
+
+    let mark_failed = || {
+        agent.set_running(&session_id, false);
+        let mut record = super::agent::load_execution(&paths, &execution_id).expect("execution");
+        record["status"] = json!("failed");
+        record["dispatched"] = json!(true);
+        record["session_running"] = json!(false);
+        super::agent::save_execution(&paths, &execution_id, &record).expect("save failed execution");
+    };
+    let reset_ticket = || {
+        tracker.set_snapshot(deck_snapshot(
+            "demo-app",
+            Some("# spec"),
+            &[(1, "A 基础", "todo", &[], None)],
+        ));
+    };
+    mark_failed();
+    reset_ticket();
+    let hint = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_start",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    assert_eq!(
+        hint["agent_call_hint"]["capability"],
+        json!("retry_turn"),
+        "已有派发历史时 hint 应指向 retry_turn: {hint}"
+    );
+    assert_eq!(
+        hint["agent_call_hint"]["arguments"]["session_id"],
+        json!(session_id)
+    );
+
+    mark_failed();
+    reset_ticket();
+    let retried = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    assert_eq!(retried["dispatched"], json!(true));
+    let calls = agent.calls();
+    assert_eq!(
+        calls.iter().filter(|(name, _)| name == "chat").count(),
+        1,
+        "重试不应再次 chat: {calls:?}"
+    );
+    let retry_calls: Vec<_> = calls
+        .iter()
+        .filter(|(name, _)| name == "retry_turn")
+        .collect();
+    assert!(
+        retry_calls.iter().any(|(_, arguments)| {
+            arguments["session_id"] == json!(session_id)
+                && arguments["max_model_steps"] == json!(64)
+        }),
+        "重试应调用 retry_turn 并带 session/max steps: {calls:?}"
+    );
+
+    mark_failed();
+    reset_ticket();
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_dev_run",
+        json!({
+            "project_id": "p1",
+            "effort": "demo-app",
+            "run_id": "run-retry",
+            "interval_ms": 50,
+            "max_rounds": 20,
+        }),
+    );
+    let task_id = started["task_id"].as_str().expect("task id").to_string();
+    let mut dispatched_retry = false;
+    for _ in 0..300 {
+        if agent
+            .calls()
+            .iter()
+            .filter(|(name, _)| name == "retry_turn")
+            .count()
+            >= 2
+        {
+            dispatched_retry = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(dispatched_retry, "dev_run 重试也应走 retry_turn: {:?}", agent.calls());
+    assert_eq!(
+        agent.calls().iter().filter(|(name, _)| name == "chat").count(),
+        1,
+        "dev_run 重试不应再次 chat"
+    );
+    let _ = call_ok(&wb, &host, "wb_tasks_cancel", json!({"id": task_id}));
 }
 
 #[test]

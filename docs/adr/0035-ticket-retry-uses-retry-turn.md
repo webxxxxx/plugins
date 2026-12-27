@@ -1,6 +1,6 @@
 # ADR-0035：开发票据重试复用 retry_turn，不再重复追加 implement 消息
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票 [#133](https://github.com/webxxxxx/plugins/issues/133)，已本地与真实宿主验证）
 - 关联：ADR-0032（开发失败恢复入口）、ADR-0034（后台会话运行状态）、`plugins/agent/README.md`、`docs/workbench-runbook.md`
 
 ## 背景
@@ -46,8 +46,23 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/133`（#133）；agent 0.41.141 + webxui 0.3.171（部署顺序先 agent 后 webxui）。
+- agent：
+  - `plugins/agent/src/plugin/chat.rs::retry_turn` 接受可选 `session_id`、`max_model_steps`；移除仅 active 限制；校验通过后把 `session_id` 传给 `chat_inner`，`chat_inner` retry 分支调 `session.retry_last_step(max_model_steps)`；UI `/retry` 无参数仍走 active、max 缺省。
+  - `plugins/agent/core/src/session/handle.rs::retry_last_step(max_model_steps)` 把上限透传给 `run_with_context(..., persist_user=false, ...)`。
+  - `plugins/agent/package/manifest.json` 的 `retry_turn` schema 增加 `session_id`/`max_model_steps` 并更新描述。
+- webxui：
+  - `dev.rs` 新增 `execution_has_prior_dispatch`（`dispatched==true` 或 `started_at_ms` 存在）与 `call_agent_turn`：首次派发 `chat`，已有派发历史 `retry_turn {session_id,max_model_steps:64}`；`dispatch_ticket` 在重置 record 前计算 retry；`work_item_implement` 同样分支；`ticket_start.agent_call_hint` 同步返回 `retry_turn` 或 `chat` 的实际参数。
+  - `dev.rs` 重试成功路径记录 `session_pending=false`、status=running、dispatched=true、started_at_ms=now；失败路径仍走 `ticket_fail`。
+- 测试：
+  - agent `session_addressing_tests::background_session_retry_turn_reuses_history_without_new_user_message`：后台会话首次 chat 后 `user_prompts=1`；`retry_turn {session_id,max_model_steps:8}` 接受并完成，`user_prompts` 仍为 1、`messages_total=3`，active 会话不变。
+  - webxui `dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat`：首次 `work_item_implement` 仅 `chat`；失败重排队后 `ticket_start.agent_call_hint.capability=retry_turn`，`work_item_implement` 与 `wb_dev_run` 都调 `retry_turn {session_id,max_model_steps:64}` 且不再增加 `chat`。
+  - 既有 `retry_turn`/chat max steps 测试与全量套件保留。
 
 ## Verification
 
-待实施后回写（agent/webxui 测试、真实宿主与限制）。
+- agent `cargo test`：**184 passed**。
+- webxui `cargo test`：**224 passed**（含新增重试测试）。
+- 真实宿主（2026-12-27；agent 0.41.141 / webxui 0.3.171，部署顺序先 agent 后 webxui）：新建后台会话 `session-1798366929458859800`，`agent.chat {session_id,prompt:"只回复：ok",max_model_steps:8}` 完成（messages_total=2、user_prompts=1）；随后 `agent.retry_turn {session_id,max_model_steps:8}` 完成（messages_total=3、**user_prompts 仍为 1**），active session 前后均为 `session-1798320430142436702` 未被抢走；临时会话已删除。用户当前 pending failure Decision `dec-cd929bd4b1ab` 保留原状，未替用户自动解决；真实模型下的 WebXUI 待办 retry 完整链路由单元测试覆盖，限制在此记录。
+- 计数事实：对应用户会话 `session-1798320430142436702` 的 transcript 统计为 turn-1 `usage=1`（1 次模型调用）与 turn-2 `usage=64`（64 次模型调用；assistant=64、tool=77），用户消息仍只有两条（首次派发 + 本次重试）。64 是单回合模型请求步数，不是用户消息数/项目累计；每个回合从 0 计数。
+- 已知既有基线：agent UI DOM 全套在 `md expected true` 失败（未修改 main 同样失败，见 ADR-0034）；`tools/size-lint.mjs` 在 main 已有 9 项违规，本票未新增违规文件。
