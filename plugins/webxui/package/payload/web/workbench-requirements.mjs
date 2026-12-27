@@ -4,6 +4,10 @@
 import { iconButton } from "./workbench-icons.mjs";
 import { closeDialog, openDialog } from "./dialogs.mjs";
 import { renderMarkdown } from "./workbench-markdown.mjs";
+import {
+  requirementPendingFailureNote,
+  requirementRetryDisabled,
+} from "./workbench-model.mjs";
 
 const STATUS_LABELS = {
   pending: "待实施",
@@ -88,6 +92,14 @@ export function renderRequirementList(requirements, selectedId, handlers) {
         error.title = error.textContent;
         description.append(error);
       }
+      const pendingNote = requirementPendingFailureNote(requirement);
+      if (pendingNote) {
+        const pending = document.createElement("div");
+        pending.className = "wb-cell-sub wb-cell-warning";
+        pending.textContent = pendingNote;
+        pending.title = pendingNote;
+        description.append(pending);
+      }
 
       const statusCell = document.createElement("td");
       statusCell.append(textBadge(requirementStatusLabel(requirement.status), statusTone(requirement.status)));
@@ -104,17 +116,16 @@ export function renderRequirementList(requirements, selectedId, handlers) {
           label: `${retry ? "重新启动流程" : "实施需求"} ${requirement.title || requirement.id}`,
           title: requirement.blocked
             ? "被前置需求阻塞，暂无实施"
-            : active
-              ? "流程正在运行"
-              : retry
-                ? requirement.status === "stopped_failed"
-                  ? "流程失败，重新启动"
-                  : "继续/重新启动流程"
-                : "实施需求",
-          disabled:
-            requirement.blocked === true ||
-            active ||
-            requirement.status === "completed",
+            : pendingNote
+              ? pendingNote
+              : active
+                ? "流程正在运行"
+                : retry
+                  ? requirement.status === "stopped_failed"
+                    ? "流程失败，重新启动"
+                    : "继续/重新启动流程"
+                  : "实施需求",
+          disabled: requirementRetryDisabled(requirement, active),
           onClick: () => handlers.onImplement(requirement),
         }),
         iconButton({
@@ -209,8 +220,15 @@ export function renderRequirementDetail(requirement, handlers = {}) {
   const flowError = byId("wb-requirement-detail-flow-error");
   if (flowError) {
     const message = requirement.flow_error?.message || "";
-    flowError.hidden = !message;
-    flowError.textContent = message ? `流程失败：${message}` : "";
+    const pendingNote = requirementPendingFailureNote(requirement);
+    flowError.hidden = !message && !pendingNote;
+    flowError.textContent = [
+      message ? `流程失败：${message}` : "",
+      pendingNote,
+    ]
+      .filter(Boolean)
+      .join("；");
+    flowError.title = flowError.textContent;
   }
   const tickets = Array.isArray(requirement.related_tickets) ? requirement.related_tickets : [];
   byId("wb-requirement-detail-tickets-empty").hidden = tickets.length > 0;

@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed（2026-12-27；实施票待开）。补充 [ADR-0031](0031-flow-stop-propagation-and-interrupted-turns.md)：保留停止传播与中断租约契约，修正其中“阶段中断显示为普通取消”和“开发票据中断同时出现 Decision 与需求重试入口”的缺口。
+Accepted（2026-12-27；实施票 [#130](https://github.com/webxxxxx/plugins/issues/130)，已本地与真实宿主验证）。补充 [ADR-0031](0031-flow-stop-propagation-and-interrupted-turns.md)：保留停止传播与中断租约契约，修正其中“阶段中断显示为普通取消”和“开发票据中断同时出现 Decision 与需求重试入口”的缺口。
 
 ## Context
 
@@ -56,10 +56,21 @@ Proposed（2026-12-27；实施票待开）。补充 [ADR-0031](0031-flow-stop-pr
 - `wb_decisions_cancel`/Decision 解决为 cancel 后 blocked 票据的后续手工恢复未在本票统一；UI 不提供重开 Decision 入口，必要时仍走运维 API。
 - 不影响 host 0.2.17 与 agent 0.41.139；只提升 webxui 版本。
 
+## Implementation
+
+- 实施分支 `feat/130`（#130），仅改 WebXUI，版本 0.3.169（`minSvcd` 保持 0.2.17；host/agent 不变）。
+- 中断原因：`stop.rs` 新增 `AGENT_INTERRUPTED_REASON = "agent 回合中断"`，`handle_turn_interrupted` 与 `agent.rs::handle_dead_execution` 统一使用；execution `stop_reason`、flow 取消 reason、失败票据 Decision 的 `question_reason` 一致。
+- 需求派生（`requirements.rs`）：新增 `run_cancel_detail`/`run_error_detail`/`run_cancel_message`/`execution_stop_source`；`cancelled` 仅读 `run.error.detail`（agent 原因直接显示，其它 detail 显示 `流程已取消：detail`，无 detail 显示 `流程已取消`，不因 stop_source 改写为空 detail 文案），`failed` 在 `stop_source=agent` 时加 `agent 回合中断：` 前缀；`flow_error` 增加 `stop_source`；按 execution 的 `run_id` 字段或 `<run_id>-<stage>` 幂等键匹配，缺省 `flow`（agent 原因推断为 `agent`）。
+- 失败票据映射与拦截：`mod.rs` 新增 `PendingFailureDecision` 与 `pending_failure_decisions`（pending `agent.failure` Decision 经 `links.session_id` → execution 映射 requirement/effort/ticket/reason，session 缺失或 execution 读不到时退回 `links.requirement_id`/`links.effort`）；`ticket_fail` 把 requirement_id/effort 写入 Decision links；`decisions::open` 开始持久化 `question_reason`；需求派生新增 `pending_failure_decision`；`wb_requirements_implement` 在有 pending failure Decision 时返回明确错误、不启动 run、不清理会话。
+- 开发恢复入口：`ticket_fail` 把 `notify_wake` 移到 `decisions::open` 之后；`dev::run` 在 `stalled` 时调用 `awaiting_failure_decision`（返回 `Result<bool,String>`，读取失败只记 warning 并继续等待，不把瞬时失败当 flow 失败），范围内存在 pending failure Decision 就保持任务运行并等下一轮唤醒/兜底，不发送 `development.done`；`resolve_decision` 在票据重排队/flow 对齐后唤醒（即使重排队/启动失败也先唤醒，再返回错误）；`handle_failure_decision` 在重新排队后立即唤醒，活跃 run 存在时只重排队不另起 run；`wb_decisions_cancel` 包装为 `cancel_decision` 并在取消成功后唤醒等待方。
+- 前端：`workbench-model.mjs` 新增纯函数 `requirementPendingFailureNote` / `requirementRetryDisabled`；`workbench-requirements.mjs` 列表/详情显示失败票据待处理提示（列表/详情都设置 title）并禁用重试按钮；`workbench-ui-test.mjs` 增补对应纯逻辑测试。
+
 ## Verification
 
-- `requirements.rs`：cancelled + agent 原因显示 `agent 回合中断` 且 `stop_source=agent`；普通取消带 detail 显示 `流程已取消：detail`；无 detail 仍显示 `流程已取消`；failed + agent stop_source 前缀；pending failure Decision 映射到 `pending_failure_decision`；`wb_requirements_implement` 在 pending Decision 时拒绝且不启动 run。
-- `dev.rs`：`wb_dev_run` 在 stalled + pending failure Decision 时保持 running 不发失败信号；解决 Decision（cancel 或 retry）后按新状态收口/继续；`ticket_fail` 唤醒发生在 Decision 创建之后；retry 解决时若活跃 run 存在不新建 run。
-- `agent.rs`/`stop.rs`：agent 中断原因常量替换后 execution `stop_reason`、cancel reason、Decision 问题文本一致；原有 217 项测试不回归并新增相应断言。
-- 前端：列表/详情提示与重试按钮禁用逻辑；`workbench-ui-test.mjs` 相应纯逻辑测试（如可抽纯函数）；真实宿主验证需求中断后 `flow_error` 与决策恢复路径。
+- webxui 全量 `cargo test`：**220 passed**（原 217 + 新增取消原因/stop_source、dev_run 等待、retry+活跃 run 不另起 run 等测试）；`node scripts/workbench-ui-test.mjs`：**16 passed**。
+- `requirements.rs` 测试：agent 中断 cancellation 显示 `agent 回合中断`、`stop_source=agent`；手工取消带 detail 显示 `流程已取消：用户取消`、无 execution 时 `stop_source=flow`；无 detail 仍显示 `流程已取消`；开发票据中断后 failed run 显示 `agent 回合中断：开发阶段仍有未完成票据：1`、`stop_source=agent`、`pending_failure_decision` 含 Decision/ticket/reason；`wb_requirements_implement` 在有 pending failure Decision 时拒绝且 `host.starts` 不增加。
+- `dev.rs` 测试：`dev_run_waits_for_pending_failure_decision_instead_of_failing_flow` 验证票据中断产生 pending Decision 后 `wb_dev_run`（带 requirement 范围）保持 running，解决 Decision（cancel）后任务收口为 stalled、不提前发失败信号；`resolved_failure_retry_requeues_ticket_without_new_run_when_active` 验证 retry 解析时票据 `blocked -> todo`、活跃 run 存在时 `failure_action.reason=active_run` 且不起新 run；`decisions_open_idempotently_and_resolve_reopen_cancel` 增加取消 Decision 后唤醒等待方断言。
+- `stop.rs`/`agent.rs`：agent 中断常量统一到 `agent 回合中断`；execution `stop_reason` 与 Decision `question_reason` 均有断言。
+- 真实宿主（2026-12-27；host 0.2.17 / agent 0.41.139 / webxui 0.3.169）：对临时需求 `req-0006` 启动 requirement run 后强杀 agent 进程；WebXUI 收到 `agent.turn.interrupted` 与 `service.flow_run_changed`，execution 为 `interrupted`/`stop_reason=agent 回合中断`/`stop_source=agent`；需求 `flow_error={message:"agent 回合中断",status:"cancelled",stop_source:"agent"}`；验证后临时需求已删除，当前无活跃 run/任务。
+- 未做真实宿主验证的部分：开发票据中断后 flow 停留在 `dev_wait` 等待 Decision 的完整链路仅由单元测试覆盖（临时需求已删除，未再跑真实模型开发流程）；Decision 取消后 blocked 票据的 UI 手工恢复入口未提供。
 EOF

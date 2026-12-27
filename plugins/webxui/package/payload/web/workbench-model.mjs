@@ -250,3 +250,21 @@ export function prototypeSubmitVisible(pages, requirements) {
   if (!Array.isArray(pages) || !pages.some((page) => page?.confirmed === true)) return false;
   return (Array.isArray(requirements) ? requirements : []).some((row) => row?.status === "prototype");
 }
+
+/** 需求仍有失败票据待处理时的提示文案；无 pending failure Decision 时为空。 */
+export function requirementPendingFailureNote(requirement) {
+  const pending = requirement?.pending_failure_decision;
+  if (!pending || typeof pending !== "object") return "";
+  const ticket = pending.ticket_id ? ` #${pending.ticket_id} ` : "";
+  return `有失败票据${ticket}待处理，请先在待办中处理恢复方式`;
+}
+
+/** 重试按钮在 pending failure Decision 存在时必须禁用，避免绕过 Decision 另起 run。 */
+export function requirementRetryDisabled(requirement, active) {
+  return (
+    requirement?.blocked === true ||
+    active === true ||
+    requirement?.status === "completed" ||
+    Boolean(requirement?.pending_failure_decision)
+  );
+}

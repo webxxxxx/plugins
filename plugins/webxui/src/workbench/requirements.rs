@@ -418,19 +418,118 @@ struct Derived {
     statuses: BTreeMap<String, (String, bool, Vec<String>)>,
     active: BTreeSet<String>,
     flow_errors: BTreeMap<String, Value>,
+    pending_failures: BTreeMap<String, Value>,
 }
 
-fn run_error_message(run: &Value) -> String {
-    match run.get("error") {
-        Some(Value::String(message)) => message.clone(),
+fn run_error_detail(run: &Value) -> Option<&str> {
+    let detail = match run.get("error") {
+        Some(Value::String(message)) => Some(message.as_str()),
         Some(Value::Object(error)) => error
             .get("detail")
             .and_then(Value::as_str)
-            .or_else(|| error.get("message").and_then(Value::as_str))
-            .unwrap_or("流程执行失败")
-            .to_string(),
-        _ => "流程执行失败".to_string(),
+            .or_else(|| error.get("message").and_then(Value::as_str)),
+        _ => None,
+    };
+    detail.map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn run_cancel_detail(run: &Value) -> Option<&str> {
+    run.get("error")
+        .and_then(Value::as_object)
+        .and_then(|error| error.get("detail"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+fn run_error_message(run: &Value) -> String {
+    run_error_detail(run)
+        .unwrap_or("流程执行失败")
+        .to_string()
+}
+
+fn run_cancel_message(run: &Value) -> String {
+    match run_cancel_detail(run) {
+        Some(detail) if detail == super::stop::AGENT_INTERRUPTED_REASON => detail.to_string(),
+        Some(detail) => format!("流程已取消：{detail}"),
+        None => "流程已取消".to_string(),
     }
+}
+
+/// 从该 run 关联的执行记录取 `stop_source`；多条记录时优先 agent，其次记录里
+/// 首个 flow 来源；没有记录时按取消原因判断再退回 flow。
+fn execution_stop_source(
+    executions: &[Value],
+    project_id: &str,
+    run_id: &str,
+    detail: &str,
+) -> String {
+    let mut fallback = None;
+    for record in executions {
+        if record.get("project_id").and_then(Value::as_str) != Some(project_id) {
+            continue;
+        }
+        let record_run = record
+            .get("run_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty());
+        let derived_run = super::agent::derived_watch_signal(record).map(|(id, _, _)| id);
+        if record_run != Some(run_id) && derived_run.as_deref() != Some(run_id) {
+            continue;
+        }
+        if let Some(source) = record
+            .get("stop_source")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+        {
+            if source == "agent" {
+                return source.to_string();
+            }
+            if fallback.is_none() {
+                fallback = Some(source.to_string());
+            }
+        }
+    }
+    if let Some(source) = fallback {
+        return source;
+    }
+    if detail == super::stop::AGENT_INTERRUPTED_REASON {
+        "agent".to_string()
+    } else {
+        "flow".to_string()
+    }
+}
+
+fn pending_failure_map(
+    workbench: &Workbench,
+    project_id: &str,
+) -> Result<BTreeMap<String, Value>, String> {
+    let mut map = BTreeMap::new();
+    for item in super::pending_failure_decisions(workbench, project_id)? {
+        let Some(requirement_id) = item.requirement_id else {
+            continue;
+        };
+        let summary = json!({
+            "id": item.id,
+            "ticket_id": item.ticket_id,
+            "reason": item.reason,
+            "updated_at_ms": item.decision.get("updated_at_ms").cloned().unwrap_or(Value::Null),
+        });
+        let replace = map
+            .get(&requirement_id)
+            .and_then(|row: &Value| row.get("updated_at_ms").and_then(Value::as_u64))
+            .is_none_or(|previous| {
+                summary
+                    .get("updated_at_ms")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    >= previous
+            });
+        if replace {
+            map.insert(requirement_id, summary);
+        }
+    }
+    Ok(map)
 }
 
 /// 每个需求最近一条 flow run（不论状态），用于把 flow 失败原因同步到需求。 
@@ -595,6 +694,7 @@ fn derive(
     // flow 运行失败/取消时，不能只依赖前端派生状态：把最近一次 run 的停止原因挂到
     // 需求上，并把没有活跃 run 的需求标成 stopped_failed，让 UI 能显示错误并允许重试。
     let latest_runs = latest_runs_for_project(host, &project.id);
+    let executions = super::agent::list_executions(workbench.paths());
     let mut flow_errors = BTreeMap::new();
     for (id, row) in &by_id {
         if row
@@ -613,9 +713,26 @@ fn derive(
         let Some(run_status) = run.get("status").and_then(Value::as_str) else {
             continue;
         };
+        let run_id = run
+            .get("run_id")
+            .or_else(|| run.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let detail = run_error_detail(run).unwrap_or("");
+        let stop_source = execution_stop_source(&executions, &project.id, run_id, detail);
         let (message, status_label) = match run_status {
-            "failed" => (run_error_message(run), "failed"),
-            "cancelled" => ("流程已取消".to_string(), "cancelled"),
+            "failed" => {
+                let base = run_error_message(run);
+                let message = if stop_source == "agent"
+                    && !base.starts_with(super::stop::AGENT_INTERRUPTED_REASON)
+                {
+                    format!("{}：{base}", super::stop::AGENT_INTERRUPTED_REASON)
+                } else {
+                    base
+                };
+                (message, "failed")
+            }
+            "cancelled" => (run_cancel_message(run), "cancelled"),
             _ => continue,
         };
         if let Some((status, _, _)) = statuses.get_mut(id) {
@@ -629,17 +746,20 @@ fn derive(
                 "run_id": run.get("run_id").or_else(|| run.get("id")).cloned().unwrap_or(Value::Null),
                 "message": message,
                 "status": status_label,
+                "stop_source": stop_source,
                 "started_at": run.get("started_at").cloned().unwrap_or(Value::Null),
                 "finished_at": run.get("finished_at").cloned().unwrap_or(Value::Null),
             }),
         );
     }
+    let pending_failures = pending_failure_map(workbench, &project.id)?;
     Ok(Derived {
         rows: by_id,
         snapshot,
         statuses,
         active,
         flow_errors,
+        pending_failures,
     })
 }
 
@@ -671,6 +791,7 @@ fn requirement_view(derived: &Derived, project: &Project, row: &Value) -> Value 
         "related_tickets": related,
         "flow_active": derived.active.contains(id),
         "flow_error": derived.flow_errors.get(id).cloned().unwrap_or(Value::Null),
+        "pending_failure_decision": derived.pending_failures.get(id).cloned().unwrap_or(Value::Null),
         "revision": current_revision(&project.workspace),
     })
 }
@@ -1077,6 +1198,21 @@ pub fn implement(
     }
     if status == "completed" {
         return Err(format!("需求 {id} 已完成，不能重新实施"));
+    }
+    if let Some(pending) = derived.pending_failures.get(&id) {
+        let decision_id = pending
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let ticket = pending
+            .get("ticket_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(|value| format!("，票据 #{value}"))
+            .unwrap_or_default();
+        return Err(format!(
+            "需求 {id} 有失败票据待处理（Decision {decision_id}{ticket}），请先在待办中处理恢复方式"
+        ));
     }
     if active_stage_for(host, &project.id, &id).is_some() {
         return Err(format!("需求 {id} 已有活跃流程（{status}）"));

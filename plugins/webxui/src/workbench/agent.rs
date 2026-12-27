@@ -1990,7 +1990,7 @@ fn handle_dead_execution(
         super::stop::interrupt_execution_by_id(
             workbench,
             execution_id,
-            "agent turn interrupted",
+            super::stop::AGENT_INTERRUPTED_REASON,
         )?;
         return Ok(Some(("interrupted", None)));
     }

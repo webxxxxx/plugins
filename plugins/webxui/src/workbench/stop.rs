@@ -14,6 +14,10 @@ use super::decisions;
 use super::store::{now_ms, project};
 use super::tasks::Workbench;
 
+/// 用户可见的 agent 回合中断原因；同时作为 execution stop_reason、flow 取消
+/// reason 与失败票据 Decision 的说明，避免与用户手动取消混在一起。
+pub(super) const AGENT_INTERRUPTED_REASON: &str = "agent 回合中断";
+
 fn emit_stop_event(kind: &str, project_id: &str, payload: Value) {
     emit(
         "notifications/message",
@@ -450,7 +454,7 @@ pub(super) fn handle_turn_interrupted(
         let Some(execution_id) = record.get("id").and_then(Value::as_str) else {
             continue;
         };
-        match interrupt_execution_by_id(workbench, execution_id, "agent turn interrupted") {
+        match interrupt_execution_by_id(workbench, execution_id, AGENT_INTERRUPTED_REASON) {
             Ok(result) if result.get("skipped").is_none() => interrupted.push(result),
             Ok(_) => {}
             Err(error) => log_warn!("处理会话 {session_id} 中断失败：{error}"),

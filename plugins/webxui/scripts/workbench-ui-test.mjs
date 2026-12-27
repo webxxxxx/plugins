@@ -13,6 +13,8 @@ import {
   projectCreateArgs,
   prototypeSubmitVisible,
   requirementContentForSave,
+  requirementPendingFailureNote,
+  requirementRetryDisabled,
   selectedQuestionOptions,
   ticketRows,
   validateRequirementFiles,
@@ -273,6 +275,29 @@ test("prototype submit only shows while a requirement is in prototype stage", ()
   assert.equal(prototypeSubmitVisible(pages, [{ status: "g2" }]), false);
   assert.equal(prototypeSubmitVisible(pages, [{ status: "development" }]), false);
   assert.equal(prototypeSubmitVisible([{ confirmed: false }], [{ status: "prototype" }]), false);
+});
+
+test("pending failure decision disables requirement retry and explains why", () => {
+  const pending = {
+    id: "dec-fail",
+    ticket_id: "7",
+    reason: "agent 回合中断",
+  };
+  const requirement = { status: "stopped_failed", pending_failure_decision: pending };
+  assert.equal(
+    requirementPendingFailureNote(requirement),
+    "有失败票据 #7 待处理，请先在待办中处理恢复方式",
+  );
+  assert.equal(requirementPendingFailureNote({ status: "stopped_failed" }), "");
+  assert.equal(requirementRetryDisabled(requirement, false), true);
+  assert.equal(
+    requirementRetryDisabled({ status: "stopped_failed", pending_failure_decision: null }, false),
+    false,
+  );
+  assert.equal(
+    requirementRetryDisabled({ status: "stopped_failed", pending_failure_decision: null }, true),
+    true,
+  );
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

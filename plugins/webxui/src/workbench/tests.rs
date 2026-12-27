@@ -823,6 +823,7 @@ fn decisions_open_idempotently_and_resolve_reopen_cancel() {
         "wb_decisions_reopen",
         json!({"project_id": "p1", "id": id}),
     );
+    let before = wb.wake_generation();
     let cancelled = call_ok(
         &wb,
         &host,
@@ -830,6 +831,7 @@ fn decisions_open_idempotently_and_resolve_reopen_cancel() {
         json!({"project_id": "p1", "id": id, "reason": "不需要了"}),
     );
     assert_eq!(cancelled["decision"]["status"], json!("cancelled"));
+    assert!(wb.wake_generation() > before, "取消 Decision 也必须唤醒等待方");
     let progress = call_ok(&wb, &host, "wb_progress_get", json!({"project_id": "p1"}));
     assert_eq!(progress["decisions"]["cancelled"], json!(1));
     assert_eq!(progress["decisions"]["pending"], json!(0));
@@ -1376,7 +1378,108 @@ fn cancelled_flow_error_surfaces_as_stopped_failed() {
     assert_eq!(row["status"], json!("stopped_failed"));
     assert_eq!(row["flow_error"]["status"], json!("cancelled"));
     assert_eq!(row["flow_error"]["message"], json!("流程已取消"));
+    assert_eq!(row["flow_error"]["stop_source"], json!("flow"));
     assert_eq!(row["flow_active"], json!(false));
+}
+
+#[test]
+fn agent_interrupted_cancel_and_manual_cancel_reasons_reach_requirement() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = Arc::new(FakeTracker::default());
+    tracker.set_snapshot(json!({"efforts": []}));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "agent 中断原因"}),
+    );
+    let req_id = created["requirement"]["id"].as_str().expect("req id").to_string();
+    let implemented = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_implement",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    let effort = implemented["effort"].as_str().expect("effort").to_string();
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "requirement",
+            "run_id": "run-int",
+            "requirement_id": req_id,
+            "effort": effort,
+            "idempotency_key": "run-int-requirement"
+        }),
+    );
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    super::stop::handle_turn_interrupted(
+        &wb,
+        &json!({"session_id": session_id, "turn_id": "turn-1"}),
+    )
+    .expect("interrupted");
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-int",
+        "status": "cancelled",
+        "started_at": "2026-01-01T00:00:00Z",
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-int".to_string(),
+        json!({
+            "run_id": "run-int",
+            "status": "cancelled",
+            "started_at": "2026-01-01T00:00:00Z",
+            "finished_at": "2026-01-01T00:00:01Z",
+            "error": {"class": "cancelled", "detail": "agent 回合中断"},
+            "input": {
+                "project_id": "p1",
+                "requirement_id": req_id,
+                "effort": effort,
+                "start_stage": "requirement"
+            }
+        }),
+    );
+    let listed = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    let row = &listed["requirements"][0];
+    assert_eq!(row["status"], json!("stopped_failed"));
+    assert_eq!(row["flow_error"]["status"], json!("cancelled"));
+    assert_eq!(row["flow_error"]["message"], json!("agent 回合中断"));
+    assert_eq!(row["flow_error"]["stop_source"], json!("agent"));
+
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-manual",
+        "status": "cancelled",
+        "started_at": "2026-01-01T00:00:02Z",
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-manual".to_string(),
+        json!({
+            "run_id": "run-manual",
+            "status": "cancelled",
+            "started_at": "2026-01-01T00:00:02Z",
+            "finished_at": "2026-01-01T00:00:03Z",
+            "error": {"class": "cancelled", "detail": "用户取消"},
+            "input": {
+                "project_id": "p1",
+                "requirement_id": req_id,
+                "effort": effort,
+                "start_stage": "requirement"
+            }
+        }),
+    );
+    let listed = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    let row = &listed["requirements"][0];
+    assert_eq!(row["flow_error"]["message"], json!("流程已取消：用户取消"));
+    assert_eq!(row["flow_error"]["stop_source"], json!("flow"));
 }
 
 #[test]
@@ -3026,6 +3129,20 @@ fn agent_interrupted_dev_ticket_keeps_interrupted_and_opens_failure_decision() {
     let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
     let host = FakeHost::default();
     let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "开发中断恢复"}),
+    );
+    let req_id = created["requirement"]["id"].as_str().expect("req id").to_string();
+    let implemented = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_implement",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    let effort = implemented["effort"].as_str().expect("effort").to_string();
     let opened = call_ok(
         &wb,
         &host,
@@ -3035,7 +3152,7 @@ fn agent_interrupted_dev_ticket_keeps_interrupted_and_opens_failure_decision() {
             "stage": "development",
             "ticket_id": "1",
             "run_id": "run-dev-int",
-            "requirement_id": "req-dev-int",
+            "requirement_id": req_id,
             "effort": "demo-app",
             "idempotency_key": "dev:1:req-dev-int"
         }),
@@ -3053,6 +3170,7 @@ fn agent_interrupted_dev_ticket_keeps_interrupted_and_opens_failure_decision() {
     assert_eq!(stopped["interrupted"].as_array().map(Vec::len), Some(1));
     let record = super::agent::load_execution(&paths, execution_id).expect("record");
     assert_eq!(record["status"], json!("interrupted"), "{record}");
+    assert_eq!(record["stop_reason"], json!("agent 回合中断"));
     let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
     let failure = listed["decisions"]
         .as_array()
@@ -3063,6 +3181,54 @@ fn agent_interrupted_dev_ticket_keeps_interrupted_and_opens_failure_decision() {
     assert_eq!(failure["status"], json!("pending"));
     assert_eq!(failure["links"]["ticket_id"], json!("1"));
     assert_eq!(failure["links"]["session_id"], json!(session_id));
+    assert_eq!(failure["question_reason"], json!("agent 回合中断"));
+
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-dev-int",
+        "status": "failed",
+        "started_at": "2026-01-01T00:00:00Z",
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-dev-int".to_string(),
+        json!({
+            "run_id": "run-dev-int",
+            "status": "failed",
+            "started_at": "2026-01-01T00:00:00Z",
+            "finished_at": "2026-01-01T00:00:01Z",
+            "error": {"class": "implementation_error", "detail": "开发阶段仍有未完成票据：1"},
+            "input": {
+                "project_id": "p1",
+                "requirement_id": req_id,
+                "effort": effort,
+                "start_stage": "development"
+            }
+        }),
+    );
+    let requirements = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    let row = &requirements["requirements"][0];
+    assert_eq!(row["status"], json!("stopped_failed"));
+    assert_eq!(
+        row["flow_error"]["message"],
+        json!("agent 回合中断：开发阶段仍有未完成票据：1")
+    );
+    assert_eq!(row["flow_error"]["stop_source"], json!("agent"));
+    assert_eq!(
+        row["pending_failure_decision"]["id"],
+        json!(failure["id"])
+    );
+    assert_eq!(row["pending_failure_decision"]["ticket_id"], json!("1"));
+    assert_eq!(
+        row["pending_failure_decision"]["reason"],
+        json!("agent 回合中断")
+    );
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_requirements_implement",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    assert!(error.contains("失败票据待处理"), "{error}");
+    assert_eq!(host.starts.lock().unwrap().len(), 1, "不应启动第二条 run");
 }
 
 #[test]
@@ -5446,6 +5612,179 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
             "missing session title {expected}: {session_new_titles:?}"
         );
     }
+}
+
+#[test]
+fn dev_run_waits_for_pending_failure_decision_instead_of_failing_flow() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础", "todo", &[], None)],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "development",
+            "ticket_id": "1",
+            "run_id": "run-wait",
+            "requirement_id": "req-wait",
+            "effort": "demo-app",
+            "idempotency_key": "dev:1:wait"
+        }),
+    );
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.set_interrupted(&session_id, true);
+    super::stop::handle_turn_interrupted(
+        &wb,
+        &json!({"session_id": session_id, "turn_id": "turn-1"}),
+    )
+    .expect("interrupted");
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    let decision_id = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == json!("agent.failure"))
+        .and_then(|row| row["id"].as_str())
+        .expect("failure decision id")
+        .to_string();
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_dev_run",
+        json!({
+            "project_id": "p1",
+            "requirement_id": "req-wait",
+            "effort": "demo-app",
+            "run_id": "run-wait",
+            "interval_ms": 50,
+            "max_rounds": 100
+        }),
+    );
+    let task_id = started["task_id"].as_str().expect("task id").to_string();
+    std::thread::sleep(Duration::from_millis(250));
+    let running = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+    assert_eq!(
+        running["task"]["state"],
+        json!("running"),
+        "pending failure decision must keep dev_run waiting: {running}"
+    );
+    let resolved = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": decision_id, "answer": "cancel", "source": "human"}),
+    );
+    assert_eq!(resolved["decision"]["status"], json!("resolved"), "{resolved}");
+    let after_resolve = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    assert!(
+        !after_resolve["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["status"] == json!("pending")),
+        "{after_resolve}"
+    );
+    let mut task = Value::Null;
+    for _ in 0..200 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        if task["task"]["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["task"]["state"], json!("completed"), "{task}");
+    assert_eq!(task["task"]["result"]["stalled"], json!(true), "{task}");
+}
+
+#[test]
+fn resolved_failure_retry_requeues_ticket_without_new_run_when_active() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础", "todo", &[], None)],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "development",
+            "ticket_id": "1",
+            "run_id": "run-active",
+            "requirement_id": "req-shared",
+            "effort": "demo-app",
+            "idempotency_key": "dev:1:shared"
+        }),
+    );
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.set_interrupted(&session_id, true);
+    super::stop::handle_turn_interrupted(
+        &wb,
+        &json!({"session_id": session_id, "turn_id": "turn-1"}),
+    )
+    .expect("interrupted");
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    let decision_id = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == json!("agent.failure"))
+        .and_then(|row| row["id"].as_str())
+        .expect("failure decision id")
+        .to_string();
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-active",
+        "status": "paused",
+        "started_at": "2026-01-01T00:00:00Z"
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-active".to_string(),
+        json!({
+            "run_id": "run-active",
+            "status": "paused",
+            "started_at": "2026-01-01T00:00:00Z",
+            "input": {
+                "project_id": "p1",
+                "requirement_id": "req-shared",
+                "effort": "demo-app"
+            }
+        }),
+    );
+    let before = wb.wake_generation();
+    let resolved = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({"project_id": "p1", "id": decision_id, "answer": "retry", "source": "human"}),
+    );
+    assert_eq!(resolved["failure_action"]["requeued"], json!(true));
+    assert_eq!(resolved["failure_action"]["started"], json!(false));
+    assert_eq!(resolved["failure_action"]["reason"], json!("active_run"));
+    assert_eq!(resolved["failure_action"]["run_id"], json!("run-active"));
+    assert_eq!(tracker.ticket_status("demo-app", 1), "open");
+    assert!(host.starts.lock().unwrap().is_empty(), "不应另起 run");
+    assert!(wb.wake_generation() > before, "重新排队后必须唤醒等待方");
 }
 
 #[test]
