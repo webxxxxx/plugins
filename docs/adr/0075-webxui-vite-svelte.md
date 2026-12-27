@@ -71,7 +71,7 @@
 
 1. 保留需求 → G1 → 原型 → G2 → 规格 → 开发 → 发布流程与工作台 UI；该流程仅适用于 complex 项目（见矩阵）。
 2. 原型阶段 AI 直接在主工作区 `webxui/` 写/改 Svelte 页面与组件；编辑器打开同一份文件；不生成独立 A2UI 原型 JSON 工件。
-3. G2 确认时提交工作区快照（git commit），写 `.workbench/prototype-confirmation.json`：至少包含 `schema:1`、`pageSourceHash`、`commit`、每页截图记录（page、route、viewport、screenshot 相对路径）、确认时间；截图存 `.workbench/prototype-screenshots/`。`pageSourceHash` 是依赖闭包的确定性 SHA-256：对 `webxui/` 下所有影响页面的源码/清单/配置（至少 `pages/**`、`components/**`、`lib/**`、`package.json`、`vite.config.ts`、`component.json`）按相对路径排序后串接计算，排除 `node_modules/`、`dist/`、`.vite/`、构建缓存；共享组件/配置变化必须改变 hash。截图由工作台预览服务用项目当前 Vite 预览页面，在固定页面路由与视口（默认桌面 1280×900；移动等 profile 按配置）截取，记录在确认文件；截图是人工/视觉基线，不参与 draft 判定。
+3. G2 确认时提交工作区快照（git commit），写 `.workbench/prototype-confirmation.json`：至少包含 `schema:1`、`pageSourceHash`、`commit`、每页截图记录（page、route、viewport、screenshot 相对路径）、确认时间；截图存 `.workbench/prototype-screenshots/`。确认文件键名固定为 `schema`、`projectId`、`pageSourceHash`、`commit`、`confirmedAt`（RFC3339 UTC）、`confirmedAtMs`、`pages`（name/title/route）、`screenshots`（`{page, route, viewport: {name?, width, height}, screenshot}`，`screenshot` 为相对工作区的 `.workbench/prototype-screenshots/...png`）；页面路由采用 hash 路由 `#/<page>`，默认桌面视口 1280×900，截图文件 `<page>-1280x900.png`。`pageSourceHash` 是依赖闭包的确定性 SHA-256：对 `webxui/` 下所有影响页面的源码/清单/配置（至少 `pages/**`、`components/**`、`lib/**`、`package.json`、`vite.config.ts`、`component.json`）按相对路径排序后串接计算，排除 `node_modules/`、`dist/`、`.vite/`、构建缓存与 `tests/`；共享组件/配置变化必须改变 hash。截图由工作台预览服务用项目当前 Vite 预览页面，在固定页面路由与视口（默认桌面 1280×900；移动等 profile 按配置）截取，记录在确认文件；截图是人工/视觉基线，不参与 draft 判定。
 4. 开发 worktree 从 G2 提交开；开发后页面源 hash 若与确认快照不一致显示 draft，不覆盖确认快照、不强制重走 G2；回贴变更说明。
 5. A2UI 页面工具（`page_*`）、snapshot 工件、A2UI 原型流程退役；AI 使用文件/代码工具，工作台保留/新增预览截图、G2 确认、草稿 hash 检测等能力。
 
