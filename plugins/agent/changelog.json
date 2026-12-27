@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T15:29:15Z",
+  "generated_at": "2026-12-27T15:34:26Z",
   "releases": [
+    {
+      "version": "0.41.150",
+      "released": "2026-12-27T15:32:56Z",
+      "notes": "- merge fix: 搜索模式宿主工具 canonical 名解析 (#160)\n- fix(agent): 搜索模式下按目录解析宿主工具 canonical 名 (#160)"
+    },
     {
       "version": "0.41.149",
       "released": "2026-12-27T15:20:56Z",
@@ -22,11 +27,6 @@
       "version": "0.41.146",
       "released": "2026-12-27T13:43:40Z",
       "notes": "- merge feat: batch 超限输出落 spill 并提示回读 (#147)\n- feat: batch 超限输出落 spill 并提示回读 (#147)"
-    },
-    {
-      "version": "0.41.145",
-      "released": "2026-12-27T13:17:27Z",
-      "notes": "- merge fix: 子会话运行状态显示与图标 (#144)\n- fix: 子会话运行状态显示与图标 (#144)"
     }
   ]
 }
