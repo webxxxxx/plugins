@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T18:31:45Z",
+  "generated_at": "2026-12-27T18:37:36Z",
   "releases": [
+    {
+      "version": "0.3.205",
+      "released": "2026-12-27T18:34:34Z",
+      "notes": "- fix(webxui): 补齐 UiStore runtime 适配器与生成资产"
+    },
     {
       "version": "0.3.204",
       "released": "2026-12-27T18:30:47Z",
@@ -22,11 +27,6 @@
       "version": "0.3.201",
       "released": "2026-12-27T16:20:03Z",
       "notes": "- fix(webxui): 标准工程前端源码迁到 front，src 只放后端 (#165)"
-    },
-    {
-      "version": "0.3.200",
-      "released": "2026-12-27T16:04:29Z",
-      "notes": "- merge fix: 项目根标准 spk 工程与本地发布 (#164)\n- fix(webxui): 项目根标准 spk 工程与本地发布切换 (#164)"
     }
   ]
 }
