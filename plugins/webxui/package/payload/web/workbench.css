@@ -895,6 +895,17 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-history-toggle[aria-expanded="true"] .wb-history-chevron { transform: rotate(180deg); }
 .wb-history-answers { margin-top: 10px; }
 .wb-history-answers .wb-question + .wb-question { margin-top: 8px; }
+.wb-decision-time { margin: 6px 0 0; color: var(--wx-color-muted); font-size: 12px; line-height: 1.5; }
+.wb-history-details { display: grid; gap: 8px; margin: 0 0 10px; padding: 12px; background: var(--wx-color-surface-2); border-radius: var(--wx-radius-2); }
+.wb-history-field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; font-size: 12px; line-height: 1.6; }
+.wb-history-field dt { color: var(--wx-color-muted); }
+.wb-history-field dd { margin: 0; color: var(--wx-color-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-history-block { margin-top: 10px; }
+.wb-history-block-title { margin: 0 0 6px; color: var(--wx-color-muted); font-size: 12px; font-weight: 500; }
+.wb-history-timeline { margin: 0; padding-left: 18px; color: var(--wx-color-text); font-size: 12px; line-height: 1.7; }
+.wb-history-raw { margin-top: 10px; }
+.wb-history-raw summary { cursor: pointer; color: var(--wx-color-muted); font-size: 12px; }
+.wb-history-raw pre { max-height: 240px; margin: 8px 0 0; padding: 10px; overflow: auto; background: var(--wx-color-surface-2); border-radius: var(--wx-radius-2); font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wb-question.readonly {
   background: var(--wx-color-surface-2);
   box-shadow: none;

@@ -1,7 +1,7 @@
 // 交付工作台视图层（票 09）：只把传入数据渲染成 DOM，用户动作交给回调；
 // 不读控制器 state、不调用 RPC。与 workbench.js 分层，保持每个函数 ≤60 行。
 
-import { STATUS_LABELS, decisionStatusLabel, selectedQuestionOptions, ticketRows, ticketStatusTone } from "./workbench-model.mjs";
+import { STATUS_LABELS, decisionAnswerSummary, decisionStatusLabel, decisionTimes, formatLocalTimestamp, ticketRows, ticketStatusTone } from "./workbench-model.mjs";
 
 const byId = (id) => document.getElementById(id);
 
@@ -224,19 +224,143 @@ function renderResolveAction(decision, item, handlers) {
 const HISTORY_CHEVRON =
   '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5 8 10.5l4-4"/></svg>';
 
+function appendDecisionTime(container, decision, status) {
+  const { created, processed } = decisionTimes(decision);
+  if (!created) return;
+  const time = document.createElement("p");
+  time.className = "wb-decision-time";
+  const parts = [`创建 ${formatLocalTimestamp(created)}`];
+  if (decision.status !== "pending" && processed) {
+    parts.push(`${status} ${formatLocalTimestamp(processed)}`);
+  }
+  time.textContent = parts.join(" · ");
+  time.title = parts.join(" · ");
+  container.append(time);
+}
+
+function appendDetailField(list, label, value) {
+  const textValue =
+    typeof value === "string" ? value.trim() : value == null ? "" : JSON.stringify(value);
+  if (!textValue) return;
+  const row = document.createElement("div");
+  row.className = "wb-history-field";
+  const term = document.createElement("dt");
+  term.textContent = label;
+  const detail = document.createElement("dd");
+  detail.textContent = textValue;
+  row.append(term, detail);
+  list.append(row);
+}
+
+function decisionResolverText(resolver) {
+  if (!resolver) return "";
+  if (typeof resolver === "string") return resolver;
+  return [resolver.kind, resolver.auto === true ? "自动" : resolver.auto === false ? "人工" : ""]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function appendHistoryTimeline(body, decision) {
+  const history = Array.isArray(decision.history) ? decision.history : [];
+  if (!history.length) return;
+  const block = document.createElement("div");
+  block.className = "wb-history-block";
+  const heading = document.createElement("p");
+  heading.className = "wb-history-block-title";
+  heading.textContent = "历史时间线";
+  const list = document.createElement("ol");
+  list.className = "wb-history-timeline";
+  for (const row of history) {
+    const item = document.createElement("li");
+    const time = formatLocalTimestamp(row.at_ms);
+    item.textContent = [
+      row.revision != null ? `#${row.revision}` : "",
+      row.status || "",
+      time,
+      row.source || "",
+      row.reason || "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    list.append(item);
+  }
+  block.append(heading, list);
+  body.append(block);
+}
+
+function appendRawDecision(body, decision) {
+  const details = document.createElement("details");
+  details.className = "wb-history-raw";
+  const summary = document.createElement("summary");
+  summary.textContent = "原始 JSON";
+  const raw = document.createElement("pre");
+  raw.textContent = JSON.stringify(decision, null, 2);
+  details.append(summary, raw);
+  body.append(details);
+}
+
+function renderDecisionHistoryBody(decision, bodyId) {
+  const body = document.createElement("div");
+  body.className = "wb-history-answers";
+  body.id = bodyId;
+  body.hidden = true;
+  const questions = Array.isArray(decision.questions) ? decision.questions : [];
+  questions.forEach((question, index) => {
+    body.append(
+      renderQuestionOptions(decision, question, index, selectedQuestionOptions(decision, question), true),
+    );
+  });
+  const { created, processed } = decisionTimes(decision);
+  const resolution = decision.resolution || {};
+  const list = document.createElement("dl");
+  list.className = "wb-history-details";
+  appendDetailField(list, "问题", decision.question);
+  appendDetailField(list, "问题原因", decision.question_reason);
+  appendDetailField(list, "状态", STATUS_LABELS[decision.status] || decision.status);
+  appendDetailField(list, "来源", decision.source);
+  appendDetailField(list, "处理来源", decisionResolverText(decision.resolver));
+  appendDetailField(list, "处理理由", resolution.rationale);
+  appendDetailField(list, "置信度", resolution.confidence);
+  appendDetailField(list, "创建时间", formatLocalTimestamp(created));
+  appendDetailField(list, "处理时间", formatLocalTimestamp(processed));
+  appendDetailField(list, "答案", decisionAnswerSummary(decision));
+  appendDetailField(
+    list,
+    "工具",
+    [decision.tool_name, decision.tool_target].filter(Boolean).join(" · "),
+  );
+  appendDetailField(list, "工具参数摘要", decision.tool_arguments_summary);
+  if (decision.ai_recommendation?.answer) {
+    appendDetailField(
+      list,
+      "AI 建议",
+      typeof decision.ai_recommendation.answer === "string"
+        ? decision.ai_recommendation.answer
+        : JSON.stringify(decision.ai_recommendation.answer),
+    );
+  }
+  if (decision.links && Object.keys(decision.links).length > 0) {
+    appendDetailField(list, "链接", decision.links);
+  }
+  body.append(list);
+  appendHistoryTimeline(body, decision);
+  appendRawDecision(body, decision);
+  return body;
+}
+
 function createHistoryToggle(decision, status, variant, count, bodyId) {
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "wb-item-title wb-history-toggle";
   toggle.setAttribute("aria-expanded", "false");
   toggle.setAttribute("aria-controls", bodyId);
-  toggle.title = "查看答案";
+  toggle.title = "查看详情";
   const text = document.createElement("span");
   text.className = "wb-history-title";
   text.textContent = decision.question || decision.id;
   const countLabel = document.createElement("span");
   countLabel.className = "wb-history-count";
-  countLabel.textContent = `${count} 题`;
+  countLabel.textContent = count > 0 ? `${count} 题` : "详情";
   const chevron = document.createElement("span");
   chevron.className = "wb-history-chevron";
   chevron.innerHTML = HISTORY_CHEVRON;
@@ -251,44 +375,27 @@ function renderDecisionItem(decision, handlers) {
   const approvalStatus = decisionStatusLabel(decision);
   const variant = decision.status === "pending" ? "pending" : approvalStatus?.variant || "done";
   const status = approvalStatus?.text || STATUS_LABELS[decision.status] || decision.status;
-  const title = createItemTitle(decision.question || decision.id, createBadge(status, variant));
   if (decision.status !== "pending") {
     const row = document.createElement("div");
     row.className = "wb-decision-resolved";
     const historyQuestions = Array.isArray(decision.questions) ? decision.questions : [];
-    if (historyQuestions.length === 0) {
-      row.append(title);
-      item.append(row);
-      return item;
-    }
-    const bodyId = `wb-history-answers-${decision.id}`;
+    const bodyId = `wb-history-details-${decision.id}`;
     const toggle = createHistoryToggle(decision, status, variant, historyQuestions.length, bodyId);
-    const body = document.createElement("div");
-    body.className = "wb-history-answers";
-    body.id = bodyId;
-    body.hidden = true;
-    historyQuestions.forEach((question, index) => {
-      body.append(
-        renderQuestionOptions(
-          decision,
-          question,
-          index,
-          selectedQuestionOptions(decision, question),
-          true,
-        ),
-      );
-    });
+    const body = renderDecisionHistoryBody(decision, bodyId);
     toggle.addEventListener("click", () => {
       const expanded = toggle.getAttribute("aria-expanded") === "true";
       toggle.setAttribute("aria-expanded", String(!expanded));
-      toggle.title = expanded ? "查看答案" : "收起答案";
+      toggle.title = expanded ? "查看详情" : "收起详情";
       body.hidden = expanded;
     });
     row.append(toggle);
-    item.append(row, body);
+    item.append(row);
+    appendDecisionTime(item, decision, status);
+    item.append(body);
     return item;
   }
-  item.append(title);
+  item.append(createItemTitle(decision.question || decision.id, createBadge(status, variant)));
+  appendDecisionTime(item, decision, status);
   if (decision.source === "agent.approval" && (decision.tool_target || decision.tool_name)) {
     const tool = document.createElement("div");
     tool.className = "wb-decision-tool";
