@@ -37,6 +37,7 @@ mod workbench_config;
 mod refine_sessions;
 mod snippets;
 mod tables;
+pub(crate) mod standard_project;
 pub(crate) mod workspace_publish;
 mod workbench;
 
@@ -1591,69 +1592,99 @@ impl Webui {
         std::fs::create_dir_all(&export_root)
             .map_err(|error| format!("创建 {} 失败：{error}", export_root.display()))?;
         let result = (|| -> Result<Value, String> {
-            let mut export_args = arguments.clone();
-            export_args["app"] = app.clone();
-            if let Some(object) = export_args.as_object_mut() {
-                object.remove("build");
-            }
-            export_args["outDir"] = json!(export_root.to_string_lossy());
             let packaging = arguments
                 .get("packaging")
                 .and_then(Value::as_str)
                 .unwrap_or("composite");
             let standard = packaging == "standard";
-            let output = if standard {
-                self.export_project_source(&export_args)?
+            let standard_project_dir = if standard {
+                arguments
+                    .get("projectDir")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
             } else {
-                self.publish_project(&export_args)?
+                None
             };
-            let text = match output {
-                ToolOutcome::Text(text) => text,
-                ToolOutcome::Blob { .. } => {
-                    return Err("导出应用工程意外返回了 blob".to_string())
-                }
-                ToolOutcome::Error(error) => return Err(error),
-            };
-            let exported: Value = serde_json::from_str(&text)
-                .map_err(|error| format!("导出结果不是 JSON：{error}"))?;
-            let project_dir = exported
-                .get("path")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "导出应用工程没有返回目录".to_string())?;
-            if standard {
-                // 标准 spk 的 AOT 前端产物在 export_project_source 中写到
-                // webxui/targets/aot；直接发布时先放进插件包的 payload/web。
-                let aot_root = PathBuf::from(project_dir)
-                    .join("webxui")
-                    .join("targets")
-                    .join("aot");
-                if aot_root.is_dir() {
-                    for (relative, bytes) in read_tree(&aot_root)? {
-                        let target = PathBuf::from(project_dir)
-                            .join("package")
-                            .join("payload")
-                            .join("web")
-                            .join(&relative);
-                        if let Some(parent) = target.parent() {
-                            std::fs::create_dir_all(parent)
-                                .map_err(|error| error.to_string())?;
-                        }
-                        std::fs::write(&target, bytes)
-                            .map_err(|error| format!("写入 {} 失败：{error}", target.display()))?;
-                    }
-                }
-            }
-            let platforms: Vec<String> = exported
-                .get("platforms")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
+            let mut _standard_guard: Option<crate::standard_project::BuildGuard> = None;
+            let (project_dir, platforms): (String, Vec<String>) =
+                if let Some(dir) = standard_project_dir {
+                    let project_root = PathBuf::from(dir);
+                    let guard = crate::standard_project::prepare_build(&project_root, &app)?;
+                    let platform = arguments
+                        .get("platform")
+                        .and_then(Value::as_str)
                         .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
+                        .or_else(|| {
+                            app.get("platforms")
+                                .and_then(Value::as_array)
+                                .and_then(|items| items.iter().filter_map(Value::as_str).next())
+                                .map(str::to_string)
+                        })
+                        .or_else(publish_platform_host)
+                        .unwrap_or_else(|| "x86_64-pc-windows-msvc".to_string());
+                    _standard_guard = Some(guard);
+                    (project_root.to_string_lossy().to_string(), vec![platform])
+                } else {
+                    let mut export_args = arguments.clone();
+                    export_args["app"] = app.clone();
+                    if let Some(object) = export_args.as_object_mut() {
+                        object.remove("build");
+                    }
+                    export_args["outDir"] = json!(export_root.to_string_lossy());
+                    let output = if standard {
+                        self.export_project_source(&export_args)?
+                    } else {
+                        self.publish_project(&export_args)?
+                    };
+                    let text = match output {
+                        ToolOutcome::Text(text) => text,
+                        ToolOutcome::Blob { .. } => {
+                            return Err("导出应用工程意外返回了 blob".to_string())
+                        }
+                        ToolOutcome::Error(error) => return Err(error),
+                    };
+                    let exported: Value = serde_json::from_str(&text)
+                        .map_err(|error| format!("导出结果不是 JSON：{error}"))?;
+                    let project_dir = exported
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| "导出应用工程没有返回目录".to_string())?
+                        .to_string();
+                    if standard {
+                        // 旧的标准导出路径（远程/兼容）仍把 AOT 前端产物放进 payload/web。
+                        let aot_root = PathBuf::from(&project_dir)
+                            .join("webxui")
+                            .join("targets")
+                            .join("aot");
+                        if aot_root.is_dir() {
+                            for (relative, bytes) in read_tree(&aot_root)? {
+                                let target = PathBuf::from(&project_dir)
+                                    .join("package")
+                                    .join("payload")
+                                    .join("web")
+                                    .join(&relative);
+                                if let Some(parent) = target.parent() {
+                                    std::fs::create_dir_all(parent)
+                                        .map_err(|error| error.to_string())?;
+                                }
+                                std::fs::write(&target, bytes)
+                                    .map_err(|error| format!("写入 {} 失败：{error}", target.display()))?;
+                            }
+                        }
+                    }
+                    let platforms: Vec<String> = exported
+                        .get("platforms")
+                        .and_then(Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    (project_dir, platforms)
+                };
             if platforms.is_empty() {
                 return Err("没有可发布的平台".to_string());
             }
@@ -1666,7 +1697,7 @@ impl Webui {
             let fat = bundle_fat(packaging, mode);
 
             let mut build_args = json!({
-                "dir": project_dir,
+                "dir": project_dir.as_str(),
                 "verify": true,
                 "fat": fat,
             });
@@ -1731,7 +1762,7 @@ impl Webui {
             let mut publish_args = json!({
                 "appId": app.get("id"),
                 "version": next_version,
-                "projectDir": project_dir,
+                "projectDir": project_dir.as_str(),
                 "target": target,
             });
             if local {
@@ -1927,6 +1958,17 @@ impl Webui {
                     for (key, value) in fields {
                         object.insert(key.clone(), value.clone());
                     }
+                }
+            }
+            let target_kind = target
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("local");
+            if packaging == "standard" && target_kind == "local" {
+                crate::standard_project::ensure_scaffold(&root, &assembly.app)?;
+                if let Some(object) = publish_args.as_object_mut() {
+                    object.insert("projectDir".to_string(), json!(root.to_string_lossy()));
+                    object.insert("platform".to_string(), json!(platform));
                 }
             }
             let result = self.publish_app(&publish_args);

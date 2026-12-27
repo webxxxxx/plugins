@@ -1,6 +1,6 @@
 # ADR-0066：项目根目录标准 spk 工程与发布接口切换
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票 [#164](https://github.com/webxxxxx/plugins/issues/164)）
 - 关联：`plugins/webxui/src/standard_project.rs`（新增）、`plugins/webxui/src/workbench/store.rs`、`plugins/webxui/src/main.rs`、`plugins/webxui/package/prompts/dev-ticket.md`、`plugins/webxui/README.md`
 
 ## 背景
@@ -35,3 +35,17 @@ QuickJS 集成的是 WebXUI 自己的 Svelte/AOT 编译器和运行时；它不�
 - 发布构建链无 Node 依赖，但前端源码改动需要开发者/agent 在开发步骤构建 `dist` 并同步 `package/payload/web`；发布包以 `package/payload/web` 为最终前端代码。
 - `src/` 同时容纳前端 TS 源与 Rust 后端 `src/main.rs`，避免迁移现有 Vite 布局和打断进行中的 worktree；标准截图中的目录结构仍然齐全。
 - 本次不改变复合包与远程发布管线；后续如需统一再另开票。
+
+## Implementation
+
+- 实施分支 `fix/164`；新增 `standard_project.rs`：`ensure_scaffold` 生成/保留标准文件并同步根 `dist/index.html` 到 `package/payload/web`；`prepare_build` 把发布计划版本/身份临时写入 manifest 并用 Drop guard 恢复 manifest/Cargo.toml。
+- `workbench/store.rs::create_project` 对新的 complex 项目生成脚手架；`main.rs` 标准包 + 本地目标走 `projectDir=工作区根`，`publish_app` 跳过导出/AOT，直接 `template.build(dir=工作区根)` → `store.publish`；复合包/远程保持旧路径。
+- dev-ticket prompt 明确最终前端同步到 `package/payload/web`、后端 `src/main.rs`、发布构建链不运行 Node。
+- 脚手架 `.gitignore` 忽略 target/out/dist/node_modules/sdk/package/payload/bin。
+
+## Verification
+
+- webxui 全量 `cargo test`：**253 passed**（新增脚手架幂等/保留源码与 guard 恢复 2 个单测）。
+- `template.build(dir=D:\test, platform=x86_64-pc-windows-msvc, verify=true)` 成功：产物 `todo-0.1.0-x86_64-pc-windows-msvc.spk` 含 `manifest.json`、`payload/bin/todo.exe`、`payload/web/index.html` 与 `payload/web/assets/index-6_IihLt2.js`/CSS，确认打包的是项目 Vite 前端而不是 AOT 页面；Cargo.toml 由 template vendor 改写后人工恢复为仓外布局。
+- D:\test 已补标准结构并提交（含当前相对路径构建的 Vite `dist/` 前端代码）；待发布 webxui 新版本后用本地发布接口复验。
+
