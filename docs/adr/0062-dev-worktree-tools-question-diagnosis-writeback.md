@@ -42,5 +42,6 @@ WebXUI 开发票据的 agent 会话在 `ticket/<key>` 的独立 worktree 里运�
 
 - 事实：票 #2 已关闭后，agent 在同一会话追问“接着做 #3 还是 #4？”，但工作台 flow/dev_run 已自动创建/调度 #3、#4；这类收尾后的流程性提问没有业务决策价值，不应阻塞 dev_run 或占用待办。对账若在票据刚关闭、会话仍 running 时命中，仍可能生成一条 pending question Decision。
 - 决策：`interaction_check` 只同步**当前开发票据仍在 doing**的提问；execution 终态或开发票据已 done 时跳过并取消该会话遗留的 pending agent.question；`sync_execution` 在票据 done 时直接标记 completed、清 session_pending，不再等待收尾提问；dev-ticket prompt 明确 finish 后结束回合，下一张票由工作台自动调度，不要询问用户接着做哪张。
+- 验证：webxui 全量 `cargo test` **249 passed**（新增 closed_ticket_question_is_cancelled_instead_of_entering_todo）；真实宿主旧收尾会话（票 #2 done）无 agent.question 待办。
 - 取舍：完成/收尾阶段的 agent.question 只留在 agent 聊天界面，不复制到 webxui 待办；真正阻塞当前票据的提问仍会进入待办并写回诊断。
 

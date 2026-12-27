@@ -599,5 +599,5 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - 问题：票据 #2 已关闭后 agent 追问“接着做 #3 还是 #4”，flow 已自动创建/调度 #3、#4；这类非当前工作的 question 不应进入待办或阻塞 dev_run。
 - 修复：`interaction_check` 只同步开发票据仍处于 doing 时的提问；execution 终态或票据 done 时跳过并取消该会话遗留 pending agent.question；`sync_execution` 在票据 done 时标记 completed、清 session_pending；dev prompt 要求 finish 后直接结束，不询问下一张票。
-- 验证：待实现后补充。
+- 验证：webxui 全量 cargo test 249 passed（新增关闭票据后提问被取消、不进入待办用例）。
 

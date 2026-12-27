@@ -969,16 +969,17 @@ fn sync_execution(
     record["session_running"] = json!(running);
     record["session_pending"] = json!(pending);
     if ticket_status == "done" {
-        // 票据已关：旧会话结束后遗留的“下一步”提问不应再阻塞 dev_run；
-        // 只有会话还在真正运行（finish 返回前收尾）时才等待，结束后直接 completed。
-        if !running {
-            if record["status"].as_str() != Some("completed") {
-                record["status"] = json!("completed");
-                record["completed_at_ms"] = json!(now);
-            }
-            record["error"] = Value::Null;
-            record["session_pending"] = json!(false);
+        // 票据已关：收尾后的“下一张票”提问不进入待办，也不阻塞 dev_run。
+        let _ = agent::interaction_check(
+            workbench,
+            &json!({ "project_id": project_id, "execution_id": execution_id, "apply": true }),
+        );
+        if record["status"].as_str() != Some("completed") {
+            record["status"] = json!("completed");
+            record["completed_at_ms"] = json!(now);
         }
+        record["error"] = Value::Null;
+        record["session_pending"] = json!(false);
     } else if running || pending {
         if !matches!(
             record["status"].as_str(),

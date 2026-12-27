@@ -939,6 +939,28 @@ pub fn question_event(workbench: &Workbench, arguments: &Value) -> Result<Value,
     )
 }
 
+/// 开发票据已关闭时，agent 收尾后的“下一张做哪张”之类提问不再代表待办阻塞。
+fn development_ticket_done(workbench: &Workbench, project: &Project, record: &Value) -> bool {
+    if record.get("stage").and_then(Value::as_str) != Some("development") {
+        return false;
+    }
+    let Some(ticket_id) = record.get("ticket_id").and_then(Value::as_str) else {
+        return false;
+    };
+    let effort = record
+        .get("effort")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(project.slug.as_str());
+    let Ok(tickets) = super::tracker::ticket_rows_for_effort(workbench, project, effort) else {
+        return false;
+    };
+    tickets.iter().any(|ticket| {
+        ticket.get("id").and_then(Value::as_str) == Some(ticket_id)
+            && ticket.get("status").and_then(Value::as_str) == Some("done")
+    })
+}
+
 /// 从提问前的 assistant 正文提取诊断：截到 question fence 之前，避免把选项 JSON 当诊断。
 fn interaction_diagnosis(
     workbench: &Workbench,
@@ -1009,9 +1031,17 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
     let ticket_id = record.get("ticket_id").cloned().unwrap_or(Value::Null);
     let effort_link = record.get("effort").cloned().unwrap_or(Value::Null);
     let requirement_link = record.get("requirement_id").cloned().unwrap_or(Value::Null);
+    let execution_terminal = matches!(
+        record.get("status").and_then(Value::as_str),
+        Some("completed" | "failed" | "cancelled" | "interrupted")
+    );
+    let skip_questions = execution_terminal || development_ticket_done(workbench, &project, &record);
     let mut questions = Vec::new();
     let mut refs = Vec::new();
     for interaction in interactions {
+        if skip_questions {
+            break;
+        }
         let kind = interaction
             .get("kind")
             .and_then(Value::as_str)
