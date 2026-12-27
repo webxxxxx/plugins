@@ -257,7 +257,7 @@ export function pluginUI() {
         });
       }
       if (name === 'session_state') {
-        const { sessions, projects, ...lightweightState } = state;
+        const { sessions, projects, ...lightweightState } = globalThis.__stateOverride ?? state;
         return JSON.stringify(lightweightState);
       }
       if (name === 'status') {
@@ -4515,6 +4515,73 @@ await runCheck(
   3500,
 );
 console.log('ui-dom live process order test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: {
+      ...stateProcess,
+      running: true,
+      messages: [
+        { role: 'user', content: '检查', tool_calls: [], tool_call_id: null, image_count: 0 },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const handler = globalThis.__agentHandlers?.[0];
+    const argumentsText = JSON.stringify({ argv: ['echo', 'hi'], description: '列出文件' });
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: { type: 'tool_call_finished', id: 'live-tool-1', name: 'exec', arguments: argumentsText },
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    globalThis.__stateOverride = {
+      ...(globalThis.__stateOverride ?? {}),
+      messages: [
+        { role: 'user', content: '检查', tool_calls: [], tool_call_id: null, image_count: 0 },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'live-tool-1', name: 'exec', arguments: argumentsText }],
+          tool_call_id: null,
+          image_count: 0,
+        },
+        {
+          role: 'tool',
+          content: 'live-output-line',
+          tool_calls: [],
+          tool_call_id: 'live-tool-1',
+          image_count: 0,
+        },
+      ],
+    };
+    handler?.onMessage?.('notifications/message', {
+      type: 'agent_event',
+      session_id: 'session-1',
+      event: {
+        type: 'tool_call_completed',
+        tool_call_id: 'live-tool-1',
+        tool_name: 'exec',
+        success: true,
+        kind: 'ok',
+        duration_ms: 1,
+      },
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    const card = [...document.querySelectorAll('.agent-tool-card')].at(-1);
+    if (card) card.open = true;
+    await new Promise((r) => setTimeout(r, 80));
+    body.dataset.livetooloutput = String(
+      Boolean(card?.querySelector('.agent-tool-content')?.textContent.includes('live-output-line')),
+    );
+  }, 650);`,
+  { livetooloutput: 'true' },
+  3500,
+);
+console.log('ui-dom live tool output test passed');
+
 
 await runCheck(
   browser,

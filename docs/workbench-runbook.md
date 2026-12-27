@@ -580,5 +580,5 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - 问题：思考过程展开工具卡片，运行中只有“输入”，输出要等 `turn_done` 重绘历史才出现。
 - 修复：实时卡片按 `tool_call_id` 建映射；`tool_call_completed` 后调用 `session_state` 找到已落盘的 `role=tool` 消息，回填输出（一次短暂重试，失败由回合结束重绘兜底）；输出渲染抽到 `agent-tool-output.js`，不改 core 事件协议。
-- 验证：待实现后补充。
+- 验证：新增 UI DOM 用例通过（运行中工具卡片出现“输出”与结果正文）；相关过程分组/子代理用例通过；agent.js 9883 行无增长。
 

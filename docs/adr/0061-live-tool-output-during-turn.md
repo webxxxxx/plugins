@@ -1,6 +1,6 @@
 # ADR-0061：运行中工具卡片实时回填输出
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票 [#158](https://github.com/webxxxxx/plugins/issues/158)）
 - 关联：ADR-0007、`plugins/agent/package/payload/web/agent.js`、`plugins/agent/tests/ui-dom.test.mjs`
 
 ## 背景
@@ -25,3 +25,15 @@
 
 - 每次可见工具完成多一次 `session_state` 请求；换来不升事件帧、不改 core、不回传大结果正文，并展示 spill/prune 后的最终文本。
 - 首次请求若早于 `record_tool_result` 落盘，靠一次重试兜底；极端失败仍由回合结束重绘保证最终可见。
+
+## Implementation
+
+- 实施分支 `fix/158`；新增 `plugins/agent/package/payload/web/agent-tool-output.js`（`appendToolOutputSection`、`findLatestToolResult`、`hydrateLiveToolOutput`），`agent.js` 导入并保留卡片挂载与回填调用。
+- `view.liveToolCards` 按 `tool_call_id` 记录实时卡片；`tool_call_finished` 传 `id`；`tool_call_completed` 调用 `session_state` 回填（150ms 重试一次）；`renderMessages` 清空映射。
+- UI DOM 测试桩支持 `__stateOverride` 覆盖 `session_state`，新增运行中工具输出可见性用例。
+
+## Verification
+
+- 新增 UI DOM 用例 `ui-dom live tool output test passed`；原有相关过程分组、后台运行指示、子代理状态用例通过（全量仍有既有 `md`/`filehidescomposer`/`trimpreview` 失败，待单票处理）。
+- `node --check` 通过；`agent.js` 保持 9883 行（≤ 固定点）；`size-lint` 无新增违规。
+
