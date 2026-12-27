@@ -1210,6 +1210,7 @@ async function loadSelected() {
     project.headless ? " · 无页面（跳过原型/G2）" : ""
   }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
   $("wb-upgrade").hidden = project.kind !== "simple";
+  $("wb-open-svelte-editor").hidden = project.kind !== "complex";
   const complex = project.kind === "complex";
   if (!complex) {
     state.progress = null;
@@ -1473,6 +1474,10 @@ $("wb-create-form").addEventListener("submit", (event) => {
     writeHashProject(state.selected);
     await refreshNow();
   });
+});
+$("wb-open-svelte-editor").addEventListener("click", () => {
+  if (!state.selected) return;
+  window.open(`editor/svelte.html?project=${encodeURIComponent(state.selected)}`, "_blank", "noopener");
 });
 $("wb-upgrade").addEventListener("click", () =>
   run(async () => {
