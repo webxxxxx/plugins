@@ -3,14 +3,17 @@
 import assert from "node:assert/strict";
 import {
   decisionAnswer,
+  decisionAnswerSummary,
   decisionOpenArgs,
   decisionStatusLabel,
+  decisionTimes,
   errorMessage,
   flowRunActions,
   flowRunPauseHint,
   flowRunStatusLabel,
   flowRunStepText,
   flowStepStateLabel,
+  formatLocalTimestamp,
   gateRows,
   nextStageLabel,
   parseRequirementContent,
@@ -367,6 +370,54 @@ test("ticket status tones distinguish todo, doing, blocked and done", () => {
   assert.equal(ticketStatusTone("blocked"), "danger");
   assert.equal(ticketStatusTone("done"), "done");
   assert.equal(ticketStatusTone("unknown"), "pending");
+});
+
+test("decision history times and answer summary are formatted", () => {
+  const created = new Date(2026, 11, 27, 18, 1, 20).getTime();
+  const resolved = new Date(2026, 11, 27, 18, 1, 28).getTime();
+  assert.equal(formatLocalTimestamp(created), "2026-12-27 18:01:20");
+  assert.equal(formatLocalTimestamp(0), "");
+  assert.deepEqual(decisionTimes({
+    status: "pending",
+    created_at_ms: created,
+    updated_at_ms: resolved,
+  }), { created, processed: 0 });
+  assert.deepEqual(decisionTimes({
+    status: "resolved",
+    created_at_ms: created,
+    resolution: { at_ms: resolved },
+    history: [{ at_ms: created + 5000 }],
+  }), { created, processed: resolved });
+  assert.deepEqual(decisionTimes({
+    status: "cancelled",
+    created_at_ms: created,
+    updated_at_ms: created + 1000,
+    history: [{ status: "cancelled", at_ms: created + 2000 }],
+  }), { created, processed: created + 2000 });
+  assert.deepEqual(decisionTimes({
+    status: "resolved",
+    created_at_ms: created,
+    updated_at_ms: created + 3000,
+    history: [],
+  }), { created, processed: created + 3000 });
+  assert.equal(
+    decisionAnswerSummary({
+      questions: [{ key: "q1", title: "选一个", options: [{ id: "a", label: "方案 A" }, { id: "b", label: "方案 B" }] }],
+      answer: { answers: [{ key: "q1", selected: ["b"] }] },
+    }),
+    "选一个：方案 B",
+  );
+  assert.equal(
+    decisionAnswerSummary({
+      options: [{ id: "approve", label: "批准" }, { id: "deny", label: "拒绝" }],
+      answer: { value: "approve" },
+    }),
+    "批准",
+  );
+  assert.equal(
+    decisionAnswerSummary({ answer: { free_text: "手写理由" } }),
+    "自由文本：手写理由",
+  );
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

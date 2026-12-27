@@ -37,8 +37,15 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `feat/138`（#138）；WebXUI 0.3.176（仅前端资产）。
+- `workbench-model.mjs` 新增 `formatLocalTimestamp`、`decisionTimes`、`decisionAnswerSummary` 纯函数。
+- `workbench-view.mjs`：所有待办项显示时间行（历史创建+处理、pending 创建）；所有非 pending 项用原生 button `createHistoryToggle` 展开/收起（`aria-expanded`/`aria-controls`），默认折叠；展开面板 `renderDecisionHistoryBody` 统一渲染各题只读选项、详情字段（问题/原因/状态/来源/resolver/理由/置信度/创建处理时间/答案/工具/参数摘要/AI 建议/links）、history 时间线、默认折叠原始 JSON；审批类无 questions 也显示“详情”徽标与面板。
+- `workbench.css` 增加时间行、详情字段、时间线、原始 JSON 样式（只用现有 tokens）。
+- `scripts/workbench-ui-test.mjs` 新增时间/回退/答案摘要断言，**19 passed**。
 
 ## Verification
 
-待实施后回写。
+- `node scripts/workbench-ui-test.mjs`：**19 passed**；`node --check` model/view 通过。
+- WebXUI 全量 `cargo test`：**237 passed**（本轮仅前端资产）。
+- 真实宿主：部署 0.3.176 后静态资产检查通过（安装目录包含 formatLocalTimestamp/decisionTimes/decisionAnswerSummary、renderDecisionHistoryBody/appendHistoryTimeline、`.wb-history-details` 样式）；页面刷新目视由用户确认（无自动化浏览器截图测试）。
+- 限制：不持久化展开状态；时间显示为浏览器本地时间到秒；无新轮询/定时器；无后端变更。

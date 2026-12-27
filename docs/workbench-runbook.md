@@ -445,3 +445,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 测试：worktree 单元测试 4 项、workbench 81 项、webxui 全量 **237 passed**、agent 全量 **185 passed**（明细见 ADR-0039 Verification）。
 - 真实宿主（2026-12-27，agent 0.41.142 + webxui 0.3.175）：临时 git 项目 + 本地 bare remote，真实 API 走通 project_create → work_item_create → ticket_start → ticket_finish：worktree/分支正确创建、`.git/info/exclude` 生效、`session_state.session_workspace` 指向 worktree、未提交文件由 finish 自动提交并合入 master、worktree/分支清理、remote master 与本地 HEAD 一致、deck 票为 done；临时项目/目录/remote 已删除。过程中确认项目已有 `.gitignore` 时不会自动补 `.workbench/*` 忽略项，真实项目需保留这些既有忽略项，否则 finish 的“主工作区 clean”检查会因 `.workbench/revision.json` 脏而拒绝。
 - 限制：不做 OS 级沙箱；`full_access` 按现有权限仍可更宽访问；不新增集成 flow 节点/技能（按推荐 A）；多需求 effort 的 worktree key 使用 effort 前缀避免票号冲突。
+
+## 41. 待办历史时间与全量展开（ADR-0040，票 #138）
+
+- 实施（2026-12-27，WebXUI 0.3.176）：`workbench-model.mjs` 新增 `formatLocalTimestamp`、`decisionTimes`、`decisionAnswerSummary`；`workbench-view.mjs` 所有待办项显示时间行（历史创建+处理、pending 创建，本地时间到秒、title 同值）；所有非 pending 项（含无 questions 审批类）改为原生 button 展开/收起，带 `aria-expanded`/`aria-controls`；展开面板统一包含 questions 只读选项、问题/原因/状态/来源/resolver/理由/置信度/时间/答案/工具/参数摘要/AI 建议/links、history 时间线、默认折叠原始 JSON；CSS 用现有 tokens。
+- 验证：`workbench-ui-test.mjs` **19 passed**；webxui 全量 `cargo test` **237 passed**；部署 0.3.176 后静态资产检查通过（含时间/展开函数与样式）+ 页面刷新目视（无自动化浏览器截图测试）。
+- 限制：默认折叠不持久化；时间用浏览器本地时间；不改后端 Decision 数据结构。

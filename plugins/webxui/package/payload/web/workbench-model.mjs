@@ -244,6 +244,57 @@ export function selectedQuestionOptions(decision, question) {
   return typeof decision?.answer?.value === 'string' ? [decision.answer.value] : [];
 }
 
+/** 本地时间统一显示到秒；悬停 title 用同一完整本地时间。 */
+export function formatLocalTimestamp(ms) {
+  const value = Number(ms);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  const date = new Date(value);
+  const pad = (part) => String(part).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+/** 待办历史时间：创建时间固定；处理时间取 resolution.at_ms，其次最后一条 history/updated_at_ms。 */
+export function decisionTimes(decision) {
+  const created = Number(decision?.created_at_ms) || 0;
+  if (!created) return { created: 0, processed: 0 };
+  if (decision?.status === 'pending') return { created, processed: 0 };
+  const history = Array.isArray(decision?.history) ? decision.history : [];
+  const processed =
+    Number(decision?.resolution?.at_ms) ||
+    Number(history[history.length - 1]?.at_ms) ||
+    Number(decision?.updated_at_ms) ||
+    0;
+  return { created, processed };
+}
+
+/** 历史答案摘要：多题/自由文本/选项标签，用于展开面板的“答案”字段。 */
+export function decisionAnswerSummary(decision) {
+  const answer = decision?.answer || {};
+  const free = answer.free_text ?? answer.freeText;
+  if (Array.isArray(answer.answers)) {
+    const questions = Array.isArray(decision?.questions) ? decision.questions : [];
+    const rows = answer.answers.map((item, index) => {
+      const question = questions.find((row) => row?.key === item?.key) || questions[index];
+      const selected = Array.isArray(item?.selected)
+        ? item.selected.map((value) => String(value))
+        : [];
+      const labels = selected.map(
+        (id) => (question?.options || []).find((option) => option.id === id)?.label || id,
+      );
+      const title = question?.title || question?.key || `Q${index + 1}`;
+      return `${title}：${labels.join('、') || '（未选择）'}`;
+    });
+    if (free) rows.push(`自由文本：${free}`);
+    return rows.join('；');
+  }
+  const value = answer.value ?? answer.optionId ?? answer.label;
+  const options = Array.isArray(decision.options) ? decision.options : [];
+  const label = options.find((option) => option?.id === value)?.label || value;
+  return [typeof label === 'string' ? label : '', free ? `自由文本：${free}` : '']
+    .filter(Boolean)
+    .join('；');
+}
+
 /** 审批类历史 Decision 的状态文案：resolved + approve/deny 明确显示批准/拒绝。 */
 export function decisionStatusLabel(decision) {
   if (decision?.source !== "agent.approval" || decision?.status !== "resolved") return null;
