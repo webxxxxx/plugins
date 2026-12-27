@@ -71,7 +71,7 @@
 - 顶层宿主工具：配置 `resident_host_tools`（默认仅 `svcd.services`；Deck 等高频宿主工具需显式配置）把高频宿主工具以可读名直接注册到模型工具列表，仍受项目/预设/模式与审批约束；预设可用 `resident_host_tools` 覆盖（内置「编程模式」已包含 Deck 工具），上限 16 个，超出部分继续走 `tools_search` 目录。宿主工具 schema 若声明 `workspace` / `sessionId`，调用前强制覆盖为当前会话上下文，忽略模型传入值。
 - 宿主工具加载策略：`host_tool_loading` 支持 `search`、`upfront`、`auto`（等价 `auto:10%`）与 `auto:N%`，只作用于宿主来源；`auto` 的比较预算会扣除已强制顶层的工具（内置工具、元工具、顶层宿主工具等）。`search` 下搜索不再动态激活工具，`available_specs` 始终不包含中途激活项，搜索结果携带 schema 且受 16KB 总预算约束；系统提示与运行时上下文按加载模式引导直接调用或搜索/描述/调用，`agent-core` 的 `HostToolLoading` 在会话首次解析后固定。外部 MCP 工具在「设置 → MCP 管理」里按项目分配后进入统一目录（`mcp__<server>__<tool>`）；是否置顶由该记录的「作为顶层工具」决定，未置顶或元数据未就绪时仍可搜索/描述/调用。宿主加载策略只作用于宿主来源，外部 MCP 顶层工具被视为已强制顶层的普通工具，与内置工具、元工具、顶层宿主工具一起计入 `auto` 的强制预算。
 - 工具选择评测与指标：agent-core 新增 `tool_call_completed` 事件（仅工具名、成功、结果类别与耗时，不含参数），Agent 汇总 `status.tool_metrics`（total/success/failed/unknown/disabled/denied/invalid_arguments/scope_denied/cancelled/total_duration_ms 与最近 20 条脱敏轨迹）并写日志；场景评测命令：`cd plugins/agent/core && cargo test --test tool_selection_eval`（列出 webxui 页面、flow 查询与运行提交、读取日志、读写插件配置、查询 turso、web 工具替代关系、禁用生命周期）。
-- thinking 模式推理内容：assistant 消息的 `reasoning_content`（包括空字符串）会翻译进 `Message.reasoning`、JSONL 持久化和模型请求，下一轮及 `/compact` 摘要请求原样回传；旧 transcript 缺失该字段时在收到 DeepSeek thinking 模式特定 400 后自动补空字符串重试一次。`/retry` 原地重试上一回合失败/中断的模型步骤：不新增 user 消息、不重复用户气泡，前端清掉错误并刷新当前回合；同一过程组内的思考/工具会继续追加，不再凭空拆成两条“思考过程”。
+- thinking 模式推理内容：assistant 消息的 `reasoning_content`（包括空字符串）会翻译进 `Message.reasoning`、JSONL 持久化和模型请求，下一轮及 `/compact` 摘要请求原样回传；旧 transcript 缺失该字段时在收到 DeepSeek thinking 模式特定 400 后自动补空字符串重试一次。`/retry` 原地重试上一回合失败/中断的模型步骤：不新增 user 消息、不重复用户气泡，前端清掉错误并刷新当前回合；同一过程组内的思考/工具会继续追加，不再凭空拆成两条“思考过程”。`retry_turn` 能力支持可选 `session_id`（含后台会话）与 `max_model_steps`，供 WebXUI 在失败票据重试时续接原会话而不重复追加 `/implement` 用户消息；`max_model_steps` 仅对新回合/重试回合分别计数，workbench 重试仍传 64。
 - 隐藏系统上下文：Core 在模型请求前注入系统提示、运行时上下文（工作区路径、访问模式、预设/审批/Web 工具与工具组/顶层宿主工具信息）和工作区规则（`AGENTS.md` / `GLAD.md`）；内置提示包含工具/审批/模式约束，可用技能目录统一由 `Skill` 工具描述提供（只列模型可调用技能，仅允许用户手动调用的技能不进入模型上下文）；这些消息不写入会话 JSONL，也不显示为聊天记录，压缩/恢复后保持稳定且不重复。
 - 会话使用 JSONL 日志、blob 与摘要在插件 data 目录持久化；归档保留日志（对应 DSH 的 archive 语义，不物理删除会话）。会话索引按会话拆成 `session-index/<session_id>.json` 单文件，启动不扫描、不加载、不清理索引；新建/分叉/回合结束/回退时同步写入对应会话索引，删除会话/项目时同步删除对应文件；真正访问缺失索引时才按需重建，外部删除留下的残留文件由当前会话目录在查询时过滤。搜索文本按 64KiB、首条 prompt 与单条子代理 prompt 按 16KiB、子代理 prompt 总量按 64KiB 截断。
 - 首页入口（`ui.entry`）为 `payload/web/index.html`（旧版手写工作台）。
@@ -117,6 +117,7 @@
 | `preferences_get` | 读取 Agent 界面通用设置（`suggestionsEnabled`） |
 | `preferences_set` | 保存 Agent 界面通用设置；只影响界面显示，不改变工具注册 |
 | `chat` | 启动一个用户回合，或 `steer: true` 在运行中插话（下一个模型步骤并入当前回合）；立即返回 `accepted`/`steered`；事件经 `notifications/message` 推送 |
+| `retry_turn` | 原地重试上一回合失败/中断的模型步骤，不新增 user 消息；可选 `session_id`（active 或后台会话）与 `max_model_steps`；带 `session_id` 时后台/非 active 会话也可重试，UI `/retry` 不传参数仍作用于当前会话 |
 | `cancel` | 取消当前活动会话的运行中回合 |
 | `approve` | 批准/拒绝等待中的工具调用（`tool_call_id` + `approve`/`deny`） |
 
