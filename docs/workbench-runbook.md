@@ -623,7 +623,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - 问题：popover 头部“后台任务”与 jobs 子列表标题“后台任务”重复。
 - 修复：jobs 子列表标题改“执行作业”，保留分组；更新 ui-dom 回归断言。
-- 验证：ui-dom call jobs popover 用例通过（标题唯一 + 执行作业）；agent 发布后验证。
+- 验证：webxui 全量 cargo test 253 passed；D:\test template.build 成功且 spk 不含残留 spk；前端迁移 front/、根 src 仅 main.rs。
 
 ## 69. 标准 spk 工程前端源码迁到 front/（ADR-0066 修订，票 #165）
 
