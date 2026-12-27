@@ -286,6 +286,53 @@
       }
     },
     {
+      "name": "svelte_files_list",
+      "effect": "read",
+      "desc": "列出 workspace 的 webxui/pages/*.svelte 与 webxui/components/*.svelte 文件及内容 hash",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "required": ["workspace"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "svelte_file_read",
+      "effect": "read",
+      "desc": "读取一个 Svelte 页面/组件源码与内容 hash",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": { "type": "string" },
+          "kind": { "type": "string", "enum": ["page", "component"] },
+          "name": { "type": "string" }
+        },
+        "required": ["workspace", "kind", "name"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "svelte_file_write",
+      "effect": "write",
+      "desc": "写入一个 Svelte 页面/组件源码；支持 base_hash 乐观锁，冲突返回 hash_conflict",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": { "type": "string" },
+          "kind": { "type": "string", "enum": ["page", "component"] },
+          "name": { "type": "string" },
+          "source": { "type": "string" },
+          "base_hash": { "type": "string" }
+        },
+        "required": ["workspace", "kind", "name", "source"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "list_files",
       "effect": "read",
       "desc": "列出项目文件（id/name/revision/pages/updatedAt）；没有实体文件时把旧的 pages/ 呈现为 synthetic default",
