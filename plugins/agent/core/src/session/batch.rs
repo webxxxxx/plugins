@@ -188,14 +188,15 @@ impl SessionInner {
                     .clone()
                     .unwrap_or_else(|| "{}".to_string()),
             );
-            let (tool, arguments, permission, concurrency_safe) =
+            let (resolved_synthetic, tool, arguments, permission, concurrency_safe) =
                 match self.resolve_tool_call(&synthetic) {
                     ResolvedToolCall::Ready {
+                        call,
                         tool,
                         arguments,
                         permission,
                         concurrency_safe,
-                    } => (tool, arguments, permission, concurrency_safe),
+                    } => (call, tool, arguments, permission, concurrency_safe),
                     ResolvedToolCall::Outcome {
                         success,
                         kind,
@@ -211,14 +212,20 @@ impl SessionInner {
                 match batch_authorize_outcome(
                     sub_index,
                     &name,
-                    self.authorize_tool_call(turn_id, &synthetic, permission, &arguments, cancel)
-                        .await,
+                    self.authorize_tool_call(
+                        turn_id,
+                        &resolved_synthetic,
+                        permission,
+                        &arguments,
+                        cancel,
+                    )
+                    .await,
                 ) {
                     BatchAuthorize::Allowed => {
                         let context = self.build_tool_context(cancel.clone(), tx);
                         let abort = in_flight.spawn(run_tool_call_managed(
                             sub_index,
-                            synthetic,
+                            resolved_synthetic,
                             tool,
                             arguments,
                             context,
@@ -253,14 +260,20 @@ impl SessionInner {
             match batch_authorize_outcome(
                 sub_index,
                 &name,
-                self.authorize_tool_call(turn_id, &synthetic, permission, &arguments, cancel)
-                    .await,
+                self.authorize_tool_call(
+                    turn_id,
+                    &resolved_synthetic,
+                    permission,
+                    &arguments,
+                    cancel,
+                )
+                .await,
             ) {
                 BatchAuthorize::Allowed => {
                     let context = self.build_tool_context(cancel.clone(), tx);
                     let (_, outcome) = run_tool_call_managed(
                         sub_index,
-                        synthetic,
+                        resolved_synthetic,
                         tool,
                         arguments,
                         context,

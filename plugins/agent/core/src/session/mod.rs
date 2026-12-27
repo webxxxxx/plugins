@@ -239,6 +239,7 @@ impl ToolRunOutcome {
 
 enum ResolvedToolCall {
     Ready {
+        call: ToolCall,
         tool: Arc<dyn Tool>,
         arguments: Value,
         permission: ToolPermission,
