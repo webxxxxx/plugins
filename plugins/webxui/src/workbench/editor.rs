@@ -18,7 +18,7 @@ use super::artifacts;
 use super::flows::FlowHost;
 use super::store::{
     atomic_write, check_base, commit, current_revision, now_ms, now_secs, project,
-    require_complex, require_string, stable_hash, Project,
+    require_complex, stable_hash, Project,
 };
 use crate::components::Paths;
 

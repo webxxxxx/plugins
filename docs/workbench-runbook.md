@@ -630,4 +630,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 根 `src/` 只放 Rust 后端；前端源码、tests、node_modules、dist 迁到 `front/`。
 - `build.sh` 优先同步 `front/dist/`；纯静态前端复制 `front/index.html` 等；清理 payload/web 根目录残留 `.spk`。
 - 验证：待实现后补充。
+## 70. 复杂项目前端回到 webxui/ 根（ADR-0068，票 #167）
+
+- 前端工程根统一为 `<workspace>/webxui/`；标准工程移除 front/ 与 Vite/Node 构建，`build.sh` 只做 Rust 构建与 `out/<name>` 产出。
+- 标准本地发布在 `template.build` 前用 WebXUI QuickJS 编译 `webxui/current.json` + `webxui/components/*.svelte` 到 `package/payload/web`；`build.sh` 不再清空 payload/web。
+- 生成的 Rust 后端自带 `state` 能力（插件 data 目录 `state/state.json`，load/save/delete/get/set/patch，原子写、缺失/非法回空、写失败 `persisted:false`）；页面通过 `functionCall` → `capability.invoke` 调用。
+- 页面工具 `page_context/page_outline/page_apply/draft_*/page_propose` 支持 `workspace` 目标；`wb_bind_workspace/wb_editor_*` 支持可选 `workspace`；项目组件加入项目级 catalog。
+- 新增内置 UiStore 组件（sessionStorage，`storageKey` + 双向绑定 `value` 到 dataModel）；不提供全局 JS API，不保存任务等业务数据。
+- 验证：webxui 全量 cargo test 253 passed；`export_site workspace=D:\test` 产出 10 files/90791 bytes；临时 workspace `page_apply` CAS 生效；D:\test 已删除 front/ 并提交 2a52c1a；WebXUI 源码仓 UiStore 提交 ec3183c；部署 webxui 0.3.203。
 

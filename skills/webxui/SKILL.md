@@ -150,8 +150,9 @@ webxui.page_apply({
 - 项目内自定义组件：`<workspace>/webxui/components/*.svelte`；项目级 catalog，编译为客户端岛；默认 `only`（客户端），显式声明才 SSR。
 - UI Pack 源（需要复用时）：`<workspace>/webxui/ui-pack/`。
 - 工作区/开发 worktree：页面工具默认读写 `<workspace>/webxui`；开发票传入 `workspace=<ticket worktree 根>`，工具读写 `<worktree>/webxui`，草稿/revision 按 workspace 隔离。原型确认页作为开发基线，改页后 hash 变化显示 draft，不改 G2 快照。
-- 交互只用框架 action：`functionCall` 调内置动作（`setData`、`callComponent`、`openOverlay`、`closeOverlay`、`plugin.action`、`runActions`）或宿主动作（`capability.invoke`、`flow.*`）；业务持久化走项目后端 `state` 能力（`functionCall` → `capability.invoke`）；前端临时 UI 状态用内置 `UiStore` 组件（sessionStorage，通过 `callComponent` 命令）；**没有事件脚本、没有 window.wxPage/全局状态桥、没有注入脚本**。
+- 交互只用框架 action：`functionCall` 调内置动作（`setData`、`callComponent`、`openOverlay`、`closeOverlay`、`plugin.action`、`runActions`）或宿主动作（`capability.invoke`、`flow.*`）；业务持久化走项目后端 `state` 能力（`functionCall` → `capability.invoke`）；前端临时 UI 状态用内置 `UiStore` 组件（`storageKey` + 双向绑定 `value` 到 dataModel，自动同步 sessionStorage）；**没有事件脚本、没有 window.wxPage/全局状态桥、没有注入脚本**。
 - 前端编译由 WebXUI 用 QuickJS 统一完成（页面 + 项目内组件 → AOT 交互站点 → `package/payload/web`），发布前调用；`build.sh` 只编译 Rust 后端，不碰 `payload/web`。
 - 无 Node 前端测试可放 `<workspace>/webxui/tests/*.test.mjs`（开发阶段可用 Node 跑，构建/发布不调用）。
 - 更细的组件/action/状态契约见 [reference/frontend.md](reference/frontend.md)。
+
 

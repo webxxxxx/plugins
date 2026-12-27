@@ -26,7 +26,11 @@
 
 ## UiStore（只存临时 UI 状态）
 
-内置工具组件，使用 sessionStorage（刷新保留、关标签清除），不持久化任务等业务数据；通过现有 `functionCall` → `callComponent` 命令 `load/save/set/patch/remove/clear` 调用；不提供全局 JS API。
+内置组件，使用 sessionStorage（刷新保留、关标签清除），不持久化任务等业务数据；不提供全局 JS API。用现有 A2UI 双向绑定：
+
+- props：`storageKey`（sessionStorage key，默认 `webxui.ui`）、`value`（绑定到页面 dataModel 路径；catalog `bindings: ["value"]`）；
+- 页面通过现有 `functionCall`（`setData`/`capability.invoke`）改 dataModel，UiStore 自动写入 sessionStorage；挂载时从 sessionStorage 恢复并写回绑定值；
+- 不通过 `callComponent` 调任意组件方法（框架只支持配置型 action 命令）。
 
 ## 自定义组件
 
@@ -38,3 +42,4 @@
 ## 构建/发布
 
 WebXUI 用 QuickJS 编译 `webxui/current.json` + 项目内组件为 AOT 交互站点并写 `package/payload/web`；标准本地发布在 `template.build` 前执行；`build.sh` 只做 Rust 构建和 `out/<name>` 产出。构建/发布/运行时不需要 Node；开发测试可用 Node。
+
