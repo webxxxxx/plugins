@@ -1219,7 +1219,15 @@ function renderHeaderPopover() {
       content.className = 'agent-subagent-open';
       const dot = document.createElement('span');
       const childTone =
-        child.status === 'failed' ? 'failed' : child.status === 'interrupted' ? 'interrupted' : '';
+        child.status === 'failed'
+          ? 'failed'
+          : child.status === 'interrupted'
+            ? 'interrupted'
+            : child.status === 'running'
+              ? 'running'
+              : child.status === 'done'
+                ? 'done'
+                : '';
       dot.className = `agent-session-dot${childTone ? ` ${childTone}` : ''}`;
       const text = document.createElement('div');
       text.className = 'agent-popover-row-main';
@@ -1230,7 +1238,13 @@ function renderHeaderPopover() {
       const detail = document.createElement('span');
       detail.className = 'agent-popover-detail';
       detail.textContent = [
-        child.status === 'failed' ? '失败' : child.status === 'interrupted' ? '已中断' : '',
+        child.status === 'failed'
+          ? '失败'
+          : child.status === 'interrupted'
+            ? '已中断'
+            : child.status === 'running'
+              ? '运行中'
+              : '',
         child.access,
         child.prompt || child.workspace,
       ]
@@ -1615,9 +1629,12 @@ function ensureHeaderControls() {
 function updateHeaderControls() {
   const ui = ensureHeaderControls();
   if (!ui) return;
+  const runningChildren = visibleSubagentChildren().filter(
+    (child) => child.status === 'running',
+  ).length;
   const subagentCount =
     visibleSubagentChildren().length + (view.subagents.pending?.length ?? 0);
-  const runningSubagents = view.subagents.pending?.length ?? 0;
+  const runningSubagents = (view.subagents.pending?.length ?? 0) + runningChildren;
   ui.subButton.replaceChildren(iconSvg('users', 14));
   const subLabel = document.createElement('span');
   subLabel.textContent = String(subagentCount);

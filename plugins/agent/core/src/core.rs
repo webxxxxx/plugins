@@ -380,6 +380,11 @@ impl Core {
     }
 
     /// 当前核心的工具目录；用于项目/会话打开时触发按需预取。
+    /// 当前仍打开的子代理会话 id（供插件判断 live running 状态）。
+    pub fn open_subagent_ids(&self) -> std::collections::HashSet<crate::ids::SessionId> {
+        self.inner.deps.registry.open_subagent_ids()
+    }
+
     pub fn tool_catalog(&self) -> Option<Arc<ToolCatalog>> {
         self.inner.deps.tool_catalog.clone()
     }

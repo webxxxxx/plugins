@@ -485,3 +485,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 实施（2026-12-27，WebXUI 0.3.180）：`workbench-model.mjs` 新增 sameDetail/pushDetailStack/popDetailStack；`workbench.js` 增加 `state.detailStack`（打开 requirement/ticket/release 详情时压入当前详情；backFromDetail 先 pop 恢复，栈空回项目列表；切项目/无项目/删需求清栈）；详情顶部按钮文案/aria-label 改为“返回”；评论行去掉背景/卡片边框与 `.wb-comment.completion` 绿色背景，保留“完成”绿色标签与底部分隔线。
 - 验证：`workbench-ui-test.mjs` **22 passed**；webxui 全量 `cargo test` **238 passed**；部署 0.3.180 后静态检查返回文案/detailStack/评论透明背景与无 completion 绿色规则，页面刷新目视（列表→需求→票据返回需求，再返回列表；评论无背景色）。
 - 限制：详情来源栈只在页面内存，刷新后无来源回列表；评论完成仅标签高亮。
+
+## 47. 子会话运行状态与图标（ADR-0046，票 #144）
+
+- 现象：subagent 运行中显示黄色“已中断”，有时无图标；后台化/嵌套子代理不在 pending，子会话日志末尾未收尾被 `child_session_status` 判 interrupted；前端 childTone 只处理 failed/interrupted，done 无 done 类而基础圆点后段样式为透明。
+- 修复（agent 0.41.145）：core registry 新增 `open_subagent_ids()`（sessions+pending 的 Subagent→session_id），Core 暴露；agent `collect_subagent_children` 用 live 打开集合覆盖子会话 `status=running`（直接/嵌套/候选），否则沿用日志末尾 done/failed/interrupted；前端 childTone 补 running/done（蓝/绿圆点）、running 文案“运行中”，头部运行数计入 visible running children；running 子会话仍不可删除。
+- 验证：agent 全量 `cargo test` 186 passed；core `--test subagent` 9 passed；UI DOM 套件 subagent naming 用例（新增 running/done 图标与头部运行点断言）通过，套件后续既有 `md expected true` 失败未改变；部署 agent 0.41.145 后确认安装资产 `payload/web/agent.js` 含 `child.status === 'running'` 分支（3 处），version 0.41.145 运行中。
+- 限制：done 无额外文案；旧孤儿子会话仍按日志末尾；生产 live 集合覆盖 core registry 中子代理。

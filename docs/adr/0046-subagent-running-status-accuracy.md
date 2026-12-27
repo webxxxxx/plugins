@@ -41,8 +41,15 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/144`（#144）；agent 0.41.145（agent-core + agent 插件）。
+- core：`CoreRegistry::open_subagent_ids()` 遍历已提交/ pending 的 `SessionKind::Subagent` registration，用 `session_ids` 返回仍打开的 id 集合；`Core::open_subagent_ids()` 暴露；新增核心测试 `open_subagent_ids_tracks_running_child_and_clears_after_finish`。
+- agent backend：`collect_subagent_children` 获取 live ids，新增 `status_for_child(running, records)`，直接/嵌套/候选子会话若仍打开则 `status="running"`，否则沿用 `child_session_status`；新增单测 `live_running_child_status_overrides_transcript_tail`。
+- agent UI：`childTone` 支持 `running`/`done`/`failed`/`interrupted`；详情文案 running=运行中、failed=失败、interrupted=已中断（done 保持原格式）；`updateHeaderControls` 运行数 = pending + visible running children；`endedSubagentChildren` 仍排除 running（不能删除）。
+- UI DOM 测试扩展 `subagent naming` 用例：新增 running 子会话断言（蓝色 running 点、运行中文本、无删除按钮）、done 子会话断言（done 绿点）、头部运行圆点；通过（后续既有 `md expected true` 预存失败与本票无关）。
 
 ## Verification
 
-待实施后回写。
+- agent 全量 `cargo test`：**186 passed**；agent-core `cargo test --test subagent`：**9 passed**（含新增 live ids 测试）；新增 helper 单测通过。
+- agent UI DOM 套件：`subagent naming test passed`（含 running/done 图标、运行中文案、头部运行点新断言）；套件后续在既有 `md expected true` 失败处退出，该失败为修改前既有问题，与本票无关。
+- 真实宿主（2026-12-27，agent 0.41.145）：安装目录 `payload/web/agent.js` 含 `child.status === 'running'` 分支（grep 命中 3 处，覆盖 childTone/详情文本等），version 0.41.145 运行中；真实后台/嵌套子代理状态由后续使用确认。
+- 限制：done 子会话仍不额外显示“已完成”文案（保持原详情格式），但显示绿色 done 圆点；core 打开会话集合只覆盖通过 core registry 运行的子代理（生产路径）；旧孤儿子会话仍按日志末尾判断。
