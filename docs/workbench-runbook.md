@@ -575,3 +575,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：`stop.rs` 收集终态 execution 的 session 并取消匹配 run/session/requirement 的失败 Decision（worktree 清理仍只针对活跃 session）；`pending_failure_decisions` 无 session 时回退 links requirement/effort；`cancel_decision` 仅 `source=agent.failure` 清理；`git_tracked_dirty` 严格检查全部 tracked 文件；agent batch 实现迁到 `session/batch.rs` 并抽出统一策略结果映射，`session_rename` 迁到 `session_ops.rs`，测试拆到 `src/plugin/tests/` 子模块，`agent.js` 抽到 `agent-session-state.js`；`config-check-test.sh` 增加 webxui 用例；deck 复用 `workspace::unix_ms`；修正 `core.rs` 注释。
 - 验证：agent 186 + core 全量、webxui 247、deck 82、workbench-ui 29 passed；size-lint 本轮新增违规清零；webxui `--check-config` 好/坏配置实测通过。
 - 未解决次要项：配置解析骨架与勾选项提示标记仍有两处重复；agent UI DOM 全量既有 `md expected true` 失败待单票处理。
+
+## 61. 运行中工具卡片实时回填输出（ADR-0061）
+
+- 问题：思考过程展开工具卡片，运行中只有“输入”，输出要等 `turn_done` 重绘历史才出现。
+- 修复：实时卡片按 `tool_call_id` 建映射；`tool_call_completed` 后调用 `session_state` 找到已落盘的 `role=tool` 消息，回填输出（一次短暂重试，失败由回合结束重绘兜底）；输出渲染抽到 `agent-tool-output.js`，不改 core 事件协议。
+- 验证：待实现后补充。
+
