@@ -1,6 +1,6 @@
 # ADR-0038：区分票据“实施中”和“待实施”状态颜色
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票 [#136](https://github.com/webxxxxx/plugins/issues/136)，已本地与真实宿主验证）
 - 关联：`plugins/webxui/package/payload/web/workbench-{workitems,details,view,model}.mjs`、`workbench.css`
 
 ## 背景
@@ -34,8 +34,13 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/136`（#136），WebXUI 0.3.174（仅前端资产）。
+- `workbench-model.mjs` 新增 `ticketStatusTone(status)`（todo→warning、doing→pending、blocked→danger、done→done、其它→pending）。
+- `workbench-workitems.mjs` 开发 tab 列表、`workbench-details.mjs` 票据详情状态行、`workbench-view.mjs` 需求内嵌票据行统一改用它；`workbench.css` 两处徽标样式都补 `.wb-badge.warning { color: var(--wx-color-warning); }`。
+- `scripts/workbench-ui-test.mjs` 新增 `ticketStatusTone` 断言（18 项通过）。
 
 ## Verification
 
-待实施后回写。
+- `node scripts/workbench-ui-test.mjs`：**18 passed**（新增状态颜色映射测试）；`node --check` 四个修改的 mjs 通过；`workbench.css` 两处警告色规则确认。
+- webxui 全量 `cargo test`：**232 passed**（本轮无 Rust 改动）。
+- 真实宿主（2026-12-27；webxui 0.3.174）：包已安装并启动，安装目录 `payload/web/workbench.css` 含两处 `.wb-badge.warning` 规则，`workbench-model.mjs`/`workbench-workitems.mjs`/`workbench-details.mjs`/`workbench-view.mjs` 已打包；重启后 dev-run 恢复线程仍正常恢复当前 run（`bg-1798371040470-1` running）。页面目视由用户刷新确认（当前无自动化浏览器截图测试）。

@@ -429,3 +429,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 现场根因：插件重启把 `workbench.dev-run` 任务标为 interrupted，flow 仍暂停在 `dev_wait` 等 `development.done`；旧恢复只恢复 execution watcher，Decision retry 看到 active run 只重排队+notify，无任务可唤醒。
 - 验证：webxui `cargo test` 232 passed；新增 `recover_dev_runs_restarts_only_paused_dev_wait_runs_without_duplicates`（只恢复 dev_wait、不重复、gate/终态不恢复）；`resolved_failure_retry_requeues...` 增加 dev_wait 与 `dev_run.task_id` 断言。真实宿主 webxui 0.3.173 部署后：日志恢复 `run-1798365452661-1` 的 `workbench.dev-run`（`task_id=bg-1798369009411-1,state=running`）；execution 回到 running、session running、`user_prompts` 仍为 2（不重复追加 `/implement`），flow 在 dev_wait 等待 `development.done` 属运行中预期，随后由 dev_run 派票/发信号推进。
 - 限制：只恢复 webxui.workbench.pipeline 暂停在 dev_wait 的 active run；不恢复其它阶段 watcher；不自动解决 pending Decision；不修改 `development.done` 信号契约。
+
+## 39. 票据状态颜色区分（ADR-0038，票 #136）
+
+- 实施（2026-12-27，webxui 0.3.174）：`workbench-model.mjs` 新增 `ticketStatusTone`（todo→warning 琥珀、doing→pending 蓝、blocked→danger 红、done→done 绿）；开发 tab 列表、票据详情状态行、需求内嵌票据行统一使用；`workbench.css` 增加 `.wb-badge.warning`（两处徽标样式）。
+- 验证：`workbench-ui-test.mjs` 18 passed；webxui `cargo test` 232 passed；真实宿主安装 0.3.174 后静态资产检查通过，弹窗/列表由页面刷新后目视确认；需求自身状态颜色未改。
+- 限制：无自动化浏览器截图断言；只换色不改徽标形状/文案/后端状态。
