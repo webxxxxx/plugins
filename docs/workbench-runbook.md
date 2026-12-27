@@ -675,4 +675,8 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：指南输出 `slotAccepts`（如 `child:child（只接受 Text/Icon/Image/Badge/Avatar/Spinner）`）；修正 Button/Approve 说明；补指南测试。
 - 验证：`editor-component-guide`/`editor-express`/`editor-refine-chat` 28 passed；重建 edit-core/editor 并同步；发布 webxui 0.3.208。
 
+## 76. 槽位约束硬提示与重试加固（ADR-0074，票 #173）
+
+- 补充：0.3.209 已把 slotAccepts 写进指南并修正 Button/Approve 说明，但长提示仍可能被忽略；express/ops 硬约束与 refineRepair 再直接重申「受限槽位只放清单内组件，Button/Approve child 不能放 Row/Column」。
+- 验证：待实现后补充。
 
