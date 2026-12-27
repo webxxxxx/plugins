@@ -1,6 +1,6 @@
 # ADR-0041：工单评论补时间与票据详情评论区
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/deck/src/{domain.rs,markdown.rs,markdown_write.rs,local_markdown.rs,agent_tools.rs,hosted_issues/}`、`plugins/webxui/src/workbench/{tracker.rs,dev.rs}`、`plugins/webxui/package/payload/web/{workbench-details.mjs,workbench.js,workbench-model.mjs,workbench.css}`
 
 ## 背景

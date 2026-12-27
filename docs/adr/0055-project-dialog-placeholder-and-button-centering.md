@@ -1,6 +1,6 @@
 # ADR-0055：项目弹窗 placeholder 改中性示例、操作按钮文字居中
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/webxui/package/payload/web/projects/app.js`、`plugins/webxui/package/payload/web/projects/app.css`
 
 ## 背景

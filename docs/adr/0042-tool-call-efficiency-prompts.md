@@ -1,6 +1,6 @@
 # ADR-0042：Agent 工具调用效率提示层（批量/本地脚本/复用结果）
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/agent/src/plugin/prompt.rs`、`plugins/agent/src/plugin/tests.rs`、`plugins/webxui/package/prompts/dev-ticket.md`、`plugins/webxui/src/workbench/dev.rs`（`wb_dev_ticket_finish` 复合能力已在 ADR-0039 落地）
 
 ## 背景

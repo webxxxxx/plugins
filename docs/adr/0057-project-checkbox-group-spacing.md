@@ -1,6 +1,6 @@
 # ADR-0057：新建项目勾选项分组与间距统一
 
-- 状态：Proposed（2026-12-27；实施票 #154 追加）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/webxui/package/payload/web/projects/app.js`、`plugins/webxui/package/payload/web/projects/app.css`、`plugins/webxui/package/payload/web/workbench.css`
 
 ## 背景

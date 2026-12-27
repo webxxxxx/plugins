@@ -1,6 +1,6 @@
 # ADR-0051：待发布记录（固定 git 提交、发布按钮、spk 附件）与完成核对入口
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/webxui/src/workbench/release.rs`、`plugins/webxui/src/workbench/requirements.rs`、`plugins/webxui/src/workbench/agent.rs`、`plugins/webxui/src/main.rs`、`plugins/webxui/package/workbench-flows/workbench.complete.json`、`plugins/webxui/package/payload/web/workbench.js`、`plugins/webxui/package/payload/web/workbench-details.mjs`、`plugins/webxui/package/payload/web/workbench-model.mjs`、`plugins/webxui/package/payload/web/workbench.html`
 
 ## 背景
@@ -42,7 +42,7 @@
 ### B. 待发布记录与附件
 1. `releases/pending.json`：`wb_releases_list`/`wb_release_prepare` 时自动 ensure：
    - HEAD 与最新已发布 release 的 `gitHead` 相同 → 删除 pending（若有）并返回空；
-   - 计算 `baseCommit = 最新已发布 gitHead`（若在 git 历史中）到 `headCommit=HEAD` 的提交列表 `commits[] {sha,subject,author,time}`；记录 `completedTickets/openTickets` 快照、`platform`（应用首平台/宿主平台）、`mode:"fat"`、`packaging`（packaging_decision）、`target:{kind:"local"}`、`status:"pending"`；发布校验 tracked 工作区干净时忽略 `.scratch/` 与 `.workbench/` 元数据变更（deck 关 spec/决策文件不阻塞发布）；
+   - 计算 `baseCommit = 最新已发布 gitHead`（若在 git 历史中）到 `headCommit=HEAD` 的提交列表 `commits[] {sha,subject,author,time}`；记录 `completedTickets/openTickets` 快照、`platform`（应用首平台/宿主平台）、`mode:"fat"`、`packaging`（packaging_decision）、`target:{kind:"local"}`、`status:"pending"`；发布校验严格检查全部 tracked 文件（含 `.scratch/` 与 `.workbench/`，见 ADR-0060）；
    - HEAD 变化时替换旧 pending（publishing 状态不覆盖）；HEAD 不变保留 pending（failed 保留失败状态供重试）。
 2. `wb_releases_list` 返回 `releases`（已发布行 + pending 行，pending 带 `status`；已发布行 status=published/带 attachments fallback）、`pending`、`latest/previous` 只取已发布行；`release_rows` 只取有 version 的行，旧记录无 attachments 时从 `result.packages`/`components` 推导。
 3. 发布按钮：发布 tab 列表操作列对待发布行显示“发布”按钮；点击调用 `publish_workspace` 并带 `project_id`、`pending_id`、`workspace`、`platform/mode/packaging/target`（来自 pending 记录）。`start_publish_task` 在启动前 `begin_pending_publish`：校验 pending id、HEAD==pending.headCommit、tracked 工作区干净（`git status --porcelain -uno` 为空），标记 `status:"publishing"`；任务失败 `fail_pending_publish` 写 `status:"failed"` + error；成功 `finish_pending_publish` 把 `<version>.json` 的发布元数据合并到同一条记录（保留 id/commits/createdAtMs），写回 `<releases>/<version>.json`，删除 pending.json，`status:"published"`，并附加 `attachments`。

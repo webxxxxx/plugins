@@ -1,6 +1,6 @@
 # ADR-0054：新建项目勾选项使用短标签，说明移入 tooltip
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/webxui/package/payload/web/projects/app.js`、`plugins/webxui/package/payload/web/projects/app.css`、`plugins/webxui/package/payload/web/workbench.html`
 
 ## 背景

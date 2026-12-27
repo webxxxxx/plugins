@@ -1,6 +1,6 @@
 # ADR-0049：batch 超限用 spill 保存全文并给出明确恢复标记与提示规则
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票已合并；审查修复见 ADR-0060）
 - 关联：`plugins/agent/core/src/session/tools.rs`、`plugins/agent/core/src/tools/batch.rs`、`plugins/agent/core/src/spill.rs`、`plugins/agent/src/plugin/prompt.rs`、`plugins/webxui/package/prompts/dev-ticket.md`、`plugins/agent/README.md`、`plugins/agent/core/tests/batch_tools.rs`
 
 ## 背景
