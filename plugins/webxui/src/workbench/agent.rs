@@ -939,6 +939,56 @@ pub fn question_event(workbench: &Workbench, arguments: &Value) -> Result<Value,
     )
 }
 
+/// 从提问前的 assistant 正文提取诊断：截到 question fence 之前，避免把选项 JSON 当诊断。
+fn interaction_diagnosis(
+    workbench: &Workbench,
+    session_id: &str,
+    questions: &[Value],
+) -> Option<String> {
+    let state = workbench
+        .agent
+        .call("state", json!({ "session_id": session_id }))
+        .ok()?;
+    let messages = state.get("messages")?.as_array()?;
+    let offset = state
+        .get("messages_offset")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let source = questions
+        .iter()
+        .filter_map(|question| question.get("source_message_index").and_then(Value::as_u64))
+        .min()?;
+    let content_from = |message: &Value| {
+        (message.get("role").and_then(Value::as_str) == Some("assistant"))
+            .then(|| message.get("content").and_then(Value::as_str))
+            .flatten()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    let mut content = source
+        .checked_sub(offset)
+        .and_then(|index| messages.get(index as usize))
+        .and_then(&content_from);
+    if content.is_none() {
+        content = messages.iter().rev().find_map(&content_from);
+    }
+    let content = content?;
+    let fence = ["```question", "~~~question"]
+        .iter()
+        .filter_map(|marker| content.find(marker))
+        .min();
+    let diagnosis = fence.map(|index| &content[..index]).unwrap_or(&content).trim();
+    if diagnosis.is_empty() {
+        return None;
+    }
+    let mut text: String = diagnosis.chars().take(12000).collect();
+    if diagnosis.chars().count() > 12000 {
+        text.push_str("\n\n[诊断过长，已截断]");
+    }
+    Some(text)
+}
+
 /// 把 agent 当前未答的全部 question 交互聚合成 **一个** Decision：
 /// session + 排序后的全部 interaction 引用作为幂等组键。一个 question 围栏对应
 /// 一道题；一轮里的多道题只建一个 Decision，回写时一次提交全部 response。
@@ -1041,6 +1091,7 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
             &group_key,
             questions.as_slice(),
         )?;
+        let mut opened_diagnosis: Option<String> = None;
         let (id, state) = match existing {
             Some((id, status)) => {
                 let action = if status == "pending" {
@@ -1084,11 +1135,13 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
                 } else {
                     json!([])
                 };
+                let diagnosis = interaction_diagnosis(workbench, &session_id, &questions);
                 let opened = decisions::open(
                     paths,
                     &json!({
                         "project_id": project.id,
                         "question": question,
+                        "question_reason": diagnosis.clone(),
                         "options": options,
                         "questions": questions.clone(),
                         "allow_free_text": false,
@@ -1117,6 +1170,7 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
                     .as_str()
                     .unwrap_or("")
                     .to_string();
+                opened_diagnosis = diagnosis;
                 (
                     id,
                     if opened["decision"]["status"].as_str() == Some("resolved") {
@@ -1130,6 +1184,35 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
         };
         if state == "decision_opened" {
             changed = true;
+            if let Some(diagnosis) = opened_diagnosis.as_deref() {
+                if let Some(ticket_id) = ticket_id.as_str().filter(|value| !value.is_empty()) {
+                    let effort = record
+                        .get("effort")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| project.slug.clone());
+                    let _guard = super::worktree::lock();
+                    let comment = format!("workbench diagnosis:\n\n{diagnosis}");
+                    match super::tracker::comment_ticket_for_effort(
+                        workbench,
+                        &project,
+                        &effort,
+                        ticket_id,
+                        &comment,
+                    ) {
+                        Ok(_) => {
+                            if let Err(error) = super::store::commit(
+                                &project.workspace,
+                                &format!("chore: record ticket {ticket_id} diagnosis"),
+                            ) {
+                                log_warn!("提交开发诊断到 deck 失败：{error}");
+                            }
+                        }
+                        Err(error) => log_warn!("写入开发诊断到 deck 失败：{error}"),
+                    }
+                }
+            }
         }
         decision_id = id;
         action = state;
@@ -1544,7 +1627,10 @@ pub fn reconcile_approvals(workbench: &Workbench, arguments: &Value) -> Result<V
     let mut checked_executions = 0_u64;
     for record in list_executions(paths) {
         if record.get("project_id").and_then(Value::as_str) != Some(project.id.as_str())
-            || record.get("status").and_then(Value::as_str) != Some("open")
+            || !matches!(
+                record.get("status").and_then(Value::as_str),
+                Some("open" | "running")
+            )
         {
             continue;
         }

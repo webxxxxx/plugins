@@ -64,6 +64,7 @@ struct FakeTrackerState {
     snapshot: Value,
     detail_bodies: BTreeMap<String, String>,
     detail_comments: BTreeMap<String, Value>,
+    comments: Vec<(String, String)>,
 }
 
 impl FakeTracker {
@@ -92,6 +93,10 @@ impl FakeTracker {
             .unwrap()
             .detail_comments
             .insert(format!("{effort}:{key}"), comments);
+    }
+
+    fn comments(&self) -> Vec<(String, String)> {
+        self.state.lock().unwrap().comments.clone()
     }
 
     fn ticket_status(&self, effort: &str, number: u64) -> String {
@@ -349,6 +354,9 @@ impl TrackerHost for FakeTracker {
         let mut state = self.state.lock().unwrap();
         let key = arguments.get("key").and_then(Value::as_str).unwrap_or("");
         let close = arguments.get("close").and_then(Value::as_bool) == Some(true);
+        if let Some(comment) = arguments.get("comment").and_then(Value::as_str) {
+            state.comments.push((key.to_string(), comment.to_string()));
+        }
         for effort in state
             .snapshot
             .get_mut("efforts")
@@ -2330,6 +2338,13 @@ impl FakeAgent {
         state.interactions.push(row);
     }
 
+    fn set_session_messages(&self, session_id: &str, messages: Value) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(session) = state.sessions.get_mut(session_id) {
+            session["messages"] = messages;
+        }
+    }
+
     fn set_running(&self, session_id: &str, running: bool) {
         let mut state = self.state.lock().unwrap();
         if let Some(session) = state.sessions.get_mut(session_id) {
@@ -2372,6 +2387,22 @@ impl super::agent::AgentHost for FakeAgent {
                     }),
                 );
                 Ok(json!({ "ok": true, "session_id": id }))
+            }
+            "state" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                let messages = state
+                    .sessions
+                    .get(session_id)
+                    .and_then(|session| session.get("messages"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([]));
+                let total = messages.as_array().map(Vec::len).unwrap_or(0);
+                Ok(json!({
+                    "ok": true,
+                    "messages": messages,
+                    "messages_offset": 0,
+                    "messages_total": total,
+                }))
             }
             "session_status" => {
                 let session_id = arguments["session_id"].as_str().unwrap_or("");
@@ -6977,3 +7008,4 @@ fn skip_review_project_skips_code_review_in_dev_prompt() {
 }
 
 mod review_tests;
+mod reconcile_tests;
