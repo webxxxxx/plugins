@@ -1,6 +1,6 @@
 # ADR-0069：question 选项 id 宽松化与不静默丢弃
 
-- 状态：Accepted（2026-12-28；实施票待开）
+- 状态：Accepted（2026-12-28；实施票 #168）
 - 关联：`plugins/agent/src/interactions/question.rs`、`plugins/agent/src/plugin/question_events.rs`、ADR-0062
 
 ## 背景
@@ -25,6 +25,14 @@ todo 需求拆解时 agent 一次输出 13 道 ```question``` 围栏，但工作
 - 不把所有字符串都接受为选项 id：仍限制为无空格/控制字符的 ASCII 安全集合。若未来需要中文或任意 id，再单独放宽并补协议校验。
 - 未改 question 围栏的其它长度/字段上限；本次只解决选项 id 字符集导致的静默不渲染。
 
+## Implementation
+
+- `plugins/agent/src/interactions/question.rs`：新增 `valid_option_id`（首字符 ASCII 字母/数字，其余允许 ASCII 字母/数字/`_`/`-`/`.`/`+`），`parse_question` 的选项校验从 `valid_slug` 切到它；`question.id` 仍用 `valid_slug`。
+- 单测 `option_ids_with_dots_and_plus_are_accepted`：使用 `0.2.0`/`0.1.4`/`0.1.3` 与 `changelog+comment` 两道题，断言两题及选项原样解析。
+
 ## Verification
 
-- 实现后补：agent `cargo test`（含新增选项 id 用例）通过；部署 agent 新版本后真实宿主验证含点号/加号选项 id 的 question 会出现在待办。
+- agent `cargo test`：**187 passed**（含新增 `option_ids_with_dots_and_plus_are_accepted`；原有畸形 JSON 忽略用例保持通过）。
+- 已合并 main、推送并 release agent v0.41.152（本机部署）。
+
+

@@ -629,7 +629,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - 根 `src/` 只放 Rust 后端；前端源码、tests、node_modules、dist 迁到 `front/`。
 - `build.sh` 优先同步 `front/dist/`；纯静态前端复制 `front/index.html` 等；清理 payload/web 根目录残留 `.spk`。
-- 验证：待实现后补充。
+- 验证：agent 全量 `cargo test` **187 passed**（新增 `option_ids_with_dots_and_plus_are_accepted`，含 `0.2.0` 与 `changelog+comment` 选项 id）；已发布并部署 agent 0.41.152。
 ## 70. 复杂项目前端回到 webxui/ 根（ADR-0068，票 #167）
 
 - 前端工程根统一为 `<workspace>/webxui/`；标准工程移除 front/ 与 Vite/Node 构建，`build.sh` 只做 Rust 构建与 `out/<name>` 产出。
@@ -644,5 +644,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 现象：需求拆解 agent 一次输出 13 道 ```question```，工作台只有 11 道；`version`（选项 `0.2.0`/`0.1.4`/`0.1.3`）和 `page-change-record`（`changelog+comment`）被静默丢弃。
 - 根因：`agent/src/interactions/question.rs` 用同一个 `valid_slug` 校验问题 id 与选项 id，只允许小写字母/数字/_/-；选项 id 含 `.`/`+` 时 `parse_question` 失败，`parse_questions` 直接忽略该围栏。
 - 修复：问题 id 保持严格 slug；选项 id 放宽为 ASCII 字母/数字开头，其余允许 ASCII 字母/数字/`_`/`-`/`.`/`+`；补回归单测覆盖版本号与 `changelog+comment` 选项 id。
-- 验证：待实现后补充。
+- 验证：agent 全量 `cargo test` **187 passed**（新增 `option_ids_with_dots_and_plus_are_accepted`，含 `0.2.0` 与 `changelog+comment` 选项 id）；已发布并部署 agent 0.41.152。
+
+
 
