@@ -1,6 +1,6 @@
 # ADR-0067：Agent 后台任务面板标题去重
 
-- 状态：Proposed（2026-12-28；实施票待开）
+- 状态：Accepted（2026-12-28；实施票 [#166](https://github.com/webxxxxx/plugins/issues/166)）
 - 关联：`plugins/agent/package/payload/web/agent.js`、`plugins/agent/tests/ui-dom.test.mjs`
 
 ## 背景
@@ -21,3 +21,8 @@
 ## 取舍
 
 - 不删除子标题，保留 tasks/jobs 两组的分组；只改文案避免与面板标题重复。
+
+## Verification
+
+- `node tests/ui-dom.test.mjs`：`ui-dom call jobs share background tasks popover test passed`（新增标题唯一 + “执行作业”断言）；其余用例中既有 md 断言失败（与本改动无关，此前已存在）。
+
