@@ -18,7 +18,7 @@ WebXUI 开发票据的 agent 会话在 `ticket/<key>` 的独立 worktree 里运�
 
 1. **worktree 继承项目级宿主工具**：`host_projects` 对已登记项目按规范化后的路径前缀匹配，嵌套时取最长项目根；`applies_to` 同步允许项目根及其后代（含 `.worktrees/...`），默认工作区根/直接子目录行为保持不变。worktree 会话的 `wb_*` 不再被误判为“未在当前项目启用”。
 2. **运行中的开发问题进入待办**：`reconcile_approvals` 处理 `open` 与 `running` 两类活跃 execution；待办刷新/状态事件会补查 pending question，创建新 Decision（含全部选项），旧的同会话待办按现有 stale 规则取消。
-3. **诊断回写 deck**：`interaction_check` 在新建 question Decision 时从 agent `state` 取对应 `sourceMessageIndex` 的 assistant 消息，截取 `question` fence 之前的诊断正文，写入 Decision 的 `question_reason`；若属于开发票据且有 `ticket_id`，同时以 `workbench diagnosis:` 追加 deck 评论并提交主工作区（worktree 锁内；失败只告警，不阻塞 Decision）。`dev-ticket.md` 补充阻塞时必须调用 `wb_dev_ticket_fail` 并将根因/证据/已提交改动写入 reason。
+3. **诊断回写 deck**：`interaction_check` 在新建 question Decision 时从 `agent.session_view`（从持久化 transcript 读取，后台/未加载会话也可用）取对应 `sourceMessageIndex` 的 assistant 消息，截取 `question` fence 之前的诊断正文，写入 Decision 的 `question_reason`；若属于开发票据且有 `ticket_id`，同时以 `workbench diagnosis:` 追加 deck 评论并提交主工作区（worktree 锁内；失败只告警，不阻塞 Decision）。`dev-ticket.md` 补充阻塞时必须调用 `wb_dev_ticket_fail` 并将根因/证据/已提交改动写入 reason。
 4. **测试**：host_projects 增加项目根/worktree/嵌套项目最长匹配用例；webxui 增加运行中开发 execution 的 question 对账用例，断言 Decision 含 4 个选项、`question_reason` 带诊断、deck 收到诊断评论。
 
 ## 取舍
@@ -29,7 +29,7 @@ WebXUI 开发票据的 agent 会话在 `ticket/<key>` 的独立 worktree 里运�
 
 ## Implementation
 
-- 实施分支 `fix/159`；`agent/core/src/tools/host_projects.rs` 改为项目根路径前缀匹配（最长根）；`webxui/src/workbench/agent.rs` 对账覆盖 `open|running`，新增 `interaction_diagnosis` 提取提问前诊断、写 `question_reason`，在开发票据新建问题 Decision 时追加 `workbench diagnosis:` deck 评论并持 worktree 锁提交主工作区；`dev-ticket.md` 增加阻塞时调用 `wb_dev_ticket_fail` 的步骤。
+- 实施分支 `fix/159`；`agent/core/src/tools/host_projects.rs` 改为项目根路径前缀匹配（最长根）；`webxui/src/workbench/agent.rs` 对账覆盖 `open|running`，新增 `interaction_diagnosis` 通过 `session_view` 提取提问前诊断、写 `question_reason`，在开发票据新建问题 Decision 时追加 `workbench diagnosis:` deck 评论并持 worktree 锁提交主工作区；`dev-ticket.md` 增加阻塞时调用 `wb_dev_ticket_fail` 的步骤。
 - 测试：host_projects 2 个单测；webxui 新增 `reconcile_tests::running_dev_question_creates_todo_with_all_options_and_deck_diagnosis`，扩展 FakeAgent/FakeTracker 支持 `state` 与评论捕获。
 
 ## Verification

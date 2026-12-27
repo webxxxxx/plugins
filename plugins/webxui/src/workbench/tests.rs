@@ -2489,11 +2489,19 @@ impl super::agent::AgentHost for FakeAgent {
                 let total = session["messages_total"]
                     .as_u64()
                     .unwrap_or(messages.len() as u64);
+                let offset = arguments["offset"].as_u64().unwrap_or(0) as usize;
+                let start = offset.min(messages.len());
+                let end = arguments["limit"]
+                    .as_u64()
+                    .map(|limit| (start + limit as usize).min(messages.len()))
+                    .unwrap_or(messages.len());
+                let messages = messages[start..end].to_vec();
                 Ok(json!({
                     "ok": true,
                     "session_id": session_id,
                     "messages": messages,
                     "messages_total": total,
+                    "messages_offset": start,
                 }))
             }
             "session_archive" => {
