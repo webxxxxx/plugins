@@ -585,4 +585,18 @@ test("project checkboxes use short labels with tooltip hints", () => {
   assert.match(html, /id="wb-skip-review"[^>]*\/> 快速交付 <span class="wb-hint-tip"/);
 });
 
+test("project dialog uses neutral placeholder and centered action buttons", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.js", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(app, /官网首页/);
+  assert.match(app, /placeholder: "例如 待办清单"/);
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(css, /\.btn \{[^}]*justify-content:\s*center;/s);
+});
+
 console.log(`workbench-ui: ${passed} tests passed`);

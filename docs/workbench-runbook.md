@@ -544,3 +544,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 问题：新建项目弹窗“无页面应用（跳过原型/G2）”“跳过完成核对与 code review（快速交付）”标签过长拥挤。
 - 修复（WebXUI 0.3.188）：projects 新建/重命名弹窗 checkbox 支持 hint，标签改“无页面应用”“快速交付”，完整说明放 `?` tooltip（title/aria-label）；工作台创建表单同步；app.css/workbench.css 增加 `.field-hint`/`.wb-hint-tip` 样式；行为字段不变。
 - 验证：workbench-ui 27 passed；部署 webxui 0.3.188 后安装资产确认 app.js 短标签“快速交付”、workbench.html 勾选项短标签+? tooltip。
+
+## 56. 项目弹窗 placeholder 与按钮居中（ADR-0055，票 #153）
+
+- 问题：项目名称 placeholder 写死“例如 官网首页”；底部取消/创建 `.btn` 为 inline-flex 但缺 justify-content:center，`min-width:72px` 时文字偏左。
+- 修复（WebXUI 0.3.189）：projects/app.js 新建/复制项目 placeholder 改“例如 待办清单”；projects/app.css `.btn` 增加 `justify-content: center`。
+- 验证：workbench-ui 28 passed；部署 webxui 0.3.189 后安装资产确认 placeholder 新示例与 `.btn` 居中。

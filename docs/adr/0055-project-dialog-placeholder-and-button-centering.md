@@ -20,8 +20,12 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/154`（#153 票）；WebXUI 0.3.189。
+- `projects/app.js` 两处“项目名称”placeholder 改为 `例如 待办清单`（新建/复制项目）。
+- `projects/app.css` `.btn` 增加 `justify-content: center;`。
+- `workbench-ui-test.mjs` 新增静态断言（不含“官网首页”、placeholder 新文案、`.btn` 居中）。
 
 ## Verification
 
-待实施后回写。
+- `workbench-ui-test.mjs`：**28 passed**；`node --check projects/app.js` 通过。
+- 真实宿主（2026-12-27，webxui 0.3.189 运行中）：安装资产 `projects/app.js` placeholder 为“例如 待办清单”（2 处），`projects/app.css` 的 `.btn` 含 `justify-content: center`。
