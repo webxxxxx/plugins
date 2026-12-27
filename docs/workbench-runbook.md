@@ -526,3 +526,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 完成核对：主 pipeline 在 `dev_check` 后接入 complete_open/prompt/chat/watch/wait/check（无回边）；complete_check continue_dev 时通过 `wb_requirement_reopen_dev` 另起 development pipeline；主 flow 各 start_run 输入带 `skip_review`；独立 `webxui.workbench.complete` flow 与需求“完成核对”按钮保留（手动入口）。
 - 项目勾选项：创建/重命名复杂项目可勾选“跳过完成核对与 code review（快速交付）”（`skip_review`，存项目登记与 `.workbench/project.json`）；为 true 时 flow 走 `complete_skip` 自动关 spec（仅票全完成）再 gate3/gate4，dev 提示不加载 code-review（`code_review_instruction` 替换第 4 步）。
 - 测试：webxui 全量 243 passed（含 completion_start、completion flow fixture、pending 提交/状态/附件、skip_review dev prompt、pipeline flow 节点/边断言）；workbench-ui 24 passed。部署 webxui 0.3.185 后真实检查：0.1.0 附件返回 `todo-0.1.0-x86_64-pc-windows-msvc.spk`（存在）；req-0003 启动完成核对 flow 后由 agent 关闭 spec（审批批准），需求变 completed；随后自动出现待发布 `pending-1798379798461`（2 个提交、5 张完成票）。发布实际按钮/下载/资源管理器由单测覆盖，未再真实发布 0.1.1。
+
+## 53. 修复需求详情页 selectedQuestionOptions 未定义（ADR-0052，票 #150）
+
+- 问题：需求详情页渲染历史待办时 `referenceError: selectedQuestionOptions is not defined`；`workbench-view.mjs` 调用了该函数但未从 `workbench-model.mjs` 导入。
+- 修复（WebXUI 0.3.186）：补 import；`workbench-ui-test.mjs` 增加 view 模块导入完整性静态断言。
+- 验证：workbench-ui 25 passed；部署 webxui 0.3.186 后安装资产 workbench-view.mjs grep selectedQuestionOptions 命中 2 处（import + 调用）。

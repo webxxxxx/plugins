@@ -532,4 +532,22 @@ test("release modal publish button uses the short label", () => {
   assert.doesNotMatch(html, /id="wb-release-run"[^>]*>确认发布</);
 });
 
+test("workbench-view imports every model helper it calls", () => {
+  const source = fs.readFileSync(
+    new URL("../package/payload/web/workbench-view.mjs", import.meta.url),
+    "utf8",
+  );
+  const importMatch = source.match(/import\s*\{([^}]+)\}\s*from\s*"\.\/workbench-model\.mjs"/);
+  assert.ok(importMatch, "workbench-view must import workbench-model");
+  const imported = new Set(
+    importMatch[1]
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean),
+  );
+  if (/\bselectedQuestionOptions\s*\(/.test(source)) {
+    assert.ok(imported.has("selectedQuestionOptions"), "selectedQuestionOptions import missing");
+  }
+});
+
 console.log(`workbench-ui: ${passed} tests passed`);

@@ -21,8 +21,11 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/151`（#150 票）；WebXUI 0.3.186。
+- `workbench-view.mjs` 的 workbench-model import 补 `selectedQuestionOptions`。
+- `workbench-ui-test.mjs` 新增 `workbench-view imports every model helper it calls` 断言（使用 `selectedQuestionOptions(` 时 import 必须包含）。
 
 ## Verification
 
-待实施后回写。
+- `workbench-ui-test.mjs`：**25 passed**；`node --check workbench-view.mjs` 通过。
+- 真实宿主（2026-12-27，webxui 0.3.186 运行中）：安装资产 `payload/web/workbench-view.mjs` grep `selectedQuestionOptions` 命中 2 处（import + 调用），确认补丁已部署。

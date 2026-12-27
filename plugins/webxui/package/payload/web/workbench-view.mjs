@@ -1,7 +1,7 @@
 // 交付工作台视图层（票 09）：只把传入数据渲染成 DOM，用户动作交给回调；
 // 不读控制器 state、不调用 RPC。与 workbench.js 分层，保持每个函数 ≤60 行。
 
-import { STATUS_LABELS, decisionAnswerSummary, decisionStatusLabel, decisionTimes, formatLocalTimestamp, ticketRows, ticketStatusTone } from "./workbench-model.mjs";
+import { STATUS_LABELS, decisionAnswerSummary, decisionStatusLabel, decisionTimes, formatLocalTimestamp, selectedQuestionOptions, ticketRows, ticketStatusTone } from "./workbench-model.mjs";
 
 const byId = (id) => document.getElementById(id);
 
