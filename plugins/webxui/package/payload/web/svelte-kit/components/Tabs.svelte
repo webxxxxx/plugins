@@ -4,7 +4,7 @@
   import { activeTabIndex, nextTabIndex, normalizeTabs } from "./tabs";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
-  import TabsTab from "./TabsTab.svelte";
+  import TabsTab from "./internal/TabsTab.svelte";
 
   let {
     tabs = [],

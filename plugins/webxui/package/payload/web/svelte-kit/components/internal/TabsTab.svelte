@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import Icon from "./Icon.svelte";
-  import type { TabItem } from "./tabs";
+  import Icon from "../Icon.svelte";
+  import type { TabItem } from "../tabs";
 
   let {
     item,
