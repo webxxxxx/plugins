@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T15:53:17Z",
+  "generated_at": "2026-12-27T16:05:28Z",
   "releases": [
+    {
+      "version": "0.3.200",
+      "released": "2026-12-27T16:04:29Z",
+      "notes": "- merge fix: 项目根标准 spk 工程与本地发布 (#164)\n- fix(webxui): 项目根标准 spk 工程与本地发布切换 (#164)"
+    },
     {
       "version": "0.3.199",
       "released": "2026-12-27T15:52:22Z",
@@ -22,11 +27,6 @@
       "version": "0.3.196",
       "released": "2026-12-27T15:24:50Z",
       "notes": "- merge fix: 诊断评论引用块修正 (#159)\n- fix(webxui): 诊断评论用引用块避免 markdown 标题截断 (#159)"
-    },
-    {
-      "version": "0.3.195",
-      "released": "2026-12-27T15:22:49Z",
-      "notes": "- merge fix: 持久化诊断与 effort 关联补齐 (#159)\n- fix(webxui): 从持久化会话读取提问诊断并补齐 effort 关联 (#159)"
     }
   ]
 }
