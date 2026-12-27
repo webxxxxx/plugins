@@ -291,6 +291,43 @@ async fn read_subagents_run_in_parallel_and_do_not_count_toward_max_sessions() {
 }
 
 #[tokio::test]
+async fn open_subagent_ids_tracks_running_child_and_clears_after_finish() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    create_dir(&workspace);
+    let entered = Arc::new(tokio::sync::Barrier::new(2));
+    let release = Arc::new(tokio::sync::Barrier::new(2));
+    let provider = Arc::new(GateProvider {
+        entered: Arc::clone(&entered),
+        release: Arc::clone(&release),
+    });
+    let core = Core::new(config(provider, &temp.path().join("data")).with_max_subagents(2));
+    let parent = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("parent");
+    assert!(core.open_subagent_ids().is_empty());
+    let handle = parent
+        .spawn_subagent(SubagentSpec::read("tracked"))
+        .await
+        .expect("spawn");
+    let child_id = handle.session_id();
+    wait_barrier(&entered).await;
+    assert!(
+        core.open_subagent_ids().contains(&child_id),
+        "running child must be listed"
+    );
+    wait_barrier(&release).await;
+    let result = handle.wait().await.expect("wait");
+    assert_eq!(result.output, "done");
+    assert!(
+        !core.open_subagent_ids().contains(&child_id),
+        "closed child must leave the live set"
+    );
+    parent.close();
+}
+
+#[tokio::test]
 async fn subagent_concurrency_limit_is_independent_of_top_level_limit() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");

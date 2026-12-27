@@ -1238,6 +1238,17 @@ await runCheck(
           access: 'read',
           status: 'done',
         },
+        {
+          id: 'child-4',
+          parent_id: 'session-1',
+          depth: 1,
+          name: '运行中的审查',
+          title: '运行中的审查',
+          prompt: 'running review',
+          workspace: 'D:/repo',
+          access: 'read',
+          status: 'running',
+        },
       ],
     },
   }),
@@ -1264,13 +1275,39 @@ await runCheck(
         Boolean(interrupted.querySelector('.agent-session-dot.interrupted')) &&
         Boolean(interrupted.querySelector('.agent-subagent-delete')),
     );
+    const runningChild = [...document.querySelectorAll('.agent-popover-row')].find(
+      (item) => item.querySelector('.agent-popover-label')?.textContent === '运行中的审查',
+    );
+    body.dataset.childrunning = String(
+      Boolean(runningChild) &&
+        runningChild.querySelector('.agent-popover-detail')?.textContent?.startsWith('运行中 · read · ') &&
+        Boolean(runningChild.querySelector('.agent-session-dot.running')) &&
+        !runningChild.querySelector('.agent-subagent-delete'),
+    );
+    body.dataset.childdone = String(Boolean(row?.querySelector('.agent-session-dot.done')));
+    body.dataset.subheaderrunning = String(
+      Boolean(
+        document
+          .querySelector('[title="查看子会话"]')
+          ?.querySelector('.agent-session-dot.running'),
+      ),
+    );
     row?.click();
     await new Promise((r) => setTimeout(r, 350));
     body.dataset.childtab = String(
       Boolean(document.querySelector('.agent-chat-tab.active .agent-chat-tab-label')?.textContent?.includes('Standards 审查')),
     );
   }, 1200);`,
-  { childtitle: 'true', childdetail: 'true', childreview: 'true', childinterrupted: 'true', childtab: 'true' },
+  {
+    childtitle: 'true',
+    childdetail: 'true',
+    childreview: 'true',
+    childinterrupted: 'true',
+    childrunning: 'true',
+    childdone: 'true',
+    subheaderrunning: 'true',
+    childtab: 'true',
+  },
 );
 console.log('ui-dom subagent naming test passed');
 

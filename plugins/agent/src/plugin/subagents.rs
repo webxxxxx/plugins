@@ -1,5 +1,14 @@
 use super::*;
 
+/// 子会话状态：仍打开（core 有 live session）时优先 running，否则按日志末尾推断。
+fn status_for_child(running: bool, records: &[SessionRecord]) -> &'static str {
+    if running {
+        "running"
+    } else {
+        child_session_status(records)
+    }
+}
+
 impl AgentPlugin {
     pub(super) async fn collect_subagent_children(
         &self,
@@ -12,6 +21,10 @@ impl AgentPlugin {
             .map_err(|error| format!("读取会话失败：{error}"))?
             .ok_or_else(|| format!("会话不存在：{root_id}"))?;
         let root_workspace = root_loaded.meta.workspace.clone();
+        let running_subagents = {
+            let state = self.state.lock().await;
+            state.core.open_subagent_ids()
+        };
         let in_root_scope = |workspace: &Path| {
             workspace == root_workspace.as_path() || workspace.starts_with(&root_workspace)
         };
@@ -119,7 +132,10 @@ impl AgentPlugin {
                 SessionAccess::ReadOnly => "read",
                 SessionAccess::ReadWrite => "write",
             };
-            let status = child_session_status(&loaded.records);
+            let status = status_for_child(
+                running_subagents.contains(&child_id),
+                &loaded.records,
+            );
             children.push(json!({
                 "id": id_text,
                 "parent_id": parent_id.to_string(),
@@ -209,14 +225,18 @@ impl AgentPlugin {
                 SessionAccess::ReadOnly => "read",
                 SessionAccess::ReadWrite => "write",
             };
-            let status = match self
-                .store
-                .load_session_shared(meta.id)
-                .await
-                .map_err(|error| format!("读取子会话失败：{error}"))?
-            {
-                Some(loaded) => child_session_status(&loaded.records),
-                None => "interrupted",
+            let status = if running_subagents.contains(&meta.id) {
+                "running"
+            } else {
+                match self
+                    .store
+                    .load_session_shared(meta.id)
+                    .await
+                    .map_err(|error| format!("读取子会话失败：{error}"))?
+                {
+                    Some(loaded) => status_for_child(false, &loaded.records),
+                    None => "interrupted",
+                }
             };
             children.push(json!({
                 "id": meta.id.to_string(),
@@ -271,4 +291,15 @@ impl AgentPlugin {
         })
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_running_child_status_overrides_transcript_tail() {
+        assert_eq!(status_for_child(true, &[]), "running");
+        assert_eq!(status_for_child(false, &[]), "interrupted");
+    }
 }

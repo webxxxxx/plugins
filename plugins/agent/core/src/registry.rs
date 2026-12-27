@@ -135,6 +135,27 @@ impl CoreRegistry {
         remove_registration(&mut state, registration);
     }
 
+    /// 当前仍打开的子代理会话 id（sessions 中已提交 + pending 中已 reserve 的 Subagent）。
+    pub(crate) fn open_subagent_ids(&self) -> HashSet<SessionId> {
+        let state = self.state.lock().expect("session registry lock poisoned");
+        let mut ids = HashSet::new();
+        for (registration, entry) in &state.sessions {
+            if entry.kind == SessionKind::Subagent {
+                if let Some(id) = state.session_ids.get(registration) {
+                    ids.insert(*id);
+                }
+            }
+        }
+        for (registration, kind) in &state.pending {
+            if *kind == SessionKind::Subagent {
+                if let Some(id) = state.session_ids.get(registration) {
+                    ids.insert(*id);
+                }
+            }
+        }
+        ids
+    }
+
     pub(crate) fn shutdown(&self) {
         let sessions: Vec<Arc<SessionInner>> = {
             let mut state = self.state.lock().expect("session registry lock poisoned");
