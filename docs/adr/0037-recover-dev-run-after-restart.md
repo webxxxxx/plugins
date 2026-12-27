@@ -1,6 +1,6 @@
 # ADR-0037：插件重启后恢复 dev-run 后台任务与 dev_wait 流程
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票 [#135](https://github.com/webxxxxx/plugins/issues/135)，已本地与真实宿主验证）
 - 关联：ADR-0032（开发失败恢复入口）、ADR-0035（重试复用 retry_turn）、`plugins/webxui/src/workbench/{dev,agent,tasks,mod}.rs`
 
 ## 背景
@@ -44,8 +44,17 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/135`（#135），仅 WebXUI 0.3.173；host/agent 不变。
+- `plugins/webxui/src/workbench/dev.rs`：
+  - 新增进程内 `ENSURE_DEV_RUN_LOCK`、`dev_run_task_running`（按 `workbench.tasks_list` 的 `kind=workbench.dev-run`、`state=running`、`idempotency_key` 前缀 `dev-run:<run_id>:` 判定）。
+  - 新增 `ensure_dev_run_for_run(workbench, host, run_id)`：加锁检查运行任务 → `host.get_run` → 跳过停止/非 `paused`/非 `pause_node=dev_wait` → 用 run input 的 project/requirement/effort 调 `dev::run`（`interval_ms=15000,max_rounds=28800`），返回 `{run_id,task_id,state}` 或 `None`。
+  - 新增 `recover_dev_runs(workbench, host)`：`host.list_runs({flow:"webxui.workbench.pipeline",limit:1000})` 过滤 `paused`，逐个 `ensure`，返回 `{recovered,skipped}`。
+- `workbench/mod.rs`：导出 `recover_dev_runs`；`handle_failure_decision` 的 `active_run` 分支在重排队后调用 `ensure_dev_run_for_run`，把恢复结果写入 `failure_action.dev_run`，再 `notify_wake`。
+- `main.rs`：启动新增恢复线程（与 watch 恢复相同节奏，peer 未就绪重试 20×500ms），调用 `workbench::recover_dev_runs` 并记录 `workbench dev-run recovery: ...`。
+- 测试：`recover_dev_runs_restarts_only_paused_dev_wait_runs_without_duplicates`（dev_wait/paused 启动 1 个任务；gate paused 与 cancelled run 不启动；重复恢复不重复）；`resolved_failure_retry_requeues_ticket_without_new_run_when_active` 增加 `pause_reason=wait,pause_node=dev_wait` 并断言解决后返回 `dev_run.task_id`；既有无活跃 run/等待 Decision 测试保持。
 
 ## Verification
 
-待实施后回写。
+- webxui 全量 `cargo test`：**232 passed**（新增恢复测试 1 项）。
+- 真实宿主（2026-12-27；webxui 0.3.173，host 0.2.18 / agent 0.41.141）：部署后日志出现 `workbench dev-run recovery: {"recovered":[{"run_id":"run-1798365452661-1","state":"running","task_id":"bg-1798369009411-1"}],"skipped":[]}`；`wb_tasks_get` 显示该 `workbench.dev-run` 任务 `state=running`；`exec-c2837fadc455` 从 failed 回到 `status=running,dispatched=true,session_running=true`；`agent.session_view` 显示 `session-1798320430142436702` running=true、**user_prompts 仍为 2**（`retry_turn` 未新增 `/implement` 用户消息）、messages_total 继续增长；flow 仍暂停在 `dev_wait` 等 `development.done`（运行中预期，由 dev_run 派票/收口后发信号）。未修改用户活动配置/决策；无临时文件残留。
+- 既有基线：UI DOM md/size-lint 基线失败同 ADR-0034；agent 184 passed（本轮未改 agent）。

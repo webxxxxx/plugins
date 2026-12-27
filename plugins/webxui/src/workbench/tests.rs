@@ -5965,6 +5965,78 @@ fn dev_run_waits_for_pending_failure_decision_instead_of_failing_flow() {
 }
 
 #[test]
+fn recover_dev_runs_restarts_only_paused_dev_wait_runs_without_duplicates() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础", "todo", &[], None)],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let input = json!({
+        "project_id": "p1",
+        "requirement_id": "req-r",
+        "effort": "demo-app"
+    });
+    for (run_id, pause_node) in [("run-dev", "dev_wait"), ("run-gate", "gate1")] {
+        host.runs.lock().unwrap().push(json!({
+            "run_id": run_id,
+            "status": "paused",
+        }));
+        host.run_views.lock().unwrap().insert(
+            run_id.to_string(),
+            json!({
+                "run_id": run_id,
+                "status": "paused",
+                "pause_reason": "wait",
+                "pause_node": pause_node,
+                "input": input,
+            }),
+        );
+    }
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-done",
+        "status": "cancelled",
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-done".to_string(),
+        json!({
+            "run_id": "run-done",
+            "status": "cancelled",
+            "input": input,
+        }),
+    );
+
+    let recovered = super::dev::recover_dev_runs(&wb, &host).expect("recover");
+    assert_eq!(
+        recovered["recovered"].as_array().map(Vec::len),
+        Some(1),
+        "{recovered}"
+    );
+    assert_eq!(recovered["recovered"][0]["run_id"], json!("run-dev"));
+    let task_id = recovered["recovered"][0]["task_id"]
+        .as_str()
+        .expect("task id")
+        .to_string();
+    let running_dev_runs = || {
+        call_ok(&wb, &host, "wb_tasks_list", json!({}))["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|task| task["kind"] == json!("workbench.dev-run") && task["state"] == json!("running"))
+            .count()
+    };
+    assert_eq!(running_dev_runs(), 1);
+    let again = super::dev::recover_dev_runs(&wb, &host).expect("again");
+    assert_eq!(again["recovered"].as_array().map(Vec::len), Some(0), "{again}");
+    assert_eq!(running_dev_runs(), 1, "恢复不能重复创建 dev-run 任务");
+    let _ = call_ok(&wb, &host, "wb_tasks_cancel", json!({"id": task_id}));
+}
+
+#[test]
 fn resolved_failure_retry_requeues_ticket_without_new_run_when_active() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
@@ -6019,6 +6091,8 @@ fn resolved_failure_retry_requeues_ticket_without_new_run_when_active() {
         json!({
             "run_id": "run-active",
             "status": "paused",
+            "pause_reason": "wait",
+            "pause_node": "dev_wait",
             "started_at": "2026-01-01T00:00:00Z",
             "input": {
                 "project_id": "p1",
@@ -6038,9 +6112,18 @@ fn resolved_failure_retry_requeues_ticket_without_new_run_when_active() {
     assert_eq!(resolved["failure_action"]["started"], json!(false));
     assert_eq!(resolved["failure_action"]["reason"], json!("active_run"));
     assert_eq!(resolved["failure_action"]["run_id"], json!("run-active"));
+    let task_id = resolved["failure_action"]["dev_run"]["task_id"]
+        .as_str()
+        .expect("dev_run task recovered on decision resolve")
+        .to_string();
+    assert_eq!(
+        resolved["failure_action"]["dev_run"]["run_id"],
+        json!("run-active")
+    );
     assert_eq!(tracker.ticket_status("demo-app", 1), "open");
     assert!(host.starts.lock().unwrap().is_empty(), "不应另起 run");
     assert!(wb.wake_generation() > before, "重新排队后必须唤醒等待方");
+    let _ = call_ok(&wb, &host, "wb_tasks_cancel", json!({"id": task_id}));
 }
 
 #[test]

@@ -3595,6 +3595,30 @@ fn main() -> Exit {
         }
         log_error!("workbench watch recovery: {last}");
     });
+    let recover_dev_workbench = workbench.clone();
+    let recover_dev_peer = peer.clone();
+    std::thread::spawn(move || {
+        let host = PeerFlowHost {
+            peer: &recover_dev_peer,
+        };
+        let mut last = String::new();
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            match workbench::recover_dev_runs(&recover_dev_workbench, &host) {
+                Ok(result) => {
+                    if result["recovered"]
+                        .as_array()
+                        .is_some_and(|rows| !rows.is_empty())
+                    {
+                        log_info!("workbench dev-run recovery: {result}");
+                    }
+                    return;
+                }
+                Err(error) => last = error,
+            }
+        }
+        log_error!("workbench dev-run recovery: {last}");
+    });
     svcd_plugin::serve(
         context,
         Webui {
