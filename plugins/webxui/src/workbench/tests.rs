@@ -33,7 +33,10 @@ fn temp_dir(label: &str) -> PathBuf {
 
 fn paths() -> Paths {
     Paths {
-        web: PathBuf::new(),
+        web: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("package")
+            .join("payload")
+            .join("web"),
         data: temp_dir("data"),
     }
 }

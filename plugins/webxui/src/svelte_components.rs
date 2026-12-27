@@ -578,6 +578,14 @@ mod tests {
             .unwrap();
         assert_eq!(row["valid"], true);
         assert_eq!(row["path"], "webxui/components/PackCard/PackCard.svelte");
+
+        // 组件内部辅助 Svelte 文件放在不带 component.json 的子目录，不算公开组件。
+        let internal = dir.join("internal");
+        fs::create_dir_all(&internal).unwrap();
+        fs::write(internal.join("TabsTab.svelte"), "<span />").unwrap();
+        let listed = list(&json!({ "workspace": workspace.to_string_lossy() })).unwrap();
+        assert_eq!(listed["count"], 4);
+        assert_eq!(listed["valid"], false, "Missing/Bad still invalid, helper is ignored");
         let _ = fs::remove_dir_all(&workspace);
     }
 

@@ -780,6 +780,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
                 "desc": format!("{title} · 标准 spk 应用")
             }),
         )?;
+        crate::standard_project::install_builtin_components(&workspace, paths)?;
         let meta = json!({
             "version": 1,
             "id": id,

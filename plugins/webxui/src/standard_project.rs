@@ -266,6 +266,9 @@ mount(App, { target: document.getElementById("app")! });
 "#;
 
 const APP_CSS: &str = r#"@import "tailwindcss";
+@import "./styles/tokens.css";
+@import "./styles/responsive.css";
+@import "./styles/interactions.css";
 "#;
 
 const ROUTER_SVELTE_TS: &str = r#"function readRoute(): string {
@@ -725,6 +728,61 @@ impl Drop for BuildGuard {
     }
 }
 
+/// 把插件包里的标准内置组件库复制进 <root>/webxui（components/shared/styles），
+/// 已存在的文件不覆盖（保留项目自己的修改）。支持 60 个通用内置组件及依赖 helper。
+pub fn install_builtin_components(
+    root: &Path,
+    paths: &crate::components::Paths,
+) -> Result<usize, String> {
+    let kit = paths.web.join("svelte-kit");
+    if !kit.join("components").is_dir() {
+        return Err(format!(
+            "找不到内置 Svelte 组件库：{}（插件包不完整，请重新构建/安装 WebXUI）",
+            kit.display()
+        ));
+    }
+    let webxui = root.join("webxui");
+    let mut copied = 0usize;
+    for directory in ["components", "shared", "styles"] {
+        let source = kit.join(directory);
+        if !source.is_dir() {
+            continue;
+        }
+        copied += copy_missing_tree(&source, &webxui.join(directory))?;
+    }
+    // 旧项目若只有默认 app.css，补上样式入口；已有自定义内容不覆盖。
+    let app_css = webxui.join("app.css");
+    let current = fs::read_to_string(&app_css).unwrap_or_default();
+    if current.trim() == "@import \"tailwindcss\";" {
+        fs::write(&app_css, APP_CSS.as_bytes())
+            .map_err(|error| format!("写入 {} 失败：{error}", app_css.display()))?;
+        copied += 1;
+    }
+    Ok(copied)
+}
+
+fn copy_missing_tree(source: &Path, target: &Path) -> Result<usize, String> {
+    fs::create_dir_all(target).map_err(|error| format!("创建 {} 失败：{error}", target.display()))?;
+    let mut copied = 0usize;
+    let entries = fs::read_dir(source)
+        .map_err(|error| format!("读取 {} 失败：{error}", source.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let destination = target.join(&name);
+        if path.is_dir() {
+            copied += copy_missing_tree(&path, &destination)?;
+        } else if path.is_file() {
+            let bytes = fs::read(&path)
+                .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+            if write_if_missing(&destination, &bytes)? {
+                copied += 1;
+            }
+        }
+    }
+    Ok(copied)
+}
+
 /// 准备标准工程构建：补齐脚手架，把发布计划里的版本/身份写进 package manifest。
 pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     ensure_scaffold(root, app)?;
@@ -823,6 +881,8 @@ mod tests {
         assert!(package["devDependencies"]["vite"].is_string());
         assert!(package["devDependencies"]["tailwindcss"].is_string());
         assert_eq!(package["scripts"]["build"], json!("vite build"));
+        let app_css = fs::read_to_string(root.join("webxui/app.css")).unwrap();
+        assert!(app_css.contains("./styles/tokens.css"));
         let vite = fs::read_to_string(root.join("webxui/vite.config.ts")).unwrap();
         assert!(vite.contains("base: \"./\""));
         assert!(vite.contains("tailwindcss()"));
@@ -844,6 +904,42 @@ mod tests {
         assert!(!ensure_scaffold(&root, &app).unwrap());
         assert_eq!(fs::read_to_string(root.join("src/main.rs")).unwrap(), preserved);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn install_builtin_components_copies_kit_and_keeps_user_edits() {
+        let root = temp_root("kit");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        ensure_scaffold(&root, &app).unwrap();
+        let paths = crate::components::Paths {
+            web: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("package")
+                .join("payload")
+                .join("web"),
+            data: temp_root("kit-data"),
+        };
+        let copied = install_builtin_components(&root, &paths).unwrap();
+        assert!(copied > 100, "expected builtin kit files, copied {copied}");
+        assert!(root.join("webxui/components/Button.svelte").is_file());
+        assert!(root.join("webxui/components/Button.component.json").is_file());
+        assert!(root.join("webxui/components/accessibility.ts").is_file());
+        assert!(root.join("webxui/shared/text-value.ts").is_file());
+        assert!(root.join("webxui/styles/tokens.css").is_file());
+        let manifest: Value = serde_json::from_slice(
+            &fs::read(root.join("webxui/components/Button.component.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["format"], json!("webxui.component/1"));
+        // 用户已有内容不被覆盖，且再次安装不再新增。
+        fs::write(root.join("webxui/components/Button.svelte"), "// user").unwrap();
+        let again = install_builtin_components(&root, &paths).unwrap();
+        assert_eq!(again, 0);
+        assert_eq!(
+            fs::read_to_string(root.join("webxui/components/Button.svelte")).unwrap(),
+            "// user"
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&paths.data);
     }
 
     #[test]
