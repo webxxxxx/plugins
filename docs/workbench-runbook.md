@@ -668,4 +668,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：`RefineChat` 记录 `lastUserAttachments()`，无新附件时沿用上一条 user 图片；`startAuto` 同步；Express prompt 强化按参考图完整复刻视觉/布局并保留绑定。
 - 验证：`editor-refine-chat`/`editor-refine-auto-ui` 22 passed；重建 edit-core/editor 并同步；发布 webxui 0.3.206；后续指令无新附件时沿用上一条 user 图片，按图复刻提示已加强。
 
+## 75. 槽位接收契约未进入 AI 指南（ADR-0073）
+
+- 现象：refine 频繁生成 `cardCircle 的 child 槽位不接受 Row`。
+- 根因：`slotAccepts` 只在命令校验时生效，`componentUsageGuide` 只打印槽名/类型不打印允许清单；`component-notes.ts` 的 Button 说明还错误要求“child 槽放一个 Row/Text/Icon 组合”，与校验直接矛盾。
+- 修复：指南输出 `slotAccepts`（如 `child:child（只接受 Text/Icon/Image/Badge/Avatar/Spinner）`）；修正 Button/Approve 说明；补指南测试。
+- 验证：待实现后补充。
 
