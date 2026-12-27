@@ -673,5 +673,6 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 现象：refine 频繁生成 `cardCircle 的 child 槽位不接受 Row`。
 - 根因：`slotAccepts` 只在命令校验时生效，`componentUsageGuide` 只打印槽名/类型不打印允许清单；`component-notes.ts` 的 Button 说明还错误要求“child 槽放一个 Row/Text/Icon 组合”，与校验直接矛盾。
 - 修复：指南输出 `slotAccepts`（如 `child:child（只接受 Text/Icon/Image/Badge/Avatar/Spinner）`）；修正 Button/Approve 说明；补指南测试。
-- 验证：待实现后补充。
+- 验证：`editor-component-guide`/`editor-express`/`editor-refine-chat` 28 passed；重建 edit-core/editor 并同步；发布 webxui 0.3.208。
+
 
