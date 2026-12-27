@@ -23,17 +23,17 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn content_hash(source: &str) -> String {
+pub(crate) fn content_hash(source: &str) -> String {
     format!("{:016x}", fnv1a(source.as_bytes()))
 }
 
-fn object<'a>(arguments: &'a Value, capability: &str) -> Result<&'a serde_json::Map<String, Value>, String> {
+pub(crate) fn object<'a>(arguments: &'a Value, capability: &str) -> Result<&'a serde_json::Map<String, Value>, String> {
     arguments
         .as_object()
         .ok_or_else(|| format!("{capability} 需要 arguments 对象"))
 }
 
-fn workspace_path(object: &serde_json::Map<String, Value>) -> Result<PathBuf, String> {
+pub(crate) fn workspace_path(object: &serde_json::Map<String, Value>) -> Result<PathBuf, String> {
     let raw = object
         .get("workspace")
         .and_then(Value::as_str)
@@ -80,7 +80,7 @@ impl Kind {
     }
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -128,7 +128,7 @@ fn read_source(path: &Path) -> Result<String, String> {
     })
 }
 
-fn atomic_write(path: &Path, source: &str) -> Result<(), String> {
+pub(crate) fn atomic_write(path: &Path, source: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
     }
@@ -296,6 +296,21 @@ pub fn build(arguments: &Value, paths: &Paths) -> Result<Value, String> {
             project_id,
             root.join("package.json").display()
         ));
+    }
+    let invalid = crate::svelte_components::invalid_components(&workspace)?;
+    if !invalid.is_empty() {
+        let names = invalid
+            .iter()
+            .filter_map(|row| row.get("name").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Ok(json!({
+            "ok": false,
+            "stage": "validate",
+            "project_id": project_id,
+            "error": format!("组件清单校验失败：{names}；补齐或修正 webxui/components 下的 component.json 后再构建"),
+            "issues": invalid,
+        }));
     }
     if !root.join("node_modules").is_dir() {
         let install = run_pnpm(&root, &["install"])?;

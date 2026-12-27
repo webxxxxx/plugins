@@ -335,13 +335,42 @@
     {
       "name": "svelte_build",
       "effect": "write",
-      "desc": "为已登记项目构建 Svelte 前端：pnpm install（缺少 node_modules 时）+ pnpm run build，生成 webxui/dist；返回 ok/stage/stdout/stderr/preview_path",
+      "desc": "为已登记项目构建 Svelte 前端：先校验 webxui/components 的 component.json（缺失/非法返回 stage=validate），再 pnpm install（缺少 node_modules 时）+ pnpm run build，生成 webxui/dist；返回 ok/stage/stdout/stderr/preview_path",
       "inputSchema": {
         "type": "object",
         "properties": {
           "project_id": { "type": "string" }
         },
         "required": ["project_id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "svelte_components_list",
+      "effect": "read",
+      "desc": "列出 workspace 的 webxui/components 组件及标准 component.json（schema v1）校验结果；缺失/非法清单给出可读错误",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": { "type": "string" }
+        },
+        "required": ["workspace"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "svelte_component_manifest_write",
+      "effect": "write",
+      "desc": "写入项目组件的标准 component.json（schema v1）：PascalCase name、同目录 <Name>.svelte 已存在、entry=<Name>.svelte；支持 base_hash 乐观锁",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": { "type": "string" },
+          "name": { "type": "string" },
+          "manifest": { "type": "object" },
+          "base_hash": { "type": "string" }
+        },
+        "required": ["workspace", "name", "manifest"],
         "additionalProperties": false
       }
     },
