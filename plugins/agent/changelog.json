@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T14:50:49Z",
+  "generated_at": "2026-12-27T15:20:53Z",
   "releases": [
+    {
+      "version": "0.41.148",
+      "released": "2026-12-27T15:15:06Z",
+      "notes": "- fix(agent): 运行中工具卡片实时回填输出 (#158)\n- docs: 记录运行中工具输出实时回填 ADR"
+    },
     {
       "version": "0.41.147",
       "released": "2026-12-27T14:48:59Z",
@@ -22,11 +27,6 @@
       "version": "0.41.144",
       "released": "2026-12-27T12:55:33Z",
       "notes": "- merge feat: 实现本地 batch 元工具 (#141)\n- feat: 实现本地 batch 元工具 (#141)"
-    },
-    {
-      "version": "0.41.143",
-      "released": "2026-12-27T12:51:10Z",
-      "notes": "- merge feat: 工具调用效率提示层 (#140)\n- feat: 工具调用效率提示层 (#140)"
     }
   ]
 }
