@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T18:51:34Z",
+  "generated_at": "2026-12-27T18:54:04Z",
   "releases": [
+    {
+      "version": "0.3.209",
+      "released": "2026-12-27T18:50:59Z",
+      "notes": "- merge fix: 槽位接收契约进入 AI 指南\n- fix(webxui): 槽位允许清单进入 AI 指南"
+    },
     {
       "version": "0.3.208",
       "released": "2026-12-27T18:50:33Z",
@@ -22,11 +27,6 @@
       "version": "0.3.205",
       "released": "2026-12-27T18:34:34Z",
       "notes": "- fix(webxui): 补齐 UiStore runtime 适配器与生成资产"
-    },
-    {
-      "version": "0.3.204",
-      "released": "2026-12-27T18:30:47Z",
-      "notes": "- fix(webxui): 原型/开发提示词质量、Express 容错与原型重做入口"
     }
   ]
 }
