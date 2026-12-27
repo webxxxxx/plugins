@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T16:05:28Z",
+  "generated_at": "2026-12-27T16:16:37Z",
   "releases": [
+    {
+      "version": "0.41.151",
+      "released": "2026-12-27T16:15:27Z",
+      "notes": "- fix(agent): 后台任务面板执行作业标题去重 (#166)"
+    },
     {
       "version": "0.41.150",
       "released": "2026-12-27T15:32:56Z",
@@ -22,11 +27,6 @@
       "version": "0.41.147",
       "released": "2026-12-27T14:48:59Z",
       "notes": "- merge fix: 修复 8facfd9 之后代码审查发现 (#157)\n- fix(agent,webxui,deck): 修复 8facfd9 之后代码审查发现 (#157)"
-    },
-    {
-      "version": "0.41.146",
-      "released": "2026-12-27T13:43:40Z",
-      "notes": "- merge feat: batch 超限输出落 spill 并提示回读 (#147)\n- feat: batch 超限输出落 spill 并提示回读 (#147)"
     }
   ]
 }
