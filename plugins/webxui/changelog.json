@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T18:54:04Z",
+  "generated_at": "2026-12-27T18:55:14Z",
   "releases": [
+    {
+      "version": "0.3.210",
+      "released": "2026-12-27T18:52:49Z",
+      "notes": "- fix(webxui): 槽位约束硬提示与重试加固"
+    },
     {
       "version": "0.3.209",
       "released": "2026-12-27T18:50:59Z",
@@ -22,11 +27,6 @@
       "version": "0.3.206",
       "released": "2026-12-27T18:42:31Z",
       "notes": "- fix(webxui): refine 后续指令保留图片上下文与视觉复刻提示"
-    },
-    {
-      "version": "0.3.205",
-      "released": "2026-12-27T18:34:34Z",
-      "notes": "- fix(webxui): 补齐 UiStore runtime 适配器与生成资产"
     }
   ]
 }
