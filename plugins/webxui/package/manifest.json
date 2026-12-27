@@ -1813,7 +1813,7 @@
     {
       "name": "ui_packs",
       "effect": "read",
-      "desc": "只读发现宿主已安装且启用的 SPK UI Pack：返回 revision 与 packs（pluginId + manifest）；同一个 pack id 只保留最新版本",
+      "desc": "只读发现宿主已安装且启用的 Svelte UI Pack（webxui.ui-pack/1）：返回 revision、packs（pluginId + manifest + components 元数据）与 rejected（旧 A2UI pack 等重建原因）；同一 pack id 只保留最新版本",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -1821,26 +1821,19 @@
       }
     },
     {
-      "name": "ui_pack_compile",
-      "effect": "read",
-      "desc": "把已安装 SPK UI Pack 的 Svelte/TS 源码编译成编辑器可动态 import 的客户端模块；编译在插件内 QuickJS 完成，不依赖 Node",
+      "name": "ui_pack_install",
+      "effect": "write",
+      "desc": "把已安装 Svelte UI Pack 中的一个组件目录复制到目标项目 webxui/components/<Name>/（不覆盖已有组件）；构建与预览交给项目 Vite",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "pluginId": {
-            "type": "string"
-          },
-          "manifest": {
-            "type": "object"
-          },
-          "runtimeBase": {
-            "type": "string"
-          }
+          "project_id": { "type": "string" },
+          "pluginId": { "type": "string" },
+          "pack_id": { "type": "string" },
+          "pack_version": { "type": "string" },
+          "component": { "type": "string" }
         },
-        "required": [
-          "manifest",
-          "runtimeBase"
-        ],
+        "required": ["project_id", "pack_id", "pack_version", "component"],
         "additionalProperties": false
       }
     },
