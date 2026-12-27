@@ -24,9 +24,9 @@
 | ddns | 0.1.21 | x86_64-pc-windows-msvc | 1.7 MiB | [ddns-0.1.21-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/ddns-0.1.21-x86_64-pc-windows-msvc.spk) | 插件 |
 | ddns | 0.1.21 | x86_64-unknown-linux-gnu | 2.0 MiB | [ddns-0.1.21-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/ddns-0.1.21-x86_64-unknown-linux-gnu.spk) | 插件 |
 | ddns | 0.1.21 | x86_64-unknown-linux-musl | 2.2 MiB | [ddns-0.1.21-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/ddns-0.1.21-x86_64-unknown-linux-musl.spk) | 插件 |
-| deck | 0.2.43 | aarch64-unknown-linux-musl | 4.9 MiB | [deck-0.2.43-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/deck-v0.2.43/deck-0.2.43-aarch64-unknown-linux-musl.spk) | 插件 |
-| deck | 0.2.43 | x86_64-pc-windows-msvc | 4.2 MiB | [deck-0.2.43-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/deck-v0.2.43/deck-0.2.43-x86_64-pc-windows-msvc.spk) | 插件 |
-| deck | 0.2.43 | x86_64-unknown-linux-musl | 5.2 MiB | [deck-0.2.43-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/deck-v0.2.43/deck-0.2.43-x86_64-unknown-linux-musl.spk) | 插件 |
+| deck | 0.2.44 | aarch64-unknown-linux-musl | 4.9 MiB | [deck-0.2.44-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/deck-v0.2.44/deck-0.2.44-aarch64-unknown-linux-musl.spk) | 插件 |
+| deck | 0.2.44 | x86_64-pc-windows-msvc | 4.2 MiB | [deck-0.2.44-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/deck-v0.2.44/deck-0.2.44-x86_64-pc-windows-msvc.spk) | 插件 |
+| deck | 0.2.44 | x86_64-unknown-linux-musl | 5.2 MiB | [deck-0.2.44-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/deck-v0.2.44/deck-0.2.44-x86_64-unknown-linux-musl.spk) | 插件 |
 | export | 0.1.4 | aarch64-unknown-linux-musl | 3.0 MiB | [export-0.1.4-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/export-0.1.4-aarch64-unknown-linux-musl.spk) | 插件 |
 | export | 0.1.4 | x86_64-pc-windows-msvc | 3.1 MiB | [export-0.1.4-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/export-0.1.4-x86_64-pc-windows-msvc.spk) | 插件 |
 | export | 0.1.4 | x86_64-unknown-linux-musl | 3.6 MiB | [export-0.1.4-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/export-0.1.4-x86_64-unknown-linux-musl.spk) | 插件 |

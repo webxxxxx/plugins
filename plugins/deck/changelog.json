@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "deck",
-  "generated_at": "2026-12-27T14:24:27Z",
+  "generated_at": "2026-12-27T14:48:00Z",
   "releases": [
+    {
+      "version": "0.2.44",
+      "released": "2026-12-27T14:46:51Z",
+      "notes": "- merge fix: 修复 8facfd9 之后代码审查发现 (#157)\n- fix(agent,webxui,deck): 修复 8facfd9 之后代码审查发现 (#157)"
+    },
     {
       "version": "0.2.43",
       "released": "2026-12-27T12:40:53Z",
