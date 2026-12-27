@@ -1,3 +1,4 @@
+pub mod batch;
 pub mod catalog;
 pub mod exec;
 pub mod host;
@@ -28,5 +29,6 @@ pub(crate) fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(exec::ExecTool::new()),
         Arc::new(note::SessionNoteTool),
         Arc::new(suggest::SuggestNextStepsTool),
+        Arc::new(batch::BatchTool),
     ]
 }

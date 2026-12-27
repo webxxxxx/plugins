@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 impl SessionInner {
     pub(super) fn resolve_tool_call(&self, call: &ToolCall) -> ResolvedToolCall {
@@ -292,6 +293,25 @@ impl SessionInner {
     ) -> ToolLoopControl {
         let mut batch = ToolBatch::new();
         for (index, call) in tool_calls.iter().enumerate() {
+            if call.name == "batch" {
+                if let ToolLoopControl::Stop = self
+                    .drain_tool_batch(&mut batch, tool_calls, turn_id, tx)
+                    .await
+                {
+                    return ToolLoopControl::Stop;
+                }
+                let outcome = self
+                    .run_batch_tool_call(index, call.clone(), turn_id, cancel, tx)
+                    .await;
+                batch.ready.insert(index, outcome);
+                if let ToolLoopControl::Stop = self
+                    .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
+                    .await
+                {
+                    return ToolLoopControl::Stop;
+                }
+                continue;
+            }
             let (tool, arguments, permission, concurrency_safe) =
                 match self.resolve_tool_call(call) {
                     ResolvedToolCall::Ready {
@@ -490,4 +510,444 @@ impl SessionInner {
             .await
     }
 
+    async fn flush_batch_parallel(
+        &self,
+        in_flight: &mut JoinSet<(usize, ToolRunOutcome)>,
+        task_index: &mut HashMap<tokio::task::Id, usize>,
+        names: &[Option<String>],
+        results: &mut Vec<Option<Value>>,
+        tool_refs: &mut Vec<String>,
+    ) -> bool {
+        while let Some(joined) = in_flight.join_next().await {
+            match joined {
+                Ok((index, outcome)) => {
+                    let name = names.get(index).and_then(|value| value.as_deref()).unwrap_or("");
+                    if self.record_batch_outcome(index, name, outcome, results, tool_refs) {
+                        return true;
+                    }
+                }
+                Err(error) => {
+                    let index = task_index.remove(&error.id()).unwrap_or(0);
+                    let name = names.get(index).and_then(|value| value.as_deref()).unwrap_or("");
+                    if let Some(slot) = results.get_mut(index) {
+                        *slot = Some(batch_sub_item(
+                            index,
+                            name,
+                            false,
+                            "failed",
+                            format!("子工具任务异常终止：{error}"),
+                        ));
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn record_batch_outcome(
+        &self,
+        index: usize,
+        name: &str,
+        outcome: ToolRunOutcome,
+        results: &mut Vec<Option<Value>>,
+        tool_refs: &mut Vec<String>,
+    ) -> bool {
+        let ToolRunOutcome {
+            call,
+            success,
+            kind,
+            mut content,
+            tool_references,
+            cancelled,
+            ..
+        } = outcome;
+        if cancelled {
+            return true;
+        }
+        if success && call.name == "Skill" {
+            if let Some(skill) = skill_name_from_call(&call) {
+                let mut loaded = self
+                    .loaded_skills
+                    .lock()
+                    .expect("loaded skills lock poisoned");
+                if loaded.iter().any(|existing| existing == &skill) {
+                    content = format!(
+                        "技能 {skill} 已在当前会话加载，无需重复读取正文；如需技能资源请按技能目录路径读取，或等待压缩后的活跃状态重挂。"
+                    );
+                } else {
+                    loaded.push(skill);
+                }
+            }
+        }
+        for reference in tool_references {
+            if !tool_refs.contains(&reference) {
+                tool_refs.push(reference);
+            }
+        }
+        if let Some(slot) = results.get_mut(index) {
+            *slot = Some(batch_sub_item(index, name, success, kind, content));
+        }
+        false
+    }
+
+    pub(super) async fn run_batch_tool_call(
+        &self,
+        _index: usize,
+        call: ToolCall,
+        turn_id: TurnId,
+        cancel: &CancelToken,
+        tx: &mpsc::Sender<AgentEvent>,
+    ) -> ToolRunOutcome {
+        let started = std::time::Instant::now();
+        let parsed: Value = match serde_json::from_str(&call.arguments) {
+            Ok(value) => value,
+            Err(error) => {
+                return ToolRunOutcome::immediate(
+                    call,
+                    false,
+                    "invalid_arguments",
+                    format!("batch 参数解析失败：{error}"),
+                );
+            }
+        };
+        let Some(calls) = parsed.get("calls").and_then(Value::as_array) else {
+            return ToolRunOutcome::immediate(
+                call,
+                false,
+                "invalid_arguments",
+                "batch 需要 calls 数组".to_string(),
+            );
+        };
+        if calls.is_empty() || calls.len() > BATCH_MAX_CALLS {
+            return ToolRunOutcome::immediate(
+                call,
+                false,
+                "invalid_arguments",
+                format!("batch 需要 1..={BATCH_MAX_CALLS} 个子调用"),
+            );
+        }
+        let count = calls.len();
+        let mut names: Vec<Option<String>> = Vec::with_capacity(count);
+        let mut args_texts: Vec<Option<String>> = Vec::with_capacity(count);
+        let mut results: Vec<Option<Value>> = vec![None; count];
+        for (sub_index, item) in calls.iter().enumerate() {
+            let Some(object) = item.as_object() else {
+                names.push(None);
+                args_texts.push(None);
+                results[sub_index] = Some(batch_sub_item(
+                    sub_index,
+                    "",
+                    false,
+                    "invalid_arguments",
+                    "batch 子调用必须是对象".to_string(),
+                ));
+                continue;
+            };
+            let name = object
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if name.is_empty() {
+                names.push(None);
+                args_texts.push(None);
+                results[sub_index] = Some(batch_sub_item(
+                    sub_index,
+                    "",
+                    false,
+                    "invalid_arguments",
+                    "batch 子调用缺少 name".to_string(),
+                ));
+                continue;
+            }
+            if name == "batch" {
+                names.push(Some(name.clone()));
+                args_texts.push(None);
+                results[sub_index] = Some(batch_sub_item(
+                    sub_index,
+                    &name,
+                    false,
+                    "forbidden",
+                    "batch 不能嵌套 batch".to_string(),
+                ));
+                continue;
+            }
+            let value = object.get("arguments").cloned().unwrap_or(json!({}));
+            let args_text = match value {
+                Value::String(text) => text,
+                other => other.to_string(),
+            };
+            names.push(Some(name));
+            args_texts.push(Some(args_text));
+        }
+        let mut tool_refs: Vec<String> = Vec::new();
+        let mut in_flight: JoinSet<(usize, ToolRunOutcome)> = JoinSet::new();
+        let mut task_index: HashMap<tokio::task::Id, usize> = HashMap::new();
+        for sub_index in 0..count {
+            if results[sub_index].is_some() {
+                continue;
+            }
+            let name = names[sub_index].clone().unwrap_or_default();
+            let synthetic = ToolCall::new(
+                format!("{}:batch:{}", call.id, sub_index),
+                name.clone(),
+                args_texts[sub_index]
+                    .clone()
+                    .unwrap_or_else(|| "{}".to_string()),
+            );
+            let (tool, arguments, permission, concurrency_safe) =
+                match self.resolve_tool_call(&synthetic) {
+                    ResolvedToolCall::Ready {
+                        tool,
+                        arguments,
+                        permission,
+                        concurrency_safe,
+                    } => (tool, arguments, permission, concurrency_safe),
+                    ResolvedToolCall::Outcome {
+                        success,
+                        kind,
+                        content,
+                    } => {
+                        results[sub_index] =
+                            Some(batch_sub_item(sub_index, &name, success, kind, content));
+                        continue;
+                    }
+                };
+            let parallel_read = permission == ToolPermission::ReadOnly && concurrency_safe;
+            if parallel_read {
+                match self
+                    .authorize_tool_call(turn_id, &synthetic, permission, &arguments, cancel)
+                    .await
+                {
+                    PolicyOutcome::Allowed => {
+                        let context = self.build_tool_context(cancel.clone(), tx);
+                        let abort = in_flight.spawn(run_tool_call_managed(
+                            sub_index,
+                            synthetic,
+                            tool,
+                            arguments,
+                            context,
+                            cancel.clone(),
+                            Arc::clone(&self.deps.job_manager),
+                            self.deps.tool_wait_ms,
+                        ));
+                        task_index.insert(abort.id(), sub_index);
+                    }
+                    PolicyOutcome::Early { kind, content } => {
+                        results[sub_index] =
+                            Some(batch_sub_item(sub_index, &name, false, kind, content));
+                    }
+                    PolicyOutcome::ApprovalDenied => {
+                        results[sub_index] = Some(batch_sub_item(
+                            sub_index,
+                            &name,
+                            false,
+                            "denied",
+                            "审批被拒绝".to_string(),
+                        ));
+                    }
+                    PolicyOutcome::ApprovalHandlerMissing => {
+                        results[sub_index] = Some(batch_sub_item(
+                            sub_index,
+                            &name,
+                            false,
+                            "approval_handler_missing",
+                            "缺少审批处理器".to_string(),
+                        ));
+                    }
+                    PolicyOutcome::StoreError(error) => {
+                        results[sub_index] = Some(batch_sub_item(
+                            sub_index,
+                            &name,
+                            false,
+                            "store_error",
+                            format!("记录审批/审计失败：{error}"),
+                        ));
+                    }
+                    PolicyOutcome::Cancelled => {
+                        return ToolRunOutcome::cancelled(
+                            call,
+                            started.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                continue;
+            }
+            if self
+                .flush_batch_parallel(
+                    &mut in_flight,
+                    &mut task_index,
+                    &names,
+                    &mut results,
+                    &mut tool_refs,
+                )
+                .await
+            {
+                return ToolRunOutcome::cancelled(call, started.elapsed().as_millis() as u64);
+            }
+            match self
+                .authorize_tool_call(turn_id, &synthetic, permission, &arguments, cancel)
+                .await
+            {
+                PolicyOutcome::Allowed => {
+                    let context = self.build_tool_context(cancel.clone(), tx);
+                    let (_, outcome) = run_tool_call_managed(
+                        sub_index,
+                        synthetic,
+                        tool,
+                        arguments,
+                        context,
+                        cancel.clone(),
+                        Arc::clone(&self.deps.job_manager),
+                        self.deps.tool_wait_ms,
+                    )
+                    .await;
+                    if self.record_batch_outcome(
+                        sub_index,
+                        &name,
+                        outcome,
+                        &mut results,
+                        &mut tool_refs,
+                    ) {
+                        return ToolRunOutcome::cancelled(
+                            call,
+                            started.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                PolicyOutcome::Early { kind, content } => {
+                    results[sub_index] =
+                        Some(batch_sub_item(sub_index, &name, false, kind, content));
+                }
+                PolicyOutcome::ApprovalDenied => {
+                    results[sub_index] = Some(batch_sub_item(
+                        sub_index,
+                        &name,
+                        false,
+                        "denied",
+                        "审批被拒绝".to_string(),
+                    ));
+                }
+                PolicyOutcome::ApprovalHandlerMissing => {
+                    results[sub_index] = Some(batch_sub_item(
+                        sub_index,
+                        &name,
+                        false,
+                        "approval_handler_missing",
+                        "缺少审批处理器".to_string(),
+                    ));
+                }
+                PolicyOutcome::StoreError(error) => {
+                    results[sub_index] = Some(batch_sub_item(
+                        sub_index,
+                        &name,
+                        false,
+                        "store_error",
+                        format!("记录审批/审计失败：{error}"),
+                    ));
+                }
+                PolicyOutcome::Cancelled => {
+                    return ToolRunOutcome::cancelled(call, started.elapsed().as_millis() as u64);
+                }
+            }
+        }
+        if self
+            .flush_batch_parallel(
+                &mut in_flight,
+                &mut task_index,
+                &names,
+                &mut results,
+                &mut tool_refs,
+            )
+            .await
+        {
+            return ToolRunOutcome::cancelled(call, started.elapsed().as_millis() as u64);
+        }
+        let items: Vec<Value> = results
+            .into_iter()
+            .enumerate()
+            .map(|(sub_index, item)| {
+                item.unwrap_or_else(|| {
+                    batch_sub_item(
+                        sub_index,
+                        names.get(sub_index).and_then(|value| value.as_deref()).unwrap_or(""),
+                        false,
+                        "not_run",
+                        "子调用未执行".to_string(),
+                    )
+                })
+            })
+            .collect();
+        let mut total = 0usize;
+        let mut final_items: Vec<Value> = Vec::with_capacity(items.len());
+        for mut item in items {
+            let field = if item.get("content").is_some() {
+                "content"
+            } else {
+                "error"
+            };
+            let text = item.get(field).and_then(Value::as_str).unwrap_or("").to_string();
+            let (clipped, per_truncated) = clip_batch_text(&text, BATCH_PER_RESULT_CHARS);
+            let remaining = BATCH_TOTAL_CHARS.saturating_sub(total);
+            let (final_text, total_truncated) = clip_batch_text(&clipped, remaining);
+            if per_truncated || total_truncated {
+                item["truncated"] = json!(true);
+            }
+            total += final_text.chars().count();
+            item[field] = json!(final_text);
+            final_items.push(item);
+        }
+        let content = serde_json::to_string(&json!({ "calls": final_items }))
+            .unwrap_or_else(|error| format!("batch 结果序列化失败：{error}"));
+        ToolRunOutcome {
+            call,
+            success: true,
+            is_error: false,
+            kind: "ok",
+            content,
+            tool_references: tool_refs,
+            duration_ms: started.elapsed().as_millis() as u64,
+            cancelled: false,
+        }
+    }
+}
+
+const BATCH_MAX_CALLS: usize = 10;
+const BATCH_PER_RESULT_CHARS: usize = 16 * 1024;
+const BATCH_TOTAL_CHARS: usize = 64 * 1024;
+
+fn clip_batch_text(text: &str, max_chars: usize) -> (String, bool) {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return (text.to_string(), false);
+    }
+    let mut clipped: String = text.chars().take(max_chars).collect();
+    clipped.push('…');
+    (clipped, true)
+}
+
+fn batch_sub_item(
+    index: usize,
+    name: &str,
+    success: bool,
+    kind: &str,
+    content: String,
+) -> Value {
+    if success {
+        json!({
+            "index": index,
+            "name": name,
+            "ok": true,
+            "content": content
+        })
+    } else {
+        json!({
+            "index": index,
+            "name": name,
+            "ok": false,
+            "error": content,
+            "kind": kind
+        })
+    }
 }
