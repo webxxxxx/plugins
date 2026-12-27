@@ -1515,10 +1515,20 @@
     },
     {
       "name": "retry_turn",
-      "desc": "重发最后一条用户输入",
+      "desc": "原地重试上一回合失败/中断的模型步骤（不新增 user 消息）；可指定 session_id（含后台会话）与 max_model_steps",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "目标会话；缺省为当前活动会话"
+          },
+          "max_model_steps": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "本次重试回合的模型步数上限；缺省不限"
+          }
+        },
         "additionalProperties": false
       },
       "effect": "write"

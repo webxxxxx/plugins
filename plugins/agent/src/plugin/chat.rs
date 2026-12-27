@@ -6,18 +6,27 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if key != "session_id" {
+            if !matches!(key.as_str(), "session_id" | "max_model_steps") {
                 return Err(format!("unknown argument: {key}"));
             }
         }
+        let max_model_steps = match object.get("max_model_steps") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .filter(|steps| *steps > 0)
+                    .ok_or_else(|| "max_model_steps must be a positive integer".to_string())?
+                    as usize,
+            ),
+        };
         let requested = optional_session_id(object)?;
-        let active = self
-            .active_session_id()
-            .ok_or_else(|| "没有活动会话".to_string())?;
-        let session_id = requested.unwrap_or(active);
-        if session_id != active {
-            return Err("请先切换到该会话再重试".to_string());
-        }
+        let session_id = match requested {
+            Some(id) => id,
+            None => self
+                .active_session_id()
+                .ok_or_else(|| "没有活动会话".to_string())?,
+        };
         let (prompt, attachments) = {
             let overrides = self
                 .session_overrides
@@ -37,7 +46,15 @@ impl AgentPlugin {
             return Err("没有可重试的用户输入".to_string());
         }
         // 原地重试上一个失败的模型步骤：不把上一条用户输入再作为新 user 消息追加进会话。
-        self.chat_inner(&json!({"prompt": "", "attachments": []}), true)
+        let mut arguments = json!({
+            "prompt": "",
+            "attachments": [],
+            "session_id": session_id.to_string(),
+        });
+        if let Some(limit) = max_model_steps {
+            arguments["max_model_steps"] = json!(limit);
+        }
+        self.chat_inner(&arguments, true)
     }
 
 
@@ -328,7 +345,7 @@ impl AgentPlugin {
                 }
             };
             let run = match if retry {
-                session.retry_last_step().await
+                session.retry_last_step(max_model_steps).await
             } else {
                 session
                     .run_with_images_and_metadata_limit(
