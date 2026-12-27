@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T12:57:47Z",
+  "generated_at": "2026-12-27T13:03:34Z",
   "releases": [
+    {
+      "version": "0.3.179",
+      "released": "2026-12-27T13:02:21Z",
+      "notes": "- merge fix: dev_run 残留 pending 阻塞与需求继续入口 (#142)\n- fix: dev_run 不再被已完成票据残留 pending 阻塞并补需求继续入口 (#142)"
+    },
     {
       "version": "0.3.178",
       "released": "2026-12-27T12:49:22Z",
@@ -22,11 +27,6 @@
       "version": "0.3.175",
       "released": "2026-12-27T12:30:10Z",
       "notes": "- feat: 开发票据硬隔离 worktree 与带锁集成 (#137)"
-    },
-    {
-      "version": "0.3.174",
-      "released": "2026-12-27T11:37:20Z",
-      "notes": "- fix: 区分票据实施中与待实施状态颜色 (#136)"
     }
   ]
 }
