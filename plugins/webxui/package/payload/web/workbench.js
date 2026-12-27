@@ -79,6 +79,7 @@ const state = {
   prototypeEditingName: null,
   releasePrepare: null,
   releases: [],
+  projectWorkspace: null,
   detail: null,
   detailStack: [],
   ticketDetail: null,
@@ -362,8 +363,10 @@ function renderDetailPage() {
     if (item) renderTicketDetail(mergedDetailTicket(item), ticketDetailHandlers());
     else renderTicketDetailEmpty();
   } else if (state.detail.type === "release") {
-    const row = state.releases.find((entry) => String(entry.version) === String(state.detail.id));
-    if (row) renderReleaseDetail(row);
+    const row = state.releases.find(
+      (entry) => String(entry.version || entry.id) === String(state.detail.id),
+    );
+    if (row) renderReleaseDetail(row, releaseDetailHandlers(row));
     else renderReleaseDetailEmpty();
   }
 }
@@ -426,13 +429,25 @@ function editRequirement(requirement) {
 }
 
 async function implementRequirement(requirement) {
-  const result = await call("wb_requirements_implement", {
-    project_id: state.selected,
-    requirement_id: requirement.id,
-  });
+  const completion = requirement.status === "completion_check";
+  const result = await call(
+    completion ? "wb_requirement_completion_start" : "wb_requirements_implement",
+    {
+      project_id: state.selected,
+      requirement_id: requirement.id,
+    },
+  );
   await loadSelected();
   const meta = $("wb-requirement-detail-meta");
-  if (meta) meta.textContent = `已启动流程 · effort ${result.effort || ""}`;
+  if (meta) {
+    meta.textContent = completion
+      ? result.skipped
+        ? "已跳过完成核对并关闭 spec"
+        : result.started
+          ? "已启动完成核对"
+          : "完成核对已在运行"
+      : `已启动流程 · effort ${result.effort || ""}`;
+  }
 }
 
 async function deleteRequirement(requirement) {
@@ -763,6 +778,105 @@ function renderWorkItemList() {
   });
 }
 
+function formatBytes(size) {
+  const bytes = Number(size);
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
+async function downloadReleaseAttachment(row, attachment) {
+  if (!state.selected || !attachment?.path) return;
+  const result = await ui.invokeResult("wb_release_attachment_get", {
+    project_id: state.selected,
+    release_id: row.version || row.id,
+    path: attachment.path,
+  });
+  if (result.isError) throw new Error(result.text || "读取发布附件失败");
+  const blobId = result.structuredContent?.$blob;
+  if (typeof blobId !== "string" || !blobId.startsWith("sha256:")) {
+    throw new Error(result.text || "发布附件没有返回 blob");
+  }
+  const response = await fetch(`/api/v1/blobs/${blobId}`, { credentials: "same-origin" });
+  if (!response.ok) throw new Error(`下载发布附件失败：HTTP ${response.status}`);
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = attachment.name || row.version || "release.spk";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function revealReleaseAttachment(row, attachment) {
+  if (!state.selected || !attachment?.path) return;
+  await call("wb_release_attachment_reveal", {
+    project_id: state.selected,
+    release_id: row.version || row.id,
+    path: attachment.path,
+  });
+  showToast("已在资源管理器中定位", { type: "success" });
+}
+
+function releaseDetailHandlers(row) {
+  return {
+    onDownloadAttachment(attachment) {
+      run(async () => {
+        await downloadReleaseAttachment(row, attachment);
+      });
+    },
+    onRevealAttachment(attachment) {
+      run(async () => {
+        await revealReleaseAttachment(row, attachment);
+      });
+    },
+  };
+}
+
+async function publishPendingRelease(row, button) {
+  if (!state.selected || !state.projectWorkspace) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "发布中…";
+  }
+  try {
+    const accepted = await call("publish_workspace", {
+      workspace: state.projectWorkspace,
+      platform: row.platform,
+      mode: row.mode || "fat",
+      packaging: row.packaging || "standard",
+      target: row.target || { kind: "local" },
+      project_id: state.selected,
+      pending_id: row.id,
+    });
+    if (!accepted?.task_id) throw new Error("发布任务没有返回 task_id");
+    await waitForWorkbenchTask(accepted.task_id, () => {});
+    await loadSelected();
+    showToast("发布完成，spk 已加入发布记录", { type: "success" });
+  } catch (error) {
+    await loadSelected().catch(() => {});
+    throw error;
+  }
+}
+
+function releaseStatusBadge(row) {
+  const status = row.status || "published";
+  const labels = {
+    pending: ["待发布", "pending"],
+    publishing: ["发布中", "pending"],
+    failed: ["发布失败", "danger"],
+    published: ["已发布", "done"],
+  };
+  const [label, tone] = labels[status] || labels.published;
+  const badge = document.createElement("span");
+  badge.className = `wb-badge ${tone}`;
+  badge.textContent = label;
+  return badge;
+}
+
 function releaseTarget() {
   const kind = $("wb-release-target-kind").value;
   const target = { kind };
@@ -1082,7 +1196,7 @@ async function loadSelected() {
   $("wb-project-title").textContent = project.title || project.id;
   $("wb-project-meta").textContent = `${project.id} · ${project.kind}${
     project.headless ? " · 无页面（跳过原型/G2）" : ""
-  } · ${project.workspace}`;
+  }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
   $("wb-upgrade").hidden = project.kind !== "simple";
   const complex = project.kind === "complex";
   if (!complex) {
@@ -1185,47 +1299,81 @@ async function loadSelected() {
   }
   const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
   state.releases = releaseRows;
-  $("wb-release-meta").textContent = releaseRows.length
-    ? `共 ${releaseRows.length} 个版本`
+  state.projectWorkspace = project.workspace;
+  const isPendingRow = (row) =>
+    row?.pending === true || ["pending", "publishing", "failed"].includes(row?.status);
+  const pendingReleaseRows = releaseRows.filter(isPendingRow);
+  const publishedReleaseRows = releaseRows.filter((row) => !isPendingRow(row));
+  $("wb-release-meta").textContent = publishedReleaseRows.length || pendingReleaseRows.length
+    ? `共 ${publishedReleaseRows.length} 个版本${pendingReleaseRows.length ? " · 1 条待发布" : ""}`
     : "";
   $("wb-release-open").disabled = false;
   closeDialog($("wb-release-modal"));
   $("wb-releases-empty").hidden = releaseRows.length > 0;
+  const orderedReleaseRows = [...pendingReleaseRows, ...publishedReleaseRows.slice().reverse()];
   $("wb-releases").replaceChildren(
-    ...releaseRows
-      .slice()
-      .reverse()
-      .map((row) => {
-        const item = document.createElement("tr");
-        item.className = "wb-table-row";
-        const openDetail = () => {
-          beginDetail({ type: "release", id: row.version });
-          showDetailPage();
-        };
-        item.addEventListener("click", (event) => {
-          if (!event.target.closest("button")) openDetail();
+    ...orderedReleaseRows.map((row) => {
+      const pending = isPendingRow(row);
+      const rowKey = row.version || row.id;
+      const item = document.createElement("tr");
+      item.className = `wb-table-row${pending ? " wb-release-pending" : ""}`;
+      const openDetail = () => {
+        beginDetail({ type: "release", id: rowKey });
+        showDetailPage();
+      };
+      item.addEventListener("click", (event) => {
+        if (!event.target.closest("button")) openDetail();
+      });
+      const version = document.createElement("td");
+      version.className = "wb-cell-main";
+      const versionTitle = document.createElement("button");
+      versionTitle.type = "button";
+      versionTitle.className = "wb-link";
+      versionTitle.textContent = pending
+        ? row.version || "待发布"
+        : row.version || "?";
+      versionTitle.title = pending
+        ? `${(row.headCommit || "").slice(0, 12)} · ${(row.commits || []).length} 个提交`
+        : row.version || "";
+      versionTitle.addEventListener("click", openDetail);
+      version.append(versionTitle);
+      if (pending && (row.headCommit || row.commits?.length)) {
+        const sha = document.createElement("div");
+        sha.className = "wb-cell-sub";
+        sha.textContent = `${(row.headCommit || "").slice(0, 7)} · ${(row.commits || []).length} 个提交`;
+        version.append(sha);
+      }
+      const published = document.createElement("td");
+      published.textContent = row.publishedAtMs
+        ? new Date(row.publishedAtMs).toLocaleString()
+        : "—";
+      const status = document.createElement("td");
+      status.append(releaseStatusBadge(row));
+      const actions = document.createElement("td");
+      actions.className = "wb-col-actions";
+      const bar = document.createElement("div");
+      bar.className = "wb-table-actions";
+      if (pending) {
+        const publish = document.createElement("button");
+        publish.type = "button";
+        publish.className = "wb-btn primary";
+        publish.textContent = row.status === "failed" ? "重试发布" : "发布";
+        publish.disabled = row.status === "publishing";
+        publish.title =
+          row.status === "failed" && row.error
+            ? `上次发布失败：${row.error}`
+            : "按这条待发布记录里的提交构建并发布";
+        publish.addEventListener("click", () => {
+          run(async () => {
+            try {
+              await publishPendingRelease(row, publish);
+            } catch (error) {
+              showToast(errorMessage(error), { type: "error", duration: 3600 });
+            }
+          });
         });
-        const version = document.createElement("td");
-        version.className = "wb-cell-main";
-        const versionTitle = document.createElement("button");
-        versionTitle.type = "button";
-        versionTitle.className = "wb-link";
-        versionTitle.textContent = row.version || "?";
-        versionTitle.addEventListener("click", openDetail);
-        version.append(versionTitle);
-        const published = document.createElement("td");
-        published.textContent = row.publishedAtMs
-          ? new Date(row.publishedAtMs).toLocaleString()
-          : "—";
-        const status = document.createElement("td");
-        const badge = document.createElement("span");
-        badge.className = "wb-badge done";
-        badge.textContent = "已发布";
-        status.append(badge);
-        const actions = document.createElement("td");
-        actions.className = "wb-col-actions";
-        const bar = document.createElement("div");
-        bar.className = "wb-table-actions";
+        bar.append(publish);
+      } else {
         bar.append(
           iconButton({
             icon: "info",
@@ -1234,10 +1382,11 @@ async function loadSelected() {
             onClick: openDetail,
           }),
         );
-        actions.append(bar);
-        item.append(version, published, status, actions);
-        return item;
-      }),
+      }
+      actions.append(bar);
+      item.append(version, published, status, actions);
+      return item;
+    }),
   );
   if (state.detail) {
     $("wb-project-view").hidden = true;
@@ -1304,6 +1453,7 @@ $("wb-create-form").addEventListener("submit", (event) => {
       title: $("wb-title").value,
       kind: $("wb-kind").value,
       headless: $("wb-headless").checked,
+      skip_review: $("wb-skip-review").checked,
     });
     const created = await call("wb_project_create", args);
     $("wb-create-form").reset();

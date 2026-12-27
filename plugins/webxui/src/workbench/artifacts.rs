@@ -580,6 +580,7 @@ pub fn reconcile(host: &dyn FlowHost, paths: &Paths, arguments: &Value) -> Resul
                 "start_stage": start_stage,
                 "reason": "artifact_stale",
                 "stale": stale_rows,
+                "skip_review": project.skip_review,
             },
         }))?)
     } else {

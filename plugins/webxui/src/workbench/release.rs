@@ -5,11 +5,12 @@
 //! 上一版本与回滚（重装旧版本）计划。
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde_json::{json, Value};
 
-use super::store::{atomic_write, project, require_complex, require_string, Project};
+use super::store::{atomic_write, now_ms, project, require_complex, require_string, Project};
 use super::tasks::Workbench;
 use super::tracker;
 use crate::components::Paths;
@@ -145,6 +146,7 @@ pub fn prepare(workbench: &Workbench, arguments: &Value) -> Result<Value, String
             "flow_dependencies": [],
             "reason": "工作区装配信息暂时不可读，按复合 spk 保守处理"
         }));
+    let pending = ensure_pending_record(workbench, &project)?;
     Ok(json!({
         "project_id": project.id,
         "workspace": project.workspace.to_string_lossy(),
@@ -161,8 +163,445 @@ pub fn prepare(workbench: &Workbench, arguments: &Value) -> Result<Value, String
         "completed_tickets": tickets["completed"],
         "open_count": tickets["open_count"],
         "completed_count": tickets["completed_count"],
+        "pending_release": pending,
         "note": "手动发布打包当前工作区快照；不会等待未完成票据，也不做按票隔离。",
     }))
+}
+
+fn git_output(root: &Path, args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+fn git_head(root: &Path) -> Option<String> {
+    git_output(root, &["rev-parse", "HEAD"])
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+fn git_commit_exists(root: &Path, commit: &str) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["cat-file", "-e", &format!("{commit}^{{commit}}")])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+fn git_tracked_dirty(root: &Path) -> bool {
+    let Some(text) = git_output(root, &["status", "--porcelain", "--untracked-files=no"]) else {
+        return true;
+    };
+    text.lines().any(|line| {
+        let path = line.get(3..).unwrap_or("").trim();
+        // deck/workbench 元数据（spec/决策等）不是应用构建输入；允许它们未提交。
+        if path.starts_with(".scratch/") || path.starts_with(".workbench/") {
+            return false;
+        }
+        !path.is_empty()
+    })
+}
+
+fn git_commits(root: &Path, base: Option<&str>, head: &str) -> Vec<Value> {
+    let range = match base {
+        Some(base) if base != head && git_commit_exists(root, base) => {
+            format!("{base}..{head}")
+        }
+        _ => head.to_string(),
+    };
+    let Some(output) = git_output(
+        root,
+        &["log", "--reverse", "--format=%H%x1f%s%x1f%an%x1f%aI", &range],
+    ) else {
+        return Vec::new();
+    };
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(4, '\x1f');
+            let sha = parts.next()?.trim().to_string();
+            if sha.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "sha": sha,
+                "subject": parts.next().unwrap_or("").trim(),
+                "author": parts.next().unwrap_or("").trim(),
+                "time": parts.next().unwrap_or("").trim(),
+            }))
+        })
+        .collect()
+}
+
+pub fn release_attachments(value: &Value) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut push = |path: &str,
+                    name: String,
+                    platform: Value,
+                    size: Value,
+                    sha256: Value,
+                    kind: &str,
+                    id: Option<&str>| {
+        if path.trim().is_empty() || !seen.insert(path.to_string()) {
+            return;
+        }
+        let mut row = json!({
+            "name": name,
+            "path": path,
+            "platform": platform,
+            "size": size,
+            "sha256": sha256,
+            "kind": kind,
+        });
+        if let Some(id) = id {
+            row["id"] = json!(id);
+        }
+        rows.push(row);
+    };
+    if let Some(packages) = value
+        .get("result")
+        .and_then(|result| result.get("packages"))
+        .and_then(Value::as_array)
+    {
+        for package in packages {
+            let Some(path) = package.get("path").and_then(Value::as_str) else {
+                continue;
+            };
+            let name = package
+                .get("file")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| Path::new(path).file_name().map(|name| name.to_string_lossy().to_string()))
+                .unwrap_or_else(|| path.to_string());
+            push(
+                path,
+                name,
+                package.get("platform").cloned().unwrap_or(Value::Null),
+                package.get("size").cloned().unwrap_or(Value::Null),
+                package.get("sha256").cloned().unwrap_or(Value::Null),
+                "app",
+                None,
+            );
+        }
+    }
+    if let Some(components) = value.get("components").and_then(Value::as_array) {
+        for component in components {
+            let Some(path) = component.get("spk").and_then(Value::as_str) else {
+                continue;
+            };
+            let name = Path::new(path)
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.to_string());
+            push(
+                path,
+                name,
+                component.get("platform").cloned().unwrap_or(Value::Null),
+                Value::Null,
+                component.get("sha256").cloned().unwrap_or(Value::Null),
+                "component",
+                component.get("id").and_then(Value::as_str),
+            );
+        }
+    }
+    rows
+}
+
+fn release_attachment_rows(record: &Value) -> Vec<Value> {
+    let existing = record
+        .get("attachments")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if !existing.is_empty() {
+        return existing;
+    }
+    release_attachments(record)
+}
+
+fn pending_path(project: &Project) -> PathBuf {
+    releases_dir(project).join("pending.json")
+}
+
+fn read_pending_record(project: &Project) -> Result<Option<Value>, String> {
+    let path = pending_path(project);
+    let Ok(bytes) = fs::read(&path) else {
+        return Ok(None);
+    };
+    let value: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    Ok(Some(value))
+}
+
+fn write_pending_record(project: &Project, record: &Value) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(record).map_err(|error| error.to_string())?;
+    atomic_write(&pending_path(project), &bytes)
+}
+
+fn preview_platform(project: &Project) -> String {
+    let current = project.workspace.join("webxui").join("current.json");
+    let platform = fs::read(&current)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|doc| {
+            doc.get("app")
+                .and_then(|app| app.get("platforms"))
+                .and_then(Value::as_array)
+                .and_then(|rows| rows.first())
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+    platform
+        .or_else(|| host_platform().map(str::to_string))
+        .unwrap_or_else(|| SUPPORTED_PLATFORMS[4].to_string())
+}
+
+/// 自动维护 `<workspace>/releases/pending.json`：记录最新已发布 gitHead..HEAD 的提交。
+pub fn ensure_pending_record(
+    workbench: &Workbench,
+    project: &Project,
+) -> Result<Option<Value>, String> {
+    let existing = read_pending_record(project)?;
+    if existing
+        .as_ref()
+        .is_some_and(|record| record.get("status").and_then(Value::as_str) == Some("publishing"))
+    {
+        return Ok(existing);
+    }
+    let Some(head) = git_head(&project.workspace) else {
+        return Ok(existing);
+    };
+    let published = release_rows(project)?;
+    let last_published_head = published
+        .last()
+        .and_then(|row| row.get("gitHead").and_then(Value::as_str))
+        .map(str::to_string);
+    if last_published_head.as_deref() == Some(head.as_str()) {
+        if existing.is_some() {
+            let _ = fs::remove_file(pending_path(project));
+        }
+        return Ok(None);
+    }
+    if let Some(record) = &existing {
+        if record.get("headCommit").and_then(Value::as_str) == Some(head.as_str()) {
+            // 同 HEAD 保留 pending；failed 也保留失败状态供用户重试/查看错误。
+            return Ok(existing);
+        }
+    }
+    let base = last_published_head
+        .as_deref()
+        .filter(|base| git_commit_exists(&project.workspace, base))
+        .map(str::to_string);
+    let commits = git_commits(&project.workspace, base.as_deref(), &head);
+    if commits.is_empty() {
+        return Ok(existing);
+    }
+    let tickets = ticket_summary(workbench, project);
+    let packaging = crate::workspace_publish::read_workspace(&project.workspace)
+        .map(|ws| crate::workspace_publish::packaging_decision(&ws))
+        .unwrap_or_else(|_| json!({ "packaging": "composite" }));
+    let record = json!({
+        "id": format!("pending-{}", now_ms()),
+        "status": "pending",
+        "createdAtMs": now_ms(),
+        "baseCommit": base,
+        "headCommit": head,
+        "commits": commits,
+        "platform": preview_platform(project),
+        "mode": "fat",
+        "packaging": packaging.get("packaging").cloned().unwrap_or(json!("standard")),
+        "target": { "kind": "local" },
+        "completedTickets": tickets["completed"],
+        "openTickets": tickets["open"],
+        "completedTicketCount": tickets["completed_count"],
+        "openTicketCount": tickets["open_count"],
+        "attachments": [],
+        "note": "待发布：记录当前已完成提交；点发布只构建这些提交（要求 HEAD 与工作区 tracked 文件一致）。",
+    });
+    write_pending_record(project, &record)?;
+    Ok(Some(record))
+}
+
+fn pending_for_args(workbench: &Workbench, arguments: &Value) -> Result<(Project, Value), String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let pending_id = object
+        .get("pending_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty());
+    let record = read_pending_record(&project)?
+        .ok_or_else(|| "没有待发布记录，请刷新发布列表".to_string())?;
+    if let Some(pending_id) = pending_id {
+        if record.get("id").and_then(Value::as_str) != Some(pending_id) {
+            return Err("待发布记录已更新，请刷新发布列表后再发布".to_string());
+        }
+    }
+    Ok((project, record))
+}
+
+/// 发布任务启动前：校验 HEAD 与记录的提交一致、tracked 工作区干净，标记 publishing。
+pub fn begin_pending_publish(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let (project, mut record) = pending_for_args(workbench, arguments)?;
+    if record.get("status").and_then(Value::as_str) == Some("publishing") {
+        return Err("待发布记录已在发布中".to_string());
+    }
+    let head = git_head(&project.workspace).ok_or_else(|| "工作区不是 git 仓库或没有提交".to_string())?;
+    if record.get("headCommit").and_then(Value::as_str) != Some(head.as_str()) {
+        return Err("工作区 HEAD 已变化，请刷新发布列表后再发布".to_string());
+    }
+    if git_tracked_dirty(&project.workspace) {
+        return Err("工作区有未提交改动；请先提交或清理 tracked 文件后再发布这些提交".to_string());
+    }
+    record["status"] = json!("publishing");
+    record["publishingStartedAtMs"] = json!(now_ms());
+    write_pending_record(&project, &record)?;
+    Ok(record)
+}
+
+/// 发布任务失败：记录失败状态与错误，供列表显示并重试。
+pub fn fail_pending_publish(
+    workbench: &Workbench,
+    arguments: &Value,
+    error: &str,
+) -> Result<Value, String> {
+    let Ok((project, mut record)) = pending_for_args(workbench, arguments) else {
+        return Ok(Value::Null);
+    };
+    record["status"] = json!("failed");
+    record["error"] = json!(error);
+    record["failedAtMs"] = json!(now_ms());
+    write_pending_record(&project, &record)?;
+    Ok(record)
+}
+
+/// 发布成功：把发布元数据合并到原待发布记录（保留 id/commits），写到版本文件并删除 pending。
+pub fn finish_pending_publish(
+    workbench: &Workbench,
+    arguments: &Value,
+    value: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let Some(project_id) = object.get("project_id").and_then(Value::as_str) else {
+        return Ok(Value::Null);
+    };
+    let Ok(project) = project(paths, project_id) else {
+        return Ok(Value::Null);
+    };
+    let Some(pending) = read_pending_record(&project)? else {
+        return Ok(Value::Null);
+    };
+    if let Some(pending_id) = object.get("pending_id").and_then(Value::as_str) {
+        if pending.get("id").and_then(Value::as_str) != Some(pending_id) {
+            return Ok(Value::Null);
+        }
+    }
+    let Some(release_path) = value.get("releasePath").and_then(Value::as_str) else {
+        return Ok(Value::Null);
+    };
+    let release_path = PathBuf::from(release_path);
+    let bytes = fs::read(&release_path).map_err(|error| error.to_string())?;
+    let mut release: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    if let Some(object) = release.as_object_mut() {
+        for key in ["id", "createdAtMs", "baseCommit", "headCommit", "commits"] {
+            if let Some(field) = pending.get(key) {
+                object.insert(key.to_string(), field.clone());
+            }
+        }
+        object.insert("status".to_string(), json!("published"));
+        if object
+            .get("attachments")
+            .and_then(Value::as_array)
+            .is_none_or(|rows| rows.is_empty())
+        {
+            object.insert("attachments".to_string(), json!(release_attachments(value)));
+        }
+    }
+    let bytes = serde_json::to_vec_pretty(&release).map_err(|error| error.to_string())?;
+    atomic_write(&release_path, &bytes)?;
+    let _ = fs::remove_file(pending_path(&project));
+    Ok(release)
+}
+
+pub fn release_attachment_file(
+    paths: &Paths,
+    arguments: &Value,
+) -> Result<(PathBuf, String), String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let release_id = require_string(object, "release_id")?;
+    let raw_path = require_string(object, "path")?;
+    let rows = release_rows(&project)?;
+    let record = rows
+        .iter()
+        .find(|row| {
+            row.get("version").and_then(Value::as_str) == Some(release_id)
+                || row.get("id").and_then(Value::as_str) == Some(release_id)
+        })
+        .ok_or_else(|| format!("发布记录不存在：{release_id}"))?;
+    let attachments = record
+        .get("attachments")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(attachment) = attachments
+        .iter()
+        .find(|row| row.get("path").and_then(Value::as_str) == Some(raw_path))
+    else {
+        return Err("附件不在该发布记录中".to_string());
+    };
+    let path = PathBuf::from(raw_path);
+    if !path.is_file() {
+        return Err(format!("发布附件不存在：{}", path.display()));
+    }
+    let name = attachment
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| path.file_name().map(|name| name.to_string_lossy().to_string()))
+        .unwrap_or_else(|| "release.spk".to_string());
+    Ok((path, name))
+}
+
+fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
+    let spawned = if cfg!(target_os = "windows") {
+        Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn()
+    } else if cfg!(target_os = "macos") {
+        Command::new("open").arg("-R").arg(path).spawn()
+    } else if let Some(parent) = path.parent() {
+        Command::new("xdg-open").arg(parent).spawn()
+    } else {
+        return Err("当前平台不支持打开资源管理器".to_string());
+    };
+    spawned
+        .map(|_| ())
+        .map_err(|error| format!("打开资源管理器失败：{error}"))
+}
+
+pub fn reveal_release_attachment(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let (path, _) = release_attachment_file(paths, arguments)?;
+    reveal_in_file_manager(&path)?;
+    Ok(json!({ "ok": true, "path": path.to_string_lossy() }))
 }
 
 /// 发布成功后把当时已完成的票据列表写进 release 元数据。
@@ -214,6 +653,10 @@ fn release_rows(project: &Project) -> Result<Vec<Value>, String> {
         if value.get("version").and_then(Value::as_str).is_none_or(|v| v.trim().is_empty()) {
             continue;
         }
+        if value.get("status").and_then(Value::as_str).is_none() {
+            value["status"] = json!("published");
+        }
+        value["attachments"] = json!(release_attachment_rows(&value));
         value["releasePath"] = json!(path.to_string_lossy());
         rows.push(value);
     }
@@ -229,23 +672,32 @@ fn release_rows(project: &Project) -> Result<Vec<Value>, String> {
     Ok(rows)
 }
 
-pub fn list(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+pub fn list(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
-    let rows = release_rows(&project)?;
-    let latest = rows.last().cloned().unwrap_or(Value::Null);
-    let previous = if rows.len() >= 2 {
-        rows[rows.len() - 2].clone()
+    let published = release_rows(&project)?;
+    let pending = ensure_pending_record(workbench, &project)?;
+    let latest = published.last().cloned().unwrap_or(Value::Null);
+    let previous = if published.len() >= 2 {
+        published[published.len() - 2].clone()
     } else {
         Value::Null
     };
+    let mut rows = published.clone();
+    if let Some(mut row) = pending.clone() {
+        row["releasePath"] = json!(pending_path(&project).to_string_lossy());
+        row["pending"] = json!(true);
+        rows.push(row);
+    }
     Ok(json!({
         "project_id": project.id,
         "releases": rows,
-        "total": rows.len(),
+        "pending": pending,
+        "total": published.len(),
         "latest": latest,
         "previous": previous,
     }))

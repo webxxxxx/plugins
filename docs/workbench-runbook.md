@@ -518,3 +518,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 问题：手动发布弹框右下角“确认发布”按钮在状态文字旁被挤成两行，用户要求改成“发布”。
 - 修复（WebXUI 0.3.184）：`workbench.html` 的 `#wb-release-run` 文案改为“发布”；`workbench.css` 的 `.wb-btn` 增加 `white-space: nowrap`；`workbench-ui-test.mjs` 新增按钮文案断言。
 - 验证：workbench-ui 24 passed；部署 webxui 0.3.184 后确认安装资产 `workbench.html` 的 `#wb-release-run` 文案为“发布”、`workbench.css` 含 `white-space: nowrap`。用户旧页面仍显示 0.3.183 之前的弹框时需刷新页面重开弹框。
+
+## 52. 待发布记录、完成核对 flow 与 skip_review（ADR-0051，票 #149）
+
+- 待发布记录（WebXUI 0.3.185）：`wb_releases_list`/`wb_release_prepare` 自动维护 `releases/pending.json`（最新已发布 gitHead..HEAD 的提交、已完成/未完成票、platform/mode=fat/packaging/target）；发布 tab 待发布行有“发布/重试发布”按钮，调用 `publish_workspace(pending_id, project_id)`，任务前校验 HEAD 与 tracked 工作区干净并标 publishing，失败标 failed+error，成功合并 `<version>.json` 元数据、写 attachments（result.packages/components）、删 pending、status=published；旧发布记录无 attachments 时从 result.packages/components 推导。
+- 附件：发布详情列出 spk 附件，支持“下载”（`wb_release_attachment_get` 返回 blob）和“打开资源管理器”（`wb_release_attachment_reveal`，Windows explorer /select、macOS open -R、Linux xdg-open）；两者只允许该发布记录 attachments 里的路径。已发布记录、待发布详情（提交/状态/错误）均可打开详情页。
+- 完成核对：主 pipeline 在 `dev_check` 后接入 complete_open/prompt/chat/watch/wait/check（无回边）；complete_check continue_dev 时通过 `wb_requirement_reopen_dev` 另起 development pipeline；主 flow 各 start_run 输入带 `skip_review`；独立 `webxui.workbench.complete` flow 与需求“完成核对”按钮保留（手动入口）。
+- 项目勾选项：创建/重命名复杂项目可勾选“跳过完成核对与 code review（快速交付）”（`skip_review`，存项目登记与 `.workbench/project.json`）；为 true 时 flow 走 `complete_skip` 自动关 spec（仅票全完成）再 gate3/gate4，dev 提示不加载 code-review（`code_review_instruction` 替换第 4 步）。
+- 测试：webxui 全量 243 passed（含 completion_start、completion flow fixture、pending 提交/状态/附件、skip_review dev prompt、pipeline flow 节点/边断言）；workbench-ui 24 passed。部署 webxui 0.3.185 后真实检查：0.1.0 附件返回 `todo-0.1.0-x86_64-pc-windows-msvc.spk`（存在）；req-0003 启动完成核对 flow 后由 agent 关闭 spec（审批批准），需求变 completed；随后自动出现待发布 `pending-1798379798461`（2 个提交、5 张完成票）。发布实际按钮/下载/资源管理器由单测覆盖，未再真实发布 0.1.1。

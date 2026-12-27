@@ -4258,7 +4258,20 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     ] {
         assert!(bindings.contains_key(key), "missing fixed binding {key}");
     }
+    for key in [
+        "webxui.wb_completion_check@0",
+        "webxui.wb_requirement_skip_complete@0",
+        "webxui.wb_requirement_reopen_dev@0",
+    ] {
+        assert!(bindings.contains_key(key), "missing completion binding {key}");
+    }
     let nodes = value["graph"]["nodes"].as_array().expect("nodes");
+    for id in ["complete_open", "complete_skip", "complete_check", "complete_reopen_dev"] {
+        assert!(
+            nodes.iter().any(|node| node["id"] == json!(id)),
+            "missing completion node {id}"
+        );
+    }
     for id in ["req_open", "proto_open", "spec_open"] {
         let node = nodes
             .iter()
@@ -4398,7 +4411,11 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     assert!(edges.iter().any(|edge| edge["from"] == json!("spec_check") && edge["to"] == json!("dev_run")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("spec_watch") && edge["to"] == json!("spec_done_wait")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("dev_run") && edge["to"] == json!("dev_wait")));
-    assert!(edges.iter().any(|edge| edge["from"] == json!("dev_check") && edge["to"] == json!("gate3_rule")));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("dev_check") && edge["to"] == json!("complete_skip") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("dev_check") && edge["to"] == json!("complete_open") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("complete_skip") && edge["to"] == json!("gate3_rule")));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("complete_check") && edge["to"] == json!("gate3_rule") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("complete_check") && edge["to"] == json!("complete_reopen_dev") && edge.get("when").is_some()));
     assert!(!edges.iter().any(|edge| edge["from"] == json!("dev_chat") || edge["to"] == json!("dev_chat")));
     // 宿主校验禁止图内环：不得再出现 complete_check -> dev_run 这类回边。
     let mut graph: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
@@ -5313,7 +5330,8 @@ fn prompt_templates_render_and_reject_missing_variables() {
                 "ticket_id": "1",
                 "ticket_title": "基础能力",
                 "ticket_description": "实现基础能力",
-                "execution_id": "exec-1"
+                "execution_id": "exec-1",
+                "code_review_instruction": "完成后调用 Skill 工具加载 code-review，按 Standards + Spec 双轴审查本会话改动并修复。"
             }
         }),
     );
@@ -6747,4 +6765,213 @@ fn dev_run_wakes_on_ticket_completion_before_fallback_interval() {
     }
     assert_eq!(task["state"], json!("completed"), "{task}");
     assert_eq!(task["result"]["done"], json!(true), "{task}");
+}
+
+#[test]
+fn completion_start_launches_flow_only_when_requirement_is_checking() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "完成核对测试"}),
+    );
+    let req_id = created["requirement"]["id"].as_str().expect("req id").to_string();
+    let project = store::project(&paths, "p1").expect("project");
+    let effort = super::requirements::assign_effort(&paths, &project, &req_id)
+        .expect("assign effort");
+    tracker.set_snapshot(deck_snapshot(
+        &effort,
+        Some("规格"),
+        &[(1, "实施票", "done", &[], None)],
+    ));
+    let rows = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    let row = rows["requirements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(req_id))
+        .expect("requirement row");
+    assert_eq!(row["status"], json!("completion_check"));
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_requirement_completion_start",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    assert_eq!(started["started"], json!(true), "{started}");
+    let starts = host.starts.lock().unwrap();
+    let last = starts.last().expect("flow start");
+    assert_eq!(last["flow"], json!("webxui.workbench.complete"));
+    assert_eq!(last["input"]["requirement_id"], json!(req_id));
+    assert_eq!(last["input"]["effort"], json!(effort));
+}
+
+#[test]
+fn packaged_completion_flow_fixture_registers() {
+    let value: Value = serde_json::from_str(include_str!(
+        "../../package/workbench-flows/workbench.complete.json"
+    ))
+    .expect("completion flow fixture json");
+    assert_eq!(value["id"], json!("webxui.workbench.complete"));
+    let bindings = value["bindings"].as_object().expect("bindings");
+    for key in [
+        "webxui.wb_agent_execution_open@0",
+        "agent.chat@0",
+        "webxui.wb_prompt_render@0",
+        "webxui.wb_agent_execution_watch@0",
+        "webxui.wb_completion_check@0",
+        "webxui.wb_requirements_implement@0",
+    ] {
+        assert!(bindings.contains_key(key), "missing binding {key}");
+    }
+    let host = FakeHost::default();
+    let registered = flows::register(
+        &host,
+        &json!({"definitions": [{"id": value["id"], "definition": value}]}),
+    )
+    .expect("register completion flow");
+    assert_eq!(registered["flows"][0]["action"], json!("upserted"));
+}
+
+#[test]
+fn pending_release_tracks_git_commits_and_finishes_with_spk_attachments() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    fs::write(workspace.join("done.txt"), "completed work").expect("write");
+    let status = std::process::Command::new("git")
+        .args(["-C", workspace.to_str().unwrap(), "add", "-A"])
+        .status()
+        .expect("git add");
+    assert!(status.success());
+    let status = std::process::Command::new("git")
+        .args([
+            "-C",
+            workspace.to_str().unwrap(),
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-m",
+            "feat: completed work",
+        ])
+        .status()
+        .expect("git commit");
+    assert!(status.success());
+    let listed = call_ok(&wb, &host, "wb_releases_list", json!({"project_id": "p1"}));
+    assert_eq!(listed["total"], json!(0), "{listed}");
+    let pending = &listed["releases"][0];
+    assert_eq!(pending["status"], json!("pending"), "{listed}");
+    let pending_id = pending["id"].as_str().expect("pending id").to_string();
+    let head = pending["headCommit"].as_str().expect("head").to_string();
+    assert!(!head.is_empty());
+    assert!(!pending["commits"].as_array().expect("commits").is_empty());
+    let began = super::begin_pending_publish(
+        &wb,
+        &json!({"project_id": "p1", "pending_id": pending_id}),
+    )
+    .expect("begin pending publish");
+    assert_eq!(began["status"], json!("publishing"));
+
+    let spk = workspace.join("releases").join("demo-0.1.0.spk");
+    fs::create_dir_all(workspace.join("releases")).expect("releases dir");
+    fs::write(&spk, b"spk-bytes").expect("spk");
+    let release_path = workspace.join("releases").join("0.1.0.json");
+    fs::write(
+        &release_path,
+        serde_json::to_vec(&json!({
+            "version": "0.1.0",
+            "publishedAtMs": 1,
+            "gitHead": head,
+            "result": {"packages": [{
+                "file": "demo-0.1.0.spk",
+                "path": spk.to_string_lossy(),
+                "platform": "x86_64-pc-windows-msvc",
+                "size": 9,
+                "sha256": "abc"
+            }]}
+        }))
+        .unwrap(),
+    )
+    .expect("release metadata");
+    let finished = super::finish_pending_publish(
+        &wb,
+        &json!({"project_id": "p1", "pending_id": pending_id}),
+        &json!({
+            "releasePath": release_path.to_string_lossy(),
+            "result": {"packages": [{
+                "file": "demo-0.1.0.spk",
+                "path": spk.to_string_lossy(),
+                "platform": "x86_64-pc-windows-msvc",
+                "size": 9,
+                "sha256": "abc"
+            }]}
+        }),
+    )
+    .expect("finish pending publish");
+    assert_eq!(finished["status"], json!("published"), "{finished}");
+    assert_eq!(finished["id"], json!(pending_id));
+    assert_eq!(finished["attachments"][0]["name"], json!("demo-0.1.0.spk"));
+    assert!(!workspace.join("releases").join("pending.json").exists());
+    let after = call_ok(&wb, &host, "wb_releases_list", json!({"project_id": "p1"}));
+    assert_eq!(after["total"], json!(1), "{after}");
+    assert_eq!(after["pending"], Value::Null);
+    assert_eq!(after["releases"][0]["status"], json!("published"));
+    let (resolved, name) = super::release_attachment_file(
+        &paths,
+        &json!({"project_id": "p1", "release_id": "0.1.0", "path": spk.to_string_lossy()}),
+    )
+    .expect("attachment file");
+    assert_eq!(resolved, spk);
+    assert_eq!(name, "demo-0.1.0.spk");
+    let denied = super::release_attachment_file(
+        &paths,
+        &json!({"project_id": "p1", "release_id": "0.1.0", "path": workspace.join("done.txt").to_string_lossy()}),
+    );
+    assert!(denied.is_err());
+}
+
+#[test]
+fn skip_review_project_skips_code_review_in_dev_prompt() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    tracker.set_snapshot(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础能力", "todo", &[], None)],
+    ));
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let workspace = temp_dir("workspace-skip-review");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p1",
+            "workspace": workspace.to_string_lossy(),
+            "title": "Demo App",
+            "kind": "complex",
+            "skip_review": true,
+        }),
+    );
+    assert_eq!(created["project"]["skip_review"], json!(true));
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_start",
+        json!({"project_id": "p1", "ticket_id": "1"}),
+    );
+    let prompt = started["prompt"].as_str().expect("prompt");
+    assert!(prompt.contains("跳过完成核对与 code review"), "{prompt}");
+    assert!(!prompt.contains("完成后调用 Skill 工具加载 code-review"), "{prompt}");
+    assert!(prompt.contains("tdd"), "{prompt}");
 }

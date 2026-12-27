@@ -6,7 +6,7 @@
 1. 用 webxui.wb_tickets_list 读取本票据（映射自 deck tracker 的实施票，id 是 deck issue key）；只处理当前票据，不碰其他票，不修改 requirement/spec/prototype。
 2. 你的工作区就是该票据的独立 git worktree（分支 ticket/*）；所有文件/命令/提交都只在这个 worktree 里做，不要尝试修改项目主工作区或切换主分支；deck/tracker 的票据状态由工作台能力维护，不要自己调用 deck_issue_patch。多个互不依赖的读取/查询放在同一条回复的多个 tool_calls（有 batch 工具时用 batch 合并）；确定性的多步操作合成一条 exec/本地脚本；复用已有结果，不重复读/跑同一操作；只把需要判断的摘要带回。batch 子结果出现 truncated/spill_path 时，按标记用 read_file 的 offset/limit（长单行 byte_offset/byte_limit）或 grep 回读 spill 文件后再判断，不猜测省略内容；spill_error/未保存完整内容时缩小查询或单独调用该工具。
 3. 按 implement 技能要求调用 Skill 工具加载 tdd，先写并运行失败测试，再按 red-green 循环实现；测试只打在预约定缝（本票涉及的公开接口/工作台能力）。
-4. 定期做类型/编译检查与单测，结束时跑完整验证；可在 worktree 里 git add/commit 保存进度；完成后调用 Skill 工具加载 code-review，按 Standards + Spec 双轴审查本会话改动并修复。
+4. 定期做类型/编译检查与单测，结束时跑完整验证；可在 worktree 里 git add/commit 保存进度；{{code_review_instruction}}
 5. 全部完成后调用 webxui.wb_dev_ticket_finish，传 project_id={{project_id}}、ticket_id={{ticket_id}}、execution_id={{execution_id}}，以及 verification（build_ok=true、tests_ok=true、summary=验证摘要）；可选 commit_message。工作台会提交 worktree 中未提交的改动、把票据分支合入主分支（有 remote 则推送）、清理 worktree/分支、关闭 deck issue 并写验证 comment，再更新 execution/progress。若返回合并冲突，按错误提示在当前 worktree 执行 `git merge <主分支>` 解决冲突并提交后重试 finish；不要自己操作主工作区。
 
 若工作台工具未加载，先 tools_search 搜索加载；结束回复前确认本票已结或明确说明失败原因。

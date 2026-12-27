@@ -57,6 +57,14 @@ test("project create validates workspace and defaults kind/title", () => {
   const args = projectCreateArgs({ workspace: "D:\\work\\app", title: "  ", kind: "weird" });
   assert.deepEqual(args, { workspace: "D:\\work\\app", title: "未命名项目", kind: "simple" });
   assert.equal(projectCreateArgs({ workspace: "/tmp/x", kind: "complex" }).kind, "complex");
+  assert.equal(
+    projectCreateArgs({ workspace: "/tmp/x", kind: "complex", skip_review: true }).skip_review,
+    true,
+  );
+  assert.equal(
+    projectCreateArgs({ workspace: "/tmp/x", kind: "simple", skip_review: true }).skip_review,
+    undefined,
+  );
   assert.throws(() => projectCreateArgs({ workspace: "" }), /不能为空/);
   assert.throws(() => projectCreateArgs({ workspace: "relative/path" }), /绝对路径/);
 });
@@ -453,6 +461,16 @@ test("requirement detail retry control exposes failed and blocked states", () =>
   const pending = requirementRetryControl({ status: "pending", flow_active: false });
   assert.equal(pending.visible, true);
   assert.equal(pending.label, "继续/重新启动流程");
+  const completion = requirementRetryControl({
+    status: "completion_check",
+    flow_active: false,
+    blocked: false,
+    pending_failure_decision: null,
+  });
+  assert.equal(completion.visible, true);
+  assert.equal(completion.disabled, false);
+  assert.equal(completion.label, "完成核对");
+  assert.match(completion.title, /启动完成核对/);
   const active = requirementRetryControl({ status: "development", flow_active: true });
   assert.equal(active.visible, false);
   assert.equal(active.disabled, true);
