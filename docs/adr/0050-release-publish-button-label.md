@@ -27,8 +27,13 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/149`（#148 票）；WebXUI 0.3.184。
+- `workbench.html`：`#wb-release-run` 文案改为“发布”。
+- `workbench.css`：`.wb-btn` 增加 `white-space: nowrap`，按钮文案不换行。
+- `workbench-ui-test.mjs`：新增 release modal 按钮文案断言（读取 `workbench.html`，要求 `id="wb-release-run"` 后紧跟“发布”且不含“确认发布”）。
 
 ## Verification
 
-待实施后回写。
+- `workbench-ui-test.mjs`：**24 passed**（含新增按钮文案断言）。
+- 真实宿主（2026-12-27，webxui 0.3.184 运行中）：安装资产 `payload/web/workbench.html` 中 `#wb-release-run` 文案为“发布”，`payload/web/workbench.css` 含 `white-space: nowrap`（均 grep 确认）。
+- 限制：G4 待办决策“确认发布”未改；本次不改发布逻辑；用户旧页面需刷新以加载新 UI（0.3.183 已部署固定选项与标准+fat 修复）。

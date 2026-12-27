@@ -124,6 +124,7 @@ body {
   cursor: pointer;
   text-decoration: none;
   font: inherit;
+  white-space: nowrap;
 }
 .wb-btn:hover { border-color: var(--wx-color-primary); }
 .wb-btn:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible {

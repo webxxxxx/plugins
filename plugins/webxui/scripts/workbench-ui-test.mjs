@@ -1,6 +1,7 @@
 // 工作台 UI 纯逻辑单测（Node 内置 assert，无需浏览器）。
 //   node scripts/workbench-ui-test.mjs
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import {
   commentTimestamp,
   decisionAnswer,
@@ -502,6 +503,15 @@ test("complex release options are fixed to fat and detected packaging", () => {
     packaging: "composite",
   });
   assert.deepEqual(releaseFixedOptions({}), { mode: "fat", packaging: "standard" });
+});
+
+test("release modal publish button uses the short label", () => {
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/workbench.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /id="wb-release-run"[^>]*>发布</);
+  assert.doesNotMatch(html, /id="wb-release-run"[^>]*>确认发布</);
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);
