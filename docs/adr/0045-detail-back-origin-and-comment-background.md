@@ -35,8 +35,15 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `feat/143`（#143）；WebXUI 0.3.180（仅前端资产）。
+- `workbench-model.mjs` 新增 `sameDetail`、`pushDetailStack`、`popDetailStack`；`workbench.js` 增加 `state.detailStack` 与 `beginDetail`，requirement/ticket/release 打开时压入来源；`backFromDetail` 先 pop 恢复上一详情，栈空才回项目列表；切换项目/无项目/删除需求清空栈。
+- `workbench.html` 返回按钮 aria-label 与文案改为“返回”。
+- `workbench.css` 评论行去掉背景/卡片边框，改普通列表行（保留间距与底部分隔线），删除 `.wb-comment.completion` 绿色背景/边框；完成标签与作者/时间/正文不变。
+- `workbench-ui-test.mjs` 新增详情栈纯函数断言（**22 passed**）。
 
 ## Verification
 
-待实施后回写。
+- `node scripts/workbench-ui-test.mjs`：**22 passed**；`node --check` model/js/requirements 通过。
+- WebXUI 全量 `cargo test`：**238 passed**（本轮仅前端资产）。
+- 真实宿主（2026-12-27，webxui 0.3.180）：安装目录静态检查确认返回按钮文案/aria 为“返回”、model 含 sameDetail/pushDetailStack/popDetailStack、JS 含 detailStack 与 beginDetail、CSS 评论行 `background: transparent` 且无 `.wb-comment.completion` 绿色背景规则；页面从列表→需求→票据→返回→需求→返回→列表由用户刷新目视（无自动化浏览器截图测试）。
+- 限制：详情来源栈仅存内存，刷新/直接打开详情无来源时回列表；评论完成仍以“完成”绿色标签标记。

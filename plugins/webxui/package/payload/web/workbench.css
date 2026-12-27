@@ -168,8 +168,8 @@ textarea { resize: vertical; }
 .wb-badge.pending { color: var(--wx-color-primary); }
 .wb-badge.warning { color: var(--wx-color-warning); }
 .wb-comments { display: grid; gap: 10px; max-height: 320px; margin: 0; padding: 0; overflow: auto; list-style: none; }
-.wb-comment { padding: 10px 12px; background: var(--wx-color-surface-2); border: 1px solid transparent; border-radius: var(--wx-radius-2); }
-.wb-comment.completion { background: var(--wx-color-success-soft); border-color: color-mix(in srgb, var(--wx-color-success) 30%, transparent); }
+.wb-comment { padding: 8px 0; background: transparent; border: 0; border-bottom: 1px solid var(--wx-color-border); border-radius: 0; }
+.wb-comment:last-child { border-bottom: 0; }
 .wb-comment-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 6px; font-size: 12px; }
 .wb-comment-author { color: var(--wx-color-text); font-weight: 600; }
 .wb-comment-time { color: var(--wx-color-muted); }
@@ -588,14 +588,6 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-badge.done { color: var(--wx-color-success); }
 .wb-badge.pending { color: var(--wx-color-primary); }
 .wb-badge.warning { color: var(--wx-color-warning); }
-.wb-comments { display: grid; gap: 10px; max-height: 320px; margin: 0; padding: 0; overflow: auto; list-style: none; }
-.wb-comment { padding: 10px 12px; background: var(--wx-color-surface-2); border: 1px solid transparent; border-radius: var(--wx-radius-2); }
-.wb-comment.completion { background: var(--wx-color-success-soft); border-color: color-mix(in srgb, var(--wx-color-success) 30%, transparent); }
-.wb-comment-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 6px; font-size: 12px; }
-.wb-comment-author { color: var(--wx-color-text); font-weight: 600; }
-.wb-comment-time { color: var(--wx-color-muted); }
-.wb-comment-tag { margin-left: auto; color: var(--wx-color-success); font-weight: 600; }
-.wb-comment-body { margin: 0; color: var(--wx-color-text); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wb-badge.danger { color: var(--wx-color-danger); }
 .wb-badge::before { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 14%, transparent); }
 .wb-todo-toggle {
