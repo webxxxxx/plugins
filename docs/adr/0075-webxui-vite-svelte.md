@@ -58,7 +58,7 @@
 ### 5. 组件与 UI Pack
 
 1. 内置、项目、导入与 UI Pack 组件统一为标准 Svelte 5 组件 + `component.json` 元数据；移除 A2UI adapter/`implementation.web`/`catalog` 旧形状。
-2. 现有内置组件名称/能力保留并迁移，最终 catalog 完整；迁移可分批但发布前不得静默丢弃组件，缺失组件要有明确错误。
+2. 内置组件目录只收通用 UI 组件（布局、内容、表单、数据展示、反馈、浮层）；会话（`conversation`）分类等业务性组件不进入标准内置目录。会话组件（ApprovalList、CodeBlock、Composer、FilePreview、Markdown、Message、QuestionInteraction、Reasoning、ToolCall、Transcript）与平台集成类组件（ExtensionHost、PanelDock、PanelHost、FlowResult、CrudBlock、PluginView、Canvas、DragSource、Approve、UiStore）由项目组件或 UI Pack 提供，不随标准内置组件迁移。其余内置组件名称/能力保留并迁移，最终 catalog 完整；迁移可分批但发布前不得静默丢弃组件，缺失组件要有明确错误。
 3. `component.json` schema v1（由组件作者/生成器维护，编辑器/属性面板/AI 指南读取；运行时不需要它）：
    - `format: "webxui.component/1"`、`name`、`title`、`description`、`entry`（相对 `.svelte` 文件）；
    - `props`: `{ [name]: { type, required?, default?, description? } }`；
