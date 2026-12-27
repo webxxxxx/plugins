@@ -99,6 +99,7 @@ export function projectCreateArgs(form) {
   const title = asText(form?.title) || '未命名项目';
   const args = { workspace, title, kind };
   if (kind === 'complex' && form?.headless === true) args.headless = true;
+  if (kind === 'complex' && form?.skip_review === true) args.skip_review = true;
   return args;
 }
 
@@ -383,13 +384,20 @@ export function requirementRetryControl(requirement) {
   const active = requirement?.flow_active === true;
   const visible = requirement?.status !== "completed" && !active;
   const disabled = requirementRetryDisabled(requirement, active);
+  const completion = requirement?.status === "completion_check";
   const label =
-    requirement?.status === "stopped_failed" ? "重新启动流程" : "继续/重新启动流程";
+    completion
+      ? "完成核对"
+      : requirement?.status === "stopped_failed"
+        ? "重新启动流程"
+        : "继续/重新启动流程";
   let title = label;
   if (requirement?.blocked === true) {
     title = "被前置需求阻塞，暂无实施";
   } else if (requirement?.pending_failure_decision) {
     title = requirementPendingFailureNote(requirement);
+  } else if (completion) {
+    title = "启动完成核对：核对 spec 与实现证据；通过关闭 spec，发现缺口/缺陷则建票并回到开发";
   } else if (requirement?.status === "stopped_failed") {
     title = "流程失败，重新启动（已有规格/票据时从开发阶段续跑）";
   } else if (!disabled) {

@@ -2015,6 +2015,13 @@ async function newProject() {
         value: false,
       },
       {
+        name: "skip_review",
+        label: "跳过完成核对与 code review（快速交付）",
+        type: "checkbox",
+        value: false,
+        showIf: (values) => values.kind === "complex",
+      },
+      {
         name: "workspace",
         label: "工作区绝对路径（仅复杂项目需要）",
         value: "",
@@ -2045,6 +2052,7 @@ async function newProject() {
         title: values.name,
         kind: "complex",
         headless: values.headless === true,
+        skip_review: values.skip_review === true,
       });
       await loadFiles();
       await selectComplex(created.project.id, "requirement");
@@ -2424,18 +2432,30 @@ async function renameComplexProject(project) {
         type: "checkbox",
         value: project.headless === true,
       },
+      {
+        name: "skip_review",
+        label: "跳过完成核对与 code review（快速交付）",
+        type: "checkbox",
+        value: project.skip_review === true,
+      },
     ],
   });
   if (values === null || values.title.trim() === "") return;
   const nextTitle = values.title.trim();
   const nextHeadless = values.headless === true;
-  if (nextTitle === project.title && nextHeadless === (project.headless === true)) return;
+  const nextSkipReview = values.skip_review === true;
+  if (
+    nextTitle === project.title &&
+    nextHeadless === (project.headless === true) &&
+    nextSkipReview === (project.skip_review === true)
+  ) return;
   setBusy(true);
   try {
     await invoke("wb_project_rename", {
       project_id: project.id,
       title: nextTitle,
       headless: nextHeadless,
+      skip_review: nextSkipReview,
     });
     await refresh();
     toast("项目已重命名", "success");

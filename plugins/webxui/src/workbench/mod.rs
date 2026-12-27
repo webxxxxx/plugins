@@ -32,7 +32,11 @@ pub use dev::recover_dev_runs;
 pub use host_events::spawn as spawn_host_event_listener;
 pub use flows::{FlowHost, sync_directory_with_limit};
 pub use attachments::view_file as attachment_file;
-pub use release::attach_completed_tickets;
+pub use release::{
+    attach_completed_tickets, begin_pending_publish, fail_pending_publish,
+    finish_pending_publish, release_attachment_file, release_attachments,
+    reveal_release_attachment,
+};
 pub(crate) use tasks::task_to_json;
 pub use tasks::Workbench;
 
@@ -91,6 +95,13 @@ pub fn call(
         }
         "wb_work_item_get" => dev::work_item_get(workbench, arguments),
         "wb_completion_check" => requirements::completion_check(workbench, arguments),
+        "wb_requirement_completion_start" => {
+            requirements::completion_start(workbench, host, arguments)
+        }
+        "wb_requirement_skip_complete" => requirements::skip_complete(workbench, arguments),
+        "wb_requirement_reopen_dev" => {
+            requirements::reopen_dev(workbench, host, arguments)
+        }
         "wb_revision_get" => store::revision_get(paths, arguments),
         "wb_revision_check" => store::revision_check(paths, arguments),
         "wb_artifact_put" => artifact_put(workbench, arguments),
@@ -153,7 +164,7 @@ pub fn call(
         "wb_dev_ticket_complete" => dev::ticket_complete(workbench, arguments),
         "wb_dev_ticket_fail" => dev::ticket_fail(workbench, arguments),
         "wb_stage_check" => dev::stage_check(workbench, arguments),
-        "wb_releases_list" => release::list(paths, arguments),
+        "wb_releases_list" => release::list(workbench, arguments),
         "wb_release_prepare" => release::prepare(workbench, arguments),
         "wb_release_rollback_plan" => release::rollback_plan(paths, arguments),
         "wb_diagnostics" => diagnostics::diagnostics(workbench, host, arguments),
@@ -496,6 +507,7 @@ fn handle_failure_decision(
             "effort": effort,
             "start_stage": start_stage,
             "reason": format!("failure_action_{action}"),
+            "skip_review": project.skip_review,
         },
     }))?;
     Ok(Some(json!({
@@ -790,6 +802,9 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_work_item_attachment_remove",
     "wb_work_item_get",
     "wb_completion_check",
+    "wb_requirement_completion_start",
+    "wb_requirement_skip_complete",
+    "wb_requirement_reopen_dev",
     "wb_revision_get",
     "wb_revision_check",
     "wb_artifact_put",

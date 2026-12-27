@@ -178,6 +178,9 @@ const CAPABILITIES: &[&str] = &[
     "wb_agent_apply_decision",
     "wb_agent_interaction_check",
     "wb_agent_execution_watch",
+    "wb_requirement_completion_start",
+    "wb_requirement_skip_complete",
+    "wb_requirement_reopen_dev",
     "wb_bind_workspace",
     "wb_editor_draft_open",
     "wb_editor_draft_save",
@@ -199,6 +202,8 @@ const CAPABILITIES: &[&str] = &[
     "wb_releases_list",
     "wb_release_prepare",
     "wb_release_rollback_plan",
+    "wb_release_attachment_get",
+    "wb_release_attachment_reveal",
     "wb_diagnostics",
 ];
 
@@ -560,6 +565,16 @@ impl Plugin for Webui {
                 Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
+            "wb_release_attachment_get" => match self.release_attachment_get(arguments) {
+                Ok(output) => output,
+                Err(error) => ToolOutcome::error(error),
+            },
+            "wb_release_attachment_reveal" => {
+                match workbench::reveal_release_attachment(&self.paths, arguments) {
+                    Ok(value) => ToolOutcome::text(value.to_string()),
+                    Err(error) => ToolOutcome::error(error),
+                }
+            }
             name if workbench::CAPABILITIES.contains(&name) => {
                 let host = PeerFlowHost { peer: &self.peer };
                 match workbench::call(&self.workbench, &host, name, arguments) {
@@ -689,11 +704,48 @@ impl Webui {
         let gate_key = key.clone();
         let task = match self.workbench.spawn_task("workbench.publish", None, move |_context| {
             let _gate = PublishGateGuard(gate_key);
-            let result = match capability.as_str() {
-                "publish_app" => snapshot.publish_app(&arguments),
-                "publish_workspace" => snapshot.publish_workspace(&arguments),
-                _ => snapshot.publish_unified(&arguments),
+            let pending_publish = arguments
+                .get("pending_id")
+                .and_then(Value::as_str)
+                .is_some();
+            let result = if pending_publish {
+                match workbench::begin_pending_publish(&snapshot.workbench, &arguments) {
+                    Ok(_) => match capability.as_str() {
+                        "publish_app" => snapshot.publish_app(&arguments),
+                        "publish_workspace" => snapshot.publish_workspace(&arguments),
+                        _ => snapshot.publish_unified(&arguments),
+                    },
+                    Err(error) => Err(error),
+                }
+            } else {
+                match capability.as_str() {
+                    "publish_app" => snapshot.publish_app(&arguments),
+                    "publish_workspace" => snapshot.publish_workspace(&arguments),
+                    _ => snapshot.publish_unified(&arguments),
+                }
             };
+            if pending_publish {
+                match &result {
+                    Ok(value) => {
+                        if let Err(error) = workbench::finish_pending_publish(
+                            &snapshot.workbench,
+                            &arguments,
+                            value,
+                        ) {
+                            log_error!("finish pending release: {error}");
+                        }
+                    }
+                    Err(error) => {
+                        if let Err(mark_error) = workbench::fail_pending_publish(
+                            &snapshot.workbench,
+                            &arguments,
+                            error,
+                        ) {
+                            log_error!("mark pending release failed: {mark_error}");
+                        }
+                    }
+                }
+            }
             if let Err(error) = std::fs::remove_dir_all(&cleanup) {
                 log_error!(
                     "publish cleanup {}: {error}",
@@ -1220,6 +1272,13 @@ impl Webui {
         let bytes = std::fs::read(&path)
             .map_err(|error| format!("读取附件 {} 失败：{error}", path.display()))?;
         self.write_blob(&bytes, &name, &mime)
+    }
+
+    fn release_attachment_get(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
+        let (path, name) = workbench::release_attachment_file(&self.paths, arguments)?;
+        let bytes = std::fs::read(&path)
+            .map_err(|error| format!("读取发布附件 {} 失败：{error}", path.display()))?;
+        self.write_blob(&bytes, &name, "application/octet-stream")
     }
 
     fn get_asset(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
@@ -1906,6 +1965,7 @@ impl Webui {
                 "sha256": component.sha256,
             })).collect::<Vec<_>>(),
             "flows": assembly.planned.get("flows").cloned().unwrap_or(json!([])),
+            "attachments": workbench::release_attachments(&value),
             "result": value.get("result"),
         });
         let release_path = workspace_publish::write_release_metadata(&root, &metadata)?;

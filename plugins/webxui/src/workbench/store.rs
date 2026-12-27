@@ -24,6 +24,7 @@ pub struct Project {
     pub title: String,
     pub kind: String,
     pub headless: bool,
+    pub skip_review: bool,
     pub slug: String,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
@@ -37,6 +38,7 @@ impl Project {
             "title": self.title,
             "kind": self.kind,
             "headless": self.headless,
+            "skip_review": self.skip_review,
             "slug": self.slug,
             "created_at_ms": self.created_at_ms,
             "updated_at_ms": self.updated_at_ms,
@@ -156,6 +158,10 @@ fn parse_project(id: &str, value: &Value) -> Result<Project, String> {
             .get("headless")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        skip_review: object
+            .get("skip_review")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         slug: object
             .get("slug")
             .and_then(Value::as_str)
@@ -210,6 +216,9 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     if let Some(headless) = object.get("headless").and_then(Value::as_bool) {
         row["headless"] = json!(headless);
     }
+    if let Some(skip_review) = object.get("skip_review").and_then(Value::as_bool) {
+        row["skip_review"] = json!(skip_review);
+    }
     row["updated_at_ms"] = json!(now_ms());
     save_registry(paths, &registry)?;
     let project_file = existing.workspace.join(".workbench").join("project.json");
@@ -219,6 +228,9 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
                 meta["title"] = json!(title);
                 if let Some(headless) = object.get("headless").and_then(Value::as_bool) {
                     meta["headless"] = json!(headless);
+                }
+                if let Some(skip_review) = object.get("skip_review").and_then(Value::as_bool) {
+                    meta["skip_review"] = json!(skip_review);
                 }
                 meta["updated_at_ms"] = json!(now_ms());
                 if let Ok(bytes) = serde_json::to_vec_pretty(&meta) {
@@ -710,6 +722,11 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
             .get("headless")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+    let skip_review = kind == "complex"
+        && object
+            .get("skip_review")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     let slug = object
         .get("slug")
         .and_then(Value::as_str)
@@ -760,6 +777,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
             "title": title,
             "kind": kind,
             "headless": headless,
+            "skip_review": skip_review,
             "slug": slug,
             "created_at_ms": now_ms(),
         });
@@ -775,6 +793,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         title,
         kind,
         headless,
+        skip_review,
         slug,
         created_at_ms: now,
         updated_at_ms: now,
@@ -819,6 +838,7 @@ pub fn upgrade_project(paths: &Paths, arguments: &Value) -> Result<Value, String
         "title": project.title,
         "kind": "complex",
         "headless": project.headless,
+        "skip_review": project.skip_review,
         "slug": slug,
         "created_at_ms": project.created_at_ms,
         "upgraded_at_ms": now_ms(),

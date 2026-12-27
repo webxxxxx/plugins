@@ -52,6 +52,11 @@ fn dev_prompt(
         .get("description")
         .and_then(Value::as_str)
         .unwrap_or("（无额外描述）");
+    let code_review_instruction = if project.skip_review {
+        "本项目已勾选跳过完成核对与 code review，不要加载或执行 code-review 技能。"
+    } else {
+        "完成后调用 Skill 工具加载 code-review，按 Standards + Spec 双轴审查本会话改动并修复。"
+    };
     super::prompts::render_text(
         workbench,
         "dev-ticket",
@@ -64,6 +69,7 @@ fn dev_prompt(
             "execution_id": execution_id,
             "requirement_id": requirement_id.unwrap_or(""),
             "effort": effort,
+            "code_review_instruction": code_review_instruction,
         }),
     )
 }

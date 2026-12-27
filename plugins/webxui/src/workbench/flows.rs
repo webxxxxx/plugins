@@ -177,6 +177,7 @@ pub fn start_pipeline(
             "project_id": project.id,
             "start_stage": start_stage,
             "reason": "pipeline_start",
+            "skip_review": project.skip_review,
         },
     }))?;
     Ok(json!({

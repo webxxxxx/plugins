@@ -2041,6 +2041,7 @@ pub(super) fn derived_watch_signal(record: &Value) -> Option<(String, String, St
         "requirement" => ("requirement.done", "-requirement-done"),
         "prototype" => ("prototype.generated", "-prototype-generated"),
         "spec" => ("spec.reviewed", "-spec-reviewed"),
+        "complete" => ("completion.checked", "-completion-checked"),
         _ => return None,
     };
     let idempotency = record.get("idempotency_key").and_then(Value::as_str)?;

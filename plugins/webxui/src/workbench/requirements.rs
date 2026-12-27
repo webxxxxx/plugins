@@ -1586,6 +1586,7 @@ pub fn implement(
             "effort": effort,
             "start_stage": start_stage,
             "reason": if existing_effort.is_some() { "requirement_retry" } else { "requirement_implement" },
+            "skip_review": project.skip_review,
         },
     }))?;
     let requirement = view_for(workbench, host, &project, &id)?;
@@ -1723,6 +1724,221 @@ pub fn completion_check(
         }));
     }
     Err("完成核对未通过：spec 未关闭且没有新的修复票，需人工处理".to_string())
+}
+
+fn close_spec_skipping_check(
+    workbench: &Workbench,
+    project: &Project,
+    effort: &str,
+) -> Result<Value, String> {
+    let snapshot = tracker::snapshot(workbench, project)?;
+    let Some(effort_row) = effort_of(&snapshot, effort) else {
+        return Err(format!("deck tracker 里找不到需求 effort：{effort}"));
+    };
+    if spec_closed(effort_row) {
+        return Ok(json!({ "closed": false, "already_closed": true, "skipped": true }));
+    }
+    let open: Vec<Value> = effort_row
+        .get("issues")
+        .and_then(Value::as_array)
+        .map(|issues| {
+            issues
+                .iter()
+                .filter(|issue| !issue_is_wayfinder(issue))
+                .filter(|issue| issue.get("isOpen").and_then(Value::as_bool).unwrap_or(true))
+                .map(|issue| {
+                    json!({
+                        "id": issue_key(issue),
+                        "title": issue.get("title").cloned().unwrap_or(Value::Null),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if !open.is_empty() {
+        return Err(format!(
+            "需求还有 {} 张未完成票据，不能跳过完成核对自动关闭 spec",
+            open.len()
+        ));
+    }
+    workbench.tracker.issue_patch(json!({
+        "workspace": project.workspace.to_string_lossy(),
+        "effort": effort,
+        "key": format!("{effort}/spec"),
+        "comment": "项目已勾选“跳过完成核对与 code review”，流程直接关闭 spec。",
+        "close": true,
+        "closeReason": "verified",
+    }))?;
+    Ok(json!({ "closed": true, "already_closed": false, "skipped": true }))
+}
+
+/// 项目 skip_review=true：关闭 spec 并跳过完成核对（供流程节点/手动入口共用）。
+pub fn skip_complete(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let effort = scope_effort(&project, object)?;
+    let closed = close_spec_skipping_check(workbench, &project, &effort)?;
+    Ok(json!({
+        "project_id": project.id,
+        "effort": effort,
+        "action": "skip_complete",
+        "closed": closed["closed"],
+        "already_closed": closed["already_closed"],
+        "skipped": true,
+    }))
+}
+
+/// 完成核对发现新票后另起一轮开发 pipeline（不回边；当前 flow 在新 run 启动后结束）。
+pub fn reopen_dev(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let id = require_string(object, "requirement_id")?.to_string();
+    let view = view_for(workbench, host, &project, &id)?;
+    let status = view.get("status").and_then(Value::as_str).unwrap_or("");
+    if status == "completed" {
+        return Err(format!("需求 {id} 已完成，不能重新开发"));
+    }
+    if view.get("blocked").and_then(Value::as_bool) == Some(true) {
+        return Err(format!("需求 {id} 被其他需求阻塞，不能重新开发"));
+    }
+    let effort = view
+        .get("effort")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| format!("需求 {id} 缺少 deck effort"))?
+        .to_string();
+    let started = host.start_run(json!({
+        "flow": "webxui.workbench.pipeline",
+        "input": {
+            "project_id": project.id,
+            "requirement_id": id,
+            "effort": effort,
+            "start_stage": "development",
+            "reason": "completion_found_tickets",
+            "skip_review": project.skip_review,
+        },
+    }))?;
+    Ok(json!({
+        "started": true,
+        "project_id": project.id,
+        "requirement_id": id,
+        "effort": effort,
+        "start_stage": "development",
+        "run": started,
+    }))
+}
+
+/// 启动完成核对 flow：票全完成、spec 未关闭时，让 agent 按 spec-complete 核对，
+/// 关闭 spec（done）或建修复票（continue_dev 后由 flow 另起开发 pipeline）。
+pub fn completion_start(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let id = require_string(object, "requirement_id")?.to_string();
+    if let Some(dir) = workbench.flows_dir() {
+        super::flows::sync_directory_with_limit(host, &dir, workbench.max_model_steps())
+            .map_err(|error| format!("工作台 flow 同步失败，未启动完成核对：{error}"))?;
+    }
+    let view = view_for(workbench, host, &project, &id)?;
+    let status = view.get("status").and_then(Value::as_str).unwrap_or("");
+    if status == "completed" {
+        return Err(format!("需求 {id} 已完成，无需再次完成核对"));
+    }
+    if status != "completion_check" {
+        return Err(format!(
+            "需求 {id} 当前状态为 {status}，只有完成核对中（票全部完成、spec 未关闭）才能启动完成核对"
+        ));
+    }
+    if view.get("blocked").and_then(Value::as_bool) == Some(true) {
+        return Err(format!("需求 {id} 被其他需求阻塞，不能启动完成核对"));
+    }
+    let effort = view
+        .get("effort")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| format!("需求 {id} 缺少 deck effort"))?
+        .to_string();
+    if project.skip_review {
+        let closed = close_spec_skipping_check(workbench, &project, &effort)?;
+        return Ok(json!({
+            "started": false,
+            "skipped": true,
+            "project_id": project.id,
+            "requirement_id": id,
+            "effort": effort,
+            "closed": closed["closed"],
+            "already_closed": closed["already_closed"],
+        }));
+    }
+    let listed = host.list_runs(json!({ "flow": "webxui.workbench.complete", "limit": 1000 }))?;
+    let runs = listed
+        .as_array()
+        .cloned()
+        .or_else(|| listed.get("runs").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+    for run in runs {
+        if !matches!(
+            run.get("status").and_then(Value::as_str),
+            Some("queued" | "running" | "paused")
+        ) {
+            continue;
+        }
+        let Some(run_id) = run
+            .get("run_id")
+            .or_else(|| run.get("id"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let full = host.get_run(json!({ "id": run_id }))?;
+        let input = full.get("input").cloned().unwrap_or(json!({}));
+        if input.get("project_id").and_then(Value::as_str) == Some(project.id.as_str())
+            && input.get("requirement_id").and_then(Value::as_str) == Some(id.as_str())
+        {
+            return Ok(json!({
+                "started": false,
+                "existing": true,
+                "project_id": project.id,
+                "requirement_id": id,
+                "effort": effort,
+                "run_id": run_id,
+            }));
+        }
+    }
+    let started = host.start_run(json!({
+        "flow": "webxui.workbench.complete",
+        "input": {
+            "project_id": project.id,
+            "requirement_id": id,
+            "effort": effort,
+        },
+    }))?;
+    Ok(json!({
+        "started": true,
+        "project_id": project.id,
+        "requirement_id": id,
+        "effort": effort,
+        "run": started,
+    }))
 }
 
 /// 供实施/flow 阶段内部使用：设置需求的 deck effort 并保持完成状态派生。

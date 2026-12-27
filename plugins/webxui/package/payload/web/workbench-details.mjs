@@ -172,25 +172,113 @@ export function renderTicketDetailEmpty() {
   root.replaceChildren();
 }
 
-export function renderReleaseDetail(row) {
+function releaseStatusMeta(row) {
+  const status = row.status || "published";
+  const table = {
+    pending: ["待发布", "pending"],
+    publishing: ["发布中", "pending"],
+    failed: ["发布失败", "danger"],
+    published: ["已发布", "done"],
+  };
+  return table[status] || table.published;
+}
+
+function byteSize(value) {
+  const bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
+export function renderReleaseDetail(row, handlers = {}) {
   const root = byId("wb-release-detail");
   root.hidden = false;
   root.replaceChildren();
   const title = document.createElement("h2");
   title.className = "wb-detail-title";
-  title.textContent = row.version || "?";
+  title.textContent = row.version || "待发布";
   const statusLine = document.createElement("div");
   statusLine.className = "wb-detail-status-line";
-  statusLine.append(badge("已发布", "done"));
+  const [statusLabel, statusTone] = releaseStatusMeta(row);
+  statusLine.append(badge(statusLabel, statusTone));
   const meta = document.createElement("dl");
   meta.className = "wb-detail-fields";
   meta.append(
     field("发布时间", row.publishedAtMs ? new Date(row.publishedAtMs).toLocaleString() : "—"),
     field("打包形态", row.packaging || "—"),
     field("发布路径", row.releasePath || "—"),
-    field("git", row.gitHead || "—"),
+    field("git", row.gitHead || row.headCommit || "—"),
   );
+  if (row.error) meta.append(field("错误", row.error));
   root.append(title, statusLine, meta);
+
+  const attachments = section("附件");
+  const attachmentRows = Array.isArray(row.attachments) ? row.attachments : [];
+  if (attachmentRows.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "wb-empty";
+    empty.textContent = row.status === "published"
+      ? "该发布记录没有附件。"
+      : "发布完成后在这里显示 spk 附件。";
+    attachments.append(empty);
+  } else {
+    const list = document.createElement("ul");
+    list.className = "wb-list wb-release-attachments";
+    list.replaceChildren(
+      ...attachmentRows.map((attachment) => {
+        const item = document.createElement("li");
+        item.className = "wb-release-attachment";
+        const label = document.createElement("span");
+        label.className = "wb-release-attachment-name";
+        const parts = [
+          attachment.name || attachment.path,
+          attachment.platform,
+          byteSize(attachment.size),
+          attachment.kind === "component" ? "组件" : "应用",
+        ].filter(Boolean);
+        label.textContent = parts.join(" · ");
+        label.title = attachment.path || attachment.name || "";
+        const actions = document.createElement("span");
+        actions.className = "wb-release-attachment-actions";
+        const download = document.createElement("button");
+        download.type = "button";
+        download.className = "wb-btn";
+        download.textContent = "下载";
+        download.disabled = typeof handlers.onDownloadAttachment !== "function";
+        download.addEventListener("click", () => handlers.onDownloadAttachment?.(attachment));
+        const reveal = document.createElement("button");
+        reveal.type = "button";
+        reveal.className = "wb-btn";
+        reveal.textContent = "打开资源管理器";
+        reveal.disabled = typeof handlers.onRevealAttachment !== "function";
+        reveal.addEventListener("click", () => handlers.onRevealAttachment?.(attachment));
+        actions.append(download, reveal);
+        item.append(label, actions);
+        return item;
+      }),
+    );
+    attachments.append(list);
+  }
+  root.append(attachments);
+
+  const commits = Array.isArray(row.commits) ? row.commits : [];
+  if (commits.length > 0) {
+    const commitSection = section(`待发布提交（${commits.length}）`);
+    const list = document.createElement("ul");
+    list.className = "wb-list";
+    list.replaceChildren(
+      ...commits.map((commit) => {
+        const item = document.createElement("li");
+        const sha = String(commit.sha || "").slice(0, 7);
+        item.textContent = `${sha} ${commit.subject || ""}${commit.author ? ` · ${commit.author}` : ""}`;
+        item.title = String(commit.sha || "");
+        return item;
+      }),
+    );
+    commitSection.append(list);
+    root.append(commitSection);
+  }
 
   const completed = section("已完成票");
   const completedRows = Array.isArray(row.completedTickets) ? row.completedTickets : [];

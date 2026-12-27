@@ -119,18 +119,26 @@ export function renderRequirementList(requirements, selectedId, handlers) {
       bar.append(
         iconButton({
           icon: "play",
-          label: `${retry ? "重新启动流程" : "实施需求"} ${requirement.title || requirement.id}`,
+          label: `${
+            requirement.status === "completion_check"
+              ? "完成核对"
+              : retry
+                ? "重新启动流程"
+                : "实施需求"
+          } ${requirement.title || requirement.id}`,
           title: requirement.blocked
             ? "被前置需求阻塞，暂无实施"
             : pendingNote
               ? pendingNote
               : active
                 ? "流程正在运行"
-                : retry
-                  ? requirement.status === "stopped_failed"
-                    ? "流程失败，重新启动"
-                    : "继续/重新启动流程"
-                  : "实施需求",
+                : requirement.status === "completion_check"
+                  ? "启动完成核对"
+                  : retry
+                    ? requirement.status === "stopped_failed"
+                      ? "流程失败，重新启动"
+                      : "继续/重新启动流程"
+                    : "实施需求",
           disabled: requirementRetryDisabled(requirement, active),
           onClick: () => handlers.onImplement(requirement),
         }),
