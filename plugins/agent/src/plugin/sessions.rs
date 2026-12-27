@@ -152,11 +152,25 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if !matches!(key.as_str(), "project" | "title" | "active") {
+            if !matches!(key.as_str(), "project" | "title" | "active" | "workspace") {
                 return Err(format!("unknown argument: {key}"));
             }
         }
         let active = session_new_active(object)?;
+        let requested_workspace = match object.get("workspace") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) => {
+                let value = value.trim();
+                if value.is_empty() {
+                    return Err("workspace must be a non-empty string".to_string());
+                }
+                Some(value.to_string())
+            }
+            Some(_) => return Err("workspace must be a string".to_string()),
+        };
+        if requested_workspace.is_some() && active {
+            return Err("workspace 仅支持 active=false 的后台会话".to_string());
+        }
         let explicit_title = match object.get("title") {
             None => None,
             Some(Value::String(value)) => {
@@ -192,6 +206,7 @@ impl AgentPlugin {
                     .create_background_session(
                         explicit_project.as_deref(),
                         active_project.as_deref(),
+                        requested_workspace.as_deref(),
                     )
                     .await;
             }

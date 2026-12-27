@@ -25,6 +25,7 @@ mod store;
 mod tasks;
 mod tracker;
 mod wake;
+mod worktree;
 
 pub use agent::recover_watches;
 pub use dev::recover_dev_runs;
@@ -148,6 +149,7 @@ pub fn call(
         "wb_prototype_page_confirm" => prototype::confirm_page(paths, arguments),
         "wb_dev_next_ticket" => dev::next_ticket(workbench, arguments),
         "wb_dev_ticket_start" => dev::ticket_start(workbench, arguments),
+        "wb_dev_ticket_finish" => dev::ticket_finish(workbench, arguments),
         "wb_dev_ticket_complete" => dev::ticket_complete(workbench, arguments),
         "wb_dev_ticket_fail" => dev::ticket_fail(workbench, arguments),
         "wb_stage_check" => dev::stage_check(workbench, arguments),
@@ -202,7 +204,16 @@ fn cancel_decision(
     paths: &crate::components::Paths,
     arguments: &Value,
 ) -> Result<Value, String> {
-    let result = decisions::cancel(paths, arguments)?;
+    let mut result = decisions::cancel(paths, arguments)?;
+    if let Some(session_id) = result["decision"]["links"]
+        .get("session_id")
+        .and_then(Value::as_str)
+    {
+        let cleanup = dev::cleanup_worktree_for_session(workbench, session_id);
+        if !cleanup.is_null() {
+            result["worktree_cleanup"] = cleanup;
+        }
+    }
     workbench.notify_wake();
     Ok(result)
 }
@@ -368,10 +379,17 @@ fn handle_failure_decision(
         .unwrap_or("cancel")
         .to_string();
     if action == "cancel" {
+        let cleanup = decision
+            .get("links")
+            .and_then(|links| links.get("session_id"))
+            .and_then(Value::as_str)
+            .map(|session_id| dev::cleanup_worktree_for_session(workbench, session_id))
+            .unwrap_or(Value::Null);
         return Ok(Some(json!({
             "action": action,
             "started": false,
             "reason": "cancelled",
+            "worktree_cleanup": cleanup,
         })));
     }
     if !matches!(action.as_str(), "retry" | "ai" | "back") {
@@ -822,6 +840,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_dev_next_ticket",
     "wb_dev_run",
     "wb_dev_ticket_start",
+    "wb_dev_ticket_finish",
     "wb_dev_ticket_complete",
     "wb_dev_ticket_fail",
     "wb_stage_check",

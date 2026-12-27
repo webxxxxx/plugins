@@ -1260,6 +1260,18 @@ pub fn delete(
     if let Some(array) = store.get_mut("requirements").and_then(Value::as_array_mut) {
         array.retain(|row| row.get("id").and_then(Value::as_str) != Some(id.as_str()));
     }
+    let worktree_cleanup: Vec<Value> = super::agent::list_executions(paths)
+        .into_iter()
+        .filter(|record| {
+            record.get("project_id").and_then(Value::as_str) == Some(project.id.as_str())
+                && record.get("requirement_id").and_then(Value::as_str) == Some(id.as_str())
+        })
+        .filter_map(|record| {
+            let session = record.get("session_id").and_then(Value::as_str)?;
+            let cleanup = super::dev::cleanup_worktree_for_session(workbench, session);
+            (!cleanup.is_null()).then_some(cleanup)
+        })
+        .collect();
     save_store(&project, &store, &format!("chore: delete requirement {id}"))?;
     let cleanup = super::agent::cleanup_requirement_sessions(
         workbench,
@@ -1273,6 +1285,7 @@ pub fn delete(
         "deleted": id,
         "revision": current_revision(&project.workspace),
         "cleanup": cleanup,
+        "worktree_cleanup": worktree_cleanup,
         "note": "仅删除工作台需求记录，不退级或删除已有 deck effort/历史工件；关联的空 agent 会话直接删除，非空会话归档，执行记录清理",
     }))
 }

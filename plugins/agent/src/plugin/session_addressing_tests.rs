@@ -356,6 +356,83 @@ fn background_session_retry_turn_reuses_history_without_new_user_message() {
 }
 
 #[test]
+fn background_session_new_can_bind_workspace_inside_project() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (mut plugin, _calls) = make_plugin(
+        temp.path(),
+        "http://127.0.0.1:9/v1".to_string(),
+        true,
+    );
+    let project = call_json(&mut plugin, "project_create", &json!({"name": "proj-ws"}));
+    let project_path = PathBuf::from(
+        project["project"]["path"]
+            .as_str()
+            .expect("project path"),
+    );
+    let worktree = project_path.join(".worktrees").join("ticket-1");
+    std::fs::create_dir_all(&worktree).expect("worktree dir");
+    let created = call_json(
+        &mut plugin,
+        "session_new",
+        &json!({
+            "project": "proj-ws",
+            "active": false,
+            "title": "T1 worktree",
+            "workspace": worktree.to_string_lossy(),
+        }),
+    );
+    assert_eq!(created["project"], json!("proj-ws"));
+    assert_eq!(
+        created["workspace"],
+        json!(std::fs::canonicalize(&worktree).expect("canonical").to_string_lossy())
+    );
+    let session_id = created["session_id"].as_str().expect("session id").to_string();
+    let list = call_json(&mut plugin, "sessions_list", &json!({}));
+    let row = list["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|row| row["id"] == json!(session_id))
+        .expect("worktree session listed");
+    assert_eq!(row["project"], json!("proj-ws"));
+    let state = call_json(
+        &mut plugin,
+        "session_state",
+        &json!({"session_id": session_id}),
+    );
+    assert_eq!(
+        std::fs::canonicalize(PathBuf::from(
+            state["session_workspace"].as_str().expect("session workspace")
+        ))
+        .expect("state workspace"),
+        std::fs::canonicalize(&worktree).expect("canonical")
+    );
+    let outside = temp.path().join("outside");
+    std::fs::create_dir_all(&outside).expect("outside dir");
+    let rejected = plugin.call(
+        "session_new",
+        &json!({
+            "project": "proj-ws",
+            "active": false,
+            "workspace": outside.to_string_lossy(),
+        }),
+    );
+    assert!(matches!(rejected, ToolOutcome::Error(_)), "outside workspace must be rejected");
+    let active_rejected = plugin.call(
+        "session_new",
+        &json!({
+            "project": "proj-ws",
+            "active": true,
+            "workspace": worktree.to_string_lossy(),
+        }),
+    );
+    assert!(
+        matches!(active_rejected, ToolOutcome::Error(_)),
+        "workspace override is only for background sessions"
+    );
+}
+
+#[test]
 fn session_state_events_are_published_on_turn_start_and_end() {
     let temp = tempfile::tempdir().expect("tempdir");
     let (release_tx, release_rx) = mpsc::channel::<()>();
