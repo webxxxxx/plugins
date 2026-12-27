@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T18:01:46Z",
+  "generated_at": "2026-12-27T18:14:46Z",
   "releases": [
+    {
+      "version": "0.41.152",
+      "released": "2026-12-27T18:13:14Z",
+      "notes": "- fix(agent): 放宽 question 选项 id，支持点号与加号"
+    },
     {
       "version": "0.41.151",
       "released": "2026-12-27T16:15:27Z",
@@ -22,11 +27,6 @@
       "version": "0.41.148",
       "released": "2026-12-27T15:15:06Z",
       "notes": "- fix(agent): 运行中工具卡片实时回填输出 (#158)\n- docs: 记录运行中工具输出实时回填 ADR"
-    },
-    {
-      "version": "0.41.147",
-      "released": "2026-12-27T14:48:59Z",
-      "notes": "- merge fix: 修复 8facfd9 之后代码审查发现 (#157)\n- fix(agent,webxui,deck): 修复 8facfd9 之后代码审查发现 (#157)"
     }
   ]
 }
