@@ -1,6 +1,6 @@
 # ADR-0062：开发 worktree 的项目级宿主工具、提问待办与诊断回写
 
-- 状态：Proposed（2026-12-27；实施票待开）
+- 状态：Accepted（2026-12-27；实施票 [#159](https://github.com/webxxxxx/plugins/issues/159)）
 - 关联：ADR-0039、ADR-0051、`plugins/agent/core/src/tools/host_projects.rs`、`plugins/webxui/src/workbench/{agent,dev}.rs`、`plugins/webxui/package/prompts/dev-ticket.md`
 
 ## 背景
@@ -26,3 +26,15 @@ WebXUI 开发票据的 agent 会话在 `ticket/<key>` 的独立 worktree 里运�
 - 不开放 agent 直接调用 `deck_issue_patch`；deck 写入仍由工作台在主工作区持锁完成，保持 ADR-0039 的 tracker 边界。
 - 运行中提问会在 deck 留一条诊断评论，可能比只留聊天更啰嗦，但能保留根因和证据；若诊断正文为空则不写评论。
 - worktree 路径继承项目规则也意味着项目级宿主工具对项目内任意后代目录生效；这是 worktree 约定需要的范围，不再新增路径白名单。
+
+## Implementation
+
+- 实施分支 `fix/159`；`agent/core/src/tools/host_projects.rs` 改为项目根路径前缀匹配（最长根）；`webxui/src/workbench/agent.rs` 对账覆盖 `open|running`，新增 `interaction_diagnosis` 提取提问前诊断、写 `question_reason`，在开发票据新建问题 Decision 时追加 `workbench diagnosis:` deck 评论并持 worktree 锁提交主工作区；`dev-ticket.md` 增加阻塞时调用 `wb_dev_ticket_fail` 的步骤。
+- 测试：host_projects 2 个单测；webxui 新增 `reconcile_tests::running_dev_question_creates_todo_with_all_options_and_deck_diagnosis`，扩展 FakeAgent/FakeTracker 支持 `state` 与评论捕获。
+
+## Verification
+
+- agent-core `cargo test --lib`：**37 passed**；agent `cargo test`：**186 passed**。
+- webxui `cargo test`：**248 passed**（新增 1 个对账/诊断/4 选项测试）。
+- 待部署后真实宿主补查 bug #6 的执行记录并确认 deck 诊断评论与待办 4 选项。
+
