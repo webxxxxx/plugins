@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T13:42:46Z",
+  "generated_at": "2026-12-27T13:45:23Z",
   "releases": [
+    {
+      "version": "0.41.146",
+      "released": "2026-12-27T13:43:40Z",
+      "notes": "- merge feat: batch 超限输出落 spill 并提示回读 (#147)\n- feat: batch 超限输出落 spill 并提示回读 (#147)"
+    },
     {
       "version": "0.41.145",
       "released": "2026-12-27T13:17:27Z",
@@ -22,11 +27,6 @@
       "version": "0.41.142",
       "released": "2026-12-27T12:32:33Z",
       "notes": "- feat: 开发票据硬隔离 worktree 与带锁集成 (#137)"
-    },
-    {
-      "version": "0.41.141",
-      "released": "2026-12-27T10:31:49Z",
-      "notes": "- fix: 开发票据重试复用 retry_turn 避免重复用户消息 (#133)\n- docs: 记录开发票据重试复用 retry_turn ADR"
     }
   ]
 }

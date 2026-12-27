@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T13:42:46Z",
+  "generated_at": "2026-12-27T13:45:23Z",
   "releases": [
+    {
+      "version": "0.3.184",
+      "released": "2026-12-27T13:44:32Z",
+      "notes": "- ui: 手动发布按钮改为发布 (#148)"
+    },
     {
       "version": "0.3.183",
       "released": "2026-12-27T13:41:58Z",
@@ -22,11 +27,6 @@
       "version": "0.3.180",
       "released": "2026-12-27T13:08:24Z",
       "notes": "- merge fix: 详情返回按来源回退并移除评论背景色 (#143)\n- fix: 详情返回按来源回退并移除评论背景色 (#143)"
-    },
-    {
-      "version": "0.3.179",
-      "released": "2026-12-27T13:02:21Z",
-      "notes": "- merge fix: dev_run 残留 pending 阻塞与需求继续入口 (#142)\n- fix: dev_run 不再被已完成票据残留 pending 阻塞并补需求继续入口 (#142)"
     }
   ]
 }
