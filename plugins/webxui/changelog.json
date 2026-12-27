@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T16:16:37Z",
+  "generated_at": "2026-12-27T16:21:01Z",
   "releases": [
+    {
+      "version": "0.3.201",
+      "released": "2026-12-27T16:20:03Z",
+      "notes": "- fix(webxui): 标准工程前端源码迁到 front，src 只放后端 (#165)"
+    },
     {
       "version": "0.3.200",
       "released": "2026-12-27T16:04:29Z",
@@ -22,11 +27,6 @@
       "version": "0.3.197",
       "released": "2026-12-27T15:39:18Z",
       "notes": "- merge fix: 收尾后的提问不进入待办 (#161)\n- docs: 收窄 agent 提问进入待办的边界\n- fix(webxui): 收尾后的提问不进入待办并清理遗留决策 (#161)"
-    },
-    {
-      "version": "0.3.196",
-      "released": "2026-12-27T15:24:50Z",
-      "notes": "- merge fix: 诊断评论引用块修正 (#159)\n- fix(webxui): 诊断评论用引用块避免 markdown 标题截断 (#159)"
     }
   ]
 }
