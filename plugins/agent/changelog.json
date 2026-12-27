@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T14:49:34Z",
+  "generated_at": "2026-12-27T14:50:49Z",
   "releases": [
+    {
+      "version": "0.41.147",
+      "released": "2026-12-27T14:48:59Z",
+      "notes": "- merge fix: 修复 8facfd9 之后代码审查发现 (#157)\n- fix(agent,webxui,deck): 修复 8facfd9 之后代码审查发现 (#157)"
+    },
     {
       "version": "0.41.146",
       "released": "2026-12-27T13:43:40Z",
@@ -22,11 +27,6 @@
       "version": "0.41.143",
       "released": "2026-12-27T12:51:10Z",
       "notes": "- merge feat: 工具调用效率提示层 (#140)\n- feat: 工具调用效率提示层 (#140)"
-    },
-    {
-      "version": "0.41.142",
-      "released": "2026-12-27T12:32:33Z",
-      "notes": "- feat: 开发票据硬隔离 worktree 与带锁集成 (#137)"
     }
   ]
 }

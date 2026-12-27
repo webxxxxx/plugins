@@ -8,11 +8,11 @@
 
 | 插件 | 版本 | 平台 | 大小 | 下载地址 | 类型 |
 | --- | --- | --- | ---: | --- | --- |
-| agent | 0.41.146 | aarch64-unknown-linux-musl | 11.0 MiB | [agent-0.41.146-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.146/agent-0.41.146-aarch64-unknown-linux-musl.spk) | 插件 |
-| agent | 0.41.146 | armv7-unknown-linux-musleabihf | 10.9 MiB | [agent-0.41.146-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.146/agent-0.41.146-armv7-unknown-linux-musleabihf.spk) | 插件 |
-| agent | 0.41.146 | x86_64-pc-windows-msvc | 11.3 MiB | [agent-0.41.146-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.146/agent-0.41.146-x86_64-pc-windows-msvc.spk) | 插件 |
-| agent | 0.41.146 | x86_64-unknown-linux-gnu | 12.3 MiB | [agent-0.41.146-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.146/agent-0.41.146-x86_64-unknown-linux-gnu.spk) | 插件 |
-| agent | 0.41.146 | x86_64-unknown-linux-musl | 12.4 MiB | [agent-0.41.146-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.146/agent-0.41.146-x86_64-unknown-linux-musl.spk) | 插件 |
+| agent | 0.41.147 | aarch64-unknown-linux-musl | 11.0 MiB | [agent-0.41.147-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.147/agent-0.41.147-aarch64-unknown-linux-musl.spk) | 插件 |
+| agent | 0.41.147 | armv7-unknown-linux-musleabihf | 10.9 MiB | [agent-0.41.147-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.147/agent-0.41.147-armv7-unknown-linux-musleabihf.spk) | 插件 |
+| agent | 0.41.147 | x86_64-pc-windows-msvc | 11.3 MiB | [agent-0.41.147-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.147/agent-0.41.147-x86_64-pc-windows-msvc.spk) | 插件 |
+| agent | 0.41.147 | x86_64-unknown-linux-gnu | 12.3 MiB | [agent-0.41.147-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.147/agent-0.41.147-x86_64-unknown-linux-gnu.spk) | 插件 |
+| agent | 0.41.147 | x86_64-unknown-linux-musl | 12.4 MiB | [agent-0.41.147-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.147/agent-0.41.147-x86_64-unknown-linux-musl.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-pc-windows-msvc | 10.7 MiB | [agent-test-0.1.2-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-pc-windows-msvc.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-unknown-linux-gnu | 11.5 MiB | [agent-test-0.1.2-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-unknown-linux-gnu.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-unknown-linux-musl | 11.7 MiB | [agent-test-0.1.2-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-unknown-linux-musl.spk) | 插件 |
