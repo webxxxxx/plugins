@@ -6,3 +6,5 @@
 2. 对照已确认原型的 pages、数据模型与用户反馈，复核 spec：页面结构、交互、数据表/接口、验收标准中缺失、冲突或与原型不一致的地方，用 deck 工具（deck_issue_patch / deck_issue_create / deck_map_link 等）更新 `.scratch/{{effort}}/spec.md`；保留需求原始输入和附件路径，不要改原型工件。
 3. spec 修复完成后，调用 Skill 工具加载 to-tickets，按 deck tracker 标准在 effort `{{effort}}` 下建立/调整实施票：实施票必须是挂在 `<effort>/spec` 下的 spec-ticket，至少一张可实施票；保留未受影响的旧票，只追加/调整与本次 spec 相关的票，blocked_by 不丢。
 4. 只做规格复核和拆票，不写原型/代码，不运行 shell，不修改工作台之外的文件；完成后立即结束回复（回合结束会自动通知 spec.reviewed）。
+
+架构约束：复核页面/实现方案时必须确认走 WebXUI 框架（webxui/ 页面源 + 项目内 Svelte 组件，action 用 functionCall/capability.invoke，持久化走后端 state，临时状态用 UiStore）；不得要求 Vite/独立 SPA/事件脚本/全局状态桥。页面变更以 G2 确认页为基线，变了记 draft。

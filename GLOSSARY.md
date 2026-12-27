@@ -130,3 +130,32 @@ _Avoid_: 强制发布、G4 发布
 **附件（Attachment）**:
 挂在需求记录或 deck issue（尤其是 bug）上的图片/文件；文件保存在工作区附件区，元数据随所属对象读取；系统通过宿主 blob 提供预览/下载，不把大图编码进 JSON 帧。bug 附件随 deck issue 身份同步，不建独立 bug 附件副本。
 _Avoid_: 文件块、图片 base64、独立 bug 附件表
+
+**标准 spk 工程（Standard spk project）**:
+复杂项目根目录的标准插件工程：`package/` 打包根、`src/` 只放 Rust 后端、`webxui/` 前端工程根、`build.json`/`build.sh` 等标准构建文件；本地标准包发布直接把项目根交给 `template.build`，不再导出到临时 AOT 工程。区别于本仓库早先定义的“应用工程”（WebXUI 导出的复合应用工程，见 ADR-0008/ADR-0068）。
+_Avoid_: front 工程、导出工程
+
+**前端工程根（Frontend project root）**:
+复杂项目里的 `webxui/` 目录：页面源 `current.json`、`pages/`、`assets/`、项目内自定义组件 `components/`、可复用 UI Pack 源 `ui-pack/`；是标准 spk 工程的唯一前端事实源，不使用 `front/`，不依赖 Vite/Node。
+_Avoid_: front、前端 dist
+
+**页面源（Page source）**:
+以 `webxui/current.json` 为唯一事实源的 WebXUI 页面快照（含 pages、dataModel、actions）；原型确认、editor 和页面编辑工具都读写它，不复制出第二份页面 JSON。
+_Avoid_: 页面代码、页面 JSON（只指 current.json）
+
+**原型确认页（Confirmed prototype page）**:
+G2 时写入 `.workbench/prototype-confirmation.json` 的页面哈希快照；是开发基线且只读保留。开发票修改页面后，页面 hash 不再匹配确认快照就显示为 draft，不覆盖确认快照、不强制重走 G2。
+_Avoid_: 原型草稿、已确认快照（指工件）
+
+**项目内自定义组件（Project-local component）**:
+放在 `<workspace>/webxui/components/*.svelte` 的 Svelte 5 单文件组件，由 WebXUI QuickJS 编译为客户端岛并加入项目级 catalog；不需要安装到插件 data 目录或先 `import_component`。缺失内置/UI Pack 组件时才创建。
+_Avoid_: 导入组件、UI Pack（后者是可复用安装包）
+
+**后端状态能力（Backend state capability）**:
+标准 complex 项目 Rust 后端自带的 `state` 能力：把 JSON 状态原子写入插件 data 目录，提供 load/save/delete/get/set/patch；只负责持久化，业务规则仍由应用后端能力实现。页面通过 `functionCall` → `capability.invoke` 调用；不使用宿主 `file` 能力替代它。
+_Avoid_: 前端 store、localStorage 状态
+
+**UiStore**:
+内置前端工具组件，只保存前端临时 UI 状态（sessionStorage：刷新保留、关标签清除），通过现有 `callComponent` 命令读写；不保存任务等持久业务数据，不暴露 `window` 全局状态桥。
+_Avoid_: 前端全局 store、状态桥
+

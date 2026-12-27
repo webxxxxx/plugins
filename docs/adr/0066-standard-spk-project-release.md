@@ -1,6 +1,6 @@
 # ADR-0066：项目根目录标准 spk 工程与发布接口切换
 
-- 状态：Accepted（2026-12-27；实施票 [#164](https://github.com/webxxxxx/plugins/issues/164)）
+- 状态：Superseded（front/Vite 前端过渡方案已被 ADR-0068 取代；标准工程前端根改为 webxui/）
 - 关联：`plugins/webxui/src/standard_project.rs`（新增）、`plugins/webxui/src/workbench/store.rs`、`plugins/webxui/src/main.rs`、`plugins/webxui/package/prompts/dev-ticket.md`、`plugins/webxui/README.md`
 
 ## 背景
@@ -59,5 +59,6 @@ QuickJS 集成的是 WebXUI 自己的 Svelte/AOT 编译器和运行时；它不�
 - webxui 全量 `cargo test`：**253 passed**（含脚手架/build.sh 单测）；根 `src/` 只生成 `main.rs`，前端源码/构建产物在 `front/`，build.sh 优先同步 `front/dist/`、其次静态 `front/`，并清理 payload/web 根 `.spk` 残留。
 - `template.build(dir=D:\test)` 成功：spk 仅含 `manifest.json`、`payload/bin/todo.exe`、`payload/web/index.html`、`payload/web/assets/index-6_IihLt2.js`、`...css`；无残留 spk。
 - D:\test 已迁移：`front/` 含 Vite 工程（`src/tests/package.json/node_modules/dist`），根 `src/` 只有 `main.rs`；`front/dist/` 已同步到 `package/payload/web/` 相对资源路径版本。
+
 
 

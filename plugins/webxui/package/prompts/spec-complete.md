@@ -6,3 +6,5 @@
 2. 若全部验收满足：用 deck 工具（deck_issue_patch close=true，附带写明逐张核对结论的 comment）关闭该 spec；不要只改状态绕过 deck 规则。
 3. 若发现实现缺陷：在该 effort 下用 deck_issue_create(kind=bug) 建缺陷票并写清复现/证据；若发现 spec 验收范围缺失：在该 effort 下建 spec-ticket；不要关闭 spec。新建票会阻塞 spec 关闭并回到开发。
 4. 只做完成核对、建修复票和关闭/保留 spec，不写原型/代码，不运行 shell；完成后立即结束回复（回合结束会自动通知 completion.checked）。
+
+架构约束核对：确认标准工程无 front/Vite/package.json/node_modules，前端源在 webxui/，发布包来自 WebXUI QuickJS 编译；页面交互只用 functionCall/capability.invoke/UiStore/项目内组件，业务持久化走项目后端 state 能力；发现 Vite/独立 SPA/事件脚本漂移应建 bug 票，不关闭 spec。
