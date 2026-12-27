@@ -147,13 +147,16 @@ input[type="text"], select, textarea {
   font: inherit;
 }
 textarea { resize: vertical; }
-.wb-check { display: flex; align-items: center; gap: var(--wx-space-2); }
+.wb-check { display: flex; align-items: center; gap: 6px; min-height: 24px; line-height: 24px; }
+.wb-check input[type="checkbox"] { width: 15px; height: 15px; margin: 0; flex: 0 0 auto; accent-color: var(--wx-color-primary); }
 .wb-hint-tip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 15px;
-  height: 15px;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin-left: 2px;
   border: 1px solid var(--wx-color-border);
   border-radius: 50%;
   color: var(--wx-color-muted);

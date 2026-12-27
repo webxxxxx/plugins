@@ -574,8 +574,10 @@ test("project checkboxes use short labels with tooltip hints", () => {
   );
   assert.match(app, /label: "无页面应用"/);
   assert.match(app, /label: "快速交付"/);
-  assert.match(app, /hint: "跳过原型\/G2（无页面应用）"/);
-  assert.match(app, /hint: "跳过完成核对与 code review（快速交付）"/);
+  assert.match(app, /hint: "跳过原型\/G2"/);
+  assert.match(app, /hint: "跳过完成核对与 code review"/);
+  assert.doesNotMatch(app, /hint: "跳过原型\/G2（无页面应用）"/);
+  assert.doesNotMatch(app, /hint: "跳过完成核对与 code review（快速交付）"/);
   assert.match(app, /class="field-hint"/);
   const html = fs.readFileSync(
     new URL("../package/payload/web/workbench.html", import.meta.url),
@@ -583,6 +585,22 @@ test("project checkboxes use short labels with tooltip hints", () => {
   );
   assert.match(html, /id="wb-headless"[^>]*\/> 无页面应用 <span class="wb-hint-tip"/);
   assert.match(html, /id="wb-skip-review"[^>]*\/> 快速交付 <span class="wb-hint-tip"/);
+});
+
+test("project checkbox groups use consistent production spacing", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(app, /class="check-row-group"/);
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(css, /\.check-row-group \{[^}]*gap:\s*24px;/s);
+  assert.match(css, /\.check-row \{[^}]*gap:\s*6px;[^}]*line-height:\s*24px;[^}]*min-height:\s*24px;/s);
+  assert.match(css, /\.field-checkbox input\[type="checkbox"\] \{[^}]*width:\s*15px;[^}]*height:\s*15px;/s);
+  assert.match(css, /\.field-hint \{[^}]*width:\s*16px;[^}]*height:\s*16px;[^}]*margin-left:\s*2px;/s);
 });
 
 test("project dialog uses neutral placeholder and centered action buttons", () => {

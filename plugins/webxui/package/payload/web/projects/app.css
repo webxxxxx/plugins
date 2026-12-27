@@ -791,13 +791,24 @@ body {
 .section-head h3 { margin: 0; }
 .section-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .empty-note { color: var(--muted); font-size: 13px; margin: 6px 0; }
-.check-row { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; margin: 5px 0; cursor: pointer; }
+.check-row { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 24px; min-height: 24px; margin: 5px 0; cursor: pointer; }
+.check-row-group { display: flex; align-items: center; flex-wrap: wrap; gap: 24px; margin: 8px 0; }
+.check-row-group .check-row { margin: 0; white-space: nowrap; }
+.field-checkbox input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--primary);
+}
 .field-hint {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 15px;
-  height: 15px;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin-left: 2px;
   border-radius: 50%;
   border: 1px solid var(--border);
   color: var(--muted);

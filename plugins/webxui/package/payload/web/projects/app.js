@@ -846,47 +846,60 @@ function formDialog({ title, submit = "确定", fields }) {
     const dialog = $("form-dialog");
     $("form-title").textContent = title;
     $("form-submit").textContent = submit;
-    $("form-body").innerHTML = fields
-      .map((field) =>
-        field.type === "checkbox"
-          ? `<label class="check-row field-checkbox" data-field="${field.name}"${
-              field.hint ? ` title="${escapeHtml(field.hint)}"` : ""
-            }>
-              <input id="field-${field.name}" name="${field.name}" type="checkbox" ${
-                field.value === true ? "checked" : ""
-              } />
-              <span>${escapeHtml(field.label)}</span>
-              ${
-                field.hint
-                  ? `<span class="field-hint" title="${escapeHtml(field.hint)}" aria-label="${escapeHtml(field.hint)}">?</span>`
-                  : ""
-              }
-            </label>`
-          : field.type === "select"
-            ? `<div class="field" data-field="${field.name}">
-                <label for="field-${field.name}">${escapeHtml(field.label)}</label>
-                <select id="field-${field.name}" name="${field.name}">
-                  ${(field.options ?? [])
-                    .map(
-                      (option) =>
-                        `<option value="${escapeHtml(option.value)}" ${
-                          option.value === field.value ? "selected" : ""
-                        }>${escapeHtml(option.label)}</option>`,
-                    )
-                    .join("")}
-                </select>
-              </div>`
-            : `
-          <div class="field" data-field="${field.name}">
+    const renderCheckbox = (field) =>
+      `<label class="check-row field-checkbox" data-field="${field.name}"${
+        field.hint ? ` title="${escapeHtml(field.hint)}"` : ""
+      }>
+        <input id="field-${field.name}" name="${field.name}" type="checkbox" ${
+          field.value === true ? "checked" : ""
+        } />
+        <span>${escapeHtml(field.label)}</span>
+        ${
+          field.hint
+            ? `<span class="field-hint" title="${escapeHtml(field.hint)}" aria-label="${escapeHtml(field.hint)}">?</span>`
+            : ""
+        }
+      </label>`;
+    const renderField = (field) =>
+      field.type === "select"
+        ? `<div class="field" data-field="${field.name}">
             <label for="field-${field.name}">${escapeHtml(field.label)}</label>
-            <input id="field-${field.name}" name="${field.name}" value="${escapeHtml(
-              field.value ?? "",
-            )}" placeholder="${escapeHtml(field.placeholder ?? "")}" maxlength="${
-              field.maxlength ?? 120
-            }" ${field.required === false ? "" : "required"} />
-          </div>`,
-      )
-      .join("");
+            <select id="field-${field.name}" name="${field.name}">
+              ${(field.options ?? [])
+                .map(
+                  (option) =>
+                    `<option value="${escapeHtml(option.value)}" ${
+                      option.value === field.value ? "selected" : ""
+                    }>${escapeHtml(option.label)}</option>`,
+                )
+                .join("")}
+            </select>
+          </div>`
+        : `
+      <div class="field" data-field="${field.name}">
+        <label for="field-${field.name}">${escapeHtml(field.label)}</label>
+        <input id="field-${field.name}" name="${field.name}" value="${escapeHtml(
+          field.value ?? "",
+        )}" placeholder="${escapeHtml(field.placeholder ?? "")}" maxlength="${
+          field.maxlength ?? 120
+        }" ${field.required === false ? "" : "required"} />
+      </div>`;
+    const groups = [];
+    for (let index = 0; index < fields.length; ) {
+      const field = fields[index];
+      if (field.type !== "checkbox") {
+        groups.push(renderField(field));
+        index += 1;
+        continue;
+      }
+      const options = [];
+      while (index < fields.length && fields[index].type === "checkbox") {
+        options.push(renderCheckbox(fields[index]));
+        index += 1;
+      }
+      groups.push(`<div class="check-row-group">${options.join("")}</div>`);
+    }
+    $("form-body").innerHTML = groups.join("");
 
     const readValues = (form) => {
       const data = Object.fromEntries(new FormData(form).entries());
@@ -2018,14 +2031,14 @@ async function newProject() {
       {
         name: "headless",
         label: "无页面应用",
-        hint: "跳过原型/G2（无页面应用）",
+        hint: "跳过原型/G2",
         type: "checkbox",
         value: false,
       },
       {
         name: "skip_review",
         label: "快速交付",
-        hint: "跳过完成核对与 code review（快速交付）",
+        hint: "跳过完成核对与 code review",
         type: "checkbox",
         value: false,
         showIf: (values) => values.kind === "complex",
@@ -2438,14 +2451,14 @@ async function renameComplexProject(project) {
       {
         name: "headless",
         label: "无页面应用",
-        hint: "跳过原型/G2（无页面应用）",
+        hint: "跳过原型/G2",
         type: "checkbox",
         value: project.headless === true,
       },
       {
         name: "skip_review",
         label: "快速交付",
-        hint: "跳过完成核对与 code review（快速交付）",
+        hint: "跳过完成核对与 code review",
         type: "checkbox",
         value: project.skip_review === true,
       },

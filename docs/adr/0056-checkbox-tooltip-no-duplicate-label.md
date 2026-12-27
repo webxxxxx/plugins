@@ -21,8 +21,12 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/155`（#154 票）；WebXUI 0.3.190。
+- `projects/app.js` 新建/重命名字段 hint 改为 `跳过原型/G2`、`跳过完成核对与 code review`。
+- `workbench.html` 两个 label 的 title 与 `?` 的 title/aria-label 同步去掉重复括号。
+- `workbench-ui-test.mjs` 断言更新（匹配短 hint 且断言不含旧重复文案）。
 
 ## Verification
 
-待实施后回写。
+- `workbench-ui-test.mjs`：**28 passed**（更新断言后通过）。
+- 真实宿主（2026-12-27，webxui 0.3.190 运行中）：安装资产 `projects/app.js` 的 hint 为“跳过原型/G2”“跳过完成核对与 code review”，不再含重复括号标签。
