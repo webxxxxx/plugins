@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T13:03:34Z",
+  "generated_at": "2026-12-27T13:09:19Z",
   "releases": [
     {
       "version": "0.41.144",
