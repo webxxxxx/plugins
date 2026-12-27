@@ -54,3 +54,10 @@ QuickJS 集成的是 WebXUI 自己的 Svelte/AOT 编译器和运行时；它不�
 - 事实：首版把现有 Vite 前端源码留在根 `src/`，与后端 `src/main.rs` 混放；用户要求 `src/` 只放后端代码，前端源码统一放 `front/`。
 - 决策：前端源码目录为 `front/`（Vite/TS、tests、node_modules、dist 均在此）；根 `src/` 只保留 `main.rs` 后端。`build.sh` 优先同步 `front/dist/` 到 `package/payload/web/`；无构建产物的纯静态前端可从 `front/` 复制 `index.html`、`src/`、`assets/`、`public/`。生成器、README、dev-ticket prompt 同步更新；D:\test 迁移 Vite 工程到 `front/`；构建后清掉 `package/payload/web` 根目录残留 `.spk`。
 
+## Verification（票 #165）
+
+- webxui 全量 `cargo test`：**253 passed**（含脚手架/build.sh 单测）；根 `src/` 只生成 `main.rs`，前端源码/构建产物在 `front/`，build.sh 优先同步 `front/dist/`、其次静态 `front/`，并清理 payload/web 根 `.spk` 残留。
+- `template.build(dir=D:\test)` 成功：spk 仅含 `manifest.json`、`payload/bin/todo.exe`、`payload/web/index.html`、`payload/web/assets/index-6_IihLt2.js`、`...css`；无残留 spk。
+- D:\test 已迁移：`front/` 含 Vite 工程（`src/tests/package.json/node_modules/dist`），根 `src/` 只有 `main.rs`；`front/dist/` 已同步到 `package/payload/web/` 相对资源路径版本。
+
+

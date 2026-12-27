@@ -56,7 +56,8 @@ fn main() -> Exit {
 const BUILD_SH: &str = r#"#!/bin/sh
 # 标准 spk 构建脚本（不依赖 Node）。
 # 用法：sh build.sh <name> <version> <platform>
-# 1) 若已有 dist/index.html，把它同步到 package/payload/web；
+# 1) 若已有 front/dist/index.html，把它同步到 package/payload/web；
+#    否则复制 front/index.html 与前端静态源码（src/assets/public）；
 # 2) cargo 构建 Rust 后端；
 # 3) 把二进制放到 out/<name>[.exe]，由 plugin-tools 后续执行 plugin bundle。
 set -eu
@@ -66,11 +67,19 @@ PLATFORM=$3
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$HERE"
 
-if [ -d "$HERE/dist" ] && [ -f "$HERE/dist/index.html" ]; then
+if [ -f "$HERE/front/dist/index.html" ]; then
   rm -rf "$HERE/package/payload/web"
   mkdir -p "$HERE/package/payload/web"
-  cp -R "$HERE/dist/." "$HERE/package/payload/web/"
+  cp -R "$HERE/front/dist/." "$HERE/package/payload/web/"
+elif [ -f "$HERE/front/index.html" ]; then
+  rm -rf "$HERE/package/payload/web"
+  mkdir -p "$HERE/package/payload/web"
+  cp "$HERE/front/index.html" "$HERE/package/payload/web/index.html"
+  [ -d "$HERE/front/src" ] && cp -R "$HERE/front/src" "$HERE/package/payload/web/src"
+  [ -d "$HERE/front/assets" ] && cp -R "$HERE/front/assets" "$HERE/package/payload/web/assets"
+  [ -d "$HERE/front/public" ] && cp -R "$HERE/front/public/." "$HERE/package/payload/web/"
 fi
+rm -f "$HERE/package/payload/web/"*.spk
 
 command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
 TARGET_DIR=${CARGO_TARGET_DIR:-$HERE/target}
@@ -186,16 +195,42 @@ fn ensure_gitignore(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn sync_dist(root: &Path) -> Result<bool, String> {
-    let dist = root.join("dist");
-    if !dist.join("index.html").is_file() {
+fn sync_frontend(root: &Path) -> Result<bool, String> {
+    let front = root.join("front");
+    let web = root.join("package").join("payload").join("web");
+    let dist = front.join("dist");
+    if dist.join("index.html").is_file() {
+        if web.exists() {
+            fs::remove_dir_all(&web).map_err(|error| format!("清理 {} 失败：{error}", web.display()))?;
+        }
+        copy_tree(&dist, &web)?;
+    } else if front.join("index.html").is_file() {
+        if web.exists() {
+            fs::remove_dir_all(&web).map_err(|error| format!("清理 {} 失败：{error}", web.display()))?;
+        }
+        fs::create_dir_all(&web).map_err(|error| format!("创建 {} 失败：{error}", web.display()))?;
+        fs::copy(front.join("index.html"), web.join("index.html"))
+            .map_err(|error| format!("复制 front/index.html 失败：{error}"))?;
+        for dir in ["src", "assets"] {
+            let source = front.join(dir);
+            if source.is_dir() {
+                copy_tree(&source, &web.join(dir))?;
+            }
+        }
+        let public = front.join("public");
+        if public.is_dir() {
+            copy_tree(&public, &web)?;
+        }
+    } else {
         return Ok(false);
     }
-    let web = root.join("package").join("payload").join("web");
-    if web.exists() {
-        fs::remove_dir_all(&web).map_err(|error| format!("清理 {} 失败：{error}", web.display()))?;
+    if let Ok(entries) = fs::read_dir(&web) {
+        for entry in entries.flatten() {
+            if entry.path().extension().and_then(|ext| ext.to_str()) == Some("spk") {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
     }
-    copy_tree(&dist, &web)?;
     Ok(true)
 }
 
@@ -237,7 +272,7 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
     created |= write_if_missing(
         &root.join("README.md"),
         format!(
-            "# {name}\n\n标准 spk 工程（ADR-0066）。\n\n- `package/manifest.json`：插件声明（能力/入口）\n- `package/payload/web/`：最终前端代码（发布包内容）\n- `src/main.rs`：Rust 后端能力；`src/*.ts` 等前端源码可共存\n- `build.json` / `build.sh`：不依赖 Node 的标准构建脚本；若根 `dist/index.html` 存在，会同步到 `package/payload/web` 后再 cargo 构建与 `plugin bundle`\n\n前端源码改动后先在开发步骤构建 `dist/` 并同步到 `package/payload/web/`，再发布：`./build.sh <name> <version> <platform>` 或由 webxui 发布接口调用 template.build。\n\n后端入口：`src/main.rs`；能力声明与实现需保持一致。\n"
+            "# {name}\n\n标准 spk 工程（ADR-0066）。\n\n- `package/manifest.json`：插件声明（能力/入口）\n- `package/payload/web/`：最终前端代码（发布包内容）\n- `front/`：前端源码与构建产物（`front/dist/`）；`src/` 只放 Rust 后端 `src/main.rs`\n- `build.json` / `build.sh`：不依赖 Node 的标准构建脚本；优先同步 `front/dist/`，否则复制 `front/` 的静态入口，再 cargo 构建与 `plugin bundle`\n\n前端源码改动后先构建 `front/dist/`（或直接维护 `front/` 静态文件）并同步到 `package/payload/web/`；后端入口：`src/main.rs`，能力声明与实现需保持一致。\n"
         )
         .as_bytes(),
     )?;
@@ -248,15 +283,26 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
         )?;
     }
     ensure_gitignore(root)?;
-    let has_entry = root.join("dist").join("index.html").is_file()
-        || root.join("package").join("payload").join("web").join("index.html").is_file();
-    if !has_entry {
+    let front = root.join("front");
+    let has_front = front.join("dist").join("index.html").is_file()
+        || front.join("index.html").is_file();
+    let has_web_entry = root
+        .join("package")
+        .join("payload")
+        .join("web")
+        .join("index.html")
+        .is_file();
+    if !has_front && !has_web_entry {
         let html = format!(
-            "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n<title>{name}</title>\n</head>\n<body>\n<div id=\"app\"></div>\n</body>\n</html>\n"
+            "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n<title>{name}</title>\n</head>\n<body>\n<div id=\"app\"></div>\n<script type=\"module\" src=\"./src/main.js\"></script>\n</body>\n</html>\n"
         );
+        created |= write_if_missing(&front.join("index.html"), html.as_bytes())?;
         created |= write_if_missing(
-            &root.join("package").join("payload").join("web").join("index.html"),
-            html.as_bytes(),
+            &front.join("src").join("main.js"),
+            format!(
+                "const root = document.getElementById('app');\nif (root) root.textContent = {name:?};\n"
+            )
+            .as_bytes(),
         )?;
     }
     let manifest_path = root.join("package").join("manifest.json");
@@ -286,7 +332,7 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
         }
         created |= write_if_missing(&manifest_path, &pretty(&manifest))?;
     }
-    let _ = sync_dist(root)?;
+    let _ = sync_frontend(root)?;
     Ok(created)
 }
 
@@ -361,9 +407,9 @@ mod tests {
     #[test]
     fn scaffold_generates_standard_spk_project_and_preserves_sources() {
         let root = temp_root("scaffold");
-        fs::create_dir_all(root.join("dist/assets")).unwrap();
-        fs::write(root.join("dist/index.html"), "<html>frontend</html>").unwrap();
-        fs::write(root.join("dist/assets/app.js"), "console.log('app')").unwrap();
+        fs::create_dir_all(root.join("front/dist/assets")).unwrap();
+        fs::write(root.join("front/dist/index.html"), "<html>frontend</html>").unwrap();
+        fs::write(root.join("front/dist/assets/app.js"), "console.log('app')").unwrap();
         let app = json!({"id": "todo", "name": "任务", "version": "0.1.0", "desc": "待办"});
         assert!(ensure_scaffold(&root, &app).unwrap());
         for path in [
@@ -391,7 +437,8 @@ mod tests {
         assert_eq!(build["build"]["command"][0], json!("sh"));
         let script = fs::read_to_string(root.join("build.sh")).unwrap();
         assert!(!script.contains("npm"));
-        assert!(script.contains("plugin bundle") || script.contains("cargo build"));
+        assert!(script.contains("front/dist"));
+        assert!(script.contains("package/payload/web"));
 
         let preserved = "// user backend\n";
         fs::write(root.join("src/main.rs"), preserved).unwrap();
