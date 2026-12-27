@@ -192,7 +192,7 @@ textarea { resize: vertical; }
 .wb-comment-author { color: var(--wx-color-text); font-weight: 600; }
 .wb-comment-time { color: var(--wx-color-muted); }
 .wb-comment-tag { margin-left: auto; color: var(--wx-color-success); font-weight: 600; }
-.wb-comment-body { margin: 0; color: var(--wx-color-text); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-comment-body { margin: 0; color: var(--wx-color-text); font-size: 13px; line-height: 1.6; white-space: normal; overflow-wrap: anywhere; }
 .wb-badge.danger { color: var(--wx-color-danger); }
 .wb-empty { color: var(--wx-color-muted); padding: var(--wx-space-4) 0; }
 .wb-panel + .wb-panel, .wb-columns { margin-top: var(--wx-space-5); }
