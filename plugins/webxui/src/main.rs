@@ -66,6 +66,7 @@ const CAPABILITIES: &[&str] = &[
     "svelte_files_list",
     "svelte_file_read",
     "svelte_file_write",
+    "svelte_build",
     "list_files",
     "get_file",
     "create_file",
@@ -329,6 +330,10 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "svelte_file_write" => match svelte_pages::write(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "svelte_build" => match svelte_pages::build(arguments, &self.paths) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },

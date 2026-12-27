@@ -333,6 +333,19 @@
       }
     },
     {
+      "name": "svelte_build",
+      "effect": "write",
+      "desc": "为已登记项目构建 Svelte 前端：pnpm install（缺少 node_modules 时）+ pnpm run build，生成 webxui/dist；返回 ok/stage/stdout/stderr/preview_path",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": { "type": "string" }
+        },
+        "required": ["project_id"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "list_files",
       "effect": "read",
       "desc": "列出项目文件（id/name/revision/pages/updatedAt）；没有实体文件时把旧的 pages/ 呈现为 synthetic default",
