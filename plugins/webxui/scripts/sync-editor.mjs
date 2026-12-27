@@ -40,11 +40,18 @@ cpSync(editorSource, editorTarget, { recursive: true });
 
 // The host injects <base href="/plugin-ui/webxui/<token>/">, so asset URLs are
 // resolved from the plugin root, not from editor/index.html.
-const indexPath = join(editorTarget, "index.html");
-const html = readFileSync(indexPath, "utf8")
-  .replaceAll('"./assets/', '"editor/assets/')
-  .replace("</head>", '  <link rel="icon" type="image/svg+xml" href="webxui.svg" />\n  </head>');
-writeFileSync(indexPath, html);
+for (const entry of ["index.html", "svelte.html"]) {
+  const entryPath = join(editorTarget, entry);
+  if (!existsSync(entryPath)) {
+    if (entry === "svelte.html") continue;
+    console.error(`[sync-editor] 缺少编辑器入口 ${entryPath}`);
+    process.exit(1);
+  }
+  const html = readFileSync(entryPath, "utf8")
+    .replaceAll('"./assets/', '"editor/assets/')
+    .replace("</head>", '  <link rel="icon" type="image/svg+xml" href="webxui.svg" />\n  </head>');
+  writeFileSync(entryPath, html);
+}
 
 // 编辑器演示用的同源静态资源（图片/嵌入页）。编辑器的 <base> 指向插件根，
 // 所以这些相对路径必须复制到 payload/web 根，而不是只留在 editor/ 下。
