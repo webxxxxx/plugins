@@ -1188,7 +1188,12 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
                         .map(str::to_string)
                         .unwrap_or_else(|| project.slug.clone());
                     let _guard = super::worktree::lock();
-                    let comment = format!("workbench diagnosis:\n\n{diagnosis}");
+                    let quoted = diagnosis
+                        .lines()
+                        .map(|line| format!("> {line}"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let comment = format!("workbench diagnosis:\n\n{quoted}");
                     match super::tracker::comment_ticket_for_effort(
                         workbench,
                         &project,
