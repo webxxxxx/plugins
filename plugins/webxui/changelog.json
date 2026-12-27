@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T10:45:25Z",
+  "generated_at": "2026-12-27T11:04:49Z",
   "releases": [
+    {
+      "version": "0.3.173",
+      "released": "2026-12-27T11:03:56Z",
+      "notes": "- fix: 插件重启后恢复 workbench dev-run 任务 (#135)"
+    },
     {
       "version": "0.3.172",
       "released": "2026-12-27T10:44:43Z",
