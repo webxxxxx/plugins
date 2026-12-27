@@ -8,7 +8,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 运行期不需要 Node：Svelte 编译器、`compileSurface`、服务端运行时都跑在插件内的 QuickJS
 - AI 调用能力创建/修改页面时按 [WebXUI skill](../../skills/webxui/SKILL.md) 执行；完整能力参数见 [REFERENCE.md](../../skills/webxui/REFERENCE.md)
 
-## 配置（AI refine 自动模式）
+## 配置（AI refine 与工作台）
 
 插件配置模板是 `package/config/config.json`，安装后在宿主的 WebXUI 活动配置里（控制台「配置」页可表单编辑）：
 
@@ -19,6 +19,9 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
     "max_rounds": 8,
     "max_duration_ms": 90000,
     "round_interval_ms": 1200
+  },
+  "workbench": {
+    "max_model_steps": 64
   }
 }
 ```
@@ -29,8 +32,9 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 | `refine.max_rounds` | 1–50 | 8 | 自动模式单次最多执行轮次 |
 | `refine.max_duration_ms` | 1000–3600000 | 90000 | 单次自动运行超时（毫秒） |
 | `refine.round_interval_ms` | 0–30000 | 1200 | 相邻轮等待（毫秒） |
+| `workbench.max_model_steps` | 0–100000 | 64 | 工作台 Agent 单回合最多模型请求次数；每次工具调用后的模型请求都计数，每个回合从 0 开始（不是用户消息数、不按票据/项目累计）；`0` 表示不限制 |
 
-配置通过 `get_refine_config` 能力供编辑器读取；打开聊天时拉取一次，下一次自动运行生效。非法键/类型/范围由 `--check-config` 拒绝，保存配置时宿主会先跑校验。缺失配置文件时使用内置默认值；修改后重开聊天或刷新页面即可生效。
+配置通过 `get_refine_config` 能力供编辑器读取；打开聊天时拉取一次，下一次自动运行生效。工作台在每次开发票据派发/重试、交互响应回写时读取 `workbench.max_model_steps`；需求/原型/规格阶段的 `agent.chat` flow 节点在启动及下一次“实施需求”同步 flow 时按该配置写入或省略 `max_model_steps`（改配置后新实施/重启生效）。非法键/类型/范围由 `--check-config` 拒绝，保存配置时宿主会先跑校验。缺失配置文件时使用内置默认值；修改后重开聊天或刷新页面即可生效。工作台配置读取失败时记录 warning 并回退默认 64。
 
 ## AI refine 后端
 
@@ -268,7 +272,7 @@ http://127.0.0.1:7788/p/<name>
 | `status` | 引擎状态、组件数、上次耗时 |
 | `refine` | 把 AI refine 的 messages 透传给宿主 `openai.chat`（非流式）；API key/模型在系统组件 openai 配置里，WebXUI 不持有 |
 | `save_refine_session` / `get_refine_session` / `list_refine_sessions` / `delete_refine_session` | AI refine 会话历史：插件数据目录 `refine-sessions/<id>.json`，原子写；列表按 project/page 过滤并清理超过保留期的会话；删除会级联删除图片目录 |
-| `get_refine_config` | 读取活动配置里的 refine 参数：format / maxRounds / maxDurationMs / roundIntervalMs |
+| `get_refine_config` | 读取活动配置里的 refine 参数：format / maxRounds / maxDurationMs / roundIntervalMs（工作台步数上限由 WebXUI 内部读取同一配置的 `workbench.max_model_steps`） |
 | `get_refine_asset` | 读取会话图片：保存时 data URL 抽成 `refine-sessions/assets/<session>/` 文件，这里还原成 data URL |
 | `cleanup_refine_sessions` | 删除超过保留期（默认 30 天，可传 `retentionDays`）的 refine 会话，返回删除数量 |
 
