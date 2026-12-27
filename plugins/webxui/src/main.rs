@@ -31,6 +31,7 @@ mod pages;
 mod preview;
 mod publish;
 mod source_export;
+mod svelte_pages;
 mod ui_packs;
 mod refine_config;
 mod workbench_config;
@@ -62,6 +63,9 @@ const CAPABILITIES: &[&str] = &[
     "export_page",
     "export_site",
     "preview_url",
+    "svelte_files_list",
+    "svelte_file_read",
+    "svelte_file_write",
     "list_files",
     "get_file",
     "create_file",
@@ -313,6 +317,18 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "preview_url" => match self.preview_url(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "svelte_files_list" => match svelte_pages::list(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "svelte_file_read" => match svelte_pages::read(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "svelte_file_write" => match svelte_pages::write(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },

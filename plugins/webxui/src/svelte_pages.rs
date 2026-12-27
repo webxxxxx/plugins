@@ -1,0 +1,350 @@
+//! Svelte 页面/组件源码读写能力（ADR-0075）。
+//!
+//! 编辑器与 AI 的共同页面源是 `<workspace>/webxui/pages/*.svelte` 与
+//! `<workspace>/webxui/components/*.svelte`。本模块只负责安全的文件读写、
+//! 列表与乐观锁 hash；Svelte AST/锚点/布局规则由编辑器内核（源码仓
+//! `src/svelte-editor/`）与后续 Node 校验服务执行，不在这里重新实现。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Value};
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn content_hash(source: &str) -> String {
+    format!("{:016x}", fnv1a(source.as_bytes()))
+}
+
+fn object<'a>(arguments: &'a Value, capability: &str) -> Result<&'a serde_json::Map<String, Value>, String> {
+    arguments
+        .as_object()
+        .ok_or_else(|| format!("{capability} 需要 arguments 对象"))
+}
+
+fn workspace_path(object: &serde_json::Map<String, Value>) -> Result<PathBuf, String> {
+    let raw = object
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "需要 workspace（绝对路径）".to_string())?;
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        return Err("workspace 必须是绝对路径".to_string());
+    }
+    if path.parent().is_none() || path.file_name().is_none() {
+        return Err("workspace 不能是磁盘或文件系统根目录".to_string());
+    }
+    Ok(path)
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Page,
+    Component,
+}
+
+impl Kind {
+    fn parse(value: Option<&Value>) -> Result<Self, String> {
+        match value.and_then(Value::as_str).unwrap_or("page") {
+            "page" => Ok(Self::Page),
+            "component" => Ok(Self::Component),
+            other => Err(format!("kind 必须是 page 或 component，收到 {other}")),
+        }
+    }
+
+    fn dir(self) -> &'static str {
+        match self {
+            Self::Page => "pages",
+            Self::Component => "components",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Page => "page",
+            Self::Component => "component",
+        }
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphanumeric() {
+        return false;
+    }
+    if !chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_') {
+        return false;
+    }
+    !name.contains("..") && name.len() <= 96
+}
+
+fn require_name(object: &serde_json::Map<String, Value>) -> Result<String, String> {
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "需要非空 name".to_string())?;
+    if !valid_name(name) {
+        return Err("name 只能包含字母/数字/连字符/下划线，不能包含路径分隔符或 ..".to_string());
+    }
+    Ok(name.to_string())
+}
+
+fn file_path(workspace: &Path, kind: Kind, name: &str) -> PathBuf {
+    workspace
+        .join("webxui")
+        .join(kind.dir())
+        .join(format!("{name}.svelte"))
+}
+
+fn relative_path(kind: Kind, name: &str) -> String {
+    format!("webxui/{}/{name}.svelte", kind.dir())
+}
+
+fn read_source(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            format!("文件不存在：{}", path.display())
+        } else {
+            format!("读取 {} 失败：{error}", path.display())
+        }
+    })
+}
+
+fn atomic_write(path: &Path, source: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let temp = path.with_extension(format!("svelte.tmp-{}-{stamp}", std::process::id()));
+    fs::write(&temp, source).map_err(|error| format!("写入 {} 失败：{error}", temp.display()))?;
+    if let Err(error) = fs::rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("替换 {} 失败：{error}", path.display()));
+    }
+    Ok(())
+}
+
+fn list_kind(workspace: &Path, kind: Kind) -> Result<Vec<Value>, String> {
+    let dir = workspace.join("webxui").join(kind.dir());
+    let read = match fs::read_dir(&dir) {
+        Ok(read) => read,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("读取 {} 失败：{error}", dir.display())),
+    };
+    let mut names: Vec<(String, PathBuf)> = Vec::new();
+    for entry in read.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("svelte") {
+            continue;
+        }
+        let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if !valid_name(name) {
+            continue;
+        }
+        names.push((name.to_string(), path));
+    }
+    names.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut rows = Vec::new();
+    for (name, path) in names {
+        let source = fs::read_to_string(&path)
+            .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+        rows.push(json!({
+            "kind": kind.label(),
+            "name": name,
+            "path": relative_path(kind, &name),
+            "hash": content_hash(&source),
+        }));
+    }
+    Ok(rows)
+}
+
+pub fn list(arguments: &Value) -> Result<Value, String> {
+    let object = object(arguments, "svelte_files_list")?;
+    let workspace = workspace_path(object)?;
+    Ok(json!({
+        "workspace": workspace.to_string_lossy(),
+        "pages": list_kind(&workspace, Kind::Page)?,
+        "components": list_kind(&workspace, Kind::Component)?,
+    }))
+}
+
+pub fn read(arguments: &Value) -> Result<Value, String> {
+    let object = object(arguments, "svelte_file_read")?;
+    let workspace = workspace_path(object)?;
+    let kind = Kind::parse(object.get("kind"))?;
+    let name = require_name(object)?;
+    let path = file_path(&workspace, kind, &name);
+    let source = read_source(&path)?;
+    Ok(json!({
+        "kind": kind.label(),
+        "name": name,
+        "path": relative_path(kind, &name),
+        "source": source,
+        "hash": content_hash(&source),
+    }))
+}
+
+pub fn write(arguments: &Value) -> Result<Value, String> {
+    let object = object(arguments, "svelte_file_write")?;
+    let workspace = workspace_path(object)?;
+    let kind = Kind::parse(object.get("kind"))?;
+    let name = require_name(object)?;
+    let source = object
+        .get("source")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "需要 source 字符串".to_string())?;
+    let path = file_path(&workspace, kind, &name);
+    if let Some(expected) = object
+        .get("base_hash")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    {
+        let current = match fs::read_to_string(&path) {
+            Ok(source) => Some(content_hash(&source)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(format!("读取 {} 失败：{error}", path.display())),
+        };
+        match current {
+            Some(actual) if actual == expected => {}
+            Some(actual) => {
+                return Err(format!(
+                    "hash_conflict expected={expected} actual={actual} path={}",
+                    relative_path(kind, &name)
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "hash_conflict expected={expected} actual=missing path={}",
+                    relative_path(kind, &name)
+                ));
+            }
+        }
+    }
+    atomic_write(&path, source)?;
+    Ok(json!({
+        "written": true,
+        "kind": kind.label(),
+        "name": name,
+        "path": relative_path(kind, &name),
+        "hash": content_hash(source),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_workspace(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "webxui-svelte-pages-{tag}-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn writes_reads_lists_and_cas_pages_and_components() {
+        let workspace = temp_workspace("crud");
+        let written = write(&json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "page",
+            "name": "home",
+            "source": "<h1>Hello</h1>\n",
+        }))
+        .unwrap();
+        let hash = written["hash"].as_str().unwrap().to_string();
+        assert_eq!(written["path"], json!("webxui/pages/home.svelte"));
+        let read = read(&json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "page",
+            "name": "home",
+        }))
+        .unwrap();
+        assert_eq!(read["source"], json!("<h1>Hello</h1>\n"));
+        assert_eq!(read["hash"], json!(hash));
+
+        let conflict = write(&json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "page",
+            "name": "home",
+            "source": "changed",
+            "base_hash": "deadbeef",
+        }))
+        .unwrap_err();
+        assert!(conflict.contains("hash_conflict"));
+
+        let updated = write(&json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "page",
+            "name": "home",
+            "source": "<h1>Changed</h1>",
+            "base_hash": hash,
+        }))
+        .unwrap();
+        assert_eq!(updated["written"], json!(true));
+
+        write(&json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "component",
+            "name": "TaskCard",
+            "source": "<article>task</article>",
+        }))
+        .unwrap();
+        let listed = list(&json!({ "workspace": workspace.to_string_lossy() })).unwrap();
+        assert_eq!(listed["pages"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["pages"][0]["name"], json!("home"));
+        assert_eq!(listed["components"][0]["name"], json!("TaskCard"));
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn rejects_traversal_and_bad_names() {
+        let workspace = temp_workspace("bad");
+        for name in ["../evil", "a/b", "", "x\\y", ".."] {
+            let result = write(&json!({
+                "workspace": workspace.to_string_lossy(),
+                "kind": "page",
+                "name": name,
+                "source": "x",
+            }));
+            assert!(result.is_err(), "name {name:?} should fail");
+        }
+        let bad_kind = write(&json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "other",
+            "name": "home",
+            "source": "x",
+        }));
+        assert!(bad_kind.unwrap_err().contains("kind"));
+        let relative = write(&json!({
+            "workspace": "relative/path",
+            "kind": "page",
+            "name": "home",
+            "source": "x",
+        }));
+        assert!(relative.unwrap_err().contains("绝对路径"));
+        let _ = fs::remove_dir_all(&workspace);
+    }
+}
