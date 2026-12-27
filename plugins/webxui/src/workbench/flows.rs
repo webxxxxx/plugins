@@ -35,6 +35,14 @@ pub trait FlowHost {
     fn get_run(&self, _arguments: Value) -> Result<Value, String> {
         Err("当前 flow 宿主不支持 get_run（测试/未接线）".to_string())
     }
+    /// 暂停一条 run（步骤条控制；走 `svcd.flow_pause`）。
+    fn pause_run(&self, _arguments: Value) -> Result<Value, String> {
+        Err("当前 flow 宿主不支持 pause_run（测试/未接线）".to_string())
+    }
+    /// 继续一条暂停的 run（manual/journal_limit；走 `svcd.flow_continue`）。
+    fn continue_run(&self, _arguments: Value) -> Result<Value, String> {
+        Err("当前 flow 宿主不支持 continue_run（测试/未接线）".to_string())
+    }
     /// 取消一条 run（退回/过期重算/暂不发布；走 `svcd.flow_cancel`）。
     fn cancel_run(&self, _arguments: Value) -> Result<Value, String> {
         Err("当前 flow 宿主不支持 cancel_run（测试/未接线）".to_string())

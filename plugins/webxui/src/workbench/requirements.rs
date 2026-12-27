@@ -418,7 +418,198 @@ struct Derived {
     statuses: BTreeMap<String, (String, bool, Vec<String>)>,
     active: BTreeSet<String>,
     flow_errors: BTreeMap<String, Value>,
+    flow_runs: BTreeMap<String, Value>,
     pending_failures: BTreeMap<String, Value>,
+}
+
+struct FlowStepDef {
+    id: &'static str,
+    label: &'static str,
+    nodes: &'static [&'static str],
+}
+
+const FLOW_STEPS: [FlowStepDef; 8] = [
+    FlowStepDef {
+        id: "requirement",
+        label: "需求拆解",
+        nodes: &[
+            "req_mode",
+            "req_open",
+            "req_prompt_init",
+            "req_chat_init",
+            "req_prompt_add",
+            "req_chat_add",
+            "req_watch",
+            "req_wait",
+            "req_check",
+        ],
+    },
+    FlowStepDef {
+        id: "g1",
+        label: "G1 确认",
+        nodes: &["gate1", "requirement_route"],
+    },
+    FlowStepDef {
+        id: "prototype",
+        label: "原型生成",
+        nodes: &[
+            "proto_open",
+            "proto_prompt",
+            "proto_chat",
+            "proto_watch",
+            "proto_gen_wait",
+            "proto_check",
+            "proto_edit_wait",
+            "proto_read",
+            "proto_refine",
+        ],
+    },
+    FlowStepDef {
+        id: "g2",
+        label: "G2 确认",
+        nodes: &["gate2"],
+    },
+    FlowStepDef {
+        id: "spec",
+        label: "规格复核",
+        nodes: &[
+            "spec_open",
+            "spec_prompt",
+            "spec_chat",
+            "spec_watch",
+            "spec_done_wait",
+            "spec_check",
+        ],
+    },
+    FlowStepDef {
+        id: "development",
+        label: "开发执行",
+        nodes: &["dev_run", "dev_wait", "dev_check"],
+    },
+    FlowStepDef {
+        id: "g3",
+        label: "G3 规则门",
+        nodes: &["gate3_rule"],
+    },
+    FlowStepDef {
+        id: "g4",
+        label: "G4 发布确认",
+        nodes: &["gate4"],
+    },
+];
+
+fn start_stage_index(run: &Value) -> usize {
+    let stage = run
+        .get("input")
+        .and_then(|input| input.get("start_stage"))
+        .and_then(Value::as_str)
+        .unwrap_or("requirement");
+    match stage {
+        "prototype" => 2,
+        "spec" => 4,
+        "development" => 5,
+        _ => 0,
+    }
+}
+
+fn node_state<'a>(
+    nodes: Option<&'a serde_json::Map<String, Value>>,
+    id: &str,
+) -> Option<&'a str> {
+    nodes
+        .and_then(|map| map.get(id))
+        .and_then(|node| node.get("state"))
+        .and_then(Value::as_str)
+}
+
+/// 把单条权威 RunView 投影成工作台 8 步步骤条；调用方在需求没有 run 时返回 null。
+pub(super) fn flow_run_view(run: &Value, requirement_status: &str) -> Value {
+    let status = run
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let pause_reason = run.get("pause_reason").and_then(Value::as_str);
+    let pause_node = run.get("pause_node").and_then(Value::as_str);
+    let nodes = run.get("nodes").and_then(Value::as_object);
+    let start_index = start_stage_index(run);
+    let mut steps: Vec<(&'static str, &'static str, &'static str)> = FLOW_STEPS
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            let state = if index < start_index {
+                "done"
+            } else {
+                let mut node_states = Vec::new();
+                for node in step.nodes {
+                    if let Some(state) = node_state(nodes, node) {
+                        node_states.push(state);
+                    }
+                }
+                let has = |target: &str| node_states.iter().any(|state| *state == target);
+                let paused_here = status == "paused"
+                    && pause_node.is_some_and(|node| step.nodes.contains(&node));
+                if has("failed") {
+                    "failed"
+                } else if has("cancelled") {
+                    "cancelled"
+                } else if paused_here {
+                    "waiting"
+                } else if has("started") || has("pending") {
+                    "active"
+                } else if has("succeeded")
+                    && node_states
+                        .iter()
+                        .all(|state| matches!(*state, "succeeded" | "skipped"))
+                {
+                    "done"
+                } else if !node_states.is_empty()
+                    && node_states.iter().all(|state| *state == "skipped")
+                {
+                    "skipped"
+                } else if node_states.is_empty() && requirement_status == "completed" {
+                    "done"
+                } else {
+                    "pending"
+                }
+            };
+            (step.id, step.label, state)
+        })
+        .collect();
+    let mut current = steps
+        .iter()
+        .position(|(_, _, state)| matches!(*state, "failed" | "waiting" | "active" | "cancelled"));
+    if current.is_none() && status == "paused" {
+        if let Some(index) = steps.iter().position(|(_, _, state)| *state == "pending") {
+            steps[index].2 = "waiting";
+            current = Some(index);
+        }
+    }
+    if current.is_none() && status == "running" {
+        if let Some(index) = steps.iter().position(|(_, _, state)| *state == "pending") {
+            steps[index].2 = "active";
+            current = Some(index);
+        }
+    }
+    if current.is_none() && status == "queued" {
+        current = steps.iter().position(|(_, _, state)| *state == "pending");
+    }
+    let current_step = current.map(|index| steps[index].0);
+    json!({
+        "run_id": run.get("run_id").or_else(|| run.get("id")).cloned().unwrap_or(Value::Null),
+        "status": status,
+        "pause_reason": pause_reason,
+        "pause_node": pause_node,
+        "wait_id": run.get("wait_id").cloned().unwrap_or(Value::Null),
+        "error": run.get("error").cloned().unwrap_or(Value::Null),
+        "started_at": run.get("started_at").cloned().unwrap_or(Value::Null),
+        "finished_at": run.get("finished_at").cloned().unwrap_or(Value::Null),
+        "current_step": current_step,
+        "steps": steps.iter().map(|(id, label, state)| json!({
+            "id": id,
+            "label": label,
+            "state": state,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 fn run_error_detail(run: &Value) -> Option<&str> {
@@ -752,6 +943,24 @@ fn derive(
             }),
         );
     }
+    let mut flow_runs = BTreeMap::new();
+    for (id, row) in &by_id {
+        let Some(run) = latest_runs.get(id) else {
+            continue;
+        };
+        if row
+            .get("effort")
+            .and_then(Value::as_str)
+            .is_none_or(|value| value.trim().is_empty())
+        {
+            continue;
+        }
+        let requirement_status = statuses
+            .get(id)
+            .map(|(status, _, _)| status.as_str())
+            .unwrap_or("");
+        flow_runs.insert(id.clone(), flow_run_view(run, requirement_status));
+    }
     let pending_failures = pending_failure_map(workbench, &project.id)?;
     Ok(Derived {
         rows: by_id,
@@ -759,6 +968,7 @@ fn derive(
         statuses,
         active,
         flow_errors,
+        flow_runs,
         pending_failures,
     })
 }
@@ -790,6 +1000,7 @@ fn requirement_view(derived: &Derived, project: &Project, row: &Value) -> Value 
         "updated_at_ms": row.get("updated_at_ms").cloned().unwrap_or(Value::Null),
         "related_tickets": related,
         "flow_active": derived.active.contains(id),
+        "flow_run": derived.flow_runs.get(id).cloned().unwrap_or(Value::Null),
         "flow_error": derived.flow_errors.get(id).cloned().unwrap_or(Value::Null),
         "pending_failure_decision": derived.pending_failures.get(id).cloned().unwrap_or(Value::Null),
         "revision": current_revision(&project.workspace),
@@ -1156,6 +1367,89 @@ pub fn remove_attachment(paths: &Paths, arguments: &Value) -> Result<Value, Stri
         "removed": removed,
         "attachments": remaining,
         "revision": current_revision(&project.workspace),
+    }))
+}
+
+/// 对需求当前活跃流程执行暂停/继续/取消；校验 run 归属与状态后再调宿主。
+pub fn run_action(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    for key in object.keys() {
+        if !matches!(
+            key.as_str(),
+            "project_id" | "requirement_id" | "action" | "reason"
+        ) {
+            return Err(format!("unknown argument: {key}"));
+        }
+    }
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let requirement_id = require_string(object, "requirement_id")?.to_string();
+    let action = require_string(object, "action")?.to_string();
+    if !matches!(action.as_str(), "pause" | "continue" | "cancel") {
+        return Err(format!("不支持的流程操作：{action}"));
+    }
+    if action != "cancel" && object.get("reason").is_some() {
+        return Err("只有取消流程支持 reason".to_string());
+    }
+    let Some(run_id) = super::active_run_for(host, &project.id, &requirement_id)? else {
+        return Err(format!("需求 {requirement_id} 当前没有运行中的流程"));
+    };
+    let run = host.get_run(json!({ "id": run_id }))?;
+    let input = run.get("input").cloned().unwrap_or(json!({}));
+    if input.get("project_id").and_then(Value::as_str) != Some(project.id.as_str())
+        || input.get("requirement_id").and_then(Value::as_str) != Some(requirement_id.as_str())
+    {
+        return Err(format!("流程 run {run_id} 不属于需求 {requirement_id}"));
+    }
+    let status = run.get("status").and_then(Value::as_str).unwrap_or("");
+    let pause_reason = run.get("pause_reason").and_then(Value::as_str);
+    match action.as_str() {
+        "pause" if status != "running" => {
+            return Err(format!("只有运行中的流程可以暂停（当前 {status}）"));
+        }
+        "continue" if status != "paused" => {
+            return Err(format!("只有暂停中的流程可以继续（当前 {status}）"));
+        }
+        "continue" if !matches!(pause_reason, Some("manual" | "journal_limit")) => {
+            return Err(format!(
+                "只有手动暂停或日志达到上限的流程可以继续（当前暂停原因 {}）",
+                pause_reason.unwrap_or("unknown")
+            ));
+        }
+        "cancel" if !matches!(status, "queued" | "running" | "paused") => {
+            return Err(format!("流程已结束，不能取消（当前 {status}）"));
+        }
+        _ => {}
+    }
+    match action.as_str() {
+        "pause" => {
+            host.pause_run(json!({ "id": run_id }))?;
+        }
+        "continue" => {
+            host.continue_run(json!({ "id": run_id }))?;
+        }
+        "cancel" => {
+            let reason = object
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("用户在工作台取消");
+            host.cancel_run(json!({ "id": run_id, "reason": reason }))?;
+        }
+        _ => unreachable!(),
+    }
+    Ok(json!({
+        "accepted": true,
+        "run_id": run_id,
+        "action": action,
     }))
 }
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed（2026-12-27；实施票待开）。依赖 plugin-manager [ADR-0080](https://github.com/webxxxxx/plugin-manager/blob/main/docs/adr/0080-flow-run-progress-event.md) 的 `service.flow_run_progress`；补充 ADR-0030/0031/0032 的工作台运行态展示。
+Accepted（2026-12-27；实施票 [#131](https://github.com/webxxxxx/plugins/issues/131)，已本地与真实宿主验证）。依赖 plugin-manager [ADR-0080](https://github.com/webxxxxx/plugin-manager/blob/main/docs/adr/0080-flow-run-progress-event.md) 的 `service.flow_run_progress`；补充 ADR-0030/0031/0032 的工作台运行态展示。
 
 ## Context
 
@@ -21,8 +21,8 @@ Proposed（2026-12-27；实施票待开）。依赖 plugin-manager [ADR-0080](ht
 ## Decision
 
 1. **宿主事件驱动刷新，禁止轮询。**
-   - WebXUI `host_events` 订阅主题新增 `service.flow_run_progress`；收到后按 payload 的 `flow` 过滤出 `webxui.workbench.pipeline`，回查 `flow_run` 得到 `input.project_id`，emit `workbench/event`（`event:"flow.run.progress"`，带 `project_id`/`run_id`/status/pause 信息）触发现有前端防抖刷新；查询失败时也 emit 一个不带 project_id 的进度事件，让当前页面回源刷新（不丢提示）。
-   - 不新增 `setInterval`/后台轮询任务，不修改 `interval_ms`；事件丢失由现有 WebXUI 启动/`Reset` 对账和用户操作后的刷新兜底；前端也不轮询 run 状态。
+   - WebXUI `host_events` 订阅主题新增 `service.flow_run_progress`；收到后按 payload 的 `flow` 过滤出 `webxui.workbench.pipeline`，emit `workbench/event`（`event:"flow.run.progress"`，不带 `project_id`，含 `run_id`/status/pause 信息）触发现有前端防抖刷新（当前选中项目回源）。不在共享 host-events 线程回查 run，避免节点推进的同步 RPC 阻塞停止/审批事件。
+   - 不新增 `setInterval`/后台轮询任务，不修改 `interval_ms`；事件丢失由现有 WebXUI 启动/`Reset` 对账和用户操作后的刷新兜底；前端也不轮询 run 状态。进度事件不唤醒后台 watch/dev_run。
    - 操作按钮调用后端能力，成功后立即刷新一次（不是轮询），并依赖宿主进度/停止事件刷新后续状态。
 
 2. **需求视图增加步骤条数据（后端单一来源）。**
@@ -53,8 +53,19 @@ Proposed（2026-12-27；实施票待开）。依赖 plugin-manager [ADR-0080](ht
 - 新能力依赖 host 0.2.18（`service.flow_run_progress`）；webxui `minSvcd` 提升到 0.2.18，host 版本 0.2.18。
 - 步骤条在 `paused(gate/wait_input/wait)` 只取消不继续，避免绕过人工门/等待信号；`paused(interrupted)` 的恢复（recover retry/fail）仍不在本轮做，仅显示中断并提供取消。
 
+## Implementation
+
+- 实施分支 `feat/131`（#131），webxui 0.3.170、`minSvcd` 0.2.18；依赖 host 0.2.18（ADR-0080）。
+- `flows.rs` 新增 `pause_run`/`continue_run` trait 方法及默认错误；`main.rs::PeerFlowHost` 接线 `flow_pause`/`flow_continue`；`requirements.rs::run_action` 实现 `wb_requirement_run_action`（未知参数/动作、无活跃 run、宿主拒绝均返回错误；pause/continue/cancel 调宿主；cancel 默认 reason `用户在工作台取消`），`mod.rs`/`main.rs` CAPABILITIES 与 `package/manifest.json` 同步注册。
+- `requirements.rs` 新增 `flow_run_view`（pub(super)）与 `Derived.flow_runs`：8 步定义、按 `input.start_stage` 标记起点前 done、按 run nodes 状态/pause_node/需求状态投影 `pending|active|waiting|done|failed|skipped|cancelled`、当前步优先 active/waiting/failed/cancelled，paused/running 无匹配时补首个 pending 为 waiting/active；`requirement_view` 输出 `flow_run`；无 run 为 null。
+- `host_events.rs` 订阅第 8 个主题 `service.flow_run_progress`，`handle_flow_progress` 按 flow 过滤后 emit `workbench/event` `flow.run.progress`（不带 project_id），且**不** `notify_wake` 后台 watcher；不在 host-events 线程查 run；现有停止/审批/提问事件行为不变。
+- `run_action` 通过 `active_run_for`（错误改为传播）取得活跃 run，`get_run` 后校验 run input 的 project/requirement 归属与状态（pause 仅 running；continue 仅 paused(manual/journal_limit)；cancel 仅 queued/running/paused），pause/continue 传 `reason` 直接拒绝；response 为 `{accepted,run_id,action}`；`cancel` 未给 reason 时后端默认 `用户在工作台取消`。
+- 前端：`workbench-model.mjs` 新增 `flowRunStatusLabel`/`flowRunActions`/`flowStepStateLabel`/`flowRunPauseHint`/`flowRunStepText`（gate/wait/interrupted 提示、开发步骤 ticket 计数）；`workbench-requirements.mjs` 在详情顶部渲染 `#wb-requirement-flow-run` 步骤条、run 状态、当前步骤/节点、提示与按状态按钮，步骤/按钮带 title/aria-label/aria-current；`workbench.html` 加容器与 hint，`workbench.css` 步骤条样式使用 design token；`workbench.js` 加 `runRequirementAction`（cancel 用 confirmAction 二次确认，不重复传 reason）和 detail handler；操作后 `loadSelected()` 刷新；未新增任何轮询/定时器。
+- 测试：Rust 新增 `flow_run_view_projects_steps_for_running_paused_failed_and_skipped_states`、`requirement_run_action_calls_host_pause_continue_cancel`（含 paused continue 拒绝、gate continue 拒绝、reason 非法、未知参数、无活跃 run、取消默认 reason、response 无额外 result）、`flow_progress_message_emits_ui_event_without_project_lookup`、host_event 进度不唤醒 watcher、需求视图含 flow_run；`workbench-ui-test.mjs` 新增状态标签/按钮状态机/提示/步骤文本测试（17 项）。
+
 ## Verification
 
-- host：ADR-0080 的白名单/known namespace/worker 签名去重/进度事件/真实订阅测试通过；宿主部署 0.2.18。
-- webxui：需求视图步骤推导测试（running 当前步、gate 暂停 waiting、failed 失败步、development 起点前置步 done、skipped 分支）；`wb_requirement_run_action` 的 pause/continue/cancel 参数解析、run 归属校验、宿主调用与错误路径；`host_events` 收到 `service.flow_run_progress` 后 emit `workbench/event`/wake；前端纯逻辑测试覆盖状态标签与各状态按钮集合；全量 `cargo test` 通过。
-- 真实宿主：部署后启动临时需求 run，日志确认 WebXUI 收到 `service.flow_run_progress`；通过 `wb_requirement_run_action` 调用 pause/continue/cancel，确认宿主 run 状态变化且需求视图 `flow_run.steps/current_step` 随事件刷新；无轮询定时器/无 `interval_ms` 变更。验证后清理临时需求。
+- host：ADR-0080 的白名单/known namespace/worker 签名去重/进度事件/真实订阅测试通过；宿主串行单元测试 2188 passed；宿主版本 0.2.18。
+- webxui 全量 `cargo test`：**223 passed**；`node scripts/workbench-ui-test.mjs`：**17 passed**。步骤推导测试覆盖 running 当前步、gate 暂停 waiting、failed/skipped 分支、development 起点前置步 done；action 测试覆盖 pause/continue/cancel 调用、状态/暂停原因校验、未知参数、reason 限制、无活跃 run、取消默认 reason；进度消息测试覆盖 workbench/event 结构、无 project_id、非工作流过滤、不唤醒 watcher；需求视图含 flow_run 断言。
+- 真实宿主（2026-12-27；host 0.2.18 / agent 0.41.139 / webxui 0.3.170）：临时需求 `req-0007` 启动 requirement run 后，WebXUI 日志连续收到 `service.flow_run_progress` 并发 `flow.run.progress`（running 节点推进、paused/wait、cancelled）；需求视图 `flow_run.steps` 显示 `requirement:waiting` 其余 pending、`current_step=requirement`，取消后 `requirement:cancelled` 且 `flow_error` 记录 `流程已取消：用户在工作台取消`；`wb_requirement_run_action` 在 paused(wait) 上拒绝 pause/continue、cancel 成功并取消 run；全程无轮询定时器/无 `interval_ms` 变更。临时需求已删除，当前无活跃 run/任务。
+- 未做浏览器 headless 冒烟（DOM 渲染只由模型单测 + 真实宿主数据/API 验证）；暂停/继续按钮的宿主调用路径由单元测试覆盖（真实工作流在 agent 等待窗口是 paused(wait)，无法稳定在 running 窗口内 live 触发 pause/continue）。

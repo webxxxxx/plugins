@@ -268,3 +268,112 @@ export function requirementRetryDisabled(requirement, active) {
     Boolean(requirement?.pending_failure_decision)
   );
 }
+
+const FLOW_RUN_STATUS_LABELS = {
+  queued: "排队中",
+  running: "运行中",
+  paused: "已暂停",
+  succeeded: "已完成",
+  failed: "已失败",
+  cancelled: "已取消",
+};
+
+const FLOW_PAUSE_REASON_LABELS = {
+  gate: "等待人工确认",
+  wait_input: "等待输入",
+  wait: "等待信号",
+  manual: "手动暂停",
+  journal_limit: "日志达到上限",
+  interrupted: "执行中断",
+};
+
+const FLOW_STEP_STATE_LABELS = {
+  pending: "待开始",
+  active: "进行中",
+  waiting: "等待中",
+  done: "已完成",
+  failed: "失败",
+  skipped: "已跳过",
+  cancelled: "已取消",
+};
+
+export function flowRunStatusLabel(run) {
+  if (!run) return "";
+  const base = FLOW_RUN_STATUS_LABELS[run.status] || run.status || "";
+  if (run.status === "paused" && run.pause_reason) {
+    return `${base}（${FLOW_PAUSE_REASON_LABELS[run.pause_reason] || run.pause_reason}）`;
+  }
+  return base;
+}
+
+export function flowStepStateLabel(state) {
+  return FLOW_STEP_STATE_LABELS[state] || state || "";
+}
+
+/** 暂停/等待时给用户的操作提示；gate/wait 明确去待办或等待区，不提供继续。 */
+export function flowRunPauseHint(run) {
+  if (!run || run.status !== "paused") return "";
+  switch (run.pause_reason) {
+    case "gate":
+      return "等待人工确认，请到待办处理";
+    case "wait_input":
+      return "等待输入，请到待办处理";
+    case "wait":
+      return "等待信号或等待区提交";
+    case "manual":
+      return "手动暂停，可继续或取消";
+    case "journal_limit":
+      return "日志达到上限，可压缩并继续";
+    case "interrupted":
+      return "执行中断，需要人工恢复；当前可取消";
+    default:
+      return "";
+  }
+}
+
+/** 开发步骤显示关联 ticket 的完成数/总数；其它步骤只显示名称。 */
+export function flowRunStepText(step, requirement) {
+  let text = step?.label || "";
+  if (step?.id === "development") {
+    const tickets = Array.isArray(requirement?.related_tickets)
+      ? requirement.related_tickets
+      : [];
+    if (tickets.length > 0) {
+      const done = tickets.filter((ticket) => !ticket?.open).length;
+      text += `（${done}/${tickets.length}）`;
+    }
+  }
+  return text;
+}
+
+/** 按 run 状态给出可执行操作；gate/wait 不提供继续，terminal 无操作。 */
+export function flowRunActions(run) {
+  if (!run) return [];
+  const actions = [];
+  if (run.status === "running") {
+    actions.push({
+      id: "pause",
+      label: "暂停",
+      title: "暂停后不再派发新节点，已派发的调用会正常收尾",
+    });
+  }
+  if (
+    run.status === "paused" &&
+    (run.pause_reason === "manual" || run.pause_reason === "journal_limit")
+  ) {
+    actions.push({
+      id: "continue",
+      label: run.pause_reason === "journal_limit" ? "压缩并继续" : "继续",
+      title: run.pause_reason === "journal_limit" ? "压缩日志并继续运行" : "继续运行流程",
+    });
+  }
+  if (["queued", "running", "paused"].includes(run.status)) {
+    actions.push({
+      id: "cancel",
+      label: "取消",
+      title: "取消流程；工作区半成品保留，关联 agent 任务停止",
+      danger: true,
+    });
+  }
+  return actions;
+}

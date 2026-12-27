@@ -264,6 +264,11 @@ function openTicketDetail(detail) {
 
 function requirementDetailHandlers(requirement) {
   return {
+    onRunAction(action) {
+      run(async () => {
+        await runRequirementAction(requirement, action);
+      });
+    },
     onOpenTicket(ticket) {
       openTicketDetail({
         type: "ticket",
@@ -441,6 +446,24 @@ async function openRequirementDeck(requirement) {
     requirement_id: requirement.id,
   });
   renderRequirementDeckDetail(detail);
+}
+
+async function runRequirementAction(requirement, action) {
+  if (action === "cancel") {
+    const ok = await confirmAction({
+      title: "取消流程",
+      message: `取消需求“${requirement.title || requirement.id}”当前的流程？工作区半成品会保留，关联 agent 任务会停止。`,
+      confirmText: "取消流程",
+    });
+    if (!ok) return;
+  }
+  const args = {
+    project_id: state.selected,
+    requirement_id: requirement.id,
+    action,
+  };
+  await call("wb_requirement_run_action", args);
+  await loadSelected();
 }
 
 function renderRequirementUi() {

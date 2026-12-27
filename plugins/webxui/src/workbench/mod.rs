@@ -78,6 +78,7 @@ pub fn call(
         "wb_requirements_update" => requirements::update(workbench, host, arguments),
         "wb_requirements_delete" => requirements::delete(workbench, host, arguments),
         "wb_requirements_implement" => requirements::implement(workbench, host, arguments),
+        "wb_requirement_run_action" => requirements::run_action(workbench, host, arguments),
         "wb_requirement_route" => requirements::route(paths, arguments),
         "wb_requirements_deck_detail" => requirements::deck_detail(workbench, arguments),
         "wb_requirements_attach" => requirements::attach(paths, arguments),
@@ -308,10 +309,12 @@ pub(super) fn pending_failure_decisions(
     Ok(pending)
 }
 
-fn active_run_for(host: &dyn FlowHost, project_id: &str, requirement_id: &str) -> Option<String> {
-    let listed = host
-        .list_runs(json!({ "flow": "webxui.workbench.pipeline", "limit": 1000 }))
-        .ok()?;
+pub(super) fn active_run_for(
+    host: &dyn FlowHost,
+    project_id: &str,
+    requirement_id: &str,
+) -> Result<Option<String>, String> {
+    let listed = host.list_runs(json!({ "flow": "webxui.workbench.pipeline", "limit": 1000 }))?;
     let runs = listed
         .as_array()
         .cloned()
@@ -331,17 +334,15 @@ fn active_run_for(host: &dyn FlowHost, project_id: &str, requirement_id: &str) -
         else {
             continue;
         };
-        let Ok(full) = host.get_run(json!({ "id": run_id })) else {
-            continue;
-        };
+        let full = host.get_run(json!({ "id": run_id }))?;
         let input = full.get("input").cloned().unwrap_or(json!({}));
         if input.get("project_id").and_then(Value::as_str) == Some(project_id)
             && input.get("requirement_id").and_then(Value::as_str) == Some(requirement_id)
         {
-            return Some(run_id.to_string());
+            return Ok(Some(run_id.to_string()));
         }
     }
-    None
+    Ok(None)
 }
 
 /// 票据失败 decision 的处理：重排队票据并从正确的门禁之后重新起 run。
@@ -423,7 +424,7 @@ fn handle_failure_decision(
             }
         }
     }
-    if let Some(active_run) = active_run_for(host, project_id, &requirement_id) {
+    if let Some(active_run) = active_run_for(host, project_id, &requirement_id)? {
         workbench.notify_wake();
         return Ok(Some(json!({
             "action": action,
@@ -756,6 +757,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_requirements_update",
     "wb_requirements_delete",
     "wb_requirements_implement",
+    "wb_requirement_run_action",
     "wb_requirement_route",
     "wb_requirements_deck_detail",
     "wb_requirements_attach",
