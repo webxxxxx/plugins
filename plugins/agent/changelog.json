@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T10:31:18Z",
+  "generated_at": "2026-12-27T10:32:16Z",
   "releases": [
+    {
+      "version": "0.41.141",
+      "released": "2026-12-27T10:31:49Z",
+      "notes": "- fix: 开发票据重试复用 retry_turn 避免重复用户消息 (#133)\n- docs: 记录开发票据重试复用 retry_turn ADR"
+    },
     {
       "version": "0.41.140",
       "released": "2026-12-27T10:19:14Z",
