@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T15:23:56Z",
+  "generated_at": "2026-12-27T15:26:52Z",
   "releases": [
+    {
+      "version": "0.3.196",
+      "released": "2026-12-27T15:24:50Z",
+      "notes": "- merge fix: 诊断评论引用块修正 (#159)\n- fix(webxui): 诊断评论用引用块避免 markdown 标题截断 (#159)"
+    },
     {
       "version": "0.3.195",
       "released": "2026-12-27T15:22:49Z",
@@ -22,11 +27,6 @@
       "version": "0.3.192",
       "released": "2026-12-27T14:22:44Z",
       "notes": "- ui: 发布详情提交标题与附件行布局 (#156)"
-    },
-    {
-      "version": "0.3.191",
-      "released": "2026-12-27T14:20:40Z",
-      "notes": "- ui: 发布附件图标按钮去边框 (#155)"
     }
   ]
 }
