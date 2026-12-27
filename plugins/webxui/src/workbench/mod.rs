@@ -125,6 +125,7 @@ pub fn call(
         "wb_decisions_resolve" => resolve_decision(workbench, host, paths, arguments),
         "wb_decisions_reopen" => decisions::reopen(paths, arguments),
         "wb_decisions_cancel" => cancel_decision(workbench, paths, arguments),
+        "wb_decisions_skip" => skip_decision(workbench, paths, arguments),
         "wb_tickets_list" => tickets_list(workbench, arguments),
         "wb_work_item_create" => dev::work_item_create(workbench, arguments),
         "wb_work_item_implement" => dev::work_item_implement(workbench, arguments),
@@ -227,6 +228,16 @@ fn cancel_decision(
             }
         }
     }
+    workbench.notify_wake();
+    Ok(result)
+}
+
+fn skip_decision(
+    workbench: &Workbench,
+    paths: &crate::components::Paths,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let result = decisions::skip(paths, arguments)?;
     workbench.notify_wake();
     Ok(result)
 }
@@ -818,6 +829,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_decisions_resolve",
     "wb_decisions_reopen",
     "wb_decisions_cancel",
+    "wb_decisions_skip",
     "wb_tickets_list",
     "wb_work_item_create",
     "wb_work_item_implement",

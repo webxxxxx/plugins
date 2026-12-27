@@ -222,6 +222,18 @@ function updateTodoBadge() {
 }
 
 const decisionHandlers = {
+  onSkip(decision) {
+    run(async () => {
+      await call("wb_decisions_skip", {
+        project_id: state.selected,
+        id: decision.id,
+        source: "human",
+        reason: "用户跳过",
+      });
+      decisionDraftCache.delete(decision.id);
+      await loadSelected();
+    });
+  },
   onResolve(decision, input) {
     run(async () => {
       const answer = decisionAnswer(decision, input);

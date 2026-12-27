@@ -157,6 +157,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_decisions_resolve",
     "wb_decisions_reopen",
     "wb_decisions_cancel",
+    "wb_decisions_skip",
     "wb_tickets_list",
     "wb_work_item_create",
     "wb_work_item_implement",
