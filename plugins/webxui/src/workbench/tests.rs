@@ -448,6 +448,22 @@ impl FlowHost for FakeHost {
             .unwrap_or_else(|| json!({ "run_id": id, "input": {} })))
     }
 
+    fn pause_run(&self, arguments: Value) -> Result<Value, String> {
+        self.calls.lock().unwrap().push(format!(
+            "pause_run:{}",
+            arguments["id"].as_str().unwrap_or("")
+        ));
+        Ok(json!({ "accepted": true }))
+    }
+
+    fn continue_run(&self, arguments: Value) -> Result<Value, String> {
+        self.calls.lock().unwrap().push(format!(
+            "continue_run:{}",
+            arguments["id"].as_str().unwrap_or("")
+        ));
+        Ok(json!({ "accepted": true }))
+    }
+
     fn cancel_run(&self, arguments: Value) -> Result<Value, String> {
         self.calls.lock().unwrap().push("cancel_run".to_string());
         self.cancels.lock().unwrap().push(arguments);
@@ -1380,6 +1396,8 @@ fn cancelled_flow_error_surfaces_as_stopped_failed() {
     assert_eq!(row["flow_error"]["message"], json!("流程已取消"));
     assert_eq!(row["flow_error"]["stop_source"], json!("flow"));
     assert_eq!(row["flow_active"], json!(false));
+    assert_eq!(row["flow_run"]["run_id"], json!("run-cancel"));
+    assert_eq!(row["flow_run"]["steps"].as_array().map(Vec::len), Some(8));
 }
 
 #[test]
@@ -3232,6 +3250,222 @@ fn agent_interrupted_dev_ticket_keeps_interrupted_and_opens_failure_decision() {
 }
 
 #[test]
+fn flow_progress_message_emits_ui_event_without_project_lookup() {
+    let message = super::host_events::flow_progress_message(&json!({
+        "run_id": "run-progress",
+        "flow": "webxui.workbench.pipeline",
+        "status": "paused",
+        "pause_reason": "gate",
+        "pause_node": "gate1",
+        "wait_id": "gate1#1",
+    }))
+    .expect("progress message");
+    assert_eq!(message["type"], json!("workbench/event"));
+    assert_eq!(message["event"], json!("flow.run.progress"));
+    assert_eq!(message["payload"]["run_id"], json!("run-progress"));
+    assert_eq!(message["payload"]["status"], json!("paused"));
+    assert_eq!(message["payload"]["pause_reason"], json!("gate"));
+    assert!(message.get("project_id").is_none());
+    assert!(super::host_events::flow_progress_message(&json!({
+        "run_id": "run-other",
+        "flow": "other.flow",
+        "status": "running",
+    }))
+    .is_none());
+}
+
+#[test]
+fn flow_run_view_projects_steps_for_running_paused_failed_and_skipped_states() {
+    let running = super::requirements::flow_run_view(
+        &json!({
+            "run_id": "run-dev",
+            "status": "running",
+            "input": {"start_stage": "development"},
+            "nodes": {"dev_run": {"state": "started"}}
+        }),
+        "development",
+    );
+    assert_eq!(running["current_step"], json!("development"));
+    for index in 0..5 {
+        assert_eq!(running["steps"][index]["state"], json!("done"), "{running}");
+    }
+    assert_eq!(running["steps"][5]["state"], json!("active"));
+    assert_eq!(running["steps"][6]["state"], json!("pending"));
+
+    let paused = super::requirements::flow_run_view(
+        &json!({
+            "run_id": "run-gate",
+            "status": "paused",
+            "pause_reason": "gate",
+            "pause_node": "gate1",
+            "wait_id": "gate1#1",
+            "input": {"start_stage": "requirement"},
+            "nodes": {"req_open": {"state": "succeeded"}}
+        }),
+        "g1",
+    );
+    assert_eq!(paused["current_step"], json!("g1"));
+    assert_eq!(paused["steps"][0]["state"], json!("done"));
+    assert_eq!(paused["steps"][1]["state"], json!("waiting"));
+
+    let failed = super::requirements::flow_run_view(
+        &json!({
+            "run_id": "run-fail",
+            "status": "failed",
+            "input": {"start_stage": "requirement"},
+            "nodes": {
+                "req_open": {"state": "succeeded"},
+                "gate1": {"state": "succeeded"},
+                "requirement_route": {"state": "succeeded"},
+                "proto_open": {"state": "skipped"},
+                "proto_chat": {"state": "skipped"},
+                "gate2": {"state": "skipped"},
+                "spec_chat": {"state": "failed"}
+            }
+        }),
+        "stopped_failed",
+    );
+    assert_eq!(failed["current_step"], json!("spec"));
+    assert_eq!(failed["steps"][2]["state"], json!("skipped"));
+    assert_eq!(failed["steps"][3]["state"], json!("skipped"));
+    assert_eq!(failed["steps"][4]["state"], json!("failed"));
+}
+
+#[test]
+fn requirement_run_action_calls_host_pause_continue_cancel() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "流程控制"}),
+    );
+    let req_id = created["requirement"]["id"].as_str().expect("req id").to_string();
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-act",
+        "status": "running",
+        "started_at": "2026-01-01T00:00:00Z"
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-act".to_string(),
+        json!({
+            "run_id": "run-act",
+            "status": "running",
+            "started_at": "2026-01-01T00:00:00Z",
+            "input": {"project_id": "p1", "requirement_id": req_id}
+        }),
+    );
+    let paused = call_ok(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "pause"}),
+    );
+    assert_eq!(paused["accepted"], json!(true));
+    assert_eq!(paused["run_id"], json!("run-act"));
+    assert!(paused.get("result").is_none());
+    assert!(host
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|call| call == "pause_run:run-act"));
+    let running_err = call_err(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "continue"}),
+    );
+    assert!(running_err.contains("只有暂停中的流程可以继续"), "{running_err}");
+    host.run_views.lock().unwrap().insert(
+        "run-act".to_string(),
+        json!({
+            "run_id": "run-act",
+            "status": "paused",
+            "pause_reason": "manual",
+            "input": {"project_id": "p1", "requirement_id": req_id}
+        }),
+    );
+    let resumed = call_ok(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "continue"}),
+    );
+    assert_eq!(resumed["action"], json!("continue"));
+    assert!(host
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|call| call == "continue_run:run-act"));
+    host.run_views.lock().unwrap().insert(
+        "run-act".to_string(),
+        json!({
+            "run_id": "run-act",
+            "status": "paused",
+            "pause_reason": "gate",
+            "input": {"project_id": "p1", "requirement_id": req_id}
+        }),
+    );
+    let gate_err = call_err(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "continue"}),
+    );
+    assert!(gate_err.contains("手动暂停或日志达到上限"), "{gate_err}");
+    let reason_err = call_err(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "pause", "reason": "x"}),
+    );
+    assert!(reason_err.contains("只有取消流程支持 reason"), "{reason_err}");
+    let cancelled = call_ok(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "cancel"}),
+    );
+    assert_eq!(cancelled["action"], json!("cancel"));
+    let cancel = host.cancels.lock().unwrap().last().cloned().expect("cancel");
+    assert_eq!(cancel["id"], json!("run-act"));
+    assert_eq!(cancel["reason"], json!("用户在工作台取消"));
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "bogus"}),
+    );
+    assert!(err.contains("不支持的流程操作"), "{err}");
+    let unknown = call_err(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "pause", "extra": 1}),
+    );
+    assert!(unknown.contains("unknown argument"), "{unknown}");
+    let created2 = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "无流程"}),
+    );
+    let req2 = created2["requirement"]["id"].as_str().expect("req2");
+    let no_run = call_err(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req2, "action": "pause"}),
+    );
+    assert!(no_run.contains("当前没有运行中的流程"), "{no_run}");
+}
+
+#[test]
 fn host_session_event_wakes_local_background_tasks() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
@@ -3261,6 +3495,21 @@ fn host_session_event_wakes_local_background_tasks() {
     assert!(
         wb.wake_generation() > before,
         "flow run event must wake local watchers even when run cannot be fetched"
+    );
+    let before = wb.wake_generation();
+    super::host_events::handle_event(
+        &wb,
+        "service.flow_run_progress",
+        json!({
+            "run_id": "run-x",
+            "flow": "webxui.workbench.pipeline",
+            "status": "running",
+        }),
+    );
+    assert_eq!(
+        wb.wake_generation(),
+        before,
+        "progress event refreshes UI only; it must not wake background watchers"
     );
 }
 

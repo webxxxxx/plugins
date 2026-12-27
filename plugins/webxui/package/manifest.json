@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.169",
-  "minSvcd": "0.2.17",
+  "version": "0.3.170",
+  "minSvcd": "0.2.18",
   "desc": "WebxUI 页面、编辑器、数据表设计器与 CRUD 智能组件、独立预览与无 Node 的 A2UI 渲染；组件可导入",
   "category": "tools",
   "author": {
@@ -3289,6 +3289,39 @@
         "required": [
           "project_id",
           "requirement_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_requirement_run_action",
+      "effect": "write",
+      "desc": "对需求当前活跃流程执行暂停/继续/取消（pause/continue/cancel；继续仅 manual/journal_limit；取消默认原因为用户在工作台取消）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "pause",
+              "continue",
+              "cancel"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "requirement_id",
+          "action"
         ]
       }
     },

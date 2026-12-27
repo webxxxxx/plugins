@@ -131,6 +131,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_requirements_update",
     "wb_requirements_delete",
     "wb_requirements_implement",
+    "wb_requirement_run_action",
     "wb_requirement_route",
     "wb_requirements_deck_detail",
     "wb_requirements_attach",
@@ -3393,6 +3394,22 @@ impl workbench::FlowHost for PeerFlowHost<'_> {
             .peer
             .call("svcd", "flow_run", arguments)
             .map_err(|error| format!("读取 flow run 失败：{error}"))?;
+        peer_json(raw)
+    }
+
+    fn pause_run(&self, arguments: Value) -> Result<Value, String> {
+        let raw = self
+            .peer
+            .call("svcd", "flow_pause", arguments)
+            .map_err(|error| format!("暂停 flow run 失败：{error}"))?;
+        peer_json(raw)
+    }
+
+    fn continue_run(&self, arguments: Value) -> Result<Value, String> {
+        let raw = self
+            .peer
+            .call("svcd", "flow_continue", arguments)
+            .map_err(|error| format!("继续 flow run 失败：{error}"))?;
         peer_json(raw)
     }
 

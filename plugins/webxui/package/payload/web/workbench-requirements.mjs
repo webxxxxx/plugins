@@ -5,6 +5,11 @@ import { iconButton } from "./workbench-icons.mjs";
 import { closeDialog, openDialog } from "./dialogs.mjs";
 import { renderMarkdown } from "./workbench-markdown.mjs";
 import {
+  flowRunActions,
+  flowRunPauseHint,
+  flowRunStatusLabel,
+  flowRunStepText,
+  flowStepStateLabel,
   requirementPendingFailureNote,
   requirementRetryDisabled,
 } from "./workbench-model.mjs";
@@ -230,6 +235,7 @@ export function renderRequirementDetail(requirement, handlers = {}) {
       .join("；");
     flowError.title = flowError.textContent;
   }
+  renderFlowRun(requirement, handlers);
   const tickets = Array.isArray(requirement.related_tickets) ? requirement.related_tickets : [];
   byId("wb-requirement-detail-tickets-empty").hidden = tickets.length > 0;
   byId("wb-requirement-detail-tickets").replaceChildren(
@@ -248,6 +254,87 @@ export function renderRequirementDetail(requirement, handlers = {}) {
       return item;
     }),
   );
+}
+
+function renderFlowRun(requirement, handlers = {}) {
+  const container = byId("wb-requirement-flow-run");
+  if (!container) return;
+  const run = requirement.flow_run;
+  const status = byId("wb-flow-run-status");
+  const current = byId("wb-flow-run-current");
+  const hint = byId("wb-flow-run-hint");
+  const actions = byId("wb-flow-run-actions");
+  const steps = byId("wb-flow-run-steps");
+  if (!run) {
+    container.hidden = true;
+    if (status) status.textContent = "";
+    if (current) current.textContent = "";
+    if (hint) {
+      hint.textContent = "";
+      hint.hidden = true;
+    }
+    actions?.replaceChildren();
+    steps?.replaceChildren();
+    return;
+  }
+  container.hidden = false;
+  if (status) {
+    status.textContent = flowRunStatusLabel(run);
+    status.className = `wb-flow-run-status ${run.status || ""}`;
+  }
+  const list = Array.isArray(run.steps) ? run.steps : [];
+  const currentStep = list.find((step) => step.id === run.current_step);
+  if (current) {
+    const parts = [];
+    if (currentStep) parts.push(`当前步骤：${currentStep.label}`);
+    if (run.pause_node) parts.push(`节点 ${run.pause_node}`);
+    current.textContent = parts.join(" · ");
+  }
+  if (hint) {
+    const pauseHint = flowRunPauseHint(run);
+    hint.textContent = pauseHint;
+    hint.hidden = !pauseHint;
+  }
+  if (actions) {
+    actions.replaceChildren(
+      ...flowRunActions(run).map((action) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `wb-btn${action.danger ? " danger" : ""}`;
+        button.textContent = action.label;
+        button.title = action.title || action.label;
+        button.setAttribute(
+          "aria-label",
+          `${action.label} ${requirement.title || requirement.id} 的流程`,
+        );
+        button.disabled = typeof handlers.onRunAction !== "function";
+        button.addEventListener("click", () => handlers.onRunAction?.(action.id, requirement));
+        return button;
+      }),
+    );
+  }
+  if (steps) {
+    steps.replaceChildren(
+      ...list.map((step, index) => {
+        const item = document.createElement("li");
+        item.className = "wb-flow-step";
+        item.dataset.state = step.state || "pending";
+        if (step.id === run.current_step) item.setAttribute("aria-current", "step");
+        const stateLabel = `${step.label}：${flowStepStateLabel(step.state)}`;
+        item.title = stateLabel;
+        item.setAttribute("aria-label", stateLabel);
+        const marker = document.createElement("span");
+        marker.className = "wb-flow-step-marker";
+        marker.setAttribute("aria-hidden", "true");
+        marker.textContent = step.state === "done" ? "✓" : String(index + 1);
+        const label = document.createElement("span");
+        label.className = "wb-flow-step-label";
+        label.textContent = flowRunStepText(step, requirement);
+        item.append(marker, label);
+        return item;
+      }),
+    );
+  }
 }
 
 export function renderRequirementEditor({ editingId, requirements, requirement, title, body, blockers }) {

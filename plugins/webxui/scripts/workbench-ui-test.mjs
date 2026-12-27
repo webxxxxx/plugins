@@ -6,6 +6,11 @@ import {
   decisionOpenArgs,
   decisionStatusLabel,
   errorMessage,
+  flowRunActions,
+  flowRunPauseHint,
+  flowRunStatusLabel,
+  flowRunStepText,
+  flowStepStateLabel,
   gateRows,
   nextStageLabel,
   parseRequirementContent,
@@ -298,6 +303,61 @@ test("pending failure decision disables requirement retry and explains why", () 
     requirementRetryDisabled({ status: "stopped_failed", pending_failure_decision: null }, true),
     true,
   );
+});
+
+test("flow run status and actions follow run state without polling", () => {
+  assert.equal(flowRunStatusLabel({ status: "running" }), "运行中");
+  assert.equal(
+    flowRunStatusLabel({ status: "paused", pause_reason: "gate" }),
+    "已暂停（等待人工确认）",
+  );
+  assert.equal(
+    flowRunStatusLabel({ status: "paused", pause_reason: "journal_limit" }),
+    "已暂停（日志达到上限）",
+  );
+  assert.deepEqual(
+    flowRunActions({ status: "running" }).map((action) => action.id),
+    ["pause", "cancel"],
+  );
+  assert.deepEqual(
+    flowRunActions({ status: "queued" }).map((action) => action.id),
+    ["cancel"],
+  );
+  assert.deepEqual(
+    flowRunActions({ status: "paused", pause_reason: "manual" }).map((action) => action.id),
+    ["continue", "cancel"],
+  );
+  assert.deepEqual(
+    flowRunActions({ status: "paused", pause_reason: "journal_limit" }).map((action) => action.label),
+    ["压缩并继续", "取消"],
+  );
+  for (const reason of ["gate", "wait_input", "wait", "interrupted"]) {
+    assert.deepEqual(
+      flowRunActions({ status: "paused", pause_reason: reason }).map((action) => action.id),
+      ["cancel"],
+    );
+  }
+  for (const status of ["succeeded", "failed", "cancelled"]) {
+    assert.deepEqual(flowRunActions({ status }), []);
+  }
+  assert.equal(flowStepStateLabel("waiting"), "等待中");
+  assert.equal(
+    flowRunPauseHint({ status: "paused", pause_reason: "gate" }),
+    "等待人工确认，请到待办处理",
+  );
+  assert.equal(
+    flowRunPauseHint({ status: "paused", pause_reason: "interrupted" }),
+    "执行中断，需要人工恢复；当前可取消",
+  );
+  assert.equal(flowRunPauseHint({ status: "running" }), "");
+  assert.equal(
+    flowRunStepText(
+      { id: "development", label: "开发执行" },
+      { related_tickets: [{ open: false }, { open: true }] },
+    ),
+    "开发执行（1/2）",
+  );
+  assert.equal(flowRunStepText({ id: "g1", label: "G1 确认" }, {}), "G1 确认");
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);
