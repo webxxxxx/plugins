@@ -1,8 +1,18 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T13:47:14Z",
+  "generated_at": "2026-12-27T14:09:25Z",
   "releases": [
+    {
+      "version": "0.3.186",
+      "released": "2026-12-27T14:07:41Z",
+      "notes": "- fix: 补齐 workbench-view selectedQuestionOptions 导入 (#150)"
+    },
+    {
+      "version": "0.3.185",
+      "released": "2026-12-27T14:05:23Z",
+      "notes": "- merge feat: 待发布记录、完成核对 flow 与 skip_review (#149)\n- feat: 待发布记录、完成核对 flow 与 skip_review (#149)"
+    },
     {
       "version": "0.3.184",
       "released": "2026-12-27T13:44:32Z",
@@ -17,16 +27,6 @@
       "version": "0.3.182",
       "released": "2026-12-27T13:31:55Z",
       "notes": "- merge fix: 标准 spk 构建移植 SDK 并补导出 ping effect (#146)\n- fix: 标准 spk 构建移植 SDK 并补导出 ping effect (#146)"
-    },
-    {
-      "version": "0.3.181",
-      "released": "2026-12-27T13:25:43Z",
-      "notes": "- fix: 复杂项目标准 spk 发布忽略无效 fat 标志 (#145)"
-    },
-    {
-      "version": "0.3.180",
-      "released": "2026-12-27T13:08:24Z",
-      "notes": "- merge fix: 详情返回按来源回退并移除评论背景色 (#143)\n- fix: 详情返回按来源回退并移除评论背景色 (#143)"
     }
   ]
 }
