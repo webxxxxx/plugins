@@ -111,6 +111,14 @@ _Avoid_: 自动完成、G3、需求验收（验收是核对动作的一部分）
 项目级 deck effort，用于没有关联需求/规格的手动 ticket 或 bug；进入开发 tab 的聚合列表，但不阻塞任何需求完成。
 _Avoid_: 公共需求、垃圾桶
 
+**票据 worktree（Ticket worktree）**:
+每张开发实施票独占的 git 工作树与分支，承载该票的代码改动；与主工作区分开，完成后的集成由工作台负责；worktree 只承载代码与项目文件，不承载 deck 票据状态。
+_Avoid_: 并行目录、每票 clone
+
+**集成（Integration）**:
+把一张票 worktree 的提交合入主分支、在配置了远端时推送、并清理该 worktree 与本地分支的动作；只推送票据分支不算集成。关票（deck 状态）发生在集成流程中，但关票本身不是集成。
+_Avoid_: 合并分支、关票
+
 **缺陷票（Bug）**:
 deck 的普通 issue（kind=bug），不是 map/spec 容器，也不是 spec-ticket；在开发 tab 与实施票合并展示、筛选用类型区分，可手动新增和实施。新增走 deck 的 issue_create(kind=bug)，deck 面板与开发 tab 读同一份 deck snapshot，是同一张票的两个入口，不存独立副本也不做同步任务。缺陷放在某个需求 effort 时会阻塞该需求 spec 关闭；放在未归属 effort 时不阻塞需求。
 _Avoid_: 故障需求、需求 bug、workbench bug 表

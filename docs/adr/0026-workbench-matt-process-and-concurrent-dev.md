@@ -73,7 +73,7 @@ Accepted（2026-12-26；delivery-workbench-v1 流程改造，后续开发以本 
 
 ## Known limits
 
-- 多个 ticket 会话按需求同时写同一个工作区并各自 `git add/commit`，v1 没有工作区写锁/集成分支/worktree；并发提交可能互相竞争，后续若要强并发需引入串行提交或 worktree/分支模型。
+- ~~多个 ticket 会话按需求同时写同一个工作区并各自 `git add/commit`，v1 没有工作区写锁/集成分支/worktree；并发提交可能互相竞争，后续若要强并发需引入串行提交或 worktree/分支模型。~~ 已由 [ADR-0039](0039-hard-isolated-ticket-worktrees.md) 取代：开发票据改为每票独立 worktree + 工作台带锁集成。
 - 提示词来自随包 `package/prompts/`，不做热更新/在线编辑；改模板要重建/安装 webxui 插件。
 - `to-spec`/`to-tickets` 原始技能面向一般 issue tracker；ADR-0027 之后由 deck tracker 直接承载，工作台通过 deck 能力映射，验收以 deck spec/实施票与门禁为准。
 - agent UI 只保证后台会话在项目会话列表可见并带清晰标题；没有额外“按阶段/按 ticket 分组”的专用 UI 过滤。
