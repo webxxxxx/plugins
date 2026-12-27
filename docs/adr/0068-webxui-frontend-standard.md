@@ -43,3 +43,11 @@
 ## Verification
 
 - 待实现后补充（脚手架无 front、build.sh 不碰 payload/web 无 Node、QuickJS 编译页面+项目组件、页面工具 worktree/CAS、UiStore/sessionStorage、后端 state 原子写与降级、提示词/skill、D:\test 清理与发布验证）。
+
+## Implementation（进行中）
+
+- `standard_project.rs`：移除 front 同步/占位；脚手架生成 `webxui/components/.gitkeep`；`build.sh` 只做 Rust 构建；生成的 `src/main.rs` 带 `state` 能力与原子 JSON 文件持久化，manifest 增加 `state` 写能力。
+- `main.rs`：`export_site` 支持 `workspace`（读 `<workspace>/webxui/current.json`、临时加载 `webxui/components/*.svelte` 为项目级 imported catalog）；标准本地 `publish_app` 在 `template.build` 前用 QuickJS 编译前端到 `package/payload/web`。
+- `edit.rs`：`page_context`/`page_outline`/`page_apply`/`draft_*`/`page_propose` 支持 `workspace` 目标（读写 `<workspace>/webxui/current.json`，草稿/revision 按 workspace 隔离）；`workbench/editor.rs` 的 `wb_bind_workspace`/`wb_editor_*` 支持可选 `workspace`（worktree 根）；项目组件根改为 `webxui/components`。
+- 后续：UiStore 内置组件、项目组件的页面校验/预览、独立测试与共享 skill 同步待本轮继续。
+

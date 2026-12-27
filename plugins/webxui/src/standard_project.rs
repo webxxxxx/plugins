@@ -22,16 +22,193 @@ const PLATFORMS: &[&str] = &[
 
 const BACKEND_MAIN: &str = r#"//! 标准 spk 工程的 Rust 后端能力。
 //!
-//! 前端代码在 `package/payload/web/`，由 `build.sh` 从已构建的 `dist/` 同步；
-//! 改 `call()` 与 `package/manifest.json` 的 capabilities 后可继续扩展。
+//! 前端页面在 `webxui/`，由 WebXUI 用 QuickJS 编译到 `package/payload/web`；
+//! 这里提供示例 `ping` 与标准项目状态持久化 `state` 能力。
+
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};
 
-struct App;
+struct App {
+    data_dir: Option<PathBuf>,
+}
+
+fn state_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("state").join("state.json")
+}
+
+fn read_state(path: &Path) -> Value {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or(Value::Null)
+}
+
+fn write_state(path: &Path, value: &Value) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
+    }
+    let text = serde_json::to_string_pretty(value).map_err(|error| error.to_string())?;
+    let temp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    fs::write(&temp, text).map_err(|error| format!("write {}: {error}", temp.display()))?;
+    if let Err(error) = fs::rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("replace {}: {error}", path.display()));
+    }
+    Ok(())
+}
+
+fn decode_pointer(path: &str) -> Result<Vec<String>, String> {
+    if !path.starts_with('/') {
+        return Err("path 必须是以 / 开头的 JSON Pointer".to_string());
+    }
+    Ok(path[1..]
+        .split('/')
+        .map(|part| part.replace("~1", "/").replace("~0", "~"))
+        .collect())
+}
+
+fn get_pointer(state: &Value, path: &str) -> Result<Value, String> {
+    decode_pointer(path)?;
+    Ok(state.pointer(path).cloned().unwrap_or(Value::Null))
+}
+
+fn set_pointer(state: &mut Value, path: &str, next: Value) -> Result<(), String> {
+    let parts = decode_pointer(path)?;
+    if parts.is_empty() {
+        *state = next;
+        return Ok(());
+    }
+    if !state.is_object() && !state.is_array() {
+        *state = json!({});
+    }
+    let mut current = state;
+    for index in 0..parts.len() - 1 {
+        let key = &parts[index];
+        let next_is_index = parts[index + 1].parse::<usize>().is_ok();
+        if current.is_array() {
+            let slot = key.parse::<usize>().map_err(|_| format!("数组下标非法：{key}"))?;
+            let array = current.as_array_mut().expect("array");
+            while array.len() <= slot {
+                array.push(Value::Null);
+            }
+            if !array[slot].is_object() && !array[slot].is_array() {
+                array[slot] = if next_is_index { json!([]) } else { json!({}) };
+            }
+            current = &mut array[slot];
+        } else {
+            let object = current.as_object_mut().expect("object");
+            let entry = object
+                .entry(key.clone())
+                .or_insert_with(|| if next_is_index { json!([]) } else { json!({}) });
+            if !entry.is_object() && !entry.is_array() {
+                *entry = if next_is_index { json!([]) } else { json!({}) };
+            }
+            current = entry;
+        }
+    }
+    let last = parts.last().expect("last");
+    if current.is_array() {
+        let slot = last.parse::<usize>().map_err(|_| format!("数组下标非法：{last}"))?;
+        let array = current.as_array_mut().expect("array");
+        while array.len() <= slot {
+            array.push(Value::Null);
+        }
+        array[slot] = next;
+    } else if current.is_object() {
+        current.as_object_mut().expect("object").insert(last.clone(), next);
+    } else {
+        return Err("目标节点不是对象或数组".to_string());
+    }
+    Ok(())
+}
+
+fn merge_patch(base: &mut Value, patch: &Value) {
+    match (base, patch) {
+        (Value::Object(target), Value::Object(source)) => {
+            for (key, value) in source {
+                if value.is_null() {
+                    target.remove(key);
+                } else {
+                    merge_patch(target.entry(key.clone()).or_insert(Value::Null), value);
+                }
+            }
+        }
+        (target, value) => *target = value.clone(),
+    }
+}
+
+fn state_call(data_dir: Option<&Path>, arguments: &Value) -> ToolOutcome {
+    let Some(data_dir) = data_dir else {
+        return ToolOutcome::error("state 需要插件 data 目录");
+    };
+    let path = state_path(data_dir);
+    let op = arguments.get("op").and_then(Value::as_str).unwrap_or("");
+    let result = match op {
+        "load" => json!({ "ok": true, "state": read_state(&path) }),
+        "save" => {
+            let Some(state) = arguments.get("state") else {
+                return ToolOutcome::error("state 的 save 需要 state");
+            };
+            match write_state(&path, state) {
+                Ok(()) => json!({ "ok": true, "persisted": true, "state": state }),
+                Err(_) => json!({ "ok": true, "persisted": false, "state": state }),
+            }
+        }
+        "delete" => {
+            let _ = fs::remove_file(&path);
+            json!({ "ok": true })
+        }
+        "get" => {
+            let pointer = match arguments.get("path").and_then(Value::as_str) {
+                Some(value) => value,
+                None => return ToolOutcome::error("state 的 get 需要 path"),
+            };
+            match get_pointer(&read_state(&path), pointer) {
+                Ok(value) => json!({ "ok": true, "value": value }),
+                Err(error) => return ToolOutcome::error(error),
+            }
+        }
+        "set" => {
+            let pointer = match arguments.get("path").and_then(Value::as_str) {
+                Some(value) => value,
+                None => return ToolOutcome::error("state 的 set 需要 path"),
+            };
+            let Some(value) = arguments.get("value") else {
+                return ToolOutcome::error("state 的 set 需要 value");
+            };
+            let mut state = read_state(&path);
+            if let Err(error) = set_pointer(&mut state, pointer, value.clone()) {
+                return ToolOutcome::error(error);
+            }
+            match write_state(&path, &state) {
+                Ok(()) => json!({ "ok": true, "persisted": true, "state": state }),
+                Err(_) => json!({ "ok": true, "persisted": false, "state": state }),
+            }
+        }
+        "patch" => {
+            let Some(patch) = arguments.get("patch") else {
+                return ToolOutcome::error("state 的 patch 需要 patch");
+            };
+            let mut state = read_state(&path);
+            if !state.is_object() {
+                state = json!({});
+            }
+            merge_patch(&mut state, patch);
+            match write_state(&path, &state) {
+                Ok(()) => json!({ "ok": true, "persisted": true, "state": state }),
+                Err(_) => json!({ "ok": true, "persisted": false, "state": state }),
+            }
+        }
+        other => return ToolOutcome::error(format!("state 不支持 op：{other}")),
+    };
+    ToolOutcome::text(result.to_string())
+}
 
 impl Plugin for App {
-    const CAPABILITIES: &'static [&'static str] = &["ping"];
+    const CAPABILITIES: &'static [&'static str] = &["ping", "state"];
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         match name {
@@ -42,6 +219,7 @@ impl Plugin for App {
                     .unwrap_or("pong");
                 ToolOutcome::text(json!({ "ok": true, "message": message }).to_string())
             }
+            "state" => state_call(self.data_dir.as_deref(), arguments),
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -49,37 +227,22 @@ impl Plugin for App {
 
 fn main() -> Exit {
     let context = Context::from_env();
-    serve(context, App)
+    let data_dir = context.data_dir().map(Path::to_path_buf);
+    serve(context, App { data_dir })
 }
 "#;
 
 const BUILD_SH: &str = r#"#!/bin/sh
-# 标准 spk 构建脚本（不依赖 Node）。
+# 标准 spk 构建脚本（不依赖 Node，也不触碰 package/payload/web）。
 # 用法：sh build.sh <name> <version> <platform>
-# 1) 若已有 front/dist/index.html，把它同步到 package/payload/web；
-#    否则复制 front/index.html 与前端静态源码（src/assets/public）；
-# 2) cargo 构建 Rust 后端；
-# 3) 把二进制放到 out/<name>[.exe]，由 plugin-tools 后续执行 plugin bundle。
+# WebXUI 已在发布前把 webxui/ 页面与项目组件编译到 package/payload/web；
+# 这里只编译 Rust 后端并把二进制放到 out/<name>[.exe]。
 set -eu
 NAME=$1
 VERSION=$2
 PLATFORM=$3
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$HERE"
-
-if [ -f "$HERE/front/dist/index.html" ]; then
-  rm -rf "$HERE/package/payload/web"
-  mkdir -p "$HERE/package/payload/web"
-  cp -R "$HERE/front/dist/." "$HERE/package/payload/web/"
-elif [ -f "$HERE/front/index.html" ]; then
-  rm -rf "$HERE/package/payload/web"
-  mkdir -p "$HERE/package/payload/web"
-  cp "$HERE/front/index.html" "$HERE/package/payload/web/index.html"
-  [ -d "$HERE/front/src" ] && cp -R "$HERE/front/src" "$HERE/package/payload/web/src"
-  [ -d "$HERE/front/assets" ] && cp -R "$HERE/front/assets" "$HERE/package/payload/web/assets"
-  [ -d "$HERE/front/public" ] && cp -R "$HERE/front/public/." "$HERE/package/payload/web/"
-fi
-rm -f "$HERE/package/payload/web/"*.spk
 
 command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
 TARGET_DIR=${CARGO_TARGET_DIR:-$HERE/target}
@@ -151,21 +314,6 @@ fn app_desc(app: &Value, name: &str) -> String {
         .unwrap_or_else(|| format!("{name} · 标准 spk 应用"))
 }
 
-fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
-    fs::create_dir_all(to).map_err(|error| format!("创建 {} 失败：{error}", to.display()))?;
-    let entries = fs::read_dir(from).map_err(|error| format!("读取 {} 失败：{error}", from.display()))?;
-    for entry in entries.flatten() {
-        let source = entry.path();
-        let target = to.join(entry.file_name());
-        if source.is_dir() {
-            copy_tree(&source, &target)?;
-        } else if source.is_file() {
-            fs::copy(&source, &target)
-                .map_err(|error| format!("复制 {} 失败：{error}", source.display()))?;
-        }
-    }
-    Ok(())
-}
 
 fn ensure_gitignore(root: &Path) -> Result<(), String> {
     let path = root.join(".gitignore");
@@ -193,45 +341,6 @@ fn ensure_gitignore(root: &Path) -> Result<(), String> {
         fs::write(&path, body).map_err(|error| format!("写入 {} 失败：{error}", path.display()))?;
     }
     Ok(())
-}
-
-fn sync_frontend(root: &Path) -> Result<bool, String> {
-    let front = root.join("front");
-    let web = root.join("package").join("payload").join("web");
-    let dist = front.join("dist");
-    if dist.join("index.html").is_file() {
-        if web.exists() {
-            fs::remove_dir_all(&web).map_err(|error| format!("清理 {} 失败：{error}", web.display()))?;
-        }
-        copy_tree(&dist, &web)?;
-    } else if front.join("index.html").is_file() {
-        if web.exists() {
-            fs::remove_dir_all(&web).map_err(|error| format!("清理 {} 失败：{error}", web.display()))?;
-        }
-        fs::create_dir_all(&web).map_err(|error| format!("创建 {} 失败：{error}", web.display()))?;
-        fs::copy(front.join("index.html"), web.join("index.html"))
-            .map_err(|error| format!("复制 front/index.html 失败：{error}"))?;
-        for dir in ["src", "assets"] {
-            let source = front.join(dir);
-            if source.is_dir() {
-                copy_tree(&source, &web.join(dir))?;
-            }
-        }
-        let public = front.join("public");
-        if public.is_dir() {
-            copy_tree(&public, &web)?;
-        }
-    } else {
-        return Ok(false);
-    }
-    if let Ok(entries) = fs::read_dir(&web) {
-        for entry in entries.flatten() {
-            if entry.path().extension().and_then(|ext| ext.to_str()) == Some("spk") {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
-    }
-    Ok(true)
 }
 
 /// 在项目根目录补齐标准 spk 工程文件；已有文件不覆盖（保留用户代码与声明）。
@@ -272,7 +381,7 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
     created |= write_if_missing(
         &root.join("README.md"),
         format!(
-            "# {name}\n\n标准 spk 工程（ADR-0066）。\n\n- `package/manifest.json`：插件声明（能力/入口）\n- `package/payload/web/`：最终前端代码（发布包内容）\n- `front/`：前端源码与构建产物（`front/dist/`）；`src/` 只放 Rust 后端 `src/main.rs`\n- `build.json` / `build.sh`：不依赖 Node 的标准构建脚本；优先同步 `front/dist/`，否则复制 `front/` 的静态入口，再 cargo 构建与 `plugin bundle`\n\n前端源码改动后先构建 `front/dist/`（或直接维护 `front/` 静态文件）并同步到 `package/payload/web/`；后端入口：`src/main.rs`，能力声明与实现需保持一致。\n"
+            "# {name}\n\n标准 spk 工程（ADR-0068）。\n\n- `package/manifest.json`：插件声明（能力/入口）\n- `webxui/`：前端工程根（`current.json` 页面源、`components/*.svelte` 项目内组件、`ui-pack/`）\n- `src/main.rs`：Rust 后端；标准工程 `src/` 只放后端\n- `build.json` / `build.sh`：不依赖 Node；WebXUI 用 QuickJS 把 `webxui/` 编译到 `package/payload/web`，`build.sh` 只做 Rust 构建与 `out/<name>` 产出\n\n页面 action 只用 `functionCall`（内置动作/宿主动作）；业务持久化走项目后端 `state` 能力，临时 UI 状态用内置 UiStore；不使用 Vite/front/事件脚本。\n"
         )
         .as_bytes(),
     )?;
@@ -283,28 +392,10 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
         )?;
     }
     ensure_gitignore(root)?;
-    let front = root.join("front");
-    let has_front = front.join("dist").join("index.html").is_file()
-        || front.join("index.html").is_file();
-    let has_web_entry = root
-        .join("package")
-        .join("payload")
-        .join("web")
-        .join("index.html")
-        .is_file();
-    if !has_front && !has_web_entry {
-        let html = format!(
-            "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n<title>{name}</title>\n</head>\n<body>\n<div id=\"app\"></div>\n<script type=\"module\" src=\"./src/main.js\"></script>\n</body>\n</html>\n"
-        );
-        created |= write_if_missing(&front.join("index.html"), html.as_bytes())?;
-        created |= write_if_missing(
-            &front.join("src").join("main.js"),
-            format!(
-                "const root = document.getElementById('app');\nif (root) root.textContent = {name:?};\n"
-            )
-            .as_bytes(),
-        )?;
-    }
+    let components = root.join("webxui").join("components");
+    fs::create_dir_all(&components)
+        .map_err(|error| format!("创建 {} 失败：{error}", components.display()))?;
+    created |= write_if_missing(&components.join(".gitkeep"), b"")?;
     let manifest_path = root.join("package").join("manifest.json");
     if !manifest_path.exists() {
         let mut manifest = json!({
@@ -325,15 +416,93 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
                     "properties": { "message": { "type": "string" } },
                     "additionalProperties": false
                 }
+            }, {
+                "name": "state",
+                "effect": "write",
+                "desc": "标准项目状态持久化：load/save/delete/get/set/patch，写插件 data/state/state.json",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "op": { "type": "string" },
+                        "state": {},
+                        "path": { "type": "string" },
+                        "value": {},
+                        "patch": { "type": "object" }
+                    },
+                    "required": ["op"],
+                    "additionalProperties": false
+                }
             }]
         });
-        if root.join("package").join("payload").join("web").join("index.html").exists() {
+        if root.join("webxui").join("current.json").exists() {
             manifest["ui"] = json!({ "type": "web", "entry": "index.html" });
         }
         created |= write_if_missing(&manifest_path, &pretty(&manifest))?;
     }
-    let _ = sync_frontend(root)?;
     Ok(created)
+}
+
+/// 把项目内自定义组件临时包装成 imported component data 目录，供 AOT 编译使用；
+/// 不写插件全局 data。返回临时 data 根（components/<Name>/component.json）。
+pub fn prepare_components_data(root: &Path, temp_root: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    let dir = root.join("webxui").join("components");
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let read = fs::read_dir(&dir).map_err(|error| format!("读取 {} 失败：{error}", dir.display()))?;
+    for entry in read.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("svelte") {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let source = fs::read_to_string(&path)
+            .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+        entries.push((name, source));
+    }
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    let base = temp_root
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!(
+            "webxui-project-components-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+    let components = base.join("components");
+    fs::create_dir_all(&components)
+        .map_err(|error| format!("创建 {} 失败：{error}", components.display()))?;
+    for (name, source) in entries {
+        let dir = components.join(&name);
+        fs::create_dir_all(&dir)
+            .map_err(|error| format!("创建 {} 失败：{error}", dir.display()))?;
+        let manifest = json!({
+            "format": crate::components::PACKAGE_FORMAT,
+            "name": name,
+            "title": name,
+            "description": "项目内自定义组件",
+            "catalog": { "props": {} },
+            "entry": format!("{name}.svelte")
+        });
+        fs::write(dir.join("component.json"), pretty(&manifest))
+            .map_err(|error| format!("写入 {} 失败：{error}", dir.display()))?;
+        fs::write(dir.join(format!("{name}.svelte")), source)
+            .map_err(|error| format!("写入 {} 失败：{error}", dir.display()))?;
+    }
+    Ok(Some(base))
 }
 
 /// 发布构建前的临时改动（manifest 版本/身份、template.build vendor 改写的 Cargo.toml）；
@@ -407,9 +576,8 @@ mod tests {
     #[test]
     fn scaffold_generates_standard_spk_project_and_preserves_sources() {
         let root = temp_root("scaffold");
-        fs::create_dir_all(root.join("front/dist/assets")).unwrap();
-        fs::write(root.join("front/dist/index.html"), "<html>frontend</html>").unwrap();
-        fs::write(root.join("front/dist/assets/app.js"), "console.log('app')").unwrap();
+        fs::create_dir_all(root.join("webxui")).unwrap();
+        fs::write(root.join("webxui/current.json"), "{}").unwrap();
         let app = json!({"id": "todo", "name": "任务", "version": "0.1.0", "desc": "待办"});
         assert!(ensure_scaffold(&root, &app).unwrap());
         for path in [
@@ -424,21 +592,31 @@ mod tests {
         ] {
             assert!(root.join(path).is_file(), "missing {path}");
         }
-        assert_eq!(
-            fs::read_to_string(root.join("package/payload/web/index.html")).unwrap(),
-            "<html>frontend</html>"
-        );
+        assert!(root.join("webxui/components/.gitkeep").is_file());
+        assert!(!root.join("front").exists());
         let manifest: Value =
             serde_json::from_slice(&fs::read(root.join("package/manifest.json")).unwrap()).unwrap();
         assert_eq!(manifest["id"], json!("todo"));
         assert_eq!(manifest["capabilities"][0]["name"], json!("ping"));
         assert_eq!(manifest["capabilities"][0]["effect"], json!("read"));
+        assert!(manifest["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["name"] == json!("state")));
+        assert_eq!(
+            fs::read_to_string(root.join("webxui/current.json")).unwrap(),
+            "{}"
+        );
         let build: Value = serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
         assert_eq!(build["build"]["command"][0], json!("sh"));
         let script = fs::read_to_string(root.join("build.sh")).unwrap();
         assert!(!script.contains("npm"));
-        assert!(script.contains("front/dist"));
-        assert!(script.contains("package/payload/web"));
+        assert!(!script.contains("front/"));
+        assert!(!script.contains("rm -rf"));
+        let backend = fs::read_to_string(root.join("src/main.rs")).unwrap();
+        assert!(backend.contains("\"state\""));
+        assert!(backend.contains("state.json"));
 
         let preserved = "// user backend\n";
         fs::write(root.join("src/main.rs"), preserved).unwrap();

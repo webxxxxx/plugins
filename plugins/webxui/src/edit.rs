@@ -5,6 +5,7 @@
 //! 所有语义 Patch 都交给共享 edit-core（QuickJS）执行，插件不维护第二套校验。
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -23,6 +24,8 @@ const MAX_DRAFT_HISTORY: usize = 20;
 struct Draft {
     id: String,
     project: String,
+    /// 复杂项目 workspace 目标（票据 worktree 根）；None 沿用插件 files 存储。
+    workspace: Option<PathBuf>,
     base_revision: u64,
     document: Value,
     /// 待提交的 AI 组件草稿；apply 时用于扩展校验 catalog，commit 才安装。
@@ -88,6 +91,39 @@ fn page_name(document: &Value, arguments: &Value) -> Result<String, String> {
         [] => Err("项目还没有页面；先调用 page_add".to_string()),
         _ => Err(format!("需要 page；可用页面：{}", names.join("、"))),
     }
+}
+
+fn workspace_arg(arguments: &Value) -> Option<PathBuf> {
+    arguments
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn read_workspace_document(root: &std::path::Path) -> Result<Value, String> {
+    let path = root.join("webxui").join("current.json");
+    let bytes = std::fs::read(&path)
+        .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+    serde_json::from_slice(&bytes).map_err(|error| format!("{} 不是有效 JSON：{error}", path.display()))
+}
+
+fn write_workspace_document(root: &std::path::Path, document: &Value) -> Result<(), String> {
+    let path = root.join("webxui").join("current.json");
+    let bytes = serde_json::to_vec_pretty(document).map_err(|error| error.to_string())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
+    }
+    let temp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    std::fs::write(&temp, &bytes)
+        .map_err(|error| format!("写入 {} 失败：{error}", temp.display()))?;
+    if let Err(error) = std::fs::rename(&temp, &path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("写入 {} 失败：{error}", path.display()));
+    }
+    Ok(())
 }
 
 fn find_page_mut<'a>(document: &'a mut Value, name: &str) -> Option<&'a mut Value> {
@@ -200,8 +236,22 @@ impl EditService {
     /// 打开草稿：从已保存文件的 revision 复制一份工作文档。
     pub fn open(&mut self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
         self.cleanup();
-        let project = require_str(arguments, "id", "draft_open")?.to_string();
-        let document = files::get(paths, &project)?;
+        let workspace = workspace_arg(arguments);
+        let (project, document) = if let Some(root) = &workspace {
+            let document = read_workspace_document(root)?;
+            let project = arguments
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .or_else(|| document.get("id").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_else(|| "workspace".to_string());
+            (project, document)
+        } else {
+            let project = require_str(arguments, "id", "draft_open")?.to_string();
+            let document = files::get(paths, &project)?;
+            (project, document)
+        };
         let actual = revision_of(&document);
         if let Some(expected) = arguments.get("baseRevision").and_then(Value::as_u64) {
             if expected != actual {
@@ -215,6 +265,7 @@ impl EditService {
         let draft = Draft {
             id: id.clone(),
             project: project.clone(),
+            workspace,
             base_revision: actual,
             document,
             components: Vec::new(),
@@ -349,7 +400,10 @@ impl EditService {
             .drafts
             .get(&id)
             .ok_or_else(|| format!("草稿不存在或已过期：{id}"))?;
-        let current = files::get(paths, &draft.project)?;
+        let current = match &draft.workspace {
+            Some(root) => read_workspace_document(root)?,
+            None => files::get(paths, &draft.project)?,
+        };
         let actual = revision_of(&current);
         if actual != draft.base_revision {
             return Err(format!(
@@ -366,6 +420,9 @@ impl EditService {
             .map(str::to_string)
             .collect();
         if !components_to_install.is_empty() {
+            if draft.workspace.is_some() {
+                return Err("workspace 页面修改请把自定义组件源码放到 webxui/components/*.svelte；不支持 components 草稿".to_string());
+            }
             let builtin = engine.list()?.builtin;
             for component in &components_to_install {
                 let source = component
@@ -382,6 +439,25 @@ impl EditService {
         let checkpoint = arguments.get("checkpoint").and_then(Value::as_bool) == Some(true);
         let label = arguments.get("label").and_then(Value::as_str).unwrap_or("");
         let pages_count = pages.len();
+        let project = draft.project.clone();
+        if let Some(root) = &draft.workspace {
+            let revision = draft.base_revision + 1;
+            let workspace = root.to_string_lossy().to_string();
+            let mut document = draft.document.clone();
+            document["revision"] = json!(revision);
+            document["updatedAt"] = json!(now_secs());
+            write_workspace_document(root, &document)?;
+            self.drafts.remove(&id);
+            return Ok(json!({
+                "editId": id,
+                "project": project,
+                "workspace": workspace,
+                "revision": revision,
+                "pages": pages_count,
+                "installedComponents": installed_names,
+                "summary": { "saved": true },
+            }));
+        }
         let saved = files::save_with_tokens(
             paths,
             &draft.project,
@@ -391,7 +467,6 @@ impl EditService {
             checkpoint.then_some(label),
             Some(draft.base_revision),
         )?;
-        let project = draft.project.clone();
         self.drafts.remove(&id);
         Ok(json!({
             "editId": id,
@@ -410,10 +485,13 @@ impl EditService {
         engine: &Engine,
         arguments: &Value,
     ) -> Result<Value, String> {
-        let project = require_str(arguments, "id", "page_apply")?.to_string();
+        let project = arguments.get("id").and_then(Value::as_str).unwrap_or("workspace");
         let mut open_args = json!({ "id": project });
         if let Some(base) = arguments.get("baseRevision") {
             open_args["baseRevision"] = base.clone();
+        }
+        if let Some(workspace) = arguments.get("workspace") {
+            open_args["workspace"] = workspace.clone();
         }
         let opened = self.open(paths, &open_args)?;
         let edit_id = opened
@@ -450,15 +528,23 @@ impl EditService {
     }
 
     pub fn outline(&self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
-        let project = require_str(arguments, "id", "page_outline")?.to_string();
+        let workspace = workspace_arg(arguments);
+        let project = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| "workspace".to_string());
         let document = if let Some(edit_id) = arguments.get("editId").and_then(Value::as_str) {
             self.drafts
                 .get(edit_id)
-                .filter(|draft| draft.project == project)
+                .filter(|draft| draft.project == project || draft.workspace.is_some())
                 .map(|draft| draft.document.clone())
                 .ok_or_else(|| format!("草稿不存在或已过期：{edit_id}"))?
+        } else if let Some(root) = &workspace {
+            read_workspace_document(root)?
         } else {
-            files::get(paths, &project)?
+            files::get(paths, &require_str(arguments, "id", "page_outline")?)?
         };
         let pages = pages_of(&document);
         let outline: Vec<Value> = pages.iter().map(outline_page).collect();
@@ -470,15 +556,23 @@ impl EditService {
     }
 
     pub fn context(&self, paths: &Paths, arguments: &Value) -> Result<Value, String> {
-        let project = require_str(arguments, "id", "page_context")?.to_string();
+        let workspace = workspace_arg(arguments);
+        let project = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| "workspace".to_string());
         let document = if let Some(edit_id) = arguments.get("editId").and_then(Value::as_str) {
             self.drafts
                 .get(edit_id)
-                .filter(|draft| draft.project == project)
+                .filter(|draft| draft.project == project || draft.workspace.is_some())
                 .map(|draft| draft.document.clone())
                 .ok_or_else(|| format!("草稿不存在或已过期：{edit_id}"))?
+        } else if let Some(root) = &workspace {
+            read_workspace_document(root)?
         } else {
-            files::get(paths, &project)?
+            files::get(paths, &require_str(arguments, "id", "page_context")?)?
         };
         let name = page_name(&document, arguments)?;
         let page = find_page(&document, &name)
@@ -517,13 +611,19 @@ impl EditService {
         peer: &Peer,
         arguments: &Value,
     ) -> Result<Value, String> {
-        let project = require_str(arguments, "id", "page_propose")?.to_string();
+        let workspace = workspace_arg(arguments);
+        let project = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| "workspace".to_string());
         let (document, draft_revision, edit_id, draft_components) =
             if let Some(edit_id) = arguments.get("editId").and_then(Value::as_str) {
                 let draft = self
                     .drafts
                     .get(edit_id)
-                    .filter(|draft| draft.project == project)
+                    .filter(|draft| draft.project == project || draft.workspace.is_some())
                     .ok_or_else(|| format!("草稿不存在或已过期：{edit_id}"))?;
                 (
                     draft.document.clone(),
@@ -531,8 +631,10 @@ impl EditService {
                     Some(edit_id.to_string()),
                     draft.components.clone(),
                 )
+            } else if let Some(root) = &workspace {
+                (read_workspace_document(root)?, None, None, Vec::new())
             } else {
-                (files::get(paths, &project)?, None, None, Vec::new())
+                (files::get(paths, &require_str(arguments, "id", "page_propose")?)?, None, None, Vec::new())
             };
         let name = page_name(&document, arguments)?;
         let page = find_page(&document, &name)

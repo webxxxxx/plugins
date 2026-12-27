@@ -49,7 +49,7 @@ fn root_strings(project: &Project) -> Value {
         ("exports", base.join("exports")),
         ("refine", base.join("refine")),
         ("flows", project.workspace.join("package").join("flows")),
-        ("components", project.workspace.join("components")),
+        ("components", base.join("components")),
         ("releases", project.workspace.join("releases")),
         ("artifacts", project.workspace.join(".scratch").join(&project.slug).join("artifacts")),
         ("decisions", project.workspace.join(".scratch").join(&project.slug).join("decisions")),
@@ -70,7 +70,7 @@ fn ensure_roots(project: &Project) -> Result<(), String> {
         base.join("exports"),
         base.join("refine"),
         project.workspace.join("releases"),
-        project.workspace.join("components"),
+        base.join("components"),
     ] {
         fs::create_dir_all(&dir).map_err(|error| format!("创建 {} 失败：{error}", dir.display()))?;
     }
@@ -83,12 +83,34 @@ fn read_current(project: &Project) -> Result<Value, String> {
     serde_json::from_slice(&bytes).map_err(|error| format!("{} 不是有效 JSON：{error}", path.display()))
 }
 
+fn project_target(paths: &Paths, arguments: &Value, where_: &str) -> Result<Project, String> {
+    let project_id = arguments
+        .get("project_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("{where_} 需要 project_id"))?;
+    let mut project = project(paths, project_id)?;
+    require_complex(&project)?;
+    if let Some(workspace) = arguments
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let path = PathBuf::from(workspace);
+        if !path.is_absolute() {
+            return Err(format!("{where_} 的 workspace 必须是绝对路径"));
+        }
+        project.workspace = path;
+    }
+    Ok(project)
+}
+
 pub fn bind(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
+    let project = project_target(paths, &Value::Object(object.clone()), "wb_bind_workspace")?;
     ensure_roots(&project)?;
     let current = read_current(&project).unwrap_or_else(|_| {
         json!({
@@ -130,8 +152,7 @@ pub fn draft_open(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
+    let project = project_target(paths, &Value::Object(object.clone()), "wb_editor")?;
     ensure_roots(&project)?;
     let current_rev = current_revision(&project.workspace);
     if let Some(draft) = read_draft(&project)? {
@@ -166,8 +187,7 @@ pub fn draft_save(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
+    let project = project_target(paths, &Value::Object(object.clone()), "wb_editor")?;
     let content = object
         .get("content")
         .filter(|value| value.is_object())
@@ -200,8 +220,7 @@ pub fn draft_discard(paths: &Paths, arguments: &Value) -> Result<Value, String> 
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
+    let project = project_target(paths, &Value::Object(object.clone()), "wb_editor")?;
     let path = draft_path(&project);
     let existed = path.exists();
     if existed {
@@ -402,8 +421,7 @@ pub fn refine_check(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
+    let project = project_target(paths, &Value::Object(object.clone()), "wb_editor")?;
     let content = object
         .get("content")
         .ok_or_else(|| "需要 content".to_string())?;
@@ -426,8 +444,7 @@ pub fn submit_prototype(
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
+    let project = project_target(paths, &Value::Object(object.clone()), "wb_editor")?;
     if project.headless {
         return Err("无页面应用（headless）跳过原型阶段，不需要提交原型".to_string());
     }
@@ -500,8 +517,7 @@ pub fn submit(paths: &Paths, host: &dyn FlowHost, arguments: &Value) -> Result<V
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
+    let project = project_target(paths, &Value::Object(object.clone()), "wb_editor")?;
     let draft = read_draft(&project)?;
     let base = object
         .get("base_revision")
