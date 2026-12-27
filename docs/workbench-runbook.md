@@ -619,3 +619,15 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：项目根生成 package/、src/main.rs、build.sh/build.json/Cargo.toml/.plugin.json 等标准 spk 脚手架；build.sh 只同步已有 dist 到 package/payload/web + cargo 构建（不调用 Node）；本地标准包发布直接用工作区根 template.build→plugin bundle→store.publish，不再走 AOT 临时导出。
 - 验证：webxui 全量 cargo test 253 passed；D:\test 经 template.build 产出 spk 含项目 Vite 前端 assets 与 Rust 后端；已迁移标准结构并提交。
 
+## 68. Agent 后台任务面板标题去重（ADR-0067）
+
+- 问题：popover 头部“后台任务”与 jobs 子列表标题“后台任务”重复。
+- 修复：jobs 子列表标题改“执行作业”，保留分组；更新 ui-dom 回归断言。
+- 验证：待实现后补充。
+
+## 69. 标准 spk 工程前端源码迁到 front/（ADR-0066 修订，票 #165）
+
+- 根 `src/` 只放 Rust 后端；前端源码、tests、node_modules、dist 迁到 `front/`。
+- `build.sh` 优先同步 `front/dist/`；纯静态前端复制 `front/index.html` 等；清理 payload/web 根目录残留 `.spk`。
+- 验证：待实现后补充。
+

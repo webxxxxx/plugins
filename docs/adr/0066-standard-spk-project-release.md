@@ -49,3 +49,8 @@ QuickJS 集成的是 WebXUI 自己的 Svelte/AOT 编译器和运行时；它不�
 - `template.build(dir=D:\test, platform=x86_64-pc-windows-msvc, verify=true)` 成功：产物 `todo-0.1.0-x86_64-pc-windows-msvc.spk` 含 `manifest.json`、`payload/bin/todo.exe`、`payload/web/index.html` 与 `payload/web/assets/index-6_IihLt2.js`/CSS，确认打包的是项目 Vite 前端而不是 AOT 页面；Cargo.toml 由 template vendor 改写后人工恢复为仓外布局。
 - D:\test 已补标准结构并提交（含当前相对路径构建的 Vite `dist/` 前端代码）；待发布 webxui 新版本后用本地发布接口复验。
 
+## 修订（2026-12-28，票 #165）：src 只放后端，前端源码放 front/
+
+- 事实：首版把现有 Vite 前端源码留在根 `src/`，与后端 `src/main.rs` 混放；用户要求 `src/` 只放后端代码，前端源码统一放 `front/`。
+- 决策：前端源码目录为 `front/`（Vite/TS、tests、node_modules、dist 均在此）；根 `src/` 只保留 `main.rs` 后端。`build.sh` 优先同步 `front/dist/` 到 `package/payload/web/`；无构建产物的纯静态前端可从 `front/` 复制 `index.html`、`src/`、`assets/`、`public/`。生成器、README、dev-ticket prompt 同步更新；D:\test 迁移 Vite 工程到 `front/`；构建后清掉 `package/payload/web` 根目录残留 `.spk`。
+
