@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T16:21:01Z",
+  "generated_at": "2026-12-27T17:58:04Z",
   "releases": [
+    {
+      "version": "0.3.202",
+      "released": "2026-12-27T17:56:53Z",
+      "notes": "- feat(webxui): 标准前端 webxui 根、state 后端、workspace 编译与工具目标\n- docs: 落账 WebXUI 标准前端与提示词/skill 调整"
+    },
     {
       "version": "0.3.201",
       "released": "2026-12-27T16:20:03Z",
@@ -22,11 +27,6 @@
       "version": "0.3.198",
       "released": "2026-12-27T15:48:07Z",
       "notes": "- merge feat: 待办跳过与历史已跳过 (#162)\n- feat(webxui): 待办支持跳过并在历史显示已跳过 (#162)"
-    },
-    {
-      "version": "0.3.197",
-      "released": "2026-12-27T15:39:18Z",
-      "notes": "- merge fix: 收尾后的提问不进入待办 (#161)\n- docs: 收窄 agent 提问进入待办的边界\n- fix(webxui): 收尾后的提问不进入待办并清理遗留决策 (#161)"
     }
   ]
 }
