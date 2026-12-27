@@ -9,6 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use svcd_plugin::log_warn;
 
 use super::agent;
 use super::artifacts;
@@ -304,7 +305,6 @@ pub fn ticket_fail(workbench: &Workbench, arguments: &Value) -> Result<Value, St
         &project.workspace,
         &format!("chore: fail ticket {ticket_id}"),
     )?;
-    workbench.notify_wake();
     let execution_id = object
         .get("execution_id")
         .and_then(Value::as_str)
@@ -341,10 +341,15 @@ pub fn ticket_fail(workbench: &Workbench, arguments: &Value) -> Result<Value, St
             "source": "agent.failure",
             "ticket_id": ticket_id,
             "session_id": session_id,
+            "requirement_id": object.get("requirement_id").cloned().unwrap_or(Value::Null),
+            "effort": effort,
             "stage": "development",
             "question_reason": reason
         }),
     )?;
+    // Decision 已落盘后再唤醒 dev_run，避免它看到 stalled 却还查不到 pending Decision
+    // 而提前把 flow 判失败。
+    workbench.notify_wake();
     Ok(json!({
         "project_id": project.id,
         "ticket": ticket_id,
@@ -783,6 +788,21 @@ fn dev_run_task_key(run_id: &str) -> Option<String> {
     }
 }
 
+fn awaiting_failure_decision(
+    workbench: &Workbench,
+    project_id: &str,
+    effort: &str,
+    requirement_id: Option<&str>,
+) -> Result<bool, String> {
+    Ok(super::pending_failure_decisions(workbench, project_id)?
+        .iter()
+        .any(|row| {
+            row.effort.as_deref() == Some(effort)
+                && requirement_id
+                    .is_none_or(|req| row.requirement_id.as_deref() == Some(req))
+        }))
+}
+
 fn dispatch_ticket(
     workbench: &Workbench,
     project_id: &str,
@@ -1110,10 +1130,36 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
                 ) {
                     Ok(value) => {
                         last = value.clone();
-                        if value["done"] == json!(true) || value["stalled"] == json!(true) {
+                        if value["done"] == json!(true) {
                             result = Ok(value);
                             finished = true;
                             break;
+                        }
+                        if value["stalled"] == json!(true) {
+                            match awaiting_failure_decision(
+                                &wb,
+                                &project_for_task,
+                                &effort_for_task,
+                                requirement_for_task.as_deref(),
+                            ) {
+                                Ok(true) => {
+                                    // 失败票据待处理期间保持 dev_run 存活，flow 停在
+                                    // dev_wait，等 Decision 解决后继续同一条 run。
+                                    last["awaiting_decision"] = json!(true);
+                                }
+                                Ok(false) => {
+                                    result = Ok(value);
+                                    finished = true;
+                                    break;
+                                }
+                                Err(error) => {
+                                    // 读失败票据 Decision 瞬时失败时不能直接判 flow 失败；
+                                    // 记 warning 后按等待处理，下一轮/兜底继续检查。
+                                    log_warn!("检查失败票据 Decision 失败，继续等待：{error}");
+                                    last["awaiting_decision"] = json!(true);
+                                    last["decision_check_error"] = json!(error);
+                                }
+                            }
                         }
                     }
                     Err(error) => {

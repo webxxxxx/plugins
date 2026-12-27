@@ -387,3 +387,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
   - 带 pending approval 的 run 取消：取消后 `pending_approvals_count` 1→0、租约清空、execution cancelled；临时需求已删除。
 - 宿主订阅踩坑：`known_plugin_namespaces` 必须把 `service.flow_run_changed` 也当宿主主题豁免，否则桥以未知命名空间拒绝订阅；已在 host 修复并补 bridge 测试（现场日志表现为订阅一直 `core calls are unavailable: no host token or bridge`）。
 - 未覆盖：`paused(manual)`/`paused(journal_limit)`/`paused(interrupted)` 人工恢复 UI；旧版无 `run_id` dev_run 任务；旧归档会话遗留租约不自动回扫；flow 停止事件查询 host 失败时由 watcher/dev_run 下一轮兜底。
+
+## 34. 停止原因透传与开发失败恢复入口统一（ADR-0032，票 #130）
+
+- 实施（2026-12-27，webxui 0.3.169，host/agent 不变）：agent 中断原因统一为 `agent 回合中断`，同时写入 execution `stop_reason`、flow run 取消 reason、开发票据失败 Decision 的 `question_reason`；需求 `flow_error` 读取 `run.error.detail`（agent 中断直接显示原因，其它取消原因显示 `流程已取消：detail`，无 detail 仍为 `流程已取消`），`failed` 且来源 agent 时加 `agent 回合中断：` 前缀，并新增 `stop_source`（从关联 execution 或原因推断，缺省 `flow`）。
+- 需求派生新增 `pending_failure_decision`（pending `agent.failure` Decision 经 session→execution 映射 requirement/effort/ticket/reason）；`wb_requirements_implement` 遇到 pending failure Decision 直接拒绝启动、不清理会话；前端列表/详情显示“有失败票据待处理，请先在待办中处理恢复方式”并禁用重试按钮（`workbench-model.mjs` 纯函数 + `workbench-ui-test.mjs` 覆盖）。
+- 开发失败恢复统一到 Decision：`ticket_fail` 在 Decision 落盘后才 `notify_wake`；`wb_dev_run` 在 stalled 且范围内有 pending `agent.failure` Decision 时保持任务 running，不发送 `development.done` 失败信号，flow 停在 `dev_wait`；`resolve_decision` 在票据重排队/flow 对齐后才唤醒；`handle_failure_decision` 重排队后 notify，活跃 run 存在时只重排队不另起 run。
+- 验证：webxui `cargo test` 220 项通过；`node scripts/workbench-ui-test.mjs` 16 项通过。真实宿主（host 0.2.17 / agent 0.41.139 / webxui 0.3.169）对临时需求强杀 agent 后，需求 `flow_error` 显示 `agent 回合中断` 且 `stop_source=agent`，execution 为 interrupted、stop_reason 为 `agent 回合中断`；临时需求已删除。审查补丁：Decision links 持久化 requirement_id/effort 作为 session 映射兜底；`awaiting_failure_decision` 读取失败按等待处理；`resolve_decision`/`wb_decisions_cancel` 保证唤醒；取消文案严格按 detail 规则；前端详情提示同步 title。
+- 未覆盖：开发票据中断后等待 Decision 的完整真实宿主链路仅由单元测试覆盖；Decision 取消/解决为 cancel 后 blocked 票据仍缺 UI 手工恢复入口（不自动重排队）。

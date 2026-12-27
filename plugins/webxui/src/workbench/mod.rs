@@ -110,7 +110,7 @@ pub fn call(
         "wb_decisions_suggest" => decisions::suggest(paths, arguments),
         "wb_decisions_resolve" => resolve_decision(workbench, host, paths, arguments),
         "wb_decisions_reopen" => decisions::reopen(paths, arguments),
-        "wb_decisions_cancel" => decisions::cancel(paths, arguments),
+        "wb_decisions_cancel" => cancel_decision(workbench, paths, arguments),
         "wb_tickets_list" => tickets_list(workbench, arguments),
         "wb_work_item_create" => dev::work_item_create(workbench, arguments),
         "wb_work_item_implement" => dev::work_item_implement(workbench, arguments),
@@ -195,6 +195,16 @@ fn maybe_confirm_prototype(paths: &crate::components::Paths, decision: &Value) {
 
 /// 解决 Decision；若它来自 flow.on_pause（links 带 run_id/wait_id），把答案对齐提交给
 /// flow 人工节点。对齐失败不回滚 Decision，只在结果里带 flow_submit 错误。
+fn cancel_decision(
+    workbench: &Workbench,
+    paths: &crate::components::Paths,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let result = decisions::cancel(paths, arguments)?;
+    workbench.notify_wake();
+    Ok(result)
+}
+
 fn resolve_decision(
     workbench: &Workbench,
     host: &dyn FlowHost,
@@ -206,15 +216,96 @@ fn resolve_decision(
     if decision.get("status").and_then(Value::as_str) != Some("resolved") {
         return Ok(resolved);
     }
+    let outcome = (|| -> Result<Value, String> {
+        maybe_confirm_prototype(paths, &decision);
+        if let Some(flow_submit) = sync_flow_decision(host, &decision) {
+            resolved["flow_submit"] = flow_submit;
+        }
+        if let Some(action) = handle_failure_decision(workbench, host, paths, &decision)? {
+            resolved["failure_action"] = action;
+        }
+        Ok(resolved)
+    })();
+    // 先完成票据重排队/flow 对齐再唤醒等待方，避免 dev_run 醒来时只看到
+    // “Decision 已解决但票据尚未重新排队”的中间态；即使重排队/启动失败，
+    // Decision 已 resolved，仍必须唤醒等待方回源。
     workbench.notify_wake();
-    maybe_confirm_prototype(paths, &decision);
-    if let Some(flow_submit) = sync_flow_decision(host, &decision) {
-        resolved["flow_submit"] = flow_submit;
+    outcome
+}
+
+/// 失败票据的待处理 Decision 及其执行范围；由 pending 的 `agent.failure`
+/// Decision 经 session 找到 execution 映射，供需求视图、启动拦截与 dev_run 等待共用。
+pub(super) struct PendingFailureDecision {
+    pub requirement_id: Option<String>,
+    pub effort: Option<String>,
+    pub id: String,
+    pub ticket_id: Option<String>,
+    pub reason: Option<String>,
+    pub decision: Value,
+}
+
+pub(super) fn pending_failure_decisions(
+    workbench: &Workbench,
+    project_id: &str,
+) -> Result<Vec<PendingFailureDecision>, String> {
+    let paths = workbench.paths();
+    let listed = decisions::list(paths, &json!({ "project_id": project_id }))?;
+    let mut pending = Vec::new();
+    for decision in listed["decisions"].as_array().into_iter().flatten() {
+        if decision.get("status").and_then(Value::as_str) != Some("pending")
+            || decision.get("source").and_then(Value::as_str) != Some("agent.failure")
+        {
+            continue;
+        }
+        let links = decision.get("links").cloned().unwrap_or(json!({}));
+        let Some(session_id) = links.get("session_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let record = if let Some(session_id) = links.get("session_id").and_then(Value::as_str) {
+            agent::find_by_session(paths, session_id).ok().flatten()
+        } else {
+            None
+        };
+        if record
+            .as_ref()
+            .and_then(|row| row.get("project_id").and_then(Value::as_str))
+            .is_some_and(|value| value != project_id)
+        {
+            continue;
+        }
+        let requirement_id = record
+            .as_ref()
+            .and_then(|row| row.get("requirement_id").and_then(Value::as_str))
+            .or_else(|| links.get("requirement_id").and_then(Value::as_str))
+            .map(str::to_string);
+        let effort = record
+            .as_ref()
+            .and_then(|row| row.get("effort").and_then(Value::as_str))
+            .or_else(|| links.get("effort").and_then(Value::as_str))
+            .map(str::to_string);
+        if requirement_id.is_none() && effort.is_none() {
+            continue;
+        }
+        pending.push(PendingFailureDecision {
+            requirement_id,
+            effort,
+            id: decision
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            ticket_id: links
+                .get("ticket_id")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            reason: decision
+                .get("question_reason")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            decision: decision.clone(),
+        });
     }
-    if let Some(action) = handle_failure_decision(workbench, host, paths, &decision)? {
-        resolved["failure_action"] = action;
-    }
-    Ok(resolved)
+    Ok(pending)
 }
 
 fn active_run_for(host: &dyn FlowHost, project_id: &str, requirement_id: &str) -> Option<String> {
@@ -333,6 +424,7 @@ fn handle_failure_decision(
         }
     }
     if let Some(active_run) = active_run_for(host, project_id, &requirement_id) {
+        workbench.notify_wake();
         return Ok(Some(json!({
             "action": action,
             "started": false,
