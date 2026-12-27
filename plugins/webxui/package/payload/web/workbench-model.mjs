@@ -345,6 +345,26 @@ export function requirementRetryDisabled(requirement, active) {
   );
 }
 
+/** 需求详情“继续/重新启动流程”按钮状态：失败/停止后给出明显入口，复用 implement 从合适阶段续跑。 */
+export function requirementRetryControl(requirement) {
+  const active = requirement?.flow_active === true;
+  const visible = requirement?.status !== "completed" && !active;
+  const disabled = requirementRetryDisabled(requirement, active);
+  const label =
+    requirement?.status === "stopped_failed" ? "重新启动流程" : "继续/重新启动流程";
+  let title = label;
+  if (requirement?.blocked === true) {
+    title = "被前置需求阻塞，暂无实施";
+  } else if (requirement?.pending_failure_decision) {
+    title = requirementPendingFailureNote(requirement);
+  } else if (requirement?.status === "stopped_failed") {
+    title = "流程失败，重新启动（已有规格/票据时从开发阶段续跑）";
+  } else if (!disabled) {
+    title = "继续/重新启动流程（已有规格/票据时从开发阶段续跑）";
+  }
+  return { visible, disabled, label, title };
+}
+
 const FLOW_RUN_STATUS_LABELS = {
   queued: "排队中",
   running: "运行中",

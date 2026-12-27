@@ -469,3 +469,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 实施（2026-12-27，agent 0.41.144）：agent-core 新增模型可见 `batch` spec（tools/batch.rs、builtin_tools 注册）；session 层拦截展开 1..=10 个子调用，合成 ToolCall 逐个走 resolve/authorize/run（只读且并发安全子调用并行，写/非并发安全与审批串行，写/非并发调用前 flush 保持顺序）；禁止嵌套 batch；子调用未知/参数错/只读拒绝/审批拒绝作为子项错误不终止回合（取消仍中止）；Skill loaded_skills 去重、tool_references union；结果 JSON {calls}，单项约 16KiB/总 64KiB 截断 + truncated 标记；不增加 max_model_steps 计数。
 - 验证：核心集成测试 `cargo test --test batch_tools` 5 passed（只读并行、写逐项审批、审批拒绝不影响其他、未知/嵌套/只读拒绝、截断）；agent 全量 `cargo test` 185 passed；部署 agent 0.41.144 后确认安装目录二进制含 batch 工具说明文本；真实模型调用行为后续观察。
 - 限制：batch spec 为占位、执行由 session 特殊路径展开；审批拒绝按子项失败继续；不嵌套；不改权限/审批语义；max_model_steps 仍按模型请求计数。
+
+## 45. dev_run 残留 pending 阻塞与需求详情继续入口（ADR-0044，票 #142）
+
+- 现象（2026-12-27 现场）：5 票全 done，但需求显示“wait 节点 dev_wait 在 signal development.done 超时前没有等到事件”，且详情页无继续入口。
+- 根因：`execution_active` 把 `session_pending=true` 的 completed execution 仍算 active；票据 2/4 旧会话结束后遗留 pending_interactions（next-ticket/next-step 问题），active_count 永不归零，dev_run 空转直到 dev_wait 7200s 超时；requirement 详情页只有列表行播放图标、无详情按钮。
+- 修复（WebXUI 0.3.179）：
+  - `dev.rs::execution_active` 先排除 completed/failed/cancelled/interrupted；`sync_execution` 在票据 done 且 `!running` 时即使 pending 非空也标 completed 并清 `session_pending`；`done = all_done && active_count==0` 保留。
+  - `workbench-model.mjs` 新增 `requirementRetryControl(requirement)`；`workbench.html` 需求详情加 `#wb-requirement-detail-retry`；`workbench-requirements.mjs` 渲染并触发 `onImplement`；`workbench.js` 复用 `implementRequirement`（`wb_requirements_implement`，有 spec/票据时从 development 续跑）。
+- 验证：UI 纯函数测试 **21 passed**；新增 workbench 测试 `dev_tick_done_ignores_stale_pending_on_completed_tickets` 通过；webxui 全量 `cargo test` **238 passed**；部署 0.3.179 后对失败需求 `req-0003` 调用 `wb_requirements_implement`，新 run 从 development 续跑，dev-run 返回 done=true/all_done=true/active=0 并发出 development.done，流程通过 dev_check/gate3，现 paused 在 gate4（wait_input），需求 flow_error 清空。
+- 限制：不清除无关活跃会话的 pending；完成票据的残留 pending 仅被忽略并清 session_pending；详情继续按钮复用现有 implement stop/stage 选择，不提供任意阶段恢复。

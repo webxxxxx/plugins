@@ -37,8 +37,14 @@
 
 ## Implementation
 
-待实施后回写。
+- 实施分支 `fix/142`（#142）；WebXUI 0.3.179（仅 WebXUI）。
+- `dev.rs`：`execution_active` 先排除终态；`sync_execution` 在票据 done 且 `!running` 时标 completed、清 error/session_pending。
+- `workbench-model.mjs` 新增 `requirementRetryControl`；`workbench.html` 需求详情加 `#wb-requirement-detail-retry` 按钮；`workbench-requirements.mjs` 渲染并触发 `onImplement`；`workbench.js::requirementDetailHandlers` 增加 onImplement 调用现有 `implementRequirement`。
+- 测试：`workbench-ui-test.mjs` 新增 requirementRetryControl 断言（**21 passed**）；workbench 新增 `dev_tick_done_ignores_stale_pending_on_completed_tickets`（模拟票据已关 + 旧会话残留 pending，`dev_tick_once` 返回 `done=true`、`active=0`、execution completed 且 session_pending=false）。
+- 全量：webxui `cargo test` **238 passed**（原 237 + 新回归 1）。
 
 ## Verification
 
-待实施后回写。
+- UI 纯函数测试：**21 passed**；新增 workbench 回归测试通过；webxui 全量 `cargo test`：**238 passed**。
+- 真实宿主验证（2026-12-27，webxui 0.3.179）：部署后对失败需求 `req-0003` 调用 `wb_requirements_implement`：新 run `run-1798376084848-0` 从 development 续跑（前序 requirement/g1/prototype/g2/spec 标 done）；dev-run 任务 `bg-1798376085054-1` 返回 `done=true, all_done=true, active=0` 并发出 `development.done`；流程通过 dev_check/gate3，最终 paused 在 `gate4`（wait_input），需求 `flow_error=null`、`status=development`、`flow_active=true`。旧失败 run 错误保留在历史；页面刷新后详情应显示“继续/重新启动流程”按钮（非 active/失败时），当前新 run 已在 G4 等待人工确认。
+- 限制：残留 pending 只对已 done 票据忽略并清 session_pending；继续按钮复用现有 implement 的 start_stage 选择（不提供任意阶段恢复）；失败 run 历史保留。

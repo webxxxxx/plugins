@@ -845,6 +845,12 @@ fn ticket_lookup(tickets: &[Value]) -> BTreeMap<String, Value> {
 }
 
 fn execution_active(record: &Value) -> bool {
+    if matches!(
+        record.get("status").and_then(Value::as_str),
+        Some("completed" | "failed" | "cancelled" | "interrupted")
+    ) {
+        return false;
+    }
     record.get("session_running").and_then(Value::as_bool) == Some(true)
         || record.get("session_pending").and_then(Value::as_bool) == Some(true)
         || (record.get("dispatched").and_then(Value::as_bool) == Some(true)
@@ -957,12 +963,15 @@ fn sync_execution(
     record["session_running"] = json!(running);
     record["session_pending"] = json!(pending);
     if ticket_status == "done" {
-        if !running && !pending {
+        // 票据已关：旧会话结束后遗留的“下一步”提问不应再阻塞 dev_run；
+        // 只有会话还在真正运行（finish 返回前收尾）时才等待，结束后直接 completed。
+        if !running {
             if record["status"].as_str() != Some("completed") {
                 record["status"] = json!("completed");
                 record["completed_at_ms"] = json!(now);
             }
             record["error"] = Value::Null;
+            record["session_pending"] = json!(false);
         }
     } else if running || pending {
         if !matches!(
