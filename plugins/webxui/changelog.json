@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T15:20:53Z",
+  "generated_at": "2026-12-27T15:22:21Z",
   "releases": [
+    {
+      "version": "0.3.194",
+      "released": "2026-12-27T15:19:54Z",
+      "notes": "- fix(agent,webxui): 开发 worktree 工具、问题待办与诊断回写 (#159)\n- docs: 记录开发 worktree 工具与诊断回写 ADR"
+    },
     {
       "version": "0.3.193",
       "released": "2026-12-27T14:47:09Z",
@@ -22,11 +27,6 @@
       "version": "0.3.190",
       "released": "2026-12-27T14:18:51Z",
       "notes": "- merge ui: 勾选项 tooltip 去重与分组间距打磨 (#154)\n- ui: 勾选项 tooltip 去重与分组间距打磨 (#154)"
-    },
-    {
-      "version": "0.3.189",
-      "released": "2026-12-27T14:16:33Z",
-      "notes": "- ui: 项目弹窗 placeholder 与按钮居中 (#153)"
     }
   ]
 }

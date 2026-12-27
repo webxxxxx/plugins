@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T15:20:53Z",
+  "generated_at": "2026-12-27T15:22:21Z",
   "releases": [
+    {
+      "version": "0.41.149",
+      "released": "2026-12-27T15:20:56Z",
+      "notes": "- fix(agent,webxui): 开发 worktree 工具、问题待办与诊断回写 (#159)"
+    },
     {
       "version": "0.41.148",
       "released": "2026-12-27T15:15:06Z",
@@ -22,11 +27,6 @@
       "version": "0.41.145",
       "released": "2026-12-27T13:17:27Z",
       "notes": "- merge fix: 子会话运行状态显示与图标 (#144)\n- fix: 子会话运行状态显示与图标 (#144)"
-    },
-    {
-      "version": "0.41.144",
-      "released": "2026-12-27T12:55:33Z",
-      "notes": "- merge feat: 实现本地 batch 元工具 (#141)\n- feat: 实现本地 batch 元工具 (#141)"
     }
   ]
 }
