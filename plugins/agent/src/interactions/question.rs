@@ -62,6 +62,22 @@ fn valid_slug(value: &str) -> bool {
         })
 }
 
+fn valid_option_id(value: &str) -> bool {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    value.len() <= MAX_ID_CHARS
+        && first.is_ascii_alphanumeric()
+        && chars.all(|character| {
+            character.is_ascii_alphanumeric()
+                || character == '_'
+                || character == '-'
+                || character == '.'
+                || character == '+'
+        })
+}
+
 fn clean_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty()
         && value.chars().count() <= max
@@ -93,7 +109,7 @@ fn parse_question(code: &str) -> Result<QuestionDefinition, String> {
     let mut options = Vec::with_capacity(raw.options.len());
     let mut seen = std::collections::BTreeSet::new();
     for option in raw.options {
-        if !valid_slug(&option.id) {
+        if !valid_option_id(&option.id) {
             return Err(format!("question 选项 id 不合法：{}", option.id));
         }
         if !clean_text(&option.label, MAX_OPTION_LABEL_CHARS) {
@@ -371,6 +387,29 @@ mod tests {
         assert!(!serialized.contains("A"));
         assert!(!serialized.contains("标题"));
     }
+    #[test]
+    fn option_ids_with_dots_and_plus_are_accepted() {
+        let content = r#"```question
+{"id":"version","title":"本次发布用哪个版本号？","options":[{"id":"0.2.0","label":"0.2.0"},{"id":"0.1.4","label":"0.1.4"},{"id":"0.1.3","label":"0.1.3"}]}
+```
+```question
+{"id":"page-change-log","title":"页面变更记录","options":[{"id":"changelog+comment","label":"changelog+comment"},{"id":"spec-only","label":"spec-only"}]}
+```"#;
+        let definitions = parse_questions(content).expect("parse dotted/plus option ids");
+        assert_eq!(definitions.len(), 2);
+        assert_eq!(definitions[0].id, "version");
+        assert_eq!(
+            definitions[0]
+                .options
+                .iter()
+                .map(|option| option.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["0.2.0", "0.1.4", "0.1.3"]
+        );
+        assert_eq!(definitions[1].id, "page-change-log");
+        assert_eq!(definitions[1].options[0].id, "changelog+comment");
+    }
+
     #[test]
     fn multiline_description_is_accepted() {
         let content = "```question\n{\"id\":\"q1\",\"title\":\"多行\",\"description\":\"第一行\\n第二行\",\"options\":[{\"id\":\"a\",\"label\":\"A\"}]}\n```";
