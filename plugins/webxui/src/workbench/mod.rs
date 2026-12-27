@@ -27,8 +27,9 @@ mod tracker;
 mod wake;
 
 pub use agent::recover_watches;
+pub use dev::recover_dev_runs;
 pub use host_events::spawn as spawn_host_event_listener;
-pub use flows::{FlowHost, sync_directory, sync_directory_with_limit};
+pub use flows::{FlowHost, sync_directory_with_limit};
 pub use attachments::view_file as attachment_file;
 pub use release::attach_completed_tickets;
 pub(crate) use tasks::task_to_json;
@@ -425,14 +426,19 @@ fn handle_failure_decision(
         }
     }
     if let Some(active_run) = active_run_for(host, project_id, &requirement_id)? {
+        let dev_run = dev::ensure_dev_run_for_run(workbench, host, &active_run)?;
         workbench.notify_wake();
-        return Ok(Some(json!({
+        let mut action = json!({
             "action": action,
             "started": false,
             "requeued": requeued,
             "reason": "active_run",
             "run_id": active_run,
-        })));
+        });
+        if let Some(started) = dev_run {
+            action["dev_run"] = started;
+        }
+        return Ok(Some(action));
     }
     let g2_confirmed = project.headless || crate::workbench::prototype::has_confirmation(&project);
     let start_stage = if !g2_confirmed {

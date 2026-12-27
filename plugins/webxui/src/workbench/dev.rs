@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Mutex as StdMutex;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -14,6 +15,7 @@ use svcd_plugin::log_warn;
 use super::agent;
 use super::artifacts;
 use super::decisions;
+use super::FlowHost;
 use super::store::{commit, current_revision, now_ms, project, require_complex, require_string, Project};
 use super::tasks::Workbench;
 use super::tracker;
@@ -820,6 +822,101 @@ fn sync_execution(
 
 pub(super) fn dev_run_task_prefix(run_id: &str) -> String {
     format!("dev-run:{run_id}:")
+}
+
+static ENSURE_DEV_RUN_LOCK: StdMutex<()> = StdMutex::new(());
+
+fn dev_run_task_running(workbench: &Workbench, run_id: &str) -> bool {
+    let prefix = dev_run_task_prefix(run_id);
+    workbench
+        .tasks_list()
+        .ok()
+        .and_then(|listed| listed["tasks"].as_array().cloned())
+        .is_some_and(|rows| {
+            rows.iter().any(|task| {
+                task["kind"] == json!("workbench.dev-run")
+                    && task["state"] == json!("running")
+                    && task["idempotency_key"]
+                        .as_str()
+                        .is_some_and(|key| key.starts_with(&prefix))
+            })
+        })
+}
+
+/// 插件重启会中断 dev-run 后台任务，但 flow 仍暂停在 `dev_wait` 等
+/// `development.done`；对这类活跃 run 重新拉起任务（等待 Decision 或继续派票）。
+pub(super) fn ensure_dev_run_for_run(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    run_id: &str,
+) -> Result<Option<Value>, String> {
+    let _guard = ENSURE_DEV_RUN_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if dev_run_task_running(workbench, run_id) {
+        return Ok(None);
+    }
+    let view = host.get_run(json!({ "id": run_id }))?;
+    if super::stop::stop_status_for_run(&view).is_some() {
+        return Ok(None);
+    }
+    if view.get("status").and_then(Value::as_str) != Some("paused")
+        || view.get("pause_node").and_then(Value::as_str) != Some("dev_wait")
+    {
+        return Ok(None);
+    }
+    let input = view.get("input").cloned().unwrap_or(json!({}));
+    let Some(project_id) = input.get("project_id").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let mut arguments = json!({
+        "project_id": project_id,
+        "run_id": run_id,
+        "interval_ms": 15000,
+        "max_rounds": 28800,
+    });
+    if let Some(requirement_id) = input.get("requirement_id").and_then(Value::as_str) {
+        arguments["requirement_id"] = json!(requirement_id);
+    }
+    if let Some(effort) = input.get("effort").and_then(Value::as_str) {
+        arguments["effort"] = json!(effort);
+    }
+    let started = run(workbench, &arguments)?;
+    Ok(Some(json!({
+        "run_id": run_id,
+        "task_id": started["task_id"],
+        "state": started["state"],
+    })))
+}
+
+/// 启动与 Decision 解决共用的 dev-run 恢复扫描：只处理暂停在 dev_wait 的 pipeline run。
+pub fn recover_dev_runs(workbench: &Workbench, host: &dyn FlowHost) -> Result<Value, String> {
+    let listed = host.list_runs(json!({ "flow": "webxui.workbench.pipeline", "limit": 1000 }))?;
+    let runs = listed
+        .as_array()
+        .cloned()
+        .or_else(|| listed.get("runs").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+    let mut recovered = Vec::new();
+    let mut skipped = Vec::new();
+    for row in runs {
+        if row.get("status").and_then(Value::as_str) != Some("paused") {
+            continue;
+        }
+        let Some(run_id) = row
+            .get("run_id")
+            .or_else(|| row.get("id"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        match ensure_dev_run_for_run(workbench, host, run_id) {
+            Ok(Some(started)) => recovered.push(started),
+            Ok(None) => {}
+            Err(error) => skipped.push(json!({ "run_id": run_id, "error": error })),
+        }
+    }
+    Ok(json!({ "recovered": recovered, "skipped": skipped }))
 }
 
 fn dev_run_task_key(run_id: &str) -> Option<String> {

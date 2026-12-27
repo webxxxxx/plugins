@@ -420,3 +420,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 验证：webxui `cargo test` 231 passed；`--check-config` 对 10/0/非法输入分别输出对应 summary/报错；真实宿主 0.3.172：默认配置下 `get_refine_config` 返回活动值 20/300000、四个阶段 chat 节点 64；配置 10→节点全 10；配置 0→节点省略 `max_model_steps`；恢复配置→节点回 64；活动配置已还原，临时文件已删除。
 - 事实：用户会话 transcript turn-1 usage=1、turn-2 usage=64（user_prompts=2）；64 是单回合模型调用数，不是项目累计。
 - 限制：配置改动对已注册 flow 的阶段 chat 需下次实施/重启同步；dev/重试/交互响应即时读取；未改 agent core 计数/错误文案。
+
+## 38. 插件重启后恢复 dev-run 任务（ADR-0037，票 #135）
+
+- 实施（2026-12-27，webxui 0.3.173；host/agent 不变）：
+  - `dev.rs` 新增 `ensure_dev_run_for_run(workbench, host, run_id)`（进程内互斥 + 运行任务前缀检查；仅对非停止、paused、`pause_node=dev_wait` 的 pipeline run 用 run input 的 project/requirement/effort 调 `dev::run {interval_ms:15000,max_rounds:28800}`）与 `recover_dev_runs(workbench, host)`（`host.list_runs` 过滤 paused，逐个 ensure，返回 recovered/skipped）。
+  - `mod.rs` 导出 `recover_dev_runs`；`handle_failure_decision` 在 active_run 分支重排队后调用 ensure，结果写入 `failure_action.dev_run`；`main.rs` 启动恢复线程重试 peer 就绪后调用 recover_dev_runs 并记录 `workbench dev-run recovery: ...`。
+- 现场根因：插件重启把 `workbench.dev-run` 任务标为 interrupted，flow 仍暂停在 `dev_wait` 等 `development.done`；旧恢复只恢复 execution watcher，Decision retry 看到 active run 只重排队+notify，无任务可唤醒。
+- 验证：webxui `cargo test` 232 passed；新增 `recover_dev_runs_restarts_only_paused_dev_wait_runs_without_duplicates`（只恢复 dev_wait、不重复、gate/终态不恢复）；`resolved_failure_retry_requeues...` 增加 dev_wait 与 `dev_run.task_id` 断言。真实宿主 webxui 0.3.173 部署后：日志恢复 `run-1798365452661-1` 的 `workbench.dev-run`（`task_id=bg-1798369009411-1,state=running`）；execution 回到 running、session running、`user_prompts` 仍为 2（不重复追加 `/implement`），flow 在 dev_wait 等待 `development.done` 属运行中预期，随后由 dev_run 派票/发信号推进。
+- 限制：只恢复 webxui.workbench.pipeline 暂停在 dev_wait 的 active run；不恢复其它阶段 watcher；不自动解决 pending Decision；不修改 `development.done` 信号契约。
