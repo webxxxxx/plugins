@@ -666,5 +666,6 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 现象：先传参考图报解析错，再发「如上图优化页面」自动 refine 9 轮只做微调，复刻度很低。
 - 根因：refine provider 只发当前消息，不发历史；UI 发送后清空附件，后续消息未沿用上一条图片，run.attachments 为空；另 Express 提示把图片写成“只作参考”。
 - 修复：`RefineChat` 记录 `lastUserAttachments()`，无新附件时沿用上一条 user 图片；`startAuto` 同步；Express prompt 强化按参考图完整复刻视觉/布局并保留绑定。
-- 验证：待实现后补充。
+- 验证：`editor-refine-chat`/`editor-refine-auto-ui` 22 passed；重建 edit-core/editor 并同步；发布 webxui 0.3.206；后续指令无新附件时沿用上一条 user 图片，按图复刻提示已加强。
+
 
