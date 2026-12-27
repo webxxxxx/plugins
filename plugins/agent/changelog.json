@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T12:54:30Z",
+  "generated_at": "2026-12-27T12:57:47Z",
   "releases": [
+    {
+      "version": "0.41.144",
+      "released": "2026-12-27T12:55:33Z",
+      "notes": "- merge feat: 实现本地 batch 元工具 (#141)\n- feat: 实现本地 batch 元工具 (#141)"
+    },
     {
       "version": "0.41.143",
       "released": "2026-12-27T12:51:10Z",
@@ -22,11 +27,6 @@
       "version": "0.41.140",
       "released": "2026-12-27T10:19:14Z",
       "notes": "- fix: 后台会话回合开始推送运行状态并刷新会话列表 (#132)\n- docs: 记录 agent 后台回合开始运行状态通知 ADR\n- feat: flow 停止传播与 agent 回合中断恢复 (#129)\n- docs: 记录 flow 停止传播与 agent 中断恢复 ADR\n- fix(agent,webxui): 修复 #128 审查发现\n- feat(agent,webxui): 会话状态事件与后台任务事件唤醒 (#128)\n- docs: 记录 flow 轮询收敛 ADR 与事件契约\n- fix(agent): 允许 question 多行描述\n- feat: 审批与提问迁移到宿主事件总线\n- feat: 审批改为 agent 事件驱动\n- fix(agent): 审批在 WebXUI 处理后同步移除 agent 面板卡片\n- fix(agent): 附件与图片预览改走宿主 blob 流式通道\n- fix(agent): 大图预览生成缩略图并区分预览错误\n- fix(agent): 项目登记变化后刷新宿主工具目录\n- feat(deck): 新建需求可携带截图和附件\n- fix(agent): 拆分运行并发与驻留根会话上限\n- feat(webxui): matt 流程技能、合并提问 Decision 与并发开发会话\n- fix: code-review 修复（gate 分支/提问 Decision/auto resolver/stale 对账/受限安装/发布元数据/前端规范）\n- fix(agent): 单回合模型步数上限 64，防止模型/审批重试长循环\n- feat: agent.chat 通用 callbacks + webxui 统一发布能力 publish\n- feat(agent): 会话寻址、按会话审批/交互与 chat.notify（S4）\n- fix(agent): token 统计直显明细并按计费口径汇总，缓存命中率保留两位小数\n- fix(agent): 收口压缩回查归档与缓存契约\n- feat(agent): 压缩回查归档与用户原文保留 (#123)\n- fix(agent): edit_file 兼容 CRLF 与 LF 换行匹配 (#122)\n- fix(agent): 缓存顶层 MCP 工具读取最新超时并处理事件队列溢出 (#1176)\n- feat(agent): 通过宿主事件同步 MCP 配置并移除每调用查询 (#1176)\n- fix(agent): 调用 MCP 工具前刷新 server 超时预算\n- fix(agent): 项目标记被删除后自动补回并允许删除项目\n- feat(webxui): 发布应用接入宿主调用作业\n- fix(review): 收紧 MCP 诊断测试与回环/secret 文案 (#1169)\n- fix(agent): MCP 列表与诊断改读 McpProvider 快照 (#1169)\n- fix(agent): 补齐 MCP 预取超时取消与评审测试 (#1175)\n- feat(agent): 外部 MCP 工具按需发现与顶层开关 (#1175)\n- fix(agent): 移除 MCP 诊断残留保留标记 (#1174)\n- fix(agent): 补工具目录别名与分页测试并清理目录边界 (#1174)\n- feat(agent): 统一工具目录与宿主工具直连 (#1174)\n- feat(agent): 长工具调用自动转后台并接入 jobs 工具（含 SDK Peer 预算） (#121)"
-    },
-    {
-      "version": "0.41.121",
-      "released": "2026-12-24T17:33:31Z",
-      "notes": "- feat(agent): 支持全部 7 个发布平台"
     }
   ]
 }
