@@ -550,3 +550,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 问题：项目名称 placeholder 写死“例如 官网首页”；底部取消/创建 `.btn` 为 inline-flex 但缺 justify-content:center，`min-width:72px` 时文字偏左。
 - 修复（WebXUI 0.3.189）：projects/app.js 新建/复制项目 placeholder 改“例如 待办清单”；projects/app.css `.btn` 增加 `justify-content: center`。
 - 验证：workbench-ui 28 passed；部署 webxui 0.3.189 后安装资产确认 placeholder 新示例与 `.btn` 居中。
+
+## 57. 勾选项 tooltip 去重与分组间距（ADR-0056/0057，票 #154）
+
+- 问题：新建项目勾选项 ? tip 里括号重复显示选项名（无页面应用/快速交付）。
+- 修复（WebXUI 0.3.190）：hint/title/aria-label 改为只保留说明“跳过原型/G2”“跳过完成核对与 code review”；新建/重命名/工作台创建表单同步。
+- 验证：workbench-ui 29 passed；部署 webxui 0.3.190 后静态检查安装资产确认短 hint 与分组间距样式。
