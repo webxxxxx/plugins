@@ -639,3 +639,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 新增内置 UiStore 组件（sessionStorage，`storageKey` + 双向绑定 `value` 到 dataModel）；不提供全局 JS API，不保存任务等业务数据。
 - 验证：webxui 全量 cargo test 253 passed；`export_site workspace=D:\test` 产出 10 files/90791 bytes；临时 workspace `page_apply` CAS 生效；D:\test 已删除 front/ 并提交 2a52c1a；WebXUI 源码仓 UiStore 提交 ec3183c；部署 webxui 0.3.203。
 
+## 71. question 选项 id 含点号/加号导致整题不渲染（ADR-0069）
+
+- 现象：需求拆解 agent 一次输出 13 道 ```question```，工作台只有 11 道；`version`（选项 `0.2.0`/`0.1.4`/`0.1.3`）和 `page-change-record`（`changelog+comment`）被静默丢弃。
+- 根因：`agent/src/interactions/question.rs` 用同一个 `valid_slug` 校验问题 id 与选项 id，只允许小写字母/数字/_/-；选项 id 含 `.`/`+` 时 `parse_question` 失败，`parse_questions` 直接忽略该围栏。
+- 修复：问题 id 保持严格 slug；选项 id 放宽为 ASCII 字母/数字开头，其余允许 ASCII 字母/数字/`_`/`-`/`.`/`+`；补回归单测覆盖版本号与 `changelog+comment` 选项 id。
+- 验证：待实现后补充。
+
