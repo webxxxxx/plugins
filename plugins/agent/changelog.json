@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-27T12:45:30Z",
+  "generated_at": "2026-12-27T12:52:10Z",
   "releases": [
+    {
+      "version": "0.41.143",
+      "released": "2026-12-27T12:51:10Z",
+      "notes": "- merge feat: 工具调用效率提示层 (#140)\n- feat: 工具调用效率提示层 (#140)"
+    },
     {
       "version": "0.41.142",
       "released": "2026-12-27T12:32:33Z",
@@ -22,11 +27,6 @@
       "version": "0.41.121",
       "released": "2026-12-24T17:33:31Z",
       "notes": "- feat(agent): 支持全部 7 个发布平台"
-    },
-    {
-      "version": "0.41.120",
-      "released": "2026-12-24T17:27:39Z",
-      "notes": "**Full Changelog**: https://github.com/webxxxxx/plugins/compare/v0.2.19...agent-v0.41.120"
     }
   ]
 }

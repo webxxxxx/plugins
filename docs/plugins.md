@@ -8,11 +8,11 @@
 
 | 插件 | 版本 | 平台 | 大小 | 下载地址 | 类型 |
 | --- | --- | --- | ---: | --- | --- |
-| agent | 0.41.142 | aarch64-unknown-linux-musl | 11.0 MiB | [agent-0.41.142-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.142/agent-0.41.142-aarch64-unknown-linux-musl.spk) | 插件 |
-| agent | 0.41.142 | armv7-unknown-linux-musleabihf | 10.9 MiB | [agent-0.41.142-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.142/agent-0.41.142-armv7-unknown-linux-musleabihf.spk) | 插件 |
-| agent | 0.41.142 | x86_64-pc-windows-msvc | 11.3 MiB | [agent-0.41.142-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.142/agent-0.41.142-x86_64-pc-windows-msvc.spk) | 插件 |
-| agent | 0.41.142 | x86_64-unknown-linux-gnu | 12.3 MiB | [agent-0.41.142-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.142/agent-0.41.142-x86_64-unknown-linux-gnu.spk) | 插件 |
-| agent | 0.41.142 | x86_64-unknown-linux-musl | 12.4 MiB | [agent-0.41.142-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.142/agent-0.41.142-x86_64-unknown-linux-musl.spk) | 插件 |
+| agent | 0.41.143 | aarch64-unknown-linux-musl | 11.0 MiB | [agent-0.41.143-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.143/agent-0.41.143-aarch64-unknown-linux-musl.spk) | 插件 |
+| agent | 0.41.143 | armv7-unknown-linux-musleabihf | 10.9 MiB | [agent-0.41.143-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.143/agent-0.41.143-armv7-unknown-linux-musleabihf.spk) | 插件 |
+| agent | 0.41.143 | x86_64-pc-windows-msvc | 11.3 MiB | [agent-0.41.143-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.143/agent-0.41.143-x86_64-pc-windows-msvc.spk) | 插件 |
+| agent | 0.41.143 | x86_64-unknown-linux-gnu | 12.3 MiB | [agent-0.41.143-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.143/agent-0.41.143-x86_64-unknown-linux-gnu.spk) | 插件 |
+| agent | 0.41.143 | x86_64-unknown-linux-musl | 12.4 MiB | [agent-0.41.143-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/agent-v0.41.143/agent-0.41.143-x86_64-unknown-linux-musl.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-pc-windows-msvc | 10.7 MiB | [agent-test-0.1.2-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-pc-windows-msvc.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-unknown-linux-gnu | 11.5 MiB | [agent-test-0.1.2-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-unknown-linux-gnu.spk) | 插件 |
 | agent-test | 0.1.2 | x86_64-unknown-linux-musl | 11.7 MiB | [agent-test-0.1.2-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/agent-test-0.1.2-x86_64-unknown-linux-musl.spk) | 插件 |
@@ -100,10 +100,10 @@
 | web-search | 0.1.2 | x86_64-unknown-linux-gnu | 2.1 MiB | [web-search-0.1.2-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/web-search-0.1.2-x86_64-unknown-linux-gnu.spk) | 插件 |
 | web-search | 0.1.2 | x86_64-unknown-linux-musl | 2.2 MiB | [web-search-0.1.2-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/web-search-0.1.2-x86_64-unknown-linux-musl.spk) | 插件 |
 | webbind | 1.0.12 | aarch64-unknown-linux-musl | 0.0 MiB | [webbind-1.0.12-aarch64-unknown-linux-musl-sr6110.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/webbind-1.0.12-aarch64-unknown-linux-musl-sr6110.spk) | 插件 |
-| webxui | 0.3.177 | aarch64-unknown-linux-musl | 16.0 MiB | [webxui-0.3.177-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/webxui-v0.3.177/webxui-0.3.177-aarch64-unknown-linux-musl.spk) | 插件 |
-| webxui | 0.3.177 | x86_64-pc-windows-msvc | 17.9 MiB | [webxui-0.3.177-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/webxui-v0.3.177/webxui-0.3.177-x86_64-pc-windows-msvc.spk) | 插件 |
-| webxui | 0.3.177 | x86_64-unknown-linux-gnu | 16.9 MiB | [webxui-0.3.177-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/webxui-v0.3.177/webxui-0.3.177-x86_64-unknown-linux-gnu.spk) | 插件 |
-| webxui | 0.3.177 | x86_64-unknown-linux-musl | 17.0 MiB | [webxui-0.3.177-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/webxui-v0.3.177/webxui-0.3.177-x86_64-unknown-linux-musl.spk) | 插件 |
+| webxui | 0.3.178 | aarch64-unknown-linux-musl | 16.0 MiB | [webxui-0.3.178-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/webxui-v0.3.178/webxui-0.3.178-aarch64-unknown-linux-musl.spk) | 插件 |
+| webxui | 0.3.178 | x86_64-pc-windows-msvc | 17.9 MiB | [webxui-0.3.178-x86_64-pc-windows-msvc.spk](https://github.com/webxxxxx/plugins/releases/download/webxui-v0.3.178/webxui-0.3.178-x86_64-pc-windows-msvc.spk) | 插件 |
+| webxui | 0.3.178 | x86_64-unknown-linux-gnu | 16.9 MiB | [webxui-0.3.178-x86_64-unknown-linux-gnu.spk](https://github.com/webxxxxx/plugins/releases/download/webxui-v0.3.178/webxui-0.3.178-x86_64-unknown-linux-gnu.spk) | 插件 |
+| webxui | 0.3.178 | x86_64-unknown-linux-musl | 17.0 MiB | [webxui-0.3.178-x86_64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/webxui-v0.3.178/webxui-0.3.178-x86_64-unknown-linux-musl.spk) | 插件 |
 | wireguard | 1.2.22 | aarch64-unknown-linux-musl | 3.1 MiB | [wireguard-1.2.22-aarch64-unknown-linux-musl.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/wireguard-1.2.22-aarch64-unknown-linux-musl.spk) | 插件 |
 | wireguard | 1.2.22 | aarch64-unknown-linux-musl | 0.6 MiB | [wireguard-1.2.22-aarch64-unknown-linux-musl-sr6110.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/wireguard-1.2.22-aarch64-unknown-linux-musl-sr6110.spk) | 插件 |
 | wireguard | 1.2.22 | armv7-unknown-linux-musleabihf | 3.1 MiB | [wireguard-1.2.22-armv7-unknown-linux-musleabihf.spk](https://github.com/webxxxxx/plugins/releases/download/v0.2.19/wireguard-1.2.22-armv7-unknown-linux-musleabihf.spk) | 插件 |

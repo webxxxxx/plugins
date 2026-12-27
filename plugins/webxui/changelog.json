@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T12:45:30Z",
+  "generated_at": "2026-12-27T12:52:10Z",
   "releases": [
+    {
+      "version": "0.3.178",
+      "released": "2026-12-27T12:49:22Z",
+      "notes": "- merge feat: 工具调用效率提示层 (#140)\n- feat: 工具调用效率提示层 (#140)"
+    },
     {
       "version": "0.3.177",
       "released": "2026-12-27T12:41:54Z",
@@ -22,11 +27,6 @@
       "version": "0.3.174",
       "released": "2026-12-27T11:37:20Z",
       "notes": "- fix: 区分票据实施中与待实施状态颜色 (#136)"
-    },
-    {
-      "version": "0.3.173",
-      "released": "2026-12-27T11:03:56Z",
-      "notes": "- fix: 插件重启后恢复 workbench dev-run 任务 (#135)"
     }
   ]
 }
