@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use svcd_plugin::{BackgroundRuntime, Context, Peer, TaskCancel, TaskContext, TaskInfo, TaskState};
+use svcd_plugin::{
+    log_warn, BackgroundRuntime, Context, Peer, TaskCancel, TaskContext, TaskInfo, TaskState,
+};
 
 use super::agent::{AgentHost, PeerAgentHost};
 #[cfg(test)]
@@ -31,6 +33,8 @@ pub struct Workbench {
     pub(super) tracker: Arc<dyn super::tracker::TrackerHost>,
     /// 进程内唤醒：后台 watch/dev_run 等待事件或低频兜底时被叫醒。
     wake: WorkbenchWake,
+    /// 宿主活动配置路径；工作台每次派发/重试前读取 max_model_steps。
+    config_path: Option<PathBuf>,
 }
 
 impl Workbench {
@@ -50,7 +54,26 @@ impl Workbench {
             prompts_dir,
             tracker: Arc::new(super::tracker::PeerTrackerHost::new(context.peer())),
             wake: WorkbenchWake::default(),
+            config_path: crate::workbench_config::active_config_path(context),
         }
+    }
+
+    /// 读取 `workbench.max_model_steps`；配置损坏时记 warning 并回退默认 64。
+    pub(crate) fn max_model_steps(&self) -> Option<usize> {
+        crate::workbench_config::WorkbenchConfig::load(self.config_path.as_deref())
+            .unwrap_or_else(|error| {
+                log_warn!(
+                    "读取工作台配置失败，回退 max_model_steps={}：{error}",
+                    crate::workbench_config::DEFAULT_MAX_MODEL_STEPS
+                );
+                crate::workbench_config::WorkbenchConfig::default()
+            })
+            .max_model_steps
+    }
+
+    #[cfg(test)]
+    pub fn set_config_path(&mut self, path: Option<PathBuf>) {
+        self.config_path = path;
     }
 
     pub(super) fn prompts_dir(&self) -> Option<&Path> {
@@ -97,6 +120,7 @@ impl Workbench {
             ),
             tracker,
             wake: WorkbenchWake::default(),
+            config_path: None,
         }
     }
 

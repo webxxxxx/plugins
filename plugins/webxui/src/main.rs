@@ -33,6 +33,7 @@ mod publish;
 mod source_export;
 mod ui_packs;
 mod refine_config;
+mod workbench_config;
 mod refine_sessions;
 mod snippets;
 mod tables;
@@ -3457,7 +3458,7 @@ fn main() -> Exit {
         return;
     }
     let context = Context::from_env();
-    let config_path = context.config_path().map(PathBuf::from);
+    let config_path = workbench_config::active_config_path(&context);
     let paths = match components::resolve_paths(&context) {
         Ok(paths) => paths,
         Err(error) => {
@@ -3558,6 +3559,7 @@ fn main() -> Exit {
         packaged.is_dir().then_some(packaged)
     }) {
         let sync_peer = peer.clone();
+        let max_model_steps = workbench.max_model_steps();
         std::thread::spawn(move || {
             let host = PeerFlowHost {
                 peer: &sync_peer,
@@ -3565,7 +3567,7 @@ fn main() -> Exit {
             let mut last = String::new();
             for _ in 0..20 {
                 std::thread::sleep(std::time::Duration::from_millis(250));
-                match workbench::sync_directory(&host, &dir) {
+                match workbench::sync_directory_with_limit(&host, &dir, max_model_steps) {
                     Ok(_) => return,
                     Err(error) => last = error,
                 }

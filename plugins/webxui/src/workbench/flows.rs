@@ -227,6 +227,19 @@ pub fn cleanup(host: &dyn FlowHost, arguments: &Value) -> Result<Value, String> 
 /// 不放在 `package/flows/`：打包器会把含 `flows/` 的包识别为复合应用，宿主将不再
 /// 启动插件自身的 exec；工作台自有 flow 只是启动时注册的宿主 flow 定义。
 pub fn sync_directory(host: &dyn FlowHost, dir: &Path) -> Result<Value, String> {
+    sync_directory_with_limit(
+        host,
+        dir,
+        Some(crate::workbench_config::DEFAULT_MAX_MODEL_STEPS),
+    )
+}
+
+/// 按 `workbench.max_model_steps` 同步随包 flow：`agent.chat@*` 节点写入或省略步数上限。
+pub fn sync_directory_with_limit(
+    host: &dyn FlowHost,
+    dir: &Path,
+    max_model_steps: Option<usize>,
+) -> Result<Value, String> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -243,8 +256,9 @@ pub fn sync_directory(host: &dyn FlowHost, dir: &Path) -> Result<Value, String> 
     for path in paths {
         let bytes = fs::read(&path)
             .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
-        let definition: Value = serde_json::from_slice(&bytes)
+        let mut definition: Value = serde_json::from_slice(&bytes)
             .map_err(|error| format!("{} 不是有效 JSON：{error}", path.display()))?;
+        apply_model_step_limit(&mut definition, max_model_steps);
         let id = definition
             .get("id")
             .and_then(Value::as_str)
@@ -254,4 +268,34 @@ pub fn sync_directory(host: &dyn FlowHost, dir: &Path) -> Result<Value, String> 
         definitions.push(json!({ "id": id, "definition": definition }));
     }
     register(host, &json!({ "definitions": definitions }))
+}
+
+/// 工作台阶段对话节点统一按配置写入 `max_model_steps`；配置为不限时删除该键。
+pub(super) fn apply_model_step_limit(definition: &mut Value, max_model_steps: Option<usize>) {
+    let Some(nodes) = definition
+        .pointer_mut("/graph/nodes")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for node in nodes {
+        let is_chat = node
+            .get("uses")
+            .and_then(Value::as_str)
+            .is_some_and(|uses| uses.starts_with("agent.chat@"));
+        if !is_chat {
+            continue;
+        }
+        let Some(input) = node.get_mut("in").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        match max_model_steps {
+            Some(limit) => {
+                input.insert("max_model_steps".to_string(), json!(limit));
+            }
+            None => {
+                input.remove("max_model_steps");
+            }
+        }
+    }
 }

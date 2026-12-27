@@ -181,29 +181,21 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         ticket["status"] = json!("doing");
     }
     let session_id = execution["execution"]["session_id"].clone();
+    let hint_arguments = agent_turn_arguments(
+        retry,
+        session_id.as_str().unwrap_or(""),
+        prompt.as_str(),
+        workbench.max_model_steps(),
+    );
     Ok(json!({
         "project_id": project.id,
         "ticket": ticket,
         "execution": execution["execution"],
         "execution_created": execution["created"],
         "prompt": prompt.clone(),
-        "agent_call_hint": if retry {
-            json!({
-                "capability": "retry_turn",
-                "arguments": {
-                    "session_id": session_id,
-                    "max_model_steps": 64
-                }
-            })
-        } else {
-            json!({
-                "capability": "chat",
-                "arguments": {
-                    "session_id": session_id,
-                    "prompt": prompt,
-                    "max_model_steps": 64
-                }
-            })
+        "agent_call_hint": {
+            "capability": if retry { "retry_turn" } else { "chat" },
+            "arguments": hint_arguments,
         }
     }))
 }
@@ -677,6 +669,25 @@ fn execution_has_prior_dispatch(record: &Value) -> bool {
         || record.get("started_at_ms").and_then(Value::as_u64).is_some()
 }
 
+/// 工作台 Agent 回合参数：首次 chat 带 prompt，已有的派发历史用 retry_turn 不带 prompt；
+/// `max_model_steps` 按配置写入，配置为不限（0）时省略让 agent 使用缺省不限。
+fn agent_turn_arguments(
+    retry: bool,
+    session_id: &str,
+    prompt: &str,
+    max_model_steps: Option<usize>,
+) -> Value {
+    let mut arguments = if retry {
+        json!({ "session_id": session_id })
+    } else {
+        json!({ "session_id": session_id, "prompt": prompt })
+    };
+    if let Some(limit) = max_model_steps {
+        arguments["max_model_steps"] = json!(limit);
+    }
+    arguments
+}
+
 /// 首次派发写入完整的 `/implement` 提示；已有派发历史的重试续接原会话，不重复追加用户消息。
 fn call_agent_turn(
     workbench: &Workbench,
@@ -684,24 +695,16 @@ fn call_agent_turn(
     session_id: &str,
     prompt: &str,
 ) -> Result<Value, String> {
-    if retry {
-        workbench.agent.call(
-            "retry_turn",
-            json!({
-                "session_id": session_id,
-                "max_model_steps": 64,
-            }),
-        )
-    } else {
-        workbench.agent.call(
-            "chat",
-            json!({
-                "session_id": session_id,
-                "prompt": prompt,
-                "max_model_steps": 64,
-            }),
-        )
-    }
+    let arguments = agent_turn_arguments(
+        retry,
+        session_id,
+        prompt,
+        workbench.max_model_steps(),
+    );
+    workbench.agent.call(
+        if retry { "retry_turn" } else { "chat" },
+        arguments,
+    )
 }
 
 /// 处理一个开发会话的审批、提问 Decision 与一次回写，返回宿主最新状态。

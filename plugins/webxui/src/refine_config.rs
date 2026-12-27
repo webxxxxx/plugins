@@ -58,7 +58,7 @@ impl RefineConfig {
             return Err("配置根必须是 JSON 对象".to_string());
         };
         for key in root.keys() {
-            if key != "refine" {
+            if !matches!(key.as_str(), "refine" | "workbench") {
                 return Err(format!("未知配置项：{key}"));
             }
         }
@@ -132,10 +132,16 @@ pub fn check_config() -> i32 {
     };
     let result = fs::read_to_string(&path)
         .map_err(|error| format!("{path}: {error}"))
-        .and_then(|text| RefineConfig::parse(&text).map_err(|error| format!("{path}: {error}")));
+        .and_then(|text| {
+            let refine =
+                RefineConfig::parse(&text).map_err(|error| format!("{path}: {error}"))?;
+            let workbench = crate::workbench_config::WorkbenchConfig::parse(&text)
+                .map_err(|error| format!("{path}: {error}"))?;
+            Ok((refine, workbench))
+        });
     match result {
-        Ok(config) => {
-            println!("{path}: {}", config.summary());
+        Ok((refine, workbench)) => {
+            println!("{path}: {}; {}", refine.summary(), workbench.summary());
             0
         }
         Err(error) => {

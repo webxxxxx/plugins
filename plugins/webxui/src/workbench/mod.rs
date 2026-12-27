@@ -28,7 +28,7 @@ mod wake;
 
 pub use agent::recover_watches;
 pub use host_events::spawn as spawn_host_event_listener;
-pub use flows::{FlowHost, sync_directory};
+pub use flows::{FlowHost, sync_directory, sync_directory_with_limit};
 pub use attachments::view_file as attachment_file;
 pub use release::attach_completed_tickets;
 pub(crate) use tasks::task_to_json;

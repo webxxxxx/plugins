@@ -1888,15 +1888,15 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
         if responses.is_empty() {
             return Err(format!("Decision {decision_id} 没有可回写的交互选择"));
         }
-        let reply = workbench.agent.call(
-            "chat",
-            json!({
-                "session_id": session_id,
-                "prompt": "",
-                "max_model_steps": 64,
-                "interaction_responses": responses,
-            }),
-        )?;
+        let mut chat_arguments = json!({
+            "session_id": session_id,
+            "prompt": "",
+            "interaction_responses": responses,
+        });
+        if let Some(limit) = workbench.max_model_steps() {
+            chat_arguments["max_model_steps"] = json!(limit);
+        }
+        let reply = workbench.agent.call("chat", chat_arguments)?;
         let current = current_revision(&project.workspace);
         let now = now_ms();
         if let Some(audit) = record
