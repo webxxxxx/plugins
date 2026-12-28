@@ -14,11 +14,40 @@ export interface PageInvokeStep {
   readonly kind: "invoke";
   readonly address: string;
   readonly input: Record<string, unknown>;
+  readonly options?: Readonly<Record<string, unknown>>;
 }
 
 export interface PageActionScope {
   readonly item?: unknown;
   readonly index?: unknown;
+}
+
+export interface PageActionOwner {
+  readonly id: string;
+  readonly key: string;
+}
+
+interface PageActionRegistry {
+  readonly actions: Map<string, Map<string, (context?: unknown) => Promise<unknown>>>;
+}
+
+const REGISTRY_KEY = Symbol.for("webxui.component-actions");
+
+function actionRegistry(): PageActionRegistry {
+  const scope = globalThis as unknown as Record<symbol, PageActionRegistry>;
+  let entry = scope[REGISTRY_KEY];
+  if (entry === undefined) {
+    entry = { actions: new Map() };
+    scope[REGISTRY_KEY] = entry;
+  }
+  return entry;
+}
+
+function registeredAction(
+  target: string,
+  event: string,
+): ((context?: unknown) => Promise<unknown>) | undefined {
+  return actionRegistry().actions.get(target)?.get(event);
 }
 
 const PROTOTYPE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
@@ -161,12 +190,18 @@ function callComponent(args: Record<string, unknown>): boolean {
   const target = typeof args["target"] === "string" ? args["target"].trim() : "";
   const event = typeof args["event"] === "string" ? args["event"].trim() : "";
   if (target === "" || event === "") return false;
-  const element = findComponentElement(target);
-  if (element === null) return false;
-  const action = element.__wxActions?.[event];
-  if (typeof action === "function") {
-    action(args["detail"]);
+  const registered = registeredAction(target, event);
+  if (registered !== undefined) {
+    void registered(args["detail"]);
     return true;
+  }
+  const element = findComponentElement(target);
+  if (element !== null) {
+    const action = element.__wxActions?.[event];
+    if (typeof action === "function") {
+      action(args["detail"]);
+      return true;
+    }
   }
   return dispatchComponentEvent(target, event, args["detail"]);
 }
@@ -249,8 +284,9 @@ export function createPageAction(
   steps: readonly PageInvokeStep[],
   data: unknown = {},
   scope?: PageActionScope,
+  owner?: PageActionOwner,
 ): () => Promise<unknown> {
-  return async () => {
+  const handler = async (): Promise<unknown> => {
     const sdk = createHostSdk();
     let result: unknown;
     for (const step of steps) {
@@ -287,11 +323,32 @@ export function createPageAction(
         result = runPluginAction(args);
         continue;
       }
-      result = await sdk.invoke(address, args);
+      const rawOptions = isRecord(step["options"]) ? step["options"] : undefined;
+      const invokeOptions =
+        rawOptions === undefined
+          ? undefined
+          : {
+              ...(typeof rawOptions["version"] === "string" ? { version: rawOptions["version"] } : {}),
+              ...(isRecord(rawOptions["bindings"]) ? { bindings: rawOptions["bindings"] } : {}),
+            };
+      result = await sdk.invoke(
+        address,
+        args,
+        invokeOptions === undefined || Object.keys(invokeOptions).length === 0
+          ? undefined
+          : invokeOptions,
+      );
       const pointer = resultPointerOf(address);
       const parts = pointer === null ? null : pointerParts(pointer);
       if (parts !== null) writePointer(data, parts, result === undefined ? null : result);
     }
     return result;
   };
+  if (owner !== undefined && owner.id !== "" && owner.key !== "") {
+    const registry = actionRegistry().actions;
+    const byKey = registry.get(owner.id) ?? new Map<string, (context?: unknown) => Promise<unknown>>();
+    byKey.set(owner.key, handler);
+    registry.set(owner.id, byKey);
+  }
+  return handler;
 }

@@ -24,6 +24,7 @@ export interface RunAccepted {
 }
 
 export interface InvokeOptions {
+  readonly version?: string;
   readonly bindings?: Readonly<Record<string, unknown>>;
 }
 
@@ -121,9 +122,14 @@ export function createHostSdk(options: HttpClientOptions = {}): HostSdk {
       const target = nonEmpty(address, "address");
       const args = record(input, "input");
       const bindings = invokeOptions.bindings === undefined ? undefined : record(invokeOptions.bindings, "bindings");
+      const version = invokeOptions.version === undefined ? undefined : nonEmpty(invokeOptions.version, "version");
       if (target.startsWith("flow:")) {
         const flowId = nonEmpty(target.slice("flow:".length), "flow id");
-        return await startFlow(flowId, { input: args, ...(bindings === undefined ? {} : { bindings }) });
+        return await startFlow(flowId, {
+          input: args,
+          ...(version === undefined ? {} : { version }),
+          ...(bindings === undefined ? {} : { bindings }),
+        });
       }
       return await client.request("/api/v1/call", {
         method: "POST",

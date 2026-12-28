@@ -720,7 +720,8 @@ impl Drop for BuildGuard {
 }
 
 /// 把插件包里的标准内置组件库复制进 <root>/webxui（components/shared/styles），
-/// 已存在的文件不覆盖（保留项目自己的修改）。支持 60 个通用内置组件及依赖 helper。
+/// 组件与业务 helper 已存在时不覆盖（保留项目自己的修改）；框架 SDK
+/// (`lib/webxui`) 由插件管理，内容变化时覆盖更新以拿到新运行时能力。
 pub fn install_builtin_components(
     root: &Path,
     paths: &crate::components::Paths,
@@ -741,13 +742,16 @@ pub fn install_builtin_components(
         ("host", webxui.join("host")),
         ("forms", webxui.join("forms")),
         ("styles", webxui.join("styles")),
-        ("sdk", webxui.join("lib").join("webxui")),
     ] {
         let source = kit.join(directory);
         if !source.is_dir() {
             continue;
         }
         copied += copy_missing_tree(&source, &destination)?;
+    }
+    let sdk_source = kit.join("sdk");
+    if sdk_source.is_dir() {
+        copied += copy_changed_tree(&sdk_source, &webxui.join("lib").join("webxui"))?;
     }
     // 旧项目若只有默认 app.css，补上样式入口；已有自定义内容不覆盖。
     let app_css = webxui.join("app.css");
@@ -756,6 +760,31 @@ pub fn install_builtin_components(
         fs::write(&app_css, APP_CSS.as_bytes())
             .map_err(|error| format!("写入 {} 失败：{error}", app_css.display()))?;
         copied += 1;
+    }
+    Ok(copied)
+}
+
+fn copy_changed_tree(source: &Path, target: &Path) -> Result<usize, String> {
+    fs::create_dir_all(target).map_err(|error| format!("创建 {} 失败：{error}", target.display()))?;
+    let mut copied = 0usize;
+    let entries = fs::read_dir(source)
+        .map_err(|error| format!("读取 {} 失败：{error}", source.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let destination = target.join(&name);
+        if path.is_dir() {
+            copied += copy_changed_tree(&path, &destination)?;
+        } else if path.is_file() {
+            let bytes = fs::read(&path)
+                .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+            if fs::read(&destination).ok().as_deref() == Some(bytes.as_slice()) {
+                continue;
+            }
+            fs::write(&destination, &bytes)
+                .map_err(|error| format!("写入 {} 失败：{error}", destination.display()))?;
+            copied += 1;
+        }
     }
     Ok(copied)
 }

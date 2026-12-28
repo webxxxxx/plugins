@@ -253,6 +253,48 @@ pub fn write(arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+/// 删除页面/组件源文件；带 base_hash 时按乐观锁校验当前内容。
+pub fn delete(arguments: &Value) -> Result<Value, String> {
+    let object = object(arguments, "svelte_file_delete")?;
+    let workspace = workspace_path(object)?;
+    let kind = Kind::parse(object.get("kind"))?;
+    let name = require_name(object)?;
+    let path = file_path(&workspace, kind, &name);
+    if let Some(expected) = object
+        .get("base_hash")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    {
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(format!("文件不存在：{}", path.display()));
+            }
+            Err(error) => return Err(format!("读取 {} 失败：{error}", path.display())),
+        };
+        let actual = content_hash(&source);
+        if actual != expected {
+            return Err(format!(
+                "hash_conflict expected={expected} actual={actual} path={}",
+                relative_path(kind, &name)
+            ));
+        }
+    }
+    match fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("文件不存在：{}", path.display()));
+        }
+        Err(error) => return Err(format!("删除 {} 失败：{error}", path.display())),
+    }
+    Ok(json!({
+        "deleted": true,
+        "kind": kind.label(),
+        "name": name,
+        "path": relative_path(kind, &name),
+    }))
+}
+
 fn run_pnpm(dir: &Path, args: &[&str]) -> Result<Output, String> {
     let mut command = if cfg!(windows) {
         let mut command = Command::new("cmd");
@@ -409,6 +451,23 @@ mod tests {
         assert_eq!(listed["pages"].as_array().unwrap().len(), 1);
         assert_eq!(listed["pages"][0]["name"], json!("home"));
         assert_eq!(listed["components"][0]["name"], json!("TaskCard"));
+        let deleted = delete(&json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "page",
+            "name": "home",
+            "base_hash": updated["hash"],
+        }))
+        .unwrap();
+        assert_eq!(deleted["deleted"], json!(true));
+        let after = list(&json!({ "workspace": workspace.to_string_lossy() })).unwrap();
+        assert!(after["pages"].as_array().unwrap().is_empty());
+        assert!(delete(&json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "page",
+            "name": "home",
+        }))
+        .unwrap_err()
+        .contains("文件不存在"));
         let _ = fs::remove_dir_all(&workspace);
     }
 
