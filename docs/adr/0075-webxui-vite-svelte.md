@@ -180,3 +180,7 @@
 - 事件编辑器追加多步骤动作：一个事件可配置多个顺序能力调用，支持步骤增删、排序和逐步骤参数表单；生成单一 Svelte 事件处理器中的顺序 `await invoke`。
 
 - 预览 bridge 增加 `webxui:mode`：编辑模式拦截点击并选中锚点，预览模式放行组件事件；对应源码 ADR-0015 的检查记录。
+
+## Code review 修复（2026-12-28 追加）
+
+- 插件移除 `payload/web/components` 空目录与 `main.rs` 的旧组件目录说明；bridge 交互模式判断保留预览/编辑双态并补充单元测试；ADR 中 handler 生成函数更正为 `buildEventHandler`（多步）/`buildCapabilityHandler`（单步兼容）。

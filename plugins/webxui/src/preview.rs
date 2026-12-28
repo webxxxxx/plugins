@@ -889,6 +889,14 @@ mod tests {
         assert_eq!(decode_percent("/svelte/%E9%A6%96%E9%A1%B5"), "/svelte/首页");
         assert!(serve_file(Path::new("."), "../etc/passwd").status == 404);
     }
+
+    #[test]
+    fn bridge_syncs_preview_mode_and_gates_editing() {
+        let html = inject_editor_bridge("<!doctype html><html><body></body></html>");
+        assert!(html.contains("webxui:mode"));
+        assert!(html.contains("var interactive = false"));
+        assert!(html.contains("if (interactive)"));
+    }
 }
 
 /// 预览截图 provider 顺序：桌面 WebView2 → Obscura → 跳过（纯选择逻辑，便于测试）。

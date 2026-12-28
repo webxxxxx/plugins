@@ -6,7 +6,7 @@
 //   * `index.html` - the workbench: demo pages plus a snapshot render lab;
 //   * `editor/` - the WebxUI editor, built from `spikes/editor-prototype`;
 //
-// Component sources live on disk (`payload/web/components/*.svelte`); imported
+// Built-in component sources live in `payload/web/svelte-kit/`; imported
 // components live in the plugin data dir. Nothing is `include_str!`-ed except
 // the framework assets. No Node process is involved at runtime.
 
