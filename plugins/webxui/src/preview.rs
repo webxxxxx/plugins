@@ -712,42 +712,70 @@ const EDITOR_BRIDGE_SCRIPT: &str = r#"<script>
   if (window.__webxuiEditorBridge) return;
   window.__webxuiEditorBridge = true;
   var style = document.createElement("style");
-  style.textContent = "[data-wx-editor-hover]{outline:2px dashed rgba(37,99,235,.65);outline-offset:2px;cursor:pointer}[data-wx-editor-selected]{outline:2px solid #2563eb;outline-offset:2px}";
+  style.textContent = "[data-wx-editor-hover]{outline:2px dashed rgba(37,99,235,.65);outline-offset:2px;cursor:pointer}[data-wx-editor-selected]{outline:2px solid #2563eb;outline-offset:2px}.wx-editor-handle{position:fixed;z-index:2147483647;display:none;align-items:center;justify-content:center;width:20px;height:20px;border-radius:4px;background:#2563eb;color:#fff;font:12px/1 system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:grab;user-select:none;touch-action:none}";
   document.head.appendChild(style);
+  var selectedElement = null;
+  var handle = document.createElement("div");
+  handle.className = "wx-editor-handle";
+  handle.textContent = "⋮⋮";
+  document.body.appendChild(handle);
   function closest(target) {
     return target && target.closest ? target.closest("[data-wx-id]") : null;
   }
+  function updateHandle() {
+    if (!selectedElement || !document.body.contains(selectedElement)) {
+      handle.style.display = "none";
+      return;
+    }
+    var rect = selectedElement.getBoundingClientRect();
+    handle.style.display = "flex";
+    handle.style.left = Math.max(2, rect.left + 2) + "px";
+    handle.style.top = Math.max(2, rect.top + 2) + "px";
+  }
+  handle.draggable = true;
+  handle.addEventListener("dragstart", function (event) {
+    if (!selectedElement) return;
+    var id = selectedElement.getAttribute("data-wx-id") || "";
+    event.dataTransfer.setData("application/x-webxui-move", id);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+  });
+  window.addEventListener("scroll", updateHandle, true);
+  window.addEventListener("resize", updateHandle, true);
   document.addEventListener("click", function (event) {
+    if (event.target === handle) return;
     var el = closest(event.target);
     if (!el) return;
     event.preventDefault();
     event.stopPropagation();
+    selectedElement = el;
+    updateHandle();
     window.parent.postMessage({ type: "webxui:select", id: el.getAttribute("data-wx-id") }, "*");
   }, true);
   document.addEventListener("mouseover", function (event) {
     var el = closest(event.target);
     document.querySelectorAll("[data-wx-editor-hover]").forEach(function (node) { node.removeAttribute("data-wx-editor-hover"); });
-    if (el) el.setAttribute("data-wx-editor-hover", "");
+    if (el && el !== selectedElement) el.setAttribute("data-wx-editor-hover", "");
   }, true);
   document.addEventListener("dragover", function (event) {
     var el = closest(event.target);
     if (!el) return;
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    if (event.dataTransfer) event.dataTransfer.dropEffect = event.dataTransfer.types && event.dataTransfer.types.indexOf("application/x-webxui-move") >= 0 ? "move" : "copy";
     document.querySelectorAll("[data-wx-editor-hover]").forEach(function (node) { node.removeAttribute("data-wx-editor-hover"); });
-    el.setAttribute("data-wx-editor-hover", "");
+    if (el !== selectedElement) el.setAttribute("data-wx-editor-hover", "");
   }, true);
   document.addEventListener("drop", function (event) {
     var el = closest(event.target);
+    var moveId = event.dataTransfer ? event.dataTransfer.getData("application/x-webxui-move") : "";
     var component = event.dataTransfer ? event.dataTransfer.getData("text/plain") : "";
-    if (!component) return;
+    if (!moveId && !component) return;
     event.preventDefault();
     event.stopPropagation();
-    window.parent.postMessage({
-      type: "webxui:drop",
-      component: component,
-      id: el ? el.getAttribute("data-wx-id") : ""
-    }, "*");
+    if (moveId) {
+      window.parent.postMessage({ type: "webxui:move", sourceId: moveId, id: el ? el.getAttribute("data-wx-id") : "" }, "*");
+    } else {
+      window.parent.postMessage({ type: "webxui:drop", component: component, id: el ? el.getAttribute("data-wx-id") : "" }, "*");
+    }
   }, true);
   document.addEventListener("keydown", function (event) {
     var key = event.key;
@@ -766,9 +794,15 @@ const EDITOR_BRIDGE_SCRIPT: &str = r#"<script>
     var data = event.data;
     if (!data || data.type !== "webxui:highlight") return;
     document.querySelectorAll("[data-wx-editor-selected]").forEach(function (node) { node.removeAttribute("data-wx-editor-selected"); });
-    if (typeof data.id !== "string" || data.id === "") return;
-    var el = document.querySelector("[data-wx-id=\"" + data.id.replace(/["\\]/g, "\\$&") + "\"]");
-    if (el) el.setAttribute("data-wx-editor-selected", "");
+    selectedElement = null;
+    if (typeof data.id === "string" && data.id !== "") {
+      var el = document.querySelector("[data-wx-id=\"" + data.id.replace(/["\\]/g, "\\$&") + "\"]");
+      if (el) {
+        selectedElement = el;
+        el.setAttribute("data-wx-editor-selected", "");
+      }
+    }
+    updateHandle();
   });
 })();
 </script>"#;
