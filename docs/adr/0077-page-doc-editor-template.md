@@ -70,3 +70,7 @@ PageDoc，打开编辑器时会加载失败。
 - 源码仓删除新 AST 编辑器与 AOT 工具链后，已再次同步编辑器构建到 payload、重建
   插件并安装（0.3.210），真实宿主浏览器冒烟再次通过；旧编辑器 payload 仍包含尚未
   清理的 A2UI runtime（refine/UI Pack/草稿等），这是源码仓票 05 的后续工作。
+- 追加（2026-12-28）：源码仓把旧 App 的 refine 改源码模式、草稿改 PageRenderer、
+  editor-runtime 改 catalog-only 后，活动编辑器入口 bundle 不再含 A2UI runtime 标记；
+  payload 已再次同步并重打包/安装。真实宿主再次通过编辑保存 `.svelte`、`svelte_build`
+  与预览 200；插件全量测试仍是 176 通过/1 项无关 workbench 重试失败。

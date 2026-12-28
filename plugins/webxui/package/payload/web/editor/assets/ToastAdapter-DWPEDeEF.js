@@ -1,1 +1,0 @@
-import{Bt as e,Ct as t,I as n,L as r,Lt as i,t as a,zt as o}from"./adapter-props-CvhJAUVv.js";import{t as s}from"./Toast-BFRRab5V.js";var c=new Set([`$$slots`,`$$events`,`$$legacy`]);function l(l,u){e(u,!0);let d=n(u,c),f=i(()=>a(d));s(l,r(()=>t(f).attributes,()=>t(f).props)),o()}export{l as default};

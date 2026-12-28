@@ -1,1 +1,0 @@
-import{Bt as e,F as t,I as n,L as r,zt as i}from"./adapter-props-CvhJAUVv.js";import{t as a}from"./TextField-CttJuUkk.js";var o=new Set([`$$slots`,`$$events`,`$$legacy`,`value`,`rows`]);function s(s,c){e(c,!0);let l=t(c,`value`,15,``),u=t(c,`rows`,3,3),d=n(c,o);a(s,r(()=>d,{multiline:!0,get rows(){return u()},get value(){return l()},set value(e){l(e)}})),i()}export{s as t};
