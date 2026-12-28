@@ -17,6 +17,7 @@
   - `UiPackPalette.svelte` 按 pack 分组展示组件，提供“安装”按钮和刷新；
   - Palette 页签接入搜索/刷新/空状态；标准 Svelte 适配器实现两个 PluginApi 方法。
 - 安装结果通过 toast 显示组件目录；不改变 `webxuiCatalog` 和已有组件列表。
+- rejected 旧包错误在页签里单行省略显示，完整原因放在 `title` tooltip，避免长错误占满/重叠列表。
 
 ## 验证
 
