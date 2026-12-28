@@ -120,6 +120,9 @@ const styles = [
   ["styles/responsive.css", "styles/responsive.css"],
   ["styles/interactions.css", "styles/interactions.css"],
 ];
+if (existsSync(join(sourceRoot, "shared", "page-lifecycle.ts"))) {
+  copySource("shared/page-lifecycle.ts", "shared/page-lifecycle.ts");
+}
 for (const [from, to] of styles) {
   if (!existsSync(join(sourceRoot, from))) {
     console.error(`[sync-svelte-kit] missing ${from}`);
@@ -133,9 +136,19 @@ const sdkDir = join(target, "sdk");
 mkdirSync(sdkDir, { recursive: true });
 const sdkSource = join(sourceRoot, "page-sdk", "host-sdk.ts");
 const pageActionSource = join(sourceRoot, "page-sdk", "page-action.ts");
+const pageLifecycleSource = join(sourceRoot, "page-sdk", "page-lifecycle.ts");
+const pageVisibleSource = join(sourceRoot, "page-sdk", "page-visible.ts");
 const localActionSource = join(sourceRoot, "page-doc", "local-action-addresses.ts");
-if (!existsSync(sdkSource) || !existsSync(pageActionSource) || !existsSync(localActionSource)) {
-  console.error(`[sync-svelte-kit] missing ${sdkSource}, ${pageActionSource} or ${localActionSource}`);
+if (
+  !existsSync(sdkSource) ||
+  !existsSync(pageActionSource) ||
+  !existsSync(pageLifecycleSource) ||
+  !existsSync(pageVisibleSource) ||
+  !existsSync(localActionSource)
+) {
+  console.error(
+    `[sync-svelte-kit] missing ${sdkSource}, ${pageActionSource}, ${pageLifecycleSource}, ${pageVisibleSource} or ${localActionSource}`,
+  );
   process.exit(1);
 }
 writeFileSync(
@@ -152,11 +165,17 @@ writeFileSync(
     .replaceAll('from "../page-doc/local-action-addresses"', 'from "./local-action-addresses"'),
 );
 cpSync(localActionSource, join(sdkDir, "local-action-addresses.ts"));
+writeFileSync(
+  join(sdkDir, "page-lifecycle.ts"),
+  readFileSync(pageLifecycleSource, "utf8")
+    .replaceAll('from "../shared/page-lifecycle"', 'from "../../shared/page-lifecycle"'),
+);
+cpSync(pageVisibleSource, join(sdkDir, "page-visible.ts"));
 cpSync(join(sourceRoot, "shared", "http.ts"), join(sdkDir, "http.ts"));
 cpSync(join(sourceRoot, "shared", "json.ts"), join(sdkDir, "json.ts"));
 writeFileSync(
   join(sdkDir, "index.ts"),
-  'export * from "./host-sdk";\nexport * from "./page-action";\n',
+  'export * from "./host-sdk";\nexport * from "./page-action";\nexport * from "./page-lifecycle";\nexport * from "./page-visible";\n',
 );
 
 writeFileSync(

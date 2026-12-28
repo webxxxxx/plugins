@@ -16,6 +16,11 @@ export interface PageInvokeStep {
   readonly input: Record<string, unknown>;
 }
 
+export interface PageActionScope {
+  readonly item?: unknown;
+  readonly index?: unknown;
+}
+
 const PROTOTYPE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
 const CLOSE_OVERLAY_EVENT = "wx-close-overlay";
 const COMPONENT_EVENT = "wx-component-event";
@@ -100,17 +105,24 @@ function isPathRef(value: unknown): value is { readonly path: string } {
   return isRecord(value) && typeof value["path"] === "string";
 }
 
-/** 解析 `{ path }` 数据引用；字面量包装保持在原地，留给 decodeLiteralValue。 */
-function resolveDataRefs(value: unknown, data: unknown): unknown {
+/** 解析 `{ path }` 数据引用；模板作用域支持 $item / $index。 */
+function resolveDataRefs(value: unknown, data: unknown, scope: PageActionScope | undefined): unknown {
   if (isPathRef(value)) {
+    if (value.path === "$index") return scope?.index;
+    if (value.path === "$item" || value.path.startsWith("$item/")) {
+      if (scope === undefined || !("item" in scope)) return undefined;
+      const suffix = value.path.slice("$item".length);
+      const parts = suffix === "" ? [] : pointerParts(suffix);
+      return parts === null ? undefined : readPointer(scope.item, parts);
+    }
     const parts = pointerParts(value.path);
     return parts === null ? undefined : readPointer(data, parts);
   }
-  if (Array.isArray(value)) return value.map((item) => resolveDataRefs(item, data));
+  if (Array.isArray(value)) return value.map((item) => resolveDataRefs(item, data, scope));
   if (isRecord(value)) {
     const result: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
-      result[key] = resolveDataRefs(item, data);
+      result[key] = resolveDataRefs(item, data, scope);
     }
     return result;
   }
@@ -236,6 +248,7 @@ function runPluginAction(args: Record<string, unknown>): boolean {
 export function createPageAction(
   steps: readonly PageInvokeStep[],
   data: unknown = {},
+  scope?: PageActionScope,
 ): () => Promise<unknown> {
   return async () => {
     const sdk = createHostSdk();
@@ -244,7 +257,7 @@ export function createPageAction(
       if (!isRecord(step) || step["kind"] !== "invoke") continue;
       const address = typeof step["address"] === "string" ? step["address"] : "";
       const rawInput = isRecord(step["input"]) ? step["input"] : {};
-      const input = decodeLiteralValue(resolveDataRefs(rawInput, data));
+      const input = decodeLiteralValue(resolveDataRefs(rawInput, data, scope));
       const args = isRecord(input) ? input : {};
       if (address === LOCAL_DATA_SET) {
         const pointer = args["pointer"];
