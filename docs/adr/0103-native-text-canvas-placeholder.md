@@ -12,6 +12,7 @@
   - 空容器 min 48×40（原 72×72），零尺寸占位 min 96×32（原 120×44）；
   - 虚线降到 45% 边框色，底色 2% muted；
   - 组件名标签更小、半透明，hover 时恢复清晰度。
+- 不做常驻占位：默认画布保持预览样式；`Canvas` 在 `paletteDrag`/`snippetDrag`/`dragging`/`handleDragging`/`insertMode` 激活时给 surface 写 `data-canvas-dragging="true"`，CSS 此时才把空容器占位放大到 96×64、零尺寸占位到 96×32 并显示虚线/组件名标签。
 - 不改行为断言（`data-canvas-empty*` 属性仍由原有扫描生成），只修误判与视觉。
 
 ## 验证
