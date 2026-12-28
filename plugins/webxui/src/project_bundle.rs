@@ -161,3 +161,143 @@ pub fn import_bundle(paths: &Paths, document: &Value) -> Result<Value, String> {
     let _ = count;
     Ok(doc)
 }
+
+const SOURCE_SKIP_DIRS: &[&str] = &[
+    "node_modules", "dist", ".vite", ".cache", "coverage", "target", "out", "releases",
+    ".workbench", ".scratch", ".git",
+];
+
+fn collect_source(
+    root: &Path,
+    dir: &Path,
+    files: &mut Vec<(String, Vec<u8>)>,
+    total: &mut usize,
+) -> Result<(), String> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(()),
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let relative = path
+            .strip_prefix(root)
+            .ok()
+            .map(|value| value.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|| name.clone());
+        if path.is_dir() {
+            if SOURCE_SKIP_DIRS.contains(&name.as_str())
+                || relative == "package/payload"
+                || relative == ".webxui/versions"
+            {
+                continue;
+            }
+            collect_source(root, &path, files, total)?;
+        } else if path.is_file() {
+            if relative.ends_with(".zip") {
+                continue;
+            }
+            let bytes = fs::read(&path)
+                .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+            *total += bytes.len();
+            if *total > 64 * 1024 * 1024 {
+                return Err("项目源码超过 64 MiB".to_string());
+            }
+            if files.len() >= 4096 {
+                return Err("项目源码文件数超过 4096".to_string());
+            }
+            files.push((relative, bytes));
+        }
+    }
+    Ok(())
+}
+
+/// Export the whole standard Svelte workspace as a buildable source ZIP.
+pub fn export_source_zip(project: &store::Project) -> Result<(String, Vec<u8>), String> {
+    let root = &project.workspace;
+    let mut files = Vec::new();
+    let mut total = 0usize;
+    collect_source(root, root, &mut files, &mut total)?;
+    // 模板构建会把 SDK vendor 到临时目录并改写 Cargo.toml 路径；源码包已带
+    // 根目录 sdk/rust，导出时改为项目内相对路径，保证解压后可直接构建。
+    if root.join("sdk").join("rust").join("Cargo.toml").is_file() {
+        for (name, bytes) in &mut files {
+            if name == "Cargo.toml" {
+                let text = String::from_utf8_lossy(bytes).replace("../../sdk/rust", "sdk/rust");
+                *bytes = text.into_bytes();
+            }
+        }
+    }
+    let usage = format!(
+        "# {} 源码使用说明\n\n这是 WebXUI 标准 Svelte 项目源码包（不是旧 AOT 工程）。\n\n## 环境要求\n\n- Node.js 与 pnpm\n- Rust 工具链；构建目标平台前可执行 `rustup target add <platform>`\n- Windows 可在 Git Bash 中执行 `sh` 脚本\n\n## 构建\n\n1. 解压后进入项目根目录\n2. 安装前端依赖并构建前端：`pnpm --dir webxui install && pnpm --dir webxui run build`\n3. 构建 Rust 后端与产物：`sh build.sh <appId> <version> <platform>`\n   - 例如：`sh build.sh {} 0.1.0 x86_64-pc-windows-msvc`\n   - 产物在 `out/<appId>.exe`（Windows）或 `out/<appId>`（其他平台）\n4. 可选打包成插件包：`plugin-tools build --dir . --platform <platform> --out dist/<appId>.spk`\n\n## 目录\n\n- `webxui/`：Vite + Svelte 5 前端与页面源码（`pages/*.svelte`、`components/`）\n- `package/manifest.json`：标准 spk 清单\n- `src/main.rs`：Rust 后端\n- `build.sh` / `build.json`：构建脚本与构建描述\n- `sdk/rust/`：构建所需的 Rust SDK\n\n## 数据库\n\n页面数据表通过宿主 Turso 插件访问；首次安装/运行前确认目标宿主已安装 Turso 与项目依赖的插件。\n",
+        project.title, project.slug
+    );
+    files.push(("源码使用说明.md".to_string(), usage.into_bytes()));
+    let safe_name: String = project.title.chars().map(|ch| {
+        if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' }
+        else if ch.is_whitespace() { '-' }
+        else { ch }
+    }).collect();
+    let stem = safe_name.trim().trim_matches('-');
+    let filename = format!("{}-source.zip", if stem.is_empty() { &project.slug } else { stem });
+    let bytes = crate::export_zip::build_zip(&files)?;
+    Ok((filename, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_zip_contains_project_files_and_skips_build_dirs() {
+        let root = std::env::temp_dir().join(format!(
+            "webxui-source-zip-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(root.join("webxui/pages")).unwrap();
+        fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        fs::create_dir_all(root.join("package/payload/web")).unwrap();
+        fs::write(root.join("webxui/pages/home.svelte"), "<Column data-wx-id=\"root\" />").unwrap();
+        fs::write(root.join("Cargo.toml"), "[package]\nname=\"demo\"").unwrap();
+        fs::write(root.join("node_modules/pkg/index.js"), "x").unwrap();
+        fs::write(root.join("package/payload/web/index.html"), "<html>").unwrap();
+        let project = store::Project {
+            id: "proj-demo".to_string(),
+            workspace: root.clone(),
+            title: "Demo".to_string(),
+            kind: "simple".to_string(),
+            headless: false,
+            skip_review: false,
+            slug: "demo".to_string(),
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        };
+        fs::create_dir_all(root.join("sdk/rust")).unwrap();
+        fs::write(root.join("sdk/rust/Cargo.toml"), "[package]\nname=\"svcd-plugin\"").unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname=\"demo\"\n[dependencies]\nsvcd-plugin = { path = \"../../sdk/rust\" }\n",
+        ).unwrap();
+        let (filename, bytes) = export_source_zip(&project).unwrap();
+        assert_eq!(filename, "Demo-source.zip");
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut names = Vec::new();
+        for index in 0..archive.len() {
+            names.push(archive.by_index(index).unwrap().name().to_string());
+        }
+        assert!(names.contains(&"webxui/pages/home.svelte".to_string()));
+        assert!(names.contains(&"Cargo.toml".to_string()));
+        assert!(names.contains(&"源码使用说明.md".to_string()));
+        let mut cargo_entry = archive.by_name("Cargo.toml").unwrap();
+        let mut cargo_text = String::new();
+        std::io::Read::read_to_string(&mut cargo_entry, &mut cargo_text).unwrap();
+        assert!(cargo_text.contains("path = \"sdk/rust\""));
+        assert!(!names.iter().any(|name| name.starts_with("node_modules/")));
+        assert!(!names.iter().any(|name| name.starts_with("package/payload/")));
+        let _ = fs::remove_dir_all(&root);
+    }
+}

@@ -73,6 +73,7 @@ const CAPABILITIES: &[&str] = &[
     "upload_asset",
     "delete_asset",
     "export_file_archive",
+    "export_source_zip",
     "import_file_archive",
     "list_snippets",
     "save_snippet",
@@ -347,6 +348,10 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "export_file_archive" => match self.export_file_archive(arguments) {
+                Ok(output) => output,
+                Err(error) => ToolOutcome::error(error),
+            },
+            "export_source_zip" => match self.export_source_zip(arguments) {
                 Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
@@ -1214,6 +1219,25 @@ impl Webui {
     }
 
     /// Export document.json + referenced assets as a zip the browser downloads.
+    fn export_source_zip(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
+        let id = arguments
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "export_source_zip 需要 id".to_string())?;
+        let project = crate::workbench::project_record(&self.paths, id)
+            .map_err(|_| format!("项目不存在：{id}"))?;
+        let (name, zip) = crate::project_bundle::export_source_zip(&project)?;
+        let temp = self
+            .temp_dir
+            .as_deref()
+            .ok_or_else(|| "宿主没有临时目录环境变量 SVCD_TEMP_DIR".to_string())?;
+        let mut writer = svcd_plugin::blob::BlobWriter::create_in(temp, &name, "application/zip")?;
+        writer
+            .write_all(&zip)
+            .map_err(|error| format!("写源码归档失败：{error}"))?;
+        Ok(writer.finish())
+    }
+
     fn export_file_archive(&mut self, arguments: &Value) -> Result<ToolOutcome, String> {
         let id = arguments
             .get("id")

@@ -584,6 +584,19 @@
       }
     },
     {
+      "name": "export_source_zip",
+      "effect": "write",
+      "desc": "把标准 Svelte 项目源码目录打包成 ZIP（排除依赖/构建产物），返回 $blob 供浏览器下载",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "import_file_archive",
       "effect": "write",
       "desc": "导入 .wxui zip：写文档、还原资源并把页面里的 /f/ URL 改到新项目 id",
