@@ -176,3 +176,5 @@
 
 - 插件删除旧 A2UI 组件适配器 `components.rs` 内容与旧 `pages.rs` 页面存储；`components.rs` 只保留路径工具。旧文件/资源 A2UI 测试删除。
 - 旧编辑器外壳接入无代码事件能力编辑：选择事件、搜索能力、填参数、生成 Svelte 事件处理器；详细事实见源码仓 ADR-0015 与 `.scratch/a2ui-cleanup-event-editor/`。
+
+- 事件编辑器追加多步骤动作：一个事件可配置多个顺序能力调用，支持步骤增删、排序和逐步骤参数表单；生成单一 Svelte 事件处理器中的顺序 `await invoke`。
