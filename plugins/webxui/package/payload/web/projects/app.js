@@ -314,7 +314,7 @@ function projectRow(file) {
         <button class="icon-btn" type="button" data-action="publish" title="发布应用工程" aria-label="发布 ${escapeHtml(
           file.name,
         )}">${ICONS.publish}</button>
-        <button class="icon-btn" type="button" data-action="export" title="导出 .wxui" aria-label="导出 ${escapeHtml(
+        <button class="icon-btn" type="button" data-action="export" title="${file.svelte === true ? "下载源码 ZIP" : "导出 .wxui"}" aria-label="${file.svelte === true ? "下载源码" : "导出"} ${escapeHtml(
           file.name,
         )}">${ICONS.download}</button>
         <button class="icon-btn" type="button" data-action="rename" title="修改项目信息" aria-label="修改项目信息 ${escapeHtml(
@@ -596,7 +596,10 @@ function showOverview(file) {
         <h2>${escapeHtml(file.name)}</h2>
         <p>项目 <code>${escapeHtml(file.id)}</code>${isPublic ? ' <span class="badge-public">公共项目</span>' : ""}</p>
       </div>
-      <button type="button" class="btn overview-edit" data-overview-action="edit-project">修改项目信息</button>
+      <span class="overview-actions">
+        ${file.svelte === true ? '<button type="button" class="btn" data-overview-action="download-source">下载源码</button>' : ""}
+        <button type="button" class="btn overview-edit" data-overview-action="edit-project">修改项目信息</button>
+      </span>
     </div>
     <dl class="overview-stats">
       <div><dt>页面</dt><dd>${file.pages}</dd></div>
@@ -2215,19 +2218,29 @@ async function renamePage(file, pageName) {
 
 async function exportProject(file) {
   if (file.svelte === true) {
-    const result = await invoke("wb_project_export", { project_id: file.id });
-    const blob = new Blob([`${JSON.stringify(result.content, null, 2)}\n`], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = result.filename || `${file.name}.wxui`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast(`已导出 ${link.download}`, "success");
+    // 标准 Svelte 项目下载源码 ZIP；走 $blob 传输，避免旧 .wxui JSON 超过
+    // 宿主 1 MiB 帧上限导致 30 秒超时和 service is not available。
+    try {
+      const result = await ui.invokeResult("export_source_zip", { id: file.id }, { timeoutMs: 180000 });
+      if (result.isError) throw new Error(result.text || "下载源码失败");
+      const blobId = result.structuredContent?.["$blob"];
+      if (typeof blobId !== "string") throw new Error("下载源码没有返回 blob");
+      const link = Array.isArray(result.content)
+        ? result.content.find(
+            (part) =>
+              part &&
+              typeof part === "object" &&
+              part.type === "resource_link" &&
+              typeof part.name === "string",
+          )
+        : undefined;
+      const filename =
+        link && typeof link.name === "string" ? link.name : `${file.name}-source.zip`;
+      await ui.downloadBlob(blobId, { filename });
+      toast(`已下载源码 ${filename}`, "success");
+    } catch (error) {
+      fail(error);
+    }
     return;
   }
   const doc = await loadDoc(file.id).catch(() => null);
@@ -2710,6 +2723,7 @@ $("overview").addEventListener("click", (event) => {
     else if (overviewAction === "edit-page") openEditor(file.id, target.dataset.page);
     else if (overviewAction === "rename-page") void renamePage(file, target.dataset.page);
     else if (overviewAction === "edit-project") void editProjectInfo(file);
+    else if (overviewAction === "download-source") void exportProject(file);
     else if (overviewAction === "back-to-overview") void selectProject(file.id);
     else if (overviewAction === "preview-save") void previewTableSave();
     else if (overviewAction === "cancel-preview") {
