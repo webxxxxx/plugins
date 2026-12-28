@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "turso"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "getrandom",
  "serde",
