@@ -729,6 +729,26 @@ const EDITOR_BRIDGE_SCRIPT: &str = r#"<script>
     document.querySelectorAll("[data-wx-editor-hover]").forEach(function (node) { node.removeAttribute("data-wx-editor-hover"); });
     if (el) el.setAttribute("data-wx-editor-hover", "");
   }, true);
+  document.addEventListener("dragover", function (event) {
+    var el = closest(event.target);
+    if (!el) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    document.querySelectorAll("[data-wx-editor-hover]").forEach(function (node) { node.removeAttribute("data-wx-editor-hover"); });
+    el.setAttribute("data-wx-editor-hover", "");
+  }, true);
+  document.addEventListener("drop", function (event) {
+    var el = closest(event.target);
+    var component = event.dataTransfer ? event.dataTransfer.getData("text/plain") : "";
+    if (!component) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.parent.postMessage({
+      type: "webxui:drop",
+      component: component,
+      id: el ? el.getAttribute("data-wx-id") : ""
+    }, "*");
+  }, true);
   document.addEventListener("keydown", function (event) {
     var key = event.key;
     if (key === "Delete" || key === "Backspace") {
