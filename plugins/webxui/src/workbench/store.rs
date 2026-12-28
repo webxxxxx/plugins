@@ -278,7 +278,9 @@ pub fn export_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let id = require_string(object, "project_id")?;
     let project = project(paths, id)?;
-    require_complex(&project)?;
+    if project.kind == "simple" {
+        return crate::project_bundle::export_bundle(&project);
+    }
     let path = project.workspace.join("webxui").join("current.json");
     let bytes = fs::read(&path).map_err(|error| format!("读取项目文件失败：{error}"))?;
     let content: Value = serde_json::from_slice(&bytes)

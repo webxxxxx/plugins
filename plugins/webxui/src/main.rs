@@ -28,6 +28,7 @@ mod export_zip;
 mod files;
 mod pages;
 mod preview;
+mod project_bundle;
 mod publish;
 mod svelte_components;
 mod svelte_pages;
@@ -1252,6 +1253,9 @@ impl Webui {
             .filter(|value| value.is_object())
             .ok_or_else(|| "import_file 需要 document 对象".to_string())?;
         let id = arguments.get("id").and_then(Value::as_str);
+        if document.get("format").and_then(Value::as_str) == Some(crate::project_bundle::FORMAT) {
+            return crate::project_bundle::import_bundle(&self.paths, document);
+        }
         files::import_document(&self.paths, document, id)
     }
 

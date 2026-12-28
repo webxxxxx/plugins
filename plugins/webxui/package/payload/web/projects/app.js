@@ -2184,6 +2184,22 @@ async function renamePage(file, pageName) {
 }
 
 async function exportProject(file) {
+  if (file.svelte === true) {
+    const result = await invoke("wb_project_export", { project_id: file.id });
+    const blob = new Blob([`${JSON.stringify(result.content, null, 2)}\n`], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = result.filename || `${file.name}.wxui`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`已导出 ${link.download}`, "success");
+    return;
+  }
   const doc = await loadDoc(file.id).catch(() => null);
   if (doc === null) return;
   const body = {
@@ -2399,8 +2415,14 @@ async function importProject(event) {
   setBusy(true);
   try {
     let payload = JSON.parse(await file.text());
+    if (payload?.format === "webxui-svelte-project/1") {
+      const imported = await invoke("import_file", { document: payload });
+      await loadFiles();
+      await selectProject(imported.id);
+      return;
+    }
     if (payload === null || typeof payload !== "object" || !Array.isArray(payload.pages)) {
-      throw new Error("不是 WebxUI 项目文件（缺 pages）");
+      throw new Error("不是 WebXUI 项目文件（缺 pages）");
     }
     if (payload.format !== undefined && payload.format !== FILE_FORMAT) {
       throw new Error(`不支持的格式 ${payload.format}`);
