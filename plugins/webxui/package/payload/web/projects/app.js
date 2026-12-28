@@ -2243,6 +2243,20 @@ async function editProjectInfo(file) {
   setBusy(true);
   try {
     const args = { id: file.id, name: nextName, visibility: nextVisibility };
+    if (file.svelte === true) {
+      const saved = await invoke("save_project_meta", args);
+      if (nextName !== file.name) {
+        await invoke("wb_project_rename", { project_id: file.id, title: nextName });
+      }
+      state.docs.delete(file.id);
+      await loadFiles();
+      await loadDoc(file.id);
+      renderTree();
+      renderCrumbs();
+      await renderStage();
+      closeDialog($("form-dialog"));
+      return;
+    }
     if (nextId !== file.id) args.newId = nextId;
     const saved = await invoke("save_project_meta", args);
     state.docs.delete(file.id);
@@ -2276,7 +2290,11 @@ async function deleteProject(file) {
   if (!ok) return;
   setBusy(true);
   try {
-    await invoke("delete_file", { id: file.id });
+    if (file.svelte === true) {
+      await invoke("wb_project_delete", { project_id: file.id });
+    } else {
+      await invoke("delete_file", { id: file.id });
+    }
     state.docs.delete(file.id);
     state.expanded.delete(file.id);
     if (state.selected?.fileId === file.id) state.selected = null;

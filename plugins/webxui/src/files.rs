@@ -128,6 +128,7 @@ fn standard_project_doc(project: &crate::workbench::store::Project) -> Value {
         "migrations": meta.get("migrations").cloned().unwrap_or(json!([])),
         "app": app,
         "visibility": meta.get("visibility").cloned().unwrap_or(json!("private")),
+        "workspace": project.workspace.to_string_lossy(),
         "svelte": true,
     });
     if let Some(tokens) = meta.get("tokens") {
@@ -200,6 +201,86 @@ pub fn save_with_tokens(
     checkpoint: Option<&str>,
     expected_revision: Option<u64>,
 ) -> Result<Value, String> {
+    if let Ok(project) = crate::workbench::project_record(paths, id) {
+        let existing = get(paths, id)?;
+        let actual = existing
+            .get("revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if let Some(expected) = expected_revision {
+            if expected != actual {
+                return Err(format!("CONFLICT actual={actual} expected={expected}"));
+            }
+        }
+        let old_names: Vec<String> = existing
+            .get("pages")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| row.get("name").and_then(Value::as_str).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut new_names: Vec<String> = Vec::new();
+        let mut titles: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        for page in pages {
+            let Some(name) = page.get("name").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()) else {
+                return Err("每个页面都需要非空 name".to_string());
+            };
+            if new_names.iter().any(|existing| existing == name) {
+                return Err(format!("页面名重复：{name}"));
+            }
+            let title = page.get("title").and_then(Value::as_str).unwrap_or(name).to_string();
+            titles.insert(name.to_string(), title);
+            new_names.push(name.to_string());
+        }
+        let removed: Vec<String> = old_names.iter().filter(|name| !new_names.contains(name)).cloned().collect();
+        let added: Vec<String> = new_names.iter().filter(|name| !old_names.contains(name)).cloned().collect();
+        let pages_dir = project.workspace.join("webxui").join("pages");
+        fs::create_dir_all(&pages_dir).map_err(|error| format!("创建 {} 失败：{error}", pages_dir.display()))?;
+        if removed.len() == 1 && added.len() == 1 {
+            let from = pages_dir.join(format!("{}.svelte", removed[0]));
+            let to = pages_dir.join(format!("{}.svelte", added[0]));
+            if from.is_file() {
+                fs::rename(&from, &to).map_err(|error| format!("重命名页面失败：{error}"))?;
+            }
+        } else {
+            for name in &removed {
+                let path = pages_dir.join(format!("{name}.svelte"));
+                if path.is_file() {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+            for name in &added {
+                let path = pages_dir.join(format!("{name}.svelte"));
+                if !path.is_file() {
+                    let title = titles.get(name).cloned().unwrap_or_else(|| name.clone());
+                    let source = format!("<script lang=\"ts\">\n</script>\n\n<main data-wx-id=\"root\" class=\"p-6\">\n  <h1 class=\"text-2xl font-bold\">{title}</h1>\n</main>\n");
+                    fs::write(&path, source).map_err(|error| format!("创建页面 {} 失败：{error}", path.display()))?;
+                }
+            }
+        }
+        let fallback = existing.get("name").and_then(Value::as_str).unwrap_or(id);
+        let name = clean_name(name, fallback)?;
+        let revision = actual + 1;
+        let mut next = existing.clone();
+        next["name"] = json!(name);
+        next["revision"] = json!(revision);
+        next["updatedAt"] = json!(now_secs());
+        if let Some(tokens) = tokens { next["tokens"] = tokens.clone(); }
+        next["pages"] = Value::Array(
+            new_names.iter().map(|name| json!({
+                "name": name,
+                "title": titles.get(name).cloned().unwrap_or_else(|| name.clone()),
+                "snapshot": null,
+                "svelte": true,
+            })).collect()
+        );
+        write_current(paths, id, &next)?;
+        let result = summary(paths, &next);
+        return Ok(result);
+    }
+
     validate_id(id)?;
     let existing = get(paths, id).ok();
     let actual = existing
@@ -1152,6 +1233,8 @@ pub(crate) fn summary(paths: &Paths, file: &Value) -> Value {
         "app": file.get("app").cloned().unwrap_or(Value::Null),
         "visibility": file.get("visibility").cloned().unwrap_or(json!("private")),
         "tableCount": tables,
+        "workspace": file.get("workspace").cloned().unwrap_or(Value::Null),
+        "svelte": file.get("svelte").cloned().unwrap_or(Value::Bool(false)),
     })
 }
 
