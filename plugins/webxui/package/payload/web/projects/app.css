@@ -147,6 +147,15 @@ body {
   font-weight: 600;
 }
 
+.stage-edit {
+  flex: 0 0 auto;
+  border-color: var(--border);
+}
+
+.stage-edit[hidden] {
+  display: none;
+}
+
 .stage-body {
   position: relative;
   flex: 1 1 auto;

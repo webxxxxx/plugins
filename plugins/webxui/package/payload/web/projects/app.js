@@ -532,6 +532,8 @@ function renderTree() {
 // ---------- 主窗口 ----------
 
 function renderCrumbs() {
+  const editButton = $("stage-edit");
+  editButton.hidden = true;
   const complex = selectedComplex();
   if (complex !== null) {
     const tabLabels = {
@@ -563,7 +565,12 @@ function renderCrumbs() {
     return;
   }
   const trail = [escapeHtml(file.name)];
-  if (page !== null) trail.push(`<strong>${escapeHtml(page.title ?? page.name)}</strong>`);
+  if (page !== null) {
+    trail.push(`<strong>${escapeHtml(page.title ?? page.name)}</strong>`);
+    editButton.hidden = false;
+    editButton.title = `在编辑器里编辑「${page.title ?? page.name}」`;
+    editButton.setAttribute("aria-label", `编辑当前页面 ${page.title ?? page.name}`);
+  }
   if (table !== null) trail.push(`<strong>${escapeHtml(table.name)}</strong>`);
   if (state.designer?.isNew && state.selected?.kind === "table") trail.push("<strong>新建数据表</strong>");
   $("crumbs").innerHTML = trail.join('<span aria-hidden="true">/</span>');
@@ -2830,6 +2837,11 @@ $("tree").addEventListener("keydown", (event) => {
   }
 });
 
+$("stage-edit").addEventListener("click", () => {
+  const file = selectedFile();
+  const page = selectedPage();
+  if (file !== null && page !== null) openEditor(file.id, page.name);
+});
 $("new-project").addEventListener("click", () => void newProject());
 $("open-project").addEventListener("click", openProjectFile);
 $("file-input").addEventListener("change", (event) => void importProject(event));
