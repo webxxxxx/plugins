@@ -2175,6 +2175,19 @@ async function renamePage(file, pageName) {
   }
   setBusy(true);
   try {
+    if (file.svelte === true) {
+      await invoke("svelte_page_rename", {
+        project_id: file.id,
+        name: target.name,
+        next_name: name,
+        title,
+      });
+      state.docs.delete(file.id);
+      await refresh();
+      toast(`已重命名页面 ${name}`, "success");
+      remember();
+      return;
+    }
     const pages = doc.pages.map((page) => {
       const snapshot =
         name !== target.name ? renamePageEmbeds(page.snapshot, target.name, name) : page.snapshot;

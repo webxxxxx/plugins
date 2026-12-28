@@ -181,6 +181,108 @@ fn list_kind(workspace: &Path, kind: Kind) -> Result<Vec<Value>, String> {
     Ok(rows)
 }
 
+/// 从页面源码的 `let [__wxData] = $state({...})` 数据声明里读/改 dataModel.title。
+fn data_model_span(source: &str) -> Result<(usize, usize, Value), String> {
+    let marker = ["let __wxData = $state(", "let data = $state("]
+        .iter()
+        .find_map(|needle| source.find(needle).map(|index| (needle, index)))
+        .ok_or_else(|| "页面没有 PageCodec 数据声明，无法读写 dataModel.title".to_string())?;
+    let open = source[marker.1..]
+        .find('{')
+        .map(|offset| marker.1 + offset)
+        .ok_or_else(|| "页面数据声明不是 JSON 对象".to_string())?;
+    let mut stream = serde_json::Deserializer::from_str(&source[open..]).into_iter::<Value>();
+    let value = stream
+        .next()
+        .ok_or_else(|| "页面数据声明不是合法 JSON".to_string())?
+        .map_err(|error| format!("页面数据声明 JSON 解析失败：{error}"))?;
+    if !value.is_object() {
+        return Err("页面数据声明必须是 JSON 对象".to_string());
+    }
+    let end = open + stream.byte_offset();
+    Ok((open, end, value))
+}
+
+pub fn page_title_from_source(source: &str) -> Option<String> {
+    let (_, _, value) = data_model_span(source).ok()?;
+    let title = value.get("title")?.as_str()?.trim();
+    if title.is_empty() {
+        None
+    } else {
+        Some(title.to_string())
+    }
+}
+
+fn set_source_title(source: &str, title: Option<&str>) -> Result<String, String> {
+    let (start, end, mut value) = data_model_span(source)?;
+    let Some(object) = value.as_object_mut() else {
+        return Err("页面数据声明必须是 JSON 对象".to_string());
+    };
+    match title.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(title) => {
+            object.insert("title".to_string(), json!(title));
+        }
+        None => {
+            object.remove("title");
+        }
+    }
+    let serialized = serde_json::to_string(&value).map_err(|error| error.to_string())?;
+    let mut next = String::with_capacity(source.len() + 32);
+    next.push_str(&source[..start]);
+    next.push_str(&serialized);
+    next.push_str(&source[end..]);
+    Ok(next)
+}
+
+/// 首页项目树重命名页面：改 dataModel.title，必要时重命名 .svelte 文件。
+pub fn rename_page(arguments: &Value, paths: &Paths) -> Result<Value, String> {
+    let object = object(arguments, "svelte_page_rename")?;
+    let project_id = object
+        .get("project_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "svelte_page_rename 需要 project_id".to_string())?;
+    let workspace = crate::workbench::project_workspace(paths, project_id)?;
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "svelte_page_rename 需要 name".to_string())?;
+    let next_name = object
+        .get("next_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "svelte_page_rename 需要 next_name".to_string())?;
+    if !valid_name(name) || !valid_name(next_name) {
+        return Err("页面名只能包含字母/数字/连字符/下划线，不能包含路径分隔符或 ..".to_string());
+    }
+    let title = object.get("title").and_then(Value::as_str);
+    let old_path = file_path(&workspace, Kind::Page, name);
+    let new_path = file_path(&workspace, Kind::Page, next_name);
+    let source = read_source(&old_path)?;
+    let updated = set_source_title(&source, title)?;
+    if name != next_name && new_path.exists() {
+        return Err(format!("页面 {next_name} 已存在"));
+    }
+    if updated != source || name != next_name {
+        atomic_write(&new_path, &updated)?;
+        if name != next_name {
+            fs::remove_file(&old_path)
+                .map_err(|error| format!("删除旧页面 {name} 失败：{error}"))?;
+        }
+    }
+    Ok(json!({
+        "project_id": project_id,
+        "name": next_name,
+        "title": page_title_from_source(&updated).unwrap_or_else(|| next_name.to_string()),
+        "path": relative_path(Kind::Page, next_name),
+        "hash": content_hash(&updated),
+    }))
+}
+
 pub fn list(arguments: &Value) -> Result<Value, String> {
     let object = object(arguments, "svelte_files_list")?;
     let workspace = workspace_path(object)?;
@@ -510,5 +612,16 @@ mod tests {
         }));
         assert!(relative.unwrap_err().contains("绝对路径"));
         let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn reads_and_updates_page_title_from_data_declaration() {
+        let source = "<script lang=\"ts\">\n  let data = $state({\"title\":\"旧\",\"keep\":1});\n</script>";
+        assert_eq!(page_title_from_source(source).as_deref(), Some("旧"));
+        let next = set_source_title(source, Some("新标题")).unwrap();
+        assert_eq!(page_title_from_source(&next).as_deref(), Some("新标题"));
+        assert!(next.contains("\"keep\":1"));
+        let cleared = set_source_title(&next, None).unwrap();
+        assert_eq!(page_title_from_source(&cleared), None);
     }
 }

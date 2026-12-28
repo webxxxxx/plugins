@@ -149,6 +149,22 @@
       }
     },
     {
+      "name": "svelte_page_rename",
+      "effect": "write",
+      "desc": "重命名标准 Svelte 首页页面（可改 dataModel.title 与文件名）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": { "type": "string" },
+          "name": { "type": "string" },
+          "next_name": { "type": "string" },
+          "title": { "type": "string" }
+        },
+        "required": ["project_id", "name", "next_name"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "svelte_build",
       "effect": "write",
       "desc": "为已登记项目构建 Svelte 前端：先校验 webxui/components 的 component.json（缺失/非法返回 stage=validate），再 pnpm install（缺少 node_modules 时）+ pnpm run build，生成 webxui/dist；返回 ok/stage/stdout/stderr/preview_path",

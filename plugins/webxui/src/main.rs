@@ -48,6 +48,7 @@ const CAPABILITIES: &[&str] = &[
     "svelte_file_read",
     "svelte_file_write",
     "svelte_file_delete",
+    "svelte_page_rename",
     "svelte_build",
     "svelte_components_list",
     "svelte_component_manifest_write",
@@ -231,6 +232,10 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "svelte_file_delete" => match svelte_pages::delete(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "svelte_page_rename" => match svelte_pages::rename_page(arguments, &self.paths) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },

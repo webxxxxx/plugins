@@ -201,9 +201,13 @@ fn standard_project_doc(project: &crate::workbench::store::Project) -> Value {
             if name.is_empty() {
                 continue;
             }
+            let title = fs::read_to_string(&path)
+                .ok()
+                .and_then(|source| crate::svelte_pages::page_title_from_source(&source))
+                .unwrap_or_else(|| name.to_string());
             pages.push(json!({
                 "name": name,
-                "title": name,
+                "title": title,
                 "snapshot": null,
                 "svelte": true,
             }));
