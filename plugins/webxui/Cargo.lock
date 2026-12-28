@@ -222,7 +222,16 @@ dependencies = [
  "flate2",
  "serde_json",
  "svcd-plugin",
+ "webxui-app-runtime",
  "zip",
+]
+
+[[package]]
+name = "webxui-app-runtime"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "svcd-plugin",
 ]
 
 [[package]]

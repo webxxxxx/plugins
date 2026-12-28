@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+pub mod flows;
+
 pub use svcd_plugin::{serve, Context, Exit, Peer, Plugin, ToolOutcome};
 
 /// 标准应用状态：插件 data 目录下的 `state/state.json`。

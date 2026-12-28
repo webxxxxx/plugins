@@ -66,62 +66,6 @@ pub trait FlowHost {
     }
 }
 
-fn id_of(entry: &Value) -> Result<String, String> {
-    entry
-        .get("id")
-        .and_then(Value::as_str)
-        .or_else(|| entry.get("definition").and_then(|doc| doc.get("id")).and_then(Value::as_str))
-        .filter(|id| !id.trim().is_empty())
-        .map(str::to_string)
-        .ok_or_else(|| "flow 定义缺少 id".to_string())
-}
-
-fn revision_of(existing: &Value) -> Option<String> {
-    existing
-        .get("revision")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-}
-
-fn same_definition(existing: &Value, desired: &Value) -> bool {
-    existing.get("definition") == Some(desired)
-}
-
-/// 同步一份 flow：已存在且内容一致视为幂等成功；否则带 revision CAS 更新。
-pub fn sync_one(host: &dyn FlowHost, entry: &Value) -> Result<Value, String> {
-    let id = id_of(entry)?;
-    let definition = entry
-        .get("definition")
-        .filter(|value| value.is_object())
-        .ok_or_else(|| format!("flow {id} 缺少 definition 对象"))?;
-    let explicit_revision = entry.get("revision").and_then(Value::as_str);
-    let existing = if explicit_revision.is_some() {
-        None
-    } else {
-        host.flow_def(&id)?
-    };
-    if explicit_revision.is_none() {
-        if let Some(existing) = existing.as_ref() {
-            if same_definition(existing, definition) {
-                return Ok(json!({
-                    "id": id,
-                    "action": "unchanged",
-                    "revision": revision_of(existing),
-                }));
-            }
-        }
-    }
-    let owned = existing.as_ref().and_then(revision_of);
-    let revision = explicit_revision.or(owned.as_deref());
-    let stored = host.put_flow(&id, definition, revision.as_deref())?;
-    Ok(json!({
-        "id": id,
-        "action": "upserted",
-        "revision": stored.get("revision").cloned().unwrap_or(Value::Null),
-    }))
-}
-
-/// `wb_flows_register {definitions:[{id?, definition, revision?}]}`：逐份幂等同步。
 /// 启动工作台 pipeline；若该项目已有 queued/running/paused 的 run 则不重复启动。
 pub fn start_pipeline(
     host: &dyn FlowHost,
@@ -216,51 +160,42 @@ pub fn start_pipeline(
     }))
 }
 
+struct FlowSyncAdapter<'a>(&'a dyn FlowHost);
+
+impl webxui_app_runtime::flows::FlowSyncHost for FlowSyncAdapter<'_> {
+    fn flow_def(&self, id: &str) -> Result<Option<Value>, String> {
+        self.0.flow_def(id)
+    }
+
+    fn put_flow(
+        &self,
+        id: &str,
+        definition: &Value,
+        revision: Option<&str>,
+    ) -> Result<Value, String> {
+        self.0.put_flow(id, definition, revision)
+    }
+
+    fn delete_flow(&self, id: &str) -> Result<Value, String> {
+        self.0.delete_flow(id)
+    }
+}
+
+/// 幂等注册 wrapper：实际实现在 webxui-app-runtime::flows。
+pub fn sync_one(host: &dyn FlowHost, entry: &Value) -> Result<Value, String> {
+    webxui_app_runtime::flows::sync_one(&FlowSyncAdapter(host), entry)
+}
+
 pub fn register(host: &dyn FlowHost, arguments: &Value) -> Result<Value, String> {
-    let definitions = arguments
-        .get("definitions")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "wb_flows_register 需要 definitions 数组".to_string())?;
-    let mut results = Vec::new();
-    for entry in definitions {
-        results.push(sync_one(host, entry)?);
-    }
-    Ok(json!({
-        "flows": results,
-        "total": results.len(),
-    }))
+    webxui_app_runtime::flows::register(&FlowSyncAdapter(host), arguments)
 }
 
-/// `wb_flows_cleanup {ids:[...]}`：删除本工作台注册/拥有的 flow 及其 run。
 pub fn cleanup(host: &dyn FlowHost, arguments: &Value) -> Result<Value, String> {
-    let ids = arguments
-        .get("ids")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "wb_flows_cleanup 需要 ids 数组".to_string())?;
-    if ids.is_empty() {
-        return Ok(json!({ "deleted": [], "total": 0 }));
-    }
-    let mut deleted = Vec::new();
-    for id in ids {
-        let id = id
-            .as_str()
-            .filter(|id| !id.trim().is_empty())
-            .ok_or_else(|| "ids 必须是非空字符串数组".to_string())?;
-        let outcome = host.delete_flow(id)?;
-        deleted.push(json!({ "id": id, "result": outcome }));
-    }
-    Ok(json!({ "deleted": deleted, "total": deleted.len() }))
+    webxui_app_runtime::flows::cleanup(&FlowSyncAdapter(host), arguments)
 }
 
-/// 启动时把插件包 `package/workbench-flows/*.json` 同步进宿主（幂等；目录不存在/为空时为空操作）。
-/// 不放在 `package/flows/`：打包器会把含 `flows/` 的包识别为复合应用，宿主将不再
-/// 启动插件自身的 exec；工作台自有 flow 只是启动时注册的宿主 flow 定义。
 pub fn sync_directory(host: &dyn FlowHost, dir: &Path) -> Result<Value, String> {
-    sync_directory_with_limit(
-        host,
-        dir,
-        Some(crate::workbench_config::DEFAULT_MAX_MODEL_STEPS),
-    )
+    webxui_app_runtime::flows::sync_directory(&FlowSyncAdapter(host), dir)
 }
 
 /// 按 `workbench.max_model_steps` 同步随包 flow：`agent.chat@*` 节点写入或省略步数上限。
@@ -269,34 +204,11 @@ pub fn sync_directory_with_limit(
     dir: &Path,
     max_model_steps: Option<usize>,
 ) -> Result<Value, String> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(json!({ "flows": [], "total": 0, "skipped": "no packaged flows" }));
-        }
-        Err(error) => return Err(format!("读取 {} 失败：{error}", dir.display())),
-    };
-    let mut paths: Vec<_> = entries
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
-        .collect();
-    paths.sort();
-    let mut definitions = Vec::new();
-    for path in paths {
-        let bytes = fs::read(&path)
-            .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
-        let mut definition: Value = serde_json::from_slice(&bytes)
-            .map_err(|error| format!("{} 不是有效 JSON：{error}", path.display()))?;
-        apply_model_step_limit(&mut definition, max_model_steps);
-        let id = definition
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or_else(|| path.file_stem().and_then(|stem| stem.to_str()).map(str::to_string))
-            .ok_or_else(|| format!("{} 缺少 id", path.display()))?;
-        definitions.push(json!({ "id": id, "definition": definition }));
-    }
-    register(host, &json!({ "definitions": definitions }))
+    webxui_app_runtime::flows::sync_directory_with(
+        &FlowSyncAdapter(host),
+        dir,
+        &mut |definition| apply_model_step_limit(definition, max_model_steps),
+    )
 }
 
 /// 工作台阶段对话节点统一按配置写入 `max_model_steps`；配置为不限时删除该键。
