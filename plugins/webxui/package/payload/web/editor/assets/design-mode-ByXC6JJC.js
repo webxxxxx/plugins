@@ -1,0 +1,1 @@
+import{Rt as e,Vt as t}from"./adapter-props-CvhJAUVv.js";var n=Symbol.for(`webxui.design-mode`);function r(e){t(n,e)}function i(){return e(n)}export{r as n,i as t};

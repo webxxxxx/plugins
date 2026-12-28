@@ -1,0 +1,1 @@
+import{Dt as e,F as t,G as n,Mt as r,ct as i,ft as a,ut as o}from"./adapter-props-CvhJAUVv.js";var s=a(`<span class="wx-slot-placeholder svelte-1s7n24c" data-slot-empty="true" aria-hidden="true"> </span>`);function c(a,c){let l=t(c,`label`,3,`拖组件到这里`);var u=s(),d=r(u,!0);e(()=>{n(u,`data-wx-slot`,c.slot),i(d,l())}),o(a,u)}export{c as t};

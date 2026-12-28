@@ -235,11 +235,10 @@ fn main() -> Exit {
 
 const VITE_CONFIG_TS: &str = r#"import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   base: "./",
-  plugins: [svelte(), tailwindcss()],
+  plugins: [svelte()],
 });
 "#;
 
@@ -265,8 +264,7 @@ import "./app.css";
 mount(App, { target: document.getElementById("app")! });
 "#;
 
-const APP_CSS: &str = r#"@import "tailwindcss";
-@import "./styles/tokens.css";
+const APP_CSS: &str = r#"@import "./styles/tokens.css";
 @import "./styles/responsive.css";
 @import "./styles/interactions.css";
 "#;
@@ -320,29 +318,24 @@ const APP_SVELTE: &str = r#"<script lang="ts">
 {#if Page}
   <Page />
 {:else}
-  <main class="flex min-h-screen items-center justify-center p-6 text-slate-600">
+  <main style="min-height: 100vh; display: grid; place-items: center; padding: 24px; color: #475467; font: 14px/1.7 system-ui, sans-serif">
     未找到页面：{router.page}
   </main>
 {/if}
 "#;
 
 const HOME_SVELTE: &str = r#"<script lang="ts">
-  let count = $state(0);
+  import Column from "../components/Column.svelte";
+  import Text from "../components/Text.svelte";
+  import TextField from "../components/TextField.svelte";
+
+  let data = $state({ "name": "WebXUI" });
 </script>
 
-<main class="mx-auto flex min-h-screen max-w-3xl flex-col items-center justify-center gap-6 p-6 text-center">
-  <div data-wx-id="home-header" class="space-y-2">
-    <h1 class="text-4xl font-bold tracking-tight text-slate-900">WebXUI</h1>
-    <p class="text-slate-600">Vite + Svelte 5 + Tailwind 项目已就绪。</p>
-  </div>
-  <button
-    data-wx-id="home-counter"
-    class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
-    onclick={() => (count += 1)}
-  >
-    点击次数：{count}
-  </button>
-</main>
+<Column data-wx-id="root" gap={16} padding={24}>
+  <Text data-wx-id="home-title" text="WebXUI" variant="body" />
+  <TextField data-wx-id="home-name" label="名称" bind:value={data.name} />
+</Column>
 "#;
 
 const INDEX_HTML: &str = r#"<!doctype html>
@@ -352,7 +345,7 @@ const INDEX_HTML: &str = r#"<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>WebXUI</title>
   </head>
-  <body class="bg-slate-50">
+  <body>
     <div id="app"></div>
     <script type="module" src="/main.ts"></script>
   </body>
@@ -530,8 +523,6 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
             "dependencies": { "svelte": "^5.60.2" },
             "devDependencies": {
                 "@sveltejs/vite-plugin-svelte": "^7.3.3",
-                "@tailwindcss/vite": "^4.1.0",
-                "tailwindcss": "^4.1.0",
                 "typescript": "^7.0.2",
                 "vite": "^8.4.2"
             }
@@ -884,15 +875,16 @@ mod tests {
             serde_json::from_slice(&fs::read(root.join("webxui/package.json")).unwrap()).unwrap();
         assert!(package["dependencies"]["svelte"].is_string());
         assert!(package["devDependencies"]["vite"].is_string());
-        assert!(package["devDependencies"]["tailwindcss"].is_string());
+        assert!(package["devDependencies"].get("tailwindcss").is_none());
         assert_eq!(package["scripts"]["build"], json!("vite build"));
         let app_css = fs::read_to_string(root.join("webxui/app.css")).unwrap();
         assert!(app_css.contains("./styles/tokens.css"));
         let vite = fs::read_to_string(root.join("webxui/vite.config.ts")).unwrap();
         assert!(vite.contains("base: \"./\""));
-        assert!(vite.contains("tailwindcss()"));
+        assert!(!vite.contains("tailwindcss"));
         let home = fs::read_to_string(root.join("webxui/pages/home.svelte")).unwrap();
-        assert!(home.contains("data-wx-id=\"home-header\""));
+        assert!(home.contains("data-wx-id=\"root\""));
+        assert!(home.contains("bind:value={data.name}"));
         let build: Value = serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
         assert_eq!(build["build"]["command"][0], json!("sh"));
         let script = fs::read_to_string(root.join("build.sh")).unwrap();

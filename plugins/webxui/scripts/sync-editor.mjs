@@ -30,7 +30,7 @@ for (const entry of ["svelte.html"]) {
   writeFileSync(entryPath, html);
 }
 
-for (const asset of ["demo-image.svg", "embed-demo.html", "icons-sprite.svg", "icons-index.json"]) {
+for (const asset of ["demo-image.svg", "embed-demo.html"]) {
   rmSync(join(editorTarget, asset), { force: true });
   rmSync(join(plugin, "package", "payload", "web", asset), { force: true });
 }

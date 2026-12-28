@@ -1,0 +1,1 @@
+import{Rt as e,Vt as t}from"./adapter-props-CvhJAUVv.js";function n(e){return`${e.providerId}:${e.id}`}var r=Symbol(`webxui-panel-host-context`);function i(e){try{t(r,e)}catch{}}function a(){try{return e(r)}catch{return}}export{i as n,n as r,a as t};

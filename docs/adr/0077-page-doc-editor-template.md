@@ -1,0 +1,48 @@
+# ADR-0077：标准项目接入 PageDoc 直渲染编辑器并移除 Tailwind 模板
+
+- 状态：Accepted（2026-12-28）
+- 关联：issue #186、ADR-0076、源码仓 ADR-0016
+- 范围：`plugins/webxui/src/standard_project.rs`、`plugins/webxui/scripts/sync-editor.mjs`、`plugins/webxui/package/payload/web/editor/`
+
+## 背景
+
+源码仓已经把旧编辑器外壳接到 `svelte.html` 入口：App 内部以 PageDoc 编辑，文件边界用
+`svelte_file_read/write` 和 PageCodec 直接读写 `.svelte`；预览/画布共用 PageRenderer，
+不再依赖 iframe 构建链。插件当前同步的还是新 AST 编辑器产物，标准项目模板页仍是
+Tailwind + 原生 HTML（`<main>`、`<button onclick>`），`PageCodec` 无法把它解析成
+PageDoc，打开编辑器时会加载失败。
+
+## 事实
+
+- 旧编辑器入口的构建在 `.scratch/editor-dist`，同步脚本为
+  `plugins/webxui/scripts/sync-editor.mjs`；脚本会把 `./assets/` 改成
+  `editor/assets/`，目前还会删掉 `icons-sprite.svg` / `icons-index.json`，但旧编辑器
+  通过 `ensureIconSprite` 在 `editor/` 下读取这两个文件。
+- `standard_project.rs` 的 `HOME_SVELTE` 是 Tailwind 原生 HTML；`VITE_CONFIG_TS`
+  引入 `@tailwindcss/vite`；`APP_CSS` 以 `@import "tailwindcss"` 开头；脚手架在
+  `webxui/package.json` 写入 tailwind 依赖。
+- 新编辑器入口（AST/源码编辑器）仍在插件 `package/payload/web/editor/`，插件路由
+  通过 `editor/svelte.html` 提供；换掉该产物即替换编辑器入口。
+- 源码仓旧编辑器入口的构建产物目前仍包含旧 A2UI runtime 依赖（只用于尚未迁移的
+  refine/UI Pack 等旧功能），这是后续清理项，不代表继续保留 A2UI 页面格式。
+
+## 决策
+
+1. 用源码仓旧编辑器入口构建产物覆盖插件 `payload/web/editor/`；`sync-editor.mjs`
+   保留 `icons-sprite.svg` 与 `icons-index.json`，只清理 demo/embed 临时文件。
+2. 标准项目 `home.svelte` 改为 PageCodec 可往返的页面：内置组件 `Column`/`Text`/
+   `TextField`，`data-wx-id="root"` 根节点，原生 CSS（组件自带），数据绑定使用
+   `bind:value={data.name}`。
+3. 移除新标准项目模板的 Tailwind：`webxui/package.json` 不写 `tailwindcss` /
+   `@tailwindcss/vite`，`vite.config.ts` 只用 `@sveltejs/vite-plugin-svelte`，
+   `app.css` 只保留 tokens/responsive/interactions 入口，`APP_SVELTE` 和
+   `INDEX_HTML` 不再使用 Tailwind class。
+4. 不改已有项目磁盘模板；模板只影响新脚手架。旧页面（Tailwind/原生 HTML）需要
+   人工或后续转换才能进入旧编辑器，不静默重写。
+
+## 验证
+
+- `cargo test standard_project` 断言 home 模板含 `data-wx-id="root"` 与数据绑定、
+  模板不写 tailwind 依赖/配置。
+- 真实宿主（本机 svcd + 插件）新建标准项目，浏览器打开编辑器，修改属性并保存，
+  确认 `.svelte` 页面写回。
