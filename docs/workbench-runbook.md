@@ -700,3 +700,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 工作台 `wb_project_create` complex 不再写 `webxui/current.json`；`wb_project_resources` 从 `webxui/pages/*.svelte` 列页面；发布使用标准工程元数据。
 - 验证：`cargo test` 126 passed；真实宿主冒烟：插件 UI 入口 iframe 加载工作台、simple/complex 列表、新编辑器 simple 构建预览、complex 原型 tab 列出 Svelte 页面、UI Pack 安装与构建、G2 源基线确认/截图/草稿均通过；`D:\test` 旧文件未改动。
 - 补充验证：`publish_workspace` 真实 simple 标准工程发布（template.build → store.publish → releases/0.1.0.json）completed；simple 工作台发布 tab/按钮/弹框可用；内置组件旧 A2UI 注释与 `data-a2ui-id` 引用已清理（改用 `data-wx-id`）并重新同步 svelte-kit。
+
+## 79. AI refine 截图输入（#184）
+
+- 编辑器：`SvelteAiPanel` 增加“附带当前页面渲染截图”勾选（默认开启）；`refineWithAi` 在截图模式下先 `saveFile` → `buildPreview`，再调用 `refine({ messages, project_id, page, include_screenshot: true })`。
+- 插件：`refine` 捕获 `{preview_base}/svelte/{project_id}/#/{page}`（桌面 WebView2 → Obscura），PNG 写宿主临时目录后以 `{"type":"image_url","image_url":{"path":...,"size":...}}` 注入最后一条 user 消息，由 openai 系统组件按 blob path 内联为 data URI；调用结束清理临时文件。失败返回明确错误（预览服务未启动/截图提供方不可用）。
+- `svelte_page_screenshot({project_id,page?,width?,height?})` 返回 PNG dataUrl/previewUrl/bytes，供编辑器/附件/调试复用；manifest effect=read。
+- 验证：`cargo test refine_screenshot_is_injected`；真实宿主 `svelte_page_screenshot` 43KB PNG；`restore-smoke.mjs` 7/7；源码 `pnpm typecheck`/`build:editor` 通过。
