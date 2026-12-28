@@ -35,21 +35,6 @@ for (const asset of ["demo-image.svg", "embed-demo.html"]) {
   if (existsSync(source)) cpSync(source, join(plugin, "package", "payload", "web", asset));
 }
 
-const previewHtmlPath = join(editorSource, "preview.html");
-if (existsSync(previewHtmlPath)) {
-  const previewTarget = join(plugin, "package", "payload", "web", "preview");
-  mkdirSync(previewTarget, { recursive: true });
-  const previewHtml = readFileSync(previewHtmlPath, "utf8").replaceAll('"./assets/', '"/assets/');
-  writeFileSync(join(previewTarget, "preview.html"), previewHtml);
-  writeFileSync(
-    join(previewTarget, "host.html"),
-    readFileSync(previewHtmlPath, "utf8")
-      .replaceAll('"./assets/', '"editor/assets/')
-      .replace("</head>", '  <link rel="icon" type="image/svg+xml" href="webxui.svg" />\n  </head>'),
-  );
-}
-rmSync(join(editorTarget, "preview.html"), { force: true });
-
 const sourceKitSource = join(webxui, ".scratch", "source-kit.json");
 if (existsSync(sourceKitSource)) {
   cpSync(sourceKitSource, join(plugin, "package", "payload", "web", "source-kit.json"));
