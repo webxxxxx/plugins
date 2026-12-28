@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-27T18:55:14Z",
+  "generated_at": "2026-12-28T19:18:27Z",
   "releases": [
+    {
+      "version": "0.3.211",
+      "released": "2026-12-28T19:00:23Z",
+      "notes": "- chore(webxui): sync asset resolver event timing\n- chore(webxui): sync reactive image asset resolver\n- fix(workbench): allow blank prototype page source with default page\n- feat(webxui): add edit button to page preview header\n- chore(webxui): sync native structural drop containers\n- feat(workbench): confirm-close open tickets when deleting requirement\n- chore(webxui): sync button slot and grid declutter\n- chore(webxui): sync drag-only canvas placeholders\n- chore(webxui): sync lighter canvas placeholders\n- fix(workbench): drop unused flow fixed bindings\n- chore(webxui): sync native drop-container scope\n- chore(webxui): sync native drop container fix\n- chore(webxui): sync native event handlers\n- chore(webxui): sync native element events\n- chore(webxui): sync native style load fix\n- chore(webxui): sync ui pack error display\n- chore(webxui): sync native prompt rule\n- feat(webxui): restore Svelte UI pack discovery and install\n- chore(webxui): sync native element editor\n- fix(webxui): respect selected entryPage in packaged apps\n- chore(webxui): sync collapsed refine rounds\n- chore(webxui): sync refine round screenshot viewer\n- chore(webxui): sync centralized refine prompts\n- chore(webxui): sync refine draft context editor\n- chore(webxui): sync refine attachment dedupe editor\n- chore(webxui): sync incremental refine patch editor\n- chore(webxui): sync refine preview selection editor\n- chore(webxui): sync effective-round screenshot editor\n- chore(webxui): bump SDK git rev for flow sync runtime\n- refactor(sdk): extract idempotent flow sync into app runtime\n- chore(webxui): pin SDK git rev in standard project template\n- refactor(sdk): add SDK workspace and git-pinned app runtime template\n- refactor(webxui): extract standard app runtime crate\n- feat(webxui): sync refine blob upload editor and ADR\n- fix(webxui): home source download uses blob ZIP and explicit button\n- feat(webxui): include build scripts and usage guide in source ZIP\n- fix(webxui): rename standard Svelte pages with persistent title\n- fix(webxui): keep database migration idempotent with stale old files\n- chore(webxui): sync refine image quality change\n- feat(webxui): migrate project databases and versions"
+    },
     {
       "version": "0.3.210",
       "released": "2026-12-27T18:52:49Z",
@@ -22,11 +27,6 @@
       "version": "0.3.207",
       "released": "2026-12-27T18:43:43Z",
       "notes": "- merge fix: refine 沿用最近带图消息\n- fix(webxui): refine 沿用最近一条带图消息"
-    },
-    {
-      "version": "0.3.206",
-      "released": "2026-12-27T18:42:31Z",
-      "notes": "- fix(webxui): refine 后续指令保留图片上下文与视觉复刻提示"
     }
   ]
 }
