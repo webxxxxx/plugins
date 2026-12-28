@@ -30,10 +30,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
-use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};
+use svcd_plugin::{serve, Context, Exit, Peer, Plugin, ToolOutcome};
 
 struct App {
     data_dir: Option<PathBuf>,
+    peer: Peer,
 }
 
 fn state_path(data_dir: &Path) -> PathBuf {
@@ -208,8 +209,33 @@ fn state_call(data_dir: Option<&Path>, arguments: &Value) -> ToolOutcome {
     ToolOutcome::text(result.to_string())
 }
 
+fn bootstrap_call(peer: &Peer, arguments: &Value) -> ToolOutcome {
+    let Some(database) = arguments.get("database").and_then(Value::as_str) else {
+        return ToolOutcome::error("bootstrap 需要 database");
+    };
+    let Some(migrations) = arguments.get("migrations").filter(|value| value.is_array()) else {
+        return ToolOutcome::error("bootstrap 需要 migrations 数组");
+    };
+    let peer = peer.clone();
+    let database = database.to_string();
+    let migrations = migrations.clone();
+    // 宿主在执行 postInstall call 时同步等待本能力返回，不会同时泵入站
+    // svcd.call；这里把迁移交给宿主循环恢复后的后台调用，先返回让安装完成。
+    std::thread::spawn(move || {
+        if let Err(error) = peer.call(
+            "turso",
+            "migrate",
+            json!({ "database": database, "migrations": migrations }),
+        ) {
+            eprintln!("[bootstrap] turso.migrate 失败：{error}");
+        }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    ToolOutcome::text(json!({ "queued": true }).to_string())
+}
+
 impl Plugin for App {
-    const CAPABILITIES: &'static [&'static str] = &["ping", "state"];
+    const CAPABILITIES: &'static [&'static str] = &["ping", "state", "bootstrap"];
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         match name {
@@ -221,6 +247,7 @@ impl Plugin for App {
                 ToolOutcome::text(json!({ "ok": true, "message": message }).to_string())
             }
             "state" => state_call(self.data_dir.as_deref(), arguments),
+            "bootstrap" => bootstrap_call(&self.peer, arguments),
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -228,8 +255,9 @@ impl Plugin for App {
 
 fn main() -> Exit {
     let context = Context::from_env();
+    let peer = context.peer();
     let data_dir = context.data_dir().map(Path::to_path_buf);
-    serve(context, App { data_dir })
+    serve(context, App { data_dir, peer })
 }
 "#;
 
@@ -628,6 +656,19 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
                     "required": ["op"],
                     "additionalProperties": false
                 }
+            }, {
+                "name": "bootstrap",
+                "effect": "write",
+                "desc": "安装时执行项目表迁移（经宿主 Turso 插件执行幂等 migrate）",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "database": { "type": "string" },
+                        "migrations": { "type": "array" }
+                    },
+                    "required": ["database", "migrations"],
+                    "additionalProperties": false
+                }
             }]
         });
         if root.join("webxui").join("index.html").exists() {
@@ -823,13 +864,190 @@ fn copy_missing_tree(source: &Path, target: &Path) -> Result<usize, String> {
     copy_tree(source, target, false)
 }
 
+const BOOTSTRAP_FN: &str = r#"fn bootstrap_call(peer: &Peer, arguments: &Value) -> ToolOutcome {
+    let Some(database) = arguments.get("database").and_then(Value::as_str) else {
+        return ToolOutcome::error("bootstrap 需要 database");
+    };
+    let Some(migrations) = arguments.get("migrations").filter(|value| value.is_array()) else {
+        return ToolOutcome::error("bootstrap 需要 migrations 数组");
+    };
+    let peer = peer.clone();
+    let database = database.to_string();
+    let migrations = migrations.clone();
+    // 宿主在执行 postInstall call 时同步等待本能力返回，不会同时泵入站
+    // svcd.call；这里把迁移交给宿主循环恢复后的后台调用，先返回让安装完成。
+    std::thread::spawn(move || {
+        if let Err(error) = peer.call(
+            "turso",
+            "migrate",
+            json!({ "database": database, "migrations": migrations }),
+        ) {
+            eprintln!("[bootstrap] turso.migrate 失败：{error}");
+        }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    ToolOutcome::text(json!({ "queued": true }).to_string())
+}
+
+"#;
+
+/// 给旧脚手架生成的标准后端补上 bootstrap 能力；已含该能力时幂等跳过。
+fn ensure_bootstrap_backend(root: &Path) -> Result<(), String> {
+    let path = root.join("src").join("main.rs");
+    let raw = fs::read_to_string(&path)
+        .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+    let source = raw.replace("\r\n", "\n");
+    if source.contains("fn bootstrap_call")
+        && source.contains("const CAPABILITIES: &'static [&'static str] = &[\"ping\", \"state\", \"bootstrap\"]")
+    {
+        return Ok(());
+    }
+    let mut next = source.clone();
+    let replacements = [
+        (
+            "use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};",
+            "use svcd_plugin::{serve, Context, Exit, Peer, Plugin, ToolOutcome};",
+        ),
+        (
+            "struct App {\n    data_dir: Option<PathBuf>,\n}",
+            "struct App {\n    data_dir: Option<PathBuf>,\n    peer: Peer,\n}",
+        ),
+        (
+            "const CAPABILITIES: &'static [&'static str] = &[\"ping\", \"state\"];",
+            "const CAPABILITIES: &'static [&'static str] = &[\"ping\", \"state\", \"bootstrap\"];",
+        ),
+        (
+            "            \"state\" => state_call(self.data_dir.as_deref(), arguments),\n            other => ToolOutcome::error(format!(\"unknown tool: {other}\")),",
+            "            \"state\" => state_call(self.data_dir.as_deref(), arguments),\n            \"bootstrap\" => bootstrap_call(&self.peer, arguments),\n            other => ToolOutcome::error(format!(\"unknown tool: {other}\")),",
+        ),
+        (
+            "fn main() -> Exit {\n    let context = Context::from_env();\n    let data_dir = context.data_dir().map(Path::to_path_buf);\n    serve(context, App { data_dir })\n}",
+            "fn main() -> Exit {\n    let context = Context::from_env();\n    let peer = context.peer();\n    let data_dir = context.data_dir().map(Path::to_path_buf);\n    serve(context, App { data_dir, peer })\n}",
+        ),
+    ];
+    for (from, to) in replacements {
+        if !next.contains(from) {
+            return Err(format!(
+                "标准项目后端 {} 缺少可升级的脚手架模板片段，无法注入 bootstrap 表迁移能力；请手动实现 bootstrap 能力后重新发布",
+                path.display()
+            ));
+        }
+        next = next.replace(from, to);
+    }
+    if !next.contains("impl Plugin for App {") {
+        return Err(format!("标准项目后端 {} 缺少 Plugin 实现，无法注入 bootstrap 能力", path.display()));
+    }
+    next = next.replace(
+        "impl Plugin for App {",
+        &format!("{}impl Plugin for App {{", BOOTSTRAP_FN),
+    );
+    fs::write(&path, next).map_err(|error| format!("写入 {} 失败：{error}", path.display()))?;
+    Ok(())
+}
+
+fn bootstrap_capability() -> Value {
+    json!({
+        "name": "bootstrap",
+        "effect": "write",
+        "desc": "安装时执行项目表迁移（经宿主 Turso 插件执行幂等 migrate）",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "database": { "type": "string" },
+                "migrations": { "type": "array" }
+            },
+            "required": ["database", "migrations"],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn ensure_manifest_bootstrap_capability(manifest: &mut Value) -> Result<(), String> {
+    let Some(root) = manifest.as_object_mut() else {
+        return Err("package/manifest.json 必须是对象".to_string());
+    };
+    let caps = root
+        .entry("capabilities".to_string())
+        .or_insert_with(|| json!([]));
+    let Some(caps) = caps.as_array_mut() else {
+        return Err("manifest.capabilities 必须是数组".to_string());
+    };
+    if !caps
+        .iter()
+        .any(|cap| cap.get("name").and_then(Value::as_str) == Some("bootstrap"))
+    {
+        caps.push(bootstrap_capability());
+    }
+    Ok(())
+}
+
+fn post_install_bootstrap_hook(database: &str, migrations: &[Value]) -> Value {
+    let compact: Vec<Value> = migrations
+        .iter()
+        .filter_map(|migration| {
+            let version = migration.get("version")?.as_u64()?;
+            let name = migration.get("name")?.as_str()?;
+            let sql = migration.get("sql")?.as_str()?;
+            Some(json!({ "version": version, "name": name, "sql": sql }))
+        })
+        .collect();
+    json!({
+        "call": "bootstrap",
+        "arguments": {
+            "database": database,
+            "migrations": compact,
+        }
+    })
+}
+
+fn apply_post_install_bootstrap(
+    manifest: &mut Value,
+    database: &str,
+    migrations: &[Value],
+) -> Result<(), String> {
+    let Some(root) = manifest.as_object_mut() else {
+        return Err("package/manifest.json 必须是对象".to_string());
+    };
+    let hooks = root.entry("hooks".to_string()).or_insert_with(|| json!({}));
+    let Some(hooks) = hooks.as_object_mut() else {
+        return Err("manifest.hooks 必须是对象".to_string());
+    };
+    let action = post_install_bootstrap_hook(database, migrations);
+    let post = hooks.entry("postInstall".to_string()).or_insert_with(|| json!([]));
+    let Some(actions) = post.as_array_mut() else {
+        return Err("manifest.hooks.postInstall 必须是动作数组，无法追加表迁移".to_string());
+    };
+    actions.retain(|item| item.get("call").and_then(Value::as_str) != Some("bootstrap"));
+    actions.push(action);
+
+    let deps = root
+        .entry("dependencies".to_string())
+        .or_insert_with(|| json!([]));
+    let Some(deps) = deps.as_array_mut() else {
+        return Err("manifest.dependencies 必须是数组".to_string());
+    };
+    if !deps.iter().any(|dep| dep.as_str() == Some("turso")) {
+        deps.push(json!("turso"));
+    }
+    Ok(())
+}
+
 /// 准备标准工程构建：补齐脚手架，把发布计划里的版本/身份写进 package manifest。
 pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     ensure_scaffold(root, app)?;
     let manifest_path = root.join("package").join("manifest.json");
     let cargo_path = root.join("Cargo.toml");
+    let main_path = root.join("src").join("main.rs");
     let manifest_backup = fs::read(&manifest_path).ok();
     let cargo_backup = fs::read(&cargo_path).ok();
+    let main_backup = fs::read(&main_path).ok();
+    let guard = BuildGuard {
+        backups: vec![
+            (manifest_path.clone(), manifest_backup),
+            (cargo_path, cargo_backup),
+            (main_path, main_backup),
+        ],
+    };
     let mut manifest: Value = serde_json::from_slice(
         &fs::read(&manifest_path).map_err(|error| format!("读取 {} 失败：{error}", manifest_path.display()))?,
     )
@@ -845,14 +1063,33 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     {
         manifest["ui"] = json!({ "type": "web", "entry": "index.html" });
     }
+    let meta_path = root.join(".webxui").join("project.json");
+    let meta: Value = fs::read_to_string(&meta_path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    let migrations = meta
+        .get("migrations")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let project_id = meta
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&id);
+    if !migrations.is_empty() {
+        ensure_bootstrap_backend(root)?;
+        ensure_manifest_bootstrap_capability(&mut manifest)?;
+        apply_post_install_bootstrap(
+            &mut manifest,
+            &crate::tables::database_for(project_id),
+            &migrations,
+        )?;
+    }
     fs::write(&manifest_path, pretty(&manifest))
         .map_err(|error| format!("写入 {} 失败：{error}", manifest_path.display()))?;
-    Ok(BuildGuard {
-        backups: vec![
-            (manifest_path, manifest_backup),
-            (cargo_path, cargo_backup),
-        ],
-    })
+    Ok(guard)
 }
 
 #[cfg(test)]
@@ -1006,6 +1243,109 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn prepare_build_injects_bootstrap_hook_for_project_migrations() {
+        let root = temp_root("postinstall");
+        fs::create_dir_all(root.join("webxui")).unwrap();
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        ensure_scaffold(&root, &app).unwrap();
+        fs::create_dir_all(root.join(".webxui")).unwrap();
+        fs::write(
+            root.join(".webxui/project.json"),
+            serde_json::to_vec(&json!({
+                "id": "proj-abc",
+                "migrations": [{
+                    "version": 1,
+                    "name": "create_orders",
+                    "tableId": "tbl_1",
+                    "sql": "CREATE TABLE \"orders\" (\"id\" TEXT PRIMARY KEY);"
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let original_main = fs::read(root.join("src/main.rs")).unwrap();
+        {
+            let _guard = prepare_build(&root, &app).unwrap();
+            let manifest: Value =
+                serde_json::from_slice(&fs::read(root.join("package/manifest.json")).unwrap()).unwrap();
+            let actions = manifest["hooks"]["postInstall"].as_array().unwrap();
+            assert_eq!(actions.len(), 1);
+            assert_eq!(actions[0]["call"], json!("bootstrap"));
+            assert_eq!(
+                actions[0]["arguments"]["database"],
+                json!("webxui/proj-abc.db")
+            );
+            assert_eq!(actions[0]["arguments"]["migrations"][0]["version"], json!(1));
+            assert!(actions[0]["arguments"]["migrations"][0].get("tableId").is_none());
+            assert!(manifest["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|dep| dep == &json!("turso")));
+            assert!(manifest["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|cap| cap["name"] == json!("bootstrap")));
+            let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
+            assert!(main.contains("fn bootstrap_call"));
+            assert!(main.contains("\"bootstrap\" => bootstrap_call"));
+            assert!(main.contains("peer: Peer"));
+        }
+        assert_eq!(fs::read(root.join("src/main.rs")).unwrap(), original_main);
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(root.join("package/manifest.json")).unwrap()).unwrap();
+        assert!(manifest.get("hooks").is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_bootstrap_backend_upgrades_old_template_and_is_idempotent() {
+        let root = temp_root("old-backend");
+        fs::create_dir_all(root.join("src")).unwrap();
+        let old = r#"use std::fs;
+use std::path::{Path, PathBuf};
+use serde_json::{json, Value};
+use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};
+
+struct App {
+    data_dir: Option<PathBuf>,
+}
+
+impl Plugin for App {
+    const CAPABILITIES: &'static [&'static str] = &["ping", "state"];
+
+    fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+        match name {
+            "ping" => ToolOutcome::text("pong".to_string()),
+            "state" => state_call(self.data_dir.as_deref(), arguments),
+            other => ToolOutcome::error(format!("unknown tool: {other}")),
+        }
+    }
+}
+
+fn main() -> Exit {
+    let context = Context::from_env();
+    let data_dir = context.data_dir().map(Path::to_path_buf);
+    serve(context, App { data_dir })
+}
+"#;
+        fs::write(root.join("src/main.rs"), old).unwrap();
+        ensure_bootstrap_backend(&root).unwrap();
+        let once = fs::read_to_string(root.join("src/main.rs")).unwrap();
+        assert!(once.contains("use svcd_plugin::{serve, Context, Exit, Peer, Plugin, ToolOutcome};"));
+        assert!(once.contains("peer: Peer,"));
+        assert!(once.contains("const CAPABILITIES: &'static [&'static str] = &[\"ping\", \"state\", \"bootstrap\"];"));
+        assert!(once.contains("fn bootstrap_call(peer: &Peer, arguments: &Value) -> ToolOutcome"));
+        assert!(once.contains("\"bootstrap\" => bootstrap_call(&self.peer, arguments),"));
+        assert!(once.contains("let peer = context.peer();"));
+        assert!(once.contains("serve(context, App { data_dir, peer })"));
+        ensure_bootstrap_backend(&root).unwrap();
+        assert_eq!(fs::read_to_string(root.join("src/main.rs")).unwrap(), once);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
