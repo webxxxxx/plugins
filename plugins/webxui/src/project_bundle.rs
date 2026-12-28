@@ -1,5 +1,5 @@
 //! Standard Svelte project archive (`.wxui`, format `webxui-svelte-project/1`).
-//! Old A2UI snapshot documents are intentionally not compatible.
+//! Legacy declaration documents are intentionally not compatible.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -134,7 +134,7 @@ pub fn export_bundle(project: &store::Project) -> Result<Value, String> {
 /// Import a `webxui-svelte-project/1` bundle into a new standard simple project.
 pub fn import_bundle(paths: &Paths, document: &Value) -> Result<Value, String> {
     if document.get("format").and_then(Value::as_str) != Some(FORMAT) {
-        return Err(format!("不兼容的项目文件格式；只支持 {FORMAT}（旧 A2UI 项目不再兼容）"));
+        return Err(format!("不兼容的项目文件格式；只支持 {FORMAT}（旧声明式项目不再兼容）"));
     }
     let name = document.get("name").and_then(Value::as_str).filter(|value| !value.trim().is_empty()).unwrap_or("导入项目").trim().to_string();
     let files = document.get("files").and_then(Value::as_object).ok_or_else(|| "项目归档缺少 files 对象".to_string())?;

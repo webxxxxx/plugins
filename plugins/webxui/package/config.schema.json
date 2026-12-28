@@ -13,11 +13,17 @@
           "label": "推理格式",
           "type": "enum",
           "options": [
-            { "value": "express", "label": "Express（默认，统一结构生成）" },
-            { "value": "ops", "label": "ops（旧版，保留给 Express 无法表达的选区操作）" }
+            {
+              "value": "express",
+              "label": "Express（默认，统一结构生成）"
+            },
+            {
+              "value": "ops",
+              "label": "ops（旧版，保留给 Express 无法表达的选区操作）"
+            }
           ],
           "default": "express",
-          "description": "模型输出格式。express 用 A2UI Express 更新块；ops 保留旧版 RefineProposal JSON，用于给选中叶子添加兄弟节点等 Express 受限场景。"
+          "description": "模型输出格式。新编辑器使用 Svelte 源码工具；旧声明式导出格式已停用。"
         },
         {
           "key": "max_rounds",

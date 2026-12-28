@@ -1,11 +1,10 @@
-// webxui - WebxUI pages, the editor and a Node-free A2UI renderer as an svcd plugin.
+// webxui - WebXUI standard Svelte project backend, Svelte editor and workbench as an svcd plugin.
 //
 // The browser gets three things from `package/payload/web/` (the host reverse
 // proxies it under `/plugin-ui/webxui/<token>/`):
 //
 //   * `index.html` - the workbench: demo pages plus a snapshot render lab;
 //   * `editor/` - the WebxUI editor, built from `spikes/editor-prototype`;
-//   * `ui/*.html` - legacy demo pages (A2UI runtime).
 //
 // Component sources live on disk (`payload/web/components/*.svelte`); imported
 // components live in the plugin data dir. Nothing is `include_str!`-ed except
@@ -24,7 +23,6 @@ mod assets;
 mod components;
 mod export_zip;
 mod files;
-mod pages;
 mod preview;
 mod project_bundle;
 mod publish;
@@ -1432,7 +1430,7 @@ impl Webui {
                         .or_else(publish_platform_host)
                         .unwrap_or_else(|| "x86_64-pc-windows-msvc".to_string());
                     // 标准本地发布：前端由项目内 Vite 构建（build.sh 执行）写入
-                    // package/payload/web；WebXUI 不再用 QuickJS/AOT 导出或覆盖该目录。
+                    // package/payload/web；WebXUI 标准工程由 Vite 构建产物覆盖该目录。
                     _standard_guard = Some(guard);
                     (project_root.to_string_lossy().to_string(), vec![platform])
                 } else {

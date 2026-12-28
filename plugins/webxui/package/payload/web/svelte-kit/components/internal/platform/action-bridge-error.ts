@@ -120,7 +120,7 @@ export function formatActionBridgeError(error: unknown): string {
   return text;
 }
 
-/** 事件 `a2ui-action-error` 用的纯数据投影（可跨 iframe/事件序列化）。 */
+/** 事件 `webxui-action-error` 用的纯数据投影（可跨 iframe/事件序列化）。 */
 export function actionErrorDetail(error: ActionBridgeError): Record<string, unknown> {
   return {
     code: error.code,

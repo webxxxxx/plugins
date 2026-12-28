@@ -4,13 +4,9 @@
 //! the editor but awkward for "open this page on the LAN". This server listens
 //! on all interfaces by default (override with `WEBXUI_PREVIEW_BIND`) and serves:
 //!
-//!   /                 page index
-//!   /p/<name>         interactive preview (runtime, imported components)
-//!   /api/page/<name>  saved page JSON
-//!   /api/components   built-in + imported component catalog
-//!   /api/status       compile-stack status (cold/compiler/warm)
-//!   /api/component/<name>  compiled client module + adapter + CSS
-//!   /assets/* /rt/*   editor runtime chunks (shared with the editor)
+//!   /svelte/<project_id>/ v8 standard Svelte project preview
+//!   /f/<file>          exported standalone file
+//!   /health            preview health check
 //!
 //! It is deliberately tiny (std TCP, one request per connection). Loopback
 //! requests bypass auth; LAN requests need a valid host session and only pass
@@ -27,7 +23,6 @@ use std::time::Duration;
 use crate::assets;
 use crate::components::Paths;
 use crate::files;
-use crate::pages;
 
 pub struct Preview {
     pub base: String,

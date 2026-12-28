@@ -37,7 +37,7 @@
     state?: "idle" | "approved" | "rejected";
     /** 状态说明（例如驳回原因）。 */
     note?: string;
-    /** 受控样式子集；见 `src/a2ui/style.ts`。 */
+    /** 受控样式子集；见 `src/components/style.ts`。 */
     style?: unknown;
     /** `@accessibility` 信封键：映射成 ARIA 属性。 */
     a11y?: unknown;

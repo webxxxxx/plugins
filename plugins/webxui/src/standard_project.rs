@@ -4,7 +4,7 @@
 //! `src/main.rs` 是 Rust 后端，`webxui/` 是 Vite + Svelte 5 + Tailwind 前端工程根，
 //! `build.json`/`build.sh` 是标准构建脚本。构建时先执行 Vite 构建写入
 //! `package/payload/web`，再 cargo 构建后端；打包交给 `plugin bundle`。
-//! Node 只用于构建/预览，运行时不依赖 Node；不再使用 A2UI/QuickJS AOT 前端编译。
+//! Node 只用于构建/预览，运行时不依赖 Node；使用 Vite + Svelte 前端编译。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -579,7 +579,7 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
     created |= write_if_missing(
         &root.join("README.md"),
         format!(
-            "# {name}\n\n标准 spk 工程（ADR-0075）。\n\n- `package/manifest.json`：插件声明（能力/入口）\n- `webxui/`：Vite + Svelte 5 + Tailwind 前端工程根（`pages/*.svelte` 页面源、`components/*.svelte` 项目组件、`lib/`、`tests/`）\n- `src/main.rs`：Rust 后端；标准工程 `src/` 只放后端\n- `build.json` / `build.sh`：先执行 Vite 构建到 `package/payload/web`，再构建 Rust 后端；Node/pnpm 只用于构建/预览，运行时不依赖 Node\n\n页面交互使用标准 Svelte 事件与宿主模块 SDK；业务持久化走项目后端 `state` 能力，临时 UI 状态用 Svelte runes + sessionStorage；不使用 A2UI/Express/functionCall/UiStore。\n"
+            "# {name}\n\n标准 spk 工程（ADR-0075）。\n\n- `package/manifest.json`：插件声明（能力/入口）\n- `webxui/`：Vite + Svelte 5 + Tailwind 前端工程根（`pages/*.svelte` 页面源、`components/*.svelte` 项目组件、`lib/`、`tests/`）\n- `src/main.rs`：Rust 后端；标准工程 `src/` 只放后端\n- `build.json` / `build.sh`：先执行 Vite 构建到 `package/payload/web`，再构建 Rust 后端；Node/pnpm 只用于构建/预览，运行时不依赖 Node\n\n页面交互使用标准 Svelte 事件与宿主模块 SDK；业务持久化走项目后端 `state` 能力，临时 UI 状态用 Svelte runes + sessionStorage；不使用旧声明式动作协议、旧 UI 状态桥或 window 全局状态桥。\n"
         )
         .as_bytes(),
     )?;

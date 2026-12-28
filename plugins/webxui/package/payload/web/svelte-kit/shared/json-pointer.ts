@@ -1,6 +1,6 @@
 /**
  * RFC 6901 JSON Pointer（子集）：空串与 `/` 都指向根。
- * a2ui 协议与旧 runtime 共用这一份解析，避免语义漂移。
+ * WebXUI 共享这一份 JSON Pointer 解析，避免语义漂移。
  */
 export function parseJsonPointer(pointer: string): string[] {
   if (pointer === "" || pointer === "/") return [];

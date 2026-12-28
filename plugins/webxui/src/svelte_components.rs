@@ -488,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn validates_schema_v1_and_rejects_old_a2ui_fields() {
+    fn validates_schema_v1_and_rejects_old_declarative_fields() {
         assert!(validate_manifest(&valid_manifest("TaskCard"), Some("TaskCard")).is_empty());
         let old = json!({
             "format": "webxui.component/1",

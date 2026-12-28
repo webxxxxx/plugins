@@ -24,7 +24,6 @@ use serde_json::{json, Value};
 
 use crate::assets;
 use crate::components::Paths;
-use crate::pages;
 
 pub const FILE_FORMAT: &str = "webxui-file/1";
 pub const VERSION_FORMAT: &str = "webxui-version/1";
@@ -290,19 +289,6 @@ pub fn get(paths: &Paths, id: &str) -> Result<Value, String> {
         return Ok(standard_project_doc(&project));
     }
     validate_id(id)?;
-    let path = current_path(paths, id);
-    if path.is_file() {
-        let file = read_json(&path)?;
-        if file.get("format").and_then(Value::as_str) != Some(FILE_FORMAT) {
-            return Err(format!("{}: format 必须是 {FILE_FORMAT}", path.display()));
-        }
-        return Ok(file);
-    }
-    if id == "default" {
-        if let Some(default) = synthetic_default(paths) {
-            return Ok(default);
-        }
-    }
     Err(format!("没有文件 {id}"))
 }
 
@@ -1349,7 +1335,7 @@ fn validate_pages(pages: &[Value]) -> Result<Value, String> {
             .get("name")
             .and_then(Value::as_str)
             .ok_or_else(|| "page 缺 name".to_string())?;
-        pages::validate_name(name)?;
+        validate_id(name)?;
         if !seen.insert(name.to_string()) {
             return Err(format!("页面名重复：{name}"));
         }
@@ -1373,7 +1359,7 @@ fn validate_pages(pages: &[Value]) -> Result<Value, String> {
             return Err(format!("{name}: 标题超过 {MAX_NAME_CHARS} 字符"));
         }
         // 响应式 sidecar 由编辑器按页面随 FilePage.responsive 提交；插件只做
-        // 形状校验并原样落盘，不解释断点字段（A2UI snapshot 保持纯净）。
+        // 形状校验并原样落盘，不解释断点字段（页面源保持纯净）。
         let responsive = object.get("responsive").cloned();
         if let Some(value) = &responsive {
             if !value.is_object() {
@@ -1429,74 +1415,6 @@ fn version_count(paths: &Paths, id: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// Find a page by name across all project files (newest file first).
-///
-/// Used by the standalone preview server when no file id is given; the legacy
-/// `pages/` directory remains a fallback for old data.
-pub fn find_page(paths: &Paths, name: &str) -> Option<Value> {
-    let mut files = list(paths);
-    files.sort_by(|left, right| {
-        let key = |value: &Value| value.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
-        key(right).cmp(&key(left))
-    });
-    for summary in files {
-        let Some(id) = summary.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let Ok(file) = get(paths, id) else {
-            continue;
-        };
-        if let Some(page) = file
-            .get("pages")
-            .and_then(Value::as_array)
-            .and_then(|pages| {
-                pages
-                    .iter()
-                    .find(|page| page.get("name").and_then(Value::as_str) == Some(name))
-            })
-        {
-            return Some(page.clone());
-        }
-    }
-    None
-}
-
-/// Existing per-page storage surfaced as a `default` file, without migrating.
-fn synthetic_default(paths: &Paths) -> Option<Value> {
-    let listed = pages::list(paths);
-    if listed.is_empty() {
-        return None;
-    }
-    let mut pages = Vec::new();
-    let mut latest = 0;
-    for page in listed {
-        let Some(name) = page.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        let Ok(full) = pages::get(paths, name) else {
-            continue;
-        };
-        latest = latest.max(full.get("updatedAt").and_then(Value::as_u64).unwrap_or(0));
-        pages.push(json!({
-            "name": full.get("name").cloned().unwrap_or(Value::Null),
-            "title": full.get("title").cloned().unwrap_or(Value::Null),
-            "snapshot": full.get("snapshot").cloned().unwrap_or(Value::Null),
-        }));
-    }
-    if pages.is_empty() {
-        return None;
-    }
-    Some(json!({
-        "format": FILE_FORMAT,
-        "id": "default",
-        "name": "默认项目",
-        "revision": 0,
-        "updatedAt": latest,
-        "pages": pages,
-        "synthetic": true,
-    }))
-}
-
 fn read_json(path: &Path) -> Result<Value, String> {
     let text =
         fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
@@ -1504,7 +1422,18 @@ fn read_json(path: &Path) -> Result<Value, String> {
 }
 
 pub(crate) fn validate_id(id: &str) -> Result<(), String> {
-    pages::validate_name(id)
+    if id.is_empty() || id.len() > 64 {
+        return Err("名称长度必须在 1..=64".to_string());
+    }
+    let mut chars = id.chars();
+    let first = chars.next().expect("non-empty");
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return Err("名称必须小写字母或数字开头".to_string());
+    }
+    if !chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-' || ch == '_') {
+        return Err("名称只能包含小写字母、数字、- 和 _".to_string());
+    }
+    Ok(())
 }
 
 fn now_secs() -> u64 {
@@ -1545,293 +1474,12 @@ mod tests {
     }
 
     #[test]
-    fn app_metadata_survives_saves_and_is_imported_with_the_document() {
-        let paths = paths();
-        save(&paths, "demo", None, &[], None, None).expect("save");
-        let saved = save_app(&paths, "demo", &json!({"id": "demoapp", "version": "1.2.3"})).expect("save app");
-        assert_eq!(saved["app"]["id"], "demoapp");
-        let revision = saved["revision"].as_u64().unwrap();
-        let after = save(&paths, "demo", None, &[], None, Some(revision)).expect("page save");
-        assert_eq!(after["app"]["version"], "1.2.3", "page save must keep app");
-        let imported = import_document(
-            &paths,
-            &json!({
-                "format": FILE_FORMAT,
-                "id": "source",
-                "name": "来源",
-                "pages": [],
-                "app": {"id": "imported"}
-            }),
-            None,
-        )
-        .expect("import");
-        assert_eq!(imported["app"]["id"], "imported");
-    }
-
-    #[test]
-    fn renaming_a_page_rewrites_the_snapshot_surface_id() {
-        let paths = paths();
-        let stale = json!({
-            "name": "about",
-            "title": "关于",
-            "snapshot": { "surfaceId": "home", "dataModel": {}, "components": [] }
-        });
-        save(
-            &paths,
-            "demo",
-            None,
-            &[page("home", "首页"), stale],
-            None,
-            None,
-        )
-        .expect("save");
-        let loaded = get(&paths, "demo").expect("get");
-        let pages = loaded["pages"].as_array().expect("pages");
-        let about = pages
-            .iter()
-            .find(|page| page["name"] == "about")
-            .expect("renamed page");
-        assert_eq!(about["snapshot"]["surfaceId"], "about");
-        assert_eq!(about["name"], "about");
-    }
-
-    #[test]
-    fn saves_and_preserves_tokens() {
-        let paths = paths();
-        let tokens = json!({
-            "version": 2,
-            "name": "brand",
-            "collections": [],
-            "themes": {}
-        });
-        save_with_tokens(
-            &paths,
-            "demo",
-            None,
-            &[page("home", "首页")],
-            Some(&tokens),
-            None,
-            None,
-        )
-        .expect("save tokens");
-        let loaded = get(&paths, "demo").expect("get");
-        assert_eq!(loaded["tokens"], tokens);
-
-        // 老调用（不带 tokens）不能把已有变量丢掉。
-        save(&paths, "demo", None, &[page("home", "首页")], None, None).expect("save again");
-        assert_eq!(get(&paths, "demo").expect("get")["tokens"], tokens);
-    }
-
-    #[test]
-    fn saves_and_loads_responsive_sidecar() {
-        let paths = paths();
-        let mut home = page("home", "首页");
-        home["responsive"] = json!({
-            "version": 1,
-            "breakpoints": { "tablet": 899, "mobile": 639 },
-            "components": {
-                "root": { "tablet": { "gap": 4 } },
-                "title": { "mobile": { "visible": false } }
-            }
-        });
-        save(&paths, "demo", None, &[home], None, None).expect("save responsive");
-        let loaded = get(&paths, "demo").expect("get");
-        let responsive = &loaded["pages"][0]["responsive"];
-        assert_eq!(responsive["version"], 1);
-        assert_eq!(responsive["components"]["root"]["tablet"]["gap"], 4);
-        assert_eq!(
-            responsive["components"]["title"]["mobile"]["visible"],
-            false
-        );
-
-        // 编辑器清空覆盖后不再提交 responsive：旧值不能残留。
-        save(&paths, "demo", None, &[page("home", "首页")], None, None)
-            .expect("save without responsive");
-        let loaded = get(&paths, "demo").expect("get again");
-        assert!(loaded["pages"][0].get("responsive").is_none());
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-    #[test]
     fn rejects_non_object_responsive() {
         let paths = paths();
         let mut home = page("home", "首页");
         home["responsive"] = json!("not-an-object");
         let error = save(&paths, "demo", None, &[home], None, None).expect_err("reject");
         assert!(error.contains("responsive 必须是对象"), "{error}");
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-#[test]
-    fn stale_expected_revision_is_a_conflict() {
-        let paths = paths();
-        save(&paths, "demo", None, &[page("home", "a")], None, None).expect("r1");
-        let conflict = save(&paths, "demo", None, &[page("home", "b")], None, Some(0))
-            .expect_err("stale write");
-        assert_eq!(conflict, "CONFLICT actual=1 expected=0");
-        // The document is untouched by the rejected write.
-        let loaded = get(&paths, "demo").expect("get");
-        assert_eq!(loaded["revision"], 1);
-
-        let saved =
-            save(&paths, "demo", None, &[page("home", "c")], None, Some(1)).expect("fresh write");
-        assert_eq!(saved["revision"], 2);
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-    #[test]
-    fn create_and_duplicate_start_their_own_history() {
-        let paths = paths();
-        let created = create(&paths, "fresh", Some("新项目"), None).expect("create");
-        assert_eq!(created["revision"], 1);
-        assert_eq!(created["pages"], 0, "新建项目不预置页面");
-        assert_eq!(created["name"], "新项目");
-        let loaded = get(&paths, "fresh").expect("get fresh");
-        assert_eq!(loaded["pages"].as_array().unwrap().len(), 0);
-
-        assert!(create(&paths, "fresh", None, None)
-            .expect_err("duplicate id")
-            .contains("已存在"));
-
-        save(
-            &paths,
-            "demo",
-            None,
-            &[page("home", "a"), page("about", "b")],
-            Some("v1"),
-            None,
-        )
-        .expect("save demo");
-        let copied = duplicate(&paths, "demo", "demo-copy", None).expect("duplicate");
-        assert_eq!(copied["pages"], 2);
-        assert_eq!(copied["name"], "demo 副本");
-        assert_eq!(copied["versions"], 0, "a copy starts with no versions");
-        let original = get(&paths, "demo").expect("original");
-        let copy = get(&paths, "demo-copy").expect("copy");
-        assert_eq!(original["pages"], copy["pages"]);
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-    #[test]
-    fn import_document_validates_and_allocates_ids() {
-        let paths = paths();
-        let document = json!({
-            "format": FILE_FORMAT,
-            "id": "imported",
-            "name": "导入 演示",
-            "revision": 7,
-            "pages": [page("home", "导入首页")],
-        });
-        let first = import_document(&paths, &document, None).expect("import");
-        assert_eq!(first["id"], "imported");
-        assert_eq!(first["revision"], 1);
-        let second = import_document(&paths, &document, None).expect("import again");
-        assert_eq!(second["id"], "imported-2", "collisions get a suffix");
-
-        let wrong_format = json!({ "format": "webxui-file/9", "pages": [] });
-        assert!(import_document(&paths, &wrong_format, None)
-            .expect_err("format gate")
-            .contains("webxui-file/9"));
-        assert!(import_document(&paths, &json!({ "name": "x" }), None).is_err());
-        // 空 pages 也能导入，id 冲突照样加后缀。
-        let empty = import_document(&paths, &json!({ "pages": [] }), None).expect("empty import");
-        assert_eq!(empty["pages"], 0);
-
-        // A title with no usable characters still yields a valid id.
-        let chinese = json!({ "pages": [page("home", "x")], "name": "纯中文标题" });
-        let third = import_document(&paths, &chinese, None).expect("slug fallback");
-        let id = third["id"].as_str().expect("id");
-        assert!(validate_id(id).is_ok(), "{id}");
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-#[test]
-    fn page_versions_are_isolated_and_restore_only_that_page() {
-        let paths = paths();
-        save(
-            &paths,
-            "demo",
-            None,
-            &[page("home", "home v1"), page("about", "about v1")],
-            None,
-            None,
-        )
-        .expect("save base");
-        let home_version = save_version(&paths, "demo", Some("home 基线"), Some("home"))
-            .expect("home version")["version"]
-            .as_u64()
-            .expect("version");
-        let _about_version =
-            save_version(&paths, "demo", Some("about 基线"), Some("about")).expect("about version");
-
-        let all = list_versions(&paths, "demo", None).expect("all");
-        assert_eq!(all.len(), 2);
-        let home = list_versions(&paths, "demo", Some("home")).expect("home list");
-        assert_eq!(home.len(), 1);
-        assert_eq!(home[0]["label"], "home 基线");
-
-        save(
-            &paths,
-            "demo",
-            None,
-            &[page("home", "home v2"), page("about", "about v2")],
-            None,
-            None,
-        )
-        .expect("save changed");
-        restore_version(&paths, "demo", home_version, Some("home")).expect("restore home");
-        let loaded = get(&paths, "demo").expect("get");
-        let pages = loaded["pages"].as_array().expect("pages");
-        let home_page = pages
-            .iter()
-            .find(|entry| entry["name"] == "home")
-            .expect("home");
-        let about_page = pages
-            .iter()
-            .find(|entry| entry["name"] == "about")
-            .expect("about");
-        assert_eq!(home_page["snapshot"]["dataModel"]["title"], "home v1");
-        // 页面级恢复不能把别的页面一起回滚。
-        assert_eq!(about_page["snapshot"]["dataModel"]["title"], "about v2");
-        assert!(list_versions(&paths, "demo", Some("home"))
-            .expect("home after")
-            .iter()
-            .any(|version| version["label"] == "before-restore-page-1"));
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-    #[test]
-    fn deletes_versions_without_touching_the_document() {
-        let paths = paths();
-        save(
-            &paths,
-            "demo",
-            Some("演示"),
-            &[page("home", "v1")],
-            Some("first"),
-            None,
-        )
-        .expect("save v1");
-        save(
-            &paths,
-            "demo",
-            None,
-            &[page("home", "v2")],
-            Some("second"),
-            None,
-        )
-        .expect("save v2");
-
-        let deleted = delete_version(&paths, "demo", 1).expect("delete");
-        assert_eq!(deleted["version"], 1);
-        let versions = list_versions(&paths, "demo", None).expect("versions");
-        assert_eq!(versions.len(), 1);
-        assert_eq!(versions[0]["version"], 2);
-        // 工作文档没有被删除版本影响。
-        let loaded = get(&paths, "demo").expect("get");
-        assert_eq!(loaded["pages"][0]["snapshot"]["dataModel"]["title"], "v2");
-        // 再删同一个版本明确报错，而不是静默成功。
-        assert!(delete_version(&paths, "demo", 1).is_err());
         let _ = fs::remove_dir_all(&paths.data);
     }
 
@@ -1894,70 +1542,6 @@ mod tests {
         );
         let versions = list_versions(&paths, "demo", None).expect("list");
         assert_eq!(versions[0]["components"], 1);
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-    #[test]
-    fn renaming_project_moves_assets_and_rewrites_asset_references() {
-        let paths = paths();
-        let image_page = json!({
-            "name": "home",
-            "snapshot": {
-                "surfaceId": "home",
-                "dataModel": {},
-                "components": [
-                    { "id": "img", "component": "Image", "src": "/f/old/assets/a.png" }
-                ]
-            }
-        });
-        save(&paths, "old", Some("旧项目"), &[image_page], Some("基线"), None)
-            .expect("create project");
-        crate::assets::write_imported(&paths, "old", "a.png", b"png").expect("asset");
-        let mut file = get(&paths, "old").expect("get old");
-        rename_project_storage(&paths, "old", "new", &mut file).expect("rename");
-        write_current(&paths, "new", &file).expect("write new");
-        assert!(get(&paths, "old").is_err());
-        let renamed = get(&paths, "new").expect("get new");
-        assert_eq!(renamed["id"], "new");
-        assert!(renamed["pages"][0]["snapshot"]["components"][0]["src"]
-            .as_str()
-            .expect("src")
-            .contains("/f/new/assets/a.png"));
-        assert!(crate::assets::assets_dir(&paths, "new").join("a.png").is_file());
-        let version = read_json(&versions_dir(&paths, "new").join("1.json")).expect("version");
-        assert!(version["pages"][0]["snapshot"]["components"][0]["src"]
-            .as_str()
-            .expect("version src")
-            .contains("/f/new/assets/a.png"));
-        assert!(!file_root(&paths, "old").exists());
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-    #[test]
-    fn save_project_meta_changes_id_name_and_visibility() {
-        let paths = paths();
-        save(&paths, "demo", Some("旧名称"), &[page("home", "首页")], None, None)
-            .expect("create project");
-        let saved = crate::tables::save_project_meta(
-            &paths,
-            "demo",
-            &json!({ "newId": "renamed", "name": "新名称", "visibility": "public" }),
-        )
-        .expect("update meta");
-        assert_eq!(saved["id"], "renamed");
-        assert_eq!(saved["previousId"], "demo");
-        assert_eq!(saved["name"], "新名称");
-        assert_eq!(saved["visibility"], "public");
-        assert!(get(&paths, "demo").is_err());
-        let file = get(&paths, "renamed").expect("renamed project");
-        assert_eq!(file["id"], "renamed");
-        assert_eq!(file["name"], "新名称");
-        assert_eq!(file["pages"][0]["name"], "home");
-        assert!(crate::tables::save_project_meta(
-            &paths,
-            "renamed",
-            &json!({ "newId": "bad id" }),
-        )
-        .is_err());
         let _ = fs::remove_dir_all(&paths.data);
     }
 

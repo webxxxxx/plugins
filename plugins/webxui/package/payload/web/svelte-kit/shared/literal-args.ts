@@ -1,7 +1,7 @@
 /**
  * 动作 args 里字面量的防歧义编码。
  *
- * A2UI 把任意带字符串 `path` / `call` 属性的对象当成 PathRef / FunctionRef。
+ * WebXUI 把任意带字符串 `path` / `call` 属性的对象当成 PathRef / FunctionRef。
  * 能力 input schema 的参数却可能正好叫 `path`（例如 file.list 的 `path: "."`），
  * 或者字面量对象里带 `path` 字段。编辑器写常量时把这类值包成
  * `{ $literalJson: "<JSON>" }`，宿主动作桥调用前再解包；绑定的 `{ path: "/x" }`

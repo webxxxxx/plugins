@@ -2037,7 +2037,7 @@ function openEditor(fileId, page) {
     window.location.href = `editor/svelte.html?project=${encodeURIComponent(fileId)}`;
     return;
   }
-  // 旧 A2UI 项目已不兼容；标准工程统一走 Svelte 编辑器。
+  // 旧声明式项目已不兼容；标准工程统一走 Svelte 编辑器。
   window.location.href = `editor/svelte.html?project=${encodeURIComponent(fileId)}`;
 }
 

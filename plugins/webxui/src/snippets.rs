@@ -1,6 +1,6 @@
 //! Custom components (named subtree snippets) stored on disk.
 //!
-//! A custom component is not a new A2UI component type: it is a reusable subtree
+//! A custom component is a reusable subtree
 //! payload that the editor inserts with the same id remapping as paste. Storing it
 //! here (instead of localStorage) means it survives browser cache clears and is
 //! shared by every browser that opens the plugin.
@@ -16,7 +16,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 use crate::components::Paths;
-use crate::pages;
 
 pub const SNIPPET_FORMAT: &str = "webxui-snippet/1";
 const MAX_NAME_CHARS: usize = 40;
@@ -57,7 +56,7 @@ pub fn list(paths: &Paths) -> Vec<Value> {
 }
 
 pub fn save(paths: &Paths, id: &str, name: &str, payload: &Value) -> Result<Value, String> {
-    pages::validate_name(id)?;
+    crate::files::validate_id(id)?;
     // 与编辑器 normalizeSnippetName 一致：去首尾空白并把内部连续空白压成一个空格。
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
@@ -89,7 +88,7 @@ pub fn save(paths: &Paths, id: &str, name: &str, payload: &Value) -> Result<Valu
 }
 
 pub fn delete(paths: &Paths, id: &str) -> Result<(), String> {
-    pages::validate_name(id)?;
+    crate::files::validate_id(id)?;
     let path = path_of(paths, id);
     if !path.is_file() {
         return Err(format!("没有自定义组件 {id}"));

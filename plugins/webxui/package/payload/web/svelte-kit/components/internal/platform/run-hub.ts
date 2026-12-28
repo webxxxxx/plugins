@@ -1,7 +1,7 @@
 /**
  * 宿主动作桥与工作流运行订阅者之间的起跑通知通道（兼容旧的 run 恢复路径）。
  *
- * 生成的入口表单仍然是普通 A2UI Button，action 为固定宿主函数 `flow.start`；
+ * 生成的入口表单仍然是普通 WebXUI Button，action 为固定宿主函数 `flow.start`；
  * 桥成功后把 `{flow, version, runId}` 发到这里，对应工作流的运行面板据此开始
  * 读取起跑文档快照并订阅 SSE。挂在 globalThis 上，AOT 岛/编辑器预览即使各自
  * 打了一份 runtime bundle 也能收到同一条通知。

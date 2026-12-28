@@ -172,3 +172,7 @@
 - 编辑器：旧外壳（旧 Palette/Tree/PreviewControls/VersionHistory/EditorAsk/OpenFileDialog/ExportMenu/图标/旧样式）保留；底层为 `src/svelte-editor` Svelte 源码内核；预览选择/拖放/移动/删除/属性/代码/主题/线框桥接已接通；旧编辑器入口与旧运行时不再构建。
 - 尚有清理债：源码仓旧 A2UI/runtime/旧编辑器死代码与旧测试；插件旧 `workspace_publish.rs` 装配与复杂旧 agent/editor 流程的 `current.json` 兼容骨架。活动产品链路已不依赖 A2UI/AOT/QuickJS 新写入或旧编辑器入口。
 
+## A2UI/事件编辑追加（2026-12-28）
+
+- 插件删除旧 A2UI 组件适配器 `components.rs` 内容与旧 `pages.rs` 页面存储；`components.rs` 只保留路径工具。旧文件/资源 A2UI 测试删除。
+- 旧编辑器外壳接入无代码事件能力编辑：选择事件、搜索能力、填参数、生成 Svelte 事件处理器；详细事实见源码仓 ADR-0015 与 `.scratch/a2ui-cleanup-event-editor/`。
