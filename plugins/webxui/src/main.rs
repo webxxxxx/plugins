@@ -504,14 +504,21 @@ fn rename_turso_database(
     };
     let source = root.join(old);
     let target = root.join(new);
-    if !source.is_file() {
-        if target.is_file() {
-            return Ok(());
+    if target.is_file() {
+        // 目标库已迁移完成；旧版应用可能又创建了空的旧库占位，清理占位即可。
+        if source.is_file() && fs::metadata(&source).map(|meta| meta.len()).unwrap_or(1) == 0 {
+            let _ = fs::remove_file(&source);
+            for suffix in ["-wal", "-shm"] {
+                let side = std::path::PathBuf::from(format!("{}{}", source.display(), suffix));
+                if side.is_file() {
+                    let _ = fs::remove_file(side);
+                }
+            }
         }
         return Ok(());
     }
-    if target.exists() {
-        return Err(format!("目标数据库已存在：{new}"));
+    if !source.is_file() {
+        return Ok(());
     }
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)
