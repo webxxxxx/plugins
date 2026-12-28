@@ -57,6 +57,125 @@ fn versions_dir(paths: &Paths, id: &str) -> PathBuf {
 fn standard_meta_path(project: &crate::workbench::store::Project) -> PathBuf {
     project.workspace.join(".webxui").join("project.json")
 }
+fn standard_versions_dir(project: &crate::workbench::store::Project) -> PathBuf {
+    project.workspace.join(".webxui").join("versions")
+}
+
+fn copy_tree_filtered(source: &Path, target: &Path) -> Result<usize, String> {
+    fn walk(source: &Path, target: &Path) -> Result<usize, String> {
+        fs::create_dir_all(target).map_err(|error| format!("create {}: {error}", target.display()))?;
+        let mut count = 0usize;
+        for entry in fs::read_dir(source)
+            .map_err(|error| format!("read {}: {error}", source.display()))?
+            .filter_map(Result::ok)
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if matches!(name.as_str(), "node_modules" | "dist" | ".vite" | ".cache" | "coverage" | "target" | "out" | ".git" | "tests") {
+                continue;
+            }
+            let path = entry.path();
+            let destination = target.join(&name);
+            if path.is_dir() {
+                count += walk(&path, &destination)?;
+            } else if path.is_file() {
+                fs::copy(&path, &destination).map_err(|error| format!("copy {}: {error}", path.display()))?;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+    walk(source, target)
+}
+
+fn standard_save_version(
+    project: &crate::workbench::store::Project,
+    label: &str,
+    page: Option<&str>,
+) -> Result<Value, String> {
+    let doc = standard_project_doc(project);
+    if let Some(page) = page {
+        let exists = doc.get("pages").and_then(Value::as_array).is_some_and(|rows| {
+            rows.iter().any(|row| row.get("name").and_then(Value::as_str) == Some(page))
+        });
+        if !exists {
+            return Err(format!("文件 {} 没有页面 {page}", project.id));
+        }
+    }
+    let dir = standard_versions_dir(project);
+    fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+    let version = next_version(&dir)?;
+    let label = if label.trim().is_empty() { format!("v{version}") } else { label.trim().to_string() };
+    let files_dir = dir.join(format!("{version}.files"));
+    if files_dir.is_dir() {
+        fs::remove_dir_all(&files_dir).map_err(|error| format!("remove {}: {error}", files_dir.display()))?;
+    }
+    let copied = copy_tree_filtered(&project.workspace.join("webxui"), &files_dir.join("webxui"))?;
+    let meta = standard_meta_path(project);
+    if meta.is_file() {
+        fs::create_dir_all(&files_dir).map_err(|error| format!("create {}: {error}", files_dir.display()))?;
+        fs::copy(&meta, files_dir.join("project.json")).map_err(|error| format!("copy {}: {error}", meta.display()))?;
+    }
+    let revision = doc.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    let record = json!({
+        "format": VERSION_FORMAT,
+        "version": version,
+        "file": project.id,
+        "label": label,
+        "revision": revision,
+        "createdAt": now_secs(),
+        "page": page,
+        "pages": doc.get("pages").cloned().unwrap_or(json!([])),
+        "components": [],
+        "bytes": copied,
+        "svelte": true,
+    });
+    let path = dir.join(format!("{version}.json"));
+    let bytes = serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?;
+    fs::write(&path, bytes).map_err(|error| format!("write {}: {error}", path.display()))?;
+    Ok(record)
+}
+
+fn standard_restore_version(
+    paths: &Paths,
+    project: &crate::workbench::store::Project,
+    version: u64,
+    page: Option<&str>,
+) -> Result<Value, String> {
+    let dir = standard_versions_dir(project);
+    let path = dir.join(format!("{version}.json"));
+    let record = read_json(&path)?;
+    if record.get("format").and_then(Value::as_str) != Some(VERSION_FORMAT) {
+        return Err(format!("{}: format 必须是 {VERSION_FORMAT}", path.display()));
+    }
+    let files_dir = dir.join(format!("{version}.files"));
+    if !files_dir.join("webxui").is_dir() {
+        return Err(format!("版本 {version} 缺少源码快照"));
+    }
+    // Current state is checkpointed before restoring (unless restoring a page view; snapshot is whole-project).
+    let _ = standard_save_version(project, &format!("before-restore-{version}"), None)?;
+    let target = project.workspace.join("webxui");
+    for entry in fs::read_dir(&target).map_err(|error| format!("read {}: {error}", target.display()))? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if matches!(name.as_str(), "node_modules" | "dist" | ".vite" | ".cache" | "coverage" | "tests") {
+            continue;
+        }
+        let p = entry.path();
+        if p.is_dir() { let _ = fs::remove_dir_all(&p); } else { let _ = fs::remove_file(&p); }
+    }
+    let _ = copy_tree_filtered(&files_dir.join("webxui"), &target)?;
+    if files_dir.join("project.json").is_file() {
+        let meta_path = standard_meta_path(project);
+        if let Some(parent) = meta_path.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+        fs::copy(files_dir.join("project.json"), &meta_path).map_err(|e| e.to_string())?;
+    }
+    let _ = page;
+    let doc = standard_project_doc(project);
+    let mut summary = summary(paths, &doc);
+    summary["restored"] = json!(version);
+    Ok(summary)
+}
+
 
 fn standard_project_doc(project: &crate::workbench::store::Project) -> Value {
     let pages_dir = project.workspace.join("webxui").join("pages");
@@ -756,6 +875,9 @@ pub fn save_version(
     label: Option<&str>,
     page: Option<&str>,
 ) -> Result<Value, String> {
+    if let Ok(project) = crate::workbench::project_record(paths, id) {
+        return standard_save_version(&project, label.unwrap_or(""), page);
+    }
     let file = get(paths, id)?;
     let revision = file.get("revision").and_then(Value::as_u64).unwrap_or(0);
     write_version(paths, id, label.unwrap_or(""), &file, revision, page)
@@ -883,6 +1005,11 @@ fn write_version(
 /// Version list, newest first.
 /// 读一个版本记录（不可变检查点）；导出据此保证「当时的内容」。
 pub fn get_version(paths: &Paths, id: &str, version: u64) -> Result<Value, String> {
+    if let Ok(project) = crate::workbench::project_record(paths, id) {
+        let path = standard_versions_dir(&project).join(format!("{version}.json"));
+        let text = fs::read_to_string(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+        return serde_json::from_str(&text).map_err(|error| format!("parse {}: {error}", path.display()));
+    }
     let path = versions_dir(paths, id).join(format!("{version}.json"));
     let text =
         fs::read_to_string(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
@@ -895,6 +1022,34 @@ pub fn version_resources(paths: &Paths, id: &str, version: u64) -> PathBuf {
 }
 
 pub fn list_versions(paths: &Paths, id: &str, page: Option<&str>) -> Result<Vec<Value>, String> {
+    if let Ok(project) = crate::workbench::project_record(paths, id) {
+        let dir = standard_versions_dir(&project);
+        let entries = match fs::read_dir(&dir) { Ok(entries) => entries, Err(_) => return Ok(Vec::new()) };
+        let mut versions = Vec::new();
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "json") { continue; }
+            let Ok(record) = read_json(&path) else { continue };
+            if record.get("format").and_then(Value::as_str) != Some(VERSION_FORMAT) { continue; }
+            if let Some(page) = page {
+                if record.get("page").and_then(Value::as_str) != Some(page) { continue; }
+            }
+            versions.push(json!({
+                "version": record.get("version").cloned().unwrap_or(Value::Null),
+                "label": record.get("label").cloned().unwrap_or(Value::Null),
+                "revision": record.get("revision").cloned().unwrap_or(Value::Null),
+                "createdAt": record.get("createdAt").cloned().unwrap_or(Value::Null),
+                "page": record.get("page").cloned().unwrap_or(Value::Null),
+                "bytes": fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+                "components": 0,
+            }));
+        }
+        versions.sort_by(|a,b| {
+            b.get("version").and_then(Value::as_u64).unwrap_or(0)
+                .cmp(&a.get("version").and_then(Value::as_u64).unwrap_or(0))
+        });
+        return Ok(versions);
+    }
     validate_id(id)?;
     let dir = versions_dir(paths, id);
     let entries = match fs::read_dir(&dir) {
@@ -943,6 +1098,15 @@ pub fn list_versions(paths: &Paths, id: &str, page: Option<&str>) -> Result<Vec<
 /// Delete one historical version. The working document and other versions are
 /// untouched; a restore of the deleted version can no longer be performed.
 pub fn delete_version(paths: &Paths, id: &str, version: u64) -> Result<Value, String> {
+    if let Ok(project) = crate::workbench::project_record(paths, id) {
+        let dir = standard_versions_dir(&project);
+        let path = dir.join(format!("{version}.json"));
+        if !path.is_file() { return Err(format!("文件 {id} 没有版本 {version}")); }
+        fs::remove_file(&path).map_err(|error| format!("delete {}: {error}", path.display()))?;
+        let files = dir.join(format!("{version}.files"));
+        if files.is_dir() { let _ = fs::remove_dir_all(&files); }
+        return Ok(json!({ "file": id, "version": version }));
+    }
     validate_id(id)?;
     let path = versions_dir(paths, id).join(format!("{version}.json"));
     if !path.is_file() {
@@ -965,6 +1129,9 @@ pub fn restore_version(
     version: u64,
     page: Option<&str>,
 ) -> Result<Value, String> {
+    if let Ok(project) = crate::workbench::project_record(paths, id) {
+        return standard_restore_version(paths, &project, version, page);
+    }
     validate_id(id)?;
     let path = versions_dir(paths, id).join(format!("{version}.json"));
     if !path.is_file() {
