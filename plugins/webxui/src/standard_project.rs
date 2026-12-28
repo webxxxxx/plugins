@@ -1078,12 +1078,17 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .unwrap_or(&id);
+    let project_name = meta
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(&name);
     if !migrations.is_empty() {
         ensure_bootstrap_backend(root)?;
         ensure_manifest_bootstrap_capability(&mut manifest)?;
         apply_post_install_bootstrap(
             &mut manifest,
-            &crate::tables::database_for(project_id),
+            &crate::tables::database_for(project_id, project_name),
             &migrations,
         )?;
     }
@@ -1256,6 +1261,7 @@ mod tests {
             root.join(".webxui/project.json"),
             serde_json::to_vec(&json!({
                 "id": "proj-abc",
+                "name": "Todo",
                 "migrations": [{
                     "version": 1,
                     "name": "create_orders",
@@ -1276,7 +1282,7 @@ mod tests {
             assert_eq!(actions[0]["call"], json!("bootstrap"));
             assert_eq!(
                 actions[0]["arguments"]["database"],
-                json!("webxui/proj-abc.db")
+                json!("webxui/todo-proj-abc.db")
             );
             assert_eq!(actions[0]["arguments"]["migrations"][0]["version"], json!(1));
             assert!(actions[0]["arguments"]["migrations"][0].get("tableId").is_none());

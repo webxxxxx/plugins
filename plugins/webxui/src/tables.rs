@@ -3,6 +3,8 @@
 //! (`turso.migrate`); this module only produces immutable SQL migrations and
 //! updates the project document.
 
+use std::fs;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -23,9 +25,80 @@ const RESERVED: &[&str] = &["id", "created_at", "updated_at", "deleted_at"];
 
 static ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// Database file passed to turso capabilities for a project.
-pub fn database_for(project_id: &str) -> String {
+/// 项目名 slug：ASCII 小写字母/数字/下划线/连字符，其他字符折叠成 '-'。
+pub fn database_slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch.to_ascii_lowercase());
+            dash = false;
+        } else if !out.is_empty() && !dash {
+            out.push('-');
+            dash = true;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// 数据库文件路径：`webxui/<项目名 slug>-<projectId>.db`；项目名为空时退回 id。
+pub fn database_for(project_id: &str, project_name: &str) -> String {
+    let slug = database_slug(project_name);
+    if slug.is_empty() {
+        format!("webxui/{project_id}.db")
+    } else {
+        format!("webxui/{slug}-{project_id}.db")
+    }
+}
+
+/// 旧版本命名（仅用于已有项目迁移）。
+pub fn legacy_database_for(project_id: &str) -> String {
     format!("webxui/{project_id}.db")
+}
+
+/// 读取标准项目 `.webxui/project.json` 的 name；缺失时退回项目标题。
+pub fn project_display_name(project: &crate::workbench::store::Project) -> String {
+    let path = project.workspace.join(".webxui").join("project.json");
+    fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(text.as_str()).ok())
+        .and_then(|meta| {
+            meta.get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| project.title.clone())
+}
+
+pub fn project_database(project: &crate::workbench::store::Project) -> String {
+    database_for(&project.id, &project_display_name(project))
+}
+
+/// 把项目页面/组件源码里旧数据库名替换为新名；返回修改的文件数。
+pub fn rewrite_project_database(workspace: &Path, old: &str, new: &str) -> Result<usize, String> {
+    if old == new {
+        return Ok(0);
+    }
+    let mut changed = 0usize;
+    for folder in ["pages", "components"] {
+        let dir = workspace.join("webxui").join(folder);
+        let Ok(entries) = fs::read_dir(&dir) else { continue; };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("svelte") {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else { continue; };
+            if !text.contains(old) {
+                continue;
+            }
+            let next = text.replace(old, new);
+            fs::write(&path, next).map_err(|error| format!("写入 {} 失败：{error}", path.display()))?;
+            changed += 1;
+        }
+    }
+    Ok(changed)
 }
 
 fn now_secs() -> u64 {
@@ -1283,6 +1356,14 @@ pub fn plan_copy_table(
     next_tables.push(copied.clone());
     let next_value = Value::Array(next_tables);
     let plan = plan_table_change(&target, &next_value)?;
+    let source_name = files::get(paths, source_project_id)
+        .ok()
+        .and_then(|doc| doc.get("name").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| source_project_id.to_string());
+    let target_name = files::get(paths, target_id)
+        .ok()
+        .and_then(|doc| doc.get("name").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| target_id.to_string());
     let new_table = plan["tables"]
         .as_array()
         .and_then(|tables| {
@@ -1305,11 +1386,11 @@ pub fn plan_copy_table(
             "projectId": source_project_id,
             "tableId": table_id,
             "key": source_table.get("key"),
-            "database": database_for(source_project_id),
+            "database": database_for(source_project_id, &source_name),
         },
         "target": {
             "projectId": target_id,
-            "database": database_for(target_id),
+            "database": database_for(target_id, &target_name),
         },
     }))
 }
@@ -1344,6 +1425,7 @@ pub fn list_public_tables(paths: &Paths, exclude: Option<&str>) -> Result<Value,
         projects.push(json!({
             "projectId": id,
             "projectName": file.get("name").cloned().unwrap_or(json!(id)),
+            "database": file.get("database").cloned().unwrap_or(Value::Null),
             "updatedAt": file.get("updatedAt").cloned().unwrap_or(Value::Null),
             "tables": tables,
         }));
@@ -1591,5 +1673,21 @@ mod tests {
         assert_eq!(sql_literal(&json!(true)), "1");
         assert_eq!(sql_literal(&Value::Null), "NULL");
         assert_eq!(sql_literal(&json!(2.5)), "2.5");
+    }
+
+    #[test]
+    fn database_name_includes_project_name_and_legacy_migration_rewrites_pages() {
+        assert_eq!(database_for("proj-abc", "test"), "webxui/test-proj-abc.db");
+        assert_eq!(database_for("proj-abc", "My App"), "webxui/my-app-proj-abc.db");
+        assert_eq!(database_for("proj-abc", "迁移测试"), "webxui/proj-abc.db");
+        assert_eq!(legacy_database_for("proj-abc"), "webxui/proj-abc.db");
+        let root = std::env::temp_dir().join(format!("webxui-db-rewrite-{}", std::process::id()));
+        let pages = root.join("webxui").join("pages");
+        fs::create_dir_all(&pages).unwrap();
+        fs::write(pages.join("home.svelte"), "database \"webxui/proj-abc.db\"").unwrap();
+        let changed = rewrite_project_database(&root, "webxui/proj-abc.db", "webxui/test-proj-abc.db").unwrap();
+        assert_eq!(changed, 1);
+        assert!(fs::read_to_string(pages.join("home.svelte")).unwrap().contains("webxui/test-proj-abc.db"));
+        let _ = fs::remove_dir_all(&root);
     }
 }

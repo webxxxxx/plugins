@@ -1705,7 +1705,7 @@ async function previewTableSave() {
       const next = tables.find((entry) => entry.tableId === oldTable.tableId);
       if (next === undefined) continue;
       if (oldTable.softDelete?.enabled === true && next.softDelete?.enabled !== true) {
-        const count = await softDeletedCounts(ui, databaseFor(file.id), oldTable, next);
+        const count = await softDeletedCounts(ui, databaseFor(file.id, file.database), oldTable, next);
         if (count > 0) {
           blockers.push(`表「${oldTable.name}」还有 ${count} 条软删记录；请先恢复或清理已删行，再关闭软删除。`);
         }
@@ -1727,7 +1727,7 @@ async function confirmTableSave() {
   setBusy(true);
   try {
     const { plan, tableId } = pending;
-    await applyMigrations(ui, databaseFor(file.id), plan.migrations);
+    await applyMigrations(ui, databaseFor(file.id, file.database), plan.migrations);
     await invoke("save_tables", {
       id: file.id,
       tables: plan.tables,
@@ -1778,7 +1778,7 @@ async function deleteTable(fileId, tableId) {
   try {
     const tables = (doc.tables ?? []).filter((entry) => entry.tableId !== tableId);
     const plan = await invoke("plan_table_change", { id: fileId, tables });
-    await applyMigrations(ui, databaseFor(fileId), plan.migrations);
+    await applyMigrations(ui, databaseFor(fileId, doc.database), plan.migrations);
     await invoke("save_tables", {
       id: fileId,
       tables: plan.tables,
@@ -1883,7 +1883,7 @@ function openCopyDialog(file) {
       try {
         const result = await callTurso(ui, "select", {
           table: entry.table.key,
-          database: databaseFor(entry.sourceProjectId),
+          database: databaseFor(entry.sourceProjectId, entry.database),
           columns: ["id"],
           deleted: "include",
           limit: 1,
@@ -1928,7 +1928,7 @@ async function copyPublicTable(file, entry, name, copyData) {
       table: plan.table,
       copiedRows: 0,
     };
-    await saveTablePlan({ ui, invoke }, file.id, plan, { copy });
+    await saveTablePlan({ ui, invoke }, file.id, plan, { copy, database: file.database });
     state.docs.delete(file.id);
     await loadFiles();
     const doc = await loadDoc(file.id);

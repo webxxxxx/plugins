@@ -245,10 +245,12 @@ fn standard_project_doc(project: &crate::workbench::store::Project) -> Value {
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(&project.title);
+    let database = crate::tables::database_for(&project.id, &name);
     let mut doc = json!({
         "format": FILE_FORMAT,
         "id": project.id,
         "name": name,
+        "database": database,
         "revision": revision,
         "updatedAt": updated,
         "pages": pages,
@@ -1396,6 +1398,7 @@ pub(crate) fn summary(paths: &Paths, file: &Value) -> Value {
         "app": file.get("app").cloned().unwrap_or(Value::Null),
         "visibility": file.get("visibility").cloned().unwrap_or(json!("private")),
         "tableCount": tables,
+        "database": file.get("database").cloned().unwrap_or(Value::Null),
         "workspace": file.get("workspace").cloned().unwrap_or(Value::Null),
         "svelte": file.get("svelte").cloned().unwrap_or(Value::Bool(false)),
     })

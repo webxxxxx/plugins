@@ -144,6 +144,7 @@ pub fn bind(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         "roots": root_strings(&project),
         "revision": current_revision(&project.workspace),
         "file_revision": current.get("revision").cloned().unwrap_or(Value::Null),
+        "database": crate::tables::project_database(&project),
         "content": current,
     }))
 }

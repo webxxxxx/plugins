@@ -10,6 +10,7 @@
 // components live in the plugin data dir. Nothing is `include_str!`-ed except
 // the framework assets. No Node process is involved at runtime.
 
+use std::fs;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -233,9 +234,18 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
-            "svelte_build" => match svelte_pages::build(arguments, &self.paths) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
+            "svelte_build" => {
+                let migrate = arguments
+                    .get("project_id")
+                    .and_then(Value::as_str)
+                    .map(|id| migrate_project_database(&self.paths, id));
+                match migrate {
+                    Some(Err(error)) => ToolOutcome::error(error),
+                    _ => match svelte_pages::build(arguments, &self.paths) {
+                        Ok(output) => ToolOutcome::text(output.to_string()),
+                        Err(error) => ToolOutcome::error(error),
+                    },
+                }
             },
             "svelte_components_list" => match svelte_components::list(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
@@ -246,6 +256,13 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "list_files" => {
+                if let Ok(projects) = crate::workbench::all_project_records(&self.paths) {
+                    for project in projects.into_iter().filter(|project| project.kind == "simple") {
+                        if let Err(error) = migrate_project_database(&self.paths, &project.id) {
+                            eprintln!("[webxui] {error}");
+                        }
+                    }
+                }
                 ToolOutcome::text(json!({ "files": files::list(&self.paths) }).to_string())
             }
             "get_file" => match self.get_file(arguments) {
@@ -409,6 +426,13 @@ impl Plugin for Webui {
                 }
             }
             name if workbench::CAPABILITIES.contains(&name) => {
+                if name == "wb_bind_workspace" {
+                    if let Some(id) = arguments.get("project_id").and_then(Value::as_str) {
+                        if let Err(error) = migrate_project_database(&self.paths, id) {
+                            return ToolOutcome::error(error);
+                        }
+                    }
+                }
                 let host = PeerFlowHost {
                     peer: &self.peer,
                     preview_base: self.preview.as_ref().map(|preview| preview.base.clone()),
@@ -454,6 +478,87 @@ fn publish_gate_key(arguments: &Value) -> Result<String, String> {
         return Ok(format!("app:{id}"));
     }
     Err("publish 需要 workspace 或 id".to_string())
+}
+
+/// 把标准项目旧数据库 `webxui/<projectId>.db` 迁移到带项目名的新命名，
+/// 并同步替换页面/组件源码里的 database 引用。幂等；仅标准 simple 项目生效。
+fn turso_data_dir(paths: &crate::components::Paths) -> Option<std::path::PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(plugins) = paths.data.parent().and_then(|p| p.parent()) {
+        candidates.push(plugins.join("turso").join("data"));
+    }
+    if let Some(parent) = paths.data.parent() {
+        candidates.push(parent.join("turso").join("data"));
+    }
+    candidates.push(paths.data.join("turso").join("data"));
+    candidates.into_iter().find(|dir| dir.is_dir())
+}
+
+fn rename_turso_database(
+    paths: &crate::components::Paths,
+    old: &str,
+    new: &str,
+) -> Result<(), String> {
+    let Some(root) = turso_data_dir(paths) else {
+        return Err("找不到 Turso 插件数据目录".to_string());
+    };
+    let source = root.join(old);
+    let target = root.join(new);
+    if !source.is_file() {
+        if target.is_file() {
+            return Ok(());
+        }
+        return Ok(());
+    }
+    if target.exists() {
+        return Err(format!("目标数据库已存在：{new}"));
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
+    }
+    fs::rename(&source, &target)
+        .map_err(|error| format!("重命名数据库 {old} -> {new} 失败：{error}"))?;
+    for suffix in ["-wal", "-shm"] {
+        let side_source = std::path::PathBuf::from(format!("{}{}", source.display(), suffix));
+        let side_target = std::path::PathBuf::from(format!("{}{}", target.display(), suffix));
+        if side_source.is_file() {
+            let _ = fs::rename(side_source, side_target);
+        }
+    }
+    Ok(())
+}
+
+fn migrate_project_database(
+    paths: &crate::components::Paths,
+    id: &str,
+) -> Result<(), String> {
+    let Ok(project) = crate::workbench::project_record(paths, id) else {
+        return Ok(());
+    };
+    if project.kind != "simple" {
+        return Ok(());
+    }
+    let meta_path = project.workspace.join(".webxui").join("project.json");
+    let meta: Value = fs::read_to_string(&meta_path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(text.as_str()).ok())
+        .unwrap_or_else(|| json!({}));
+    let has_tables = meta
+        .get("tables")
+        .and_then(Value::as_array)
+        .is_some_and(|tables| !tables.is_empty());
+    if !has_tables {
+        return Ok(());
+    }
+    let old_db = crate::tables::legacy_database_for(id);
+    let new_db = crate::tables::project_database(&project);
+    if old_db == new_db {
+        return Ok(());
+    }
+    rename_turso_database(paths, &old_db, &new_db)?;
+    crate::tables::rewrite_project_database(&project.workspace, &old_db, &new_db)?;
+    Ok(())
 }
 
 impl Webui {
@@ -857,6 +962,7 @@ impl Webui {
             .get("id")
             .and_then(Value::as_str)
             .ok_or_else(|| "get_file 需要 id".to_string())?;
+        migrate_project_database(&self.paths, id)?;
         files::get(&self.paths, id)
     }
 
@@ -1344,6 +1450,7 @@ impl Webui {
             .get("id")
             .and_then(Value::as_str)
             .ok_or_else(|| "publish_app 需要 id".to_string())?;
+        migrate_project_database(&self.paths, id)?;
         let file = files::get(&self.paths, id)?;
         let raw = arguments
             .get("app")

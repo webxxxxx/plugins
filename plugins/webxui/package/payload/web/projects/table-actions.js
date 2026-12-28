@@ -6,8 +6,9 @@
  * 迁移/数据复制成功后再 save_tables。
  */
 
-export function databaseFor(projectId) {
-  return `webxui/${projectId}.db`;
+export function databaseFor(projectId, database) {
+  const explicit = typeof database === "string" ? database.trim() : "";
+  return explicit !== "" ? explicit : `webxui/${projectId}.db`;
 }
 
 export function newId(prefix) {
@@ -137,7 +138,7 @@ async function rollbackCopiedTable(ui, database, newTable, newMigrations) {
  */
 export async function saveTablePlan(ctx, fileId, plan, options = {}) {
   const { ui, invoke } = ctx;
-  const database = databaseFor(fileId);
+  const database = databaseFor(fileId, options.database ?? plan?.target?.database);
   await applyMigrations(ui, database, plan.migrations);
   try {
     if (options.copy) {
