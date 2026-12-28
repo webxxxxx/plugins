@@ -46,3 +46,24 @@ PageDoc，打开编辑器时会加载失败。
   模板不写 tailwind 依赖/配置。
 - 真实宿主（本机 svcd + 插件）新建标准项目，浏览器打开编辑器，修改属性并保存，
   确认 `.svelte` 页面写回。
+
+## 结果（2026-12-28）
+
+- `cargo test standard_project` 3 项通过；插件打包 `plugin-tools build` 成功
+  （525 files，unsigned），本机 `svc install --strategy replace` 并重启后
+  `webxui` 版本 0.3.210 运行。
+- 通过宿主 `wb_project_create` 新建 `real-host-smoke2`；新模板
+  `home.svelte` 已由 PageCodec 加载，旧编辑器入口从真实宿主 URL 打开。
+- 浏览器（Edge + playwright-core）在真实宿主中选中 `home-title`，把 `text`
+  改为「真实宿主标题」；自动保存把修改写进磁盘
+  `.scratch/real-host-smoke2/webxui/pages/home.svelte`，同时保留
+  `bind:value={data.name}`。
+- 该项目的 `svelte_build` 成功（`stage=build`、`ok=true`），预览服务
+  `/svelte/real-host-smoke2/` 返回 200。
+- 插件全量 `cargo test`：176 通过，1 项失败
+  `workbench::tests::dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat`
+  （workbench 重试路径，与本次 standard_project/payload 改动无关，未在本票修）。
+- 已知限制：PageCodec 只接受 PageCodec 规范的静态数据状态（模板中的
+  `$state({"name": ...})` 使用引号）；旧模板用无引号对象键
+  `$state({ name: ... })` 时会被拒绝。旧模板/手写任意 Svelte 页面仍需后续放宽
+  或走源码回退；模板不迁移已有项目。

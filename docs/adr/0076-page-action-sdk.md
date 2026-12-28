@@ -49,3 +49,5 @@ input 中可以出现 `{ path }` 数据引用，编辑器写常量时还会用 `
 - 源码仓 `tests/page-codec.test.ts` 生成 `createPageAction([...], data)` 并验证
   生成页面通过 Svelte 编译器语法检查；动作数据引用与字面量解包的运行时等价契约由
   源码仓 PageRenderer 测试对照。
+- 2026-12-28：Rust 脚手架测试通过；用临时 tsx 脚本验证了多步能力调用、`{path}`
+  数据引用解析以及 `$literalJson` 解包后的宿主调用体。
