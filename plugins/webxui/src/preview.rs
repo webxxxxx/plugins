@@ -729,6 +729,19 @@ const EDITOR_BRIDGE_SCRIPT: &str = r#"<script>
     document.querySelectorAll("[data-wx-editor-hover]").forEach(function (node) { node.removeAttribute("data-wx-editor-hover"); });
     if (el) el.setAttribute("data-wx-editor-hover", "");
   }, true);
+  document.addEventListener("keydown", function (event) {
+    var key = event.key;
+    if (key === "Delete" || key === "Backspace") {
+      event.preventDefault();
+      window.parent.postMessage({ type: "webxui:key", key: key }, "*");
+    } else if ((event.ctrlKey || event.metaKey) && key.length === 1) {
+      var lower = key.toLowerCase();
+      if (lower === "z" || lower === "y" || lower === "s") {
+        event.preventDefault();
+        window.parent.postMessage({ type: "webxui:shortcut", key: lower, shift: event.shiftKey }, "*");
+      }
+    }
+  }, true);
   window.addEventListener("message", function (event) {
     var data = event.data;
     if (!data || data.type !== "webxui:highlight") return;
