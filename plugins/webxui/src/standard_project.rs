@@ -21,245 +21,22 @@ const PLATFORMS: &[&str] = &[
     "x86_64-pc-windows-msvc",
 ];
 
-const BACKEND_MAIN: &str = r#"//! 标准 spk 工程的 Rust 后端能力。
+const BACKEND_MAIN: &str = r#"//! 标准 spk 工程的 Rust 后端入口。
 //!
-//! 前端页面在 `webxui/`，由项目自己的 Vite 构建到 `package/payload/web`；
-//! 这里提供示例 `ping` 与标准项目状态持久化 `state` 能力。
+//! 通用能力（ping/state/bootstrap）由 webxui-app-runtime 提供；
+//! 自定义能力可在这里包装 Runtime 实现自己的 Plugin 扩展。
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
-use serde_json::{json, Value};
-use svcd_plugin::{serve, Context, Exit, Peer, Plugin, ToolOutcome};
-
-struct App {
-    data_dir: Option<PathBuf>,
-    peer: Peer,
-}
-
-fn state_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("state").join("state.json")
-}
-
-fn read_state(path: &Path) -> Value {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .unwrap_or(Value::Null)
-}
-
-fn write_state(path: &Path, value: &Value) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
-    }
-    let text = serde_json::to_string_pretty(value).map_err(|error| error.to_string())?;
-    let temp = path.with_extension(format!("json.tmp-{}", std::process::id()));
-    fs::write(&temp, text).map_err(|error| format!("write {}: {error}", temp.display()))?;
-    if let Err(error) = fs::rename(&temp, path) {
-        let _ = fs::remove_file(&temp);
-        return Err(format!("replace {}: {error}", path.display()));
-    }
-    Ok(())
-}
-
-fn decode_pointer(path: &str) -> Result<Vec<String>, String> {
-    if !path.starts_with('/') {
-        return Err("path 必须是以 / 开头的 JSON Pointer".to_string());
-    }
-    Ok(path[1..]
-        .split('/')
-        .map(|part| part.replace("~1", "/").replace("~0", "~"))
-        .collect())
-}
-
-fn get_pointer(state: &Value, path: &str) -> Result<Value, String> {
-    decode_pointer(path)?;
-    Ok(state.pointer(path).cloned().unwrap_or(Value::Null))
-}
-
-fn set_pointer(state: &mut Value, path: &str, next: Value) -> Result<(), String> {
-    let parts = decode_pointer(path)?;
-    if parts.is_empty() {
-        *state = next;
-        return Ok(());
-    }
-    if !state.is_object() && !state.is_array() {
-        *state = json!({});
-    }
-    let mut current = state;
-    for index in 0..parts.len() - 1 {
-        let key = &parts[index];
-        let next_is_index = parts[index + 1].parse::<usize>().is_ok();
-        if current.is_array() {
-            let slot = key.parse::<usize>().map_err(|_| format!("数组下标非法：{key}"))?;
-            let array = current.as_array_mut().expect("array");
-            while array.len() <= slot {
-                array.push(Value::Null);
-            }
-            if !array[slot].is_object() && !array[slot].is_array() {
-                array[slot] = if next_is_index { json!([]) } else { json!({}) };
-            }
-            current = &mut array[slot];
-        } else {
-            let object = current.as_object_mut().expect("object");
-            let entry = object
-                .entry(key.clone())
-                .or_insert_with(|| if next_is_index { json!([]) } else { json!({}) });
-            if !entry.is_object() && !entry.is_array() {
-                *entry = if next_is_index { json!([]) } else { json!({}) };
-            }
-            current = entry;
-        }
-    }
-    let last = parts.last().expect("last");
-    if current.is_array() {
-        let slot = last.parse::<usize>().map_err(|_| format!("数组下标非法：{last}"))?;
-        let array = current.as_array_mut().expect("array");
-        while array.len() <= slot {
-            array.push(Value::Null);
-        }
-        array[slot] = next;
-    } else if current.is_object() {
-        current.as_object_mut().expect("object").insert(last.clone(), next);
-    } else {
-        return Err("目标节点不是对象或数组".to_string());
-    }
-    Ok(())
-}
-
-fn merge_patch(base: &mut Value, patch: &Value) {
-    match (base, patch) {
-        (Value::Object(target), Value::Object(source)) => {
-            for (key, value) in source {
-                if value.is_null() {
-                    target.remove(key);
-                } else {
-                    merge_patch(target.entry(key.clone()).or_insert(Value::Null), value);
-                }
-            }
-        }
-        (target, value) => *target = value.clone(),
-    }
-}
-
-fn state_call(data_dir: Option<&Path>, arguments: &Value) -> ToolOutcome {
-    let Some(data_dir) = data_dir else {
-        return ToolOutcome::error("state 需要插件 data 目录");
-    };
-    let path = state_path(data_dir);
-    let op = arguments.get("op").and_then(Value::as_str).unwrap_or("");
-    let result = match op {
-        "load" => json!({ "ok": true, "state": read_state(&path) }),
-        "save" => {
-            let Some(state) = arguments.get("state") else {
-                return ToolOutcome::error("state 的 save 需要 state");
-            };
-            match write_state(&path, state) {
-                Ok(()) => json!({ "ok": true, "persisted": true, "state": state }),
-                Err(_) => json!({ "ok": true, "persisted": false, "state": state }),
-            }
-        }
-        "delete" => {
-            let _ = fs::remove_file(&path);
-            json!({ "ok": true })
-        }
-        "get" => {
-            let pointer = match arguments.get("path").and_then(Value::as_str) {
-                Some(value) => value,
-                None => return ToolOutcome::error("state 的 get 需要 path"),
-            };
-            match get_pointer(&read_state(&path), pointer) {
-                Ok(value) => json!({ "ok": true, "value": value }),
-                Err(error) => return ToolOutcome::error(error),
-            }
-        }
-        "set" => {
-            let pointer = match arguments.get("path").and_then(Value::as_str) {
-                Some(value) => value,
-                None => return ToolOutcome::error("state 的 set 需要 path"),
-            };
-            let Some(value) = arguments.get("value") else {
-                return ToolOutcome::error("state 的 set 需要 value");
-            };
-            let mut state = read_state(&path);
-            if let Err(error) = set_pointer(&mut state, pointer, value.clone()) {
-                return ToolOutcome::error(error);
-            }
-            match write_state(&path, &state) {
-                Ok(()) => json!({ "ok": true, "persisted": true, "state": state }),
-                Err(_) => json!({ "ok": true, "persisted": false, "state": state }),
-            }
-        }
-        "patch" => {
-            let Some(patch) = arguments.get("patch") else {
-                return ToolOutcome::error("state 的 patch 需要 patch");
-            };
-            let mut state = read_state(&path);
-            if !state.is_object() {
-                state = json!({});
-            }
-            merge_patch(&mut state, patch);
-            match write_state(&path, &state) {
-                Ok(()) => json!({ "ok": true, "persisted": true, "state": state }),
-                Err(_) => json!({ "ok": true, "persisted": false, "state": state }),
-            }
-        }
-        other => return ToolOutcome::error(format!("state 不支持 op：{other}")),
-    };
-    ToolOutcome::text(result.to_string())
-}
-
-fn bootstrap_call(peer: &Peer, arguments: &Value) -> ToolOutcome {
-    let Some(database) = arguments.get("database").and_then(Value::as_str) else {
-        return ToolOutcome::error("bootstrap 需要 database");
-    };
-    let Some(migrations) = arguments.get("migrations").filter(|value| value.is_array()) else {
-        return ToolOutcome::error("bootstrap 需要 migrations 数组");
-    };
-    let peer = peer.clone();
-    let database = database.to_string();
-    let migrations = migrations.clone();
-    // 宿主在执行 postInstall call 时同步等待本能力返回，不会同时泵入站
-    // svcd.call；这里把迁移交给宿主循环恢复后的后台调用，先返回让安装完成。
-    std::thread::spawn(move || {
-        if let Err(error) = peer.call(
-            "turso",
-            "migrate",
-            json!({ "database": database, "migrations": migrations }),
-        ) {
-            eprintln!("[bootstrap] turso.migrate 失败：{error}");
-        }
-    });
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    ToolOutcome::text(json!({ "queued": true }).to_string())
-}
-
-impl Plugin for App {
-    const CAPABILITIES: &'static [&'static str] = &["ping", "state", "bootstrap"];
-
-    fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
-        match name {
-            "ping" => {
-                let message = arguments
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("pong");
-                ToolOutcome::text(json!({ "ok": true, "message": message }).to_string())
-            }
-            "state" => state_call(self.data_dir.as_deref(), arguments),
-            "bootstrap" => bootstrap_call(&self.peer, arguments),
-            other => ToolOutcome::error(format!("unknown tool: {other}")),
-        }
-    }
-}
+use webxui_app_runtime::{serve, Context, Exit, Runtime};
 
 fn main() -> Exit {
     let context = Context::from_env();
-    let peer = context.peer();
-    let data_dir = context.data_dir().map(Path::to_path_buf);
-    serve(context, App { data_dir, peer })
+    let app = Runtime::new(&context);
+    serve(context, app)
 }
 "#;
+
+const RUNTIME_CARGO: &str = include_str!("../../../sdk/rust/webxui-app-runtime/Cargo.toml");
+const RUNTIME_LIB: &str = include_str!("../../../sdk/rust/webxui-app-runtime/src/lib.rs");
 
 const VITE_CONFIG_TS: &str = r#"import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
@@ -592,7 +369,7 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
     created |= write_if_missing(
         &root.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"{id}\"\nversion = \"{version}\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\nsvcd-plugin = {{ path = \"../../sdk/rust\" }}\nserde_json = \"1\"\n\n[[bin]]\nname = \"{id}\"\npath = \"src/main.rs\"\n"
+            "[package]\nname = \"{id}\"\nversion = \"{version}\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\nsvcd-plugin = {{ path = \"../../sdk/rust\" }}\nwebxui-app-runtime = {{ path = \"../../sdk/rust/webxui-app-runtime\" }}\nserde_json = \"1\"\n\n[[bin]]\nname = \"{id}\"\npath = \"src/main.rs\"\n"
         )
         .as_bytes(),
     )?;
@@ -864,84 +641,113 @@ fn copy_missing_tree(source: &Path, target: &Path) -> Result<usize, String> {
     copy_tree(source, target, false)
 }
 
-const BOOTSTRAP_FN: &str = r#"fn bootstrap_call(peer: &Peer, arguments: &Value) -> ToolOutcome {
-    let Some(database) = arguments.get("database").and_then(Value::as_str) else {
-        return ToolOutcome::error("bootstrap 需要 database");
-    };
-    let Some(migrations) = arguments.get("migrations").filter(|value| value.is_array()) else {
-        return ToolOutcome::error("bootstrap 需要 migrations 数组");
-    };
-    let peer = peer.clone();
-    let database = database.to_string();
-    let migrations = migrations.clone();
-    // 宿主在执行 postInstall call 时同步等待本能力返回，不会同时泵入站
-    // svcd.call；这里把迁移交给宿主循环恢复后的后台调用，先返回让安装完成。
-    std::thread::spawn(move || {
-        if let Err(error) = peer.call(
-            "turso",
-            "migrate",
-            json!({ "database": database, "migrations": migrations }),
-        ) {
-            eprintln!("[bootstrap] turso.migrate 失败：{error}");
-        }
-    });
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    ToolOutcome::text(json!({ "queued": true }).to_string())
+
+fn ensure_runtime_sdk(root: &Path) -> Result<(), String> {
+    let dir = root.join("sdk").join("rust").join("webxui-app-runtime");
+    let cargo = dir.join("Cargo.toml");
+    if !cargo.is_file() {
+        fs::create_dir_all(dir.join("src"))
+            .map_err(|error| format!("创建 {} 失败：{error}", dir.display()))?;
+        fs::write(&cargo, RUNTIME_CARGO)
+            .map_err(|error| format!("写入 {} 失败：{error}", cargo.display()))?;
+    }
+    let lib = dir.join("src").join("lib.rs");
+    if !lib.is_file() {
+        fs::write(&lib, RUNTIME_LIB)
+            .map_err(|error| format!("写入 {} 失败：{error}", lib.display()))?;
+    }
+    Ok(())
 }
 
-"#;
-
-/// 给旧脚手架生成的标准后端补上 bootstrap 能力；已含该能力时幂等跳过。
-fn ensure_bootstrap_backend(root: &Path) -> Result<(), String> {
-    let path = root.join("src").join("main.rs");
-    let raw = fs::read_to_string(&path)
+fn ensure_cargo_runtime_dependency(root: &Path) -> Result<(), String> {
+    let path = root.join("Cargo.toml");
+    let text = fs::read_to_string(&path)
         .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
-    let source = raw.replace("\r\n", "\n");
-    if source.contains("fn bootstrap_call")
-        && source.contains("const CAPABILITIES: &'static [&'static str] = &[\"ping\", \"state\", \"bootstrap\"]")
-    {
+    if text.contains("webxui-app-runtime") {
         return Ok(());
     }
-    let mut next = source.clone();
-    let replacements = [
-        (
-            "use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};",
-            "use svcd_plugin::{serve, Context, Exit, Peer, Plugin, ToolOutcome};",
-        ),
-        (
-            "struct App {\n    data_dir: Option<PathBuf>,\n}",
-            "struct App {\n    data_dir: Option<PathBuf>,\n    peer: Peer,\n}",
-        ),
-        (
-            "const CAPABILITIES: &'static [&'static str] = &[\"ping\", \"state\"];",
-            "const CAPABILITIES: &'static [&'static str] = &[\"ping\", \"state\", \"bootstrap\"];",
-        ),
-        (
-            "            \"state\" => state_call(self.data_dir.as_deref(), arguments),\n            other => ToolOutcome::error(format!(\"unknown tool: {other}\")),",
-            "            \"state\" => state_call(self.data_dir.as_deref(), arguments),\n            \"bootstrap\" => bootstrap_call(&self.peer, arguments),\n            other => ToolOutcome::error(format!(\"unknown tool: {other}\")),",
-        ),
-        (
-            "fn main() -> Exit {\n    let context = Context::from_env();\n    let data_dir = context.data_dir().map(Path::to_path_buf);\n    serve(context, App { data_dir })\n}",
-            "fn main() -> Exit {\n    let context = Context::from_env();\n    let peer = context.peer();\n    let data_dir = context.data_dir().map(Path::to_path_buf);\n    serve(context, App { data_dir, peer })\n}",
-        ),
-    ];
-    for (from, to) in replacements {
-        if !next.contains(from) {
-            return Err(format!(
-                "标准项目后端 {} 缺少可升级的脚手架模板片段，无法注入 bootstrap 表迁移能力；请手动实现 bootstrap 能力后重新发布",
-                path.display()
-            ));
-        }
-        next = next.replace(from, to);
+    let line = "webxui-app-runtime = { path = \"../../sdk/rust/webxui-app-runtime\" }";
+    let next = if let Some(index) = text.find("[dependencies]") {
+        let insert_at = text[index..]
+            .find('\n')
+            .map(|offset| index + offset + 1)
+            .unwrap_or(text.len());
+        let mut value = String::new();
+        value.push_str(&text[..insert_at]);
+        value.push_str(line);
+        value.push('\n');
+        value.push_str(&text[insert_at..]);
+        value
+    } else {
+        format!("{text}\n[dependencies]\n{line}\n")
+    };
+    fs::write(&path, next).map_err(|error| format!("写入 {} 失败：{error}", path.display()))
+}
+
+fn is_standard_backend_template(source: &str) -> bool {
+    if !source.contains("fn state_call(")
+        || !source.contains("fn state_path(")
+        || !source.contains("impl Plugin for App {")
+    {
+        return false;
     }
-    if !next.contains("impl Plugin for App {") {
-        return Err(format!("标准项目后端 {} 缺少 Plugin 实现，无法注入 bootstrap 能力", path.display()));
+    let caps = source.lines().find_map(|line| {
+        let trimmed = line.trim();
+        trimmed
+            .strip_prefix("const CAPABILITIES: &'static [&'static str] = &[")
+            .and_then(|rest| rest.strip_suffix("];"))
+            .map(|rest| rest.replace(' ', ""))
+    });
+    matches!(caps.as_deref(), Some("\"ping\",\"state\"") | Some("\"ping\",\"state\",\"bootstrap\""))
+        || caps.is_none()
+}
+
+/// 把已知的脚手架后端迁移为 webxui-app-runtime 薄入口；返回是否识别为模板。
+fn migrate_template_backend(root: &Path) -> Result<bool, String> {
+    ensure_runtime_sdk(root)?;
+    let path = root.join("src").join("main.rs");
+    if !path.is_file() {
+        return Ok(false);
     }
-    next = next.replace(
-        "impl Plugin for App {",
-        &format!("{}impl Plugin for App {{", BOOTSTRAP_FN),
-    );
-    fs::write(&path, next).map_err(|error| format!("写入 {} 失败：{error}", path.display()))?;
+    let source = fs::read_to_string(&path)
+        .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?
+        .replace("\r\n", "\n");
+    if source.contains("webxui_app_runtime::Runtime")
+        || source.contains("use webxui_app_runtime::")
+        || source.contains("Runtime::new(&context)")
+    {
+        ensure_cargo_runtime_dependency(root)?;
+        return Ok(true);
+    }
+    if !is_standard_backend_template(&source) {
+        return Ok(false);
+    }
+    fs::write(&path, BACKEND_MAIN)
+        .map_err(|error| format!("写入 {} 失败：{error}", path.display()))?;
+    ensure_cargo_runtime_dependency(root)?;
+    Ok(true)
+}
+
+/// 发布前的标准后端准备：模板迁移为薄 runtime 入口；自定义后端必须自行提供
+/// bootstrap 能力（有表迁移时）。
+fn ensure_bootstrap_backend(root: &Path) -> Result<(), String> {
+    if migrate_template_backend(root)? {
+        return Ok(());
+    }
+    let path = root.join("src").join("main.rs");
+    let source = fs::read_to_string(&path).unwrap_or_default();
+    if source.contains("\"bootstrap\"") || source.contains("fn bootstrap_call") {
+        return Ok(());
+    }
+    Err(format!(
+        "标准项目自定义后端 {} 未提供 bootstrap 能力；请实现 bootstrap（可复用 webxui_app_runtime::Runtime）或改为默认模板后重新发布",
+        path.display()
+    ))
+}
+
+/// 源码导出前准备：模板升级为薄入口并带上 runtime crate，保证导出后可直接构建。
+pub fn ensure_source_backend(root: &Path) -> Result<(), String> {
+    migrate_template_backend(root)?;
     Ok(())
 }
 
@@ -1179,8 +985,10 @@ mod tests {
         assert!(!script.contains("front/"));
         assert!(script.find("pnpm run build").unwrap() < script.find("cargo build").unwrap());
         let backend = fs::read_to_string(root.join("src/main.rs")).unwrap();
-        assert!(backend.contains("\"state\""));
-        assert!(backend.contains("state.json"));
+        assert!(backend.contains("use webxui_app_runtime::{"));
+        assert!(backend.contains("Runtime::new(&context)"));
+        let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        assert!(cargo.contains("webxui-app-runtime = { path = \"../../sdk/rust/webxui-app-runtime\" }"));
 
         let preserved = "// user backend\n";
         fs::write(root.join("src/main.rs"), preserved).unwrap();
@@ -1297,9 +1105,10 @@ mod tests {
                 .iter()
                 .any(|cap| cap["name"] == json!("bootstrap")));
             let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
-            assert!(main.contains("fn bootstrap_call"));
-            assert!(main.contains("\"bootstrap\" => bootstrap_call"));
-            assert!(main.contains("peer: Peer"));
+            assert!(main.contains("use webxui_app_runtime::{"));
+            let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+            assert!(cargo.contains("webxui-app-runtime"));
+            assert!(root.join("sdk/rust/webxui-app-runtime/src/lib.rs").is_file());
         }
         assert_eq!(fs::read(root.join("src/main.rs")).unwrap(), original_main);
         let manifest: Value =
@@ -1312,6 +1121,11 @@ mod tests {
     fn ensure_bootstrap_backend_upgrades_old_template_and_is_idempotent() {
         let root = temp_root("old-backend");
         fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\n\n[dependencies]\nsvcd-plugin = { path = \"../../sdk/rust\" }\nserde_json = \"1\"\n",
+        )
+        .unwrap();
         let old = r#"use std::fs;
 use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
@@ -1319,6 +1133,14 @@ use svcd_plugin::{serve, Context, Exit, Plugin, ToolOutcome};
 
 struct App {
     data_dir: Option<PathBuf>,
+}
+
+fn state_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("state").join("state.json")
+}
+
+fn state_call(_data_dir: Option<&Path>, _arguments: &Value) -> ToolOutcome {
+    ToolOutcome::error("unused")
 }
 
 impl Plugin for App {
@@ -1342,15 +1164,29 @@ fn main() -> Exit {
         fs::write(root.join("src/main.rs"), old).unwrap();
         ensure_bootstrap_backend(&root).unwrap();
         let once = fs::read_to_string(root.join("src/main.rs")).unwrap();
-        assert!(once.contains("use svcd_plugin::{serve, Context, Exit, Peer, Plugin, ToolOutcome};"));
-        assert!(once.contains("peer: Peer,"));
-        assert!(once.contains("const CAPABILITIES: &'static [&'static str] = &[\"ping\", \"state\", \"bootstrap\"];"));
-        assert!(once.contains("fn bootstrap_call(peer: &Peer, arguments: &Value) -> ToolOutcome"));
-        assert!(once.contains("\"bootstrap\" => bootstrap_call(&self.peer, arguments),"));
-        assert!(once.contains("let peer = context.peer();"));
-        assert!(once.contains("serve(context, App { data_dir, peer })"));
+        assert!(once.contains("use webxui_app_runtime::{"));
+        assert!(!once.contains("fn state_call"));
+        let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        assert!(cargo.contains("webxui-app-runtime = { path = \"../../sdk/rust/webxui-app-runtime\" }"));
+        assert!(root.join("sdk/rust/webxui-app-runtime/src/lib.rs").is_file());
         ensure_bootstrap_backend(&root).unwrap();
         assert_eq!(fs::read_to_string(root.join("src/main.rs")).unwrap(), once);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn custom_backend_is_not_overwritten_and_requires_bootstrap() {
+        let root = temp_root("custom-backend");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\n\n[dependencies]\nsvcd-plugin = { path = \"../../sdk/rust\" }\n",
+        )
+        .unwrap();
+        let custom = "// user backend\nfn main() {}\n";
+        fs::write(root.join("src/main.rs"), custom).unwrap();
+        assert!(ensure_bootstrap_backend(&root).is_err());
+        assert_eq!(fs::read_to_string(root.join("src/main.rs")).unwrap(), custom);
         let _ = fs::remove_dir_all(&root);
     }
 

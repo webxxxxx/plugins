@@ -373,3 +373,7 @@ src/preview.rs           内置预览/静态服务（std TCP）
 
 Apache-2.0。内嵌的 Svelte 编译器与运行时来自 `svelte@5.60.2`（MIT）；设计 tokens、
 组件源码与编辑器来自 WebXUI（Apache-2.0）。
+
+## 标准应用后端 runtime
+
+标准 Svelte 项目的 `src/main.rs` 是薄入口，通用 `ping` / `state` / `bootstrap` 能力由 `sdk/rust/webxui-app-runtime` crate 提供（依赖通用 `svcd-plugin`，不把 WebXUI/Turso 逻辑塞进 SDK）。旧模板在发布准备或源码导出时幂等迁移；自定义后端可包装 `Runtime` 扩展自己的 `Plugin`。

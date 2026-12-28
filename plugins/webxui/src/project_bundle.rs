@@ -215,6 +215,7 @@ fn collect_source(
 /// Export the whole standard Svelte workspace as a buildable source ZIP.
 pub fn export_source_zip(project: &store::Project) -> Result<(String, Vec<u8>), String> {
     let root = &project.workspace;
+    crate::standard_project::ensure_source_backend(root)?;
     let mut files = Vec::new();
     let mut total = 0usize;
     collect_source(root, root, &mut files, &mut total)?;
@@ -229,7 +230,7 @@ pub fn export_source_zip(project: &store::Project) -> Result<(String, Vec<u8>), 
         }
     }
     let usage = format!(
-        "# {} 源码使用说明\n\n这是 WebXUI 标准 Svelte 项目源码包（不是旧 AOT 工程）。\n\n## 环境要求\n\n- Node.js 与 pnpm\n- Rust 工具链；构建目标平台前可执行 `rustup target add <platform>`\n- Windows 可在 Git Bash 中执行 `sh` 脚本\n\n## 构建\n\n1. 解压后进入项目根目录\n2. 安装前端依赖并构建前端：`pnpm --dir webxui install && pnpm --dir webxui run build`\n3. 构建 Rust 后端与产物：`sh build.sh <appId> <version> <platform>`\n   - 例如：`sh build.sh {} 0.1.0 x86_64-pc-windows-msvc`\n   - 产物在 `out/<appId>.exe`（Windows）或 `out/<appId>`（其他平台）\n4. 可选打包成插件包：`plugin-tools build --dir . --platform <platform> --out dist/<appId>.spk`\n\n## 目录\n\n- `webxui/`：Vite + Svelte 5 前端与页面源码（`pages/*.svelte`、`components/`）\n- `package/manifest.json`：标准 spk 清单\n- `src/main.rs`：Rust 后端\n- `build.sh` / `build.json`：构建脚本与构建描述\n- `sdk/rust/`：构建所需的 Rust SDK\n\n## 数据库\n\n页面数据表通过宿主 Turso 插件访问；首次安装/运行前确认目标宿主已安装 Turso 与项目依赖的插件。\n",
+        "# {} 源码使用说明\n\n这是 WebXUI 标准 Svelte 项目源码包（不是旧 AOT 工程）。\n\n## 环境要求\n\n- Node.js 与 pnpm\n- Rust 工具链；构建目标平台前可执行 `rustup target add <platform>`\n- Windows 可在 Git Bash 中执行 `sh` 脚本\n\n## 构建\n\n1. 解压后进入项目根目录\n2. 安装前端依赖并构建前端：`pnpm --dir webxui install && pnpm --dir webxui run build`\n3. 构建 Rust 后端与产物：`sh build.sh <appId> <version> <platform>`\n   - 例如：`sh build.sh {} 0.1.0 x86_64-pc-windows-msvc`\n   - 产物在 `out/<appId>.exe`（Windows）或 `out/<appId>`（其他平台）\n4. 可选打包成插件包：`plugin-tools build --dir . --platform <platform> --out dist/<appId>.spk`\n\n## 目录\n\n- `webxui/`：Vite + Svelte 5 前端与页面源码（`pages/*.svelte`、`components/`）\n- `package/manifest.json`：标准 spk 清单\n- `src/main.rs`：Rust 后端\n- `build.sh` / `build.json`：构建脚本与构建描述\n- `sdk/rust/`：构建所需的 Rust SDK；`sdk/rust/webxui-app-runtime/` 提供标准后端的 ping/state/bootstrap 通用能力\n\n## 数据库\n\n页面数据表通过宿主 Turso 插件访问；首次安装/运行前确认目标宿主已安装 Turso 与项目依赖的插件。\n",
         project.title, project.slug
     );
     files.push(("源码使用说明.md".to_string(), usage.into_bytes()));
@@ -292,6 +293,7 @@ mod tests {
         assert!(names.contains(&"webxui/pages/home.svelte".to_string()));
         assert!(names.contains(&"Cargo.toml".to_string()));
         assert!(names.contains(&"源码使用说明.md".to_string()));
+        assert!(names.contains(&"sdk/rust/webxui-app-runtime/src/lib.rs".to_string()));
         let mut cargo_entry = archive.by_name("Cargo.toml").unwrap();
         let mut cargo_text = String::new();
         std::io::Read::read_to_string(&mut cargo_entry, &mut cargo_text).unwrap();

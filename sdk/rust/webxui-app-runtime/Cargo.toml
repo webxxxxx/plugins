@@ -1,0 +1,10 @@
+[package]
+name = "webxui-app-runtime"
+version = "0.1.0"
+edition = "2021"
+description = "WebXUI standard spk app runtime: ping / state / bootstrap"
+publish = false
+
+[dependencies]
+svcd-plugin = { path = ".." }
+serde_json = "1"
