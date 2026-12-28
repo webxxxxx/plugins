@@ -278,33 +278,7 @@ pub fn export_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let id = require_string(object, "project_id")?;
     let project = project(paths, id)?;
-    if project.kind == "simple" {
-        return crate::project_bundle::export_bundle(&project);
-    }
-    let path = project.workspace.join("webxui").join("current.json");
-    let bytes = fs::read(&path).map_err(|error| format!("读取项目文件失败：{error}"))?;
-    let content: Value = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("项目文件不是有效 JSON：{error}"))?;
-    let safe_name: String = project
-        .title
-        .chars()
-        .map(|ch| {
-            if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '_'
-            } else if ch.is_whitespace() {
-                '-'
-            } else {
-                ch
-            }
-        })
-        .collect();
-    let filename = format!("{}.wxui", safe_name.trim());
-    Ok(json!({
-        "project_id": project.id,
-        "filename": if filename == ".wxui" { format!("{}.wxui", project.slug) } else { filename },
-        "content": content,
-        "revision": current_revision(&project.workspace),
-    }))
+    crate::project_bundle::export_bundle(&project)
 }
 
 pub fn require_complex(project: &Project) -> Result<(), String> {
@@ -614,10 +588,7 @@ pub fn resources(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
-    let current = fs::read(project.workspace.join("webxui").join("current.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .unwrap_or_else(|| json!({}));
+    let current = crate::files::get(paths, &project.id).unwrap_or_else(|_| json!({}));
     let pages: Vec<Value> = current
         .get("pages")
         .and_then(Value::as_array)
@@ -793,7 +764,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         "desc": format!("{title} · 标准 spk 应用")
     });
     if kind == "complex" {
-        // 过渡期：旧工作台原型/编辑器桥仍读 current.json，#178 全部切换后删除。
+        // 旧工作台 agent/editor 流程仍读取 current.json；标准工程页面/表/发布已独立走 Svelte 核心。
         write_webxui_skeleton(&workspace, &id, &title, &slug)?;
         fs::create_dir_all(workspace.join(".workbench"))
             .map_err(|error| format!("创建 .workbench 失败：{error}"))?;

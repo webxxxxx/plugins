@@ -110,12 +110,10 @@ pub fn prepare(workbench: &Workbench, arguments: &Value) -> Result<Value, String
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
-    let current_path = project.workspace.join("webxui").join("current.json");
-    let doc: Value = fs::read(&current_path)
+    let app = crate::files::get(paths, &project.id)
         .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .and_then(|doc| doc.get("app").cloned())
         .unwrap_or_else(|| json!({}));
-    let app = doc.get("app").cloned().unwrap_or_else(|| json!({}));
     let requested_platform = object
         .get("platform")
         .and_then(Value::as_str)
@@ -138,14 +136,12 @@ pub fn prepare(workbench: &Workbench, arguments: &Value) -> Result<Value, String
         .or_else(|| host_platform().map(str::to_string))
         .unwrap_or_else(|| SUPPORTED_PLATFORMS[4].to_string());
     let tickets = ticket_summary(workbench, &project);
-    let packaging = crate::workspace_publish::read_workspace(&project.workspace)
-        .map(|ws| crate::workspace_publish::packaging_decision(&ws))
-        .unwrap_or_else(|_| json!({
-            "packaging": "composite",
-            "plugin_dependencies": [],
-            "flow_dependencies": [],
-            "reason": "工作区装配信息暂时不可读，按复合 spk 保守处理"
-        }));
+    let packaging = json!({
+        "packaging": "standard",
+        "plugin_dependencies": [],
+        "flow_dependencies": [],
+        "reason": "标准 Svelte 工程按标准 spk 发布"
+    });
     let pending = ensure_pending_record(workbench, &project)?;
     Ok(json!({
         "project_id": project.id,
@@ -341,20 +337,8 @@ fn write_pending_record(project: &Project, record: &Value) -> Result<(), String>
 }
 
 fn preview_platform(project: &Project) -> String {
-    let current = project.workspace.join("webxui").join("current.json");
-    let platform = fs::read(&current)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|doc| {
-            doc.get("app")
-                .and_then(|app| app.get("platforms"))
-                .and_then(Value::as_array)
-                .and_then(|rows| rows.first())
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-    platform
-        .or_else(|| host_platform().map(str::to_string))
+    host_platform()
+        .map(str::to_string)
         .unwrap_or_else(|| SUPPORTED_PLATFORMS[4].to_string())
 }
 
@@ -399,9 +383,7 @@ pub fn ensure_pending_record(
         return Ok(existing);
     }
     let tickets = ticket_summary(workbench, project);
-    let packaging = crate::workspace_publish::read_workspace(&project.workspace)
-        .map(|ws| crate::workspace_publish::packaging_decision(&ws))
-        .unwrap_or_else(|_| json!({ "packaging": "composite" }));
+    let packaging = json!({ "packaging": "standard" });
     let record = json!({
         "id": format!("pending-{}", now_ms()),
         "status": "pending",
