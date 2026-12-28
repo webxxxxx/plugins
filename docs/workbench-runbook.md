@@ -691,3 +691,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - G2 决策通过钩子改调 `source_baseline::confirm`（构建→预览截图→git 快照→写确认文件）；`dev-ticket`/`spec-review`/`spec-complete`/`requirement-*` 提示词同步标准 Svelte/Tailwind/宿主 SDK 约束。
 - 宿主模块 SDK 随 `svelte-kit/sdk` 复制到项目 `webxui/lib/webxui/`（`host-sdk.ts`、`http.ts`、`json.ts`、`index.ts`），页面用模块 import 调用 capability/flow/plugin action。
 - 验证（本轮）：`cargo test` 全量（见提交记录）；真实宿主冒烟见票面 #178。
+
+## 78. 插件仓 A2UI/AOT/QuickJS 清理（#179）
+
+- 删除旧模块：`aot_packs`、`assets`、`edit`、`engine`、`export_zip`、`files`、`pages`、`refine_sessions`、`snippets`、`tables`、`ui_packs`(旧)、`workspace_publish`(旧)、`source_export`；只保留 `components`(Paths)、`preview`(仅 `/svelte/` 与 `/api`/`plugin-ui` 代理)、`publish`(标准工程发布)、`refine_config`、`svelte_*`、`standard_project`、`workbench`、`workbench_config`。
+- 主入口能力清单只保留：`preview_url`、`refine`、`publish_workspace`、`svelte_files_*`、`svelte_build`、`svelte_components_list`/`svelte_component_manifest_write`、`ui_packs`/`ui_pack_install`、附件能力及工作台能力；移除 `page_*`/`draft_*`/`project_create`/`table_*`/资产/版本/旧编辑器/旧导出能力。
+- 插件 UI 入口改为 `workbench.html`（工作台独立页 + 项目列表 + 新 Svelte 编辑器链接），删除旧 `index.html`/`projects/`/`preview/`/旧编辑器/旧 `components/`/`ui/`/`build/`/`vendor/`/`source-kit.json`；`sync-editor.mjs` 只同步 `svelte.html + assets`。
+- 工作台 `wb_project_create` complex 不再写 `webxui/current.json`；`wb_project_resources` 从 `webxui/pages/*.svelte` 列页面；发布使用标准工程元数据。
+- 验证：`cargo test` 126 passed；真实宿主冒烟：插件 UI 入口 iframe 加载工作台、simple/complex 列表、新编辑器 simple 构建预览、complex 原型 tab 列出 Svelte 页面、UI Pack 安装与构建、G2 源基线确认/截图/草稿均通过；`D:\test` 旧文件未改动。
+- 已知：内置组件仍有少量旧 A2UI 注释/`data-a2ui-id` 兼容引用；`publish_workspace` 真实 store 发布端到端未在本轮验证。
