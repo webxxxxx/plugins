@@ -15,6 +15,7 @@
   - 解析 RegularElement 原生标签为 PageComponent（component=小写标签名）；不要求 import；直接文本/静态字符串表达式归入 `text`；
   - 写回时原生标签不写 import，text 以转义文本子节点写出，style/布局 props 合并为内联 style，void 标签自闭合；
   - 编辑器命令跳过原生元素的 closed style 校验（允许 CSS 字符串）。
+- 加载时 `sanitizeSnapshotStyles` 跳过原生元素，保留字符串 `style`（否则重新进入页面会丢样式）。
 - PageRenderer：原生节点用 `<svelte:element>` 渲染原生标签，输出 data-wx-id/data-wx-surface；布局 props 与受控样式随 style 字符串合并；canvas 选择/树/属性依赖现有 data-wx-id 链路。
 - AI prompt：指南列出原生元素与约定，规则允许原生标签 + class/style/text；用户明确要求原生标签/原生布局时，必须输出带 data-wx-id 的原生元素，不得回退到 Column/Row/Text 等内置组件。原生元素暂不进入组件面板，由 AI 或源码使用。
 
