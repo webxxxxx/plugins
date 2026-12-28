@@ -128,6 +128,68 @@ pub(super) fn resolve_read_root_path(roots: &[PathBuf], input: &str) -> Result<P
     Err(ToolError::OutsideWorkspace(input.to_string()))
 }
 
+enum SpillPathResolution {
+    NotSpill,
+    Readable(PathBuf),
+    Missing,
+}
+
+/// 解析 spill 缓存路径：优先读缓存，缓存缺失时回退同名持久原文；两者都不存在时标记缺失。
+/// `spill_enabled=false` 时仍按会话 context 目录形状识别 spill 路径，保证缺失错误与原文回退一致。
+fn resolve_spill_path(
+    context: &crate::tool::ToolContext,
+    candidate: &Path,
+) -> SpillPathResolution {
+    if !candidate.is_absolute() {
+        return SpillPathResolution::NotSpill;
+    }
+    if let Some(spill) = &context.spill {
+        if candidate.starts_with(spill.root()) {
+            if candidate.is_dir() {
+                return SpillPathResolution::Readable(candidate.to_path_buf());
+            }
+            return match spill.readable_path(candidate) {
+                Some(actual) => SpillPathResolution::Readable(actual),
+                None => SpillPathResolution::Missing,
+            };
+        }
+    }
+    let Some(parent) = candidate.parent() else {
+        return SpillPathResolution::NotSpill;
+    };
+    let Some(name) = candidate.file_name() else {
+        return SpillPathResolution::NotSpill;
+    };
+    if parent.file_name().and_then(|value| value.to_str()) != Some("spill")
+        || !name
+            .to_str()
+            .is_some_and(|value| value.starts_with("spill-") && value.ends_with(".txt"))
+    {
+        return SpillPathResolution::NotSpill;
+    }
+    let Some(context_dir) = parent.parent() else {
+        return SpillPathResolution::NotSpill;
+    };
+    let under_read_root = context.read_roots.iter().any(|root| {
+        let root_canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        let parent_canon =
+            std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+        parent_canon.starts_with(&root_canon) || parent.starts_with(root)
+    });
+    if !under_read_root {
+        return SpillPathResolution::NotSpill;
+    }
+    if candidate.is_dir() || candidate.is_file() {
+        return SpillPathResolution::Readable(candidate.to_path_buf());
+    }
+    let original = context_dir.join("spill-originals").join(name);
+    if original.is_file() {
+        SpillPathResolution::Readable(original)
+    } else {
+        SpillPathResolution::Missing
+    }
+}
+
 /// 解析工具路径：工作区相对路径；非 full_access 时绝对路径只允许落在只读资源根内
 /// （技能目录、会话 spill/笔记目录）。会话 spill 路径优先读缓存，缓存被回收时回退读持久原文；
 /// 两者都不存在时返回明确的缺失错误。
@@ -138,32 +200,43 @@ pub(super) fn resolve_tool_path(
 ) -> Result<PathBuf, ToolError> {
     let candidate = Path::new(input);
     if candidate.is_absolute() {
-        if let Some(spill) = &context.spill {
-            if candidate.starts_with(spill.root()) {
-                if candidate.is_dir() {
-                    return resolve_read_root_path(&context.read_roots, input);
-                }
-                if let Some(actual) = spill.readable_path(candidate) {
-                    return Ok(actual);
-                }
+        match resolve_spill_path(context, candidate) {
+            SpillPathResolution::Readable(path) => return Ok(path),
+            SpillPathResolution::Missing => {
                 return Err(ToolError::Failed(crate::spill::missing_spill_error(candidate)));
             }
+            SpillPathResolution::NotSpill => {}
         }
         if !context.full_access {
             return resolve_read_root_path(&context.read_roots, input);
         }
     }
     let resolved = resolve_workspace_path(&context.workspace, input, allow_root, context.full_access)?;
-    if let Some(spill) = &context.spill {
-        if resolved.starts_with(spill.root()) {
-            if resolved.is_dir() {
-                return Ok(resolved);
-            }
-            if let Some(actual) = spill.readable_path(&resolved) {
-                return Ok(actual);
-            }
-            return Err(ToolError::Failed(crate::spill::missing_spill_error(&resolved)));
-        }
+    match resolve_spill_path(context, &resolved) {
+        SpillPathResolution::Readable(path) => Ok(path),
+        SpillPathResolution::Missing => Err(ToolError::Failed(
+            crate::spill::missing_spill_error(&resolved),
+        )),
+        SpillPathResolution::NotSpill => Ok(resolved),
     }
-    Ok(resolved)
+}
+
+/// 当 glob 搜索会话 spill 目录时，返回已被缓存清理但仍有持久原文的缓存路径。
+pub(super) fn spill_evicted_cache_paths(
+    context: &crate::tool::ToolContext,
+    root: &Path,
+) -> Vec<PathBuf> {
+    let Some(spill) = &context.spill else {
+        return Vec::new();
+    };
+    let (Ok(root_canon), Ok(spill_canon)) = (
+        std::fs::canonicalize(root),
+        std::fs::canonicalize(spill.root()),
+    ) else {
+        return Vec::new();
+    };
+    if root_canon != spill_canon {
+        return Vec::new();
+    }
+    spill.evicted_cache_paths()
 }

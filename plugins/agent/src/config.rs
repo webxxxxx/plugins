@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use agent_core::HostToolLoading;
+use agent_core::{HostToolLoading, SpillLimits};
 use serde_json::Value;
 
 pub const ID: &str = "agent";
@@ -215,9 +215,9 @@ impl Default for Config {
             spill_threshold_chars: 16_384,
             spill_preview_head_chars: 4_096,
             spill_preview_tail_chars: 1_024,
-            spill_max_file_bytes: 16 * 1024 * 1024,
-            spill_max_total_bytes: 64 * 1024 * 1024,
-            spill_max_files: 64,
+            spill_max_file_bytes: SpillLimits::default().max_file_bytes,
+            spill_max_total_bytes: SpillLimits::default().max_total_bytes,
+            spill_max_files: SpillLimits::default().max_files,
             skill_max_chars: 32_000,
             skill_reload_budget_chars: 12_000,
             session_notes_max_chars: 32_768,

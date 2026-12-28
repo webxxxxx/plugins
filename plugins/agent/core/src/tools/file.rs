@@ -11,7 +11,7 @@ use walkdir::WalkDir;
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
 use super::file_edit::replace_text;
-use super::path::{resolve_tool_path, resolve_workspace_path};
+use super::path::{resolve_tool_path, resolve_workspace_path, spill_evicted_cache_paths};
 
 const MAX_READ_FILE_BYTES: usize = 128 * 1024;
 const MAX_READ_LINE_CHARS: usize = 4_000;
@@ -779,6 +779,19 @@ impl Tool for GlobTool {
                 break;
             }
             all_results.push(relative);
+        }
+        for cache_path in spill_evicted_cache_paths(context, &root) {
+            let relative = relative_display(&workspace_root, &cache_path);
+            if !pattern.matches(&relative) {
+                continue;
+            }
+            if all_results.len() >= MAX_GLOB_SCAN_RESULTS {
+                scan_truncated = true;
+                break;
+            }
+            if !all_results.contains(&relative) {
+                all_results.push(relative);
+            }
         }
         all_results.sort();
         let total = all_results.len();

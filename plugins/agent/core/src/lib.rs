@@ -57,7 +57,7 @@ pub use skills::{
     DirectorySkillSource, ExplicitInvocation, Skill, SkillCatalog, SkillError, SkillSource,
     SkillSummary,
 };
-pub use spill::{SpillFile, SpillStore, SpillUsage};
+pub use spill::{SpillFile, SpillLimits, SpillStore, SpillUsage};
 pub use store::{
     BlobRef, JsonlSessionStore, LoadedSession, SessionMeta, SessionMetaObserver, SessionRecord,
     SessionStore, SessionStoreError, StoredContent, StoredMessage,

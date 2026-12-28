@@ -24,6 +24,39 @@ const SPILL_ORIGINALS_DIR: &str = "spill-originals";
 
 static SPILL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// spill 缓存容量上限（单文件字节、目录总字节、目录文件数）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpillLimits {
+    pub max_file_bytes: usize,
+    pub max_total_bytes: u64,
+    pub max_files: usize,
+}
+
+impl Default for SpillLimits {
+    fn default() -> Self {
+        Self {
+            max_file_bytes: DEFAULT_SPILL_MAX_FILE_BYTES,
+            max_total_bytes: DEFAULT_SPILL_MAX_TOTAL_BYTES,
+            max_files: DEFAULT_SPILL_MAX_FILES,
+        }
+    }
+}
+
+impl SpillLimits {
+    /// 创建容量上限；各值最低钳制为 1。
+    pub fn new(max_file_bytes: usize, max_total_bytes: u64, max_files: usize) -> Self {
+        Self {
+            max_file_bytes: max_file_bytes.max(1),
+            max_total_bytes: max_total_bytes.max(1),
+            max_files: max_files.max(1),
+        }
+    }
+}
+
+fn is_spill_cache_name(name: &str) -> bool {
+    name.starts_with("spill-") && name.ends_with(".txt")
+}
+
 fn cleaned_spill_label(label: &str) -> String {
     let cleaned: String = label
         .chars()
@@ -63,8 +96,11 @@ pub struct SpillUsage {
     pub original_files: usize,
     /// 持久原文目录中的总字节数。
     pub original_bytes: u64,
+    /// spill 缓存文件数上限。
     pub max_files: usize,
+    /// spill 缓存总字节上限。
     pub max_total_bytes: u64,
+    /// spill 缓存单文件字节上限。
     pub max_file_bytes: usize,
 }
 
@@ -84,9 +120,7 @@ pub fn missing_spill_error(path: &Path) -> String {
 pub struct SpillStore {
     root: Arc<PathBuf>,
     originals_root: Arc<PathBuf>,
-    max_file_bytes: usize,
-    max_total_bytes: u64,
-    max_files: usize,
+    limits: SpillLimits,
     redactor: Option<Redactor>,
     active_writers: Arc<StdMutex<HashSet<PathBuf>>>,
 }
@@ -102,9 +136,7 @@ impl SpillStore {
         Self {
             root: Arc::new(root),
             originals_root: Arc::new(originals_root),
-            max_file_bytes: DEFAULT_SPILL_MAX_FILE_BYTES,
-            max_total_bytes: DEFAULT_SPILL_MAX_TOTAL_BYTES,
-            max_files: DEFAULT_SPILL_MAX_FILES,
+            limits: SpillLimits::default(),
             redactor: None,
             active_writers: Arc::new(StdMutex::new(HashSet::new())),
         }
@@ -118,15 +150,23 @@ impl SpillStore {
 
     /// 覆盖单文件、总字节数与文件数上限（测试与自定义部署使用）。
     pub fn with_limits(
-        mut self,
+        self,
         max_file_bytes: usize,
         max_total_bytes: u64,
         max_files: usize,
     ) -> Self {
-        self.max_file_bytes = max_file_bytes.max(1);
-        self.max_total_bytes = max_total_bytes.max(1);
-        self.max_files = max_files.max(1);
+        self.with_spill_limits(SpillLimits::new(max_file_bytes, max_total_bytes, max_files))
+    }
+
+    /// 设置 spill 缓存容量上限。
+    pub fn with_spill_limits(mut self, limits: SpillLimits) -> Self {
+        self.limits = limits;
         self
+    }
+
+    /// 当前容量上限。
+    pub fn limits(&self) -> SpillLimits {
+        self.limits
     }
 
     /// spill 缓存根目录。
@@ -159,20 +199,34 @@ impl SpillStore {
     /// 当前 spill 缓存与持久原文的容量统计（同步扫描）。
     pub fn usage(&self) -> SpillUsage {
         let mut usage = SpillUsage {
-            max_files: self.max_files,
-            max_total_bytes: self.max_total_bytes,
-            max_file_bytes: self.max_file_bytes,
+            max_files: self.limits.max_files,
+            max_total_bytes: self.limits.max_total_bytes,
+            max_file_bytes: self.limits.max_file_bytes,
             ..Default::default()
         };
-        scan_spill_files(&self.root, |bytes| {
+        for (_, bytes) in spill_files_in(&self.root) {
             usage.files += 1;
             usage.total_bytes = usage.total_bytes.saturating_add(bytes);
-        });
-        scan_spill_files(&self.originals_root, |bytes| {
+        }
+        for (_, bytes) in spill_files_in(&self.originals_root) {
             usage.original_files += 1;
             usage.original_bytes = usage.original_bytes.saturating_add(bytes);
-        });
+        }
         usage
+    }
+
+    /// 已被缓存清理、但仍有同名持久原文的 spill 缓存路径（用于目录 glob 发现）。
+    pub fn evicted_cache_paths(&self) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = spill_files_in(&self.originals_root)
+            .into_iter()
+            .filter_map(|(original, _)| {
+                let name = original.file_name()?;
+                let cache = self.root.join(name);
+                (!cache.is_file()).then_some(cache)
+            })
+            .collect();
+        paths.sort();
+        paths
     }
 
     fn new_file_path(&self, label: &str) -> PathBuf {
@@ -202,11 +256,12 @@ impl SpillStore {
     pub async fn create_writer(&self, label: &str) -> std::io::Result<SpillFileWriter> {
         tokio::fs::create_dir_all(&*self.root).await?;
         tokio::fs::create_dir_all(&*self.originals_root).await?;
-        self.cleanup_old().await;
+        self.cleanup_old(true).await;
         let path = self.new_file_path(label);
-        let original_path = self
-            .original_path_for(&path)
-            .unwrap_or_else(|| self.originals_root.join("spill-original.txt"));
+        let original_path = self.originals_root.join(
+            path.file_name()
+                .expect("generated spill path must have a file name"),
+        );
         let file = tokio::fs::File::create(&path).await?;
         let original_file = match tokio::fs::File::create(&original_path).await {
             Ok(file) => file,
@@ -220,8 +275,9 @@ impl SpillStore {
             .expect("spill writer lock poisoned")
             .insert(path.clone());
         let max_bytes = self
+            .limits
             .max_file_bytes
-            .min(usize::try_from(self.max_total_bytes).unwrap_or(usize::MAX));
+            .min(usize::try_from(self.limits.max_total_bytes).unwrap_or(usize::MAX));
         Ok(SpillFileWriter {
             path,
             original_path,
@@ -232,6 +288,7 @@ impl SpillStore {
             max_bytes,
             redactor: self.redactor.clone(),
             active_writers: Arc::clone(&self.active_writers),
+            store: self.clone(),
             finished: false,
         })
     }
@@ -244,7 +301,8 @@ impl SpillStore {
     }
 
     /// 清理超过文件数或总字节上限的最旧 spill 缓存文件；持久原文不受影响。
-    async fn cleanup_old(&self) {
+    /// `reserve_slot` 为 true 时表示即将新建一个缓存文件，需预留一个文件名额。
+    async fn cleanup_old(&self, reserve_slot: bool) {
         let Ok(mut entries) = tokio::fs::read_dir(&*self.root).await else {
             return;
         };
@@ -265,7 +323,7 @@ impl SpillStore {
             let Some(name) = name.to_str() else {
                 continue;
             };
-            if !name.starts_with("spill-") || !name.ends_with(".txt") {
+            if !is_spill_cache_name(name) {
                 continue;
             }
             let Ok(metadata) = entry.metadata().await else {
@@ -279,9 +337,13 @@ impl SpillStore {
         files.sort_by(|left, right| left.0.cmp(&right.0));
         let mut remaining = files.len();
         let mut total: u64 = files.iter().map(|(_, bytes, _)| *bytes).sum();
+        let file_limit = if reserve_slot {
+            self.limits.max_files.saturating_sub(1)
+        } else {
+            self.limits.max_files
+        };
         for (path, bytes, removable) in files {
-            // 为即将创建的新缓存文件预留一个名额。
-            if remaining < self.max_files && total <= self.max_total_bytes {
+            if remaining <= file_limit && total <= self.limits.max_total_bytes {
                 break;
             }
             if !removable {
@@ -295,10 +357,11 @@ impl SpillStore {
     }
 }
 
-fn scan_spill_files(root: &Path, mut on_file: impl FnMut(u64)) {
+fn spill_files_in(root: &Path) -> Vec<(PathBuf, u64)> {
     let Ok(entries) = std::fs::read_dir(root) else {
-        return;
+        return Vec::new();
     };
+    let mut files = Vec::new();
     for entry in entries.flatten() {
         let Ok(file_type) = entry.file_type() else {
             continue;
@@ -310,14 +373,15 @@ fn scan_spill_files(root: &Path, mut on_file: impl FnMut(u64)) {
         let Some(name) = name.to_str() else {
             continue;
         };
-        if !name.starts_with("spill-") || !name.ends_with(".txt") {
+        if !is_spill_cache_name(name) {
             continue;
         }
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
-        on_file(metadata.len());
+        files.push((entry.path(), metadata.len()));
     }
+    files
 }
 
 /// 流式 spill 写入器；持久原文写入全部内容，缓存文件超过单文件上限后截断并标记。
@@ -331,6 +395,7 @@ pub struct SpillFileWriter {
     max_bytes: usize,
     redactor: Option<Redactor>,
     active_writers: Arc<StdMutex<HashSet<PathBuf>>>,
+    store: SpillStore,
     finished: bool,
 }
 
@@ -405,6 +470,7 @@ impl SpillFileWriter {
             .expect("spill writer lock poisoned")
             .remove(&self.path);
         self.finished = true;
+        self.store.cleanup_old(false).await;
         Ok(SpillFile {
             path: self.path.clone(),
             bytes: self.bytes,
@@ -551,3 +617,17 @@ mod tests {
         assert!(saved_original.contains("[REDACTED]"));
     }
 }
+
+    #[tokio::test]
+    async fn spill_cache_enforces_total_byte_limit_after_write() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = SpillStore::new(temp.path().join("spill")).with_limits(1024, 12, 10);
+        let first = store.write_text("a", "aaaa").await.expect("first");
+        let _second = store.write_text("b", "bbbb").await.expect("second");
+        let _third = store.write_text("c", "cccc").await.expect("third");
+        let _fourth = store.write_text("d", "dddd").await.expect("fourth");
+        let usage = store.usage();
+        assert!(usage.total_bytes <= 12, "缓存总字节应遵守硬上限：{usage:?}");
+        assert!(!first.path.exists(), "超限后应清理最旧缓存");
+        assert_eq!(usage.original_files, 4, "持久原文不受缓存上限影响");
+    }

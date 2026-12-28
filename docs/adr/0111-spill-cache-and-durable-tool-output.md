@@ -44,7 +44,7 @@
 ## Verification
 
 - 分支 `feat/125` 实现与测试结果：
-  - `plugins/agent/core`：`cargo test --offline` 全量通过。新增/更新用例：`spill.rs` 单测覆盖缓存截断时持久原文完整、缓存按数量上限清理且持久原文保留、缺失时专门错误与脱敏；`tests/tools.rs::spill_cache_eviction_falls_back_to_durable_original_and_reports_missing` 覆盖 `read_file`/`grep`/`glob` 缓存被回收后的原文回退与持久原文缺失错误；`tests/context.rs::spill_cache_eviction_keeps_tool_output_readable_through_durable_original` 覆盖自动 spill 缓存回收、`/clear` 与重启后仍可经持久原文回读；`tests/context.rs::compaction_archive_keeps_spill_visible_text_without_copying_full_output` 验证归档不复制 spill 全文。
+  - `plugins/agent/core`：`cargo test --offline` 全量通过。新增/更新用例：`spill.rs` 单测覆盖缓存截断时持久原文完整、缓存按数量/总字节上限清理且持久原文保留、缺失时专门错误与脱敏；`tests/tools.rs::spill_cache_eviction_falls_back_to_durable_original_and_reports_missing` 覆盖 `read_file`/`grep`/`glob` 缓存被回收后的原文回退（含 glob 目录发现与 spill 关闭时回退）、持久原文缺失错误；`tests/context.rs::spill_cache_eviction_keeps_tool_output_readable_through_durable_original` 覆盖自动 spill 缓存回收、`/clear` 与重启后仍可经持久原文回读，并验证删除会话清理持久原文；`tests/context.rs::compaction_archive_keeps_spill_visible_text_without_copying_full_output` 验证归档不复制 spill 全文。
   - `plugins/agent`：`cargo test --offline` 187 passed（含 `spill_usage` 与 `spill_max_*` 状态/配置断言）。
   - `node tools/size-lint.mjs`：既有基线违规未扩大（`core/src/store.rs` 904 等与基线前一致；新增仓库文件均未超预算）。
   - 限制：未跑真实 provider 对照（本票为本地持久化与读路径契约）；旧版本已存在的 spill 文件没有持久原文，缓存回收后按明确缺失错误处理。

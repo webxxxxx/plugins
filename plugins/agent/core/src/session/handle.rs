@@ -61,11 +61,7 @@ impl Session {
             Arc::new(
                 SpillStore::new(dir.join("spill"))
                     .with_redactor(deps.redactor.clone())
-                    .with_limits(
-                        policy.spill_max_file_bytes,
-                        policy.spill_max_total_bytes,
-                        policy.spill_max_files,
-                    ),
+                    .with_spill_limits(policy.spill_limits),
             )
         });
         let notes_path = context_dir.as_ref().map(|dir| dir.join("notes.md"));

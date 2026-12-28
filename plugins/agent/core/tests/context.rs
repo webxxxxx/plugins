@@ -1738,11 +1738,23 @@ async fn auto_spill_keeps_full_tool_output_readable_through_session_tools_and_cl
         );
     }
     resumed.close();
+    let original_path = data_dir
+        .join("context")
+        .join("sessions")
+        .join(session_id.to_string())
+        .join("spill-originals")
+        .join(
+            std::path::Path::new(&spill_path)
+                .file_name()
+                .expect("spill file name"),
+        );
+    assert!(original_path.is_file(), "持久原文应与会话缓存同级保存");
     assert!(readback_core
         .delete_session(session_id)
         .await
         .expect("delete session"));
     assert!(!std::path::Path::new(&spill_path).exists());
+    assert!(!original_path.exists(), "删除会话应一并删除持久原文");
     assert!(!data_dir
         .join("context")
         .join("sessions")

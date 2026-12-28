@@ -1316,10 +1316,40 @@ async fn spill_cache_eviction_falls_back_to_durable_original_and_reports_missing
         "{}",
         grep.content
     );
+    let glob = GlobTool
+        .execute(
+            &context,
+            json!({"pattern": "*", "path": spill_root.display().to_string()}),
+        )
+        .await
+        .expect("glob spill directory");
+    assert!(
+        glob.content.contains(
+            first
+                .path
+                .file_name()
+                .expect("file name")
+                .to_str()
+                .expect("utf8")
+        ),
+        "glob 应发现已被缓存回收但仍有持久原文的 spill：{}",
+        glob.content
+    );
 
     let original = store
         .originals_root()
         .join(first.path.file_name().expect("file name"));
+    let mut disabled_context = test_context(&workspace);
+    disabled_context.read_roots = vec![temp.path().join("context")];
+    disabled_context.spill = None;
+    let disabled_read = ReadFileTool
+        .execute(
+            &disabled_context,
+            json!({"path": first.path.display().to_string()}),
+        )
+        .await
+        .expect("disabled spill should still read durable original");
+    assert!(disabled_read.content.contains("hello-from-durable-original"));
     std::fs::remove_file(original).expect("delete durable original");
     let read_error = ReadFileTool
         .execute(&context, json!({"path": first.path.display().to_string()}))
@@ -1328,6 +1358,18 @@ async fn spill_cache_eviction_falls_back_to_durable_original_and_reports_missing
         .to_string();
     assert!(read_error.contains("spill 文件缺失或已回收"), "{read_error}");
     assert!(read_error.contains("持久原文不可用"), "{read_error}");
+    let disabled_error = ReadFileTool
+        .execute(
+            &disabled_context,
+            json!({"path": first.path.display().to_string()}),
+        )
+        .await
+        .expect_err("disabled spill missing path must fail with dedicated error")
+        .to_string();
+    assert!(
+        disabled_error.contains("spill 文件缺失或已回收"),
+        "{disabled_error}"
+    );
     let grep_error = GrepTool
         .execute(
             &context,

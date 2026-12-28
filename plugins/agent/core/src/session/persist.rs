@@ -163,7 +163,7 @@ impl SessionInner {
                     .expect("recent tool outputs lock poisoned");
                 recent.retain(|entry| {
                     now.duration_since(entry.recorded_at) <= Duration::from_secs(ttl_secs)
-                        && entry.spill_path.exists()
+                        && spill.readable_path(&entry.spill_path).is_some()
                 });
                 recent
                     .iter()
@@ -176,7 +176,10 @@ impl SessionInner {
                     .collect::<Vec<_>>()
             };
             for entry in candidates {
-                if let Ok(saved) = tokio::fs::read(&entry.spill_path).await {
+                let Some(readable) = spill.readable_path(&entry.spill_path) else {
+                    continue;
+                };
+                if let Ok(saved) = tokio::fs::read(&readable).await {
                     if saved == content.as_bytes() {
                         let age = now.duration_since(entry.recorded_at).as_secs();
                         let stub = format!(

@@ -2871,6 +2871,9 @@
             output_reserve_tokens: 8_192,
             headroom_tokens: 64_000,
             keep_user_message_tokens: 6_000,
+            spill_max_file_bytes: 2_048,
+            spill_max_total_bytes: 8_192,
+            spill_max_files: 3,
             ..Config::default()
         };
         let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
@@ -2878,11 +2881,15 @@
         assert_eq!(state["context_window"], 128_000);
         assert_eq!(state["compaction_threshold"], 55_808);
         assert_eq!(state["context_policy"]["keep_user_message_tokens"], 6_000);
-        assert_eq!(state["context_policy"]["spill_max_file_bytes"], 16_777_216);
-        assert_eq!(state["context_policy"]["spill_max_total_bytes"], 67_108_864);
-        assert_eq!(state["context_policy"]["spill_max_files"], 64);
+        assert_eq!(state["context_policy"]["spill_max_file_bytes"], 2_048);
+        assert_eq!(state["context_policy"]["spill_max_total_bytes"], 8_192);
+        assert_eq!(state["context_policy"]["spill_max_files"], 3);
+        assert_eq!(state["spill_usage"]["max_file_bytes"], 2_048);
+        assert_eq!(state["spill_usage"]["max_total_bytes"], 8_192);
+        assert_eq!(state["spill_usage"]["max_files"], 3);
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["compaction_threshold"], 55_808);
+        assert_eq!(status["spill_usage"]["max_files"], 3);
     }
 
     #[test]
