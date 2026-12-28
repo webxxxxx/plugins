@@ -123,11 +123,13 @@ pub fn pages(workspace: &Path) -> Result<Vec<Value>, String> {
     rows.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(rows
         .into_iter()
-        .map(|(name, _)| {
+        .map(|(name, path)| {
+            let source = fs::read_to_string(&path).unwrap_or_default();
             json!({
                 "name": name,
                 "title": name,
                 "route": format!("#/{name}"),
+                "source": source,
             })
         })
         .collect())

@@ -206,7 +206,9 @@
             "type": "string"
           }
         },
-        "required": ["workspace"],
+        "required": [
+          "workspace"
+        ],
         "additionalProperties": false
       }
     },
@@ -217,11 +219,25 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "workspace": { "type": "string" },
-          "kind": { "type": "string", "enum": ["page", "component"] },
-          "name": { "type": "string" }
+          "workspace": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "page",
+              "component"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
         },
-        "required": ["workspace", "kind", "name"],
+        "required": [
+          "workspace",
+          "kind",
+          "name"
+        ],
         "additionalProperties": false
       }
     },
@@ -232,13 +248,32 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "workspace": { "type": "string" },
-          "kind": { "type": "string", "enum": ["page", "component"] },
-          "name": { "type": "string" },
-          "source": { "type": "string" },
-          "base_hash": { "type": "string" }
+          "workspace": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "page",
+              "component"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "base_hash": {
+            "type": "string"
+          }
         },
-        "required": ["workspace", "kind", "name", "source"],
+        "required": [
+          "workspace",
+          "kind",
+          "name",
+          "source"
+        ],
         "additionalProperties": false
       }
     },
@@ -249,9 +284,13 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "project_id": { "type": "string" }
+          "project_id": {
+            "type": "string"
+          }
         },
-        "required": ["project_id"],
+        "required": [
+          "project_id"
+        ],
         "additionalProperties": false
       }
     },
@@ -262,9 +301,13 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "workspace": { "type": "string" }
+          "workspace": {
+            "type": "string"
+          }
         },
-        "required": ["workspace"],
+        "required": [
+          "workspace"
+        ],
         "additionalProperties": false
       }
     },
@@ -275,12 +318,24 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "workspace": { "type": "string" },
-          "name": { "type": "string" },
-          "manifest": { "type": "object" },
-          "base_hash": { "type": "string" }
+          "workspace": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "manifest": {
+            "type": "object"
+          },
+          "base_hash": {
+            "type": "string"
+          }
         },
-        "required": ["workspace", "name", "manifest"],
+        "required": [
+          "workspace",
+          "name",
+          "manifest"
+        ],
         "additionalProperties": false
       }
     },
@@ -1585,13 +1640,28 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "project_id": { "type": "string" },
-          "pluginId": { "type": "string" },
-          "pack_id": { "type": "string" },
-          "pack_version": { "type": "string" },
-          "component": { "type": "string" }
+          "project_id": {
+            "type": "string"
+          },
+          "pluginId": {
+            "type": "string"
+          },
+          "pack_id": {
+            "type": "string"
+          },
+          "pack_version": {
+            "type": "string"
+          },
+          "component": {
+            "type": "string"
+          }
         },
-        "required": ["project_id", "pack_id", "pack_version", "component"],
+        "required": [
+          "project_id",
+          "pack_id",
+          "pack_version",
+          "component"
+        ],
         "additionalProperties": false
       }
     },
@@ -3409,6 +3479,75 @@
         "additionalProperties": false,
         "required": [
           "project_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_prototype_page_save",
+      "effect": "write",
+      "desc": "新增/编辑原型页面（写 webxui/pages/*.svelte）；original_name 表示重命名/更新旧页",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "original_name": {
+            "type": "string"
+          },
+          "page": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "page"
+        ]
+      }
+    },
+    {
+      "name": "wb_prototype_page_delete",
+      "effect": "write",
+      "desc": "删除原型页面（webxui/pages/*.svelte）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "confirm": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "wb_prototype_page_confirm",
+      "effect": "write",
+      "desc": "确认原型页面：构建并确认 G2 源基线（依赖当前构建与截图能力）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "name"
         ]
       }
     },

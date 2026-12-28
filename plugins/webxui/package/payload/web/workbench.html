@@ -68,7 +68,6 @@
               <p class="wb-meta" id="wb-project-meta"></p>
             </div>
             <div class="wb-head-actions">
-              <button class="wb-btn" id="wb-open-svelte-editor" type="button" hidden>打开 Svelte 编辑器</button>
               <button class="wb-btn" id="wb-upgrade" type="button" hidden>升级为复杂项目</button>
             </div>
           </header>
@@ -105,7 +104,7 @@
                 <p class="wb-meta wb-toolbar-meta" id="wb-prototype-pages-meta"></p>
                 <div class="wb-table-tools">
                   <button class="wb-icon-btn primary" id="wb-prototype-submit" type="button" title="提交原型进入 G2" aria-label="提交原型进入 G2" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8 13 3l-2.8 10L7.7 9.3zM7.7 9.3 13 3"/></svg></button>
-                  <button class="wb-icon-btn primary" id="wb-prototype-confirm" type="button" title="确认 G2 源基线（构建 + 截图）" aria-label="确认 G2 源基线（构建 + 截图）"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.3 12 13 4.5"/></svg></button>
+                  <button class="wb-icon-btn primary" id="wb-prototype-page-new" type="button" title="新增页面" aria-label="新增页面"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
                 </div>
               </div>
               <div class="wb-table-wrap">
@@ -248,6 +247,27 @@
     </div>
   </dialog>
 
+  <dialog class="wb-dialog" id="wb-prototype-page-editor" aria-labelledby="wb-prototype-page-editor-title">
+    <div class="dialog-head">
+      <h2 id="wb-prototype-page-editor-title">新增页面</h2>
+      <button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <label for="wb-prototype-page-name">页面 name</label>
+      <input id="wb-prototype-page-name" type="text" maxlength="120" />
+      <label for="wb-prototype-page-title-input">页面标题</label>
+      <input id="wb-prototype-page-title-input" type="text" maxlength="120" />
+      <label for="wb-prototype-page-snapshot">页面源码（Svelte）</label>
+      <textarea id="wb-prototype-page-snapshot" rows="10" spellcheck="false"></textarea>
+    </div>
+    <div class="dialog-actions">
+      <span class="wb-meta" id="wb-prototype-page-editor-meta"></span>
+      <button class="wb-btn" id="wb-cancel-prototype-page" type="button">取消</button>
+      <button class="wb-btn primary" id="wb-save-prototype-page" type="button">保存页面</button>
+    </div>
+  </dialog>
 
   <dialog class="wb-dialog" id="wb-work-item-editor" aria-labelledby="wb-work-item-editor-title">
     <div class="dialog-head">

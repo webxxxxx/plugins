@@ -19,7 +19,12 @@ import {
   renderRequirementList,
   selectedBlockers,
 } from "./workbench-requirements.mjs";
-import { renderPrototypePages } from "./workbench-prototype.mjs";
+import {
+  hidePrototypePageEditor,
+  readPrototypePageForm,
+  renderPrototypePageEditor,
+  renderPrototypePages,
+} from "./workbench-prototype.mjs";
 import { buildWorkbenchPath, matchWorkbenchPath } from "./workbench-routes.mjs";
 import { popDetailStack, pushDetailStack } from "./workbench-model.mjs";
 import { syncSystemTheme } from "./workbench-theme.mjs";
@@ -966,9 +971,10 @@ async function waitForWorkbenchTask(taskId, onRunning) {
   }
 }
 
-function openPrototypeInWebxuiEditor(_page) {
+function openPrototypeInWebxuiEditor(page) {
   if (!state.selected) return;
-  window.open(`editor/svelte.html?project=${encodeURIComponent(state.selected)}`, "_blank", "noopener");
+  const query = new URLSearchParams({ project: state.selected, page: page.name });
+  window.open(`editor/svelte.html?${query.toString()}`, "_blank", "noopener");
 }
 
 async function submitPrototype() {
@@ -980,8 +986,13 @@ async function submitPrototype() {
   if (button?.disabled) return;
   if (button) button.disabled = true;
   try {
-    await call("wb_prototype_submit", { project_id: state.selected });
+    const bound = await call("wb_bind_workspace", { project_id: state.selected });
+    await call("wb_prototype_submit", {
+      project_id: state.selected,
+      content: bound.content,
+    });
     await loadSelected();
+    $("wb-prototype-pages-meta").textContent = "原型已提交，等待 G2 确认";
     showToast("原型已提交，等待 G2 确认", { type: "success" });
   } catch (error) {
     showToast(errorMessage(error), { type: "error", duration: 3200 });
@@ -998,11 +1009,54 @@ function renderPrototypePageList() {
   }
   renderPrototypePages(state.prototypePages, {
     onOpenEditor: openPrototypeInWebxuiEditor,
+    onSubmit(page) {
+      run(async () => {
+        await submitPrototype();
+      });
+    },
+    onConfirm(page) {
+      run(async () => {
+        await call("wb_prototype_page_confirm", {
+          project_id: state.selected,
+          name: page.name,
+        });
+        await loadSelected();
+        showToast(`页面「${page.title || page.name}」已确认`, { type: "success" });
+      });
+    },
+    onEdit(page) {
+      state.prototypeEditingName = page.name;
+      renderPrototypePageEditor(page, false);
+    },
+    onDelete(page) {
+      run(async () => {
+        await deletePrototypePage(page);
+      });
+    },
   });
   const confirmed = state.prototypePages.filter((page) => page.confirmed).length;
   $("wb-prototype-pages-meta").textContent = state.prototypePages.length
     ? `共 ${state.prototypePages.length} 页 · 已确认 ${confirmed} · 待确认 ${state.prototypePages.length - confirmed}`
     : "";
+}
+
+async function deletePrototypePage(page) {
+  if (!state.selected) return;
+  const confirmed = page.confirmed === true;
+  if (confirmed) {
+    const ok = await confirmAction({
+      title: "删除已确认页面",
+      message: `页面“${page.name}”已确认且项目可能有关联票据/开发，删除后不可恢复。确定删除？`,
+      confirmText: "删除",
+    });
+    if (!ok) return;
+  }
+  await call("wb_prototype_page_delete", {
+    project_id: state.selected,
+    name: page.name,
+    confirm: confirmed,
+  });
+  await loadSelected();
 }
 
 function captureDecisionDrafts() {
@@ -1133,7 +1187,123 @@ async function refreshDecisions() {
   if (progress) state.progress = progress;
 }
 
-function renderReleaseTable(releases) {
+async function loadSelected() {
+  const project = selectedProject();
+  $("wb-no-project").hidden = Boolean(project);
+  $("wb-project-view").hidden = !project || Boolean(state.detail);
+  $("wb-detail-page").hidden = !project || !state.detail;
+  if (!project) {
+    state.detail = null;
+    state.detailStack = [];
+    state.ticketDetail = null;
+    hideDetailContainers();
+    renderProjectList();
+    return;
+  }
+  $("wb-project-title").textContent = project.title || project.id;
+  $("wb-project-meta").textContent = `${project.id} · ${project.kind}${
+    project.headless ? " · 无页面（跳过原型/G2）" : ""
+  }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
+  $("wb-upgrade").hidden = project.kind !== "simple";
+  const complex = project.kind === "complex";
+  if (!complex) {
+    state.progress = null;
+    state.pendingDecisions = [];
+    state.historyDecisions = [];
+    state.decisionCounts = { pending: 0, history: 0 };
+    resetDecisionPages();
+    state.historyProject = project.id;
+    state.decisionsJson = "";
+    state.tickets = [];
+    renderDecisionList();
+    updateTodoBadge();
+    renderWorkItemList();
+    $("wb-work-item-new").disabled = true;
+    hideWorkItemForm();
+    state.prototypePages = [];
+    state.prototypeEditingName = null;
+    renderPrototypePageList();
+    hidePrototypePageEditor();
+    $("wb-prototype-page-new").disabled = true;
+    $("wb-prototype-pages-meta").textContent = "简单项目不进入原型阶段";
+    $("wb-release-meta").textContent = "简单项目使用 WebXUI 编辑器里的发布入口";
+    state.releases = [];
+    $("wb-releases").replaceChildren();
+    $("wb-releases-empty").hidden = false;
+    $("wb-release-open").disabled = true;
+    closeDialog($("wb-release-modal"));
+    state.requirements = [];
+    state.selectedRequirementId = null;
+    state.requirementEditingId = null;
+    $("wb-requirement-new").disabled = true;
+    hideRequirementEditor();
+    hideRequirementDeckDetail();
+    renderRequirementUi();
+    $("wb-requirements-meta").textContent = "简单项目不进入需求/流水线；需要时先升级为复杂项目。";
+    renderProjectList();
+    return;
+  }
+  const previousHistoryCount = Number(state.decisionCounts?.history ?? 0);
+  const [progress, decisions, tickets, requirements, prototypePageList, releases] =
+    await Promise.all([
+      call("wb_progress_get", { project_id: project.id }),
+      call("wb_decisions_list", {
+        project_id: project.id,
+        status: "pending",
+        order: "asc",
+        limit: 200,
+      }),
+      call("wb_tickets_list", { project_id: project.id }),
+      call("wb_requirements_list", { project_id: project.id }).catch(() => ({ requirements: [] })),
+      call("wb_prototype_pages_list", { project_id: project.id }).catch(() => ({ pages: [] })),
+      call("wb_releases_list", { project_id: project.id }).catch(() => null),
+    ]);
+  state.progress = progress;
+  const nextDecisions = decisions.decisions || [];
+  const decisionsJson = JSON.stringify(nextDecisions);
+  const decisionsChanged = decisionsJson !== state.decisionsJson;
+  const projectChanged = state.historyProject !== project.id;
+  const historyCountChanged = Number(decisions.history ?? 0) !== previousHistoryCount;
+  state.pendingDecisions = nextDecisions;
+  state.decisionsJson = decisionsJson;
+  state.decisionCounts = {
+    pending: Number(decisions.pending ?? nextDecisions.length),
+    history: Number(decisions.history ?? previousHistoryCount),
+  };
+  if (projectChanged || historyCountChanged) resetDecisionPages();
+  state.historyProject = project.id;
+  state.tickets = tickets.tickets || [];
+  state.requirements = requirements?.requirements || [];
+  if (state.selectedRequirementId && !state.requirements.some((row) => row.id === state.selectedRequirementId)) {
+    state.selectedRequirementId = null;
+  }
+  $("wb-requirement-new").disabled = false;
+  if (
+    state.decisionFilter === "history" &&
+    (projectChanged || historyCountChanged || !state.historyLoaded)
+  ) {
+    await loadHistoryPage(true);
+  } else if (decisionsChanged || projectChanged || historyCountChanged) {
+    renderDecisionList({ preserve: true });
+  }
+  $("wb-work-item-new").disabled = false;
+  hideWorkItemForm();
+  renderWorkItemList();
+  renderRequirementUi();
+  if (project.headless) {
+    state.prototypePages = [];
+    state.prototypeEditingName = null;
+    $("wb-prototype-page-new").disabled = true;
+    hidePrototypePageEditor();
+    renderPrototypePageList();
+    $("wb-prototype-pages-meta").textContent = "无页面应用，无需页面";
+  } else {
+    state.prototypePages = prototypePageList?.pages || [];
+    state.prototypeEditingName = null;
+    $("wb-prototype-page-new").disabled = false;
+    hidePrototypePageEditor();
+    renderPrototypePageList();
+  }
   const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
   state.releases = releaseRows;
   state.projectWorkspace = project.workspace;
@@ -1225,115 +1395,6 @@ function renderReleaseTable(releases) {
       return item;
     }),
   );
-}
-
-async function loadSelected() {
-  const project = selectedProject();
-  $("wb-no-project").hidden = Boolean(project);
-  $("wb-project-view").hidden = !project || Boolean(state.detail);
-  $("wb-detail-page").hidden = !project || !state.detail;
-  if (!project) {
-    state.detail = null;
-    state.detailStack = [];
-    state.ticketDetail = null;
-    hideDetailContainers();
-    renderProjectList();
-    return;
-  }
-  $("wb-project-title").textContent = project.title || project.id;
-  $("wb-project-meta").textContent = `${project.id} · ${project.kind}${
-    project.headless ? " · 无页面（跳过原型/G2）" : ""
-  }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
-  $("wb-upgrade").hidden = project.kind !== "simple";
-  $("wb-open-svelte-editor").hidden = false;
-  const complex = project.kind === "complex";
-  if (!complex) {
-    state.progress = null;
-    state.pendingDecisions = [];
-    state.historyDecisions = [];
-    state.decisionCounts = { pending: 0, history: 0 };
-    resetDecisionPages();
-    state.historyProject = project.id;
-    state.decisionsJson = "";
-    state.tickets = [];
-    renderDecisionList();
-    updateTodoBadge();
-    renderWorkItemList();
-    $("wb-work-item-new").disabled = true;
-    hideWorkItemForm();
-    state.prototypePages = [];
-    renderPrototypePageList();
-    $("wb-prototype-pages-meta").textContent = "简单项目不进入原型阶段";
-    state.projectWorkspace = project.workspace;
-    const simpleReleases = await call("wb_releases_list", { project_id: project.id }).catch(() => null);
-    renderReleaseTable(simpleReleases);
-    state.requirements = [];
-    state.selectedRequirementId = null;
-    state.requirementEditingId = null;
-    $("wb-requirement-new").disabled = true;
-    hideRequirementEditor();
-    hideRequirementDeckDetail();
-    renderRequirementUi();
-    $("wb-requirements-meta").textContent = "简单项目不进入需求/流水线；需要时先升级为复杂项目。";
-    renderProjectList();
-    return;
-  }
-  const previousHistoryCount = Number(state.decisionCounts?.history ?? 0);
-  const [progress, decisions, tickets, requirements, prototypePageList, releases] =
-    await Promise.all([
-      call("wb_progress_get", { project_id: project.id }),
-      call("wb_decisions_list", {
-        project_id: project.id,
-        status: "pending",
-        order: "asc",
-        limit: 200,
-      }),
-      call("wb_tickets_list", { project_id: project.id }),
-      call("wb_requirements_list", { project_id: project.id }).catch(() => ({ requirements: [] })),
-      call("wb_prototype_pages_list", { project_id: project.id }).catch(() => ({ pages: [] })),
-      call("wb_releases_list", { project_id: project.id }).catch(() => null),
-    ]);
-  state.progress = progress;
-  const nextDecisions = decisions.decisions || [];
-  const decisionsJson = JSON.stringify(nextDecisions);
-  const decisionsChanged = decisionsJson !== state.decisionsJson;
-  const projectChanged = state.historyProject !== project.id;
-  const historyCountChanged = Number(decisions.history ?? 0) !== previousHistoryCount;
-  state.pendingDecisions = nextDecisions;
-  state.decisionsJson = decisionsJson;
-  state.decisionCounts = {
-    pending: Number(decisions.pending ?? nextDecisions.length),
-    history: Number(decisions.history ?? previousHistoryCount),
-  };
-  if (projectChanged || historyCountChanged) resetDecisionPages();
-  state.historyProject = project.id;
-  state.tickets = tickets.tickets || [];
-  state.requirements = requirements?.requirements || [];
-  if (state.selectedRequirementId && !state.requirements.some((row) => row.id === state.selectedRequirementId)) {
-    state.selectedRequirementId = null;
-  }
-  $("wb-requirement-new").disabled = false;
-  if (
-    state.decisionFilter === "history" &&
-    (projectChanged || historyCountChanged || !state.historyLoaded)
-  ) {
-    await loadHistoryPage(true);
-  } else if (decisionsChanged || projectChanged || historyCountChanged) {
-    renderDecisionList({ preserve: true });
-  }
-  $("wb-work-item-new").disabled = false;
-  hideWorkItemForm();
-  renderWorkItemList();
-  renderRequirementUi();
-  if (project.headless) {
-    state.prototypePages = [];
-    renderPrototypePageList();
-    $("wb-prototype-pages-meta").textContent = "无页面应用，无需页面";
-  } else {
-    state.prototypePages = prototypePageList?.pages || [];
-    renderPrototypePageList();
-  }
-  renderReleaseTable(releases);
   if (state.detail) {
     $("wb-project-view").hidden = true;
     $("wb-detail-page").hidden = false;
@@ -1407,10 +1468,6 @@ $("wb-create-form").addEventListener("submit", (event) => {
     writeHashProject(state.selected);
     await refreshNow();
   });
-});
-$("wb-open-svelte-editor").addEventListener("click", () => {
-  if (!state.selected) return;
-  window.open(`editor/svelte.html?project=${encodeURIComponent(state.selected)}`, "_blank", "noopener");
 });
 $("wb-upgrade").addEventListener("click", () =>
   run(async () => {
@@ -1684,16 +1741,28 @@ $("wb-prototype-submit")?.addEventListener("click", () =>
     await submitPrototype();
   }),
 );
-$("wb-prototype-confirm")?.addEventListener("click", () =>
+$("wb-prototype-page-new").addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
-    showToast("正在构建并截图 G2 源基线…", { type: "info", duration: 2200 });
-    const result = await call("wb_prototype_source_confirm", { project_id: state.selected });
-    await loadSelected();
-    showToast(result?.confirmed ? "G2 源基线已确认（含截图）" : "G2 源基线确认未完成", {
-      type: result?.confirmed ? "success" : "error",
-      duration: 3200,
+    state.prototypeEditingName = null;
+    renderPrototypePageEditor(null, true);
+  }),
+);
+$("wb-cancel-prototype-page").addEventListener("click", () => {
+  state.prototypeEditingName = null;
+  hidePrototypePageEditor();
+});
+$("wb-save-prototype-page").addEventListener("click", () =>
+  run(async () => {
+    if (!state.selected) return;
+    const page = readPrototypePageForm();
+    await call("wb_prototype_page_save", {
+      project_id: state.selected,
+      page,
+      ...(state.prototypeEditingName ? { original_name: state.prototypeEditingName } : {}),
     });
+    state.prototypeEditingName = null;
+    await loadSelected();
   }),
 );
 $("wb-todo-toggle")?.addEventListener("click", () => {

@@ -1,7 +1,7 @@
-// 原型页面列表的 DOM 渲染：页面来自标准 Svelte 工程 webxui/pages/*.svelte，
-// G2 确认状态来自源码基线 hash；页面编辑在新 Svelte 编辑器中完成。
+// 原型页面 CRUD 的 DOM 渲染：页面列表（含 G2 确认状态）与页面编辑表单。
 
 import { iconButton } from "./workbench-icons.mjs";
+import { closeDialog, openDialog } from "./dialogs.mjs";
 
 function byId(id) {
   return document.getElementById(id);
@@ -29,21 +29,49 @@ export function renderPrototypePages(pages, handlers) {
 
       const statusCell = document.createElement("td");
       const badge = document.createElement("span");
-      const confirmed = page.confirmed === true || page.status === "confirmed";
-      badge.className = `wb-badge ${confirmed ? "done" : "pending"}`;
-      badge.textContent = confirmed ? "已确认" : "草稿";
+      badge.className = `wb-badge ${page.confirmed ? "done" : "pending"}`;
+      badge.textContent = page.confirmed ? "已确认" : "待确认";
       statusCell.append(badge);
 
       const actions = document.createElement("td");
       actions.className = "wb-col-actions";
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
+      if (!page.confirmed) {
+        bar.append(
+          iconButton({
+            icon: "submit",
+            label: `提交原型 ${page.title || page.name}`,
+            title: "提交原型（进入 G2 审核，推进 flow）",
+            onClick: () => handlers.onSubmit(page),
+          }),
+          iconButton({
+            icon: "check",
+            label: `确认页面 ${page.title || page.name}`,
+            title: "确认页面（写入 G2 确认快照，不推进 flow）",
+            onClick: () => handlers.onConfirm(page),
+          }),
+        );
+      }
       bar.append(
         iconButton({
           icon: "openEditor",
-          label: `在 Svelte 编辑器中打开页面 ${page.title || page.name}`,
-          title: "在 Svelte 编辑器中打开",
+          label: `在 WebXUI 编辑器中打开页面 ${page.title || page.name}`,
+          title: "在 WebXUI 编辑器中打开",
           onClick: () => handlers.onOpenEditor(page),
+        }),
+        iconButton({
+          icon: "edit",
+          label: `编辑页面 ${page.title || page.name}`,
+          title: "编辑页面（工作台内容编辑）",
+          onClick: () => handlers.onEdit(page),
+        }),
+        iconButton({
+          icon: "trash",
+          label: `删除页面 ${page.title || page.name}`,
+          title: "删除页面",
+          variant: "danger",
+          onClick: () => handlers.onDelete(page),
         }),
       );
       actions.append(bar);
@@ -51,4 +79,31 @@ export function renderPrototypePages(pages, handlers) {
       return item;
     }),
   );
+}
+
+export function renderPrototypePageEditor(page, isNew) {
+  const editor = byId("wb-prototype-page-editor");
+  openDialog(editor);
+  byId("wb-prototype-page-editor-title").textContent = isNew ? "新增页面" : `编辑页面 ${page?.name || ""}`;
+  byId("wb-prototype-page-name").value = page?.name || "";
+  byId("wb-prototype-page-title-input").value = page?.title || "";
+  // 列表 API 把原始页面放在 page.page 下；兼容直接传页面对象的调用。
+  const source = page?.page ?? page;
+  byId("wb-prototype-page-snapshot").value = source?.source ?? page?.source ?? "";
+  byId("wb-prototype-page-editor-meta").textContent = isNew ? "" : page?.name || "";
+  byId("wb-prototype-page-name").focus();
+}
+
+export function hidePrototypePageEditor() {
+  closeDialog(byId("wb-prototype-page-editor"));
+  byId("wb-prototype-page-editor-meta").textContent = "";
+}
+
+export function readPrototypePageForm() {
+  const name = byId("wb-prototype-page-name").value.trim();
+  if (!name) throw new Error("页面 name 不能为空");
+  const title = byId("wb-prototype-page-title-input").value.trim();
+  const source = byId("wb-prototype-page-snapshot").value;
+  if (source.trim() === "") throw new Error("页面源码不能为空");
+  return { name, title: title || name, source };
 }

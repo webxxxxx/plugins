@@ -22,6 +22,7 @@ mod source_baseline;
 mod release;
 mod requirements;
 mod stop;
+mod prototype_pages;
 pub(crate) mod store;
 mod tasks;
 mod tracker;
@@ -181,6 +182,9 @@ pub fn call(
         "wb_editor_submit" => editor::submit(paths, host, arguments),
         "wb_prototype_submit" => editor::submit_prototype(paths, host, arguments),
         "wb_prototype_pages_list" => source_baseline::status(paths, arguments),
+        "wb_prototype_page_save" => prototype_pages::save(paths, arguments),
+        "wb_prototype_page_delete" => prototype_pages::delete(paths, arguments),
+        "wb_prototype_page_confirm" => source_baseline::confirm(host, paths, arguments),
         "wb_prototype_source_status" => source_baseline::status(paths, arguments),
         "wb_prototype_source_confirm" => source_baseline::confirm(host, paths, arguments),
         "wb_dev_next_ticket" => dev::next_ticket(workbench, arguments),
@@ -869,6 +873,9 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_editor_submit",
     "wb_prototype_submit",
     "wb_prototype_pages_list",
+    "wb_prototype_page_save",
+    "wb_prototype_page_delete",
+    "wb_prototype_page_confirm",
     "wb_prototype_source_status",
     "wb_prototype_source_confirm",
     "wb_dev_next_ticket",
