@@ -74,7 +74,13 @@
   }
   // 在 globalThis 上装解析器时把 /f/... 前缀成预览地址；否则原样输出。
   const resolvedSrc = $derived.by(() => {
-    if (!src.startsWith("/f/")) return src;
+    if (
+      !src.startsWith("/f/") &&
+      !src.startsWith("assets/") &&
+      !src.startsWith("./assets/")
+    ) {
+      return src;
+    }
     const resolve = (globalThis as { __wxResolveAssetUrl?: (url: string) => string })
       .__wxResolveAssetUrl;
     return typeof resolve === "function" ? resolve(src) : src;

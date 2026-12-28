@@ -483,6 +483,8 @@ fn ensure_gitignore(root: &Path) -> Result<(), String> {
 }
 
 /// 在项目根目录补齐标准 spk 工程文件；已有文件不覆盖（保留用户代码与声明）。
+/// 标准项目的插件依赖写在 `package/manifest.json` 的 `dependencies`（插件 id 数组），
+/// 发布时不再区分“精简/完整”包形态：标准 spk 本身已包含完整前端。
 pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
     let id = app_id(app);
     let name = app_name(app, &id);
@@ -598,6 +600,7 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
             "version": version,
             "minSvcd": "0.2.13",
             "desc": desc,
+            "dependencies": [],
             "protocol": 1,
             "exec": { "path": format!("payload/bin/{id}"), "ready": "notify" },
             "capabilities": [{

@@ -1208,8 +1208,6 @@ async function openPublishDialog(file) {
       typeof app.entryPage === "string" ? app.entryPage : "",
     );
     renderPublishPlatforms(Array.isArray(app.platforms) ? app.platforms : []);
-    const thin = document.querySelector('input[name="publish-mode"][value="thin"]');
-    if (thin !== null) thin.checked = true;
     $("publish-target-kind").value = "local";
     $("publish-target-path").value = "";
     $("publish-target-repo").value = "";
@@ -1265,7 +1263,6 @@ async function waitForPublishTask(taskId, host, label) {
 async function runPublish() {
   if (publishFileId === null) return;
   const meta = readPublishMeta();
-  const mode = document.querySelector('input[name="publish-mode"]:checked')?.value ?? "thin";
   const target = readPublishTarget();
   const button = $("publish-run");
   button.disabled = true;
@@ -1287,7 +1284,6 @@ async function runPublish() {
     // 发布输入装配、flow 定义、依赖包解析全部在服务端完成；前端只发起调用。
     const args = {
       id: publishFileId,
-      mode,
       app: meta,
       target,
     };

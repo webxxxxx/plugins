@@ -29,12 +29,20 @@ const HASH_PREFIX_CHARS: usize = 16;
 const MAX_STEM_CHARS: usize = 64;
 const TEMP_SUFFIX: &str = ".uploading";
 
-/// 标准工程：<workspace>/.webxui/assets；旧存储：<data>/files/<id>/assets。
+/// 标准工程：<workspace>/webxui/public/assets；旧存储：<data>/files/<id>/assets。
 pub fn assets_dir(paths: &Paths, id: &str) -> PathBuf {
     if let Ok(project) = crate::workbench::project_record(paths, id) {
-        return project.workspace.join(".webxui").join("assets");
+        return project
+            .workspace
+            .join("webxui")
+            .join("public")
+            .join("assets");
     }
     files::file_root(paths, id).join("assets")
+}
+
+fn is_standard(paths: &Paths, id: &str) -> bool {
+    crate::workbench::project_record(paths, id).is_ok()
 }
 
 /// Live asset path for a stored name. Callers validate stored first.
@@ -198,7 +206,12 @@ pub fn list(paths: &Paths, id: &str) -> Result<Value, String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let refs = references_for_file(&pages, file.get("app"), id);
+    let standard = is_standard(paths, id);
+    let refs = if standard {
+        svelte_references(paths, id)?
+    } else {
+        references_for_file(&pages, file.get("app"), id)
+    };
     let dir = assets_dir(paths, id);
     let mut assets = Vec::new();
     if let Ok(entries) = fs::read_dir(&dir) {
@@ -212,6 +225,7 @@ pub fn list(paths: &Paths, id: &str) -> Result<Value, String> {
                 id,
                 &stored,
                 refs.get(&stored).copied().unwrap_or(0),
+                standard,
             ) {
                 assets.push(entry);
             }
@@ -238,7 +252,13 @@ pub fn list(paths: &Paths, id: &str) -> Result<Value, String> {
     }))
 }
 
-fn describe(path: &Path, id: &str, stored: &str, referenced: usize) -> Option<Value> {
+fn describe(
+    path: &Path,
+    id: &str,
+    stored: &str,
+    referenced: usize,
+    standard: bool,
+) -> Option<Value> {
     let bytes = fs::metadata(path).ok()?.len();
     let mime = mime_for_name(stored).unwrap_or("application/octet-stream");
     let name = stored
@@ -261,7 +281,11 @@ fn describe(path: &Path, id: &str, stored: &str, referenced: usize) -> Option<Va
         "bytes": bytes,
         "hash": hash,
         "kind": kind,
-        "url": asset_url(id, stored),
+        "url": if standard {
+            format!("assets/{stored}")
+        } else {
+            asset_url(id, stored)
+        },
         "referenced": referenced,
         "unused": referenced == 0,
     }))
@@ -280,6 +304,7 @@ pub fn upload(
     mime: Option<&str>,
 ) -> Result<Value, String> {
     files::get(paths, id)?;
+    let standard = is_standard(paths, id);
     let name = name
         .filter(|value| !value.trim().is_empty())
         .unwrap_or("asset");
@@ -324,7 +349,7 @@ pub fn upload(
             .map_err(|error| format!("rename {}: {error}", existing.display()))?;
     }
 
-    describe(&existing, id, &stored, 0).ok_or_else(|| "资源写入后无法读取".to_string())
+    describe(&existing, id, &stored, 0, standard).ok_or_else(|| "资源写入后无法读取".to_string())
 }
 
 pub fn delete(paths: &Paths, id: &str, stored: &str) -> Result<Value, String> {
@@ -334,7 +359,11 @@ pub fn delete(paths: &Paths, id: &str, stored: &str) -> Result<Value, String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let refs = references_for_file(&pages, file.get("app"), id);
+    let refs = if is_standard(paths, id) {
+        svelte_references(paths, id)?
+    } else {
+        references_for_file(&pages, file.get("app"), id)
+    };
     let count = refs.get(stored).copied().unwrap_or(0);
     if count > 0 {
         return Err(format!("资源仍被 {count} 处引用，先在页面里移除"));
@@ -433,6 +462,67 @@ fn app_icon_stored(app: Option<&Value>) -> Option<String> {
         return None;
     }
     Some(stored.to_string())
+}
+
+/// 标准 Svelte 工程：扫描 pages/components 源码里 `assets/<stored>` 引用。
+fn svelte_references(paths: &Paths, id: &str) -> Result<BTreeMap<String, usize>, String> {
+    let mut refs: BTreeMap<String, usize> = BTreeMap::new();
+    let Ok(project) = crate::workbench::project_record(paths, id) else {
+        return Ok(refs);
+    };
+    let mut texts = Vec::new();
+    for folder in ["pages", "components"] {
+        collect_source_text(
+            &project.workspace.join("webxui").join(folder),
+            &mut texts,
+        );
+    }
+    for text in texts {
+        let mut rest = text.as_str();
+        while let Some(index) = rest.find("assets/") {
+            let tail = &rest[index + "assets/".len()..];
+            let end = tail
+                .char_indices()
+                .find(|(_, ch)| {
+                    matches!(
+                        ch,
+                        '"' | '\'' | ' ' | ')' | '(' | '?' | '#' | ',' | '\n' | '\r' | '\t'
+                    )
+                })
+                .map(|(index, _)| index)
+                .unwrap_or(tail.len());
+            let stored = &tail[..end];
+            if safe_name(stored).is_some() {
+                *refs.entry(stored.to_string()).or_insert(0) += 1;
+            }
+            rest = &tail[end..];
+            if rest.is_empty() {
+                break;
+            }
+            // 跳过当前字符，避免空指针/死循环。
+            let mut chars = rest.chars();
+            if chars.next().is_some() {
+                rest = chars.as_str();
+            }
+        }
+    }
+    Ok(refs)
+}
+
+fn collect_source_text(dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_source_text(&path, out);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("svelte") {
+            if let Ok(text) = fs::read_to_string(&path) {
+                out.push(text);
+            }
+        }
+    }
 }
 
 /// 页面引用 + 应用图标引用（app.icon），避免把正在用的图标当未使用资源删掉。

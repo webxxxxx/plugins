@@ -477,13 +477,20 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
         let dist = workspace.join("webxui").join("dist");
         if file == "index.html" {
             if let Ok(html) = fs::read_to_string(dist.join("index.html")) {
-                let injected = inject_editor_bridge(&html);
-                let mut response = response(200, "text/html; charset=utf-8", injected.into_bytes());
+                let mut response = response(200, "text/html; charset=utf-8", html.into_bytes());
                 response.cache = "no-cache";
                 return response;
             }
         }
-        return serve_file(&dist, file);
+        let response = serve_file(&dist, file);
+        if response.status == 404 && file.starts_with("assets/") {
+            // 编辑器上传后、下一次构建前也从 public 目录直接出图。
+            let fallback = serve_file(&workspace.join("webxui").join("public"), file);
+            if fallback.status == 200 {
+                return fallback;
+            }
+        }
+        return response;
     }
     if let Some(rest) = path.strip_prefix("/f/") {
         return serve_project_asset(ctx, rest);
@@ -550,145 +557,6 @@ fn asset_target(paths: &Paths, rest: &str) -> Option<(PathBuf, String)> {
         }
         _ => None,
     }
-}
-
-const EDITOR_BRIDGE_SCRIPT: &str = r#"<script>
-(function () {
-  if (window.__webxuiEditorBridge) return;
-  window.__webxuiEditorBridge = true;
-  var style = document.createElement("style");
-  style.textContent = "[data-wx-editor-hover]{outline:2px dashed rgba(37,99,235,.65);outline-offset:2px;cursor:pointer}[data-wx-editor-selected]{outline:2px solid #2563eb;outline-offset:2px}body.wx-editor-outlines [data-wx-id]{outline:1px dashed rgba(37,99,235,.35);outline-offset:1px}.wx-editor-handle{position:fixed;z-index:2147483647;display:none;align-items:center;justify-content:center;width:20px;height:20px;border-radius:4px;background:#2563eb;color:#fff;font:12px/1 system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:grab;user-select:none;touch-action:none}";
-  document.head.appendChild(style);
-  var selectedElement = null;
-  var interactive = false;
-  var handle = document.createElement("div");
-  handle.className = "wx-editor-handle";
-  handle.textContent = "⋮⋮";
-  document.body.appendChild(handle);
-  function closest(target) {
-    return target && target.closest ? target.closest("[data-wx-id]") : null;
-  }
-  function updateHandle() {
-    if (interactive || !selectedElement || !document.body.contains(selectedElement)) {
-      handle.style.display = "none";
-      return;
-    }
-    var rect = selectedElement.getBoundingClientRect();
-    handle.style.display = "flex";
-    handle.style.left = Math.max(2, rect.left + 2) + "px";
-    handle.style.top = Math.max(2, rect.top + 2) + "px";
-  }
-  handle.draggable = true;
-  handle.addEventListener("dragstart", function (event) {
-    if (interactive || !selectedElement) return;
-    var id = selectedElement.getAttribute("data-wx-id") || "";
-    event.dataTransfer.setData("application/x-webxui-move", id);
-    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-  });
-  window.addEventListener("scroll", updateHandle, true);
-  window.addEventListener("resize", updateHandle, true);
-  document.addEventListener("click", function (event) {
-    if (interactive || event.target === handle) return;
-    var el = closest(event.target);
-    if (!el) return;
-    event.preventDefault();
-    event.stopPropagation();
-    selectedElement = el;
-    updateHandle();
-    window.parent.postMessage({ type: "webxui:select", id: el.getAttribute("data-wx-id") }, "*");
-  }, true);
-  document.addEventListener("mouseover", function (event) {
-    if (interactive) return;
-    var el = closest(event.target);
-    document.querySelectorAll("[data-wx-editor-hover]").forEach(function (node) { node.removeAttribute("data-wx-editor-hover"); });
-    if (el && el !== selectedElement) el.setAttribute("data-wx-editor-hover", "");
-  }, true);
-  document.addEventListener("dragover", function (event) {
-    if (interactive) return;
-    var el = closest(event.target);
-    if (!el) return;
-    event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = event.dataTransfer.types && event.dataTransfer.types.indexOf("application/x-webxui-move") >= 0 ? "move" : "copy";
-    document.querySelectorAll("[data-wx-editor-hover]").forEach(function (node) { node.removeAttribute("data-wx-editor-hover"); });
-    if (el !== selectedElement) el.setAttribute("data-wx-editor-hover", "");
-  }, true);
-  document.addEventListener("drop", function (event) {
-    if (interactive) return;
-    var el = closest(event.target);
-    var moveId = event.dataTransfer ? event.dataTransfer.getData("application/x-webxui-move") : "";
-    var component = event.dataTransfer ? event.dataTransfer.getData("text/plain") : "";
-    if (!moveId && !component) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (moveId) {
-      window.parent.postMessage({ type: "webxui:move", sourceId: moveId, id: el ? el.getAttribute("data-wx-id") : "" }, "*");
-    } else {
-      window.parent.postMessage({ type: "webxui:drop", component: component, id: el ? el.getAttribute("data-wx-id") : "" }, "*");
-    }
-  }, true);
-  document.addEventListener("keydown", function (event) {
-    if (interactive) return;
-    var key = event.key;
-    if (key === "Delete" || key === "Backspace") {
-      event.preventDefault();
-      window.parent.postMessage({ type: "webxui:key", key: key }, "*");
-    } else if ((event.ctrlKey || event.metaKey) && key.length === 1) {
-      var lower = key.toLowerCase();
-      if (lower === "z" || lower === "y" || lower === "s") {
-        event.preventDefault();
-        window.parent.postMessage({ type: "webxui:shortcut", key: lower, shift: event.shiftKey }, "*");
-      }
-    }
-  }, true);
-  window.addEventListener("message", function (event) {
-    var data = event.data;
-    if (data && data.type === "webxui:outlines") {
-      if (!interactive) document.body.classList.toggle("wx-editor-outlines", data.on === true);
-      return;
-    }
-    if (data && data.type === "webxui:mode") {
-      interactive = data.mode === "preview";
-      if (interactive) {
-        document.body.classList.remove("wx-editor-outlines");
-        document.querySelectorAll("[data-wx-editor-hover],[data-wx-editor-selected]").forEach(function (node) {
-          node.removeAttribute("data-wx-editor-hover");
-          node.removeAttribute("data-wx-editor-selected");
-        });
-        selectedElement = null;
-        handle.style.display = "none";
-      }
-      return;
-    }
-    if (data && data.type === "webxui:theme") {
-      document.documentElement.setAttribute("data-theme", String(data.theme || "light"));
-      document.body.setAttribute("data-theme", String(data.theme || "light"));
-      return;
-    }
-    if (!data || data.type !== "webxui:highlight") return;
-    document.querySelectorAll("[data-wx-editor-selected]").forEach(function (node) { node.removeAttribute("data-wx-editor-selected"); });
-    selectedElement = null;
-    if (interactive) return;
-    if (typeof data.id === "string" && data.id !== "") {
-      var el = document.querySelector("[data-wx-id=\"" + data.id.replace(/["\\]/g, "\\$&") + "\"]");
-      if (el) {
-        selectedElement = el;
-        el.setAttribute("data-wx-editor-selected", "");
-      }
-    }
-    updateHandle();
-  });
-})();
-</script>"#;
-
-fn inject_editor_bridge(html: &str) -> String {
-    if html.contains("__webxuiEditorBridge") {
-        return html.to_string();
-    }
-    let script = format!("{EDITOR_BRIDGE_SCRIPT}\n");
-    if let Some(index) = html.rfind("</body>") {
-        return format!("{}{}{}", &html[..index], script, &html[index..]);
-    }
-    format!("{html}{script}")
 }
 
 fn serve_file(root: &Path, relative: &str) -> Response {
@@ -890,13 +758,6 @@ mod tests {
         assert!(serve_file(Path::new("."), "../etc/passwd").status == 404);
     }
 
-    #[test]
-    fn bridge_syncs_preview_mode_and_gates_editing() {
-        let html = inject_editor_bridge("<!doctype html><html><body></body></html>");
-        assert!(html.contains("webxui:mode"));
-        assert!(html.contains("var interactive = false"));
-        assert!(html.contains("if (interactive)"));
-    }
 }
 
 /// 预览截图 provider 顺序：桌面 WebView2 → Obscura → 跳过（纯选择逻辑，便于测试）。
