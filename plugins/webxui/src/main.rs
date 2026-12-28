@@ -1499,6 +1499,32 @@ impl Webui {
             .cloned()
             .or_else(|| file.get("app").cloned())
             .unwrap_or_else(|| json!({}));
+        if crate::workbench::project_record(&self.paths, id).is_ok() {
+            let (app, errors) = publish::normalize_meta(&file, &raw);
+            let mut planned = json!({
+                "ok": errors.is_empty(),
+                "app": app,
+                "errors": errors,
+                "dependencies": [],
+                "flows": [],
+                "hostDependencies": [],
+                "missing": [],
+                "svelte": true,
+            });
+            if let Some(target) = arguments.get("target") {
+                if planned.get("ok").and_then(Value::as_bool) == Some(true) {
+                    let app = planned.get("app").cloned().unwrap_or_else(|| json!({}));
+                    match self.store_publish_plan(&app, target) {
+                        Ok(publish_plan) => planned["publish"] = publish_plan,
+                        Err(error) => {
+                            planned["ok"] = json!(false);
+                            planned["errors"] = json!([format!("发布目标检查失败：{error}")]);
+                        }
+                    }
+                }
+            }
+            return Ok(planned);
+        }
         let descriptors = self.descriptors_for(arguments)?;
         let mut planned = publish::plan(&file, &raw, &descriptors);
         if let Some(target) = arguments.get("target") {
@@ -1630,6 +1656,24 @@ impl Webui {
             .to_string();
         let mut app = old_app.clone();
         app["version"] = json!(next_version);
+        let mut effective = arguments.clone();
+        if let Ok(project) = crate::workbench::project_record(&self.paths, id) {
+            if effective.get("packaging").and_then(Value::as_str) != Some("standard") {
+                effective["packaging"] = json!("standard");
+                effective["projectDir"] = json!(project.workspace.to_string_lossy());
+            }
+            if effective.get("platform").and_then(Value::as_str).is_none() {
+                let platform = app
+                    .get("platforms")
+                    .and_then(Value::as_array)
+                    .and_then(|rows| rows.iter().filter_map(Value::as_str).next())
+                    .map(str::to_string)
+                    .or_else(publish_platform_host)
+                    .unwrap_or_else(|| "x86_64-pc-windows-msvc".to_string());
+                effective["platform"] = json!(platform);
+            }
+        }
+        let arguments = &effective;
 
         let temp = temp_dir()?;
         let stamp = std::time::SystemTime::now()

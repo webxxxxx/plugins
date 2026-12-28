@@ -29,8 +29,11 @@ const HASH_PREFIX_CHARS: usize = 16;
 const MAX_STEM_CHARS: usize = 64;
 const TEMP_SUFFIX: &str = ".uploading";
 
-/// <data>/files/<id>/assets.
+/// 标准工程：<workspace>/.webxui/assets；旧存储：<data>/files/<id>/assets。
 pub fn assets_dir(paths: &Paths, id: &str) -> PathBuf {
+    if let Ok(project) = crate::workbench::project_record(paths, id) {
+        return project.workspace.join(".webxui").join("assets");
+    }
     files::file_root(paths, id).join("assets")
 }
 

@@ -110,6 +110,11 @@ fn standard_save_version(
         fs::remove_dir_all(&files_dir).map_err(|error| format!("remove {}: {error}", files_dir.display()))?;
     }
     let copied = copy_tree_filtered(&project.workspace.join("webxui"), &files_dir.join("webxui"))?;
+    let assets_dir = project.workspace.join(".webxui").join("assets");
+    let mut copied = copied;
+    if assets_dir.is_dir() {
+        copied += copy_tree_filtered(&assets_dir, &files_dir.join("assets"))?;
+    }
     let meta = standard_meta_path(project);
     if meta.is_file() {
         fs::create_dir_all(&files_dir).map_err(|error| format!("create {}: {error}", files_dir.display()))?;
@@ -164,6 +169,11 @@ fn standard_restore_version(
         if p.is_dir() { let _ = fs::remove_dir_all(&p); } else { let _ = fs::remove_file(&p); }
     }
     let _ = copy_tree_filtered(&files_dir.join("webxui"), &target)?;
+    if files_dir.join("assets").is_dir() {
+        let assets_target = project.workspace.join(".webxui").join("assets");
+        if assets_target.is_dir() { let _ = fs::remove_dir_all(&assets_target); }
+        let _ = copy_tree_filtered(&files_dir.join("assets"), &assets_target)?;
+    }
     if files_dir.join("project.json").is_file() {
         let meta_path = standard_meta_path(project);
         if let Some(parent) = meta_path.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
