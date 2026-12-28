@@ -54,6 +54,10 @@ fn versions_dir(paths: &Paths, id: &str) -> PathBuf {
 }
 
 /// Summaries for the file browser, newest first.
+fn standard_meta_path(project: &crate::workbench::store::Project) -> PathBuf {
+    project.workspace.join(".webxui").join("project.json")
+}
+
 fn standard_project_doc(project: &crate::workbench::store::Project) -> Value {
     let pages_dir = project.workspace.join("webxui").join("pages");
     let mut pages = Vec::new();
@@ -86,22 +90,50 @@ fn standard_project_doc(project: &crate::workbench::store::Project) -> Value {
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_else(|| json!({}));
-    json!({
+    let meta_path = standard_meta_path(project);
+    let meta = read_json(&meta_path).unwrap_or_else(|_| json!({}));
+    let revision = meta
+        .get("revision")
+        .and_then(Value::as_u64)
+        .filter(|value| *value > 0)
+        .unwrap_or(project.updated_at_ms.max(1));
+    let updated = meta
+        .get("updatedAt")
+        .and_then(Value::as_u64)
+        .unwrap_or(project.updated_at_ms);
+    let mut app = json!({
+        "id": manifest.get("id").and_then(Value::as_str).unwrap_or(&project.slug),
+        "name": manifest.get("name").and_then(Value::as_str).unwrap_or(&project.title),
+        "version": manifest.get("version").and_then(Value::as_str).unwrap_or("0.1.0"),
+        "desc": manifest.get("desc").and_then(Value::as_str).unwrap_or(""),
+    });
+    if let Some(meta_app) = meta.get("app").and_then(Value::as_object) {
+        for (key, value) in meta_app {
+            app[key] = value.clone();
+        }
+    }
+    let name = meta
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(&project.title);
+    let mut doc = json!({
         "format": FILE_FORMAT,
         "id": project.id,
-        "name": project.title,
-        "revision": project.updated_at_ms,
-        "updatedAt": project.updated_at_ms,
+        "name": name,
+        "revision": revision,
+        "updatedAt": updated,
         "pages": pages,
-        "tables": [],
-        "app": {
-            "id": manifest.get("id").and_then(Value::as_str).unwrap_or(&project.slug),
-            "name": manifest.get("name").and_then(Value::as_str).unwrap_or(&project.title),
-            "version": manifest.get("version").and_then(Value::as_str).unwrap_or("0.1.0"),
-            "desc": manifest.get("desc").and_then(Value::as_str).unwrap_or(""),
-        },
+        "tables": meta.get("tables").cloned().unwrap_or(json!([])),
+        "migrations": meta.get("migrations").cloned().unwrap_or(json!([])),
+        "app": app,
+        "visibility": meta.get("visibility").cloned().unwrap_or(json!("private")),
         "svelte": true,
-    })
+    });
+    if let Some(tokens) = meta.get("tokens") {
+        doc["tokens"] = tokens.clone();
+    }
+    doc
 }
 
 pub fn list(paths: &Paths) -> Vec<Value> {
@@ -977,6 +1009,30 @@ fn restore_page_version(
 }
 
 pub(crate) fn write_current(paths: &Paths, id: &str, file: &Value) -> Result<(), String> {
+    if let Ok(project) = crate::workbench::project_record(paths, id) {
+        let path = standard_meta_path(&project);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
+        }
+        let meta = json!({
+            "format": "webxui-project/1",
+            "id": id,
+            "name": file.get("name").cloned().unwrap_or(json!(project.title)),
+            "revision": file.get("revision").cloned().unwrap_or(json!(1)),
+            "updatedAt": file.get("updatedAt").cloned().unwrap_or(json!(now_secs())),
+            "app": file.get("app").cloned().unwrap_or(json!({})),
+            "tables": file.get("tables").cloned().unwrap_or(json!([])),
+            "migrations": file.get("migrations").cloned().unwrap_or(json!([])),
+            "visibility": file.get("visibility").cloned().unwrap_or(json!("private")),
+            "tokens": file.get("tokens").cloned().unwrap_or(Value::Null),
+        });
+        let bytes = serde_json::to_vec_pretty(&meta).map_err(|error| error.to_string())?;
+        let temporary = path.with_extension(format!("json.tmp-{}", std::process::id()));
+        fs::write(&temporary, &bytes).map_err(|error| format!("写入 {} 失败：{error}", temporary.display()))?;
+        fs::rename(&temporary, &path).map_err(|error| format!("替换 {} 失败：{error}", path.display()))?;
+        return Ok(());
+    }
+
     let body = serde_json::to_vec_pretty(file).map_err(|error| format!("serialize: {error}"))?;
     if body.len() > MAX_FILE_BYTES {
         return Err(format!(
