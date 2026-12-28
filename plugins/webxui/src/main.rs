@@ -29,6 +29,7 @@ mod project_bundle;
 mod publish;
 mod svelte_components;
 mod svelte_pages;
+mod svelte_ui_packs;
 mod refine_config;
 mod workbench_config;
 mod refine_sessions;
@@ -52,6 +53,8 @@ const CAPABILITIES: &[&str] = &[
     "svelte_build",
     "svelte_components_list",
     "svelte_component_manifest_write",
+    "ui_packs",
+    "ui_pack_install",
     "list_files",
     "get_file",
     "create_file",
@@ -258,6 +261,14 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "svelte_component_manifest_write" => match svelte_components::write_manifest(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "ui_packs" => match self.ui_pack_index() {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "ui_pack_install" => match self.ui_pack_install(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
@@ -958,6 +969,47 @@ impl Webui {
 
 
     /// 把一个已安装 Svelte UI Pack 的组件目录安装进项目 `webxui/components/<Name>/`；
+
+    fn ui_pack_index(&mut self) -> Result<Value, String> {
+        let plugin_dir = std::env::var_os("SVCD_PLUGIN_DIR")
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| "宿主没有提供插件目录（SVCD_PLUGIN_DIR）".to_string())?;
+        let plugins_root = plugin_dir
+            .parent()
+            .ok_or_else(|| "插件目录缺少父目录".to_string())?;
+        Ok(svelte_ui_packs::index(plugins_root))
+    }
+
+    /// 把一个已安装 Svelte UI Pack 的组件目录安装进项目 `webxui/components/<Name>/`；
+    /// 编译/预览由项目自己的 Vite 构建完成。
+    fn ui_pack_install(&self, arguments: &Value) -> Result<Value, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        let field = |key: &str| -> Result<String, String> {
+            object
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| format!("ui_pack_install 需要 {key}"))
+        };
+        let project_id = field("project_id")?;
+        let pack_id = field("pack_id")?;
+        let pack_version = field("pack_version")?;
+        let component = field("component")?;
+        let plugin_id = object.get("pluginId").and_then(Value::as_str);
+        let plugin_dir = std::env::var_os("SVCD_PLUGIN_DIR")
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| "宿主没有提供插件目录（SVCD_PLUGIN_DIR）".to_string())?;
+        let plugins_root = plugin_dir
+            .parent()
+            .ok_or_else(|| "插件目录缺少父目录".to_string())?;
+        let pack = svelte_ui_packs::resolve_pack(plugins_root, plugin_id, &pack_id, &pack_version)?;
+        let workspace = crate::workbench::project_workspace(&self.paths, &project_id)?;
+        svelte_ui_packs::install_component(&pack, &workspace, &component)
+    }
 
     /// Public preview URL for a saved page. The preview server listens on all
     /// interfaces by default (LAN requests require the host login session);

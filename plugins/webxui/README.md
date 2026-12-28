@@ -82,7 +82,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 空的 Row/Column 在编辑态保留 72×72 最小投放面积，不用先调大尺寸；
 - 组件列表/自定义组件可以直接拖到结构树：容器行「放进去」，普通行「插到它后面」；
 - 调色板还有「插件能力」「流程」两组只读拖入描述符（来自宿主 `GET /api/v1/editor/descriptors`）：拖到画布或点该项的「插入」会按描述符的表单 schema 生成入口表单、按约定地址生成 `capability.invoke` / `flow.start` 等宿主动作；flow 描述符还会生成 `FlowRun` 运行面板。编辑器「预览」里能力调用走 `POST /api/v1/call`，flow 入口/提交/暂停/继续/取消走 `/api/v1/runs/...` 与 SSE 事件流，和发布后的应用 UI 共用同一实现；
-- 「SPK 组件」页签经插件能力 `ui_packs` / `ui_pack_compile` 自动发现宿主已安装且启用的 SPK UI Pack：同一 pack id 取最高版本，按 pack 分组展示组件并支持拖入；源码在插件内 QuickJS 里编译（Svelte + sucrase，不依赖 Node）。没有任何组件的占位 pack 不进入列表。编辑器会根据宿主描述符自动启用该能力；宿主未提供时显示不可用提示，不发起 RPC；
+- 「SPK 组件」页签经插件能力 `ui_packs` / `ui_pack_install` 自动发现宿主已安装且启用的 Svelte UI Pack（`webxui.ui-pack/1`）：同一 pack id 取最高版本，按 pack 分组展示组件，点击安装把组件目录复制到项目 `webxui/components/<Name>/`，构建由项目 Vite 完成。没有任何组件的占位 pack 不进入列表；旧 A2UI pack 显示 rejected 原因；
 - 「导入组件」：组件列表标题右侧的图标按钮（有 tooltip），选 `.zip` 写进数据目录，刷新后进列表；
 - 浏览器只缓存「上次打开的文件/页面」；页面、版本、自定义组件、导入组件都在插件数据目录；
 - 自定义组件（多选后「存为组件」）持久化在 `$SVCD_DATA_DIR/snippets/<id>.json`，
@@ -261,7 +261,7 @@ http://127.0.0.1:7788/p/<name>
 | `remove_component` | 删除导入组件 |
 | `component_module` | 编译导入组件的客户端实现/适配器/CSS |
 | `ui_packs` | 只读发现已安装且启用的 SPK UI Pack（读取宿主插件根，同一 pack id 保留最高版本；含 `agent` 与 `agent-test` 并存时的去重；组件数为 0 的占位 pack 不进列表） |
-| `ui_pack_compile` | 在插件内 QuickJS 编译 UI Pack 的 Svelte/TS 源码为浏览器 ESM（Svelte 编译器 + sucrase，不依赖 Node）；按内容与 runtimeBase 做编译缓存 |
+| `ui_pack_install` | 把已安装 Svelte UI Pack 的组件目录复制到目标项目 `webxui/components/<Name>/`（不覆盖已有组件）；构建与预览交给项目 Vite |
 | `svelte_files_list` / `svelte_file_read` / `svelte_file_write` / `svelte_file_delete` / `svelte_build` | 标准 Svelte 页面/组件源码读写、乐观锁与构建（旧 A2UI page API 已移除） |
 | `list_files` / `get_file` / `save_file` / `delete_file` | 项目文件读写；`save_file` 支持 `checkpoint` 与 `expectedRevision` 乐观锁 |
 | `create_file` / `duplicate_file` / `import_file` | 新建空项目（0 页、r1 起步）、复制内容、导入 `.wxui`（校验 pages 后落盘） |
