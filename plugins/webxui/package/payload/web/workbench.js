@@ -469,10 +469,24 @@ async function deleteRequirement(requirement) {
     confirmText: "删除",
   });
   if (!ok) return;
-  await call("wb_requirements_delete", {
+  const payload = {
     project_id: state.selected,
     requirement_id: requirement.id,
-  });
+  };
+  try {
+    await call("wb_requirements_delete", payload);
+  } catch (error) {
+    const detail = errorMessage(error);
+    if (!detail.includes("未完成实施票")) throw error;
+    const confirmed = await confirmAction({
+      title: "关闭关联实施票并删除需求",
+      message: `${detail}\n\n是否先关闭这些未完成实施票，再删除需求？deck 历史与已关闭票会保留。`,
+      confirmText: "关闭票并删除",
+      danger: true,
+    });
+    if (!confirmed) return;
+    await call("wb_requirements_delete", { ...payload, close_tickets: true });
+  }
   state.selectedRequirementId = null;
   hideRequirementEditor();
   hideRequirementDeckDetail();

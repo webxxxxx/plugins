@@ -1420,7 +1420,7 @@
     {
       "name": "wb_requirements_delete",
       "effect": "write",
-      "desc": "删除需求记录（流程中/有依赖方/有未完成票时拒绝；不删除 deck 历史）",
+      "desc": "删除需求记录（流程中/有依赖方/有未完成票时默认拒绝；close_tickets=true 时先关闭未完成实施票再删除，不删除 deck 历史）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1429,6 +1429,10 @@
           },
           "requirement_id": {
             "type": "string"
+          },
+          "close_tickets": {
+            "type": "boolean",
+            "description": "存在未完成实施票时，先关闭这些票再删除需求（deck 历史与已关闭票保留）"
           }
         },
         "additionalProperties": false,

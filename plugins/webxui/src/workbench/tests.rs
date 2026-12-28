@@ -1064,6 +1064,83 @@ fn requirements_crud_blockers_cycles_and_completion_from_deck_spec() {
 }
 
 #[test]
+fn deleting_requirement_can_close_open_tickets_when_confirmed() {
+    let paths = paths();
+    let tracker = FakeTracker::seeded(json!({"efforts": []}));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "有未完成票的需求"}),
+    );
+    let req_id = created["requirement"]["id"].as_str().expect("req id").to_string();
+    let project = store::project(&paths, "p1").expect("project");
+    let effort = super::requirements::assign_effort(&paths, &project, &req_id)
+        .expect("assign effort");
+    tracker.set_snapshot(deck_snapshot(
+        &effort,
+        Some("# spec"),
+        &[(1, "实施票一", "todo", &[], None), (2, "实施票二", "todo", &[], None)],
+    ));
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-cancelled",
+        "status": "cancelled",
+        "started_at": "2026-01-01T00:00:00Z",
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-cancelled".to_string(),
+        json!({
+            "run_id": "run-cancelled",
+            "status": "cancelled",
+            "started_at": "2026-01-01T00:00:00Z",
+            "finished_at": "2026-01-01T00:00:01Z",
+            "input": {
+                "project_id": "p1",
+                "requirement_id": req_id,
+                "effort": effort,
+                "start_stage": "requirement"
+            },
+            "error": {"detail": "用户在工作台取消"}
+        }),
+    );
+    let blocked = call_err(
+        &wb,
+        &host,
+        "wb_requirements_delete",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    assert!(blocked.contains("未完成实施票"), "{blocked}");
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_delete",
+        json!({"project_id": "p1", "requirement_id": req_id, "close_tickets": true}),
+    );
+    assert_eq!(deleted["deleted"], json!(req_id));
+    assert_eq!(deleted["closed_tickets"].as_array().map(Vec::len), Some(2));
+    assert_eq!(tracker.ticket_status(&effort, 1), "resolved");
+    assert_eq!(tracker.ticket_status(&effort, 2), "resolved");
+    assert!(tracker
+        .comments()
+        .iter()
+        .any(|(key, comment)| key == "1" && comment.contains("需求已删除")));
+    let remaining = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_list",
+        json!({"project_id": "p1"}),
+    );
+    assert!(remaining["requirements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["id"] != json!(req_id)));
+}
+
+#[test]
 fn deleting_requirement_removes_empty_agent_session_and_execution() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());

@@ -1205,6 +1205,10 @@ pub fn delete(
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
     let id = require_string(object, "requirement_id")?.to_string();
+    let close_tickets = object
+        .get("close_tickets")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let mut store = load_store(&project)?;
     let existing_rows = rows(&store);
     let Some(row) = find_row(&existing_rows, &id) else {
@@ -1231,9 +1235,10 @@ pub fn delete(
             dependents.join("、")
         ));
     }
-    if let Some(effort) = row.get("effort").and_then(Value::as_str) {
+    let mut closed_tickets: Vec<Value> = Vec::new();
+    if let Some(effort_slug) = row.get("effort").and_then(Value::as_str).map(str::to_string) {
         let snapshot = tracker::snapshot(workbench, &project).unwrap_or_else(|_| json!({"efforts": []}));
-        if let Some(effort) = effort_of(&snapshot, effort) {
+        if let Some(effort) = effort_of(&snapshot, &effort_slug) {
             let open: Vec<String> = effort
                 .get("issues")
                 .and_then(Value::as_array)
@@ -1248,10 +1253,22 @@ pub fn delete(
                 })
                 .unwrap_or_default();
             if !open.is_empty() {
-                return Err(format!(
-                    "需求 {id} 还有未完成实施票，不能删除：{}",
-                    open.join("、")
-                ));
+                if !close_tickets {
+                    return Err(format!(
+                        "需求 {id} 还有未完成实施票，不能删除：{}",
+                        open.join("、")
+                    ));
+                }
+                for key in &open {
+                    tracker::close_ticket_for_effort(
+                        workbench,
+                        &project,
+                        &effort_slug,
+                        key,
+                        "需求已删除，关闭关联实施票",
+                    )?;
+                    closed_tickets.push(json!({ "key": key, "closed": true }));
+                }
             }
         }
     }
@@ -1284,6 +1301,7 @@ pub fn delete(
         "revision": current_revision(&project.workspace),
         "cleanup": cleanup,
         "worktree_cleanup": worktree_cleanup,
+        "closed_tickets": closed_tickets,
         "note": "仅删除工作台需求记录，不退级或删除已有 deck effort/历史工件；关联的空 agent 会话直接删除，非空会话归档，执行记录清理",
     }))
 }
