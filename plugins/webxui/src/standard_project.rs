@@ -74,9 +74,39 @@ const APP_CSS: &str = r#"@import "./styles/tokens.css";
 @import "./styles/interactions.css";
 "#;
 
-const ROUTER_SVELTE_TS: &str = r#"function readRoute(): string {
+const ENTRY_PAGE_TS: &str = r#"// 由 WebXUI 发布构建写入的默认入口页（无 hash 时打开）。
+export const ENTRY_PAGE = "home";
+"#;
+
+const OLD_ROUTER_SVELTE_TS: &str = r#"function readRoute(): string {
   const raw = window.location.hash.replace(/^#\/?/, "");
   return raw || "home";
+}
+
+class Router {
+  page = $state(readRoute());
+
+  constructor() {
+    if (typeof window !== "undefined") {
+      window.addEventListener("hashchange", () => {
+        this.page = readRoute();
+      });
+    }
+  }
+
+  navigate(page: string) {
+    window.location.hash = `#/${page}`;
+  }
+}
+
+export const router = new Router();
+"#;
+
+const ROUTER_SVELTE_TS: &str = r#"import { ENTRY_PAGE } from "./entry-page";
+
+function readRoute(): string {
+  const raw = window.location.hash.replace(/^#\/?/, "");
+  return raw || ENTRY_PAGE || "home";
 }
 
 class Router {
@@ -358,6 +388,7 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
     let lib = root.join("webxui").join("lib");
     fs::create_dir_all(&lib).map_err(|error| format!("创建 {} 失败：{error}", lib.display()))?;
     created |= write_if_missing(&lib.join("App.svelte"), APP_SVELTE.as_bytes())?;
+    created |= write_if_missing(&lib.join("entry-page.ts"), ENTRY_PAGE_TS.as_bytes())?;
     created |= write_if_missing(
         &lib.join("router.svelte.ts"),
         ROUTER_SVELTE_TS.as_bytes(),
@@ -852,9 +883,49 @@ fn apply_post_install_bootstrap(
     Ok(())
 }
 
+/// 旧项目 router 升级为新模板（读取 entry-page.ts）；用户改写过的不动。
+fn ensure_entry_page_support(root: &Path) -> Result<(), String> {
+    let lib = root.join("webxui").join("lib");
+    let router = lib.join("router.svelte.ts");
+    if let Ok(current) = fs::read_to_string(&router) {
+        if current.replace("\r\n", "\n") == OLD_ROUTER_SVELTE_TS {
+            fs::write(&router, ROUTER_SVELTE_TS)
+                .map_err(|error| format!("写入 {} 失败：{error}", router.display()))?;
+        }
+    }
+    let entry = lib.join("entry-page.ts");
+    if !entry.is_file() {
+        fs::create_dir_all(&lib)
+            .map_err(|error| format!("创建 {} 失败：{error}", lib.display()))?;
+        fs::write(&entry, ENTRY_PAGE_TS)
+            .map_err(|error| format!("写入 {} 失败：{error}", entry.display()))?;
+    }
+    Ok(())
+}
+
+fn write_entry_page(root: &Path, app: &Value) -> Result<(), String> {
+    let entry_page = app
+        .get("entryPage")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("home");
+    let lib = root.join("webxui").join("lib");
+    fs::create_dir_all(&lib)
+        .map_err(|error| format!("创建 {} 失败：{error}", lib.display()))?;
+    let path = lib.join("entry-page.ts");
+    let source = format!(
+        "// 由 WebXUI 发布构建写入的默认入口页（无 hash 时打开）。\nexport const ENTRY_PAGE = {};\n",
+        serde_json::to_string(entry_page).map_err(|error| error.to_string())?
+    );
+    fs::write(&path, source).map_err(|error| format!("写入 {} 失败：{error}", path.display()))
+}
+
 /// 准备标准工程构建：补齐脚手架，把发布计划里的版本/身份写进 package manifest。
 pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     ensure_scaffold(root, app)?;
+    ensure_entry_page_support(root)?;
+    write_entry_page(root, app)?;
     let manifest_path = root.join("package").join("manifest.json");
     let cargo_path = root.join("Cargo.toml");
     let main_path = root.join("src").join("main.rs");
@@ -1001,6 +1072,9 @@ mod tests {
         assert!(script.contains("pnpm run build"));
         assert!(!script.contains("front/"));
         assert!(script.find("pnpm run build").unwrap() < script.find("cargo build").unwrap());
+        let router = fs::read_to_string(root.join("webxui/lib/router.svelte.ts")).unwrap();
+        assert!(router.contains("ENTRY_PAGE"));
+        assert!(root.join("webxui/lib/entry-page.ts").is_file());
         let backend = fs::read_to_string(root.join("src/main.rs")).unwrap();
         assert!(backend.contains("use webxui_app_runtime::{"));
         assert!(backend.contains("Runtime::new(&context)"));
@@ -1207,6 +1281,33 @@ fn main() -> Exit {
         assert_eq!(fs::read_to_string(root.join("src/main.rs")).unwrap(), custom);
         let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
         assert!(cargo.contains("svcd-plugin = { git = \"https://github.com/webxxxxx/plugins\""));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_build_writes_selected_entry_page_and_upgrades_router() {
+        let root = temp_root("entry-page");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        ensure_scaffold(&root, &app).unwrap();
+        fs::write(
+            root.join("webxui/lib/router.svelte.ts"),
+            OLD_ROUTER_SVELTE_TS,
+        )
+        .unwrap();
+        {
+            let _guard = prepare_build(
+                &root,
+                &json!({"id": "todo", "name": "任务", "version": "0.1.1", "entryPage": "baidu"}),
+            )
+            .unwrap();
+            let entry = fs::read_to_string(root.join("webxui/lib/entry-page.ts")).unwrap();
+            assert!(entry.contains("\"baidu\""));
+            let router = fs::read_to_string(root.join("webxui/lib/router.svelte.ts")).unwrap();
+            assert!(router.contains("ENTRY_PAGE"));
+        }
+        // 入口页是持久配置，不随 BuildGuard 恢复；router 升级也保留。
+        let entry = fs::read_to_string(root.join("webxui/lib/entry-page.ts")).unwrap();
+        assert!(entry.contains("\"baidu\""));
         let _ = fs::remove_dir_all(&root);
     }
 
