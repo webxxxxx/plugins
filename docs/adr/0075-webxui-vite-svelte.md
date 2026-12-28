@@ -163,3 +163,12 @@
 - 组件 tab 保留旧版完整目录，仅去掉 conversation 分类；其它组件（含平台集成类）保留。
 - 其它产品功能入口保持旧版 UI，底层在新标准 Svelte 工程上重做；旧 `.wxui`/旧 snapshot 格式不兼容。
 - AOT 已删除；不做旧项目数据兼容；simple 项目创建交互不变，内部自动分配工作区。
+
+## 实施现状（2026-12-28 收口）
+
+- 已删除插件 QuickJS 引擎、旧编辑服务、旧 UI Pack 模块/旧编译资产、旧 A2UI 预览路由、旧 payload 组件/演示/运行时目录；插件 cargo test 通过。
+- 简单项目：标准 Svelte 工程创建/列表/表/资源/版本/导入导出（`webxui-svelte-project/1`）/AI refine 截图/标准发布均已真实宿主验证。
+- 复杂项目：工作台旧 UI 保留，原型页面源码编辑、资源查询、发布准备、标准发布、导出均已切标准 Svelte 工程；`wb_project_export` 输出新格式；标准发布通过真实宿主验证并写 `releases/*.json`。
+- 编辑器：旧外壳（旧 Palette/Tree/PreviewControls/VersionHistory/EditorAsk/OpenFileDialog/ExportMenu/图标/旧样式）保留；底层为 `src/svelte-editor` Svelte 源码内核；预览选择/拖放/移动/删除/属性/代码/主题/线框桥接已接通；旧编辑器入口与旧运行时不再构建。
+- 尚有清理债：源码仓旧 A2UI/runtime/旧编辑器死代码与旧测试；插件旧 `workspace_publish.rs` 装配与复杂旧 agent/editor 流程的 `current.json` 兼容骨架。活动产品链路已不依赖 A2UI/AOT/QuickJS 新写入或旧编辑器入口。
+
