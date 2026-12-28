@@ -131,3 +131,27 @@
 - 真实宿主冒烟：清理后插件 UI 入口/工作台项目列表/新编辑器 simple 构建预览（10/10）、UI Pack 新旧格式与安装（10/10，另修正 preview favicon 404）、工作台原型 G2 确认/截图/草稿（11/11）、simple 标准工程（10/10）、组件清单诊断（8/8）、内置组件库交付（10/10）。
 - 发布冒烟：`publish_workspace` 对 simple 标准工程真实执行 template.build → store.publish → releases/0.1.0.json，发布任务 completed；simple 工作台发布按钮/弹框可用。
 - 已清理内置组件注释/清单旧 A2UI 字样与 `data-a2ui-id` 兼容引用（改用 `data-wx-id`）；`D:\test` 旧文件按用户决定未改动。
+
+## 纠正与恢复范围（2026-12-28，用户明确要求）
+
+用户明确指出：**要求恢复原产品功能，包括 UI 样式 1:1 还原；只是替换编辑器核心，其它功能都要保持。** 前面实施记录中把表数据、资源、应用元数据、版本、片段、AI 会话、导入导出、发布/复合发布、原项目 UI 等随旧代码删除，属于错误扩大范围，不构成本 ADR 的决策。自本节起以“功能对等迁移”为准。
+
+### 必须恢复/保留
+
+- 项目页与工作台 UI 样式/入口按迁移前基线 1:1 还原；旧项目树、概览、发布弹框等布局与文案不缩水。
+- 非编辑器功能全部恢复或在新标准 Svelte 工程上重建，能力名/参数/返回形状优先保持兼容：
+  - 表数据：`table_add`、`plan_table_change`、`save_tables`、`plan_copy_table`、`list_public_tables` 及 `CrudBlock`/`SchemaFormField`/forms 能力。
+  - 资源与应用元数据：`list_assets`/`get_asset`/`upload_asset`/`delete_asset`、`get_app_meta`/`save_app_meta`（图标、入口页、平台等）。
+  - 版本/片段/AI 会话：`*_version`、`*_snippet`、`*_refine_session`、`get_refine_config`/`get_refine_asset`。
+  - 导入导出：文件/项目导入导出、`.wxui`、项目/页面/源码/站点导出（新栈实现，不能以 A2UI 下线为由删除入口；旧 A2UI 格式不兼容需明确错误）。
+  - 发布：`publish_plan`/`publish`/`publish_app`/`publish_project` 与复合 spk/flow/plugin 依赖装配、发布计划预览。
+  - 应用壳：路由/页面状态/滚动/Tab 同步/离线队列等原 `host`/`router`/`service` 能力按需恢复（新栈实现）。
+  - 组件：内置组件目录按迁移前基线恢复；会话/平台组件若与更早指令冲突，先恢复功能与 UI，再单独确认排除策略。
+- 仅编辑器核心替换为新的 Svelte 原生编辑器（`.svelte` 页面源/锚点校验/局部源码编辑）；编辑器外壳 UI 与非编辑器功能不得因替换核心而删减。
+- 所有恢复项需建立“迁移前能力 → 新实现”对照表，逐项补行为测试与真实浏览器冒烟；未完成项不得宣称迁移完成。
+
+### 验证补充
+
+- 插件能力清单逐项核对（迁移前 160 能力对照）；恢复能力有测试与浏览器冒烟。
+- 项目页/工作台 UI 截图对照原版；`.wxui`/资源/表数据/版本/发布等关键流程真实宿主走查。
+- 旧 A2UI/AOT/QuickJS 引擎仍已移除；只删除引擎专用实现，不删除承载产品功能的入口和数据模型。
