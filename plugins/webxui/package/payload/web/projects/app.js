@@ -2013,9 +2013,8 @@ function openEditor(fileId, page) {
     window.location.href = `editor/svelte.html?project=${encodeURIComponent(fileId)}`;
     return;
   }
-  const query = new URLSearchParams({ file: fileId });
-  if (typeof page === "string" && page !== "") query.set("page", page);
-  window.location.href = `editor/index.html?${query.toString()}`;
+  // 旧 A2UI 项目已不兼容；标准工程统一走 Svelte 编辑器。
+  window.location.href = `editor/svelte.html?project=${encodeURIComponent(fileId)}`;
 }
 
 async function newProject() {
