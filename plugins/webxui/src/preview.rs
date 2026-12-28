@@ -492,7 +492,16 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
             Err(_) => return not_found("unknown project"),
         };
         let file = if tail.is_empty() { "index.html" } else { tail };
-        return serve_file(&workspace.join("webxui").join("dist"), file);
+        let dist = workspace.join("webxui").join("dist");
+        if file == "index.html" {
+            if let Ok(html) = fs::read_to_string(dist.join("index.html")) {
+                let injected = inject_editor_bridge(&html);
+                let mut response = response(200, "text/html; charset=utf-8", injected.into_bytes());
+                response.cache = "no-cache";
+                return response;
+            }
+        }
+        return serve_file(&dist, file);
     }
     if let Some(rest) = path.strip_prefix("/f/") {
         return serve_project_asset(ctx, rest);
@@ -696,6 +705,50 @@ fn asset_target(paths: &Paths, rest: &str) -> Option<(PathBuf, String)> {
         }
         _ => None,
     }
+}
+
+const EDITOR_BRIDGE_SCRIPT: &str = r#"<script>
+(function () {
+  if (window.__webxuiEditorBridge) return;
+  window.__webxuiEditorBridge = true;
+  var style = document.createElement("style");
+  style.textContent = "[data-wx-editor-hover]{outline:2px dashed rgba(37,99,235,.65);outline-offset:2px;cursor:pointer}[data-wx-editor-selected]{outline:2px solid #2563eb;outline-offset:2px}";
+  document.head.appendChild(style);
+  function closest(target) {
+    return target && target.closest ? target.closest("[data-wx-id]") : null;
+  }
+  document.addEventListener("click", function (event) {
+    var el = closest(event.target);
+    if (!el) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.parent.postMessage({ type: "webxui:select", id: el.getAttribute("data-wx-id") }, "*");
+  }, true);
+  document.addEventListener("mouseover", function (event) {
+    var el = closest(event.target);
+    document.querySelectorAll("[data-wx-editor-hover]").forEach(function (node) { node.removeAttribute("data-wx-editor-hover"); });
+    if (el) el.setAttribute("data-wx-editor-hover", "");
+  }, true);
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || data.type !== "webxui:highlight") return;
+    document.querySelectorAll("[data-wx-editor-selected]").forEach(function (node) { node.removeAttribute("data-wx-editor-selected"); });
+    if (typeof data.id !== "string" || data.id === "") return;
+    var el = document.querySelector("[data-wx-id=\"" + data.id.replace(/["\\]/g, "\\$&") + "\"]");
+    if (el) el.setAttribute("data-wx-editor-selected", "");
+  });
+})();
+</script>"#;
+
+fn inject_editor_bridge(html: &str) -> String {
+    if html.contains("__webxuiEditorBridge") {
+        return html.to_string();
+    }
+    let script = format!("{EDITOR_BRIDGE_SCRIPT}\n");
+    if let Some(index) = html.rfind("</body>") {
+        return format!("{}{}{}", &html[..index], script, &html[index..]);
+    }
+    format!("{html}{script}")
 }
 
 fn serve_file(root: &Path, relative: &str) -> Response {
