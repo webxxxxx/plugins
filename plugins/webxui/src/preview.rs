@@ -646,6 +646,11 @@ const EDITOR_BRIDGE_SCRIPT: &str = r#"<script>
       document.body.classList.toggle("wx-editor-outlines", data.on === true);
       return;
     }
+    if (data && data.type === "webxui:theme") {
+      document.documentElement.setAttribute("data-theme", String(data.theme || "light"));
+      document.body.setAttribute("data-theme", String(data.theme || "light"));
+      return;
+    }
     if (!data || data.type !== "webxui:highlight") return;
     document.querySelectorAll("[data-wx-editor-selected]").forEach(function (node) { node.removeAttribute("data-wx-editor-selected"); });
     selectedElement = null;
