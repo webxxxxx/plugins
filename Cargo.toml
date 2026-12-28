@@ -1,0 +1,4 @@
+[workspace]
+resolver = "2"
+members = ["sdk/rust", "sdk/rust/webxui-app-runtime"]
+exclude = ["plugins", "samples", "tools", "templates", "sdk/llm", "sdk/report", "sdk/secret"]

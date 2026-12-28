@@ -35,8 +35,8 @@ fn main() -> Exit {
 }
 "#;
 
-const RUNTIME_CARGO: &str = include_str!("../../../sdk/rust/webxui-app-runtime/Cargo.toml");
-const RUNTIME_LIB: &str = include_str!("../../../sdk/rust/webxui-app-runtime/src/lib.rs");
+const SDK_GIT_URL: &str = "https://github.com/webxxxxx/plugins";
+const SDK_GIT_REV: &str = "SDK_REV_PLACEHOLDER";
 
 const VITE_CONFIG_TS: &str = r#"import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
@@ -366,10 +366,12 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
     let pages = root.join("webxui").join("pages");
     fs::create_dir_all(&pages).map_err(|error| format!("创建 {} 失败：{error}", pages.display()))?;
     created |= write_if_missing(&pages.join("home.svelte"), HOME_SVELTE.as_bytes())?;
+    let sdk_git = SDK_GIT_URL;
+    let sdk_rev = SDK_GIT_REV;
     created |= write_if_missing(
         &root.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"{id}\"\nversion = \"{version}\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\nsvcd-plugin = {{ path = \"../../sdk/rust\" }}\nwebxui-app-runtime = {{ path = \"../../sdk/rust/webxui-app-runtime\" }}\nserde_json = \"1\"\n\n[[bin]]\nname = \"{id}\"\npath = \"src/main.rs\"\n"
+            "[package]\nname = \"{id}\"\nversion = \"{version}\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\nsvcd-plugin = {{ git = \"{sdk_git}\", rev = \"{sdk_rev}\", package = \"svcd-plugin\" }}\nwebxui-app-runtime = {{ git = \"{sdk_git}\", rev = \"{sdk_rev}\", package = \"webxui-app-runtime\" }}\nserde_json = \"1\"\n\n[[bin]]\nname = \"{id}\"\npath = \"src/main.rs\"\n"
         )
         .as_bytes(),
     )?;
@@ -642,45 +644,55 @@ fn copy_missing_tree(source: &Path, target: &Path) -> Result<usize, String> {
 }
 
 
-fn ensure_runtime_sdk(root: &Path) -> Result<(), String> {
-    let dir = root.join("sdk").join("rust").join("webxui-app-runtime");
-    let cargo = dir.join("Cargo.toml");
-    if !cargo.is_file() {
-        fs::create_dir_all(dir.join("src"))
-            .map_err(|error| format!("创建 {} 失败：{error}", dir.display()))?;
-        fs::write(&cargo, RUNTIME_CARGO)
-            .map_err(|error| format!("写入 {} 失败：{error}", cargo.display()))?;
-    }
-    let lib = dir.join("src").join("lib.rs");
-    if !lib.is_file() {
-        fs::write(&lib, RUNTIME_LIB)
-            .map_err(|error| format!("写入 {} 失败：{error}", lib.display()))?;
-    }
-    Ok(())
+fn managed_dependency_prefix(line: &str, name: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with(&format!("{name} ="))
+        || trimmed.starts_with(&format!("{name}="))
 }
 
-fn ensure_cargo_runtime_dependency(root: &Path) -> Result<(), String> {
+fn ensure_cargo_git_dependencies(root: &Path, include_runtime: bool) -> Result<(), String> {
     let path = root.join("Cargo.toml");
     let text = fs::read_to_string(&path)
         .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
-    if text.contains("webxui-app-runtime") {
-        return Ok(());
+    let svcd = format!(
+        "svcd-plugin = {{ git = \"{}\", rev = \"{}\", package = \"svcd-plugin\" }}",
+        SDK_GIT_URL, SDK_GIT_REV
+    );
+    let runtime = format!(
+        "webxui-app-runtime = {{ git = \"{}\", rev = \"{}\", package = \"webxui-app-runtime\" }}",
+        SDK_GIT_URL, SDK_GIT_REV
+    );
+    let had_svcd = text.lines().any(|line| managed_dependency_prefix(line, "svcd-plugin"));
+    let had_runtime = text.lines().any(|line| managed_dependency_prefix(line, "webxui-app-runtime"));
+    let mut lines: Vec<String> = Vec::new();
+    let mut inserted = false;
+    for line in text.lines() {
+        if managed_dependency_prefix(line, "svcd-plugin")
+            || managed_dependency_prefix(line, "webxui-app-runtime")
+        {
+            continue;
+        }
+        lines.push(line.to_string());
+        if line.trim() == "[dependencies]" && !inserted {
+            let add_svcd = had_svcd || include_runtime;
+            let add_runtime = had_runtime || include_runtime;
+            if add_svcd {
+                lines.push(svcd.clone());
+            }
+            if add_runtime {
+                lines.push(runtime.clone());
+            }
+            inserted = true;
+        }
     }
-    let line = "webxui-app-runtime = { path = \"../../sdk/rust/webxui-app-runtime\" }";
-    let next = if let Some(index) = text.find("[dependencies]") {
-        let insert_at = text[index..]
-            .find('\n')
-            .map(|offset| index + offset + 1)
-            .unwrap_or(text.len());
-        let mut value = String::new();
-        value.push_str(&text[..insert_at]);
-        value.push_str(line);
-        value.push('\n');
-        value.push_str(&text[insert_at..]);
-        value
-    } else {
-        format!("{text}\n[dependencies]\n{line}\n")
-    };
+    if !inserted {
+        lines.push(String::new());
+        lines.push("[dependencies]".to_string());
+        lines.push(svcd);
+        lines.push(runtime);
+    }
+    let mut next = lines.join("\n");
+    next.push('\n');
     fs::write(&path, next).map_err(|error| format!("写入 {} 失败：{error}", path.display()))
 }
 
@@ -704,7 +716,6 @@ fn is_standard_backend_template(source: &str) -> bool {
 
 /// 把已知的脚手架后端迁移为 webxui-app-runtime 薄入口；返回是否识别为模板。
 fn migrate_template_backend(root: &Path) -> Result<bool, String> {
-    ensure_runtime_sdk(root)?;
     let path = root.join("src").join("main.rs");
     if !path.is_file() {
         return Ok(false);
@@ -716,7 +727,7 @@ fn migrate_template_backend(root: &Path) -> Result<bool, String> {
         || source.contains("use webxui_app_runtime::")
         || source.contains("Runtime::new(&context)")
     {
-        ensure_cargo_runtime_dependency(root)?;
+        ensure_cargo_git_dependencies(root, true)?;
         return Ok(true);
     }
     if !is_standard_backend_template(&source) {
@@ -724,7 +735,7 @@ fn migrate_template_backend(root: &Path) -> Result<bool, String> {
     }
     fs::write(&path, BACKEND_MAIN)
         .map_err(|error| format!("写入 {} 失败：{error}", path.display()))?;
-    ensure_cargo_runtime_dependency(root)?;
+    ensure_cargo_git_dependencies(root, true)?;
     Ok(true)
 }
 
@@ -734,6 +745,7 @@ fn ensure_bootstrap_backend(root: &Path) -> Result<(), String> {
     if migrate_template_backend(root)? {
         return Ok(());
     }
+    ensure_cargo_git_dependencies(root, false)?;
     let path = root.join("src").join("main.rs");
     let source = fs::read_to_string(&path).unwrap_or_default();
     if source.contains("\"bootstrap\"") || source.contains("fn bootstrap_call") {
@@ -747,7 +759,9 @@ fn ensure_bootstrap_backend(root: &Path) -> Result<(), String> {
 
 /// 源码导出前准备：模板升级为薄入口并带上 runtime crate，保证导出后可直接构建。
 pub fn ensure_source_backend(root: &Path) -> Result<(), String> {
-    migrate_template_backend(root)?;
+    if !migrate_template_backend(root)? {
+        ensure_cargo_git_dependencies(root, false)?;
+    }
     Ok(())
 }
 
@@ -854,6 +868,9 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
             (main_path, main_backup),
         ],
     };
+    // 所有标准项目（含无数据表迁移的旧项目）都切到 git 依赖，确保 template.build
+    // 不再把 sdk/ 复制进项目；BuildGuard 在发布结束后恢复工作区原文件。
+    ensure_source_backend(root)?;
     let mut manifest: Value = serde_json::from_slice(
         &fs::read(&manifest_path).map_err(|error| format!("读取 {} 失败：{error}", manifest_path.display()))?,
     )
@@ -988,7 +1005,8 @@ mod tests {
         assert!(backend.contains("use webxui_app_runtime::{"));
         assert!(backend.contains("Runtime::new(&context)"));
         let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-        assert!(cargo.contains("webxui-app-runtime = { path = \"../../sdk/rust/webxui-app-runtime\" }"));
+        assert!(cargo.contains("webxui-app-runtime = { git = \"https://github.com/webxxxxx/plugins\""));
+        assert!(!cargo.contains("../../sdk/rust"));
 
         let preserved = "// user backend\n";
         fs::write(root.join("src/main.rs"), preserved).unwrap();
@@ -1107,8 +1125,8 @@ mod tests {
             let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
             assert!(main.contains("use webxui_app_runtime::{"));
             let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-            assert!(cargo.contains("webxui-app-runtime"));
-            assert!(root.join("sdk/rust/webxui-app-runtime/src/lib.rs").is_file());
+            assert!(cargo.contains("webxui-app-runtime = { git ="));
+            assert!(!root.join("sdk/rust/webxui-app-runtime/src/lib.rs").is_file());
         }
         assert_eq!(fs::read(root.join("src/main.rs")).unwrap(), original_main);
         let manifest: Value =
@@ -1167,8 +1185,8 @@ fn main() -> Exit {
         assert!(once.contains("use webxui_app_runtime::{"));
         assert!(!once.contains("fn state_call"));
         let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-        assert!(cargo.contains("webxui-app-runtime = { path = \"../../sdk/rust/webxui-app-runtime\" }"));
-        assert!(root.join("sdk/rust/webxui-app-runtime/src/lib.rs").is_file());
+        assert!(cargo.contains("webxui-app-runtime = { git = \"https://github.com/webxxxxx/plugins\""));
+        assert!(!cargo.contains("../../sdk/rust"));
         ensure_bootstrap_backend(&root).unwrap();
         assert_eq!(fs::read_to_string(root.join("src/main.rs")).unwrap(), once);
         let _ = fs::remove_dir_all(&root);
@@ -1187,6 +1205,8 @@ fn main() -> Exit {
         fs::write(root.join("src/main.rs"), custom).unwrap();
         assert!(ensure_bootstrap_backend(&root).is_err());
         assert_eq!(fs::read_to_string(root.join("src/main.rs")).unwrap(), custom);
+        let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        assert!(cargo.contains("svcd-plugin = { git = \"https://github.com/webxxxxx/plugins\""));
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -164,7 +164,7 @@ pub fn import_bundle(paths: &Paths, document: &Value) -> Result<Value, String> {
 
 const SOURCE_SKIP_DIRS: &[&str] = &[
     "node_modules", "dist", ".vite", ".cache", "coverage", "target", "out", "releases",
-    ".workbench", ".scratch", ".git",
+    ".workbench", ".scratch", ".git", "sdk",
 ];
 
 fn collect_source(
@@ -281,7 +281,7 @@ mod tests {
         fs::write(root.join("sdk/rust/Cargo.toml"), "[package]\nname=\"svcd-plugin\"").unwrap();
         fs::write(
             root.join("Cargo.toml"),
-            "[package]\nname=\"demo\"\n[dependencies]\nsvcd-plugin = { path = \"../../sdk/rust\" }\n",
+            "[package]\nname=\"demo\"\n[dependencies]\nsvcd-plugin = { path = \"../../sdk/rust\" }\nwebxui-app-runtime = { path = \"../../sdk/rust/webxui-app-runtime\" }\n",
         ).unwrap();
         let (filename, bytes) = export_source_zip(&project).unwrap();
         assert_eq!(filename, "Demo-source.zip");
@@ -293,11 +293,12 @@ mod tests {
         assert!(names.contains(&"webxui/pages/home.svelte".to_string()));
         assert!(names.contains(&"Cargo.toml".to_string()));
         assert!(names.contains(&"源码使用说明.md".to_string()));
-        assert!(names.contains(&"sdk/rust/webxui-app-runtime/src/lib.rs".to_string()));
+        assert!(!names.iter().any(|name| name.starts_with("sdk/")));
         let mut cargo_entry = archive.by_name("Cargo.toml").unwrap();
         let mut cargo_text = String::new();
         std::io::Read::read_to_string(&mut cargo_entry, &mut cargo_text).unwrap();
-        assert!(cargo_text.contains("path = \"sdk/rust\""));
+        assert!(cargo_text.contains("git = \"https://github.com/webxxxxx/plugins\""));
+        assert!(cargo_text.contains("webxui-app-runtime"));
         assert!(!names.iter().any(|name| name.starts_with("node_modules/")));
         assert!(!names.iter().any(|name| name.starts_with("package/payload/")));
         let _ = fs::remove_dir_all(&root);

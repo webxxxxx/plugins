@@ -4,7 +4,7 @@
 
 - 每个标准 spk 应用的 `src/main.rs` 都带有相同样板：`ping`、`state`（JSON Pointer/get/set/patch）、`bootstrap`（postInstall 排队调 `turso.migrate`）。旧模板约 210 行，新模板加入 bootstrap 后更长；不同项目模板还会漂移（如现有项目仍是旧模板）。
 - `svcd-plugin` 是所有插件共用的协议/SDK 层（`serve`、`Context`、`Plugin`、`Peer`、blob），不应塞入 WebXUI/Turso 业务约定。
-- 标准项目 `Cargo.toml` 的 `svcd-plugin = { path = "../../sdk/rust" }` 由 template build 在仓库外工程中 vendor；`plugin_tools::vendor_sdk` 复制整个 `sdk/rust` 树并重写 `../../sdk/rust` → `sdk/rust`。把新 crate 放在 `sdk/rust/webxui-app-runtime`（独立包，不是 svcd-plugin 的模块）可自动被 vendor；模板依赖 `../../sdk/rust/webxui-app-runtime` 会得到同一路径重写。
+- 标准项目 `Cargo.toml` 最初使用 `svcd-plugin = { path = "../../sdk/rust" }` 由 template build 在仓库外工程中 vendor（后续已改为 Git rev 依赖，见 ADR-0088）；`plugin_tools::vendor_sdk` 复制整个 `sdk/rust` 树并重写 `../../sdk/rust` → `sdk/rust`。把新 crate 放在 `sdk/rust/webxui-app-runtime`（独立包，不是 svcd-plugin 的模块）可自动被 vendor；模板依赖 `../../sdk/rust/webxui-app-runtime` 会得到同一路径重写。
 - 导出源码 ZIP 已把 `../../sdk/rust` 重写为 `sdk/rust`，同样覆盖子路径。
 
 ## 决策
