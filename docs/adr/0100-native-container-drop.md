@@ -9,7 +9,7 @@
 
 - `isChildrenContainer(component, catalog = webxuiCatalog)` 改为：
   - 保留 Row/Column/List/Grid 的兼容快路径；
-  - 其他组件从 `getComponent(catalog, component)` 的 slots 中查 `children` 槽（原生 div/section 等由 native manifest 提供 children 槽）。
+  - 仅当 `getComponent` 返回 `native: true` 且 slots 中有 `children` 槽时返回 true（原生 div/section 等）。VirtualList/ExtensionHost 等内置组件的 children 语义不在此列，保持原行为。
 - 画布投放、空容器占位、树内“放进容器”都会自动覆盖原生元素；`moveComponent`/`assertTargetChildAccepted` 继续走现有 manifest/slot 校验，不新增命令分支。
 - 原生布局方向暂仍按默认 vertical 处理；pin 作用域仍只认 Row/Column/List（不在本次范围）。
 
