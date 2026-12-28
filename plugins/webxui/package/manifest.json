@@ -3389,6 +3389,20 @@
           "project_id"
         ]
       }
+    },
+    {
+      "name": "preview_url",
+      "effect": "read",
+      "desc": "返回当前预览服务地址（Svelte 预览）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
     }
   ]
 }

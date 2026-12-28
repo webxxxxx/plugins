@@ -44,6 +44,7 @@ use preview::Preview;
 
 const CAPABILITIES: &[&str] = &[
     "svelte_page_screenshot",
+    "preview_url",
     "svelte_files_list",
     "svelte_file_read",
     "svelte_file_write",
@@ -342,6 +343,10 @@ impl Plugin for Webui {
             "status" => {
                 ToolOutcome::text(json!({ "previewBase": self.preview.as_ref().map(|preview| preview.base.clone()) }).to_string())
             }
+            "preview_url" => match self.preview.as_ref() {
+                Some(preview) => ToolOutcome::text(json!({ "base": preview.base }).to_string()),
+                None => ToolOutcome::error("预览服务未启动".to_string()),
+            },
             "refine" => match self.refine(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
