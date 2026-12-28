@@ -1,0 +1,1 @@
+import{Nn as e,zn as t}from"./runtime-Cs-Aj1Fx.js";import"./client-DwcT0Fd5.js";var n=`webxui:service-scope`;function r(e){t(n,e)}function i(){return e(n)}export{r as n,i as t};

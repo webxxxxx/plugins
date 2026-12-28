@@ -1,1 +1,0 @@
-function e(e){if(e===``||e===`/`)return[];if(!e.startsWith(`/`))throw Error(`JSON Pointer 必须以 / 开头：${e}`);return e.split(`/`).slice(1).map(t)}function t(e){return e.replace(/~1/g,`/`).replace(/~0/g,`~`)}export{e as t};

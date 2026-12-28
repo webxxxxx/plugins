@@ -1,1 +1,0 @@
-import{Nn as e,zn as t}from"./runtime-CrQIa2g3.js";import"./index-client-Cygq5NWy.js";var n=Symbol.for(`a2ui.render-context`),r=Symbol.for(`a2ui.depth`);function i(e){return t(n,e)}function a(){let t=e(n);if(!t)throw Error(`[a2ui] no render context found — render A2UI nodes inside <Surface> (or call setRenderContext yourself).`);return t}export{a as n,i as r,r as t};

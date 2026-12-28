@@ -1,0 +1,1 @@
+import{Nn as e}from"./runtime-Cs-Aj1Fx.js";import"./client-DwcT0Fd5.js";var t=Symbol.for(`webxui.design-mode`);function n(){return e(t)}export{n as t};

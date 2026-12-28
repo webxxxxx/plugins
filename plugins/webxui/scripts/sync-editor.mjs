@@ -12,8 +12,8 @@ const webxui = resolve(flag === -1 ? join(plugin, "..", "..", "..", "webxui") : 
 const editorSource = join(webxui, ".scratch", "editor-dist");
 const editorTarget = join(plugin, "package", "payload", "web", "editor");
 
-if (!existsSync(join(editorSource, "index.html"))) {
-  console.error(`[sync-editor] 缺少 ${editorSource}/index.html；先跑 pnpm run build:editor`);
+if (!existsSync(join(editorSource, "svelte.html"))) {
+  console.error(`[sync-editor] 缺少 ${editorSource}/svelte.html；先跑 pnpm run build:editor`);
   process.exit(1);
 }
 
@@ -21,7 +21,7 @@ rmSync(editorTarget, { recursive: true, force: true });
 mkdirSync(editorTarget, { recursive: true });
 cpSync(editorSource, editorTarget, { recursive: true });
 
-for (const entry of ["index.html", "svelte.html"]) {
+for (const entry of ["svelte.html"]) {
   const entryPath = join(editorTarget, entry);
   if (!existsSync(entryPath)) continue;
   const html = readFileSync(entryPath, "utf8")
