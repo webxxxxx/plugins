@@ -82,8 +82,21 @@ PageDoc，打开编辑器时会加载失败。
   浮层关闭事件与结果写回通过。payload 再次同步、`plugin-tools build` 成功并以
   `svc install --strategy replace` 重装；真实 Edge 宿主再次完成打开、编辑标题、磁盘
   保存、`svelte_build` 成功与预览 200；`cargo test standard_project` 3 项通过；插件全量 `cargo test` 随后复跑为 177 通过、0 失败。
+- 追加（2026-12-28 晚，PageCodec/最终页补全）：源码仓新增 `src/page-sdk/` 作为
+  最终页 SDK 源码（`host-sdk.ts`、`page-action.ts`、3 项单测），插件
+  `scripts/sync-svelte-kit.mjs` 改为从 `src/page-sdk/` 同步 SDK，并把 70 个内置
+  组件重新同步进 payload（含 `Tabs.svelte` 正常模式支持 `panel` snippet）。源码
+  PageCodec 已支持只读动态 props、`visible` 布尔/路径、children 数据模板与
+  Tabs/Accordion/Carousel 面板 snippet。payload 再次同步、重打包、`svc install
+  --strategy replace` 重装；真实 Edge 宿主再次完成打开、编辑标题、磁盘保存、
+  `svelte_build` 与预览 200。
+- 验证结果：源码完整 `vitest run` 172 文件 / 1346 项通过；插件标准项目
+  `cargo test standard_project` 3 项通过；插件全量 `cargo test` 本次为 175 通过、
+  2 项无关 workbench 计时用例失败（`dev_run_wakes_on_ticket_completion_before_fallback_interval`、
+  `dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat`），二者单独复跑均通过。
 - 已知限制（本票未关闭）：本地数据/浮层动作与结果写回尚未在真实新模板生成页面上做
-  浏览器端到端点击验证；flow 描述符的 version/bindings 元数据在 PageAction 简化中
-  丢失；PageCodec 仍不支持模板 children、面板槽、页面级样式/脚本与任意 Svelte
-  页面；插件旧 A2UI 页面 API/历史文档仍在。源码仓分支与插件分支尚未合并到各自
-  `main`/推送。
+  浏览器端到端点击验证；页面 lifecycle 动作在预览与最终页均未执行、PageCodec 也不
+  支持保存；`visible` 的 `nonEmpty` 条件与模板动作 `$item` 输入引用尚未支持；
+  flow 描述符的 version/bindings 元数据在 PageAction 简化中丢失；PageCodec 仍不
+  支持 page 级样式/脚本与任意 Svelte 页面；插件旧 A2UI 页面 API/历史文档仍在；
+  源码仓与插件分支尚未合并到各自 `main`/推送。

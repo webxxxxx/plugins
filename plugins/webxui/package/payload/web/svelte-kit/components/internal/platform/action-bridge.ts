@@ -1,9 +1,15 @@
 /**
- * 平台组件使用的能力/flow 动作桥：通过 svcd 同源 HTTP/SSE 调用宿主能力。
+ * 组件内置动作桥：固定能力函数 → svcd 同源 HTTP/SSE。
  *
  * 文档里只出现固定函数名和参数；URL、Cookie/CSRF 与错误映射都在这里。
- * 编辑器预览、runtime 与 AOT 导出共用同一个 `createActionBridge` 实现。
  */
+export type FunctionRegistry = Record<
+  string,
+  {
+    readonly callableFrom: string;
+    run(args?: Record<string, unknown>): Promise<unknown>;
+  }
+>;
 import {
   createHttpClient,
   type HttpClient,
@@ -70,13 +76,6 @@ export interface ActionBridgeOptions extends HttpClientOptions {
   readonly onError?: (name: ActionBridgeFunction, error: ActionBridgeError) => void;
 }
 
-export interface FunctionRegistryEntry {
-  readonly callableFrom?: string;
-  run(args: Record<string, unknown>): Promise<unknown>;
-}
-
-export type FunctionRegistry = Record<string, FunctionRegistryEntry>;
-
 export interface ActionBridge {
   readonly client: HttpClient;
   readonly functions: FunctionRegistry;
@@ -96,7 +95,7 @@ export interface ActionBridge {
 }
 
 export interface HostFunctionHandlerOptions extends ActionBridgeOptions {
-  /** 是否派发 window 上的 `webxui-action-result` / `webxui-action-error`；默认 true。 */
+  /** 是否派发 window 上的 `a2ui-action-result` / `a2ui-action-error`；默认 true。 */
   readonly dispatchEvents?: boolean;
 }
 
@@ -279,7 +278,7 @@ function reportOutcome(
 
 /**
  * 创建动作桥。`functions` 可直接交给 `renderSurface({ functions })` 或
- * `SurfaceView`；编辑器预览用 `onResult` / `onError` 展示结果与结构化错误。
+ * 组件预览/宿主；预览用 `onResult` / `onError` 展示结果与结构化错误。
  */
 export function createActionBridge(options: ActionBridgeOptions = {}): ActionBridge {
   const client = createHttpClient(options);
@@ -347,13 +346,13 @@ export function createHostFunctionHandler(
     onResult:
       options.onResult ??
       (dispatchEvents
-        ? (name, result) => dispatchWindowEvent("webxui-action-result", { name, result })
+        ? (name, result) => dispatchWindowEvent("a2ui-action-result", { name, result })
         : undefined),
     onError:
       options.onError ??
       (dispatchEvents
         ? (name, error) =>
-            dispatchWindowEvent("webxui-action-error", {
+            dispatchWindowEvent("a2ui-action-error", {
               name,
               error: actionErrorDetail(error),
             })

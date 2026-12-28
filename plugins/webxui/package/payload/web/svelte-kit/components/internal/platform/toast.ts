@@ -49,7 +49,7 @@ export function showRuntimeToast(
   }
 }
 
-/** `webxui-action-error` 事件里的结构化错误压成一行提示。 */
+/** `a2ui-action-error` 事件里的结构化错误压成一行提示。 */
 function actionErrorText(error: unknown): string {
   if (typeof error === "object" && error !== null) {
     const record = error as Record<string, unknown>;
@@ -76,7 +76,7 @@ function actionErrorText(error: unknown): string {
   return error === undefined ? "操作失败" : String(error);
 }
 
-/** Publlished 页面的窗口事件出口：`webxui-action-error` → 可见 toast。 */
+/** Publlished 页面的窗口事件出口：`a2ui-action-error` → 可见 toast。 */
 export function showActionErrorEventToast(detail: unknown): void {
   if (typeof detail !== "object" || detail === null) {
     showRuntimeToast("操作失败", "error");

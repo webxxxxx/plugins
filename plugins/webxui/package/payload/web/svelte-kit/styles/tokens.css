@@ -1,4 +1,4 @@
-/* WebXUI 设计 token；组件通过 --wx-* 变量消费。 */
+/* AUTO-GENERATED from design/tokens.json + design/components.json. 不要手改；运行 pnpm theme。 */
 
 /* 默认主题：没有 data-theme 时生效。 */
 :root {

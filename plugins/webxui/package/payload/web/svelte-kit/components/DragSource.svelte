@@ -90,7 +90,7 @@
           attribute.name === "id" ||
           attribute.name === "data-wx-drag-source" ||
           attribute.name === "data-drag-ghost" ||
-          attribute.name === "data-wx-id"
+          attribute.name.startsWith("data-wx-")
         ) {
           element.removeAttribute(attribute.name);
         }

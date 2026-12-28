@@ -194,6 +194,8 @@
     >
       {#if panels !== undefined && panels[active] !== undefined}
         {@render panels[active]()}
+      {:else if panel}
+        {@render panel(active)}
       {:else}
         {@render children?.()}
       {/if}

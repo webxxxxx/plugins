@@ -131,9 +131,10 @@ for (const [from, to] of styles) {
 // 让标准 Svelte 页面以模块 import 调用宿主，不使用全局状态桥。
 const sdkDir = join(target, "sdk");
 mkdirSync(sdkDir, { recursive: true });
-const sdkSource = join(sourceRoot, "svelte-editor", "host-sdk.ts");
-if (!existsSync(sdkSource)) {
-  console.error(`[sync-svelte-kit] missing ${sdkSource}`);
+const sdkSource = join(sourceRoot, "page-sdk", "host-sdk.ts");
+const pageActionSource = join(sourceRoot, "page-sdk", "page-action.ts");
+if (!existsSync(sdkSource) || !existsSync(pageActionSource)) {
+  console.error(`[sync-svelte-kit] missing ${sdkSource} or ${pageActionSource}`);
   process.exit(1);
 }
 writeFileSync(
@@ -142,9 +143,18 @@ writeFileSync(
     .replaceAll('from "../shared/http"', 'from "./http"')
     .replaceAll('from "../shared/json"', 'from "./json"'),
 );
+writeFileSync(
+  join(sdkDir, "page-action.ts"),
+  readFileSync(pageActionSource, "utf8")
+    .replaceAll('from "../shared/json"', 'from "./json"')
+    .replaceAll('from "../shared/literal-args"', 'from "../../shared/literal-args"'),
+);
 cpSync(join(sourceRoot, "shared", "http.ts"), join(sdkDir, "http.ts"));
 cpSync(join(sourceRoot, "shared", "json.ts"), join(sdkDir, "json.ts"));
-writeFileSync(join(sdkDir, "index.ts"), 'export * from "./host-sdk";\n');
+writeFileSync(
+  join(sdkDir, "index.ts"),
+  'export * from "./host-sdk";\nexport * from "./page-action";\n',
+);
 
 writeFileSync(
   join(target, "kit.json"),
