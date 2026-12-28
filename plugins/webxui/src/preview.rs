@@ -562,7 +562,7 @@ const EDITOR_BRIDGE_SCRIPT: &str = r#"<script>
   if (window.__webxuiEditorBridge) return;
   window.__webxuiEditorBridge = true;
   var style = document.createElement("style");
-  style.textContent = "[data-wx-editor-hover]{outline:2px dashed rgba(37,99,235,.65);outline-offset:2px;cursor:pointer}[data-wx-editor-selected]{outline:2px solid #2563eb;outline-offset:2px}.wx-editor-handle{position:fixed;z-index:2147483647;display:none;align-items:center;justify-content:center;width:20px;height:20px;border-radius:4px;background:#2563eb;color:#fff;font:12px/1 system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:grab;user-select:none;touch-action:none}";
+  style.textContent = "[data-wx-editor-hover]{outline:2px dashed rgba(37,99,235,.65);outline-offset:2px;cursor:pointer}[data-wx-editor-selected]{outline:2px solid #2563eb;outline-offset:2px}body.wx-editor-outlines [data-wx-id]{outline:1px dashed rgba(37,99,235,.35);outline-offset:1px}.wx-editor-handle{position:fixed;z-index:2147483647;display:none;align-items:center;justify-content:center;width:20px;height:20px;border-radius:4px;background:#2563eb;color:#fff;font:12px/1 system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:grab;user-select:none;touch-action:none}";
   document.head.appendChild(style);
   var selectedElement = null;
   var handle = document.createElement("div");
@@ -642,6 +642,10 @@ const EDITOR_BRIDGE_SCRIPT: &str = r#"<script>
   }, true);
   window.addEventListener("message", function (event) {
     var data = event.data;
+    if (data && data.type === "webxui:outlines") {
+      document.body.classList.toggle("wx-editor-outlines", data.on === true);
+      return;
+    }
     if (!data || data.type !== "webxui:highlight") return;
     document.querySelectorAll("[data-wx-editor-selected]").forEach(function (node) { node.removeAttribute("data-wx-editor-selected"); });
     selectedElement = null;
