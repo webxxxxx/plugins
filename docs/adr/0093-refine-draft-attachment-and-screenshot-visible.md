@@ -13,7 +13,7 @@
   - 保留用户手动附件/参考图；
   - 按 dataUrl 或 URL 去重；
   - `RefineChat.svelte` 与 `refine-chat.svelte.ts` 统一使用。
-- `RefineRoundRecord` 增加可选 `screenshot`（该轮发送给模型的当前截图）；自动运行截取后保存到该轮记录，并在 `RefineAutoLog` 轮次卡片显示可点击放大的缩略图（复用 RefineChat 图片查看器）与“当前截图”标签，用户能看到每 3 个生效轮发送的图。
+- `RefineRoundRecord` 增加可选 `screenshot`（该轮发送给模型的当前截图）；自动运行截取后保存到该轮记录，并在 `RefineAutoLog` 轮次卡片显示可点击放大的缩略图（复用 RefineChat 图片查看器）与“当前截图”标签；AI 轮次详情默认折叠，截图缩略图放在折叠容器外保持可见，用户能看到每 3 个生效轮发送的图。
 - 草稿 DOM 截图失败或返回空白时仍走既有线框兜底（保留现有降级路径）；后续如需像素级完整性再调整截图器。
 
 ## 验证
