@@ -21,9 +21,6 @@ impl SessionInner {
         turn_id: TurnId,
         message: &Message,
     ) -> Result<(), SessionStoreError> {
-        if let Some(spill) = &self.spill {
-            spill.protect_references_in(&message.content);
-        }
         let redacted_content = self.deps.redactor.redact_text(&message.content);
         let mut tool_calls = message.tool_calls.clone();
         for call in &mut tool_calls {

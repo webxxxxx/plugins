@@ -2878,6 +2878,9 @@
         assert_eq!(state["context_window"], 128_000);
         assert_eq!(state["compaction_threshold"], 55_808);
         assert_eq!(state["context_policy"]["keep_user_message_tokens"], 6_000);
+        assert_eq!(state["context_policy"]["spill_max_file_bytes"], 16_777_216);
+        assert_eq!(state["context_policy"]["spill_max_total_bytes"], 67_108_864);
+        assert_eq!(state["context_policy"]["spill_max_files"], 64);
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["compaction_threshold"], 55_808);
     }
@@ -2992,6 +2995,10 @@
         assert_eq!(state["context_policy"]["prune_enabled"], true);
         assert_eq!(state["context_policy"]["compaction_enabled"], true);
         assert_eq!(state["context_policy"]["dedupe_ttl_secs"], 600);
+        assert_eq!(state["spill_usage"]["max_files"], 64);
+        assert_eq!(state["spill_usage"]["files"], 0);
+        assert_eq!(state["spill_usage"]["original_files"], 0);
+        assert_eq!(status["spill_usage"]["max_files"], 64);
         assert_eq!(state["context_maintenance"][0]["kind"], "tool_result_pruned");
         assert_eq!(state["context_maintenance"][0]["at_ms"], 42);
         assert_eq!(state["context_savings"]["events"], 2);

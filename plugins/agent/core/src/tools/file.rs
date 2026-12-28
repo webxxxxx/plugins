@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use async_trait::async_trait;
 use glob::Pattern;
@@ -11,7 +11,7 @@ use walkdir::WalkDir;
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
 use super::file_edit::replace_text;
-use super::path::{resolve_read_root_path, resolve_workspace_path};
+use super::path::{resolve_tool_path, resolve_workspace_path};
 
 const MAX_READ_FILE_BYTES: usize = 128 * 1024;
 const MAX_READ_LINE_CHARS: usize = 4_000;
@@ -48,20 +48,6 @@ fn is_ignored_walk_dir(entry: &walkdir::DirEntry) -> bool {
 fn workspace_root(context: &ToolContext) -> Result<std::path::PathBuf, ToolError> {
     std::fs::canonicalize(&context.workspace)
         .map_err(|error| ToolError::Failed(format!("workspace 不可用：{error}")))
-}
-
-/// 解析工具路径：工作区相对路径；非 full_access 时绝对路径只允许落在只读资源根内
-/// （技能目录、会话 spill/笔记目录）。
-fn resolve_tool_path(
-    context: &ToolContext,
-    input: &str,
-    allow_root: bool,
-) -> Result<PathBuf, ToolError> {
-    if Path::new(input).is_absolute() && !context.full_access {
-        resolve_read_root_path(&context.read_roots, input)
-    } else {
-        resolve_workspace_path(&context.workspace, input, allow_root, context.full_access)
-    }
 }
 
 fn clip_line_chars(line: &str, max_chars: usize) -> (String, bool) {

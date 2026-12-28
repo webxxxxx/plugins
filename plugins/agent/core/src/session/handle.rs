@@ -57,15 +57,17 @@ impl Session {
             context_dir.as_deref(),
         );
         let spill = context_dir.as_ref().map(|dir| {
+            let policy = deps.context_policy;
             Arc::new(
-                SpillStore::new(dir.join("spill")).with_redactor(deps.redactor.clone()),
+                SpillStore::new(dir.join("spill"))
+                    .with_redactor(deps.redactor.clone())
+                    .with_limits(
+                        policy.spill_max_file_bytes,
+                        policy.spill_max_total_bytes,
+                        policy.spill_max_files,
+                    ),
             )
         });
-        if let Some(spill) = &spill {
-            for message in &history {
-                spill.protect_references_in(&message.content);
-            }
-        }
         let notes_path = context_dir.as_ref().map(|dir| dir.join("notes.md"));
         let mut system_messages = crate::context::build_system_messages(
             &workspace,
@@ -192,6 +194,11 @@ impl Session {
             .model_selection
             .lock()
             .expect("model selection lock poisoned") = selection;
+    }
+
+    /// 当前会话 spill 缓存与持久原文的容量统计（未配置上下文存储时为 `None`）。
+    pub fn spill_usage(&self) -> Option<crate::spill::SpillUsage> {
+        self.inner.spill.as_ref().map(|store| store.usage())
     }
 
     /// 当前上下文占用（提供方 prompt tokens 锚定 + 表面启发式增量），用于占用显示与压缩判断。

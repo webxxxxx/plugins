@@ -5048,3 +5048,402 @@ async fn clear_context_drops_retained_user_messages_and_recovery_footer() {
     assert!(summary_record.3.is_empty());
     session.close();
 }
+
+struct EvictAndReadProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    normal_calls: Mutex<usize>,
+    read_path: Arc<Mutex<Option<String>>>,
+}
+
+#[async_trait]
+impl ModelProvider for EvictAndReadProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests.lock().expect("requests lock").push(request);
+        let index = {
+            let mut calls = self.normal_calls.lock().expect("normal calls");
+            let index = *calls;
+            *calls += 1;
+            index
+        };
+        if index == 0 {
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![
+                        ToolCall::new("big_1", "multi_line_tool", "{}"),
+                        ToolCall::new("big_2", "multi_line_tool", "{}"),
+                    ]),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        if index == 1 {
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant("done"),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        let path = self.read_path.lock().expect("read path lock").take();
+        if let Some(path) = path {
+            let arguments = json!({"path": path, "limit": 3}).to_string();
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![ToolCall::new(
+                        "read_spill",
+                        "read_file",
+                        arguments,
+                    )]),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant("done"),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
+struct SingleReadProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    read_path: Arc<Mutex<Option<String>>>,
+}
+
+#[async_trait]
+impl ModelProvider for SingleReadProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests.lock().expect("requests lock").push(request);
+        let path = self.read_path.lock().expect("read path lock").take();
+        if let Some(path) = path {
+            let arguments = json!({"path": path, "limit": 3}).to_string();
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![ToolCall::new(
+                        "read_spill",
+                        "read_file",
+                        arguments,
+                    )]),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant("done"),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
+fn tool_spill_path_from_requests(requests: &[ModelRequest]) -> Option<String> {
+    for request in requests {
+        for message in &request.messages {
+            if message.role == Role::Tool && message.content.contains("full content saved to: ") {
+                let path = message
+                    .content
+                    .split("full content saved to: ")
+                    .nth(1)?
+                    .split(" ...]")
+                    .next()?
+                    .to_string();
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn spill_cache_eviction_keeps_tool_output_readable_through_durable_original() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let read_path = Arc::new(Mutex::new(None));
+    let provider = Arc::new(EvictAndReadProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+        read_path: Arc::clone(&read_path),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_spill_policy(1_000, 200, 100)
+        .with_spill_limits(1024 * 1024, 1024 * 1024, 1)
+        .with_dedupe_ttl_secs(0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy)
+            .with_tool(Arc::new(MultiLineTool)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let events: Vec<AgentEvent> = session
+        .run("inspect two big outputs")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let first_path = {
+        let requests = requests.lock().expect("requests lock");
+        tool_spill_path_from_requests(&requests).expect("spill path")
+    };
+    assert!(
+        !std::path::Path::new(&first_path).exists(),
+        "spill 缓存满时应清理最旧文件"
+    );
+    let original = data_dir
+        .join("context")
+        .join("sessions")
+        .join(session_id.to_string())
+        .join("spill-originals")
+        .join(
+            std::path::Path::new(&first_path)
+                .file_name()
+                .expect("spill file name"),
+        );
+    assert!(original.is_file(), "完整原文应持久保存到 spill-originals");
+    let usage = session.spill_usage().expect("spill usage");
+    assert_eq!(usage.files, 1);
+    assert_eq!(usage.original_files, 2);
+
+    *read_path.lock().expect("read path lock") = Some(first_path.clone());
+    let events: Vec<AgentEvent> = session
+        .run("read evicted spill")
+        .await
+        .expect("read turn")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    {
+        let requests = requests.lock().expect("requests lock");
+        let last = requests.last().expect("last request");
+        let read_result = last
+            .messages
+            .iter()
+            .find(|message| {
+                message.role == Role::Tool
+                    && message.tool_call_id.as_deref() == Some("read_spill")
+            })
+            .expect("read result");
+        assert!(
+            read_result.content.contains("row-0000-"),
+            "被回收缓存的 spill 应从持久原文读取：{}",
+            read_result.content
+        );
+    }
+
+    let _: Vec<AgentEvent> = session
+        .run("/clear")
+        .await
+        .expect("clear")
+        .collect()
+        .await;
+    *read_path.lock().expect("read path lock") = Some(first_path.clone());
+    let events: Vec<AgentEvent> = session
+        .run("read after clear")
+        .await
+        .expect("read after clear")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    {
+        let requests = requests.lock().expect("requests lock");
+        let last = requests.last().expect("last request");
+        let read_result = last
+            .messages
+            .iter()
+            .find(|message| {
+                message.role == Role::Tool
+                    && message.tool_call_id.as_deref() == Some("read_spill")
+            })
+            .expect("read result after clear");
+        assert!(
+            read_result.content.contains("row-0000-"),
+            "/clear 不应删除持久原文：{}",
+            read_result.content
+        );
+    }
+    session.close();
+
+    let resume_requests = Arc::new(Mutex::new(Vec::new()));
+    *read_path.lock().expect("read path lock") = Some(first_path.clone());
+    let resume_provider = Arc::new(SingleReadProvider {
+        requests: Arc::clone(&resume_requests),
+        read_path: Arc::clone(&read_path),
+    });
+    let resume_core = Core::new(
+        CoreConfig::new(resume_provider)
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy),
+    );
+    let resumed = resume_core
+        .resume_session(session_id)
+        .await
+        .expect("resume");
+    let events: Vec<AgentEvent> = resumed
+        .run("read after restart")
+        .await
+        .expect("read after restart")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    {
+        let requests = resume_requests.lock().expect("requests lock");
+        let last = requests.last().expect("last request");
+        let read_result = last
+            .messages
+            .iter()
+            .find(|message| {
+                message.role == Role::Tool
+                    && message.tool_call_id.as_deref() == Some("read_spill")
+            })
+            .expect("read result after restart");
+        assert!(
+            read_result.content.contains("row-0000-"),
+            "重启后持久原文仍应可读：{}",
+            read_result.content
+        );
+    }
+    resumed.close();
+}
+
+struct SpillArchiveProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+    normal_calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl ModelProvider for SpillArchiveProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        let summary = is_summary_request(&request);
+        self.requests.lock().expect("requests lock").push(request);
+        if summary {
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::Stop,
+                    message: Message::assistant("SPILL_SUMMARY"),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        let index = {
+            let mut calls = self.normal_calls.lock().expect("normal calls");
+            let index = *calls;
+            *calls += 1;
+            index
+        };
+        if index == 0 {
+            return Ok(Box::pin(stream::iter(vec![
+                ModelEvent::Started,
+                ModelEvent::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                    message: Message::assistant_tool_calls(vec![ToolCall::new(
+                        "big_call",
+                        "multi_line_tool",
+                        "{}",
+                    )]),
+                    usage: Some(Usage::new(1, 1)),
+                },
+            ])));
+        }
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message: Message::assistant(format!("done {}", "x".repeat(5_000))),
+                usage: Some(Usage::new(1, 1)),
+            },
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn compaction_archive_keeps_spill_visible_text_without_copying_full_output() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(SpillArchiveProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_spill_policy(1_000, 200, 100);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy)
+            .with_tool(Arc::new(MultiLineTool)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    for prompt in ["first", "second"] {
+        let events: Vec<AgentEvent> = session
+            .run(prompt)
+            .await
+            .expect("run")
+            .collect()
+            .await;
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Error { .. })));
+    }
+    let archive_dir = archive_dir_for(&data_dir, &session_id.to_string());
+    let (_, archive) = read_archive_batches(&archive_dir);
+    let spill_path = {
+        let requests = requests.lock().expect("requests lock");
+        tool_spill_path_from_requests(&requests).expect("spill path")
+    };
+    assert!(
+        archive.contains(&spill_path),
+        "归档批次应保留当时模型可见的 spill 路径"
+    );
+    assert!(
+        archive.len() < 30_000,
+        "归档不应复制 spill 全文：len={}",
+        archive.len()
+    );
+    assert!(
+        !archive.contains("row-1500-"),
+        "归档只应包含预览，不应包含 spill 中部全文"
+    );
+    session.close();
+}

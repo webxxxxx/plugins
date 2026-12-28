@@ -2,22 +2,25 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
 use crate::preview::structured_excerpt;
 use crate::redact::Redactor;
 
-/// 单个 spill 文件默认上限（16 MiB）。
+/// 单个 spill 缓存文件默认上限（16 MiB）。
 pub const DEFAULT_SPILL_MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
-/// 每个会话 spill 目录默认总上限（64 MiB）。
+/// 每个会话 spill 缓存目录默认总上限（64 MiB）。
 pub const DEFAULT_SPILL_MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
-/// 每个会话 spill 目录默认最多保留文件数。
+/// 每个会话 spill 缓存目录默认最多保留文件数。
 pub const DEFAULT_SPILL_MAX_FILES: usize = 64;
 /// 模型回读 spill 文件的统一提示。
 pub const SPILL_READ_HINT: &str =
     "use read_file with offset/limit (or byte_offset/byte_limit for long single lines) or grep on this file";
+/// 与会话 spill 缓存同级的持久原文目录名。
+const SPILL_ORIGINALS_DIR: &str = "spill-originals";
 
 static SPILL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -49,33 +52,61 @@ pub struct SpillFile {
     pub truncated: bool,
 }
 
-/// 会话级 spill 存储：把大型工具输出保存为模型可读回的 UTF-8 文件。
+/// 会话 spill 缓存与持久原文的容量快照（供状态展示与测试）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpillUsage {
+    /// spill 缓存目录中的文件数。
+    pub files: usize,
+    /// spill 缓存目录中的总字节数。
+    pub total_bytes: u64,
+    /// 持久原文目录中的文件数。
+    pub original_files: usize,
+    /// 持久原文目录中的总字节数。
+    pub original_bytes: u64,
+    pub max_files: usize,
+    pub max_total_bytes: u64,
+    pub max_file_bytes: usize,
+}
+
+/// 缺失 spill 且持久原文也不可用时的统一错误语义。
+pub fn missing_spill_error(path: &Path) -> String {
+    format!(
+        "spill 文件缺失或已回收（持久原文不可用），完整原文不可回查：{}",
+        path.display()
+    )
+}
+
+/// 会话级 spill 缓存：把大型工具输出保存为模型可读回的 UTF-8 缓存文件。
 ///
-/// 目录按会话隔离；单文件与目录总量都有上限，写入前会清理最旧的 spill 文件。
+/// 目录按会话隔离；spill 文件只是可回收缓存，完整原文同时写到同级的持久原文目录，
+/// 不参与缓存清理。缓存按每会话文件数/总字节硬上限，写入前清理最旧文件。
 #[derive(Debug, Clone)]
 pub struct SpillStore {
     root: Arc<PathBuf>,
+    originals_root: Arc<PathBuf>,
     max_file_bytes: usize,
     max_total_bytes: u64,
     max_files: usize,
-    cleanup_grace: Duration,
     redactor: Option<Redactor>,
     active_writers: Arc<StdMutex<HashSet<PathBuf>>>,
-    referenced: Arc<StdMutex<HashSet<PathBuf>>>,
 }
 
 impl SpillStore {
-    /// 以给定目录创建 spill 存储；目录在首次写入时创建。
+    /// 以给定缓存目录创建 spill 存储；目录在首次写入时创建。
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        let originals_root = root
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(SPILL_ORIGINALS_DIR);
         Self {
-            root: Arc::new(root.into()),
+            root: Arc::new(root),
+            originals_root: Arc::new(originals_root),
             max_file_bytes: DEFAULT_SPILL_MAX_FILE_BYTES,
             max_total_bytes: DEFAULT_SPILL_MAX_TOTAL_BYTES,
             max_files: DEFAULT_SPILL_MAX_FILES,
-            cleanup_grace: Duration::from_secs(300),
             redactor: None,
             active_writers: Arc::new(StdMutex::new(HashSet::new())),
-            referenced: Arc::new(StdMutex::new(HashSet::new())),
         }
     }
 
@@ -83,48 +114,6 @@ impl SpillStore {
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
         self.redactor = Some(redactor);
         self
-    }
-
-    /// 设置清理保护宽限期（测试可设为 0）。
-    pub fn with_cleanup_grace(mut self, grace: Duration) -> Self {
-        self.cleanup_grace = grace;
-        self
-    }
-
-    /// 标记一个仍被当前上下文引用的 spill 路径，清理时跳过。
-    pub fn protect_path(&self, path: &Path) {
-        self.referenced
-            .lock()
-            .expect("spill reference lock poisoned")
-            .insert(path.to_path_buf());
-    }
-
-    /// 清理引用集合后重新按当前上下文登记。
-    pub fn clear_references(&self) {
-        self.referenced
-            .lock()
-            .expect("spill reference lock poisoned")
-            .clear();
-    }
-
-    /// 扫描文本中出现的本存储 spill 路径并登记引用保护。
-    pub fn protect_references_in(&self, text: &str) {
-        let root = self.root.to_string_lossy().to_string();
-        let mut rest = text;
-        while let Some(offset) = rest.find(&root) {
-            let tail = &rest[offset..];
-            let end = tail
-                .find(|character: char| {
-                    character.is_whitespace()
-                        || matches!(character, '"' | '\'' | ')' | '）' | '，' | '。' | ']' | '}')
-                })
-                .unwrap_or(tail.len());
-            let candidate = tail[..end].trim_end_matches(['.', ',', ':', ';']);
-            if candidate.len() > root.len() {
-                self.protect_path(Path::new(candidate));
-            }
-            rest = &tail[end..];
-        }
     }
 
     /// 覆盖单文件、总字节数与文件数上限（测试与自定义部署使用）。
@@ -140,9 +129,50 @@ impl SpillStore {
         self
     }
 
-    /// spill 根目录。
+    /// spill 缓存根目录。
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// 持久原文根目录。
+    pub fn originals_root(&self) -> &Path {
+        &self.originals_root
+    }
+
+    fn original_path_for(&self, cache_path: &Path) -> Option<PathBuf> {
+        let name = cache_path.file_name()?;
+        Some(self.originals_root.join(name))
+    }
+
+    /// 返回模型可读的 spill 路径：缓存文件存在时读缓存，否则回退到同名持久原文。
+    pub fn readable_path(&self, path: &Path) -> Option<PathBuf> {
+        if path.parent() != Some(self.root.as_path()) {
+            return None;
+        }
+        if path.is_file() {
+            return Some(path.to_path_buf());
+        }
+        let original = self.original_path_for(path)?;
+        original.is_file().then_some(original)
+    }
+
+    /// 当前 spill 缓存与持久原文的容量统计（同步扫描）。
+    pub fn usage(&self) -> SpillUsage {
+        let mut usage = SpillUsage {
+            max_files: self.max_files,
+            max_total_bytes: self.max_total_bytes,
+            max_file_bytes: self.max_file_bytes,
+            ..Default::default()
+        };
+        scan_spill_files(&self.root, |bytes| {
+            usage.files += 1;
+            usage.total_bytes = usage.total_bytes.saturating_add(bytes);
+        });
+        scan_spill_files(&self.originals_root, |bytes| {
+            usage.original_files += 1;
+            usage.original_bytes = usage.original_bytes.saturating_add(bytes);
+        });
+        usage
     }
 
     fn new_file_path(&self, label: &str) -> PathBuf {
@@ -171,37 +201,59 @@ impl SpillStore {
     /// 创建流式写入器；调用方持续写入并在结束时调用 [`SpillFileWriter::finish`]。
     pub async fn create_writer(&self, label: &str) -> std::io::Result<SpillFileWriter> {
         tokio::fs::create_dir_all(&*self.root).await?;
+        tokio::fs::create_dir_all(&*self.originals_root).await?;
         self.cleanup_old().await;
         let path = self.new_file_path(label);
+        let original_path = self
+            .original_path_for(&path)
+            .unwrap_or_else(|| self.originals_root.join("spill-original.txt"));
         let file = tokio::fs::File::create(&path).await?;
+        let original_file = match tokio::fs::File::create(&original_path).await {
+            Ok(file) => file,
+            Err(error) => {
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(error);
+            }
+        };
         self.active_writers
             .lock()
             .expect("spill writer lock poisoned")
             .insert(path.clone());
+        let max_bytes = self
+            .max_file_bytes
+            .min(usize::try_from(self.max_total_bytes).unwrap_or(usize::MAX));
         Ok(SpillFileWriter {
             path,
+            original_path,
             file: Some(file),
+            original_file: Some(original_file),
             bytes: 0,
             truncated: false,
-            max_bytes: self.max_file_bytes,
+            max_bytes,
             redactor: self.redactor.clone(),
             active_writers: Arc::clone(&self.active_writers),
+            finished: false,
         })
     }
 
-    /// 把完整文本写入 spill 文件。
+    /// 把完整文本写入 spill 缓存与持久原文。
     pub async fn write_text(&self, label: &str, content: &str) -> std::io::Result<SpillFile> {
         let mut writer = self.create_writer(label).await?;
         writer.write_chunk(content.as_bytes()).await?;
         writer.finish().await
     }
 
-    /// 清理超过文件数或总字节上限的最旧 spill 文件；失败不影响新写入。
+    /// 清理超过文件数或总字节上限的最旧 spill 缓存文件；持久原文不受影响。
     async fn cleanup_old(&self) {
         let Ok(mut entries) = tokio::fs::read_dir(&*self.root).await else {
             return;
         };
-        let mut files: Vec<(PathBuf, u64)> = Vec::new();
+        let mut files: Vec<(PathBuf, u64, bool)> = Vec::new();
+        let active_writers = self
+            .active_writers
+            .lock()
+            .expect("spill writer lock poisoned")
+            .clone();
         while let Ok(Some(entry)) = entries.next_entry().await {
             let Ok(file_type) = entry.file_type().await else {
                 continue;
@@ -220,42 +272,20 @@ impl SpillStore {
                 continue;
             };
             let path = entry.path();
-            let active = self
-                .active_writers
-                .lock()
-                .expect("spill writer lock poisoned")
-                .contains(&path);
-            let referenced = self
-                .referenced
-                .lock()
-                .expect("spill reference lock poisoned")
-                .contains(&path);
-            if active || referenced {
-                continue;
-            }
-            if !self.cleanup_grace.is_zero() {
-                match metadata.modified() {
-                    Ok(modified) => {
-                        if SystemTime::now()
-                            .duration_since(modified)
-                            .map(|age| age < self.cleanup_grace)
-                            .unwrap_or(false)
-                        {
-                            continue;
-                        }
-                    }
-                    Err(_) => continue,
-                }
-            }
-            files.push((path, metadata.len()));
+            let removable = !active_writers.contains(&path);
+            files.push((path, metadata.len(), removable));
         }
         // 文件名包含时间戳与单调序号，按名称即可近似按创建顺序排序。
         files.sort_by(|left, right| left.0.cmp(&right.0));
-        let mut total: u64 = files.iter().map(|(_, bytes)| *bytes).sum();
         let mut remaining = files.len();
-        for (path, bytes) in files {
+        let mut total: u64 = files.iter().map(|(_, bytes, _)| *bytes).sum();
+        for (path, bytes, removable) in files {
+            // 为即将创建的新缓存文件预留一个名额。
             if remaining < self.max_files && total <= self.max_total_bytes {
                 break;
+            }
+            if !removable {
+                continue;
             }
             if tokio::fs::remove_file(&path).await.is_ok() {
                 remaining = remaining.saturating_sub(1);
@@ -265,15 +295,43 @@ impl SpillStore {
     }
 }
 
-/// 流式 spill 写入器；超出单文件上限后丢弃后续字节并标记截断。
+fn scan_spill_files(root: &Path, mut on_file: impl FnMut(u64)) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with("spill-") || !name.ends_with(".txt") {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        on_file(metadata.len());
+    }
+}
+
+/// 流式 spill 写入器；持久原文写入全部内容，缓存文件超过单文件上限后截断并标记。
 pub struct SpillFileWriter {
     path: PathBuf,
+    original_path: PathBuf,
     file: Option<tokio::fs::File>,
+    original_file: Option<tokio::fs::File>,
     bytes: usize,
     truncated: bool,
     max_bytes: usize,
     redactor: Option<Redactor>,
     active_writers: Arc<StdMutex<HashSet<PathBuf>>>,
+    finished: bool,
 }
 
 impl Drop for SpillFileWriter {
@@ -282,21 +340,16 @@ impl Drop for SpillFileWriter {
             .lock()
             .expect("spill writer lock poisoned")
             .remove(&self.path);
+        if !self.finished {
+            let _ = std::fs::remove_file(&self.path);
+            let _ = std::fs::remove_file(&self.original_path);
+        }
     }
 }
 
 impl SpillFileWriter {
-    /// 追加字节；超过上限的部分被丢弃并标记截断。
+    /// 追加字节；持久原文保存完整内容，缓存超过上限的部分丢弃并标记截断。
     pub async fn write_chunk(&mut self, chunk: &[u8]) -> std::io::Result<()> {
-        let Some(file) = self.file.as_mut() else {
-            return Ok(());
-        };
-        if self.bytes >= self.max_bytes {
-            if !chunk.is_empty() {
-                self.truncated = true;
-            }
-            return Ok(());
-        }
         let redacted;
         let bytes = if let Some(redactor) = &self.redactor {
             redacted = redactor
@@ -306,6 +359,20 @@ impl SpillFileWriter {
         } else {
             chunk
         };
+        if !bytes.is_empty() {
+            if let Some(original) = self.original_file.as_mut() {
+                original.write_all(bytes).await?;
+            }
+        }
+        let Some(file) = self.file.as_mut() else {
+            return Ok(());
+        };
+        if self.bytes >= self.max_bytes {
+            if !bytes.is_empty() {
+                self.truncated = true;
+            }
+            return Ok(());
+        }
         let remaining = self.max_bytes - self.bytes;
         let take = remaining.min(bytes.len());
         if take < bytes.len() {
@@ -320,23 +387,24 @@ impl SpillFileWriter {
 
     /// 刷新并关闭文件，返回路径、写入字节数与截断状态。
     pub async fn finish(mut self) -> std::io::Result<SpillFile> {
-        let Some(mut file) = self.file.take() else {
-            return Ok(SpillFile {
-                path: self.path.clone(),
-                bytes: self.bytes,
-                truncated: self.truncated,
-            });
-        };
         if self.truncated {
-            let _ = file
-                .write_all(b"\n[... spill file truncated at configured limit ...]\n")
-                .await;
+            if let Some(file) = self.file.as_mut() {
+                let _ = file
+                    .write_all(b"\n[... spill file truncated at configured limit ...]\n")
+                    .await;
+            }
         }
-        file.flush().await?;
+        if let Some(mut original) = self.original_file.take() {
+            original.flush().await?;
+        }
+        if let Some(mut file) = self.file.take() {
+            file.flush().await?;
+        }
         self.active_writers
             .lock()
             .expect("spill writer lock poisoned")
             .remove(&self.path);
+        self.finished = true;
         Ok(SpillFile {
             path: self.path.clone(),
             bytes: self.bytes,
@@ -378,7 +446,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn spill_writer_truncates_at_file_limit() {
+    async fn spill_writer_truncates_cache_but_keeps_full_durable_original() {
         let temp = tempfile::tempdir().expect("tempdir");
         let store = SpillStore::new(temp.path().join("spill")).with_limits(8, 1024, 8);
         let file = store
@@ -387,9 +455,21 @@ mod tests {
             .expect("write spill");
         assert!(file.truncated);
         assert_eq!(file.bytes, 8);
-        let saved = std::fs::read_to_string(&file.path).expect("spill content");
-        assert!(saved.starts_with("01234567"));
-        assert!(saved.contains("spill file truncated"));
+        let cached = std::fs::read_to_string(&file.path).expect("spill cache");
+        assert!(cached.starts_with("01234567"));
+        assert!(cached.contains("spill file truncated"));
+        let original = store
+            .readable_path(&file.path)
+            .and_then(|path| if path == file.path { None } else { Some(path) })
+            .unwrap_or_else(|| {
+                store
+                    .originals_root()
+                    .join(file.path.file_name().expect("file name"))
+            });
+        assert_eq!(
+            std::fs::read_to_string(original).expect("durable original"),
+            "0123456789"
+        );
     }
 
     #[tokio::test]
@@ -410,11 +490,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn spill_store_cleans_oldest_files_over_count_limit() {
+    async fn spill_cache_cleans_oldest_over_count_limit_while_original_survives() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let store = SpillStore::new(temp.path().join("spill"))
-            .with_limits(1024, 1024 * 1024, 2)
-            .with_cleanup_grace(Duration::ZERO);
+        let store = SpillStore::new(temp.path().join("spill")).with_limits(1024, 1024 * 1024, 2);
         let first = store.write_text("a", "a").await.expect("first");
         let _second = store.write_text("b", "b").await.expect("second");
         let _third = store.write_text("c", "c").await.expect("third");
@@ -422,24 +500,34 @@ mod tests {
             .expect("read spill dir")
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))
             .collect();
-        assert_eq!(entries.len(), 2, "应保留最近 2 个 spill 文件");
-        assert!(!first.path.exists(), "最旧文件应被清理");
+        assert_eq!(entries.len(), 2, "缓存应保留最近 2 个 spill 文件");
+        assert!(!first.path.exists(), "最旧缓存文件应被清理");
+        let original = store
+            .originals_root()
+            .join(first.path.file_name().expect("file name"));
+        assert!(original.is_file(), "持久原文不参与缓存清理");
+        assert_eq!(
+            store.readable_path(&first.path),
+            Some(original),
+            "缓存被清理后读取应回退到持久原文"
+        );
+        assert_eq!(
+            std::fs::read_to_string(store.readable_path(&first.path).expect("readable"))
+                .expect("original content"),
+            "a"
+        );
+        let usage = store.usage();
+        assert_eq!(usage.files, 2);
+        assert_eq!(usage.original_files, 3);
     }
 
     #[tokio::test]
-    async fn spill_cleanup_protects_referenced_and_fresh_files() {
+    async fn missing_spill_reports_unavailable_original() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let store = SpillStore::new(temp.path().join("spill")).with_limits(1024, 1024 * 1024, 1);
-        let referenced = store.write_text("ref", "referenced").await.expect("ref");
-        store.protect_path(&referenced.path);
-        let fresh = store.write_text("fresh", "fresh").await.expect("fresh");
-        let entries: Vec<PathBuf> = std::fs::read_dir(store.root())
-            .expect("read spill dir")
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .collect();
-        assert_eq!(entries.len(), 2, "宽限期和引用保护下不应清理");
-        assert!(referenced.path.exists());
-        assert!(fresh.path.exists());
+        let store = SpillStore::new(temp.path().join("spill"));
+        let missing = store.root().join("spill-missing.txt");
+        assert_eq!(store.readable_path(&missing), None);
+        assert!(missing_spill_error(&missing).contains("持久原文不可用"));
     }
 
     #[tokio::test]
@@ -455,5 +543,11 @@ mod tests {
         let saved = std::fs::read_to_string(&file.path).expect("spill content");
         assert!(!saved.contains(secret));
         assert!(saved.contains("[REDACTED]"));
+        let original = store
+            .originals_root()
+            .join(file.path.file_name().expect("file name"));
+        let saved_original = std::fs::read_to_string(original).expect("original content");
+        assert!(!saved_original.contains(secret));
+        assert!(saved_original.contains("[REDACTED]"));
     }
 }

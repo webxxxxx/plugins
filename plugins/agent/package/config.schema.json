@@ -267,6 +267,34 @@
       "default": 1024,
       "description": "spill 预览保留的尾部字符数；头+尾必须小于自动 spill 阈值。"
     },
+
+    {
+      "key": "spill_max_file_bytes",
+      "label": "spill 缓存单文件上限（字节）",
+      "type": "integer",
+      "min": 1,
+      "max": 1073741824,
+      "default": 16777216,
+      "description": "单个 spill 缓存文件的最大字节数；超出部分在缓存中截断并在预览与文件中标注，持久原文仍保存完整内容。"
+    },
+    {
+      "key": "spill_max_total_bytes",
+      "label": "spill 缓存总字节上限",
+      "type": "integer",
+      "min": 1,
+      "max": 10737418240,
+      "default": 67108864,
+      "description": "每会话 spill 缓存目录的总字节上限；按最旧优先清理缓存，持久原文目录不参与清理。"
+    },
+    {
+      "key": "spill_max_files",
+      "label": "spill 缓存文件数上限",
+      "type": "integer",
+      "min": 1,
+      "max": 10000,
+      "default": 64,
+      "description": "每会话 spill 缓存目录的文件数上限；按最旧优先清理缓存，持久原文目录不参与清理。"
+    },
     {
       "key": "skill_max_chars",
       "label": "技能正文上限（字符）",

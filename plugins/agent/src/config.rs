@@ -15,7 +15,7 @@ pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 /// 同时驻留内存的顶层根会话上限；0 表示不限。
 pub const DEFAULT_MAX_LOADED_SESSIONS: usize = 0;
 
-const CONFIG_KEYS: [&str; 38] = [
+const CONFIG_KEYS: [&str; 41] = [
     "workspace",
     "skills_root",
     "auto_approve",
@@ -42,6 +42,9 @@ const CONFIG_KEYS: [&str; 38] = [
     "spill_threshold_chars",
     "spill_preview_head_chars",
     "spill_preview_tail_chars",
+    "spill_max_file_bytes",
+    "spill_max_total_bytes",
+    "spill_max_files",
     "skill_max_chars",
     "skill_reload_budget_chars",
     "session_notes_max_chars",
@@ -149,6 +152,12 @@ pub struct Config {
     pub spill_threshold_chars: usize,
     pub spill_preview_head_chars: usize,
     pub spill_preview_tail_chars: usize,
+    /// spill 缓存单文件字节上限。
+    pub spill_max_file_bytes: usize,
+    /// spill 缓存目录总字节上限。
+    pub spill_max_total_bytes: u64,
+    /// spill 缓存目录文件数上限。
+    pub spill_max_files: usize,
     /// Skill 工具与 `/skill:` 注入的技能正文最大字符数。
     pub skill_max_chars: usize,
     /// 压缩后活跃技能重挂的总字符预算。
@@ -206,6 +215,9 @@ impl Default for Config {
             spill_threshold_chars: 16_384,
             spill_preview_head_chars: 4_096,
             spill_preview_tail_chars: 1_024,
+            spill_max_file_bytes: 16 * 1024 * 1024,
+            spill_max_total_bytes: 64 * 1024 * 1024,
+            spill_max_files: 64,
             skill_max_chars: 32_000,
             skill_reload_budget_chars: 12_000,
             session_notes_max_chars: 32_768,
@@ -441,6 +453,18 @@ impl Config {
         if let Some(value) = object.get("spill_preview_tail_chars") {
             config.spill_preview_tail_chars =
                 integer_value(value, "spill_preview_tail_chars", 0, 1_000_000)? as usize;
+        }
+        if let Some(value) = object.get("spill_max_file_bytes") {
+            config.spill_max_file_bytes =
+                integer_value(value, "spill_max_file_bytes", 1, 1_073_741_824)? as usize;
+        }
+        if let Some(value) = object.get("spill_max_total_bytes") {
+            config.spill_max_total_bytes =
+                integer_value(value, "spill_max_total_bytes", 1, 10_737_418_240)?;
+        }
+        if let Some(value) = object.get("spill_max_files") {
+            config.spill_max_files =
+                integer_value(value, "spill_max_files", 1, 10_000)? as usize;
         }
         if config.spill_threshold_chars > 0
             && config
@@ -816,6 +840,9 @@ mod tests {
         assert_eq!(defaults.spill_threshold_chars, 16_384);
         assert_eq!(defaults.spill_preview_head_chars, 4_096);
         assert_eq!(defaults.spill_preview_tail_chars, 1_024);
+        assert_eq!(defaults.spill_max_file_bytes, 16 * 1024 * 1024);
+        assert_eq!(defaults.spill_max_total_bytes, 64 * 1024 * 1024);
+        assert_eq!(defaults.spill_max_files, 64);
         assert_eq!(defaults.skill_max_chars, 32_000);
         assert_eq!(defaults.skill_reload_budget_chars, 12_000);
         assert_eq!(defaults.session_notes_max_chars, 32_768);

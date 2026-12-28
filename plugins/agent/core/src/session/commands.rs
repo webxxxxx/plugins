@@ -115,9 +115,6 @@ impl Session {
             .lock()
             .expect("loaded skills lock poisoned")
             .clear();
-        if let Some(spill) = &self.inner.spill {
-            spill.clear_references();
-        }
         Ok(())
     }
 

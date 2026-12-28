@@ -127,3 +127,43 @@ pub(super) fn resolve_read_root_path(roots: &[PathBuf], input: &str) -> Result<P
     }
     Err(ToolError::OutsideWorkspace(input.to_string()))
 }
+
+/// 解析工具路径：工作区相对路径；非 full_access 时绝对路径只允许落在只读资源根内
+/// （技能目录、会话 spill/笔记目录）。会话 spill 路径优先读缓存，缓存被回收时回退读持久原文；
+/// 两者都不存在时返回明确的缺失错误。
+pub(super) fn resolve_tool_path(
+    context: &crate::tool::ToolContext,
+    input: &str,
+    allow_root: bool,
+) -> Result<PathBuf, ToolError> {
+    let candidate = Path::new(input);
+    if candidate.is_absolute() {
+        if let Some(spill) = &context.spill {
+            if candidate.starts_with(spill.root()) {
+                if candidate.is_dir() {
+                    return resolve_read_root_path(&context.read_roots, input);
+                }
+                if let Some(actual) = spill.readable_path(candidate) {
+                    return Ok(actual);
+                }
+                return Err(ToolError::Failed(crate::spill::missing_spill_error(candidate)));
+            }
+        }
+        if !context.full_access {
+            return resolve_read_root_path(&context.read_roots, input);
+        }
+    }
+    let resolved = resolve_workspace_path(&context.workspace, input, allow_root, context.full_access)?;
+    if let Some(spill) = &context.spill {
+        if resolved.starts_with(spill.root()) {
+            if resolved.is_dir() {
+                return Ok(resolved);
+            }
+            if let Some(actual) = spill.readable_path(&resolved) {
+                return Ok(actual);
+            }
+            return Err(ToolError::Failed(crate::spill::missing_spill_error(&resolved)));
+        }
+    }
+    Ok(resolved)
+}

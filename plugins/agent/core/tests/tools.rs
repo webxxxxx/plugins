@@ -1269,3 +1269,92 @@ fn tool_permissions_are_action_level() {
         ToolPermission::Write
     );
 }
+
+#[tokio::test]
+async fn spill_cache_eviction_falls_back_to_durable_original_and_reports_missing() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let context_dir = temp.path().join("context");
+    let spill_root = context_dir.join("spill");
+    let store = Arc::new(SpillStore::new(&spill_root).with_limits(1024, 1024 * 1024, 1));
+    let mut context = test_context(&workspace);
+    context.read_roots = vec![context_dir];
+    context.spill = Some(Arc::clone(&store));
+
+    let first = store
+        .write_text("first", "hello-from-durable-original")
+        .await
+        .expect("first spill");
+    let _second = store
+        .write_text("second", "second-cache-file")
+        .await
+        .expect("second spill");
+    assert!(!first.path.exists(), "缓存满时应清理最旧 spill 缓存");
+
+    let read = ReadFileTool
+        .execute(&context, json!({"path": first.path.display().to_string()}))
+        .await
+        .expect("read fallback to durable original");
+    assert!(
+        read.content.contains("hello-from-durable-original"),
+        "{}",
+        read.content
+    );
+    let grep = GrepTool
+        .execute(
+            &context,
+            json!({
+                "pattern": "hello-from-durable-original",
+                "path": first.path.display().to_string()
+            }),
+        )
+        .await
+        .expect("grep fallback to durable original");
+    assert!(
+        grep.content.contains("hello-from-durable-original"),
+        "{}",
+        grep.content
+    );
+
+    let original = store
+        .originals_root()
+        .join(first.path.file_name().expect("file name"));
+    std::fs::remove_file(original).expect("delete durable original");
+    let read_error = ReadFileTool
+        .execute(&context, json!({"path": first.path.display().to_string()}))
+        .await
+        .expect_err("missing cache and original must fail")
+        .to_string();
+    assert!(read_error.contains("spill 文件缺失或已回收"), "{read_error}");
+    assert!(read_error.contains("持久原文不可用"), "{read_error}");
+    let grep_error = GrepTool
+        .execute(
+            &context,
+            json!({"pattern": "hello", "path": first.path.display().to_string()}),
+        )
+        .await
+        .expect_err("missing cache and original grep must fail")
+        .to_string();
+    assert!(grep_error.contains("spill 文件缺失或已回收"), "{grep_error}");
+    let glob_error = GlobTool
+        .execute(
+            &context,
+            json!({"pattern": "*", "path": first.path.display().to_string()}),
+        )
+        .await
+        .expect_err("missing cache and original glob must fail")
+        .to_string();
+    assert!(glob_error.contains("spill 文件缺失或已回收"), "{glob_error}");
+
+    let regular_missing = workspace.join("does-not-exist.txt");
+    let regular = ReadFileTool
+        .execute(&context, json!({"path": regular_missing.display().to_string()}))
+        .await
+        .expect_err("regular missing file must fail")
+        .to_string();
+    assert!(
+        !regular.contains("spill 文件缺失或已回收"),
+        "普通路径不存在不应使用 spill 专门错误：{regular}"
+    );
+}

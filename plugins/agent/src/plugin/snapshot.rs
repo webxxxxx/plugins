@@ -2,7 +2,7 @@ use super::*;
 
 impl AgentPlugin {
     pub(super) fn status_json(&self) -> Result<String, String> {
-        let (running, session_id, context, policy, turn_started_at_ms) =
+        let (running, session_id, context, policy, turn_started_at_ms, spill_usage) =
             self.runtime.block_on(async {
                 let active = {
                     let state = self.state.lock().await;
@@ -19,15 +19,24 @@ impl AgentPlugin {
                     Some((running, id, session, turn_started_at_ms)) => {
                         let context = session.context_usage().await;
                         let policy = session.context_policy();
+                        let spill_usage = session.spill_usage();
                         (
                             running,
                             Some(id),
                             Some(context),
                             Some(policy),
                             turn_started_at_ms,
+                            spill_usage,
                         )
                     }
-                    None => (false, self.read_active_session(), None, None, None),
+                    None => (
+                        false,
+                        self.read_active_session(),
+                        None,
+                        None,
+                        None,
+                        None,
+                    ),
                 }
             });
         let policy = policy.unwrap_or_else(|| context_policy_from_config(&self.config));
@@ -57,6 +66,7 @@ impl AgentPlugin {
             "context_window": context.map(|usage| usage.window).unwrap_or(0),
             "compaction_threshold": context.map(|usage| usage.compaction_threshold).unwrap_or(0),
             "context_policy": context_policy_json(&policy),
+            "spill_usage": spill_usage,
             "max_concurrent_sessions": self.config.max_concurrent_sessions,
             "max_loaded_sessions": self.config.max_loaded_sessions,
             "tool_metrics": self
@@ -359,6 +369,7 @@ impl AgentPlugin {
             let background_tasks =
                 self.background_tasks_value(session_id, running, background_title);
             let context = session.context_usage().await;
+            let spill_usage = session.spill_usage();
             let selection = self.session_model_selection(session_id);
             let model_selection = self.selection_view(&selection).to_json();
             let model_text = model_selection["model"].clone();
@@ -418,6 +429,10 @@ impl AgentPlugin {
                 object.insert("history_turns".to_string(), history_turns);
                 object.insert("subagent_children".to_string(), subagent_children);
                 object.insert("background_tasks".to_string(), background_tasks);
+                object.insert(
+                    "spill_usage".to_string(),
+                    serde_json::to_value(&spill_usage).unwrap_or(serde_json::Value::Null),
+                );
             }
             Ok(value)
         }
@@ -548,6 +563,9 @@ pub(super) fn context_policy_json(policy: &ContextPolicy) -> Value {
         "overflow_retries": policy.overflow_retries,
         "tool_result_prune_threshold_chars": policy.tool_result_prune_threshold_chars,
         "spill_threshold_chars": policy.spill_threshold_chars,
+        "spill_max_file_bytes": policy.spill_max_file_bytes,
+        "spill_max_total_bytes": policy.spill_max_total_bytes,
+        "spill_max_files": policy.spill_max_files,
         "spill_enabled": policy.spill_enabled,
         "prune_enabled": policy.prune_enabled,
         "compaction_enabled": policy.compaction_enabled,

@@ -167,3 +167,12 @@ _Avoid_: 前端 store、localStorage 状态、functionCall 状态
 只存在于当前浏览器会话的前端状态（菜单开关、确认态、输入草稿等），用标准 Svelte runes 与 sessionStorage 管理（不使用 `writable` store）；不保存任务等业务数据，不作为业务持久化来源。
 _Avoid_: UiStore、前端全局 store、状态桥
 
+
+
+**spill 缓存（Spill cache）**:
+会话 `context_dir/spill/` 下的模型可读临时缓存文件；超过 `spill_max_file_bytes`/`spill_max_total_bytes`/`spill_max_files` 时按最旧优先清理（当前写入中的文件除外），不保护任何引用。缓存被回收后，读路径会回退读取同名持久原文。
+_Avoid_: 唯一原文存储、引用保护、pin
+
+**工具原文持久存储（Spill originals）**:
+与会话 spill 缓存同级的 `context_dir/spill-originals/` 目录；每次写 spill 时由 `SpillStore` 同时写入完整脱敏原文（不受缓存单文件截断与容量清理影响），生命周期与会话一致，删除会话时一并清理，`/clear` 与重启不删除。读路径在缓存缺失时透明回退到这里；两者都缺失时返回专门的“spill 文件缺失或已回收（持久原文不可用）”错误。
+_Avoid_: 归档复制全文、spill 缺口、软上限

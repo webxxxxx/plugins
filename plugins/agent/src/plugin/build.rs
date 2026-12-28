@@ -59,6 +59,11 @@ pub(super) fn context_policy_for_window(config: &Config, context_window: u64) ->
             config.spill_preview_tail_chars,
         );
     }
+    context_policy = context_policy.with_spill_limits(
+        config.spill_max_file_bytes,
+        config.spill_max_total_bytes,
+        config.spill_max_files,
+    );
     context_policy
 }
 

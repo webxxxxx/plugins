@@ -91,6 +91,12 @@ pub struct ContextPolicy {
     pub spill_preview_head_chars: usize,
     /// spill 预览保留的尾部字符数。
     pub spill_preview_tail_chars: usize,
+    /// spill 缓存单文件字节上限（默认 16 MiB）。
+    pub spill_max_file_bytes: usize,
+    /// 每个会话 spill 缓存总字节上限（默认 64 MiB）。
+    pub spill_max_total_bytes: u64,
+    /// 每个会话 spill 缓存文件数上限（默认 64）。
+    pub spill_max_files: usize,
     /// Skill 工具与 `/skill:` 注入返回的技能正文最大字符数。
     pub skill_max_chars: usize,
     /// 压缩后重挂活跃技能的总字符预算。
@@ -143,6 +149,9 @@ impl ContextPolicy {
             spill_threshold_chars: DEFAULT_SPILL_THRESHOLD_CHARS,
             spill_preview_head_chars: DEFAULT_SPILL_PREVIEW_HEAD_CHARS,
             spill_preview_tail_chars: DEFAULT_SPILL_PREVIEW_TAIL_CHARS,
+            spill_max_file_bytes: crate::spill::DEFAULT_SPILL_MAX_FILE_BYTES,
+            spill_max_total_bytes: crate::spill::DEFAULT_SPILL_MAX_TOTAL_BYTES,
+            spill_max_files: crate::spill::DEFAULT_SPILL_MAX_FILES,
             skill_max_chars: DEFAULT_SKILL_MAX_CHARS,
             skill_reload_budget_chars: DEFAULT_SKILL_RELOAD_BUDGET_CHARS,
             session_notes_max_chars: DEFAULT_SESSION_NOTES_MAX_CHARS,
@@ -300,6 +309,19 @@ impl ContextPolicy {
         self.spill_threshold_chars = threshold_chars;
         self.spill_preview_head_chars = head_chars;
         self.spill_preview_tail_chars = tail_chars;
+        self
+    }
+
+    /// 设置 spill 缓存上限（单文件字节、目录总字节、目录文件数）。
+    pub fn with_spill_limits(
+        mut self,
+        max_file_bytes: usize,
+        max_total_bytes: u64,
+        max_files: usize,
+    ) -> Self {
+        self.spill_max_file_bytes = max_file_bytes.max(1);
+        self.spill_max_total_bytes = max_total_bytes.max(1);
+        self.spill_max_files = max_files.max(1);
         self
     }
 
