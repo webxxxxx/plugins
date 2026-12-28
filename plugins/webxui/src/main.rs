@@ -22,8 +22,6 @@ use svcd_plugin::{log_error, log_info, CallError, Context, Exit, Peer, Plugin, T
 
 mod assets;
 mod components;
-mod edit;
-mod engine;
 mod export_zip;
 mod files;
 mod pages;
@@ -44,23 +42,9 @@ pub(crate) mod workspace_publish;
 mod workbench;
 
 use components::Paths;
-use edit::EditService;
-use engine::{page, Engine, PAGES};
 use preview::Preview;
 
 const CAPABILITIES: &[&str] = &[
-    "pages",
-    "components",
-    "import_component",
-    "remove_component",
-    "component_module",
-    "ui_packs",
-    "ui_pack_install",
-    "save_page",
-    "list_pages",
-    "get_page",
-    "delete_page",
-    "preview_url",
     "svelte_page_screenshot",
     "svelte_files_list",
     "svelte_file_read",
@@ -108,18 +92,6 @@ const CAPABILITIES: &[&str] = &[
     "publish_app",
     "publish_workspace",
     "publish",
-    "project_create",
-    "page_add",
-    "table_add",
-    "page_outline",
-    "page_context",
-    "page_apply",
-    "page_propose",
-    "draft_open",
-    "draft_apply",
-    "draft_undo",
-    "draft_commit",
-    "draft_discard",
     "wb_project_create",
     "wb_project_list",
     "wb_project_get",
@@ -219,7 +191,6 @@ const MAX_ARCHIVE_BYTES: usize = 9 * 1024 * 1024;
 
 
 struct Webui {
-    engine: Engine,
     workbench: workbench::Workbench,
     paths: Paths,
     preview: Option<Preview>,
@@ -227,8 +198,6 @@ struct Webui {
     peer: Peer,
     /// 宿主活动配置路径；refine 轮次/超时每次从这里读。
     config_path: Option<PathBuf>,
-    /// 统一编辑服务：草稿 + 语义 Patch。
-    edit: EditService,
     /// 宿主临时目录：导出 blob 结果落在这里。
     temp_dir: Option<PathBuf>,
 }
@@ -246,50 +215,6 @@ impl Plugin for Webui {
             };
         }
         match name {
-            "pages" => ToolOutcome::text(pages_json()),
-            "components" => match self.components_json() {
-                Ok(output) => ToolOutcome::text(output),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "import_component" => match self.import_component(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "remove_component" => match self.remove_component(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "component_module" => match self.component_module(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "ui_packs" => match self.ui_pack_index() {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "ui_pack_install" => match self.ui_pack_install(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "save_page" => match self.save_page(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "list_pages" => {
-                ToolOutcome::text(json!({ "pages": pages::list(&self.paths) }).to_string())
-            }
-            "get_page" => match self.get_page(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "delete_page" => match self.delete_page(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "preview_url" => match self.preview_url(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
             "svelte_page_screenshot" => match self.svelte_page_screenshot(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
@@ -417,7 +342,7 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "status" => {
-                ToolOutcome::text(status_json(&self.engine, self.preview.as_ref()).to_string())
+                ToolOutcome::text(json!({ "previewBase": self.preview.as_ref().map(|preview| preview.base.clone()) }).to_string())
             }
             "refine" => match self.refine(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
@@ -463,84 +388,6 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
-            "project_create" => match self.edit.project_create(&self.paths, arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "page_add" => match self.edit.page_add(&self.paths, arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "table_add" => match self.edit.table_add(&self.paths, arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "page_outline" => match self.edit.outline(&self.paths, arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "page_context" => match self.edit.context(&self.paths, arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "page_apply" => {
-                let workspace_engine = match self.workspace_engine(arguments) {
-                    Ok(engine) => engine,
-                    Err(error) => return ToolOutcome::error(error),
-                };
-                let engine = workspace_engine.as_ref().unwrap_or(&self.engine);
-                match self.edit.page_apply(&self.paths, engine, arguments) {
-                    Ok(output) => {
-                        if output
-                            .get("installedComponents")
-                            .and_then(Value::as_array)
-                            .is_some_and(|items| !items.is_empty())
-                        {
-                        }
-                        ToolOutcome::text(output.to_string())
-                    }
-                    Err(error) => ToolOutcome::error(error),
-                }
-            }
-            "page_propose" => match self.page_propose(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "draft_open" => match self.edit.open(&self.paths, arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "draft_apply" => {
-                let workspace_engine = match self.workspace_engine(arguments) {
-                    Ok(engine) => engine,
-                    Err(error) => return ToolOutcome::error(error),
-                };
-                let engine = workspace_engine.as_ref().unwrap_or(&self.engine);
-                match self.edit.apply(engine, arguments) {
-                    Ok(output) => ToolOutcome::text(output.to_string()),
-                    Err(error) => ToolOutcome::error(error),
-                }
-            }
-            "draft_undo" => match self.edit.undo(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
-            "draft_commit" => match self.edit.commit(&self.paths, &self.engine, arguments) {
-                Ok(output) => {
-                    if output
-                        .get("installedComponents")
-                        .and_then(Value::as_array)
-                        .is_some_and(|items| !items.is_empty())
-                    {
-                    }
-                    ToolOutcome::text(output.to_string())
-                }
-                Err(error) => ToolOutcome::error(error),
-            },
-            "draft_discard" => match self.edit.discard(arguments) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
-                Err(error) => ToolOutcome::error(error),
-            },
             "wb_attachment_get" => match self.attachment_get(arguments) {
                 Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
@@ -571,13 +418,7 @@ impl Plugin for Webui {
     }
 
     fn status(&self) -> Option<String> {
-        let status = self.engine.status();
-        Some(format!(
-            "engine={} renders={} components={}",
-            if status.ready { "ready" } else { "cold" },
-            status.renders,
-            status.components
-        ))
+        Some("engine=svelte".to_string())
     }
 }
 
@@ -624,13 +465,11 @@ impl Webui {
         let base = parent.join(format!("publish-task-{}-{stamp}", std::process::id()));
         Ok((
             Webui {
-                engine: self.engine.clone(),
                 workbench: self.workbench.clone(),
                 paths: self.paths.clone(),
                 preview: None,
                 peer: self.peer.clone(),
                 config_path: self.config_path.clone(),
-                edit: EditService::new(),
                 temp_dir: self.temp_dir.clone(),
             },
             base,
@@ -825,18 +664,6 @@ impl Webui {
         Ok(json!({ "removed": removed, "retentionDays": days.max(1) }))
     }
 
-    fn page_propose(&mut self, arguments: &Value) -> Result<Value, String> {
-        let mut args = arguments.clone();
-        if args.get("format").is_none() {
-            if let Ok(config) = refine_config::RefineConfig::load(self.config_path.as_deref()) {
-                args["format"] = json!(config.format);
-            }
-        }
-        let workspace_engine = self.workspace_engine(&args)?;
-        let engine = workspace_engine.as_ref().unwrap_or(&self.engine);
-        self.edit.propose(&self.paths, engine, &self.peer, &args)
-    }
-
     fn refine(&self, arguments: &Value) -> Result<Value, String> {
         let messages = arguments
             .get("messages")
@@ -995,134 +822,14 @@ impl Webui {
     /// `render` takes either a packaged page name or an inline snapshot; an
     /// explicit `title` wins over the snapshot's `dataModel.title`.
 
-    /// 页面编辑在 workspace 模式下把项目内组件临时加入 catalog，避免为每个组件先全局安装。
-    fn workspace_engine(&self, arguments: &Value) -> Result<Option<Engine>, String> {
-        let Some(root) = arguments.get("workspace").and_then(Value::as_str) else {
-            return Ok(None);
-        };
-        let Some(data) = crate::standard_project::prepare_components_data(
-            std::path::Path::new(root),
-            self.temp_dir.as_deref(),
-        )?
-        else {
-            return Ok(None);
-        };
-        let paths = components::Paths {
-            web: self.paths.web.clone(),
-            data,
-        };
-        Ok(Some(Engine::spawn_pool(paths, Engine::worker_count())?))
-    }
-
-    fn components_json(&mut self) -> Result<String, String> {
-        let list = self.engine.list()?;
-        Ok(json!({
-            "builtin": list.builtin,
-            "imported": list.imported,
-            "count": list.components,
-            "dataDir": self.paths.components_dir().display().to_string(),
-        })
-        .to_string())
-    }
 
     /// Import a `.zip` component package. It is compiled first; only a package
-    /// Svelte accepts both server- and client-side reaches the data dir.
-    fn import_component(&mut self, arguments: &Value) -> Result<Value, String> {
-        let blob = svcd_plugin::blob::blob_argument(arguments, "archive")?.ok_or_else(|| {
-            "import_component 需要 archive（先 uploadBlob，再传 $blob）".to_string()
-        })?;
-        let mut file = blob.open()?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)
-            .map_err(|error| format!("读取组件包失败：{error}"))?;
-        if bytes.len() > MAX_ARCHIVE_BYTES {
-            return Err(format!(
-                "组件包 {} B 超过 {} B 上限",
-                bytes.len(),
-                MAX_ARCHIVE_BYTES
-            ));
-        }
-        let builtin = self.engine.list()?.builtin;
-        let package = components::extract(&bytes, &builtin)?;
-        self.engine.validate(&package.source, &package.catalog)?;
-        let target = components::install(&self.paths, &package)?;
-        self.engine.reload()?;
-        // 导出 worker 在创建时缓存了组件源码与 catalog；组件安装/更新后必须重建，
-        // 否则 AOT 预览/导出会继续用旧源码（例如更新后的 AI 组件不生效）。
-        Ok(json!({
-            "name": package.name,
-            "title": package.title,
-            "description": package.description,
-            "sourceBytes": package.source.len(),
-            "path": target.display().to_string(),
-        }))
-    }
-
-    fn remove_component(&mut self, arguments: &Value) -> Result<Value, String> {
-        let name = arguments
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "remove_component 需要 name".to_string())?;
-        components::remove(&self.paths, name)?;
-        self.engine.reload()?;
-        Ok(json!({ "name": name, "removed": true }))
-    }
 
     /// Compile one imported component for the browser. `runtimeBase` is the
     /// editor's `editor/rt/` URL; the modules import their Svelte runtime from
-    /// there so they share the editor's runtime instance.
-    fn component_module(&mut self, arguments: &Value) -> Result<Value, String> {
-        let name = arguments
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "component_module 需要 name".to_string())?;
-        let runtime_base = arguments
-            .get("runtimeBase")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "component_module 需要 runtimeBase".to_string())?;
-        let module = self.engine.module(name, runtime_base)?;
-        Ok(json!({
-            "name": name,
-            "implementation": module.implementation,
-            "adapter": module.adapter,
-            "css": module.css,
-        }))
-    }
 
-    /// Read-only UI Pack index for the editor (enabled installed plugins only).
-    fn ui_pack_index(&mut self) -> Result<Value, String> {
-        let root = ui_packs::plugins_root_from_env()
-            .ok_or_else(|| "宿主没有提供插件目录（SVCD_PLUGIN_DIR）".to_string())?;
-        let index = svelte_ui_packs::index(&root);
-        Ok(index)
-    }
 
     /// 把一个已安装 Svelte UI Pack 的组件目录安装进项目 `webxui/components/<Name>/`；
-    /// 编译/预览由项目自己的 Vite 构建完成，不再有 QuickJS pack 编译。
-    fn ui_pack_install(&self, arguments: &Value) -> Result<Value, String> {
-        let object = arguments
-            .as_object()
-            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-        let field = |key: &str| -> Result<String, String> {
-            object
-                .get(key)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string)
-                .ok_or_else(|| format!("ui_pack_install 需要 {key}"))
-        };
-        let project_id = field("project_id")?;
-        let pack_id = field("pack_id")?;
-        let pack_version = field("pack_version")?;
-        let component = field("component")?;
-        let plugin_id = object.get("pluginId").and_then(Value::as_str);
-        let plugins_root = ui_packs::plugins_root_from_env()
-            .ok_or_else(|| "宿主没有提供插件目录（SVCD_PLUGIN_DIR）".to_string())?;
-        let pack = svelte_ui_packs::resolve_pack(&plugins_root, plugin_id, &pack_id, &pack_version)?;
-        let workspace = crate::workbench::project_workspace(&self.paths, &project_id)?;
-        svelte_ui_packs::install_component(&pack, &workspace, &component)
-    }
 
     /// Public preview URL for a saved page. The preview server listens on all
     /// interfaces by default (LAN requests require the host login session);
@@ -2351,82 +2058,10 @@ impl Webui {
         Ok(json!({ "id": id, "deleted": true }))
     }
 
-    fn save_page(&mut self, arguments: &Value) -> Result<Value, String> {
-        let name = arguments
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "save_page 需要 name".to_string())?;
-        let title = arguments.get("title").and_then(Value::as_str);
-        let snapshot = arguments
-            .get("snapshot")
-            .filter(|value| value.is_object())
-            .ok_or_else(|| "save_page 需要 snapshot 对象".to_string())?;
-        pages::save(&self.paths, name, title, snapshot)
-    }
-
-    fn get_page(&mut self, arguments: &Value) -> Result<Value, String> {
-        let name = arguments
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "get_page 需要 name".to_string())?;
-        pages::get(&self.paths, name)
-    }
-
-    fn delete_page(&mut self, arguments: &Value) -> Result<Value, String> {
-        let name = arguments
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "delete_page 需要 name".to_string())?;
-        pages::remove(&self.paths, name)?;
-        Ok(json!({ "name": name, "deleted": true }))
-    }
-
 }
 
-fn pages_json() -> String {
-    let pages: Vec<Value> = PAGES
-        .iter()
-        .map(|page| {
-            json!({
-                "name": page.name,
-                "title": page.title,
-                "summary": page.summary,
-                "url": page.url,
-            })
-        })
-        .collect();
-    json!({ "pages": pages }).to_string()
-}
 
-fn status_json(engine: &Engine, preview: Option<&Preview>) -> Value {
-    let status = engine.status();
-    json!({
-        "previewBase": preview.map(|preview| preview.base.clone()),
-        "workers": engine.workers(),
-        "engine": if status.server_ready {
-            "warm"
-        } else if status.ready {
-            "compiler"
-        } else {
-            "cold"
-        },
-        "serverReady": status.server_ready,
-        "renders": status.renders,
-        "lastMs": round1(status.last_ms),
-        "lastError": status.last_error,
-        "components": status.components,
-        "compilerBytes": engine::COMPILER_JS.len(),
-        "runtime": "QuickJS-NG (rquickjs 0.15)",
-    })
-}
 
-fn page_names() -> String {
-    PAGES
-        .iter()
-        .map(|page| page.name)
-        .collect::<Vec<_>>()
-        .join(", ")
-}
 
 fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
@@ -2608,14 +2243,7 @@ fn main() -> Exit {
             return;
         }
     };
-    let engine = match Engine::spawn(paths.clone()) {
-        Ok(engine) => engine,
-        Err(error) => {
-            log_error!("{error}");
-            return;
-        }
-    };
-    let preview = match preview::start(paths.clone(), engine.clone()) {
+    let preview = match preview::start(paths.clone()) {
         Ok(preview) => {
             log_info!("preview server: {}/", preview.base);
             Some(preview)
@@ -2720,13 +2348,11 @@ fn main() -> Exit {
     svcd_plugin::serve(
         context,
         Webui {
-            engine,
             workbench,
             paths,
             preview,
             peer,
             config_path,
-            edit: EditService::new(),
             temp_dir,
         },
     )

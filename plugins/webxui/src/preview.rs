@@ -26,7 +26,6 @@ use std::time::Duration;
 
 use crate::assets;
 use crate::components::Paths;
-use crate::engine::Engine;
 use crate::files;
 use crate::pages;
 
@@ -36,7 +35,6 @@ pub struct Preview {
 
 struct Ctx {
     paths: Paths,
-    engine: Engine,
     base: String,
     /// 宿主页面通过 `?host=` 带来的宿主地址；预览页的 /api/v1 与
     /// /plugin-ui 请求经它反代，保证 PluginView iframe 仍是同源可操作 DOM。
@@ -45,7 +43,6 @@ struct Ctx {
 
 pub fn start(
     paths: Paths,
-    engine: Engine,
 ) -> Result<Preview, String> {
     let explicit = std::env::var("WEBXUI_PREVIEW_BIND")
         .ok()
@@ -80,7 +77,6 @@ pub fn start(
     let base = format!("http://{host}:{}", addr.port());
     let ctx = Arc::new(Ctx {
         paths,
-        engine,
         base: base.clone(),
         host_origin: Mutex::new(None),
     });
@@ -463,7 +459,7 @@ fn failure(status: u16, message: &str) -> Response {
 
 fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response {
     if path.is_empty() || path == "/" {
-        return index(ctx);
+        return response(200, "text/plain; charset=utf-8", b"WebXUI preview".to_vec());
     }
     match path {
         "/health" => return response(200, "text/plain; charset=utf-8", b"ok".to_vec()),
@@ -500,73 +496,8 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
     not_found("not found")
 }
 
-fn index(ctx: &Ctx) -> Response {
-    let pages = pages::list(&ctx.paths);
-    let mut rows = String::new();
-    if pages.is_empty() {
-        rows.push_str("<p class=\"empty\">还没有保存的页面。在编辑器里点「保存页面」。</p>");
-    }
-    for page in &pages {
-        let name = page
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("");
-        let title = page
-            .get("title")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(name);
-        let revision = page
-            .get("revision")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0);
-        rows.push_str(&format!(
-            "<tr><td><a href=\"/p/{name}\">{title}</a></td><td><code>{name}</code></td><td>r{revision}</td></tr>",
-            name = escape(name),
-            title = escape(title),
-        ));
-    }
-    let body = format!(
-        "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><title>WebxUI 预览</title>\
-<style>body{{margin:0;background:#f6f7f9;color:#111827;font:14px/1.6 system-ui,-apple-system,\"Segoe UI\",\"Microsoft YaHei\",sans-serif}}\
-main{{max-width:760px;margin:0 auto;padding:40px 24px}}h1{{font-size:20px;margin:0 0 4px}}p.lead{{color:#5c6370;margin:0 0 24px}}\
-table{{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden}}\
-th,td{{text-align:left;padding:10px 14px;border-bottom:1px solid #e5e7eb}}th{{font-size:12px;color:#5c6370;font-weight:600}}\
-tr:last-child td{{border-bottom:0}}a{{color:#2563eb;text-decoration:none}}a:hover{{text-decoration:underline}}\
-code{{background:#eef1f5;padding:1px 5px;border-radius:5px}}p.empty{{color:#5c6370}}footer{{margin-top:18px;color:#5c6370;font-size:12px}}</style></head>\
-<body><main><h1>WebxUI 预览</h1><p class=\"lead\">已保存页面 · 直接打开即可预览。</p>\
-<table><thead><tr><th>页面</th><th>名称</th><th>版本</th></tr></thead><tbody>{rows}</tbody></table>\
-<footer>服务地址 {base} · 数据目录 pages/</footer></main></body></html>",
-        rows = rows,
-        base = escape(&ctx.base),
-    );
-    html(body)
-}
 
 
-fn api_page(ctx: &Ctx, raw_name: &str, query: &str) -> Response {
-    let name = raw_name.trim_matches('/');
-    let requested_file = query_param(query, "file");
-    let page = if let Some(file_id) = requested_file {
-        files::get(&ctx.paths, &file_id).ok().and_then(|file| {
-            file.get("pages")
-                .and_then(serde_json::Value::as_array)
-                .and_then(|pages| {
-                    pages
-                        .iter()
-                        .find(|page| {
-                            page.get("name").and_then(serde_json::Value::as_str) == Some(name)
-                        })
-                        .cloned()
-                })
-        })
-    } else {
-        files::find_page(&ctx.paths, name).or_else(|| pages::get(&ctx.paths, name).ok())
-    };
-    match page {
-        Some(page) => json(page),
-        None => not_found(&format!("页面不存在：{name}")),
-    }
-}
 
 /// 取 `a=1&b=2` 里的参数值（已 percent decode）。
 fn query_param(query: &str, key: &str) -> Option<String> {
@@ -579,46 +510,10 @@ fn query_param(query: &str, key: &str) -> Option<String> {
     None
 }
 
-fn api_components(ctx: &Ctx) -> Response {
-    // The preview page only needs imported components; `components` also lists
-    // built-ins, which the runtime bundle already knows.
-    match ctx.engine.list() {
-        Ok(list) => json(serde_json::json!({
-            "builtin": list.builtin,
-            "imported": list.imported,
-        })),
-        Err(error) => failure(500, &format!("components failed: {error}")),
-    }
-}
 
 /// 编译栈状态：`serverReady` 为真表示 SSR/导出那一层也已经装好，下一次渲染
 /// 不再付冷启动的钱。诊断「预览怎么这么慢」时先看这里。
-fn api_status(ctx: &Ctx) -> Response {
-    let status = ctx.engine.status();
-    json(serde_json::json!({
-        "base": ctx.base,
-        "ready": status.ready,
-        "serverReady": status.server_ready,
-        "components": status.components,
-        "renders": status.renders,
-        "lastMs": status.last_ms,
-        "lastError": status.last_error,
-    }))
-}
 
-fn api_component(ctx: &Ctx, raw_name: &str) -> Response {
-    let name = raw_name.trim_matches('/');
-    let runtime_base = format!("{}/rt/", ctx.base);
-    match ctx.engine.module(name, &runtime_base) {
-        Ok(module) => json(serde_json::json!({
-            "name": name,
-            "implementation": module.implementation,
-            "adapter": module.adapter,
-            "css": module.css,
-        })),
-        Err(message) => not_found(&message),
-    }
-}
 
 /// /f/<id>/assets/<stored> and /f/<id>/versions/<n>/assets/<stored>.
 /// Stored names are content-addressed; both live and frozen copies are
