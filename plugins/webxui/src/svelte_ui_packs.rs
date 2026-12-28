@@ -10,19 +10,12 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::path::Path as StdPath;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::svelte_components::{valid_component_name, validate_manifest};
 
 pub const PACK_FORMAT: &str = "webxui.ui-pack/1";
-
-/// WebXUI 插件目录是 `<plugins_root>/<plugin-id>`；宿主通过 SVCD_PLUGIN_DIR 注入。
-pub fn plugins_root_from_env() -> Option<PathBuf> {
-    let plugin_dir = std::env::var_os("SVCD_PLUGIN_DIR")?;
-    PathBuf::from(plugin_dir).parent().map(StdPath::to_path_buf)
-}
 const PACK_KEYS: &[&str] = &["format", "id", "version", "title", "description", "components"];
 const MAX_COMPONENT_FILES: usize = 1024;
 const MAX_COMPONENT_BYTES: u64 = 16 * 1024 * 1024;

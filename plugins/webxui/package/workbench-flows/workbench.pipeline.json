@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "meta": {
     "title": "交付工作台流水线 v1",
-    "desc": "需求拆解 → G1 → 原型生成/编辑器提交 → G2 → 开发执行 → G3 规则门 → G4 发布确认。固定 bindings 指向 webxui/agent/svcd 能力；on_pause 只建 Decision，重任务交给工作台后台任务。"
+    "desc": "需求拆解 → G1 → 原型生成/编辑器提交/refine → G2 → 开发执行 → G3 规则门 → G4 发布确认。固定 bindings 指向 webxui/agent/svcd 能力；on_pause 只建 Decision，重任务交给工作台后台任务。"
   },
   "contract": {},
   "interface": {},
@@ -14,6 +14,12 @@
     },
     "agent.chat@0": {
       "provider": "agent"
+    },
+    "webxui.wb_artifact_get@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_editor_refine_check@0": {
+      "provider": "webxui"
     },
     "webxui.wb_agent_execution_watch@0": {
       "provider": "webxui"

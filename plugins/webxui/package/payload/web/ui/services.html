@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>服务概览</title>
+    <style>html,body{height:100%}body{margin:0}*,*::before,*::after{box-sizing:border-box}#app{height:100%}#app{position:relative}#app{overflow-x:hidden}#app>*{min-height:100%}
+/* AUTO-GENERATED from design/tokens.json. 不要手改；运行 pnpm theme。 */
+
+:root {
+  --wx-color-bg: #fbfcfd;
+  --wx-color-surface: #ffffff;
+  --wx-color-surface-2: #f8fafc;
+  --wx-color-text: #111827;
+  --wx-color-muted: #5c6370;
+  --wx-color-border: #e5e7eb;
+  --wx-color-primary: #2563eb;
+  --wx-color-primary-strong: #1d4ed8;
+  --wx-color-primary-contrast: #ffffff;
+  --wx-color-success: #15803d;
+  --wx-color-success-text: #166534;
+  --wx-color-success-soft: #dcfce7;
+  --wx-color-success-contrast: #ffffff;
+  --wx-color-warning: #d97706;
+  --wx-color-warning-text: #92400e;
+  --wx-color-warning-soft: #fef3c7;
+  --wx-color-danger: #dc2626;
+  --wx-color-danger-text: #b91c1c;
+  --wx-color-danger-soft: #fee2e2;
+  --wx-color-danger-contrast: #ffffff;
+  --wx-color-info: #0284c7;
+  --wx-color-info-text: #0369a1;
+  --wx-color-info-soft: #e0f2fe;
+  --wx-color-focus-ring: rgba(37, 99, 235, 0.4);
+  --wx-color-overlay: rgba(15, 23, 42, 0.5);
+  --wx-space-1: 4px;
+  --wx-space-2: 8px;
+  --wx-space-3: 16px;
+  --wx-space-4: 24px;
+  --wx-space-5: 32px;
+  --wx-space-6: 40px;
+  --wx-radius-1: 4px;
+  --wx-radius-2: 8px;
+  --wx-radius-3: 16px;
+  --wx-radius-full: 9999px;
+  --wx-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --wx-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --wx-font-size-xs: 12px;
+  --wx-font-size-sm: 13px;
+  --wx-font-size-md: 15px;
+  --wx-font-size-lg: 17px;
+  --wx-font-size-xl: 19px;
+  --wx-font-size-xxl: 24px;
+  --wx-font-weight-normal: 400;
+  --wx-font-weight-medium: 500;
+  --wx-font-weight-semibold: 600;
+  --wx-font-weight-bold: 700;
+  --wx-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --wx-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 16px -4px rgba(0, 0, 0, 0.04);
+  --wx-shadow-popover: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+  --wx-control-height-sm: 32px;
+  --wx-control-height-md: 38px;
+  --wx-control-height-lg: 44px;
+  --wx-motion-fast: 150ms;
+  --wx-motion-normal: 250ms;
+  --wx-motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --wx-disabled-opacity: 0.45;
+  color-scheme: light;
+}
+
+.wx-app[data-wx-theme="dark"] {
+  --wx-color-bg: #0b0f19;
+  --wx-color-surface: #111827;
+  --wx-color-surface-2: #1e293b;
+  --wx-color-text: #f9fafb;
+  --wx-color-muted: #94a3b8;
+  --wx-color-border: #334155;
+  --wx-color-primary: #2563eb;
+  --wx-color-primary-strong: #1d4ed8;
+  --wx-color-primary-contrast: #ffffff;
+  --wx-color-success: #34d399;
+  --wx-color-success-text: #6ee7b7;
+  --wx-color-success-soft: rgba(16, 185, 129, 0.2);
+  --wx-color-success-contrast: #052e16;
+  --wx-color-warning: #fbbf24;
+  --wx-color-warning-text: #fcd34d;
+  --wx-color-warning-soft: rgba(245, 158, 11, 0.18);
+  --wx-color-danger: #f87171;
+  --wx-color-danger-text: #fca5a5;
+  --wx-color-danger-soft: rgba(239, 68, 68, 0.2);
+  --wx-color-danger-contrast: #ffffff;
+  --wx-color-info: #60a5fa;
+  --wx-color-info-text: #7dd3fc;
+  --wx-color-info-soft: rgba(37, 99, 235, 0.2);
+  --wx-color-focus-ring: rgba(96, 165, 250, 0.45);
+  --wx-color-overlay: rgba(0, 0, 0, 0.6);
+  --wx-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --wx-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 16px -4px rgba(0, 0, 0, 0.04);
+  --wx-shadow-popover: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+  color-scheme: dark;
+}
+
+/* 断点只导出到 theme.json：CSS 容器查询不能用 var()；@container 用 640px。 */
+
+/*
+ * 全局响应式底线：组件默认不溢出，布局原语负责断点重排。
+ *
+ * 这里只做所有组件共享的约束（max-width / min-width / 媒体元素），
+ * 具体断点行为放在组件自己的 CSS 里（Row/List/Grid/Table/Tabs/...）。
+ * 这样宿主不必给每个页面写第二套移动布局。
+ */
+:where(
+  .wx-text,
+  .wx-image,
+  .wx-video,
+  .wx-audio,
+  .wx-row,
+  .wx-column,
+  .wx-list,
+  .wx-card,
+  .wx-tabs,
+  .wx-modal,
+  .wx-divider,
+  .wx-button,
+  .wx-field,
+  .wx-checkbox,
+  .wx-choice,
+  .wx-slider,
+  .wx-datetime,
+  .wx-virtual-list,
+  .wx-chart,
+  .wx-approve,
+  .wx-canvas,
+  .wx-grid,
+  .wx-link,
+  .wx-embed,
+  .wx-alert,
+  .wx-drawer,
+  .wx-tooltip,
+  .wx-popover,
+  .wx-skeleton,
+  .wx-spinner,
+  .wx-upload,
+  .wx-table,
+  .wx-pagination,
+  .wx-toast-stack,
+  .wx-switch,
+  .wx-radio-group,
+  .wx-textarea,
+  .wx-number,
+  .wx-segmented,
+  .wx-progress,
+  .wx-badge,
+  .wx-empty,
+  .wx-avatar,
+  .wx-menu,
+  .wx-breadcrumb,
+  .wx-accordion,
+  .wx-code-block,
+  .wx-markdown,
+  .wx-calendar,
+  .wx-date-picker,
+  .wx-rating,
+  .wx-stepper,
+  .wx-carousel,
+  .wx-combobox,
+  .wx-tree,
+  .wx-timeline,
+  .wx-statistic,
+  .wx-descriptions,
+  .wx-result,
+  .wx-splitter,
+  .wx-transfer
+) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+img,
+video,
+iframe,
+canvas {
+  max-width: 100%;
+}
+
+input,
+select,
+textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .wx-tooltip-content,
+  .wx-menu-panel,
+  .wx-popover-panel {
+    max-width: calc(100vw - 24px);
+  }
+}
+
+
+  .wx-text.svelte-70o9vf {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    color: var(--wx-color-text);
+    font-size: var(--wx-font-size-md);
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+
+  .wx-text-content.svelte-70o9vf {
+    display: block;
+    width: 100%;
+  }
+
+  .wx-text[data-vertical-align="center"].svelte-70o9vf {
+    justify-content: center;
+  }
+
+  .wx-text[data-vertical-align="end"].svelte-70o9vf {
+    justify-content: flex-end;
+  }
+
+  .wx-text-caption.svelte-70o9vf {
+    color: var(--wx-color-muted);
+    font-size: var(--wx-font-size-sm);
+  }
+
+  /* 语义色调：压过 variant 的默认颜色（属性选择器优先级更高）。 */
+  .wx-text[data-tone="muted"].svelte-70o9vf {
+    color: var(--wx-color-muted);
+  }
+
+  .wx-text[data-tone="primary"].svelte-70o9vf {
+    color: var(--wx-color-primary);
+  }
+
+  .wx-text[data-tone="success"].svelte-70o9vf {
+    color: var(--wx-color-success-text);
+  }
+
+  .wx-text[data-tone="warning"].svelte-70o9vf {
+    color: var(--wx-color-warning-text);
+  }
+
+  .wx-text[data-tone="danger"].svelte-70o9vf {
+    color: var(--wx-color-danger-text);
+  }
+
+  .wx-text[data-align="center"].svelte-70o9vf {
+    text-align: center;
+  }
+
+  .wx-text[data-align="end"].svelte-70o9vf {
+    text-align: end;
+  }
+
+  .wx-row.svelte-n50vlc {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+
+  @media (max-width: 767px) {
+    .wx-row[data-responsive="hide"].svelte-n50vlc {
+      display: none;
+    }
+
+    .wx-row[data-responsive="wrap"].svelte-n50vlc {
+      flex-wrap: wrap;
+    }
+
+    .wx-row[data-responsive="stack"].svelte-n50vlc {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .wx-row[data-responsive="stack"].svelte-n50vlc > * {
+      width: auto !important;
+      max-width: 100%;
+    }
+
+    .wx-row[data-responsive="card"].svelte-n50vlc {
+      position: relative;
+      flex-wrap: wrap;
+      align-items: center;
+      width: 100% !important;
+      padding-right: 160px !important;
+    }
+
+    .wx-row[data-responsive="card"].svelte-n50vlc > * {
+      width: auto !important;
+      max-width: 100%;
+    }
+
+    .wx-row[data-responsive="card"].svelte-n50vlc > :first-child {
+      flex: 1 1 100%;
+    }
+
+    .wx-row[data-responsive="card"].svelte-n50vlc > :last-child {
+      position: absolute;
+      top: 0;
+      right: 0;
+      margin: 0;
+    }
+  }
+
+
+  .wx-list.svelte-70o1bw {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wx-space-2);
+    min-width: 0;
+  }
+
+  .wx-list[data-direction="horizontal"].svelte-70o1bw {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  /* 子元素来自 slot，需要 :global 才能命中。 */
+  .wx-list[data-separator="true"].svelte-70o1bw > * + * {
+    border-top: 1px solid var(--wx-color-border);
+    padding-top: var(--wx-space-2);
+  }
+
+  @media (max-width: 767px) {
+    .wx-list[data-responsive="cards"].svelte-70o1bw {
+      gap: var(--wx-space-2);
+    }
+
+    .wx-list[data-responsive="cards"].svelte-70o1bw .wx-divider {
+      display: none;
+    }
+
+    .wx-list[data-responsive="cards"].svelte-70o1bw > * {
+      width: 100% !important;
+      max-width: 100%;
+      padding: var(--wx-space-3);
+      border: 1px solid var(--wx-color-border);
+      border-radius: var(--wx-radius-2);
+      background: var(--wx-color-surface);
+    }
+
+    .wx-list[data-responsive="cards"][data-separator="true"].svelte-70o1bw > * + * {
+      border-top: 1px solid var(--wx-color-border);
+      padding-top: var(--wx-space-3);
+    }
+  }
+
+
+  .wx-column.svelte-1ywvv16 {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .wx-chart.svelte-4hdxcg {
+    display: grid;
+    gap: var(--wx-space-2);
+    padding: var(--wx-space-3);
+    border: 1px solid var(--wx-color-border);
+    border-radius: var(--wx-radius-2);
+    background: var(--wx-color-surface);
+    box-shadow: var(--wx-shadow-sm);
+  }
+
+  .wx-chart-title.svelte-4hdxcg {
+    margin: 0;
+    color: var(--wx-color-text);
+    font-size: var(--wx-font-size-md);
+    font-weight: var(--wx-font-weight-semibold);
+  }
+
+  .wx-chart-bars.svelte-4hdxcg {
+    display: grid;
+    gap: var(--wx-space-1);
+  }
+
+  .wx-chart[data-show-values="false"].svelte-4hdxcg .wx-chart-row:where(.svelte-4hdxcg) {
+    grid-template-columns: 5rem 1fr;
+  }
+
+  .wx-chart-row.svelte-4hdxcg {
+    display: grid;
+    grid-template-columns: 5rem 1fr 3rem;
+    align-items: center;
+    gap: var(--wx-space-2);
+    font-size: var(--wx-font-size-xs);
+  }
+
+  .wx-chart-label.svelte-4hdxcg,
+  .wx-chart-value.svelte-4hdxcg {
+    color: var(--wx-color-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .wx-chart-value.svelte-4hdxcg {
+    text-align: right;
+  }
+
+  .wx-chart-track.svelte-4hdxcg {
+    height: 8px;
+    border-radius: var(--wx-radius-full);
+    background: var(--wx-color-surface-2);
+    overflow: hidden;
+  }
+
+  .wx-chart-fill.svelte-4hdxcg {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--wx-color-primary);
+  }
+
+
+  .wx-approve.svelte-1ve4c7n {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--wx-space-3);
+    padding: var(--wx-space-2) var(--wx-space-3);
+    border: 1px solid var(--wx-color-border);
+    border-radius: var(--wx-radius-2);
+    background: var(--wx-color-surface-2);
+  }
+
+  .wx-approve-body.svelte-1ve4c7n {
+    min-width: 0;
+  }
+
+  .wx-approve-action.svelte-1ve4c7n {
+    flex: none;
+    min-height: var(--wx-control-height-sm);
+    padding: 0 var(--wx-space-3);
+    border: 1px solid var(--wx-color-primary);
+    border-radius: var(--wx-radius-1);
+    background: var(--wx-color-primary);
+    color: var(--wx-color-primary-contrast);
+    font: inherit;
+    font-size: var(--wx-font-size-sm);
+    font-weight: var(--wx-font-weight-medium);
+    cursor: pointer;
+  }
+
+  .wx-approve-action.svelte-1ve4c7n:hover:not(:disabled) {
+    background: var(--wx-color-primary-strong);
+  }
+
+  .wx-approve-action.svelte-1ve4c7n:disabled {
+    opacity: var(--wx-disabled-opacity);
+    cursor: not-allowed;
+  }
+
+</style>
+  <script type="importmap">{"imports":{"svelte":"./vendor/runtime/svelte.js","svelte/internal":"./vendor/runtime/svelte-internal.js","svelte/internal/client":"./vendor/runtime/svelte-internal-client.js","svelte/internal/init-operations":"./vendor/runtime/svelte-internal-init-operations.js","svelte/internal/disclose-version":"./vendor/runtime/svelte-internal-disclose-version.js","webxui/pages/":"./build/pages/","webxui/data/":"./build/data/","webxui/components/":"./build/components/","webxui/host/":"./build/host/"}}</script>
+<style data-plugin-demo>
+html,body{height:auto}
+body{background:#f6f7f9}
+.wx-plugin-bar{display:flex;align-items:center;gap:12px;height:44px;padding:0 20px;border-bottom:1px solid #e5e7eb;background:#fff;font:13px/1 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+.wx-plugin-bar a{color:#2563eb;text-decoration:none;font-weight:600}
+.wx-plugin-bar a:hover{text-decoration:underline}
+.wx-plugin-bar span{margin-left:auto;color:#6b7280;font-size:12px}
+#app{height:auto;max-width:760px;margin:0 auto;padding:24px}
+#app>*{min-height:0}
+</style>
+<link rel="icon" type="image/svg+xml" href="./webxui.svg" />
+</head>
+  <body>
+<div class="wx-plugin-bar"><a href="./index.html">← WebxUI</a><span>预渲染 · 无 Node</span></div>
+<div id="app"><!--[--><div data-ssr-probe="1" class="wx-column svelte-1ywvv16" style="gap:12px"><span class="wx-text svelte-70o9vf" data-tone="default" data-align="start" data-vertical-align="start" style=""><span class="wx-text-content svelte-70o9vf">服务概览</span></span><!----> <!--[0--><span class="wx-text svelte-70o9vf wx-text-caption" data-tone="default" data-align="start" data-vertical-align="start" style=""><span class="wx-text-content svelte-70o9vf">全部正常</span></span><!--]--> <section class="wx-chart svelte-4hdxcg" data-show-values="true" style="min-height:180px" aria-label="请求分布"><!--[0--><h3 class="wx-chart-title svelte-4hdxcg">请求分布</h3><!--]--> <div class="wx-chart-bars svelte-4hdxcg" role="list"><!--[--><div class="wx-chart-row svelte-4hdxcg" role="listitem"><span class="wx-chart-label svelte-4hdxcg">svcd</span> <span class="wx-chart-track svelte-4hdxcg"><span class="wx-chart-fill svelte-4hdxcg" style="width: 100%;"></span></span> <!--[0--><span class="wx-chart-value svelte-4hdxcg">42</span><!--]--></div><div class="wx-chart-row svelte-4hdxcg" role="listitem"><span class="wx-chart-label svelte-4hdxcg">plugin</span> <span class="wx-chart-track svelte-4hdxcg"><span class="wx-chart-fill svelte-4hdxcg" style="width: 66.7%;"></span></span> <!--[0--><span class="wx-chart-value svelte-4hdxcg">28</span><!--]--></div><!--]--></div></section><!----> <section class="wx-approve svelte-1ve4c7n" data-state="idle" style=""><div class="wx-approve-body svelte-1ve4c7n"><span class="wx-text svelte-70o9vf" data-tone="default" data-align="start" data-vertical-align="start" style=""><span class="wx-text-content svelte-70o9vf">发布到生产环境？</span></span><!----> <!--[-1--><!--]--></div> <button type="button" class="wx-approve-action svelte-1ve4c7n">批准发布</button></section><!----> <div class="wx-list svelte-70o1bw" data-direction="vertical" data-separator="false" data-responsive="none" style=""><!--[--><!--[0--><div class="wx-row svelte-n50vlc" data-responsive="none" style="gap:8px"><span class="wx-text svelte-70o9vf" data-tone="default" data-align="start" data-vertical-align="start" style=""><span class="wx-text-content svelte-70o9vf">svcd</span></span><!----> <span class="wx-text svelte-70o9vf wx-text-caption" data-tone="default" data-align="start" data-vertical-align="start" style=""><span class="wx-text-content svelte-70o9vf">healthy</span></span><!----><!----></div><!--]--><!--[-1--><!--]--><!--]--><!----></div><!----><!----></div><!--]--></div>
+  <script>
+  window.__webxuiEvents = [];
+  window.addEventListener("a2ui-action", (event) => window.__webxuiEvents.push(event.detail));
+  window.__ssrProbe = document.querySelector("[data-ssr-probe]");
+  window.__ssrProbe.__ssrMarker = "keep";
+</script>
+<script type="module">
+  import { hydrate } from "svelte";
+  import Host from "./build/hosts/services.js";
+  const target = document.getElementById("app");
+  hydrate(Host, { target });
+  window.__webxuiPage = "services";
+  window.__webxuiHydrated = true;
+</script>
+</body>
+</html>

@@ -1,0 +1,288 @@
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { activeTabIndex, nextTabIndex, normalizeTabs } from "./tabs";
+  import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
+  import { joinDeclarations, styleDeclarationsOf } from "./style";
+  import TabsTab from "./TabsTab.svelte";
+
+  let {
+    tabs = [],
+    panels,
+    headers,
+    header,
+    children,
+    panel,
+    designMode = false,
+    selected = $bindable(0),
+    activeKey = $bindable(""),
+    variant = "underline",
+    orientation = "horizontal",
+    closable = false,
+    allPanels = false,
+    actions,
+    style,
+    width,
+    height,
+    minWidth,
+    minHeight,
+    maxWidth,
+    maxHeight,
+    grow,
+    shrink,
+    basis,
+    alignSelf,
+    order,
+    widthPercent,
+    heightPercent,
+    a11y,
+    ...rest
+  }: {
+    /** 标签：`{ label, key?, value?, child?, icon?, header?, disabled?, closable? }[]` 或字符串数组。 */
+    tabs?: unknown;
+    /** AOT 编译出的面板 snippet（每个 tab 一个）；运行时走 children。 */
+    panels?: readonly Snippet[];
+    /** AOT 编译出的页签内容 snippet（每个 tab 一个）。 */
+    headers?: readonly Snippet[];
+    /** 运行时按标签下标渲染自定义页签内容（适配器传入）。 */
+    header?: Snippet<[number]>;
+    /** 运行时：当前面板内容由适配器按选中下标渲染。 */
+    children?: Snippet;
+    /** 运行时逐下标面板（编辑器设计态用来一次渲染全部面板）。 */
+    panel?: Snippet<[number]>;
+    /** 编辑器设计态：所有面板都渲染，非当前标签的也在画布上可选。 */
+    designMode?: boolean;
+    /** 当前下标（bindable，runtime 适配器用它切换 Slot 的 tab）。 */
+    selected?: number;
+    /** 当前标签 key（bindable，写回 dataModel）；空串表示未指定。 */
+    activeKey?: string;
+    /** 外观：underline 下划线标签；pill 胶囊标签（控制台/设置面板）。 */
+    variant?: "underline" | "pill";
+    /** 方向：horizontal 横向标签栏；vertical 左侧竖排（设置页样式）。 */
+    orientation?: "horizontal" | "vertical";
+    /** 全局可关闭：每个标签都显示关闭按钮；单项也能用 `closable` 覆盖。 */
+    closable?: boolean;
+    /** AOT vanilla：一次性渲染所有面板，用 hidden 切换；runtime 保持单面板。 */
+    allPanels?: boolean;
+    actions?: Record<string, (context?: Record<string, unknown>) => void>;
+    style?: unknown;
+    a11y?: unknown;
+  } & BoxProps & FlexItemProps = $props();
+
+  const instanceId = $props.id();
+
+  const items = $derived(normalizeTabs(tabs, closable));
+
+  const active = $derived(activeTabIndex(items, activeKey, selected));
+
+  // activeKey 由宿主改变时，把下标同步给 runtime 的 Slot / AOT 的 selected。
+  $effect(() => {
+    if (selected !== active) selected = active;
+  });
+  function select(index: number): void {
+    const item = items[index];
+    if (item === undefined || item.disabled) return;
+    selected = index;
+    activeKey = item.key;
+    actions?.tabChange?.({ index, key: item.key });
+  }
+
+  function closeTab(event: MouseEvent, index: number): void {
+    event.stopPropagation();
+    const item = items[index];
+    if (item === undefined || item.disabled) return;
+    // 只通知宿主；tabs 数组的增删由数据模型决定，组件不偷偷改配置。
+    actions?.tabClose?.({ index, key: item.key });
+  }
+
+  let root: HTMLDivElement | undefined = $state();
+
+  function focusTab(index: number): void {
+    root?.querySelector<HTMLElement>(`[data-tab-index="${index}"]`)?.focus();
+  }
+
+  function onTabKeydown(event: KeyboardEvent, index: number): void {
+    if (event.target !== event.currentTarget) return;
+    const next = nextTabIndex(items, index, event.key);
+    if (next !== undefined) {
+      event.preventDefault();
+      select(next);
+      focusTab(next);
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      select(index);
+    }
+  }
+
+  const inlineStyle = $derived(
+    joinDeclarations(
+      styleDeclarationsOf(style),
+      boxStyleOf({ width, height, minWidth, minHeight, maxWidth, maxHeight }),
+      flexItemStyleOf({ grow, shrink, basis, alignSelf, order, widthPercent, heightPercent }),
+    ),
+  );
+</script>
+
+<div
+  bind:this={root}
+  {...rest}
+  class="wx-tabs"
+  data-variant={variant}
+  data-orientation={orientation}
+  style={inlineStyle}
+  {...accessibilityAttributes(a11y)}
+>
+  <div class="wx-tabs-bar" role="tablist" aria-orientation={orientation}>
+    {#each items as item, index (item.key)}
+      <TabsTab
+        {item}
+        {index}
+        active={index === active}
+        {variant}
+        {orientation}
+        tabId={`wx-tab-${instanceId}-${index}`}
+        panelId={allPanels ? `wx-tabpanel-${instanceId}-${index}` : `wx-tabpanel-${instanceId}`}
+        {header}
+        {headers}
+        onSelect={select}
+        onKeydown={onTabKeydown}
+        onClose={closeTab}
+      />
+    {/each}
+  </div>
+  {#if designMode}
+    <div class="wx-tabs-design-panels">
+      {#if items.length > 0}
+        <div class="wx-tabs-panel" data-tab-panel={active}>
+          {#if panel}
+            {@render panel(active)}
+          {:else if panels?.[active] !== undefined}
+            {@render panels[active]()}
+          {:else}
+            {@render children?.()}
+          {/if}
+        </div>
+      {/if}
+      <div class="wx-tabs-add" data-tabs-add={items.length}>拖组件到这里新增一页</div>
+    </div>
+  {:else if allPanels && panels !== undefined}
+    {#each items as _, index (index)}
+      <div
+        class="wx-tabs-panel"
+        role="tabpanel"
+        id="wx-tabpanel-{instanceId}-{index}"
+        aria-labelledby="wx-tab-{instanceId}-{index}"
+        tabindex="0"
+        data-tab-panel={index}
+        hidden={index !== active}
+      >
+        {#if panels[index] !== undefined}
+          {@render panels[index]()}
+        {/if}
+      </div>
+    {/each}
+  {:else}
+    <div
+      class="wx-tabs-panel"
+      role="tabpanel"
+      id="wx-tabpanel-{instanceId}"
+      aria-labelledby="wx-tab-{instanceId}-{active}"
+      tabindex="0"
+      data-tab-panel={active}
+    >
+      {#if panels !== undefined && panels[active] !== undefined}
+        {@render panels[active]()}
+      {:else}
+        {@render children?.()}
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .wx-tabs {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wx-space-3);
+  }
+
+  .wx-tabs-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--wx-space-1);
+    border-bottom: 1px solid var(--wx-color-border);
+  }
+
+  .wx-tabs-design-panels {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--wx-space-3);
+    min-width: 0;
+  }
+
+  .wx-tabs-panel:focus-visible {
+    outline: 2px solid var(--wx-color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* 编辑器设计态专用：拖到这里追加一个标签页；预览/AOT 不渲染。 */
+  .wx-tabs-add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: var(--wx-space-2);
+    border: 1px dashed var(--wx-color-border);
+    border-radius: var(--wx-radius-1);
+    color: var(--wx-color-muted);
+    font-size: var(--wx-font-size-xs);
+    user-select: none;
+  }
+
+  .wx-tabs[data-variant="pill"] {
+    gap: 0;
+  }
+
+  .wx-tabs[data-variant="pill"] .wx-tabs-bar {
+    flex-wrap: wrap;
+    gap: var(--wx-space-1);
+    padding: var(--wx-space-2) var(--wx-space-3);
+    border-bottom: 1px solid var(--wx-color-border);
+  }
+
+  /* 竖向：标签栏在左，内容面板占满右侧；胶囊态是设置页侧栏。 */
+  .wx-tabs[data-orientation="vertical"] {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  .wx-tabs[data-orientation="vertical"] .wx-tabs-bar {
+    flex: 0 0 200px;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: var(--wx-space-1);
+    padding: var(--wx-space-2) 0;
+    border-bottom: 0;
+    border-right: 1px solid var(--wx-color-border);
+  }
+
+  .wx-tabs[data-orientation="vertical"] > .wx-tabs-panel {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .wx-tabs[data-orientation="vertical"][data-variant="pill"] {
+    gap: 0;
+  }
+
+  .wx-tabs[data-orientation="vertical"][data-variant="pill"] .wx-tabs-bar {
+    flex: 0 0 220px;
+    gap: var(--wx-space-1);
+    padding: var(--wx-space-2);
+    border-right: 0;
+  }
+</style>

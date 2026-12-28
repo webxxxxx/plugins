@@ -267,6 +267,39 @@ pub fn delete_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     }))
 }
 
+pub fn export_project(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let id = require_string(object, "project_id")?;
+    let project = project(paths, id)?;
+    require_complex(&project)?;
+    let path = project.workspace.join("webxui").join("current.json");
+    let bytes = fs::read(&path).map_err(|error| format!("读取项目文件失败：{error}"))?;
+    let content: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("项目文件不是有效 JSON：{error}"))?;
+    let safe_name: String = project
+        .title
+        .chars()
+        .map(|ch| {
+            if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else if ch.is_whitespace() {
+                '-'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let filename = format!("{}.wxui", safe_name.trim());
+    Ok(json!({
+        "project_id": project.id,
+        "filename": if filename == ".wxui" { format!("{}.wxui", project.slug) } else { filename },
+        "content": content,
+        "revision": current_revision(&project.workspace),
+    }))
+}
+
 pub fn require_complex(project: &Project) -> Result<(), String> {
     if project.kind == "complex" {
         Ok(())
@@ -326,6 +359,28 @@ fn fnv1a(seed: u64, bytes: &[u8]) -> u64 {
 
 pub(super) fn stable_hash(text: &str) -> String {
     format!("{:016x}", fnv1a(0xcbf29ce484222325, text.as_bytes()))
+}
+
+fn workspace_skeleton(project_id: &str, title: &str, slug: &str) -> Value {
+    json!({
+        "format": crate::files::FILE_FORMAT,
+        "id": project_id,
+        "name": title,
+        "revision": 1,
+        "updatedAt": now_secs(),
+        "pages": [],
+        "app": { "id": slug, "title": title }
+    })
+}
+
+fn write_webxui_skeleton(root: &Path, project_id: &str, title: &str, slug: &str) -> Result<(), String> {
+    let path = root.join("webxui").join("current.json");
+    if path.exists() {
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec_pretty(&workspace_skeleton(project_id, title, slug))
+        .map_err(|error| error.to_string())?;
+    atomic_write(&path, &bytes)
 }
 
 fn ensure_gitignore(root: &Path) -> Result<(), String> {
@@ -552,18 +607,44 @@ pub fn resources(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
-    let pages: Vec<Value> = super::source_baseline::pages(&project.workspace)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|page| {
-            json!({
-                "name": page.get("name").cloned().unwrap_or(Value::Null),
-                "title": page.get("title").cloned().unwrap_or(Value::Null),
-                "route": page.get("route").cloned().unwrap_or(Value::Null),
-            })
+    let current = fs::read(project.workspace.join("webxui").join("current.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .unwrap_or_else(|| json!({}));
+    let pages: Vec<Value> = current
+        .get("pages")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let name = row.get("name").and_then(Value::as_str)?;
+                    Some(json!({
+                        "name": name,
+                        "title": row.get("title").and_then(Value::as_str).unwrap_or(name),
+                    }))
+                })
+                .collect()
         })
-        .collect();
-    let tables: Vec<Value> = Vec::new();
+        .unwrap_or_default();
+    let tables: Vec<Value> = current
+        .get("tables")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let id = row
+                        .get("tableId")
+                        .or_else(|| row.get("key"))
+                        .and_then(Value::as_str)?;
+                    Some(json!({
+                        "tableId": id,
+                        "key": row.get("key").and_then(Value::as_str).unwrap_or(id),
+                        "name": row.get("name").and_then(Value::as_str).unwrap_or(id),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let mut flows = Vec::new();
     let flows_dir = project.workspace.join("package").join("flows");
     if let Ok(entries) = fs::read_dir(&flows_dir) {
@@ -688,6 +769,8 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         "desc": format!("{title} · 标准 spk 应用")
     });
     if kind == "complex" {
+        // 过渡期：旧工作台原型/编辑器桥仍读 current.json，#178 全部切换后删除。
+        write_webxui_skeleton(&workspace, &id, &title, &slug)?;
         fs::create_dir_all(workspace.join(".workbench"))
             .map_err(|error| format!("创建 .workbench 失败：{error}"))?;
         fs::create_dir_all(workspace.join(".scratch").join(&slug).join("artifacts"))

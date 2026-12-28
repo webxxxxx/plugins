@@ -526,10 +526,7 @@ fn complex_project_creates_workspace_files_and_lists() {
     assert_eq!(created["created"], json!(true));
     assert_eq!(created["project"]["kind"], json!("complex"));
     assert_eq!(created["project"]["slug"], json!("demo-app"));
-    assert!(workspace.join("webxui").join("package.json").is_file());
-    assert!(workspace.join("webxui").join("pages").join("home.svelte").is_file());
-    assert!(workspace.join("webxui").join("components").join("Button.svelte").is_file());
-    assert!(!workspace.join("webxui").join("current.json").exists());
+    assert!(workspace.join("webxui").join("current.json").is_file());
     assert!(workspace.join(".workbench").join("project.json").is_file());
     assert!(workspace
         .join(".scratch")
@@ -918,11 +915,11 @@ fn project_resources_reads_pages_tables_and_backend_flows() {
     let wb = workbench(&paths);
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
-    fs::write(
-        workspace.join("webxui").join("pages").join("menu.svelte"),
-        "<main data-wx-id=\"menu-main\">菜单</main>\n",
-    )
-    .unwrap();
+    let current = workspace.join("webxui").join("current.json");
+    let mut doc: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
+    doc["pages"] = json!([{"name": "home", "title": "首页"}]);
+    doc["tables"] = json!([{"tableId": "todos", "key": "todos", "name": "待办"}]);
+    fs::write(&current, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
     let flows = workspace.join("package").join("flows");
     fs::create_dir_all(&flows).unwrap();
     fs::write(flows.join("todo.json"), r#"{"id":"todo.flow","name":"待办流程"}"#).unwrap();
@@ -933,10 +930,9 @@ fn project_resources_reads_pages_tables_and_backend_flows() {
         "wb_project_resources",
         json!({"project_id": "p1"}),
     );
-    let pages = listed["pages"].as_array().expect("pages");
-    assert!(pages.iter().any(|page| page["name"] == json!("home")));
-    assert!(pages.iter().any(|page| page["name"] == json!("menu")));
-    assert_eq!(listed["tables"], json!([]));
+    assert_eq!(listed["pages"][0]["name"], json!("home"));
+    assert_eq!(listed["pages"][0]["title"], json!("首页"));
+    assert_eq!(listed["tables"][0]["tableId"], json!("todos"));
     assert_eq!(listed["backend"]["flows"][0]["id"], json!("todo.flow"));
     assert_eq!(listed["backend"]["flows"][0]["name"], json!("待办流程"));
 }
@@ -1722,6 +1718,17 @@ fn release_prepare_lists_open_completed_and_attach_records_completed_tickets() {
     assert_eq!(prepared["open_tickets"][0]["title"], json!("未完成票"));
     assert!(prepared["platforms"].as_array().unwrap().contains(&json!("x86_64-pc-windows-msvc")));
     assert_eq!(prepared["packaging"], json!("standard"));
+    let flows = workspace.join("package").join("flows");
+    fs::create_dir_all(&flows).unwrap();
+    fs::write(flows.join("demo-app.flow.json"), r#"{"id":"demo-app.flow","version":"1.0.0"}"#).unwrap();
+    let composite = call_ok(
+        &wb,
+        &host,
+        "wb_release_prepare",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(composite["packaging"], json!("composite"));
+    assert_eq!(composite["flow_dependencies"][0], json!("demo-app.flow"));
 
     let releases = workspace.join("releases");
     fs::create_dir_all(&releases).unwrap();
@@ -1891,6 +1898,14 @@ fn complex_project_rename_export_and_delete_keep_workspace() {
         json!({"project_id": "p1", "title": "新项目名"}),
     );
     assert_eq!(renamed["project"]["title"], json!("新项目名"));
+    let exported = call_ok(
+        &wb,
+        &host,
+        "wb_project_export",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(exported["content"]["format"], json!("webxui-file/1"));
+    assert_eq!(exported["filename"], json!("新项目名.wxui"));
     let deleted = call_ok(
         &wb,
         &host,
@@ -3981,6 +3996,127 @@ fn flow_on_pause_decision_resolve_submits_gate_answer_to_flow() {
 }
 
 #[test]
+fn editor_binding_draft_submit_is_cas_and_emits_flow_signal() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let bound = call_ok(
+        &wb,
+        &host,
+        "wb_bind_workspace",
+        json!({"project_id": "p1"}),
+    );
+    let binding = bound["binding_id"].as_str().expect("binding id").to_string();
+    assert!(binding.starts_with("bind-"));
+    let roots = bound["roots"].as_object().expect("roots");
+    for key in ["project", "pages", "assets", "versions", "tables", "exports", "refine", "flows", "artifacts", "decisions"] {
+        assert!(roots.contains_key(key), "missing root {key}");
+    }
+    assert!(workspace.join("webxui").join("assets").is_dir());
+    assert!(workspace.join("webxui").join("exports").is_dir());
+
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_editor_draft_open",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(opened["resumed"], json!(false));
+    let base = opened["base_revision"].as_str().expect("base").to_string();
+    let before = call_ok(&wb, &host, "wb_revision_get", json!({"project_id": "p1"}));
+    let draft_content = json!({
+        "format": "webxui-file/1",
+        "id": "p1",
+        "name": "Demo App",
+        "pages": [
+            {"name": "home", "title": "首页", "snapshot": {"surfaceId": "home", "components": []}},
+            {"name": "home"},
+            {"title": "缺名字"}
+        ]
+    });
+    let saved = call_ok(
+        &wb,
+        &host,
+        "wb_editor_draft_save",
+        json!({"project_id": "p1", "content": draft_content}),
+    );
+    assert_eq!(saved["saved"], json!(true));
+    assert_eq!(saved["stale"], json!(false));
+    let after_draft = call_ok(&wb, &host, "wb_revision_get", json!({"project_id": "p1"}));
+    assert_eq!(
+        after_draft["revision"], before["revision"],
+        "草稿保存不产生工作区修订"
+    );
+
+    // 外部写导致 base 过期 → 提交 stale，不覆盖。
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "requirement", "content": "外部修改"}),
+    );
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_editor_submit",
+        json!({"project_id": "p1", "base_revision": base, "notify": {"run_id": "run-1"}}),
+    );
+    assert!(err.contains("stale_revision"), "{err}");
+    assert!(host.signals.lock().unwrap().is_empty(), "stale 不投信号");
+    let current = call_ok(&wb, &host, "wb_revision_get", json!({"project_id": "p1"}));
+    let current_base = current["revision"].as_str().expect("current base").to_string();
+    let submitted = call_ok(
+        &wb,
+        &host,
+        "wb_editor_submit",
+        json!({
+            "project_id": "p1",
+            "base_revision": current_base,
+            "notify": {"run_id": "run-1", "signal": "prototype.submitted", "key": "submit-1"}
+        }),
+    );
+    assert_eq!(submitted["submitted"], json!(true));
+    assert_eq!(submitted["validation"]["ok"], json!(true));
+    assert!(submitted["fix_count"].as_u64().unwrap_or(0) >= 3, "{submitted}");
+    let file: Value = serde_json::from_slice(
+        &fs::read(workspace.join("webxui").join("current.json")).expect("current.json"),
+    )
+    .expect("json");
+    let pages = file["pages"].as_array().expect("pages");
+    assert_eq!(pages.len(), 3);
+    let names: Vec<&str> = pages.iter().filter_map(|page| page["name"].as_str()).collect();
+    assert_eq!(names, ["home", "home-2", "page-3"]);
+    assert!(pages[1]["title"].is_string());
+    assert!(pages[1]["snapshot"]["components"].is_array());
+    assert_eq!(file["format"], json!("webxui-file/1"));
+    let submitted_rev = submitted["revision"]["revision"].as_str().expect("rev").to_string();
+    assert_ne!(submitted_rev, current_base);
+    let signals = host.signals.lock().unwrap().clone();
+    assert_eq!(signals.len(), 1);
+    assert_eq!(signals[0]["id"], json!("run-1"));
+    assert_eq!(signals[0]["signal"], json!("prototype.submitted"));
+    assert_eq!(signals[0]["key"], json!("submit-1"));
+    assert_eq!(signals[0]["payload"]["revision"], json!(submitted_rev));
+    assert!(!workspace.join(".workbench").join("editor-draft.json").exists());
+
+    // 再次打开是新草稿；discard 删掉草稿。
+    let reopened = call_ok(&wb, &host, "wb_editor_draft_open", json!({"project_id": "p1"}));
+    assert_eq!(reopened["resumed"], json!(false));
+    let discarded = call_ok(&wb, &host, "wb_editor_draft_discard", json!({"project_id": "p1"}));
+    assert_eq!(discarded["discarded"], json!(true));
+
+    // 无草稿且直接提交 content 时必须带 base_revision，不能绕过 CAS。
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_editor_submit",
+        json!({"project_id": "p1", "content": draft_content}),
+    );
+    assert!(err.contains("base_revision"), "{err}");
+}
+
+#[test]
 fn prototype_submit_signals_flow_without_writing_current_json() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
@@ -4025,6 +4161,33 @@ fn prototype_submit_signals_flow_without_writing_current_json() {
 }
 
 #[test]
+fn editor_refine_check_validates_without_writing() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let before = fs::read(workspace.join("webxui").join("current.json")).expect("current");
+    let err = call_err(
+        &wb,
+        &host,
+        "wb_editor_refine_check",
+        json!({"project_id": "p1", "content": {"format": "other/1", "pages": []}}),
+    );
+    assert!(err.contains("format"), "{err}");
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_editor_refine_check",
+        json!({"project_id": "p1", "content": {"pages": [{"name": "a"}]}}),
+    );
+    assert_eq!(checked["ok"], json!(true));
+    assert!(checked["fix_count"].as_u64().unwrap_or(0) >= 2);
+    assert_eq!(checked["fixed"]["format"], json!("webxui-file/1"));
+    let after = fs::read(workspace.join("webxui").join("current.json")).expect("current");
+    assert_eq!(before, after, "refine_check 不落盘");
+}
+
+#[test]
 fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     let value: Value = serde_json::from_str(include_str!(
         "../../package/workbench-flows/workbench.pipeline.json"
@@ -4037,6 +4200,8 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         "webxui.wb_agent_execution_open@0",
         "agent.chat@0",
         "webxui.wb_decisions_open@0",
+        "webxui.wb_artifact_get@0",
+        "webxui.wb_editor_refine_check@0",
         "webxui.wb_prompt_render@0",
         "webxui.wb_requirement_mode@0",
         "webxui.wb_dev_run@0",

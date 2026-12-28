@@ -644,6 +644,69 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
     Ok(created)
 }
 
+/// 把项目内自定义组件临时包装成 imported component data 目录，供 AOT 编译使用；
+/// 不写插件全局 data。返回临时 data 根（components/<Name>/component.json）。
+pub fn prepare_components_data(root: &Path, temp_root: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    let dir = root.join("webxui").join("components");
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let read = fs::read_dir(&dir).map_err(|error| format!("读取 {} 失败：{error}", dir.display()))?;
+    for entry in read.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("svelte") {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let source = fs::read_to_string(&path)
+            .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
+        entries.push((name, source));
+    }
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    let base = temp_root
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!(
+            "webxui-project-components-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+    let components = base.join("components");
+    fs::create_dir_all(&components)
+        .map_err(|error| format!("创建 {} 失败：{error}", components.display()))?;
+    for (name, source) in entries {
+        let dir = components.join(&name);
+        fs::create_dir_all(&dir)
+            .map_err(|error| format!("创建 {} 失败：{error}", dir.display()))?;
+        let manifest = json!({
+            "format": crate::components::PACKAGE_FORMAT,
+            "name": name,
+            "title": name,
+            "description": "项目内自定义组件",
+            "catalog": { "props": {} },
+            "entry": format!("{name}.svelte")
+        });
+        fs::write(dir.join("component.json"), pretty(&manifest))
+            .map_err(|error| format!("写入 {} 失败：{error}", dir.display()))?;
+        fs::write(dir.join(format!("{name}.svelte")), source)
+            .map_err(|error| format!("写入 {} 失败：{error}", dir.display()))?;
+    }
+    Ok(Some(base))
+}
+
 /// 发布构建前的临时改动（manifest 版本/身份、template.build vendor 改写的 Cargo.toml）；
 /// drop 时恢复，避免发布把只读版本号写进工作区。
 pub struct BuildGuard {
