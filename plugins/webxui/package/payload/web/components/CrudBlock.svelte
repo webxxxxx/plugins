@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { createActionBridge } from "../runtime/action-bridge";
-  import { showActionErrorToast } from "../runtime/toast";
+  import { createActionBridge } from "./internal/platform/action-bridge";
+  import { showActionErrorToast } from "./internal/platform/toast";
   import {
     buildWhere, capabilityAddress, defaultFormValues, errorMessageOf, fieldDisplayText,
     fieldLabel, fieldOperators, fieldType, filterableFields, formPayload, isImageUrl,

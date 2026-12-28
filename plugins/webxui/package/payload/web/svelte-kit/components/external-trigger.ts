@@ -3,13 +3,18 @@
  *
  * triggerTarget 指向当前画布里的另一个组件：组件保持原位，点击它打开浮层。
  * 旧的内联 trigger 槽仍然渲染在原位，但设置 triggerTarget 后不再响应点击。
- * 这里按组件根元素的 data-wx-id 逐级向上匹配，任意子元素被点中都能命中。
+ * 这里按组件根元素的 data-a2ui-id（旧编辑器）或 data-wx-id（Svelte 编辑器）逐级向上匹配。
  */
 function matchesTriggerTarget(node: EventTarget | null, targetId: string): boolean {
   if (!(node instanceof Element)) return false;
   let current: Element | null = node;
   while (current !== null) {
-    if (current.getAttribute("data-wx-id") === targetId) return true;
+    if (
+      current.getAttribute("data-a2ui-id") === targetId ||
+      current.getAttribute("data-wx-id") === targetId
+    ) {
+      return true;
+    }
     current = current.parentElement;
   }
   return false;

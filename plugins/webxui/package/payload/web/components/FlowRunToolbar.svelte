@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { runChildStatusLabel, runStatusLabel } from "../runtime/run-labels";
-  import type { RunUiState } from "../runtime/run-types";
+  import { runChildStatusLabel, runStatusLabel } from "./internal/platform/run-labels";
+  import type { RunUiState } from "./internal/platform/run-types";
 
   let {
     state,

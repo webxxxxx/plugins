@@ -1,8 +1,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { accessibilityAttributes } from "./accessibility";
-  import { createFlowResultController } from "../runtime/flow-result-controller.svelte";
-  import type { RunNodeProgress } from "../runtime/run-types";
+  import { createFlowResultController } from "./internal/platform/flow-result-controller.svelte";
+  import type { RunNodeProgress } from "./internal/platform/run-types";
   import type { JsonValue } from "../shared/json";
   import FlowNodeOutputDialog from "./FlowNodeOutputDialog.svelte";
   import FlowRunForm from "./FlowRunForm.svelte";

@@ -1,1 +1,0 @@
-import{d as e,z as t}from"./crud-migrate-M_7wd_MY.js";function n(n,r){let i;try{i=e()}catch{return}if(i===void 0)return;let a=i.get(n);return t(a)&&r(a)?a:void 0}function r(){return n(`host`,e=>typeof e.resolvePanel==`function`)}function i(){return n(`panelProviders`,e=>typeof e.active==`function`&&typeof e.subscribe==`function`)}export{i as n,r as t};

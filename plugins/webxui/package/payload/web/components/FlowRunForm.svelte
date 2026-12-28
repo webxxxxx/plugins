@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { createFlowRunFormController } from "../runtime/flow-run-form-controller.svelte";
-  import type { RunFormState } from "../runtime/run-types";
+  import { createFlowRunFormController } from "./internal/platform/flow-run-form-controller.svelte";
+  import type { RunFormState } from "./internal/platform/run-types";
   import type { JsonValue } from "../shared/json";
   import SchemaFormField from "./SchemaFormField.svelte";
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { accessibilityAttributes } from "./accessibility";
-  import { loadPluginUiUrl } from "../runtime/plugin-ui";
+  import { loadPluginUiUrl } from "./internal/platform/plugin-ui";
   import { hrefWithQuery } from "./href";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";

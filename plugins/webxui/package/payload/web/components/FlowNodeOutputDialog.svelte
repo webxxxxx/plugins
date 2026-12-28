@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { JsonValue } from "../shared/json";
-  import type { RunNodeProgress } from "../runtime/run-types";
+  import type { RunNodeProgress } from "./internal/platform/run-types";
   import FlowOutputValue from "./FlowOutputValue.svelte";
   import { trapTabKey } from "./focus";
 

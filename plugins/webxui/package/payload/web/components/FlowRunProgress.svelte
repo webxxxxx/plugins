@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { RunNodeProgress, RunUiState } from "../runtime/run-types";
+  import type { RunNodeProgress, RunUiState } from "./internal/platform/run-types";
 
   let {
     state,
