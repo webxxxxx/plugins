@@ -4205,8 +4205,6 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         "webxui.wb_agent_execution_open@0",
         "agent.chat@0",
         "webxui.wb_decisions_open@0",
-        "webxui.wb_artifact_get@0",
-        "webxui.wb_editor_refine_check@0",
         "webxui.wb_prompt_render@0",
         "webxui.wb_requirement_mode@0",
         "webxui.wb_dev_run@0",

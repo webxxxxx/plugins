@@ -15,12 +15,6 @@
     "agent.chat@0": {
       "provider": "agent"
     },
-    "webxui.wb_artifact_get@0": {
-      "provider": "webxui"
-    },
-    "webxui.wb_editor_refine_check@0": {
-      "provider": "webxui"
-    },
     "webxui.wb_agent_execution_watch@0": {
       "provider": "webxui"
     },
