@@ -175,7 +175,8 @@
 
   const selected = $derived.by((): string[] => {
     if (!Array.isArray(selectedKeys)) return [];
-    return selectedKeys.map((key) => String(key));
+    // dataModel 里可能预置空串占位来满足绑定路径校验；空串不是有效行 key。
+    return selectedKeys.map((key) => String(key)).filter((key) => key !== "");
   });
 
   let mountFired = false;

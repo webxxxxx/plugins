@@ -753,6 +753,7 @@ pub fn install_builtin_components(
     if sdk_source.is_dir() {
         copied += copy_changed_tree(&sdk_source, &webxui.join("lib").join("webxui"))?;
     }
+    copied += upgrade_table_component(&webxui, &kit)?;
     // 旧项目若只有默认 app.css，补上样式入口；已有自定义内容不覆盖。
     let app_css = webxui.join("app.css");
     let current = fs::read_to_string(&app_css).unwrap_or_default();
@@ -791,6 +792,24 @@ fn copy_tree(source: &Path, target: &Path, overwrite: bool) -> Result<usize, Str
         }
     }
     Ok(copied)
+}
+
+/// 旧项目里的内置 Table 可能带已知的选择占位 bug；只升级仍保持旧实现片段
+/// 的文件，用户改写过的版本不动。
+fn upgrade_table_component(webxui: &Path, kit: &Path) -> Result<usize, String> {
+    let target = webxui.join("components").join("Table.svelte");
+    let source = kit.join("components").join("Table.svelte");
+    let Ok(current) = fs::read_to_string(&target) else {
+        return Ok(0);
+    };
+    let old_bug = "return selectedKeys.map((key) => String(key));";
+    let fixed_marker = "dataModel 里可能预置空串占位";
+    if !current.contains(old_bug) || current.contains(fixed_marker) || !source.is_file() {
+        return Ok(0);
+    }
+    fs::copy(&source, &target)
+        .map_err(|error| format!("升级 {} 失败：{error}", target.display()))?;
+    Ok(1)
 }
 
 fn copy_changed_tree(source: &Path, target: &Path) -> Result<usize, String> {
@@ -965,6 +984,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(manifest["format"], json!("webxui.component/1"));
+        // 旧版 Table 的选择占位 bug 会被升级；用户改写的组件不覆盖。
+        fs::write(
+            root.join("webxui/components/Table.svelte"),
+            "return selectedKeys.map((key) => String(key));\n",
+        )
+        .unwrap();
+        assert_eq!(install_builtin_components(&root, &paths).unwrap(), 1);
+        let table = fs::read_to_string(root.join("webxui/components/Table.svelte")).unwrap();
+        assert!(table.contains("dataModel 里可能预置空串占位"));
         // 用户已有内容不被覆盖，且再次安装不再新增。
         fs::write(root.join("webxui/components/Button.svelte"), "// user").unwrap();
         let again = install_builtin_components(&root, &paths).unwrap();
