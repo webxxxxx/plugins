@@ -2,7 +2,7 @@ import { decodeLiteralValue } from "../../shared/literal-args";
 import { createHostSdk } from "./host-sdk";
 import { isRecord } from "./json";
 
-/** 编辑器生成的 PageAction 形状；只支持宿主能力调用。 */
+/** 编辑器生成的 PageAction 形状：宿主能力调用 + 本地 UI/数据能力。 */
 export interface PageInvokeStep {
   readonly kind: "invoke";
   readonly address: string;
@@ -10,6 +10,8 @@ export interface PageInvokeStep {
 }
 
 const PROTOTYPE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+const CLOSE_OVERLAY_EVENT = "wx-close-overlay";
+const COMPONENT_EVENT = "wx-component-event";
 
 function pointerParts(pointer: string): string[] | null {
   if (pointer === "") return [];
@@ -39,6 +41,54 @@ function readPointer(root: unknown, parts: readonly string[]): unknown {
   return current;
 }
 
+function writePointer(root: unknown, parts: readonly string[], value: unknown): void {
+  if (parts.length === 0) return;
+  let current: unknown = root;
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    const key = parts[index]!;
+    const nextIsArray = /^\d+$/.test(parts[index + 1]!);
+    if (Array.isArray(current)) {
+      const at = Number(key);
+      if (!Number.isInteger(at) || at < 0 || String(at) !== key) return;
+      let next = current[at];
+      if (!Array.isArray(next) && !isRecord(next)) {
+        next = nextIsArray ? [] : {};
+        current[at] = next;
+      }
+      current = next;
+      continue;
+    }
+    if (!isRecord(current)) return;
+    let next = current[key];
+    if (!Array.isArray(next) && !isRecord(next)) {
+      next = nextIsArray ? [] : {};
+      current[key] = next;
+    }
+    current = next;
+  }
+  const last = parts[parts.length - 1]!;
+  if (Array.isArray(current)) {
+    const at = Number(last);
+    if (Number.isInteger(at) && at >= 0 && String(at) === last) current[at] = value;
+    return;
+  }
+  if (isRecord(current)) current[last] = value;
+}
+
+function escapeSegment(segment: string): string {
+  return segment.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
+/** 与 PageDoc 的能力结果写回约定保持一致。 */
+function resultPointerOf(address: string): string | null {
+  if (address === "" || address.startsWith("webxui.")) return null;
+  if (address.startsWith("flow:")) {
+    const flowId = address.slice("flow:".length).trim();
+    return flowId === "" ? null : `/flow/address/${escapeSegment(flowId)}`;
+  }
+  return `/capability/address/${escapeSegment(address)}`;
+}
+
 function isPathRef(value: unknown): value is { readonly path: string } {
   return isRecord(value) && typeof value["path"] === "string";
 }
@@ -60,11 +110,25 @@ function resolveDataRefs(value: unknown, data: unknown): unknown {
   return value;
 }
 
+function openOverlay(target: unknown): boolean {
+  if (typeof document === "undefined") return false;
+  const targetId = typeof target === "string" && target !== "" ? target : null;
+  for (const element of document.querySelectorAll<HTMLElement>("[data-wx-id]")) {
+    if (targetId !== null && element.getAttribute("data-wx-id") !== targetId) continue;
+    element.dispatchEvent(
+      new CustomEvent(COMPONENT_EVENT, { detail: { event: "open" }, bubbles: true }),
+    );
+    return true;
+  }
+  return false;
+}
+
 /**
- * 页面动作：按顺序调用宿主能力。
+ * 页面动作：按顺序执行本地能力与宿主能力调用。
  *
- * `data` 通常是页面 `<script>` 里的 `$state` 数据；读取发生在点击时，因此绑定的
- * 最新输入会被解析。没有数据引用时可以省略 `data`。
+ * `data` 通常是页面 `<script>` 里的 `$state` 数据；读取与结果写回都发生在
+ * 点击时，因此绑定的最新输入和数据视图会同步更新。没有数据引用、本地数据
+ * 写入或结果字段时可以省略 `data`。
  */
 export function createPageAction(
   steps: readonly PageInvokeStep[],
@@ -78,7 +142,31 @@ export function createPageAction(
       const address = typeof step["address"] === "string" ? step["address"] : "";
       const rawInput = isRecord(step["input"]) ? step["input"] : {};
       const input = decodeLiteralValue(resolveDataRefs(rawInput, data));
-      result = await sdk.invoke(address, isRecord(input) ? input : {});
+      const args = isRecord(input) ? input : {};
+      if (address === "webxui.data.set") {
+        const pointer = args["pointer"];
+        if (typeof pointer === "string") {
+          const parts = pointerParts(pointer);
+          if (parts !== null) writePointer(data, parts, args["value"]);
+        }
+        result = true;
+        continue;
+      }
+      if (address === "webxui.overlay.close") {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent(CLOSE_OVERLAY_EVENT));
+        }
+        result = true;
+        continue;
+      }
+      if (address === "webxui.overlay.open") {
+        result = openOverlay(args["target"]);
+        continue;
+      }
+      result = await sdk.invoke(address, args);
+      const pointer = resultPointerOf(address);
+      const parts = pointer === null ? null : pointerParts(pointer);
+      if (parts !== null) writePointer(data, parts, result === undefined ? null : result);
     }
     return result;
   };

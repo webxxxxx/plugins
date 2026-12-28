@@ -74,3 +74,16 @@ PageDoc，打开编辑器时会加载失败。
   editor-runtime 改 catalog-only 后，活动编辑器入口 bundle 不再含 A2UI runtime 标记；
   payload 已再次同步并重打包/安装。真实宿主再次通过编辑保存 `.svelte`、`svelte_build`
   与预览 200；插件全量测试仍是 176 通过/1 项无关 workbench 重试失败。
+- 追加（2026-12-28 最终清理）：源码仓完整 `vitest run` 173 文件 / 1341 项通过，活动
+  编辑器与插件 payload 中旧 A2UI runtime 标记为 0；旧 `src/a2ui`/`src/runtime`/
+  `src/edit-core`/`src/ui-pack`/旧 preview 已删除。插件 `sdk/page-action.ts` 补齐本地
+  能力地址（`webxui.data.set`、`webxui.overlay.open|close`）与能力结果写回，PageCodec
+  在需要时给 `createPageAction([...], data)` 传 `data`；临时 SDK 冒烟验证数据写入、
+  浮层关闭事件与结果写回通过。payload 再次同步、`plugin-tools build` 成功并以
+  `svc install --strategy replace` 重装；真实 Edge 宿主再次完成打开、编辑标题、磁盘
+  保存、`svelte_build` 成功与预览 200；`cargo test standard_project` 3 项通过；插件全量 `cargo test` 随后复跑为 177 通过、0 失败。
+- 已知限制（本票未关闭）：本地数据/浮层动作与结果写回尚未在真实新模板生成页面上做
+  浏览器端到端点击验证；flow 描述符的 version/bindings 元数据在 PageAction 简化中
+  丢失；PageCodec 仍不支持模板 children、面板槽、页面级样式/脚本与任意 Svelte
+  页面；插件旧 A2UI 页面 API/历史文档仍在。源码仓分支与插件分支尚未合并到各自
+  `main`/推送。
