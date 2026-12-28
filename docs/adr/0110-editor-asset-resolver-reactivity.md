@@ -8,7 +8,7 @@
 
 ## 决策
 
-- `setAssetResolver` 在浏览器环境派发 `wx-asset-resolver` window 事件；安装/切换/清空解析器时通知。
+- `setAssetResolver` 在浏览器环境通过 `queueMicrotask` 异步派发 `wx-asset-resolver` window 事件；安装/切换/清空解析器时通知，避免在 Svelte `$effect` 执行中同步写下游状态导致 effect 深度循环。
 - `Image.svelte` 维护 `$state` 版本号，在 `$effect` 监听该事件；`resolvedSrc` 读取版本号，保证解析器就绪后重算图片 src。
 - `AssetField.svelte` 的预览图同样监听版本并重算；保留无解析器时输出原始逻辑路径（最终标准页仍走相对地址）。
 - 不改 final 页面组件语义，不改变上传/存储路径；仅编辑器与预览资源解析响应性。
