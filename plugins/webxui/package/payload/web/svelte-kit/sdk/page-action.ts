@@ -1,6 +1,13 @@
 import { decodeLiteralValue } from "../../shared/literal-args";
 import { createHostSdk } from "./host-sdk";
 import { isRecord } from "./json";
+import {
+  LOCAL_COMPONENT_CALL,
+  LOCAL_DATA_SET,
+  LOCAL_OVERLAY_CLOSE,
+  LOCAL_OVERLAY_OPEN,
+  LOCAL_PLUGIN_ACTION,
+} from "./local-action-addresses";
 
 /** 编辑器生成的 PageAction 形状：宿主能力调用 + 本地 UI/数据能力。 */
 export interface PageInvokeStep {
@@ -110,15 +117,111 @@ function resolveDataRefs(value: unknown, data: unknown): unknown {
   return value;
 }
 
-function openOverlay(target: unknown): boolean {
-  if (typeof document === "undefined") return false;
-  const targetId = typeof target === "string" && target !== "" ? target : null;
+function findComponentElement(target: string | null): (HTMLElement & {
+  __wxActions?: Record<string, (context?: unknown) => unknown>;
+}) | null {
+  if (typeof document === "undefined") return null;
   for (const element of document.querySelectorAll<HTMLElement>("[data-wx-id]")) {
-    if (targetId !== null && element.getAttribute("data-wx-id") !== targetId) continue;
-    element.dispatchEvent(
-      new CustomEvent(COMPONENT_EVENT, { detail: { event: "open" }, bubbles: true }),
-    );
+    if (target !== null && element.getAttribute("data-wx-id") !== target) continue;
+    return element as HTMLElement & {
+      __wxActions?: Record<string, (context?: unknown) => unknown>;
+    };
+  }
+  return null;
+}
+
+function dispatchComponentEvent(target: unknown, event: string, detail?: unknown): boolean {
+  const targetId = typeof target === "string" && target !== "" ? target : null;
+  if (event === "") return false;
+  const element = findComponentElement(targetId);
+  if (element === null) return false;
+  element.dispatchEvent(
+    new CustomEvent(COMPONENT_EVENT, { detail: { event, detail }, bubbles: true }),
+  );
+  return true;
+}
+
+function openOverlay(target: unknown): boolean {
+  return dispatchComponentEvent(target, "open");
+}
+
+function callComponent(args: Record<string, unknown>): boolean {
+  const target = typeof args["target"] === "string" ? args["target"].trim() : "";
+  const event = typeof args["event"] === "string" ? args["event"].trim() : "";
+  if (target === "" || event === "") return false;
+  const element = findComponentElement(target);
+  if (element === null) return false;
+  const action = element.__wxActions?.[event];
+  if (typeof action === "function") {
+    action(args["detail"]);
     return true;
+  }
+  return dispatchComponentEvent(target, event, args["detail"]);
+}
+
+function runPluginAction(args: Record<string, unknown>): boolean {
+  const target = typeof args["target"] === "string" ? args["target"].trim() : "";
+  if (target === "") return false;
+  const element = findComponentElement(target);
+  if (element === null) return false;
+  const iframe =
+    element.tagName === "IFRAME"
+      ? (element as unknown as HTMLIFrameElement)
+      : element.querySelector<HTMLIFrameElement>("iframe");
+  if (iframe === null) return false;
+  let pluginDocument: Document | null = null;
+  try {
+    pluginDocument = iframe.contentDocument;
+  } catch {
+    pluginDocument = null;
+  }
+  if (pluginDocument === null) return false;
+  const rawAction = typeof args["action"] === "string" ? args["action"].trim() : "";
+  const action = rawAction === "" ? "click" : rawAction;
+  const selector = typeof args["selector"] === "string" ? args["selector"].trim() : "";
+  const fallback =
+    action === "upload"
+      ? 'input[type="file"]'
+      : action === "setValue" || action === "focus"
+        ? 'input,textarea,select,[contenteditable="true"],[tabindex]'
+        : 'button,[role="button"],a,input[type="file"],input[type="button"],input[type="submit"]';
+  let targetElement: Element | null = null;
+  try {
+    targetElement = pluginDocument.querySelector(selector || fallback);
+  } catch {
+    return false;
+  }
+  if (targetElement === null) return false;
+  try {
+    if (action === "click" || action === "upload") {
+      (targetElement as HTMLElement).click();
+      return true;
+    }
+    if (action === "focus") {
+      (targetElement as HTMLElement).focus();
+      return true;
+    }
+    if (action === "setValue") {
+      const value = typeof args["value"] === "string" ? args["value"] : String(args["value"] ?? "");
+      const control = targetElement as HTMLInputElement;
+      if (!("value" in control)) return false;
+      control.value = value;
+      control.dispatchEvent(new Event("input", { bubbles: true }));
+      control.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    }
+    if (action === "submit") {
+      const form = (targetElement as HTMLElement).closest("form") ?? pluginDocument.querySelector("form");
+      if (form !== null) {
+        if (typeof form.requestSubmit === "function") form.requestSubmit();
+        else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        return true;
+      }
+      (targetElement as HTMLElement).click();
+      return true;
+    }
+  } catch {
+    return false;
   }
   return false;
 }
@@ -143,7 +246,7 @@ export function createPageAction(
       const rawInput = isRecord(step["input"]) ? step["input"] : {};
       const input = decodeLiteralValue(resolveDataRefs(rawInput, data));
       const args = isRecord(input) ? input : {};
-      if (address === "webxui.data.set") {
+      if (address === LOCAL_DATA_SET) {
         const pointer = args["pointer"];
         if (typeof pointer === "string") {
           const parts = pointerParts(pointer);
@@ -152,15 +255,23 @@ export function createPageAction(
         result = true;
         continue;
       }
-      if (address === "webxui.overlay.close") {
+      if (address === LOCAL_OVERLAY_CLOSE) {
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent(CLOSE_OVERLAY_EVENT));
         }
         result = true;
         continue;
       }
-      if (address === "webxui.overlay.open") {
+      if (address === LOCAL_OVERLAY_OPEN) {
         result = openOverlay(args["target"]);
+        continue;
+      }
+      if (address === LOCAL_COMPONENT_CALL) {
+        result = callComponent(args);
+        continue;
+      }
+      if (address === LOCAL_PLUGIN_ACTION) {
+        result = runPluginAction(args);
         continue;
       }
       result = await sdk.invoke(address, args);

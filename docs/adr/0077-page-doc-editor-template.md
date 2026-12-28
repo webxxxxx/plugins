@@ -83,14 +83,15 @@ PageDoc，打开编辑器时会加载失败。
   `svc install --strategy replace` 重装；真实 Edge 宿主再次完成打开、编辑标题、磁盘
   保存、`svelte_build` 成功与预览 200；`cargo test standard_project` 3 项通过；插件全量 `cargo test` 随后复跑为 177 通过、0 失败。
 - 追加（2026-12-28 晚，PageCodec/最终页补全）：源码仓新增 `src/page-sdk/` 作为
-  最终页 SDK 源码（`host-sdk.ts`、`page-action.ts`、3 项单测），插件
+  最终页 SDK 源码（`host-sdk.ts`、`page-action.ts`、本地地址常量、4 项单测），插件
   `scripts/sync-svelte-kit.mjs` 改为从 `src/page-sdk/` 同步 SDK，并把 70 个内置
   组件重新同步进 payload（含 `Tabs.svelte` 正常模式支持 `panel` snippet）。源码
   PageCodec 已支持只读动态 props、`visible` 布尔/路径、children 数据模板与
   Tabs/Accordion/Carousel 面板 snippet。payload 再次同步、重打包、`svc install
   --strategy replace` 重装；真实 Edge 宿主再次完成打开、编辑标题、磁盘保存、
   `svelte_build` 与预览 200。
-- 验证结果：源码完整 `vitest run` 172 文件 / 1344 项通过；插件标准项目
+- 追加（2026-12-28 晚，内置动作回归）：编辑器补回 `setData`/`callComponent`/`openOverlay`/`closeOverlay`/`plugin.action` 五个内置动作入口；PageRenderer 与 `src/page-sdk` 支持 `webxui.component.call` / `webxui.plugin.action`，本地地址常量由 `sync-svelte-kit.mjs` 同步为 `sdk/local-action-addresses.ts`。真实宿主新浏览器会话确认导出菜单为「导出页面 .svelte」、内置动作列表可见；旧页面截图中的「面板插槽尚未支持写入 Svelte」是浏览器仍运行旧已加载 bundle 所致，当前 payload 重新同步后已无此文案，且带 Tabs/Accordion/VirtualList 的页面可保存并构建。
+- 验证结果：源码完整 `vitest run` 172 文件 / 1347 项通过；插件标准项目
   `cargo test standard_project` 3 项通过；插件全量 `cargo test` 最近几次为 175 通过/2 失败或 176 通过/1 失败，失败均集中在
   无关 workbench 计时用例（`dev_run_wakes_on_ticket_completion_before_fallback_interval`、
   `dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat`），单独复跑均通过。

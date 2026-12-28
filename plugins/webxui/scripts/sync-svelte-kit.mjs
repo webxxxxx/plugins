@@ -133,8 +133,9 @@ const sdkDir = join(target, "sdk");
 mkdirSync(sdkDir, { recursive: true });
 const sdkSource = join(sourceRoot, "page-sdk", "host-sdk.ts");
 const pageActionSource = join(sourceRoot, "page-sdk", "page-action.ts");
-if (!existsSync(sdkSource) || !existsSync(pageActionSource)) {
-  console.error(`[sync-svelte-kit] missing ${sdkSource} or ${pageActionSource}`);
+const localActionSource = join(sourceRoot, "page-doc", "local-action-addresses.ts");
+if (!existsSync(sdkSource) || !existsSync(pageActionSource) || !existsSync(localActionSource)) {
+  console.error(`[sync-svelte-kit] missing ${sdkSource}, ${pageActionSource} or ${localActionSource}`);
   process.exit(1);
 }
 writeFileSync(
@@ -147,8 +148,10 @@ writeFileSync(
   join(sdkDir, "page-action.ts"),
   readFileSync(pageActionSource, "utf8")
     .replaceAll('from "../shared/json"', 'from "./json"')
-    .replaceAll('from "../shared/literal-args"', 'from "../../shared/literal-args"'),
+    .replaceAll('from "../shared/literal-args"', 'from "../../shared/literal-args"')
+    .replaceAll('from "../page-doc/local-action-addresses"', 'from "./local-action-addresses"'),
 );
+cpSync(localActionSource, join(sdkDir, "local-action-addresses.ts"));
 cpSync(join(sourceRoot, "shared", "http.ts"), join(sdkDir, "http.ts"));
 cpSync(join(sourceRoot, "shared", "json.ts"), join(sdkDir, "json.ts"));
 writeFileSync(
