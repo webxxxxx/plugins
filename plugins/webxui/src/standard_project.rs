@@ -764,7 +764,7 @@ pub fn install_builtin_components(
     Ok(copied)
 }
 
-fn copy_changed_tree(source: &Path, target: &Path) -> Result<usize, String> {
+fn copy_tree(source: &Path, target: &Path, overwrite: bool) -> Result<usize, String> {
     fs::create_dir_all(target).map_err(|error| format!("创建 {} 失败：{error}", target.display()))?;
     let mut copied = 0usize;
     let entries = fs::read_dir(source)
@@ -774,41 +774,31 @@ fn copy_changed_tree(source: &Path, target: &Path) -> Result<usize, String> {
         let name = entry.file_name();
         let destination = target.join(&name);
         if path.is_dir() {
-            copied += copy_changed_tree(&path, &destination)?;
+            copied += copy_tree(&path, &destination, overwrite)?;
         } else if path.is_file() {
             let bytes = fs::read(&path)
                 .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
-            if fs::read(&destination).ok().as_deref() == Some(bytes.as_slice()) {
-                continue;
-            }
-            fs::write(&destination, &bytes)
-                .map_err(|error| format!("写入 {} 失败：{error}", destination.display()))?;
-            copied += 1;
-        }
-    }
-    Ok(copied)
-}
-
-fn copy_missing_tree(source: &Path, target: &Path) -> Result<usize, String> {
-    fs::create_dir_all(target).map_err(|error| format!("创建 {} 失败：{error}", target.display()))?;
-    let mut copied = 0usize;
-    let entries = fs::read_dir(source)
-        .map_err(|error| format!("读取 {} 失败：{error}", source.display()))?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let destination = target.join(&name);
-        if path.is_dir() {
-            copied += copy_missing_tree(&path, &destination)?;
-        } else if path.is_file() {
-            let bytes = fs::read(&path)
-                .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
-            if write_if_missing(&destination, &bytes)? {
+            if overwrite {
+                if fs::read(&destination).ok().as_deref() == Some(bytes.as_slice()) {
+                    continue;
+                }
+                fs::write(&destination, &bytes)
+                    .map_err(|error| format!("写入 {} 失败：{error}", destination.display()))?;
+                copied += 1;
+            } else if write_if_missing(&destination, &bytes)? {
                 copied += 1;
             }
         }
     }
     Ok(copied)
+}
+
+fn copy_changed_tree(source: &Path, target: &Path) -> Result<usize, String> {
+    copy_tree(source, target, true)
+}
+
+fn copy_missing_tree(source: &Path, target: &Path) -> Result<usize, String> {
+    copy_tree(source, target, false)
 }
 
 /// 准备标准工程构建：补齐脚手架，把发布计划里的版本/身份写进 package manifest。

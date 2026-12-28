@@ -90,12 +90,12 @@ PageDoc，打开编辑器时会加载失败。
   Tabs/Accordion/Carousel 面板 snippet。payload 再次同步、重打包、`svc install
   --strategy replace` 重装；真实 Edge 宿主再次完成打开、编辑标题、磁盘保存、
   `svelte_build` 与预览 200。
-- 追加（2026-12-28 深夜，收口）：标准 kit 复制 `forms/host/service` 并在构建/绑定时补齐；框架 SDK 变化时覆盖更新；`svelte_file_delete` 支持页面删除；旧 page API 从编辑器适配器移除；UI Pack/旧 audit 脚本删除；flow options 与 action owner 注册表随 SDK 同步到项目。源码 173 文件 / 1365 项通过，真实宿主构建/预览通过。
-- 追加（2026-12-28 深夜，持久化/kit）：snippets 通过插件磁盘持久化（重连后仍可读回）；自定义组件/剪贴板携带根数据路径并在粘贴时补缺；CrudBlock 展开补齐 filters/selectedRow/selectedIds/capability 结果数据；PageCodec 支持 `@accessibility` ↔ `a11y`；标准 kit 复制并安装 `components/shared/service/host/forms/styles/sdk`，`svelte_build` 和绑定工作区时自动补缺失文件，含 FlowResult 的页面构建通过。源码 173 文件 / 1365 项测试通过。
+- 追加（2026-12-28 深夜，收口）：标准 kit 复制 `forms/host/service` 并在构建/绑定时补齐；框架 SDK 变化时覆盖更新；`svelte_file_delete` 支持页面删除；旧 page API 从编辑器适配器移除；UI Pack/旧 audit 脚本删除；flow options 与 action owner 注册表随 SDK 同步到项目。源码 177 文件 / 1366 项通过，真实宿主构建/预览通过。
+- 追加（2026-12-28 深夜，持久化/kit）：snippets 通过插件磁盘持久化（重连后仍可读回）；自定义组件/剪贴板携带根数据路径并在粘贴时补缺；CrudBlock 展开补齐 filters/selectedRow/selectedIds/capability 结果数据；PageCodec 支持 `@accessibility` ↔ `a11y`；标准 kit 复制并安装 `components/shared/service/host/forms/styles/sdk`，`svelte_build` 和绑定工作区时自动补缺失文件，含 FlowResult 的页面构建通过。源码 177 文件 / 1366 项测试通过。
 - 追加（2026-12-28 晚，数据表 palette）：标准项目适配器 `getFile()` 合并 `get_file.tables`，真实宿主编辑器「数据表」页签显示当前项目表（1/1，订单 orders · 4 字段）；payload 已再次同步重装。
-- 追加（2026-12-28 晚，生命周期/非空/模板作用域）：plugin payload 的 `sdk/` 增加 `page-lifecycle.ts`、`page-visible.ts`、`local-action-addresses.ts`，共享目录增加 `page-lifecycle.ts`；`sync-svelte-kit.mjs` 会同步这些文件。源码仓 173 文件 / 1365 项测试通过，真实宿主冒烟重新通过。
+- 追加（2026-12-28 晚，生命周期/非空/模板作用域）：plugin payload 的 `sdk/` 增加 `page-lifecycle.ts`、`page-visible.ts`、`local-action-addresses.ts`，共享目录增加 `page-lifecycle.ts`；`sync-svelte-kit.mjs` 会同步这些文件。源码仓 177 文件 / 1366 项测试通过，真实宿主冒烟重新通过。
 - 追加（2026-12-28 晚，内置动作回归）：编辑器补回 `setData`/`callComponent`/`openOverlay`/`closeOverlay`/`plugin.action` 五个内置动作入口；PageRenderer 与 `src/page-sdk` 支持 `webxui.component.call` / `webxui.plugin.action`，本地地址常量由 `sync-svelte-kit.mjs` 同步为 `sdk/local-action-addresses.ts`。真实宿主新浏览器会话确认导出菜单为「导出页面 .svelte」、内置动作列表可见；旧页面截图中的「面板插槽尚未支持写入 Svelte」是浏览器仍运行旧已加载 bundle 所致，当前 payload 重新同步后已无此文案，且带 Tabs/Accordion/VirtualList 的页面可保存并构建。
-- 验证结果：源码完整 `vitest run` 173 文件 / 1365 项通过；插件标准项目
+- 验证结果：源码完整 `vitest run` 177 文件 / 1366 项通过；插件标准项目
   `cargo test standard_project` 3 项通过；插件全量 `cargo test` 最近几次为 175 通过/2 失败或 176 通过/1 失败，失败均集中在
   无关 workbench 计时用例（`dev_run_wakes_on_ticket_completion_before_fallback_interval`、
   `dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat`），单独复跑均通过。

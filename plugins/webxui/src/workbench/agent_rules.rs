@@ -62,8 +62,6 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "file_download",
     "get_file",
     "get_asset",
-    "list_pages",
-    "get_page",
     "get_app_meta",
     "status",
     "state",

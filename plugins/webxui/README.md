@@ -262,7 +262,7 @@ http://127.0.0.1:7788/p/<name>
 | `component_module` | 编译导入组件的客户端实现/适配器/CSS |
 | `ui_packs` | 只读发现已安装且启用的 SPK UI Pack（读取宿主插件根，同一 pack id 保留最高版本；含 `agent` 与 `agent-test` 并存时的去重；组件数为 0 的占位 pack 不进列表） |
 | `ui_pack_compile` | 在插件内 QuickJS 编译 UI Pack 的 Svelte/TS 源码为浏览器 ESM（Svelte 编译器 + sucrase，不依赖 Node）；按内容与 runtimeBase 做编译缓存 |
-| `save_page` / `list_pages` / `get_page` / `delete_page` | 单页读写（兼容旧数据） |
+| `svelte_files_list` / `svelte_file_read` / `svelte_file_write` / `svelte_file_delete` / `svelte_build` | 标准 Svelte 页面/组件源码读写、乐观锁与构建（旧 A2UI page API 已移除） |
 | `list_files` / `get_file` / `save_file` / `delete_file` | 项目文件读写；`save_file` 支持 `checkpoint` 与 `expectedRevision` 乐观锁 |
 | `create_file` / `duplicate_file` / `import_file` | 新建空项目（0 页、r1 起步）、复制内容、导入 `.wxui`（校验 pages 后落盘） |
 | `save_version` / `list_versions` / `restore_version` / `delete_version` | 命名版本、历史列表、恢复（恢复前自动存 `before-restore` 版本）、删除历史记录 |
