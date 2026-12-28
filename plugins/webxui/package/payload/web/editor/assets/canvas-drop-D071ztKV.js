@@ -1,1 +1,0 @@
-var e=new Set;function t(t){return e.add(t),()=>{e.delete(t)&&t.over(!1)}}function n(t,n){let r=null;for(let i of e)i.contains(t,n)&&(r=i);return r}function r(e,t,n){return e.width>0&&e.height>0&&t>=e.left&&t<=e.left+e.width&&n>=e.top&&n<=e.top+e.height}export{r as n,t as r,n as t};

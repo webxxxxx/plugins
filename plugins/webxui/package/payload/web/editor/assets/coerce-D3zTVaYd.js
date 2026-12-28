@@ -1,1 +1,0 @@
-function e(e){return typeof e==`string`?e:e==null?``:String(e)}export{e as t};

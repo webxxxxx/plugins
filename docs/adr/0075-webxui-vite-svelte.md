@@ -110,3 +110,23 @@
 - 组件/UI Pack：`component.json` schema/校验测试；旧 pack 拒绝；新 Svelte pack 编译/导入。
 - 工作台：复杂项目原型/G2 提交源码 hash + 截图；改动后 draft 检测；simple 无 workbench 流程；需求→G1→G2 流程保留。
 - 删除旧 A2UI/AOT 后全量 Rust/前端测试 + 真实浏览器冒烟通过；已回写实施结果与未解决次要项。
+
+## 实施记录与验证（2026-12-28）
+
+### 已落地
+
+- 源码仓：删除 A2UI/AOT/QuickJS/旧编辑器/旧 UI Pack/旧 runtime 与旧测试；保留 Svelte 编辑器内核、60 个通用内置组件 + `component.json` + helper、设计 token 工具；`pnpm typecheck`、`pnpm test`（13 files / 75 tests）、`pnpm run build:editor` 通过。
+- 插件仓：删除旧 A2UI 组件引擎/页面工具/旧编辑器/AOT/QuickJS UI Pack 编译器/旧组件与项目页资产；只保留标准 Svelte 能力（`svelte_files_list/read/write/build`、`svelte_components_list/component_manifest_write`、`ui_packs`/`ui_pack_install`、`preview_url`、`refine`、`publish_workspace`）与工作台/需求/决策/票据/G2/发布能力；工作台独立成为插件 UI 入口（`workbench.html`）。
+- 标准工程：simple/complex 创建都用标准 Vite + Svelte 5 + Tailwind 工程 + 内置组件库 + 宿主 SDK（`webxui/lib/webxui/host-sdk.ts`）；`build.sh` 顺序 Vite → cargo；无 `current.json`。
+- 编辑器：Svelte 原生编辑器（文件树/图层拖拽/属性/锚点 Rename/布局/源码/AI/预览/组件清单诊断），真实宿主打开 simple/complex 项目并保存预览通过。
+- 组件/UI Pack：component.json schema v1 校验与构建拦截；新 UI Pack `webxui.ui-pack/1` 索引与安装，旧 A2UI pack rejected 并提示重建；60 个通用内置组件默认出现在项目组件目录。
+- 原型/G2：原型直接写 `webxui/pages/*.svelte`（提示词与流程移除 prototype 工件/旧页工具）；G2 确认构建 + 预览截图 + git 快照 + `prototype-confirmation.json`（schema/pageSourceHash/commit/screenshots/confirmedAt），共享组件/配置变化后 draft 检测通过；工作台原型 tab 只剩 Svelte 页面列表、打开新编辑器、确认 G2 源基线。
+- 发布：`publish_workspace` 改为标准工程发布（package/manifest 元数据 → template.build → store.publish → releases/<version>.json），工作台发布任务经后台任务执行。
+- 文档：ADR/GLOSSARY/runbook/prompts/skills 更新；删除旧 A2UI 页面工具说明。
+
+### 验证
+
+- 插件 `cargo test`：126 passed（当前清理后工作台 + 新能力测试；旧 A2UI/AOT/QuickJS 测试随代码删除）。
+- 源码 `pnpm test`：75 passed；`pnpm run typecheck`；`pnpm run build:editor`。
+- 真实宿主冒烟：清理后插件 UI 入口/工作台项目列表/新编辑器 simple 构建预览（10/10）、UI Pack 新旧格式与安装（10/10，另修正 preview favicon 404）、工作台原型 G2 确认/截图/草稿（11/11）、simple 标准工程（10/10）、组件清单诊断（8/8）、内置组件库交付（10/10）。
+- 未解决/风险：`publish_workspace` 新路径已编译但尚未在本轮做真实 store 发布端到端冒烟；内置组件中少量旧 A2UI 注释/`data-a2ui-id` 兼容引用待清理；`D:\test` 旧文件按用户决定未改动。
