@@ -35,18 +35,4 @@ for (const asset of ["demo-image.svg", "embed-demo.html", "icons-sprite.svg", "i
   rmSync(join(plugin, "package", "payload", "web", asset), { force: true });
 }
 
-const sourceKitSource = join(webxui, ".scratch", "source-kit.json");
-if (existsSync(sourceKitSource)) {
-  cpSync(sourceKitSource, join(plugin, "package", "payload", "web", "source-kit.json"));
-}
-
-const componentsSource = join(webxui, "src", "components");
-const componentsTarget = join(plugin, "package", "payload", "web", "components");
-rmSync(componentsTarget, { recursive: true, force: true });
-cpSync(componentsSource, componentsTarget, {
-  recursive: true,
-  filter: (path) => statSync(path).isDirectory() || path.endsWith(".svelte"),
-});
-
 console.log(`[sync-editor] editor -> ${editorTarget}`);
-console.log(`[sync-editor] components -> ${componentsTarget}`);

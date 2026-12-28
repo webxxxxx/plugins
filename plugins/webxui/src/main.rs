@@ -30,8 +30,6 @@ mod project_bundle;
 mod publish;
 mod svelte_components;
 mod svelte_pages;
-mod svelte_ui_packs;
-mod ui_packs;
 mod refine_config;
 mod workbench_config;
 mod refine_sessions;
