@@ -137,8 +137,8 @@ export function pluginUI(options = {}) {
 
   /**
    * 页面 URL 里的宿主 UI token 过期或随宿主重启失效后，重新申请 token 并把
-   * 当前页面切到新 token 的地址（保留查询串与 hash）。失败时返回 false，
-   * 调用方继续走原来的 HTTP 401 错误路径。
+   * 当前页面切到新 token 的地址（保留查询串与 hash）。插件重装后旧 token 路径
+   * 可能返回 404 而非 401，调用方对 404 也走这里。失败时返回 false。
    */
   async function renewTokenOnUnauthorized() {
     if (renewing) return false;
@@ -197,7 +197,10 @@ export function pluginUI(options = {}) {
         }),
         signal: controller.signal,
       });
-      if (response.status === 401 && (await renewTokenOnUnauthorized())) {
+      if (
+        (response.status === 401 || response.status === 404) &&
+        (await renewTokenOnUnauthorized())
+      ) {
         return new Promise(() => {});
       }
       if (!response.ok) {
@@ -257,7 +260,10 @@ export function pluginUI(options = {}) {
         }),
         signal: controller.signal,
       });
-      if (response.status === 401 && (await renewTokenOnUnauthorized())) {
+      if (
+        (response.status === 401 || response.status === 404) &&
+        (await renewTokenOnUnauthorized())
+      ) {
         return new Promise(() => {});
       }
       if (!response.ok) {
