@@ -39,8 +39,9 @@ input 中可以出现 `{ path }` 数据引用，编辑器写常量时还会用 `
    对象不会被误当引用。`data` 可省略，此时按 `{}` 处理。
 3. 额外在 `sdk/index.ts` 重导出 `page-action`，方便新项目使用；生成代码仍使用
    `../lib/webxui/page-action` 直接路径，兼容不会被覆盖的旧项目 index。
-4. 不改 `host-sdk.ts` 的既有行为；动作不写回 dataModel，写回语义后续按源码仓
-   PageAction 合同单独定义。
+4. 不改 `host-sdk.ts` 的既有行为；2026-12-28 后续已补本地能力地址
+   （`webxui.data.set` / `webxui.overlay.open` / `webxui.overlay.close`）与能力结果
+   写回 dataModel，与源码仓 PageRenderer 合同一致，详见 ADR-0077 与源码仓 ADR-0016。
 
 ## 验证
 

@@ -95,7 +95,7 @@ export interface ActionBridge {
 }
 
 export interface HostFunctionHandlerOptions extends ActionBridgeOptions {
-  /** 是否派发 window 上的 `a2ui-action-result` / `a2ui-action-error`；默认 true。 */
+  /** 是否派发 window 上的 `webxui-action-result` / `webxui-action-error`；默认 true。 */
   readonly dispatchEvents?: boolean;
 }
 
@@ -346,13 +346,13 @@ export function createHostFunctionHandler(
     onResult:
       options.onResult ??
       (dispatchEvents
-        ? (name, result) => dispatchWindowEvent("a2ui-action-result", { name, result })
+        ? (name, result) => dispatchWindowEvent("webxui-action-result", { name, result })
         : undefined),
     onError:
       options.onError ??
       (dispatchEvents
         ? (name, error) =>
-            dispatchWindowEvent("a2ui-action-error", {
+            dispatchWindowEvent("webxui-action-error", {
               name,
               error: actionErrorDetail(error),
             })

@@ -90,10 +90,10 @@ PageDoc，打开编辑器时会加载失败。
   Tabs/Accordion/Carousel 面板 snippet。payload 再次同步、重打包、`svc install
   --strategy replace` 重装；真实 Edge 宿主再次完成打开、编辑标题、磁盘保存、
   `svelte_build` 与预览 200。
-- 验证结果：源码完整 `vitest run` 172 文件 / 1346 项通过；插件标准项目
-  `cargo test standard_project` 3 项通过；插件全量 `cargo test` 本次为 175 通过、
-  2 项无关 workbench 计时用例失败（`dev_run_wakes_on_ticket_completion_before_fallback_interval`、
-  `dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat`），二者单独复跑均通过。
+- 验证结果：源码完整 `vitest run` 172 文件 / 1344 项通过；插件标准项目
+  `cargo test standard_project` 3 项通过；插件全量 `cargo test` 最近几次为 175 通过/2 失败或 176 通过/1 失败，失败均集中在
+  无关 workbench 计时用例（`dev_run_wakes_on_ticket_completion_before_fallback_interval`、
+  `dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat`），单独复跑均通过。
 - 已知限制（本票未关闭）：本地数据/浮层动作与结果写回尚未在真实新模板生成页面上做
   浏览器端到端点击验证；页面 lifecycle 动作在预览与最终页均未执行、PageCodec 也不
   支持保存；`visible` 的 `nonEmpty` 条件与模板动作 `$item` 输入引用尚未支持；
