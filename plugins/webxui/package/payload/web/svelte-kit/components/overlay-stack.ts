@@ -1,12 +1,12 @@
 /**
  * 打开中的浮层栈。
  *
- * A2UI 的 action 只到宿主，不写组件状态：footer 里的「取消」按钮没法直接改
+ * 浮层堆栈用于管理打开顺序与关闭：footer 里的「取消」按钮需要直接改
  * Modal 的 open。这里给运行时一个受控的内置动作 `closeOverlay`：宿主执行时
  * 关掉最近打开的那个浮层（Modal/Drawer/Popover），不需要数据绑定，也不需要
  * 业务侧写 onAction。
  *
- * 栈挂在 globalThis 上：AOT 导出的多个岛模块各带一份 bundle，但共享同一个
+ * 栈挂在 globalThis 上：多个独立 bundle 共享同一个
  * 浏览器全局，关闭动作才能关到另一个模块里的浮层。
  */
 const KEY = Symbol.for("webxui.overlay-stack");
@@ -52,7 +52,7 @@ export function closeTopOverlay(): boolean {
 /**
  * 宿主调用内置动作 closeOverlay 时走这里。
  *
- * 用 window 事件而不是直接调 closeTopOverlay：AOT 导出的岛模块和浮层组件可能
+ * 用 window 事件而不是直接调 closeTopOverlay：独立 bundle 和浮层组件可能
  * 打包在不同 chunk 里，事件是唯一稳定共享的通道。没有浮层时静默返回。
  */
 export function requestCloseOverlay(): boolean {

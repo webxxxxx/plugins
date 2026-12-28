@@ -1,4 +1,4 @@
-/** JSON 值类型；A2UI 消息、catalog 契约与 AOT 编译器共用。 */
+/** JSON 值类型。 */
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonObject = { [key: string]: JsonValue };
 export type JsonValue = JsonPrimitive | JsonValue[] | JsonObject;

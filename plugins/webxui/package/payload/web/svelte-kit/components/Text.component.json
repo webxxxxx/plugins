@@ -2,7 +2,7 @@
   "format": "webxui.component/1",
   "name": "Text",
   "title": "Text",
-  "description": "文本；text 支持 A2UI DynamicString，variant 控制 caption/body",
+  "description": "文本；text 支持字符串或动态值，variant 控制 caption/body",
   "entry": "Text.svelte",
   "props": {
     "text": {

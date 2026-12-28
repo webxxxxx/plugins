@@ -26,7 +26,7 @@
     panelId: string;
     /** 运行时按标签下标渲染自定义页签内容（适配器传入）。 */
     header?: Snippet<[number]>;
-    /** AOT 编译出的页签内容 snippet 列表（每个标签一个）。 */
+    /** 每个标签的页签内容 snippet 列表。 */
     headers?: readonly Snippet[];
     onSelect: (index: number) => void;
     onKeydown: (event: KeyboardEvent, index: number) => void;

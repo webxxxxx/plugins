@@ -34,14 +34,14 @@
     disabled?: boolean;
     size?: "sm" | "md";
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
-    /** 受控样式子集；见 `src/a2ui/style.ts`。 */
+    /** 受控样式子集；见 `src/components/component-style.ts`。 */
     style?: unknown;
     /** `@accessibility` 信封键：映射成 ARIA 属性。 */
     a11y?: unknown;
   } & BoxProps & FlexItemProps = $props();
 
   /**
-   * 视觉状态与受控 prop 分开：字面量 `checked` 在 A2UI 里是只读值（没有可写
+   * 视觉状态与受控 prop 分开：未绑定受控值时
    * binding），如果直接拿 prop 画原生 checkbox，浏览器会自己翻转 DOM，导致
    * 视觉 ON / `aria-checked` OFF。visual 让控件在本地保持自洽；能写 binding
    * 时下面的 effect 会把它同步回受控值。
@@ -70,7 +70,7 @@
   function toggle(next: boolean): void {
     if (disabled || next === visual) return;
     visual = next;
-    // 有 binding 时写回 dataModel；字面量由 svelte-a2ui 拒绝写入，visual
+    // 有受控值时写回；否则内部 state 兜底，visual
     // 仍保持本地切换，change 事件照常交给宿主。
     checked = next;
     actions?.change?.({ checked: next });

@@ -1,5 +1,5 @@
 /**
- * `tabs` 配置的归一化、当前选中下标与键盘导航：AOT/组件、运行时适配器共用
+ * `tabs` 配置的归一化、当前选中下标与键盘导航：组件与编辑器共用
  * 同一套 key/禁用/关闭规则，避免两处各写一遍后行为漂移。
  */
 import { nextEnabledIndex } from "./roving";
@@ -33,7 +33,7 @@ export function normalizeTabs(input: unknown, globalClosable = false): TabItem[]
     }
     if (typeof entry !== "object" || entry === null) return [];
     const record = entry as Record<string, unknown>;
-    // `title` 是 svelte-a2ui tabs slot 的线上字段，`label` 是 WebxUI 文档字段。
+    // `title` 是兼容字段，`label` 是 WebXUI 文档字段。
     const label = record.label ?? record.title;
     const rawKey = record.key ?? record.value;
     return [

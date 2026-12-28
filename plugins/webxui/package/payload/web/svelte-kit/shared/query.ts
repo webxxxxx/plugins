@@ -1,7 +1,7 @@
 /**
  * URL 查询串的纯 JS 解析与编码。
  *
- * AOT 的 SSR 跑在 QuickJS 里，没有浏览器全局 `URLSearchParams`；组件和
+ * 只依赖纯 JS 查询串解析，组件和
  * runtime 的查询参数处理都必须走这份实现，不能直接依赖 Web API。
  */
 

@@ -38,7 +38,7 @@
     items?: unknown;
     value?: number;
     loop?: boolean;
-    /** AOT vanilla：SSR 全部面板，客户端用 hidden 切换。 */
+    /** 一次性渲染全部面板，用 hidden 切换。 */
     allPanels?: boolean;
     panels?: readonly Snippet[];
     panel?: Snippet<[number]>;
@@ -160,7 +160,7 @@
     padding: var(--wx-space-4);
   }
 
-  /* 编辑器设计态专用：拖组件到这里追加一页；预览/AOT 不渲染。 */
+  /* 编辑器设计态专用：拖组件到这里追加一页；预览不渲染。 */
   .wx-carousel-add {
     display: flex;
     align-items: center;

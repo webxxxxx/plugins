@@ -109,7 +109,6 @@ pub fn prepare(workbench: &Workbench, arguments: &Value) -> Result<Value, String
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
     let app = crate::publish::workspace_app(&project.workspace).unwrap_or_else(|_| json!({}));
     let requested_platform = object
         .get("platform")
@@ -417,7 +416,6 @@ fn pending_for_args(workbench: &Workbench, arguments: &Value) -> Result<(Project
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
     let pending_id = object
         .get("pending_id")
         .and_then(Value::as_str)
@@ -526,7 +524,6 @@ pub fn release_attachment_file(
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
     let release_id = require_string(object, "release_id")?;
     let raw_path = require_string(object, "path")?;
     let rows = release_rows(&project)?;
@@ -659,7 +656,6 @@ pub fn list(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
     let published = release_rows(&project)?;
     let pending = ensure_pending_record(workbench, &project)?;
     let latest = published.last().cloned().unwrap_or(Value::Null);
@@ -689,7 +685,6 @@ pub fn rollback_plan(paths: &Paths, arguments: &Value) -> Result<Value, String> 
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
     let rows = release_rows(&project)?;
     let Some(latest) = rows.last() else {
         return Err("还没有发布记录，无法生成回滚计划".to_string());

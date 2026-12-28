@@ -8,7 +8,7 @@
     wrap?: boolean;
     /** 移动端行为：hide 隐藏 / wrap 换行 / stack 纵向堆叠 / card 首项独占一行。 */
     responsive?: "none" | "wrap" | "stack" | "card" | "hide";
-    /** 受控样式子集；见 `src/a2ui/style.ts`。 */
+    /** 受控样式子集；见 `src/components/component-style.ts`。 */
     style?: unknown;
     /** `@accessibility` 信封键：映射成 ARIA 属性。 */
     a11y?: unknown;

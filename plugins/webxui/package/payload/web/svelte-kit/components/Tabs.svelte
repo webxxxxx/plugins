@@ -40,9 +40,9 @@
   }: {
     /** 标签：`{ label, key?, value?, child?, icon?, header?, disabled?, closable? }[]` 或字符串数组。 */
     tabs?: unknown;
-    /** AOT 编译出的面板 snippet（每个 tab 一个）；运行时走 children。 */
+    /** 每个 tab 的面板 snippet。 */
     panels?: readonly Snippet[];
-    /** AOT 编译出的页签内容 snippet（每个 tab 一个）。 */
+    /** 每个 tab 的页签内容 snippet。 */
     headers?: readonly Snippet[];
     /** 运行时按标签下标渲染自定义页签内容（适配器传入）。 */
     header?: Snippet<[number]>;
@@ -62,7 +62,7 @@
     orientation?: "horizontal" | "vertical";
     /** 全局可关闭：每个标签都显示关闭按钮；单项也能用 `closable` 覆盖。 */
     closable?: boolean;
-    /** AOT vanilla：一次性渲染所有面板，用 hidden 切换；runtime 保持单面板。 */
+    /** 一次性渲染所有面板，用 hidden 切换；也可保持单面板。 */
     allPanels?: boolean;
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
     style?: unknown;
@@ -75,7 +75,7 @@
 
   const active = $derived(activeTabIndex(items, activeKey, selected));
 
-  // activeKey 由宿主改变时，把下标同步给 runtime 的 Slot / AOT 的 selected。
+  // activeKey 由宿主改变时，把下标同步给选中的页签。
   $effect(() => {
     if (selected !== active) selected = active;
   });
@@ -228,7 +228,7 @@
     outline-offset: 2px;
   }
 
-  /* 编辑器设计态专用：拖到这里追加一个标签页；预览/AOT 不渲染。 */
+  /* 编辑器设计态专用：拖到这里追加一个标签页；预览不渲染。 */
   .wx-tabs-add {
     display: flex;
     align-items: center;

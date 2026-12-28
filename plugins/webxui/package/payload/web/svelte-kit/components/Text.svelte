@@ -42,7 +42,7 @@
     verticalAlign?: "start" | "center" | "end";
     /** 最多显示行数；超出用 line-clamp 截断。 */
     maxLines?: number;
-    /** 受控样式子集；见 `src/a2ui/style.ts`。 */
+    /** 受控样式子集；见 `src/components/component-style.ts`。 */
     style?: unknown;
     /** `@accessibility` 信封键：映射成 ARIA 属性。 */
     a11y?: unknown;

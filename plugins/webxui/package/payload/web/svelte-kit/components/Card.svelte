@@ -34,7 +34,7 @@
     /** 形态：plain（无边框无阴影）/ outlined（边框）/ elevated（边框 + 阴影）。 */
     variant?: "plain" | "outlined" | "elevated";
     actions?: Record<string, () => void>;
-    /** 受控样式子集；见 `src/a2ui/style.ts`。 */
+    /** 受控样式子集；见 `src/components/component-style.ts`。 */
     style?: unknown;
     /** `@accessibility` 信封键：映射成 ARIA 属性。 */
     a11y?: unknown;

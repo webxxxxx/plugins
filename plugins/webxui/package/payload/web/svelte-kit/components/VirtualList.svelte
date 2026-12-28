@@ -26,7 +26,7 @@
     a11y,
     ...rest
   }: {
-    /** 数据项；AOT/静态实现用它做计数与占位，runtime 适配器用 children 节点数分片。 */
+    /** 数据项；静态实现用它做计数与占位，其他实现用 children 节点数分片。 */
     items?: unknown;
     /** 固定行高（DIP）；虚拟化按这个高度估算窗口。 */
     itemHeight?: number;
@@ -47,7 +47,7 @@
 </script>
 
 <!--
-  AOT/静态回退实现：完整 DOM + content-visibility。真正的窗口化在 runtime
+  静态回退实现：完整 DOM + content-visibility。真正的窗口化在运行时
   adapter 里按 SlotContent 分片；两条路径共享同一个 `items/itemHeight` 契约。
 -->
 <div
@@ -80,7 +80,7 @@
     background: var(--wx-color-surface);
   }
 
-  /* 静态回退：浏览器跳过视口外行的布局/绘制；DOM 仍在，适合 AOT 页面。 */
+  /* 静态回退：浏览器跳过视口外行的布局/绘制；DOM 仍在。 */
   .wx-virtual-list > :global(*) {
     content-visibility: auto;
     /* 静态回退只需要一个合理的固有高度；runtime 适配器才按 itemHeight 分片。 */

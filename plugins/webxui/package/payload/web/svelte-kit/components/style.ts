@@ -1,7 +1,7 @@
 /**
  * 把校验过的组件样式折成 CSS 声明（web 渲染侧）。
  *
- * 契约与校验在 `src/a2ui/style.ts`：这里只做「令牌 → CSS 变量」的映射，
+ * 契约与校验在 `src/components/component-style.ts`：这里只做「令牌 → CSS 变量」的映射，
  * 不重复判断合法性。`styleDeclarationsOf` 接受任意输入（runtime 的 props 是
  * 原始 JSON），先规范化再映射，非法键被静默丢弃——错误由编辑器代码模式展示，
  * 渲染侧不应该因为一个坏样式白屏。

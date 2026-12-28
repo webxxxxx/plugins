@@ -1,19 +1,18 @@
 /**
  * “返回上一页”的共享导航契约。
  *
- * 组件/AOT vanilla/宿主都走这里，保证两种语义一致：
+ * 组件与宿主都走这里，保证两种语义一致：
  * - restore（默认）：history.back()，由浏览器/宿主恢复离开前的页面状态；
  * - reload：回到上一页时忽略保存的页面状态，并按全新页面重新加载。
  *
- * reload 用一个短时效的 sessionStorage 标记跨文档传递意图：AOT 页面在
- * hydrate 前消费它并丢弃旧快照，SPA 壳在 popstate 时消费它并整页重载。
+ * reload 用一个短时效的 sessionStorage 标记跨文档传递意图；
  * 标记带 TTL，避免没有上一页时残留到下一次正常导航。
  */
 
 export type GoBackMode = "restore" | "reload";
 
 /** 组件点击时派发的可取消事件；编辑器等宿主可 preventDefault 接管返回。 */
-export const GOBACK_EVENT = "a2ui:goback";
+export const GOBACK_EVENT = "webxui:goback";
 
 const RELOAD_MARKER = "webxui:goback-reload";
 const RELOAD_MARKER_TTL_MS = 30_000;
@@ -68,8 +67,7 @@ export function consumeBackReload(win?: Window): boolean {
 /**
  * 返回上一页。
  *
- * 先派发可取消的 `a2ui:goback`，编辑器画布预览可以拦住它并在自己的页面
- * 历史里返回；没有被拦住时才走浏览器 history。reload 模式额外写入标记。
+ * 先派发可取消的 `webxui:goback`，页面可拦截它自行处理返回；没有被拦住时才走浏览器 history。reload 模式额外写入标记。
  */
 export function goBack(mode: unknown, win?: Window): void {
   const target = resolvedWindow(win);

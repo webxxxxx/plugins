@@ -95,7 +95,7 @@ function normalizeStartOptions(options: unknown): FlowStartOptions {
   };
 }
 
-/** 创建 Svelte 页面/组件使用的宿主模块 SDK；不暴露 functionCall/A2UI 数据模型或全局状态桥。 */
+/** 创建 Svelte 页面/组件使用的宿主模块 SDK；模块 import，不暴露全局状态桥。 */
 export function createHostSdk(options: HttpClientOptions = {}): HostSdk {
   const client = createHttpClient(options);
 

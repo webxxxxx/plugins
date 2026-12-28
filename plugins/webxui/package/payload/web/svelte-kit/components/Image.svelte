@@ -35,7 +35,7 @@
     /** 点击放大预览；Esc/背景/关闭按钮退出。 */
     preview?: boolean;
     actions?: Record<string, () => void>;
-    /** 受控样式子集；见 `src/a2ui/style.ts`。 */
+    /** 受控样式子集；见 `src/components/component-style.ts`。 */
     style?: unknown;
     /** `@accessibility` 信封键：映射成 ARIA 属性。 */
     a11y?: unknown;
@@ -72,8 +72,7 @@
     event.preventDefault();
     runAction();
   }
-  // 插件编辑器在 globalThis 上装解析器，把 /f/... 前缀成预览地址；AOT 没有
-  // 解析器，原样输出，避免组件源码多一个 AOT 模块依赖。
+  // 在 globalThis 上装解析器时把 /f/... 前缀成预览地址；否则原样输出。
   const resolvedSrc = $derived.by(() => {
     if (!src.startsWith("/f/")) return src;
     const resolve = (globalThis as { __wxResolveAssetUrl?: (url: string) => string })

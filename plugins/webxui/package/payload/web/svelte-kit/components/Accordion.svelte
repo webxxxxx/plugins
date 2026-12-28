@@ -47,9 +47,9 @@
     mode?: "single" | "multiple";
     /** 初始展开的 key；后续展开由组件本地维护。 */
     openKeys?: unknown;
-    /** AOT 编译出的每个面板 snippet。 */
+    /** 每个面板的 snippet。 */
     panels?: readonly Snippet[];
-    /** AOT 编译出的每个折叠标题 snippet。 */
+    /** 每个折叠标题的 snippet。 */
     headers?: readonly Snippet[];
     /** 运行时按项下标渲染自定义标题内容（适配器传入）。 */
     header?: Snippet<[number]>;
@@ -287,7 +287,7 @@
     display: none;
   }
 
-  /* 编辑器设计态专用：拖到这里追加一个折叠面板；预览/AOT 不渲染。 */
+  /* 编辑器设计态专用：拖到这里追加一个折叠面板；预览不渲染。 */
   .wx-accordion-add {
     display: flex;
     align-items: center;

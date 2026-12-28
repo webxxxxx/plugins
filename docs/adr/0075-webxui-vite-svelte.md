@@ -129,4 +129,5 @@
 - 插件 `cargo test`：126 passed（当前清理后工作台 + 新能力测试；旧 A2UI/AOT/QuickJS 测试随代码删除）。
 - 源码 `pnpm test`：75 passed；`pnpm run typecheck`；`pnpm run build:editor`。
 - 真实宿主冒烟：清理后插件 UI 入口/工作台项目列表/新编辑器 simple 构建预览（10/10）、UI Pack 新旧格式与安装（10/10，另修正 preview favicon 404）、工作台原型 G2 确认/截图/草稿（11/11）、simple 标准工程（10/10）、组件清单诊断（8/8）、内置组件库交付（10/10）。
-- 未解决/风险：`publish_workspace` 新路径已编译但尚未在本轮做真实 store 发布端到端冒烟；内置组件中少量旧 A2UI 注释/`data-a2ui-id` 兼容引用待清理；`D:\test` 旧文件按用户决定未改动。
+- 发布冒烟：`publish_workspace` 对 simple 标准工程真实执行 template.build → store.publish → releases/0.1.0.json，发布任务 completed；simple 工作台发布按钮/弹框可用。
+- 已清理内置组件注释/清单旧 A2UI 字样与 `data-a2ui-id` 兼容引用（改用 `data-wx-id`）；`D:\test` 旧文件按用户决定未改动。

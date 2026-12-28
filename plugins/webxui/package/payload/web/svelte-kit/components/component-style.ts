@@ -1,17 +1,12 @@
 /**
  * 组件样式契约（受控子集）。
  *
- * 为什么不给自由 CSS：A2UI 的 catalog 契约要求「渲染器用本平台控件原生实现，
- * 不传 HTML/CSS/脚本」（a2ui.org/concepts/catalogs）。一旦允许 CSS 字符串，
- * native 端就永远要带一个 CSS 解析器 + 兼容层。这里给一个**闭合键集**，
- * 值只能是主题令牌、DIP 数字或十六进制颜色——web 直出 CSS 变量，native 映射
- * 到 MaterialTheme / ThemeData（见 `docs/research/2026-12-10-component-props-style-code-mode.md`）。
- *
- * 校验是纯函数、与渲染无关：AOT 编译、编辑器「代码模式」、runtime 共用同一份
- * 结果，未知键报错而不是像 CSS 那样静默忽略。
+ * 这里给一个**闭合键集**，值只能是主题令牌、DIP 数字或十六进制颜色——
+ * web 直出 CSS 变量。校验是纯函数、与渲染无关：组件「代码模式」与编辑器
+ * 共用同一份结果，未知键报错而不是像 CSS 那样静默忽略。
  *
  * 不做的事：
- * - 没有 `margin`（布局契约 ADR-0003：间距归容器的 gap/padding）；
+ * - 没有 `margin`（间距归容器的 gap/padding）；
  * - 没有 `position`/`display`/`transform`/`z-index`——布局语义属于组件类型；
  * - 不接受任意 CSS 属性名。
  */
@@ -65,7 +60,7 @@ export type StyleShadow = (typeof STYLE_SHADOWS)[number];
  * 变量引用：样式值可以指向项目文件里的一个 token（例如 `color.primary`）。
  *
  * 引用只存路径，不存解析后的值；切换主题只改 `data-theme`，snapshot 不变。
- * 渲染侧把它编译成 `var(--wx-color-primary)`，AOT 产物仍然无 runtime。
+ * 渲染侧把它编译成 `var(--wx-color-primary)`。
  */
 export interface StyleTokenRef {
   readonly $token: string;

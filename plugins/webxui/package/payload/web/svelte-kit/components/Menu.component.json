@@ -8,7 +8,7 @@
     "items": {
       "type": "json",
       "required": true,
-      "description": "{ key?, value?, label, disabled?, separator?, action? }[]；action 为 A2UI action（如 functionCall openOverlay）"
+      "description": "{ key?, value?, label, disabled?, separator?, action? }[]；action 为菜单项回调或动作配置"
     },
     "open": {
       "type": "boolean",

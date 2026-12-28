@@ -5,7 +5,7 @@ import type { Snippet } from "svelte";
  *
  * 单位一律是**设备无关像素（DIP）**：web 渲染成 CSS px，native 渲染成 dp/pt。
  * 不出现 CSS 字符串（`"12px"`、`"100%"`）——那是 web 的语法，native 端要再写一遍
- * 解析器才知道 12 和 % 是什么意思。`src/aot` 与 runtime 都只透传数字。
+ * 解析器才知道 12 和 % 是什么意思。
  *
  * 没有 `margin`：间距归容器的 `gap`（兄弟之间）与 `padding`（容器自己），
  * 这是 flex/Compose/Flutter 的公共词汇；margin 在 Compose 里根本不存在，
@@ -129,7 +129,7 @@ export function boxStyleOf(input: BoxProps, options: BoxStyleOptions = {}): stri
 /**
  * 能接静态子组件的流式容器：`height` 是下限而不是固定高度。
  *
- * 与 `src/editor/grid.ts` 的 `isChildrenContainer` 保持同一份名单
+ * 与编辑器布局白名单保持同一份名单
  * （Row / Column / List / Grid）；VirtualList 是虚拟滚动视口，必须固定高度，
  * 不在名单里。响应式覆盖也按这份名单决定 height / min-height。
  */
@@ -189,7 +189,7 @@ const JUSTIFY_CONTENT: Record<LayoutJustify, string> = {
 };
 
 /**
- * 把布局 props 折成一条内联样式串；纯函数，便于单测，AOT 与 runtime 共用。
+ * 把布局 props 折成一条内联样式串；纯函数，便于单测，编辑器与组件共用。
  *
  * 规则：
  * - 负数和 NaN 视作“没写”，不产出声明；

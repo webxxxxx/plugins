@@ -1,6 +1,6 @@
 /**
  * 内置图标路径表：Icon 组件与 Canvas 节点共用，避免两套画法。
- * 只覆盖常用语义，避免把整套 icon library 打进 AOT 页。
+ * 只覆盖常用语义，避免把整套 icon library 打进产物。
  */
 export const ICON_PATHS: Readonly<Record<string, readonly string[]>> = {
   check: ["M4 12.5l5 5L20 6.5"],

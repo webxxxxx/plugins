@@ -37,7 +37,7 @@
     /** 移动端把直接子项变成卡片（单份 DOM，不复制布局）。 */
     responsive?: "none" | "cards";
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
-    /** 受控样式子集；见 `src/a2ui/style.ts`。 */
+    /** 受控样式子集；见 `src/components/component-style.ts`。 */
     style?: unknown;
     /** `@accessibility` 信封键：映射成 ARIA 属性。 */
     a11y?: unknown;

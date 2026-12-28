@@ -1133,115 +1133,7 @@ async function refreshDecisions() {
   if (progress) state.progress = progress;
 }
 
-async function loadSelected() {
-  const project = selectedProject();
-  $("wb-no-project").hidden = Boolean(project);
-  $("wb-project-view").hidden = !project || Boolean(state.detail);
-  $("wb-detail-page").hidden = !project || !state.detail;
-  if (!project) {
-    state.detail = null;
-    state.detailStack = [];
-    state.ticketDetail = null;
-    hideDetailContainers();
-    renderProjectList();
-    return;
-  }
-  $("wb-project-title").textContent = project.title || project.id;
-  $("wb-project-meta").textContent = `${project.id} · ${project.kind}${
-    project.headless ? " · 无页面（跳过原型/G2）" : ""
-  }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
-  $("wb-upgrade").hidden = project.kind !== "simple";
-  $("wb-open-svelte-editor").hidden = false;
-  const complex = project.kind === "complex";
-  if (!complex) {
-    state.progress = null;
-    state.pendingDecisions = [];
-    state.historyDecisions = [];
-    state.decisionCounts = { pending: 0, history: 0 };
-    resetDecisionPages();
-    state.historyProject = project.id;
-    state.decisionsJson = "";
-    state.tickets = [];
-    renderDecisionList();
-    updateTodoBadge();
-    renderWorkItemList();
-    $("wb-work-item-new").disabled = true;
-    hideWorkItemForm();
-    state.prototypePages = [];
-    renderPrototypePageList();
-    $("wb-prototype-pages-meta").textContent = "简单项目不进入原型阶段";
-    $("wb-release-meta").textContent = "简单项目使用 WebXUI 编辑器里的发布入口";
-    state.releases = [];
-    $("wb-releases").replaceChildren();
-    $("wb-releases-empty").hidden = false;
-    $("wb-release-open").disabled = true;
-    closeDialog($("wb-release-modal"));
-    state.requirements = [];
-    state.selectedRequirementId = null;
-    state.requirementEditingId = null;
-    $("wb-requirement-new").disabled = true;
-    hideRequirementEditor();
-    hideRequirementDeckDetail();
-    renderRequirementUi();
-    $("wb-requirements-meta").textContent = "简单项目不进入需求/流水线；需要时先升级为复杂项目。";
-    renderProjectList();
-    return;
-  }
-  const previousHistoryCount = Number(state.decisionCounts?.history ?? 0);
-  const [progress, decisions, tickets, requirements, prototypePageList, releases] =
-    await Promise.all([
-      call("wb_progress_get", { project_id: project.id }),
-      call("wb_decisions_list", {
-        project_id: project.id,
-        status: "pending",
-        order: "asc",
-        limit: 200,
-      }),
-      call("wb_tickets_list", { project_id: project.id }),
-      call("wb_requirements_list", { project_id: project.id }).catch(() => ({ requirements: [] })),
-      call("wb_prototype_pages_list", { project_id: project.id }).catch(() => ({ pages: [] })),
-      call("wb_releases_list", { project_id: project.id }).catch(() => null),
-    ]);
-  state.progress = progress;
-  const nextDecisions = decisions.decisions || [];
-  const decisionsJson = JSON.stringify(nextDecisions);
-  const decisionsChanged = decisionsJson !== state.decisionsJson;
-  const projectChanged = state.historyProject !== project.id;
-  const historyCountChanged = Number(decisions.history ?? 0) !== previousHistoryCount;
-  state.pendingDecisions = nextDecisions;
-  state.decisionsJson = decisionsJson;
-  state.decisionCounts = {
-    pending: Number(decisions.pending ?? nextDecisions.length),
-    history: Number(decisions.history ?? previousHistoryCount),
-  };
-  if (projectChanged || historyCountChanged) resetDecisionPages();
-  state.historyProject = project.id;
-  state.tickets = tickets.tickets || [];
-  state.requirements = requirements?.requirements || [];
-  if (state.selectedRequirementId && !state.requirements.some((row) => row.id === state.selectedRequirementId)) {
-    state.selectedRequirementId = null;
-  }
-  $("wb-requirement-new").disabled = false;
-  if (
-    state.decisionFilter === "history" &&
-    (projectChanged || historyCountChanged || !state.historyLoaded)
-  ) {
-    await loadHistoryPage(true);
-  } else if (decisionsChanged || projectChanged || historyCountChanged) {
-    renderDecisionList({ preserve: true });
-  }
-  $("wb-work-item-new").disabled = false;
-  hideWorkItemForm();
-  renderWorkItemList();
-  renderRequirementUi();
-  if (project.headless) {
-    state.prototypePages = [];
-    renderPrototypePageList();
-    $("wb-prototype-pages-meta").textContent = "无页面应用，无需页面";
-  } else {
-    state.prototypePages = prototypePageList?.pages || [];
-    renderPrototypePageList();
-  }
+function renderReleaseTable(releases) {
   const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
   state.releases = releaseRows;
   state.projectWorkspace = project.workspace;
@@ -1333,6 +1225,115 @@ async function loadSelected() {
       return item;
     }),
   );
+}
+
+async function loadSelected() {
+  const project = selectedProject();
+  $("wb-no-project").hidden = Boolean(project);
+  $("wb-project-view").hidden = !project || Boolean(state.detail);
+  $("wb-detail-page").hidden = !project || !state.detail;
+  if (!project) {
+    state.detail = null;
+    state.detailStack = [];
+    state.ticketDetail = null;
+    hideDetailContainers();
+    renderProjectList();
+    return;
+  }
+  $("wb-project-title").textContent = project.title || project.id;
+  $("wb-project-meta").textContent = `${project.id} · ${project.kind}${
+    project.headless ? " · 无页面（跳过原型/G2）" : ""
+  }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
+  $("wb-upgrade").hidden = project.kind !== "simple";
+  $("wb-open-svelte-editor").hidden = false;
+  const complex = project.kind === "complex";
+  if (!complex) {
+    state.progress = null;
+    state.pendingDecisions = [];
+    state.historyDecisions = [];
+    state.decisionCounts = { pending: 0, history: 0 };
+    resetDecisionPages();
+    state.historyProject = project.id;
+    state.decisionsJson = "";
+    state.tickets = [];
+    renderDecisionList();
+    updateTodoBadge();
+    renderWorkItemList();
+    $("wb-work-item-new").disabled = true;
+    hideWorkItemForm();
+    state.prototypePages = [];
+    renderPrototypePageList();
+    $("wb-prototype-pages-meta").textContent = "简单项目不进入原型阶段";
+    state.projectWorkspace = project.workspace;
+    const simpleReleases = await call("wb_releases_list", { project_id: project.id }).catch(() => null);
+    renderReleaseTable(simpleReleases);
+    state.requirements = [];
+    state.selectedRequirementId = null;
+    state.requirementEditingId = null;
+    $("wb-requirement-new").disabled = true;
+    hideRequirementEditor();
+    hideRequirementDeckDetail();
+    renderRequirementUi();
+    $("wb-requirements-meta").textContent = "简单项目不进入需求/流水线；需要时先升级为复杂项目。";
+    renderProjectList();
+    return;
+  }
+  const previousHistoryCount = Number(state.decisionCounts?.history ?? 0);
+  const [progress, decisions, tickets, requirements, prototypePageList, releases] =
+    await Promise.all([
+      call("wb_progress_get", { project_id: project.id }),
+      call("wb_decisions_list", {
+        project_id: project.id,
+        status: "pending",
+        order: "asc",
+        limit: 200,
+      }),
+      call("wb_tickets_list", { project_id: project.id }),
+      call("wb_requirements_list", { project_id: project.id }).catch(() => ({ requirements: [] })),
+      call("wb_prototype_pages_list", { project_id: project.id }).catch(() => ({ pages: [] })),
+      call("wb_releases_list", { project_id: project.id }).catch(() => null),
+    ]);
+  state.progress = progress;
+  const nextDecisions = decisions.decisions || [];
+  const decisionsJson = JSON.stringify(nextDecisions);
+  const decisionsChanged = decisionsJson !== state.decisionsJson;
+  const projectChanged = state.historyProject !== project.id;
+  const historyCountChanged = Number(decisions.history ?? 0) !== previousHistoryCount;
+  state.pendingDecisions = nextDecisions;
+  state.decisionsJson = decisionsJson;
+  state.decisionCounts = {
+    pending: Number(decisions.pending ?? nextDecisions.length),
+    history: Number(decisions.history ?? previousHistoryCount),
+  };
+  if (projectChanged || historyCountChanged) resetDecisionPages();
+  state.historyProject = project.id;
+  state.tickets = tickets.tickets || [];
+  state.requirements = requirements?.requirements || [];
+  if (state.selectedRequirementId && !state.requirements.some((row) => row.id === state.selectedRequirementId)) {
+    state.selectedRequirementId = null;
+  }
+  $("wb-requirement-new").disabled = false;
+  if (
+    state.decisionFilter === "history" &&
+    (projectChanged || historyCountChanged || !state.historyLoaded)
+  ) {
+    await loadHistoryPage(true);
+  } else if (decisionsChanged || projectChanged || historyCountChanged) {
+    renderDecisionList({ preserve: true });
+  }
+  $("wb-work-item-new").disabled = false;
+  hideWorkItemForm();
+  renderWorkItemList();
+  renderRequirementUi();
+  if (project.headless) {
+    state.prototypePages = [];
+    renderPrototypePageList();
+    $("wb-prototype-pages-meta").textContent = "无页面应用，无需页面";
+  } else {
+    state.prototypePages = prototypePageList?.pages || [];
+    renderPrototypePageList();
+  }
+  renderReleaseTable(releases);
   if (state.detail) {
     $("wb-project-view").hidden = true;
     $("wb-detail-page").hidden = false;
