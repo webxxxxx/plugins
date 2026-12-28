@@ -30,9 +30,9 @@ for (const entry of ["svelte.html"]) {
   writeFileSync(entryPath, html);
 }
 
-for (const asset of ["demo-image.svg", "embed-demo.html"]) {
-  const source = join(editorSource, asset);
-  if (existsSync(source)) cpSync(source, join(plugin, "package", "payload", "web", asset));
+for (const asset of ["demo-image.svg", "embed-demo.html", "icons-sprite.svg", "icons-index.json"]) {
+  rmSync(join(editorTarget, asset), { force: true });
+  rmSync(join(plugin, "package", "payload", "web", asset), { force: true });
 }
 
 const sourceKitSource = join(webxui, ".scratch", "source-kit.json");
