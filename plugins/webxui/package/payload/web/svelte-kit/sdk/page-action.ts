@@ -1,4 +1,5 @@
 import { decodeLiteralValue } from "../../shared/literal-args";
+import { resolveDataRefs as resolveWxRefs } from "./data-refs";
 import { createHostSdk } from "./host-sdk";
 import { isRecord } from "./json";
 import {
@@ -135,7 +136,7 @@ function isPathRef(value: unknown): value is { readonly path: string } {
 }
 
 /** 解析 `{ path }` 数据引用；模板作用域支持 $item / $index。 */
-function resolveDataRefs(value: unknown, data: unknown, scope: PageActionScope | undefined): unknown {
+function resolvePathRefs(value: unknown, data: unknown, scope: PageActionScope | undefined): unknown {
   if (isPathRef(value)) {
     if (value.path === "$index") return scope?.index;
     if (value.path === "$item" || value.path.startsWith("$item/")) {
@@ -147,15 +148,24 @@ function resolveDataRefs(value: unknown, data: unknown, scope: PageActionScope |
     const parts = pointerParts(value.path);
     return parts === null ? undefined : readPointer(data, parts);
   }
-  if (Array.isArray(value)) return value.map((item) => resolveDataRefs(item, data, scope));
+  if (Array.isArray(value)) return value.map((item) => resolvePathRefs(item, data, scope));
   if (isRecord(value)) {
     const result: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
-      result[key] = resolveDataRefs(item, data, scope);
+      result[key] = resolvePathRefs(item, data, scope);
     }
-    return result;
+    return resolveWxRefs(result, data);
   }
   return value;
+}
+
+/** 动作参数先解析 `{ path }`，再解析数据模型里的 `$wxRef`。 */
+function resolveDataRefs(
+  value: unknown,
+  data: unknown,
+  scope: PageActionScope | undefined,
+): unknown {
+  return resolveWxRefs(resolvePathRefs(value, data, scope), data);
 }
 
 function findComponentElement(target: string | null): (HTMLElement & {

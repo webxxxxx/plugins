@@ -163,6 +163,7 @@ writeFileSync(
   readFileSync(pageActionSource, "utf8")
     .replaceAll('from "../shared/json"', 'from "./json"')
     .replaceAll('from "../shared/literal-args"', 'from "../../shared/literal-args"')
+    .replaceAll('from "../shared/data-refs"', 'from "./data-refs"')
     .replaceAll('from "../page-doc/local-action-addresses"', 'from "./local-action-addresses"'),
 );
 cpSync(localActionSource, join(sdkDir, "local-action-addresses.ts"));
@@ -174,9 +175,10 @@ writeFileSync(
 cpSync(pageVisibleSource, join(sdkDir, "page-visible.ts"));
 cpSync(join(sourceRoot, "shared", "http.ts"), join(sdkDir, "http.ts"));
 cpSync(join(sourceRoot, "shared", "json.ts"), join(sdkDir, "json.ts"));
+cpSync(join(sourceRoot, "shared", "data-refs.ts"), join(sdkDir, "data-refs.ts"));
 writeFileSync(
   join(sdkDir, "index.ts"),
-  'export * from "./host-sdk";\nexport * from "./page-action";\nexport * from "./page-lifecycle";\nexport * from "./page-visible";\n',
+  'export * from "./host-sdk";\nexport * from "./page-action";\nexport * from "./page-lifecycle";\nexport * from "./page-visible";\nexport * from "./data-refs";\n',
 );
 
 writeFileSync(
