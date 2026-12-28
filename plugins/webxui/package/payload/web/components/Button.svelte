@@ -3,7 +3,7 @@
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
   import { hrefWithQuery } from "./href";
-  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { accessibilityAttributes } from "./accessibility";
 
   let {
     children,
@@ -53,7 +53,7 @@
     query?: unknown;
     /** 链接打开方式；_blank 自动补 noopener noreferrer。 */
     target?: "_self" | "_blank";
-    /** 受控样式子集；见 `src/a2ui/style.ts`。 */
+    /** 受控样式子集；见 `src/components/component-style.ts`。 */
     style?: unknown;
     /** `@accessibility` 信封键：映射成 ARIA 属性。 */
     a11y?: unknown;

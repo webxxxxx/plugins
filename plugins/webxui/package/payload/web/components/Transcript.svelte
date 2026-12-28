@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from "svelte";
-  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { accessibilityAttributes } from "./accessibility";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
   import Message from "./Message.svelte";

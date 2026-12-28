@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { accessibilityAttributes } from "./accessibility";
   import { mediaEventContext } from "./media";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";

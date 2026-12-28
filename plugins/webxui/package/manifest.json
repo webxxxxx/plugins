@@ -4022,6 +4022,31 @@
           "project_id"
         ]
       }
+    },
+    {
+      "name": "svelte_page_screenshot",
+      "effect": "read",
+      "desc": "截取标准项目当前页面的渲染截图，返回 PNG data URL（桌面 WebView2 / Obscura）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "page": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id"
+        ]
+      }
     }
   ]
 }

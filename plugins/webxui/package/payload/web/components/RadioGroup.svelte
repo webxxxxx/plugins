@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { accessibilityAttributes } from "./accessibility";
   import { normalizeChoices } from "./choices";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
@@ -40,7 +40,7 @@
     disabled?: boolean;
     direction?: "horizontal" | "vertical";
     actions?: Record<string, (context?: Record<string, unknown>) => void>;
-    /** 受控样式子集；见 `src/a2ui/style.ts`。 */
+    /** 受控样式子集；见 `src/components/component-style.ts`。 */
     style?: unknown;
     /** `@accessibility` 信封键：映射成 ARIA 属性。 */
     a11y?: unknown;

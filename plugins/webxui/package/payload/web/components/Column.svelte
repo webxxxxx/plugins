@@ -1,10 +1,10 @@
 <script lang="ts">
   import { layoutStyleOf, type LayoutProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
-  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { accessibilityAttributes } from "./accessibility";
 
   interface Props extends LayoutProps {
-    /** 受控样式子集；见 `src/a2ui/style.ts`。 */
+    /** 受控样式子集；见 `src/components/component-style.ts`。 */
     style?: unknown;
     /** `@accessibility` 信封键：映射成 ARIA 属性。 */
     a11y?: unknown;

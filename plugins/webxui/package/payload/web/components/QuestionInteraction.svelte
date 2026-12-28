@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import { getContext, untrack } from "svelte";
-  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { accessibilityAttributes } from "./accessibility";
   import { isRecord } from "../shared/json";
   import { textOf } from "./conversation/coerce";
   import {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { accessibilityAttributes } from "./accessibility";
   import { layoutStyleOf, type BoxProps, type FlexItemProps, type LayoutAlign } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 

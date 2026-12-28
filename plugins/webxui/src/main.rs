@@ -65,6 +65,7 @@ const CAPABILITIES: &[&str] = &[
     "export_page",
     "export_site",
     "preview_url",
+    "svelte_page_screenshot",
     "svelte_files_list",
     "svelte_file_read",
     "svelte_file_write",
@@ -321,6 +322,10 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "preview_url" => match self.preview_url(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "svelte_page_screenshot" => match self.svelte_page_screenshot(arguments) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
@@ -924,9 +929,151 @@ impl Webui {
         if messages.is_empty() {
             return Err("refine 的 messages 不能为空".to_string());
         }
-        self.peer
-            .call("openai", "chat", arguments.clone())
-            .map_err(openai_error)
+        let mut chat_args = arguments
+            .as_object()
+            .cloned()
+            .ok_or_else(|| "refine 参数必须是对象".to_string())?;
+        let include_screenshot = chat_args
+            .get("include_screenshot")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let mut screenshot_path: Option<PathBuf> = None;
+        if include_screenshot {
+            let project_id = chat_args
+                .get("project_id")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| "refine 附带截图需要 project_id".to_string())?;
+            let page = chat_args
+                .get("page")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or("home");
+            let preview_base = self
+                .preview
+                .as_ref()
+                .map(|preview| preview.base.clone())
+                .ok_or_else(|| "预览服务没有启动，无法截取当前页面".to_string())?;
+            let width = chat_args
+                .get("width")
+                .and_then(Value::as_u64)
+                .unwrap_or(1280)
+                .clamp(320, 3840) as u32;
+            let height = chat_args
+                .get("height")
+                .and_then(Value::as_u64)
+                .unwrap_or(900)
+                .clamp(200, 4320) as u32;
+            let route = format!(
+                "#/{}",
+                page.trim_start_matches('#').trim_start_matches('/')
+            );
+            let url = format!(
+                "{}/svelte/{}/{}",
+                preview_base.trim_end_matches('/'),
+                project_id,
+                route
+            );
+            let host = PeerFlowHost {
+                peer: &self.peer,
+                preview_base: Some(preview_base),
+                temp_dir: self.temp_dir.clone(),
+            };
+            let bytes = workbench::FlowHost::capture_url_screenshot(&host, &url, width, height)
+                .map_err(|error| format!("截取当前页面失败：{error}"))?
+                .ok_or_else(|| "截图提供方（桌面 WebView2 / Obscura）没有返回图片".to_string())?;
+            let temp = self
+                .temp_dir
+                .as_deref()
+                .ok_or_else(|| "宿主没有临时目录环境变量 SVCD_TEMP_DIR".to_string())?;
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or_default();
+            let path = temp.join(format!("webxui-refine-{project_id}-{stamp}.png"));
+            std::fs::write(&path, &bytes)
+                .map_err(|error| format!("保存 refine 截图失败：{error}"))?;
+            attach_refine_screenshot(&mut chat_args, &path, &bytes)?;
+            screenshot_path = Some(path);
+        }
+        for key in [
+            "project_id",
+            "page",
+            "include_screenshot",
+            "width",
+            "height",
+        ] {
+            chat_args.remove(key);
+        }
+        let result = self
+            .peer
+            .call("openai", "chat", Value::Object(chat_args))
+            .map_err(openai_error);
+        if let Some(path) = screenshot_path {
+            let _ = std::fs::remove_file(&path);
+        }
+        result
+    }
+
+    /// 可选：返回当前页面的 PNG 截图 data URL，供编辑器预览/附件使用。
+    fn svelte_page_screenshot(&self, arguments: &Value) -> Result<Value, String> {
+        let project_id = arguments
+            .get("project_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "svelte_page_screenshot 需要 project_id".to_string())?;
+        let page = arguments
+            .get("page")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("home");
+        let preview_base = self
+            .preview
+            .as_ref()
+            .map(|preview| preview.base.clone())
+            .ok_or_else(|| "预览服务没有启动，无法截取当前页面".to_string())?;
+        let width = arguments
+            .get("width")
+            .and_then(Value::as_u64)
+            .unwrap_or(1280)
+            .clamp(320, 3840) as u32;
+        let height = arguments
+            .get("height")
+            .and_then(Value::as_u64)
+            .unwrap_or(900)
+            .clamp(200, 4320) as u32;
+        let route = format!(
+            "#/{}",
+            page.trim_start_matches('#').trim_start_matches('/')
+        );
+        let url = format!(
+            "{}/svelte/{}/{}",
+            preview_base.trim_end_matches('/'),
+            project_id,
+            route
+        );
+        let host = PeerFlowHost {
+            peer: &self.peer,
+            preview_base: Some(preview_base.clone()),
+            temp_dir: self.temp_dir.clone(),
+        };
+        let bytes = workbench::FlowHost::capture_url_screenshot(&host, &url, width, height)
+            .map_err(|error| format!("截取当前页面失败：{error}"))?
+            .ok_or_else(|| "截图提供方（桌面 WebView2 / Obscura）没有返回图片".to_string())?;
+        let data_url = format!(
+            "data:image/png;base64,{}",
+            crate::refine_sessions::encode_base64(&bytes)
+        );
+        Ok(json!({
+            "ok": true,
+            "page": page,
+            "width": width,
+            "height": height,
+            "mime": "image/png",
+            "previewUrl": url,
+            "dataUrl": data_url,
+            "bytes": bytes.len(),
+        }))
     }
 
     /// `render` takes either a packaged page name or an inline snapshot; an
@@ -3889,6 +4036,42 @@ fn main() -> Exit {
     )
 }
 
+/// 把截图以 OpenAI image_url（openai 插件会按 path 内联为 data URI）注入最后一条 user 消息。
+fn attach_refine_screenshot(
+    chat_args: &mut serde_json::Map<String, Value>,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let messages = chat_args
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| "refine 需要 messages 数组".to_string())?;
+    let message = messages
+        .iter_mut()
+        .rev()
+        .find(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+        .ok_or_else(|| "refine 附带截图需要一条 user 消息".to_string())?;
+    let image_part = json!({
+        "type": "image_url",
+        "image_url": {
+            "path": path.to_string_lossy(),
+            "size": bytes.len(),
+        },
+    });
+    match message.get_mut("content") {
+        Some(Value::String(text)) => {
+            let text = text.clone();
+            message["content"] = json!([
+                { "type": "text", "text": text },
+                image_part,
+            ]);
+        }
+        Some(Value::Array(parts)) => parts.push(image_part),
+        _ => return Err("refine 的 user 消息缺少 content".to_string()),
+    }
+    Ok(())
+}
+
 /// 宿主 openai 系统组件缺失/未配置时说清楚怎么修，而不是把底层错误原样丢给用户。
 pub(crate) fn openai_error(error: CallError) -> String {
     match error {
@@ -5181,6 +5364,43 @@ fn bundle_fat(packaging: &str, mode: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refine_screenshot_is_injected_into_last_user_message() {
+        let mut args = serde_json::Map::new();
+        args.insert(
+            "messages".to_string(),
+            json!([
+                { "role": "system", "content": "sys" },
+                { "role": "user", "content": "把标题改大" }
+            ]),
+        );
+        attach_refine_screenshot(
+            &mut args,
+            Path::new("C:/tmp/shot.png"),
+            b"\x89PNG\r\n\x1a\n",
+        )
+        .expect("inject screenshot");
+        let messages = args["messages"].as_array().expect("messages");
+        let content = messages[1]["content"].as_array().expect("content array");
+        assert_eq!(content[0]["text"], json!("把标题改大"));
+        assert_eq!(content[1]["type"], json!("image_url"));
+        assert_eq!(
+            content[1]["image_url"]["path"],
+            json!("C:/tmp/shot.png")
+        );
+        let mut array_args = serde_json::Map::new();
+        array_args.insert(
+            "messages".to_string(),
+            json!([{ "role": "user", "content": [{ "type": "text", "text": "x" }] }]),
+        );
+        attach_refine_screenshot(&mut array_args, Path::new("a.png"), b"x")
+            .expect("append screenshot");
+        assert_eq!(
+            array_args["messages"][0]["content"].as_array().unwrap().len(),
+            2
+        );
+    }
 
     #[test]
     fn declared_capabilities_match_the_manifest() {

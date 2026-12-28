@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { accessibilityAttributes } from "./accessibility";
   import { createFlowResultController } from "../runtime/flow-result-controller.svelte";
   import type { RunNodeProgress } from "../runtime/run-types";
   import type { JsonValue } from "../shared/json";

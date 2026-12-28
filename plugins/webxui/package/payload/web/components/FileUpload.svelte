@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { accessibilityAttributes } from "../a2ui/accessibility";
+  import { accessibilityAttributes } from "./accessibility";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 
@@ -95,7 +95,7 @@
       files = next;
       const payload = multiple ? accepted.map(metaOf) : accepted.map(metaOf).slice(-1);
       actions?.select?.({ files: payload, count: payload.length });
-      // A2UI payload 只放元数据；真实 File 走 DOM 事件桥，宿主据此上传。
+      // 事件只放元数据；真实 File 走 DOM 事件桥上传。
       rootElement?.dispatchEvent(
         new CustomEvent("webxui:file-select", {
           bubbles: true,
