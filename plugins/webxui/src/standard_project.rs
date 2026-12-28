@@ -937,6 +937,15 @@ mod tests {
         assert!(root.join("webxui/lib/webxui/http.ts").is_file());
         assert!(root.join("webxui/lib/webxui/json.ts").is_file());
         assert!(root.join("webxui/lib/webxui/index.ts").is_file());
+        assert!(root.join("webxui/lib/webxui/page-action.ts").is_file());
+        let page_action =
+            fs::read_to_string(root.join("webxui/lib/webxui/page-action.ts")).unwrap();
+        assert!(page_action.contains("createPageAction"));
+        assert!(page_action.contains("resolveDataRefs"));
+        assert!(page_action.contains("decodeLiteralValue"));
+        let sdk_index =
+            fs::read_to_string(root.join("webxui/lib/webxui/index.ts")).unwrap();
+        assert!(sdk_index.contains("./page-action"));
         let manifest: Value = serde_json::from_slice(
             &fs::read(root.join("webxui/components/Button.component.json")).unwrap(),
         )
