@@ -779,6 +779,30 @@ async function renderPreview(file, page, seq) {
   $("stage-empty").hidden = true;
   $("overview").hidden = true;
   const frame = $("preview");
+  if (file.svelte === true) {
+    try {
+      const built = await invoke("svelte_build", { project_id: file.id });
+      if (built?.ok !== true) {
+        const detail = built?.error || built?.stderr || built?.stage || "构建失败";
+        toast(`Svelte 页面构建失败：${detail}`);
+        return;
+      }
+      const status = await invoke("status");
+      if (seq !== stageSeq) return;
+      const base = typeof status?.previewBase === "string" ? status.previewBase.replace(/\/$/, "") : "";
+      if (base === "") {
+        toast("预览服务未启动");
+        return;
+      }
+      frame.hidden = false;
+      frame.removeAttribute("srcdoc");
+      frame.src = `${base}/svelte/${encodeURIComponent(file.id)}/#/${encodeURIComponent(page.name)}`;
+      return;
+    } catch (error) {
+      toast(`Svelte 页面预览失败：${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+  }
   // 没有组件的页面是合法的空文档：直接给空态，不走渲染、不报错。
   const components = Array.isArray(page.snapshot?.components) ? page.snapshot.components : [];
   if (components.length === 0) {
