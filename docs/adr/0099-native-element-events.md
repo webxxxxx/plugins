@@ -11,7 +11,7 @@
 - 原生元素声明可配置 `actions`：
   - 所有标签：`click`；
   - `input`/`textarea`：额外 `input`、`change`、`focus`、`blur`、`keydown`。
-- PageCodec 原生分支像普通组件一样写出 `actions={{ click: { steps: [...] } }}`；解析沿用现有 `parseActionsAttribute`，动作字段存在组件根上（`component.click` 等）。
+- PageCodec 原生分支写真实 DOM 事件属性：`onclick={createPageAction([...], data)}`、`oninput={...}` 等；解析时 `parseNativeActionAttribute` 把 `on<key>` 解析成同键 PageAction（兼容旧 `actions` 解析），动作字段存在组件根上（`component.click` 等）。最终页不再把 `actions` 当普通 HTML 属性。
 - PageRenderer 在原生元素实际 DOM 节点上按 `prepared.props.actions` 的键注册 `addEventListener`，清理时移除；回调仍走现有 PageAction 能力调用链，不执行任意 JS。同时保留现有 `__wxActions` 桥。
 - ActionEditor/Inspector 自动通过 `manifest.actions` 显示原生事件；AI prompt 说明原生事件写法，禁止 `onclick` 内联脚本。
 - 终态页面（标准 Svelte 构建）仍由 PageRenderer 渲染，动作回调在宿主 `runtime` 提供时执行。
