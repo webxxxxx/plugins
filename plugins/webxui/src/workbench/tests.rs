@@ -1064,6 +1064,28 @@ fn requirements_crud_blockers_cycles_and_completion_from_deck_spec() {
 }
 
 #[test]
+fn prototype_page_save_accepts_blank_source_with_default_page() {
+    let paths = paths();
+    let wb = workbench_with_tracker(&paths, Arc::new(FakeTracker::default()));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let saved = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_page_save",
+        json!({
+            "project_id": "p1",
+            "page": {"name": "tt", "title": "dd", "source": ""}
+        }),
+    );
+    assert_eq!(saved["ok"], json!(true));
+    let source = fs::read_to_string(workspace.join("webxui").join("pages").join("tt.svelte"))
+        .expect("default page source");
+    assert!(source.contains("data-wx-id=\"root\""), "{source}");
+    assert!(source.contains("\"title\": \"dd\""), "{source}");
+}
+
+#[test]
 fn deleting_requirement_can_close_open_tickets_when_confirmed() {
     let paths = paths();
     let tracker = FakeTracker::seeded(json!({"efforts": []}));

@@ -99,11 +99,16 @@ export function hidePrototypePageEditor() {
   byId("wb-prototype-page-editor-meta").textContent = "";
 }
 
+export function defaultPrototypePageSource(title) {
+  const safeTitle = JSON.stringify(String(title || ""));
+  return `<script lang="ts">\n  let data = $state({ "title": ${safeTitle} });\n</script>\n\n<div data-wx-id="root" style="min-height:100vh;padding:24px;box-sizing:border-box;">\n</div>\n`;
+}
+
 export function readPrototypePageForm() {
   const name = byId("wb-prototype-page-name").value.trim();
   if (!name) throw new Error("页面 name 不能为空");
-  const title = byId("wb-prototype-page-title-input").value.trim();
-  const source = byId("wb-prototype-page-snapshot").value;
-  if (source.trim() === "") throw new Error("页面源码不能为空");
-  return { name, title: title || name, source };
+  const title = byId("wb-prototype-page-title-input").value.trim() || name;
+  const rawSource = byId("wb-prototype-page-snapshot").value;
+  const source = rawSource.trim() === "" ? defaultPrototypePageSource(title) : rawSource;
+  return { name, title, source };
 }

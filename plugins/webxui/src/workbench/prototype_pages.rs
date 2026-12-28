@@ -16,6 +16,13 @@ fn require_string<'a>(object: &'a serde_json::Map<String, Value>, key: &str) -> 
         .ok_or_else(|| format!("需要 {key}"))
 }
 
+fn default_page_source(title: &str) -> String {
+    let title = serde_json::to_string(title.trim()).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        "<script lang=\"ts\">\n  let data = $state({{ \"title\": {title} }});\n</script>\n\n<div data-wx-id=\"root\" style=\"min-height:100vh;padding:24px;box-sizing:border-box;\">\n</div>\n"
+    )
+}
+
 fn valid_page_name(name: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some(ch) if ch.is_ascii_lowercase())
@@ -35,10 +42,16 @@ pub fn save(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     if !valid_page_name(&name) {
         return Err("页面名只能包含小写字母、数字、- 和 _，并以字母开头".to_string());
     }
-    let source = page.get("source").and_then(Value::as_str).unwrap_or("");
-    if source.trim().is_empty() {
-        return Err("页面源码不能为空".to_string());
-    }
+    let title = page
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&name);
+    let source = match page.get("source").and_then(Value::as_str) {
+        Some(value) if !value.trim().is_empty() => value.to_string(),
+        _ => default_page_source(title),
+    };
     let original = object.get("original_name").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
     let pages_dir = project.workspace.join("webxui").join("pages");
     fs::create_dir_all(&pages_dir).map_err(|error| format!("创建 {} 失败：{error}", pages_dir.display()))?;
