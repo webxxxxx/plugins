@@ -3,7 +3,7 @@
   import { accessibilityAttributes } from "./accessibility";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
-  import Markdown from "./Markdown.svelte";
+  import Markdown from "./internal/Markdown.svelte";
   import ProcessGroup from "./ProcessGroup.svelte";
   import ToolCall from "./ToolCall.svelte";
   import TurnStats from "./TurnStats.svelte";

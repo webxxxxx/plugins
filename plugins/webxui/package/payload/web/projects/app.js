@@ -239,7 +239,9 @@ async function loadFiles() {
     invoke("wb_project_list").catch(() => ({ projects: [] })),
   ]);
   state.files = files;
-  state.complexes = Array.isArray(listed?.projects) ? listed.projects : [];
+  state.complexes = Array.isArray(listed?.projects)
+    ? listed.projects.filter((project) => project.kind !== "simple")
+    : [];
   const complexIds = new Set(state.complexes.map((project) => project.id));
   for (const id of [...state.resources.keys()]) {
     if (!complexIds.has(id)) state.resources.delete(id);
@@ -2007,6 +2009,10 @@ async function selectPage(fileId, page) {
 
 function openEditor(fileId, page) {
   if (fileId === undefined) return;
+  if (state.files.some((file) => file.id === fileId && file.svelte === true)) {
+    window.location.href = `editor/svelte.html?project=${encodeURIComponent(fileId)}`;
+    return;
+  }
   const query = new URLSearchParams({ file: fileId });
   if (typeof page === "string" && page !== "") query.set("page", page);
   window.location.href = `editor/index.html?${query.toString()}`;
@@ -2080,16 +2086,12 @@ async function newProject() {
       await selectComplex(created.project.id, "requirement");
       return;
     }
-    const taken = new Set(state.files.map((file) => file.id));
-    const created = await invoke("create_file", {
-      id: uniqueId(slug(values.name), taken),
-      name: values.name,
+    const created = await invoke("wb_project_create", {
+      title: values.name,
+      kind: "simple",
     });
-    if (values.public === true) {
-      await invoke("save_project_meta", { id: created.id, visibility: "public" });
-    }
     await loadFiles();
-    await selectProject(created.id);
+    await selectProject(created.project.id);
   } catch (error) {
     fail(error);
   } finally {

@@ -36,8 +36,8 @@
   } from "./canvas-drag";
   import { edgeSelection } from "./canvas-selection";
   import { insideClientRect, registerDropTarget } from "./canvas-drop";
-  import CanvasMinimap from "./CanvasMinimap.svelte";
-  import CanvasPalette from "./CanvasPalette.svelte";
+  import CanvasMinimap from "./internal/CanvasMinimap.svelte";
+  import CanvasPalette from "./internal/CanvasPalette.svelte";
   import {
     insertNodeFromTemplate,
     normalizeNodeTemplates,

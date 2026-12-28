@@ -22,7 +22,7 @@ mod source_baseline;
 mod release;
 mod requirements;
 mod stop;
-mod store;
+pub(crate) mod store;
 mod tasks;
 mod tracker;
 mod wake;
@@ -47,6 +47,19 @@ use store::{current_revision, project, require_complex, require_string};
 
 /// 按 project_id 读取已登记项目的工作区根；供 Svelte 构建/预览等能力复用，
 /// 避免接受任意绝对路径执行命令或读写文件。
+pub(crate) fn all_project_records(
+    paths: &crate::components::Paths,
+) -> Result<Vec<store::Project>, String> {
+    store::all_projects(paths)
+}
+
+pub(crate) fn project_record(
+    paths: &crate::components::Paths,
+    project_id: &str,
+) -> Result<store::Project, String> {
+    store::project(paths, project_id)
+}
+
 pub(crate) fn project_workspace(paths: &crate::components::Paths, project_id: &str) -> Result<std::path::PathBuf, String> {
     Ok(store::project(paths, project_id)?.workspace)
 }

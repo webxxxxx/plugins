@@ -1,0 +1,1 @@
+import{B as e,d as t}from"./crud-migrate-BRmoId5U.js";function n(n,r){let i;try{i=t()}catch{return}if(i===void 0)return;let a=i.get(n);return e(a)&&r(a)?a:void 0}function r(){return n(`host`,e=>typeof e.resolvePanel==`function`)}function i(){return n(`panelProviders`,e=>typeof e.active==`function`&&typeof e.subscribe==`function`)}export{i as n,r as t};

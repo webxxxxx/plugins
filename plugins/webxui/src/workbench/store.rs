@@ -187,6 +187,11 @@ pub fn load_projects(paths: &Paths) -> Result<BTreeMap<String, Project>, String>
     Ok(projects)
 }
 
+pub fn all_projects(paths: &Paths) -> Result<Vec<Project>, String> {
+    let projects = load_projects(paths)?;
+    Ok(projects.into_values().collect())
+}
+
 pub fn list_projects(paths: &Paths) -> Result<Value, String> {
     let projects = load_projects(paths)?;
     let rows: Vec<Value> = projects.values().map(Project::to_json).collect();
@@ -691,23 +696,6 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let workspace_raw = require_string(object, "workspace")?;
-    let workspace = PathBuf::from(workspace_raw);
-    if !workspace.is_absolute() {
-        return Err("workspace 必须是绝对路径".to_string());
-    }
-    ensure_usable_workspace(&workspace, paths)?;
-    let title = object
-        .get("title")
-        .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| {
-            workspace
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("project")
-        })
-        .to_string();
     let kind = object
         .get("kind")
         .and_then(Value::as_str)
@@ -716,6 +704,40 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     if !PROJECT_KINDS.contains(&kind.as_str()) {
         return Err(format!("kind 必须是 simple 或 complex，收到 {kind}"));
     }
+    let requested_workspace = object
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let title = object
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            requested_workspace
+                .and_then(|raw| Path::new(raw).file_name())
+                .and_then(|name| name.to_str())
+                .unwrap_or("project")
+                .to_string()
+        });
+    let workspace = match requested_workspace {
+        Some(raw) => PathBuf::from(raw),
+        None if kind == "simple" => {
+            let slug = slugify(&title, "work");
+            let suffix = &stable_hash(&format!("{title}|{slug}"))[..8];
+            let home = std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(PathBuf::from)
+                .ok_or_else(|| "无法确定默认项目目录（缺少 USERPROFILE/HOME）".to_string())?;
+            home.join(".webxui").join("projects").join(format!("{slug}-{suffix}"))
+        }
+        None => return Err("复杂项目需要 workspace（绝对路径）".to_string()),
+    };
+    if !workspace.is_absolute() {
+        return Err("workspace 必须是绝对路径".to_string());
+    }
+    ensure_usable_workspace(&workspace, paths)?;
     let headless = kind == "complex"
         && object
             .get("headless")

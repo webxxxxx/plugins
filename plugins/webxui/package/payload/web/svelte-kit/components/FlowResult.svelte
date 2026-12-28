@@ -4,10 +4,10 @@
   import { createFlowResultController } from "./internal/platform/flow-result-controller.svelte";
   import type { RunNodeProgress } from "./internal/platform/run-types";
   import type { JsonValue } from "../shared/json";
-  import FlowNodeOutputDialog from "./FlowNodeOutputDialog.svelte";
-  import FlowRunForm from "./FlowRunForm.svelte";
-  import FlowRunProgress from "./FlowRunProgress.svelte";
-  import FlowRunToolbar from "./FlowRunToolbar.svelte";
+  import FlowNodeOutputDialog from "./internal/FlowNodeOutputDialog.svelte";
+  import FlowRunForm from "./internal/FlowRunForm.svelte";
+  import FlowRunProgress from "./internal/FlowRunProgress.svelte";
+  import FlowRunToolbar from "./internal/FlowRunToolbar.svelte";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
 

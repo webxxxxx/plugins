@@ -3,8 +3,8 @@
   import { fileView } from "./conversation/transforms";
   import { boxStyleOf, flexItemStyleOf, type BoxProps, type FlexItemProps } from "./layout";
   import { joinDeclarations, styleDeclarationsOf } from "./style";
-  import CodeBlock from "./CodeBlock.svelte";
-  import Markdown from "./Markdown.svelte";
+  import CodeBlock from "./internal/CodeBlock.svelte";
+  import Markdown from "./internal/Markdown.svelte";
 
   type Handler = (context?: Record<string, unknown>) => void;
 

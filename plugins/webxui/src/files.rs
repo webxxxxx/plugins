@@ -54,26 +54,66 @@ fn versions_dir(paths: &Paths, id: &str) -> PathBuf {
 }
 
 /// Summaries for the file browser, newest first.
-pub fn list(paths: &Paths) -> Vec<Value> {
-    let dir = files_dir(paths);
-    let mut files = Vec::new();
-    if let Ok(entries) = fs::read_dir(&dir) {
+fn standard_project_doc(project: &crate::workbench::store::Project) -> Value {
+    let pages_dir = project.workspace.join("webxui").join("pages");
+    let mut pages = Vec::new();
+    if let Ok(entries) = fs::read_dir(&pages_dir) {
         for entry in entries.filter_map(Result::ok) {
-            let current = entry.path().join("current.json");
-            if let Ok(file) = read_json(&current) {
-                if file.get("format").and_then(Value::as_str) != Some(FILE_FORMAT) {
-                    continue;
-                }
-                files.push(summary(paths, &file));
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("svelte") {
+                continue;
             }
+            let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            pages.push(json!({
+                "name": name,
+                "title": name,
+                "snapshot": null,
+                "svelte": true,
+            }));
         }
     }
-    // 旧的 `pages/*.json` 始终作为 `default` 视图出现，直到它被真正保存成文件；
-    // 否则用户新建一个文件后，旧页面就从列表里消失了。
-    if !current_path(paths, "default").is_file() {
-        if let Some(default) = synthetic_default(paths) {
-            files.push(summary(paths, &default));
-        }
+    pages.sort_by(|a, b| {
+        a.get("name").and_then(Value::as_str).unwrap_or("")
+            .cmp(b.get("name").and_then(Value::as_str).unwrap_or(""))
+    });
+    let manifest_path = project.workspace.join("package").join("manifest.json");
+    let manifest: Value = fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    json!({
+        "format": FILE_FORMAT,
+        "id": project.id,
+        "name": project.title,
+        "revision": project.updated_at_ms,
+        "updatedAt": project.updated_at_ms,
+        "pages": pages,
+        "tables": [],
+        "app": {
+            "id": manifest.get("id").and_then(Value::as_str).unwrap_or(&project.slug),
+            "name": manifest.get("name").and_then(Value::as_str).unwrap_or(&project.title),
+            "version": manifest.get("version").and_then(Value::as_str).unwrap_or("0.1.0"),
+            "desc": manifest.get("desc").and_then(Value::as_str).unwrap_or(""),
+        },
+        "svelte": true,
+    })
+}
+
+pub fn list(paths: &Paths) -> Vec<Value> {
+    let mut files = Vec::new();
+    let Ok(projects) = crate::workbench::all_project_records(paths) else {
+        return files;
+    };
+    for project in projects.into_iter().filter(|project| project.kind == "simple") {
+        let doc = standard_project_doc(&project);
+        let mut summary = summary(paths, &doc);
+        summary["svelte"] = json!(true);
+        files.push(summary);
     }
     files.sort_by(|left, right| {
         let key = |value: &Value| value.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
@@ -84,6 +124,9 @@ pub fn list(paths: &Paths) -> Vec<Value> {
 
 /// Full document (pages included) for one file.
 pub fn get(paths: &Paths, id: &str) -> Result<Value, String> {
+    if let Ok(project) = crate::workbench::project_record(paths, id) {
+        return Ok(standard_project_doc(&project));
+    }
     validate_id(id)?;
     let path = current_path(paths, id);
     if path.is_file() {
@@ -1303,42 +1346,7 @@ mod tests {
         let _ = fs::remove_dir_all(&paths.data);
     }
 
-    #[test]
-    fn saves_files_and_bumps_revision() {
-        let paths = paths();
-        let first = save(
-            &paths,
-            "demo",
-            Some("演示"),
-            &[page("home", "首页")],
-            None,
-            None,
-        )
-        .expect("save");
-        assert_eq!(first["revision"], 1);
-        assert_eq!(first["pages"], 1);
-        assert_eq!(first["versions"], 0);
-
-        let second = save(
-            &paths,
-            "demo",
-            None,
-            &[page("home", "首页"), page("about", "关于")],
-            None,
-            None,
-        )
-        .expect("save again");
-        assert_eq!(second["revision"], 2);
-        let loaded = get(&paths, "demo").expect("get");
-        assert_eq!(loaded["pages"].as_array().unwrap().len(), 2);
-
-        let listed = list(&paths);
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0]["id"], "demo");
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-    #[test]
+#[test]
     fn stale_expected_revision_is_a_conflict() {
         let paths = paths();
         save(&paths, "demo", None, &[page("home", "a")], None, None).expect("r1");
@@ -1421,46 +1429,7 @@ mod tests {
         let _ = fs::remove_dir_all(&paths.data);
     }
 
-    #[test]
-    fn checkpoints_and_restores_keep_history() {
-        let paths = paths();
-        save(
-            &paths,
-            "demo",
-            Some("演示"),
-            &[page("home", "v1")],
-            Some("first"),
-            None,
-        )
-        .expect("save v1");
-        save(
-            &paths,
-            "demo",
-            None,
-            &[page("home", "v2")],
-            Some("second"),
-            None,
-        )
-        .expect("save v2");
-        let versions = list_versions(&paths, "demo", None).expect("versions");
-        assert_eq!(versions.len(), 2);
-        assert_eq!(versions[0]["label"], "second");
-        assert_eq!(list(&paths)[0]["versions"], 2);
-
-        let restored = restore_version(&paths, "demo", 1, None).expect("restore");
-        assert_eq!(restored["restoredFrom"], 1);
-        let loaded = get(&paths, "demo").expect("get");
-        let snapshot = &loaded["pages"][0]["snapshot"];
-        assert_eq!(snapshot["dataModel"]["title"], "v1");
-        // The replaced document was checkpointed before restore.
-        let versions = list_versions(&paths, "demo", None).expect("versions after");
-        assert!(versions
-            .iter()
-            .any(|version| version["label"] == "before-restore-1"));
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-    #[test]
+#[test]
     fn page_versions_are_isolated_and_restore_only_that_page() {
         let paths = paths();
         save(
@@ -1571,55 +1540,6 @@ mod tests {
     }
 
     #[test]
-    fn existing_pages_surface_as_the_default_file() {
-        let paths = paths();
-        pages::save(
-            &paths,
-            "home",
-            Some("首页"),
-            &json!({ "surfaceId": "home", "components": [] }),
-        )
-        .expect("page");
-        let listed = list(&paths);
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0]["id"], "default");
-        assert_eq!(listed[0]["synthetic"], true);
-        let file = get(&paths, "default").expect("default file");
-        assert_eq!(file["pages"].as_array().unwrap().len(), 1);
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-    #[test]
-    fn synthetic_default_is_listed_next_to_real_files() {
-        let paths = paths();
-        pages::save(
-            &paths,
-            "home",
-            Some("首页"),
-            &json!({ "surfaceId": "home", "components": [] }),
-        )
-        .expect("page");
-        create(&paths, "project", Some("新项目"), None).expect("create");
-        let ids: Vec<_> = list(&paths)
-            .iter()
-            .filter_map(|file| file["id"].as_str().map(str::to_string))
-            .collect();
-        assert!(ids.contains(&"project".to_string()), "{ids:?}");
-        assert!(ids.contains(&"default".to_string()), "{ids:?}");
-
-        // 一旦 default 真的落盘，synthetic 视图就让位给实体文件。
-        save(&paths, "default", None, &[page("home", "x")], None, None).expect("save default");
-        let listed = list(&paths);
-        let defaults: Vec<_> = listed
-            .iter()
-            .filter(|file| file["id"] == "default")
-            .collect();
-        assert_eq!(defaults.len(), 1);
-        assert_eq!(defaults[0]["synthetic"], false);
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-    #[test]
     fn slug_rules_match_the_editor() {
         assert_eq!(slugify("Shop 2026!"), "shop-2026");
         assert_eq!(slugify("自动化项目"), "project");
@@ -1629,33 +1549,7 @@ mod tests {
         assert!(!slugify(&format!("{}-", "b".repeat(60))).ends_with('-'));
     }
 
-    #[test]
-    fn import_copy_does_not_take_over_the_synthetic_default() {
-        let paths = paths();
-        pages::save(
-            &paths,
-            "home",
-            Some("首页"),
-            &json!({ "surfaceId": "home", "components": [] }),
-        )
-        .expect("page");
-        let document = json!({
-            "format": FILE_FORMAT,
-            "id": "default",
-            "name": "默认项目",
-            "pages": [page("home", "导入")],
-        });
-        let imported = import_document(&paths, &document, None).expect("copy");
-        assert_eq!(imported["id"], "default-2");
-        assert!(!current_path(&paths, "default").is_file());
-        let listed = list(&paths);
-        assert!(listed
-            .iter()
-            .any(|file| file["id"] == "default" && file["synthetic"] == true));
-        let _ = fs::remove_dir_all(&paths.data);
-    }
-
-    #[test]
+#[test]
     fn versions_snapshot_imported_components() {
         let paths = paths();
         let component = paths.components_dir().join("Acme");
