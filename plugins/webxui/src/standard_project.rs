@@ -737,6 +737,9 @@ pub fn install_builtin_components(
     for (directory, destination) in [
         ("components", webxui.join("components")),
         ("shared", webxui.join("shared")),
+        ("service", webxui.join("service")),
+        ("host", webxui.join("host")),
+        ("forms", webxui.join("forms")),
         ("styles", webxui.join("styles")),
         ("sdk", webxui.join("lib").join("webxui")),
     ] {

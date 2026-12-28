@@ -289,6 +289,7 @@ pub fn build(arguments: &Value, paths: &Paths) -> Result<Value, String> {
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "需要 project_id".to_string())?;
     let workspace = crate::workbench::project_workspace(paths, project_id)?;
+    crate::standard_project::install_builtin_components(&workspace, paths)?;
     let root = workspace.join("webxui");
     if !root.join("package.json").is_file() {
         return Err(format!(

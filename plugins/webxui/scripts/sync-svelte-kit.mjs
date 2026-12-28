@@ -112,7 +112,8 @@ for (const name of names) {
 for (const file of [...seen].sort()) {
   if (!file.startsWith(sourceRoot + sep)) continue;
   const rel = file.slice(sourceRoot.length + 1).split(sep).join("/");
-  if (!rel.startsWith("components/") && !rel.startsWith("shared/")) continue;
+  const top = rel.split("/")[0];
+  if (!["components", "shared", "service", "host", "forms"].includes(top)) continue;
   copySource(rel, rel);
 }
 const styles = [

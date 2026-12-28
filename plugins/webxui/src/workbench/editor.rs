@@ -122,6 +122,9 @@ pub fn bind(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     if project.kind == "complex" {
         ensure_roots(&project)?;
     }
+    if paths.web.join("svelte-kit").is_dir() {
+        let _ = crate::standard_project::install_builtin_components(&project.workspace, paths);
+    }
     let current = read_current(&project).unwrap_or_else(|_| {
         json!({
             "format": crate::files::FILE_FORMAT,
