@@ -1585,6 +1585,82 @@ impl Webui {
             .and_then(Value::as_str)
             .unwrap_or("thin")
             .to_string();
+        if let Some(project_id) = arguments.get("project_id").and_then(Value::as_str) {
+            if let Ok(project) = crate::workbench::store::project(&self.paths, project_id) {
+                if project.kind == "complex" && project.workspace == root {
+                    let file = files::get(&self.paths, project_id)?;
+                    let app = arguments
+                        .get("app")
+                        .cloned()
+                        .or_else(|| file.get("app").cloned())
+                        .unwrap_or_else(|| json!({}));
+                    let platform = arguments
+                        .get("platform")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(publish_platform_host)
+                        .unwrap_or_else(|| "x86_64-pc-windows-msvc".to_string());
+                    let packaging = arguments
+                        .get("packaging")
+                        .and_then(Value::as_str)
+                        .unwrap_or("standard");
+                    if packaging == "composite" {
+                        return Err("复杂项目当前使用标准 Svelte 工程打包，不能切回旧 composite 装配".to_string());
+                    }
+                    let value = self.publish_app(&json!({
+                        "id": project_id,
+                        "mode": mode,
+                        "target": target,
+                        "packaging": "standard",
+                        "app": app,
+                        "platform": platform,
+                        "projectDir": project.workspace.to_string_lossy(),
+                    }))?;
+                    let version = value
+                        .get("version")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| "发布结果缺少 version".to_string())?;
+                    let previous_release = workspace_publish::previous_release(&root, version)?
+                        .and_then(|release| release.get("version").cloned())
+                        .unwrap_or(Value::Null);
+                    let git_head = git_head(&root);
+                    let released_at = workspace_publish::now_ms();
+                    let metadata = json!({
+                        "appId": value.get("appId"),
+                        "version": version,
+                        "previous_release": previous_release,
+                        "releasedAt": released_at,
+                        "gitHead": git_head,
+                        "sourceRevision": git_head,
+                        "publishedAtMs": released_at,
+                        "mode": mode,
+                        "platform": platform,
+                        "packaging": "standard",
+                        "pluginDependencies": [],
+                        "flowDependencies": [],
+                        "target": value.get("target"),
+                        "components": [],
+                        "flows": [],
+                        "attachments": workbench::release_attachments(&value),
+                        "result": value.get("result"),
+                    });
+                    let release_path = workspace_publish::write_release_metadata(&root, &metadata)?;
+                    let completed_tickets = workbench::attach_completed_tickets(
+                        &self.workbench,
+                        &root,
+                        &release_path,
+                    )
+                    .unwrap_or(Value::Null);
+                    let mut output = value;
+                    if let Some(object) = output.as_object_mut() {
+                        object.insert("workspace".to_string(), json!(root.to_string_lossy()));
+                        object.insert("releasePath".to_string(), json!(release_path.to_string_lossy()));
+                        object.insert("completedTickets".to_string(), completed_tickets);
+                    }
+                    return Ok(output);
+                }
+            }
+        }
         let ws = workspace_publish::read_workspace(&root)?;
         let decision = workspace_publish::packaging_decision(&ws);
         let detected = decision
