@@ -971,7 +971,7 @@ fn next_version(dir: &Path) -> Result<u64, String> {
     Ok(max + 1)
 }
 
-/** 文件级变量文档必须是对象；具体 schema（集合/模式/别名）由编辑器/AOT 校验。 */
+/** 文件级变量文档必须是对象；具体 schema（集合/模式/别名）由编辑器校验。 */
 fn validate_tokens(tokens: &Value) -> Result<(), String> {
     if tokens.is_object() {
         Ok(())

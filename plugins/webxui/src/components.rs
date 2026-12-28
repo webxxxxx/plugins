@@ -145,8 +145,7 @@ impl Catalog {
             .find(|component| component.name == name)
     }
 
-    /// `{ Name: ComponentManifest }` for `WebxuiAot.registerComponents`.
-    pub fn imported_manifest(&self) -> String {
+        pub fn imported_manifest(&self) -> String {
         let mut manifest = Map::new();
         for component in self.imported() {
             let mut entry = component.catalog.clone();
@@ -493,7 +492,7 @@ fn validate_component_name(name: &str) -> Result<(), String> {
 ///
 /// 组件作者只需要声明业务 props；样式是编辑器的跨组件能力，不应该要求每个
 /// component.json 重复一遍。适配器会把 style 落到包装层，所以补进 catalog
-/// 后编辑器命令、AOT 校验和实际渲染三处口径一致。作者已声明 style 时原样保留。
+/// 后编辑器命令与渲染口径一致。作者已声明 style 时原样保留。
 fn ensure_style_prop(mut catalog: Value) -> Value {
     let Some(object) = catalog.as_object_mut() else {
         return catalog;

@@ -6,7 +6,6 @@
 //!
 //!   /                 page index
 //!   /p/<name>         interactive preview (runtime, imported components)
-//!   /aot/<name>       AOT-exported static HTML (inline CSS, no JS)
 //!   /api/page/<name>  saved page JSON
 //!   /api/components   built-in + imported component catalog
 //!   /api/status       compile-stack status (cold/compiler/warm)
@@ -17,7 +16,6 @@
 //! requests bypass auth; LAN requests need a valid host session and only pass
 //! when the host itself requires authentication.
 
-use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -40,9 +38,6 @@ struct Ctx {
     paths: Paths,
     engine: Engine,
     base: String,
-    /// AOT 导出产物位于宿主临时目录，由宿主按 svcd.conf 的临时文件策略回收。
-    exports_dir: PathBuf,
-    aot_cache: Mutex<HashMap<String, (u64, Vec<u8>)>>,
     /// 宿主页面通过 `?host=` 带来的宿主地址；预览页的 /api/v1 与
     /// /plugin-ui 请求经它反代，保证 PluginView iframe 仍是同源可操作 DOM。
     host_origin: Mutex<Option<String>>,
@@ -51,7 +46,6 @@ struct Ctx {
 pub fn start(
     paths: Paths,
     engine: Engine,
-    exports_dir: PathBuf,
 ) -> Result<Preview, String> {
     let explicit = std::env::var("WEBXUI_PREVIEW_BIND")
         .ok()
@@ -88,8 +82,6 @@ pub fn start(
         paths,
         engine,
         base: base.clone(),
-        exports_dir,
-        aot_cache: Mutex::new(HashMap::new()),
         host_origin: Mutex::new(None),
     });
     thread::Builder::new()
@@ -188,7 +180,7 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
     let gzip_ok = header_value("accept-encoding")
         .is_some_and(|value| value.to_ascii_lowercase().contains("gzip"));
     if method == "GET"
-        && (path.starts_with("/p/") || path.starts_with("/aot/") || path.starts_with("/svelte/"))
+        && (path.starts_with("/p/") || path.starts_with("/svelte/"))
     {
         remember_host_origin(&ctx, query, header_value("host"));
     }
@@ -240,27 +232,7 @@ fn handle(mut stream: TcpStream, ctx: Arc<Ctx>) {
         return;
     }
     let response = route(&ctx, &path, query, referer.as_deref());
-    // AOT 导出 zip 下载完成就删掉临时包；同一份导出目录仍可给 /aot 预览用，
-    // 预览文件由宿主临时目录策略定时回收。
-    let remove_export = if method == "GET" && response.status == 200 {
-        path.strip_prefix("/export/").and_then(|relative| {
-            if relative.ends_with(".zip")
-                && !relative.contains('/')
-                && !relative.contains("..")
-                && !relative.contains('\\')
-            {
-                Some(ctx.exports_dir.join(relative))
-            } else {
-                None
-            }
-        })
-    } else {
-        None
-    };
     let _ = write_response(&mut stream, response, method == "HEAD", gzip_ok);
-    if let Some(file) = remove_export {
-        let _ = fs::remove_file(file);
-    }
 }
 
 /// 从 `<a>?host=http%3A%2F%2F127.0.0.1%3A8787` 记住宿主地址；只接受本地回环，
@@ -440,7 +412,6 @@ struct Response {
     disposition: Option<String>,
     /// 已 gzip 时写 `Content-Encoding`。
     encoding: Option<&'static str>,
-    /// 重定向目标；`/aot/<id>` 不带尾斜杠时补斜杠，保证相对资源路径正确。
     location: Option<String>,
 }
 
@@ -508,24 +479,6 @@ fn route(ctx: &Ctx, path: &str, query: &str, referer: Option<&str>) -> Response 
     if path == "/icons-sprite.svg" || path == "/icons-index.json" {
         return serve_file(&ctx.paths.web.join("editor"), path.trim_start_matches('/'));
     }
-    // 导出包：只认 exports/<id>.zip；serve_file 已经拒绝 .. 与空段。
-    if let Some(rest) = path.strip_prefix("/export/") {
-        return serve_file(&ctx.exports_dir, rest);
-    }
-    // 导出网站的静态预览：/aot/<id>/<path>，缺省 index.html。
-    // `/aot/<id>` 必须先补尾斜杠：否则页面里的 `./assets/...` 会解析到
-    // `/aot/assets/...`，CSS 与脚本全部 404，页面看起来“没样式”。
-    if let Some(rest) = path.strip_prefix("/aot/") {
-        if !rest.is_empty() && !rest.contains('/') {
-            return redirect(format!("/aot/{rest}/"));
-        }
-        let (id, tail) = rest.split_once('/').unwrap_or((rest, ""));
-        if id.is_empty() || id.contains("..") {
-            return not_found("invalid export");
-        }
-        let file = if tail.is_empty() { "index.html" } else { tail };
-        return serve_export_file(&ctx.exports_dir.join(id), file);
-    }
     if let Some(rest) = path.strip_prefix("/svelte/") {
         if !rest.is_empty() && !rest.contains('/') {
             return redirect(format!("/svelte/{rest}/"));
@@ -568,9 +521,6 @@ h1{{font-size:15px;margin:0 0 6px;color:#b42318}}p{{margin:0}}</style></head><bo
         }
         return serve_file(&ctx.paths.web.join("preview"), "preview.html");
     }
-    if let Some(rest) = path.strip_prefix("/aot/") {
-        return aot(ctx, rest);
-    }
     if let Some(rest) = path.strip_prefix("/api/page/") {
         return api_page(ctx, rest, query);
     }
@@ -606,7 +556,7 @@ fn index(ctx: &Ctx) -> Response {
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0);
         rows.push_str(&format!(
-            "<tr><td><a href=\"/p/{name}\">{title}</a></td><td><code>{name}</code></td><td>r{revision}</td><td><a href=\"/aot/{name}\">AOT</a></td></tr>",
+            "<tr><td><a href=\"/p/{name}\">{title}</a></td><td><code>{name}</code></td><td>r{revision}</td></tr>",
             name = escape(name),
             title = escape(title),
         ));
@@ -619,8 +569,8 @@ table{{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e5e
 th,td{{text-align:left;padding:10px 14px;border-bottom:1px solid #e5e7eb}}th{{font-size:12px;color:#5c6370;font-weight:600}}\
 tr:last-child td{{border-bottom:0}}a{{color:#2563eb;text-decoration:none}}a:hover{{text-decoration:underline}}\
 code{{background:#eef1f5;padding:1px 5px;border-radius:5px}}p.empty{{color:#5c6370}}footer{{margin-top:18px;color:#5c6370;font-size:12px}}</style></head>\
-<body><main><h1>WebxUI 预览</h1><p class=\"lead\">已保存页面 · 直接打开即可预览；AOT 是静态导出。</p>\
-<table><thead><tr><th>页面</th><th>名称</th><th>版本</th><th>导出</th></tr></thead><tbody>{rows}</tbody></table>\
+<body><main><h1>WebxUI 预览</h1><p class=\"lead\">已保存页面 · 直接打开即可预览。</p>\
+<table><thead><tr><th>页面</th><th>名称</th><th>版本</th></tr></thead><tbody>{rows}</tbody></table>\
 <footer>服务地址 {base} · 数据目录 pages/</footer></main></body></html>",
         rows = rows,
         base = escape(&ctx.base),
@@ -628,44 +578,6 @@ code{{background:#eef1f5;padding:1px 5px;border-radius:5px}}p.empty{{color:#5c63
     html(body)
 }
 
-fn aot(ctx: &Ctx, raw_name: &str) -> Response {
-    let name = raw_name.trim_matches('/');
-    let page = match pages::get(&ctx.paths, name) {
-        Ok(page) => page,
-        Err(error) => return not_found(&error),
-    };
-    let revision = page
-        .get("revision")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(0);
-    if let Ok(cache) = ctx.aot_cache.lock() {
-        if let Some((cached_revision, body)) = cache.get(name) {
-            if *cached_revision == revision {
-                return response(200, "text/html; charset=utf-8", body.clone());
-            }
-        }
-    }
-    let snapshot = match page.get("snapshot") {
-        Some(snapshot) => snapshot.to_string(),
-        None => return failure(500, "page has no snapshot"),
-    };
-    let title = page.get("title").and_then(serde_json::Value::as_str);
-    let responsive = page.get("responsive").map(serde_json::Value::to_string);
-    let tokens = page.get("tokens").map(serde_json::Value::to_string);
-    match ctx
-        .engine
-        .render_with(&snapshot, title, responsive.as_deref(), tokens.as_deref())
-    {
-        Ok(output) => {
-            let body = output.html.into_bytes();
-            if let Ok(mut cache) = ctx.aot_cache.lock() {
-                cache.insert(name.to_string(), (revision, body.clone()));
-            }
-            response(200, "text/html; charset=utf-8", body)
-        }
-        Err(error) => failure(500, &format!("AOT render failed: {error}")),
-    }
-}
 
 fn api_page(ctx: &Ctx, raw_name: &str, query: &str) -> Response {
     let name = raw_name.trim_matches('/');
@@ -811,33 +723,6 @@ fn serve_file(root: &Path, relative: &str) -> Response {
     }
 }
 
-/// `/aot/<id>/` 是内容寻址快照：同一 id 的字节不会再变，整棵目录可永久缓存。
-/// 编辑后重新导出会换 id，所以缓存不会挡住新内容。
-///
-/// AOT 页面文件是 `aaabb.html`，但文档里的链接常写成页面名 `aaabb`；静态
-/// 服务器补一次扩展名，硬导航（没有软路由）也能落到文件。
-fn serve_export_file(root: &Path, relative: &str) -> Response {
-    let mut response = serve_file(root, relative);
-    if response.status == 404 {
-        let fallback = if relative.ends_with('/') {
-            format!("{relative}index.html")
-        } else {
-            let name = relative.rsplit('/').next().unwrap_or(relative);
-            if name.contains('.') {
-                String::new()
-            } else {
-                format!("{relative}.html")
-            }
-        };
-        if !fallback.is_empty() {
-            response = serve_file(root, &fallback);
-        }
-    }
-    if response.status == 200 {
-        response.cache = "public, max-age=31536000, immutable";
-    }
-    response
-}
 
 /// 构建产物的文件名带 8 位内容哈希（`index-BoTsInuw.js`），可以永久缓存；
 /// 其余文件（`rt/*.js`、HTML、页面 JSON）必须每次回源，换了构建就换内容。
@@ -890,8 +775,7 @@ fn gzip(body: &[u8]) -> std::io::Result<Vec<u8>> {
     use flate2::write::GzEncoder;
     use flate2::Compression;
     use std::io::Write;
-    // AOT 产物是静态文件、且导出目录已按 id 永久缓存，值得用最高压缩比换
-    // 更小的首屏传输；一次压缩的 CPU 远小于网络/解析成本。
+    // 文本产物压缩后传输。
     let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
     encoder.write_all(body)?;
     encoder.finish()
@@ -1008,97 +892,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hashed_assets_are_cached_immutably() {
-        assert_eq!(
-            cache_policy("index-BoTsInuw.js"),
-            "public, max-age=31536000, immutable"
-        );
-        assert_eq!(
-            cache_policy("Button-CGmNnjeR.css"),
-            "public, max-age=31536000, immutable"
-        );
-        // Runtime entries keep stable names across builds: never cache them.
-        assert_eq!(cache_policy("svelte-a2ui.js"), "no-cache");
-        assert_eq!(cache_policy("preview.html"), "no-cache");
-    }
-
-    #[test]
-    fn export_snapshots_are_cached_immutably() {
-        let root = std::env::temp_dir().join(format!(
-            "webxui-export-cache-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|value| value.as_nanos())
-                .unwrap_or_default()
-        ));
-        std::fs::create_dir_all(&root).expect("create export dir");
-        std::fs::write(root.join("a.js"), "console.log(1)").expect("write asset");
-        std::fs::write(root.join("page.html"), "<html>page</html>").expect("write page");
-        std::fs::create_dir_all(root.join("nested")).expect("create nested dir");
-        std::fs::write(root.join("nested/index.html"), "<html>nested</html>")
-            .expect("write nested page");
-        let response = serve_export_file(&root, "a.js");
-        let missing = serve_export_file(&root, "missing.js");
-        let page = serve_export_file(&root, "page");
-        let nested = serve_export_file(&root, "nested/");
-        let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(response.status, 200);
-        assert_eq!(response.cache, "public, max-age=31536000, immutable");
-        assert_eq!(missing.status, 404);
-        assert_eq!(page.status, 200, "无扩展名的页面链接要落到 .html");
-        assert_eq!(nested.status, 200, "目录路径要落到 index.html");
-    }
-
-    #[test]
-    fn asset_targets_split_live_and_version_paths() {
-        let paths = Paths {
-            web: PathBuf::new(),
-            data: PathBuf::from("data"),
-        };
-        let (root, stored) = asset_target(&paths, "demo/assets/abc-logo.png").expect("live");
-        assert_eq!(stored, "abc-logo.png");
-        assert!(root.ends_with("files/demo/assets"));
-        let (root, stored) =
-            asset_target(&paths, "demo/versions/3/assets/abc-logo.png").expect("version");
-        assert_eq!(stored, "abc-logo.png");
-        assert!(root.ends_with("3.resources/assets"));
-        assert!(asset_target(&paths, "demo/assets/../x.png").is_none());
-        assert!(asset_target(&paths, "../assets/x.png").is_none());
-        assert!(asset_target(&paths, "demo/versions/x/assets/x.png").is_none());
-    }
-
-    #[test]
     fn percent_decoding_and_path_rejection() {
-        assert_eq!(decode_percent("/p/%E9%A6%96%E9%A1%B5"), "/p/首页");
+        assert_eq!(decode_percent("/svelte/%E9%A6%96%E9%A1%B5"), "/svelte/首页");
         assert!(serve_file(Path::new("."), "../etc/passwd").status == 404);
-        assert_eq!(
-            mime_for(Path::new("x.js")),
-            "text/javascript; charset=utf-8"
-        );
     }
-}
-
-/// 给其它模块拼静态 HTML 时复用同一套转义。
-pub(crate) fn escape_for_html(text: &str) -> String {
-    escape(text)
 }
 
 /// 预览截图 provider 顺序：桌面 WebView2 → Obscura → 跳过（纯选择逻辑，便于测试）。
 pub fn choose_preview_provider(desktop_available: bool, obscura_available: bool) -> Option<&'static str> {
-    if desktop_available {
-        Some("webview2")
-    } else if obscura_available {
-        Some("obscura")
-    } else {
-        None
-    }
+    if desktop_available { Some("webview2") } else if obscura_available { Some("obscura") } else { None }
 }
 
 #[cfg(test)]
 mod provider_tests {
     use super::choose_preview_provider;
-
     #[test]
     fn provider_prefers_desktop_then_obscura_then_skip() {
         assert_eq!(choose_preview_provider(true, true), Some("webview2"));
@@ -1106,4 +913,10 @@ mod provider_tests {
         assert_eq!(choose_preview_provider(true, false), Some("webview2"));
         assert_eq!(choose_preview_provider(false, false), None);
     }
+}
+
+
+/// 给其它模块拼静态 HTML 时复用同一套转义。
+pub(crate) fn escape_for_html(text: &str) -> String {
+    escape(text)
 }

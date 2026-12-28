@@ -45,35 +45,6 @@
       }
     },
     {
-      "name": "render",
-      "effect": "read",
-      "desc": "把一份 A2UI snapshot 渲染成完整 HTML（内联 CSS、无 JS）：Svelte 编译器与 WebxUI 的 compileSurface 都跑在插件内的 QuickJS 里，不需要 Node。给 name 用内置页面，或给 snapshot 渲染任意快照",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "enum": [
-              "contact-form",
-              "services",
-              "chat-card"
-            ],
-            "description": "内置页面名；给了 snapshot 时忽略"
-          },
-          "snapshot": {
-            "type": "object",
-            "description": "A2UI surface：surfaceId、catalogId、dataModel、components"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 120,
-            "description": "覆盖页面标题；缺省取 dataModel.title"
-          }
-        },
-        "additionalProperties": false
-      }
-    },
-    {
       "name": "components",
       "effect": "read",
       "desc": "列出组件：builtin 是包内组件名，imported 是数据目录里导入组件的 catalog 条目",
@@ -207,67 +178,6 @@
         "required": [
           "name"
         ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "export_page",
-      "effect": "read",
-      "desc": "AOT 导出：按 name 或 snapshot 生成完整静态 HTML（内联 CSS、无 JS），用于下载/部署",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "snapshot": {
-            "type": "object"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 120
-          }
-        },
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "export_site",
-      "effect": "write",
-      "desc": "AOT 交互导出：按 snapshot 生成可交互站点（岛 + 经典脚本 + 确定性 ZIP），navigation 可选 MPA 或 SPA 软导航，返回下载 URL",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "file": {
-            "type": "string",
-            "description": "文件 id；给了就导出该文件的所有页面"
-          },
-          "version": {
-            "type": "integer",
-            "description": "版本号；给了就导出该版本的冻结内容"
-          },
-          "snapshot": {
-            "type": "string",
-            "description": "单页 snapshot JSON（没有 file 时必填）"
-          },
-          "name": {
-            "type": "string"
-          },
-          "route": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "navigation": {
-            "type": "string",
-            "enum": [
-              "hard",
-              "soft-document"
-            ],
-            "description": "站内导航模式：hard（默认）= MPA 整页跳转；soft-document = SPA 软导航，每页仍是完整 HTML，站内链接无刷新切换，file:// 自动退回 MPA"
-          }
-        },
         "additionalProperties": false
       }
     },
@@ -1054,56 +964,6 @@
       }
     },
     {
-      "name": "publish_project",
-      "effect": "write",
-      "desc": "导出应用工程：完整/精简包（可选，默认精简），依赖 .spk 优先从本机已安装版本导出、缺平台走商城；可写目录或返回 zip blob",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "thin",
-              "fat"
-            ],
-            "default": "thin"
-          },
-          "outDir": {
-            "type": "string",
-            "description": "绝对目录路径；不传则返回 zip blob"
-          },
-          "build": {
-            "type": "boolean",
-            "description": "写到 outDir 后调用本机 plugin-tools build（需 PATH 有 plugin-tools）"
-          },
-          "app": {
-            "type": "object"
-          },
-          "descriptors": {
-            "type": "object"
-          },
-          "flowDefinitions": {
-            "type": "object"
-          },
-          "packages": {
-            "type": "array",
-            "description": "本机导出的依赖包：{id, version, platform, field}，field 指向顶层 blob 参数 pkgN",
-            "items": {
-              "type": "object"
-            }
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "additionalProperties": true
-      }
-    },
-    {
       "name": "publish_app",
       "effect": "write",
       "desc": "发布应用闭环（兼容别名，推荐用 publish）：store 解析目标与下一版本 -> 更新应用元数据 -> template core 构建未签名包 -> store 本地签名/更新 catalog 或远程提交/PR；立即返回 accepted+task_id，后台任务结果用 wb_tasks_get 查询",
@@ -1667,38 +1527,6 @@
       }
     },
     {
-      "name": "page_export",
-      "effect": "read",
-      "desc": "导出页面：svelte（Svelte 组件源码 + 初始 dataModel）、json（快照 + 响应式 sidecar）、aot（静态 HTML）、runtime（JSON + A2UI runtime 预览站点 zip blob，内置组件页面）",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "editId": {
-            "type": "string"
-          },
-          "page": {
-            "type": "string"
-          },
-          "format": {
-            "type": "string",
-            "enum": [
-              "svelte",
-              "json",
-              "aot",
-              "runtime"
-            ]
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
       "name": "publish_workspace",
       "effect": "write",
       "desc": "工作区发布（兼容别名，推荐用 publish）：服务端从工作区装配 descriptors/flowDefinitions/组件包，构建工作区 Rust 组件与 flows，再复用统一发布引擎；立即返回 accepted+task_id，后台任务结果用 wb_tasks_get 查询",
@@ -1738,76 +1566,6 @@
           "target"
         ],
         "additionalProperties": true
-      }
-    },
-    {
-      "name": "export_project_source",
-      "effect": "write",
-      "desc": "导出可继续开发的 spk 源码工程（标准插件目录 + webxui 项目源 + AOT/runtime 目标 + build.sh 双目标构建）；可写目录或返回 zip blob",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "app": {
-            "type": "object"
-          },
-          "outDir": {
-            "type": "string",
-            "description": "绝对路径输出目录；省略返回 zip blob"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "export_aot_source",
-      "effect": "read",
-      "desc": "导出可编辑的 AOT 源码工程（Svelte 页面/岛源码 + 构建器与 AOT 运行时；npm run build 生成与编辑器 AOT 导出同结构的 wx-island 站点），返回 zip blob",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "page_preview_image",
-      "effect": "write",
-      "desc": "渲染当前页面（文件或草稿）并返回 PNG 预览图；优先桌面 WebView2，回退 Obscura 插件截图，都没有则返回 skipped 状态，不阻塞编辑",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "editId": {
-            "type": "string"
-          },
-          "page": {
-            "type": "string"
-          },
-          "width": {
-            "type": "integer"
-          },
-          "height": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "additionalProperties": false
       }
     },
     {

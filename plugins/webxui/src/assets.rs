@@ -6,7 +6,6 @@
 //!   files/<id>/versions/<n>.resources/assets/    frozen copies per version
 //!
 //! A page stores a stable logical URL: /f/<id>/assets/<stored>. The preview
-//! server resolves it; the editor prefixes it with the preview base; AOT export
 //! copies the referenced bytes to media/<stored>.
 //!
 //! Limits are on this layer: 8 MiB per file, 64 MiB total per project. Delete
