@@ -2033,12 +2033,10 @@ async function selectPage(fileId, page) {
 
 function openEditor(fileId, page) {
   if (fileId === undefined) return;
-  if (state.files.some((file) => file.id === fileId && file.svelte === true)) {
-    window.location.href = `editor/svelte.html?project=${encodeURIComponent(fileId)}`;
-    return;
-  }
+  const query = new URLSearchParams({ project: fileId });
+  if (typeof page === "string" && page !== "") query.set("page", page);
   // 旧声明式项目已不兼容；标准工程统一走 Svelte 编辑器。
-  window.location.href = `editor/svelte.html?project=${encodeURIComponent(fileId)}`;
+  window.location.href = `editor/svelte.html?${query.toString()}`;
 }
 
 async function newProject() {
@@ -2666,6 +2664,7 @@ $("tree").addEventListener("dblclick", (event) => {
   const row = event.target.closest(".row");
   if (
     row !== null &&
+    row.dataset.kind !== "page" &&
     row.dataset.kind !== "table" &&
     row.dataset.kind !== "complex" &&
     row.dataset.kind !== "complex-child" &&
