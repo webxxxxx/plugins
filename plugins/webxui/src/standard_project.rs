@@ -36,7 +36,7 @@ fn main() -> Exit {
 "#;
 
 const SDK_GIT_URL: &str = "https://github.com/webxxxxx/plugins";
-const SDK_GIT_REV: &str = "3f21e33da0aeb6a19203705e9586cc72221f0bac";
+const SDK_GIT_REV: &str = "ab9b07e4efa04ed3ce40acef851b29ef9c9c879d";
 
 const VITE_CONFIG_TS: &str = r#"import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
