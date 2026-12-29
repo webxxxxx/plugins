@@ -35,6 +35,7 @@ for (const [name, source] of Object.entries(homeSources)) {
     `${name} 仍含 WebXUI 生成物或适配代码`,
   );
 }
+assert.doesNotMatch(homeSources['agent.js'], /window\.setInterval\(/);
 assert.doesNotMatch(homeHtml, /WebXUI|class="[^"]*\bwx-/, 'index.html 仍依赖 WebXUI');
 
 function findBrowser() {
@@ -7319,4 +7320,3 @@ await runCheck(
   { globalscrollbar: 'true' },
 );
 console.log('ui-dom global scrollbar style test passed');
-

@@ -68,13 +68,15 @@
 - 上下文用量改为由 `pump` 在 `Usage`、`Compaction`、`ContextMaintenance` 事件后计算并通过 SSE 推送 `context_usage`（带 `session_id`、`context_tokens`、`context_window`、`compaction_threshold`）；前端仅在 `session_id` 匹配当前会话时应用，保留 `turn_done` 的最终快照；`refreshContextUsage` 忽略 `context_window` 非正的空闲结果，避免 0 覆盖上次有效值。
 - 后端任务列表变化由 `JobManager` 新增的变化广播驱动：注册/转后台/取消/删除/清理时通知，插件订阅后推送 `job_changed`（带 `session_id`）；广播 lag 时发送一次全量 `job_changed`，随后继续监听而不永久退出；`job_settled` 仍保留。
 - 子会话实时显示改为事件转发：`SubagentSpawner::spawn_with_events` 在子会话 `Model(Done)`、`ToolCallCompleted`、`Compaction`、`TurnFinished`、关闭后以及收到下级 `SubagentProgress` 时向父回合事件流转发 `AgentEvent::SubagentProgress`，支持孙级及更深嵌套；`pump` 经既有 `agent_event` SSE 转发，前端收到 `subagent_progress` 时只刷新当前打开的子会话 tab。
-- 前端仅在事件到达时调用既有 RPC 获取完整头部数据；这些调用不是定时轮询。运行耗时显示的 1 秒本地时钟刷新保留（无服务端调用）。
+- 前端仅在事件到达时调用既有 RPC 获取完整头部数据；这些调用不是定时轮询。运行耗时不使用常驻本地计时器，只随事件驱动的状态/消息重绘更新显示。
+- 模型上下文组装只克隆 `retained_from` 之后的活动窗口，不再复制完整 `history`；`load_session_shared` 继续按文件元数据指纹复用共享解析结果，`session_view`、快照与子会话读取已复用该缓存；前端只在事件到达且当前打开子会话 tab 时调用 `loadChildSession`。
 
 ### Consequences
 
 - 运行中不再每 2 秒轮询，状态/任务/子会话更新延迟取决于相关事件到达，正常情况下在一次模型/工具完成或任务状态变化后立即显示。
 - `subagent_progress` 只覆盖子会话持久化消息追加及状态变化；SSE 断线由既有 `onReset` 全量刷新兜底。
 - 事件频率由模型步骤、任务状态变化和子会话消息写入决定；不会因空闲会话持续产生 RPC。
+- 空闲时不再有 1 秒 DOM 计时更新；耗时文本在状态事件或消息渲染时刷新，视觉上可能只在事件到达时跳变。
 
 ## Verification
 

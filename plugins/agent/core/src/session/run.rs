@@ -417,14 +417,6 @@ impl SessionInner {
     }
 
     pub(super) async fn model_context(&self) -> Vec<Message> {
-        let history = {
-            let history = self.history.lock().await;
-            history.clone()
-        };
-        *self
-            .last_request_history_len
-            .lock()
-            .expect("last request history length lock poisoned") = history.len();
         let (summary, active_state, retained_from, retained_user_messages, archive) = {
             let state = self.context.lock().expect("context lock poisoned");
             (
@@ -435,8 +427,16 @@ impl SessionInner {
                 state.recovery_archive.clone(),
             )
         };
-        let start = retained_from.min(history.len());
-        let active = filter_suggest_exchanges(&history[start..]);
+        let (history_len, active_history) = {
+            let history = self.history.lock().await;
+            let start = retained_from.min(history.len());
+            (history.len(), history[start..].to_vec())
+        };
+        *self
+            .last_request_history_len
+            .lock()
+            .expect("last request history length lock poisoned") = history_len;
+        let active = filter_suggest_exchanges(&active_history);
         let mut context = self.assembled_context(
             summary.as_deref(),
             active_state.as_deref(),

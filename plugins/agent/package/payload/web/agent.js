@@ -77,7 +77,6 @@ const view = {
   running: false,
   turnStartedAt: null,
   runningStatus: null,
-  runningStatusTimer: null,
   workspace: '',
   model: '',
   baseUrl: '',
@@ -2438,10 +2437,6 @@ function syncRunningStatus() {
   if (!visible) {
     if (view.runningStatus?.isConnected) view.runningStatus.remove();
     view.runningStatus = null;
-    if (view.runningStatusTimer !== null) {
-      window.clearInterval(view.runningStatusTimer);
-      view.runningStatusTimer = null;
-    }
     return;
   }
   const started = Number(view.turnStartedAt);
@@ -2464,24 +2459,6 @@ function syncRunningStatus() {
   }
   updateRunningStatusLabel(node);
   tail.append(node);
-  if (view.runningStatusTimer === null) {
-    view.runningStatusTimer = window.setInterval(() => {
-      if (!view.running || view.activeTab !== 'main') {
-        syncRunningStatus();
-        return;
-      }
-      const current = view.runningStatus;
-      if (
-        !current ||
-        !current.isConnected ||
-        current.parentElement !== view.virtualList?.tail
-      ) {
-        syncRunningStatus();
-        return;
-      }
-      updateRunningStatusLabel(current);
-    }, 1000);
-  }
 }
 
 const CONTEXT_MAINTENANCE_LABELS = {
