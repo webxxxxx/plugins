@@ -26,19 +26,8 @@ impl SessionInner {
         for call in &mut tool_calls {
             call.arguments = self.deps.redactor.redact_text(&call.arguments);
         }
-        let content = if message.role == Role::Tool
-            && redacted_content.len() > self.deps.blob_threshold_bytes
-        {
-            let bytes = redacted_content.as_bytes();
-            let blob_id = self.deps.store.write_blob(bytes).await?;
-            StoredContent::Blob {
-                blob_id,
-                bytes: bytes.len(),
-            }
-        } else {
-            StoredContent::Text {
-                text: redacted_content,
-            }
+        let content = StoredContent::Text {
+            text: redacted_content,
         };
         let reasoning_content = message
             .reasoning
@@ -59,16 +48,22 @@ impl SessionInner {
             tool_references: message.tool_references.clone(),
             metadata,
         };
-        self.deps
-            .store
-            .append(
-                self.id,
-                SessionRecord::Message {
-                    turn_id,
-                    message: stored,
-                },
-            )
-            .await?;
+        let payload = serde_json::to_vec(&stored)
+            .map_err(|error| SessionStoreError::InvalidRecord(error.to_string()))?;
+        let record = if payload.len() > self.deps.blob_threshold_bytes {
+            let blob_id = self.deps.store.write_blob(&payload).await?;
+            SessionRecord::MessageBlob {
+                turn_id,
+                blob_id,
+                bytes: payload.len(),
+            }
+        } else {
+            SessionRecord::Message {
+                turn_id,
+                message: stored,
+            }
+        };
+        self.deps.store.append(self.id, record).await?;
         Ok(())
     }
 

@@ -9,6 +9,7 @@ use super::*;
 pub(super) fn record_turn_id(record: &SessionRecord) -> TurnId {
     match record {
         SessionRecord::Message { turn_id, .. }
+        | SessionRecord::MessageBlob { turn_id, .. }
         | SessionRecord::Approval { turn_id, .. }
         | SessionRecord::ToolAudit { turn_id, .. }
         | SessionRecord::Summary { turn_id, .. }

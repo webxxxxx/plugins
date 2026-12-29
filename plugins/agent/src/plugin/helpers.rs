@@ -283,6 +283,7 @@ pub(super) fn child_session_status(records: &[SessionRecord]) -> &'static str {
                     "interrupted"
                 };
             }
+            SessionRecord::MessageBlob { .. } => return "interrupted",
         }
     }
     "interrupted"

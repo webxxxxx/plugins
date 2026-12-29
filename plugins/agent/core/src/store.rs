@@ -48,7 +48,6 @@ pub trait SessionMetaObserver: Send + Sync {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StoredContent {
     Text { text: String },
-    Blob { blob_id: BlobRef, bytes: usize },
 }
 
 pub use crate::store_message::{BlobRef, StoredMessage};
@@ -61,6 +60,12 @@ pub enum SessionRecord {
     Message {
         turn_id: TurnId,
         message: StoredMessage,
+    },
+    /// 超大消息整条外置到 blob；加载会话时展开为 Message。
+    MessageBlob {
+        turn_id: TurnId,
+        blob_id: BlobRef,
+        bytes: usize,
     },
     /// 一次工具审批决定。
     Approval {
@@ -127,6 +132,7 @@ impl SessionRecord {
     pub(crate) fn turn_id(&self) -> TurnId {
         match self {
             SessionRecord::Message { turn_id, .. }
+            | SessionRecord::MessageBlob { turn_id, .. }
             | SessionRecord::Approval { turn_id, .. }
             | SessionRecord::ToolAudit { turn_id, .. }
             | SessionRecord::Summary { turn_id, .. }
@@ -139,10 +145,8 @@ impl SessionRecord {
 
     pub(crate) fn blob_refs(&self) -> Vec<&BlobRef> {
         match self {
-            SessionRecord::Message { message, .. } => match &message.content {
-                StoredContent::Blob { blob_id, .. } => vec![blob_id],
-                StoredContent::Text { .. } => Vec::new(),
-            },
+            SessionRecord::Message { .. } => Vec::new(),
+            SessionRecord::MessageBlob { blob_id, .. } => vec![blob_id],
             _ => Vec::new(),
         }
     }
@@ -345,35 +349,35 @@ impl JsonlSessionStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(io_error(error)),
         };
-        let (records, valid_len) = parse_transcript(&transcript_bytes);
+        let (raw_records, valid_len) = parse_transcript(&transcript_bytes);
         self.valid_tails
             .lock()
             .expect("valid tail lock poisoned")
             .insert(session_id, valid_len as u64);
 
+        let mut records = Vec::with_capacity(raw_records.len());
         let mut messages = Vec::new();
-        for record in &records {
-            let SessionRecord::Message { message, .. } = record else {
-                continue;
-            };
-            let content = match &message.content {
-                StoredContent::Text { text } => text.clone(),
-                StoredContent::Blob { blob_id, .. } => {
-                    let bytes = self.read_blob(blob_id).await?;
-                    String::from_utf8_lossy(&bytes).into_owned()
+        for record in raw_records {
+            let record = match record {
+                SessionRecord::MessageBlob {
+                    turn_id,
+                    blob_id,
+                    ..
+                } => {
+                    let bytes = self.read_blob(&blob_id).await?;
+                    let message: StoredMessage = serde_json::from_slice(&bytes)
+                        .map_err(|error| SessionStoreError::InvalidRecord(error.to_string()))?;
+                    messages.push(stored_message_to_message(&message));
+                    SessionRecord::Message { turn_id, message }
+                }
+                other => {
+                    if let SessionRecord::Message { message, .. } = &other {
+                        messages.push(stored_message_to_message(message));
+                    }
+                    other
                 }
             };
-            messages.push(Message {
-                role: message.role,
-                content,
-                reasoning: message.reasoning_content.clone(),
-                reasoning_signature: message.reasoning_signature.clone(),
-                tool_calls: message.tool_calls.clone(),
-                tool_call_id: message.tool_call_id.clone(),
-                images: message.images.clone(),
-                tool_references: message.tool_references.clone(),
-                metadata: message.metadata.clone(),
-            });
+            records.push(record);
         }
         let loaded = Arc::new(LoadedSession {
             meta,
@@ -565,6 +569,21 @@ impl JsonlSessionStore {
             }
         }
         Ok(())
+    }
+}
+
+fn stored_message_to_message(message: &StoredMessage) -> Message {
+    let StoredContent::Text { text } = &message.content;
+    Message {
+        role: message.role,
+        content: text.clone(),
+        reasoning: message.reasoning_content.clone(),
+        reasoning_signature: message.reasoning_signature.clone(),
+        tool_calls: message.tool_calls.clone(),
+        tool_call_id: message.tool_call_id.clone(),
+        images: message.images.clone(),
+        tool_references: message.tool_references.clone(),
+        metadata: message.metadata.clone(),
     }
 }
 
@@ -877,7 +896,7 @@ fn parse_transcript(bytes: &[u8]) -> (Vec<SessionRecord>, usize) {
             continue;
         };
         let record = match kind {
-            "message" | "approval" | "tool_audit" | "summary" | "usage" | "error"
+            "message" | "message_blob" | "approval" | "tool_audit" | "summary" | "usage" | "error"
             | "tool_result_pruned" | "context_maintenance" => {
                 match serde_json::from_value::<SessionRecord>(value) {
                     Ok(record) => Some(record),
@@ -901,4 +920,3 @@ fn parse_transcript(bytes: &[u8]) -> (Vec<SessionRecord>, usize) {
 
     (records, valid_len)
 }
-

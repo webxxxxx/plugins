@@ -2050,22 +2050,10 @@
                 .store
                 .append(
                     session_id,
-                    SessionRecord::Message {
+                    SessionRecord::MessageBlob {
                         turn_id: TurnId::from(1),
-                        message: StoredMessage {
-                            role: Role::Tool,
-                            content: StoredContent::Blob {
-                                blob_id: blob.clone(),
-                                bytes: 15,
-                            },
-                            tool_calls: Vec::new(),
-                            tool_call_id: Some("call-blob".to_string()),
-                            images: Vec::new(),
-                            tool_references: Vec::new(),
-                            metadata: None,
-                        
-                        reasoning_content: None,
-                        reasoning_signature: None,},
+                        blob_id: blob.clone(),
+                        bytes: 15,
                     },
                 )
                 .await

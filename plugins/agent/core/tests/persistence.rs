@@ -67,18 +67,11 @@ fn text_record(turn: u64, role: Role, content: &str) -> SessionRecord {
 }
 
 fn blob_record(turn: u64, tool_call_id: &str, blob_id: BlobRef, bytes: usize) -> SessionRecord {
-    SessionRecord::Message {
+    let _ = tool_call_id;
+    SessionRecord::MessageBlob {
         turn_id: TurnId::from(turn),
-        message: StoredMessage {
-            role: Role::Tool,
-            content: StoredContent::Blob { blob_id, bytes },
-            tool_calls: Vec::new(),
-            tool_call_id: Some(tool_call_id.to_string()),
-            images: Vec::new(),
-            tool_references: Vec::new(),
-            metadata: None,
-        reasoning_content: None,
-        reasoning_signature: None,},
+        blob_id,
+        bytes,
     }
 }
 
@@ -268,27 +261,30 @@ async fn jsonl_store_blob_refs_and_delete_clean_unreferenced_blobs() {
         .await
         .expect("create session b");
 
+    let shared_bytes = serde_json::to_vec(&text_message(Role::Tool, "shared output")).expect("json");
+    let only_a_bytes = serde_json::to_vec(&text_message(Role::Tool, "only a output")).expect("json");
+    let only_b_bytes = serde_json::to_vec(&text_message(Role::Tool, "only b output")).expect("json");
     let shared = store
-        .write_blob(b"shared output")
+        .write_blob(&shared_bytes)
         .await
         .expect("shared blob");
-    let only_a = store.write_blob(b"only a output").await.expect("a blob");
-    let only_b = store.write_blob(b"only b output").await.expect("b blob");
+    let only_a = store.write_blob(&only_a_bytes).await.expect("a blob");
+    let only_b = store.write_blob(&only_b_bytes).await.expect("b blob");
 
     store
-        .append(session_a, blob_record(1, "call_a1", shared.clone(), 13))
+        .append(session_a, blob_record(1, "call_a1", shared.clone(), shared_bytes.len()))
         .await
         .expect("append a shared");
     store
-        .append(session_a, blob_record(1, "call_a2", only_a.clone(), 14))
+        .append(session_a, blob_record(1, "call_a2", only_a.clone(), only_a_bytes.len()))
         .await
         .expect("append a only");
     store
-        .append(session_b, blob_record(1, "call_b1", shared.clone(), 13))
+        .append(session_b, blob_record(1, "call_b1", shared.clone(), shared_bytes.len()))
         .await
         .expect("append b shared");
     store
-        .append(session_b, blob_record(1, "call_b2", only_b.clone(), 14))
+        .append(session_b, blob_record(1, "call_b2", only_b.clone(), only_b_bytes.len()))
         .await
         .expect("append b only");
 
@@ -316,11 +312,11 @@ async fn jsonl_store_blob_refs_and_delete_clean_unreferenced_blobs() {
             .read_blob(&shared)
             .await
             .expect("shared still referenced"),
-        b"shared output"
+            shared_bytes
     );
     assert_eq!(
         store.read_blob(&only_b).await.expect("b blob remains"),
-        b"only b output"
+        only_b_bytes
     );
     assert!(!store
         .delete_session(session_a)
@@ -347,14 +343,15 @@ async fn jsonl_store_cleanup_removes_historical_orphan_blobs() {
         .create_session(meta(session, temp.path()))
         .await
         .expect("create session");
-    let referenced = store.write_blob(b"kept").await.expect("referenced blob");
+    let kept_bytes = serde_json::to_vec(&text_message(Role::Tool, "kept")).expect("json");
+    let referenced = store.write_blob(&kept_bytes).await.expect("referenced blob");
     let historical_store = JsonlSessionStore::new(temp.path());
     let orphan = historical_store
         .write_blob(b"orphan")
         .await
         .expect("orphan blob");
     store
-        .append(session, blob_record(1, "call_kept", referenced.clone(), 4))
+        .append(session, blob_record(1, "call_kept", referenced.clone(), kept_bytes.len()))
         .await
         .expect("append referenced");
     store
@@ -363,7 +360,7 @@ async fn jsonl_store_cleanup_removes_historical_orphan_blobs() {
         .expect("cleanup orphans");
     assert_eq!(
         store.read_blob(&referenced).await.expect("referenced remains"),
-        b"kept"
+        kept_bytes
     );
     assert!(matches!(
         store.read_blob(&orphan).await,
@@ -762,8 +759,17 @@ async fn core_large_tool_output_goes_to_blob_and_secrets_are_redacted() {
         std::fs::read_to_string(transcript_path(&store, session_id)).expect("read transcript");
     assert!(!transcript.contains(secret));
     assert!(!transcript.contains(&large_content));
-    assert!(transcript.contains("\"kind\":\"blob\""));
+    assert!(transcript.contains("\"type\":\"message_blob\""));
     assert!(transcript.contains("[REDACTED]"));
+    let blob_records = transcript
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|value| value["type"] == json!("message_blob"))
+        .count();
+    assert!(
+        blob_records > 1,
+        "整条消息外置应覆盖非 Tool 消息，而不只覆盖工具输出"
+    );
 
     let loaded = store
         .load_session(session_id)
@@ -795,18 +801,11 @@ async fn core_large_tool_output_goes_to_blob_and_secrets_are_redacted() {
     assert_eq!(approval.0["token"], json!("[REDACTED]"));
     assert_eq!(*approval.1, ApprovalDecision::Approve);
 
-    let blob_id = loaded
-        .records
-        .iter()
-        .find_map(|record| match record {
-            SessionRecord::Message { message, .. } if message.role == Role::Tool => {
-                match &message.content {
-                    StoredContent::Blob { blob_id, .. } => Some(blob_id.clone()),
-                    StoredContent::Text { .. } => None,
-                }
-            }
-            _ => None,
-        })
+    let blob_id = transcript
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|value| value["type"] == json!("message_blob"))
+        .and_then(|value| value["blob_id"].as_str().map(BlobRef::new))
         .expect("tool message blob reference");
     let blob_bytes = store.read_blob(&blob_id).await.expect("read blob");
     let blob_text = String::from_utf8_lossy(&blob_bytes);
