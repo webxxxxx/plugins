@@ -152,8 +152,6 @@ pub(crate) struct SessionInner {
     spill: Option<Arc<SpillStore>>,
     /// 当前会话笔记文件路径；未配置上下文存储时为 None。
     notes_path: Option<PathBuf>,
-    /// 最近一次正常主请求发出时已经包含的历史消息数；用于区分已被缓存的消息与请求后新增的消息。
-    last_request_history_len: StdMutex<usize>,
     /// 当前会话已加载的技能名（按加载顺序）；用于重复加载提示与压缩后重挂。
     loaded_skills: StdMutex<Vec<String>>,
     /// 近期已写入 spill 的工具结果指纹，仅会话内内存保存，用于跨轮去重。

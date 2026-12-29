@@ -329,6 +329,10 @@ pub(super) fn planned_keep_count(policy: ContextPolicy, active: &[Message]) -> u
     if active.is_empty() {
         return 0;
     }
+    let last_user_turn = active
+        .iter()
+        .rposition(|message| message.role == Role::User)
+        .map(|index| active.len() - index);
     let mut keep_count = policy.keep_count(active);
     if keep_count > 0 {
         while keep_count < active.len() && active[active.len() - keep_count].role == Role::Tool {
@@ -355,18 +359,9 @@ pub(super) fn planned_keep_count(policy: ContextPolicy, active: &[Message]) -> u
         && policy.keep_recent_tokens > 0
         && estimate_context_tokens(&active[active.len() - keep_count..]) > policy.keep_recent_tokens
     {
-        // 尾部超预算时优先保留最近一条用户消息及其后的工作过程；若该回合本身
-        // 已超出预算（例如超大工具输出），仍压入摘要，避免压缩无法缩小上下文。
-        let last_turn = active
-            .iter()
-            .rposition(|message| message.role == Role::User)
-            .map(|index| active.len() - index);
-        keep_count = last_turn
-            .filter(|count| {
-                estimate_context_tokens(&active[active.len() - count..])
-                    <= policy.keep_recent_tokens
-            })
-            .unwrap_or(0);
+        // 尾部超预算时固定保留最后一条用户消息及其后的工作过程；预算不再
+        // 把 keep_count 退化为 0，也不摘要掉当前用户请求。
+        keep_count = last_user_turn.unwrap_or_else(|| keep_count.max(1));
     }
-    keep_count
+    keep_count.max(1).min(active.len())
 }

@@ -106,23 +106,8 @@ impl SessionInner {
         }
         let stop_below = (trigger == CompactionTrigger::Pressure)
             .then(|| policy.trigger_threshold());
-        // 非溢出压缩前只允许修剪压缩后仍会保留的尾部，避免改写摘要请求要复用的前缀。
-        let last_request_history_len = *self
-            .last_request_history_len
-            .lock()
-            .expect("last request history length lock poisoned");
-        let protected_keep_count = (trigger != CompactionTrigger::Overflow
-            && policy.compaction_enabled)
-            .then(|| planned_keep_count(policy, &messages[retained_from..]));
-        let prune_from = if let Some(keep_count) = protected_keep_count {
-            messages
-                .len()
-                .saturating_sub(keep_count)
-                .min(last_request_history_len)
-                .max(retained_from)
-        } else {
-            retained_from
-        };
+        // 摘要前先对所有活动工具结果修剪/落盘，避免大工具结果原样进入摘要请求。
+        let prune_from = retained_from;
         let (pruned, prune_actions) = match self
             .prune_tool_results(
                 turn_id,
@@ -177,20 +162,22 @@ impl SessionInner {
                 // 仅修剪工具结果就已解除压力，跳过摘要模型调用。
                 return ToolLoopControl::Continue;
             }
+            if trigger == CompactionTrigger::Overflow {
+                let safe_limit = policy
+                    .context_window
+                    .saturating_sub(policy.output_reserve_tokens);
+                if tokens_before <= safe_limit {
+                    // 修剪后已回到可用窗口内，直接重试主请求，无需再摘要。
+                    return ToolLoopControl::Continue;
+                }
+            }
         }
         if !policy.compaction_enabled {
             // 压力触发的修剪允许独立生效；摘要压缩关闭时不进入摘要模型调用。
             return ToolLoopControl::Continue;
         }
         let active = &messages[retained_from..];
-        let mut keep_count = if trigger == CompactionTrigger::Overflow {
-            0
-        } else {
-            planned_keep_count(policy, active)
-        };
-        if let Some(protected) = protected_keep_count {
-            keep_count = keep_count.max(protected);
-        }
+        let keep_count = planned_keep_count(policy, active);
         let keep_start = messages.len() - keep_count;
         let old_messages = &messages[retained_from..keep_start];
         if old_messages.is_empty()

@@ -130,9 +130,9 @@ pub struct Config {
     pub max_loaded_sessions: usize,
     /// 0 表示按窗口自动推导（`min(0.8W, W - output_reserve - headroom)`）。
     pub compaction_threshold: u64,
-    /// 0 表示自动（默认保留最近 8 条）。
+    /// 0 表示自动（默认保留最近 8 条）；最后一条用户消息及其后的工作过程始终保留。
     pub keep_recent_messages: usize,
-    /// 0 表示自动（16% 的可用窗口）。
+    /// 0 表示自动（16% 的可用窗口）；尾部超预算时仍保留最后一条用户消息起的消息。
     pub keep_recent_tokens: u64,
     /// 压缩后逐字保留原始用户消息的 token 预算；0 表示自动（最多 8,000 且不超过窗口的 1/4）。
     pub keep_user_message_tokens: u64,

@@ -104,11 +104,7 @@ impl SessionInner {
             let latest_user = active
                 .iter()
                 .rposition(|message| message.role == Role::User);
-            let keep_count = if trigger == CompactionTrigger::Overflow {
-                0
-            } else {
-                planned_keep_count(policy, active)
-            };
+            let keep_count = planned_keep_count(policy, active);
             let keep_start = messages.len().saturating_sub(keep_count);
             let image_at_risk = latest_user.is_some_and(|index| {
                 retained_from + index < keep_start && !active[index].images.is_empty()

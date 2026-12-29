@@ -55,8 +55,9 @@ pub struct ContextUsage {
 
 /// 上下文预算与压缩策略。
 ///
-/// `keep_recent_messages` 与 `keep_recent_tokens` 都是“最多保留”的上限；
-/// 值为 0 表示该维度不限制。压缩后至少保留一条最近消息。
+/// `keep_recent_messages` 与 `keep_recent_tokens` 都是优先控制的预算上限；
+/// 值为 0 表示该维度不限制。压缩后固定保留最后一条用户消息及其后的工作过程，
+/// 尾部超预算时不再退化为保留 0 条；没有 user 消息时至少保留最后一条消息。
 /// `min_reclaim_tokens` 是缓存感知闸门：压力/手动压缩的预计回收量低于该值时
 /// 不改写稳定前缀，避免为很小收益打断 prompt cache。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

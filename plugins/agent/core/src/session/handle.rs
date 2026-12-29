@@ -87,7 +87,6 @@ impl Session {
         let active_start = restored.context.retained_from.min(history.len());
         let loaded_host_tools =
             active_tool_references(&filter_suggest_exchanges(&history[active_start..]));
-        let initial_request_history_len = history.len();
         let inner = Arc::new(SessionInner {
             id,
             root_session_id,
@@ -120,7 +119,6 @@ impl Session {
             context_dir,
             spill,
             notes_path,
-            last_request_history_len: StdMutex::new(initial_request_history_len),
             loaded_skills: StdMutex::new(loaded_skills),
             recent_tool_outputs: StdMutex::new(VecDeque::new()),
         });

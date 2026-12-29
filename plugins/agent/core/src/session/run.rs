@@ -427,15 +427,11 @@ impl SessionInner {
                 state.recovery_archive.clone(),
             )
         };
-        let (history_len, active_history) = {
+        let active_history = {
             let history = self.history.lock().await;
             let start = retained_from.min(history.len());
-            (history.len(), history[start..].to_vec())
+            history[start..].to_vec()
         };
-        *self
-            .last_request_history_len
-            .lock()
-            .expect("last request history length lock poisoned") = history_len;
         let mut active = filter_suggest_exchanges(&active_history);
         if self.deps.provider.prune_stale_reasoning() {
             prune_stale_reasoning(&mut active);

@@ -157,7 +157,7 @@
       "min": 0,
       "max": 1000,
       "default": 0,
-      "description": "压缩后最多保留的最近消息条数；0 表示自动（8 条）。"
+      "description": "压缩后优先保留的最近消息条数；0 表示自动（8 条）；最后一条用户消息及其后的工作过程始终保留。"
     },
     {
       "key": "keep_recent_tokens",
@@ -166,7 +166,7 @@
       "min": 0,
       "max": 2000000,
       "default": 0,
-      "description": "压缩后最近消息的 token 上限；0 表示自动（可用窗口的 16%）。"
+      "description": "压缩后最近消息的 token 预算；0 表示自动（可用窗口的 16%）；最后一条用户消息及其后的工作过程始终保留，超出预算也不退化为 0。"
     },
     {
       "key": "keep_user_message_tokens",

@@ -972,7 +972,7 @@ impl ModelProvider for HugeCompactionProvider {
 }
 
 #[tokio::test]
-async fn compaction_drops_oversized_retained_tool_outputs_and_bounds_summary_request() {
+async fn current_turn_huge_tool_output_is_pruned_before_request() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -1003,55 +1003,24 @@ async fn compaction_drops_oversized_retained_tool_outputs_and_bounds_summary_req
         .expect("run")
         .collect()
         .await;
-    let compaction = events.iter().find_map(|event| match event {
-        AgentEvent::Compaction {
-            tokens_before,
-            tokens_after,
-            summary,
-            ..
-        } => Some((*tokens_before, *tokens_after, summary.clone())),
-        _ => None,
-    });
-    let (tokens_before, tokens_after, summary) = compaction.expect("compaction event");
-    assert_eq!(summary, "SUMMARY_AFTER_HUGE");
-    assert!(
-        tokens_before > tokens_after,
-        "压缩后应明显变小：{tokens_before} -> {tokens_after}"
-    );
-    assert!(
-        tokens_after < 4_000,
-        "超大工具结果不应留在保留窗口：{tokens_after}"
-    );
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance { kind, .. } if kind == "tool_result_pruned"
+    )));
     let requests = requests.lock().expect("requests lock");
-    let summary_request = requests
-        .iter()
-        .find(|request| {
-            request.messages.iter().any(|message| {
-                message.role == Role::User && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
-            })
-        })
-        .expect("summary request");
-    let total_chars: usize = summary_request
-        .messages
-        .iter()
-        .map(|message| message.content.len())
-        .sum();
-    assert!(
-        total_chars < 20_000,
-        "摘要请求应受字符预算限制：{total_chars}"
-    );
-    assert!(summary_request
-        .messages
-        .iter()
-        .any(|message| message.content.contains("摘要输入已截断")));
+    assert_eq!(requests.len(), 2, "工具调用 + 修剪后的最终请求");
     let final_request = requests.last().expect("final request");
-    assert!(
-        final_request
-            .messages
-            .iter()
-            .all(|message| message.content.len() < 100_000),
-        "压缩后的模型请求不应再包含超大工具正文"
-    );
+    let tool = final_request
+        .messages
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("tool result");
+    assert!(tool.content.len() < 20_000, "{}", tool.content.len());
+    assert!(tool.content.contains("tool result middle pruned"));
+    assert!(tool.content.contains("full content saved to:"));
     session.close();
 }
 
@@ -1305,7 +1274,7 @@ impl ModelProvider for OverflowRecoveryProvider {
 }
 
 #[tokio::test]
-async fn context_overflow_prunes_compacts_and_retries_once() {
+async fn context_overflow_prunes_and_retries_once() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -1347,21 +1316,13 @@ async fn context_overflow_prunes_compacts_and_retries_once() {
         event,
         AgentEvent::ContextMaintenance { kind, .. } if kind == "overflow_recovery"
     )));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        AgentEvent::ContextMaintenance { kind, .. } if kind == "active_state_reattached"
-    )));
-    assert!(events
+    assert!(!events
         .iter()
-        .any(|event| matches!(event, AgentEvent::Compaction { summary, .. } if summary == "OVERFLOW_SUMMARY")));
-    assert_eq!(*summary_calls.lock().expect("summary calls"), 1);
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    assert_eq!(*summary_calls.lock().expect("summary calls"), 0);
     let requests = requests.lock().expect("requests lock");
-    assert_eq!(requests.len(), 4, "工具调用、溢出失败、摘要、重试请求");
+    assert_eq!(requests.len(), 3, "工具调用、溢出失败、修剪后的重试请求");
     let final_request = requests.last().expect("final request");
-    assert!(final_request
-        .messages
-        .iter()
-        .any(|message| message.content.contains("OVERFLOW_SUMMARY")));
     assert!(final_request
         .messages
         .iter()
@@ -4955,7 +4916,7 @@ async fn compaction_archive_splits_oversized_batch_below_grep_limit() {
 }
 
 #[tokio::test]
-async fn compaction_prune_does_not_touch_cached_old_tool_result_for_summary_prefix() {
+async fn compaction_prunes_cached_old_tool_result_before_summary() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -5002,20 +4963,19 @@ async fn compaction_prune_does_not_touch_cached_old_tool_result_for_summary_pref
         .rev()
         .find(|request| is_summary_request(request))
         .expect("summary request");
-    let previous = requests[1].clone();
-    let summary_prefix = &summary.messages[..summary.messages.len() - 1];
-    assert_eq!(
-        summary_prefix, previous.messages.as_slice(),
-        "摘要请求必须与上一轮主请求逐字一致，且不能修剪已被缓存的旧工具结果"
-    );
-    let tool = summary_prefix
+    let tool = summary
+        .messages
         .iter()
         .find(|message| message.role == Role::Tool)
         .expect("tool result");
-    assert!(tool.content.starts_with("row-0000-"));
-    assert!(tool.content.chars().count() > 60_000);
-    assert!(!tool.content.contains("[... tool result middle pruned ...]"));
-    assert_eq!(summary.tools, previous.tools);
+    assert!(
+        tool.content.contains("[... tool result middle pruned ...]"),
+        "{}",
+        tool.content
+    );
+    assert!(tool.content.contains("full content saved to:"));
+    assert!(tool.content.chars().count() < 20_000);
+    assert_eq!(summary.tools, requests[1].tools);
     session.close();
 }
 
@@ -5853,7 +5813,7 @@ async fn unprofitable_prefix_pressure_skips_compaction_and_advises_new_session()
 }
 
 #[tokio::test]
-async fn pressure_compaction_keeps_current_user_image_and_advises_new_session() {
+async fn pressure_compaction_keeps_current_user_image_in_tail() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -5880,7 +5840,7 @@ async fn pressure_compaction_keeps_current_user_image_and_advises_new_session() 
         .await
         .expect("open session");
     let _: Vec<AgentEvent> = session
-        .run("hello")
+        .run(format!("hello {}", "A".repeat(2_000)))
         .await
         .expect("first")
         .collect()
@@ -5897,27 +5857,30 @@ async fn pressure_compaction_keeps_current_user_image_and_advises_new_session() 
         .expect("second")
         .collect()
         .await;
-    assert!(!events
-        .iter()
-        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
-    let advice = events
-        .iter()
-        .find_map(|event| match event {
-            AgentEvent::ContextMaintenance { kind, detail, .. }
-                if kind == "new_session_advised" =>
-            {
-                Some(detail.clone())
-            }
-            _ => None,
-        })
-        .expect("new session advice");
-    assert!(advice.contains("图片"), "{advice}");
-    assert!(advice.contains("建议新建会话"), "{advice}");
-    assert_eq!(
-        provider.requests.lock().expect("requests lock").len(),
-        2,
-        "只应有两轮主请求，不应发起摘要请求"
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Compaction { .. })),
+        "{events:?}"
     );
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance { kind, detail, .. }
+            if kind == "new_session_advised" && detail.contains("图片")
+    )));
+    let requests = provider.requests.lock().expect("requests lock");
+    let final_main = requests
+        .iter()
+        .rev()
+        .find(|request| !is_summary_request(request))
+        .expect("final main request");
+    assert!(final_main.messages.iter().any(|message| {
+        message.role == Role::User
+            && message
+                .images
+                .iter()
+                .any(|image| image.data_url.contains("data:image/png;base64,AAAA"))
+    }));
     session.close();
 }
 
