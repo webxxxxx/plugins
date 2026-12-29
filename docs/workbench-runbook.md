@@ -720,3 +720,19 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 需求：flow 节点/后台调用方希望像输入框模式菜单一样，在 `agent.chat` 调用时直接指定 `read_only`（仅可查看）、`workspace_write`（工作区内修改）或 `full_access`（完全权限），并可直接指定 `provider`、`model`、`reasoning_effort`，不必先单独调用 `session_set_options`。
 - 决策与事实：`chat` 新增可选 `mode`、`provider`、`model`、`reasoning_effort` 参数，沿用 `session_set_options` 的校验、合并与 `null` 清除语义；在回合启动前写入会话覆盖，同步审批策略并应用模型选择，当前回合立即生效，未传时保持原值，运行中的会话（含插话）拒绝修改。`mode` 是权限模式，不等于 Agent 预设“编程模式”（`coding` 仍用 `preset_activate`）。
 - 验证：Agent 插件新增 3 个 `chat_options_tests` 用例，覆盖模式三值/清除/非法值/运行中拒绝/立即影响审批策略，以及模型选择/保持/清除/非法值/运行中拒绝；全量 208 passed；既有 `size-lint` 5 条违规无新增；`git diff --check` 通过；已构建并替换安装本机 Agent 0.41.153（安装二进制与构建产物 SHA-256 一致）。
+
+## 82. Agent 项目名与 WebXUI 新项目目录重名（ADR-0121）
+
+- 现象：Agent 默认工作区是 `D:\learn\harmess_workspace`，WebXUI 新建复杂项目工作区是 `D:\test\todo` 时，`agent.project_open` 因 basename `todo` 与 Agent 已登记项目重名而报“项目名已存在”，首次实施在 `req_open` 失败；用户误以为项目 id 重复。
+- 根因：Agent 项目注册表以 basename 为全局唯一名字，默认工作区发现的项目与外部工作区同名即冲突；WebXUI 项目 id 是路径哈希，二者身份不同。
+- 修复：`project_open` 对不同路径的同名目录自动登记为 `<basename>-<sha256 前 8 位>`（必要时加数字后缀），响应 `name_conflict:true`，返回 `project.name` 供 WebXUI 会话与清理使用；同路径幂等、`project_create`/`project_rename` 显式重名仍拒绝。
+- 验证：Agent 项目测试覆盖同路径幂等、同名不同路径别名、`.scratch` 初始化、别名会话与显式重名拒绝；见票面 #200。
+- 验证结果：`project_open_aliases_same_basename_on_different_paths` 通过；Agent 全量 209 passed；`size-lint` 既有 5 条违规无新增。
+
+## 83. 清理流数据后需求仍显示“开发中”（#201，ADR-0122）
+
+- 现象：首次实施失败后删除 Agent 项目并清空 flow runs，WebXUI 需求仍显示“开发中/实施中”，但 `flow_active=false`。
+- 根因：无活跃 run 时退回 deck 派生，spec 存在且有未关闭票据就得到 `development`；run 记录整体缺失时没有覆盖为停止状态。
+- 修复：宿主 run 列表查询成功、需求有 effort、非完成/阻塞、无活跃 run 且无任何 run 记录时，活动阶段派生状态改为 `stopped_failed`，`flow_error` 写 `status:missing` 与“流程数据不存在（可能已被清理），请重新启动流程”；`completion_check`/`pending`/`blocked`/`completed` 与宿主流表失败时的降级行为不变。
+- 验证：WebXUI workbench 回归用例覆盖无 run + spec/未关闭票据 → `stopped_failed`、`flow_active=false`、重新 implement 能起新 run；见票面 #201。
+- 验证结果：新增回归通过；WebXUI 串行全量 189 passed（并行全量下两个既有 `dev_run` 时序用例等待窗口超时，单独复跑与串行全量通过）。

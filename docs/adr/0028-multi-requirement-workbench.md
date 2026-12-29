@@ -35,6 +35,7 @@ Accepted（2026-12-27；设计经 grill-with-docs 确认，已按票 01–11 实
 ### 2. 需求状态与完成核对
 
 - 需求状态由 flow、deck 状态和 `blocked_by` 派生：待实施 / 已阻塞 / 需求拆解中 / 待确认需求(G1) / 原型设计中 / 待确认原型(G2) / 规格复核拆票中 / 开发中 / 完成核对中 / 已完成 / 已停止或失败。
+- flow run 数据整体缺失（例如被清理）且宿主查询成功时，活动阶段派生状态显示为 `stopped_failed` 并带“重新启动流程”提示，不再仅凭 deck 未关闭票据显示“开发中”（ADR-0122）。
 - 需求 `已完成` 以该需求的 deck spec 容器关闭为准；map 关闭不改变需求完成状态；G3/G4 不自动设置需求完成。
 - `dev_check` 后新增完成核对节点：`complete_open → complete_prompt → complete_chat → complete_watch → complete_check`。
   - 新 `spec-complete` prompt 对齐 deck spec 完成语义：读 spec、ticket、实现证据；通过才关闭 spec；有实现缺陷建 bug，有 spec 验收范围缺口建 spec-ticket，不关闭 spec。

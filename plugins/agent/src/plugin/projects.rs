@@ -300,6 +300,7 @@ impl AgentPlugin {
             return Ok(json!({
                 "ok": true,
                 "existing": true,
+                "name_conflict": false,
                 "project": {
                     "name": existing.name,
                     "path": existing.path.display().to_string(),
@@ -311,13 +312,13 @@ impl AgentPlugin {
             .file_name()
             .and_then(|value| value.to_str())
             .ok_or_else(|| format!("无法从目录名读取项目名：{}", path.display()))?;
-        let name = validate_project_name(folder_name)?;
-        if let Some(existing) = find_project(&projects, &name) {
-            return Err(format!(
-                "项目名已存在：{name}（{}）；请先重命名已有项目或更改目录名",
-                existing.path.display()
-            ));
-        }
+        let base_name = validate_project_name(folder_name)?;
+        let name_conflict = find_project(&projects, &base_name).is_some();
+        let name = if name_conflict {
+            unique_project_name(&projects, &base_name, &path)
+        } else {
+            base_name
+        };
         let created_marker = ensure_scratch_marker(&path)?;
         let project = Project {
             name: name.clone(),
@@ -335,6 +336,7 @@ impl AgentPlugin {
         Ok(json!({
             "ok": true,
             "existing": false,
+            "name_conflict": name_conflict,
             "project": {
                 "name": project.name,
                 "path": project.path.display().to_string(),

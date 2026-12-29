@@ -722,14 +722,15 @@ fn pending_failure_map(
 }
 
 /// 每个需求最近一条 flow run（不论状态），用于把 flow 失败原因同步到需求。 
-fn latest_runs_for_project(host: &dyn FlowHost, project_id: &str) -> BTreeMap<String, Value> {
+fn latest_runs_for_project(
+    host: &dyn FlowHost,
+    project_id: &str,
+) -> Result<BTreeMap<String, Value>, String> {
     let mut latest: BTreeMap<String, (String, Value)> = BTreeMap::new();
-    let Ok(listed) = host.list_runs(json!({
+    let listed = host.list_runs(json!({
         "flow": "webxui.workbench.pipeline",
         "limit": 1000,
-    })) else {
-        return BTreeMap::new();
-    };
+    }))?;
     let runs = listed
         .as_array()
         .cloned()
@@ -766,10 +767,10 @@ fn latest_runs_for_project(host: &dyn FlowHost, project_id: &str) -> BTreeMap<St
             latest.insert(requirement_id.to_string(), (started_at, full));
         }
     }
-    latest
+    Ok(latest
         .into_iter()
         .map(|(id, (_, run))| (id, run))
-        .collect()
+        .collect())
 }
 
 fn derive(
@@ -882,9 +883,52 @@ fn derive(
     }
     // flow 运行失败/取消时，不能只依赖前端派生状态：把最近一次 run 的停止原因挂到
     // 需求上，并把没有活跃 run 的需求标成 stopped_failed，让 UI 能显示错误并允许重试。
-    let latest_runs = latest_runs_for_project(host, &project.id);
+    let latest_runs_result = latest_runs_for_project(host, &project.id);
+    let runs_available = latest_runs_result.is_ok();
+    let latest_runs = latest_runs_result.unwrap_or_default();
     let executions = super::agent::list_executions(workbench.paths());
     let mut flow_errors = BTreeMap::new();
+    if runs_available {
+        for (id, row) in &by_id {
+            if row
+                .get("effort")
+                .and_then(Value::as_str)
+                .is_none_or(|value| value.trim().is_empty())
+                || active.contains(id)
+                || latest_runs.contains_key(id)
+            {
+                continue;
+            }
+            let Some((status, _, _)) = statuses.get(id) else {
+                continue;
+            };
+            if !matches!(
+                status.as_str(),
+                "requirement_breaking"
+                    | "g1"
+                    | "prototype"
+                    | "g2"
+                    | "spec_review"
+                    | "development"
+            ) {
+                continue;
+            }
+            if let Some((status, _, _)) = statuses.get_mut(id) {
+                *status = "stopped_failed".to_string();
+            }
+            flow_errors.insert(
+                id.clone(),
+                json!({
+                    "run_id": Value::Null,
+                    "message": "流程数据不存在（可能已被清理），请重新启动流程",
+                    "status": "missing",
+                    "stop_source": "flow",
+                    "started_at": Value::Null,
+                    "finished_at": Value::Null,
+                }),
+            );
+        }
+    }
     for (id, row) in &by_id {
         if row
             .get("effort")

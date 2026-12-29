@@ -104,6 +104,32 @@ pub(super) fn find_project_by_path<'a>(
         .find(|project| compare_key(&project.path) == target)
 }
 
+/// 为 `project_open` 的同名不同路径目录生成确定性唯一别名。
+pub(super) fn unique_project_name(projects: &[Project], base: &str, path: &Path) -> String {
+    let digest = agent_core::sha256_hex(path.to_string_lossy().as_bytes());
+    let short = &digest[..8];
+    for attempt in 0..u32::MAX {
+        let suffix = if attempt == 0 {
+            format!("-{short}")
+        } else {
+            format!("-{short}-{}", attempt + 1)
+        };
+        let max_stem = 64usize.saturating_sub(suffix.chars().count());
+        let mut stem: String = base.chars().take(max_stem).collect();
+        while stem.ends_with('.') || stem.ends_with(' ') {
+            stem.pop();
+        }
+        if stem.is_empty() {
+            stem = "project".chars().take(max_stem).collect();
+        }
+        let candidate = format!("{stem}{suffix}");
+        if find_project(projects, &candidate).is_none() {
+            return candidate;
+        }
+    }
+    unreachable!("project name suffix space exhausted")
+}
+
 /// 预计算项目根路径的比较键；批量匹配会话时避免为每个会话重复规范化全部项目路径。
 pub(super) struct ProjectMatcher<'a> {
     projects: Vec<(&'a Project, PathBuf, usize)>,

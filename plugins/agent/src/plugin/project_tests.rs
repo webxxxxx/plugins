@@ -276,27 +276,6 @@ fn project_registry_supports_custom_location_and_open_initialization() {
     assert!(plain.join(".scratch").is_dir());
     assert!(plain.join("keep.txt").is_file());
 
-    let duplicate_path = temp.path().join("elsewhere").join("outside");
-    std::fs::create_dir_all(duplicate_path.join(".scratch")).expect("duplicate scratch");
-    let ToolOutcome::Error(message) = plugin.call(
-        "project_open",
-        &json!({"path": duplicate_path.display().to_string()}),
-    ) else {
-        panic!("opening a duplicate project name should fail");
-    };
-    assert!(message.contains("项目名已存在"), "{message}");
-
-    let duplicate_plain = temp.path().join("duplicate").join("plain");
-    std::fs::create_dir_all(&duplicate_plain).expect("duplicate plain dir");
-    let ToolOutcome::Error(message) = plugin.call(
-        "project_open",
-        &json!({"path": duplicate_plain.display().to_string()}),
-    ) else {
-        panic!("opening a duplicate plain directory should fail");
-    };
-    assert!(message.contains("项目名已存在"), "{message}");
-    assert!(!duplicate_plain.join(".scratch").exists());
-
     let session = call_json(
         &mut plugin,
         "session_new",

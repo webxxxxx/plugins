@@ -651,6 +651,9 @@ mod chat_options_tests;
 mod host_tool_tests;
 
 #[cfg(test)]
+mod project_alias_tests;
+
+#[cfg(test)]
 mod preset_tests;
 
 #[cfg(test)]
