@@ -6991,6 +6991,12 @@ fn pending_release_tracks_git_commits_and_finishes_with_spk_attachments() {
     let wb = workbench(&paths);
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "dev", "content": "development complete"}),
+    );
     fs::write(workspace.join("done.txt"), "completed work").expect("write");
     let status = std::process::Command::new("git")
         .args(["-C", workspace.to_str().unwrap(), "add", "-A"])

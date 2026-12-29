@@ -82,3 +82,7 @@
   - 真实 `wb_requirement_completion_start`（req-0003，completion_check）：成功启动独立 completion flow（run-1798379706179-1）；agent 读取源码/测试证据后调用 deck.issue_patch 关闭 spec，审批由用户批准后需求状态变为 **completed**，flow 校验通过（同步后的 pipeline/complete flow 被宿主接受）；随后 `wb_releases_list` 自动生成待发布 `pending-1798379798461`（2 个提交：8c4bcb3、adaddff，completedTicketCount=5），说明 flow 与待发布自动记录真实生效。
   - 发布按钮/下载/打开资源管理器：核心逻辑由 Rust 单测覆盖（pending 提交→publishing→published、附件解析、白名单拒绝）；未在真实宿主重复点击发布（避免未经用户确认再发布 0.1.1）。
 - 限制：完成核对发现新票时通过另起 pipeline run 实现自动回到开发（无回边）；若 agent 未关闭 spec 且未建新票，completion_check 节点失败提示人工；skip_review=true 自动关闭 spec 仅在票全完成时允许；待发布发布时要求 HEAD 与 pending 记录一致且 tracked 工作区干净，有新提交会刷新 pending；发布失败保留 failed 状态供重试。
+
+## 更新：开发完成前的自动 pending 门禁（ADR-0128）
+
+- 原实现只按 `最新已发布 gitHead..HEAD` 生成 pending，不判断阶段，导致原型和管理提交也显示为待发布；ADR-0128 增加 `gates.G3` 门禁（开发工件或全部实施票完成）后才创建/返回自动 pending，`publishing` 状态保留，手动发布入口不变。因此上面的“自动生成待发布”仅适用于开发完成后的项目。

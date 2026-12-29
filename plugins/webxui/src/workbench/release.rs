@@ -342,6 +342,19 @@ fn preview_platform(project: &Project) -> String {
         .unwrap_or_else(|| SUPPORTED_PLATFORMS[4].to_string())
 }
 
+/// 自动待发布只在开发完成（G3）后出现；原型/规格阶段的管理提交不冒充可发布成果。
+fn development_complete(workbench: &Workbench, project: &Project) -> bool {
+    super::progress::progress_get(workbench, &json!({ "project_id": project.id }))
+        .ok()
+        .and_then(|progress| {
+            progress
+                .get("gates")
+                .and_then(|gates| gates.get("G3"))
+                .and_then(Value::as_bool)
+        })
+        .unwrap_or(false)
+}
+
 /// 自动维护 `<workspace>/releases/pending.json`：记录最新已发布 gitHead..HEAD 的提交。
 pub fn ensure_pending_record(
     workbench: &Workbench,
@@ -353,6 +366,9 @@ pub fn ensure_pending_record(
         .is_some_and(|record| record.get("status").and_then(Value::as_str) == Some("publishing"))
     {
         return Ok(existing);
+    }
+    if !development_complete(workbench, project) {
+        return Ok(None);
     }
     let Some(head) = git_head(&project.workspace) else {
         return Ok(existing);

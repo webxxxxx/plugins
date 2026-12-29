@@ -181,6 +181,12 @@ fn pending_publish_rejects_dirty_tracked_workbench_metadata() {
     let wb = workbench(&paths);
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "dev", "content": "development complete"}),
+    );
     fs::write(workspace.join(".workbench").join("tracked.json"), "{}").expect("metadata");
     git_commit_all(&workspace, "chore: track workbench metadata");
     let listed = call_ok(&wb, &host, "wb_releases_list", json!({"project_id": "p1"}));
@@ -193,4 +199,57 @@ fn pending_publish_rejects_dirty_tracked_workbench_metadata() {
     )
     .expect_err("dirty metadata must block publish");
     assert!(error.contains("未提交改动"), "{error}");
+}
+
+#[test]
+fn pending_release_is_hidden_until_development_completes() {
+    let paths = paths();
+    let tracker = FakeTracker::seeded(deck_snapshot("demo-app", None, &[]));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    fs::write(workspace.join("prototype.txt"), "prototype work").expect("prototype file");
+    git_commit_all(&workspace, "chore: prototype work");
+    fs::create_dir_all(workspace.join("releases")).expect("releases dir");
+    fs::write(
+        workspace.join("releases").join("pending.json"),
+        serde_json::to_vec(&json!({
+            "id": "pending-stale",
+            "status": "pending",
+            "headCommit": "stale",
+            "commits": [{"sha": "stale"}]
+        }))
+        .unwrap(),
+    )
+    .expect("stale pending file");
+
+    let before = call_ok(&wb, &host, "wb_releases_list", json!({"project_id": "p1"}));
+    assert_eq!(before["pending"], Value::Null, "{before}");
+    assert!(
+        before["releases"].as_array().unwrap().is_empty(),
+        "prototype commits must not become a pending release: {before}"
+    );
+    let prepared = call_ok(&wb, &host, "wb_release_prepare", json!({"project_id": "p1"}));
+    assert_eq!(prepared["pending_release"], Value::Null, "{prepared}");
+    assert_eq!(
+        prepared["workspace"],
+        json!(workspace.to_string_lossy()),
+        "manual release still gets the workspace snapshot"
+    );
+
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "dev", "content": "development complete"}),
+    );
+    let after = call_ok(&wb, &host, "wb_releases_list", json!({"project_id": "p1"}));
+    assert_eq!(after["pending"]["status"], json!("pending"), "{after}");
+    assert_eq!(after["releases"][0]["pending"], json!(true), "{after}");
+    let prepared = call_ok(&wb, &host, "wb_release_prepare", json!({"project_id": "p1"}));
+    assert_eq!(
+        prepared["pending_release"]["status"],
+        json!("pending"),
+        "{prepared}"
+    );
 }

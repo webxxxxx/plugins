@@ -769,3 +769,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：流水线增加 `proto_attachments`（`wb_requirement_mode`）并把 attachments 传给 `proto_chat`；原型 prompt 明确不要写 PS1 像素探针，参考图随消息提供直接查看；produced-files 展开宿主调用、识别 WebXUI `svelte_file_write` 映射页面/组件路径；新增只读 `file_exists` 过滤已删除文件。同步更新 `skills/webxui` 源与宿主副本。
 - 验证：见 ADR-0127 与票面 #206；真实生成页由 WebXUI 仓 ADR-0017/0018 一并修复编辑器可解析问题。
 - 验证结果：Agent **213 passed**；WebXUI 插件 **194 passed**；Agent 新增 `produced-files.test.mjs` 通过；WebXUI 源码 **1418 passed**、typecheck 与 `build:editor` 通过；真实 `home.svelte` 在 PageCodec 中解析 34 个组件、往返一致并可通过 Svelte 编译；`size-lint` 无新增违规；已安装 Agent 0.41.153 / WebXUI 0.3.211 并同步宿主技能。完整 `D:\test\webxui\pages\home.svelte` 原本因 PageCodec 语言子集与生成写法不一致无法打开，现已按编辑器新链路验证可解析。
+
+## 89. 自动待发布记录在开发完成前不出现（ADR-0128）
+
+- 现象：原型阶段发布 tab 显示“0 个版本 · 1 条待发布”，待发布行是 `5935c67 · 14 个提交`，这些提交全是初始化、需求创建和 Decision 等 `chore:` 记录。
+- 根因：`ensure_pending_record` 只按最近发布 `gitHead` 与当前 HEAD 的差值生成 pending，没有检查 G3/开发完成；`wb_releases_list` 与 `wb_release_prepare` 都会无条件调用它。
+- 修复：自动待发布要求 `wb_progress_get.gates.G3` 成立；开发未完成时返回无 pending，保留 `publishing` 记录；手动发布入口和已发布记录行为不变。
+- 验证：见 ADR-0128 与票面 #207。
+- 验证结果：新增回归通过（原型提交 + 旧 `pending.json` 被隐藏，补齐 G3 后重新出现；手动 `wb_release_prepare` 仍返回 workspace）；既有待发布与 dirty tracked 校验通过；WebXUI 串行全量 195 passed、`workbench-ui-test.mjs` 33 passed；已替换安装 WebXUI 0.3.211。详见 ADR-0128 与 #207。
