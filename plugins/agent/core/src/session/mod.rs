@@ -105,6 +105,7 @@ pub(crate) struct SessionDeps {
     pub(crate) host_tool_loading: HostToolLoading,
     /// 可按策略前置加载的宿主工具（搜索模式下通过固定元工具访问）。
     pub(crate) deferred_host_tools: Vec<Arc<dyn Tool>>,
+    pub(crate) resident_builtin_tools: Vec<String>,
     pub(crate) tool_catalog: Option<Arc<ToolCatalog>>,
     pub(crate) context_storage: Option<PathBuf>,
     /// 图片附件引用解析根目录（插件 data 目录）。
@@ -400,12 +401,12 @@ impl SessionInner {
         if self.builtin_tools_deferred() {
             if self.native_deferred_tools() {
                 for spec in &mut specs {
-                    if crate::tools::is_deferrable_builtin_tool(&spec.name) {
+                    if self.is_deferred_builtin_tool(&spec.name) {
                         spec.defer_loading = true;
                     }
                 }
             } else {
-                specs.retain(|spec| !crate::tools::is_deferrable_builtin_tool(&spec.name));
+                specs.retain(|spec| !self.is_deferred_builtin_tool(&spec.name));
             }
         }
         if specs.iter().any(|spec| spec.name == "Skill") {
@@ -446,8 +447,17 @@ impl SessionInner {
                 &self.deps.tool_groups,
             )
             .into_iter()
-            .filter(|spec| crate::tools::is_deferrable_builtin_tool(&spec.name))
+            .filter(|spec| self.is_deferred_builtin_tool(&spec.name))
             .collect()
+    }
+
+    pub(super) fn is_deferred_builtin_tool(&self, name: &str) -> bool {
+        crate::tools::is_deferrable_builtin_tool(name)
+            && !self
+                .deps
+                .resident_builtin_tools
+                .iter()
+                .any(|resident| resident == name)
     }
 
     /// 解析一次顶层来源工具并在会话内固定；元数据未就绪时保持空集合，不等待。

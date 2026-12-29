@@ -52,6 +52,7 @@ impl Plugin for AgentPlugin {
             "preset_save" => self.preset_save(arguments),
             "preset_delete" => self.preset_delete(arguments),
             "preset_activate" => self.preset_activate(arguments),
+            "preset_reset" => self.preset_reset(arguments),
             "mcp_list" => self.mcp_list_json(),
             "mcp_save" => self.mcp_save(arguments),
             "mcp_delete" => self.mcp_delete(arguments),

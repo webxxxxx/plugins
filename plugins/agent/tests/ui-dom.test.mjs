@@ -3624,10 +3624,12 @@ await runCheck(
           name: '编程模式',
           description: '带 Deck 任务面板工具的编程预设',
           builtin: true,
+          customized: true,
           active: false,
           tool_groups: [],
           host_tools: null,
           resident_host_tools: ['svcd.services', 'deck_context'],
+          resident_builtin_tools: ['read_file', 'grep'],
         },
         {
           id: 'custom-filter',
@@ -3638,6 +3640,7 @@ await runCheck(
           tool_groups: ['host_read'],
           host_tools: [],
           resident_host_tools: ['deck_context'],
+          resident_builtin_tools: ['read_file'],
         },
       ],
       defaults: {
@@ -3661,7 +3664,8 @@ await runCheck(
     );
     body.dataset.codingpreset = String(
       codingCard?.textContent.includes('顶层宿主工具 2 个') &&
-        !codingCard.querySelector('button[title="编辑预设"]'),
+        Boolean(codingCard.querySelector('button[title="编辑预设"]')) &&
+        Boolean(codingCard.querySelector('button[title="恢复初始预设"]')),
     );
     const card = [...document.querySelectorAll('.agent-settings-card')].find((node) =>
       node.textContent.includes('自定义过滤'),
@@ -3677,6 +3681,7 @@ await runCheck(
     const groups = fieldInput('工具组');
     const allowed = fieldInput('宿主工具白名单');
     const resident = fieldInput('顶层宿主工具');
+    const builtinTools = fieldInput('顶层内置工具');
     const labels = [...document.querySelectorAll('.agent-settings-field .agent-settings-label')].map(
       (node) => node.textContent,
     );
@@ -3684,13 +3689,16 @@ await runCheck(
       labels.includes('工具组') &&
         labels.includes('宿主工具白名单') &&
         labels.includes('顶层宿主工具') &&
+        labels.includes('顶层内置工具') &&
         groups?.value === 'host_read' &&
         allowed?.value === '（空）' &&
-        resident?.value === 'deck_context',
+        resident?.value === 'deck_context' &&
+        builtinTools?.value === 'read_file',
     );
     if (groups) groups.value = 'host_read, svcd';
     if (allowed) allowed.value = 'svcd.services, svcd.logs';
     if (resident) resident.value = 'deck_context, deck_probe';
+    if (builtinTools) builtinTools.value = 'read_file, grep';
     document.querySelector('.agent-settings-primary')?.click();
     await new Promise((r) => setTimeout(r, 250));
     const calls = (globalThis.__pluginArgs ?? []).filter((call) => call.name === 'preset_save');
@@ -3698,7 +3706,8 @@ await runCheck(
     body.dataset.presetsave = String(
       JSON.stringify(args.tool_groups) === JSON.stringify(['host_read', 'svcd']) &&
         JSON.stringify(args.host_tools) === JSON.stringify(['svcd.services', 'svcd.logs']) &&
-        JSON.stringify(args.resident_host_tools) === JSON.stringify(['deck_context', 'deck_probe']),
+        JSON.stringify(args.resident_host_tools) === JSON.stringify(['deck_context', 'deck_probe']) &&
+        JSON.stringify(args.resident_builtin_tools) === JSON.stringify(['read_file', 'grep']),
     );
   }, 1200);`,
   { codingpreset: 'true', presetfields: 'true', presetsave: 'true' },

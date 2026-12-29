@@ -2325,11 +2325,13 @@
         let ToolOutcome::Error(_) = plugin.call("preset_delete", &json!({"id": preset_id})) else {
             panic!("active preset must not be deletable");
         };
-        let ToolOutcome::Error(_) =
-            plugin.call("preset_save", &json!({"id": "standard", "name": "No"}))
-        else {
-            panic!("builtin preset must not be editable");
-        };
+        let saved_standard = call_json(
+            &mut plugin,
+            "preset_save",
+            &json!({"id": "standard", "name": "Standard 改"}),
+        );
+        assert_eq!(saved_standard["preset"]["name"], "Standard 改");
+        call_json(&mut plugin, "preset_reset", &json!({"id": "standard"}));
 
         let project = call_json(&mut plugin, "project_create", &json!({"name": "proj-x"}));
         assert_eq!(project["project"]["name"], "proj-x");

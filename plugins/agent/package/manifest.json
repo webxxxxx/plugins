@@ -146,7 +146,7 @@
     },
     {
       "name": "preset_save",
-      "desc": "新建或更新自定义 Agent 预设（system_prompt/skills_root/auto_approve/approval_timeout_secs/tool_groups/host_tools/resident_host_tools）",
+      "desc": "新建或更新 Agent 预设（含 Standard/编程模式的内置覆盖）；字段 system_prompt/skills_root/auto_approve/approval_timeout_secs/tool_groups/host_tools/resident_host_tools/resident_builtin_tools",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -208,6 +208,12 @@
             }
           },
           "resident_host_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "resident_builtin_tools": {
             "type": "array",
             "items": {
               "type": "string"
@@ -330,6 +336,20 @@
           },
           "enabled": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "effect": "write"
+    },
+    {
+      "name": "preset_reset",
+      "desc": "将内置预设 standard/编程模式恢复为初始定义（删除覆盖并保存；活动预设会重建核心并恢复当前会话）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
           }
         },
         "additionalProperties": true

@@ -134,6 +134,7 @@ pub const CAPABILITIES: &[&str] = &[
     "preset_save",
     "preset_delete",
     "preset_activate",
+    "preset_reset",
     "provider_catalog",
     "mcp_list",
     "mcp_save",
@@ -322,6 +323,9 @@ struct Preset {
     /// 可选：顶层宿主工具（canonical 或可读名）；None 继承插件配置。
     #[serde(default)]
     resident_host_tools: Option<Vec<String>>,
+    /// 可选：顶层内置工具；None 继承全局内置工具加载策略。
+    #[serde(default)]
+    resident_builtin_tools: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -90,6 +90,10 @@ pub use tools::host::{
     host_tool_allowed, host_tool_disabled_reason, HostProvider, HostToolAlternative,
     HostToolCatalog, HostToolProjectRule,
 };
+/// 可延迟加载的内置工具名；项目/预设配置顶层内置工具时以此为白名单。
+pub fn deferrable_builtin_tools() -> &'static [&'static str] {
+    crate::tools::DEFERRABLE_BUILTIN_TOOLS
+}
 pub use tools::mcp::HostMcpTool;
 pub use tools::mcp_provider::{
     McpProvider, McpRemoteTool, McpServerBinding, McpServerInfo, McpServerSnapshot,

@@ -6903,6 +6903,10 @@ function renderPresetForm(dom, editing) {
     presetListDisplay(preset.resident_host_tools),
     '留空继承插件配置；逗号分隔 canonical 名或可读名，如 deck_context；输入（空）表示不注册顶层宿主工具',
   );
+  const residentBuiltinTools = settingsInput(
+    presetListDisplay(preset.resident_builtin_tools),
+    '留空继承全局策略；逗号分隔内置工具名，如 read_file, grep, exec；输入（空）表示不额外常驻',
+  );
   form.append(
     settingsField('名称', name),
     settingsField('描述', description),
@@ -6913,6 +6917,7 @@ function renderPresetForm(dom, editing) {
     settingsField('工具组', toolGroups, '留空继承插件配置；空列表表示全部工具组；控制内置工具与宿主工具，不影响外部 MCP 工具'),
     settingsField('宿主工具白名单', hostTools, '留空不限制；空列表表示禁用全部宿主工具'),
     settingsField('顶层宿主工具', residentHostTools, '直接注册到模型顶层工具列表；留空继承插件配置，最多 16 个'),
+    settingsField('顶层内置工具', residentBuiltinTools, '即使处于按需加载模式也常驻顶层；留空继承全局策略，输入（空）表示不额外常驻'),
   );
   const save = document.createElement('button');
   save.type = 'button';
@@ -6931,6 +6936,7 @@ function renderPresetForm(dom, editing) {
       tool_groups: presetListArg(toolGroups.value),
       host_tools: presetListArg(hostTools.value),
       resident_host_tools: presetListArg(residentHostTools.value),
+      resident_builtin_tools: presetListArg(residentBuiltinTools.value),
     };
     if (!editing.isNew && preset.id) args.id = preset.id;
     try {
@@ -6980,6 +6986,7 @@ function renderPresetsTab(dom) {
     const meta = document.createElement('div');
     meta.className = 'agent-settings-card-meta';
     const tags = [preset.builtin ? '内置' : '自定义', preset.active ? '使用中' : ''];
+    if (preset.customized) tags.push('已修改');
     if (preset.system_prompt) tags.push('附加提示词');
     if (preset.skills_root) tags.push('自定义技能');
     if (preset.auto_approve === true) tags.push('自动审批');
@@ -7014,12 +7021,14 @@ function renderPresetsTab(dom) {
         }),
       );
     }
+    actions.append(
+      settingsActionButton('edit', '编辑预设', () => {
+        settingsState.editing = { isNew: false, preset };
+        renderSettings();
+      }),
+    );
     if (!preset.builtin) {
       actions.append(
-        settingsActionButton('edit', '编辑预设', () => {
-          settingsState.editing = { isNew: false, preset };
-          renderSettings();
-        }),
         settingsActionButton(
           'trash',
           preset.active ? '当前预设不能删除' : '删除预设',
@@ -7041,6 +7050,18 @@ function renderPresetsTab(dom) {
           },
           preset.active ? 'disabled' : '',
         ),
+      );
+    } else if (preset.customized) {
+      actions.append(
+        settingsActionButton('refresh', '恢复初始预设', async () => {
+          try {
+            await ui.invoke('preset_reset', { id: preset.id }, { timeoutMs: 15000 });
+            await refresh();
+            await loadSettingsData();
+          } catch (error) {
+            showError(`恢复初始预设失败：${error.message ?? error}`);
+          }
+        }),
       );
     }
     actions.querySelectorAll('.disabled').forEach((button) => {
@@ -8949,7 +8970,6 @@ function removeQueuedPrompt(id) {
   renderQueuedPrompts();
   updateChrome();
 }
-
 async function steerQueuedPrompt(id) {
   const item = (view.queuedPrompts ?? []).find((entry) => entry.id === id);
   if (!item) return;
@@ -8985,7 +9005,6 @@ async function steerQueuedPrompt(id) {
     await refresh();
   }
 }
-
 async function editQueuedPrompt(id) {
   const item = (view.queuedPrompts ?? []).find((entry) => entry.id === id);
   if (!item) return;
@@ -9004,7 +9023,6 @@ async function editQueuedPrompt(id) {
   item.text = next;
   renderQueuedPrompts();
 }
-
 function renderQueuedPrompts() {
   const panel = ensureQueuePanel();
   if (!panel) return;
@@ -9054,7 +9072,6 @@ function renderQueuedPrompts() {
     panel.append(row);
   });
 }
-
 function drainQueuedPrompt() {
   if (view.running) return;
   const queue = view.queuedPrompts ?? [];
@@ -9064,7 +9081,6 @@ function drainQueuedPrompt() {
   renderQueuedPrompts();
   sendPrompt(next.text, { visible: true, queuedAttachments: next.attachments });
 }
-
 async function createNewSession(title = '') {
   cacheInputDraft();
   const args = view.selectedProject ? { project: view.selectedProject } : {};
@@ -9077,7 +9093,6 @@ async function createNewSession(title = '') {
   await refresh();
   if (revealSelectedProjectSession()) renderSessions();
 }
-
 async function newSession() {
   try {
     await createNewSession();
@@ -9085,7 +9100,6 @@ async function newSession() {
     showError(`新建会话失败：${error.message ?? error}`);
   }
 }
-
 async function panelNewSession(text, title = '', attachments = []) {
   try {
     await createNewSession(title);
@@ -9099,7 +9113,6 @@ async function panelNewSession(text, title = '', attachments = []) {
     showError(`新建会话失败：${error.message ?? error}`);
   }
 }
-
 async function deleteSession(session) {
   if (view.running) return;
   const title = session.title || '新会话';
@@ -9124,7 +9137,6 @@ async function deleteSession(session) {
     showError(`删除会话失败：${error.message ?? error}`);
   }
 }
-
 function clearSearchHighlights() {
   const container = messagesEl();
   if (!container) return;
@@ -9135,7 +9147,6 @@ function clearSearchHighlights() {
     parent.normalize();
   });
 }
-
 function highlightSearchKeyword(query, turnNumber) {
   const needle = String(query ?? '').trim();
   if (!needle) return;
@@ -9205,7 +9216,6 @@ function highlightSearchKeyword(query, turnNumber) {
   scheduleVirtualUpdate();
   updateActiveTurn();
 }
-
 async function locateSearchMatch(turnNumber, query) {
   clearSearchHighlights();
   if (Number.isFinite(turnNumber) && turnNumber > 0) {
@@ -9222,7 +9232,6 @@ async function locateSearchMatch(turnNumber, query) {
   }
   if (query) highlightSearchKeyword(query, turnNumber);
 }
-
 async function switchSession(id, options = {}) {
   try {
     cacheInputDraft();
@@ -9244,7 +9253,6 @@ async function switchSession(id, options = {}) {
     showError(`切换会话失败：${error.message ?? error}`);
   }
 }
-
 async function renameSession(session) {
   if (view.running) return;
   const result = await openAgentDialog({
@@ -9271,7 +9279,6 @@ async function renameSession(session) {
     showError(`重命名会话失败：${error.message ?? error}`);
   }
 }
-
 async function toggleArchive(session) {
   if (view.running) return;
   try {
@@ -9285,7 +9292,6 @@ async function toggleArchive(session) {
     showError(`归档操作失败：${error.message ?? error}`);
   }
 }
-
 async function cancelRun() {
   if (!view.running || view.cancelling) return;
   view.cancelling = true;
@@ -9300,7 +9306,6 @@ async function cancelRun() {
     showError(`停止失败：${error.message ?? error}`);
   }
 }
-
 const PANEL_WRITE_TOOLS = new Set([
   'deck_issue_create',
   'deck_issue_patch',
@@ -9312,12 +9317,10 @@ const PANEL_WRITE_TOOLS = new Set([
   'exec',
   'tools_call',
 ]);
-
 function notifyPanelToolWrite(name) {
   if (!PANEL_WRITE_TOOLS.has(String(name ?? ''))) return;
   panelHost.notifyWrite(name);
 }
-
 function handleAgentEvent(params) {
   const event = params.event ?? {};
   if (params.session_id && view.sessionId && params.session_id !== view.sessionId) {
@@ -9484,7 +9487,6 @@ function handleAgentEvent(params) {
       break;
   }
 }
-
 function handleMessage(method, params) {
   if (method !== 'notifications/message') return;
   switch (params.type) {
@@ -9686,7 +9688,6 @@ function handleMessage(method, params) {
       break;
   }
 }
-
 function bindEvents() {
   document.addEventListener('mouseup', () => {
     window.setTimeout(handleTextSelection, 0);
@@ -9896,7 +9897,6 @@ function bindEvents() {
     }
   });
 }
-
 function autoSize(input) {
   if (!input) return;
   input.style.height = 'auto';

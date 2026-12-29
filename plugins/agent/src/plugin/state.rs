@@ -361,6 +361,7 @@ pub(super) fn standard_preset() -> Preset {
         tool_groups: None,
         host_tools: None,
         resident_host_tools: None,
+        resident_builtin_tools: None,
     }
 }
 
@@ -392,17 +393,32 @@ pub(super) fn coding_preset() -> Preset {
             "deck_work_route".to_string(),
             "deck_probe".to_string(),
         ]),
+        resident_builtin_tools: Some(vec![
+            "read_file".to_string(),
+            "write_file".to_string(),
+            "edit_file".to_string(),
+            "grep".to_string(),
+            "glob".to_string(),
+            "exec".to_string(),
+            "batch".to_string(),
+            "session_note".to_string(),
+            "subagent".to_string(),
+            "jobs".to_string(),
+        ]),
     }
 }
 
 pub(super) fn find_preset(state: &PresetState, id: &str) -> Option<Preset> {
+    if let Some(preset) = state.presets.iter().find(|preset| preset.id == id) {
+        return Some(preset.clone());
+    }
     if id == "standard" {
         return Some(standard_preset());
     }
     if id == CODING_PRESET_ID {
         return Some(coding_preset());
     }
-    state.presets.iter().find(|preset| preset.id == id).cloned()
+    None
 }
 
 

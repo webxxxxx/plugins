@@ -507,3 +507,51 @@ async fn builtin_tools_use_catalog_search_and_tools_call_without_native_deferred
     assert!(search_result.content.contains("\"source\":\"builtin\""));
     assert!(tool_message_content(&requests[2], "proxy-read").contains("HELLO_CATALOG"));
 }
+
+#[tokio::test]
+async fn resident_builtin_tools_stay_in_top_level_when_others_are_deferred() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(temp.path().join("hello.txt"), "HELLO_RESIDENT").expect("write fixture");
+    let provider = Arc::new(StepProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "read-resident",
+            "read_file",
+            json!({"path": "hello.txt"}).to_string(),
+        )]),
+        Step::Text("done".to_string()),
+    ]));
+    let config = CoreConfig::new(provider.clone())
+        .with_data_dir(temp.path().join("data"))
+        .with_host_tool_loading(HostToolLoading::Search)
+        .with_tool_catalog(Arc::new(ToolCatalog::new(Vec::new())))
+        .with_resident_builtin_tools(vec!["read_file".to_string(), "grep".to_string()]);
+    let core = Core::new(config);
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("read fixture")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = provider.requests.lock().unwrap();
+    let read = requests[0]
+        .tools
+        .iter()
+        .find(|tool| tool.name == "read_file")
+        .expect("resident read_file");
+    assert!(!read.defer_loading);
+    let grep = requests[0]
+        .tools
+        .iter()
+        .find(|tool| tool.name == "grep")
+        .expect("resident grep");
+    assert!(!grep.defer_loading);
+    assert!(!requests[0].tools.iter().any(|tool| tool.name == "exec"));
+    assert!(tool_message_content(&requests[1], "read-resident").contains("HELLO_RESIDENT"));
+}

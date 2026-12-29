@@ -170,7 +170,10 @@ pub(super) fn build_core(
         .with_job_manager(Arc::clone(&jobs))
         .with_tool_wait_ms(config.tool_wait_ms)
         .with_suggestions_enabled(crate::preferences::suggestions_enabled(data_dir))
-        .with_tool_groups(effective_groups.clone());
+        .with_tool_groups(effective_groups.clone())
+        .with_resident_builtin_tools(
+            preset.resident_builtin_tools.clone().unwrap_or_default(),
+        );
     if let Some(root) = &skills_root {
         core_config = core_config.with_skill_root(root.clone());
     }

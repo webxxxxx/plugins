@@ -22,7 +22,7 @@ use std::sync::Arc;
 use crate::tool::Tool;
 
 /// 可由原生延迟协议按需加载的内置工具；Skill、建议工具与工具目录元工具保持常驻。
-pub(crate) const DEFERRABLE_BUILTIN_TOOLS: &[&str] = &[
+pub const DEFERRABLE_BUILTIN_TOOLS: &[&str] = &[
     "read_file",
     "write_file",
     "edit_file",

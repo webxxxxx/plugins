@@ -65,6 +65,8 @@ pub struct CoreConfig {
     host_tool_loading: HostToolLoading,
     /// 可按策略前置加载的宿主工具；搜索模式下只通过元工具访问。
     deferred_host_tools: Vec<Arc<dyn Tool>>,
+    /// 预设指定的常驻内置工具；即使处于目录/延迟模式也保留在顶层工具列表。
+    resident_builtin_tools: Vec<String>,
     /// 来源无关的工具目录；会话首轮从中取顶层工具并触发按需预取。
     tool_catalog: Option<Arc<ToolCatalog>>,
     /// 是否注册 `suggest_next_steps` 工具（界面偏好关闭时真实移除）。
@@ -101,6 +103,7 @@ impl CoreConfig {
             workspace_roots: Vec::new(),
             host_tool_loading: HostToolLoading::default(),
             deferred_host_tools: Vec::new(),
+            resident_builtin_tools: Vec::new(),
             tool_catalog: None,
             suggestions_enabled: true,
         }
@@ -121,6 +124,12 @@ impl CoreConfig {
     /// 设置可按加载策略前置暴露的宿主工具（搜索模式下不进入顶层工具列表）。
     pub fn with_deferred_host_tools(mut self, tools: Vec<Arc<dyn Tool>>) -> Self {
         self.deferred_host_tools = tools;
+        self
+    }
+
+    /// 设置即使处于搜索/延迟模式也保持顶层常驻的内置工具。
+    pub fn with_resident_builtin_tools(mut self, tools: Vec<String>) -> Self {
+        self.resident_builtin_tools = tools;
         self
     }
 
@@ -402,6 +411,7 @@ impl Core {
             tool_groups: config.tool_groups,
             host_tool_loading: config.host_tool_loading,
             deferred_host_tools: config.deferred_host_tools,
+            resident_builtin_tools: config.resident_builtin_tools,
             context_storage: config.context_storage,
             attachment_root: config.attachment_root,
             job_manager,
