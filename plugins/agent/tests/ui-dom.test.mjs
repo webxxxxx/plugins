@@ -6045,6 +6045,117 @@ await runCheck(
 );
 console.log('ui-dom older history load preserves jumped viewport test passed');
 
+const midTurnTurns = 10;
+const midTurnMessages = Array.from(
+  { length: midTurnTurns },
+  (_, index) => scrollAnchorMessagesFor(index + 1),
+).flat();
+const stateMidTurn = {
+  ...stateMarkdown,
+  user_prompts: Array.from(
+    { length: midTurnTurns },
+    (_, index) => `定位问题 ${index + 1}`,
+  ),
+  user_message_times: Array.from(
+    { length: midTurnTurns },
+    (_, index) => Date.now() - (midTurnTurns - index) * 60000,
+  ),
+  messages: midTurnMessages.slice(5),
+  messages_offset: 5,
+  messages_total: midTurnTurns * 2,
+  user_turns_before: 3,
+};
+const midTurnRail = {
+  ok: true,
+  turns: Array.from({ length: midTurnTurns }, (_, index) => ({
+    turn: index + 1,
+    prompt: `定位问题 ${index + 1}`,
+    response: `定位回答 ${index + 1}`,
+  })),
+  has_more: false,
+};
+const midTurnHistoryOlder = {
+  messages: midTurnMessages.slice(0, 5),
+  messages_offset: 0,
+  messages_total: midTurnTurns * 2,
+  user_turns_before: 0,
+};
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMidTurn,
+    historyTurns: midTurnRail,
+    historyOlder: midTurnHistoryOlder,
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 800));
+    const scroller = document.querySelector('[data-agent-id="messages_scroll"]');
+    const mark = document.querySelector('.agent-turn-mark[data-turn="3"]');
+    mark?.click();
+    await new Promise((r) => setTimeout(r, 1100));
+    const target = document.querySelector('[data-agent-turn="3"]');
+    const offset = target
+      ? Math.round(
+          target.getBoundingClientRect().top -
+            scroller.getBoundingClientRect().top,
+        )
+      : -999;
+    const olderLoaded = (globalThis.__pluginArgs ?? []).some(
+      (call) =>
+        call.name === 'session_view' &&
+        Number(call.args?.offset) < 5,
+    );
+    const activeMark = document.querySelector('.agent-turn-mark.is-active');
+    body.dataset.turnmidthistory = String(olderLoaded);
+    body.dataset.turnmidoffset = String(offset);
+    body.dataset.turnmidactive = String(activeMark?.dataset.turn ?? '');
+  }, 600);`,
+  { turnmidthistory: 'true', turnmidoffset: '16', turnmidactive: '3' },
+  6000,
+  '1400,900',
+);
+console.log('ui-dom turn rail mid-turn window loads user anchor test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMidTurn,
+    historyTurns: midTurnRail,
+    historyOlder: midTurnHistoryOlder,
+    historyOlderDelay: 300,
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 800));
+    const scroller = document.querySelector('[data-agent-id="messages_scroll"]');
+    document.querySelector('.agent-turn-mark[data-turn="1"]')?.click();
+    document.querySelector('.agent-turn-mark[data-turn="2"]')?.click();
+    await new Promise((r) => setTimeout(r, 1400));
+    const olderCalls = (globalThis.__pluginArgs ?? []).filter(
+      (call) =>
+        call.name === 'session_view' &&
+        Number(call.args?.offset) < 5,
+    );
+    const target = document.querySelector('[data-agent-turn="2"]');
+    const offset = target
+      ? Math.round(
+          target.getBoundingClientRect().top -
+            scroller.getBoundingClientRect().top,
+        )
+      : -999;
+    const activeMark = document.querySelector('.agent-turn-mark.is-active');
+    body.dataset.turnrapidcalls = String(olderCalls.length);
+    body.dataset.turnrapidoffset = String(offset);
+    body.dataset.turnrapidactive = String(activeMark?.dataset.turn ?? '');
+  }, 600);`,
+  { turnrapidcalls: '1', turnrapidoffset: '16', turnrapidactive: '2' },
+  6500,
+  '1400,900',
+);
+console.log('ui-dom turn rail rapid clicks serialize history load test passed');
+
 const stateSidebarAlign = {
   ...stateBase,
   running: false,

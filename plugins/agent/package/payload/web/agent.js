@@ -3958,24 +3958,23 @@ function updateActiveTurn() {
 function scrollToTurn(turnNumber) {
   const scroll = byId('messages_scroll');
   const container = messagesEl();
-  if (!scroll || !container) return;
+  if (!scroll || !container) return false;
   const vl = view.virtualList;
   let anchor = null;
   if (vl) {
-    const index = vl.blocks.findIndex(
-      (block) => block.userTurn === turnNumber || block.turnNumber === turnNumber,
-    );
-    if (index < 0) return;
+    const index = vl.blocks.findIndex((block) => block.userTurn === turnNumber);
+    if (index < 0) return false;
     if (!vl.mounted.has(index)) mountVirtualBlock(vl, index);
     const el = vl.mounted.get(index);
-    if (!el) return;
-    anchor = el.querySelector(`[data-agent-turn="${turnNumber}"]`) ?? el;
+    if (!el) return false;
+    anchor = el.querySelector(`[data-agent-turn="${turnNumber}"]`);
+    if (!anchor) return false;
     vl.stickToBottom = false;
   } else {
     anchor = container.querySelector(
       `[data-agent-turn="${turnNumber}"]`,
     );
-    if (!anchor) return;
+    if (!anchor) return false;
   }
   view.followBottom = false;
   updateScrollBottomButton();
@@ -4008,47 +4007,109 @@ function scrollToTurn(turnNumber) {
     if (frames < 4) schedule(realign);
   };
   schedule(realign);
+  return true;
+}
+
+let historyEnsureInFlight = null;
+
+function hasLoadedTurnUserMessage(turnNumber) {
+  const vl = view.virtualList;
+  if (vl) return vl.blocks.some((block) => block.userTurn === turnNumber);
+  return Boolean(messagesEl()?.querySelector(`[data-agent-turn="${turnNumber}"]`));
 }
 
 async function ensureHistoryForTurn(turnNumber) {
-  let guard = 0;
-  let previousQuestionOrdinals = null;
-  while (
-    view.mainMessagesOffset > 0 &&
-    turnNumber <= view.mainUserTurnsBefore &&
-    guard < 40
-  ) {
-    guard += 1;
-    const start = Math.max(0, view.mainMessagesOffset - 80);
-    const raw = await ui.invoke(
-      'session_view',
-      {
-        session_id: view.sessionId,
-        offset: start,
-        limit: view.mainMessagesOffset - start,
-      },
-      { timeoutMs: 30000 },
-    );
-    const data = JSON.parse(raw);
-    const older = Array.isArray(data.messages) ? data.messages : [];
-    if (older.length === 0) break;
-    previousQuestionOrdinals = data.question_ordinals ?? previousQuestionOrdinals;
-    const previousOffset = view.mainMessagesOffset;
-    view.mainMessages = [...older, ...view.mainMessages];
-    view.mainMessagesOffset = Number(data.messages_offset ?? start);
-    view.mainMessagesTotal = Number(
-      data.messages_total ?? view.mainMessages.length,
-    );
-    view.mainUserTurnsBefore = Number(data.user_turns_before ?? 0);
-    if (view.mainMessagesOffset >= previousOffset) break;
+  const sessionId = view.sessionId;
+  const generation = view.historyGeneration;
+  while (true) {
+    if (view.sessionId !== sessionId || view.historyGeneration !== generation) {
+      return;
+    }
+    if (hasLoadedTurnUserMessage(turnNumber)) return;
+    if (view.mainMessagesOffset <= 0 || turnNumber > view.mainUserTurnsBefore) {
+      return;
+    }
+    if (
+      historyEnsureInFlight &&
+      historyEnsureInFlight.sessionId === sessionId &&
+      historyEnsureInFlight.generation === generation
+    ) {
+      await historyEnsureInFlight.promise.catch(() => {});
+      continue;
+    }
+    if (historyEnsureInFlight) historyEnsureInFlight = null;
+    if (view.historyLoading) {
+      await new Promise((resolve) => setTimeout(resolve, 16));
+      continue;
+    }
+    break;
   }
-  interactionSystem.applyMessages(
-    view.sessionId,
-    view.mainMessages,
-    view.mainMessagesOffset,
-    previousQuestionOrdinals,
-  );
-  paintMessages(view.mainMessages, null, { autoScroll: false });
+  const task = (async () => {
+    let guard = 0;
+    let previousQuestionOrdinals = null;
+    while (
+      view.mainMessagesOffset > 0 &&
+      turnNumber <= view.mainUserTurnsBefore &&
+      guard < 40
+    ) {
+      if (
+        view.sessionId !== sessionId ||
+        view.historyGeneration !== generation
+      ) {
+        return;
+      }
+      guard += 1;
+      const start = Math.max(0, view.mainMessagesOffset - 80);
+      const raw = await ui.invoke(
+        'session_view',
+        {
+          session_id: sessionId,
+          offset: start,
+          limit: view.mainMessagesOffset - start,
+        },
+        { timeoutMs: 30000 },
+      );
+      if (
+        view.sessionId !== sessionId ||
+        view.historyGeneration !== generation
+      ) {
+        return;
+      }
+      const data = JSON.parse(raw);
+      const older = Array.isArray(data.messages) ? data.messages : [];
+      if (older.length === 0) break;
+      previousQuestionOrdinals = data.question_ordinals ?? previousQuestionOrdinals;
+      const previousOffset = view.mainMessagesOffset;
+      view.mainMessages = [...older, ...view.mainMessages];
+      view.mainMessagesOffset = Number(data.messages_offset ?? start);
+      view.mainMessagesTotal = Number(
+        data.messages_total ?? view.mainMessages.length,
+      );
+      view.mainUserTurnsBefore = Number(data.user_turns_before ?? 0);
+      if (view.mainMessagesOffset >= previousOffset) break;
+    }
+    if (view.sessionId !== sessionId || view.historyGeneration !== generation) {
+      return;
+    }
+    interactionSystem.applyMessages(
+      sessionId,
+      view.mainMessages,
+      view.mainMessagesOffset,
+      previousQuestionOrdinals,
+    );
+    paintMessages(view.mainMessages, null, { autoScroll: false });
+  })();
+  const inFlight = { sessionId, generation, promise: task };
+  historyEnsureInFlight = inFlight;
+  view.historyLoading = true;
+  try {
+    await task;
+  } finally {
+    if (historyEnsureInFlight === inFlight) historyEnsureInFlight = null;
+    if (view.sessionId === sessionId && view.historyGeneration === generation) {
+      view.historyLoading = false;
+    }
+  }
 }
 
 async function loadOlderMessages() {
@@ -4166,15 +4227,7 @@ async function handleTurnMarkClick(mark) {
   if (turnNumber === oldest && rail.hasMore) {
     loadOlderTurns(turnNumber);
   }
-  let hasTurn;
-  if (view.virtualList) {
-    hasTurn = view.virtualList.blocks.some(
-      (block) => block.userTurn === turnNumber || block.turnNumber === turnNumber,
-    );
-  } else {
-    hasTurn = Boolean(messagesEl()?.querySelector(`[data-agent-turn="${turnNumber}"]`));
-  }
-  if (!hasTurn) {
+  if (!hasLoadedTurnUserMessage(turnNumber)) {
     try {
       await ensureHistoryForTurn(turnNumber);
     } catch (error) {
@@ -9156,17 +9209,7 @@ function highlightSearchKeyword(query, turnNumber) {
 async function locateSearchMatch(turnNumber, query) {
   clearSearchHighlights();
   if (Number.isFinite(turnNumber) && turnNumber > 0) {
-    let hasTurn;
-    if (view.virtualList) {
-      hasTurn = view.virtualList.blocks.some(
-        (block) => block.userTurn === turnNumber || block.turnNumber === turnNumber,
-      );
-    } else {
-      hasTurn = Boolean(
-        messagesEl()?.querySelector(`[data-agent-turn="${turnNumber}"]`),
-      );
-    }
-    if (!hasTurn) {
+    if (!hasLoadedTurnUserMessage(turnNumber)) {
       try {
         await ensureHistoryForTurn(turnNumber);
       } catch (error) {
