@@ -451,3 +451,59 @@ async fn tool_reference_limit_falls_back_to_tools_call() {
         serde_json::from_str(&result_message.content).expect("search json");
     assert!(tool_result["hint"].as_str().unwrap().contains("tools_call"));
 }
+
+#[tokio::test]
+async fn builtin_tools_use_catalog_search_and_tools_call_without_native_deferred() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(temp.path().join("hello.txt"), "HELLO_CATALOG").expect("write fixture");
+    let provider = Arc::new(StepProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "search-read",
+            "tools_search",
+            json!({"query": "read_file"}).to_string(),
+        )]),
+        Step::Tool(vec![ToolCall::new(
+            "proxy-read",
+            "tools_call",
+            json!({"name": "read_file", "arguments": {"path": "hello.txt"}}).to_string(),
+        )]),
+        Step::Text("done".to_string()),
+    ]));
+    let config = CoreConfig::new(provider.clone())
+        .with_data_dir(temp.path().join("data"))
+        .with_host_tool_loading(HostToolLoading::Search)
+        .with_tool_catalog(Arc::new(ToolCatalog::new(Vec::new())));
+    let core = Core::new(config);
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("read fixture")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(!requests[0].tools.iter().any(|tool| tool.name == "read_file"));
+    assert!(requests[0].tools.iter().any(|tool| tool.name == "tools_search"));
+    assert!(requests[0].tools.iter().any(|tool| tool.name == "tools_call"));
+    let leading = leading_system_contents(&requests[0]);
+    assert!(leading
+        .iter()
+        .any(|content| content.starts_with("[内置工具目录]")));
+    let search_result = requests[1]
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == agent_core::Role::Tool
+                && message.tool_call_id.as_deref() == Some("search-read")
+        })
+        .expect("search result");
+    assert!(search_result.content.contains("\"source\":\"builtin\""));
+    assert!(tool_message_content(&requests[2], "proxy-read").contains("HELLO_CATALOG"));
+}

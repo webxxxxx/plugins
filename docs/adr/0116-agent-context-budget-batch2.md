@@ -18,8 +18,8 @@
 
 - `ToolSource` 增加 `Builtin`。核心构建 `ToolCatalog` 时追加一个内置工具 provider，只包含可延迟的内置工具（`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`batch`、`subagent`、`jobs`、`web_search`、`web_fetch`、`session_note`）；常驻工具 `tools_search`/`tools_describe`/`tools_call`、`Skill`、`suggest_next_steps` 和宿主顶层工具不进入该 provider。
 - `tools_search`/`tools_describe`/`tools_call` 统一支持内置、宿主和 MCP 工具；内置工具搜索结果包含完整 input_schema 与 `tool_reference`，可由 native deferred 协议加载，也可由 `tools_call` 兜底。
-- 只有 `native_deferred_tools()` 为真时才把上述内置工具标记 `defer_loading=true`。非原生协议（Chat Completions 或 `host_tool_loading=upfront`）保持现有内置工具常驻行为，不改变既有模型兼容性。
-- 原生延迟模式下，模型上下文里常驻一份紧凑“内置工具目录”（名称 + 短描述），完整 schema 通过 `tools_search` 或已加载引用进入；目录随只读模式/工具可用性过滤，不随工具加载状态变化。
+- 工具目录存在且 `host_tool_loading` 不是 `upfront` 时，上述内置工具走按需加载：原生协议（`native_deferred_tools()` 为真）标记 `defer_loading=true`，由 `tools_search` 的 `tool_reference` 加载；非原生协议（如 Chat Completions）从顶层 tools 列表移除内置 schema，保留 `tools_search`/`tools_describe`/`tools_call` 三个元工具与紧凑目录，模型先用 `tools_search` 取得 input_schema，再用 `tools_call` 调用。显式 `host_tool_loading=upfront` 保持内置工具常驻兼容路径。
+- 内置工具按需加载模式下，模型上下文里常驻一份紧凑“内置工具目录”（名称 + 短描述），完整 schema 通过 `tools_search` 或已加载引用进入；目录随只读模式/工具可用性过滤，不随工具加载状态变化。
 - `resolve_tool_call` 仍从注册表执行内置工具；不新增工具名、不改变权限分类和 `batch` 子调用语义。
 
 ### 2. 窗口相关自动预算与 `active_state` 总预算

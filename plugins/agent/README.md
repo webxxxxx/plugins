@@ -250,7 +250,7 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/call \
 
 ## 上下文预算（第二批）
 
-- 原生延迟协议（Responses / Anthropic Messages，且非 `host_tool_loading=upfront`）下，`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`batch`、`subagent`、`jobs`、`web_search`、`web_fetch`、`session_note` 内置工具也按 `defer_loading` 延迟；`tools_search`/`tools_describe`/`tools_call`、`Skill` 与 `suggest_next_steps` 常驻。首个请求常驻紧凑内置工具目录（名称 + 短描述），完整 schema 通过 `tools_search` 命中后的 `tool_reference` 或 `tools_call` 加载/调用；Chat Completions 等非原生协议仍保持内置工具常驻。
+- 工具目录存在且 `host_tool_loading` 非 `upfront` 时，`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`batch`、`subagent`、`jobs`、`web_search`、`web_fetch`、`session_note` 内置工具走按需加载：原生延迟协议（Responses / Anthropic Messages）按 `defer_loading` 延迟，命中 `tools_search` 后用 `tool_reference` 直接调用；Chat Completions 等非原生协议从顶层移除 schema，先用 `tools_search` 取 input_schema，再用 `tools_call` 调用。`tools_search`/`tools_describe`/`tools_call`、`Skill` 与 `suggest_next_steps` 常驻；`host_tool_loading=upfront` 保持内置工具常驻兼容路径。
 - `tools_search/tools_describe/tools_call` 统一检索内置、宿主与外部 MCP 工具；内置条目 `source=builtin`，沿用只读/工作区/工具组过滤。
 - 窗口自动预算：`keep_recent_messages` 默认 `clamp(W/16000,4,32)`；保留用户原文默认 `clamp(U/16,2,000,16,000)` 且不超过窗口 1/4；技能目录按可用窗口 1% token 预算并限制单技能描述 1,280 字符；工作区规则取 `min(4,000, U/8)`，均在每次请求按当前会话策略生效。
 - `active_state` 增加总 token 预算（balanced 为 `min(2% U, 4,000)`）与 section 预算（用户约束 25%、最近文件 20%、运行任务 20%、已加载技能 30%、笔记/冷索引 5%，按头部扣除后的剩余预算分配）；原有条数/字符限制继续作为二级上限，超预算内容截断并带标记。

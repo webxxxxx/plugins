@@ -397,11 +397,15 @@ impl SessionInner {
                 specs.push(spec);
             }
         }
-        if self.native_deferred_tools() && self.deps.tool_catalog.is_some() {
-            for spec in &mut specs {
-                if crate::tools::is_deferrable_builtin_tool(&spec.name) {
-                    spec.defer_loading = true;
+        if self.builtin_tools_deferred() {
+            if self.native_deferred_tools() {
+                for spec in &mut specs {
+                    if crate::tools::is_deferrable_builtin_tool(&spec.name) {
+                        spec.defer_loading = true;
+                    }
                 }
+            } else {
+                specs.retain(|spec| !crate::tools::is_deferrable_builtin_tool(&spec.name));
             }
         }
         if specs.iter().any(|spec| spec.name == "Skill") {
@@ -424,6 +428,26 @@ impl SessionInner {
         }
         specs.sort_by(|left, right| left.name.cmp(&right.name));
         specs
+    }
+
+    /// 工具目录存在且非显式 upfront 时，内置工具走目录/按需加载。
+    pub(super) fn builtin_tools_deferred(&self) -> bool {
+        self.deps.tool_catalog.is_some()
+            && !matches!(self.deps.host_tool_loading, HostToolLoading::Upfront)
+    }
+
+    /// 当前工作区/访问模式下可延迟的内置工具定义（用于紧凑目录与估算）。
+    pub(super) fn deferred_builtin_specs(&self) -> Vec<ToolSpec> {
+        self.deps
+            .tools
+            .specs_for_access(
+                &self.workspace,
+                self.effective_read_only(),
+                &self.deps.tool_groups,
+            )
+            .into_iter()
+            .filter(|spec| crate::tools::is_deferrable_builtin_tool(&spec.name))
+            .collect()
     }
 
     /// 解析一次顶层来源工具并在会话内固定；元数据未就绪时保持空集合，不等待。
