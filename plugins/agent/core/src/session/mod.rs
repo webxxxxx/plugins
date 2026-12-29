@@ -19,7 +19,7 @@ use crate::context::{
     assemble_context, estimate_context_tokens,
     ContextPolicy, ContextState, ContextUsage, RecoveryArchiveState, RestoredContext,
     summary_contains_tool_markup, ACTIVE_STATE_PREFIX, NATIVE_DEFERRED_TOOLS_NOTICE,
-    SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
+    SUMMARY_INSTRUCTION, SUMMARY_OVERFLOW_RETRY_NOTE, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
 };
 use crate::preview::{effective_threshold, should_replace, structured_excerpt};
 use crate::core::SessionAccess;

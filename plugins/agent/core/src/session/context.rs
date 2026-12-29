@@ -236,6 +236,15 @@ impl SessionInner {
             .deps
             .redactor
             .redact_text(&self.build_active_state(&messages[retained_from..]));
+        let mut summary_include_tools = trigger != CompactionTrigger::Overflow;
+        let guard = self.check_summary_prefix_guard(
+            turn_id, tx, trigger, policy, summary.as_deref(), Some(&active_state_text),
+            &planned_recovery_archive, &previous_retained_user_messages, &tool_specs,
+            summary_include_tools, tokens_before,
+        );
+        if let Some(control) = guard.await {
+            return control;
+        }
         let max_attempts = policy.summary_max_retries.saturating_add(1);
         let mut summary_result: Option<(
             String,
@@ -321,13 +330,15 @@ impl SessionInner {
                 policy,
                 budget_divisor,
                 &tool_specs,
+                summary_include_tools,
             );
             let mut summary_request = self
                 .model_request(summary_messages, cancel.clone())
                 .await;
-            if !tool_specs.is_empty() {
+            if summary_include_tools && !tool_specs.is_empty() {
                 summary_request = summary_request.with_tools(tool_specs.clone());
             }
+            apply_summary_output_limit(&mut summary_request, policy);
             let stream = tokio::select! {
                 _ = cancel.cancelled() => {
                     send_cancelled(tx, turn_id).await;
@@ -342,8 +353,9 @@ impl SessionInner {
                         send_cancelled(tx, turn_id).await;
                         return ToolLoopControl::Stop;
                     }
+                    let overflow = error.is_context_window_exceeded();
                     attempts += 1;
-                    fallback_reason = if error.is_context_window_exceeded() {
+                    fallback_reason = if overflow {
                         "摘要请求上下文溢出"
                     } else {
                         "摘要请求失败"
@@ -363,13 +375,14 @@ impl SessionInner {
                         return ToolLoopControl::Stop;
                     }
                     budget_divisor = budget_divisor.saturating_mul(2);
-                    retry_note = Some(SUMMARY_RETRY_NOTE);
+                    update_summary_retry_state(overflow, &mut summary_include_tools, &mut retry_note);
                     continue;
                 }
             };
             let mut deltas = String::new();
             let mut summary_text = None;
             let mut stream_failure: Option<&'static str> = None;
+            let mut stream_overflow = false;
             loop {
                 let event = tokio::select! {
                     _ = cancel.cancelled() => {
@@ -405,7 +418,8 @@ impl SessionInner {
                         break;
                     }
                     Some(ModelEvent::Error(error)) => {
-                        stream_failure = Some(if error.is_context_window_exceeded() {
+                        stream_overflow = error.is_context_window_exceeded();
+                        stream_failure = Some(if stream_overflow {
                             "摘要请求上下文溢出"
                         } else {
                             "摘要请求失败"
@@ -420,6 +434,7 @@ impl SessionInner {
                 }
             }
             if let Some(reason) = stream_failure {
+                let overflow = stream_overflow;
                 attempts += 1;
                 fallback_reason = reason;
                 if let Err(error) = self
@@ -437,7 +452,7 @@ impl SessionInner {
                     return ToolLoopControl::Stop;
                 }
                 budget_divisor = budget_divisor.saturating_mul(2);
-                retry_note = Some(SUMMARY_RETRY_NOTE);
+                update_summary_retry_state(overflow, &mut summary_include_tools, &mut retry_note);
                 continue;
             }
             let Some(candidate) = summary_text else {

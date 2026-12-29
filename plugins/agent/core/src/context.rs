@@ -31,6 +31,7 @@ pub(crate) const NATIVE_DEFERRED_TOOLS_NOTICE: &str = "宿主工具使用原生�
 pub(crate) const SUMMARY_INSTRUCTION: &str = "[[agent-core:summarize]]\n请把以下对话历史压缩为结构化摘要，严格只输出以下章节（无内容写“无”）：\n## 目标与用户约束\n## 已确认结论与决策\n## 关键事实与精确标识\n## 文件与路径\n## 命令与结果\n## 未解决问题与下一步\n## 已加载技能与工具状态\n要求：关键文件路径、命令、错误信息、标识符、用户原话与已确认结论逐字保留，不要编造；已有摘要中的有效结论合并进来并丢弃已过期事实；不要调用工具，不要输出任何工具调用标记（例如 DSML / tool_calls）。";
 pub(crate) const SUMMARY_RETRY_NOTE: &str = "上一次摘要输出包含了工具调用标记或无效内容。不要调用工具，不要输出任何标记，只按固定章节输出自然语言摘要正文，并逐条保留未决问题、用户确认的结论与关键原话。";
 pub(crate) const SUMMARY_SHRINK_RETRY_NOTE: &str = "上一次摘要没有明显缩短上下文或未达到最小回收量。请更紧凑地重写同一批内容：合并重复描述、删去寒暄与冗余细节，只保留固定章节中的关键决策、精确路径/标识符/命令/错误与未决事项，不要调用工具。";
+pub(crate) const SUMMARY_OVERFLOW_RETRY_NOTE: &str = "上一次摘要请求因上下文窗口超限失败。本次已去掉工具定义、重新压缩历史输入，并限制摘要输出上限；请只输出固定章节的自然语言摘要正文，不要再调用工具或输出任何工具调用标记。";
 pub(crate) const ACTIVE_STATE_PREFIX: &str = "[压缩后活跃状态]";
 
 /// 摘要必须是自然语言，不能混入模型未执行的工具调用标记。

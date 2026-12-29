@@ -132,4 +132,59 @@ impl SessionInner {
         }
         None
     }
+
+    /// 摘要固定前缀（含已有摘要/活跃状态/保留用户消息/摘要指令/本次工具）加输出预算
+    /// 超过窗口时复用 P0-3 的新建会话提示，避免发起注定溢出的摘要请求。
+    pub(super) async fn check_summary_prefix_guard(
+        &self,
+        turn_id: TurnId,
+        tx: &mpsc::Sender<AgentEvent>,
+        trigger: CompactionTrigger,
+        policy: ContextPolicy,
+        summary: Option<&str>,
+        active_state: Option<&str>,
+        archive: &RecoveryArchiveState,
+        retained_user_messages: &[String],
+        tool_specs: &[ToolSpec],
+        include_tools: bool,
+        tokens_before: u64,
+    ) -> Option<ToolLoopControl> {
+        if !policy.profitable_compaction_guard {
+            return None;
+        }
+        let prefix_tokens = self.summary_prefix_tokens(
+            summary,
+            active_state,
+            archive,
+            retained_user_messages,
+            None,
+            tool_specs,
+            include_tools,
+        );
+        let output_budget = summary_output_token_budget(policy);
+        if prefix_tokens.saturating_add(output_budget) <= policy.context_window {
+            return None;
+        }
+        let detail = format!(
+            "当前上下文固定前缀（系统提示、已有摘要/活跃状态、保留用户消息、摘要指令与本次工具定义）约 {prefix_tokens} tokens，加上摘要输出预算 {output_budget} tokens 已超过上下文窗口 {}；摘要请求无法装入，已跳过压缩。建议新建会话继续。",
+            policy.context_window
+        );
+        if let Err(error) = self
+            .advise_new_session(turn_id, tx, &detail, tokens_before)
+            .await
+        {
+            send_store_error(tx, turn_id, error).await;
+            return Some(ToolLoopControl::Stop);
+        }
+        if trigger == CompactionTrigger::Pressure {
+            return Some(ToolLoopControl::Continue);
+        }
+        let _ = tx
+            .send(AgentEvent::Error {
+                turn_id,
+                error: CoreError::Model(ModelError::Protocol(detail)),
+            })
+            .await;
+        Some(ToolLoopControl::Stop)
+    }
 }

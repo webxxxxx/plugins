@@ -95,11 +95,12 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
         normal_usage: Usage::new(0, 3),
         summary_usage: Usage::new(10, 5),
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(10_000)
         .with_compaction_threshold(50)
         .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
-        .with_keep_recent_tokens(0);
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
     let core = Core::new(
         CoreConfig::new(provider.clone())
             .with_session_store(store.clone())
@@ -319,7 +320,7 @@ async fn summary_request_is_prefix_of_last_routed_request_like_dsh() {
         normal_usage: Usage::new(0, 3),
         summary_usage: Usage::new(10, 5),
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(10_000)
         .with_compaction_threshold(50)
         .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(2)
@@ -384,7 +385,7 @@ async fn compaction_honors_keep_recent_token_budget() {
         normal_usage: Usage::new(0, 1),
         summary_usage: Usage::new(1, 1),
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(10_000)
         .with_compaction_threshold(50)
         .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(0)
@@ -556,7 +557,7 @@ async fn compaction_does_not_orphan_tool_results() {
     let provider = Arc::new(ToolThenSummaryProvider {
         requests: Arc::new(Mutex::new(Vec::new())),
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(10_000)
         .with_compaction_threshold(20)
         .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
@@ -1955,7 +1956,7 @@ async fn summary_request_falls_back_to_bounded_when_exact_prefix_exceeds_safe_li
         normal_usage: Usage::new(0, 3),
         summary_usage: Usage::new(10, 5),
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(6_000)
         .with_compaction_threshold(50)
         .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
@@ -2118,6 +2119,7 @@ struct OverflowSummaryProvider {
     summary_calls: Mutex<usize>,
     normal_calls: Mutex<usize>,
     overflow: bool,
+    overflow_via_stream: bool,
 }
 
 #[async_trait]
@@ -2133,6 +2135,14 @@ impl ModelProvider for OverflowSummaryProvider {
             *calls += 1;
             if index == 0 {
                 if self.overflow {
+                    if self.overflow_via_stream {
+                        return Ok(Box::pin(stream::iter(vec![
+                            ModelEvent::Started,
+                            ModelEvent::Error(ModelError::ContextWindowExceeded(
+                                "摘要请求流内超限".to_string(),
+                            )),
+                        ])));
+                    }
                     return Err(ModelError::ContextWindowExceeded(
                         "摘要请求超限".to_string(),
                     ));
@@ -2174,6 +2184,7 @@ async fn summary_request_overflow_shrinks_budget_and_retries() {
         summary_calls: Mutex::new(0),
         normal_calls: Mutex::new(0),
         overflow: true,
+        overflow_via_stream: false,
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
@@ -2255,11 +2266,33 @@ async fn summary_request_overflow_shrinks_budget_and_retries() {
         summary_requests[1].messages.len() - 1,
         "失败重试应保留截断后的历史前缀，指令仍作为最后一条 user 消息追加"
     );
-    assert!(!summary_requests[0].tools.is_empty());
-    assert_eq!(summary_requests[1].tools, summary_requests[0].tools);
+    assert!(
+        !summary_requests[0].tools.is_empty(),
+        "非 overflow 的首次摘要应继续携带工具定义以复用主请求前缀"
+    );
+    assert!(
+        summary_requests[1].tools.is_empty(),
+        "摘要请求因上下文超限失败后，重试必须去掉 tools"
+    );
     assert_eq!(
         summary_requests[1].tool_choice,
         summary_requests[0].tool_choice
+    );
+    assert!(
+        summary_requests[0].options.max_output_tokens.is_some(),
+        "摘要请求应带输出上限"
+    );
+    assert!(summary_requests[1].options.max_output_tokens.is_some());
+    assert!(
+        summary_requests[1].options.max_output_tokens
+            <= summary_requests[0].options.max_output_tokens,
+        "溢出重试的输出上限不得放宽"
+    );
+    let second_instruction_text = &summary_requests[1].messages[second_instruction].content;
+    assert!(
+        second_instruction_text.contains("上下文窗口超限")
+            && second_instruction_text.contains("去掉工具定义"),
+        "溢出重试应附加针对性说明：{second_instruction_text}"
     );
     let first_old = summary_requests[0]
         .messages
@@ -2278,6 +2311,75 @@ async fn summary_request_overflow_shrinks_budget_and_retries() {
     assert!(summary_requests[1].messages.iter().any(|message| {
         message.content.contains("摘要输入已截断")
     }));
+    session.close();
+}
+
+#[tokio::test]
+async fn summary_request_stream_overflow_removes_tools_and_retries() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(OverflowSummaryProvider {
+        requests: Arc::clone(&requests),
+        summary_calls: Mutex::new(0),
+        normal_calls: Mutex::new(0),
+        overflow: true,
+        overflow_via_stream: true,
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run(format!("u1 {}", "A".repeat(6_000)))
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    let events: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Compaction { summary, .. } if summary == "RETRY_SUMMARY"
+    )));
+    let requests = requests.lock().expect("requests lock");
+    let summary_requests: Vec<&ModelRequest> = requests
+        .iter()
+        .filter(|request| is_summary_request(request))
+        .collect();
+    assert_eq!(summary_requests.len(), 2);
+    assert!(!summary_requests[0].tools.is_empty());
+    assert!(
+        summary_requests[1].tools.is_empty(),
+        "流内上下文超限后的摘要重试也必须去掉 tools"
+    );
+    assert!(summary_requests[1].options.max_output_tokens.is_some());
+    let instruction = summary_requests[1]
+        .messages
+        .last()
+        .expect("retry instruction")
+        .content
+        .clone();
+    assert!(
+        instruction.contains("上下文窗口超限") && instruction.contains("去掉工具定义"),
+        "{instruction}"
+    );
     session.close();
 }
 
@@ -2338,6 +2440,7 @@ async fn summary_non_overflow_failure_also_shrinks_input_budget() {
         summary_calls: Mutex::new(0),
         normal_calls: Mutex::new(0),
         overflow: false,
+        overflow_via_stream: false,
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
@@ -5945,6 +6048,56 @@ async fn overflow_with_unprofitable_prefix_advises_new_session_without_forced_co
         provider.requests.lock().expect("requests lock").len(),
         1,
         "不应发起摘要请求"
+    );
+    session.close();
+}
+
+#[tokio::test]
+async fn summary_fixed_prefix_overflow_reuses_new_session_guard_without_request() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "SHOULD_NOT_SUMMARIZE".to_string(),
+        reply_text: "ok".to_string(),
+        normal_usage: Usage::new(0, 1),
+        summary_usage: Usage::new(1, 1),
+    });
+    let policy = ContextPolicy::new(10_000)
+        .with_compaction_threshold(10_000)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_profitable_compaction_guard(true);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_system_prompt("P".repeat(30_000))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run("hello")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let error = session
+        .compact_context()
+        .await
+        .expect_err("compaction must be refused when the summary prefix cannot fit");
+    let message = format!("{error}");
+    assert!(message.contains("固定前缀"), "{message}");
+    assert!(message.contains("摘要输出预算"), "{message}");
+    assert!(message.contains("建议新建会话"), "{message}");
+    assert_eq!(
+        provider.requests.lock().expect("requests lock").len(),
+        1,
+        "摘要固定前缀超限时不应发起摘要请求"
     );
     session.close();
 }

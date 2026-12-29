@@ -338,3 +338,26 @@
 ### Verification
 
 - 现有 steer、会话元数据、重启恢复与回合统计测试继续通过；`cargo test --offline`、size-lint、`git diff --check`。
+
+## 追加：P1-3 摘要输入与 overflow 恢复
+
+### Context
+
+- `bounded_summary_messages` 以 `trigger_threshold × 1.5`（8,000–300,000 字符）平均分配给旧消息，并对内容/推理/工具参数各自做头部截断；它既没有计入摘要固定前缀与输出预算，也会丢掉长工具输出尾部及省略区错误行。
+- 摘要精确模式仅按 `window - output_reserve_tokens` 判断；失败重试只按固定字符预算翻倍缩小，摘要请求从未显式设置 `max_output_tokens`。
+- 摘要提供方或流返回上下文超限时，与普通失败共用说明且仍携带完整工具定义；P0-3 前缀保护只检查系统提示与工具定义，未覆盖已有摘要、活跃状态、保留用户消息与摘要指令。
+
+### Decision
+
+- 新增摘要输出 token 预算：取 `min(SUMMARY_OUTPUT_CHAR_LIMIT, max(1, min(output_reserve_tokens, context_window/4)))`；`output_reserve_tokens=0` 时按 `max(1, context_window/4)` 计算。所有摘要请求都把 `max_output_tokens` 压到该预算；模型原有更小上限时取较小值。
+- 摘要固定前缀统一为：基础系统前缀、已有摘要、活跃状态、回查归档页脚、保留用户消息、摘要指令，以及本次实际发送的工具定义。可用输入字符预算 = `context_window - 前缀估算 token - 摘要输出 token 预算`，再扣除旧消息的结构开销；剩余额度在旧消息的内容、推理与工具参数槽位间分配，重试再按 `budget_divisor` 缩小。字符预算按当前估算最坏 1 字符/token 保守使用，确保有界请求不超过窗口。
+- 有界旧消息改用 `preview::structured_excerpt` 的头尾 + 省略区错误行/表格采样摘录；省略区摘录也计入该字段预算，超长字段仍带“摘要输入已截断”标记。精确模式只在首试、非 overflow 且精确请求连同摘要输出预算装得下时逐字复用主请求前缀。
+- overflow 触发的摘要从首试起去掉工具定义；其他触发在摘要提供方错误或流错误为 `ContextWindowExceeded` 时，本次失败后的重试去掉工具定义（并保持去工具状态），追加专门的 `SUMMARY_OVERFLOW_RETRY_NOTE`（说明已去工具、重新压缩输入并限制输出），同时继续按 `budget_divisor` 缩小旧消息输入；普通失败仍保留工具定义与原重试说明。
+- 启用 `profitable_compaction_guard` 时，若摘要固定前缀 token + 摘要输出预算已超过上下文窗口，不再发起注定溢出的摘要请求：复用 P0-3 的 `advise_new_session` 通道提示“建议新建会话”；pressure 记录提示后跳过，overflow/manual 同时返回带“请新建会话”的错误并停止。该判断与 P0-3 共享同一提示与同一回合去重状态。
+
+### Verification
+
+- 单元测试覆盖摘要输出预算随窗口/输出预留变化、可用输入预算随固定前缀变化、结构化头尾摘录保留省略区错误行且不超预算。
+- 集成测试覆盖 overflow 失败后的摘要重试：第二次请求 `tools` 为空、`max_output_tokens` 受限、指令包含专门说明、旧消息输入继续缩小；普通失败仍保留 tools。
+- 固定摘要前缀超限时复用 P0-3 的新建会话提示且不发起摘要请求；core/plugins 全量测试、size-lint、`git diff --check`。
+- 验证结果：`agent-core` 全量通过（library 58 passed、context 57 passed 及其余测试目标）；新增/更新摘要单测与 overflow 提供方错误/流错误、固定前缀保护集成用例。`plugins/agent` 197 passed；`sdk/llm` 20 passed；size-lint 仍为既有 7 条违规且无新增（`context.rs` 696 生产行、`summary.rs` 697 生产行）；`git diff --check` 通过。
