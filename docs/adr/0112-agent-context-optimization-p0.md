@@ -152,3 +152,23 @@
 - 单元/集成测试：默认用户原文预算为 8k；默认技能重挂预算为 0；显式 >0 仍能重挂正文；活跃状态默认含技能名称与目录且不含正文；超过 8k 字符的模型摘要被拒绝并走重试/确定性摘要，写入的摘要不超过硬上限。
 - 回归：`cd plugins/agent/core && cargo test --offline`、`cd plugins/agent && cargo test --offline`、size-lint 与 `git diff --check`。
 - 验证结果：`agent-core` 全量通过（新增 P1-2 测试 2 passed）；`plugins/agent` 191 passed；size-lint 仍为既有 8 条违规、无新增；`git diff --check` 通过。
+
+## 追加：P2-7 遗留低优先级
+
+### Context
+
+- `glob` 只按条数分页，没有输出字节预算；大量长路径可能把单页结果撑到超过合理的内联大小。
+- `exec` 默认仍捕获 1MiB stdout/stderr，虽然已有 spill/修剪兜底，但工具边界仍先让大输出进入内存与上下文估算。
+- 模型配置可能出现非正 `context_window` / `max_output_tokens`；切换模型时若直接使用会生成不合理的上下文策略。
+- `build_core` 的默认上下文策略固定使用 128k 窗口，而实际默认模型可能配置了其它窗口；会话打开后才由 `apply_model_selection` 纠正。
+
+### Decision
+
+- `glob` 每页同时受 `limit` 与 `MAX_GLOB_OUTPUT_BYTES=64KiB` 约束；字节耗尽时提前结束本页，仍返回准确的 `has_more` 与 `next_offset`，保证继续分页可推进（至少返回一条）。
+- `exec` 默认捕获上限从 1MiB 降为 256KiB；保持既有的超出后头尾摘录、完整输出 spill 与会话修剪流程。
+- `apply_model_selection` 对非正窗口回退到 `DEFAULT_CONTEXT_WINDOW=128000`，非正最大输出视为未配置；`build_core` 的初始策略按 provider 默认模型的窗口/最大输出推导，与空闲会话打开后的策略一致。
+
+### Verification
+
+- 辅助分页函数单测覆盖条数分页、字节提前截断、单条超过预算时仍推进；core 工具测试继续覆盖 `glob` 分页与 `exec` 输出/溢出。
+- 插件 provider 测试覆盖默认策略与非正窗口防御；`cargo test --offline`、size-lint、`git diff --check`。

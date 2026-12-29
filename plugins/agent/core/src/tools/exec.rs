@@ -16,7 +16,7 @@ use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, Tool
 use super::path::resolve_workspace_path;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
-const DEFAULT_MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+const DEFAULT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const MAX_CALL_TIMEOUT_MS: u64 = 600_000;
 
 pub(crate) struct ExecOutput {
