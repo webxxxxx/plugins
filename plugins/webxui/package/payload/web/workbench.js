@@ -8,6 +8,7 @@ import {
   decisionAnswer,
   errorMessage,
   projectCreateArgs,
+  prototypeReviewClosed,
   prototypeSubmitVisible,
   releaseFixedOptions,
 } from "./workbench-model.mjs";
@@ -1082,6 +1083,10 @@ function renderPrototypePageList() {
   if (submit) {
     submit.hidden = !prototypeSubmitVisible(state.prototypePages, state.requirements);
   }
+  const stageClosed = prototypeReviewClosed(
+    state.requirements,
+    state.progress?.gates?.G2 === true,
+  );
   renderPrototypePages(state.prototypePages, {
     onOpenEditor: openPrototypeInWebxuiEditor,
     onSubmit(page) {
@@ -1108,11 +1113,13 @@ function renderPrototypePageList() {
         await deletePrototypePage(page);
       });
     },
-  });
+  }, { stageClosed });
   const confirmed = state.prototypePages.filter((page) => page.confirmed).length;
-  $("wb-prototype-pages-meta").textContent = state.prototypePages.length
-    ? `共 ${state.prototypePages.length} 页 · 已确认 ${confirmed} · 待确认 ${state.prototypePages.length - confirmed}`
-    : "";
+  $("wb-prototype-pages-meta").textContent = !state.prototypePages.length
+    ? ""
+    : stageClosed
+      ? `共 ${state.prototypePages.length} 页 · 已确认 ${state.prototypePages.length} · G2 已通过`
+      : `共 ${state.prototypePages.length} 页 · 已确认 ${confirmed} · 待确认 ${state.prototypePages.length - confirmed}`;
 }
 
 async function deletePrototypePage(page) {

@@ -386,6 +386,14 @@ export function prototypeSubmitVisible(pages, requirements) {
   return (Array.isArray(requirements) ? requirements : []).some((row) => row?.status === "prototype");
 }
 
+/** G2 已通过且没有需求仍停在原型/G2 时，原型审核阶段视为关闭。 */
+export function prototypeReviewClosed(requirements, g2Confirmed) {
+  if (g2Confirmed !== true) return false;
+  return !(Array.isArray(requirements) ? requirements : []).some(
+    (row) => row?.status === "prototype" || row?.status === "g2",
+  );
+}
+
 /** 需求仍有失败票据待处理时的提示文案；无 pending failure Decision 时为空。 */
 export function requirementPendingFailureNote(requirement) {
   const pending = requirement?.pending_failure_decision;

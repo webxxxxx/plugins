@@ -818,3 +818,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 不修边界：不往 `current.json` 补假页面；标准工程的页面源仍是 `webxui/pages/*.svelte`。
 - 验证：见 ADR-0133 与票面。
 - 验证结果：Rust 全量 **201 passed**；前端 **42 passed**；构建替换安装 WebXUI 0.3.211（PID 33472），安装前端请求已带 `project_id`；真实 `D:\test` 不带 id 调用标准分支路由验证，任务因旧 `composite` 被标准分支拒绝，未再报“没有可导出的页面”。本轮未正式发布。
+
+## 95. 开发阶段原型仍显示“待确认”（ADR-0134）
+
+- 现象：项目已进入开发、G2 已确认，原型 tab 仍显示页面“待确认”。
+- 根因：`renderPrototypePages` / 工作台 meta 直接按 `wb_prototype_pages_list` 的 `page.confirmed` 显示；开发改动源码后 hash 与 G2 快照不同，`source_baseline` 返回 `draft/confirmed=false`，但那是源码快照语义，不是流程阶段。
+- 修复：新增 `prototypeReviewClosed(requirements, g2Confirmed)`；当 `gates.G2=true` 且没有需求处于 `prototype` 或 `g2` 时，原型页统一显示已确认、隐藏逐页提交/确认动作，meta 显示“G2 已通过”；开发阶段编辑/删除保持可用。后端源码 draft 语义不变。
+- 验证：见 ADR-0134 与票面。
+- 验证结果：前端 **44 passed**；全量 Rust **201 passed**；构建替换安装 WebXUI 0.3.211（PID 31948）。Edge/CDP 加载真实 `D:\test` 原型页，meta 显示“共 1 页 · 已确认 1 · G2 已通过”，徽标已确认，仅保留打开编辑器/编辑/删除按钮，无提交/确认按钮。

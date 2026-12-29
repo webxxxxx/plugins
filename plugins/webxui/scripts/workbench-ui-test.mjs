@@ -27,6 +27,7 @@ import {
   progressRows,
   pushDetailStack,
   projectCreateArgs,
+  prototypeReviewClosed,
   prototypeSubmitVisible,
   requirementContentForSave,
   requirementPendingFailureNote,
@@ -386,6 +387,37 @@ test("prototype submit only shows while a requirement is in prototype stage", ()
   assert.equal(prototypeSubmitVisible(pages, [{ status: "g2" }]), false);
   assert.equal(prototypeSubmitVisible(pages, [{ status: "development" }]), false);
   assert.equal(prototypeSubmitVisible([{ confirmed: false }], [{ status: "prototype" }]), false);
+});
+
+test("prototype review closes after G2 while development has no prototype requirement", () => {
+  assert.equal(prototypeReviewClosed([], false), false);
+  assert.equal(prototypeReviewClosed([{ status: "prototype" }], true), false);
+  assert.equal(prototypeReviewClosed([{ status: "g2" }], true), false);
+  assert.equal(prototypeReviewClosed([{ status: "development" }], true), true);
+  assert.equal(prototypeReviewClosed([{ status: "completed" }], true), true);
+  assert.equal(prototypeReviewClosed([], true), true);
+  assert.equal(prototypeReviewClosed(null, true), true);
+});
+
+test("closed prototype stage shows confirmed and hides submit and confirm actions", () => {
+  const view = fs.readFileSync(
+    new URL("../package/payload/web/workbench-prototype.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(view, /export function renderPrototypePages\(pages, handlers, \{ stageClosed = false \} = \{\}\)/);
+  assert.match(view, /const confirmed = stageClosed \|\| page\.confirmed === true/);
+  assert.match(view, /if \(!confirmed\) \{/);
+  assert.match(view, /开发阶段源码变化不会回退为待确认/);
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    app,
+    /prototypeReviewClosed\(\s*state\.requirements,\s*state\.progress\?\.gates\?\.G2 === true,?\s*\)/,
+  );
+  assert.match(app, /\{ stageClosed \}/);
+  assert.match(app, /G2 已通过/);
 });
 
 test("pending failure decision disables requirement retry and explains why", () => {

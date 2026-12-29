@@ -7,7 +7,7 @@ function byId(id) {
   return document.getElementById(id);
 }
 
-export function renderPrototypePages(pages, handlers) {
+export function renderPrototypePages(pages, handlers, { stageClosed = false } = {}) {
   const list = byId("wb-prototype-pages");
   const empty = byId("wb-prototype-pages-empty");
   const rows = Array.isArray(pages) ? pages : [];
@@ -29,15 +29,19 @@ export function renderPrototypePages(pages, handlers) {
 
       const statusCell = document.createElement("td");
       const badge = document.createElement("span");
-      badge.className = `wb-badge ${page.confirmed ? "done" : "pending"}`;
-      badge.textContent = page.confirmed ? "已确认" : "待确认";
+      const confirmed = stageClosed || page.confirmed === true;
+      badge.className = `wb-badge ${confirmed ? "done" : "pending"}`;
+      badge.textContent = confirmed ? "已确认" : "待确认";
+      if (stageClosed) {
+        badge.title = "原型已在 G2 确认；开发阶段源码变化不会回退为待确认";
+      }
       statusCell.append(badge);
 
       const actions = document.createElement("td");
       actions.className = "wb-col-actions";
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
-      if (!page.confirmed) {
+      if (!confirmed) {
         bar.append(
           iconButton({
             icon: "submit",
