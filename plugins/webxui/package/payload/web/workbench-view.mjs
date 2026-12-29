@@ -1,7 +1,20 @@
 // 交付工作台视图层（票 09）：只把传入数据渲染成 DOM，用户动作交给回调；
 // 不读控制器 state、不调用 RPC。与 workbench.js 分层，保持每个函数 ≤60 行。
 
-import { STATUS_LABELS, decisionAnswerSummary, decisionStatusLabel, decisionTimes, formatLocalTimestamp, selectedQuestionFreeText, selectedQuestionOptions, ticketRows, ticketStatusTone } from "./workbench-model.mjs";
+import {
+  STATUS_LABELS,
+  decisionAnswerSummary,
+  decisionFailureReason,
+  decisionQuestionTitle,
+  decisionStatusLabel,
+  decisionTimes,
+  formatLocalTimestamp,
+  selectedQuestionFreeText,
+  selectedQuestionOptions,
+  ticketRows,
+  ticketStatusTone,
+} from "./workbench-model.mjs";
+import { renderMarkdown } from "./workbench-markdown.mjs";
 
 const byId = (id) => document.getElementById(id);
 
@@ -361,7 +374,7 @@ function renderDecisionHistoryBody(decision, bodyId) {
   const resolution = decision.resolution || {};
   const list = document.createElement("dl");
   list.className = "wb-history-details";
-  appendDetailField(list, "问题", decision.question);
+  appendDetailField(list, "问题", decisionQuestionTitle(decision));
   appendDetailField(list, "问题原因", decision.question_reason);
   appendDetailField(list, "状态", STATUS_LABELS[decision.status] || decision.status);
   appendDetailField(list, "来源", decision.source);
@@ -404,7 +417,7 @@ function createHistoryToggle(decision, status, variant, count, bodyId) {
   toggle.title = "查看详情";
   const text = document.createElement("span");
   text.className = "wb-history-title";
-  text.textContent = decision.question || decision.id;
+  text.textContent = decisionQuestionTitle(decision) || decision.id;
   const countLabel = document.createElement("span");
   countLabel.className = "wb-history-count";
   countLabel.textContent = count > 0 ? `${count} 题` : "详情";
@@ -446,8 +459,12 @@ function renderDecisionItem(decision, handlers) {
     item.append(body);
     return item;
   }
-  item.append(createItemTitle(decision.question || decision.id, createBadge(status, variant)));
+  item.append(
+    createItemTitle(decisionQuestionTitle(decision) || decision.id, createBadge(status, variant)),
+  );
   appendDecisionTime(item, decision, status);
+  const failureReason = decisionFailureReason(decision);
+  if (failureReason) item.append(renderFailureReason(failureReason));
   if (decision.source === "agent.approval" && (decision.tool_target || decision.tool_name)) {
     const tool = document.createElement("div");
     tool.className = "wb-decision-tool";
@@ -490,6 +507,18 @@ function renderDecisionItem(decision, handlers) {
     syncAnswerProgress(item);
   }
   return item;
+}
+
+function renderFailureReason(reason) {
+  const details = document.createElement("details");
+  details.className = "wb-decision-reason";
+  const summary = document.createElement("summary");
+  summary.textContent = "查看失败原因";
+  const body = document.createElement("div");
+  body.className = "wb-decision-reason-body wb-markdown";
+  renderMarkdown(body, reason);
+  details.append(summary, body);
+  return details;
 }
 
 export function renderDecisions(decisions, handlers, filter = "pending", counts = null) {

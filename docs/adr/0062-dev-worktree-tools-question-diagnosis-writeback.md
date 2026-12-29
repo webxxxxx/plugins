@@ -45,3 +45,7 @@ WebXUI 开发票据的 agent 会话在 `ticket/<key>` 的独立 worktree 里运�
 - 验证：webxui 全量 `cargo test` **249 passed**（新增 closed_ticket_question_is_cancelled_instead_of_entering_todo）；真实宿主旧收尾会话（票 #2 done）无 agent.question 待办。
 - 取舍：完成/收尾阶段的 agent.question 只留在 agent 聊天界面，不复制到 webxui 待办；真正阻塞当前票据的提问仍会进入待办并写回诊断。
 
+## 补充（2026-12-30，ADR-0130）：失败 execution 的提问标题回填
+
+- 事实：开发 Agent 调用 `wb_dev_ticket_fail` 后 execution 变为 failed；它在最终回复里追加的 `question` 围栏被 `skip_questions` 跳过，但待办里的 `agent.failure` Decision 标题使用了完整失败 reason，和实际提问标题不一致。
+- 决策：失败/中断 execution 仍不创建第二条 `agent.question` Decision；当同一 session 恰有一条待回答 question 且存在 pending `agent.failure` Decision 时，仅把该失败恢复 Decision 的 `question` 更新为 Agent question 的标题，失败原因保留在 `question_reason`。恢复选项和回答路径不变；`interaction_check` 与 `reconcile_approvals` 负责新事件和旧记录回填。

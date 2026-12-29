@@ -3418,6 +3418,7 @@ fn agent_interrupted_dev_ticket_keeps_interrupted_and_opens_failure_decision() {
     assert_eq!(failure["status"], json!("pending"));
     assert_eq!(failure["links"]["ticket_id"], json!("1"));
     assert_eq!(failure["links"]["session_id"], json!(session_id));
+    assert_eq!(failure["question"], json!("票据 1 失败：如何处理？"));
     assert_eq!(failure["question_reason"], json!("agent 回合中断"));
 
     host.runs.lock().unwrap().push(json!({

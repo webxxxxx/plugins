@@ -785,3 +785,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：新增 `workbench-operation.mjs::createOperationRunner()`，前台操作互斥、自动刷新后台串行；忙碌时显示页面/弹框不确定进度条、设置 `aria-busy`、`aria-disabled` 并拦截操作按钮点击（确认弹框除外）；删除原型页无论确认状态均先确认，移除已保存/待上传附件先确认，原有删除需求、取消流程、升级确认保留。
 - 验证：见 ADR-0129 与票面 #208。
 - 验证结果：操作 runner 4 个用例、页面/样式/删除确认静态回归通过，`workbench-ui-test.mjs` 39 passed；WebXUI Rust 全量 195 passed；真实工作台资产 + 内存桩宿主的 Edge/CDP 冒烟通过（待办跳过/确认原型等待条与连续点击不重复请求、未确认页面删除先确认且只删一次、附件移除先确认并在保存时调用删除、弹框内等待条可见）；构建并替换安装 WebXUI 0.3.211，安装资产与源码一致。
+
+## 91. 开发失败待办把失败原因当标题（ADR-0130）
+
+- 现象：开发阶段的失败恢复待办（`dec-d727779304f9`）标题是一整段 Agent 失败回复，用户看到的真实提问标题“主工作区 releases/pending.json 未提交导致 finish 被拦，如何处理？”没有出现在待办标题里。
+- 根因：`dev::ticket_fail` 把完整 reason 拼进 `Decision.question`；`wb_dev_ticket_fail` 把 execution 标成 failed 后，`agent::interaction_check` 因 execution 终态跳过 question 围栏，真实提问只剩 Agent session 的 `pending_questions`；待办只剩标题为长文的 `agent.failure` Decision。
+- 修复：`ticket_fail` 的 `question` 改为短标题、完整原因留在 `question_reason`；失败/中断 execution 有单条 pending Agent question 且存在 pending `agent.failure` Decision 时，只把失败恢复 Decision 的标题更新为 Agent question title，不新增第二条待办、不改变 retry/ai/back/cancel 恢复选项；前端待处理/历史标题用标题 helper，待处理失败卡片折叠展示失败原因。
+- 验证：见 ADR-0130 与票面 #209。
+- 验证结果：新增 Rust 用例覆盖失败 Decision 短标题/原因保留、失败 execution 单条 Agent 问题标题回填且不产生重复待办、多条问题保留兜底标题；WebXUI 全量 **197 passed**；前端 `workbench-ui-test.mjs` **41 passed**；Edge/CDP 实页冒烟确认标题、折叠原因与恢复选项；真实项目 `dec-d727779304f9` 的 `question` 已从 2010 字长文更新为 48 字 Agent 提问标题，`question_reason` 保留 1994 字，并生成提交 `4d3b182`。详见 ADR-0130 与 #209。

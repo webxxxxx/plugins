@@ -63,3 +63,7 @@ webxui 开放 `svcd.install`。
 - agent 记忆技能/预设绑定、tracer-bullet 优先策略（当前只按阻塞边与文件顺序）、票据并发写
   串行锁、取消/重启后的执行记录对账、AI 修复会话启动未实现。
 - 现有 agent 审批/remember 边界与票 08 相同（修订变化换新会话）。
+
+## 后续更新：失败恢复 Decision 标题与原因分离（ADR-0130）
+
+- 本 ADR 第 4 条“失败原因写入 Decision question”已被 ADR-0130 更新：完整 reason 保留在 `question_reason`、execution error 和 deck 评论；Decision 的 `question` 改为短标题“票据 {ticket_id} 失败：如何处理？”，待用户回答的 Agent question 标题可在单条时用于展示标题。失败恢复选项 retry/ai/back/cancel 与执行/flow 语义不变。

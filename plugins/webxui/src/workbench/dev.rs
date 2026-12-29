@@ -516,7 +516,7 @@ pub fn ticket_fail(workbench: &Workbench, arguments: &Value) -> Result<Value, St
         paths,
         &json!({
             "project_id": project.id,
-            "question": format!("票据 {ticket_id} 失败：如何处理？原因：{reason}"),
+            "question": format!("票据 {ticket_id} 失败：如何处理？"),
             "options": [
                 {"id": "retry", "label": "重试当前票据"},
                 {"id": "ai", "label": "交给 AI 分析/修复后重试"},

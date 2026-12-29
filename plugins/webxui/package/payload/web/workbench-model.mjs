@@ -352,6 +352,29 @@ export function decisionStatusLabel(decision) {
   return null;
 }
 
+const LEGACY_FAILURE_QUESTION =
+  /^票据\s+.+?\s*失败\s*[：:]\s*如何处理\s*[？?]\s*原因\s*[：:]([\s\S]*)$/;
+
+/** 失败恢复 Decision 的展示标题：旧数据把原因拼在 question 里，这里只取问题部分。 */
+export function decisionQuestionTitle(decision) {
+  const question = typeof decision?.question === "string" ? decision.question.trim() : "";
+  if (!question || decision?.source !== "agent.failure") return question;
+  if (!LEGACY_FAILURE_QUESTION.test(question)) return question;
+  const marker = question.search(/\s*原因\s*[：:]/);
+  return marker > 0 ? question.slice(0, marker).trim() : question;
+}
+
+/** 失败恢复 Decision 的详情原因：优先 question_reason，旧数据回退到 question 后缀。 */
+export function decisionFailureReason(decision) {
+  if (decision?.source !== "agent.failure") return "";
+  const explicit =
+    typeof decision?.question_reason === "string" ? decision.question_reason.trim() : "";
+  if (explicit) return explicit;
+  const question = typeof decision?.question === "string" ? decision.question.trim() : "";
+  const match = question.match(LEGACY_FAILURE_QUESTION);
+  return match?.[1]?.trim() || "";
+}
+
 /** 只有页面存在已确认项且仍有需求处于「原型设计中」阶段时，才允许提交原型进入 G2。 */
 export function prototypeSubmitVisible(pages, requirements) {
   if (!Array.isArray(pages) || !pages.some((page) => page?.confirmed === true)) return false;

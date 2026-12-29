@@ -979,6 +979,30 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-history-answers { margin-top: 10px; }
 .wb-history-answers .wb-question + .wb-question { margin-top: 8px; }
 .wb-decision-time { margin: 6px 0 0; color: var(--wx-color-muted); font-size: 12px; line-height: 1.5; }
+.wb-decision-reason {
+  margin: 8px 4px 12px;
+  font-size: var(--wx-font-size-xs);
+}
+.wb-decision-reason > summary {
+  cursor: pointer;
+  color: var(--wx-color-muted);
+  line-height: 1.5;
+  user-select: none;
+}
+.wb-decision-reason > summary:hover { color: var(--wx-color-text); }
+.wb-decision-reason-body {
+  max-height: 240px;
+  margin-top: 8px;
+  padding: var(--wx-space-3);
+  overflow: auto;
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-2);
+  background: var(--wx-color-surface);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.wb-decision-reason-body > :first-child { margin-top: 0; }
+.wb-decision-reason-body > :last-child { margin-bottom: 0; }
 .wb-history-details { display: grid; gap: 8px; margin: 0 0 10px; padding: 12px; background: var(--wx-color-surface-2); border-radius: var(--wx-radius-2); }
 .wb-history-field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; font-size: 12px; line-height: 1.6; }
 .wb-history-field dt { color: var(--wx-color-muted); }

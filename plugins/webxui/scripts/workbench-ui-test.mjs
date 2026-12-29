@@ -6,7 +6,9 @@ import {
   commentTimestamp,
   decisionAnswer,
   decisionAnswerSummary,
+  decisionFailureReason,
   decisionOpenArgs,
+  decisionQuestionTitle,
   decisionStatusLabel,
   decisionTimes,
   errorMessage,
@@ -790,6 +792,73 @@ test("workbench comments render markdown including quoted blocks", () => {
     "utf8",
   );
   assert.match(css, /\.wb-comment-body \{[^}]*white-space:\s*normal;/s);
+});
+
+test("failure decision titles separate the question from the long reason", () => {
+  const reason = "实现已完成并提交在票据 worktree。\n\n待用户决定：1) 提交或丢弃 releases/pending.json；2) 重跑 finish。";
+  const legacy = {
+    source: "agent.failure",
+    question: `票据 1 失败：如何处理？原因：${reason}`,
+    question_reason: reason,
+  };
+  assert.equal(decisionQuestionTitle(legacy), "票据 1 失败：如何处理？");
+  assert.equal(decisionFailureReason(legacy), reason);
+  assert.equal(
+    decisionQuestionTitle({
+      source: "agent.failure",
+      question: "票据 1 失败：如何处理？",
+      question_reason: reason,
+    }),
+    "票据 1 失败：如何处理？",
+  );
+  const agentTitle = "主工作区 releases/pending.json 未提交导致 finish 被拦，如何处理？";
+  assert.equal(
+    decisionQuestionTitle({
+      source: "agent.failure",
+      question: agentTitle,
+      question_reason: reason,
+    }),
+    agentTitle,
+  );
+  assert.equal(
+    decisionQuestionTitle({
+      source: "agent.question",
+      question: "为什么失败原因：需要保留？",
+    }),
+    "为什么失败原因：需要保留？",
+  );
+  assert.equal(
+    decisionFailureReason({
+      source: "agent.question",
+      question_reason: "诊断信息",
+    }),
+    "",
+  );
+  assert.equal(
+    decisionFailureReason({
+      source: "agent.failure",
+      question: "票据 1 失败：如何处理？原因：旧数据没有 question_reason",
+    }),
+    "旧数据没有 question_reason",
+  );
+});
+
+test("pending failure cards fold the reason separately from the title", () => {
+  const view = fs.readFileSync(
+    new URL("../package/payload/web/workbench-view.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(view, /decisionQuestionTitle\(decision\)/);
+  assert.match(view, /decisionFailureReason\(decision\)/);
+  assert.match(view, /item\.append\(renderFailureReason\(failureReason\)\)/);
+  assert.match(view, /summary\.textContent = "查看失败原因"/);
+  assert.match(view, /renderMarkdown\(body, reason\)/);
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/workbench.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(css, /\.wb-decision-reason > summary/);
+  assert.match(css, /\.wb-decision-reason-body/);
 });
 
 await testAsync("operation runner rejects duplicate foreground work until first finishes", async () => {

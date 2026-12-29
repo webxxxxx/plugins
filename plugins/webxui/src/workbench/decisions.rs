@@ -444,6 +444,68 @@ pub fn open(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+/// 自动生成的失败恢复标题（旧格式还拼接了 `原因：...`）；只重写这类标题，
+/// 不覆盖人工/自定义标题。
+fn auto_failure_question(question: &str) -> bool {
+    let question = question.trim();
+    question.starts_with("票据 ")
+        && (question.contains("失败：如何处理？") || question.contains("失败: 如何处理?"))
+}
+
+/// 用 Agent 的真实提问标题回填 pending 的失败恢复 Decision。只改展示标题和
+/// 更新时间，原因、选项、answer/history 与恢复语义保持不变。
+pub(super) fn adopt_failure_question_title(
+    paths: &Paths,
+    project_id: &str,
+    session_id: &str,
+    ticket_id: Option<&str>,
+    title: &str,
+) -> Result<bool, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Ok(false);
+    }
+    let project = project(paths, project_id)?;
+    require_complex(&project)?;
+    let mut changed = false;
+    for mut decision in all_decisions(&project)? {
+        if decision.get("status").and_then(Value::as_str) != Some("pending")
+            || decision.get("source").and_then(Value::as_str) != Some("agent.failure")
+        {
+            continue;
+        }
+        let links = decision.get("links").cloned().unwrap_or_else(|| json!({}));
+        if links.get("session_id").and_then(Value::as_str) != Some(session_id) {
+            continue;
+        }
+        if let Some(ticket_id) = ticket_id {
+            if links.get("ticket_id").and_then(Value::as_str) != Some(ticket_id) {
+                continue;
+            }
+        }
+        let current = decision
+            .get("question")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !auto_failure_question(current) || current == title {
+            continue;
+        }
+        let Some(id) = decision.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let id = id.to_string();
+        decision["question"] = json!(title);
+        decision["updated_at_ms"] = json!(now_ms());
+        save_decision(&project, &id, &decision)?;
+        commit(
+            &project.workspace,
+            &format!("chore: title failure decision {id}"),
+        )?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
 pub fn list(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()
