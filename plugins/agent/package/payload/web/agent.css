@@ -568,6 +568,39 @@ html[data-theme="dark"] .agent-create-session-button:hover { background: #1d4ed8
 .agent-settings-primary:hover { background: #1d4ed8; }
 .agent-settings-projects { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 8px 9px; border: 1px solid #e3e8ef; border-radius: 8px; }
 .agent-settings-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #374151; }
+.agent-preset-tool-field { gap: 6px; }
+.agent-preset-tool-mode { max-width: 100%; }
+.agent-preset-picker { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.agent-preset-picker[hidden], .agent-preset-results[hidden], .agent-preset-picker-error[hidden] { display: none; }
+.agent-preset-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 25px; }
+.agent-preset-chips-empty { font-size: 11px; color: #9aa3b2; }
+.agent-preset-chip { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; border: 1px solid #bfd0ee; border-radius: 999px; padding: 3px 4px 3px 9px; background: #eef4ff; color: #1d4ed8; font-size: 11px; line-height: 1.35; }
+.agent-preset-chip.is-missing { border-color: #f2c48d; background: #fff7e8; color: #9a5b13; }
+.agent-preset-chip-label { max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-preset-chip-remove { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
+.agent-preset-chip-remove:hover { background: rgba(29, 78, 216, .12); }
+.agent-preset-search-wrap { position: relative; }
+.agent-preset-search { min-width: 0; }
+.agent-preset-results { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); max-height: 280px; overflow: auto; padding: 3px; border: 1px solid #d0d5dd; border-radius: 9px; background: #ffffff; box-shadow: 0 8px 24px rgba(15, 23, 42, .16); }
+.agent-preset-result-group + .agent-preset-result-group { margin-top: 3px; padding-top: 3px; border-top: 1px solid #eef1f5; }
+.agent-preset-result-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px; color: #6b7280; font-size: 11px; font-weight: 600; }
+.agent-preset-group-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.agent-preset-group-title code, .agent-preset-option-id { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10px; font-weight: 400; color: #8a909a; }
+.agent-preset-addall { flex: 0 0 auto; padding: 2px 4px; border: 0; background: transparent; color: #2563eb; font: inherit; font-size: 11px; cursor: pointer; }
+.agent-preset-addall:hover { text-decoration: underline; }
+.agent-preset-addall:disabled { color: #9aa3b2; cursor: not-allowed; text-decoration: none; }
+.agent-preset-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; width: 100%; padding: 6px 7px; border: 0; border-radius: 6px; background: transparent; color: #111827; font: inherit; text-align: left; cursor: pointer; }
+.agent-preset-option:hover, .agent-preset-option:focus-visible { background: #eff5ff; outline: none; }
+.agent-preset-option:disabled { opacity: .55; cursor: not-allowed; }
+.agent-preset-option-main { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
+.agent-preset-option-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.agent-preset-option-badge { flex: 0 0 auto; padding: 1px 6px; border: 1px solid; border-radius: 999px; font-size: 10px; white-space: nowrap; }
+.agent-preset-option-badge.is-read { border-color: #a7f3d0; background: #ecfdf5; color: #0f766e; }
+.agent-preset-option-badge.is-write { border-color: #fde68a; background: #fffbeb; color: #b45309; }
+.agent-preset-option-desc { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #7a8290; font-size: 11px; }
+.agent-preset-no-result { padding: 8px; color: #8a909a; font-size: 11px; }
+.agent-preset-picker-meta { color: #8a909a; font-size: 11px; }
+.agent-preset-picker-error { color: #b91c1c; font-size: 11px; }
 
 /* 文件标签页与图标操作 */
 .agent-toolbar-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
@@ -2140,6 +2173,21 @@ html[data-theme="dark"] .agent-settings-input:focus { border-color: #4f8df7; }
 html[data-theme="dark"] .agent-settings-primary { border: 1px solid #4f8df7; }
 html[data-theme="dark"] .agent-settings-projects { border: 1px solid #263244; }
 html[data-theme="dark"] .agent-settings-check { color: #cbd5e1; }
+html[data-theme="dark"] .agent-preset-chip { border-color: #355894; background: #172a4a; color: #9ec1ff; }
+html[data-theme="dark"] .agent-preset-chip.is-missing { border-color: #7b5a2e; background: #322719; color: #f0bd77; }
+html[data-theme="dark"] .agent-preset-chip-remove:hover { background: rgba(125, 176, 255, .15); }
+html[data-theme="dark"] .agent-preset-results { border-color: #2f3b4d; background: #111827; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+html[data-theme="dark"] .agent-preset-result-group + .agent-preset-result-group { border-top-color: #263244; }
+html[data-theme="dark"] .agent-preset-result-group-head { color: #94a3b8; }
+html[data-theme="dark"] .agent-preset-addall { color: #7db0ff; }
+html[data-theme="dark"] .agent-preset-addall:disabled { color: #64748b; }
+html[data-theme="dark"] .agent-preset-option { color: #e5ecf6; }
+html[data-theme="dark"] .agent-preset-option:hover, html[data-theme="dark"] .agent-preset-option:focus-visible { background: #1b2a44; }
+html[data-theme="dark"] .agent-preset-option-desc, html[data-theme="dark"] .agent-preset-no-result { color: #94a3b8; }
+html[data-theme="dark"] .agent-preset-option-badge.is-read { border-color: #24614f; background: #102a23; color: #6ee7b7; }
+html[data-theme="dark"] .agent-preset-option-badge.is-write { border-color: #6b5221; background: #2d2313; color: #fcd34d; }
+html[data-theme="dark"] .agent-preset-group-title code, html[data-theme="dark"] .agent-preset-option-id, html[data-theme="dark"] .agent-preset-picker-meta { color: #7f8b9c; }
+html[data-theme="dark"] .agent-preset-picker-error { color: #f87171; }
 html[data-theme="dark"] .agent-file-page-head { border-bottom: 1px solid #26313f; }
 html[data-theme="dark"] .agent-file-page-title { color: #eef2f7; }
 html[data-theme="dark"] .agent-file-page-meta { color: #8994a6; }

@@ -8,6 +8,162 @@ fn call_json(plugin: &mut AgentPlugin, name: &str, arguments: &Value) -> Value {
 }
 
 #[test]
+fn preset_tool_options_list_builtin_and_group_candidates_without_host() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut plugin = AgentPlugin::new(
+        Config {
+            host_tools: false,
+            web_tools: false,
+            ..Config::default()
+        },
+        temp.path(),
+        None,
+    )
+    .expect("plugin");
+    let options = call_json(&mut plugin, "preset_tool_options", &json!({}));
+    assert_eq!(options["ok"], true);
+    assert_eq!(options["host_catalog_available"], false);
+    assert_eq!(options["host_tool_limit"], HOST_RESIDENT_TOOL_LIMIT);
+    assert!(options["host_tools"]
+        .as_array()
+        .expect("host tools")
+        .is_empty());
+    assert!(options["warnings"]
+        .as_array()
+        .expect("warnings")
+        .iter()
+        .any(|warning| warning.as_str().unwrap_or("").contains("宿主工具")));
+    let groups: Vec<&str> = options["tool_groups"]
+        .as_array()
+        .expect("tool groups")
+        .iter()
+        .filter_map(|group| group["id"].as_str())
+        .collect();
+    assert!(groups.contains(&"core"));
+    assert!(groups.contains(&"web"));
+    let builtin_names: Vec<&str> = options["builtin_tools"]
+        .as_array()
+        .expect("builtin tools")
+        .iter()
+        .filter_map(|tool| tool["id"].as_str())
+        .collect();
+    for name in [
+        "read_file",
+        "write_file",
+        "grep",
+        "exec",
+        "session_note",
+        "web_search",
+        "web_fetch",
+    ] {
+        assert!(builtin_names.contains(&name), "missing builtin {name}");
+    }
+    assert_eq!(
+        builtin_names.len(),
+        agent_core::deferrable_builtin_tools().len()
+    );
+}
+
+#[test]
+fn preset_tool_options_group_and_describe_host_candidates() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let client = Arc::new(SvcdPluginClient::new().with_host_caller(
+        move |service, capability, _arguments| {
+            match (service, capability) {
+                ("svcd", "services") => Ok(json!({
+                    "services": [
+                        {"summary": {"id": "demo", "displayName": "演示插件"}},
+                        {"summary": {"id": "svcd", "displayName": "宿主管理"}}
+                    ]
+                })),
+                ("svcd", "capability_catalog") => Ok(json!({
+                    "version": 1,
+                    "tools": [
+                        {
+                            "name": "demo.read",
+                            "description": "Read demo data",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true},
+                            "plugin": "demo",
+                            "pluginName": "演示插件"
+                        },
+                        {
+                            "name": "demo.write",
+                            "description": "Write demo data",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": false},
+                            "plugin": "demo",
+                            "pluginName": "演示插件"
+                        },
+                        {
+                            "name": "svcd.flow_run",
+                            "description": "Run a flow",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true},
+                            "plugin": "svcd",
+                            "pluginName": "宿主管理"
+                        }
+                    ]
+                })),
+                ("mcp", "servers") => Ok(json!({"servers": []})),
+                _ => Ok(json!({})),
+            }
+        },
+    ));
+    let mut plugin = AgentPlugin::new_with_host_client(
+        Config {
+            web_tools: false,
+            ..Config::default()
+        },
+        temp.path(),
+        None,
+        client,
+        true,
+    )
+    .expect("plugin");
+    let options = call_json(&mut plugin, "preset_tool_options", &json!({}));
+    assert_eq!(options["host_catalog_available"], true);
+    assert!(options["warnings"]
+        .as_array()
+        .expect("warnings")
+        .is_empty());
+    let host_tools = options["host_tools"].as_array().expect("host tools");
+    let read = host_tools
+        .iter()
+        .find(|tool| tool["id"] == "demo.read")
+        .expect("demo.read");
+    assert_eq!(read["label"], "demo_read");
+    assert_eq!(read["group"], "demo");
+    assert_eq!(read["group_label"], "演示插件");
+    assert_eq!(read["read_only"], true);
+    assert!(read["description"]
+        .as_str()
+        .unwrap_or("")
+        .contains("Read demo data"));
+    let write = host_tools
+        .iter()
+        .find(|tool| tool["id"] == "demo.write")
+        .expect("demo.write");
+    assert_eq!(write["read_only"], false);
+    let groups: Vec<&str> = options["tool_groups"]
+        .as_array()
+        .expect("tool groups")
+        .iter()
+        .filter_map(|group| group["id"].as_str())
+        .collect();
+    for group in ["core", "web", "demo", "svcd", "host_read", "flow"] {
+        assert!(groups.contains(&group), "missing group {group}");
+    }
+    let group = options["tool_groups"]
+        .as_array()
+        .expect("tool groups")
+        .iter()
+        .find(|group| group["id"] == "demo")
+        .expect("demo group");
+    assert_eq!(group["description"], "演示插件");
+}
+
+#[test]
 fn coding_preset_is_builtin_and_exposes_deck_tools() {
     let temp = tempfile::tempdir().expect("tempdir");
     let config = Config {

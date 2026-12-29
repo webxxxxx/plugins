@@ -16,6 +16,7 @@ import {
   subagentStatusTone,
 } from './agent-session-state.js';
 import { appendToolOutputSection, hydrateLiveToolOutput } from './agent-tool-output.js';
+import { createPresetToolPickers } from './agent-preset-tools.js';
 
 const ui = pluginUI();
 const extensionClient = createExtensionClient((name, args, options) =>
@@ -6640,6 +6641,7 @@ async function revealFilePath(filePath, options = {}) {
 const settingsState = {
   tab: 'presets',
   presets: null,
+  toolOptions: null,
   mcp: null,
   projects: null,
   extensions: null,
@@ -6779,13 +6781,17 @@ function ensureSettingsModal() {
 
 async function loadSettingsData() {
   try {
-    const [presetsRaw, mcpRaw, projectsRaw, preferencesRaw] = await Promise.all([
+    const [presetsRaw, mcpRaw, projectsRaw, preferencesRaw, toolOptionsRaw] = await Promise.all([
       ui.invoke('presets_list', {}, { timeoutMs: 15000 }),
       ui.invoke('mcp_list', {}, { timeoutMs: 15000 }),
       ui.invoke('projects_list', {}, { timeoutMs: 15000 }),
       ui.invoke('preferences_get', {}, { timeoutMs: 15000 }),
+      ui.invoke('preset_tool_options', {}, { timeoutMs: 15000 }).catch(() =>
+        JSON.stringify({ ok: false, host_catalog_available: false, host_tools: [], tool_groups: [], builtin_tools: [], warnings: [] }),
+      ),
     ]);
     settingsState.presets = JSON.parse(presetsRaw);
+    settingsState.toolOptions = JSON.parse(toolOptionsRaw);
     settingsState.mcp = JSON.parse(mcpRaw);
     settingsState.projects = JSON.parse(projectsRaw);
     settingsState.preferences = JSON.parse(preferencesRaw);
@@ -6883,30 +6889,7 @@ function renderPresetForm(dom, editing) {
     `继承：${defaults.approval_timeout_secs ?? ''} 秒`,
     'number',
   );
-  const presetListDisplay = (value) =>
-    Array.isArray(value) ? (value.length ? value.join(', ') : '（空）') : '';
-  const presetListArg = (value) => {
-    const text = value.trim();
-    if (!text) return null;
-    if (text === '（空）') return [];
-    return text.split(/[,，]/).map((item) => item.trim()).filter(Boolean);
-  };
-  const toolGroups = settingsInput(
-    presetListDisplay(preset.tool_groups),
-    '继承插件配置（留空）；逗号分隔，如 core, web, host_read, svcd, flow；输入（空）表示全部',
-  );
-  const hostTools = settingsInput(
-    presetListDisplay(preset.host_tools),
-    '留空不限制；逗号分隔 canonical 名或可读名；输入（空）表示禁用全部宿主工具',
-  );
-  const residentHostTools = settingsInput(
-    presetListDisplay(preset.resident_host_tools),
-    '留空继承插件配置；逗号分隔 canonical 名或可读名，如 deck_context；输入（空）表示不注册顶层宿主工具',
-  );
-  const residentBuiltinTools = settingsInput(
-    presetListDisplay(preset.resident_builtin_tools),
-    '留空继承全局策略；逗号分隔内置工具名，如 read_file, grep, exec；输入（空）表示不额外常驻',
-  );
+  const presetToolPickers = createPresetToolPickers(preset, settingsState.toolOptions);
   form.append(
     settingsField('名称', name),
     settingsField('描述', description),
@@ -6914,10 +6897,10 @@ function renderPresetForm(dom, editing) {
     settingsField('技能目录', skillsRoot),
     settingsField('审批策略', autoApprove),
     settingsField('审批超时（秒）', timeout, '10–3600，留空继承插件配置'),
-    settingsField('工具组', toolGroups, '留空继承插件配置；空列表表示全部工具组；控制内置工具与宿主工具，不影响外部 MCP 工具'),
-    settingsField('宿主工具白名单', hostTools, '留空不限制；空列表表示禁用全部宿主工具'),
-    settingsField('顶层宿主工具', residentHostTools, '直接注册到模型顶层工具列表；留空继承插件配置，最多 16 个'),
-    settingsField('顶层内置工具', residentBuiltinTools, '即使处于按需加载模式也常驻顶层；留空继承全局策略，输入（空）表示不额外常驻'),
+    presetToolPickers.fields.tool_groups,
+    presetToolPickers.fields.host_tools,
+    presetToolPickers.fields.resident_host_tools,
+    presetToolPickers.fields.resident_builtin_tools,
   );
   const save = document.createElement('button');
   save.type = 'button';
@@ -6926,6 +6909,11 @@ function renderPresetForm(dom, editing) {
   save.title = '保存预设';
   save.setAttribute('aria-label', '保存预设');
   save.addEventListener('click', async () => {
+    const pickerError = presetToolPickers.validate();
+    if (pickerError) {
+      showError(pickerError);
+      return;
+    }
     const args = {
       name: name.value.trim(),
       description: description.value.trim(),
@@ -6933,10 +6921,7 @@ function renderPresetForm(dom, editing) {
       skills_root: skillsRoot.value.trim() || null,
       auto_approve: autoApprove.value === '' ? null : autoApprove.value === 'true',
       approval_timeout_secs: timeout.value.trim() ? Number(timeout.value.trim()) : null,
-      tool_groups: presetListArg(toolGroups.value),
-      host_tools: presetListArg(hostTools.value),
-      resident_host_tools: presetListArg(residentHostTools.value),
-      resident_builtin_tools: presetListArg(residentBuiltinTools.value),
+      ...presetToolPickers.values(),
     };
     if (!editing.isNew && preset.id) args.id = preset.id;
     try {

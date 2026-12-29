@@ -16,6 +16,7 @@ const homeSources = {
   'index.html': homeHtml,
   'agent.css': fs.readFileSync(path.join(webDir, 'agent.css'), 'utf8'),
   'agent.js': fs.readFileSync(path.join(webDir, 'agent.js'), 'utf8'),
+  'agent-preset-tools.js': fs.readFileSync(path.join(webDir, 'agent-preset-tools.js'), 'utf8'),
 };
 for (const id of [
   'root', 'shell', 'sidebar', 'brand_row', 'brand_icon', 'brand_text', 'new_session',
@@ -52,8 +53,17 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings, sessionNew, uploadError }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings, sessionNew, uploadError, presetToolOptions }) {
   const sessionSearchValue = sessionSearch ?? null;
+  const presetToolOptionsValue = presetToolOptions ?? {
+    ok: true,
+    host_catalog_available: true,
+    host_tool_limit: 16,
+    warnings: [],
+    host_tools: [],
+    tool_groups: [],
+    builtin_tools: [],
+  };
   const preferencesValue = preferences ?? { suggestionsEnabled: true };
   const mcpListValue = mcpList ?? { ok: true, servers: [], core_servers: [], projects: ['proj-a'] };
   const panelTokenValue = panelToken ?? { token: 'tok', url: '/plugin-ui/deck/tok/', expiresIn: 3600 };
@@ -148,6 +158,7 @@ const backgroundTasks = ${JSON.stringify(backgroundTasks ?? { ok: true, tasks: [
 const jobsOutput = ${JSON.stringify(jobsOutput ?? '')};
 const status = ${JSON.stringify(status ?? null)};
 const presets = ${JSON.stringify(presets ?? null)};
+const presetToolOptionsValue = ${JSON.stringify(presetToolOptionsValue)};
 const historyOlder = ${JSON.stringify(historyOlder ?? null)};
 const historyOlderDelay = ${JSON.stringify(historyOlderDelay ?? 0)};
 const fileSuggest = ${JSON.stringify(fileSuggest ?? null)};
@@ -308,6 +319,7 @@ export function pluginUI() {
         });
       }
       if (name === 'presets_list') return JSON.stringify(presets ?? { ok: true, active: 'standard', model: 'mock', base_url: 'http://127.0.0.1:1/v1', presets: [{ id: 'standard', name: 'Standard', description: '沿用', builtin: true, active: true }], defaults: { model: 'mock', base_url: 'http://127.0.0.1:1/v1', skills_root: '', auto_approve: false, approval_timeout_secs: 300 } });
+      if (name === 'preset_tool_options') return JSON.stringify(presetToolOptionsValue);
       if (name === 'provider_catalog') {
         return JSON.stringify({
           ok: true,
@@ -3618,6 +3630,8 @@ await runCheck(
           active: true,
           tool_groups: null,
           host_tools: null,
+          resident_host_tools: null,
+          resident_builtin_tools: null,
         },
         {
           id: 'coding',
@@ -3639,7 +3653,7 @@ await runCheck(
           active: false,
           tool_groups: ['host_read'],
           host_tools: [],
-          resident_host_tools: ['deck_context'],
+          resident_host_tools: ['deck_context', 'legacy.host'],
           resident_builtin_tools: ['read_file'],
         },
       ],
@@ -3650,6 +3664,33 @@ await runCheck(
         auto_approve: false,
         approval_timeout_secs: 300,
       },
+    },
+    presetToolOptions: {
+      ok: true,
+      host_catalog_available: true,
+      host_tool_limit: 16,
+      warnings: [],
+      host_tools: [
+        { id: 'svcd.services', label: 'svcd_services', group: 'svcd', group_label: '宿主管理', description: 'List services', read_only: true },
+        { id: 'svcd.logs', label: 'svcd_logs', group: 'svcd', group_label: '宿主管理', description: 'Show logs', read_only: true },
+        { id: 'deck.context', label: 'deck_context', group: 'deck', group_label: '任务面板', description: 'Confirm workspace', read_only: true },
+        { id: 'deck.probe', label: 'deck_probe', group: 'deck', group_label: '任务面板', description: 'Diagnose Deck', read_only: true },
+        { id: 'acme.echo', label: 'acme_echo', group: 'acme', group_label: '新插件', description: '来自未来插件的工具', read_only: true },
+      ],
+      tool_groups: [
+        { id: 'core', label: 'core', description: '内置核心工具' },
+        { id: 'web', label: 'web', description: 'Web 工具' },
+        { id: 'host_read', label: 'host_read', description: '宿主只读工具' },
+        { id: 'deck', label: 'deck', description: '任务面板' },
+        { id: 'svcd', label: 'svcd', description: '宿主管理' },
+        { id: 'acme', label: 'acme', description: '新插件' },
+      ],
+      builtin_tools: [
+        { id: 'read_file', label: 'read_file', group: 'core', group_label: '内置核心工具' },
+        { id: 'write_file', label: 'write_file', group: 'core', group_label: '内置核心工具' },
+        { id: 'grep', label: 'grep', group: 'core', group_label: '内置核心工具' },
+        { id: 'web_search', label: 'web_search', group: 'web', group_label: 'Web 工具' },
+      ],
     },
   }),
   `setTimeout(async () => {
@@ -3667,21 +3708,57 @@ await runCheck(
         Boolean(codingCard.querySelector('button[title="编辑预设"]')) &&
         Boolean(codingCard.querySelector('button[title="恢复初始预设"]')),
     );
-    const card = [...document.querySelectorAll('.agent-settings-card')].find((node) =>
-      node.textContent.includes('自定义过滤'),
-    );
-    card?.querySelector('button[title="编辑预设"]')?.click();
-    await new Promise((r) => setTimeout(r, 180));
-    const fieldInput = (label) => {
-      const field = [...document.querySelectorAll('.agent-settings-field')].find(
+    const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    const cardFor = (name) =>
+      [...document.querySelectorAll('.agent-settings-card')].find((node) =>
+        node.textContent.includes(name),
+      );
+    const fieldFor = (label) =>
+      [...document.querySelectorAll('.agent-settings-field')].find(
         (node) => node.querySelector('.agent-settings-label')?.textContent === label,
       );
-      return field?.querySelector('input');
+    const modeFor = (label) => fieldFor(label)?.querySelector('[data-preset-mode]');
+    const chipsFor = (label) =>
+      [...(fieldFor(label)?.querySelectorAll('.agent-preset-chip') ?? [])].map(
+        (node) => node.dataset.presetChip,
+      );
+    const openEditor = async (name) => {
+      cardFor(name)?.querySelector('button[title="编辑预设"]')?.click();
+      await pause(140);
     };
-    const groups = fieldInput('工具组');
-    const allowed = fieldInput('宿主工具白名单');
-    const resident = fieldInput('顶层宿主工具');
-    const builtinTools = fieldInput('顶层内置工具');
+    const cancelEditor = async () => {
+      document.querySelector('button[title="取消编辑"]')?.click();
+      await pause(140);
+    };
+    const setSearch = async (field, text) => {
+      const input = field?.querySelector('[data-preset-search]');
+      input?.focus();
+      if (input) {
+        input.value = text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      await pause(25);
+      return input;
+    };
+
+    await openEditor('Standard');
+    body.dataset.standardmodes = String(
+      ['工具组', '宿主工具白名单', '顶层宿主工具', '顶层内置工具'].every(
+        (label) => modeFor(label)?.value === 'inherit',
+      ),
+    );
+    await cancelEditor();
+
+    await openEditor('编程模式');
+    body.dataset.codingmodes = String(
+      modeFor('工具组')?.value === 'empty' &&
+        modeFor('宿主工具白名单')?.value === 'inherit' &&
+        modeFor('顶层宿主工具')?.value === 'custom' &&
+        modeFor('顶层内置工具')?.value === 'custom',
+    );
+    await cancelEditor();
+
+    await openEditor('自定义过滤');
     const labels = [...document.querySelectorAll('.agent-settings-field .agent-settings-label')].map(
       (node) => node.textContent,
     );
@@ -3690,29 +3767,192 @@ await runCheck(
         labels.includes('宿主工具白名单') &&
         labels.includes('顶层宿主工具') &&
         labels.includes('顶层内置工具') &&
-        groups?.value === 'host_read' &&
-        allowed?.value === '（空）' &&
-        resident?.value === 'deck_context' &&
-        builtinTools?.value === 'read_file',
+        modeFor('工具组')?.value === 'custom' &&
+        modeFor('宿主工具白名单')?.value === 'empty' &&
+        modeFor('顶层宿主工具')?.value === 'custom' &&
+        modeFor('顶层内置工具')?.value === 'custom' &&
+        JSON.stringify(chipsFor('工具组')) === JSON.stringify(['host_read']) &&
+        JSON.stringify(chipsFor('顶层宿主工具')) ===
+          JSON.stringify(['deck_context', 'legacy.host']) &&
+        JSON.stringify(chipsFor('顶层内置工具')) === JSON.stringify(['read_file']),
     );
-    if (groups) groups.value = 'host_read, svcd';
-    if (allowed) allowed.value = 'svcd.services, svcd.logs';
-    if (resident) resident.value = 'deck_context, deck_probe';
-    if (builtinTools) builtinTools.value = 'read_file, grep';
+
+    const groupsField = fieldFor('工具组');
+    await setSearch(groupsField, 'svcd');
+    groupsField?.querySelector('[data-preset-option="svcd"]')?.click();
+    await pause(25);
+    await setSearch(groupsField, 'acme');
+    body.dataset.arbitraryplugin = String(
+      Boolean(groupsField?.querySelector('[data-preset-option="acme"]')),
+    );
+
+    const hostField = fieldFor('宿主工具白名单');
+    const hostMode = modeFor('宿主工具白名单');
+    if (hostMode) {
+      hostMode.value = 'custom';
+      hostMode.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    await pause(25);
     document.querySelector('.agent-settings-primary')?.click();
-    await new Promise((r) => setTimeout(r, 250));
+    await pause(90);
+    const savesAfterInvalid = (globalThis.__pluginArgs ?? []).filter(
+      (call) => call.name === 'preset_save',
+    ).length;
+    const hostError = hostField?.querySelector('[data-preset-error]');
+    body.dataset.invalidblocked = String(
+      savesAfterInvalid === 0 &&
+        Boolean(hostError) &&
+        !hostError.hidden &&
+        hostError.textContent.includes('至少选择一个'),
+    );
+    await setSearch(hostField, 'svcd');
+    hostField?.querySelector('[data-preset-add-group="svcd"]')?.click();
+    await pause(25);
+
+    const residentHostField = fieldFor('顶层宿主工具');
+    await setSearch(residentHostField, 'probe');
+    residentHostField?.querySelector('[data-preset-option="deck.probe"]')?.click();
+    await pause(25);
+    body.dataset.unknownkept = String(
+      Boolean(residentHostField?.querySelector('[data-preset-chip="legacy.host"].is-missing')),
+    );
+
+    const builtinField = fieldFor('顶层内置工具');
+    await setSearch(builtinField, 'grep');
+    builtinField?.querySelector('[data-preset-option="grep"]')?.click();
+    await pause(25);
+    builtinField
+      ?.querySelector('[data-preset-chip="read_file"] [data-preset-remove]')
+      ?.click();
+    await pause(25);
+
+    document.querySelector('.agent-settings-primary')?.click();
+    await pause(250);
     const calls = (globalThis.__pluginArgs ?? []).filter((call) => call.name === 'preset_save');
     const args = calls[calls.length - 1]?.args ?? {};
     body.dataset.presetsave = String(
       JSON.stringify(args.tool_groups) === JSON.stringify(['host_read', 'svcd']) &&
         JSON.stringify(args.host_tools) === JSON.stringify(['svcd.services', 'svcd.logs']) &&
-        JSON.stringify(args.resident_host_tools) === JSON.stringify(['deck_context', 'deck_probe']) &&
-        JSON.stringify(args.resident_builtin_tools) === JSON.stringify(['read_file', 'grep']),
+        JSON.stringify(args.resident_host_tools) ===
+          JSON.stringify(['deck_context', 'legacy.host', 'deck.probe']) &&
+        JSON.stringify(args.resident_builtin_tools) === JSON.stringify(['grep']),
     );
   }, 1200);`,
-  { codingpreset: 'true', presetfields: 'true', presetsave: 'true' },
+  {
+    codingpreset: 'true',
+    standardmodes: 'true',
+    codingmodes: 'true',
+    arbitraryplugin: 'true',
+    presetfields: 'true',
+    invalidblocked: 'true',
+    unknownkept: 'true',
+    presetsave: 'true',
+  },
 );
 console.log('ui-dom preset tool filters test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateMarkdown,
+    presets: {
+      ok: true,
+      active: 'standard',
+      model: 'deepseek-flash',
+      base_url: 'http://127.0.0.1:1/v1',
+      model_config: { model: 'deepseek-flash', base_url: null },
+      presets: [
+        {
+          id: 'standard',
+          name: 'Standard',
+          description: '沿用',
+          builtin: true,
+          active: true,
+          tool_groups: null,
+          host_tools: null,
+          resident_host_tools: null,
+        },
+        {
+          id: 'limit-check',
+          name: '上限测试',
+          description: '',
+          builtin: false,
+          active: false,
+          tool_groups: null,
+          host_tools: null,
+          resident_host_tools: Array.from({ length: 16 }, (_, index) => `limit.tool.${index}`),
+          resident_builtin_tools: [],
+        },
+      ],
+      defaults: {
+        model: 'deepseek-chat',
+        base_url: 'https://api.deepseek.com/v1',
+        skills_root: '',
+        auto_approve: false,
+        approval_timeout_secs: 300,
+      },
+    },
+    presetToolOptions: {
+      ok: true,
+      host_catalog_available: true,
+      host_tool_limit: 16,
+      warnings: [],
+      host_tools: Array.from({ length: 17 }, (_, index) => ({
+        id: `limit.tool.${index}`,
+        label: `limit_tool_${index}`,
+        group: 'limit',
+        group_label: '上限插件',
+        description: '用于验证上限',
+        read_only: true,
+      })),
+      tool_groups: [{ id: 'core', label: 'core', description: '内置核心工具' }],
+      builtin_tools: [
+        { id: 'read_file', label: 'read_file', group: 'core', group_label: '内置核心工具' },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    document.querySelector('.agent-settings-entry')?.click();
+    await pause(180);
+    [...document.querySelectorAll('.agent-settings-nav-item')]
+      .find((node) => node.textContent.includes('Agent 预设'))?.click();
+    await pause(180);
+    const card = [...document.querySelectorAll('.agent-settings-card')].find((node) =>
+      node.textContent.includes('上限测试'),
+    );
+    card?.querySelector('button[title="编辑预设"]')?.click();
+    await pause(140);
+    const field = [...document.querySelectorAll('.agent-settings-field')].find(
+      (node) => node.querySelector('.agent-settings-label')?.textContent === '顶层宿主工具',
+    );
+    const search = field?.querySelector('[data-preset-search]');
+    search?.focus();
+    if (search) {
+      search.value = 'limit.tool.16';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await pause(25);
+    const option = field?.querySelector('[data-preset-option="limit.tool.16"]');
+    body.dataset.limit16 = String(
+      Boolean(option) &&
+        option.disabled &&
+        field?.querySelector('[data-preset-meta]')?.textContent.includes('16 / 16'),
+    );
+    document.querySelector('.agent-settings-primary')?.click();
+    await pause(200);
+    const calls = (globalThis.__pluginArgs ?? []).filter((call) => call.name === 'preset_save');
+    const args = calls[calls.length - 1]?.args ?? {};
+    body.dataset.limitsave = String(
+      Array.isArray(args.resident_host_tools) &&
+        args.resident_host_tools.length === 16 &&
+        args.resident_host_tools.includes('limit.tool.15'),
+    );
+  }, 800);`,
+  { limit16: 'true', limitsave: 'true' },
+);
+console.log('ui-dom preset tool limit test passed');
 
 await runCheck(
   browser,

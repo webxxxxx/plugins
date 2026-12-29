@@ -357,6 +357,16 @@
       "effect": "write"
     },
     {
+      "name": "preset_tool_options",
+      "desc": "列出 Agent 预设候选：按来源插件分组的宿主工具、工具组与可延迟加载内置工具（只读）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
       "name": "mcp_list",
       "desc": "列出 MCP 服务器配置与项目列表",
       "inputSchema": {

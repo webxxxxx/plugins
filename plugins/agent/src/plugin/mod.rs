@@ -131,6 +131,7 @@ pub const CAPABILITIES: &[&str] = &[
     "file_download",
     "reveal_path",
     "presets_list",
+    "preset_tool_options",
     "preset_save",
     "preset_delete",
     "preset_activate",

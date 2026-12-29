@@ -58,6 +58,130 @@ impl AgentPlugin {
         .to_string())
     }
 
+    /// 预设编辑器的只读候选：工具组、宿主工具（按来源插件分组）与可延迟加载的内置工具。
+    pub(super) fn preset_tool_options_json(&self) -> Result<String, String> {
+        let mut warnings = Vec::new();
+        let host_catalog = if self.config.host_tools && self.extension_host_available {
+            load_host_tool_catalog_with_client(
+                &self.runtime,
+                &self.workspace,
+                true,
+                self.config.web_tools,
+                Arc::clone(&self.host_client),
+            )
+        } else {
+            None
+        };
+        if !self.config.host_tools {
+            warnings.push("宿主工具已在插件配置中关闭；仅显示内置候选。".to_string());
+        } else if host_catalog.is_none() {
+            warnings.push("宿主工具目录当前不可用；仅显示内置候选，已有选择仍会保留。".to_string());
+        }
+
+        let mut group_labels: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        group_labels.insert("core".to_string(), "内置核心工具".to_string());
+        group_labels.insert("web".to_string(), "Web 工具".to_string());
+        let mut host_tools = Vec::new();
+        if let Some(catalog) = &host_catalog {
+            for entry in catalog.entries() {
+                let plugin_label = if entry.plugin_display.trim().is_empty() {
+                    entry.plugin.clone()
+                } else {
+                    entry.plugin_display.clone()
+                };
+                for group in entry.group_names() {
+                    let description = if group == entry.plugin {
+                        plugin_label.clone()
+                    } else if group == "host_read" {
+                        "宿主只读工具".to_string()
+                    } else if group == "flow" {
+                        "Flow 工具".to_string()
+                    } else {
+                        group.clone()
+                    };
+                    group_labels.entry(group).or_insert(description);
+                }
+                host_tools.push(json!({
+                    "id": entry.name,
+                    "label": entry.display_name,
+                    "group": entry.plugin,
+                    "group_label": plugin_label,
+                    "description": entry.description,
+                    "read_only": entry.permission == agent_core::ToolPermission::ReadOnly,
+                }));
+            }
+        }
+        host_tools.sort_by(|left, right| {
+            let key = |tool: &Value| {
+                (
+                    tool["group_label"].as_str().unwrap_or("").to_lowercase(),
+                    tool["label"].as_str().unwrap_or("").to_lowercase(),
+                    tool["id"].as_str().unwrap_or("").to_lowercase(),
+                )
+            };
+            key(left).cmp(&key(right))
+        });
+
+        let mut tool_groups: Vec<(String, String)> = group_labels.into_iter().collect();
+        tool_groups.sort_by(|(left, _), (right, _)| {
+            let rank = |id: &str| match id {
+                "core" => 0,
+                "web" => 1,
+                "host_read" => 2,
+                "flow" => 3,
+                _ => 4,
+            };
+            (rank(left), left.to_lowercase()).cmp(&(rank(right), right.to_lowercase()))
+        });
+        let tool_groups: Vec<Value> = tool_groups
+            .into_iter()
+            .map(|(id, label)| json!({"id": id, "label": id, "description": label}))
+            .collect();
+
+        let mut builtin_tools: Vec<Value> = agent_core::deferrable_builtin_tools()
+            .iter()
+            .map(|name| {
+                let group = if name.starts_with("web_") {
+                    "web"
+                } else {
+                    "core"
+                };
+                let group_label = if group == "web" {
+                    "Web 工具"
+                } else {
+                    "内置核心工具"
+                };
+                json!({
+                    "id": name,
+                    "label": name,
+                    "group": group,
+                    "group_label": group_label,
+                })
+            })
+            .collect();
+        builtin_tools.sort_by(|left, right| {
+            let key = |tool: &Value| {
+                (
+                    if tool["group"] == "web" { 1 } else { 0 },
+                    tool["id"].as_str().unwrap_or("").to_string(),
+                )
+            };
+            key(left).cmp(&key(right))
+        });
+
+        Ok(json!({
+            "ok": true,
+            "host_catalog_available": host_catalog.is_some(),
+            "host_tool_limit": HOST_RESIDENT_TOOL_LIMIT,
+            "host_tools": host_tools,
+            "tool_groups": tool_groups,
+            "builtin_tools": builtin_tools,
+            "warnings": warnings,
+        })
+        .to_string())
+    }
+
     pub(super) fn preset_save(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()
