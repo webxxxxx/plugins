@@ -465,6 +465,52 @@ impl JobManager {
         self.remove_for(None, id)
     }
 
+    /// 删除指定会话的全部已终止任务及其持久化快照；任一任务仍 running/stopping
+    /// 时整体失败，不删除任何任务或文件。
+    pub fn remove_for_sessions(&self, session_ids: &[SessionId]) -> Result<usize, String> {
+        let mut jobs = self.inner.jobs.lock().expect("job map lock poisoned");
+        let mut selected: Vec<(String, SessionId)> = Vec::new();
+        for (id, entry) in jobs.iter() {
+            let Some(session_id) = entry.session_id else {
+                continue;
+            };
+            if !session_ids.contains(&session_id) {
+                continue;
+            }
+            if !entry
+                .state
+                .lock()
+                .expect("job state lock poisoned")
+                .status
+                .is_terminal()
+            {
+                return Err(format!("后台任务 {id} 仍在运行，需先停止或等待结束"));
+            }
+            selected.push((id.clone(), session_id));
+        }
+        let mut removed = Vec::with_capacity(selected.len());
+        let mut sessions: HashSet<SessionId> = HashSet::new();
+        for (id, session_id) in selected {
+            if jobs.remove(&id).is_some() {
+                removed.push(id);
+                sessions.insert(session_id);
+            }
+        }
+        drop(jobs);
+        for id in &removed {
+            remove_persisted(&self.inner, id);
+        }
+        for session_id in sessions {
+            self.notify_changed(Some(session_id));
+        }
+        Ok(removed.len())
+    }
+
+    /// 删除一个会话的全部已终止任务快照。
+    pub fn remove_for_session(&self, session_id: SessionId) -> Result<usize, String> {
+        self.remove_for_sessions(&[session_id])
+    }
+
     pub(super) fn cleanup_for_capacity(&self) -> Result<(), String> {
         self.cleanup_capacity_inner()
     }
@@ -501,5 +547,71 @@ impl JobManager {
             return Err("后台任务数量已达上限，请先结束并清理旧任务".to_string());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use tempfile::tempdir;
+
+    fn finished_call(jobs: &JobManager, session_id: SessionId, dir: &Path) -> String {
+        let prepared = jobs.prepare_call(Some(session_id), dir.to_path_buf(), "subagent".to_string());
+        jobs.promote_call(&prepared).expect("promote");
+        jobs.finish_call(
+            &prepared,
+            CallJobResult {
+                content: "done".to_string(),
+                is_error: false,
+                error_class: None,
+            },
+        );
+        prepared.id().to_string()
+    }
+
+    #[test]
+    fn remove_for_sessions_removes_only_target_session_snapshots() {
+        let temp = tempdir().expect("tempdir");
+        let dir = temp.path().join("jobs");
+        let jobs = JobManager::with_persistence(dir.clone());
+        let first = SessionId::from(1_u64);
+        let second = SessionId::from(2_u64);
+        let other = SessionId::from(3_u64);
+        let first_job = finished_call(&jobs, first, temp.path());
+        let second_job = finished_call(&jobs, second, temp.path());
+        let other_job = finished_call(&jobs, other, temp.path());
+
+        assert_eq!(jobs.remove_for_sessions(&[first, second]).expect("remove"), 2);
+        assert!(jobs.list_for(Some(first)).is_empty());
+        assert!(jobs.list_for(Some(second)).is_empty());
+        assert!(!dir.join(format!("{first_job}.json")).exists());
+        assert!(!dir.join(format!("{second_job}.json")).exists());
+        assert_eq!(jobs.list_for(Some(other)).len(), 1);
+        assert!(dir.join(format!("{other_job}.json")).is_file());
+        assert_eq!(jobs.remove_for_session(other).expect("remove single"), 1);
+        assert!(jobs.list().is_empty());
+    }
+
+    #[test]
+    fn remove_for_sessions_rejects_running_job_without_partial_removal() {
+        let temp = tempdir().expect("tempdir");
+        let dir = temp.path().join("jobs");
+        let jobs = JobManager::with_persistence(dir.clone());
+        let settled = SessionId::from(1_u64);
+        let running = SessionId::from(2_u64);
+        let settled_job = finished_call(&jobs, settled, temp.path());
+        let prepared = jobs.prepare_call(Some(running), temp.path().to_path_buf(), "exec".to_string());
+        jobs.promote_call(&prepared).expect("promote running");
+        let running_job = prepared.id().to_string();
+
+        let error = jobs
+            .remove_for_sessions(&[settled, running])
+            .expect_err("running job must reject removal");
+        assert!(error.contains("仍在运行"), "{error}");
+        assert_eq!(jobs.list_for(Some(settled)).len(), 1);
+        assert_eq!(jobs.list_for(Some(running)).len(), 1);
+        assert!(dir.join(format!("{settled_job}.json")).is_file());
+        assert!(dir.join(format!("{running_job}.json")).is_file());
     }
 }

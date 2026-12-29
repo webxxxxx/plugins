@@ -42,13 +42,29 @@ impl AgentPlugin {
             let active_in_project = self
                 .close_project_sessions_for_move(&name, &self.project_snapshot())
                 .await?;
+            let project_sessions = self.catalog.sessions_in_project(&name);
+            let mut targets: Vec<SessionId> = Vec::new();
+            let mut seen: HashSet<SessionId> = HashSet::new();
+            for meta in &project_sessions {
+                for target in self
+                    .collect_session_delete_targets(meta.id, meta.root_session_id.is_none())
+                    .await?
+                {
+                    if seen.insert(target) {
+                        targets.push(target);
+                    }
+                }
+            }
+            self.jobs
+                .remove_for_sessions(&targets)
+                .map_err(|error| format!("清理项目会话后台任务失败：{error}"))?;
             let mut removed_sessions = Vec::new();
-            for meta in self.catalog.sessions_in_project(&name) {
+            for id in targets {
                 self.store
-                    .delete_session(meta.id)
+                    .delete_session(id)
                     .await
                     .map_err(|error| format!("删除项目内会话失败：{error}"))?;
-                removed_sessions.push(meta.id);
+                removed_sessions.push(id);
             }
             let removed_attachments: Vec<(SessionId, Vec<String>)> = {
                 let mut overrides = self
