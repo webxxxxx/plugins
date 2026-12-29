@@ -38,3 +38,10 @@
 - `plugins/agent`：`cargo test --offline` 197 项通过。
 - `node tools/size-lint.mjs`：既有 5 项存量违规未变化；`agent.js` 本次增加 43 行（仍为既有 `agent.js` 超预算项）。
 - `git diff --check` 通过；`node --check` 对 `agent.js` 与 `ui-dom.test.mjs` 通过。
+
+## 追加根因与修复结果（2026-12-30）
+
+- 首次修复后真实页面复测仍失败，定位到后端 `session_view` 分页字段：`user_turns_before` 曾按“会话总 user 数 - 本页保留 user 数”计算，分页场景错误（`offset=0,limit=5` 返回 15，正确为 0）。加载旧消息后前端回合编号整体后移，导致导航刻度找不到用户锚点。
+- 修复提交 `7293dc2`：`MessageSlice` 增加 `user_messages_before`（完整段累加 manifest 的 `user_messages`，起始段按记录索引统计），插件改为 `页前 user 数 + 本页帧裁剪丢弃的 user 数`。
+- 部署后真实接口核对：`offset=0/3/5/8/30/50/56` 的 `user_turns_before` 为 `0/2/3/4/15/17/18`；真实部署页面在 webxui 会话逐一点击全部 18 个刻度，18/18 均出现目标用户锚点、位置 `16px`、活动刻度一致。
+- 验证：`plugins/agent/core` 全量通过（新增 core 分页 `user_messages_before` 断言）；`plugins/agent` 198 项通过（新增插件分页 `user_turns_before` 测试）；size-lint 既有 5 项存量违规未变化；`git diff --check` 通过。
