@@ -341,10 +341,48 @@ pub(crate) struct SkillTool {
     max_chars: usize,
 }
 
+const SKILL_CATALOG_BUDGET_CHARS: usize = 8_000;
+const SKILL_CATALOG_HEADER: &str =
+    "按名称加载一个模型可调用技能的完整正文。可加载的技能：\n";
+const SKILL_CATALOG_COMPACT_HEADER: &str =
+    "按名称加载一个模型可调用技能的完整正文。技能描述超出工具目录预算，仅列可用名称（按需调用 Skill）：\n";
+
 impl SkillTool {
     pub(crate) fn new(skills: Arc<SkillCatalogSource>, max_chars: usize) -> Self {
         Self { skills, max_chars }
     }
+}
+
+fn skill_catalog_description(catalog: &SkillCatalog) -> String {
+    let mut full = String::from(SKILL_CATALOG_HEADER);
+    for skill in catalog.model_visible() {
+        full.push_str(&format!("- {}: {}", skill.name, skill.description));
+        if let Some(hint) = skill.argument_hint {
+            full.push_str(&format!("（参数提示：{hint}）"));
+        }
+        full.push('\n');
+    }
+    if full.chars().count() <= SKILL_CATALOG_BUDGET_CHARS {
+        return full;
+    }
+    let mut compact = String::from(SKILL_CATALOG_COMPACT_HEADER);
+    for skill in catalog.model_visible() {
+        compact.push_str(&format!("- {}\n", skill.name));
+    }
+    fit_skill_catalog_chars(
+        compact,
+        "\n…其余技能名称已省略，可在技能目录查看。\n",
+    )
+}
+
+fn fit_skill_catalog_chars(text: String, suffix: &str) -> String {
+    if text.chars().count() <= SKILL_CATALOG_BUDGET_CHARS {
+        return text;
+    }
+    let keep = SKILL_CATALOG_BUDGET_CHARS.saturating_sub(suffix.chars().count());
+    let mut clipped: String = text.chars().take(keep).collect();
+    clipped.push_str(suffix);
+    clipped
 }
 
 /// 按字符预算截断技能正文；截断时保留资源目录提示，便于按需读取技能资源。
@@ -369,20 +407,10 @@ struct SkillToolArguments {
 #[async_trait]
 impl Tool for SkillTool {
     fn spec(&self) -> ToolSpec {
-        let mut description =
-            String::from("按名称加载一个模型可调用技能的完整正文。可加载的技能：\n");
-        match self.skills.catalog() {
-            Ok(catalog) => {
-                for skill in catalog.model_visible() {
-                    description.push_str(&format!("- {}: {}", skill.name, skill.description));
-                    if let Some(hint) = skill.argument_hint {
-                        description.push_str(&format!("（参数提示：{hint}）"));
-                    }
-                    description.push('\n');
-                }
-            }
-            Err(error) => description.push_str(&format!("（技能加载失败：{error}）\n")),
-        }
+        let description = match self.skills.catalog() {
+            Ok(catalog) => skill_catalog_description(&catalog),
+            Err(error) => format!("{SKILL_CATALOG_HEADER}（技能加载失败：{error}）\n"),
+        };
         ToolSpec::new(
             "Skill",
             description,
@@ -418,5 +446,65 @@ impl Tool for SkillTool {
             )));
         }
         Ok(ToolOutput::success(truncate_skill_body(skill, self.max_chars)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn skill(name: &str, description: &str, hint: Option<&str>) -> Skill {
+        Skill {
+            name: name.to_string(),
+            description: description.to_string(),
+            disable_model_invocation: false,
+            argument_hint: hint.map(str::to_string),
+            body: String::new(),
+            content: String::new(),
+            directory: PathBuf::from("."),
+        }
+    }
+
+    #[test]
+    fn keeps_full_descriptions_within_budget() {
+        let catalog = SkillCatalog::from_skills(vec![
+            skill("review", "review since X", Some("since")),
+            skill("tdd", "test driven development", None),
+        ])
+        .expect("catalog");
+        let description = skill_catalog_description(&catalog);
+        assert!(description.contains("review since X"));
+        assert!(description.contains("参数提示：since"));
+        assert!(description.chars().count() <= SKILL_CATALOG_BUDGET_CHARS);
+    }
+
+    #[test]
+    fn switches_to_name_index_when_full_descriptions_exceed_budget() {
+        let skills = (0..60)
+            .map(|index| {
+                skill(
+                    &format!("skill-{index:03}"),
+                    &"D".repeat(200),
+                    Some("arg"),
+                )
+            })
+            .collect();
+        let catalog = SkillCatalog::from_skills(skills).expect("catalog");
+        let description = skill_catalog_description(&catalog);
+        assert!(description.chars().count() <= SKILL_CATALOG_BUDGET_CHARS);
+        assert!(description.contains("仅列可用名称"));
+        assert!(description.contains("skill-000"));
+        assert!(!description.contains(&"D".repeat(50)));
+    }
+
+    #[test]
+    fn truncates_name_index_within_hard_budget() {
+        let skills = (0..120)
+            .map(|index| skill(&format!("skill-{index:03}-{}", "n".repeat(100)), "d", None))
+            .collect();
+        let catalog = SkillCatalog::from_skills(skills).expect("catalog");
+        let description = skill_catalog_description(&catalog);
+        assert!(description.chars().count() <= SKILL_CATALOG_BUDGET_CHARS);
+        assert!(description.contains("其余技能名称已省略"));
     }
 }

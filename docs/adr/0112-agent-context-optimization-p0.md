@@ -229,3 +229,21 @@
 
 - 更新系统提示测试：不再包含“当前预设”；运行时上下文只包含一次“Agent 预设”；宿主工具 guidance 按 Search/Upfront/Auto 模式分别出现。
 - core/plugins 全量测试、size-lint、`git diff --check`。
+
+## 追加：P1-5 Skill 工具目录预算
+
+### Context
+
+- `SkillTool::spec()` 每次都会把所有模型可见技能的完整 description 与 argument hint 拼进工具描述；技能数量多或描述长时，会作为固定 schema 常驻每个请求。
+- 技能正文本身已由 `skill_max_chars` 限制并按需通过 `Skill` 加载，工具描述只需要让模型能发现名称与触发语义。
+
+### Decision
+
+- `Skill` 工具描述设置 8,000 字符总硬预算。
+- 完整目录（名称 + description + argument hint）未超过预算时保持现有格式；超过预算时改用紧凑索引，只列模型可见技能名称（忽略隐藏技能），仍按字符边界硬截断并提示可在技能目录查看。
+- 不改变 `skill_max_chars` 对单次技能正文的限制，也不改变 `/skill:` 的显式调用路径。
+
+### Verification
+
+- 单测覆盖完整目录未超预算、超预算时省略描述、名称过多时仍不超过 8,000 字符并保留省略提示。
+- 现有技能工具集成测试继续断言小目录保留完整触发描述；core/plugins 全量测试、size-lint、`git diff --check`。
