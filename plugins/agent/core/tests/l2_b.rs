@@ -476,7 +476,7 @@ async fn l2_b_implement_spec_worktree() {
         "implemented\n"
     );
     assert!(!repo.join("feature.txt").exists());
-    assert!(!result.events.is_empty());
+    assert!(result.event_count > 0);
     parent.close();
 }
 

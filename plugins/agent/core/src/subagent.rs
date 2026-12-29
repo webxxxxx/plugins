@@ -16,23 +16,48 @@ use crate::provider::ModelSelection;
 use crate::registry::{paths_overlap, SessionKind};
 use crate::session::SessionDeps;
 
-/// 按 DSH 规则选择子代理最终输出：最后一条非空 assistant 消息；
-/// 没有任何非空消息时回退到流式文本累计。
-pub(crate) fn select_assistant_output(events: &[AgentEvent]) -> String {
-    let mut last_non_empty: Option<String> = None;
-    let mut streamed = String::new();
-    for event in events {
+#[derive(Default)]
+struct SubagentAggregate {
+    last_non_empty: Option<String>,
+    streamed: String,
+    event_count: usize,
+    tool_calls: usize,
+    compactions: usize,
+    cancelled: bool,
+    terminal_error: Option<String>,
+}
+
+impl SubagentAggregate {
+    fn observe(&mut self, event: &AgentEvent) {
+        self.event_count += 1;
         match event {
-            AgentEvent::Model(ModelEvent::TextDelta(delta)) => streamed.push_str(delta),
+            AgentEvent::Model(ModelEvent::TextDelta(delta)) => self.streamed.push_str(delta),
             AgentEvent::Model(ModelEvent::Done { message, .. }) => {
                 if !message.content.trim().is_empty() {
-                    last_non_empty = Some(message.content.clone());
+                    self.last_non_empty = Some(message.content.clone());
                 }
+            }
+            AgentEvent::Model(ModelEvent::Error(error)) => {
+                self.terminal_error = Some(CoreError::Model(error.clone()).to_string());
+            }
+            AgentEvent::ToolCallCompleted { .. } => self.tool_calls += 1,
+            AgentEvent::Compaction { .. } => self.compactions += 1,
+            AgentEvent::Cancelled { .. } => {
+                self.cancelled = true;
+                self.terminal_error = Some(CoreError::Cancelled.to_string());
+            }
+            AgentEvent::Error { error, .. } => {
+                self.terminal_error = Some(error.to_string());
             }
             _ => {}
         }
     }
-    last_non_empty.unwrap_or(streamed)
+
+    fn output(&mut self) -> String {
+        self.last_non_empty
+            .take()
+            .unwrap_or_else(|| std::mem::take(&mut self.streamed))
+    }
 }
 
 /// 子代理启动参数。
@@ -71,8 +96,12 @@ pub struct SubagentResult {
     pub workspace: PathBuf,
     pub access: SessionAccess,
     pub output: String,
-    pub events: Vec<AgentEvent>,
     pub usage: Usage,
+    pub event_count: usize,
+    pub tool_calls: usize,
+    pub compactions: usize,
+    pub cancelled: bool,
+    pub terminal_error: Option<String>,
 }
 
 /// 子代理句柄；可后台运行，通过 [`SubagentHandle::wait`] 等待结果。
@@ -262,7 +291,7 @@ pub(crate) async fn spawn(
     let prompt = spec.prompt;
     let join = tokio::spawn(async move {
         let mut run = child.run_with_cancel(prompt, task_cancel).await?;
-        let mut events = Vec::new();
+        let mut aggregate = SubagentAggregate::default();
         while let Some(event) = run.next().await {
             let forwarded = if matches!(&event, AgentEvent::SubagentProgress { .. }) {
                 Some(event.clone())
@@ -280,16 +309,20 @@ pub(crate) async fn spawn(
             if let Some(forwarded) = forwarded {
                 send_progress(&progress, forwarded).await;
             }
-            events.push(event);
+            aggregate.observe(&event);
         }
-        let output = select_assistant_output(&events);
+        let output = aggregate.output();
         let result = SubagentResult {
             session_id,
             workspace: child_workspace,
             access: child_access,
             output,
-            events,
             usage: child.usage(),
+            event_count: aggregate.event_count,
+            tool_calls: aggregate.tool_calls,
+            compactions: aggregate.compactions,
+            cancelled: aggregate.cancelled,
+            terminal_error: aggregate.terminal_error,
         };
         child.close();
         send_progress(&progress, AgentEvent::SubagentProgress { session_id }).await;
@@ -322,9 +355,17 @@ mod tests {
             AgentEvent::Model(ModelEvent::TextDelta("最终收尾".to_string())),
             done("   "),
         ];
-        assert_eq!(select_assistant_output(&events), "完整汇报");
+        let mut aggregate = SubagentAggregate::default();
+        for event in &events {
+            aggregate.observe(event);
+        }
+        assert_eq!(aggregate.output(), "完整汇报");
 
         let stream_only = vec![AgentEvent::Model(ModelEvent::TextDelta("流式文本".to_string()))];
-        assert_eq!(select_assistant_output(&stream_only), "流式文本");
+        let mut aggregate = SubagentAggregate::default();
+        for event in &stream_only {
+            aggregate.observe(event);
+        }
+        assert_eq!(aggregate.output(), "流式文本");
     }
 }

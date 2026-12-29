@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::core::SessionAccess;
 use crate::error::CoreError;
-use crate::event::{AgentEvent, ModelEvent};
+use crate::event::AgentEvent;
 use crate::preview::should_replace;
 use crate::spill::spill_preview;
 use crate::subagent::SubagentSpec;
@@ -179,77 +179,51 @@ impl Tool for SubagentTool {
             SessionAccess::ReadOnly => "read",
             SessionAccess::ReadWrite => "write",
         };
-        let terminal_error = result.events.iter().rev().find_map(|event| match event {
-            AgentEvent::Error { error, .. } => Some(error.to_string()),
-            AgentEvent::Model(ModelEvent::Error(error)) => {
-                Some(CoreError::Model(error.clone()).to_string())
-            }
-            AgentEvent::Cancelled { .. } => Some(CoreError::Cancelled.to_string()),
-            _ => None,
-        });
-        if let Some(error) = terminal_error {
+        if let Some(error) = &result.terminal_error {
             return Err(ToolError::Failed(format!(
                 "子代理执行失败（会话 {}）：{error}",
                 result.session_id
             )));
         }
         let stats = json!({
-            "events": result.events.len(),
-            "tool_calls": result
-                .events
-                .iter()
-                .filter(|event| matches!(event, AgentEvent::ToolCallCompleted { .. }))
-                .count(),
-            "compactions": result
-                .events
-                .iter()
-                .filter(|event| matches!(event, AgentEvent::Compaction { .. }))
-                .count(),
-            "cancelled": result
-                .events
-                .iter()
-                .any(|event| matches!(event, AgentEvent::Cancelled { .. })),
+            "events": result.event_count,
+            "tool_calls": result.tool_calls,
+            "compactions": result.compactions,
+            "cancelled": result.cancelled,
         });
         let output_chars = result.output.chars().count();
         let mut output = result.output;
         if output_chars > SUBAGENT_OUTPUT_MAX_CHARS {
-            if let Some(spill) = &context.spill {
-                let label = format!("subagent-{}", result.session_id);
-                let preview_path = spill.preview_path_for(&label);
-                let placeholder = spill_preview(
+            let label = format!("subagent-{}", result.session_id);
+            let saved = match &context.spill {
+                Some(spill) => spill.write_text(&label, &output).await.ok(),
+                None => None,
+            };
+            if let Some(file) = saved {
+                let preview = spill_preview(
                     &output,
-                    &preview_path,
+                    &file.path,
                     context.spill_preview_head_chars,
                     context.spill_preview_tail_chars,
-                    false,
+                    file.truncated,
                 );
-                if should_replace(&output, &placeholder) {
-                    match spill.write_text(&label, &output).await {
-                        Ok(file) => {
-                            output = spill_preview(
-                                &output,
-                                &file.path,
-                                context.spill_preview_head_chars,
-                                context.spill_preview_tail_chars,
-                                file.truncated,
-                            );
-                        }
-                        Err(_) => {
-                            output = format!(
-                                "{}…\n\n[子代理最终输出已截断：原文 {output_chars} 字符；spill 写入失败，未保存全文]",
-                                output.chars().take(SUBAGENT_OUTPUT_MAX_CHARS).collect::<String>()
-                            );
-                        }
-                    }
+                if should_replace(&output, &preview) {
+                    output = preview;
                 } else {
                     output = format!(
-                        "{}…\n\n[子代理最终输出已截断：原文 {output_chars} 字符；预览收益不足，未保存全文]",
-                        output.chars().take(SUBAGENT_OUTPUT_MAX_CHARS).collect::<String>()
+                        "{}…\n\n[子代理最终输出已截断：原文 {output_chars} 字符；完整内容已保存到：{}]",
+                        output.chars().take(SUBAGENT_OUTPUT_MAX_CHARS).collect::<String>(),
+                        file.path.display()
                     );
                 }
             } else {
+                let reason = if context.spill.is_some() {
+                    "spill 写入失败"
+                } else {
+                    "当前未配置 spill 存储"
+                };
                 output = format!(
-                    "{}…\n\n[子代理最终输出已截断：原文 {output_chars} 字符；当前未配置 spill 存储，未保存全文]",
+                    "{}…\n\n[子代理最终输出已截断：原文 {output_chars} 字符；{reason}，未保存全文]",
                     output.chars().take(SUBAGENT_OUTPUT_MAX_CHARS).collect::<String>()
                 );
             }

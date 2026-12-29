@@ -223,10 +223,8 @@ async fn subagent_has_independent_context_and_returns_events() {
     assert_eq!(result.workspace, workspace);
     assert_eq!(result.access, SessionAccess::ReadOnly);
     assert_eq!(result.usage, Usage::new(1, 1));
-    assert!(result
-        .events
-        .iter()
-        .any(|event| matches!(event, AgentEvent::TurnFinished { .. })));
+    assert!(result.event_count > 0);
+    assert!(result.terminal_error.is_none());
 
     let requests = requests.lock().expect("requests lock");
     assert_eq!(requests.len(), 2);
@@ -391,17 +389,12 @@ async fn subagent_handle_cancel_and_session_id() {
         .await
         .expect("cancel must not hang")
         .expect("subagent result");
+    assert!(result.cancelled);
+    assert!(result.event_count > 0);
     assert!(result
-        .events
-        .iter()
-        .any(|event| matches!(event, AgentEvent::Cancelled { .. })));
-    assert!(result.events.iter().any(|event| matches!(
-        event,
-        AgentEvent::Error {
-            error: CoreError::Cancelled,
-            ..
-        }
-    )));
+        .terminal_error
+        .as_deref()
+        .is_some_and(|error| error.contains("取消")));
     parent.close();
 }
 
