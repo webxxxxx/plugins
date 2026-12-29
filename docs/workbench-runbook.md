@@ -707,3 +707,16 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 插件：`refine` 捕获 `{preview_base}/svelte/{project_id}/#/{page}`（桌面 WebView2 → Obscura），PNG 写宿主临时目录后以 `{"type":"image_url","image_url":{"path":...,"size":...}}` 注入最后一条 user 消息，由 openai 系统组件按 blob path 内联为 data URI；调用结束清理临时文件。失败返回明确错误（预览服务未启动/截图提供方不可用）。
 - `svelte_page_screenshot({project_id,page?,width?,height?})` 返回 PNG dataUrl/previewUrl/bytes，供编辑器/附件/调试复用；manifest effect=read。
 - 验证：`cargo test refine_screenshot_is_injected`；真实宿主 `svelte_page_screenshot` 43KB PNG；`restore-smoke.mjs` 7/7；源码 `pnpm typecheck`/`build:editor` 通过。
+
+## 80. 带图需求启动 flow 失败（#198，ADR-0112 追加）
+
+- 现象：在 WebXUI 工作台创建带图片附件的需求并启动流程，第一步需求拆解立即失败，页面显示“图片附件必须通过 attachment_upload 保存到内部附件目录：<hash>.png”。
+- 根因：需求附件按 ADR-0028 存在工作区 `.scratch/<slug>/attachments/requirement/`，`workbench.pipeline.json` 的 `req_chat_init` / `req_chat_add` 把工作区相对路径直接传给 `agent.chat`；Agent 图片引用化后 `chat` 只接受插件 data 目录 `attachments/` 下的图片，拒绝了工作区附件路径。
+- 修复：`agent.chat` 对当前会话工作区内、未落在内部附件目录的图片，先复制到插件 data 目录 `attachments/<session_id>/`（按图片内容哈希命名复用），把附件路径改为内部相对路径后再构造 `ImageInput`；原工作区附件与 WebXUI flow/附件接口不变，图片 MIME、8MiB 上限与工作区边界校验保留。
+- 验证：`plugins/agent` 新增工作区图片 `chat` 回归与边界用例；修复前稳定复现原报错，修复后全量 208 passed（与 #199 合计）；`size-lint` 仍为既有 5 条违规、无新增；`git diff --check` 通过；已构建并替换安装本机 Agent 0.41.153（安装二进制与构建产物 SHA-256 一致）。真实工作台带图需求启动尚未重新点击复测，待重试确认。
+
+## 81. agent.chat 按调用指定权限模式与模型（#199，ADR-0112 追加）
+
+- 需求：flow 节点/后台调用方希望像输入框模式菜单一样，在 `agent.chat` 调用时直接指定 `read_only`（仅可查看）、`workspace_write`（工作区内修改）或 `full_access`（完全权限），并可直接指定 `provider`、`model`、`reasoning_effort`，不必先单独调用 `session_set_options`。
+- 决策与事实：`chat` 新增可选 `mode`、`provider`、`model`、`reasoning_effort` 参数，沿用 `session_set_options` 的校验、合并与 `null` 清除语义；在回合启动前写入会话覆盖，同步审批策略并应用模型选择，当前回合立即生效，未传时保持原值，运行中的会话（含插话）拒绝修改。`mode` 是权限模式，不等于 Agent 预设“编程模式”（`coding` 仍用 `preset_activate`）。
+- 验证：Agent 插件新增 3 个 `chat_options_tests` 用例，覆盖模式三值/清除/非法值/运行中拒绝/立即影响审批策略，以及模型选择/保持/清除/非法值/运行中拒绝；全量 208 passed；既有 `size-lint` 5 条违规无新增；`git diff --check` 通过；已构建并替换安装本机 Agent 0.41.153（安装二进制与构建产物 SHA-256 一致）。

@@ -1,5 +1,7 @@
+use super::tests::{start_image_model, wait_idle};
 use super::*;
 use agent_core::{StoredContent, StoredMessage};
+use std::time::Duration;
 
 fn call_json(plugin: &mut AgentPlugin, name: &str, arguments: &Value) -> Value {
     let ToolOutcome::Text(text) = plugin.call(name, arguments) else {
@@ -282,4 +284,153 @@ fn file_preview_keeps_legacy_embedded_image_fallback() {
     assert_eq!(preview["ok"], true);
     assert_eq!(preview["kind"], "image");
     assert_eq!(preview["data_url"], "data:image/png;base64,AQIDBA==");
+}
+
+#[test]
+fn plugin_chat_imports_workspace_image_into_internal_attachments() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (base_url, receiver) = start_image_model();
+    let config = Config {
+        base_url,
+        model: "mock-model".to_string(),
+        auto_approve: true,
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+    let state = call_json(&mut plugin, "state", &json!({}));
+    let session_id = state["session_id"].as_str().expect("session").to_string();
+    let relative = ".scratch/todo/attachments/requirement/shot.png";
+    let workspace_file = temp
+        .path()
+        .join("workspace")
+        .join("default")
+        .join(relative);
+    std::fs::create_dir_all(workspace_file.parent().expect("parent"))
+        .expect("attachment dir");
+    let image_bytes = [1_u8, 2, 3, 4];
+    std::fs::write(&workspace_file, image_bytes).expect("workspace image");
+    let text = match plugin.call(
+        "chat",
+        &json!({
+            "prompt": "look",
+            "attachments": [{
+                "name": "shot.png",
+                "path": relative,
+                "mime": "image/png",
+                "kind": "image",
+                "size": image_bytes.len(),
+            }],
+        }),
+    ) {
+        ToolOutcome::Text(text) => text,
+        ToolOutcome::Error(error) => panic!("chat rejected workspace image: {error}"),
+        _ => panic!("chat should return a result"),
+    };
+    let accepted: Value = serde_json::from_str(&text).expect("chat result");
+    assert_eq!(accepted["accepted"], true);
+    let state = wait_idle(&mut plugin);
+    let request = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("model request");
+    assert!(request.contains("\"type\":\"image_url\""), "{request}");
+    assert!(
+        request.contains("data:image/png;base64,AQIDBA=="),
+        "{request}"
+    );
+    assert_eq!(state["messages"][0]["image_count"], 1);
+    let internal_dir = temp.path().join("attachments").join(&session_id);
+    let stored: Vec<_> = std::fs::read_dir(&internal_dir)
+        .expect("internal attachment dir")
+        .map(|entry| entry.expect("attachment entry").path())
+        .collect();
+    assert_eq!(stored.len(), 1, "workspace image should be imported once");
+    assert_eq!(
+        std::fs::read(&stored[0]).expect("imported image"),
+        image_bytes
+    );
+    assert_eq!(
+        std::fs::read(&workspace_file).expect("workspace image"),
+        image_bytes
+    );
+    let transcript = temp
+        .path()
+        .join("sessions")
+        .join("sessions")
+        .join(&session_id)
+        .join("transcript-000001.jsonl");
+    let transcript_text = std::fs::read_to_string(&transcript).expect("transcript");
+    assert!(
+        transcript_text.contains(&format!("\"attachments/{session_id}/")),
+        "{transcript_text}"
+    );
+    assert!(
+        !transcript_text.contains(relative),
+        "transcript must reference the internal copy: {transcript_text}"
+    );
+}
+
+#[test]
+fn chat_rejects_oversized_or_outside_workspace_images() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let outside = tempfile::tempdir().expect("outside tempdir");
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".to_string(),
+        model: "mock-model".to_string(),
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+    call_json(&mut plugin, "state", &json!({}));
+    let workspace = temp.path().join("workspace").join("default");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let outside_file = outside.path().join("outside.png");
+    std::fs::write(&outside_file, [1_u8, 2, 3, 4]).expect("outside image");
+    let outside_error = match plugin.call(
+        "chat",
+        &json!({
+            "prompt": "look",
+            "attachments": [{
+                "name": "outside.png",
+                "path": outside_file.to_string_lossy(),
+                "mime": "image/png",
+                "kind": "image",
+                "size": 4,
+            }],
+        }),
+    ) {
+        ToolOutcome::Error(error) => error,
+        _ => panic!("outside workspace image must be rejected"),
+    };
+    assert!(
+        outside_error.contains("附件路径超出当前项目工作区"),
+        "{outside_error}"
+    );
+    let oversized = workspace.join("oversized.png");
+    std::fs::File::create(&oversized)
+        .expect("oversized image")
+        .set_len(8 * 1024 * 1024 + 1)
+        .expect("oversized length");
+    let oversized_error = match plugin.call(
+        "chat",
+        &json!({
+            "prompt": "look",
+            "attachments": [{
+                "name": "oversized.png",
+                "path": "oversized.png",
+                "mime": "image/png",
+                "kind": "image",
+                "size": 8 * 1024 * 1024 + 1,
+            }],
+        }),
+    ) {
+        ToolOutcome::Error(error) => error,
+        _ => panic!("oversized image must be rejected"),
+    };
+    assert!(
+        oversized_error.contains("图片附件过大"),
+        "{oversized_error}"
+    );
+    assert!(
+        !temp.path().join("attachments").exists(),
+        "rejected images must not create internal attachments"
+    );
 }

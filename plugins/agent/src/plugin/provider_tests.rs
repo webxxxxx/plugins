@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;
 
-fn write_openai_core_config(root: &std::path::Path, config: Value) {
+pub(super) fn write_openai_core_config(root: &std::path::Path, config: Value) {
     let dir = root.join("cores").join("openai");
     std::fs::create_dir_all(&dir).expect("openai core config dir");
     std::fs::write(

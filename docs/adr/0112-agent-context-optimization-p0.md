@@ -361,3 +361,47 @@
 - 集成测试覆盖 overflow 失败后的摘要重试：第二次请求 `tools` 为空、`max_output_tokens` 受限、指令包含专门说明、旧消息输入继续缩小；普通失败仍保留 tools。
 - 固定摘要前缀超限时复用 P0-3 的新建会话提示且不发起摘要请求；core/plugins 全量测试、size-lint、`git diff --check`。
 - 验证结果：`agent-core` 全量通过（library 58 passed、context 57 passed 及其余测试目标）；新增/更新摘要单测与 overflow 提供方错误/流错误、固定前缀保护集成用例。`plugins/agent` 197 passed；`sdk/llm` 20 passed；size-lint 仍为既有 7 条违规且无新增（`context.rs` 696 生产行、`summary.rs` 697 生产行）；`git diff --check` 通过。
+
+## 追加：工作区图片在 chat 入口导入内部附件目录（票 #198）
+
+### Context
+
+- `plugins/webxui/src/workbench/artifacts.rs` 的 `wb_artifact_attach` 把需求图片保存到项目工作区 `.scratch/<slug>/attachments/requirement/<hash>.<ext>`，需求记录/工件保存同一附件清单；`workbench.pipeline.json` 的 `req_chat_init` / `req_chat_add` 把 `/nodes/req_mode/out/attachments`（路径为工作区相对路径）直接传给 `agent.chat`。
+- P1-1 之后，`plugins/agent/src/plugin/chat.rs` 只允许图片位于插件 data 目录的 `attachments/` 下，否则返回“图片附件必须通过 attachment_upload 保存到内部附件目录：<name>”。工作台的 `wb_artifact_attach` 走宿主 blob 存到工作区附件区，不经过 `agent.attachment_upload`；因此带图需求在启动 flow 的第一步 `req_chat_init` 即失败，而不是模型或需求拆解本身失败。
+- `agent.chat` 的路径解析已经允许把当前会话工作区内的文件作为非图片附件；`resolve_internal_attachment` 也能读到旧工作区 `attachments/...` 回退路径，但图片校验只认插件 data 目录。内部附件引用是 `ImageInput::from_attachment` 的持久化前提，核心在组装模型请求时按 `attachment_root` 读取并校验图片。
+
+### Decision
+
+- 保留“模型图片引用必须落在 Agent 内部附件目录”的不变量，不放开 `chat` 直接引用工作区图片。`agent.chat` 在构造图片引用前，对通过现有工作区校验、且不在内部附件目录的图片执行导入：复制到插件 data 目录 `attachments/<session_id>/`，写入工作区图片的 SHA-256 前缀与安全文件名（同内容同文件名可复用），然后把附件 `path` 改为内部相对路径、`size` 改为实际字节数，再走原有 `ImageInput::from_attachment`。
+- 导入只适用于当前会话工作区内的图片，仍执行图片 MIME 与 8 MiB 上限校验；工作区外的图片继续报“附件路径超出当前项目工作区”。非图片附件保持原工作区路径与提示方式不变。
+- UI 上传链路仍走宿主 blob → `agent.attachment_upload`；WebXUI 工作台的附件存储位置、`wb_artifact_attach`、flow 图与提示词均不需要改变。`chat` 返回的会话附件元数据/transcript 中，被导入的图片引用为内部相对路径。
+- 取舍：工作区图片会在插件 data 目录多保存一份（引用化所需），原工作区附件仍由工作台管理和清理；`chat` 对同一张工作区图片的重复调用按内容哈希复用内部文件，避免重复堆积。该行为不改变普通文本附件与宿主 blob 大小上限（20 MiB）。
+
+### Verification
+
+- 在 `plugins/agent` 增加回归测试：对当前工作区内的图片调用 `chat`（不先经过 `attachment_upload`），断言不再返回上述错误，模型请求携带图片 data URL，transcript 只保存 `attachments/<session_id>/...` 内部引用，工作区原图保留；同时覆盖图片上限与工作区外路径仍拒绝。
+- 运行 `cd plugins/agent && cargo test --offline`（覆盖现有 `attachment_tests`、图片 chat 测试与新增回归）、`node tools/size-lint.mjs`（既有违规不新增）、`git diff --check`；WebXUI 侧以现有 `wb_requirement_mode` / flow 附件清单测试验证路径契约未变，并用真实宿主流程复测带图需求启动。
+- 验证结果（2026-12-30）：修复前新增回归稳定复现“chat rejected workspace image: 图片附件必须通过 attachment_upload 保存到内部附件目录：shot.png”，修复后通过；`plugins/agent` 全量（含后续 #199 的 3 个用例）208 passed；`node tools/size-lint.mjs` 仍为既有 5 条超限、无新增；`git diff --check` 通过；已构建并替换安装本机 Agent 0.41.153（安装二进制与构建产物 SHA-256 一致）。未在真实 WebXUI 工作台重新点击启动带图需求（避免触发真实模型回合），真实 flow 复测待用户重试确认。
+
+## 追加：chat 支持按调用指定 Agent 模式与模型（票 #199）
+
+### Context
+
+- `session_set_options` 已经支持会话级 `mode`（`read_only` / `workspace_write` / `full_access`，`null` 清除覆盖），模式写入 `session-meta.json` 的会话覆盖并由 `sync_session_policy` 同步到 `ApprovalBridge`；WebXUI / 输入框的“仅可查看 / 工作区内修改 / 完全权限”菜单就是这三个值。
+- `session_set_options` 同时已支持会话级 `provider`、`model`、`reasoning_effort`（均为字符串或 `null`），模型选择写入同一会话覆盖，并由 `apply_session_model` 应用到当前会话；`provider` 必须在已配置 provider 中存在，`reasoning_effort` 必须属于所选模型声明的档位。
+- `agent.chat` 的入参白名单只接受 `prompt`、`attachments`、`steer`、`interaction_responses`、`session_id`、`notify`、`callbacks`、`max_model_steps`；调用方（如 flow 节点、后台任务或脚本）若想直接指定截图中的模式，当前必须额外调用一次 `session_set_options`，且多传 `mode` 会报 `unknown argument: mode`。
+- 模式是会话级持久状态，不是单次模型请求参数；运行中的空闲检查与并发限制位于 `chat` 启动回合前，启动回合后不应在回合中途改权限。
+
+### Decision
+
+- `agent.chat` 新增可选 `mode` 参数，取值与 `session_set_options` 一致：`read_only`、`workspace_write`、`full_access`，或 `null` 清除会话覆盖跟随默认。该参数在回合启动前写入会话覆盖并调用 `sync_session_policy`，因此本回合立即按新模式审批/限制；未传时保持原会话模式不变。
+- `agent.chat` 同时新增可选 `provider`、`model`、`reasoning_effort` 参数（字符串或 `null`），解析、非空与 provider 存在性校验、`reasoning_effort` 与所选模型的匹配校验，以及 patch 合并规则全部复用 `session_set_options` 的现有语义；未传的字段保持原会话选择，`null` 按既有规则清除。应用后调用 `apply_session_model`，使本回合立即使用新模型/推理档位，并持久化到会话覆盖。
+- 非法类型/取值返回与 `session_set_options` 相同的错误；会话正在运行（包括 `steer=true` 的运行中插话）时拒绝通过 `chat` 修改模式，避免在回合中途切换权限。忙碌拒绝、并发上限拒绝时不产生模式变更副作用。
+- `mode`/模型参数只控制 Agent 权限模式与会话模型选择，不切换 Agent 预设（`standard` / `coding` 仍走 `preset_activate`）；`chat` 也不新增预设、`extra` 或 `context_profile` 参数。响应形状保持不变（`session_id` 等），调用方可继续用 `state.agent_mode`、`state.model_selection` 或 `session_set_options` 读取结果。
+
+### Verification
+
+- 在 `plugins/agent` 增加 `chat` 模式回归：带 `mode: "workspace_write"` 的调用后 `state.agent_mode` 为 `workspace_write`，后续轮次保持；`read_only` 立即拒绝写工具审批，`full_access` 立即允许工作区外访问；`mode: null` 清除覆盖回默认；非法值报错且不启动回合；运行中会话带 `mode` 的 `steer` 被拒绝且模式不变。
+- 增加 `chat` 模型回归：带 `provider`/`model`/`reasoning_effort` 的调用后 `state.model_selection` 立即更新，模型请求使用指定模型，后续未传参数的轮次保持，`null` 清除回默认；空模型、未知 provider、非法推理档位报错且不启动回合；运行中会话带这些参数同样被拒绝。
+- 复用 `session_set_options` 的现有模式用例；运行 `cd plugins/agent && cargo test --offline`、`node tools/size-lint.mjs`（既有违规不新增）、`git diff --check`。
+- 验证结果（2026-12-30）：新增 3 个 `chat_options_tests` 用例通过；`plugins/agent` 全量 208 passed；`node tools/size-lint.mjs` 仍为既有 5 条超限、无新增；`git diff --check` 通过；已构建并替换安装本机 Agent 0.41.153（安装二进制与构建产物 SHA-256 一致）。

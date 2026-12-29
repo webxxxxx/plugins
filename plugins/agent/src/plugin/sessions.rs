@@ -396,19 +396,7 @@ impl AgentPlugin {
                 })?))
             }
         };
-        let mode_patch = match object.get("mode") {
-            None => None,
-            Some(Value::Null) => Some(None),
-            Some(value) => {
-                let mode = value
-                    .as_str()
-                    .ok_or_else(|| "mode must be a string or null".to_string())?;
-                if !matches!(mode, "read_only" | "workspace_write" | "full_access") {
-                    return Err("mode 必须是 read_only、workspace_write 或 full_access".to_string());
-                }
-                Some(Some(mode.to_string()))
-            }
-        };
+        let mode_patch = super::chat_options::parse_mode_patch(object.get("mode"))?;
         let optional_string_patch = |key: &str| -> Result<Option<Option<String>>, String> {
             match object.get(key) {
                 None => Ok(None),

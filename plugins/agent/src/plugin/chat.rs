@@ -1,3 +1,5 @@
+use super::attachment_import::{import_workspace_image, MAX_CHAT_IMAGE_BYTES};
+use super::chat_options::{parse_mode_patch, ChatSelectionPatch};
 use super::*;
 
 impl AgentPlugin {
@@ -77,6 +79,10 @@ impl AgentPlugin {
                     | "notify"
                     | "callbacks"
                     | "max_model_steps"
+                    | "mode"
+                    | "provider"
+                    | "model"
+                    | "reasoning_effort"
             ) {
                 return Err(format!("unknown argument: {key}"));
             }
@@ -99,6 +105,8 @@ impl AgentPlugin {
         let requested_session = optional_session_id(object)?;
         let notify = ChatNotify::parse(object.get("notify"))?;
         let callbacks = ChatCallback::parse_list(object.get("callbacks"))?;
+        let mode_patch = parse_mode_patch(object.get("mode"))?;
+        let selection_patch = ChatSelectionPatch::parse(self, object)?;
         if steer && (notify.is_some() || !callbacks.is_empty()) {
             return Err("运行中插话不支持 notify/callbacks".to_string());
         }
@@ -203,23 +211,39 @@ impl AgentPlugin {
                 attachment.size = metadata.len();
                 attachment_files.push(canonical);
             }
+            for index in 0..attachments.len() {
+                let attachment = &attachments[index];
+                if !(attachment.kind == "image" || attachment.mime.starts_with("image/")) {
+                    continue;
+                }
+                if attachment.size > MAX_CHAT_IMAGE_BYTES {
+                    return Err(format!("图片附件过大：{}（最大 8MB）", attachment.name));
+                }
+                if !attachment.mime.starts_with("image/") {
+                    return Err(format!("图片附件 MIME 无效：{}", attachment.name));
+                }
+                if attachment_files[index].starts_with(&data_attachments_canon) {
+                    continue;
+                }
+                let name = attachment.name.clone();
+                let (canonical, relative) = import_workspace_image(
+                    &self.data_dir,
+                    session_id,
+                    &name,
+                    &attachment_files[index],
+                )?;
+                let size = std::fs::metadata(&canonical)
+                    .map_err(|error| format!("读取附件元数据失败：{error}"))?
+                    .len();
+                attachments[index].path = relative;
+                attachments[index].size = size;
+                attachment_files[index] = canonical;
+            }
             let mut images: Vec<ImageInput> = Vec::new();
             let mut text_attachments: Vec<(&AttachmentInfo, &PathBuf)> = Vec::new();
             for (index, attachment) in attachments.iter().enumerate() {
                 if attachment.kind == "image" || attachment.mime.starts_with("image/") {
-                    if attachment.size > 8 * 1024 * 1024 {
-                        return Err(format!("图片附件过大：{}（最大 8MB）", attachment.name));
-                    }
-                    if !attachment.mime.starts_with("image/") {
-                        return Err(format!("图片附件 MIME 无效：{}", attachment.name));
-                    }
                     let file = &attachment_files[index];
-                    if !file.starts_with(&data_attachments_canon) {
-                        return Err(format!(
-                            "图片附件必须通过 attachment_upload 保存到内部附件目录：{}",
-                            attachment.name
-                        ));
-                    }
                     let bytes = std::fs::read(file)
                         .map_err(|error| format!("读取图片附件失败：{error}"))?;
                     let sha256 = agent_core::sha256_hex(&bytes);
@@ -289,6 +313,12 @@ impl AgentPlugin {
             let mut state = self.state.lock().await;
             let running = session_running(&state, session_id);
             if running {
+                if mode_patch.is_some() || selection_patch.present() {
+                    return Err(
+                        "会话正在运行，不能通过 chat 修改模式或模型；请等待当前回合结束或先停止"
+                            .to_string(),
+                    );
+                }
                 if !steer {
                     return Err("agent 正在运行，等待当前回合结束或先停止".to_string());
                 }
@@ -307,6 +337,29 @@ impl AgentPlugin {
                 return Err(format!(
                     "已达最大并发会话数（{max_concurrent}），请等待其他会话结束或调大 max_concurrent_sessions"
                 ));
+            }
+            if session_active_mut(&mut state, session_id).is_none() {
+                return Err("会话不在内存中".to_string());
+            }
+            if mode_patch.is_some() || selection_patch.present() {
+                {
+                    let mut overrides = self
+                        .session_overrides
+                        .lock()
+                        .expect("session override lock poisoned");
+                    let entry = overrides.sessions.entry(session_id.to_string()).or_default();
+                    if selection_patch.present() {
+                        selection_patch.apply(self, entry)?;
+                    }
+                    if let Some(mode) = mode_patch.as_ref() {
+                        entry.mode = mode.clone();
+                    }
+                }
+                self.save_session_overrides()?;
+                self.sync_session_policy(session_id);
+                if selection_patch.present() {
+                    self.apply_session_model(&session, session_id);
+                }
             }
             let generation = {
                 let Some(target) = session_active_mut(&mut state, session_id) else {

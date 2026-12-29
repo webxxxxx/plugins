@@ -38,6 +38,8 @@ mod build;
 use build::*;
 mod chat;
 use chat::*;
+mod chat_options;
+mod attachment_import;
 mod extensions;
 use extensions::*;
 mod files;
@@ -641,6 +643,9 @@ struct SubagentReference {
 
 #[cfg(test)]
 mod attachment_tests;
+
+#[cfg(test)]
+mod chat_options_tests;
 
 #[cfg(test)]
 mod host_tool_tests;

@@ -49,7 +49,12 @@
         ])
     }
 
-    fn start_steer_model() -> (String, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    pub(super) fn start_steer_model(
+    ) -> (
+        String,
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
         let address = listener.local_addr().expect("mock address");
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
@@ -182,7 +187,7 @@
         (format!("http://{address}/v1"), receiver)
     }
 
-    fn start_image_model() -> (String, std::sync::mpsc::Receiver<String>) {
+    pub(super) fn start_image_model() -> (String, std::sync::mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
         let address = listener.local_addr().expect("mock address");
         let (sender, receiver) = std::sync::mpsc::channel();
