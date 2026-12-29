@@ -45,6 +45,11 @@ impl Redactor {
         key_pattern.replace_all(&output, "[REDACTED]").into_owned()
     }
 
+    /// 已知字面 secret 的最大字节长度；流式写入据此保留安全尾缓冲。
+    pub(crate) fn max_literal_bytes(&self) -> usize {
+        self.literals.iter().map(String::len).max().unwrap_or(0)
+    }
+
     /// 递归脱敏 JSON 中的字符串值。
     pub fn redact_value(&self, value: &mut Value) {
         match value {

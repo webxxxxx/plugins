@@ -253,7 +253,14 @@ pub(super) fn build_core(
         system_prompt.push_str("\n\n");
         system_prompt.push_str(context.extension_prompt);
     }
-    let context_policy = context_policy_from_config(config);
+    let default_window = providers
+        .model_context_window(None, None)
+        .filter(|window| *window > 0)
+        .unwrap_or(DEFAULT_CONTEXT_WINDOW);
+    let default_max_output = providers
+        .model_max_output_tokens(None, None)
+        .filter(|limit| *limit > 0);
+    let context_policy = context_policy_for_window(config, default_window, default_max_output);
     core_config = core_config
         // 根会话驻留上限与运行并发分开：前者由 max_loaded_sessions 控制（0=不限），
         // 后者只在发起 chat 回合时按 max_concurrent_sessions 检查。

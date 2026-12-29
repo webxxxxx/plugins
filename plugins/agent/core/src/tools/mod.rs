@@ -9,6 +9,7 @@ pub mod mcp;
 pub mod mcp_provider;
 mod file_edit;
 pub mod file;
+mod glob_page;
 pub mod note;
 mod path;
 pub mod plugin;

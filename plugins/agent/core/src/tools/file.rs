@@ -11,6 +11,7 @@ use walkdir::WalkDir;
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 
 use super::file_edit::replace_text;
+use super::glob_page::page_results;
 use super::path::{resolve_tool_path, resolve_workspace_path, spill_evicted_cache_paths};
 
 const MAX_READ_FILE_BYTES: usize = 32 * 1024;
@@ -700,7 +701,7 @@ impl Tool for GlobTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "glob",
-            "按 glob 模式查找文件，返回相对路径；支持 offset/limit 分页（默认 1000 条，最大 10000），输出含 has_more/next_offset；path 可选，默认整个工作区，full_access 或只读根内允许绝对路径。",
+            "按 glob 模式查找文件，返回相对路径；支持 offset/limit 分页（默认 1000 条，最大 10000，每页最多 64KiB），输出含 has_more/next_offset；path 可选，默认整个工作区，full_access 或只读根内允许绝对路径。",
             json!({
                 "type": "object",
                 "properties": {
@@ -795,14 +796,7 @@ impl Tool for GlobTool {
         }
         all_results.sort();
         let total = all_results.len();
-        let start = offset.min(total);
-        let end = start.saturating_add(limit).min(total);
-        let page: Vec<&str> = all_results[start..end]
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let has_more = end < total;
-        let next_offset = has_more.then_some(end);
+        let (page, has_more, next_offset) = page_results(&all_results, offset, limit);
         let mut output = if page.is_empty() {
             "没有匹配".to_string()
         } else {

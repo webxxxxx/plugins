@@ -21,6 +21,8 @@ pub const SPILL_READ_HINT: &str =
     "use read_file with offset/limit (or byte_offset/byte_limit for long single lines) or grep on this file";
 /// 与会话 spill 缓存同级的持久原文目录名。
 const SPILL_ORIGINALS_DIR: &str = "spill-originals";
+/// 流式脱敏至少保留的文本尾长度，避免模式跨越 chunk 边界漏匹配。
+const STREAM_REDACT_HOLDBACK: usize = 8 * 1024;
 
 static SPILL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -290,6 +292,8 @@ impl SpillStore {
             active_writers: Arc::clone(&self.active_writers),
             store: self.clone(),
             finished: false,
+            utf8_pending: Vec::new(),
+            text_pending: String::new(),
         })
     }
 
@@ -397,6 +401,8 @@ pub struct SpillFileWriter {
     active_writers: Arc<StdMutex<HashSet<PathBuf>>>,
     store: SpillStore,
     finished: bool,
+    utf8_pending: Vec<u8>,
+    text_pending: String,
 }
 
 impl Drop for SpillFileWriter {
@@ -413,16 +419,68 @@ impl Drop for SpillFileWriter {
 }
 
 impl SpillFileWriter {
-    /// 追加字节；持久原文保存完整内容，缓存超过上限的部分丢弃并标记截断。
+    /// 追加字节；按字符边界与脱敏安全尾缓冲延迟落盘，避免 chunk 切断 UTF-8 或 secret。
     pub async fn write_chunk(&mut self, chunk: &[u8]) -> std::io::Result<()> {
+        self.utf8_pending.extend_from_slice(chunk);
+        let (valid_len, invalid) = match std::str::from_utf8(&self.utf8_pending) {
+            Ok(_) => (self.utf8_pending.len(), false),
+            Err(error) => (error.valid_up_to(), error.error_len().is_some()),
+        };
+        if valid_len > 0 {
+            let text = std::str::from_utf8(&self.utf8_pending[..valid_len])
+                .expect("validated UTF-8 prefix")
+                .to_string();
+            self.text_pending.push_str(&text);
+            self.utf8_pending.drain(..valid_len);
+        }
+        if invalid {
+            let lossy = String::from_utf8_lossy(&self.utf8_pending).into_owned();
+            self.utf8_pending.clear();
+            self.text_pending.push_str(&lossy);
+        }
+        self.flush_ready().await
+    }
+
+    async fn flush_ready(&mut self) -> std::io::Result<()> {
+        let holdback = self
+            .redactor
+            .as_ref()
+            .map(|redactor| redactor.max_literal_bytes().max(STREAM_REDACT_HOLDBACK))
+            .unwrap_or(0);
+        if self.text_pending.len() <= holdback {
+            return Ok(());
+        }
+        let mut cut = self.text_pending.len() - holdback;
+        while cut > 0 && !self.text_pending.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        if cut == 0 {
+            return Ok(());
+        }
+        let text: String = self.text_pending.drain(..cut).collect();
+        self.write_text(&text).await
+    }
+
+    async fn flush_all(&mut self) -> std::io::Result<()> {
+        if !self.utf8_pending.is_empty() {
+            let lossy = String::from_utf8_lossy(&self.utf8_pending).into_owned();
+            self.utf8_pending.clear();
+            self.text_pending.push_str(&lossy);
+        }
+        if self.text_pending.is_empty() {
+            return Ok(());
+        }
+        let text = std::mem::take(&mut self.text_pending);
+        self.write_text(&text).await
+    }
+
+    async fn write_text(&mut self, text: &str) -> std::io::Result<()> {
         let redacted;
         let bytes = if let Some(redactor) = &self.redactor {
-            redacted = redactor
-                .redact_text(&String::from_utf8_lossy(chunk))
-                .into_bytes();
+            redacted = redactor.redact_text(text).into_bytes();
             redacted.as_slice()
         } else {
-            chunk
+            text.as_bytes()
         };
         if !bytes.is_empty() {
             if let Some(original) = self.original_file.as_mut() {
@@ -452,6 +510,7 @@ impl SpillFileWriter {
 
     /// 刷新并关闭文件，返回路径、写入字节数与截断状态。
     pub async fn finish(mut self) -> std::io::Result<SpillFile> {
+        self.flush_all().await?;
         if self.truncated {
             if let Some(file) = self.file.as_mut() {
                 let _ = file
@@ -617,6 +676,54 @@ mod tests {
         assert!(saved_original.contains("[REDACTED]"));
     }
 }
+
+    #[tokio::test]
+    async fn spill_writer_preserves_utf8_split_across_chunks() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = SpillStore::new(temp.path().join("spill"));
+        let mut writer = store.create_writer("utf8").await.expect("writer");
+        let text = "前缀你好😀后缀";
+        let bytes = text.as_bytes();
+        let cut = "前缀你".len() - 1;
+        writer
+            .write_chunk(&bytes[..cut])
+            .await
+            .expect("first chunk");
+        writer.write_chunk(&bytes[cut..]).await.expect("second chunk");
+        let file = writer.finish().await.expect("finish");
+        let original = store
+            .originals_root()
+            .join(file.path.file_name().expect("file name"));
+        assert_eq!(std::fs::read_to_string(&file.path).expect("cache"), text);
+        assert_eq!(std::fs::read_to_string(original).expect("original"), text);
+    }
+
+    #[tokio::test]
+    async fn spill_writer_redacts_patterns_split_across_chunks() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let secret = "very-secret-token-12345";
+        let pattern = "sk-1234567890abcdef";
+        let text = format!("前 {secret} 中 {pattern} 后");
+        let store = SpillStore::new(temp.path().join("spill"))
+            .with_redactor(Redactor::new().with_secret(secret));
+        let mut writer = store.create_writer("redact").await.expect("writer");
+        for chunk in text.as_bytes().chunks(3) {
+            writer.write_chunk(chunk).await.expect("chunk");
+        }
+        let file = writer.finish().await.expect("finish");
+        let original = store
+            .originals_root()
+            .join(file.path.file_name().expect("file name"));
+        for content in [
+            std::fs::read_to_string(&file.path).expect("cache"),
+            std::fs::read_to_string(original).expect("original"),
+        ] {
+            assert!(!content.contains(secret), "{content}");
+            assert!(!content.contains(pattern), "{content}");
+            assert!(content.contains("[REDACTED]"), "{content}");
+            assert!(content.contains("前") && content.contains("后"), "{content}");
+        }
+    }
 
     #[tokio::test]
     async fn spill_cache_enforces_total_byte_limit_after_write() {

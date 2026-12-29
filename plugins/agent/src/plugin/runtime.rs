@@ -66,10 +66,12 @@ impl AgentPlugin {
         let context_window = self
             .providers
             .model_context_window(selection.provider.as_deref(), model.as_deref())
+            .filter(|window| *window > 0)
             .unwrap_or(DEFAULT_CONTEXT_WINDOW);
         let max_output_tokens = self
             .providers
             .model_max_output_tokens(selection.provider.as_deref(), model.as_deref())
+            .filter(|limit| *limit > 0)
             .map(|value| value.min(context_window / 4).min(u32::MAX as u64) as u32);
         let native_deferred = !matches!(self.config.host_tool_loading, HostToolLoading::Upfront)
             && self
