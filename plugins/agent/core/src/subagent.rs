@@ -120,6 +120,22 @@ impl Drop for SubagentHandle {
 pub trait SubagentSpawner: Send + Sync {
     /// 启动一个子代理并返回可用于等待/取消的句柄。
     async fn spawn(&self, spec: SubagentSpec) -> Result<SubagentHandle, CoreError>;
+
+    /// 启动子代理并可选转发其持久化进度事件。
+    async fn spawn_with_events(
+        &self,
+        spec: SubagentSpec,
+        progress: Option<tokio::sync::mpsc::Sender<AgentEvent>>,
+    ) -> Result<SubagentHandle, CoreError>;
+}
+
+async fn send_progress(
+    progress: &Option<tokio::sync::mpsc::Sender<AgentEvent>>,
+    event: AgentEvent,
+) {
+    if let Some(progress) = progress {
+        let _ = progress.send(event).await;
+    }
 }
 
 /// 绑定父会话依赖与 workspace 的 spawner；由会话在每次工具调用时构造。
@@ -156,6 +172,23 @@ impl SubagentSpawner for SessionSubagentSpawner {
             self.root_session_id,
             self.model_selection.clone(),
             spec,
+            None,
+        )
+        .await
+    }
+
+    async fn spawn_with_events(
+        &self,
+        spec: SubagentSpec,
+        progress: Option<tokio::sync::mpsc::Sender<AgentEvent>>,
+    ) -> Result<SubagentHandle, CoreError> {
+        spawn(
+            Arc::clone(&self.deps),
+            &self.parent_workspace,
+            self.root_session_id,
+            self.model_selection.clone(),
+            spec,
+            progress,
         )
         .await
     }
@@ -167,6 +200,7 @@ pub(crate) async fn spawn(
     root_session_id: SessionId,
     model_selection: ModelSelection,
     spec: SubagentSpec,
+    progress: Option<tokio::sync::mpsc::Sender<AgentEvent>>,
 ) -> Result<SubagentHandle, CoreError> {
     let parent = canonical_workspace(parent_workspace)?;
     let allow_outside = deps
@@ -230,6 +264,22 @@ pub(crate) async fn spawn(
         let mut run = child.run_with_cancel(prompt, task_cancel).await?;
         let mut events = Vec::new();
         while let Some(event) = run.next().await {
+            let forwarded = if matches!(&event, AgentEvent::SubagentProgress { .. }) {
+                Some(event.clone())
+            } else if matches!(
+                &event,
+                AgentEvent::Model(ModelEvent::Done { .. })
+                    | AgentEvent::ToolCallCompleted { .. }
+                    | AgentEvent::Compaction { .. }
+                    | AgentEvent::TurnFinished { .. }
+            ) {
+                Some(AgentEvent::SubagentProgress { session_id })
+            } else {
+                None
+            };
+            if let Some(forwarded) = forwarded {
+                send_progress(&progress, forwarded).await;
+            }
             events.push(event);
         }
         let output = select_assistant_output(&events);
@@ -242,6 +292,7 @@ pub(crate) async fn spawn(
             usage: child.usage(),
         };
         child.close();
+        send_progress(&progress, AgentEvent::SubagentProgress { session_id }).await;
         Ok(result)
     });
     Ok(SubagentHandle {

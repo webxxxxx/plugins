@@ -53,11 +53,35 @@
 - 宿主大结果不再永久截断，代价是单次结果会先完整进入内存再由 spill 落盘。
 - 工作区规则超 4000 token 会被截断，完整内容需模型按路径读取。
 
+## P2-1 / P2-5 后续：轮询改为事件通知
+
+### Context
+
+- 前端 `plugins/agent/package/payload/web/agent.js` 在运行中启动 2 秒 `setInterval`，每轮调用 `subagent_children`、`background_tasks`、`status`，并重新加载活动子会话 tab。
+- 现有 SSE 通道 `notifications/message` 已经推送 `state`（回合开始/结束）、`agent_event`（模型/工具/压缩等事件）、`turn_done`、`job_settled`；SSE `onReset` 已触发全量 `refresh()`。
+- 后台进程/调用作业只在 settle 时向 `JobManager::subscribe()` 广播；子会话运行时的消息追加没有实时通知，只能靠前端轮询读取。
+- 2 秒轮询会持续触发会话存储读取与快照构建，空闲前后台任务也会被反复查询；`status` 的上下文用量还会在没有 `session_id` 校验时覆盖当前会话显示。
+
+### Decision
+
+- 移除前端运行中的 2 秒 `pollTimer`；运行状态由既有 SSE `state` / `turn_done` / `agent_event` 事件驱动，SSE 重置后仍走 `refresh()` 全量对账。
+- 上下文用量改为由 `pump` 在 `Usage`、`Compaction`、`ContextMaintenance` 事件后计算并通过 SSE 推送 `context_usage`（带 `session_id`、`context_tokens`、`context_window`、`compaction_threshold`）；前端仅在 `session_id` 匹配当前会话时应用，保留 `turn_done` 的最终快照；`refreshContextUsage` 忽略 `context_window` 非正的空闲结果，避免 0 覆盖上次有效值。
+- 后端任务列表变化由 `JobManager` 新增的变化广播驱动：注册/转后台/取消/删除/清理时通知，插件订阅后推送 `job_changed`（带 `session_id`）；广播 lag 时发送一次全量 `job_changed`，随后继续监听而不永久退出；`job_settled` 仍保留。
+- 子会话实时显示改为事件转发：`SubagentSpawner::spawn_with_events` 在子会话 `Model(Done)`、`ToolCallCompleted`、`Compaction`、`TurnFinished`、关闭后以及收到下级 `SubagentProgress` 时向父回合事件流转发 `AgentEvent::SubagentProgress`，支持孙级及更深嵌套；`pump` 经既有 `agent_event` SSE 转发，前端收到 `subagent_progress` 时只刷新当前打开的子会话 tab。
+- 前端仅在事件到达时调用既有 RPC 获取完整头部数据；这些调用不是定时轮询。运行耗时显示的 1 秒本地时钟刷新保留（无服务端调用）。
+
+### Consequences
+
+- 运行中不再每 2 秒轮询，状态/任务/子会话更新延迟取决于相关事件到达，正常情况下在一次模型/工具完成或任务状态变化后立即显示。
+- `subagent_progress` 只覆盖子会话持久化消息追加及状态变化；SSE 断线由既有 `onReset` 全量刷新兜底。
+- 事件频率由模型步骤、任务状态变化和子会话消息写入决定；不会因空闲会话持续产生 RPC。
+
 ## Verification
 
 - `cd plugins/agent/core && cargo test --offline`
 - `cd plugins/agent && cargo test --offline`
 - `cargo test --offline --test context_eval`（core）
 - `node tools/size-lint.mjs`（不新增超预算文件/行）
+- P2 事件通知验证：core 测试覆盖 `JobManager::subscribe_changes` 注册/删除/清理通知与子代理 `SubagentProgress` 转发；插件 `events` 测试覆盖 `subagent_progress` 序列化；`node --check` 校验前端语法；UI DOM 测试需可用无头浏览器，本机当前未产出 DOM。
 - 回归用例：图片固定视觉预算；128k 默认阈值与 max_output_tokens 预留；usage 双向锚点及重置；deferred 工具未加载不计入、活动窗口引用上限与 `/clear`/恢复后旧引用消失；宿主大输出可完整返回并 spill；suggest 关闭后请求不含工具且历史过滤保持配对；read_file 32KB 分页；固定前缀无收益时跳过压缩并仅提示一次、当前用户图片会被丢弃时跳过压缩、overflow 固定前缀超可用窗口时不发起摘要并报错建议新建会话。
 - 测试设施：不验证 usage 的 mock provider 正常应答使用 0 input tokens，避免新锚点把合成用例的真实估算拉到个位数；验证锚点的用例使用合理的正 input tokens。

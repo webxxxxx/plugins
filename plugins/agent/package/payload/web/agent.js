@@ -9,7 +9,12 @@ import { createPanelHost } from './agent-panel-host.js';
 import { renderExtensionSettings } from './agent-settings-extensions.js';
 import { createModelSelector } from './agent-model-selector.js';
 import { createProjectController } from './agent-projects.js';
-import { applySessionState, subagentStatusLabel, subagentStatusTone } from './agent-session-state.js';
+import {
+  applySessionState,
+  handleSessionPushEvent,
+  subagentStatusLabel,
+  subagentStatusTone,
+} from './agent-session-state.js';
 import { appendToolOutputSection, hydrateLiveToolOutput } from './agent-tool-output.js';
 
 const ui = pluginUI();
@@ -182,7 +187,6 @@ const view = {
   liveSubagents: new Map(),
   headerUi: null,
   chatTabs: null,
-  pollTimer: null,
   turnRail: {
     turns: [],
     hasMore: false,
@@ -2521,6 +2525,7 @@ async function refreshContextUsage() {
     const raw = await ui.invoke('status', {}, { timeoutMs: 10000 });
     const data = JSON.parse(raw);
     if (data.session_id && view.sessionId && data.session_id !== view.sessionId) return;
+    if (!(Number(data.context_window) > 0)) return;
     applyContextUsage(data);
   } catch {
     // 状态暂不可达时保留已有计量显示。
@@ -2837,7 +2842,7 @@ function selectProject(name) {
   });
 }
 
-function updateChrome({ skipHeader = false } = {}) {
+function updateChrome() {
   const active = view.sessions.find((session) => session.id === view.sessionId);
   const fileActive = activeFileTab();
   const childActive = view.activeTab !== 'main' && !fileActive;
@@ -2919,32 +2924,6 @@ function updateChrome({ skipHeader = false } = {}) {
   renderChatTabs();
   renderSessions();
   renderComposerToolbar();
-  if (view.running && !view.pollTimer) {
-    view.pollTimer = window.setInterval(async () => {
-      refreshHeaderData();
-      if (activeChildTabId()) loadChildSession(activeChildTabId());
-      try {
-        const raw = await ui.invoke('status', {}, { timeoutMs: 10000 });
-        const data = JSON.parse(raw);
-        applyContextUsage(data);
-        if (view.running && data.running === false) {
-          view.running = false;
-          view.turnStartedAt = null;
-          view.cancelling = false;
-          view.stopRequested = false;
-          view.liveSubagents = new Map();
-          await refresh();
-        }
-      } catch {
-        // 插件重启或暂不可达时保留轮询，等待重连后的状态刷新。
-      }
-    }, 2000);
-  }
-  if (!view.running && view.pollTimer) {
-    window.clearInterval(view.pollTimer);
-    view.pollTimer = null;
-    if (!skipHeader) refreshHeaderData();
-  }
   syncRunningStatus();
 }
 
@@ -8702,7 +8681,7 @@ async function applyRefreshState(data, { skipStatic = false } = {}) {
     if (hasHeaderData) {
       applyHeaderData(view.sessionId, data.subagent_children, data.background_tasks);
     }
-    updateChrome({ skipHeader: hasHeaderData });
+    updateChrome();
     const tasks = [];
     if (data.history_turns) applyTurnRailFromState(data.history_turns);
     else tasks.push(loadTurnRail({ reset: true }));
@@ -9335,6 +9314,9 @@ function handleAgentEvent(params) {
     return;
   }
   switch (event.type) {
+    case 'turn_started':
+      refreshHeaderData();
+      break;
     case 'text_delta': {
       const stream = ensureStreamingAssistant();
       if (!stream) return;
@@ -9411,8 +9393,17 @@ function handleAgentEvent(params) {
         renderHeaderPopover();
         positionHeaderPopover();
       }
+      refreshHeaderData();
       break;
     }
+    case 'subagent_progress':
+      handleSessionPushEvent(event, {
+        view,
+        applyContextUsage,
+        refreshHeaderData,
+        loadChildSession,
+      });
+      break;
     case 'refusal':
       appendStreamingContent(`模型拒绝：${event.text ?? ''}`, 'agent-error');
       break;
@@ -9442,7 +9433,6 @@ function handleAgentEvent(params) {
         `上下文已压缩：${event.summarized_messages ?? 0} 条消息，${event.tokens_before ?? 0} → ${event.tokens_after ?? 0} tokens`,
         'agent-compaction',
       );
-      refreshContextUsage();
       break;
     case 'context_maintenance': {
       // 与 DSH 一致：维护审计不单独插入聊天流，只更新侧栏最近维护与累计节省。
@@ -9451,7 +9441,6 @@ function handleAgentEvent(params) {
         showToast(event.detail || '建议新建会话继续。', 8000, { tone: 'error' });
       }
       updateSidebarUsage();
-      refreshContextUsage();
       break;
     }
     case 'steered':
@@ -9644,8 +9633,23 @@ function handleMessage(method, params) {
       refreshHeaderData();
       break;
     }
+    case 'job_changed':
+    case 'context_usage':
+      handleSessionPushEvent(params, {
+        view,
+        applyContextUsage,
+        refreshHeaderData,
+        loadChildSession,
+      });
+      break;
     case 'state':
-      applySessionState(params, { view, saveUnreadSessionSets, renderSessions, updateChrome });
+      applySessionState(params, {
+        view,
+        saveUnreadSessionSets,
+        renderSessions,
+        updateChrome,
+        refreshHeaderData,
+      });
       break;
     case 'session_catalog_changed':
       scheduleCatalogRefresh(params);

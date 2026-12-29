@@ -152,11 +152,14 @@ impl Tool for SubagentTool {
         };
         let prompt = args.prompt.clone();
         let handle = spawner
-            .spawn(SubagentSpec {
-                prompt: args.prompt,
-                access,
-                workspace,
-            })
+            .spawn_with_events(
+                SubagentSpec {
+                    prompt: args.prompt,
+                    access,
+                    workspace,
+                },
+                context.event_tx.clone(),
+            )
             .await
             .map_err(map_core_error)?;
         if let Some(event_tx) = &context.event_tx {

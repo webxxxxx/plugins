@@ -144,15 +144,41 @@ impl AgentPlugin {
         });
         let mut job_rx = jobs.subscribe();
         runtime.spawn(async move {
-            while let Ok(job) = job_rx.recv().await {
-                emit(
-                    "notifications/message",
-                    json!({
-                        "type": "job_settled",
-                        "session_id": job.session_id,
-                        "job": job,
-                    }),
-                );
+            loop {
+                match job_rx.recv().await {
+                    Ok(job) => emit(
+                        "notifications/message",
+                        json!({
+                            "type": "job_settled",
+                            "session_id": job.session_id,
+                            "job": job,
+                        }),
+                    ),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => emit(
+                        "notifications/message",
+                        json!({"type": "job_changed", "session_id": null}),
+                    ),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        let mut job_changed_rx = jobs.subscribe_changes();
+        runtime.spawn(async move {
+            loop {
+                match job_changed_rx.recv().await {
+                    Ok(session_id) => emit(
+                        "notifications/message",
+                        json!({
+                            "type": "job_changed",
+                            "session_id": session_id.map(|id| id.to_string()),
+                        }),
+                    ),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => emit(
+                        "notifications/message",
+                        json!({"type": "job_changed", "session_id": null}),
+                    ),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
             }
         });
         let mcp = load_mcp(data_dir);

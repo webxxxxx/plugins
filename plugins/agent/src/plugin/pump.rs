@@ -99,6 +99,24 @@ pub(super) async fn pump_run(
                 "event": agent_event_json(&event),
             }),
         );
+        if matches!(
+            &event,
+            AgentEvent::Usage { .. }
+                | AgentEvent::Compaction { .. }
+                | AgentEvent::ContextMaintenance { .. }
+        ) {
+            let context = session.context_usage().await;
+            emit(
+                "notifications/message",
+                json!({
+                    "type": "context_usage",
+                    "session_id": session_id.to_string(),
+                    "context_tokens": context.tokens,
+                    "context_window": context.window,
+                    "compaction_threshold": context.compaction_threshold,
+                }),
+            );
+        }
     }
     let loaded = match store.load_session_shared(session_id).await {
         Ok(loaded) => loaded,
@@ -235,4 +253,3 @@ pub(super) async fn pump_run(
         run_callbacks(&host_client, &callbacks, turn_status, session_id, turn_id).await;
     }
 }
-

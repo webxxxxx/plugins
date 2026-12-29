@@ -52,6 +52,8 @@ pub enum AgentEvent {
         prompt: String,
         name: Option<String>,
     },
+    /// 子会话产生了新的持久化消息/状态，父会话前端可据此刷新子会话 tab。
+    SubagentProgress { session_id: crate::ids::SessionId },
     /// 运行中收到并已并入当前回合的插话消息。
     Steered { turn_id: TurnId, message: Message },
     /// 回合正常完成。

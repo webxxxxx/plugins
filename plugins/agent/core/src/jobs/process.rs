@@ -102,6 +102,7 @@ impl JobManager {
         }
         let snapshot = entry.snapshot(true);
         persist_snapshot(&self.inner, &snapshot);
+        self.notify_changed(session_id);
         Ok(entry.snapshot(false))
     }
 

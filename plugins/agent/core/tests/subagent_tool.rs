@@ -144,6 +144,11 @@ async fn model_calls_subagent_tool_for_read_subagent_and_gets_output_and_events(
             && prompt == "inspect the workspace"
             && name.as_deref() == Some("Inspect workspace")
     )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::SubagentProgress { session_id }
+            if session_id.to_string() == payload["session_id"]
+    )));
     assert!(payload["usage"]["total_tokens"].as_u64().unwrap_or(0) >= 2);
     let mut keys: Vec<&str> = payload
         .as_object()

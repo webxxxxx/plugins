@@ -531,6 +531,7 @@ impl Session {
             root_session_id,
             self.inner.model_selection(),
             spec,
+            None,
         )
         .await
     }

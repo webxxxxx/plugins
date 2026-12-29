@@ -15,7 +15,10 @@ export function subagentStatusLabel(status) {
   return '';
 }
 
-export function applySessionState(params, { view, saveUnreadSessionSets, renderSessions, updateChrome }) {
+export function applySessionState(
+  params,
+  { view, saveUnreadSessionSets, renderSessions, updateChrome, refreshHeaderData },
+) {
   const running = Boolean(params.running);
   const sid = params.session_id ? String(params.session_id) : '';
   if (params.session_id && sid !== String(view.sessionId ?? '')) {
@@ -42,4 +45,34 @@ export function applySessionState(params, { view, saveUnreadSessionSets, renderS
     else if (!view.turnStartedAt) view.turnStartedAt = Date.now();
   }
   updateChrome();
+  if (params.session_id && String(params.session_id) === String(view.sessionId ?? '')) {
+    refreshHeaderData?.();
+  }
+}
+
+export function handleSessionPushEvent(
+  event,
+  { view, applyContextUsage, refreshHeaderData, loadChildSession },
+) {
+  if (!event) return false;
+  if (event.type === 'subagent_progress') {
+    if (
+      event.session_id &&
+      view.childTabs?.some((tab) => tab.id === event.session_id)
+    ) {
+      void loadChildSession(event.session_id);
+    }
+    return true;
+  }
+  if (event.type === 'context_usage') {
+    if (event.session_id === view.sessionId) applyContextUsage(event);
+    return true;
+  }
+  if (event.type === 'job_changed') {
+    if (!event.session_id || event.session_id === view.sessionId) {
+      refreshHeaderData();
+    }
+    return true;
+  }
+  return false;
 }

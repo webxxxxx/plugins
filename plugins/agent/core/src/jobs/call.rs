@@ -113,6 +113,7 @@ impl JobManager {
         }
         let snapshot = prepared.entry.snapshot(true);
         persist_snapshot(&self.inner, &snapshot);
+        self.notify_changed(prepared.entry.session_id);
         if snapshot.status == "settled" || snapshot.status == "interrupted" {
             let _ = self.inner.settled_tx.send(snapshot);
         }

@@ -220,6 +220,7 @@ struct JobInner {
     max_output_bytes: usize,
     persist_dir: Option<PathBuf>,
     settled_tx: tokio::sync::broadcast::Sender<JobSnapshot>,
+    changed_tx: tokio::sync::broadcast::Sender<Option<SessionId>>,
     remote: Mutex<Option<RemoteContext>>,
     watching: Mutex<HashSet<String>>,
 }
@@ -267,6 +268,7 @@ impl JobManager {
     /// 创建管理器；`max_jobs` 与 `max_output_bytes` 至少为 1。
     pub fn new(max_jobs: usize, max_output_bytes: usize) -> Self {
         let (settled_tx, _) = tokio::sync::broadcast::channel(64);
+        let (changed_tx, _) = tokio::sync::broadcast::channel(64);
         Self {
             inner: Arc::new(JobInner {
                 jobs: Mutex::new(HashMap::new()),
@@ -275,6 +277,7 @@ impl JobManager {
                 max_output_bytes: max_output_bytes.max(1),
                 persist_dir: None,
                 settled_tx,
+                changed_tx,
                 remote: Mutex::new(None),
                 watching: Mutex::new(HashSet::new()),
             }),
@@ -286,6 +289,7 @@ impl JobManager {
     pub fn with_persistence(dir: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&dir);
         let (settled_tx, _) = tokio::sync::broadcast::channel(64);
+        let (changed_tx, _) = tokio::sync::broadcast::channel(64);
         let mut jobs = HashMap::new();
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
@@ -312,6 +316,7 @@ impl JobManager {
                 max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
                 persist_dir: Some(dir),
                 settled_tx,
+                changed_tx,
                 remote: Mutex::new(None),
                 watching: Mutex::new(HashSet::new()),
             }),
@@ -321,6 +326,15 @@ impl JobManager {
     /// 订阅任务结束通知。
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<JobSnapshot> {
         self.inner.settled_tx.subscribe()
+    }
+
+    /// 订阅任务列表变更（注册、转后台、取消、删除等），值为所属会话。
+    pub fn subscribe_changes(&self) -> tokio::sync::broadcast::Receiver<Option<SessionId>> {
+        self.inner.changed_tx.subscribe()
+    }
+
+    fn notify_changed(&self, session_id: Option<SessionId>) {
+        let _ = self.inner.changed_tx.send(session_id);
     }
 
     /// 列出任务（按开始时间倒序，不含输出正文）；`session_id` 为 None 时返回全部。
@@ -406,6 +420,7 @@ impl JobManager {
             state.status = JobStatus::Stopping;
             (state.status, entry.pid.load(Ordering::Relaxed) as u32)
         };
+        self.notify_changed(entry.session_id);
         if entry.remote {
             self.request_remote_cancel(id);
             return Ok(Some(entry.snapshot(false)));
@@ -438,8 +453,10 @@ impl JobManager {
         if !status.is_terminal() {
             return Err("任务仍在运行，需先停止或等待结束".to_string());
         }
+        let entry_session = entry.session_id;
         jobs.remove(id);
         remove_persisted(&self.inner, id);
+        self.notify_changed(entry_session);
         Ok(true)
     }
 
@@ -474,8 +491,11 @@ impl JobManager {
             if jobs.len() < self.inner.max_jobs {
                 break;
             }
-            jobs.remove(&id);
+            let removed_session = jobs.remove(&id).map(|entry| entry.session_id);
             remove_persisted(&self.inner, &id);
+            if let Some(session_id) = removed_session {
+                self.notify_changed(session_id);
+            }
         }
         if jobs.len() >= self.inner.max_jobs {
             return Err("后台任务数量已达上限，请先结束并清理旧任务".to_string());

@@ -190,6 +190,10 @@ pub fn agent_event_json(event: &AgentEvent) -> Value {
             "prompt": prompt,
             "name": name,
         }),
+        AgentEvent::SubagentProgress { session_id } => json!({
+            "type": "subagent_progress",
+            "session_id": session_id.to_string(),
+        }),
         AgentEvent::Steered { turn_id, message } => json!({
             "type": "steered",
             "turn_id": turn_id.to_string(),
@@ -258,6 +262,12 @@ mod tests {
         assert_eq!(steered["type"], "steered");
         assert_eq!(steered["turn_id"], "turn-7");
         assert_eq!(steered["message"]["content"], "插话内容");
+
+        let progress = agent_event_json(&AgentEvent::SubagentProgress {
+            session_id: agent_core::SessionId::from(42),
+        });
+        assert_eq!(progress["type"], "subagent_progress");
+        assert_eq!(progress["session_id"], "session-42");
     }
 
     #[test]

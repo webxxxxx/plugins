@@ -91,6 +91,7 @@ impl JobManager {
         }
         let snapshot = entry.snapshot(true);
         persist_snapshot(&self.inner, &snapshot);
+        self.notify_changed(entry.session_id);
         self.spawn_remote_watch(handle, backend, remote_id);
         Ok(entry.snapshot(false))
     }

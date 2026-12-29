@@ -107,6 +107,74 @@ async fn background_job_runs_reports_output_and_cleans_up() {
 }
 
 #[tokio::test]
+async fn change_subscription_reports_registration_and_removal() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let manager = JobManager::default();
+    let mut changes = manager.subscribe_changes();
+    let session = SessionId::from(7);
+    let started = manager
+        .start(
+            Some(session),
+            temp.path().to_path_buf(),
+            temp.path().to_path_buf(),
+            echo_command("changed"),
+        )
+        .await
+        .expect("start job");
+    assert_eq!(
+        changes.recv().await.expect("registration change"),
+        Some(session)
+    );
+    let _ = wait_settled(&manager, &started.id).await;
+    assert!(manager.remove(&started.id).expect("remove settled"));
+    assert_eq!(
+        changes.recv().await.expect("removal change"),
+        Some(session)
+    );
+}
+
+#[tokio::test]
+async fn change_subscription_reports_capacity_eviction() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let manager = JobManager::new(1, 64);
+    let mut changes = manager.subscribe_changes();
+    let first_session = SessionId::from(1);
+    let first = manager
+        .start(
+            Some(first_session),
+            temp.path().to_path_buf(),
+            temp.path().to_path_buf(),
+            echo_command("first"),
+        )
+        .await
+        .expect("start first");
+    assert_eq!(
+        changes.recv().await.expect("first registration"),
+        Some(first_session)
+    );
+    let _ = wait_settled(&manager, &first.id).await;
+    let second_session = SessionId::from(2);
+    let _second = manager
+        .start(
+            Some(second_session),
+            temp.path().to_path_buf(),
+            temp.path().to_path_buf(),
+            echo_command("second"),
+        )
+        .await
+        .expect("start second");
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        seen.push(changes.recv().await.expect("capacity change"));
+    }
+    assert!(seen.contains(&Some(first_session)), "eviction: {seen:?}");
+    assert!(
+        seen.contains(&Some(second_session)),
+        "registration: {seen:?}"
+    );
+}
+
+#[tokio::test]
 async fn background_job_can_be_killed_and_removed() {
     let temp = tempfile::tempdir().expect("tempdir");
     let manager = JobManager::default();
