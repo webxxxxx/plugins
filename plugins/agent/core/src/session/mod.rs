@@ -37,6 +37,7 @@ use crate::skills::{truncate_skill_body, SkillCatalogSource};
 use crate::spill::{spill_preview, SpillStore, SPILL_READ_HINT};
 use crate::store::{
     SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
+    SummaryCheckpoint,
 };
 use crate::subagent::{SessionSubagentSpawner, SubagentHandle, SubagentSpec};
 use crate::tool::{

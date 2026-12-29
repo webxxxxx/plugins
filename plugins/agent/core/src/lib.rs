@@ -35,7 +35,7 @@ mod workspace_rules;
 pub use approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 pub use cancel::CancelToken;
 pub use context::{ContextPolicy, ContextUsage};
-pub use context_budget::ContextBudget;
+pub use context_budget::{ContextBudget, SummaryBudgetInputs};
 pub use core::{Core, CoreConfig, SessionAccess, SessionOptions};
 pub use error::{CoreError, ModelError};
 pub use event::{AgentEvent, ModelEvent};
@@ -65,7 +65,7 @@ pub use skills::{
 pub use spill::{SpillFile, SpillLimits, SpillStore, SpillUsage};
 pub use store::{
     BlobRef, JsonlSessionStore, LoadedSession, SessionMeta, SessionMetaObserver, SessionRecord,
-    SessionStore, SessionStoreError, StoredContent, StoredMessage,
+    SessionStore, SessionStoreError, StoredContent, StoredMessage, SummaryCheckpoint,
 };
 pub use subagent::{SubagentHandle, SubagentResult, SubagentSpawner, SubagentSpec};
 pub use tool::{

@@ -13,12 +13,24 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::approval::ApprovalDecision;
+use crate::context_budget::SummaryBudgetInputs;
 use crate::core::SessionAccess;
 use crate::ids::{SessionId, TurnId};
 use crate::message::{Message, Usage};
 use crate::tool::ToolPermission;
 
 const RECORD_VERSION: u64 = 1;
+
+/// 一次摘要检查点的稳定关系、窗口和预算输入。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummaryCheckpoint {
+    pub summary_id: u64,
+    pub previous_summary_id: Option<u64>,
+    pub summarized_from: usize,
+    pub summarized_count: usize,
+    pub window_tail_count: usize,
+    pub budget_inputs: Option<SummaryBudgetInputs>,
+}
 
 /// 会话元数据。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +115,9 @@ pub enum SessionRecord {
         /// 压缩时未能归档的缺口描述；跨后续压缩与重启保留。
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         recovery_archive_gaps: Vec<String>,
+        /// 摘要检查点的稳定 ID、替换范围与保留窗口。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checkpoint: Option<SummaryCheckpoint>,
     },
     /// 一次模型用量记录。
     Usage { turn_id: TurnId, usage: Usage },

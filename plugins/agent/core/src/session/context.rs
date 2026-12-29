@@ -41,6 +41,7 @@ impl SessionInner {
             mut retained_from,
             mut retained_user_messages,
             mut recovery_archive,
+            mut last_summary_id,
         ) = {
             let state = self.context.lock().expect("context lock poisoned");
             (
@@ -49,6 +50,7 @@ impl SessionInner {
                 state.retained_from.min(messages.len()),
                 state.retained_user_messages.clone(),
                 state.recovery_archive.clone(),
+                state.last_summary_id,
             )
         };
         let mut before = self.context_before_compaction(
@@ -145,6 +147,7 @@ impl SessionInner {
             retained_from = state.retained_from.min(messages.len());
             retained_user_messages = state.retained_user_messages.clone();
             recovery_archive = state.recovery_archive.clone();
+            last_summary_id = state.last_summary_id;
             drop(state);
             self.reset_request_anchor();
             before = self.context_before_compaction(
@@ -645,6 +648,15 @@ impl SessionInner {
                     retained_user_messages: retained_user_messages.clone(),
                     recovery_archive_index: actual_recovery_archive.index.clone(),
                     recovery_archive_gaps: actual_recovery_archive.gaps.clone(),
+                    checkpoint: Some(SummaryCheckpoint {
+                        summary_id: last_summary_id.saturating_add(1).max(1),
+                        previous_summary_id: (last_summary_id > 0 && summary.is_some())
+                            .then_some(last_summary_id),
+                        summarized_from: retained_from,
+                        summarized_count: keep_start.saturating_sub(retained_from),
+                        window_tail_count: messages.len().saturating_sub(keep_start),
+                        budget_inputs: Some(budget.summary_budget_inputs()),
+                    }),
                 },
             )
             .await
@@ -659,6 +671,7 @@ impl SessionInner {
             state.retained_from = keep_start;
             state.retained_user_messages = retained_user_messages;
             state.recovery_archive = actual_recovery_archive;
+            state.last_summary_id = last_summary_id.saturating_add(1).max(1);
         }
         self.reset_request_anchor();
         let active_references = {

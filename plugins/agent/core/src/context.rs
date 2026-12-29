@@ -427,6 +427,8 @@ pub(crate) struct ContextState {
     pub retained_user_messages: Vec<String>,
     /// 回查归档的当前索引与累计缺口。
     pub recovery_archive: RecoveryArchiveState,
+    /// 最近一次摘要检查点 ID；用于生成单调递增的下一检查点。
+    pub last_summary_id: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -446,8 +448,13 @@ pub(crate) fn restore_context(records: &[SessionRecord], message_count: usize) -
                 retained_user_messages,
                 recovery_archive_index,
                 recovery_archive_gaps,
+                checkpoint,
                 ..
             } => {
+                if let Some(checkpoint) = checkpoint {
+                    restored.context.last_summary_id =
+                        restored.context.last_summary_id.max(checkpoint.summary_id);
+                }
                 let cleared = content.is_empty();
                 restored.context.summary = if cleared {
                     None

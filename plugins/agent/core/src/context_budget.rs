@@ -1,10 +1,23 @@
 use crate::context::ContextPolicy;
+use serde::{Deserialize, Serialize};
 
 /// 摘要输出预算占可用输入窗口的比例分母。
 const SUMMARY_OUTPUT_WINDOW_DIVISOR: u64 = 16;
 /// 摘要 prompt 目标占摘要输出硬预算的比例。
 const SUMMARY_TARGET_NUMERATOR: u64 = 3;
 const SUMMARY_TARGET_DENOMINATOR: u64 = 4;
+pub const CONTEXT_BUDGET_ALGORITHM_VERSION: u32 = 1;
+
+/// 摘要检查点保存的预算输入；派生预算可在加载时重算。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummaryBudgetInputs {
+    pub context_window: u64,
+    pub max_output_tokens: Option<u32>,
+    pub output_reserve_tokens: u64,
+    pub headroom_tokens: u64,
+    pub compaction_threshold: u64,
+    pub algorithm_version: u32,
+}
 
 /// 由当前 `ContextPolicy` 和会话实际输出上限解析出的只读预算。
 ///
@@ -60,6 +73,17 @@ impl ContextBudget {
         self.context_window
             .saturating_sub(prefix_tokens)
             .saturating_sub(self.summary_output_tokens)
+    }
+
+    pub fn summary_budget_inputs(self) -> SummaryBudgetInputs {
+        SummaryBudgetInputs {
+            context_window: self.context_window,
+            max_output_tokens: self.max_output_tokens,
+            output_reserve_tokens: self.output_reserve_tokens,
+            headroom_tokens: self.headroom_tokens,
+            compaction_threshold: self.compaction_threshold,
+            algorithm_version: CONTEXT_BUDGET_ALGORITHM_VERSION,
+        }
     }
 }
 

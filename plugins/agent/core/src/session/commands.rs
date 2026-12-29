@@ -7,7 +7,7 @@ use crate::error::{CoreError, ModelError};
 use crate::event::AgentEvent;
 use crate::ids::TurnId;
 use crate::skills::{ExplicitInvocation, SkillCatalog, SkillError};
-use crate::store::SessionRecord;
+use crate::store::{SessionRecord, SummaryCheckpoint};
 
 use super::{CompactionTrigger, Session, SessionInner, ToolLoopControl};
 
@@ -86,6 +86,12 @@ impl Session {
             return Err(CoreError::SessionClosed);
         }
         let history_len = self.inner.history.lock().await.len();
+        let (last_summary_id, had_summary) = {
+            let context = self.inner.context.lock().expect("context lock poisoned");
+            (context.last_summary_id, context.summary.is_some())
+        };
+        let summary_id = last_summary_id.saturating_add(1).max(1);
+        let budget_inputs = self.inner.context_budget().summary_budget_inputs();
         self.inner
             .deps
             .store
@@ -99,6 +105,15 @@ impl Session {
                     retained_user_messages: Vec::new(),
                     recovery_archive_index: None,
                     recovery_archive_gaps: Vec::new(),
+                    checkpoint: Some(SummaryCheckpoint {
+                        summary_id,
+                        previous_summary_id: (last_summary_id > 0 && had_summary)
+                            .then_some(last_summary_id),
+                        summarized_from: history_len,
+                        summarized_count: 0,
+                        window_tail_count: 0,
+                        budget_inputs: Some(budget_inputs),
+                    }),
                 },
             )
             .await?;
@@ -109,6 +124,7 @@ impl Session {
             context.retained_from = history_len;
             context.retained_user_messages.clear();
             context.recovery_archive = Default::default();
+            context.last_summary_id = summary_id;
         }
         self.inner
             .loaded_skills
