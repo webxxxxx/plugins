@@ -10,6 +10,7 @@ impl SessionInner {
         trigger: CompactionTrigger,
     ) -> ToolLoopControl {
         let policy = self.context_policy();
+        let budget = self.context_budget();
         if trigger == CompactionTrigger::Manual && !policy.compaction_enabled {
             let _ = tx
                 .send(AgentEvent::Error {
@@ -255,7 +256,7 @@ impl SessionInner {
         )> = None;
         let mut accumulated_summary_usage: Option<Usage> = None;
         let mut budget_divisor = 1usize;
-        let mut retry_note: Option<&'static str> = None;
+        let mut retry_note: Option<String> = None;
         let mut fallback_reason: &'static str = "摘要请求多次失败或不满足收缩要求";
         let mut degraded_reason: Option<&'static str> = None;
         let mut attempts = 0usize;
@@ -265,7 +266,7 @@ impl SessionInner {
                     old_messages,
                     summary.as_deref(),
                     fallback_reason,
-                    SUMMARY_OUTPUT_CHAR_LIMIT,
+                    budget.summary_output_tokens,
                 ));
                 let (tokens_after, failure, retained_user_messages, planned_archive) =
                     self.validate_summary_candidate(
@@ -325,9 +326,9 @@ impl SessionInner {
                 &recovery_archive,
                 &previous_retained_user_messages,
                 old_messages,
-                retry_note,
+                retry_note.as_deref(),
                 trigger,
-                policy,
+                budget,
                 budget_divisor,
                 &tool_specs,
                 summary_include_tools,
@@ -338,7 +339,7 @@ impl SessionInner {
             if summary_include_tools && !tool_specs.is_empty() {
                 summary_request = summary_request.with_tools(tool_specs.clone());
             }
-            apply_summary_output_limit(&mut summary_request, policy);
+            apply_summary_output_limit(&mut summary_request, budget);
             let stream = tokio::select! {
                 _ = cancel.cancelled() => {
                     send_cancelled(tx, turn_id).await;
@@ -473,12 +474,13 @@ impl SessionInner {
                     return ToolLoopControl::Stop;
                 }
                 budget_divisor = budget_divisor.saturating_mul(2);
-                retry_note = Some(SUMMARY_RETRY_NOTE);
+                retry_note = Some(SUMMARY_RETRY_NOTE.to_string());
                 continue;
             };
             let redacted = self.deps.redactor.redact_text(&candidate);
             let invalid_markup = summary_contains_tool_markup(&redacted);
-            let too_long = redacted.chars().count() > SUMMARY_OUTPUT_CHAR_LIMIT;
+            let too_long =
+                crate::context::estimate_text_tokens(&redacted) > budget.summary_output_tokens;
             if invalid_markup || too_long {
                 attempts += 1;
                 fallback_reason = if invalid_markup { "摘要包含工具调用标记" } else { "摘要输出超过硬上限" };
@@ -497,7 +499,11 @@ impl SessionInner {
                     return ToolLoopControl::Stop;
                 }
                 budget_divisor = budget_divisor.saturating_mul(2);
-                retry_note = Some(if invalid_markup { SUMMARY_RETRY_NOTE } else { SUMMARY_LENGTH_RETRY_NOTE });
+                retry_note = Some(if invalid_markup {
+                    SUMMARY_RETRY_NOTE.to_string()
+                } else {
+                    summary_length_retry_note(budget)
+                });
                 continue;
             }
             let (tokens_after, failure, retained_user_messages, planned_archive) =
@@ -532,7 +538,7 @@ impl SessionInner {
                     return ToolLoopControl::Stop;
                 }
                 budget_divisor = budget_divisor.saturating_mul(2);
-                retry_note = Some(SUMMARY_SHRINK_RETRY_NOTE);
+                retry_note = Some(SUMMARY_SHRINK_RETRY_NOTE.to_string());
                 continue;
             }
             summary_result = Some((

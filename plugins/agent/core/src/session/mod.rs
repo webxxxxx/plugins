@@ -21,6 +21,7 @@ use crate::context::{
     summary_contains_tool_markup, ACTIVE_STATE_PREFIX, NATIVE_DEFERRED_TOOLS_NOTICE,
     SUMMARY_INSTRUCTION, SUMMARY_OVERFLOW_RETRY_NOTE, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
 };
+use crate::context_budget::ContextBudget;
 use crate::preview::{effective_threshold, should_replace, structured_excerpt};
 use crate::core::SessionAccess;
 use crate::tools::catalog::ToolCatalog;
@@ -322,6 +323,14 @@ impl SessionInner {
             .context_policy
             .lock()
             .expect("context policy lock poisoned")
+    }
+
+    pub(super) fn context_budget(&self) -> ContextBudget {
+        let max_output_tokens = *self
+            .max_output_tokens
+            .lock()
+            .expect("max output tokens lock poisoned");
+        ContextBudget::resolve(self.context_policy(), max_output_tokens)
     }
 
     pub(super) fn model_selection(&self) -> ModelSelection {

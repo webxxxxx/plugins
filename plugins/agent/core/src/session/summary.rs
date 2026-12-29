@@ -122,14 +122,14 @@ impl SessionInner {
         archive: &RecoveryArchiveState,
         retained_user_messages: &[String],
         old_messages: &[Message],
-        retry_note: Option<&'static str>,
+        retry_note: Option<&str>,
         trigger: CompactionTrigger,
-        policy: ContextPolicy,
+        budget: ContextBudget,
         budget_divisor: usize,
         tool_specs: &[ToolSpec],
         include_tools: bool,
     ) -> Vec<Message> {
-        let instruction = summary_instruction(retry_note);
+        let instruction = summary_instruction(retry_note, budget);
         let cleaned_old = sanitize_summary_messages(old_messages);
         let old_messages = cleaned_old.as_slice();
         if budget_divisor == 1 && trigger != CompactionTrigger::Overflow {
@@ -143,9 +143,8 @@ impl SessionInner {
             exact.push(Message::user(instruction.clone()));
             let tools = if include_tools { tool_specs } else { &[] };
             let exact_tokens = self.estimate_request_tokens_for(&exact, tools);
-            if exact_tokens
-                .saturating_add(summary_output_token_budget(policy))
-                <= policy.context_window
+            if exact_tokens.saturating_add(budget.summary_output_tokens)
+                <= budget.context_window
             {
                 return exact;
             }
@@ -158,8 +157,9 @@ impl SessionInner {
             retry_note,
             tool_specs,
             include_tools,
+            budget,
         );
-        let input_budget = summary_input_budget_chars(old_messages, prefix_tokens, policy);
+        let input_budget = summary_input_budget_chars(old_messages, prefix_tokens, budget);
         let bounded_old = bounded_summary_messages(old_messages, input_budget, budget_divisor);
         let mut bounded = self.assembled_context(
             summary,
@@ -182,6 +182,7 @@ impl SessionInner {
         retry_note: Option<&str>,
         tool_specs: &[ToolSpec],
         include_tools: bool,
+        budget: ContextBudget,
     ) -> u64 {
         let mut prefix = self.assembled_context(
             summary,
@@ -190,18 +191,23 @@ impl SessionInner {
             retained_user_messages,
             &[],
         );
-        prefix.push(Message::user(summary_instruction(retry_note)));
+        prefix.push(Message::user(summary_instruction(retry_note, budget)));
         let tools = if include_tools { tool_specs } else { &[] };
         self.estimate_request_tokens_for(&prefix, tools)
     }
 
 }
 
-fn summary_instruction(retry_note: Option<&str>) -> String {
-    match retry_note {
-        Some(note) => format!("{SUMMARY_INSTRUCTION}\n\n{note}"),
-        None => SUMMARY_INSTRUCTION.to_string(),
+fn summary_instruction(retry_note: Option<&str>, budget: ContextBudget) -> String {
+    let mut instruction = format!(
+        "{SUMMARY_INSTRUCTION}\n\n长度目标：约 {} tokens，硬上限 {} tokens；空间不足时优先保留当前用户要求、未决问题和精确标识符。",
+        budget.summary_target_tokens, budget.summary_output_tokens
+    );
+    if let Some(note) = retry_note {
+        instruction.push_str("\n\n");
+        instruction.push_str(note);
     }
+    instruction
 }
 
 pub(super) fn sanitize_summary_text(text: &str) -> String {
@@ -370,29 +376,13 @@ pub(super) fn prune_tool_result_parts(
 }
 
 
-/// 摘要输出 token 预算：受 8k 字符硬上限、输出预留与窗口 1/4 共同约束。
-pub(super) fn summary_output_token_budget(policy: ContextPolicy) -> u64 {
-    let window_cap = (policy.context_window / 4).max(1);
-    let reserve = if policy.output_reserve_tokens == 0 {
-        window_cap
-    } else {
-        policy.output_reserve_tokens.min(window_cap)
-    };
-    (SUMMARY_OUTPUT_CHAR_LIMIT as u64)
-        .min(reserve.max(1))
-        .max(1)
-}
-
 /// 摘要旧消息可用的字符预算：窗口减固定前缀、摘要输出预算与消息结构开销。
 pub(super) fn summary_input_budget_chars(
     old_messages: &[Message],
     prefix_tokens: u64,
-    policy: ContextPolicy,
+    budget: ContextBudget,
 ) -> usize {
-    let remaining = policy
-        .context_window
-        .saturating_sub(prefix_tokens)
-        .saturating_sub(summary_output_token_budget(policy));
+    let remaining = budget.summary_input_tokens(prefix_tokens);
     let structural: u64 = old_messages
         .iter()
         .map(summary_message_structure_tokens)
@@ -401,8 +391,8 @@ pub(super) fn summary_input_budget_chars(
 }
 
 /// 摘要请求统一限制输出 token；已有模型上限更小时保持更小值。
-pub(super) fn apply_summary_output_limit(request: &mut ModelRequest, policy: ContextPolicy) {
-    let output_limit = summary_output_token_budget(policy).min(u64::from(u32::MAX)) as u32;
+pub(super) fn apply_summary_output_limit(request: &mut ModelRequest, budget: ContextBudget) {
+    let output_limit = budget.summary_output_tokens.min(u64::from(u32::MAX)) as u32;
     request.options.max_output_tokens = Some(
         request
             .options
@@ -417,14 +407,21 @@ pub(super) fn apply_summary_output_limit(request: &mut ModelRequest, policy: Con
 pub(super) fn update_summary_retry_state(
     overflow: bool,
     include_tools: &mut bool,
-    retry_note: &mut Option<&'static str>,
+    retry_note: &mut Option<String>,
 ) {
     if overflow {
         *include_tools = false;
-        *retry_note = Some(SUMMARY_OVERFLOW_RETRY_NOTE);
+        *retry_note = Some(SUMMARY_OVERFLOW_RETRY_NOTE.to_string());
     } else {
-        *retry_note = Some(SUMMARY_RETRY_NOTE);
+        *retry_note = Some(SUMMARY_RETRY_NOTE.to_string());
     }
+}
+
+pub(super) fn summary_length_retry_note(budget: ContextBudget) -> String {
+    format!(
+        "上一次摘要输出超过长度硬上限。请更紧凑地重写同一批内容，目标约 {} tokens、硬上限 {} tokens：合并重复描述、删去寒暄和冗余细节，只保留固定章节中的关键决策、精确路径/标识符/命令/错误与未决事项，不要调用工具。",
+        budget.summary_target_tokens, budget.summary_output_tokens
+    )
 }
 
 fn summary_message_structure_tokens(message: &Message) -> u64 {
@@ -438,13 +435,25 @@ fn summary_message_structure_tokens(message: &Message) -> u64 {
 }
 
 
-pub(super) fn truncate_summary_text(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
+fn truncate_to_token_budget(text: &str, max_tokens: u64) -> String {
+    if crate::context::estimate_text_tokens(text) <= max_tokens {
         return text.to_string();
     }
-    let mut clipped: String = text.chars().take(max_chars).collect();
-    clipped.push_str("\n…[摘要输入已截断]");
-    clipped
+    let boundaries: Vec<usize> = text
+        .char_indices()
+        .map(|(index, _)| index)
+        .chain(std::iter::once(text.len()))
+        .collect();
+    let (mut low, mut high) = (0_usize, boundaries.len().saturating_sub(1));
+    while low < high {
+        let middle = (low + high + 1) / 2;
+        if crate::context::estimate_text_tokens(&text[..boundaries[middle]]) <= max_tokens {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    text[..boundaries[low]].to_string()
 }
 
 /// 摘要输入的有界摘录：头尾 + 省略区错误行/表格采样，整体不超过 `max_chars`。
@@ -534,13 +543,30 @@ pub(super) fn bounded_summary_messages(
             1 + usize::from(message.reasoning.is_some()) + message.tool_calls.len()
         })
         .sum();
+    let raw_chars: usize = old_messages
+        .iter()
+        .map(|message| {
+            message.content.chars().count()
+                + message
+                    .reasoning
+                    .as_deref()
+                    .map_or(0, |text| text.chars().count())
+                + message
+                    .tool_calls
+                    .iter()
+                    .map(|call| call.arguments.chars().count())
+                    .sum::<usize>()
+        })
+        .sum();
+    let budget = if divisor == 1 {
+        input_budget_chars
+    } else {
+        (input_budget_chars / divisor).min(raw_chars / divisor)
+    };
     let per_slot = if slots == 0 {
         0
     } else {
-        (input_budget_chars / divisor)
-            .checked_div(slots)
-            .unwrap_or(0)
-            .min((SUMMARY_MESSAGE_CHAR_LIMIT / divisor).max(200))
+        budget.checked_div(slots).unwrap_or(0)
     };
     old_messages
         .iter()
@@ -563,11 +589,11 @@ pub(super) fn fallback_summary(
     old_messages: &[Message],
     previous: Option<&str>,
     reason: &str,
-    char_budget: usize,
+    token_budget: u64,
 ) -> String {
     let mut out = String::new();
     if let Some(prev) = previous {
-        let prev = truncate_summary_text(&sanitize_summary_text(prev.trim()), 3_000);
+        let prev = sanitize_summary_text(prev.trim());
         if !prev.is_empty() {
             out.push_str(&prev);
             out.push('\n');
@@ -586,15 +612,13 @@ pub(super) fn fallback_summary(
             let snippet: String = text.chars().take(160).collect();
             out.push_str(&format!("- 助手：{}\n", snippet.replace('\n', " ")));
         }
-        if out.chars().count() >= char_budget {
+        if crate::context::estimate_text_tokens(&out) >= token_budget {
             break;
         }
     }
-    if out.chars().count() > char_budget {
-        out = out.chars().take(char_budget).collect();
-    }
+    out = truncate_to_token_budget(&out, token_budget);
     if out.trim().is_empty() {
-        "（自动摘要失败，已跳过旧上下文细节）".to_string()
+        truncate_to_token_budget("（自动摘要失败，已跳过旧上下文细节）", token_budget)
     } else {
         out
     }
@@ -672,11 +696,6 @@ pub(super) async fn send_store_error(
 }
 
 
-pub(super) const SUMMARY_MESSAGE_CHAR_LIMIT: usize = 4_000;
-/// 摘要正文的硬上限；按当前最坏 1 字符/token 估算，也即不超过 8k token。
-pub(super) const SUMMARY_OUTPUT_CHAR_LIMIT: usize = 8_000;
-pub(super) const SUMMARY_LENGTH_RETRY_NOTE: &str = "上一次摘要输出超过长度硬上限。请更紧凑地重写同一批内容，严格控制在 8,000 字符以内：合并重复描述、删去寒暄和冗余细节，只保留固定章节中的关键决策、精确路径/标识符/命令/错误与未决事项，不要调用工具。";
-
 /// 保留用户消息的可用额度：先满足压缩后的缩小/最小回收要求，再受配置上限约束。
 fn retained_budget_limit(
     tokens_before: u64,
@@ -717,11 +736,11 @@ mod tests {
     }
 
     #[test]
-    fn summary_budget_tracks_window_prefix_and_output_reserve() {
+    fn summary_input_budget_tracks_window_and_prefix() {
         let tiny = ContextPolicy::new(1_000);
         let large = ContextPolicy::new(128_000);
-        assert_eq!(summary_output_token_budget(tiny), 62);
-        assert_eq!(summary_output_token_budget(large), 8_000);
+        let tiny = ContextBudget::resolve(tiny, None);
+        let large = ContextBudget::resolve(large, None);
 
         let message = Message::user("x".repeat(2_000));
         let short_prefix = summary_input_budget_chars(&[message.clone()], 100, tiny);

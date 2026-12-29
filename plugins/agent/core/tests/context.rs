@@ -2525,7 +2525,7 @@ async fn summary_shrink_validation_retries_with_shorter_instruction() {
         summary_calls: Mutex::new(0),
         normal_calls: Mutex::new(0),
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
         .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)

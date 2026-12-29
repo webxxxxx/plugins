@@ -152,6 +152,7 @@ impl SessionInner {
         if !policy.profitable_compaction_guard {
             return None;
         }
+        let budget = self.context_budget();
         let prefix_tokens = self.summary_prefix_tokens(
             summary,
             active_state,
@@ -160,8 +161,9 @@ impl SessionInner {
             None,
             tool_specs,
             include_tools,
+            budget,
         );
-        let output_budget = summary_output_token_budget(policy);
+        let output_budget = budget.summary_output_tokens;
         if prefix_tokens.saturating_add(output_budget) <= policy.context_window {
             return None;
         }
