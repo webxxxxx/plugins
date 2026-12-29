@@ -83,6 +83,7 @@ fn text_of(value: Option<&Value>, key: &str) -> String {
         .to_string()
 }
 
+#[allow(dead_code)]
 struct SuggestionItem {
     intro: String,
     prompt: String,
@@ -90,19 +91,6 @@ struct SuggestionItem {
     gain: String,
     cost: String,
     priority: f64,
-}
-
-impl SuggestionItem {
-    fn to_json(&self) -> Value {
-        json!({
-            "intro": self.intro,
-            "prompt": self.prompt,
-            "reason": self.reason,
-            "gain": self.gain,
-            "cost": self.cost,
-            "priority": self.priority,
-        })
-    }
 }
 
 fn parse_items(arguments: &Value) -> Result<(Vec<SuggestionItem>, usize, bool, usize), String> {
@@ -236,12 +224,6 @@ impl Tool for SuggestNextStepsTool {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         let returned = items.len();
-        let items = if items.len() > MAX_ITEMS {
-            items.truncate(MAX_ITEMS);
-            items
-        } else {
-            items
-        };
         let mut notes = Vec::new();
         if received > MAX_ITEMS {
             notes.push(format!("trimmed:{received}→{MAX_ITEMS}"));
@@ -259,7 +241,6 @@ impl Tool for SuggestNextStepsTool {
         let response = json!({
             "accepted": true,
             "text": text,
-            "items": items.iter().map(SuggestionItem::to_json).collect::<Vec<_>>(),
             "counts": {
                 "received": received,
                 "returned": returned.min(MAX_ITEMS),
@@ -326,15 +307,28 @@ mod tests {
             .expect("accepted");
         let value: Value = serde_json::from_str(&output.content).expect("json");
         assert_eq!(value["accepted"], true);
-        assert_eq!(value["items"][0]["priority"], 9.5);
-        assert!(value["items"][0]["intro"]
-            .as_str()
-            .expect("intro")
-            .ends_with('…'));
+        assert!(value.get("items").is_none());
         assert_eq!(value["counts"]["received"], 3);
         assert_eq!(value["counts"]["returned"], 3);
         assert_eq!(value["counts"]["clipped"], 1);
-        assert_eq!(value["items"][2]["priority"], 3.0);
+        let (mut items, received, any_clipped, clipped_count) = parse_items(&arguments(vec![
+            item("先做低分", 3.0),
+            item(long_intro, 9.5),
+            item("中等", 7.0),
+        ]))
+        .expect("parsed");
+        items.sort_by(|left, right| {
+            right
+                .priority
+                .partial_cmp(&left.priority)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        assert_eq!(items[0].priority, 9.5);
+        assert!(items[0].intro.ends_with('…'));
+        assert_eq!(received, 3);
+        assert!(any_clipped);
+        assert_eq!(clipped_count, 1);
+        assert_eq!(items[2].priority, 3.0);
     }
 
     #[tokio::test]
@@ -356,13 +350,20 @@ mod tests {
             .expect("trimmed");
         let value: Value = serde_json::from_str(&output.content).expect("json");
         assert_eq!(value["counts"]["returned"], 4);
-        assert_eq!(value["items"].as_array().expect("items").len(), 4);
-        assert_eq!(value["items"][0]["priority"], 10.0);
-        assert_eq!(value["items"][3]["priority"], 4.0);
+        assert!(value.get("items").is_none());
         assert!(value["notes"]
             .as_array()
             .expect("notes")
             .contains(&json!("trimmed:5→4")));
+        let (items, _, _, _) = parse_items(&arguments(vec![
+            item("一", 15.0),
+            item("二", 2.0),
+            item("三", 8.0),
+            item("四", 6.0),
+            item("五", 4.0),
+        ]))
+        .expect("parsed");
+        assert_eq!(items[0].priority, 10.0);
     }
 
     #[tokio::test]

@@ -9,8 +9,6 @@ use super::catalog::{readable_host_tool_name, ToolCatalogEntry, ToolProvider, To
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, ToolSpec};
 use crate::tools::plugin::SvcdPluginClient;
 
-const MAX_CALL_OUTPUT_BYTES: usize = 64 * 1024;
-const TRUNCATED_MARKER: &str = "\n[输出已截断]";
 /// 宿主工具禁用原因：被 Agent 排除的生命周期/自身/mcp.*（flow 能力全部开放）。
 ///
 /// `mcp.*` 是 mcp 组件自己的能力，不进入宿主工具目录；外部 MCP 工具由 Agent
@@ -405,13 +403,12 @@ async fn invoke_host_tool(
             entry.display_name
         ))
     })?;
-    let mut text = match result {
+    let text = match result {
         Value::String(text) => text,
         Value::Null => String::new(),
-        value => serde_json::to_string_pretty(&value)
+        value => serde_json::to_string(&value)
             .map_err(|error| ToolError::Failed(format!("宿主工具结果序列化失败：{error}")))?,
     };
-    truncate_output(&mut text, MAX_CALL_OUTPUT_BYTES);
     Ok(ToolOutput::success(text))
 }
 
@@ -498,19 +495,6 @@ fn disabled_error(catalog: &HostToolCatalog, name: &str, reason: &str) -> ToolEr
     ToolError::Failed(format!(
         "工具已禁用：{name}（{reason}）。{suffix}可用 tools_search 搜索允许的工具。"
     ))
-}
-
-fn truncate_output(text: &mut String, max_bytes: usize) {
-    if text.len() <= max_bytes {
-        return;
-    }
-    let keep = max_bytes.saturating_sub(TRUNCATED_MARKER.len());
-    let mut boundary = keep;
-    while boundary > 0 && !text.is_char_boundary(boundary) {
-        boundary -= 1;
-    }
-    text.truncate(boundary);
-    text.push_str(TRUNCATED_MARKER);
 }
 
 fn json_type_matches(expected: &str, value: &Value) -> bool {

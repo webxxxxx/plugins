@@ -380,9 +380,9 @@
     }
 
     #[test]
-    fn preferences_toggle_keeps_suggest_tool_registered() {
+    fn preferences_toggle_removes_and_restores_suggest_tool() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let (base_url, requests) = start_text_model_capture(1);
+        let (base_url, requests) = start_text_model_capture(2);
         let config = Config {
             base_url,
             model: "mock-model".to_string(),
@@ -404,8 +404,20 @@
         wait_idle(&mut plugin);
         let request = requests.recv().expect("model request");
         assert!(
+            !request.contains("suggest_next_steps"),
+            "关闭建议胶囊后不应再向模型提供工具：{request}"
+        );
+        call_json(
+            &mut plugin,
+            "preferences_set",
+            &json!({"suggestionsEnabled": true}),
+        );
+        call_json(&mut plugin, "chat", &json!({"prompt": "再次测试"}));
+        wait_idle(&mut plugin);
+        let request = requests.recv().expect("second model request");
+        assert!(
             request.contains("suggest_next_steps"),
-            "关闭建议胶囊不应移除工具：{request}"
+            "重新开启建议胶囊后应恢复工具：{request}"
         );
     }
 
@@ -2987,11 +2999,11 @@
         std::thread::sleep(std::time::Duration::from_millis(50));
         let state = call_json(&mut plugin, "state", &json!({}));
         assert_eq!(state["context_window"], 128_000);
-        assert_eq!(state["compaction_threshold"], 56_000);
+        assert_eq!(state["compaction_threshold"], 98_667);
         assert!(state["context_tokens"].as_u64().expect("context tokens") > 0);
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["context_window"], 128_000);
-        assert_eq!(status["compaction_threshold"], 56_000);
+        assert_eq!(status["compaction_threshold"], 98_667);
         assert_eq!(status["context_tokens"], state["context_tokens"]);
         assert_eq!(state["compactions"][0]["content"], "SUMMARY_CONTENT");
         assert_eq!(
@@ -3011,7 +3023,10 @@
         assert_eq!(state["context_savings"]["events"], 2);
         assert_eq!(state["context_savings"]["saved_tokens"], 1_000);
         assert_eq!(state["context_savings"]["saved_chars"], 24_000);
-        assert_eq!(status["context_policy"]["compaction_threshold"], 56_000);
+        assert_eq!(
+            status["context_policy"]["compaction_threshold"],
+            98_667
+        );
         let pending = state["pending_approvals"].as_array().expect("pending");
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0]["tool_call_id"], "pending-call");

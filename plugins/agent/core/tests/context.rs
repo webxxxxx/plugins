@@ -2,7 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, ContextPolicy,
-    Core, CoreConfig, CoreError, FinishReason, GrepTool, JobManager, JsonlSessionStore, Message,
+    Core, CoreConfig, CoreError, FinishReason, GrepTool, ImageInput, JobManager,
+    JsonlSessionStore, Message,
     ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, ReadFileTool, Redactor, Role,
     SessionAccess, SessionOptions, SessionRecord, SessionStore, Tool, ToolCall, ToolContext,
     ToolError, ToolOutput, ToolSpec, Usage,
@@ -91,11 +92,12 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
         requests: Arc::new(Mutex::new(Vec::new())),
         summary_text: "SUMMARY_OF_OLD".to_string(),
         reply_text: "assistant-reply".to_string(),
-        normal_usage: Usage::new(2, 3),
+        normal_usage: Usage::new(0, 3),
         summary_usage: Usage::new(10, 5),
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0);
     let core = Core::new(
@@ -126,10 +128,10 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
             usage,
             session_usage,
         } if turn_id.get() == 1
-            && *usage == Usage::new(2, 3)
-            && *session_usage == Usage::new(2, 3)
+            && *usage == Usage::new(0, 3)
+            && *session_usage == Usage::new(0, 3)
     )));
-    assert_eq!(session.usage(), Usage::new(2, 3));
+    assert_eq!(session.usage(), Usage::new(0, 3));
 
     let second_events: Vec<AgentEvent> = session
         .run("u2")
@@ -167,10 +169,10 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
             usage,
             session_usage,
         } if turn_id.get() == 2
-            && *usage == Usage::new(12, 8)
-            && *session_usage == Usage::new(14, 11)
+            && *usage == Usage::new(10, 8)
+            && *session_usage == Usage::new(10, 11)
     )));
-    assert_eq!(session.usage(), Usage::new(14, 11));
+    assert_eq!(session.usage(), Usage::new(10, 11));
 
     {
         let requests = provider.requests.lock().expect("requests lock");
@@ -241,7 +243,7 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
         .collect();
     assert_eq!(
         usage_records,
-        vec![Usage::new(2, 3), Usage::new(10, 5), Usage::new(2, 3)]
+        vec![Usage::new(0, 3), Usage::new(10, 5), Usage::new(0, 3)]
     );
     session.close();
 
@@ -263,7 +265,7 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
         .resume_session(session_id)
         .await
         .expect("resume session");
-    assert_eq!(resumed.usage(), Usage::new(14, 11));
+    assert_eq!(resumed.usage(), Usage::new(10, 11));
     let run = resumed.run("u3").await.expect("third turn");
     assert_eq!(run.turn_id().get(), 3);
     let third_events: Vec<AgentEvent> = run.collect().await;
@@ -275,9 +277,9 @@ async fn compaction_summarizes_old_messages_and_resume_rebuilds_context() {
             session_usage,
         } if turn_id.get() == 3
             && *usage == Usage::new(1, 2)
-            && *session_usage == Usage::new(15, 13)
+            && *session_usage == Usage::new(11, 13)
     )));
-    assert_eq!(resumed.usage(), Usage::new(15, 13));
+    assert_eq!(resumed.usage(), Usage::new(11, 13));
     {
         let requests = resume_provider.requests.lock().expect("requests lock");
         assert_eq!(requests.len(), 1);
@@ -314,11 +316,12 @@ async fn summary_request_is_prefix_of_last_routed_request_like_dsh() {
         requests: Arc::new(Mutex::new(Vec::new())),
         summary_text: "PREFIX_SUMMARY".to_string(),
         reply_text: "assistant-reply".to_string(),
-        normal_usage: Usage::new(2, 3),
+        normal_usage: Usage::new(0, 3),
         summary_usage: Usage::new(10, 5),
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(2)
         .with_keep_recent_tokens(0);
     let core = Core::new(
@@ -378,13 +381,15 @@ async fn compaction_honors_keep_recent_token_budget() {
         requests: Arc::new(Mutex::new(Vec::new())),
         summary_text: "SUMMARY_TOKEN".to_string(),
         reply_text: "assistant-reply".to_string(),
-        normal_usage: Usage::new(1, 1),
+        normal_usage: Usage::new(0, 1),
         summary_usage: Usage::new(1, 1),
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(0)
-        .with_keep_recent_tokens(20);
+        .with_keep_recent_tokens(20)
+        .with_min_reclaim_tokens(0);
     let core = Core::new(
         CoreConfig::new(provider.clone())
             .with_data_dir(temp.path().join("data"))
@@ -429,7 +434,12 @@ async fn compaction_honors_keep_recent_token_budget() {
     assert!(requests[1].messages.iter().any(|message| {
         message.role == Role::User && message.content.starts_with("u1 ")
     }));
-    assert_eq!(requests[2].messages.len(), 8);
+    assert_eq!(
+        requests[2].messages.len(),
+        8,
+        "compacted request: {:#?}",
+        requests[2].messages
+    );
     assert!(requests[2].messages[0]
         .content
         .starts_with("[会话笔记]"));
@@ -514,7 +524,7 @@ impl ModelProvider for ToolThenSummaryProvider {
                 },
             ])));
         }
-        let usage = Usage::new(2, 2);
+        let usage = Usage::new(0, 2);
         if normal_index == 0 {
             return Ok(Box::pin(stream::iter(vec![
                 ModelEvent::Started,
@@ -548,6 +558,7 @@ async fn compaction_does_not_orphan_tool_results() {
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(20)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -615,6 +626,7 @@ fn context_policy_exposes_configuration() {
     let policy = ContextPolicy::new(1_000)
         .with_context_window(2_000)
         .with_compaction_threshold(1_500)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(3)
         .with_keep_recent_tokens(400)
         .with_keep_user_message_tokens(300)
@@ -668,6 +680,7 @@ fn context_policy_exposes_configuration() {
     assert_eq!(tuned.headroom_tokens, 64_000);
     let explicit = ContextPolicy::new(128_000)
         .with_compaction_threshold(1_000)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_tokens(500)
         .with_min_reclaim_tokens(25)
         .with_headroom_tokens(64_000);
@@ -700,7 +713,7 @@ impl ModelProvider for RetrySummaryProvider {
                 ("VALID_RETRY_SUMMARY".to_string(), Usage::new(2, 1))
             }
         } else {
-            ("assistant-reply".to_string(), Usage::new(1, 1))
+            ("assistant-reply".to_string(), Usage::new(0, 1))
         };
         let message = Message::assistant(text.clone());
         Ok(Box::pin(stream::iter(vec![
@@ -726,6 +739,7 @@ async fn compaction_retries_summary_with_tool_call_markup() {
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0);
     let core = Core::new(CoreConfig::new(provider.clone()).with_context_policy(policy));
@@ -762,7 +776,7 @@ async fn compaction_retries_summary_with_tool_call_markup() {
 
 
 #[tokio::test]
-async fn context_usage_uses_provider_anchor_when_not_lower_than_estimate() {
+async fn context_usage_uses_provider_anchor_when_usage_exceeds_estimate() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -793,12 +807,12 @@ async fn context_usage_uses_provider_anchor_when_not_lower_than_estimate() {
     assert!(usage.tokens >= 50_000, "anchor tokens: {}", usage.tokens);
     assert!(usage.tokens < 51_000, "delta should stay small: {}", usage.tokens);
     assert_eq!(usage.window, 131_072);
-    assert_eq!(usage.compaction_threshold, 57_344);
+    assert_eq!(usage.compaction_threshold, 101_035);
     session.close();
 }
 
 #[tokio::test]
-async fn context_usage_falls_back_to_heuristic_when_provider_usage_is_too_low() {
+async fn context_usage_anchor_corrects_estimate_downward_and_resets() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
@@ -806,7 +820,55 @@ async fn context_usage_falls_back_to_heuristic_when_provider_usage_is_too_low() 
         requests: Arc::new(Mutex::new(Vec::new())),
         summary_text: "SUMMARY".to_string(),
         reply_text: "assistant-reply".to_string(),
-        normal_usage: Usage::new(2, 3),
+        normal_usage: Usage::new(20_000, 3),
+        summary_usage: Usage::new(10, 5),
+    });
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(ContextPolicy::new(131_072)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run("hello")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    let anchored = session.context_usage().await;
+    assert!(
+        anchored.tokens >= 20_000,
+        "anchor tokens: {}",
+        anchored.tokens
+    );
+    assert!(
+        anchored.tokens < 21_000,
+        "delta should stay small: {}",
+        anchored.tokens
+    );
+    session.set_context_policy(ContextPolicy::new(131_072));
+    let reset = session.context_usage().await;
+    assert!(
+        reset.tokens < 20_000,
+        "reset should fall back to heuristic: {}",
+        reset.tokens
+    );
+    session.close();
+}
+
+#[tokio::test]
+async fn context_usage_falls_back_to_heuristic_when_provider_usage_is_zero() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "SUMMARY".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(0, 3),
         summary_usage: Usage::new(10, 5),
     });
     let core = Core::new(
@@ -892,7 +954,7 @@ impl ModelProvider for HugeCompactionProvider {
                 ModelEvent::Done {
                     finish_reason: FinishReason::ToolCalls,
                     message: Message::assistant_tool_calls(calls),
-                    usage: Some(Usage::new(1, 1)),
+                    usage: Some(Usage::new(0, 1)),
                 },
             ])));
         }
@@ -903,7 +965,7 @@ impl ModelProvider for HugeCompactionProvider {
             ModelEvent::Done {
                 finish_reason: FinishReason::Stop,
                 message: Message::assistant(text),
-                usage: Some(Usage::new(1, 1)),
+                usage: Some(Usage::new(0, 1)),
             },
         ])))
     }
@@ -921,6 +983,7 @@ async fn compaction_drops_oversized_retained_tool_outputs_and_bounds_summary_req
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(500)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(8)
         .with_keep_recent_tokens(100)
         .with_spill_policy(0, 0, 0);
@@ -1065,6 +1128,7 @@ async fn pressure_prunes_oversized_tool_results_without_summary_and_resume_reapp
     });
     let policy = ContextPolicy::new(20_000)
         .with_compaction_threshold(15_000)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_tokens(8_000)
         .with_spill_policy(0, 0, 0);
     let core = Core::new(
@@ -1255,6 +1319,7 @@ async fn context_overflow_prunes_compacts_and_retries_once() {
     });
     let policy = ContextPolicy::new(1_000_000)
         .with_compaction_threshold(750_000)
+        .with_profitable_compaction_guard(false)
         .with_spill_policy(0, 0, 0);
     let core = Core::new(
         CoreConfig::new(provider)
@@ -1353,6 +1418,7 @@ async fn compaction_uses_anchored_context_pressure() {
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(49_000)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -1453,6 +1519,7 @@ async fn pressure_prunes_newest_tool_results_first_to_preserve_cache_prefix() {
     });
     let policy = ContextPolicy::new(400_000)
         .with_compaction_threshold(150_000)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
@@ -1776,6 +1843,7 @@ async fn cache_aware_min_reclaim_skips_summary_that_cannot_pay_for_cache_rebuild
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(5_000);
@@ -1820,11 +1888,12 @@ async fn summary_template_contains_fixed_sections_and_reuses_hot_prefix() {
         requests: Arc::new(Mutex::new(Vec::new())),
         summary_text: "STRUCTURED_SUMMARY".to_string(),
         reply_text: "assistant-reply".to_string(),
-        normal_usage: Usage::new(2, 3),
+        normal_usage: Usage::new(0, 3),
         summary_usage: Usage::new(10, 5),
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -1922,11 +1991,12 @@ async fn summary_request_falls_back_to_bounded_when_exact_prefix_exceeds_safe_li
         requests: Arc::new(Mutex::new(Vec::new())),
         summary_text: "FALLBACK_SUMMARY".to_string(),
         reply_text: "assistant-reply".to_string(),
-        normal_usage: Usage::new(2, 3),
+        normal_usage: Usage::new(0, 3),
         summary_usage: Usage::new(10, 5),
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -2009,6 +2079,7 @@ async fn summary_request_reuses_previous_summary_and_active_state_as_exact_prefi
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -2125,7 +2196,7 @@ impl ModelProvider for OverflowSummaryProvider {
             ModelEvent::Done {
                 finish_reason: FinishReason::Stop,
                 message: Message::assistant(text),
-                usage: Some(Usage::new(1, 1)),
+                usage: Some(Usage::new(0, 1)),
             },
         ])))
     }
@@ -2145,6 +2216,7 @@ async fn summary_request_overflow_shrinks_budget_and_retries() {
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -2288,7 +2360,7 @@ impl ModelProvider for ShrinkRetryProvider {
             ModelEvent::Done {
                 finish_reason: FinishReason::Stop,
                 message: Message::assistant(text),
-                usage: Some(Usage::new(1, 1)),
+                usage: Some(Usage::new(0, 1)),
             },
         ])))
     }
@@ -2308,6 +2380,7 @@ async fn summary_non_overflow_failure_also_shrinks_input_budget() {
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -2390,6 +2463,7 @@ async fn summary_shrink_validation_retries_with_shorter_instruction() {
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
@@ -2528,6 +2602,7 @@ async fn active_state_reinjects_paths_skills_notes_and_survives_resume() {
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(200)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
@@ -2705,11 +2780,12 @@ async fn active_state_lists_running_background_jobs() {
         requests: Arc::new(Mutex::new(Vec::new())),
         summary_text: "JOB_SUMMARY".to_string(),
         reply_text: "assistant-reply".to_string(),
-        normal_usage: Usage::new(1, 1),
+        normal_usage: Usage::new(0, 1),
         summary_usage: Usage::new(1, 1),
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -2906,7 +2982,7 @@ impl ModelProvider for BadSummaryProvider {
             ModelEvent::Done {
                 finish_reason: FinishReason::Stop,
                 message: Message::assistant(text),
-                usage: Some(Usage::new(1, 1)),
+                usage: Some(Usage::new(0, 1)),
             },
         ])))
     }
@@ -2926,6 +3002,7 @@ async fn summary_retries_exhausted_degrade_to_deterministic_summary() {
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
@@ -2992,6 +3069,7 @@ async fn overflow_recovery_reports_error_when_fallback_cannot_shrink() {
     let provider_requests = Arc::clone(&provider.requests);
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(1_000)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
@@ -3090,6 +3168,7 @@ async fn disabled_spill_still_redacts_tool_results_in_live_context() {
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(100_000)
+        .with_profitable_compaction_guard(false)
         .with_context_toggles(false, true, true);
     let core = Core::new(
         CoreConfig::new(provider)
@@ -3334,6 +3413,7 @@ async fn error_output_uses_higher_spill_threshold_and_preserves_error_context_wh
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(100_000)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -3378,6 +3458,7 @@ async fn error_output_uses_higher_spill_threshold_and_preserves_error_context_wh
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
@@ -3432,6 +3513,7 @@ async fn never_worse_gate_skips_unbeneficial_prune() {
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
@@ -3532,6 +3614,7 @@ async fn spill_preview_is_structured_and_respects_never_worse_gate() {
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(100_000)
+        .with_profitable_compaction_guard(false)
         .with_spill_policy(100, 50, 20);
     let core = Core::new(
         CoreConfig::new(provider)
@@ -3579,6 +3662,7 @@ async fn persisted_tool_error_metadata_raises_prune_threshold_without_keywords()
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
@@ -3649,6 +3733,7 @@ async fn run_dedupe_case(
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(100_000)
+        .with_profitable_compaction_guard(false)
         .with_dedupe_ttl_secs(ttl_secs);
     let core = Core::new(
         CoreConfig::new(provider)
@@ -3807,6 +3892,7 @@ async fn rollback_switches_require_spill_for_prune_and_stay_independent() {
         });
         let policy = ContextPolicy::new(100_000)
             .with_compaction_threshold(50)
+            .with_profitable_compaction_guard(false)
             .with_keep_recent_messages(1)
             .with_keep_recent_tokens(0)
             .with_min_reclaim_tokens(0)
@@ -3906,6 +3992,7 @@ async fn context_compaction_disabled_blocks_manual_compact_and_overflow_recovery
     });
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(1_000)
+        .with_profitable_compaction_guard(false)
         .with_min_reclaim_tokens(0)
         .with_context_toggles(false, false, false);
     let core = Core::new(
@@ -3977,6 +4064,7 @@ async fn compaction_archive_footer_keeps_prompt_cache_prefix_and_records_message
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -4226,11 +4314,12 @@ async fn compaction_archive_write_failure_records_gap_and_still_compacts() {
         requests: Arc::new(Mutex::new(Vec::new())),
         summary_text: "FAILED_ARCHIVE_SUMMARY".to_string(),
         reply_text: "assistant-reply".to_string(),
-        normal_usage: Usage::new(2, 3),
+        normal_usage: Usage::new(0, 3),
         summary_usage: Usage::new(10, 5),
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -4329,6 +4418,7 @@ async fn archive_failure_preserves_old_index_and_gap_survives_next_compaction() 
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -4502,6 +4592,7 @@ async fn clear_starts_new_archive_generation() {
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -4626,11 +4717,12 @@ async fn compaction_archive_splits_oversized_batch_below_grep_limit() {
         requests: Arc::new(Mutex::new(Vec::new())),
         summary_text: "LARGE_ARCHIVE_SUMMARY".to_string(),
         reply_text: "assistant-reply".to_string(),
-        normal_usage: Usage::new(2, 3),
+        normal_usage: Usage::new(0, 3),
         summary_usage: Usage::new(10, 5),
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -4741,6 +4833,7 @@ async fn compaction_prune_does_not_touch_cached_old_tool_result_for_summary_pref
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(100_000)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
@@ -4807,6 +4900,7 @@ async fn restore_missing_archive_index_reports_gap_without_dead_link() {
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -4911,6 +5005,7 @@ async fn recovery_archive_toggle_off_writes_no_archive_or_footer() {
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
@@ -4985,6 +5080,7 @@ async fn clear_context_drops_retained_user_messages_and_recovery_footer() {
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0);
@@ -5412,6 +5508,7 @@ async fn compaction_archive_keeps_spill_visible_text_without_copying_full_output
     });
     let policy = ContextPolicy::new(100_000)
         .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)
@@ -5456,6 +5553,301 @@ async fn compaction_archive_keeps_spill_visible_text_without_copying_full_output
     assert!(
         !archive.contains("row-1500-"),
         "归档只应包含预览，不应包含 spill 中部全文"
+    );
+    session.close();
+}
+
+struct ToolReferenceProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+}
+
+#[async_trait]
+impl ModelProvider for ToolReferenceProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests.lock().expect("requests lock").push(request);
+        let mut message = Message::assistant("done");
+        message.tool_references = vec!["deferred_tool".to_string()];
+        Ok(Box::pin(stream::iter(vec![
+            ModelEvent::Started,
+            ModelEvent::Done {
+                finish_reason: FinishReason::Stop,
+                message,
+                usage: Some(Usage::new(0, 1)),
+            },
+        ])))
+    }
+}
+
+struct DeferredTool;
+
+#[async_trait]
+impl Tool for DeferredTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "deferred_tool",
+            "deferred tool description ".repeat(200),
+            json!({"type": "object", "properties": {}}),
+        )
+    }
+
+    async fn execute(
+        &self,
+        _context: &ToolContext,
+        _arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::success("ok"))
+    }
+}
+
+#[tokio::test]
+async fn clear_context_drops_tool_references_and_applies_output_limit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(ToolReferenceProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+    });
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(&data_dir)
+            .with_deferred_host_tools(vec![Arc::new(DeferredTool)]),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    session.set_native_deferred_tools(true);
+    session.set_max_output_tokens(Some(2_048));
+    let _: Vec<AgentEvent> = session
+        .run("hello")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    {
+        let requests = provider.requests.lock().expect("requests lock");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].options.max_output_tokens, Some(2_048));
+    }
+    let with_reference = session.context_usage().await.tokens;
+    session.clear_context().await.expect("clear");
+    let cleared = session.context_usage().await.tokens;
+    assert!(
+        cleared + 1_000 < with_reference,
+        "清零后不应再计入已加载延迟工具：{with_reference} -> {cleared}"
+    );
+    session.close();
+
+    let resumed_core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_deferred_host_tools(vec![Arc::new(DeferredTool)]),
+    );
+    let resumed = resumed_core
+        .resume_session(session_id)
+        .await
+        .expect("resume session");
+    resumed.set_native_deferred_tools(true);
+    let resumed_tokens = resumed.context_usage().await.tokens;
+    assert!(
+        resumed_tokens + 1_000 < with_reference,
+        "恢复会话时只应扫描活动窗口：{with_reference} -> {resumed_tokens}"
+    );
+    resumed.close();
+}
+
+#[tokio::test]
+async fn unprofitable_prefix_pressure_skips_compaction_and_advises_new_session() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "SHOULD_NOT_SUMMARIZE".to_string(),
+        reply_text: "ok".to_string(),
+        normal_usage: Usage::new(0, 1),
+        summary_usage: Usage::new(1, 1),
+    });
+    let policy = ContextPolicy::new(10_000)
+        .with_compaction_threshold(50)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_profitable_compaction_guard(true);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("hello")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let advice = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::ContextMaintenance { kind, detail, .. }
+                if kind == "new_session_advised" =>
+            {
+                Some(detail.clone())
+            }
+            _ => None,
+        })
+        .expect("new session advice");
+    assert!(advice.contains("固定前缀"), "{advice}");
+    assert!(advice.contains("建议新建会话"), "{advice}");
+    assert_eq!(
+        provider.requests.lock().expect("requests lock").len(),
+        1,
+        "不应发起摘要请求"
+    );
+    session.close();
+}
+
+#[tokio::test]
+async fn pressure_compaction_keeps_current_user_image_and_advises_new_session() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "SHOULD_NOT_SUMMARIZE".to_string(),
+        reply_text: "ok".to_string(),
+        normal_usage: Usage::new(0, 1),
+        summary_usage: Usage::new(1, 1),
+    });
+    let policy = ContextPolicy::new(100_000)
+        .with_compaction_threshold(3_000)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(100)
+        .with_min_reclaim_tokens(0)
+        .with_profitable_compaction_guard(true);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run("hello")
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    let events: Vec<AgentEvent> = session
+        .run_with_images(
+            "look",
+            vec![ImageInput::new(
+                "image/png",
+                "data:image/png;base64,AAAA",
+            )],
+        )
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    let advice = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::ContextMaintenance { kind, detail, .. }
+                if kind == "new_session_advised" =>
+            {
+                Some(detail.clone())
+            }
+            _ => None,
+        })
+        .expect("new session advice");
+    assert!(advice.contains("图片"), "{advice}");
+    assert!(advice.contains("建议新建会话"), "{advice}");
+    assert_eq!(
+        provider.requests.lock().expect("requests lock").len(),
+        2,
+        "只应有两轮主请求，不应发起摘要请求"
+    );
+    session.close();
+}
+
+struct AlwaysOverflowProvider {
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+}
+
+#[async_trait]
+impl ModelProvider for AlwaysOverflowProvider {
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError> {
+        self.requests.lock().expect("requests lock").push(request);
+        Err(ModelError::ContextWindowExceeded(
+            "模型上下文超限".to_string(),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn overflow_with_unprofitable_prefix_advises_new_session_without_forced_compaction() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let provider = Arc::new(AlwaysOverflowProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(1_000)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_profitable_compaction_guard(true);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("hello")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Compaction { .. })));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance { kind, .. } if kind == "new_session_advised"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Error {
+            error: CoreError::Model(ModelError::Protocol(message)),
+            ..
+        } if message.contains("固定前缀") && message.contains("新建会话")
+    )));
+    assert_eq!(
+        provider.requests.lock().expect("requests lock").len(),
+        1,
+        "不应发起摘要请求"
     );
     session.close();
 }

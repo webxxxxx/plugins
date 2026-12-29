@@ -28,6 +28,7 @@ mod subagent;
 mod tool;
 mod tool_loading;
 mod tools;
+mod workspace_rules;
 
 pub use approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 pub use cancel::CancelToken;

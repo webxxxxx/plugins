@@ -1,7 +1,7 @@
 //! Agent 界面偏好：存放在插件 data 目录，桌面版与 Web 版共享同一份。
 //!
-//! 通用设置只影响 Agent 页面显示，不参与配置加载或工具注册；例如关闭下一步
-//! 建议胶囊后，`suggest_next_steps` 仍然照常注册给模型。
+//! 通用设置不参与配置加载；`suggestionsEnabled` 控制下一步建议胶囊显示，
+//! 关闭时会从 core 工具注册表移除 `suggest_next_steps`，并重建 core 生效。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -72,6 +72,13 @@ fn preferences_json(preferences: &Preferences) -> Value {
 pub fn get(data_dir: Option<&Path>) -> Result<Value, String> {
     let dir = store_dir(data_dir)?;
     Ok(preferences_json(&load(&dir)?))
+}
+
+/// 建议工具是否启用；偏好文件缺失或损坏时回落默认开启。
+pub(crate) fn suggestions_enabled(data_dir: &Path) -> bool {
+    load(data_dir)
+        .map(|preferences| preferences.suggestions_enabled)
+        .unwrap_or(true)
 }
 
 /// 校验并保存界面偏好；只接受 `suggestionsEnabled`。

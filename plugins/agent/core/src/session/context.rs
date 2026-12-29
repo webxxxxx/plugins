@@ -60,11 +60,26 @@ impl SessionInner {
         );
         let tool_specs = self.available_specs();
         let mut tokens_before = self
-            .anchored_context_tokens(estimate_request_tokens(&before, &tool_specs));
+            .anchored_context_tokens(self.estimate_request_tokens_for(&before, &tool_specs));
         if trigger == CompactionTrigger::Pressure
             && tokens_before < policy.trigger_threshold()
         {
             return ToolLoopControl::Continue;
+        }
+        if let Some(control) = self
+            .check_compaction_guard(
+                turn_id,
+                tx,
+                trigger,
+                policy,
+                &tool_specs,
+                &messages,
+                retained_from,
+                tokens_before,
+            )
+            .await
+        {
+            return control;
         }
         if trigger == CompactionTrigger::Overflow {
             let context_chars: usize = messages
@@ -145,6 +160,7 @@ impl SessionInner {
             retained_user_messages = state.retained_user_messages.clone();
             recovery_archive = state.recovery_archive.clone();
             drop(state);
+            self.reset_request_anchor();
             before = self.context_before_compaction(
                 summary.as_deref(),
                 active_state.as_deref(),
@@ -153,8 +169,8 @@ impl SessionInner {
                 &messages,
                 retained_from,
             );
-            tokens_before =
-                self.anchored_context_tokens(estimate_request_tokens(&before, &tool_specs));
+            tokens_before = self
+                .anchored_context_tokens(self.estimate_request_tokens_for(&before, &tool_specs));
             if trigger == CompactionTrigger::Pressure
                 && tokens_before < policy.trigger_threshold()
             {
@@ -183,6 +199,16 @@ impl SessionInner {
                     .iter()
                     .all(|message| message.role == Role::System))
         {
+            if trigger == CompactionTrigger::Pressure && policy.profitable_compaction_guard {
+                let detail = "上下文已达到压缩阈值，但当前没有可压缩的历史消息；压缩无收益，已跳过并保留现有上下文。建议新建会话继续。";
+                if let Err(error) = self
+                    .advise_new_session(turn_id, tx, detail, tokens_before)
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
+            }
             return ToolLoopControl::Continue;
         }
         if trigger != CompactionTrigger::Overflow
@@ -190,6 +216,19 @@ impl SessionInner {
             && estimate_context_tokens(old_messages) <= policy.min_reclaim_tokens
         {
             // 即使把旧消息全部压成空摘要也达不到最小回收量，直接保留稳定前缀。
+            if trigger == CompactionTrigger::Pressure && policy.profitable_compaction_guard {
+                let detail = format!(
+                    "上下文已达到压缩阈值，但预计摘要回收低于最小收益阈值 {} tokens；压缩会打断提示缓存却收益不足，已跳过。建议新建会话继续。",
+                    policy.min_reclaim_tokens
+                );
+                if let Err(error) = self
+                    .advise_new_session(turn_id, tx, &detail, tokens_before)
+                    .await
+                {
+                    send_store_error(tx, turn_id, error).await;
+                    return ToolLoopControl::Stop;
+                }
+            }
             return ToolLoopControl::Continue;
         }
 
@@ -252,11 +291,25 @@ impl SessionInner {
                             .send(AgentEvent::Error {
                                 turn_id,
                                 error: CoreError::Model(ModelError::Protocol(format!(
-                                    "压缩摘要失败：{reason}"
+                                    "压缩摘要失败：{reason}；请新建会话继续"
                                 ))),
                             })
                             .await;
                         return ToolLoopControl::Stop;
+                    }
+                    if trigger == CompactionTrigger::Pressure
+                        && policy.profitable_compaction_guard
+                    {
+                        let detail = format!(
+                            "上下文压缩未产生足够收益（{reason}），已跳过压缩并保留现有上下文。建议新建会话继续。"
+                        );
+                        if let Err(error) = self
+                            .advise_new_session(turn_id, tx, &detail, tokens_before)
+                            .await
+                        {
+                            send_store_error(tx, turn_id, error).await;
+                            return ToolLoopControl::Stop;
+                        }
                     }
                     return ToolLoopControl::Continue;
                 }
@@ -595,6 +648,13 @@ impl SessionInner {
             state.retained_user_messages = retained_user_messages;
             state.recovery_archive = actual_recovery_archive;
         }
+        self.reset_request_anchor();
+        let active_references = {
+            let history = self.history.lock().await;
+            let start = keep_start.min(history.len());
+            active_tool_references(&filter_suggest_exchanges(&history[start..]))
+        };
+        self.set_loaded_host_tools(&active_references);
         let active_action = MaintenanceAction {
             kind: "active_state_reattached",
             detail: format!("已重挂最近文件/活跃技能/后台任务/会话笔记等活跃状态（{active_state_chars} 字符）"),

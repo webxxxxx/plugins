@@ -13,7 +13,7 @@ use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolPermission, Tool
 use super::file_edit::replace_text;
 use super::path::{resolve_tool_path, resolve_workspace_path, spill_evicted_cache_paths};
 
-const MAX_READ_FILE_BYTES: usize = 128 * 1024;
+const MAX_READ_FILE_BYTES: usize = 32 * 1024;
 const MAX_READ_LINE_CHARS: usize = 4_000;
 const MAX_GREP_MATCHES: usize = 200;
 const MAX_GREP_LINE_CHARS: usize = 300;
@@ -92,7 +92,7 @@ impl Tool for ReadFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "read_file",
-            "读取 UTF-8 文本文件；path 默认为工作区相对路径，full_access 可用绝对路径，技能资源/会话 spill/笔记可用只读根内绝对路径。默认按行读取，支持 offset（起始行，从 1 开始）/limit（行数）；按字节精确读取用 byte_offset（从 0 开始）+byte_limit（单次最多 128KB）。行模式输出含 total_lines/returned_lines/range/has_more/next_offset，字节模式含 total_bytes/byte_offset/returned_bytes/has_more/next_byte_offset。",
+            "读取 UTF-8 文本文件；path 默认为工作区相对路径，full_access 可用绝对路径，技能资源/会话 spill/笔记可用只读根内绝对路径。默认按行读取，支持 offset（起始行，从 1 开始）/limit（行数）；按字节精确读取用 byte_offset（从 0 开始）+byte_limit（单次最多 32KB）。行模式输出含 total_lines/returned_lines/range/has_more/next_offset，字节模式含 total_bytes/byte_offset/returned_bytes/has_more/next_byte_offset。",
             json!({
                 "type": "object",
                 "properties": {
@@ -115,8 +115,8 @@ impl Tool for ReadFileTool {
                     "byte_limit": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 131072,
-                        "description": "可选；按字节读取的最多字节数（单次最多 128KB）"
+                        "maximum": 32768,
+                        "description": "可选；按字节读取的最多字节数（单次最多 32KB）"
                     }
                 },
                 "required": ["path"],

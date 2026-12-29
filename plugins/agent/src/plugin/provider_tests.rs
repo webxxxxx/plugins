@@ -90,6 +90,12 @@ fn provider_catalog_reads_models_from_openai_core_config() {
     assert_eq!(flash["name"], "Flash 配置");
     assert_eq!(flash["context_window"], 1_048_576);
     assert_eq!(flash["max_output_tokens"], 393_216);
+    assert_eq!(
+        plugin
+            .providers
+            .model_max_output_tokens(Some("default"), Some("deepseek-flash")),
+        Some(393_216)
+    );
     assert_eq!(flash["input_modalities"], json!(["text", "image"]));
     assert_eq!(
         flash["api_capabilities"]["anthropic_messages"]["tool_update"],
@@ -112,6 +118,19 @@ fn provider_catalog_reads_models_from_openai_core_config() {
     );
     let text = catalog.to_string();
     assert!(!text.contains("sk-flat") && !text.contains("sk-alt"));
+}
+
+#[test]
+fn model_output_limit_reserves_quarter_window_and_caps_output() {
+    let config = Config::default();
+    let capped = context_policy_for_window(&config, 128_000, Some(393_216));
+    assert_eq!(capped.output_reserve_tokens, 32_000);
+    assert_eq!(capped.compaction_threshold, 74_667);
+    let modest = context_policy_for_window(&config, 128_000, Some(16_000));
+    assert_eq!(modest.output_reserve_tokens, 16_000);
+    assert_eq!(modest.compaction_threshold, 90_667);
+    let default = context_policy_from_config(&config);
+    assert_eq!(default.compaction_threshold, 98_667);
 }
 
 #[test]

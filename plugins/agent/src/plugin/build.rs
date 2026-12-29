@@ -4,10 +4,14 @@ use super::*;
 pub(super) const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
 
 pub(super) fn context_policy_from_config(config: &Config) -> ContextPolicy {
-    context_policy_for_window(config, DEFAULT_CONTEXT_WINDOW)
+    context_policy_for_window(config, DEFAULT_CONTEXT_WINDOW, None)
 }
 
-pub(super) fn context_policy_for_window(config: &Config, context_window: u64) -> ContextPolicy {
+pub(super) fn context_policy_for_window(
+    config: &Config,
+    context_window: u64,
+    max_output_tokens: Option<u64>,
+) -> ContextPolicy {
     let mut context_policy = ContextPolicy::new(context_window)
         .with_overflow_retries(config.overflow_retries)
         .with_skill_limits(config.skill_max_chars, config.skill_reload_budget_chars)
@@ -19,6 +23,10 @@ pub(super) fn context_policy_for_window(config: &Config, context_window: u64) ->
             config.context_prune_enabled,
             config.context_compaction_enabled,
         );
+    if let Some(max_output_tokens) = max_output_tokens {
+        let reserve = max_output_tokens.min(context_window / 4);
+        context_policy = context_policy.with_output_reserve_tokens(reserve);
+    }
     if config.output_reserve_tokens > 0 {
         context_policy = context_policy.with_output_reserve_tokens(config.output_reserve_tokens);
     }
@@ -141,6 +149,7 @@ pub(super) fn build_core(
         .with_approval_handler(bridge as Arc<dyn ApprovalHandler>)
         .with_job_manager(Arc::clone(&jobs))
         .with_tool_wait_ms(config.tool_wait_ms)
+        .with_suggestions_enabled(crate::preferences::suggestions_enabled(data_dir))
         .with_tool_groups(effective_groups.clone());
     if let Some(root) = &skills_root {
         core_config = core_config.with_skill_root(root.clone());

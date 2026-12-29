@@ -65,6 +65,8 @@ pub struct CoreConfig {
     deferred_host_tools: Vec<Arc<dyn Tool>>,
     /// 来源无关的工具目录；会话首轮从中取顶层工具并触发按需预取。
     tool_catalog: Option<Arc<ToolCatalog>>,
+    /// 是否注册 `suggest_next_steps` 工具（界面偏好关闭时真实移除）。
+    suggestions_enabled: bool,
 }
 
 impl CoreConfig {
@@ -97,6 +99,7 @@ impl CoreConfig {
             host_tool_loading: HostToolLoading::default(),
             deferred_host_tools: Vec::new(),
             tool_catalog: None,
+            suggestions_enabled: true,
         }
     }
 
@@ -133,6 +136,12 @@ impl CoreConfig {
     /// 替换整个工具注册表。
     pub fn with_tools(mut self, tools: ToolRegistry) -> Self {
         self.tools = tools;
+        self
+    }
+
+    /// 是否注册 `suggest_next_steps` 工具；关闭后从请求工具列表移除。
+    pub fn with_suggestions_enabled(mut self, enabled: bool) -> Self {
+        self.suggestions_enabled = enabled;
         self
     }
 
@@ -338,6 +347,9 @@ impl Core {
             .skill_source
             .map(|source| Arc::new(SkillCatalogSource::new(source)));
         let mut tools = config.tools;
+        if !config.suggestions_enabled {
+            tools.remove("suggest_next_steps");
+        }
         if let Some(skills) = &skills {
             tools.register(Arc::new(SkillTool::new(
                 Arc::clone(skills),

@@ -258,6 +258,11 @@ impl ToolRegistry {
         self.tools.get(name).cloned()
     }
 
+    /// 按名称移除工具；不存在时返回 `None`。
+    pub fn remove(&mut self, name: &str) -> Option<Arc<dyn Tool>> {
+        self.tools.remove(name)
+    }
+
     /// 返回全部工具定义，按名称排序。
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.tools.values().map(|tool| tool.spec()).collect()

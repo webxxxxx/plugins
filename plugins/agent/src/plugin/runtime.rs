@@ -67,11 +67,19 @@ impl AgentPlugin {
             .providers
             .model_context_window(selection.provider.as_deref(), model.as_deref())
             .unwrap_or(DEFAULT_CONTEXT_WINDOW);
+        let max_output_tokens = self
+            .providers
+            .model_max_output_tokens(selection.provider.as_deref(), model.as_deref())
+            .map(|value| value.min(context_window / 4).min(u32::MAX as u64) as u32);
         let native_deferred = !matches!(self.config.host_tool_loading, HostToolLoading::Upfront)
             && self
                 .providers
                 .supports_native_deferred(selection.provider.as_deref(), model.as_deref());
-        let policy = context_policy_for_window(&self.config, context_window);
+        let policy = context_policy_for_window(
+            &self.config,
+            context_window,
+            max_output_tokens.map(u64::from),
+        );
         // 会话里保存/展示的是推理档位；发给 provider 前按模型配置映射成协议参数值，
         // 并把模型/档位配置的额外请求参数合并进 extra（会话级 extra 覆盖配置默认）。
         let mut request_selection = selection;
@@ -84,6 +92,7 @@ impl AgentPlugin {
         let user_extra = std::mem::take(&mut request_selection.extra);
         extra.extend(user_extra);
         request_selection.extra = extra;
+        session.set_max_output_tokens(max_output_tokens);
         session.set_model_selection(request_selection);
         session.set_context_policy(policy);
         session.set_native_deferred_tools(native_deferred);

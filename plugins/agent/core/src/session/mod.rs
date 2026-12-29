@@ -16,7 +16,7 @@ use tokio::task::JoinSet;
 use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
 use crate::cancel::CancelToken;
 use crate::context::{
-    assemble_context, estimate_context_tokens, estimate_request_tokens, estimate_tool_specs_tokens,
+    assemble_context, estimate_context_tokens,
     ContextPolicy, ContextState, ContextUsage, RecoveryArchiveState, RestoredContext,
     summary_contains_tool_markup, ACTIVE_STATE_PREFIX, NATIVE_DEFERRED_TOOLS_NOTICE,
     SUMMARY_INSTRUCTION, SUMMARY_RETRY_NOTE, SUMMARY_SHRINK_RETRY_NOTE,
@@ -52,9 +52,11 @@ const TOOL_RESULT_PRUNE_MARKER: &str = "\n\n[... tool result middle pruned ...]\
 mod archive;
 mod batch;
 mod background;
+mod compaction_guard;
 mod context;
 mod handle;
 mod maintenance;
+mod model_history;
 mod persist;
 mod recovery;
 mod retained;
@@ -64,6 +66,7 @@ mod tools;
 use archive::*;
 use background::*;
 use maintenance::planned_keep_count;
+use model_history::*;
 use retained::*;
 use summary::*;
 
@@ -125,6 +128,8 @@ pub(crate) struct SessionInner {
     model_selection: StdMutex<ModelSelection>,
     /// 本会话生效的上下文策略；切换模型时按模型窗口更新。
     context_policy: StdMutex<ContextPolicy>,
+    /// 本会话实际发送的输出 token 上限；来自模型配置，由插件按模型同步。
+    max_output_tokens: StdMutex<Option<u32>>,
     session_usage: StdMutex<Usage>,
     request_anchor: StdMutex<Option<RequestAnchor>>,
     steering_queue: StdMutex<Vec<Message>>,
@@ -137,6 +142,8 @@ pub(crate) struct SessionInner {
     native_deferred_tools: StdMutex<bool>,
     /// 已通过 tool_reference 加载（或搜索结果引用）的宿主工具名；原生模式下仅这些可直接调用。
     loaded_host_tools: StdMutex<Vec<String>>,
+    /// 已向用户发出“建议新建会话”提示的回合；避免同一回合内重复提示。
+    new_session_advised_turn: StdMutex<Option<TurnId>>,
     /// 当前会话上下文存储目录（spill/笔记），供只读工具访问。
     context_dir: Option<PathBuf>,
     /// 当前会话 spill 存储；未配置上下文存储时为 None。
@@ -339,6 +346,13 @@ impl SessionInner {
             request.model = Some(model);
         }
         request.options = selection.generation_options();
+        if let Some(limit) = *self
+            .max_output_tokens
+            .lock()
+            .expect("max output tokens lock poisoned")
+        {
+            request.options.max_output_tokens = Some(limit);
+        }
         request
     }
 

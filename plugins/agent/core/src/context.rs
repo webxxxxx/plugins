@@ -5,7 +5,9 @@ use crate::tool::ToolSpec;
 const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
 const DEFAULT_KEEP_RECENT_MESSAGES: usize = 8;
 const DEFAULT_OUTPUT_RESERVE_TOKENS: u64 = 8_192;
-const DEFAULT_HEADROOM_TOKENS: u64 = 65_536;
+const DEFAULT_HEADROOM_TOKENS: u64 = 32_768;
+/// 图片的固定视觉 token 预算（不再按 base64 data URL 文本估算）。
+const DEFAULT_IMAGE_TOKENS: u64 = 2_048;
 const DEFAULT_RETAIN_RATIO_PERCENT: u64 = 16;
 const DEFAULT_OVERFLOW_RETRIES: usize = 1;
 const DEFAULT_TOOL_RESULT_PRUNE_THRESHOLD_CHARS: usize = 8_192;
@@ -107,6 +109,9 @@ pub struct ContextPolicy {
     pub prune_enabled: bool,
     /// 回滚开关：是否启用摘要压缩（压力自动压缩、溢出恢复压缩与手动 /compact）。
     pub compaction_enabled: bool,
+    /// 无收益压缩保护：固定前缀已超阈值、压缩回收不足或会丢失当前用户图片时
+    /// 跳过强制压缩并提示新建会话；关闭后保持旧的强制压缩行为。
+    pub profitable_compaction_guard: bool,
     /// 跨轮重复工具结果去重窗口（秒）；0 表示关闭。
     pub dedupe_ttl_secs: u64,
 }
@@ -125,7 +130,7 @@ impl ContextPolicy {
     /// 近期保留预算默认取 `(W - output_reserve)` 的 16%。
     pub fn new(context_window: u64) -> Self {
         let output_reserve_tokens = DEFAULT_OUTPUT_RESERVE_TOKENS.min(context_window / 16);
-        let headroom_tokens = DEFAULT_HEADROOM_TOKENS.min(context_window / 2);
+        let headroom_tokens = DEFAULT_HEADROOM_TOKENS.min(context_window / 6);
         let (compaction_threshold, keep_recent_tokens, min_reclaim_tokens) =
             Self::derived_defaults(context_window, output_reserve_tokens, headroom_tokens);
         Self {
@@ -153,6 +158,7 @@ impl ContextPolicy {
             spill_enabled: true,
             prune_enabled: true,
             compaction_enabled: true,
+            profitable_compaction_guard: true,
             dedupe_ttl_secs: 600,
         }
     }
@@ -359,6 +365,12 @@ impl ContextPolicy {
         self
     }
 
+    /// 设置是否启用无收益压缩保护（固定前缀超阈值、回收不足、当前图片会被丢弃时跳过压缩并提示新建会话）。
+    pub fn with_profitable_compaction_guard(mut self, enabled: bool) -> Self {
+        self.profitable_compaction_guard = enabled;
+        self
+    }
+
     pub(crate) fn trigger_threshold(&self) -> u64 {
         if self.context_window == 0 {
             self.compaction_threshold
@@ -537,7 +549,7 @@ pub(crate) fn estimate_request_tokens(messages: &[Message], tools: &[ToolSpec]) 
     estimate_context_tokens(messages).saturating_add(estimate_tool_specs_tokens(tools))
 }
 
-fn estimate_message_tokens(message: &Message) -> u64 {
+pub(crate) fn estimate_message_tokens(message: &Message) -> u64 {
     let mut tokens = 4_u64;
     tokens = tokens.saturating_add(estimate_text_tokens(&message.content));
     if let Some(reasoning) = &message.reasoning {
@@ -551,11 +563,9 @@ fn estimate_message_tokens(message: &Message) -> u64 {
     if let Some(tool_call_id) = &message.tool_call_id {
         tokens = tokens.saturating_add(estimate_text_tokens(tool_call_id));
     }
-    for image in &message.images {
-        // 图片按 data URL 文本规模保守计入，避免多模态消息在压缩触发前静默超窗。
-        tokens = tokens.saturating_add(4);
-        tokens = tokens.saturating_add(estimate_text_tokens(&image.mime));
-        tokens = tokens.saturating_add(estimate_text_tokens(&image.data_url));
+    for _ in &message.images {
+        // 图片按固定视觉预算计入，不把 base64 data URL 当作文本 token。
+        tokens = tokens.saturating_add(DEFAULT_IMAGE_TOKENS);
     }
     if message.role == Role::System {
         tokens = tokens.saturating_add(2);
@@ -585,9 +595,6 @@ pub(crate) fn estimate_text_tokens(text: &str) -> u64 {
     tokens
 }
 
-
-const WORKSPACE_RULE_FILES: [&str; 2] = ["AGENTS.md", "GLAD.md"];
-const WORKSPACE_RULE_MAX_BYTES: usize = 64 * 1024;
 
 /// 构建当前会话的隐藏系统上下文：静态系统提示、运行时上下文与工作区规则。
 /// 该上下文仅在每次模型请求前附加，不写入会话 JSONL，也不进入用户 transcript。
@@ -636,45 +643,11 @@ pub(crate) fn build_system_messages(
     }
     messages.push(Message::system(runtime));
     if deps.workspace_instructions {
-        if let Some(rules) = load_workspace_instructions(workspace) {
+        if let Some(rules) = crate::workspace_rules::load_workspace_instructions(workspace) {
             messages.push(Message::system(rules));
         }
     }
     messages
-}
-
-fn load_workspace_instructions(workspace: &std::path::Path) -> Option<String> {
-    let root = std::fs::canonicalize(workspace).ok()?;
-    let mut sections = Vec::new();
-    for name in WORKSPACE_RULE_FILES {
-        let path = root.join(name);
-        let Ok(canonical) = std::fs::canonicalize(&path) else {
-            continue;
-        };
-        if !canonical.starts_with(&root) || !canonical.is_file() {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(&canonical) else {
-            continue;
-        };
-        if bytes.is_empty() || bytes.len() > WORKSPACE_RULE_MAX_BYTES {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        sections.push(format!("### {name}\n{trimmed}"));
-    }
-    if sections.is_empty() {
-        None
-    } else {
-        Some(format!(
-            "[工作区规则]\n以下规则来自当前项目工作区，需与系统指令一起遵守：\n{}",
-            sections.join("\n\n")
-        ))
-    }
 }
 
 #[cfg(test)]
@@ -748,5 +721,21 @@ mod tests {
             }
             _ => panic!("expected summary record"),
         }
+    }
+
+    #[test]
+    fn image_tokens_use_fixed_visual_budget_not_base64_length() {
+        let mut message = Message::user("看图");
+        let without_image = estimate_message_tokens(&message);
+        message.images.push(crate::message::ImageInput::new(
+            "image/png",
+            format!("data:image/png;base64,{}", "A".repeat(100_000)),
+        ));
+        assert_eq!(estimate_message_tokens(&message) - without_image, 2_048);
+        message.images.push(crate::message::ImageInput::new(
+            "image/png",
+            "data:image/png;base64,AAAA",
+        ));
+        assert_eq!(estimate_message_tokens(&message) - without_image, 4_096);
     }
 }

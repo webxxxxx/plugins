@@ -90,7 +90,7 @@ impl ModelProvider for EvalProvider {
                 ModelEvent::Done {
                     finish_reason: FinishReason::ToolCalls,
                     message: Message::assistant_tool_calls(calls),
-                    usage: Some(Usage::new(1, 1)),
+                    usage: Some(Usage::new(0, 1)),
                 },
             ],
             Step::Text(text) => vec![
@@ -98,7 +98,7 @@ impl ModelProvider for EvalProvider {
                 ModelEvent::Done {
                     finish_reason: FinishReason::Stop,
                     message: Message::assistant(text),
-                    usage: Some(Usage::new(1, 1)),
+                    usage: Some(Usage::new(0, 1)),
                 },
             ],
         };
@@ -169,6 +169,7 @@ impl EvalMode {
     fn policy(self) -> ContextPolicy {
         let base = ContextPolicy::new(10_000)
             .with_compaction_threshold(2_000)
+            .with_profitable_compaction_guard(false)
             .with_keep_recent_messages(1)
             .with_keep_recent_tokens(0)
             .with_min_reclaim_tokens(0)

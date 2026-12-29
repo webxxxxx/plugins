@@ -84,14 +84,9 @@ impl Session {
             0
         };
         let loaded_skills = collect_loaded_skills(&history[skill_scan_start..]);
-        let mut loaded_host_tools = Vec::new();
-        for message in &history {
-            for reference in &message.tool_references {
-                if !loaded_host_tools.contains(reference) {
-                    loaded_host_tools.push(reference.clone());
-                }
-            }
-        }
+        let active_start = restored.context.retained_from.min(history.len());
+        let loaded_host_tools =
+            active_tool_references(&filter_suggest_exchanges(&history[active_start..]));
         let initial_request_history_len = history.len();
         let inner = Arc::new(SessionInner {
             id,
@@ -112,6 +107,7 @@ impl Session {
             context: StdMutex::new(restored.context),
             model_selection: StdMutex::new(ModelSelection::default()),
             context_policy: StdMutex::new(deps.context_policy),
+            max_output_tokens: StdMutex::new(None),
             session_usage: StdMutex::new(restored.session_usage),
             request_anchor: StdMutex::new(None),
             steering_queue: StdMutex::new(Vec::new()),
@@ -120,6 +116,7 @@ impl Session {
             top_level_tools: StdMutex::new(None),
             native_deferred_tools: StdMutex::new(false),
             loaded_host_tools: StdMutex::new(loaded_host_tools),
+            new_session_advised_turn: StdMutex::new(None),
             context_dir,
             spill,
             notes_path,
@@ -167,6 +164,7 @@ impl Session {
             .native_deferred_tools
             .lock()
             .expect("native deferred tools lock poisoned") = enabled;
+        self.inner.reset_request_anchor();
     }
 
     /// 更新当前会话的上下文策略（切换模型后按模型窗口刷新）。
@@ -176,6 +174,17 @@ impl Session {
             .context_policy
             .lock()
             .expect("context policy lock poisoned") = policy;
+        self.inner.reset_request_anchor();
+    }
+
+    /// 更新本会话实际发送的输出 token 上限。
+    pub fn set_max_output_tokens(&self, limit: Option<u32>) {
+        *self
+            .inner
+            .max_output_tokens
+            .lock()
+            .expect("max output tokens lock poisoned") = limit;
+        self.inner.reset_request_anchor();
     }
 
     /// 当前会话的模型选择。
@@ -190,6 +199,7 @@ impl Session {
             .model_selection
             .lock()
             .expect("model selection lock poisoned") = selection;
+        self.inner.reset_request_anchor();
     }
 
     /// 当前会话 spill 缓存与持久原文的容量统计（未配置上下文存储时为 `None`）。
@@ -216,6 +226,7 @@ impl Session {
                 state.recovery_archive.clone(),
             )
         };
+        let start = retained_from.min(history.len());
         let mut estimate = estimate_context_tokens(&self.inner.assembled_context(
             summary.as_deref(),
             active_state.as_deref(),
@@ -223,20 +234,13 @@ impl Session {
             &retained_user_messages,
             &[],
         ));
-        let start = retained_from.min(history.len());
-        estimate = estimate.saturating_add(estimate_context_tokens(&history[start..]));
-        let native_deferred = self.inner.native_deferred_tools();
-        if native_deferred
-            && history
-                .iter()
-                .any(|message| !message.tool_references.is_empty())
-        {
-            estimate = estimate.saturating_add(estimate_context_tokens(
-                &[Message::system("")],
-            ));
+        let active = filter_suggest_exchanges(&history[start..]);
+        estimate = estimate.saturating_add(estimate_filtered_context_tokens(&active));
+        if self.inner.native_deferred_tools() && !active_tool_references(&active).is_empty() {
+            estimate = estimate.saturating_add(estimate_context_tokens(&[Message::system("")]));
         }
-        let estimate =
-            estimate.saturating_add(estimate_tool_specs_tokens(&self.inner.available_specs()));
+        let specs = self.inner.available_specs();
+        estimate = estimate.saturating_add(estimate_tool_specs_tokens_for(&active, &specs));
         drop(history);
         let policy = self.inner.context_policy();
         ContextUsage {

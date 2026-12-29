@@ -229,6 +229,20 @@ impl ProviderRegistry {
             .and_then(|model| model.context_window)
     }
 
+    pub(super) fn model_max_output_tokens(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+    ) -> Option<u64> {
+        let profile = self.resolve(provider).ok()?;
+        let model_id = profile.model(model);
+        profile
+            .models
+            .iter()
+            .find(|model| model.id == model_id)
+            .and_then(|model| model.max_output_tokens)
+    }
+
     /// 模型可用的推理档位完全来自 openai 配置；未配置或空数组表示不提供推理等级。
     pub(super) fn model_effort_levels(
         &self,

@@ -115,6 +115,8 @@ impl Session {
             .lock()
             .expect("loaded skills lock poisoned")
             .clear();
+        self.inner.set_loaded_host_tools(&[]);
+        self.inner.reset_request_anchor();
         Ok(())
     }
 

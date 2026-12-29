@@ -14,12 +14,13 @@ impl SessionInner {
         retained_from: usize,
     ) -> Vec<Message> {
         let start = retained_from.min(messages.len());
+        let active = filter_suggest_exchanges(&messages[start..]);
         self.assembled_context(
             summary,
             active_state,
             archive,
             retained_user_messages,
-            &messages[start..],
+            &active,
         )
     }
 
@@ -78,13 +79,14 @@ impl SessionInner {
         tool_specs: &[ToolSpec],
     ) -> u64 {
         let start = keep_start.min(messages.len());
+        let active = filter_suggest_exchanges(&messages[start..]);
         let after = self.assembled_context(
             Some(summary_text),
             Some(active_state),
             archive,
             retained_user_messages,
-            &messages[start..],
+            &active,
         );
-        self.anchored_context_tokens(estimate_request_tokens(&after, tool_specs))
+        self.anchored_context_tokens(self.estimate_request_tokens_for(&after, tool_specs))
     }
 }

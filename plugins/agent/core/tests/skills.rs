@@ -647,7 +647,7 @@ async fn l1_compact_context_compacts_on_demand() {
         requests: Arc::clone(&requests),
         reply_text: "assistant-reply".to_string(),
         summary_text: "MANUAL_SUMMARY".to_string(),
-        normal_usage: Usage::new(2, 3),
+        normal_usage: Usage::new(0, 3),
         summary_usage: Usage::new(10, 5),
     });
     let policy = ContextPolicy::new(100_000)
@@ -671,7 +671,7 @@ async fn l1_compact_context_compacts_on_demand() {
     ] {
         let _: Vec<AgentEvent> = session.run(prompt).await.expect("run").collect().await;
     }
-    assert_eq!(session.usage(), Usage::new(6, 9));
+    assert_eq!(session.usage(), Usage::new(0, 9));
     let outcome = session
         .execute_command("/compact")
         .await
@@ -689,7 +689,7 @@ async fn l1_compact_context_compacts_on_demand() {
             ..
         } if summary == "MANUAL_SUMMARY"
     )));
-    assert_eq!(session.usage(), Usage::new(16, 14));
+    assert_eq!(session.usage(), Usage::new(10, 14));
     let _: Vec<AgentEvent> = session
         .run("turn-4")
         .await

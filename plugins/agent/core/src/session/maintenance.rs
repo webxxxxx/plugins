@@ -344,7 +344,18 @@ pub(super) fn planned_keep_count(policy: ContextPolicy, active: &[Message]) -> u
         && policy.keep_recent_tokens > 0
         && estimate_context_tokens(&active[active.len() - keep_count..]) > policy.keep_recent_tokens
     {
-        keep_count = 0;
+        // 尾部超预算时优先保留最近一条用户消息及其后的工作过程；若该回合本身
+        // 已超出预算（例如超大工具输出），仍压入摘要，避免压缩无法缩小上下文。
+        let last_turn = active
+            .iter()
+            .rposition(|message| message.role == Role::User)
+            .map(|index| active.len() - index);
+        keep_count = last_turn
+            .filter(|count| {
+                estimate_context_tokens(&active[active.len() - count..])
+                    <= policy.keep_recent_tokens
+            })
+            .unwrap_or(0);
     }
     keep_count
 }

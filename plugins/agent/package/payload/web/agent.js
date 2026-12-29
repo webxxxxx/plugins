@@ -2481,6 +2481,7 @@ const CONTEXT_MAINTENANCE_LABELS = {
   summary_degraded: '摘要降级',
   overflow_recovery: '溢出恢复',
   active_state_reattached: '活跃状态已重挂',
+  new_session_advised: '建议新建会话',
 };
 
 function contextMaintenanceLabel(kind) {
@@ -7412,7 +7413,7 @@ function renderGeneralTab(dom) {
   };
   const enabled = preferences.suggestionsEnabled !== false;
   dom.content.append(
-    settingsHeader('通用', '只影响 Agent 界面显示，不会改变模型工具注册。'),
+    settingsHeader('通用', '只影响 Agent 界面显示与下一步建议工具注册。'),
   );
   const list = document.createElement('div');
   list.className = 'agent-settings-list';
@@ -7426,10 +7427,10 @@ function renderGeneralTab(dom) {
   const desc = document.createElement('div');
   desc.className = 'agent-settings-card-desc';
   desc.textContent =
-    '在输入框上方显示 suggest_next_steps 返回的下一步建议；关闭只隐藏界面，工具仍正常注册与调用。';
+    '在输入框上方显示 suggest_next_steps 的下一步建议；关闭后隐藏界面并从模型工具列表移除该工具。';
   const meta = document.createElement('div');
   meta.className = 'agent-settings-card-meta';
-  meta.textContent = '界面显示 · 不影响工具注册';
+  meta.textContent = '界面显示 · 关闭后移除工具';
   info.append(title, desc, meta);
   const actions = document.createElement('div');
   actions.className = 'agent-settings-actions';
@@ -9446,6 +9447,9 @@ function handleAgentEvent(params) {
     case 'context_maintenance': {
       // 与 DSH 一致：维护审计不单独插入聊天流，只更新侧栏最近维护与累计节省。
       view.contextMaintenance = [...(view.contextMaintenance ?? []), event].slice(-50);
+      if (event.kind === 'new_session_advised') {
+        showToast(event.detail || '建议新建会话继续。', 8000, { tone: 'error' });
+      }
       updateSidebarUsage();
       refreshContextUsage();
       break;

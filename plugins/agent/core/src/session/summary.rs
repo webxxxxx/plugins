@@ -75,15 +75,16 @@ impl SessionInner {
         let old_start = retained_from.min(messages.len());
         let keep_start = keep_start.min(messages.len()).max(old_start);
         let old_messages = &messages[old_start..keep_start];
+        let kept = filter_suggest_exchanges(&messages[keep_start..]);
         let base_after = self.assembled_context(
             Some(summary_text),
             Some(active_state),
             planned_recovery_archive,
             &[],
-            &messages[keep_start..],
+            &kept,
         );
         let base_tokens =
-            self.anchored_context_tokens(estimate_request_tokens(&base_after, tool_specs));
+            self.anchored_context_tokens(self.estimate_request_tokens_for(&base_after, tool_specs));
         let retained_budget = retained_budget_limit(tokens_before, base_tokens, policy, trigger);
         let retained_user_messages = select_retained_user_messages(
             previous_retained_user_messages,
@@ -131,6 +132,8 @@ impl SessionInner {
             Some(note) => format!("{SUMMARY_INSTRUCTION}\n\n{note}"),
             None => SUMMARY_INSTRUCTION.to_string(),
         };
+        let cleaned_old = sanitize_summary_messages(old_messages);
+        let old_messages = cleaned_old.as_slice();
         if budget_divisor == 1 && trigger != CompactionTrigger::Overflow {
             let mut exact = self.assembled_context(
                 summary,
@@ -143,7 +146,9 @@ impl SessionInner {
             let safe_limit = policy
                 .context_window
                 .saturating_sub(policy.output_reserve_tokens);
-            if safe_limit > 0 && estimate_request_tokens(&exact, tool_specs) <= safe_limit {
+            if safe_limit > 0
+                && self.estimate_request_tokens_for(&exact, tool_specs) <= safe_limit
+            {
                 return exact;
             }
         }
@@ -166,6 +171,26 @@ pub(super) fn sanitize_summary_text(text: &str) -> String {
         .replace("<tool_call", "[")
         .replace("</tool_call", "]")
         .replace("\"tool_calls\"", "")
+}
+
+/// 摘要请求不重放图片 base64 与界面建议工具调用。
+fn sanitize_summary_messages(messages: &[Message]) -> Vec<Message> {
+    filter_suggest_exchanges(messages)
+        .into_iter()
+        .map(|mut message| {
+            if !message.images.is_empty() {
+                let count = message.images.len();
+                if !message.content.trim().is_empty() {
+                    message.content.push_str("\n\n");
+                }
+                message
+                    .content
+                    .push_str(&format!("[图片 {count} 张未随摘要请求发送]"));
+                message.images.clear();
+            }
+            message
+        })
+        .collect()
 }
 
 
@@ -506,4 +531,3 @@ mod tests {
         );
     }
 }
-

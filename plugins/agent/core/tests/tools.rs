@@ -187,7 +187,7 @@ async fn read_file_supports_offset_limit_and_truncates_large_files() {
         .expect("read large");
     let full_body = full.content.split("\n\n[read_file]").next().expect("body");
     assert!(
-        full_body.len() <= 128 * 1024,
+        full_body.len() <= 32 * 1024,
         "read_file 正文超过上限：{} 字节",
         full_body.len()
     );

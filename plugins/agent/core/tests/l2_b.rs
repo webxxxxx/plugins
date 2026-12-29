@@ -568,6 +568,7 @@ async fn l2_b_workflow_compaction() {
     ]));
     let policy = ContextPolicy::new(1_000)
         .with_compaction_threshold(10)
+        .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
         .with_keep_recent_tokens(0)
         .with_min_reclaim_tokens(0)

@@ -1309,7 +1309,7 @@ async fn session_unknown_and_disabled_tool_calls_return_actionable_errors() {
 }
 
 #[tokio::test]
-async fn call_truncates_large_output_and_respects_workspace_scope() {
+async fn call_returns_large_output_and_respects_workspace_scope() {
     let temp = tempfile::tempdir().expect("tempdir");
     let outside = tempfile::tempdir().expect("outside");
     let client = Arc::new(SvcdPluginClient::new().with_host_caller(|_, _, _| {
@@ -1327,9 +1327,9 @@ async fn call_truncates_large_output_and_respects_workspace_scope() {
             }),
         )
         .await
-        .expect("truncated output");
-    assert!(output.content.ends_with("[输出已截断]"));
-    assert!(output.content.len() <= 64 * 1024);
+        .expect("full output");
+    assert_eq!(output.content.len(), 70 * 1024);
+    assert!(!output.content.contains("[输出已截断]"));
 
     let project = temp.path().join("proj-a");
     std::fs::create_dir_all(&project).expect("project");

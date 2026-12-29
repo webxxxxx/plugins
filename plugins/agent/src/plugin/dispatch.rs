@@ -97,7 +97,11 @@ impl Plugin for AgentPlugin {
                 crate::preferences::get(Some(&self.data_dir)).map(|value| value.to_string())
             }
             "preferences_set" => crate::preferences::set(Some(&self.data_dir), arguments)
-                .map(|value| value.to_string()),
+                .map(|value| value.to_string())
+                .and_then(|text| {
+                    self.rebuild_core_for_new_sessions()?;
+                    Ok(text)
+                }),
             "session_export" => self.session_export(arguments),
             "session_rewind" => self.session_rewind(arguments),
             "file_suggest" => self.file_suggest(arguments),

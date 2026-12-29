@@ -184,7 +184,7 @@
       "min": 0,
       "max": 2000000,
       "default": 0,
-      "description": "从上下文预算中为模型输出预留的 token；0 表示自动（最多 8192 且不超过窗口的 1/16）。"
+      "description": "从上下文预算中为模型输出预留的 token；0 表示自动（模型配置了 max_output_tokens 时取 min(max_output_tokens, 窗口/4)，否则最多 8192 且不超过窗口的 1/16）。"
     },
     {
       "key": "headroom_tokens",
@@ -193,7 +193,7 @@
       "min": 0,
       "max": 2000000,
       "default": 0,
-      "description": "在输出预留之外再扣除的安全余量；0 表示自动（最多 65536 且不超过窗口的 1/2）。"
+      "description": "在输出预留之外再扣除的安全余量；0 表示自动（最多 32768 且不超过窗口的 1/6）。"
     },
     {
       "key": "min_reclaim_tokens",
@@ -379,7 +379,7 @@
       "label": "注入工作区规则",
       "type": "bool",
       "default": true,
-      "description": "启用后读取当前项目工作区根目录的 AGENTS.md / GLAD.md 并作为隐藏上下文注入模型请求。"
+      "description": "启用后读取当前项目工作区根目录的 AGENTS.md / GLAD.md 并作为隐藏上下文注入模型请求；总量超过 4000 token 时截断并附完整文件路径。"
     }
   ]
 }

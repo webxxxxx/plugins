@@ -1,0 +1,63 @@
+# Agent 上下文与编程效率优化（P0）
+
+- **Date:** 2026-12-29
+- **Status:** accepted
+- **Related:** [plugins#187](https://github.com/webxxxxx/plugins/issues/187)
+
+## Context
+
+`plugins/agent` 已有 spill、修剪、摘要压缩、回查归档与子代理瘦身，但按“极致省上下文 + 编程效率”核对源码后，P0 存在以下事实：
+
+- `core/src/context.rs` 默认 `headroom=65536`，128k 窗口（output reserve 8000）触发阈值仅 56000（约 44%）；`server/run.rs` 的 usage 锚点只在 `input_tokens >= request_estimate` 时生效，高估无法被真实 usage 校正。
+- provider 配置解析并暴露 `max_output_tokens`，但 `ModelSelection::generation_options()` 未携带它，`ContextPolicy` 输出预留固定从 8192 推导。
+- `estimate_message_tokens` 把 `image.data_url` 按文本估算（1MB 图片约 44 万 token）；摘要请求与 bounded 路径保留完整 `images`；完整历史消息会进入每轮上下文。
+- `workspace` 规则两个文件各允许 64KB（合计 128KB），无总量预算；`Skill` 工具描述无条件拼入全部可见技能目录。
+- `model_context` 扫描完整 `history` 收集 `tool_references`，用 `Vec::contains` 去重并把所有历史引用追加到请求尾；`/clear`、压缩不会清除。
+- 宿主工具在 `tools/host.rs` 内按 64KB 截断尾部且无回读；后续 core spill 只能保存已截断文本。
+- `suggest_next_steps` 的调用/结果作为普通消息持久化、工具结果回显全部 `items`，且偏好关闭时仍注册（现有测试与文案明确断言该行为，用户已决定改为按偏好真实关闭）。
+- `read_file` 单次最多内联 128KB。
+- `tools/tools/mod.rs` 无条件注册 `suggest_next_steps`；偏好开关在 `preferences.rs` 只存文件。
+
+## Decision
+
+1. **上下文压力估算准确性（P0-1）**
+   - 默认 headroom 改为 `min(32768, context_window / 6)`；128k 默认阈值约 98667（77%）。
+   - 模型 `max_output_tokens` 接入 `GenerationOptions`（请求 `max_tokens`/`max_output_tokens`）并作为输出预留来源；若无显式配置，默认仍取 `min(8192, window/16)`。预留与请求上限统一取 `min(model_max_output, window/4)`，不把超过窗口 1/4 的输出上限当作预留。
+   - usage 锚点接受任意正 `input_tokens`（双向校正），忽略 0；在切换模型、修改策略/原生延迟工具、`/clear`、压缩与修剪后重置。
+   - 估算只计入实际会加载的工具：`defer_loading` 且未在活动消息引用的工具按 0 计算；已加载引用计入。
+2. **图片即时修复（P0-2）**
+   - 图片 token 估算按每张固定视觉预算（2048 token），不再按 data URL 文本长度；摘要 exact/bounded 输入将图片替换为文本占位并清空 `images`。
+   - 压力压缩在 `keep_recent_tokens` 预算内优先保留最近一条用户消息及其后的消息；若该回合尾部本身已超出预算（例如当前回合产生超大工具输出）且当前用户消息不含图片，仍压缩全文，用户文本由 `retained_user_messages` 快照保留，确保溢出恢复能真正缩小上下文。
+   - 当前用户消息包含图片且会被压缩丢弃时，不强制压缩：压力路径跳过并提示建议新建会话；overflow 路径直接以错误提示新建会话，不再为了缩小上下文而让模型丢失原图。
+   - 协议决策：出站仍用 JSON base64 data URL/URL，不做 multipart 二进制流；后续 P1 再改 transcript 引用 + 请求组装按需读附件。
+3. **固定前缀预算与防抖动（P0-3）**
+   - 工作区规则总预算 4000 token，超出截断并附完整文件路径提示；提取到独立模块 `core/src/workspace_rules.rs`。
+   - 启用无收益压缩保护 `profitable_compaction_guard`（默认开启）：Pressure 下固定前缀（系统消息 + 已加载工具定义）已达到压缩阈值、当前没有可压缩旧消息，或预计摘要回收低于 `min_reclaim_tokens` 时，跳过压缩并记录/推送 `ContextMaintenance(kind=new_session_advised)`，前端弹出提示并在上下文维护中标记“建议新建会话”；同一回合只提示一次。这样不会为了无法降低到阈值以下、且会打断提示缓存的压缩反复重写历史。
+   - Overflow 下固定前缀已超过可用窗口（`context_window - output_reserve_tokens`）时，压缩无法恢复请求；不执行强制压缩，返回带“请新建会话”的错误。
+   - `profitable_compaction_guard=false` 仅保留给需要验证旧强制压缩行为的合成测试；生产插件始终使用默认开启。
+4. **`tool_references` 泄漏（P0-4）**
+   - 仅从当前活动窗口（`retained_from` 之后）收集引用，增量去重并上限 64；`/clear`、压缩、恢复时同步 `loaded_host_tools`。
+5. **宿主工具截断（P0-5）**
+   - 删除宿主工具内部的 64KB 尾部截断与 pretty JSON，改为完整紧凑文本返回，交由会话统一 spill/门控处理并保留路径；不再永久丢失尾部。
+6. **`suggest_next_steps`（P0-6）**
+   - 用户确认偏好开关真实关闭：`CoreConfig` 增加建议工具开关，插件构建 core 时按 `preferences.json` 移除/注册工具，`preferences_set` 后重建 core 使当前空闲会话生效；同步更新文案与测试。
+   - 工具结果不再返回 `items` 回显；模型上下文过滤该工具的调用与结果（保持 assistant tool_calls 与 tool result 配对），UI 仍从 transcript 的 `tool_calls` 读取建议。
+7. **`read_file` 上限（P0-7）**
+   - 单次内联上限从 128KB 降到 32KB（行/字节模式一致），描述与 schema 同步。
+
+## Consequences
+
+- 128k 窗口可用输入显著提高，摘要次数与 prompt cache 重建减少；输出预留更贴近模型真实上限。固定前缀已超阈值的极端配置会被判定为无收益压缩，直接提示新建会话，避免反复摘要和缓存抖动。
+- 图片不再一进来就触发压缩或丢失；当前用户消息含图片且会因压缩被丢弃时跳过压缩并提示新建会话；transcript 仍暂存 base64（P1 再改为引用）。
+- 偏好关闭时工具定义与调用均消失，节省固定 schema；历史中旧建议调用不再进入模型请求，但 UI 仍可显示。
+- 宿主大结果不再永久截断，代价是单次结果会先完整进入内存再由 spill 落盘。
+- 工作区规则超 4000 token 会被截断，完整内容需模型按路径读取。
+
+## Verification
+
+- `cd plugins/agent/core && cargo test --offline`
+- `cd plugins/agent && cargo test --offline`
+- `cargo test --offline --test context_eval`（core）
+- `node tools/size-lint.mjs`（不新增超预算文件/行）
+- 回归用例：图片固定视觉预算；128k 默认阈值与 max_output_tokens 预留；usage 双向锚点及重置；deferred 工具未加载不计入、活动窗口引用上限与 `/clear`/恢复后旧引用消失；宿主大输出可完整返回并 spill；suggest 关闭后请求不含工具且历史过滤保持配对；read_file 32KB 分页；固定前缀无收益时跳过压缩并仅提示一次、当前用户图片会被丢弃时跳过压缩、overflow 固定前缀超可用窗口时不发起摘要并报错建议新建会话。
+- 测试设施：不验证 usage 的 mock provider 正常应答使用 0 input tokens，避免新锚点把合成用例的真实估算拉到个位数；验证锚点的用例使用合理的正 input tokens。

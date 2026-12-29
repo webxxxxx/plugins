@@ -73,7 +73,7 @@ impl SessionInner {
             }
             let context_messages = self.model_context().await;
             let specs = self.available_specs();
-            let request_estimate = estimate_request_tokens(&context_messages, &specs);
+            let request_estimate = self.estimate_request_tokens_for(&context_messages, &specs);
             let mut request = self.model_request(context_messages, cancel.clone());
             if !specs.is_empty() {
                 request = request.with_tools(specs);
@@ -138,7 +138,7 @@ impl SessionInner {
                                 .lock()
                                 .expect("request anchor lock poisoned");
                             *anchor = usage.and_then(|usage| {
-                                (usage.input_tokens >= request_estimate).then_some(RequestAnchor {
+                                (usage.input_tokens > 0).then_some(RequestAnchor {
                                     estimated: request_estimate,
                                     input_tokens: usage.input_tokens,
                                 })
@@ -338,7 +338,7 @@ impl SessionInner {
             .lock()
             .expect("request anchor lock poisoned");
         match anchor {
-            Some(anchor) if anchor.input_tokens >= anchor.estimated => {
+            Some(anchor) if anchor.input_tokens > 0 => {
                 let delta = estimate as i128 - anchor.estimated as i128;
                 (anchor.input_tokens as i128 + delta).clamp(0, u64::MAX as i128) as u64
             }
@@ -434,27 +434,20 @@ impl SessionInner {
             )
         };
         let start = retained_from.min(history.len());
+        let active = filter_suggest_exchanges(&history[start..]);
         let mut context = self.assembled_context(
             summary.as_deref(),
             active_state.as_deref(),
             &archive,
             &retained_user_messages,
-            &history[start..],
+            &active,
         );
-        if self.native_deferred_tools() {
-            let mut references = Vec::new();
-            for message in &history {
-                for reference in &message.tool_references {
-                    if !references.contains(reference) {
-                        references.push(reference.clone());
-                    }
-                }
-            }
-            if !references.is_empty() {
-                let mut addition = Message::system("");
-                addition.tool_references = references;
-                context.push(addition);
-            }
+        let references = active_tool_references(&active);
+        self.set_loaded_host_tools(&references);
+        if self.native_deferred_tools() && !references.is_empty() {
+            let mut addition = Message::system("");
+            addition.tool_references = references;
+            context.push(addition);
         }
         context
     }
