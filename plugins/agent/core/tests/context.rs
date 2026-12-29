@@ -6179,3 +6179,109 @@ async fn summary_fixed_prefix_overflow_reuses_new_session_guard_without_request(
     );
     session.close();
 }
+
+#[tokio::test]
+async fn ten_compactions_keep_original_content_reachable_from_latest_archive_index() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "PROBE_SUMMARY".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(0, 1),
+        summary_usage: Usage::new(10, 1),
+    });
+    let policy = ContextPolicy::new(10_000)
+        .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let marker = "ORIGINAL_MARKER_TEN_ROUNDS";
+    let first = format!("{marker} {}", "A".repeat(2_000));
+    let mut compactions = 0_usize;
+    for turn in 0..11_u64 {
+        let prompt = if turn == 0 {
+            first.clone()
+        } else {
+            format!("turn-{turn}")
+        };
+        let events: Vec<AgentEvent> = session.run(prompt).await.expect("run").collect().await;
+        compactions += events
+            .iter()
+            .filter(|event| matches!(event, AgentEvent::Compaction { .. }))
+            .count();
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, AgentEvent::Error { .. })),
+            "turn {turn} 产生错误事件：{events:?}"
+        );
+    }
+    session.close();
+    assert!(compactions >= 10, "至少触发 10 次压缩：{compactions}");
+
+    let store = JsonlSessionStore::new(&data_dir);
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let summaries: Vec<_> = loaded
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            SessionRecord::Summary {
+                content,
+                recovery_archive_index,
+                checkpoint,
+                ..
+            } => Some((
+                content.clone(),
+                recovery_archive_index.clone(),
+                checkpoint.clone(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(summaries.len(), compactions);
+    let (summary_content, index_name, checkpoint) =
+        summaries.last().expect("latest summary");
+    assert!(summary_content.contains("PROBE_SUMMARY"));
+    assert_eq!(
+        checkpoint
+            .as_ref()
+            .map(|checkpoint| checkpoint.summary_id),
+        Some(compactions as u64)
+    );
+    let index_name = index_name.clone().expect("latest archive index");
+    let archive_dir = archive_dir_for(&data_dir, &session_id.to_string());
+    let index = std::fs::read_to_string(archive_dir.join(index_name)).expect("archive index");
+    let (batches, combined) = read_archive_batches(&archive_dir);
+    assert!(batches.len() >= 10, "归档批次数：{}", batches.len());
+    assert_eq!(index.matches("## 批次").count(), batches.len());
+    assert!(combined.contains(marker), "10 轮后原始内容应仍在归档批次中");
+    assert!(!summary_content.contains(marker));
+    for path in &batches {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("batch name");
+        assert!(
+            index.contains(name),
+            "最新累积索引必须仍引用历史批次：{name}"
+        );
+    }
+}
