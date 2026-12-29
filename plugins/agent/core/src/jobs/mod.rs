@@ -557,7 +557,8 @@ mod tests {
     use tempfile::tempdir;
 
     fn finished_call(jobs: &JobManager, session_id: SessionId, dir: &Path) -> String {
-        let prepared = jobs.prepare_call(Some(session_id), dir.to_path_buf(), "subagent".to_string());
+        let prepared =
+            jobs.prepare_call(Some(session_id), dir.to_path_buf(), "subagent".to_string());
         jobs.promote_call(&prepared).expect("promote");
         jobs.finish_call(
             &prepared,
@@ -582,7 +583,10 @@ mod tests {
         let second_job = finished_call(&jobs, second, temp.path());
         let other_job = finished_call(&jobs, other, temp.path());
 
-        assert_eq!(jobs.remove_for_sessions(&[first, second]).expect("remove"), 2);
+        assert_eq!(
+            jobs.remove_for_sessions(&[first, second]).expect("remove"),
+            2
+        );
         assert!(jobs.list_for(Some(first)).is_empty());
         assert!(jobs.list_for(Some(second)).is_empty());
         assert!(!dir.join(format!("{first_job}.json")).exists());
@@ -601,7 +605,8 @@ mod tests {
         let settled = SessionId::from(1_u64);
         let running = SessionId::from(2_u64);
         let settled_job = finished_call(&jobs, settled, temp.path());
-        let prepared = jobs.prepare_call(Some(running), temp.path().to_path_buf(), "exec".to_string());
+        let prepared =
+            jobs.prepare_call(Some(running), temp.path().to_path_buf(), "exec".to_string());
         jobs.promote_call(&prepared).expect("promote running");
         let running_job = prepared.id().to_string();
 

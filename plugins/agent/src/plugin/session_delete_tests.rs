@@ -28,10 +28,11 @@ fn test_plugin(temp: &Path) -> AgentPlugin {
 }
 
 fn create_finished_job(plugin: &mut AgentPlugin, session_id: SessionId) -> String {
-    let prepared =
-        plugin
-            .jobs
-            .prepare_call(Some(session_id), plugin.data_dir.clone(), "subagent".to_string());
+    let prepared = plugin.jobs.prepare_call(
+        Some(session_id),
+        plugin.data_dir.clone(),
+        "subagent".to_string(),
+    );
     plugin.jobs.promote_call(&prepared).expect("promote");
     plugin.jobs.finish_call(
         &prepared,
@@ -45,11 +46,15 @@ fn create_finished_job(plugin: &mut AgentPlugin, session_id: SessionId) -> Strin
 }
 
 fn create_running_job(plugin: &mut AgentPlugin, session_id: SessionId) -> String {
-    let prepared =
-        plugin
-            .jobs
-            .prepare_call(Some(session_id), plugin.data_dir.clone(), "exec".to_string());
-    plugin.jobs.promote_call(&prepared).expect("promote running");
+    let prepared = plugin.jobs.prepare_call(
+        Some(session_id),
+        plugin.data_dir.clone(),
+        "exec".to_string(),
+    );
+    plugin
+        .jobs
+        .promote_call(&prepared)
+        .expect("promote running");
     prepared.id().to_string()
 }
 
@@ -58,7 +63,11 @@ fn job_file(plugin: &AgentPlugin, job_id: &str) -> PathBuf {
 }
 
 fn session_dir(plugin: &AgentPlugin, session_id: SessionId) -> PathBuf {
-    plugin.store.root().join("sessions").join(session_id.to_string())
+    plugin
+        .store
+        .root()
+        .join("sessions")
+        .join(session_id.to_string())
 }
 
 fn active_session(plugin: &mut AgentPlugin) -> SessionId {
@@ -140,7 +149,11 @@ fn session_delete_root_removes_subagent_data_and_jobs() {
             .await
             .expect("create child session");
     });
-    let context_dir = plugin.data_dir.join("context").join("sessions").join(child.to_string());
+    let context_dir = plugin
+        .data_dir
+        .join("context")
+        .join("sessions")
+        .join(child.to_string());
     std::fs::create_dir_all(&context_dir).expect("context dir");
     std::fs::write(context_dir.join("notes.md"), "child notes").expect("context file");
     let attachment_dir = plugin.data_dir.join("attachments").join(child.to_string());
