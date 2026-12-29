@@ -1694,6 +1694,7 @@ $("wb-release-run").addEventListener("click", () =>
         platform: $("wb-release-platform").value,
         mode: $("wb-release-mode").value,
         packaging: $("wb-release-packaging").value,
+        project_id: state.releasePrepare.project_id || state.selected,
         target,
       });
       if (!accepted?.task_id) throw new Error("发布任务没有返回 task_id");

@@ -635,6 +635,17 @@ test("release modal publish button uses the short label", () => {
   assert.doesNotMatch(html, /id="wb-release-run"[^>]*>确认发布</);
 });
 
+test("manual release passes project_id with the workspace", () => {
+  const source = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    source,
+    /workspace:\s*state\.releasePrepare\.workspace,[\s\S]{0,500}project_id:\s*state\.releasePrepare\.project_id \|\| state\.selected/,
+  );
+});
+
 test("workbench-view imports every model helper it calls", () => {
   const source = fs.readFileSync(
     new URL("../package/payload/web/workbench-view.mjs", import.meta.url),

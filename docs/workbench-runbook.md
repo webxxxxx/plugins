@@ -809,3 +809,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：`svelte_build` 增加可选 `workspace`（必须是已登记项目根内绝对路径，含 `.worktrees`）；组件校验、builtin 安装、pnpm install/build、dist 校验全部用该 workspace，返回 `workspace/scope`；worktree 构建 `preview_path=null` 并注明预览只服务主区。开发提示词改为传 worktree 的 `workspace` 并核对返回。
 - 验证：见 ADR-0132 与票面。
 - 验证结果：WebXUI 全量 **200 passed**；前端 **41 passed**；新增 workspace 选择/拒绝、空 worktree 不回退集成测试和 prompt 断言通过；构建替换安装 WebXUI 0.3.211（PID 15936），安装 binary 与构建产物一致。未在已安装宿主上重新调用真实票据 worktree 完整 pnpm/Vite 构建。
+
+## 94. 手动发布触发“没有可导出的页面”（ADR-0133）
+
+- 现象：工作台手动发布后台任务报“工作区发布检查未通过：项目没有可导出的页面：请先新建页面”，但项目有 `webxui/pages/home.svelte`。
+- 根因：手动发布 `#wb-release-run` 的 `publish_workspace` 请求没有传 `project_id`；服务端只在有匹配 `project_id` 时走标准 Svelte 发布。没有 id 时落入旧 `workspace_publish` 装配，它从 `webxui/current.json` 的 `pages`（空数组）判断导出页面。
+- 修复：前端手动发布补 `project_id: state.releasePrepare.project_id || state.selected`；服务端在未提供 id 时按 workspace 反查已登记 complex 项目并走现有标准发布分支，显式 id 不匹配、未登记工作区和 simple 项目仍保留旧兼容路径。
+- 不修边界：不往 `current.json` 补假页面；标准工程的页面源仍是 `webxui/pages/*.svelte`。
+- 验证：见 ADR-0133 与票面。
+- 验证结果：Rust 全量 **201 passed**；前端 **42 passed**；构建替换安装 WebXUI 0.3.211（PID 33472），安装前端请求已带 `project_id`；真实 `D:\test` 不带 id 调用标准分支路由验证，任务因旧 `composite` 被标准分支拒绝，未再报“没有可导出的页面”。本轮未正式发布。

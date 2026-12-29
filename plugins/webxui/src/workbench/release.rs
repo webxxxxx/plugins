@@ -39,6 +39,34 @@ fn host_platform() -> Option<&'static str> {
     }
 }
 
+fn same_workspace(left: &Path, right: &Path) -> bool {
+    match (fs::canonicalize(left), fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
+}
+
+/// 发布入口按 workspace 解析已登记复杂项目。
+///
+/// 显式 `project_id` 时只接受匹配该工作区的复杂项目；缺省时从项目索引里按
+/// 规范化路径反查。简单项目和未登记工作区返回 None，继续走旧装配兼容路径。
+pub fn project_for_publish_workspace(
+    paths: &Paths,
+    project_id: Option<&str>,
+    workspace: &Path,
+) -> Option<Project> {
+    let matches = |project: &Project| {
+        project.kind == "complex" && same_workspace(&project.workspace, workspace)
+    };
+    if let Some(project_id) = project_id {
+        return project(paths, project_id).ok().filter(matches);
+    }
+    super::store::all_projects(paths)
+        .ok()?
+        .into_iter()
+        .find(matches)
+}
+
 fn all_ticket_rows(workbench: &Workbench, project: &Project) -> Vec<Value> {
     let Ok(snapshot) = tracker::snapshot(workbench, project) else {
         return Vec::new();

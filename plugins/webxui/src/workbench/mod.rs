@@ -37,7 +37,7 @@ pub use attachments::view_file as attachment_file;
 pub use release::{
     attach_completed_tickets, begin_pending_publish, fail_pending_publish,
     finish_pending_publish, release_attachment_file, release_attachments,
-    reveal_release_attachment,
+    project_for_publish_workspace, reveal_release_attachment,
 };
 pub(crate) use tasks::task_to_json;
 pub use tasks::Workbench;

@@ -7175,6 +7175,46 @@ fn skip_review_project_skips_code_review_in_dev_prompt() {
     assert!(prompt.contains("tdd"), "{prompt}");
 }
 
+#[test]
+fn publish_project_lookup_uses_registered_workspace_without_project_id() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+
+    let found = super::release::project_for_publish_workspace(&paths, None, &workspace)
+        .expect("workspace lookup should find the registered complex project");
+    assert_eq!(found.id, "p1");
+    let explicit = super::release::project_for_publish_workspace(&paths, Some("p1"), &workspace)
+        .expect("explicit id should match its workspace");
+    assert_eq!(explicit.id, "p1");
+
+    let trailing = PathBuf::from(format!(
+        "{}{}",
+        workspace.to_string_lossy(),
+        std::path::MAIN_SEPARATOR
+    ));
+    assert!(
+        super::release::project_for_publish_workspace(&paths, None, &trailing).is_some(),
+        "workspace comparison should tolerate a trailing separator"
+    );
+    assert!(super::release::project_for_publish_workspace(
+        &paths,
+        None,
+        &workspace.join("missing")
+    )
+    .is_none());
+    assert!(super::release::project_for_publish_workspace(
+        &paths,
+        Some("p1"),
+        &workspace.join("missing")
+    )
+    .is_none());
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
 mod review_tests;
 mod reconcile_tests;
 mod recovery_tests;

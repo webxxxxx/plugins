@@ -1783,9 +1783,12 @@ impl Webui {
             .and_then(Value::as_str)
             .unwrap_or("thin")
             .to_string();
-        if let Some(project_id) = arguments.get("project_id").and_then(Value::as_str) {
-            if let Ok(project) = crate::workbench::store::project(&self.paths, project_id) {
-                if project.kind == "complex" && project.workspace == root {
+        if let Some(project) = crate::workbench::project_for_publish_workspace(
+            &self.paths,
+            arguments.get("project_id").and_then(Value::as_str),
+            &root,
+        ) {
+                let project_id = project.id.as_str();
                     let file = files::get(&self.paths, project_id)?;
                     let app = arguments
                         .get("app")
@@ -1856,8 +1859,6 @@ impl Webui {
                         object.insert("completedTickets".to_string(), completed_tickets);
                     }
                     return Ok(output);
-                }
-            }
         }
         let ws = workspace_publish::read_workspace(&root)?;
         let decision = workspace_publish::packaging_decision(&ws);
