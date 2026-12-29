@@ -2043,7 +2043,7 @@ async fn summary_request_falls_back_to_bounded_when_exact_prefix_exceeds_safe_li
         .await
         .expect("open session");
     let _: Vec<AgentEvent> = session
-        .run(format!("u1 {}", "A".repeat(10_000)))
+        .run(format!("u1 {}", "A".repeat(20_000)))
         .await
         .expect("first")
         .collect()
@@ -2093,7 +2093,7 @@ async fn summary_request_falls_back_to_bounded_when_exact_prefix_exceeds_safe_li
         .find(|message| message.role == Role::User && message.content.starts_with("u1 "))
         .expect("bounded old user");
     assert!(old_user.content.contains("摘要输入已截断"));
-    assert!(old_user.content.chars().count() < 10_000);
+    assert!(old_user.content.chars().count() < 20_000);
     session.close();
 }
 

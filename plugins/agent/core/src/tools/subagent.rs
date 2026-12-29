@@ -47,28 +47,28 @@ impl Tool for SubagentTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "subagent",
-            "启动拥有独立上下文窗口的子代理。read 子代理共享父 workspace；write 子代理需提供独立 workspace/worktree 并取得写租约；两者继承父会话审批策略。name 可选，用作子会话/任务标题，评审类子代理必须带上被评审票号/任务号与对象（如“Standards 审查 #1 4315321”）。返回有界最终输出、session_id、workspace、usage、状态统计与 spill 路径；完整事件留在子会话。",
+            "启动独立上下文子代理；继承父会话审批策略。read 共享父 workspace，write 需提供独立 workspace/worktree 并取得写租约；返回最终输出，完整事件留在子会话。",
             json!({
                 "type": "object",
                 "properties": {
                     "name": {
                         "type": "string",
                         "maxLength": 80,
-                        "description": "可选的简短任务名（如“Standards 审查 #1 4315321”），用作子会话与后台任务标题；评审类子代理必须带被评审票号/任务号与对象，不要只写提交哈希；省略时从 prompt 生成短标题"
+                        "description": "可选任务名；省略时从 prompt 生成短标题"
                     },
                     "prompt": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "交给子代理的完整任务说明"
+                        "description": "子代理的完整任务说明"
                     },
                     "access": {
                         "type": "string",
                         "enum": ["read", "write"],
-                        "description": "read 共享父 workspace；write 需要独立 workspace/worktree 并取得写租约"
+                        "description": "read 共享父 workspace；write 需独立 workspace/worktree 并取得写租约"
                     },
                     "workspace": {
                         "type": "string",
-                        "description": "可选；write 子代理必填。独立 worktree/workspace 路径，相对路径从父 workspace 解析"
+                        "description": "write 必填；独立 worktree/workspace 路径，相对路径从父 workspace 解析"
                     }
                 },
                 "required": ["prompt", "access"],

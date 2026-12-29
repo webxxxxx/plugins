@@ -258,7 +258,7 @@ impl Tool for GrepTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "grep",
-            "搜索 UTF-8 文本文件；默认正则匹配，fixed_strings=true 时按字面量。mode=content 返回 相对路径:行号:内容（可用 context_before/context_after 带上下文，上下文行显示为 相对路径-行号-内容），也可用 mode=files_with_matches/count。支持 case_insensitive、glob（相对路径过滤）、offset/limit 分页（默认 200 条），输出含 has_more/next_offset；path 可选，默认整个工作区，full_access 或只读根内允许绝对路径。",
+            "搜索 UTF-8 文本；默认正则，fixed_strings=true 按字面量。mode=content 返回匹配行（默认），files_with_matches 返回文件，count 返回计数；支持 glob/上下文/大小写过滤与 offset/limit 分页，path 默认整个工作区。",
             json!({
                 "type": "object",
                 "properties": {
@@ -272,27 +272,27 @@ impl Tool for GrepTool {
                         "type": "integer",
                         "minimum": 0,
                         "maximum": MAX_GREP_CONTEXT,
-                        "description": "可选；content 模式每条匹配前保留的上下文行数（0–10，默认 0）"
+                        "description": "content 模式匹配前上下文行数（默认 0）"
                     },
                     "context_after": {
                         "type": "integer",
                         "minimum": 0,
                         "maximum": MAX_GREP_CONTEXT,
-                        "description": "可选；content 模式每条匹配后保留的上下文行数（0–10，默认 0）"
+                        "description": "content 模式匹配后上下文行数（默认 0）"
                     },
                     "case_insensitive": {"type": "boolean", "description": "忽略大小写"},
                     "fixed_strings": {"type": "boolean", "description": "按字面量而不是正则匹配"},
-                    "glob": {"type": "string", "description": "相对路径的 glob 过滤（如 **/*.rs）"},
+                    "glob": {"type": "string", "description": "相对路径 glob 过滤（如 **/*.rs）"},
                     "offset": {
                         "type": "integer",
                         "minimum": 0,
-                        "description": "可选；跳过的匹配组数"
+                        "description": "跳过的匹配组数"
                     },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": MAX_GREP_MATCHES,
-                        "description": "可选；本页最多返回匹配组数（默认 200）"
+                        "description": "本页最多返回匹配组数（默认 200）"
                     }
                 },
                 "required": ["pattern"],

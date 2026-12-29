@@ -78,7 +78,7 @@ impl Tool for ExecTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "exec",
-            "以 argv 数组直接启动命令（不经 shell）；cwd 可选，默认工作区，full_access 可用工作区外目录。返回 stdout/stderr 与退出码；默认超时 120 秒，可用 timeout_ms 覆盖（1–600000）。长脚本或含引号/中文的命令先写入脚本再以 argv 启动。description 必填：一句中文说明用途，显示在思考过程而非完整命令。",
+            "以 argv 直接启动命令（不经 shell）；cwd 默认工作区，full_access 可用工作区外路径。返回 stdout/stderr 与退出码；默认超时 120s。复杂或含引号/中文的命令先写脚本再以 argv 执行。",
             json!({
                 "type": "object",
                 "properties": {
@@ -92,11 +92,11 @@ impl Tool for ExecTool {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 600000,
-                        "description": "本次命令超时毫秒数，缺省 120000；超时会终止整个进程树。"
+                        "description": "超时毫秒数（默认 120000）；超时终止进程树"
                     },
                     "description": {
                         "type": "string",
-                        "description": "一句话说明这条命令要做什么（例如“查看插件目录结构”），会显示在思考过程中；不要重复完整命令。"
+                        "description": "一句中文用途说明，显示在思考过程；勿重复命令"
                     }
                 },
                 "required": ["argv", "description"],

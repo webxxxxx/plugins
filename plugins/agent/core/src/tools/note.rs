@@ -53,7 +53,7 @@ impl Tool for SessionNoteTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "session_note",
-            "读写当前会话轻量笔记（read/append/replace），记录长任务进度、决策与未完成事项；笔记在压缩后保留路径，也可用 read_file 只读访问。",
+            "读写当前会话笔记，记录长任务进度、决策与未完成事项；压缩后保留，也可用 read_file 只读访问。",
             json!({
                 "type": "object",
                 "properties": {
@@ -64,7 +64,7 @@ impl Tool for SessionNoteTool {
                     },
                     "content": {
                         "type": "string",
-                        "description": "append/replace 时的笔记正文"
+                        "description": "append/replace 的正文"
                     }
                 },
                 "required": ["action"],

@@ -45,7 +45,7 @@ impl Tool for JobTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "jobs",
-            "管理后台任务与后台调用作业：start 以 argv 在后台启动命令（cwd 默认工作区，full_access 可用工作区外）；wait 等待指定任务到终态或等待窗口结束（wait_ms 0–30000，默认 10000）；list 列出进程任务与调用作业；output 读取状态与输出/结果；kill 停止进程任务或取消调用作业。工具调用超过同步等待窗口会自动转后台并返回 running + job_id；看到 running 后不要重复发起同一调用，改用 jobs wait/output 查询结果，必要时 jobs kill 取消。",
+            "管理后台任务与调用作业：start 需 argv，后台启动（cwd 默认工作区）；wait 等终态或 wait_ms 到期；list 列出；output 读取输出/结果；kill 终止；wait/output/kill 需 id。工具调用超时转后台并返回 running + job_id，勿重复发起，改用 jobs wait/output 查询。",
             json!({
                 "type": "object",
                 "properties": {
@@ -64,7 +64,7 @@ impl Tool for JobTool {
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 30000,
-                        "description": "wait 的等待窗口毫秒数，缺省 10000；0 立即返回当前状态"
+                        "description": "等待毫秒数（默认 10000；0 立即返回）"
                     }
                 },
                 "required": ["action"],

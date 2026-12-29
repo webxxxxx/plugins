@@ -92,7 +92,7 @@ impl Tool for ReadFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "read_file",
-            "读取 UTF-8 文本文件；path 默认为工作区相对路径，full_access 可用绝对路径，技能资源/会话 spill/笔记可用只读根内绝对路径。默认按行读取，支持 offset（起始行，从 1 开始）/limit（行数）；按字节精确读取用 byte_offset（从 0 开始）+byte_limit（单次最多 32KB）。行模式输出含 total_lines/returned_lines/range/has_more/next_offset，可选 line_numbers 给正文每行加行号（仅行模式）；字节模式含 total_bytes/byte_offset/returned_bytes/has_more/next_byte_offset。",
+            "读取 UTF-8 文本；path 默认工作区相对路径，full_access 或只读根内可用绝对路径。按行（offset/limit 分页，可 line_numbers）或按字节（byte_offset/byte_limit，单次≤32KiB）读取，两种模式不可混用。",
             json!({
                 "type": "object",
                 "properties": {
@@ -100,27 +100,27 @@ impl Tool for ReadFileTool {
                     "offset": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "可选；起始行号（从 1 开始）"
+                        "description": "起始行（从 1 开始）"
                     },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "可选；最多读取的行数"
+                        "description": "最多行数"
                     },
                     "byte_offset": {
                         "type": "integer",
                         "minimum": 0,
-                        "description": "可选；按字节读取的起始偏移（从 0 开始，不能与 offset/limit 同用）"
+                        "description": "字节偏移（从 0 开始）"
                     },
                     "byte_limit": {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 32768,
-                        "description": "可选；按字节读取的最多字节数（单次最多 32KB）"
+                        "description": "最多字节数（单次≤32KiB）"
                     },
                     "line_numbers": {
                         "type": "boolean",
-                        "description": "可选；行模式输出每行前缀行号（字节模式不支持）"
+                        "description": "行模式输出行号（字节模式禁用）"
                     }
                 },
                 "required": ["path"],
@@ -319,7 +319,7 @@ impl Tool for WriteFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "write_file",
-            "写入 UTF-8 文件（自动创建缺失父目录）；path 默认为工作区相对路径，full_access 可用工作区外路径。",
+            "写入 UTF-8 文件并自动创建父目录；path 为工作区相对路径，full_access 可写工作区外。",
             json!({
                 "type": "object",
                 "properties": {
@@ -384,7 +384,7 @@ impl Tool for EditFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "edit_file",
-            "把文件中的一段精确文本替换为另一段；默认替换第一处，replace_all=true 时全部替换。old/new 的 CRLF 与 LF 按等价处理，写回沿用文件现有换行风格。path 默认为工作区相对路径，full_access 可用工作区外路径。",
+            "精确替换文件文本；默认替换首处，replace_all=true 全部替换；old/new 的 CRLF 与 LF 等价，写回保留原换行风格。",
             json!({
                 "type": "object",
                 "properties": {
@@ -463,7 +463,7 @@ impl Tool for GlobTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "glob",
-            "按 glob 模式查找文件，返回相对路径；支持 offset/limit 分页（默认 1000 条，最大 10000，每页最多 64KiB），输出含 has_more/next_offset；path 可选，默认整个工作区，full_access 或只读根内允许绝对路径。",
+            "按 glob 模式查找文件，返回相对路径；支持 offset/limit 分页，path 默认整个工作区。",
             json!({
                 "type": "object",
                 "properties": {
@@ -472,13 +472,13 @@ impl Tool for GlobTool {
                     "offset": {
                         "type": "integer",
                         "minimum": 0,
-                        "description": "可选；跳过的结果数"
+                        "description": "跳过的结果数"
                     },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": MAX_GLOB_PAGE_LIMIT,
-                        "description": "可选；本页最多返回条数（默认 1000）"
+                        "description": "本页最多返回条数（默认 1000）"
                     }
                 },
                 "required": ["pattern"],
