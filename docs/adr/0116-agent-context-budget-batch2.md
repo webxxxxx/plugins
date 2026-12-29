@@ -57,4 +57,8 @@
 
 ## Verification results
 
-（实施后回填）
+- `plugins/agent/core`：`cargo test --offline` 的 lib（67 项）与全部集成测试目标通过（含 `native_deferred` 4 项、`context` 59 项、`skills` 49 项、`tools` 30 项等）；`plugins/agent`：`cargo test --offline` **199 passed**。
+- 真实宿主（agent 0.41.153，默认 `deepseek-flash` 走 Chat Completions）：新建空会话 `context_tokens` 从 **9,213** 降到 **6,874**（-25.4%）；使用 `tools_search` 搜索 `read_file`，再通过 `tools_call` 成功读取 `AGENTS.md` 前 5 行，证明非原生协议的内置工具按需加载链路可用。
+- 真实宿主 profile 切换（W=1,000,000）：quality 的 threshold/keep_recent_tokens/keep_user/active_state/skill 目录预算为 `850000/247952/32000/8000/19836`；frugal 为 `750000/99180/8000/2000/4959`；清除会话覆盖后恢复全局 `frugal`。临时探针会话已删除，原检查点会话（56 条消息、10 个检查点）保持不变。
+- `node tools/size-lint.mjs`：既有 5 项存量违规未变化；`git diff --check` 通过；`plugins/agent/package/manifest.json` 更新后由插件测试与打包验证。
+- 验证中确认默认 provider 不支持原生 deferred，因此实现同时覆盖原生 `tool_reference` 与非原生 `tools_search + tools_call` 两条路径，避免只在 Responses/Anthropic 下生效。
