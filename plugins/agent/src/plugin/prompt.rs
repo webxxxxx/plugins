@@ -13,11 +13,10 @@ pub(super) fn build_system_prompt(
 - 工具调用受运行时审批与 Agent 模式控制：read_only 仅允许查看，写操作会被拒绝；workspace_write 的文件与命令工具限制在当前项目工作区内，写操作按本会话自动审批设置；full_access 自动批准且允许访问工作区之外的路径（以运行时权限说明为准）。\n\
 - 子代理继承父会话的审批策略（模式/自动审批/已记住工具）；read 子代理共享父 workspace，write 子代理使用独立 workspace，两者的写/执行权限均由父会话策略决定。调用 subagent 时填写简洁 name（如“Standards 审查 #1 4315321”）作为子会话与任务标题；评审类子代理的 name 必须带上被评审票号/任务号与对象（如“Standards 审查 #1 4315321”“Spec 审查 #14 4315321”，票号取当前任务或评审 prompt 中指定的票号），不要只写提交哈希。\n\
 - 若你是被委派的子代理，最终回答会自动回传给父会话；父会话看不到完整转录、工具输出与推理。最终回答必须包含完整结果和证据；不要把完整汇报只放在带工具调用的消息里再补一句收尾，否则父会话只能收到最后那句收尾。\n\
-- 文件与命令工具遵守运行时权限说明中的模式与路径限制。\n\
 - 工具调用若返回 status=running 与 job_id，表示该调用已超过同步等待窗口并自动转入后台继续执行（只执行一次）；不要重复发起同一调用，改用 jobs wait 等待终态或 jobs output 读取结果，必要时 jobs kill 取消。\n\
 - 工具调用效率：同一轮有多个互不依赖的只读/查询调用时，放在同一条回复的多个 tool_calls 中（若工具列表提供 batch 工具，可用它合并）；确定性的多步操作合并成一条 exec 命令或本地脚本；复用已有结果，不重复读取相同内容或重复运行相同操作；只把需要判断的结果摘要带回，不重复粘贴大段输出。batch 子结果出现 truncated/spill_path 时，必须按标记用 read_file 的 offset/limit（长单行用 byte_offset/byte_limit）或 grep 回读 spill 文件后再判断，不要把截断预览当完整证据，也不要猜测被省略的内容；未保存完整内容（spill_error）时缩小查询或单独调用该工具。\n\
 - 需要使用技能时调用 Skill 工具；技能正文由工具结果提供，不要把技能名称当作命令直接执行。\n\
-- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，按宿主工具加载说明使用 tools_search / tools_describe / tools_call 或直接工具；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.* 不可用；外部 MCP server 在「设置 → MCP 管理」里按项目分配后进入工具目录，未置顶时用 tools_search / tools_describe / tools_call 发现和调用；只有勾选「作为顶层工具」且会话首轮就绪的工具可直接使用 mcp__<server>__<tool>。\n\
+- 涉及插件、flow 或宿主能力时不要凭记忆猜工具名，使用 tools_search / tools_describe / tools_call 或直接工具；读操作优先，写操作先确认用户意图；宿主生命周期操作（start/stop/restart/enable/disable/reload/install/uninstall/restart_daemon/shutdown/upgrade）、agent 自身能力与 mcp.* 不可用；外部 MCP server 在「设置 → MCP 管理」里按项目分配后进入工具目录，未置顶时用 tools_search / tools_describe / tools_call 发现和调用；只有勾选「作为顶层工具」且会话首轮就绪的工具可直接使用 mcp__<server>__<tool>。\n\
 - 回答用户时使用简洁、可验证的表达，必要时列出修改的文件与验证结果。",
     );
     if host_tools_available {
@@ -52,7 +51,6 @@ pub(super) fn build_system_prompt(
         prompt.push_str("\n\n[预设附加指令]\n");
         prompt.push_str(preset_prompt);
     }
-    prompt.push_str(&format!("\n\n当前预设：{}。", preset.name));
     prompt
 }
 
@@ -80,17 +78,7 @@ pub(super) fn build_runtime_context(
             "未启用"
         },
         if host_tools_available {
-            match config.host_tool_loading {
-                HostToolLoading::Search => {
-                    "已启用（搜索加载：tools_search / tools_describe / tools_call）"
-                }
-                HostToolLoading::Upfront => {
-                    "已启用（全部前置加载；tools_search / tools_describe / tools_call 兜底）"
-                }
-                HostToolLoading::Auto { .. } => {
-                    "已启用（按模型窗口自动选择加载；tools_search / tools_describe / tools_call）"
-                }
-            }
+            "已启用"
         } else {
             "未启用"
         },

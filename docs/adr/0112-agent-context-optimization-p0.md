@@ -209,3 +209,23 @@
 
 - core 的 `tool_selection_eval`、`tool_catalog_stability`、`host_tool_loading`、`native_deferred` 与 MCP 目录测试全部继续通过。
 - `cargo test --offline`、size-lint、`git diff --check`。
+
+## 追加：P2-4 系统前缀提示去重
+
+### Context
+
+- 系统提示末尾追加“当前预设：X”，运行时上下文又包含“Agent 预设：X”。
+- 系统提示的通用约束写了一遍模式/路径限制，随后又有一条“文件与命令工具遵守运行时权限说明…”的重复提醒。
+- 宿主工具加载方式既出现在通用约束的 tools_search/describe/call 说明里，又出现在按 loading 模式追加的 guidance 里，运行时上下文再重复一次模式对应的加载方式。
+
+### Decision
+
+- 预设名只在运行时上下文的“Agent 预设”字段出现，系统提示不再追加“当前预设”。
+- 删除重复的权限/模式提醒；模式约束保留在通用约束与核心运行时访问模式中各一处。
+- 宿主工具的可执行加载步骤只保留在系统提示的 guidance 段；通用约束只保留工具名、生命周期/MCP 与写操作确认等策略提醒，不重复加载步骤；运行时上下文只报告“宿主工具目录：已启用/未启用”，不再重复模式相关说明。
+- 工具组与宿主工具白名单仍只由 build 阶段追加到运行时上下文一次。
+
+### Verification
+
+- 更新系统提示测试：不再包含“当前预设”；运行时上下文只包含一次“Agent 预设”；宿主工具 guidance 按 Search/Upfront/Auto 模式分别出现。
+- core/plugins 全量测试、size-lint、`git diff --check`。

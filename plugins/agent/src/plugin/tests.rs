@@ -3087,7 +3087,8 @@
         assert!(!prompt.contains("custom: 自定义技能"));
         assert!(prompt.contains("CUSTOM_RULES"));
         assert!(prompt.contains("PRESET_RULES"));
-        assert!(prompt.contains("当前预设：Standard"));
+        assert!(!prompt.contains("当前预设"));
+        assert!(!prompt.contains("文件与命令工具遵守运行时权限说明"));
         assert!(prompt.contains("tools_search"));
         assert!(prompt.contains("tools_describe"));
         assert!(prompt.contains("tools_call"));
@@ -3107,8 +3108,10 @@
         assert!(prompt.contains("不要把截断预览当完整证据"));
         assert!(!prompt.contains("默认自动审批"), "系统提示不应重复运行时审批规则");
         let runtime = build_runtime_context(&config, &preset, true);
+        assert!(runtime.contains("Agent 预设：Standard"));
         assert!(runtime.contains("Web 工具：已启用"));
         assert!(runtime.contains("宿主工具目录：已启用"));
+        assert!(!runtime.contains("tools_search"));
         assert!(!runtime.contains("工具规则"));
         assert!(runtime.contains("默认自动审批：关闭"));
         assert!(runtime.contains("工具同步等待窗口：10000 毫秒"));
