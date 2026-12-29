@@ -755,3 +755,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 现象：原型 prompt 允许自定义组件和“复杂动态按代码模式”，还说新增节点可省略 `data-wx-id`；但 PageCodec 要求 `root` 根、所有节点唯一 id、内置组件或原生 HTML，项目自定义组件 import 会退到 raw 源码模式，导致模型写的 Svelte 页在编辑器里无法可视化编辑。
 - 修复：所有会写页面的 prompt 与 `skills/webxui` 改为明确要求编辑器可往返子集（root/唯一 data-wx-id、只用内置组件或原生 HTML、静态数据 `let data = $state({...})` 与受支持绑定/列表/条件，不 import 自定义组件、不写复杂表达式）；示例数据内联在 Svelte/TS 源码，不要求独立原型 JSON 数据文件，`.workbench/prototype-confirmation.json` 仅是 G2 内部基线。
 - 验证：prompt 回归断言通过（root/唯一锚点/内置组件/禁止自定义组件 import/不生成独立 JSON 数据文件）；WebXUI 串行全量 190 passed；`git diff --check` 通过。
+
+## 87. question 每题支持自由填写（ADR-0126）
+
+- 现状：Agent question 卡片与 WebXUI 待办逐题卡片只提供选项；交互协议/Decision 解析都要求至少选择一个选项，用户不能只写自己的想法。
+- 修复：交互响应新增可选 `freeText`（最多 4000 字符，可与选项并存）；Agent question 每张卡片增加可选输入框并支持只填写文字提交/草稿持久化/摘要回显；WebXUI 每张题目卡片增加输入框，答案在 `answers[]` 保留 `free_text`，单选约束保留，`wb_agent_apply_decision` 与 transcript 同步都传递 `freeText`，历史记录显示已填文字。旧仅选项数据保持兼容。
+- 验证：Agent 全量 212 passed；WebXUI 串行全量 194 passed；`workbench-ui-test.mjs` 33 passed；新增 `interaction-store.test.mjs` 通过；Agent `ui-dom.test.mjs` 仍受本机 Edge `--dump-dom` 空 DOM 限制，但已用安装后的资产做 Edge CDP 真实 DOM 冒烟（Agent 只填文字可发送/回显，WebXUI 两题只填文字进度 2/2 并提交 `freeText`）；`size-lint` 仍只有既有 5 条，`git diff --check` 通过；已部署 Agent 0.41.153、WebXUI 0.3.211，安装二进制 SHA-256 与构建产物一致。详见 ADR-0126 与 #205。

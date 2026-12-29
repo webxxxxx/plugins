@@ -262,17 +262,29 @@ export function createInteractionSystem() {
     return definitions;
   }
 
-  function summarizeOne(kindName, definition, selected, ordinal = 1) {
+  function clipFreeText(text, max = 80) {
+    const value = String(text ?? '').trim();
+    return value.length > max ? `${value.slice(0, max)}…` : value;
+  }
+
+  function fallbackSummary(selected, freeText) {
+    const parts = [];
+    if (selected.length > 0) parts.push(selected.join('、'));
+    if (freeText) parts.push(`自由填写：${clipFreeText(freeText)}`);
+    return parts.join('；');
+  }
+
+  function summarizeOne(kindName, definition, selected, ordinal = 1, freeText = '') {
     const kind = kinds.get(kindName);
     if (kind && typeof kind.summarize === 'function') {
       try {
-        const text = kind.summarize(definition, selected, { ordinal });
+        const text = kind.summarize(definition, selected, { ordinal, freeText });
         if (text) return text;
       } catch (error) {
         console.warn(`交互 kind ${kindName} 摘要失败`, error);
       }
     }
-    return selected.join('、');
+    return fallbackSummary(selected, freeText);
   }
 
   /**
@@ -290,7 +302,8 @@ export function createInteractionSystem() {
       const selected = Array.isArray(raw.selected)
         ? raw.selected.map((value) => String(value))
         : [];
-      let summary = selected.join('、');
+      const freeText = String(raw.freeText ?? raw.free_text ?? '').trim();
+      let summary = fallbackSummary(selected, freeText);
       const local = sourceMessageIndex - offset;
       const source = Number.isInteger(local) ? messages[local] : null;
       let ordinal = null;
@@ -309,17 +322,19 @@ export function createInteractionSystem() {
                 ordinalKey(kindName, sourceMessageIndex, interactionId),
               ) ?? 1;
           }
-          summary = summarizeOne(kindName, match.definition, selected, ordinal);
+          summary = summarizeOne(kindName, match.definition, selected, ordinal, freeText);
         }
       }
+      const item = {
+        kind: kindName,
+        interactionId,
+        sourceMessageIndex,
+        selected,
+        summary,
+      };
+      if (freeText) item.freeText = freeText;
       result.push({
-        item: {
-          kind: kindName,
-          interactionId,
-          sourceMessageIndex,
-          selected,
-          summary,
-        },
+        item,
         ordinal,
       });
     }

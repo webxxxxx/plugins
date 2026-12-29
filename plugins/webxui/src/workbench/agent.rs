@@ -1281,10 +1281,16 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
     }))
 }
 
+#[derive(Debug, Clone)]
+struct AgentInteractionAnswer {
+    selected: Vec<String>,
+    free_text: String,
+}
+
 fn agent_interaction_responses(
     workbench: &Workbench,
     session_id: &str,
-) -> std::collections::BTreeMap<(u64, String), Vec<String>> {
+) -> std::collections::BTreeMap<(u64, String), AgentInteractionAnswer> {
     let mut found = std::collections::BTreeMap::new();
     let Ok(view) = workbench.agent.call(
         "session_view",
@@ -1316,8 +1322,21 @@ fn agent_interaction_responses(
                         .collect()
                 })
                 .unwrap_or_default();
-            if !selected.is_empty() {
-                found.insert((source, interaction_id.to_string()), selected);
+            let free_text = response
+                .get("freeText")
+                .or_else(|| response.get("free_text"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !selected.is_empty() || !free_text.is_empty() {
+                found.insert(
+                    (source, interaction_id.to_string()),
+                    AgentInteractionAnswer {
+                        selected,
+                        free_text,
+                    },
+                );
             }
         }
     }
@@ -1385,12 +1404,16 @@ fn cancel_stale_question_decisions(
                     .get("source_message_index")
                     .and_then(Value::as_u64)
                     .unwrap_or(0);
-                let selected = responses.get(&(source, interaction_id.to_string()))?;
-                Some(json!({
+                let answer = responses.get(&(source, interaction_id.to_string()))?;
+                let mut row = json!({
                     "key": question.get("key"),
                     "interaction_id": interaction_id,
-                    "selected": selected,
-                }))
+                    "selected": answer.selected.clone(),
+                });
+                if !answer.free_text.is_empty() {
+                    row["free_text"] = json!(answer.free_text);
+                }
+                Some(row)
             })
             .collect();
         if let Some(answers) = answers {
@@ -1968,17 +1991,28 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
                             .collect()
                     })
                     .unwrap_or_default();
-                if selected.is_empty() {
+                let free_text = item
+                    .get("free_text")
+                    .or_else(|| item.get("freeText"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if selected.is_empty() && free_text.is_empty() {
                     return Err(format!(
-                        "Decision {decision_id} 的问题 {interaction_id} 没有可回写的选择"
+                        "Decision {decision_id} 的问题 {interaction_id} 没有可回写的选择或自由填写"
                     ));
                 }
-                responses.push(json!({
+                let mut response = json!({
                     "kind": kind,
                     "interactionId": interaction_id,
                     "sourceMessageIndex": source_index,
                     "selected": selected,
-                }));
+                });
+                if !free_text.is_empty() {
+                    response["freeText"] = json!(free_text);
+                }
+                responses.push(response);
             }
         } else {
             // 兼容旧单题 Decision（没有 answer.answers，只有 links 的单题字段）。
@@ -2012,18 +2046,33 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
                     .map(|value| vec![value.to_string()])
                     .unwrap_or_default()
             };
-            if selected.is_empty() {
-                return Err(format!("Decision {decision_id} 没有可回写的交互选择"));
+            let free_text = answer
+                .get("free_text")
+                .or_else(|| answer.get("freeText"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if selected.is_empty() && free_text.is_empty() {
+                return Err(format!(
+                    "Decision {decision_id} 没有可回写的交互选择或自由填写"
+                ));
             }
-            responses.push(json!({
+            let mut response = json!({
                 "kind": kind,
                 "interactionId": interaction_id,
                 "sourceMessageIndex": source_index,
                 "selected": selected,
-            }));
+            });
+            if !free_text.is_empty() {
+                response["freeText"] = json!(free_text);
+            }
+            responses.push(response);
         }
         if responses.is_empty() {
-            return Err(format!("Decision {decision_id} 没有可回写的交互选择"));
+            return Err(format!(
+                "Decision {decision_id} 没有可回写的交互选择或自由填写"
+            ));
         }
         let mut chat_arguments = json!({
             "session_id": session_id,
@@ -2048,6 +2097,7 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
                     "interaction_id": response.get("interactionId").cloned().unwrap_or(Value::Null),
                     "source_message_index": response.get("sourceMessageIndex").cloned().unwrap_or(json!(0)),
                     "selected": response.get("selected").cloned().unwrap_or(json!([])),
+                    "free_text": response.get("freeText").cloned().unwrap_or(Value::Null),
                     "applied": true,
                     "source": "decision",
                     "revision": current,

@@ -1,7 +1,7 @@
 // 交付工作台视图层（票 09）：只把传入数据渲染成 DOM，用户动作交给回调；
 // 不读控制器 state、不调用 RPC。与 workbench.js 分层，保持每个函数 ≤60 行。
 
-import { STATUS_LABELS, decisionAnswerSummary, decisionStatusLabel, decisionTimes, formatLocalTimestamp, selectedQuestionOptions, ticketRows, ticketStatusTone } from "./workbench-model.mjs";
+import { STATUS_LABELS, decisionAnswerSummary, decisionStatusLabel, decisionTimes, formatLocalTimestamp, selectedQuestionFreeText, selectedQuestionOptions, ticketRows, ticketStatusTone } from "./workbench-model.mjs";
 
 const byId = (id) => document.getElementById(id);
 
@@ -79,9 +79,11 @@ function syncAnswerProgress(item) {
   if (cards.length === 0) return;
   let answered = 0;
   for (const card of cards) {
-    const done = [...card.querySelectorAll('input[type="radio"], input[type="checkbox"]')].some(
+    const hasSelection = [...card.querySelectorAll('input[type="radio"], input[type="checkbox"]')].some(
       (input) => input.checked,
     );
+    const freeText = card.querySelector('[data-role="question-free-text"]')?.value.trim();
+    const done = hasSelection || Boolean(freeText);
     card.classList.toggle("answered", done);
     if (done) answered += 1;
   }
@@ -136,9 +138,34 @@ function renderDecisionOptions(decision) {
   return options;
 }
 
-function renderQuestionOptions(decision, question, index, selected = [], readOnly = false) {
+function renderQuestionFreeText(ordinal, value = "", readOnly = false) {
+  const label = document.createElement("label");
+  label.className = "wb-free-text wb-question-free-text";
+  const caption = document.createElement("span");
+  caption.textContent = "或者不选，直接填写自己的想法";
+  const input = document.createElement("textarea");
+  input.rows = 2;
+  input.maxLength = 4000;
+  input.placeholder = "不选选项也可以，直接写下你的想法";
+  input.dataset.role = "question-free-text";
+  input.value = value;
+  input.disabled = readOnly;
+  input.setAttribute("aria-label", `Q${ordinal} 自由填写`);
+  label.append(caption, input);
+  return label;
+}
+
+function renderQuestionOptions(
+  decision,
+  question,
+  index,
+  selected = [],
+  readOnly = false,
+  freeText = "",
+) {
   const card = document.createElement("section");
-  card.className = `wb-question${selected.length > 0 ? " answered" : ""}${readOnly ? " readonly" : ""}`;
+  card.className = `wb-question${selected.length > 0 || freeText ? " answered" : ""}${readOnly ? " readonly" : ""}`;
+  card.dataset.questionIndex = String(index);
   const ordinal = questionOrdinal(question, index);
   const titleText = questionTitleText(question, index, ordinal);
   card.setAttribute("aria-label", `Q${ordinal} ${titleText}`);
@@ -173,6 +200,7 @@ function renderQuestionOptions(decision, question, index, selected = [], readOnl
       selected,
       readOnly,
     ),
+    renderQuestionFreeText(ordinal, freeText, readOnly),
   );
   return card;
 }
@@ -180,8 +208,14 @@ function renderQuestionOptions(decision, question, index, selected = [], readOnl
 function collectQuestionAnswers(decision, item) {
   return (decision.questions || []).map((question, index) => {
     const name = `decision-${CSS.escape(decision.id)}-q${index}`;
-    const checked = [...item.querySelectorAll(`input[name="${name}"]:checked`)];
-    return { key: question.key, selected: checked.map((input) => input.value) };
+    const card = item.querySelector(`.wb-question[data-question-index="${index}"]`);
+    const checked = [...(card?.querySelectorAll(`input[name="${name}"]:checked`) || [])];
+    const freeText = card?.querySelector('[data-role="question-free-text"]')?.value.trim();
+    return {
+      key: question.key,
+      selected: checked.map((input) => input.value),
+      ...(freeText ? { freeText } : {}),
+    };
   });
 }
 
@@ -313,7 +347,14 @@ function renderDecisionHistoryBody(decision, bodyId) {
   const questions = Array.isArray(decision.questions) ? decision.questions : [];
   questions.forEach((question, index) => {
     body.append(
-      renderQuestionOptions(decision, question, index, selectedQuestionOptions(decision, question), true),
+      renderQuestionOptions(
+        decision,
+        question,
+        index,
+        selectedQuestionOptions(decision, question),
+        true,
+        selectedQuestionFreeText(decision, question),
+      ),
     );
   });
   const { created, processed } = decisionTimes(decision);
@@ -445,6 +486,7 @@ function renderDecisionItem(decision, handlers) {
   item.append(renderResolveAction(decision, item, handlers));
   if (questions.length > 0) {
     item.addEventListener("change", () => syncAnswerProgress(item));
+    item.addEventListener("input", () => syncAnswerProgress(item));
     syncAnswerProgress(item);
   }
   return item;

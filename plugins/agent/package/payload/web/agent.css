@@ -2519,6 +2519,31 @@ html[data-theme="dark"] .agent-mermaid-rendered { border-color: #26313f; backgro
 .agent-question-option-key { flex: none; min-width: 17px; color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; font-weight: 600; }
 .agent-question:not(.is-readonly):not(.is-answered) .agent-question-option:hover .agent-question-option-key { color: inherit; }
 .agent-question-label { min-width: 0; overflow-wrap: anywhere; }
+.agent-question-custom { display: block; margin-top: 9px; color: #6b7280; font-size: 12px; line-height: 1.5; }
+.agent-question-custom-hint { display: block; }
+.agent-question-free-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 58px;
+  margin-top: 5px;
+  padding: 8px 10px;
+  border: 1px solid #d7dee8;
+  border-radius: 8px;
+  background: #fff;
+  color: #2b3442;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.agent-question-free-text::placeholder { color: #98a2b3; }
+.agent-question:not(.is-readonly):not(.is-answered) .agent-question-free-text:focus {
+  outline: 2px solid #bfd4ff;
+  outline-offset: 1px;
+  border-color: #2563eb;
+}
+.agent-question-free-text:disabled { cursor: default; opacity: .82; background: #f8fafc; }
 .agent-interaction.is-answered { border: 0; background: transparent; color: #2b3442; }
 .agent-interaction.is-answered .agent-question-option { border: 0; background: transparent; }
 .agent-interaction.is-cancelled { opacity: .75; }
@@ -2533,6 +2558,10 @@ html[data-theme="dark"] .agent-question-description { color: #9aa8bc; }
 html[data-theme="dark"] .agent-question-option { border: 0; background: transparent; color: inherit; }
 html[data-theme="dark"] .agent-question:not(.is-readonly):not(.is-answered) .agent-question-option:hover { color: #7db0ff; }
 html[data-theme="dark"] .agent-question-option.selected { border: 0; background: transparent; color: inherit; }
+html[data-theme="dark"] .agent-question-custom { color: #9aa8bc; }
+html[data-theme="dark"] .agent-question-free-text { border-color: #334155; background: #111827; color: #e6e9ef; }
+html[data-theme="dark"] .agent-question-free-text::placeholder { color: #7f8b9c; }
+html[data-theme="dark"] .agent-question-free-text:disabled { background: #0f172a; }
 html[data-theme="dark"] .agent-interaction.is-answered { border: 0; background: transparent; color: #e6e9ef; }
 
 /* #1136：通用 panel 扩展宿主与 iframe 消息桥。 */

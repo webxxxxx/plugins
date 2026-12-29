@@ -2417,6 +2417,23 @@ impl FakeAgent {
         interaction_id: &str,
         selected: &[&str],
     ) {
+        self.push_interaction_response_details(
+            session_id,
+            source_index,
+            interaction_id,
+            selected,
+            None,
+        );
+    }
+
+    fn push_interaction_response_details(
+        &self,
+        session_id: &str,
+        source_index: u64,
+        interaction_id: &str,
+        selected: &[&str],
+        free_text: Option<&str>,
+    ) {
         let mut state = self.state.lock().unwrap();
         let Some(session) = state.sessions.get_mut(session_id) else {
             return;
@@ -2426,7 +2443,7 @@ impl FakeAgent {
             .expect("session object")
             .entry("messages")
             .or_insert_with(|| json!([]));
-        messages.as_array_mut().expect("messages").push(json!({
+        let mut response = json!({
             "role": "user",
             "content": "",
             "interaction_responses": [{
@@ -2435,7 +2452,27 @@ impl FakeAgent {
                 "sourceMessageIndex": source_index,
                 "selected": selected,
             }],
-        }));
+        });
+        if let Some(text) = free_text {
+            response["interaction_responses"][0]["freeText"] = json!(text);
+        }
+        messages.as_array_mut().expect("messages").push(response);
+    }
+
+    fn push_interaction_response_free_text(
+        &self,
+        session_id: &str,
+        source_index: u64,
+        interaction_id: &str,
+        free_text: &str,
+    ) {
+        self.push_interaction_response_details(
+            session_id,
+            source_index,
+            interaction_id,
+            &[],
+            Some(free_text),
+        );
     }
 
     fn push_interaction(&self, session_id: &str, interaction: Value) {
@@ -5469,10 +5506,34 @@ fn grouped_questions_become_one_decision_and_one_writeback() {
             "id": decision_id,
             "source": "human",
             "answer": {"answers": [
-                {"key": key1, "selected": ["remote"]},
-                {"key": key2, "selected": ["logs", "metrics"]}
+                {"key": key1, "selected": ["remote"], "free_text": "补充：先本地验证"},
+                {"key": key2, "selected": [], "free_text": "只要日志"}
             ]}
         }),
+    );
+    let resolved = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_list",
+        json!({"project_id": "p1"}),
+    );
+    let resolved_decision = resolved["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(decision_id))
+        .expect("resolved decision");
+    assert_eq!(
+        resolved_decision["answer"]["answers"][0]["free_text"],
+        json!("补充：先本地验证")
+    );
+    assert_eq!(
+        resolved_decision["answer"]["answers"][1]["selected"],
+        json!([])
+    );
+    assert_eq!(
+        resolved_decision["answer"]["answers"][1]["free_text"],
+        json!("只要日志")
     );
     call_ok(
         &wb,
@@ -5490,8 +5551,10 @@ fn grouped_questions_become_one_decision_and_one_writeback() {
     assert_eq!(responses.len(), 2, "{chat:?}");
     assert_eq!(responses[0]["interactionId"], json!("deploy"));
     assert_eq!(responses[0]["selected"], json!(["remote"]));
+    assert_eq!(responses[0]["freeText"], json!("补充：先本地验证"));
     assert_eq!(responses[1]["interactionId"], json!("features"));
-    assert_eq!(responses[1]["selected"], json!(["logs", "metrics"]));
+    assert_eq!(responses[1]["selected"], json!([]));
+    assert_eq!(responses[1]["freeText"], json!("只要日志"));
     let after = call_ok(
         &wb,
         &host,
@@ -5726,7 +5789,12 @@ fn question_event_resolves_decision_answered_in_agent() {
         .unwrap()
         .interactions
         .retain(|row| row["session_id"].as_str() != Some(session_id.as_str()));
-    agent.push_interaction_response(&session_id, 1, "deploy", &["remote"]);
+    agent.push_interaction_response_free_text(
+        &session_id,
+        1,
+        "deploy",
+        "直接在 agent 里填写自己的想法",
+    );
     super::agent::question_event(
         &wb,
         &json!({ "session_id": session_id, "event": "resolved" }),
@@ -5741,7 +5809,12 @@ fn question_event_resolves_decision_answered_in_agent() {
         .cloned()
         .expect("decision");
     assert_eq!(row["status"], json!("resolved"), "{row}");
-    assert_eq!(row["answer"]["answers"][0]["selected"], json!(["remote"]), "{row}");
+    assert_eq!(row["answer"]["answers"][0]["selected"], json!([]), "{row}");
+    assert_eq!(
+        row["answer"]["answers"][0]["free_text"],
+        json!("直接在 agent 里填写自己的想法"),
+        "{row}"
+    );
 }
 
 #[test]

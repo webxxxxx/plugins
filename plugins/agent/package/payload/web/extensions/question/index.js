@@ -6,6 +6,7 @@ const MAX_TITLE = 300;
 const MAX_DESCRIPTION = 1000;
 const MAX_OPTION_LABEL = 300;
 const MAX_OPTIONS = 50;
+const MAX_FREE_TEXT = 4000;
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 function cleanText(value, max) {
@@ -75,8 +76,15 @@ function summarizeAnswers(definition, selected, meta = {}) {
   const letters = definition.options
     .map((option, index) => (chosen.has(option.id) ? optionLetter(index) : ''))
     .join('');
+  const freeText = String(meta.freeText ?? '').trim();
   const questionNumber = Number.isInteger(meta.ordinal) && meta.ordinal > 0 ? meta.ordinal : 1;
-  return `Q${questionNumber}:${letters || '未选择'}`;
+  const parts = [];
+  if (letters) parts.push(letters);
+  if (freeText) {
+    const clipped = freeText.length > 80 ? `${freeText.slice(0, 80)}…` : freeText;
+    parts.push(`自由填写：${clipped}`);
+  }
+  return `Q${questionNumber}:${parts.join('；') || '未选择'}`;
 }
 
 function questionNumberIn(root) {
@@ -177,9 +185,31 @@ export default {
         }
         wrapper.append(list);
 
+        const custom = document.createElement('label');
+        custom.className = 'agent-question-custom';
+        const hint = document.createElement('span');
+        hint.className = 'agent-question-custom-hint';
+        hint.textContent = '也可以不选，直接填写自己的想法';
+        const freeText = document.createElement('textarea');
+        freeText.className = 'agent-question-free-text';
+        freeText.rows = 2;
+        freeText.maxLength = MAX_FREE_TEXT;
+        freeText.placeholder = '不选上面的选项也可以，直接写下你的想法';
+        freeText.setAttribute('aria-label', `Q${ordinal} 自由填写`);
+        custom.append(hint, freeText);
+        wrapper.append(custom);
+        freeText.addEventListener('input', () => {
+          if (readOnly || store.isAnswered(query)) {
+            sync();
+            return;
+          }
+          store.setFreeText(query, freeText.value);
+        });
+
         function sync() {
           const answer = store.answerFor(query);
           const selected = answer ? answer.selected : store.selectionFor(query);
+          const text = answer ? answer.freeText ?? '' : store.textFor(query);
           const answered = Boolean(answer);
           wrapper.classList.toggle('is-answered', answered);
           for (const [id, input] of controls) {
@@ -189,6 +219,9 @@ export default {
               readOnly || answered || Boolean(renderContext.signal?.aborted);
             input.closest('.agent-question-option')?.classList.toggle('selected', checked);
           }
+          if (freeText.value !== text) freeText.value = text;
+          freeText.disabled =
+            readOnly || answered || Boolean(renderContext.signal?.aborted);
         }
 
         const unsubscribe = store.subscribe(() => {

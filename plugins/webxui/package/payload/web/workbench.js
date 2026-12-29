@@ -1083,7 +1083,14 @@ function captureDecisionDrafts() {
       ...item.querySelectorAll('input[type="radio"]:checked, input[type="checkbox"]:checked'),
     ].map((input) => `${input.name}\u0000${input.value}`);
     const free = item.querySelector('[data-role="free-text"]')?.value || "";
-    drafts.set(id, { checks, free });
+    const questionTexts = [...item.querySelectorAll(".wb-question")]
+      .map((card) => ({
+        index: card.dataset.questionIndex,
+        value:
+          card.querySelector('[data-role="question-free-text"]')?.value || "",
+      }))
+      .filter((entry) => entry.value);
+    drafts.set(id, { checks, free, questionTexts });
   }
   return drafts;
 }
@@ -1092,7 +1099,9 @@ const decisionDraftCache = new Map();
 
 function rememberDecisionDrafts() {
   for (const [id, draft] of captureDecisionDrafts()) {
-    if (draft.checks.length > 0 || draft.free) decisionDraftCache.set(id, draft);
+    if (draft.checks.length > 0 || draft.free || draft.questionTexts.length > 0) {
+      decisionDraftCache.set(id, draft);
+    }
     else decisionDraftCache.delete(id);
   }
   const pendingIds = new Set((state.pendingDecisions || []).map((row) => row.id));
@@ -1110,6 +1119,13 @@ function restoreDecisionDrafts() {
     }
     const free = item.querySelector('[data-role="free-text"]');
     if (free && draft.free) free.value = draft.free;
+    for (const card of item.querySelectorAll(".wb-question")) {
+      const entry = draft.questionTexts?.find(
+        (row) => row.index === card.dataset.questionIndex,
+      );
+      const input = card.querySelector('[data-role="question-free-text"]');
+      if (input && entry?.value) input.value = entry.value;
+    }
     item.dispatchEvent(new Event("change", { bubbles: true }));
   }
 }

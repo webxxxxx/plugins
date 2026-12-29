@@ -6,6 +6,7 @@
 // 只要来源 assistant 消息还在已加载窗口里就能恢复；已答状态只认消息 metadata。
 const STORAGE_KEY = 'agent.interactions.pending.v1';
 const MAX_STORED_PENDING = 64;
+const MAX_FREE_TEXT = 4000;
 
 function keyOf(sessionId, kind, interactionId, sourceMessageIndex) {
   return [sessionId ?? '', kind ?? '', interactionId ?? '', sourceMessageIndex].join('\u0000');
@@ -17,6 +18,10 @@ function storage() {
   } catch {
     return null;
   }
+}
+
+function normalizeFreeText(value) {
+  return typeof value === 'string' ? value.slice(0, MAX_FREE_TEXT) : '';
 }
 
 function loadStoredPending() {
@@ -37,16 +42,17 @@ function loadStoredPending() {
         const selected = Array.isArray(item.selected)
           ? [...new Set(item.selected.map((value) => String(value)).filter(Boolean))].slice(0, 32)
           : [];
+        const freeText = normalizeFreeText(item.freeText ?? item.free_text);
         if (
           !Number.isInteger(sourceMessageIndex) ||
           sourceMessageIndex < 0 ||
           !kind ||
           !interactionId ||
-          selected.length === 0
+          (selected.length === 0 && freeText.trim().length === 0)
         ) {
           return null;
         }
-        return { sessionId, kind, interactionId, sourceMessageIndex, selected };
+        return { sessionId, kind, interactionId, sourceMessageIndex, selected, freeText };
       })
       .filter(Boolean)
       .slice(0, MAX_STORED_PENDING);
@@ -82,7 +88,9 @@ function normalizeResponse(response) {
   const selected = Array.isArray(response.selected)
     ? response.selected.map((value) => String(value)).filter(Boolean)
     : [];
-  return { kind, interactionId, sourceMessageIndex, selected };
+  const freeText = normalizeFreeText(response.freeText ?? response.free_text);
+  if (selected.length === 0 && freeText.trim().length === 0) return null;
+  return { kind, interactionId, sourceMessageIndex, selected, freeText };
 }
 
 export function createInteractionStore() {
@@ -155,6 +163,11 @@ export function createInteractionStore() {
     return value ? [...value.selected] : [];
   }
 
+  function textFor({ sessionId, kind, interactionId, sourceMessageIndex }) {
+    const value = pending.get(keyOf(sessionId, kind, interactionId, sourceMessageIndex));
+    return value ? value.freeText ?? '' : '';
+  }
+
   function answerFor({ sessionId, kind, interactionId, sourceMessageIndex }) {
     return (
       answered.get(keyOf(sessionId, kind, interactionId, sourceMessageIndex)) ?? null
@@ -171,13 +184,14 @@ export function createInteractionStore() {
     if (answered.has(key)) return selectionFor(query);
     const existing = pending.get(key);
     let selected = existing ? [...existing.selected] : [];
+    const freeText = existing ? existing.freeText ?? '' : '';
     if (multiple) {
       if (selected.includes(optionId)) selected = selected.filter((value) => value !== optionId);
       else selected = [...selected, optionId];
     } else {
       selected = selected.includes(optionId) && selected.length === 1 ? [] : [optionId];
     }
-    if (selected.length === 0) {
+    if (selected.length === 0 && freeText.trim().length === 0) {
       pending.delete(key);
     } else {
       pending.set(key, {
@@ -186,11 +200,36 @@ export function createInteractionStore() {
         interactionId: query.interactionId,
         sourceMessageIndex: query.sourceMessageIndex,
         selected,
+        freeText,
       });
     }
     persistPending(pending);
     emit();
     return [...selected];
+  }
+
+  /** 保存当前题目的自由填写草稿；和选择任一非空时保留待提交记录。 */
+  function setFreeText(query, text) {
+    const key = keyOf(query.sessionId, query.kind, query.interactionId, query.sourceMessageIndex);
+    if (answered.has(key)) return textFor(query);
+    const existing = pending.get(key);
+    const selected = existing ? [...existing.selected] : [];
+    const freeText = normalizeFreeText(text);
+    if (selected.length === 0 && freeText.trim().length === 0) {
+      pending.delete(key);
+    } else {
+      pending.set(key, {
+        sessionId: query.sessionId ?? '',
+        kind: query.kind,
+        interactionId: query.interactionId,
+        sourceMessageIndex: query.sourceMessageIndex,
+        selected,
+        freeText,
+      });
+    }
+    persistPending(pending);
+    emit();
+    return freeText;
   }
 
   function clearSelection(query) {
@@ -206,14 +245,19 @@ export function createInteractionStore() {
     const sid = sessionId ?? '';
     const items = [];
     for (const [key, value] of pending) {
-      if (value.sessionId !== sid || value.selected.length === 0) continue;
+      const freeText = normalizeFreeText(value.freeText).trim();
+      if (value.sessionId !== sid || (value.selected.length === 0 && freeText.length === 0)) {
+        continue;
+      }
       if (answered.has(key)) continue;
-      items.push({
+      const response = {
         kind: value.kind,
         interactionId: value.interactionId,
         sourceMessageIndex: value.sourceMessageIndex,
         selected: [...value.selected],
-      });
+      };
+      if (freeText) response.freeText = freeText;
+      items.push(response);
     }
     items.sort(
       (left, right) =>
@@ -246,9 +290,11 @@ export function createInteractionStore() {
     subscribe,
     applyMessages,
     selectionFor,
+    textFor,
     answerFor,
     isAnswered,
     toggle,
+    setFreeText,
     clearSelection,
     collectResponses,
     hasPendingSelections,

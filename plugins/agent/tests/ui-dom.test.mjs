@@ -2688,6 +2688,61 @@ await runCheck(
 );
 console.log('ui-dom question interaction test passed');
 
+await runCheck(
+  browser,
+  makeStub({ state: stateQuestion }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 500));
+    let widgets = [...document.querySelectorAll('.agent-question')];
+    const inputs = widgets.map((item) => item.querySelector('.agent-question-free-text'));
+    const first = inputs[0];
+    if (first) {
+      first.value = '先做小范围验证';
+      first.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await new Promise((r) => setTimeout(r, 80));
+    const send = document.querySelector('[data-agent-id="send_button"]');
+    body.dataset.qtextready = String(
+      widgets.length === 2 &&
+        inputs.every((input) => input && input.maxLength === 4000) &&
+        !send?.disabled,
+    );
+
+    document.querySelector('[data-agent-id="refresh_button"]')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    widgets = [...document.querySelectorAll('.agent-question')];
+    body.dataset.qtextrestore = String(
+      widgets[0]?.querySelector('.agent-question-free-text')?.value === '先做小范围验证',
+    );
+
+    document.querySelector('[data-agent-id="send_button"]')?.click();
+    await new Promise((r) => setTimeout(r, 220));
+    const chat = (globalThis.__pluginArgs ?? []).find((call) => call.name === 'chat');
+    const responses = chat?.args?.interaction_responses;
+    body.dataset.qtextsubmit = String(
+      Array.isArray(responses) &&
+        responses.length === 1 &&
+        responses[0].interactionId === 'deploy-mode' &&
+        responses[0].selected.length === 0 &&
+        responses[0].freeText === '先做小范围验证',
+    );
+    await new Promise((r) => setTimeout(r, 120));
+    const answered = document.querySelector('.agent-question');
+    const summary = [...document.querySelectorAll('.agent-user-interaction-summary')]
+      .map((node) => node.textContent)
+      .join('|');
+    body.dataset.qtextanswered = String(
+      answered?.classList.contains('is-answered') &&
+        answered?.querySelector('.agent-question-free-text')?.disabled === true &&
+        summary.includes('自由填写：先做小范围验证'),
+    );
+  }, 1200);`,
+  { qtextready: 'true', qtextrestore: 'true', qtextsubmit: 'true', qtextanswered: 'true' },
+  6000,
+);
+console.log('ui-dom question free-text test passed');
+
 const stateQuestionBatches = {
   ...stateMarkdown,
   user_prompts: ['并行结果'],

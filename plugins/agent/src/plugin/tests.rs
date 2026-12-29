@@ -450,12 +450,10 @@
             .contains("\"deploy-mode\""));
         let _ = requests.recv().expect("question request");
 
-        let response = json!([{
-            "kind": "question",
-            "interactionId": "deploy-mode",
-            "sourceMessageIndex": 1,
-            "selected": ["docker"]
-        }]);
+        let response = json!([
+            {"kind":"question","interactionId":"deploy-mode","sourceMessageIndex":1,"selected":["docker"],"freeText":"只在夜间发布"},
+            {"kind":"question","interactionId":"features","sourceMessageIndex":1,"selected":[],"freeText":"先只要日志"}
+        ]);
         for (bad, expected) in [
             (
                 json!([{"kind":"question","interactionId":"deploy-mode","sourceMessageIndex":1,"selected":["nope"]}]),
@@ -503,7 +501,8 @@
         assert_eq!(answer["interaction_responses"], response);
         let content = answer["content"].as_str().expect("content");
         assert!(content.contains("[交互选择]"), "{content}");
-        assert!(content.contains("\"selected\":[\"docker\"]"), "{content}");
+        assert!(content.contains("\"selected\":[\"docker\"]") && content.contains("\"freeText\":\"只在夜间发布\""), "{content}");
+        assert!(content.contains("\"freeText\":\"先只要日志\""), "{content}");
         assert!(!content.contains("Docker 部署"), "{content}");
         assert!(!content.contains("选择部署方式"), "{content}");
         let request = requests.recv().expect("selection request");
@@ -571,6 +570,7 @@
             interaction_id: "deploy-mode".into(),
             source_message_index: 0,
             selected: vec!["docker".into()],
+            free_text: String::new(),
         }]));
         let messages = Value::Array(vec![
             crate::events::message_json(&user),

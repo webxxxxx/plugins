@@ -269,8 +269,14 @@ impl InteractionKind for QuestionKind {
             .iter()
             .find(|definition| definition.id == response.interaction_id)
             .ok_or_else(|| format!("来源消息不包含提问：{}", response.interaction_id))?;
-        if !definition.multiple && response.selected.len() != 1 {
+        if !definition.multiple && !response.selected.is_empty() && response.selected.len() != 1 {
             return Err(format!("单选题只能选择一项：{}", response.interaction_id));
+        }
+        if response.selected.is_empty() && response.free_text.trim().is_empty() {
+            return Err(format!(
+                "题目 {} 需要选择选项或填写自由文本",
+                response.interaction_id
+            ));
         }
         for selected in &response.selected {
             if !definition
@@ -288,12 +294,16 @@ impl InteractionKind for QuestionKind {
     }
 
     fn serialize_for_model(&self, response: &InteractionResponse) -> String {
-        json!({
+        let mut payload = json!({
             "kind": response.kind,
             "interactionId": response.interaction_id,
             "selected": response.selected,
-        })
-        .to_string()
+        });
+        let free_text = response.free_text.trim();
+        if !free_text.is_empty() {
+            payload["freeText"] = json!(free_text);
+        }
+        payload.to_string()
     }
 }
 
@@ -312,6 +322,7 @@ mod tests {
             interaction_id: id.to_string(),
             source_message_index: index,
             selected: selected.iter().map(|value| value.to_string()).collect(),
+            free_text: String::new(),
         }
     }
 
@@ -387,6 +398,42 @@ mod tests {
         assert!(!serialized.contains("A"));
         assert!(!serialized.contains("标题"));
     }
+
+    #[test]
+    fn free_text_can_answer_without_selecting_an_option() {
+        let registry = InteractionKindRegistry::builtin();
+        let kind = registry.get("question").expect("question");
+        let mut free_only = response("q1", &[], 0);
+        free_only.free_text = "先做本地验证，再决定部署方式".into();
+        kind.validate_response(SINGLE, &free_only)
+            .expect("single free text only");
+        kind.validate_response(QUESTION, &free_only)
+            .expect("multi free text only");
+
+        let mut both = response("q1", &["a"], 0);
+        both.free_text = "补充：只在夜间发布".into();
+        kind.validate_response(SINGLE, &both)
+            .expect("selection and free text");
+
+        let mut empty = response("q1", &[], 0);
+        empty.free_text = "   ".into();
+        let error = kind
+            .validate_response(SINGLE, &empty)
+            .expect_err("whitespace only");
+        assert!(error.contains("自由文本"), "{error}");
+    }
+
+    #[test]
+    fn model_serialization_includes_non_empty_free_text() {
+        let mut response = response("q1", &[], 0);
+        response.free_text = "  只保留日志  ".into();
+        let serialized = QuestionKind.serialize_for_model(&response);
+        let value: Value = serde_json::from_str(&serialized).expect("json");
+        assert_eq!(value["freeText"], json!("只保留日志"));
+        assert_eq!(value["selected"], json!([]));
+        assert!(!serialized.contains("标题"));
+    }
+
     #[test]
     fn option_ids_with_dots_and_plus_are_accepted() {
         let content = r#"```question

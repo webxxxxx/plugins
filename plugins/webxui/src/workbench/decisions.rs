@@ -15,6 +15,8 @@ use super::store::{
 };
 use crate::components::Paths;
 
+const MAX_FREE_TEXT_CHARS: usize = 4000;
+
 fn decisions_dir(project: &Project) -> PathBuf {
     scratch_dir(project).join("decisions")
 }
@@ -558,10 +560,36 @@ fn question_selected_texts(raw: &Value) -> Result<Vec<String>, String> {
     Ok(texts)
 }
 
+fn question_free_text(raw: &Value) -> Result<Option<String>, String> {
+    let Some(map) = raw.as_object() else {
+        return Ok(None);
+    };
+    let Some(value) = map.get("free_text").or_else(|| map.get("freeText")) else {
+        return Ok(None);
+    };
+    let text = value
+        .as_str()
+        .ok_or_else(|| "题目的自由文本必须是字符串".to_string())?
+        .trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if text.chars().count() > MAX_FREE_TEXT_CHARS {
+        return Err(format!("自由填写最多 {MAX_FREE_TEXT_CHARS} 个字符"));
+    }
+    if text
+        .chars()
+        .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
+    {
+        return Err("自由填写含非法控制字符".to_string());
+    }
+    Ok(Some(text.to_string()))
+}
+
 fn parse_question_answer(
     question: &Value,
     raw: &Value,
-) -> Result<(Vec<String>, Vec<Value>), String> {
+) -> Result<(Vec<String>, Vec<Value>, Option<String>), String> {
     let options = question
         .get("options")
         .and_then(Value::as_array)
@@ -572,9 +600,10 @@ fn parse_question_answer(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let texts = question_selected_texts(raw)?;
-    if texts.is_empty() {
+    let free_text = question_free_text(raw)?;
+    if texts.is_empty() && free_text.is_none() {
         return Err(format!(
-            "问题 {} 没有选择任何选项",
+            "问题 {} 需要选择选项或填写自由文本",
             question.get("title").and_then(Value::as_str).unwrap_or("?")
         ));
     }
@@ -599,13 +628,13 @@ fn parse_question_answer(
         selected.push(id);
         labels.push(option.get("label").cloned().unwrap_or(Value::Null));
     }
-    if !multiple && selected.len() != 1 {
+    if !multiple && selected.len() > 1 {
         return Err(format!(
-            "问题 {} 是单选，必须恰好选择一个选项",
+            "问题 {} 是单选，最多选择一个选项",
             question.get("title").and_then(Value::as_str).unwrap_or("?")
         ));
     }
-    Ok((selected, labels))
+    Ok((selected, labels, free_text))
 }
 
 fn find_question_index(questions: &[Value], item: &Value) -> Result<usize, String> {
@@ -661,20 +690,27 @@ fn parse_questions_answer(questions: &[Value], raw: &Value) -> Result<Value, Str
         .is_some_and(Value::is_array);
     if questions.len() == 1 && !has_answers {
         let question = &questions[0];
-        let (ids, labels) = parse_question_answer(question, raw)?;
+        let (ids, labels, free_text) = parse_question_answer(question, raw)?;
+        let mut row = json!({
+            "key": question.get("key").cloned().unwrap_or(Value::Null),
+            "kind": question.get("kind").cloned().unwrap_or(json!("question")),
+            "interaction_id": question.get("interaction_id").cloned().unwrap_or(Value::Null),
+            "source_message_index": question.get("source_message_index").cloned().unwrap_or(json!(0)),
+            "ordinal": question.get("ordinal").cloned().unwrap_or(json!(1)),
+            "selected": ids.clone(),
+            "labels": labels.clone(),
+        });
+        if let Some(text) = &free_text {
+            row["free_text"] = json!(text);
+        }
         let mut answer = json!({
-            "answers": [{
-                "key": question.get("key").cloned().unwrap_or(Value::Null),
-                "kind": question.get("kind").cloned().unwrap_or(json!("question")),
-                "interaction_id": question.get("interaction_id").cloned().unwrap_or(Value::Null),
-                "source_message_index": question.get("source_message_index").cloned().unwrap_or(json!(0)),
-                "ordinal": question.get("ordinal").cloned().unwrap_or(json!(1)),
-                "selected": ids.clone(),
-                "labels": labels.clone(),
-            }],
+            "answers": [row],
             "values": ids,
             "labels": labels,
         });
+        if let Some(text) = free_text {
+            answer["free_text"] = json!(text);
+        }
         if answer["values"].as_array().is_some_and(|items| items.len() == 1) {
             answer["value"] = answer["values"][0].clone();
             answer["label"] = answer["labels"][0].clone();
@@ -694,30 +730,22 @@ fn parse_questions_answer(questions: &[Value], raw: &Value) -> Result<Value, Str
         _ if questions.len() == 1 => vec![raw.clone()],
         _ => return Err("组合提问的 answer 需要 answers 数组".to_string()),
     };
-    let mut selected: Vec<Option<(Vec<String>, Vec<Value>)>> =
+    let mut selected: Vec<Option<(Vec<String>, Vec<Value>, Option<String>)>> =
         vec![None; questions.len()];
     for item in items {
         let index = find_question_index(questions, &item)?;
         if selected[index].is_some() {
             return Err(format!("问题重复回答：{index}"));
         }
-        let raw_selected = item
-            .get("selected")
-            .or_else(|| item.get("values"))
-            .or_else(|| item.get("option_ids"))
-            .or_else(|| item.get("optionIds"))
-            .or_else(|| item.get("value"))
-            .cloned()
-            .unwrap_or(Value::Null);
-        selected[index] = Some(parse_question_answer(&questions[index], &raw_selected)?);
+        selected[index] = Some(parse_question_answer(&questions[index], &item)?);
     }
     if selected.iter().any(Option::is_none) {
         return Err("组合提问必须一次回答全部问题".to_string());
     }
     let mut answers = Vec::new();
     for (question, choice) in questions.iter().zip(selected.into_iter()) {
-        let (ids, labels) = choice.expect("all questions answered");
-        answers.push(json!({
+        let (ids, labels, free_text) = choice.expect("all questions answered");
+        let mut row = json!({
             "key": question.get("key").cloned().unwrap_or(Value::Null),
             "kind": question.get("kind").cloned().unwrap_or(json!("question")),
             "interaction_id": question.get("interaction_id").cloned().unwrap_or(Value::Null),
@@ -725,7 +753,11 @@ fn parse_questions_answer(questions: &[Value], raw: &Value) -> Result<Value, Str
             "ordinal": question.get("ordinal").cloned().unwrap_or(json!(1)),
             "selected": ids,
             "labels": labels,
-        }));
+        });
+        if let Some(text) = &free_text {
+            row["free_text"] = json!(text);
+        }
+        answers.push(row);
     }
     let mut answer = json!({ "answers": answers });
     if questions.len() == 1 {
@@ -735,6 +767,9 @@ fn parse_questions_answer(questions: &[Value], raw: &Value) -> Result<Value, Str
         if first["selected"].as_array().is_some_and(|items| items.len() == 1) {
             answer["value"] = first["selected"][0].clone();
             answer["label"] = first["labels"][0].clone();
+        }
+        if !first["free_text"].is_null() {
+            answer["free_text"] = first["free_text"].clone();
         }
     }
     Ok(answer)
@@ -1118,4 +1153,96 @@ pub fn counts(project: &Project) -> Result<Value, String> {
         "cancelled": count("cancelled"),
         "skipped": count("skipped"),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn questions() -> Vec<Value> {
+        vec![
+            json!({
+                "key": "q1",
+                "title": "怎么部署",
+                "multiple": false,
+                "options": [{"id": "local", "label": "本地"}, {"id": "remote", "label": "远端"}]
+            }),
+            json!({
+                "key": "q2",
+                "title": "启用功能",
+                "multiple": true,
+                "options": [{"id": "logs", "label": "日志"}, {"id": "metrics", "label": "指标"}]
+            }),
+        ]
+    }
+
+    #[test]
+    fn single_question_accepts_free_text_without_selection() {
+        let questions = questions();
+        let answer = parse_questions_answer(
+            &questions[..1],
+            &json!({"selected": [], "free_text": "先本地验证"}),
+        )
+        .expect("free-text answer");
+        assert_eq!(answer["answers"][0]["selected"], json!([]));
+        assert_eq!(answer["answers"][0]["free_text"], json!("先本地验证"));
+        assert_eq!(answer["free_text"], json!("先本地验证"));
+        assert!(answer.get("value").is_none());
+    }
+
+    #[test]
+    fn grouped_questions_keep_selection_and_free_text_per_question() {
+        let answer = parse_questions_answer(
+            &questions(),
+            &json!({"answers": [
+                {"key": "q1", "selected": ["remote"], "free_text": "补充说明"},
+                {"key": "q2", "selected": [], "free_text": "只要日志"}
+            ]}),
+        )
+        .expect("grouped answer");
+        assert_eq!(answer["answers"][0]["selected"], json!(["remote"]));
+        assert_eq!(answer["answers"][0]["free_text"], json!("补充说明"));
+        assert_eq!(answer["answers"][1]["selected"], json!([]));
+        assert_eq!(answer["answers"][1]["free_text"], json!("只要日志"));
+    }
+
+    #[test]
+    fn free_text_only_answers_reject_empty_duplicate_choice_and_oversize() {
+        let questions = questions();
+        let error = parse_questions_answer(
+            &questions[..1],
+            &json!({"selected": [], "free_text": "   "}),
+        )
+        .expect_err("empty answer");
+        assert!(error.contains("需要选择选项或填写自由文本"), "{error}");
+
+        let error = parse_questions_answer(
+            &questions[..1],
+            &json!({"selected": ["local", "remote"], "free_text": "都行"}),
+        )
+        .expect_err("single with two");
+        assert!(error.contains("单选"), "{error}");
+
+        let error = parse_questions_answer(
+            &questions[..1],
+            &json!({"selected": [], "free_text": "字".repeat(MAX_FREE_TEXT_CHARS + 1)}),
+        )
+        .expect_err("too long");
+        assert!(error.contains("最多"), "{error}");
+    }
+
+    #[test]
+    fn old_option_only_answers_still_resolve_without_free_text() {
+        let answer = parse_questions_answer(
+            &questions(),
+            &json!({"answers": [
+                {"key": "q1", "selected": ["local"]},
+                {"key": "q2", "selected": ["logs"]}
+            ]}),
+        )
+        .expect("legacy answer");
+        assert_eq!(answer["answers"][0]["selected"], json!(["local"]));
+        assert!(answer["answers"][0].get("free_text").is_none());
+        assert!(answer["answers"][1].get("free_text").is_none());
+    }
 }

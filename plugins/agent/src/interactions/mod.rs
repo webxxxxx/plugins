@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 pub const MAX_INTERACTION_RESPONSES: usize = 16;
 pub const MAX_SELECTED_OPTIONS: usize = 32;
+pub const MAX_FREE_TEXT_CHARS: usize = 4000;
 const MAX_ID_CHARS: usize = 64;
 const MAX_SELECTED_CHARS: usize = 64;
 
@@ -22,7 +23,11 @@ pub struct InteractionResponse {
     pub kind: String,
     pub interaction_id: String,
     pub source_message_index: usize,
+    #[serde(default)]
     pub selected: Vec<String>,
+    /// 用户对本题的自由填写；旧的仅选项响应缺省为空。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub free_text: String,
 }
 
 pub trait InteractionKind: Send + Sync {
@@ -80,9 +85,29 @@ impl InteractionKindRegistry {
                 response.interaction_id
             ));
         }
-        if response.selected.is_empty() || response.selected.len() > MAX_SELECTED_OPTIONS {
+        if response.selected.len() > MAX_SELECTED_OPTIONS {
             return Err(format!(
-                "selected 必须为 1..={MAX_SELECTED_OPTIONS} 项：{}",
+                "selected 最多为 {MAX_SELECTED_OPTIONS} 项：{}",
+                response.interaction_id
+            ));
+        }
+        if response.free_text.chars().count() > MAX_FREE_TEXT_CHARS {
+            return Err(format!(
+                "freeText 最多为 {MAX_FREE_TEXT_CHARS} 个字符：{}",
+                response.interaction_id
+            ));
+        }
+        if response.free_text.chars().any(|character| {
+            character.is_control() && !matches!(character, '\n' | '\r' | '\t')
+        }) {
+            return Err(format!(
+                "freeText 含非法控制字符：{}",
+                response.interaction_id
+            ));
+        }
+        if response.selected.is_empty() && response.free_text.trim().is_empty() {
+            return Err(format!(
+                "selected 与 freeText 至少需要一项：{}",
                 response.interaction_id
             ));
         }
@@ -271,6 +296,65 @@ mod tests {
     }
 
     #[test]
+    fn parse_responses_accepts_free_text_only_and_both_answers() {
+        let free_only = json!([{
+            "kind": "question",
+            "interactionId": "q1",
+            "sourceMessageIndex": 0,
+            "selected": [],
+            "freeText": "我想先小范围验证"
+        }]);
+        let parsed =
+            InteractionKindRegistry::parse_responses(Some(&free_only)).expect("free text only");
+        assert_eq!(parsed[0].selected, Vec::<String>::new());
+        assert_eq!(parsed[0].free_text, "我想先小范围验证");
+
+        let omitted = json!([{
+            "kind": "question",
+            "interactionId": "q1",
+            "sourceMessageIndex": 0,
+            "freeText": "省略 selected 也可以"
+        }]);
+        let parsed = InteractionKindRegistry::parse_responses(Some(&omitted))
+            .expect("selected omitted with free text");
+        assert_eq!(parsed[0].selected, Vec::<String>::new());
+        assert_eq!(parsed[0].free_text, "省略 selected 也可以");
+
+        let both = json!([{
+            "kind": "question",
+            "interactionId": "q1",
+            "sourceMessageIndex": 0,
+            "selected": ["a"],
+            "freeText": "补充说明"
+        }]);
+        let parsed = InteractionKindRegistry::parse_responses(Some(&both)).expect("both");
+        assert_eq!(parsed[0].selected, vec!["a"]);
+        assert_eq!(parsed[0].free_text, "补充说明");
+
+        let empty = json!([{
+            "kind": "question",
+            "interactionId": "q1",
+            "sourceMessageIndex": 0,
+            "selected": [],
+            "freeText": "   "
+        }]);
+        assert!(InteractionKindRegistry::parse_responses(Some(&empty))
+            .expect_err("empty answer")
+            .contains("至少需要一项"));
+
+        let too_long = json!([{
+            "kind": "question",
+            "interactionId": "q1",
+            "sourceMessageIndex": 0,
+            "selected": [],
+            "freeText": "字".repeat(MAX_FREE_TEXT_CHARS + 1)
+        }]);
+        assert!(InteractionKindRegistry::parse_responses(Some(&too_long))
+            .expect_err("too long")
+            .contains("freeText 最多"));
+    }
+
+    #[test]
     fn duplicate_answered_response_is_expired_and_source_must_be_assistant() {
         let registry = InteractionKindRegistry::builtin();
         let content = "```question\n{\"id\":\"q1\",\"title\":\"选一个\",\"options\":[{\"id\":\"a\",\"label\":\"A\"},{\"id\":\"b\",\"label\":\"B\"}]}\n```";
@@ -284,6 +368,7 @@ mod tests {
             interaction_id: "q1".to_string(),
             source_message_index: 0,
             selected: vec!["a".to_string()],
+            free_text: String::new(),
         };
         registry
             .validate_against_messages(&messages, std::slice::from_ref(&response))
@@ -314,6 +399,7 @@ mod tests {
             interaction_id: "q1".to_string(),
             source_message_index: 0,
             selected: vec!["a".to_string(), "b".to_string()],
+            free_text: String::new(),
         };
         let prompt = registry.model_prompt(&[response]).expect("prompt");
         assert!(prompt.contains("\"interactionId\":\"q1\""), "{prompt}");
@@ -326,6 +412,7 @@ mod tests {
                 interaction_id: "q1".into(),
                 source_message_index: 0,
                 selected: vec!["a".into()],
+                free_text: String::new(),
             }])["interaction_responses"][0]["interactionId"],
             "q1"
         );
@@ -360,6 +447,7 @@ mod tests {
             interaction_id: "stars".into(),
             source_message_index: 0,
             selected: vec!["5".into()],
+            free_text: String::new(),
         };
         let messages = vec![Message {
             role: Role::Assistant,

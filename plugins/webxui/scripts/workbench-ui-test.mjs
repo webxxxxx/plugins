@@ -31,6 +31,7 @@ import {
   requirementRetryControl,
   requirementRetryDisabled,
   sameDetail,
+  selectedQuestionFreeText,
   selectedQuestionOptions,
   STATUS_LABELS,
   ticketRows,
@@ -172,6 +173,81 @@ test("decision answer groups all questions into one submission", () => {
         ],
       }),
     /单选题/,
+  );
+});
+
+test("question answers accept free text without selecting options", () => {
+  const decision = {
+    status: "pending",
+    questions: [
+      {
+        key: "1:1:deploy",
+        title: "怎么部署",
+        multiple: false,
+        options: [{ id: "local", label: "本地" }, { id: "remote", label: "远端" }],
+      },
+      {
+        key: "1:2:features",
+        title: "启用功能",
+        multiple: true,
+        options: [{ id: "logs", label: "日志" }, { id: "metrics", label: "指标" }],
+      },
+    ],
+  };
+  assert.deepEqual(
+    decisionAnswer(decision, {
+      answers: [
+        { key: "1:1:deploy", selected: [], freeText: "先做本地验证" },
+        { key: "1:2:features", selected: ["logs"], freeText: "只要日志" },
+      ],
+    }),
+    {
+      answers: [
+        { key: "1:1:deploy", selected: [], free_text: "先做本地验证" },
+        { key: "1:2:features", selected: ["logs"], free_text: "只要日志" },
+      ],
+    },
+  );
+  assert.throws(
+    () =>
+      decisionAnswer(decision, {
+        answers: [
+          { key: "1:1:deploy", selected: ["local", "remote"], freeText: "都行" },
+          { key: "1:2:features", selected: [] },
+        ],
+      }),
+    /单选题/,
+  );
+  assert.throws(
+    () =>
+      decisionAnswer(decision, {
+        answers: [
+          { key: "1:1:deploy", selected: [] },
+          { key: "1:2:features", selected: [] },
+        ],
+      }),
+    /请回答/,
+  );
+  assert.equal(
+    selectedQuestionFreeText(decision, {
+      key: "1:1:deploy",
+      options: [],
+    }),
+    "",
+  );
+  assert.equal(
+    selectedQuestionFreeText(
+      {
+        questions: decision.questions,
+        answer: {
+          answers: [
+            { key: "1:1:deploy", selected: [], free_text: "先做本地验证" },
+          ],
+        },
+      },
+      decision.questions[0],
+    ),
+    "先做本地验证",
   );
 });
 
@@ -426,6 +502,23 @@ test("decision history times and answer summary are formatted", () => {
   );
   assert.equal(
     decisionAnswerSummary({
+      questions: [{ key: "q1", title: "选一个", options: [{ id: "a", label: "方案 A" }] }],
+      answer: { answers: [{ key: "q1", selected: [], free_text: "我的想法" }] },
+    }),
+    "选一个：（未选择）（自由填写：我的想法）",
+  );
+  assert.equal(
+    decisionAnswerSummary({
+      questions: [{ key: "q1", title: "选一个", options: [{ id: "a", label: "方案 A" }] }],
+      answer: {
+        answers: [{ key: "q1", selected: [], free_text: "我的想法" }],
+        free_text: "我的想法",
+      },
+    }),
+    "选一个：（未选择）（自由填写：我的想法）",
+  );
+  assert.equal(
+    decisionAnswerSummary({
       options: [{ id: "approve", label: "批准" }, { id: "deny", label: "拒绝" }],
       answer: { value: "approve" },
     }),
@@ -549,6 +642,26 @@ test("workbench-view imports every model helper it calls", () => {
   if (/\bselectedQuestionOptions\s*\(/.test(source)) {
     assert.ok(imported.has("selectedQuestionOptions"), "selectedQuestionOptions import missing");
   }
+  if (/\bselectedQuestionFreeText\s*\(/.test(source)) {
+    assert.ok(imported.has("selectedQuestionFreeText"), "selectedQuestionFreeText import missing");
+  }
+});
+
+test("question cards always include an optional free-text input", () => {
+  const view = fs.readFileSync(
+    new URL("../package/payload/web/workbench-view.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(view, /data-role="question-free-text"/);
+  assert.match(view, /input\.maxLength = 4000/);
+  assert.match(view, /selectedQuestionFreeText\(decision, question\)/);
+  assert.match(view, /item\.addEventListener\("input", \(\) => syncAnswerProgress\(item\)\)/);
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(app, /questionTexts/);
+  assert.match(app, /data-role="question-free-text"/);
 });
 
 test("release attachment actions use icons instead of text buttons", () => {

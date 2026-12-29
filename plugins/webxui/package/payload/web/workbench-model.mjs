@@ -150,15 +150,21 @@ export function decisionAnswer(decision, input) {
       const selected = Array.isArray(item?.selected)
         ? [...new Set(item.selected.map((value) => String(value)).filter(Boolean))]
         : [];
+      const freeText = asText(item?.freeText ?? item?.free_text);
       const optionIds = new Set((question.options || []).map((option) => option.id));
-      if (selected.length === 0) throw new Error(`请回答：${question.title || question.key}`);
-      if (!question.multiple && selected.length !== 1) {
+      if (!selected.length && !freeText) {
+        throw new Error(`请回答：${question.title || question.key}`);
+      }
+      if (!question.multiple && selected.length > 1) {
         throw new Error(`单选题只能选择一个答案：${question.title || question.key}`);
       }
+      if (freeText.length > 4000) throw new Error("自由填写最多 4000 个字符");
       if (selected.some((value) => !optionIds.has(value))) {
         throw new Error('选项不存在');
       }
-      return { key: question.key, selected };
+      const answer = { key: question.key, selected };
+      if (freeText) answer.free_text = freeText;
+      return answer;
     });
     return { answers };
   }
@@ -246,6 +252,25 @@ export function selectedQuestionOptions(decision, question) {
   return typeof decision?.answer?.value === 'string' ? [decision.answer.value] : [];
 }
 
+/** 已解决 question 的自由填写：优先 answer.answers 对应题，兼容旧单题顶层字段。 */
+export function selectedQuestionFreeText(decision, question) {
+  const answers = decision?.answer?.answers;
+  if (Array.isArray(answers)) {
+    const row = answers.find(
+      (answer) =>
+        answer &&
+        (answer.key === question?.key ||
+          (question?.interaction_id && answer.interaction_id === question.interaction_id)),
+    );
+    const text = row?.free_text ?? row?.freeText;
+    return typeof text === 'string' ? text : "";
+  }
+  const questions = Array.isArray(decision?.questions) ? decision.questions : [];
+  if (questions.length !== 1) return "";
+  const text = decision?.answer?.free_text ?? decision?.answer?.freeText;
+  return typeof text === 'string' ? text : "";
+}
+
 /** 本地时间统一显示到秒；悬停 title 用同一完整本地时间。 */
 export function formatLocalTimestamp(ms) {
   const value = Number(ms);
@@ -284,9 +309,13 @@ export function decisionAnswerSummary(decision) {
         (id) => (question?.options || []).find((option) => option.id === id)?.label || id,
       );
       const title = question?.title || question?.key || `Q${index + 1}`;
-      return `${title}：${labels.join('、') || '（未选择）'}`;
+      const freeText = asText(item?.free_text ?? item?.freeText);
+      return `${title}：${labels.join('、') || '（未选择）'}${freeText ? `（自由填写：${freeText}）` : ''}`;
     });
-    if (free) rows.push(`自由文本：${free}`);
+    const hasQuestionFreeText = answer.answers.some((item) =>
+      Boolean(asText(item?.free_text ?? item?.freeText)),
+    );
+    if (free && !hasQuestionFreeText) rows.push(`自由文本：${free}`);
     return rows.join('；');
   }
   const value = answer.value ?? answer.optionId ?? answer.label;
