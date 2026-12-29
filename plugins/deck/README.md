@@ -261,7 +261,10 @@ Gitee 仍按正文约定（`Part of` / `Effort`）解析父子关系。远端单
   `part_of` 归一化、不要手写票文件、关规格约束）；`deck_issue_create` 把 `part_of` 写成规范父票引用
   并在写后读回校验，不一致时返回 `partial` 明确告警；`deck_issue_get` 返回 `parentKey`，规格详情
   也返回实施票 `children`；`deck_issue_patch` 关闭规格时要求已有实施票、全部实施票已关闭，并在
-  同一次调用里带 `comment` 写入收口评论，否则拒绝关闭。
+  同一次调用里带 `comment` 写入收口评论，否则拒绝关闭。11 个常驻 Agent 工具的 schema 描述已精简：
+  顶层说明去掉重复枚举/平台字段映射与展示细节，并移除 `workspace`/`trackerRoot`/`backend`/
+  `sessionId` 四条重复参数说明；按核心估算从 3,799 tokens 降到 2,738 tokens（-1,061，约 27.9%），
+  全部参数名、类型、范围与嵌套约束及运行行为不变，由 `tests/resident_agent_tool_schema.rs` 锁定。
 - 当前工作区没有 effort 时显示“创建需求”入口，点击后复用新建需求选择（探索地图/实施地图），
   选择后把对应技能提示词填入当前会话输入框（不新开会话）并关闭抽屉；技能在需要时创建 `map.md` 或 `spec.md`
   与后续票据，需求文件写入后 Deck 刷新快照并展示，不再预先生成 map/spec 双骨架。

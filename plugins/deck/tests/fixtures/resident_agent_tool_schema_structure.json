@@ -1,0 +1,713 @@
+[
+  {
+    "effect": "read",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "trackerRoot": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "workspace": {
+          "maxLength": 4096,
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "context"
+  },
+  {
+    "effect": "read",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "assignee": {
+          "type": "string"
+        },
+        "backend": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "query": {
+          "type": "string"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "open",
+            "closed",
+            "all"
+          ],
+          "type": "string"
+        },
+        "trackerRoot": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "issue",
+            "map",
+            "spec",
+            "all"
+          ],
+          "type": "string"
+        },
+        "workspace": {
+          "maxLength": 4096,
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "issue_list"
+  },
+  {
+    "effect": "read",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "body": {
+          "enum": [
+            "excerpt",
+            "full"
+          ],
+          "type": "string"
+        },
+        "comments": {
+          "type": "number"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string"
+        },
+        "key": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "trackerRoot": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "workspace": {
+          "maxLength": 4096,
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "name": "issue_get"
+  },
+  {
+    "effect": "write",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "backend": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "blockedBy": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "body": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string"
+        },
+        "idempotencyKey": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "map",
+            "map-ticket",
+            "spec",
+            "spec-ticket",
+            "bug",
+            "issue"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "enum": [
+            "wayfinder:research",
+            "wayfinder:prototype",
+            "wayfinder:grilling",
+            "wayfinder:task"
+          ],
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "originalWords": {
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "source"
+          ],
+          "type": "object"
+        },
+        "parentKey": {
+          "type": "string"
+        },
+        "partOf": {
+          "type": "string"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "trackerRoot": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "workspace": {
+          "maxLength": 4096,
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "name": "issue_create"
+  },
+  {
+    "effect": "write",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "addLabels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "assignees": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "backend": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "bodyDigest": {
+          "type": "string"
+        },
+        "close": {
+          "type": "boolean"
+        },
+        "closeReason": {
+          "type": "string"
+        },
+        "comment": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string"
+        },
+        "key": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "originalWords": {
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "source"
+          ],
+          "type": "object"
+        },
+        "progress": {
+          "additionalProperties": false,
+          "properties": {
+            "note": {
+              "type": "string"
+            },
+            "percent": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "percent",
+            "note"
+          ],
+          "type": "object"
+        },
+        "removeLabels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "trackerRoot": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "workspace": {
+          "maxLength": 4096,
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "name": "issue_patch"
+  },
+  {
+    "effect": "write",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string"
+        },
+        "key": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "release": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "trackerRoot": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "workspace": {
+          "maxLength": 4096,
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "name": "issue_report"
+  },
+  {
+    "effect": "read",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "detail": {
+          "enum": [
+            "full",
+            "thin"
+          ],
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string"
+        },
+        "key": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "trackerRoot": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "workspace": {
+          "maxLength": 4096,
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "name": "map_snapshot"
+  },
+  {
+    "effect": "write",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "blockedBy": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "edges": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "blocked-by",
+                  "parent"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "parentKey": {
+          "type": "string"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "trackerRoot": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "workspace": {
+          "maxLength": 4096,
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "map_link"
+  },
+  {
+    "effect": "write",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "children": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "assignees": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "body": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "map-ticket",
+                  "bug",
+                  "issue"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "labels": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "title",
+              "kind"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "edges": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "blocked-by",
+                  "parent"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "planId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "trackerRoot": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "workspace": {
+          "maxLength": 4096,
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "children"
+      ],
+      "type": "object"
+    },
+    "name": "map_plan_create"
+  },
+  {
+    "effect": "read",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "includeStale": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "trackerRoot": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "workspace": {
+          "maxLength": 4096,
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "work_route"
+  },
+  {
+    "effect": "read",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "trackerRoot": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "workspace": {
+          "maxLength": 4096,
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "probe"
+  }
+]

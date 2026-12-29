@@ -236,7 +236,7 @@
     {
       "name": "issue_create",
       "effect": "write",
-      "desc": "建一张票：kind=map/spec/map-ticket/spec-ticket/bug/issue；map/spec 是容器，工单用 parentKey；地图工单必须给 label；本地后端按 .scratch/<effort>/ 布局写 Markdown 文件，托管 Issues 后端创建平台 issue 并写 Effort/Kind/Type/Part of/Blocked by 约定；parentKey/partOf 写入后读回校验；兼容 effort/title/body/labels 调用",
+      "desc": "建票：kind=map/spec 为顶层容器，map-ticket/spec-ticket 需 parentKey，地图子票另带 label，bug/issue 为普通票。本地写入 .scratch/<effort>/ 且勿手写，托管后端创建平台 issue；parentKey/partOf 写后读回校验。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -324,23 +324,19 @@
           },
           "workspace": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+            "maxLength": 4096
           },
           "trackerRoot": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+            "maxLength": 4096
           },
           "backend": {
             "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
+            "maxLength": 64
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128,
-            "description": "当前 Agent 会话 id；由宿主自动注入"
+            "maxLength": 128
           }
         },
         "required": [
@@ -688,29 +684,25 @@
     {
       "name": "context",
       "effect": "read",
-      "desc": "确认当前 Agent 工作区、Deck 后端、可写状态与地图清单；返回工具用法说明（本地 Markdown 附带建票契约）",
+      "desc": "确认 Agent 工作区、Deck 后端、可写状态与地图清单；返回工具用法和本地建票契约。",
       "inputSchema": {
         "type": "object",
         "properties": {
           "workspace": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+            "maxLength": 4096
           },
           "trackerRoot": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+            "maxLength": 4096
           },
           "backend": {
             "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
+            "maxLength": 64
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128,
-            "description": "当前 Agent 会话 id；由宿主自动注入"
+            "maxLength": 128
           }
         },
         "required": [],
@@ -741,7 +733,7 @@
     {
       "name": "issue_list",
       "effect": "read",
-      "desc": "按状态、类型、label、assignee 与关键词列出 Issue 薄行（含地图、规格与任务票）",
+      "desc": "按状态、类型、label、assignee 或关键词列出票薄行（含地图、规格与任务）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -785,23 +777,19 @@
           },
           "workspace": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+            "maxLength": 4096
           },
           "trackerRoot": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+            "maxLength": 4096
           },
           "backend": {
             "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
+            "maxLength": 64
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128,
-            "description": "当前 Agent 会话 id；由宿主自动注入"
+            "maxLength": 128
           }
         },
         "required": [],
@@ -832,7 +820,7 @@
     {
       "name": "issue_get",
       "effect": "read",
-      "desc": "读取一张票或地图/规格的正文、关系、label、assignee、进度与评论；返回 parentKey，规格/地图返回 children；支持摘要/full/节选",
+      "desc": "读取票、地图或规格的正文、关系、label、assignee、进度与评论；返回 parentKey/children；body 支持摘要/full，section 取节选。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -864,23 +852,19 @@
           },
           "workspace": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+            "maxLength": 4096
           },
           "trackerRoot": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+            "maxLength": 4096
           },
           "backend": {
             "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
+            "maxLength": 64
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128,
-            "description": "当前 Agent 会话 id；由宿主自动注入"
+            "maxLength": 128
           }
         },
         "required": [
@@ -913,7 +897,7 @@
     {
       "name": "issue_patch",
       "effect": "write",
-      "desc": "改一张票：评论、label、assignee、标题正文、progress、维护者原话、关闭；正文整段替换要带 bodyDigest；关闭规格要求实施票非空且全部关闭，并在同一次调用带 comment",
+      "desc": "改票：评论、label、assignee、标题正文、progress、维护者原话和关闭；整段替换正文带 bodyDigest；关规格需实施票非空且全关，同次带 comment。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -997,23 +981,19 @@
           },
           "workspace": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+            "maxLength": 4096
           },
           "trackerRoot": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+            "maxLength": 4096
           },
           "backend": {
             "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
+            "maxLength": 64
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128,
-            "description": "当前 Agent 会话 id；由宿主自动注入"
+            "maxLength": 128
           }
         },
         "required": [
@@ -1046,7 +1026,7 @@
     {
       "name": "issue_report",
       "effect": "write",
-      "desc": "上报当前会话在办/处理过的票，写入本机在办表；开始、切换、完成或释放某张票时调用，保持 deck 胶囊与在办表显示当前任务；release=true 撤销本会话的误报",
+      "desc": "上报本会话在办/处理过的票到本机在办表；开始、切换、完成或释放时调用；release=true 撤销本会话误报。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1068,23 +1048,19 @@
           },
           "workspace": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+            "maxLength": 4096
           },
           "trackerRoot": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+            "maxLength": 4096
           },
           "backend": {
             "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
+            "maxLength": 64
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128,
-            "description": "当前 Agent 会话 id；由宿主自动注入"
+            "maxLength": 128
           }
         },
         "required": [
@@ -1117,7 +1093,7 @@
     {
       "name": "map_snapshot",
       "effect": "read",
-      "desc": "查看一张探索地图的全部子票、进度统计与阻塞边；detail=thin 只回薄行",
+      "desc": "查看探索地图的全部子票、进度统计与阻塞边；detail=thin 只回薄行。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1140,23 +1116,19 @@
           },
           "workspace": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+            "maxLength": 4096
           },
           "trackerRoot": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+            "maxLength": 4096
           },
           "backend": {
             "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
+            "maxLength": 64
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128,
-            "description": "当前 Agent 会话 id；由宿主自动注入"
+            "maxLength": 128
           }
         },
         "required": [
@@ -1189,7 +1161,7 @@
     {
       "name": "map_link",
       "effect": "write",
-      "desc": "给已存在的票补 parent 或 blockedBy 边，或按 edges 批量写边；写完读回",
+      "desc": "给已有票补 parent/blockedBy 边，或按 edges 批量写边并读回。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1239,23 +1211,19 @@
           },
           "workspace": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+            "maxLength": 4096
           },
           "trackerRoot": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+            "maxLength": 4096
           },
           "backend": {
             "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
+            "maxLength": 64
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128,
-            "description": "当前 Agent 会话 id；由宿主自动注入"
+            "maxLength": 128
           }
         },
         "required": [],
@@ -1286,7 +1254,7 @@
     {
       "name": "map_plan_create",
       "effect": "write",
-      "desc": "一次建一整张地图骨架（地图 + 子票 + 依赖边），支持 planId 复用已完成结果",
+      "desc": "一次建整张地图骨架（地图、子票与依赖边）；planId 复用已完成结果。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1386,23 +1354,19 @@
           },
           "workspace": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+            "maxLength": 4096
           },
           "trackerRoot": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+            "maxLength": 4096
           },
           "backend": {
             "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
+            "maxLength": 64
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128,
-            "description": "当前 Agent 会话 id；由宿主自动注入"
+            "maxLength": 128
           }
         },
         "required": [
@@ -1436,7 +1400,7 @@
     {
       "name": "work_route",
       "effect": "read",
-      "desc": "查看本工作区在办表（按会话分组）；默认近 24 小时，includeStale=true 展开近 30 天",
+      "desc": "查看本工作区在办表（按会话分组）；默认近 24 小时，includeStale 展开近 30 天。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1448,23 +1412,19 @@
           },
           "workspace": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+            "maxLength": 4096
           },
           "trackerRoot": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+            "maxLength": 4096
           },
           "backend": {
             "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
+            "maxLength": 64
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128,
-            "description": "当前 Agent 会话 id；由宿主自动注入"
+            "maxLength": 128
           }
         },
         "required": [],
@@ -1495,29 +1455,25 @@
     {
       "name": "probe",
       "effect": "read",
-      "desc": "诊断探针：返回 Deck 工具通道与版本信息",
+      "desc": "诊断 Deck 工具通道与版本。",
       "inputSchema": {
         "type": "object",
         "properties": {
           "workspace": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "当前 Agent 会话工作区；由宿主自动注入，也可显式传入"
+            "maxLength": 4096
           },
           "trackerRoot": {
             "type": "string",
-            "maxLength": 4096,
-            "description": "可选 tracker 根目录；由宿主从面板选择带入"
+            "maxLength": 4096
           },
           "backend": {
             "type": "string",
-            "maxLength": 64,
-            "description": "可选后端覆盖"
+            "maxLength": 64
           },
           "sessionId": {
             "type": "string",
-            "maxLength": 128,
-            "description": "当前 Agent 会话 id；由宿主自动注入"
+            "maxLength": 128
           }
         },
         "required": [],
