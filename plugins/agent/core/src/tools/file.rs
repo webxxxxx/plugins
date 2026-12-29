@@ -2,7 +2,6 @@ use std::path::Path;
 
 use async_trait::async_trait;
 use glob::Pattern;
-use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, BufReader};
@@ -16,13 +15,9 @@ use super::path::{resolve_tool_path, resolve_workspace_path, spill_evicted_cache
 
 const MAX_READ_FILE_BYTES: usize = 32 * 1024;
 const MAX_READ_LINE_CHARS: usize = 4_000;
-const MAX_GREP_MATCHES: usize = 200;
-const MAX_GREP_LINE_CHARS: usize = 300;
-const MAX_GREP_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_GLOB_RESULTS: usize = 1000;
 const MAX_GLOB_PAGE_LIMIT: usize = 10_000;
 const MAX_GLOB_SCAN_RESULTS: usize = 100_000;
-const MAX_GREP_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const IGNORED_WALK_DIRS: &[&str] = &[
     "target",
     "node_modules",
@@ -33,12 +28,14 @@ const IGNORED_WALK_DIRS: &[&str] = &[
     "venv",
 ];
 
-fn parse_arguments<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ToolError> {
+pub(super) fn parse_arguments<T: for<'de> Deserialize<'de>>(
+    arguments: Value,
+) -> Result<T, ToolError> {
     serde_json::from_value(arguments)
         .map_err(|error| ToolError::InvalidArguments(error.to_string()))
 }
 
-fn is_ignored_walk_dir(entry: &walkdir::DirEntry) -> bool {
+pub(super) fn is_ignored_walk_dir(entry: &walkdir::DirEntry) -> bool {
     entry.file_type().is_dir()
         && entry
             .file_name()
@@ -46,12 +43,12 @@ fn is_ignored_walk_dir(entry: &walkdir::DirEntry) -> bool {
             .is_some_and(|name| IGNORED_WALK_DIRS.contains(&name))
 }
 
-fn workspace_root(context: &ToolContext) -> Result<std::path::PathBuf, ToolError> {
+pub(super) fn workspace_root(context: &ToolContext) -> Result<std::path::PathBuf, ToolError> {
     std::fs::canonicalize(&context.workspace)
         .map_err(|error| ToolError::Failed(format!("workspace 不可用：{error}")))
 }
 
-fn clip_line_chars(line: &str, max_chars: usize) -> (String, bool) {
+pub(super) fn clip_line_chars(line: &str, max_chars: usize) -> (String, bool) {
     if line.chars().count() <= max_chars {
         (line.to_string(), false)
     } else {
@@ -61,7 +58,7 @@ fn clip_line_chars(line: &str, max_chars: usize) -> (String, bool) {
     }
 }
 
-fn relative_display(root: &Path, path: &Path) -> String {
+pub(super) fn relative_display(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
@@ -82,6 +79,8 @@ struct ReadArgs {
     byte_offset: Option<usize>,
     #[serde(default)]
     byte_limit: Option<usize>,
+    #[serde(default)]
+    line_numbers: bool,
 }
 
 #[async_trait]
@@ -93,7 +92,7 @@ impl Tool for ReadFileTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "read_file",
-            "读取 UTF-8 文本文件；path 默认为工作区相对路径，full_access 可用绝对路径，技能资源/会话 spill/笔记可用只读根内绝对路径。默认按行读取，支持 offset（起始行，从 1 开始）/limit（行数）；按字节精确读取用 byte_offset（从 0 开始）+byte_limit（单次最多 32KB）。行模式输出含 total_lines/returned_lines/range/has_more/next_offset，字节模式含 total_bytes/byte_offset/returned_bytes/has_more/next_byte_offset。",
+            "读取 UTF-8 文本文件；path 默认为工作区相对路径，full_access 可用绝对路径，技能资源/会话 spill/笔记可用只读根内绝对路径。默认按行读取，支持 offset（起始行，从 1 开始）/limit（行数）；按字节精确读取用 byte_offset（从 0 开始）+byte_limit（单次最多 32KB）。行模式输出含 total_lines/returned_lines/range/has_more/next_offset，可选 line_numbers 给正文每行加行号（仅行模式）；字节模式含 total_bytes/byte_offset/returned_bytes/has_more/next_byte_offset。",
             json!({
                 "type": "object",
                 "properties": {
@@ -118,6 +117,10 @@ impl Tool for ReadFileTool {
                         "minimum": 1,
                         "maximum": 32768,
                         "description": "可选；按字节读取的最多字节数（单次最多 32KB）"
+                    },
+                    "line_numbers": {
+                        "type": "boolean",
+                        "description": "可选；行模式输出每行前缀行号（字节模式不支持）"
                     }
                 },
                 "required": ["path"],
@@ -138,6 +141,11 @@ impl Tool for ReadFileTool {
             ));
         }
         let path = resolve_tool_path(context, &args.path, false)?;
+        if args.line_numbers && (args.byte_offset.is_some() || args.byte_limit.is_some()) {
+            return Err(ToolError::InvalidArguments(
+                "line_numbers 仅支持行模式，不能与 byte_offset/byte_limit 同时使用".to_string(),
+            ));
+        }
         if args.byte_offset.is_some() || args.byte_limit.is_some() {
             if args.offset.is_some() || args.limit.is_some() {
                 return Err(ToolError::InvalidArguments(
@@ -242,13 +250,18 @@ impl Tool for ReadFileTool {
             if line_clipped {
                 clipped_any_line = true;
             }
+            let entry = if args.line_numbers {
+                format!("{line_number}: {clipped}")
+            } else {
+                clipped
+            };
             let extra_separator = usize::from(!returned_lines.is_empty());
-            if output_bytes + extra_separator + clipped.len() > MAX_READ_FILE_BYTES {
+            if output_bytes + extra_separator + entry.len() > MAX_READ_FILE_BYTES {
                 truncated_by_bytes = true;
                 continue;
             }
-            output_bytes += extra_separator + clipped.len();
-            returned_lines.push(clipped);
+            output_bytes += extra_separator + entry.len();
+            returned_lines.push(entry);
         }
         let returned = returned_lines.len();
         let start_display = if returned > 0 {
@@ -425,257 +438,6 @@ impl Tool for EditFileTool {
             "已替换 {} 处：{}",
             replacement.count, args.path
         )))
-    }
-}
-
-/// 用正则搜索工作区文本文件。
-pub struct GrepTool;
-
-#[derive(Deserialize)]
-struct GrepArgs {
-    pattern: String,
-    path: Option<String>,
-    #[serde(default)]
-    mode: Option<String>,
-    #[serde(default)]
-    offset: Option<usize>,
-    #[serde(default)]
-    limit: Option<usize>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GrepMode {
-    Content,
-    FilesWithMatches,
-    Count,
-}
-
-impl GrepMode {
-    fn parse(mode: Option<&str>) -> Result<Self, ToolError> {
-        match mode.unwrap_or("content") {
-            "content" => Ok(Self::Content),
-            "files_with_matches" => Ok(Self::FilesWithMatches),
-            "count" => Ok(Self::Count),
-            other => Err(ToolError::InvalidArguments(format!(
-                "mode 必须是 content、files_with_matches 或 count，收到：{other}"
-            ))),
-        }
-    }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Content => "content",
-            Self::FilesWithMatches => "files_with_matches",
-            Self::Count => "count",
-        }
-    }
-}
-
-#[async_trait]
-impl Tool for GrepTool {
-    fn is_concurrency_safe(&self, _arguments: &Value) -> bool {
-        true
-    }
-
-    fn spec(&self) -> ToolSpec {
-        ToolSpec::new(
-            "grep",
-            "用正则搜索 UTF-8 文本文件；mode=content（默认，返回 相对路径:行号:内容）/files_with_matches/count。支持 offset/limit 分页（默认 200 条），输出含 has_more/next_offset；path 可选，默认整个工作区，full_access 或只读根内允许绝对路径。",
-            json!({
-                "type": "object",
-                "properties": {
-                    "pattern": {"type": "string"},
-                    "path": {"type": "string"},
-                    "mode": {
-                        "type": "string",
-                        "enum": ["content", "files_with_matches", "count"]
-                    },
-                    "offset": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "description": "可选；跳过的结果条数"
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": MAX_GREP_MATCHES,
-                        "description": "可选；本页最多返回条数（默认 200）"
-                    }
-                },
-                "required": ["pattern"],
-                "additionalProperties": false
-            }),
-        )
-    }
-
-    async fn execute(
-        &self,
-        context: &ToolContext,
-        arguments: Value,
-    ) -> Result<ToolOutput, ToolError> {
-        let args: GrepArgs = parse_arguments(arguments)?;
-        let mode = GrepMode::parse(args.mode.as_deref())?;
-        let offset = args.offset.unwrap_or(0);
-        let limit = args.limit.unwrap_or(MAX_GREP_MATCHES);
-        if limit == 0 || limit > MAX_GREP_MATCHES {
-            return Err(ToolError::InvalidArguments(format!(
-                "limit 必须在 1 到 {MAX_GREP_MATCHES} 之间"
-            )));
-        }
-        let pattern = Regex::new(&args.pattern)
-            .map_err(|error| ToolError::InvalidArguments(format!("pattern 无效：{error}")))?;
-        let root = resolve_tool_path(
-            context,
-            args.path.as_deref().unwrap_or("."),
-            true,
-        )?;
-        if !root.exists() {
-            return Err(ToolError::Failed(format!(
-                "搜索路径不存在：{}",
-                args.path.as_deref().unwrap_or(".")
-            )));
-        }
-        let workspace_root = workspace_root(context)?;
-        let mut results: Vec<String> = Vec::new();
-        let mut output_bytes = 0usize;
-        let mut entry_index = 0usize;
-        let mut has_more = false;
-        let mut line_clipped = false;
-        let mut byte_truncated = false;
-        let mut scanned = 0usize;
-        let push_entry = |entry: String,
-                              results: &mut Vec<String>,
-                              output_bytes: &mut usize|
-         -> Result<(), ()> {
-            if *output_bytes + entry.len() + 1 > MAX_GREP_OUTPUT_BYTES {
-                return Err(());
-            }
-            *output_bytes += entry.len() + 1;
-            results.push(entry);
-            Ok(())
-        };
-        'search: for entry in WalkDir::new(&root)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|entry| entry.depth() == 0 || !is_ignored_walk_dir(entry))
-        {
-            let entry = entry.map_err(|error| ToolError::Failed(format!("遍历失败：{error}")))?;
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            scanned += 1;
-            if scanned % 32 == 0 {
-                if context.cancel.is_cancelled() {
-                    return Err(ToolError::Cancelled);
-                }
-                tokio::task::yield_now().await;
-            }
-            if entry
-                .metadata()
-                .map(|metadata| metadata.len() > MAX_GREP_FILE_BYTES)
-                .unwrap_or(true)
-            {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(entry.path()) else {
-                continue;
-            };
-            let display_path = relative_display(&workspace_root, entry.path());
-            match mode {
-                GrepMode::Content => {
-                    for (index, line) in text.lines().enumerate() {
-                        if !pattern.is_match(line) {
-                            continue;
-                        }
-                        if entry_index < offset {
-                            entry_index += 1;
-                            continue;
-                        }
-                        if results.len() >= limit {
-                            has_more = true;
-                            break 'search;
-                        }
-                        let (preview, clipped) = clip_line_chars(line, MAX_GREP_LINE_CHARS);
-                        if clipped {
-                            line_clipped = true;
-                        }
-                        let item = format!("{display_path}:{}:{preview}", index + 1);
-                        if push_entry(item, &mut results, &mut output_bytes).is_err() {
-                            byte_truncated = true;
-                            has_more = true;
-                            break 'search;
-                        }
-                        entry_index += 1;
-                    }
-                }
-                GrepMode::FilesWithMatches => {
-                    if !text.lines().any(|line| pattern.is_match(line)) {
-                        continue;
-                    }
-                    if entry_index < offset {
-                        entry_index += 1;
-                        continue;
-                    }
-                    if results.len() >= limit {
-                        has_more = true;
-                        break 'search;
-                    }
-                    if push_entry(display_path, &mut results, &mut output_bytes).is_err() {
-                        byte_truncated = true;
-                        has_more = true;
-                        break 'search;
-                    }
-                    entry_index += 1;
-                }
-                GrepMode::Count => {
-                    let count = text.lines().filter(|line| pattern.is_match(line)).count();
-                    if count == 0 {
-                        continue;
-                    }
-                    if entry_index < offset {
-                        entry_index += 1;
-                        continue;
-                    }
-                    if results.len() >= limit {
-                        has_more = true;
-                        break 'search;
-                    }
-                    if push_entry(format!("{display_path}:{count}"), &mut results, &mut output_bytes)
-                        .is_err()
-                    {
-                        byte_truncated = true;
-                        has_more = true;
-                        break 'search;
-                    }
-                    entry_index += 1;
-                }
-            }
-        }
-        let mut output = if results.is_empty() {
-            "没有匹配".to_string()
-        } else {
-            results.join("\n")
-        };
-        let next_offset = has_more.then(|| offset.saturating_add(results.len()));
-        if line_clipped || byte_truncated {
-            output.push_str(&format!(
-                "\n[输出已截断：每行最多 {MAX_GREP_LINE_CHARS} 字符、总计 {}KB]",
-                MAX_GREP_OUTPUT_BYTES / 1024
-            ));
-        } else if has_more {
-            output.push_str(&format!(
-                "\n[输出已截断：最多返回 {limit} 条/页、共 {MAX_GREP_MATCHES} 条匹配上限]"
-            ));
-        }
-        output.push_str(&format!(
-            "\n[grep] mode={}; offset={offset}; returned={}; has_more={has_more}; next_offset={}",
-            mode.as_str(),
-            results.len(),
-            next_offset
-                .map(|value| value.to_string())
-                .unwrap_or_else(|| "null".to_string())
-        ));
-        Ok(ToolOutput::success(output))
     }
 }
 

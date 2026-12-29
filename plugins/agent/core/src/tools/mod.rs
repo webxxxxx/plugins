@@ -10,6 +10,7 @@ pub mod mcp_provider;
 mod file_edit;
 pub mod file;
 mod glob_page;
+pub mod grep;
 pub mod note;
 mod path;
 pub mod plugin;
@@ -25,7 +26,7 @@ pub(crate) fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(file::ReadFileTool),
         Arc::new(file::WriteFileTool),
         Arc::new(file::EditFileTool),
-        Arc::new(file::GrepTool),
+        Arc::new(grep::GrepTool),
         Arc::new(file::GlobTool),
         Arc::new(exec::ExecTool::new()),
         Arc::new(note::SessionNoteTool),

@@ -241,6 +241,97 @@ async fn grep_truncates_long_lines_and_total_output() {
     assert!(output.content.contains("输出已截断"));
 }
 
+#[tokio::test]
+async fn read_file_can_prefix_line_numbers_in_line_mode() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(temp.path().join("numbers.txt"), "alpha\nbeta\n").expect("write");
+    let context = test_context(temp.path());
+    let output = ReadFileTool
+        .execute(
+            &context,
+            json!({"path": "numbers.txt", "line_numbers": true}),
+        )
+        .await
+        .expect("read with line numbers");
+    let body = output
+        .content
+        .split("\n\n[read_file]")
+        .next()
+        .expect("body");
+    assert_eq!(body, "1: alpha\n2: beta");
+    let invalid = ReadFileTool
+        .execute(
+            &context,
+            json!({"path": "numbers.txt", "byte_offset": 0, "byte_limit": 2, "line_numbers": true}),
+        )
+        .await
+        .expect_err("byte mode must reject line_numbers");
+    assert!(matches!(invalid, ToolError::InvalidArguments(_)));
+}
+
+#[tokio::test]
+async fn grep_supports_literal_case_glob_and_context() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        temp.path().join("code.rs"),
+        "Alpha\nbeta\nmatch\nOmega\n",
+    )
+    .expect("write code");
+    std::fs::write(temp.path().join("notes.txt"), "Alpha\nmatch\n").expect("write notes");
+    std::fs::write(temp.path().join("literal.txt"), "a.b\naXb\n").expect("write literal");
+    let context = test_context(temp.path());
+
+    let filtered = GrepTool
+        .execute(
+            &context,
+            json!({
+                "pattern": "alpha",
+                "case_insensitive": true,
+                "fixed_strings": true,
+                "glob": "**/*.rs"
+            }),
+        )
+        .await
+        .expect("grep case-insensitive glob");
+    assert!(filtered.content.contains("code.rs:1:Alpha"), "{}", filtered.content);
+    assert!(!filtered.content.contains("notes.txt"), "{}", filtered.content);
+
+    let literal = GrepTool
+        .execute(
+            &context,
+            json!({"pattern": "a.b", "path": "literal.txt", "fixed_strings": true}),
+        )
+        .await
+        .expect("grep fixed string");
+    assert!(literal.content.contains("literal.txt:1:a.b"), "{}", literal.content);
+    assert!(!literal.content.contains("literal.txt:2"), "{}", literal.content);
+
+    let context_output = GrepTool
+        .execute(
+            &context,
+            json!({
+                "pattern": "match",
+                "path": "code.rs",
+                "context_before": 1,
+                "context_after": 1
+            }),
+        )
+        .await
+        .expect("grep context");
+    assert!(context_output.content.contains("code.rs-2-beta"), "{}", context_output.content);
+    assert!(context_output.content.contains("code.rs:3:match"), "{}", context_output.content);
+    assert!(context_output.content.contains("code.rs-4-Omega"), "{}", context_output.content);
+
+    let invalid = GrepTool
+        .execute(
+            &context,
+            json!({"pattern": "match", "mode": "files_with_matches", "context_before": 1}),
+        )
+        .await
+        .expect_err("context only in content mode");
+    assert!(matches!(invalid, ToolError::InvalidArguments(_)));
+}
+
 #[test]
 fn builtin_registry_exposes_expected_tools() {
     let names: Vec<String> = ToolRegistry::builtin()

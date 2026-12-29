@@ -283,3 +283,22 @@
 
 - 单元测试覆盖只在最后一条 user 消息之前裁剪、当前轮次 reasoning/signature 保留；provider 能力测试确认默认不裁剪、`AgentModelProvider` 声明允许。
 - core/plugins 全量测试、size-lint、`git diff --check`。
+
+## 追加：P1-8 工具面决策
+
+### Context
+
+- 不新增 sed/ripgrep；现有 `grep` 缺少上下文行、大小写不敏感、字面量模式和路径 glob 过滤，且 `std::fs::read_to_string` 在 async 执行器线程上同步执行。
+- `read_file` 已返回行范围元数据，但正文不带可读行号；精确编辑由 `edit_file` 单 hunk + `batch` 批量调用覆盖，引入多 hunk patch 语法会增加解析与权限/审批复杂度。
+
+### Decision
+
+- `grep` 实现独立到 `core/src/tools/grep.rs`（保持 `file.rs` 体积预算），整段 WalkDir/读取/正则匹配放入 `tokio::task::spawn_blocking`，取消通过 `CancelToken` 在阻塞任务内检查。
+- `grep` 新增参数：`context_before`/`context_after`（0–10，仅 content 模式）、`case_insensitive`、`fixed_strings`、`glob`（相对路径 glob 过滤）；上下文行用 `路径-行号-内容`，匹配行沿用 `路径:行号:内容`，`limit` 按匹配组计数。
+- `read_file` 新增可选 `line_numbers`（仅行模式），正文行前缀为 `行号: 内容`；字节模式启用时明确报错。
+- 不新增 sed/ripgrep，也不新增 `edit_file` 多 hunk 语法；多编辑继续用 `batch` 批量调用 `edit_file`（现有权限、审批与串行执行语义不变）。
+
+### Verification
+
+- 工具测试覆盖新 grep 参数、上下文输出、固定字符串、glob、大小写、read_file 行号与字节模式拒绝；现有 grep 分页/截断与 edit/batch 测试继续通过。
+- core/plugins 全量测试、size-lint、`git diff --check`。

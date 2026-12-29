@@ -72,7 +72,8 @@ pub use tool::{
 };
 pub use tool_loading::HostToolLoading;
 pub use tools::exec::ExecTool;
-pub use tools::file::{EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool};
+pub use tools::file::{EditFileTool, GlobTool, ReadFileTool, WriteFileTool};
+pub use tools::grep::GrepTool;
 pub use tools::jobs::JobTool;
 pub use tools::catalog::{
     readable_host_tool_name, ToolCatalog, ToolCatalogEntry, ToolProvider, ToolSource,
