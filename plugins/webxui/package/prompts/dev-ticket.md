@@ -10,6 +10,8 @@
 3. 先调用 Skill 工具加载 webxui（前端/页面/组件规则），再按 implement 技能要求调用 Skill 工具加载 tdd，先写并运行失败测试，再按 red-green 循环实现；测试只打在预约定缝（本票涉及的公开接口/工作台能力）；前端纯逻辑测试放 webxui/tests/*.test.ts（开发阶段可用 Node 跑，发布链不调用）。
 4. 定期做类型/编译检查与单测，结束时跑完整验证；可在 worktree 里 git add/commit 保存进度；{{code_review_instruction}}
 5. 全部完成后调用 webxui.wb_dev_ticket_finish，传 project_id={{project_id}}、ticket_id={{ticket_id}}、execution_id={{execution_id}}，以及 verification（build_ok=true、tests_ok=true、summary=验证摘要）；可选 commit_message。工作台会提交 worktree 中未提交的改动、把票据分支合入主分支（有 remote 则推送）、清理 worktree/分支、关闭 deck issue 并写验证 comment，再更新 execution/progress。若返回合并冲突，按错误提示在当前 worktree 执行 `git merge <主分支>` 解决冲突并提交后重试 finish；不要自己操作主工作区。finish 成功后本票任务结束，下一张票由工作台 dev_run 自动调度，不要询问用户“接着做哪张票”，也不要在收尾后再发起提问。
-6. 若确认本票阻塞或无法继续：调用 webxui.wb_dev_ticket_fail，传 project_id、ticket_id、execution_id 和 reason（写清根因、证据、已提交改动、待用户决定事项）；工作台会标 blocked 并写 deck 评论。需要用户决策时用提问/工作台 Decision；工作台会把提问前诊断同步到 deck 评论与待办，不要只在聊天里说明。
+6. 决策分流：
+   - 若本票还能继续、只差用户做一个选择（例如确认如何处理主工作区文件），直接输出 `question` 围栏并结束本回合，不要先调用 `webxui.wb_dev_ticket_fail`；用户回答后会回到本会话继续本票。
+   - 只有本票确实无法继续（例如环境/权限阻塞且没有可由用户直接回答的问题）时，才调用 `webxui.wb_dev_ticket_fail`，传 project_id、ticket_id、execution_id 和 reason（写清根因、证据、已提交改动、待用户决定事项）；工作台会标 blocked 并写 deck 评论。调用 `wb_dev_ticket_fail` 后不要在同一回复再输出 `question` 围栏；待办已由失败恢复 Decision 代表。
 
 若工作台工具未加载，先 tools_search 搜索加载；结束回复前确认本票已结或明确说明失败原因。

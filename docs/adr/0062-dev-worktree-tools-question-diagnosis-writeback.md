@@ -49,3 +49,7 @@ WebXUI 开发票据的 agent 会话在 `ticket/<key>` 的独立 worktree 里运�
 
 - 事实：开发 Agent 调用 `wb_dev_ticket_fail` 后 execution 变为 failed；它在最终回复里追加的 `question` 围栏被 `skip_questions` 跳过，但待办里的 `agent.failure` Decision 标题使用了完整失败 reason，和实际提问标题不一致。
 - 决策：失败/中断 execution 仍不创建第二条 `agent.question` Decision；当同一 session 恰有一条待回答 question 且存在 pending `agent.failure` Decision 时，仅把该失败恢复 Decision 的 `question` 更新为 Agent question 的标题，失败原因保留在 `question_reason`。恢复选项和回答路径不变；`interaction_check` 与 `reconcile_approvals` 负责新事件和旧记录回填。
+
+## 后续修正（ADR-0131）
+
+- 上面的“失败恢复 Decision 标题回填”已撤销。失败恢复 Decision 保持工作台短标题与 retry/ai/back/cancel 选项；Agent 提问在 execution 恢复为 running 后按本文规则作为独立 `agent.question` Decision 进入待办，保留 Agent 自己的 title/options。`dev-ticket.md` 改为需要用户选择时先输出 question 围栏、不要先调用 `wb_dev_ticket_fail` 再提问；调用 fail 后不再输出 question 围栏。详见 ADR-0131。

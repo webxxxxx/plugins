@@ -369,8 +369,42 @@ fn ensure_gitignore(root: &Path) -> Result<(), String> {
     if path.exists() {
         return Ok(());
     }
-    let body = ".workbench/revision.json\n.workbench/index.json\n.workbench/editor-draft.json\ntarget/\n";
+    let body = ".workbench/revision.json\n.workbench/index.json\n.workbench/editor-draft.json\nreleases/pending.json\ntarget/\n";
     atomic_write(&path, body.as_bytes())
+}
+
+/// 工作台自己生成的临时文件必须留在工作区但不污染 Git 跟踪状态。旧项目首次
+/// 调用时补 `.gitignore`，必要时 `git rm --cached`（保留磁盘文件）并提交这次
+/// 元数据迁移；之后所有写入都不会出现在 `git status` 中。
+pub fn ensure_ignored_workbench_path(root: &Path, entry: &str) -> Result<bool, String> {
+    ensure_project_directory(root)?;
+    let path = root.join(".gitignore");
+    let mut body = fs::read_to_string(&path).unwrap_or_default();
+    let has_entry = body.lines().any(|line| line.trim() == entry);
+    if has_entry {
+        return Ok(false);
+    }
+    let tracked = git_command(root, &["ls-files", "--error-unmatch", "--", entry])
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push('\n');
+    }
+    body.push_str(entry);
+    body.push('\n');
+    atomic_write(&path, body.as_bytes())?;
+    if tracked {
+        let removed = git_command(
+            root,
+            &["rm", "--cached", "-f", "--ignore-unmatch", "--", entry],
+        )
+        .output();
+        if !removed.is_ok_and(|output| output.status.success()) {
+            return Err(format!("无法取消 Git 跟踪：{entry}"));
+        }
+    }
+    commit(root, &format!("chore: ignore workbench path {entry}"))?;
+    Ok(true)
 }
 
 /// 插件进程的 stdin/stdout 是 JSON-RPC 管道：子进程必须断开标准流并避免在

@@ -46,6 +46,10 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     assert!(!prototype.contains("新增节点可省略"));
     assert!(!prototype.contains("read_image"));
     assert!(prototype.contains("不要用 PowerShell/Python/System.Drawing"));
+    let dev_ticket =
+        fs::read_to_string(dir.join("dev-ticket.md")).expect("dev-ticket prompt");
+    assert!(dev_ticket.contains("直接输出 `question` 围栏并结束本回合，不要先调用"));
+    assert!(dev_ticket.contains("调用 `wb_dev_ticket_fail` 后不要在同一回复再输出 `question` 围栏"));
 
     let skill_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")

@@ -817,8 +817,17 @@ test("failure decision titles separate the question from the long reason", () =>
       source: "agent.failure",
       question: agentTitle,
       question_reason: reason,
+      links: { ticket_id: "1" },
     }),
-    agentTitle,
+    "票据 1 失败：如何处理？",
+  );
+  assert.equal(
+    decisionQuestionTitle({
+      source: "agent.failure",
+      question: agentTitle,
+      question_reason: reason,
+    }),
+    "失败恢复：如何处理？",
   );
   assert.equal(
     decisionQuestionTitle({

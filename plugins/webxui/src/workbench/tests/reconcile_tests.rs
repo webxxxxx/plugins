@@ -165,7 +165,7 @@ fn closed_ticket_question_is_cancelled_instead_of_entering_todo() {
 }
 
 #[test]
-fn failed_ticket_question_title_replaces_reason_without_duplicate_todo() {
+fn failed_ticket_question_does_not_rewrite_failure_title() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
     let tracker = FakeTracker::seeded(deck_snapshot(
@@ -235,7 +235,7 @@ fn failed_ticket_question_title_replaces_reason_without_duplicate_todo() {
         .iter()
         .find(|row| row["id"] == json!(decision_id))
         .expect("failure decision");
-    assert_eq!(failure["question"], json!(agent_title));
+    assert_eq!(failure["question"], json!("票据 1 失败：如何处理？"));
     assert_eq!(failure["question_reason"], json!(reason));
     assert_eq!(
         failure["options"]

@@ -6261,7 +6261,7 @@ fn resolved_failure_retry_requeues_ticket_without_new_run_when_active() {
     ));
     let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
     let host = FakeHost::default();
-    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let (_created, workspace) = create_project(&wb, &host, "complex");
     let opened = call_ok(
         &wb,
         &host,
@@ -6337,6 +6337,14 @@ fn resolved_failure_retry_requeues_ticket_without_new_run_when_active() {
     assert_eq!(tracker.ticket_status("demo-app", 1), "open");
     assert!(host.starts.lock().unwrap().is_empty(), "不应另起 run");
     assert!(wb.wake_generation() > before, "重新排队后必须唤醒等待方");
+    let log = std::process::Command::new("git")
+        .args(["-C", workspace.to_str().unwrap(), "log", "-1", "--pretty=%s"])
+        .output()
+        .expect("git log");
+    assert_eq!(
+        String::from_utf8_lossy(&log.stdout).trim(),
+        "chore: requeue ticket 1"
+    );
     let _ = call_ok(&wb, &host, "wb_tasks_cancel", json!({"id": task_id}));
 }
 

@@ -296,6 +296,7 @@ fn ensure_gitignore(root: &Path) -> Result<(), String> {
     for entry in [
         ".workbench/revision.json",
         ".workbench/index.json",
+        "releases/pending.json",
         "target/",
         "out/",
         "dist/",

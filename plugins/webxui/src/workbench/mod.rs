@@ -488,6 +488,10 @@ fn handle_failure_decision(
                     workbench, &project, &effort, &ticket_id, "todo",
                 )?;
                 requeued = true;
+                store::commit(
+                    &project.workspace,
+                    &format!("chore: requeue ticket {ticket_id}"),
+                )?;
             }
         }
     }

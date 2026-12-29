@@ -793,3 +793,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：`ticket_fail` 的 `question` 改为短标题、完整原因留在 `question_reason`；失败/中断 execution 有单条 pending Agent question 且存在 pending `agent.failure` Decision 时，只把失败恢复 Decision 的标题更新为 Agent question title，不新增第二条待办、不改变 retry/ai/back/cancel 恢复选项；前端待处理/历史标题用标题 helper，待处理失败卡片折叠展示失败原因。
 - 验证：见 ADR-0130 与票面 #209。
 - 验证结果：新增 Rust 用例覆盖失败 Decision 短标题/原因保留、失败 execution 单条 Agent 问题标题回填且不产生重复待办、多条问题保留兜底标题；WebXUI 全量 **197 passed**；前端 `workbench-ui-test.mjs` **41 passed**；Edge/CDP 实页冒烟确认标题、折叠原因与恢复选项；真实项目 `dec-d727779304f9` 的 `question` 已从 2010 字长文更新为 48 字 Agent 提问标题，`question_reason` 保留 1994 字，并生成提交 `4d3b182`。详见 ADR-0130 与 #209。
+
+## 92. 工作台自写主区/失败恢复与 Agent 提问分层（ADR-0131）
+
+- 现象：`releases/pending.json` 被工作台读接口自动写入且受 Git 跟踪，未提交时导致 `wb_dev_ticket_finish` 报主工作区未提交；失败恢复选择后票据 requeue 的 deck issue 改动也未立即提交。用户选待办第三项后 Agent 没有按意图执行，实际 Decision 记录的是 `ai`，失败恢复标题借用了 Agent 提问标题但选项仍是工作台恢复选项；Agent 自己的待回答 question 仍未写回。
+- 根因：`wb_releases_list` / `wb_release_prepare` 调用 `ensure_pending_record` 写 tracked 文件；`handle_failure_decision` requeue 后不 commit；ADR-0130 的标题借用把两个决策面混在一张卡片里；dev-ticket prompt 允许同一回合先 `wb_dev_ticket_fail` 再输出 question 围栏。
+- 修复：`releases/pending.json` 加入新项目 `.gitignore`，旧项目首次 ensure 时补忽略、`git rm --cached`（保留文件）并提交取消跟踪；失败恢复 requeue 后立即提交票据状态；撤销失败 Decision 标题/选项混合，恢复为短标题和 retry/ai/back/cancel，Agent 提问在 execution 恢复 running 后使用自己的 title/options 独立进入待办；开发提示词要求需要用户选择时先提问，不要先 fail 再提问，fail 后不再输出 question。
+- 验证：见 ADR-0131 与票面 #210。
+- 验证结果：Rust 全量 **198 passed**（新增旧 pending 迁移、失败标题不借用、requeue 提交、prompt 分流断言）；前端 **41 passed**；Edge/CDP 实页冒烟 0 failures；构建替换安装 WebXUI 0.3.211（PID 30264）。真实项目 `dec-cd325da808b5` 已回答 `discard-main` 后 Agent 继续，票据 1–6 完成、票据 7 启动；旧项目 pending 忽略迁移在下次工作台加载调用 `wb_releases_list` 时执行，已由临时仓库测试覆盖。

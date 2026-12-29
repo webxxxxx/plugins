@@ -1031,17 +1031,17 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
     let ticket_id = record.get("ticket_id").cloned().unwrap_or(Value::Null);
     let effort_link = record.get("effort").cloned().unwrap_or(Value::Null);
     let requirement_link = record.get("requirement_id").cloned().unwrap_or(Value::Null);
-    let execution_status = record.get("status").and_then(Value::as_str);
     let execution_terminal = matches!(
-        execution_status,
+        record.get("status").and_then(Value::as_str),
         Some("completed" | "failed" | "cancelled" | "interrupted")
     );
-    let execution_failed = matches!(execution_status, Some("failed" | "interrupted"));
-    let ticket_done = development_ticket_done(workbench, &project, &record);
-    let skip_questions = execution_terminal || ticket_done;
+    let skip_questions = execution_terminal || development_ticket_done(workbench, &project, &record);
     let mut questions = Vec::new();
     let mut refs = Vec::new();
     for interaction in interactions {
+        if skip_questions {
+            break;
+        }
         let kind = interaction
             .get("kind")
             .and_then(Value::as_str)
@@ -1087,25 +1087,6 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
         }));
         refs.push(format!("{kind}:{source_index}:{ordinal}:{interaction_id}"));
     }
-    let mut changed = false;
-    // 失败后的 Agent 提问按 ADR-0062 不单独生成待办；但若它恰好只有一题，
-    // 用它回填同一 ticket 的失败恢复 Decision 标题，避免把完整失败原因当标题。
-    if skip_questions && execution_failed && !ticket_done && questions.len() == 1 {
-        if let Some(title) = questions[0].get("title").and_then(Value::as_str) {
-            if decisions::adopt_failure_question_title(
-                paths,
-                &project.id,
-                &session_id,
-                ticket_id.as_str(),
-                title,
-            )? {
-                changed = true;
-            }
-        }
-    }
-    if skip_questions {
-        questions.clear();
-    }
     let group_key = if questions.is_empty() {
         None
     } else {
@@ -1114,7 +1095,7 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
                 .to_string(),
         )
     };
-    changed |= cancel_stale_question_decisions(
+    let mut changed = cancel_stale_question_decisions(
         workbench,
         paths,
         &project,
@@ -1696,39 +1677,15 @@ pub fn reconcile_approvals(workbench: &Workbench, arguments: &Value) -> Result<V
     require_complex(&project)?;
     // 事件只是通知，可能丢失；刷新待办时对本项目 open execution 做一次补查，
     // 找回丢失的 requested 事件（自动批准规则/Decision 创建仍走 approval_check）。
-    // 失败/中断 execution 只要还有 pending 失败恢复 Decision，也补查一次标题回填。
-    let pending_failure_sessions: BTreeSet<String> = decisions::list(
-        paths,
-        &json!({ "project_id": project.id, "status": "pending" }),
-    )?
-    .get("decisions")
-    .and_then(Value::as_array)
-    .into_iter()
-    .flatten()
-    .filter(|decision| decision.get("source").and_then(Value::as_str) == Some("agent.failure"))
-    .filter_map(|decision| {
-        decision
-            .pointer("/links/session_id")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    })
-    .collect();
     let mut checked_executions = 0_u64;
     for record in list_executions(paths) {
-        if record.get("project_id").and_then(Value::as_str) != Some(project.id.as_str()) {
+        if record.get("project_id").and_then(Value::as_str) != Some(project.id.as_str())
+            || !matches!(
+                record.get("status").and_then(Value::as_str),
+                Some("open" | "running")
+            )
+        {
             continue;
-        }
-        let status = record.get("status").and_then(Value::as_str);
-        let active = matches!(status, Some("open" | "running"));
-        if !active {
-            let failed = matches!(status, Some("failed" | "interrupted"));
-            let has_pending_failure = record
-                .get("session_id")
-                .and_then(Value::as_str)
-                .is_some_and(|session_id| pending_failure_sessions.contains(session_id));
-            if !failed || !has_pending_failure {
-                continue;
-            }
         }
         let Some(execution_id) = record.get("id").and_then(Value::as_str) else {
             continue;
@@ -1739,7 +1696,7 @@ pub fn reconcile_approvals(workbench: &Workbench, arguments: &Value) -> Result<V
             "apply": true,
         });
         let _ = interaction_check(workbench, &args);
-        if active && approval_check(workbench, &args).is_ok() {
+        if approval_check(workbench, &args).is_ok() {
             checked_executions += 1;
         }
     }

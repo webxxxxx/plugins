@@ -10,7 +10,10 @@ use std::process::Command;
 
 use serde_json::{json, Value};
 
-use super::store::{atomic_write, now_ms, project, require_complex, require_string, Project};
+use super::store::{
+    atomic_write, ensure_ignored_workbench_path, now_ms, project, require_complex, require_string,
+    Project,
+};
 use super::tasks::Workbench;
 use super::tracker;
 use crate::components::Paths;
@@ -370,6 +373,7 @@ pub fn ensure_pending_record(
     if !development_complete(workbench, project) {
         return Ok(None);
     }
+    ensure_ignored_workbench_path(&project.workspace, "releases/pending.json")?;
     let Some(head) = git_head(&project.workspace) else {
         return Ok(existing);
     };

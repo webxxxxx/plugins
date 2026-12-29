@@ -253,3 +253,74 @@ fn pending_release_is_hidden_until_development_completes() {
         "{prepared}"
     );
 }
+
+#[test]
+fn legacy_tracked_pending_release_is_ignored_without_deleting_the_file() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let ignore_path = workspace.join(".gitignore");
+    let current = fs::read_to_string(&ignore_path).expect("gitignore");
+    assert!(
+        current
+            .lines()
+            .any(|line| line.trim() == "releases/pending.json"),
+        "new complex project should ignore pending release metadata: {current}"
+    );
+
+    let legacy: Vec<&str> = current
+        .lines()
+        .filter(|line| line.trim() != "releases/pending.json")
+        .collect();
+    fs::write(&ignore_path, format!("{}\n", legacy.join("\n"))).expect("legacy gitignore");
+    fs::create_dir_all(workspace.join("releases")).expect("releases dir");
+    let pending = workspace.join("releases").join("pending.json");
+    fs::write(
+        &pending,
+        "{\"id\":\"legacy-pending\",\"status\":\"pending\"}\n",
+    )
+    .expect("legacy pending");
+    git_commit_all(&workspace, "chore: track legacy pending release");
+
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "dev", "content": "development complete"}),
+    );
+    let listed = call_ok(&wb, &host, "wb_releases_list", json!({"project_id": "p1"}));
+    assert_ne!(listed["pending"], Value::Null, "{listed}");
+
+    let migrated = fs::read_to_string(&ignore_path).expect("migrated gitignore");
+    assert!(
+        migrated
+            .lines()
+            .any(|line| line.trim() == "releases/pending.json"),
+        "migration should append pending release ignore: {migrated}"
+    );
+    let tracked = std::process::Command::new("git")
+        .args([
+            "-C",
+            workspace.to_str().unwrap(),
+            "ls-files",
+            "--error-unmatch",
+            "releases/pending.json",
+        ])
+        .output()
+        .expect("git ls-files");
+    assert!(
+        !tracked.status.success(),
+        "pending.json must be removed from the index"
+    );
+    assert!(pending.is_file(), "migration must keep the local working file");
+    let status = std::process::Command::new("git")
+        .args(["-C", workspace.to_str().unwrap(), "status", "--porcelain"])
+        .output()
+        .expect("git status");
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        !status.contains("releases/pending.json"),
+        "pending.json should not appear dirty after migration: {status}"
+    );
+}

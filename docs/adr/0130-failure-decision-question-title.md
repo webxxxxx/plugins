@@ -55,3 +55,8 @@
 - Edge/CDP 实页冒烟（真实 `workbench` 资产 + 内存桩宿主）：失败恢复卡片标题显示 Agent 真实提问，选项仍为 retry/ai/back/cancel，默认折叠的“查看失败原因”包含完整失败原因文本；此前等待条/禁用/连点/删除/附件确认检查继续全部通过，浏览器无运行时错误。
 - 真实项目核对（2026-12-30）：替换安装并重启 WebXUI 后，`D:\test\.scratch\todo\decisions\dec-d727779304f9.json` 的 `question` 从 2010 字长文变为 48 字的真实提问标题，`question_reason` 仍为 1994 字，`source=agent.failure`、`status=pending`、retry/ai/back/cancel 选项不变；项目产生对账提交 `4d3b182 chore: title failure decision dec-d727779304f9`。插件版本 0.3.211（PID 25848）运行中，安装目录中 `workbench.js`/`workbench-operation.mjs`/`workbench.html`/`workbench.css`/`workbench-model.mjs`/`workbench-view.mjs` 与源码 SHA-256 一致。
 - 未覆盖边界：真实带密码 svcd 宿主登录页面的手工点击未自动化；Agent 原始提问的自定义选项不并入失败恢复选项，仍只保留在 Agent 会话中。
+
+## 后续修正（ADR-0131，2026-12-30）
+
+- 本 ADR 第 2 条“失败恢复 Decision 采用 Agent 提问标题”已撤销：实际使用中标题来自 Agent、选项仍来自工作台，导致用户按 Agent 选项理解却点到另一条恢复动作，Agent 提问仍未回答。后续改为失败恢复 Decision 始终使用短标题“票据 {ticket_id} 失败：如何处理？”，Agent 提问在执行恢复为 running 后作为独立 `agent.question` Decision 展示原始标题/选项；同时 dev-ticket 提示词要求需要用户选择时先 question、不要先 fail 再 question。
+- 第 1、3、4 条中与标题/原因分离、失败原因折叠展示、旧格式标题归一化相关的部分继续有效。详细事实与取舍见 ADR-0131。
