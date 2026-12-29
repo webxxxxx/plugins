@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use agent_core::{HostToolLoading, SpillLimits};
+use agent_core::{ContextProfile, HostToolLoading, SpillLimits};
 use serde_json::Value;
 
 pub const ID: &str = "agent";
@@ -15,7 +15,7 @@ pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
 /// 同时驻留内存的顶层根会话上限；0 表示不限。
 pub const DEFAULT_MAX_LOADED_SESSIONS: usize = 0;
 
-const CONFIG_KEYS: [&str; 41] = [
+const CONFIG_KEYS: [&str; 42] = [
     "workspace",
     "skills_root",
     "auto_approve",
@@ -57,6 +57,7 @@ const CONFIG_KEYS: [&str; 41] = [
     "tool_wait_ms",
     "system_prompt",
     "workspace_instructions",
+    "context_profile",
 ];
 
 fn is_config_key(key: &str) -> bool {
@@ -178,6 +179,7 @@ pub struct Config {
     pub tool_wait_ms: u64,
     pub system_prompt: String,
     pub workspace_instructions: bool,
+    pub context_profile: ContextProfile,
 }
 
 impl Default for Config {
@@ -230,6 +232,7 @@ impl Default for Config {
             tool_wait_ms: 10_000,
             system_prompt: String::new(),
             workspace_instructions: true,
+            context_profile: ContextProfile::Balanced,
         }
     }
 }
@@ -523,6 +526,15 @@ impl Config {
                 .as_bool()
                 .ok_or_else(|| "workspace_instructions must be a boolean".to_string())?;
         }
+        if let Some(value) = object.get("context_profile") {
+            let profile = value
+                .as_str()
+                .and_then(ContextProfile::parse)
+                .ok_or_else(|| {
+                    "context_profile 必须是 frugal、balanced 或 quality".to_string()
+                })?;
+            config.context_profile = profile;
+        }
         config.validate()?;
         Ok(config)
     }
@@ -776,6 +788,11 @@ mod tests {
         assert_eq!(custom.system_prompt, "CUSTOM_PROMPT");
         assert!(!custom.workspace_instructions);
         assert!(Config::parse_value(&json!({"workspace_instructions": "yes"})).is_err());
+        assert_eq!(Config::default().context_profile, ContextProfile::Balanced);
+        let profiled = Config::parse_value(&json!({"context_profile": "frugal"}))
+            .expect("context profile");
+        assert_eq!(profiled.context_profile, ContextProfile::Frugal);
+        assert!(Config::parse_value(&json!({"context_profile": "unknown"})).is_err());
         assert!(Config::parse_value(&json!({"base_url": "ftp://example"})).is_err());
         assert!(Config::parse_value(&json!({"approval_timeout_secs": 1})).is_err());
 

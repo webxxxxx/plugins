@@ -4,7 +4,12 @@ use super::*;
 pub(super) const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
 
 pub(super) fn context_policy_from_config(config: &Config) -> ContextPolicy {
-    context_policy_for_window(config, DEFAULT_CONTEXT_WINDOW, None)
+    context_policy_for_window_profile(
+        config,
+        DEFAULT_CONTEXT_WINDOW,
+        None,
+        config.context_profile,
+    )
 }
 
 pub(super) fn context_policy_for_window(
@@ -12,7 +17,22 @@ pub(super) fn context_policy_for_window(
     context_window: u64,
     max_output_tokens: Option<u64>,
 ) -> ContextPolicy {
+    context_policy_for_window_profile(
+        config,
+        context_window,
+        max_output_tokens,
+        config.context_profile,
+    )
+}
+
+pub(super) fn context_policy_for_window_profile(
+    config: &Config,
+    context_window: u64,
+    max_output_tokens: Option<u64>,
+    profile: agent_core::ContextProfile,
+) -> ContextPolicy {
     let mut context_policy = ContextPolicy::new(context_window)
+        .with_profile(profile)
         .with_overflow_retries(config.overflow_retries)
         .with_skill_limits(config.skill_max_chars, config.skill_reload_budget_chars)
         .with_session_notes_max_chars(config.session_notes_max_chars)

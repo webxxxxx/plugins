@@ -12,7 +12,7 @@ use agent_core::{
     ModelSelection, OpenAiProvider, OpenAiProviderConfig, Role, Run, host_tool_allowed,
     readable_host_tool_name, Redactor,
     Session, SessionAccess, SessionId, SessionLogStats, SessionMeta, SessionOptions, SessionRecord,
-    SessionStore, ContextPolicy, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission,
+    SessionStore, ContextPolicy, ContextProfile, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission,
     TurnId, Usage,
 };
 use async_trait::async_trait;
@@ -279,6 +279,8 @@ struct SessionOverride {
     auto_approve: Option<bool>,
     #[serde(default)]
     mode: Option<String>,
+    #[serde(default)]
+    context_profile: Option<ContextProfile>,
     #[serde(default)]
     user_prompts: Vec<String>,
     #[serde(default)]

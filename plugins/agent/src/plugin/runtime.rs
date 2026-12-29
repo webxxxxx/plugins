@@ -56,7 +56,24 @@ impl AgentPlugin {
             .unwrap_or_default()
     }
 
-    pub(super) fn apply_model_selection(&self, session: &Session, selection: ModelSelection) {
+    pub(super) fn session_context_profile(&self, session_id: SessionId) -> ContextProfile {
+        let overrides = self
+            .session_overrides
+            .lock()
+            .expect("session override lock poisoned");
+        overrides
+            .sessions
+            .get(&session_id.to_string())
+            .and_then(|entry| entry.context_profile)
+            .unwrap_or(self.config.context_profile)
+    }
+
+    pub(super) fn apply_model_selection(
+        &self,
+        session: &Session,
+        selection: ModelSelection,
+        context_profile: ContextProfile,
+    ) {
         let profile = self.providers.resolve(selection.provider.as_deref()).ok();
         let model = selection.model.clone().or_else(|| {
             profile
@@ -77,10 +94,11 @@ impl AgentPlugin {
             && self
                 .providers
                 .supports_native_deferred(selection.provider.as_deref(), model.as_deref());
-        let policy = context_policy_for_window(
+        let policy = context_policy_for_window_profile(
             &self.config,
             context_window,
             max_output_tokens.map(u64::from),
+            context_profile,
         );
         // 会话里保存/展示的是推理档位；发给 provider 前按模型配置映射成协议参数值，
         // 并把模型/档位配置的额外请求参数合并进 extra（会话级 extra 覆盖配置默认）。
@@ -102,7 +120,8 @@ impl AgentPlugin {
 
     pub(super) fn apply_session_model(&self, session: &Session, session_id: SessionId) {
         let selection = self.session_model_selection(session_id);
-        self.apply_model_selection(session, selection);
+        let profile = self.session_context_profile(session_id);
+        self.apply_model_selection(session, selection, profile);
     }
 
     /// 校验会话选择的推理档位是否属于当前模型可用档位；未知模型/未加载目录时不拦。

@@ -656,3 +656,76 @@ fn reasoning_effort_maps_tiers_to_wire_values_and_validates_session_choice() {
         .expect("supported effort");
     assert!(saved.contains("\"reasoning_effort\":\"low\""), "{saved}");
 }
+
+#[test]
+fn context_profile_config_and_session_override_drive_policy() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path().join("plugins").join("agent").join("data");
+    write_openai_core_config(
+        temp.path(),
+        json!({
+            "providers": [{
+                "id": "default",
+                "api_key": "sk-test",
+                "base_url": "https://api.example/v1",
+                "api_format": "chat_completions",
+                "models": [{
+                    "id": "default-model",
+                    "default": true,
+                    "context_window": 128000,
+                    "max_output_tokens": 8192
+                }]
+            }]
+        }),
+    );
+    let config = Config {
+        host_tools: false,
+        web_tools: false,
+        context_profile: ContextProfile::Frugal,
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, &data_dir, None).expect("plugin");
+    let state = call_json(&mut plugin, "state", &json!({}));
+    assert_eq!(state["context_policy"]["profile"], "frugal");
+    assert_eq!(state["context_policy"]["compaction_threshold"], 96_000);
+    assert_eq!(state["context_policy"]["keep_recent_tokens"], 11_980);
+    assert_eq!(
+        state["context_policy"]["keep_user_message_tokens_resolved"],
+        3_744
+    );
+    assert_eq!(state["context_policy"]["workspace_rules_tokens"], 2_000);
+    assert_eq!(state["context_policy"]["skill_catalog_tokens"], 599);
+    assert_eq!(state["context_policy"]["active_state_tokens"], 1_198);
+    let session_id = state["session_id"].as_str().expect("session id").to_string();
+
+    let updated = plugin
+        .session_set_options(&json!({
+            "session_id": session_id,
+            "context_profile": "quality"
+        }))
+        .expect("set quality");
+    let updated: Value = serde_json::from_str(&updated).expect("response json");
+    assert_eq!(updated["context_profile"], "quality");
+    let state = call_json(&mut plugin, "state", &json!({"session_id": session_id}));
+    assert_eq!(state["context_policy"]["profile"], "quality");
+    assert_eq!(state["context_policy"]["compaction_threshold"], 98_475);
+    assert_eq!(state["context_policy"]["keep_recent_tokens"], 29_952);
+    assert_eq!(
+        state["context_policy"]["keep_user_message_tokens_resolved"],
+        14_976
+    );
+    assert_eq!(state["context_policy"]["workspace_rules_tokens"], 8_000);
+    assert_eq!(state["context_policy"]["skill_catalog_tokens"], 2_396);
+    assert_eq!(state["context_policy"]["active_state_tokens"], 4_792);
+
+    let restored = plugin
+        .session_set_options(&json!({
+            "session_id": session_id,
+            "context_profile": null
+        }))
+        .expect("clear override");
+    let restored: Value = serde_json::from_str(&restored).expect("response json");
+    assert_eq!(restored["context_profile"], "frugal");
+    let state = call_json(&mut plugin, "state", &json!({"session_id": session_id}));
+    assert_eq!(state["context_policy"]["profile"], "frugal");
+}

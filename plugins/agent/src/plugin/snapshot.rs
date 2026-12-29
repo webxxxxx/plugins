@@ -549,6 +549,7 @@ pub(super) fn context_savings_json(records: &[SessionRecord]) -> Value {
 
 pub(super) fn context_policy_json(policy: &ContextPolicy) -> Value {
     json!({
+        "profile": policy.profile.as_str(),
         "context_window": policy.context_window,
         "compaction_threshold": policy.compaction_threshold,
         "keep_recent_messages": policy.keep_recent_messages,

@@ -1,4 +1,5 @@
 use crate::message::{Message, Role, Usage};
+use crate::context_profile::ContextProfile;
 use crate::store::SessionRecord;
 use crate::tool::ToolSpec;
 
@@ -7,7 +8,6 @@ const DEFAULT_OUTPUT_RESERVE_TOKENS: u64 = 8_192;
 const DEFAULT_HEADROOM_TOKENS: u64 = 32_768;
 /// 图片的固定视觉 token 预算（不再按 base64 data URL 文本估算）。
 const DEFAULT_IMAGE_TOKENS: u64 = 2_048;
-const DEFAULT_RETAIN_RATIO_PERCENT: u64 = 16;
 const DEFAULT_OVERFLOW_RETRIES: usize = 1;
 const DEFAULT_TOOL_RESULT_PRUNE_THRESHOLD_CHARS: usize = 8_192;
 const DEFAULT_TOOL_RESULT_PRUNE_HEAD_CHARS: usize = 4_096;
@@ -71,6 +71,8 @@ pub struct ContextUsage {
 /// 不改写稳定前缀，避免为很小收益打断 prompt cache。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextPolicy {
+    /// 当前预算档位；显式配置的阈值/保留预算仍可覆盖档位推导值。
+    pub profile: ContextProfile,
     /// 模型上下文窗口（token 估算值）。
     pub context_window: u64,
     /// 触发压缩的 token 阈值；实际阈值不会超过 `context_window`。
@@ -142,9 +144,16 @@ impl ContextPolicy {
     pub fn new(context_window: u64) -> Self {
         let output_reserve_tokens = DEFAULT_OUTPUT_RESERVE_TOKENS.min(context_window / 16);
         let headroom_tokens = DEFAULT_HEADROOM_TOKENS.min(context_window / 6);
+        let profile = ContextProfile::Balanced;
         let (compaction_threshold, keep_recent_tokens, keep_recent_messages, min_reclaim_tokens) =
-            Self::derived_defaults(context_window, output_reserve_tokens, headroom_tokens);
+            Self::derived_defaults(
+                context_window,
+                output_reserve_tokens,
+                headroom_tokens,
+                profile,
+            );
         Self {
+            profile,
             context_window,
             compaction_threshold,
             keep_recent_messages,
@@ -174,18 +183,21 @@ impl ContextPolicy {
         }
     }
 
-    fn derived_defaults(
+    pub(crate) fn derived_defaults(
         context_window: u64,
         output_reserve_tokens: u64,
         headroom_tokens: u64,
+        profile: ContextProfile,
     ) -> (u64, u64, usize, u64) {
-        let ratio_threshold = context_window.saturating_mul(4) / 5;
+        let ratio_threshold =
+            context_window.saturating_mul(profile.trigger_percent()) / 100;
         let headroom_threshold = context_window
             .saturating_sub(output_reserve_tokens)
             .saturating_sub(headroom_tokens);
         let compaction_threshold = ratio_threshold.min(headroom_threshold).max(1);
         let usable = context_window.saturating_sub(output_reserve_tokens);
-        let keep_recent_tokens = usable.saturating_mul(DEFAULT_RETAIN_RATIO_PERCENT) / 100;
+        let keep_recent_tokens =
+            usable.saturating_mul(profile.keep_recent_percent()) / 100;
         let min_reclaim_tokens = (context_window / 100)
             .max(512)
             .min((compaction_threshold / 4).max(1));
@@ -209,11 +221,17 @@ impl ContextPolicy {
             self.context_window,
             self.output_reserve_tokens,
             self.headroom_tokens,
+            self.profile,
         );
         self.context_window = context_window;
         self.output_reserve_tokens = output_reserve_tokens;
         self.headroom_tokens = headroom_tokens;
-        let new = Self::derived_defaults(context_window, output_reserve_tokens, headroom_tokens);
+        let new = Self::derived_defaults(
+            context_window,
+            output_reserve_tokens,
+            headroom_tokens,
+            self.profile,
+        );
         if self.compaction_threshold == old.0 {
             self.compaction_threshold = new.0;
         }

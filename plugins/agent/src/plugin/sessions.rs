@@ -381,6 +381,7 @@ impl AgentPlugin {
                     | "model"
                     | "reasoning_effort"
                     | "extra"
+                    | "context_profile"
             ) {
                 return Err(format!("unknown argument: {key}"));
             }
@@ -425,6 +426,15 @@ impl AgentPlugin {
             Some(Value::Object(map)) => Some(map.clone()),
             Some(_) => return Err("extra must be an object or null".to_string()),
         };
+        let profile_patch = match object.get("context_profile") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(value)) => Some(Some(
+                ContextProfile::parse(value)
+                    .ok_or_else(|| "context_profile 必须是 frugal、balanced 或 quality".to_string())?,
+            )),
+            Some(_) => return Err("context_profile must be a string or null".to_string()),
+        };
         if let Some(Some(provider)) = &provider_patch {
             if provider.is_empty() {
                 return Err("provider 不能为空".to_string());
@@ -447,6 +457,7 @@ impl AgentPlugin {
             || model_patch.is_some()
             || effort_patch.is_some()
             || extra_patch.is_some();
+        let profile_patch_present = profile_patch.is_some();
         self.runtime.block_on(async {
             let session_id = match requested {
                 Some(id) => {
@@ -462,7 +473,7 @@ impl AgentPlugin {
                 }
                 None => self.ensure_session().await?.id(),
             };
-            if model_patch_present {
+            if model_patch_present || profile_patch_present {
                 let state = self.state.lock().await;
                 let running = state
                     .active
@@ -490,6 +501,9 @@ impl AgentPlugin {
                 }
                 if let Some(value) = mode_patch {
                     entry.mode = value;
+                }
+                if let Some(value) = profile_patch {
+                    entry.context_profile = value;
                 }
                 if model_patch_present {
                     let previous = entry.model.clone();
@@ -565,6 +579,7 @@ impl AgentPlugin {
                 "model": model_selection["model"],
                 "reasoning_effort": model_selection["reasoning_effort"],
                 "model_selection": model_selection,
+                "context_profile": self.session_context_profile(session_id).as_str(),
             });
             if let Some(context) = context {
                 response["context_tokens"] = json!(context.tokens);

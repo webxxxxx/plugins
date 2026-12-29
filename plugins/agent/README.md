@@ -100,7 +100,7 @@
 | `history_turns` | 按轮次分页读取摘要（默认 20 轮；`before_turn` + `limit` 取更早一页），供右侧历史导航条使用 |
 | `slash_suggestions` | 返回斜杠补全候选（系统命令与当前有效技能目录），支持 query 过滤 |
 | `attachment_upload` | 把宿主 blob（网页端先 `uploadBlob` 再传 `blobArg`）保存为附件到 Agent 插件 data 目录的 `attachments/<session_id>/`（≤20MB），返回相对路径/类型/大小/SHA-256 |
-| `session_set_options` | 设置会话级自动审批覆盖、Agent 模式（read_only/workspace_write/full_access）以及 provider/model/reasoning_effort（null 清除覆盖并跟随 openai core 默认；运行中的会话拒绝修改模型选择）；响应返回最新模型选择与 `context_tokens`/`context_window`/`compaction_threshold`，页面据此立即刷新上下文用量 |
+| `session_set_options` | 设置会话级自动审批覆盖、Agent 模式（read_only/workspace_write/full_access）、provider/model/reasoning_effort 与上下文预算档位 `context_profile`（null 清除覆盖并跟随插件配置；运行中的会话拒绝修改模型/档位）；响应返回最新模型选择、`context_tokens`/`context_window`/`compaction_threshold`/`context_profile`，页面据此立即刷新上下文用量 |
 | `provider_catalog` | 返回 openai core 配置的 provider、模型列表与推理等级；直接按配置的 `models` 数组生成，不请求 `/models`、不落盘缓存，API Key 不返回页面 |
 | `presets_list` / `preset_save` / `preset_delete` / `preset_activate` | Agent 预设列表、保存、删除与激活；内置 Standard 与编程模式，自定义预设包含 system_prompt/skills_root/auto_approve/approval_timeout_secs 及可选 tool_groups/host_tools/resident_host_tools（不含模型配置）；保存活动预设或激活预设后按当前预设与 openai core provider 配置重建核心 |
 | `mcp_list` / `mcp_save` / `mcp_delete` | MCP 服务器配置与项目分配管理（运行时常驻客户端接入见 #991） |
@@ -152,15 +152,16 @@
 | `host_tool_projects` | 空（不限制） | 项目级宿主工具分配：`{projects, all_projects, groups, plugins}` 数组（宿主工具组/插件（服务））；配置后未匹配项目不加载宿主工具 |
 | `host_tool_loading` | `search` | 宿主工具加载策略：`search` 只保留顶层宿主工具与固定元工具；`upfront` 全部前置；`auto` / `auto:N%` 按可延迟工具定义 token 与当前会话模型 `context_window` 百分比扣除已强制顶层工具后的预算自动选择，并在会话内固定 |
 | `system_prompt` | 空 | 附加到内置系统提示后的自定义指令；作为隐藏上下文进入模型请求，不写入会话 transcript |
-| `workspace_instructions` | `true` | 读取当前项目工作区根目录的 `AGENTS.md` / `GLAD.md` 并隐藏注入模型上下文；总量超过 4000 token 时截断并附完整文件路径 |
+| `workspace_instructions` | `true` | 读取当前项目工作区根目录的 `AGENTS.md` / `GLAD.md` 并隐藏注入模型上下文；预算为 `min(档位基数, U/8)`，超限截断并附完整文件路径 |
+| `context_profile` | `balanced` | 上下文预算档位：`frugal`/`balanced`/`quality`；影响触发比例、最近保留、保留用户原文、摘要输出、技能目录、工作区规则与 active_state 预算，显式配置覆盖仍优先；可用 `session_set_options.context_profile` 按会话覆盖，null 恢复继承 |
 | `tool_wait_ms` | `10000` | 工具调用同步等待窗口（毫秒，100–600000）；窗口内完成按原样返回，超过后自动转后台并返回 `running + job_id`，工作继续且只执行一次。适用于 `exec`、`subagent` 与外部 MCP 工具；`jobs start` 入口不变 |
 | `auto_approve` | `false` | 自动批准工具调用；仅用于完全受信任环境 |
 | `max_concurrent_sessions` | `4` | 允许同时运行的会话数量上限（1–16）；切换会话时后台会话继续运行。只限制运行中的回合，不限制根会话总数 |
 | `max_loaded_sessions` | `0` | 允许同时驻留内存的顶层根会话数量（0–1024，0 表示不限）。只限制已打开/后台挂起的根会话数量，不影响运行并发；`0` 默认不限制。 |
 | `compaction_threshold` | `0` | 压缩阈值覆盖（tokens）；`0` 按上下文窗口自动推导；上下文窗口取自 `openai` 配置里每个模型的 `context_window`（缺失时回退内置 128000） |
 | `keep_recent_messages` | `0` | 压缩后优先保留的最近消息条数；`0` 自动（`clamp(W/16000, 4, 32)`）；最后一条用户消息及其后工作过程始终保留 |
-| `keep_recent_tokens` | `0` | 压缩后最近消息的 token 预算；`0` 自动（可用窗口的 16%）；尾部超预算也不退化为 0 |
-| `keep_user_message_tokens` | `0` | 压缩后逐字保留原始用户消息的 token 预算；`0` 自动（`clamp(U/16, 2,000, 16,000)`，且不超过窗口的 1/4） |
+| `keep_recent_tokens` | `0` | 压缩后最近消息的 token 预算；`0` 自动（可用窗口的 10%/16%/25%，随 profile）；尾部超预算也不退化为 0 |
+| `keep_user_message_tokens` | `0` | 压缩后逐字保留原始用户消息的 token 预算；`0` 自动（`clamp(U/divisor, min, max)`，随 profile，且不超过窗口的 1/4） |
 | `output_reserve_tokens` | `0` | 为模型输出预留的 token；`0` 自动（模型配置了 `max_output_tokens` 时取 `min(max_output_tokens, 窗口/4)`，否则最多 8192 且不超过窗口的 1/16） |
 | `headroom_tokens` | `0` | 额外安全余量；`0` 自动（最多 32768 且不超过窗口的 1/6） |
 | `min_reclaim_tokens` | `0` | 缓存感知闸门：摘要回收量低于该值时跳过（溢出恢复除外）；`0` 自动（窗口的 1%，至少 512） |
@@ -254,3 +255,4 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/call \
 - 窗口自动预算：`keep_recent_messages` 默认 `clamp(W/16000,4,32)`；保留用户原文默认 `clamp(U/16,2,000,16,000)` 且不超过窗口 1/4；技能目录按可用窗口 1% token 预算并限制单技能描述 1,280 字符；工作区规则取 `min(4,000, U/8)`，均在每次请求按当前会话策略生效。
 - `active_state` 增加总 token 预算（balanced 为 `min(2% U, 4,000)`）与 section 预算（用户约束 25%、最近文件 20%、运行任务 20%、已加载技能 30%、笔记/冷索引 5%，按头部扣除后的剩余预算分配）；原有条数/字符限制继续作为二级上限，超预算内容截断并带标记。
 - `context_policy` JSON 增加 `keep_user_message_tokens_resolved`、`workspace_rules_tokens`、`skill_catalog_tokens`、`skill_description_chars`、`active_state_tokens`，展示当前实际解析值。
+- ContextProfile 三档：`frugal` / `balanced`（默认） / `quality`；触发比例 0.75/0.80/0.85、最近保留 10%/16%/25% U、摘要输出 U/32、U/16、U/8、保留用户原文按档位 clamp、技能目录 0.5%/1%/2% U、active_state 1%/2%/4% U（上限 2k/4k/8k）、工作区规则 2k/4k/8k 且不超过 U/8。显式配置的阈值/保留 token/保留用户原文覆盖不被档位切换改写；`context_policy.profile` 展示当前档位。

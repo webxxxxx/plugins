@@ -74,7 +74,8 @@ impl AgentPlugin {
                 .await
                 .map_err(|error| format!("恢复分叉会话失败：{error}"))?;
             let fork_selection = self.session_model_selection(source_id);
-            self.apply_model_selection(&session, fork_selection);
+            let fork_profile = self.session_context_profile(source_id);
+            self.apply_model_selection(&session, fork_selection, fork_profile);
             let usage = session.usage();
             let session = Arc::new(session);
             let generation = state.next_generation;
