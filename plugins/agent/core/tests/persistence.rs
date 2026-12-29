@@ -23,7 +23,7 @@ fn transcript_path(store: &JsonlSessionStore, session_id: SessionId) -> PathBuf 
         .root()
         .join("sessions")
         .join(session_id.to_string())
-        .join("transcript.jsonl")
+        .join("transcript-000001.jsonl")
 }
 
 fn append_raw(path: &Path, bytes: &[u8]) {
@@ -72,6 +72,7 @@ fn blob_record(turn: u64, tool_call_id: &str, blob_id: BlobRef, bytes: usize) ->
         turn_id: TurnId::from(turn),
         blob_id,
         bytes,
+        role: Role::Tool,
     }
 }
 

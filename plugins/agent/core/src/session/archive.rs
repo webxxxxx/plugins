@@ -12,8 +12,6 @@ const RECOVERY_ARCHIVE_PART_HEADER_RESERVE: usize = 1024;
 
 /// 一次压缩要写入回查归档的旧可见内容。
 pub(super) struct ArchiveBatchInput<'a> {
-    pub old_summary: Option<&'a str>,
-    pub old_active_state: Option<&'a str>,
     pub old_messages: &'a [Message],
     pub old_retained_from: usize,
     pub keep_start: usize,
@@ -66,13 +64,6 @@ impl SessionInner {
         let Some(context_dir) = self.context_dir.as_ref() else {
             return previous.clone();
         };
-        let summary = input
-            .old_summary
-            .filter(|text| !text.trim().is_empty());
-        let active_state = input
-            .old_active_state
-            .filter(|text| !text.trim().is_empty());
-
         let mut base = previous.clone();
         let previous_index = match previous.index.as_deref() {
             Some(name) => {
@@ -89,22 +80,11 @@ impl SessionInner {
             None => None,
         };
 
-        let coverage = coverage_text(
-            input.old_retained_from,
-            input.keep_start,
-            summary.is_some(),
-            active_state.is_some(),
-        );
-        let body = render_batch_body(input, summary, active_state, &self.deps.redactor);
+        let coverage = coverage_text(input.old_retained_from, input.keep_start);
+        let body = render_batch_body(input, &self.deps.redactor);
         let directory = archive_directory(context_dir);
         if tokio::fs::create_dir_all(&directory).await.is_err() {
-            return failed_archive_state(
-                &base,
-                input,
-                "创建归档目录失败",
-                summary.is_some(),
-                active_state.is_some(),
-            );
+            return failed_archive_state(&base, input, "创建归档目录失败");
         }
 
         let chunks = split_text_by_bytes(
@@ -125,13 +105,7 @@ impl SessionInner {
             let path = archive_file_path(context_dir, &name);
             if write_atomic(&path, &content).await.is_err() {
                 cleanup_files(&written).await;
-                return failed_archive_state(
-                    &base,
-                    input,
-                    "写入归档批次失败",
-                    summary.is_some(),
-                    active_state.is_some(),
-                );
+                return failed_archive_state(&base, input, "写入归档批次失败");
             }
             files.push((name, content.len()));
             written.push(path);
@@ -149,13 +123,7 @@ impl SessionInner {
         let index_path = archive_file_path(context_dir, index_name);
         if write_atomic(&index_path, &index).await.is_err() {
             cleanup_files(&written).await;
-            return failed_archive_state(
-                &base,
-                input,
-                "写入归档索引失败",
-                summary.is_some(),
-                active_state.is_some(),
-            );
+            return failed_archive_state(&base, input, "写入归档索引失败");
         }
 
         RecoveryArchiveState {
@@ -165,35 +133,20 @@ impl SessionInner {
     }
 }
 
-fn coverage_text(
-    from: usize,
-    to: usize,
-    old_summary: bool,
-    old_active_state: bool,
-) -> String {
+fn coverage_text(from: usize, to: usize) -> String {
     let count = to.saturating_sub(from);
     let range = if count == 0 {
         "旧消息 0 条".to_string()
     } else {
         format!("旧消息第 {}–{} 条（{count} 条）", from + 1, to)
     };
-    format!(
-        "{range}；含旧摘要：{}；含旧活跃状态：{}",
-        yes_no(old_summary),
-        yes_no(old_active_state)
-    )
-}
-
-fn yes_no(value: bool) -> &'static str {
-    if value { "是" } else { "否" }
+    range
 }
 
 fn failed_archive_state(
     previous: &RecoveryArchiveState,
     input: &ArchiveBatchInput<'_>,
     reason: &str,
-    old_summary: bool,
-    old_active_state: bool,
 ) -> RecoveryArchiveState {
     let mut state = previous.clone();
     let count = input.keep_start.saturating_sub(input.old_retained_from);
@@ -207,35 +160,14 @@ fn failed_archive_state(
     } else {
         parts.push("旧消息 0 条".to_string());
     }
-    if old_summary {
-        parts.push("旧摘要".to_string());
-    }
-    if old_active_state {
-        parts.push("旧活跃状态".to_string());
-    }
     state
         .gaps
         .push(format!("{}未归档（{reason}）", parts.join("、")));
     state
 }
 
-fn render_batch_body(
-    input: &ArchiveBatchInput<'_>,
-    old_summary: Option<&str>,
-    old_active_state: Option<&str>,
-    redactor: &Redactor,
-) -> String {
+fn render_batch_body(input: &ArchiveBatchInput<'_>, redactor: &Redactor) -> String {
     let mut out = String::new();
-    if let Some(summary) = old_summary {
-        out.push_str("## 旧摘要（已被本次压缩替换）\n\n");
-        out.push_str(&redactor.redact_text(summary));
-        out.push_str("\n\n");
-    }
-    if let Some(active_state) = old_active_state {
-        out.push_str("## 旧活跃状态（已被本次压缩替换）\n\n");
-        out.push_str(&redactor.redact_text(active_state));
-        out.push_str("\n\n");
-    }
     out.push_str("## 旧消息\n\n");
     for message in input.old_messages {
         render_archive_message(&mut out, message, redactor);
@@ -380,26 +312,23 @@ mod tests {
     }
 
     #[test]
-    fn coverage_and_gap_include_all_replaced_components() {
-        let coverage = coverage_text(4, 7, true, true);
+    fn coverage_and_gap_describe_only_replaced_messages() {
+        let coverage = coverage_text(4, 7);
         assert!(coverage.contains("旧消息第 5–7 条"));
-        assert!(coverage.contains("含旧摘要：是"));
-        assert!(coverage.contains("含旧活跃状态：是"));
+        assert!(!coverage.contains("旧摘要"));
+        assert!(!coverage.contains("旧活跃状态"));
         let mut state = RecoveryArchiveState {
             index: None,
             gaps: Vec::new(),
         };
         let input = ArchiveBatchInput {
-            old_summary: Some("旧摘要"),
-            old_active_state: Some("旧状态"),
             old_messages: &[],
             old_retained_from: 4,
             keep_start: 7,
         };
-        let failed = failed_archive_state(&state, &input, "写入归档批次失败", true, true);
+        let failed = failed_archive_state(&state, &input, "写入归档批次失败");
         state.gaps = failed.gaps;
         assert_eq!(state.gaps.len(), 1);
-        assert!(state.gaps[0].contains("旧摘要"));
-        assert!(state.gaps[0].contains("旧活跃状态"));
+        assert!(state.gaps[0].contains("旧消息第 5–7 条"));
     }
 }

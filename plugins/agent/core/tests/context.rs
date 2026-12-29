@@ -374,6 +374,76 @@ async fn summary_request_is_prefix_of_last_routed_request_like_dsh() {
 }
 
 #[tokio::test]
+async fn checkpoints_chain_ids_window_ranges_and_budget_inputs() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let store = Arc::new(JsonlSessionStore::new(temp.path().join("data")));
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        summary_text: "CHAIN_SUMMARY".to_string(),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(0, 1),
+        summary_usage: Usage::new(1, 1),
+    });
+    let policy = ContextPolicy::new(10_000)
+        .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_session_store(store.clone())
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let session_id = session.id();
+    let long_first = format!("u1 {}", "A".repeat(2_000));
+    for prompt in [long_first.as_str(), "u2", "u3"] {
+        let _: Vec<AgentEvent> = session.run(prompt).await.expect("run").collect().await;
+    }
+    session.close();
+    let loaded = store
+        .load_session(session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let total_messages = loaded.messages.len();
+    let checkpoints: Vec<_> = loaded
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            SessionRecord::Summary {
+                checkpoint: Some(checkpoint),
+                ..
+            } => Some(checkpoint.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(checkpoints.len() >= 2, "应连续产生检查点：{checkpoints:?}");
+    for (index, checkpoint) in checkpoints.iter().enumerate() {
+        assert_eq!(checkpoint.summary_id, index as u64 + 1);
+        assert_eq!(
+            checkpoint.previous_summary_id,
+            (index > 0).then_some(index as u64)
+        );
+        assert!(checkpoint.summarized_count > 0);
+        assert!(checkpoint.window_tail_count > 0);
+        assert!(
+            checkpoint.summarized_from + checkpoint.summarized_count <= total_messages,
+            "检查点范围必须使用稳定消息序号"
+        );
+        let budget = checkpoint.budget_inputs.as_ref().expect("budget inputs");
+        assert_eq!(budget.context_window, 10_000);
+        assert_eq!(budget.algorithm_version, 1);
+    }
+}
+
+#[tokio::test]
 async fn compaction_honors_keep_recent_token_budget() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");
@@ -2724,18 +2794,26 @@ async fn active_state_reinjects_paths_skills_notes_and_survives_resume() {
         .await
         .expect("load")
         .expect("session");
-    let active_state = loaded
+    let (active_state, checkpoint) = loaded
         .records
         .iter()
         .rev()
         .find_map(|record| match record {
-            SessionRecord::Summary { active_state, .. } => Some(active_state.clone()),
+            SessionRecord::Summary {
+                active_state,
+                checkpoint,
+                ..
+            } => Some((active_state.clone(), checkpoint.clone())),
             _ => None,
         })
-        .expect("summary record")
-        .expect("persisted active state");
+        .expect("summary record");
+    let active_state = active_state.expect("persisted active state");
     assert!(active_state.contains("### 技能 demo"));
     assert!(active_state.contains(&notes_path.display().to_string()));
+    assert!(checkpoint
+        .expect("checkpoint")
+        .loaded_skills
+        .contains(&"demo".to_string()));
     session.close();
 
     let resumed_requests = Arc::new(Mutex::new(Vec::new()));
@@ -4309,9 +4387,9 @@ async fn compaction_archive_footer_keeps_prompt_cache_prefix_and_records_message
     }
     assert!(archive.contains("u1 AAAA"));
     assert!(archive.contains("assistant-reply"));
-    assert!(archive.contains("旧摘要"));
-    assert!(archive.contains("ARCHIVE_SUMMARY"));
-    assert!(archive.contains("旧活跃状态"));
+    assert!(!archive.contains("旧摘要"));
+    assert!(!archive.contains("ARCHIVE_SUMMARY"));
+    assert!(!archive.contains("旧活跃状态"));
     assert!(!archive.contains("已按预算截断"));
 
     let requests = provider.requests.lock().expect("requests lock");
@@ -4419,7 +4497,7 @@ async fn compaction_archive_footer_keeps_prompt_cache_prefix_and_records_message
     let index = std::fs::read_to_string(archive_dir.join(&index_name)).expect("archive index");
     assert!(index.contains("## 批次"));
     assert!(index.contains("compacted-history"));
-    assert!(index.contains("旧摘要"));
+    assert!(!index.contains("旧摘要"));
 
     let requests = provider.requests.lock().expect("requests lock");
     let last_summary = requests

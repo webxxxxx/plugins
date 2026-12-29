@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::approval::ApprovalHandler;
-use crate::context::{restore_context, ContextPolicy};
+use crate::context::{restore_context_from_checkpoint, ContextPolicy};
 use crate::error::CoreError;
 use crate::ids::SessionId;
 use crate::jobs::JobManager;
@@ -425,28 +425,32 @@ impl Core {
 
     /// 从会话存储恢复一个已有会话。
     pub async fn resume_session(&self, session_id: SessionId) -> Result<Session, CoreError> {
-        let Some(loaded) = self.inner.deps.store.load_session_shared(session_id).await? else {
+        let Some(snapshot) = self.inner.deps.store.resume_snapshot(session_id).await? else {
             return Err(CoreError::SessionNotFound(session_id));
         };
         let lease = if self.inner.deps.shared_workspace {
             None
         } else {
-            lease_for(loaded.meta.access, &loaded.meta.workspace)?
+            lease_for(snapshot.meta.access, &snapshot.meta.workspace)?
         };
         let registration = self
             .inner
             .deps
             .registry
             .reserve(session_id, lease, SessionKind::TopLevel)?;
-        let next_turn = next_turn_from_records(&loaded.records);
-        let mut messages = repair_interrupted_tool_calls(loaded.messages.clone());
+        let mut messages = repair_interrupted_tool_calls(snapshot.messages);
         crate::attachment::downgrade_legacy_inline_images(&mut messages);
-        let messages = apply_tool_result_prunes(messages, &loaded.records);
-        let restored = restore_context(&loaded.records, messages.len());
+        let messages = apply_tool_result_prunes(messages, &snapshot.records);
+        let restored = restore_context_from_checkpoint(
+            snapshot.latest_summary.as_ref(),
+            snapshot.total_messages,
+            snapshot.session_usage,
+        );
         Ok(Session::resume(
-            loaded.meta.clone(),
+            snapshot.meta,
             messages,
-            next_turn,
+            snapshot.first_message_index,
+            snapshot.next_turn.max(1),
             Arc::clone(&self.inner.deps),
             restored,
             registration,
@@ -596,13 +600,4 @@ fn generate_session_id() -> SessionId {
         .as_nanos() as u64;
     let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
     SessionId::new(now.wrapping_add(counter))
-}
-
-fn next_turn_from_records(records: &[SessionRecord]) -> u64 {
-    let max = records
-        .iter()
-        .map(|record| record.turn_id().get())
-        .max()
-        .unwrap_or(0);
-    max.saturating_add(1)
 }

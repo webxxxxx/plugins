@@ -11,6 +11,7 @@ impl Session {
             meta,
             deps,
             Vec::new(),
+            0,
             1,
             RestoredContext::default(),
             registration,
@@ -21,18 +22,29 @@ impl Session {
     pub(crate) fn resume(
         meta: SessionMeta,
         messages: Vec<Message>,
+        history_base: usize,
         next_turn: u64,
         deps: Arc<SessionDeps>,
         restored: RestoredContext,
         registration: u64,
     ) -> Self {
-        Self::from_parts(meta, deps, messages, next_turn, restored, registration, None)
+        Self::from_parts(
+            meta,
+            deps,
+            messages,
+            history_base,
+            next_turn,
+            restored,
+            registration,
+            None,
+        )
     }
 
     fn from_parts(
         meta: SessionMeta,
         deps: Arc<SessionDeps>,
         history: Vec<Message>,
+        history_base: usize,
         next_turn: u64,
         mut restored: RestoredContext,
         registration: u64,
@@ -78,15 +90,31 @@ impl Session {
                 deps.context_policy.session_notes_max_chars
             )));
         }
+        let local_start = |global: usize| {
+            global
+                .saturating_sub(history_base)
+                .min(history.len())
+        };
         let skill_scan_start = if restored.context.summary.is_none() {
-            restored.context.retained_from.min(history.len())
+            local_start(restored.context.retained_from)
         } else {
             0
         };
-        let loaded_skills = collect_loaded_skills(&history[skill_scan_start..]);
-        let active_start = restored.context.retained_from.min(history.len());
-        let loaded_host_tools =
-            active_tool_references(&filter_suggest_exchanges(&history[active_start..]));
+        let mut loaded_skills = restored.context.checkpoint_loaded_skills.clone();
+        for name in collect_loaded_skills(&history[skill_scan_start..]) {
+            if !loaded_skills.contains(&name) {
+                loaded_skills.push(name);
+            }
+        }
+        let active_start = local_start(restored.context.retained_from);
+        let mut loaded_host_tools = restored.context.checkpoint_loaded_host_tools.clone();
+        for reference in
+            active_tool_references(&filter_suggest_exchanges(&history[active_start..]))
+        {
+            if !loaded_host_tools.contains(&reference) {
+                loaded_host_tools.push(reference);
+            }
+        }
         let inner = Arc::new(SessionInner {
             id,
             root_session_id,
@@ -95,6 +123,7 @@ impl Session {
             access,
             deps: Arc::clone(&deps),
             history: Mutex::new(history),
+            history_base,
             next_turn: AtomicU64::new(next_turn),
             run_state: StdMutex::new(SessionRunState {
                 closed: false,
@@ -224,7 +253,9 @@ impl Session {
                 state.recovery_archive.clone(),
             )
         };
-        let start = retained_from.min(history.len());
+        let start = retained_from
+            .saturating_sub(self.inner.history_base)
+            .min(history.len());
         let mut estimate = estimate_context_tokens(&self.inner.assembled_context(
             summary.as_deref(),
             active_state.as_deref(),

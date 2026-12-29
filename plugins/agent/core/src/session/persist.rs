@@ -56,6 +56,7 @@ impl SessionInner {
                 turn_id,
                 blob_id,
                 bytes: payload.len(),
+                role: stored.role,
             }
         } else {
             SessionRecord::Message {

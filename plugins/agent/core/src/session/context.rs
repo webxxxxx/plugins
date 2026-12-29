@@ -35,6 +35,7 @@ impl SessionInner {
             let history = self.history.lock().await;
             history.clone()
         };
+        let history_base = self.history_base;
         let (
             mut summary,
             mut active_state,
@@ -47,7 +48,10 @@ impl SessionInner {
             (
                 state.summary.clone(),
                 state.active_state.clone(),
-                state.retained_from.min(messages.len()),
+                state
+                    .retained_from
+                    .saturating_sub(history_base)
+                    .min(messages.len()),
                 state.retained_user_messages.clone(),
                 state.recovery_archive.clone(),
                 state.last_summary_id,
@@ -144,7 +148,10 @@ impl SessionInner {
             let state = self.context.lock().expect("context lock poisoned");
             summary = state.summary.clone();
             active_state = state.active_state.clone();
-            retained_from = state.retained_from.min(messages.len());
+            retained_from = state
+                .retained_from
+                .saturating_sub(history_base)
+                .min(messages.len());
             retained_user_messages = state.retained_user_messages.clone();
             recovery_archive = state.recovery_archive.clone();
             last_summary_id = state.last_summary_id;
@@ -184,43 +191,18 @@ impl SessionInner {
         let keep_count = planned_keep_count(policy, active);
         let keep_start = messages.len() - keep_count;
         let old_messages = &messages[retained_from..keep_start];
-        if old_messages.is_empty()
-            || (trigger == CompactionTrigger::Pressure
-                && old_messages
-                    .iter()
-                    .all(|message| message.role == Role::System))
+        if let Some(control) = self
+            .skip_unprofitable_compaction(
+                turn_id,
+                tx,
+                policy,
+                trigger,
+                old_messages,
+                tokens_before,
+            )
+            .await
         {
-            if trigger == CompactionTrigger::Pressure && policy.profitable_compaction_guard {
-                let detail = "上下文已达到压缩阈值，但当前没有可压缩的历史消息；压缩无收益，已跳过并保留现有上下文。建议新建会话继续。";
-                if let Err(error) = self
-                    .advise_new_session(turn_id, tx, detail, tokens_before)
-                    .await
-                {
-                    send_store_error(tx, turn_id, error).await;
-                    return ToolLoopControl::Stop;
-                }
-            }
-            return ToolLoopControl::Continue;
-        }
-        if trigger != CompactionTrigger::Overflow
-            && policy.min_reclaim_tokens > 0
-            && estimate_context_tokens(old_messages) <= policy.min_reclaim_tokens
-        {
-            // 即使把旧消息全部压成空摘要也达不到最小回收量，直接保留稳定前缀。
-            if trigger == CompactionTrigger::Pressure && policy.profitable_compaction_guard {
-                let detail = format!(
-                    "上下文已达到压缩阈值，但预计摘要回收低于最小收益阈值 {} tokens；压缩会打断提示缓存却收益不足，已跳过。建议新建会话继续。",
-                    policy.min_reclaim_tokens
-                );
-                if let Err(error) = self
-                    .advise_new_session(turn_id, tx, &detail, tokens_before)
-                    .await
-                {
-                    send_store_error(tx, turn_id, error).await;
-                    return ToolLoopControl::Stop;
-                }
-            }
-            return ToolLoopControl::Continue;
+            return control;
         }
 
         let old_messages_chars: usize = old_messages
@@ -573,8 +555,6 @@ impl SessionInner {
                 &recovery_archive,
                 &planned_archive,
                 &ArchiveBatchInput {
-                    old_summary: summary.as_deref(),
-                    old_active_state: active_state.as_deref(),
                     old_messages,
                     old_retained_from: retained_from,
                     keep_start,
@@ -635,6 +615,8 @@ impl SessionInner {
         {
             return ToolLoopControl::Stop;
         }
+        let (checkpoint_loaded_skills, checkpoint_loaded_host_tools) =
+            self.checkpoint_runtime_refs();
         if let Err(error) = self
             .deps
             .store
@@ -644,18 +626,19 @@ impl SessionInner {
                     turn_id,
                     content: summary_text.clone(),
                     active_state: Some(active_state_text.clone()),
-                    retained_from: keep_start,
+                    retained_from: history_base + keep_start,
                     retained_user_messages: retained_user_messages.clone(),
                     recovery_archive_index: actual_recovery_archive.index.clone(),
                     recovery_archive_gaps: actual_recovery_archive.gaps.clone(),
                     checkpoint: Some(SummaryCheckpoint {
                         summary_id: last_summary_id.saturating_add(1).max(1),
-                        previous_summary_id: (last_summary_id > 0 && summary.is_some())
-                            .then_some(last_summary_id),
-                        summarized_from: retained_from,
+                        previous_summary_id: (last_summary_id > 0).then_some(last_summary_id),
+                        summarized_from: history_base + retained_from,
                         summarized_count: keep_start.saturating_sub(retained_from),
                         window_tail_count: messages.len().saturating_sub(keep_start),
                         budget_inputs: Some(budget.summary_budget_inputs()),
+                        loaded_skills: checkpoint_loaded_skills,
+                        loaded_host_tools: checkpoint_loaded_host_tools,
                     }),
                 },
             )
@@ -668,7 +651,7 @@ impl SessionInner {
             let mut state = self.context.lock().expect("context lock poisoned");
             state.summary = Some(summary_text.clone());
             state.active_state = Some(active_state_text);
-            state.retained_from = keep_start;
+            state.retained_from = history_base + keep_start;
             state.retained_user_messages = retained_user_messages;
             state.recovery_archive = actual_recovery_archive;
             state.last_summary_id = last_summary_id.saturating_add(1).max(1);

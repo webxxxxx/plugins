@@ -429,6 +429,9 @@ pub(crate) struct ContextState {
     pub recovery_archive: RecoveryArchiveState,
     /// 最近一次摘要检查点 ID；用于生成单调递增的下一检查点。
     pub last_summary_id: u64,
+    /// 当前检查点保存的已加载技能/宿主工具引用，供恢复时合并活动窗口。
+    pub checkpoint_loaded_skills: Vec<String>,
+    pub checkpoint_loaded_host_tools: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -454,6 +457,12 @@ pub(crate) fn restore_context(records: &[SessionRecord], message_count: usize) -
                 if let Some(checkpoint) = checkpoint {
                     restored.context.last_summary_id =
                         restored.context.last_summary_id.max(checkpoint.summary_id);
+                    restored.context.checkpoint_loaded_skills = checkpoint.loaded_skills.clone();
+                    restored.context.checkpoint_loaded_host_tools =
+                        checkpoint.loaded_host_tools.clone();
+                } else {
+                    restored.context.checkpoint_loaded_skills.clear();
+                    restored.context.checkpoint_loaded_host_tools.clear();
                 }
                 let cleared = content.is_empty();
                 restored.context.summary = if cleared {
@@ -489,6 +498,20 @@ pub(crate) fn restore_context(records: &[SessionRecord], message_count: usize) -
             _ => {}
         }
     }
+    restored
+}
+
+/// 会话恢复只重放最新 Checkpoint 记录；累计用量来自日志 manifest。
+pub(crate) fn restore_context_from_checkpoint(
+    checkpoint: Option<&SessionRecord>,
+    message_count: usize,
+    session_usage: Usage,
+) -> RestoredContext {
+    let mut restored = match checkpoint {
+        Some(record) => restore_context(std::slice::from_ref(record), message_count),
+        None => RestoredContext::default(),
+    };
+    restored.session_usage = session_usage;
     restored
 }
 
@@ -704,6 +727,38 @@ mod tests {
             restored.context.recovery_archive.gaps,
             vec!["旧消息第 1–2 条未归档"]
         );
+    }
+
+    #[test]
+    fn checkpoint_restores_loaded_skills_host_tools_and_manifest_usage() {
+        let record = SessionRecord::Summary {
+            turn_id: crate::ids::TurnId::from(0),
+            content: "restored".to_string(),
+            active_state: None,
+            retained_from: 2,
+            retained_user_messages: Vec::new(),
+            recovery_archive_index: None,
+            recovery_archive_gaps: Vec::new(),
+            checkpoint: Some(crate::store::SummaryCheckpoint {
+                summary_id: 3,
+                previous_summary_id: Some(2),
+                summarized_from: 0,
+                summarized_count: 2,
+                window_tail_count: 1,
+                budget_inputs: None,
+                loaded_skills: vec!["demo".to_string()],
+                loaded_host_tools: vec!["webxui.list_pages".to_string()],
+            }),
+        };
+        let restored =
+            restore_context_from_checkpoint(Some(&record), 5, Usage::new(7, 8));
+        assert_eq!(restored.context.last_summary_id, 3);
+        assert_eq!(restored.context.checkpoint_loaded_skills, vec!["demo"]);
+        assert_eq!(
+            restored.context.checkpoint_loaded_host_tools,
+            vec!["webxui.list_pages"]
+        );
+        assert_eq!(restored.session_usage, Usage::new(7, 8));
     }
 
     #[test]

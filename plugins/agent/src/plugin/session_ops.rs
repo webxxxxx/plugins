@@ -161,36 +161,19 @@ impl AgentPlugin {
                 Some(id) => id,
                 None => self.ensure_session().await?.id(),
             };
-            let transcript = self
+            let loaded = self
                 .store
-                .root()
-                .join("sessions")
-                .join(session_id.to_string())
-                .join("transcript.jsonl");
-            let text = std::fs::read_to_string(&transcript)
-                .map_err(|error| format!("读取会话日志失败：{error}"))?;
-            let mut records: Vec<(Value, u64)> = Vec::new();
-            let mut user_turns: Vec<u64> = Vec::new();
-            for line in text.lines() {
-                if line.trim().is_empty() {
-                    continue;
+                .load_session(session_id)
+                .await
+                .map_err(|error| format!("读取会话日志失败：{error}"))?
+                .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+            let mut user_turns: Vec<TurnId> = Vec::new();
+            for record in &loaded.records {
+                if let SessionRecord::Message { message, .. } = record {
+                    if message.role == Role::User {
+                        user_turns.push(record_turn_id(record));
+                    }
                 }
-                let Ok(value) = serde_json::from_str::<Value>(line) else {
-                    continue;
-                };
-                let Some(turn) = value.get("turn_id").and_then(Value::as_u64) else {
-                    continue;
-                };
-                if value.get("type").and_then(Value::as_str) == Some("message")
-                    && value
-                        .get("message")
-                        .and_then(|message| message.get("role"))
-                        .and_then(Value::as_str)
-                        == Some("user")
-                {
-                    user_turns.push(turn);
-                }
-                records.push((value, turn));
             }
             if user_turns.is_empty() {
                 return Err("会话没有可回退的用户消息".to_string());
@@ -203,19 +186,14 @@ impl AgentPlugin {
                 ));
             }
             let target_turn_id = user_turns[turn as usize - 1];
-            let mut kept = Vec::new();
-            for (value, turn_id) in records {
-                if turn_id < target_turn_id {
-                    kept.push(serde_json::to_string(&value).unwrap_or_default());
-                }
-            }
-            let temp = transcript.with_extension("jsonl.tmp");
-            let mut body = kept.join("\n");
-            if !body.is_empty() {
-                body.push('\n');
-            }
-            std::fs::write(&temp, body).map_err(|error| format!("写入会话日志失败：{error}"))?;
-            std::fs::rename(&temp, &transcript)
+            let kept: Vec<SessionRecord> = loaded
+                .records
+                .into_iter()
+                .filter(|record| record_turn_id(record) < target_turn_id)
+                .collect();
+            self.store
+                .replace_session_records(session_id, kept)
+                .await
                 .map_err(|error| format!("替换会话日志失败：{error}"))?;
             self.store
                 .cleanup_orphaned_blobs()
@@ -541,7 +519,7 @@ impl AgentPlugin {
         self.runtime.block_on(async {
             let exists = self
                 .store
-                .load_session(id)
+                .session_meta(id)
                 .await
                 .map_err(|error| format!("读取会话失败：{error}"))?;
             if exists.is_none() {

@@ -429,7 +429,9 @@ impl SessionInner {
         };
         let active_history = {
             let history = self.history.lock().await;
-            let start = retained_from.min(history.len());
+            let start = retained_from
+                .saturating_sub(self.history_base)
+                .min(history.len());
             history[start..].to_vec()
         };
         let mut active = filter_suggest_exchanges(&active_history);

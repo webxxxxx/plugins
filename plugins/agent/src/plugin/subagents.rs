@@ -14,13 +14,16 @@ impl AgentPlugin {
         &self,
         root_id: SessionId,
     ) -> Result<(Vec<Value>, Vec<Value>), String> {
-        let root_loaded = self
-            .store
-            .load_session_shared(root_id)
-            .await
-            .map_err(|error| format!("读取会话失败：{error}"))?
-            .ok_or_else(|| format!("会话不存在：{root_id}"))?;
-        let root_workspace = root_loaded.meta.workspace.clone();
+        let root_meta = match self.catalog.meta(root_id) {
+            Some(meta) => meta,
+            None => self
+                .store
+                .session_meta(root_id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?
+                .ok_or_else(|| format!("会话不存在：{root_id}"))?,
+        };
+        let root_workspace = root_meta.workspace.clone();
         let running_subagents = {
             let state = self.state.lock().await;
             state.core.open_subagent_ids()
@@ -28,10 +31,12 @@ impl AgentPlugin {
         let in_root_scope = |workspace: &Path| {
             workspace == root_workspace.as_path() || workspace.starts_with(&root_workspace)
         };
-        let root_messages = root_loaded.messages.as_slice();
-        let (direct, pending_refs) = subagent_references(root_messages);
+        let root_entry = self.session_index_entry(&root_meta).await.0;
+        let (direct, pending_refs) = subagent_references_from_index(&root_entry);
         let parent_calls: HashMap<String, Option<String>> =
-            subagent_call_specs(root_messages).into_iter().collect();
+            subagent_call_specs_from_index(&root_entry)
+                .into_iter()
+                .collect();
         let running = {
             let state = self.state.lock().await;
             session_running(&state, root_id)
@@ -119,14 +124,15 @@ impl AgentPlugin {
             let Some(meta) = self.catalog.meta(child_id) else {
                 continue;
             };
-            let Some(loaded) = self
+            let Some(tail_records) = self
                 .store
-                .load_session_shared(child_id)
+                .read_recent_records(child_id, 64)
                 .await
                 .map_err(|error| format!("读取子会话失败：{error}"))?
             else {
                 continue;
             };
+            let child_entry = self.session_index_entry(&meta).await.0;
             let title = subagent_title(name.as_deref(), &prompt);
             let access = match meta.access {
                 SessionAccess::ReadOnly => "read",
@@ -134,9 +140,9 @@ impl AgentPlugin {
             };
             let status = status_for_child(
                 running_subagents.contains(&child_id),
-                &loaded.records,
+                &tail_records,
             );
-            let error = child_session_error(&loaded.records);
+            let error = child_session_error(&tail_records);
             children.push(json!({
                 "id": id_text,
                 "parent_id": parent_id.to_string(),
@@ -150,7 +156,7 @@ impl AgentPlugin {
                 "error": error,
                 "order": order,
             }));
-            let (nested, _nested_pending) = subagent_references(&loaded.messages);
+            let (nested, _nested_pending) = subagent_references_from_index(&child_entry);
             let nested_parent = parse_session_id(&id_text).unwrap_or(child_id);
             for (index, reference) in nested.into_iter().enumerate() {
                 let Some(nested_id) = reference.id else {
@@ -227,22 +233,22 @@ impl AgentPlugin {
                 SessionAccess::ReadOnly => "read",
                 SessionAccess::ReadWrite => "write",
             };
-            let loaded = self
+            let tail_records = self
                 .store
-                .load_session_shared(meta.id)
+                .read_recent_records(meta.id, 64)
                 .await
                 .map_err(|error| format!("读取子会话失败：{error}"))?;
             let status = if running_subagents.contains(&meta.id) {
                 "running"
             } else {
-                match &loaded {
-                    Some(loaded) => status_for_child(false, &loaded.records),
+                match &tail_records {
+                    Some(records) => status_for_child(false, records),
                     None => "interrupted",
                 }
             };
-            let error = loaded
+            let error = tail_records
                 .as_ref()
-                .and_then(|loaded| child_session_error(&loaded.records));
+                .and_then(|records| child_session_error(records));
             children.push(json!({
                 "id": meta.id.to_string(),
                 "parent_id": root_id.to_string(),

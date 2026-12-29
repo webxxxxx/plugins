@@ -38,7 +38,7 @@ impl SessionInner {
         footer.push('\n');
         if let Some(path) = index_path {
             footer.push_str(&format!(
-                "更早对话（模型当时看到的原文）、被替换的旧摘要与旧活跃状态已归入可用批次。当前索引：{}\n",
+                "更早对话的原始消息已归入可用批次；摘要与活跃状态由当前检查点记录维护。当前索引：{}\n",
                 path.display()
             ));
             footer.push_str(

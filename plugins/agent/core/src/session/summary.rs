@@ -286,69 +286,6 @@ pub(super) fn collect_loaded_skills(messages: &[Message]) -> Vec<String> {
 }
 
 
-pub(super) fn collect_recent_paths(messages: &[Message], limit: usize) -> Vec<String> {
-    let mut paths = Vec::new();
-    for message in messages.iter().rev() {
-        if message.role != Role::Assistant {
-            continue;
-        }
-        for call in message.tool_calls.iter().rev() {
-            let Ok(value) = serde_json::from_str::<Value>(&call.arguments) else {
-                continue;
-            };
-            let candidate = match call.name.as_str() {
-                "read_file" | "write_file" | "edit_file" | "grep" | "glob" => value
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .map(|path| path.to_string()),
-                "exec" => value
-                    .get("cwd")
-                    .and_then(Value::as_str)
-                    .map(|cwd| format!("cwd: {cwd}")),
-                _ => None,
-            };
-            let Some(candidate) = candidate else {
-                continue;
-            };
-            let candidate = candidate.trim();
-            if candidate.is_empty() || candidate == "." || candidate == "cwd: ." {
-                continue;
-            }
-            if !paths.iter().any(|existing| existing == candidate) {
-                paths.push(candidate.to_string());
-                if paths.len() >= limit {
-                    return paths;
-                }
-            }
-        }
-    }
-    paths
-}
-
-
-pub(super) fn collect_recent_user_messages(messages: &[Message], limit: usize) -> Vec<String> {
-    let mut snippets = Vec::new();
-    for message in messages.iter().rev() {
-        if message.role != Role::User {
-            continue;
-        }
-        let text = message.content.trim();
-        if text.is_empty() {
-            continue;
-        }
-        let snippet: String = text.chars().take(240).collect();
-        if !snippet.is_empty() {
-            snippets.push(snippet.replace('\n', " "));
-            if snippets.len() >= limit {
-                break;
-            }
-        }
-    }
-    snippets.reverse();
-    snippets
-}
-
-
 /// 计算超大工具结果的头尾保留片段与省略字符数；不需要修剪时返回 None。
 pub(super) fn prune_tool_result_parts(
     content: &str,

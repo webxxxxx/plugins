@@ -442,12 +442,12 @@ impl AgentPlugin {
             if archived_ids.contains(&meta.id.to_string()) || running_ids.contains(&meta.id) {
                 continue;
             }
-            let loaded = self
+            let stats = self
                 .store
-                .load_session(meta.id)
+                .session_log_stats(meta.id)
                 .await
                 .map_err(|error| format!("读取会话失败：{error}"))?;
-            if loaded.is_some_and(|loaded| loaded.messages.is_empty()) {
+            if stats.is_some_and(|stats| stats.total_messages == 0) {
                 return Ok(Some(meta.id));
             }
         }
@@ -541,18 +541,29 @@ impl AgentPlugin {
     }
 
     pub(super) async fn emit_transcript(&self, session_id: SessionId, usage: Usage) {
+        let exists = matches!(
+            self.store.session_log_stats(session_id).await,
+            Ok(Some(_))
+        );
+        if exists {
+            self.refresh_session_index(session_id).await;
+        }
+        let entry = if exists {
+            self.load_session_index_entry_any(session_id)
+                .unwrap_or_default()
+        } else {
+            SessionIndexEntry::default()
+        };
         let (messages, messages_total, messages_offset, user_turns_before, pending_questions) =
-            match self.store.load_session_shared(session_id).await {
-                Ok(Some(loaded)) => {
-                    let (messages, offset, before) = messages_json_for_frame(&loaded.messages);
-                    let pending = crate::interactions::question::pending_questions_json(&loaded.messages);
-                    (messages, loaded.messages.len(), offset, before, pending)
+            match session_frame_messages(&self.store, session_id).await {
+                Ok((messages, total, offset, before, _)) => {
+                    (messages, total, offset, before, pending_questions_json(&entry))
                 }
-                Ok(None) => (json!([]), 0, 0, 0, json!([])),
-                Err(error) => {
+                Err(error) if exists => {
                     log_warn!("读取会话日志失败：{error}");
                     (json!([]), 0, 0, 0, json!([]))
                 }
+                Err(_) => (json!([]), 0, 0, 0, json!([])),
             };
         self.publish_question_transition(session_id, &pending_questions);
         emit(

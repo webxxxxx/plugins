@@ -34,7 +34,7 @@ impl AgentPlugin {
                 return;
             };
             if store
-                .load_session(session_id)
+                .session_meta(session_id)
                 .await
                 .ok()
                 .flatten()

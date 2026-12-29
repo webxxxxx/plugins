@@ -7,7 +7,7 @@ impl AgentPlugin {
             .root()
             .join("sessions")
             .join(session_id.to_string())
-            .join("transcript.jsonl");
+            .join("transcript-manifest.json");
         let modified = std::fs::metadata(path).ok()?.modified().ok()?;
         modified
             .duration_since(UNIX_EPOCH)
@@ -36,6 +36,17 @@ impl AgentPlugin {
         session_id: SessionId,
         fingerprint: &str,
     ) -> Option<SessionIndexEntry> {
+        let entry = self.load_session_index_entry_any(session_id)?;
+        if entry.fingerprint != fingerprint {
+            return None;
+        }
+        Some(entry)
+    }
+
+    pub(super) fn load_session_index_entry_any(
+        &self,
+        session_id: SessionId,
+    ) -> Option<SessionIndexEntry> {
         let id = session_id.to_string();
         {
             let mut cache = self
@@ -43,15 +54,14 @@ impl AgentPlugin {
                 .lock()
                 .expect("session index lock poisoned");
             if let Some(entry) = cache.get(&id) {
-                if entry.fingerprint == fingerprint && entry.index_version == SESSION_INDEX_VERSION
-                {
+                if entry.index_version == SESSION_INDEX_VERSION {
                     return Some(entry.clone());
                 }
                 cache.remove(&id);
             }
         }
         let entry = load_session_index_entry(&self.data_dir, &id)?;
-        if entry.fingerprint != fingerprint || entry.index_version != SESSION_INDEX_VERSION {
+        if entry.index_version != SESSION_INDEX_VERSION {
             return None;
         }
         self.session_index
@@ -63,14 +73,7 @@ impl AgentPlugin {
         Some(entry)
     }
 
-
-    pub(super) fn build_session_index_entry(
-        &self,
-        meta: &SessionMeta,
-        fingerprint: String,
-        messages: &[Message],
-    ) -> SessionIndexEntry {
-        let entry = build_session_index_entry_data(fingerprint, messages);
+    pub(super) fn persist_session_index_entry(&self, meta: &SessionMeta, entry: &SessionIndexEntry) {
         self.session_index
             .lock()
             .expect("session index lock poisoned")
@@ -78,7 +81,6 @@ impl AgentPlugin {
         self.catalog
             .note_first_prompt(meta.id, &entry.first_user_prompt);
         write_session_index_entry(&self.data_dir, &meta.id.to_string(), &entry);
-        entry
     }
 
     pub(super) async fn refresh_session_index(&self, session_id: SessionId) {
@@ -86,18 +88,9 @@ impl AgentPlugin {
             return;
         };
         let fingerprint = self.transcript_fingerprint(session_id);
-        let loaded = match self.store.load_session_shared(session_id).await {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                log_warn!("读取会话日志失败：{error}");
-                None
-            }
-        };
-        let messages = loaded
-            .as_ref()
-            .map(|loaded| loaded.messages.as_slice())
-            .unwrap_or(&[]);
-        self.build_session_index_entry(&meta, fingerprint, messages);
+        let _ = self
+            .session_index_entry_with_fingerprint(&meta, fingerprint)
+            .await;
     }
 
 
@@ -115,18 +108,52 @@ impl AgentPlugin {
         if let Some(entry) = self.cached_session_index_entry_for(meta.id, &fingerprint) {
             return (entry, false);
         }
-        let loaded = match self.store.load_session_shared(meta.id).await {
-            Ok(loaded) => loaded,
+        let total = match self.store.session_log_stats(meta.id).await {
+            Ok(Some(stats)) => stats.total_messages as usize,
+            Ok(None) => 0,
             Err(error) => {
-                log_warn!("读取会话日志失败：{error}");
-                None
+                log_warn!("读取会话统计失败：{error}");
+                0
             }
         };
-        let messages = loaded
-            .as_ref()
-            .map(|loaded| loaded.messages.as_slice())
-            .unwrap_or(&[]);
-        (self.build_session_index_entry(meta, fingerprint, messages), true)
+        let mut entry = self
+            .load_session_index_entry_any(meta.id)
+            .filter(|entry| entry.indexed_messages <= total)
+            .unwrap_or_else(|| SessionIndexEntry {
+                index_version: SESSION_INDEX_VERSION,
+                fingerprint: fingerprint.clone(),
+                ..SessionIndexEntry::default()
+            });
+        let mut changed = false;
+        while entry.indexed_messages < total {
+            match self
+                .store
+                .read_messages(meta.id, entry.indexed_messages, None)
+                .await
+            {
+                Ok(Some(slice)) => {
+                    let added = slice.messages.len();
+                    if added == 0 {
+                        break;
+                    }
+                    extend_session_index_entry(&mut entry, &slice.messages);
+                    changed = true;
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    log_warn!("读取会话日志失败：{error}");
+                    break;
+                }
+            }
+        }
+        if entry.fingerprint != fingerprint {
+            entry.fingerprint = fingerprint;
+            changed = true;
+        }
+        if changed {
+            self.persist_session_index_entry(meta, &entry);
+        }
+        (entry, changed)
     }
 
 
@@ -243,11 +270,11 @@ impl AgentPlugin {
 
 }
 
-const MAX_SESSION_INDEX_SEARCH_BYTES: usize = 64 * 1024;
-const MAX_SESSION_INDEX_PROMPT_BYTES: usize = 16 * 1024;
-const MAX_SESSION_INDEX_SUBAGENT_PROMPTS_BYTES: usize = 64 * 1024;
+pub(super) const MAX_SESSION_INDEX_SEARCH_BYTES: usize = 64 * 1024;
+pub(super) const MAX_SESSION_INDEX_PROMPT_BYTES: usize = 16 * 1024;
+pub(super) const MAX_SESSION_INDEX_SUBAGENT_PROMPTS_BYTES: usize = 64 * 1024;
 
-fn truncate_utf8(text: &str, max_bytes: usize) -> String {
+pub(super) fn truncate_utf8(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_string();
     }
@@ -262,7 +289,7 @@ pub(super) fn transcript_fingerprint_at(store_root: &Path, session_id: SessionId
     let path = store_root
         .join("sessions")
         .join(session_id.to_string())
-        .join("transcript.jsonl");
+        .join("transcript-manifest.json");
     match std::fs::metadata(&path) {
         Ok(meta) => {
             let modified = meta
@@ -274,63 +301,6 @@ pub(super) fn transcript_fingerprint_at(store_root: &Path, session_id: SessionId
             format!("{}:{modified}", meta.len())
         }
         Err(_) => "missing".to_string(),
-    }
-}
-
-pub(super) fn build_session_index_entry_data(
-    fingerprint: String,
-    messages: &[Message],
-) -> SessionIndexEntry {
-    let (children, pending) = subagent_references(messages);
-    let child_ids = children
-        .iter()
-        .filter_map(|reference| reference.id.as_deref())
-        .filter_map(|child_id| parse_session_id(child_id).ok())
-        .map(|id| id.to_string())
-        .collect();
-    let mut search_text = String::new();
-    for message in messages {
-        if message.role == Role::System {
-            continue;
-        }
-        let lower = message.content.to_lowercase();
-        if !lower.is_empty() {
-            search_text.push_str(&lower);
-            search_text.push('\n');
-            if search_text.len() >= MAX_SESSION_INDEX_SEARCH_BYTES {
-                break;
-            }
-        }
-    }
-    let search_text = truncate_utf8(&search_text, MAX_SESSION_INDEX_SEARCH_BYTES);
-    let first_user_prompt = messages
-        .iter()
-        .find(|message| message.role == Role::User)
-        .map(|message| truncate_utf8(message.content.trim(), MAX_SESSION_INDEX_PROMPT_BYTES))
-        .unwrap_or_default();
-    let mut subagent_prompts = Vec::new();
-    let mut subagent_prompt_bytes = 0usize;
-    for (prompt, _) in subagent_call_specs(messages) {
-        let prompt = truncate_utf8(&prompt, MAX_SESSION_INDEX_PROMPT_BYTES);
-        if !subagent_prompts.is_empty()
-            && subagent_prompt_bytes.saturating_add(prompt.len())
-                > MAX_SESSION_INDEX_SUBAGENT_PROMPTS_BYTES
-        {
-            break;
-        }
-        subagent_prompt_bytes += prompt.len();
-        subagent_prompts.push(prompt);
-    }
-    SessionIndexEntry {
-        index_version: SESSION_INDEX_VERSION,
-        fingerprint,
-        title: session_title_from_messages(messages),
-        subagent_count: children.len(),
-        pending_subagents: pending.len(),
-        child_ids,
-        search_text,
-        first_user_prompt,
-        subagent_prompts,
     }
 }
 

@@ -132,35 +132,26 @@ pub(super) async fn pump_run(
             }
         }
     }
-    let loaded = match store.load_session_shared(session_id).await {
-        Ok(loaded) => loaded,
+    let stats = match store.session_log_stats(session_id).await {
+        Ok(stats) => stats,
         Err(error) => {
-            log_warn!("读取会话日志失败：{error}");
+            log_warn!("读取会话统计失败：{error}");
             None
         }
     };
-    if let Some(loaded) = loaded.as_ref() {
+    let index_entry = if stats.is_some() {
         let fingerprint = transcript_fingerprint_at(store.root(), session_id);
-        let entry = build_session_index_entry_data(fingerprint, &loaded.messages);
-        write_session_index_entry(&data_dir, &session_id.to_string(), &entry);
-    }
+        session_index_entry_on_disk(&store, &data_dir, session_id, fingerprint)
+            .await
+            .unwrap_or_default()
+    } else {
+        SessionIndexEntry::default()
+    };
     let duration_ms = now_ms().saturating_sub(turn_started_at_ms);
-    let turn_durations = if let Some(loaded) = loaded.as_ref() {
-        let touches_turn = loaded.records.iter().any(|record| {
-            record_turn_id(record) == turn_id
-                && matches!(
-                    record,
-                    SessionRecord::Message { .. }
-                        | SessionRecord::Usage { .. }
-                        | SessionRecord::Error { .. }
-                )
-        });
+    let turn_durations = if let Some(stats) = stats.as_ref() {
+        let touches_turn = stats.last_turn_id >= turn_id.get();
         if touches_turn {
-            let user_count = loaded
-                .messages
-                .iter()
-                .filter(|message| message.role == Role::User)
-                .count();
+            let user_count = stats.total_user_messages as usize;
             if user_count > 0 {
                 {
                     let mut overrides = session_overrides
@@ -200,19 +191,29 @@ pub(super) async fn pump_run(
             log_warn!("保存会话元数据失败：{error}");
         }
     }
-    let turn_stats = turn_stats_json(&store, loaded.as_deref(), &turn_durations).await;
+    let turn_stats = turn_stats_json(
+        &store,
+        &data_dir,
+        session_id,
+        stats.as_ref(),
+        &index_entry,
+        &turn_durations,
+    )
+    .await;
     let (messages, messages_total, messages_offset, user_turns_before) =
-        match loaded.as_ref() {
-            Some(loaded) => {
-                let (messages, offset, before) = messages_json_for_frame(&loaded.messages);
-                (messages, loaded.messages.len(), offset, before)
-            }
+        match stats.as_ref() {
+            Some(_) => match session_frame_messages(&store, session_id).await {
+                Ok((messages, total, offset, before, _)) => {
+                    (messages, total, offset, before)
+                }
+                Err(error) => {
+                    log_warn!("{error}");
+                    (json!([]), 0, 0, 0)
+                }
+            },
             None => (json!([]), 0, 0, 0),
         };
-    let question_ordinals = loaded
-        .as_ref()
-        .map(|loaded| crate::interactions::question::question_ordinals_json(&loaded.messages))
-        .unwrap_or_else(|| json!([]));
+    let question_ordinals = question_ordinals_json(&index_entry);
     let turn_status = turn_status.unwrap_or("failed");
     let context = session.context_usage().await;
     emit(

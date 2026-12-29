@@ -180,21 +180,15 @@ impl AgentPlugin {
                 }
             };
             let session_id = session.id();
-            let transcript_fingerprint = self.transcript_fingerprint(session_id);
-            let loaded = match self.store.load_session_shared(session_id).await {
-                Ok(loaded) => loaded,
+            let stats = match self.store.session_log_stats(session_id).await {
+                Ok(stats) => stats,
                 Err(error) => {
-                    log_warn!("读取会话日志失败：{error}");
+                    log_warn!("读取会话统计失败：{error}");
                     None
                 }
             };
-            if let Some(loaded) = loaded.as_ref() {
-                let actual_users = loaded
-                    .messages
-                    .iter()
-                    .filter(|message| message.role == Role::User)
-                    .count();
-                self.reconcile_user_metadata(session_id, actual_users);
+            if let Some(stats) = stats.as_ref() {
+                self.reconcile_user_metadata(session_id, stats.total_user_messages as usize);
             }
             let (running, turn_started_at_ms) = {
                 let state = self.state.lock().await;
@@ -203,64 +197,58 @@ impl AgentPlugin {
                     session_turn_started_at(&state, session_id),
                 )
             };
-            let (
-                messages,
-                messages_total,
-                messages_offset,
-                user_turns_before,
-                compactions,
-                context_maintenance,
-                context_savings,
-            ) = match loaded.as_ref() {
-                Some(loaded) => {
-                    let (messages, messages_offset, user_turns_before) =
-                        messages_json_for_frame(&loaded.messages);
-                    (
-                        messages,
-                        loaded.messages.len(),
-                        messages_offset,
-                        user_turns_before,
-                        compactions_json(&loaded.records),
-                        context_maintenance_json(&loaded.records),
-                        context_savings_json(&loaded.records),
-                    )
-                }
-                None => (
-                    json!([]),
-                    0,
-                    0,
-                    0,
-                    json!([]),
-                    json!([]),
-                    json!({"events": 0, "saved_tokens": 0, "saved_chars": 0}),
-                ),
+            let index_entry = if stats.is_some() {
+                self.refresh_session_index(session_id).await;
+                self.load_session_index_entry_any(session_id)
+                    .unwrap_or_default()
+            } else {
+                SessionIndexEntry::default()
             };
+            let (messages, messages_total, messages_offset, user_turns_before) =
+                match stats.as_ref() {
+                    Some(_) => match session_frame_messages(&self.store, session_id).await {
+                        Ok((messages, total, offset, before, _)) => {
+                            (messages, total, offset, before)
+                        }
+                        Err(error) => {
+                            log_warn!("{error}");
+                            (json!([]), 0, 0, 0)
+                        }
+                    },
+                    None => (json!([]), 0, 0, 0),
+                };
+            let (summary_records, maintenance_records) = if stats.is_some() {
+                let summaries = self
+                    .store
+                    .read_records_by_kind(session_id, "summary")
+                    .await
+                    .unwrap_or_else(|error| {
+                        log_warn!("读取摘要记录失败：{error}");
+                        Vec::new()
+                    });
+                let maintenance = self
+                    .store
+                    .read_records_by_kind(session_id, "context_maintenance")
+                    .await
+                    .unwrap_or_else(|error| {
+                        log_warn!("读取上下文维护记录失败：{error}");
+                        Vec::new()
+                    });
+                (summaries, maintenance)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let compactions = compactions_json(&summary_records);
+            let context_maintenance = context_maintenance_json(&maintenance_records);
+            let context_savings = context_savings_json(&maintenance_records);
             let policy = session.context_policy();
-            let question_ordinals = loaded
-                .as_ref()
-                .map(|loaded| {
-                    crate::interactions::question::question_ordinals_json(&loaded.messages)
-                })
-                .unwrap_or_else(|| json!([]));
+            let question_ordinals = question_ordinals_json(&index_entry);
             let pending_approvals = self.bridge.pending_for_session(session_id);
-            let pending_interactions = loaded
-                .as_ref()
-                .map(|loaded| crate::interactions::question::pending_questions_json(&loaded.messages))
-                .unwrap_or_else(|| json!([]));
+            let pending_interactions = pending_questions_json(&index_entry);
             let session_metas = include_lists.then(|| self.catalog.metas());
             let sessions = if let Some(session_metas) = session_metas.as_deref() {
                 Some(
-                    self.sessions_json_with_metas(
-                        session_metas,
-                        loaded.as_ref().map(|loaded| {
-                            (
-                                session_id,
-                                transcript_fingerprint.as_str(),
-                                loaded.messages.as_slice(),
-                            )
-                        }),
-                    )
-                    .await?,
+                    self.sessions_json_with_metas(session_metas).await?,
                 )
             } else {
                 None
@@ -299,7 +287,15 @@ impl AgentPlugin {
                         .unwrap_or_default(),
                 )
             };
-            let turn_stats = turn_stats_json(&self.store, loaded.as_deref(), &turn_durations).await;
+            let turn_stats = turn_stats_json(
+                &self.store,
+                &self.data_dir,
+                session_id,
+                stats.as_ref(),
+                &index_entry,
+                &turn_durations,
+            )
+            .await;
             let (active_project, selected_project, projects) = if include_lists {
                 let project_info = self.projects_json().await?;
                 (
@@ -325,10 +321,10 @@ impl AgentPlugin {
                     .or_else(|| self.project_for_workspace_name(session.workspace()));
                 (json!(project), json!(project), None)
             };
-            let history_turns = match loaded.as_ref() {
-                Some(loaded) => {
-                    let turns = collect_turns(&loaded.messages);
-                    let (page, has_more) = page_turns(&turns, None, DEFAULT_TURN_PAGE_SIZE);
+            let history_turns = match stats.as_ref() {
+                Some(_) => {
+                    let (page, has_more) =
+                        page_turns(&index_entry.turns, None, DEFAULT_TURN_PAGE_SIZE);
                     json!({
                         "ok": true,
                         "session_id": session_id.to_string(),
@@ -362,10 +358,11 @@ impl AgentPlugin {
                     })
                 }
             };
-            let background_title = loaded
-                .as_ref()
-                .map(|loaded| session_title_from_messages(&loaded.messages))
-                .unwrap_or_else(|| "新会话".to_string());
+            let background_title = if index_entry.title.trim().is_empty() {
+                "新会话".to_string()
+            } else {
+                index_entry.title.clone()
+            };
             let background_tasks =
                 self.background_tasks_value(session_id, running, background_title);
             let context = session.context_usage().await;

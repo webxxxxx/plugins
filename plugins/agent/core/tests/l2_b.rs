@@ -510,7 +510,7 @@ async fn l2_b_retro_reads_current_jsonl_log() {
         .join(".agent-core")
         .join("sessions")
         .join(session_id.to_string())
-        .join("transcript.jsonl");
+        .join("transcript-000001.jsonl");
     assert!(std::fs::read_to_string(&transcript)
         .expect("transcript")
         .contains("operator warmup"));
@@ -519,7 +519,7 @@ async fn l2_b_retro_reads_current_jsonl_log() {
             "read_log",
             "read_file",
             serde_json::json!({
-                "path": format!(".agent-core/sessions/{session_id}/transcript.jsonl")
+                "path": format!(".agent-core/sessions/{session_id}/transcript-000001.jsonl")
             })
             .to_string(),
         ),

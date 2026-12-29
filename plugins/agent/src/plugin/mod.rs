@@ -11,8 +11,9 @@ use agent_core::{
     JobManager, JsonlSessionStore, Message, ModelEvent, ModelProvider, ModelRequest,
     ModelSelection, OpenAiProvider, OpenAiProviderConfig, Role, Run, host_tool_allowed,
     readable_host_tool_name, Redactor,
-    Session, SessionAccess, SessionId, SessionMeta, SessionOptions, SessionRecord, SessionStore,
-    ContextPolicy, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission, TurnId, Usage,
+    Session, SessionAccess, SessionId, SessionLogStats, SessionMeta, SessionOptions, SessionRecord,
+    SessionStore, ContextPolicy, PluginError, SkillCatalog, SvcdPluginClient, ToolPermission,
+    TurnId, Usage,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -84,6 +85,8 @@ mod snapshot;
 use snapshot::*;
 mod state;
 use state::*;
+mod session_index;
+use session_index::*;
 mod subagents;
 use subagents::*;
 mod util;
@@ -391,7 +394,7 @@ struct SessionOverrides {
     sessions: HashMap<String, SessionOverride>,
 }
 
-const SESSION_INDEX_VERSION: u8 = 3;
+const SESSION_INDEX_VERSION: u8 = 4;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct SessionIndexEntry {
@@ -413,6 +416,23 @@ struct SessionIndexEntry {
     first_user_prompt: String,
     #[serde(default)]
     subagent_prompts: Vec<String>,
+    /// 已增量处理到的稳定消息序号（与消息总数同单位）。
+    #[serde(default)]
+    indexed_messages: usize,
+    #[serde(default)]
+    indexed_user_messages: usize,
+    #[serde(default)]
+    turns: Vec<TurnSummary>,
+    #[serde(default)]
+    question_ordinal: usize,
+    #[serde(default)]
+    question_ordinals: Vec<QuestionOrdinalState>,
+    #[serde(default)]
+    pending_questions: Vec<QuestionState>,
+    #[serde(default)]
+    subagent_calls: Vec<SubagentCallState>,
+    #[serde(default)]
+    subagent_children_by_turn: std::collections::BTreeMap<u64, Vec<String>>,
 }
 
 
@@ -584,7 +604,7 @@ const MAX_TURN_PAGE_SIZE: usize = 100;
 const TURN_PROMPT_PREVIEW_LIMIT: usize = 50;
 const TURN_RESPONSE_PREVIEW_LIMIT: usize = 120;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct TurnSummary {
     turn: u64,
     prompt: String,

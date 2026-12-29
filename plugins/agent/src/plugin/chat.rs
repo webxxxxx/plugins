@@ -342,13 +342,11 @@ impl AgentPlugin {
                 } else {
                     let has_user_message = self
                         .store
-                        .load_session(session_id)
+                        .session_log_stats(session_id)
                         .await
                         .ok()
                         .flatten()
-                        .is_some_and(|loaded| {
-                            loaded.messages.iter().any(|message| message.role == Role::User)
-                        });
+                        .is_some_and(|stats| stats.total_user_messages > 0);
                     if has_user_message {
                         None
                     } else {

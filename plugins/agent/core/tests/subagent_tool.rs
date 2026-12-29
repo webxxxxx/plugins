@@ -405,12 +405,25 @@ async fn subagent_model_error_is_reported_as_tool_failure_and_persisted() {
     let session_dir = data_dir.join("sessions");
     let mut found_error_record = false;
     for entry in std::fs::read_dir(&session_dir).expect("sessions dir") {
-        let path = entry.expect("entry").path().join("transcript.jsonl");
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let dir = entry.expect("entry").path();
+        let Ok(files) = std::fs::read_dir(&dir) else {
             continue;
         };
-        if text.contains("\"type\":\"error\"") && text.contains("上下文超过模型上限") {
-            found_error_record = true;
+        for file in files.flatten() {
+            let name = file.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if !name.starts_with("transcript-") || !name.ends_with(".jsonl") || name.contains(".index.")
+            {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(file.path()) else {
+                continue;
+            };
+            if text.contains("\"type\":\"error\"") && text.contains("上下文超过模型上限") {
+                found_error_record = true;
+            }
         }
     }
     assert!(found_error_record, "子会话日志应持久化错误记录");

@@ -129,14 +129,15 @@ impl AgentPlugin {
                 Some(id) => id,
                 None => self.ensure_session().await?.id(),
             };
-            let loaded = self
+            let _ = self
                 .store
-                .load_session_shared(session_id)
+                .session_log_stats(session_id)
                 .await
                 .map_err(|error| format!("读取会话失败：{error}"))?
                 .ok_or_else(|| format!("会话不存在：{session_id}"))?;
-            let turns = collect_turns(&loaded.messages);
-            let (page, has_more) = page_turns(&turns, before_turn, limit);
+            self.refresh_session_index(session_id).await;
+            let entry = self.load_session_index_entry_any(session_id).unwrap_or_default();
+            let (page, has_more) = page_turns(&entry.turns, before_turn, limit);
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
@@ -195,12 +196,20 @@ impl AgentPlugin {
             } else {
                 session_id
             };
-            let loaded = self
+            let _stats = self
                 .store
-                .load_session_shared(session_id)
+                .session_log_stats(session_id)
                 .await
                 .map_err(|error| format!("读取会话失败：{error}"))?
                 .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+            let meta = self
+                .store
+                .session_meta(session_id)
+                .await
+                .map_err(|error| format!("读取会话失败：{error}"))?
+                .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+            self.refresh_session_index(session_id).await;
+            let index_entry = self.load_session_index_entry_any(session_id).unwrap_or_default();
             let summary = {
                 let overrides = self
                     .session_overrides
@@ -229,26 +238,34 @@ impl AgentPlugin {
             };
             let title = summary
                 .0
-                .unwrap_or_else(|| session_title_from_messages(&loaded.messages));
-            let compactions = compactions_json(&loaded.records);
-            let context_maintenance = context_maintenance_json(&loaded.records);
-            let question_ordinals =
-                crate::interactions::question::question_ordinals_json(&loaded.messages);
-            let message_total = loaded.messages.len();
+                .unwrap_or_else(|| {
+                    if index_entry.title.trim().is_empty() {
+                        "新会话".to_string()
+                    } else {
+                        index_entry.title.clone()
+                    }
+                });
+            let summary_records = self
+                .store
+                .read_records_by_kind(session_id, "summary")
+                .await
+                .map_err(|error| format!("读取摘要记录失败：{error}"))?;
+            let maintenance_records = self
+                .store
+                .read_records_by_kind(session_id, "context_maintenance")
+                .await
+                .map_err(|error| format!("读取上下文维护记录失败：{error}"))?;
+            let compactions = compactions_json(&summary_records);
+            let context_maintenance = context_maintenance_json(&maintenance_records);
+            let question_ordinals = question_ordinals_json(&index_entry);
+            let pending_approvals = self.bridge.pending_for_session(session_id);
+            let pending_interactions = pending_questions_json(&index_entry);
+            let (messages, message_total, actual_start, user_turns_before, _) =
+                session_page_messages(&self.store, session_id, offset, limit).await?;
             let start = offset.min(message_total);
             let end = limit
                 .map(|limit| (start + limit).min(message_total))
                 .unwrap_or(message_total);
-            let pending_approvals = self.bridge.pending_for_session(session_id);
-            let pending_interactions =
-                crate::interactions::question::pending_questions_json(&loaded.messages);
-            let (messages, trimmed, _) =
-                messages_json_for_frame(&loaded.messages[start..end]);
-            let actual_start = start + trimmed;
-            let user_turns_before = loaded.messages[..actual_start]
-                .iter()
-                .filter(|message| message.role == Role::User)
-                .count();
             Ok(json!({
                 "ok": true,
                 "session_id": session_id.to_string(),
@@ -264,7 +281,7 @@ impl AgentPlugin {
                 "limit": limit,
                 "compactions": compactions,
                 "context_maintenance": context_maintenance,
-                "workspace": loaded.meta.workspace.display().to_string(),
+                "workspace": meta.workspace.display().to_string(),
                 "project": self.catalog.project_for_session(session_id),
                 "running": requested_running,
                 "read_only": active_id != Some(session_id),

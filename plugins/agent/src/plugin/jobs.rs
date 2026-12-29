@@ -90,17 +90,25 @@ impl AgentPlugin {
                 Some(id) => id,
                 None => self.ensure_session().await?.id(),
             };
-            let loaded = self
+            let exists = self
                 .store
-                .load_session_shared(session_id)
+                .session_log_stats(session_id)
                 .await
-                .map_err(|error| format!("读取会话失败：{error}"))?
-                .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+                .map_err(|error| format!("读取会话失败：{error}"))?;
+            if exists.is_none() {
+                return Err(format!("会话不存在：{session_id}"));
+            }
+            self.refresh_session_index(session_id).await;
+            let entry = self.load_session_index_entry_any(session_id).unwrap_or_default();
             let running = {
                 let state = self.state.lock().await;
                 session_running(&state, session_id)
             };
-            let title = session_title_from_messages(&loaded.messages);
+            let title = if entry.title.trim().is_empty() {
+                "新会话".to_string()
+            } else {
+                entry.title
+            };
             Ok(self.background_tasks_value(session_id, running, title).to_string())
         })
     }

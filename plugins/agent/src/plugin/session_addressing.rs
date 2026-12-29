@@ -7,8 +7,6 @@
 
 use super::*;
 
-use crate::interactions::question::pending_questions_json;
-
 /// `chat.notify`：回合终态回调 flow 的目标。
 #[derive(Clone, Debug)]
 pub(super) struct ChatNotify {
@@ -203,12 +201,19 @@ impl AgentPlugin {
 
     pub(super) fn pending_interactions(&self, arguments: &Value) -> Result<String, String> {
         let session_id = self.read_session_id(arguments)?;
-        let loaded = self
+        let exists = self
             .runtime
-            .block_on(async { self.store.load_session_shared(session_id).await })
-            .map_err(|error| format!("读取会话失败：{error}"))?
-            .ok_or_else(|| format!("会话不存在：{session_id}"))?;
-        let pending = pending_questions_json(&loaded.messages);
+            .block_on(async { self.store.session_log_stats(session_id).await })
+            .map_err(|error| format!("读取会话失败：{error}"))?;
+        if exists.is_none() {
+            return Err(format!("会话不存在：{session_id}"));
+        }
+        let entry = self.runtime.block_on(async {
+            self.refresh_session_index(session_id).await;
+            self.load_session_index_entry_any(session_id)
+                .unwrap_or_default()
+        });
+        let pending = pending_questions_json(&entry);
         Ok(json!({
             "ok": true,
             "session_id": session_id.to_string(),

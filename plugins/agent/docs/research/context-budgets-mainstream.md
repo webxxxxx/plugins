@@ -219,6 +219,8 @@
 
 ### 4.1 当前实现事实（HEAD `a673bed`）
 
+> 2026-12-30 更新：#189 已按 ADR-0114 落地第一批上下文运行时重构。摘要验收/降级/重试与 `max_output_tokens` 共用 `ContextBudget` 的 token 预算，删除固定 8,000/4,000 字符上限；会话日志改为 manifest + 分段 `SessionLog` + 记录索引，恢复只加载活动窗口；压缩归档不再复制旧摘要/旧 active state。本表保留为当时 HEAD `a673bed` 的研究基线，其中对应的“当前实现”行不再代表最新事实，最新事实见 [ADR-0114](../../../../docs/adr/0114-agent-context-runtime-refactor.md) 与插件 README。
+
 【事实】下列是只读基线，不代表评审结论：
 
 | 主题 | 当前实现 | 代码位置 |

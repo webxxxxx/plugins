@@ -3,14 +3,13 @@ use super::*;
 impl AgentPlugin {
     pub(super) async fn sessions_json(&self) -> Result<Value, String> {
         let metas = self.catalog.metas();
-        self.sessions_json_with_metas(&metas, None).await
+        self.sessions_json_with_metas(&metas).await
     }
 
 
     pub(super) async fn sessions_json_with_metas(
         &self,
         metas: &[SessionMeta],
-        preloaded: Option<(SessionId, &str, &[Message])>,
     ) -> Result<Value, String> {
         let (active_id, running_ids) = {
             let state = self.state.lock().await;
@@ -34,25 +33,7 @@ impl AgentPlugin {
             .clone();
         let mut entries: HashMap<SessionId, SessionIndexEntry> = HashMap::new();
         for meta in metas {
-            let fingerprint = self.transcript_fingerprint(meta.id);
-            let (entry, _changed) =
-                if let Some(entry) = self.cached_session_index_entry_for(meta.id, &fingerprint) {
-                    (entry, false)
-                } else if let Some((_, preloaded_fingerprint, messages)) =
-                    preloaded.filter(|(id, _, _)| *id == meta.id)
-                {
-                    (
-                        self.build_session_index_entry(
-                            meta,
-                            preloaded_fingerprint.to_string(),
-                            messages,
-                        ),
-                        true,
-                    )
-                } else {
-                    self.session_index_entry_with_fingerprint(meta, fingerprint)
-                        .await
-                };
+            let (entry, _changed) = self.session_index_entry(meta).await;
             entries.insert(meta.id, entry);
         }
         let child_ids = hidden_child_session_ids(metas, &entries);
@@ -232,12 +213,12 @@ impl AgentPlugin {
                 (project, active_empty)
             };
             if let Some(id) = active_empty {
-                let loaded = self
+                let stats = self
                     .store
-                    .load_session(id)
+                    .session_log_stats(id)
                     .await
                     .map_err(|error| format!("读取会话失败：{error}"))?;
-                if loaded.is_some_and(|loaded| loaded.messages.is_empty()) {
+                if stats.is_some_and(|stats| stats.total_messages == 0) {
                     self.emit_transcript(id, Usage::default()).await;
                     return Ok(json!({
                         "ok": true,
@@ -471,7 +452,7 @@ impl AgentPlugin {
                 Some(id) => {
                     let exists = self
                         .store
-                        .load_session(id)
+                        .session_meta(id)
                         .await
                         .map_err(|error| format!("读取会话失败：{error}"))?;
                     if exists.is_none() {
@@ -606,7 +587,7 @@ impl AgentPlugin {
         self.runtime.block_on(async {
             let exists = self
                 .store
-                .load_session(id)
+                .session_meta(id)
                 .await
                 .map_err(|error| format!("读取会话失败：{error}"))?;
             if exists.is_none() {
@@ -633,7 +614,7 @@ impl AgentPlugin {
         self.runtime.block_on(async {
             let exists = self
                 .store
-                .load_session(id)
+                .session_meta(id)
                 .await
                 .map_err(|error| format!("读取会话失败：{error}"))?;
             if exists.is_none() {

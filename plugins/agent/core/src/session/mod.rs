@@ -55,6 +55,7 @@ mod archive;
 mod batch;
 mod background;
 mod compaction_guard;
+mod compaction_skip;
 mod context;
 mod handle;
 mod maintenance;
@@ -63,6 +64,7 @@ mod persist;
 mod recovery;
 mod retained;
 mod run;
+mod state_inputs;
 mod summary;
 mod tools;
 use archive::*;
@@ -70,6 +72,7 @@ use background::*;
 use maintenance::planned_keep_count;
 use model_history::*;
 use retained::*;
+use state_inputs::*;
 use summary::*;
 
 pub(crate) mod commands;
@@ -124,6 +127,8 @@ pub(crate) struct SessionInner {
     access: SessionAccess,
     deps: Arc<SessionDeps>,
     history: Mutex<Vec<Message>>,
+    /// `history[0]` 对应的稳定消息序号；恢复时只加载活动窗口后非零。
+    history_base: usize,
     next_turn: AtomicU64,
     run_state: StdMutex<SessionRunState>,
     turn_lock: Mutex<()>,

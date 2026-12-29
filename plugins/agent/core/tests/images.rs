@@ -109,7 +109,7 @@ async fn attachment_reference_is_persisted_and_materialized_for_request() {
             .join("sessions")
             .join("sessions")
             .join(session_id.to_string())
-            .join("transcript.jsonl"),
+            .join("transcript-000001.jsonl"),
     )
     .expect("transcript");
     assert!(transcript.contains("\"attachment\""), "{transcript}");

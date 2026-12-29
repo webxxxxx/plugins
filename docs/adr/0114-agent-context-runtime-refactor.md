@@ -30,7 +30,7 @@
 - 每次追加只写当前段；达到段大小上限后创建新段。manifest 记录段列表、段字节数、段记录数、当前段和累计消息/记录数。
 - 新增按需读取接口：读取最新检查点、读取最近尾部、按消息/轮次范围分页、按稳定引用读取。正常打开/恢复/UI 分页不得全量加载全部历史。
 - `load_session` 整会话读取不再是主路径；需要完整导出的显式操作才允许扫描全部段，并把扫描结果在内存中隔离，不进入默认会话缓存。
-- 缓存改为以当前段/检查点和分页结果为单位；append 后增量更新，不再因为整文件长度变化反复全量解析。
+- 不以整会话为缓存单位：manifest、段索引和插件增量索引在 append 时增量更新；分页读取按稳定消息序号定位后只读覆盖段，不再因为整文件长度变化反复全量解析。
 - 历史消息使用稳定序号（追加式日志中的消息序号/记录序号）；摘要检查点引用这些稳定序号，而不是依赖会因加载窗口变化的局部下标。
 
 实现补充（第一版）：
@@ -43,7 +43,7 @@
 ### 3. Checkpoint 元数据收进当前 Summary 记录
 
 - 不新增独立的 `SummaryArchive` 持久化子系统。最新一条 `SessionRecord::Summary` 就是当前 Checkpoint；旧 Summary 记录留在追加日志中。
-- 在 Summary 记录增加第一批字段：`summary_id`、`previous_summary_id`、`summarized_from`、`summarized_count`、`window_tail_count`、`budget_inputs`。
+- 在 Summary 记录增加第一批字段：`summary_id`、`previous_summary_id`、`summarized_from`、`summarized_count`、`window_tail_count`、`budget_inputs`，以及作为活跃状态结构化补充的 `loaded_skills`/`loaded_host_tools`（恢复时与活动窗口合并；`/clear` 置空）。
 - `previous_summary_id` 指向上一版摘要/active state；不再在 archive 文件里复制旧摘要全文。摘要检查点不重复保存新摘要正文之外的旧摘要正文。
 - `summarized_from`/`summarized_count` 描述本次被替换的连续消息范围；`window_tail_count` 描述当时原样保留的近期消息数量。它们使用稳定消息序号。
 - `budget_inputs` 只保存窗口、实际输出上限、显式覆盖和算法版本，不保存可由它们重算的派生预算。
@@ -77,7 +77,14 @@
 
 ## Verification
 
-- `agent-core` 全量测试：分段轮转、重启后读取、按页/按引用读取不扫描全历史、1GB 合成日志的懒加载/内存上界（用大小阈值测试替身验证不读全部段）、摘要超限重试、token 验收、Checkpoint 持久化与恢复、Blob 外置。
+- `agent-core` 全量测试：分段轮转、重启后读取、按页/按引用读取不扫描全历史（用删掉更早段文件后仍能读取当前页/恢复活动窗口验证不读全部段）、摘要超限重试、token 验收、Checkpoint 持久化与恢复、Blob 外置。
 - `plugins/agent` 全量测试：`state`/`session_view`/`pump`/会话恢复/搜索/统计路径不再依赖整文件加载；既有 UI 行为保持。
 - `node tools/size-lint.mjs` 不新增违规；`git diff --check`。
 - 更新 `plugins/agent/README.md`、研究/架构文档中的当前事实与验证结果。
+
+## Verification results（2026-12-30）
+
+- `plugins/agent/core`：`cargo test --offline` 全量通过，包含新增的 `tests/session_log.rs`（分段轮转、按页/恢复跳过已删除的早期段、最新检查点与回合用量聚合）。
+- `plugins/agent`：`cargo test --offline` 全量通过（197 项）。
+- `node tools/size-lint.mjs`：本次改动未新增违规；仓库原有 5 项存量违规（`tools/mcp_provider.rs`、两个 Web bundle、`plugin/files.rs`、过期白名单条目）未在本票处理。
+- `git diff --check` 通过。

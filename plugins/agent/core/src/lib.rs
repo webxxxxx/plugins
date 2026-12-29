@@ -64,8 +64,10 @@ pub use skills::{
 };
 pub use spill::{SpillFile, SpillLimits, SpillStore, SpillUsage};
 pub use store::{
-    BlobRef, JsonlSessionStore, LoadedSession, SessionMeta, SessionMetaObserver, SessionRecord,
-    SessionStore, SessionStoreError, StoredContent, StoredMessage, SummaryCheckpoint,
+    BlobRef, JsonlSessionStore, LoadedSession, MessageSlice, RecordRef, SessionLogManifest,
+    SessionLogSegment, SessionLogStats, SessionMeta, SessionMetaObserver, SessionRecord,
+    SessionResumeSnapshot, SessionStore, SessionStoreError, StoredContent, StoredMessage,
+    SummaryCheckpoint,
 };
 pub use subagent::{SubagentHandle, SubagentResult, SubagentSpawner, SubagentSpec};
 pub use tool::{

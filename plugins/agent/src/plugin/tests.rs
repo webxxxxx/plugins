@@ -753,7 +753,7 @@
             .join("sessions")
             .join("sessions")
             .join(&session_id)
-            .join("transcript.jsonl");
+            .join("transcript-000001.jsonl");
         let transcript_text = std::fs::read_to_string(&transcript).expect("transcript");
         assert!(transcript_text.contains("\"attachment\""), "{transcript_text}");
         assert!(transcript_text.contains("\"sha256\""), "{transcript_text}");
@@ -1432,7 +1432,11 @@
             "subagent",
             r#"{"prompt":"review code","access":"read"}"#,
         ));
-        let (children, pending_refs) = subagent_references(&[assistant, tool, pending]);
+        let entry = build_session_index_entry_data(
+            "fp".to_string(),
+            &[assistant, tool, pending],
+        );
+        let (children, pending_refs) = subagent_references_from_index(&entry);
         assert_eq!(
             children,
             vec![SubagentReference {
@@ -1481,7 +1485,8 @@
             "subagent",
             r#"{"prompt":"second review","access":"read"}"#,
         ));
-        let (children, pending_refs) = subagent_references(&[assistant]);
+        let entry = build_session_index_entry_data("fp".to_string(), &[assistant]);
+        let (children, pending_refs) = subagent_references_from_index(&entry);
         assert!(children.is_empty());
         assert_eq!(
             pending_refs
@@ -2042,9 +2047,23 @@
         let session_id = parse_session_id(state["session_id"].as_str().expect("session"))
             .expect("session id");
         let blob_id = plugin.runtime.block_on(async {
+            let payload = serde_json::to_vec(&StoredMessage {
+                role: Role::Tool,
+                content: StoredContent::Text {
+                    text: "big tool output".to_string(),
+                },
+                reasoning_content: None,
+                reasoning_signature: None,
+                tool_calls: Vec::new(),
+                tool_call_id: Some("call-big".to_string()),
+                images: Vec::new(),
+                tool_references: Vec::new(),
+                metadata: None,
+            })
+            .expect("serialize message");
             let blob = plugin
                 .store
-                .write_blob(b"big tool output")
+                .write_blob(&payload)
                 .await
                 .expect("write blob");
             plugin
@@ -2054,7 +2073,8 @@
                     SessionRecord::MessageBlob {
                         turn_id: TurnId::from(1),
                         blob_id: blob.clone(),
-                        bytes: 15,
+                        bytes: payload.len(),
+                        role: Role::Tool,
                     },
                 )
                 .await

@@ -37,16 +37,16 @@ impl AgentPlugin {
     pub(super) fn session_delete(&self, arguments: &Value) -> Result<String, String> {
         let id = parse_session_argument(arguments, &["session_id"])?;
         self.runtime.block_on(async {
-            let loaded = self
+            let meta = self
                 .store
-                .load_session(id)
+                .session_meta(id)
                 .await
                 .map_err(|error| format!("读取会话失败：{error}"))?;
-            let Some(loaded) = loaded else {
+            let Some(meta) = meta else {
                 return Err(format!("会话不存在：{id}"));
             };
             let targets = self
-                .collect_session_delete_targets(id, loaded.meta.root_session_id.is_none())
+                .collect_session_delete_targets(id, meta.root_session_id.is_none())
                 .await?;
             let (is_active, running, active_project) = {
                 let state = self.state.lock().await;

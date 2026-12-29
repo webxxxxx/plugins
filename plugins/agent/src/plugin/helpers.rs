@@ -231,40 +231,6 @@ pub(super) fn session_id_from_tool_content(content: &str) -> Option<String> {
 }
 
 
-pub(super) fn subagent_call_specs(messages: &[Message]) -> Vec<(String, Option<String>)> {
-    let mut specs = Vec::new();
-    for message in messages {
-        if message.role != Role::Assistant {
-            continue;
-        }
-        for call in &message.tool_calls {
-            if call.name != "subagent" {
-                continue;
-            }
-            let Some(value) = serde_json::from_str::<Value>(&call.arguments).ok() else {
-                continue;
-            };
-            let Some(prompt) = value
-                .get("prompt")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|prompt| !prompt.is_empty())
-            else {
-                continue;
-            };
-            let name = value
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(|name| preview_text(name, 80));
-            specs.push((prompt.to_string(), name));
-        }
-    }
-    specs
-}
-
-
 /// 根据子会话日志末尾记录判定状态：错误记录优先，其次看最后一条模型消息是否正常收尾。
 pub(super) fn child_session_status(records: &[SessionRecord]) -> &'static str {
     for record in records.iter().rev() {
@@ -360,74 +326,6 @@ pub(super) fn dedupe_subagent_children(children: Vec<Value>) -> Vec<Value> {
         }
     }
     order
-}
-
-
-pub(super) fn subagent_references(messages: &[Message]) -> (Vec<SubagentReference>, Vec<SubagentReference>) {
-    // 按父会话里 tool_call 出现的顺序收集，而不是用 HashMap 的迭代顺序；
-    // 否则并行评审子会话会在运行中随机换位，结束后顺序也会跳变。
-    let mut calls: Vec<(String, String, Option<String>, u64)> = Vec::new();
-    let mut subagent_call_ids: HashSet<String> = HashSet::new();
-    let mut results: HashMap<String, Option<String>> = HashMap::new();
-    for message in messages {
-        if message.role == Role::Assistant {
-            for call in &message.tool_calls {
-                if call.name != "subagent" {
-                    continue;
-                }
-                subagent_call_ids.insert(call.id.clone());
-                let value = serde_json::from_str::<Value>(&call.arguments).ok();
-                let prompt = value
-                    .as_ref()
-                    .and_then(|value| value.get("prompt"))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|prompt| !prompt.is_empty())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| "子代理任务".to_string());
-                let name = value
-                    .as_ref()
-                    .and_then(|value| value.get("name"))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .map(|name| preview_text(name, 80));
-                let order = calls.len() as u64;
-                calls.push((call.id.clone(), prompt, name, order));
-            }
-        } else if message.role == Role::Tool {
-            let Some(tool_call_id) = message.tool_call_id.as_deref() else {
-                continue;
-            };
-            if !subagent_call_ids.contains(tool_call_id) {
-                continue;
-            }
-            let child_id = session_id_from_tool_content(&message.content);
-            results.insert(tool_call_id.to_string(), child_id);
-        }
-    }
-    let mut children = Vec::new();
-    let mut pending = Vec::new();
-    for (call_id, prompt, name, order) in calls {
-        if let Some(child_id) = results.get(&call_id) {
-            if let Some(child_id) = child_id {
-                children.push(SubagentReference {
-                    id: Some(child_id.clone()),
-                    prompt,
-                    name,
-                    order,
-                });
-            }
-        } else {
-            pending.push(SubagentReference {
-                id: None,
-                prompt,
-                name,
-                order,
-            });
-        }
-    }
-    (children, pending)
 }
 
 

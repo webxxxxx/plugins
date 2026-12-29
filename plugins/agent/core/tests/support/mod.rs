@@ -551,7 +551,7 @@ pub async fn run_scene(scene: Scene) {
         .join("data")
         .join("sessions")
         .join(session_id.to_string())
-        .join("transcript.jsonl");
+        .join("transcript-000001.jsonl");
     let transcript = std::fs::read_to_string(&transcript_path)
         .unwrap_or_else(|_| panic!("{} 缺少会话日志", scene.evidence_id));
     assert!(

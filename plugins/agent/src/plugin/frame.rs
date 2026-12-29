@@ -98,6 +98,83 @@ pub(super) fn messages_json_for_frame(messages: &[Message]) -> (Value, usize, us
     (Value::Array(items), start, user_turns_before)
 }
 
+/// 读取会话最新后缀并在帧预算内裁剪；只加载尾部消息，不读取全部历史。
+pub(super) async fn session_frame_messages(
+    store: &JsonlSessionStore,
+    session_id: SessionId,
+) -> Result<(Value, usize, usize, usize, SessionLogStats), String> {
+    let stats = store
+        .session_log_stats(session_id)
+        .await
+        .map_err(|error| format!("读取会话失败：{error}"))?
+        .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+    let total = stats.total_messages as usize;
+    let mut take = 128usize;
+    loop {
+        let start = total.saturating_sub(take);
+        let slice = store
+            .read_messages(session_id, start, Some(total - start))
+            .await
+            .map_err(|error| format!("读取会话失败：{error}"))?
+            .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+        let (messages, dropped, _) = messages_json_for_frame(&slice.messages);
+        if dropped == 0 && start > 0 {
+            take = take.saturating_mul(2).min(total.max(1));
+            continue;
+        }
+        let kept_users = messages
+            .as_array()
+            .map(|items| user_turn_count(items))
+            .unwrap_or(0);
+        let user_turns_before =
+            (stats.total_user_messages as usize).saturating_sub(kept_users);
+        return Ok((
+            messages,
+            total,
+            start + dropped,
+            user_turns_before,
+            stats,
+        ));
+    }
+}
+
+/// 读取指定消息范围并按帧预算裁剪；只加载请求页所在段。
+pub(super) async fn session_page_messages(
+    store: &JsonlSessionStore,
+    session_id: SessionId,
+    offset: usize,
+    limit: Option<usize>,
+) -> Result<(Value, usize, usize, usize, SessionLogStats), String> {
+    let stats = store
+        .session_log_stats(session_id)
+        .await
+        .map_err(|error| format!("读取会话失败：{error}"))?
+        .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+    let total = stats.total_messages as usize;
+    let start = offset.min(total);
+    let end = limit
+        .map(|limit| start.saturating_add(limit).min(total))
+        .unwrap_or(total);
+    let slice = store
+        .read_messages(session_id, start, Some(end.saturating_sub(start)))
+        .await
+        .map_err(|error| format!("读取会话失败：{error}"))?
+        .ok_or_else(|| format!("会话不存在：{session_id}"))?;
+    let (messages, dropped, _) = messages_json_for_frame(&slice.messages);
+    let kept_users = messages
+        .as_array()
+        .map(|items| user_turn_count(items))
+        .unwrap_or(0);
+    let user_turns_before = (stats.total_user_messages as usize).saturating_sub(kept_users);
+    Ok((
+        messages,
+        total,
+        start + dropped,
+        user_turns_before,
+        stats,
+    ))
+}
+
 /// 返回 (裁剪后的 messages, 丢弃消息数, 丢弃的 user turn 数)。
 pub(super) fn trim_messages_for_frame(messages: Value) -> (Value, usize, usize) {
     let Value::Array(mut items) = messages else {

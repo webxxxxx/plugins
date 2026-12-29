@@ -85,10 +85,10 @@ impl Session {
         if self.is_closed() {
             return Err(CoreError::SessionClosed);
         }
-        let history_len = self.inner.history.lock().await.len();
-        let (last_summary_id, had_summary) = {
+        let history_len = self.inner.history_base + self.inner.history.lock().await.len();
+        let last_summary_id = {
             let context = self.inner.context.lock().expect("context lock poisoned");
-            (context.last_summary_id, context.summary.is_some())
+            context.last_summary_id
         };
         let summary_id = last_summary_id.saturating_add(1).max(1);
         let budget_inputs = self.inner.context_budget().summary_budget_inputs();
@@ -107,12 +107,13 @@ impl Session {
                     recovery_archive_gaps: Vec::new(),
                     checkpoint: Some(SummaryCheckpoint {
                         summary_id,
-                        previous_summary_id: (last_summary_id > 0 && had_summary)
-                            .then_some(last_summary_id),
+                        previous_summary_id: (last_summary_id > 0).then_some(last_summary_id),
                         summarized_from: history_len,
                         summarized_count: 0,
                         window_tail_count: 0,
                         budget_inputs: Some(budget_inputs),
+                        loaded_skills: Vec::new(),
+                        loaded_host_tools: Vec::new(),
                     }),
                 },
             )
