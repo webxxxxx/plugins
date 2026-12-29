@@ -12,6 +12,7 @@
   "host_tool_projects": [],
   "system_prompt": "",
   "workspace_instructions": true,
+  "context_profile": "balanced",
   "max_concurrent_sessions": 4,
   "max_loaded_sessions": 0,
   "compaction_threshold": 0,

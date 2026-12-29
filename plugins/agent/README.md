@@ -153,7 +153,7 @@
 | `host_tool_loading` | `search` | 宿主工具加载策略：`search` 只保留顶层宿主工具与固定元工具；`upfront` 全部前置；`auto` / `auto:N%` 按可延迟工具定义 token 与当前会话模型 `context_window` 百分比扣除已强制顶层工具后的预算自动选择，并在会话内固定 |
 | `system_prompt` | 空 | 附加到内置系统提示后的自定义指令；作为隐藏上下文进入模型请求，不写入会话 transcript |
 | `workspace_instructions` | `true` | 读取当前项目工作区根目录的 `AGENTS.md` / `GLAD.md` 并隐藏注入模型上下文；预算为 `min(档位基数, U/8)`，超限截断并附完整文件路径 |
-| `context_profile` | `balanced` | 上下文预算档位：`frugal`/`balanced`/`quality`；影响触发比例、最近保留、保留用户原文、摘要输出、技能目录、工作区规则与 active_state 预算，显式配置覆盖仍优先；可用 `session_set_options.context_profile` 按会话覆盖，null 恢复继承 |
+| `context_profile` | `balanced` | 设置页“上下文预算档位”：`frugal`/`balanced`/`quality`；影响触发比例、最近保留、保留用户原文、摘要输出、技能目录、工作区规则与 active_state 预算，显式配置覆盖仍优先；可用 `session_set_options.context_profile` 按会话覆盖，null 恢复继承 |
 | `tool_wait_ms` | `10000` | 工具调用同步等待窗口（毫秒，100–600000）；窗口内完成按原样返回，超过后自动转后台并返回 `running + job_id`，工作继续且只执行一次。适用于 `exec`、`subagent` 与外部 MCP 工具；`jobs start` 入口不变 |
 | `auto_approve` | `false` | 自动批准工具调用；仅用于完全受信任环境 |
 | `max_concurrent_sessions` | `4` | 允许同时运行的会话数量上限（1–16）；切换会话时后台会话继续运行。只限制运行中的回合，不限制根会话总数 |
@@ -255,4 +255,4 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/call \
 - 窗口自动预算：`keep_recent_messages` 默认 `clamp(W/16000,4,32)`；保留用户原文默认 `clamp(U/16,2,000,16,000)` 且不超过窗口 1/4；技能目录按可用窗口 1% token 预算并限制单技能描述 1,280 字符；工作区规则取 `min(4,000, U/8)`，均在每次请求按当前会话策略生效。
 - `active_state` 增加总 token 预算（balanced 为 `min(2% U, 4,000)`）与 section 预算（用户约束 25%、最近文件 20%、运行任务 20%、已加载技能 30%、笔记/冷索引 5%，按头部扣除后的剩余预算分配）；原有条数/字符限制继续作为二级上限，超预算内容截断并带标记。
 - `context_policy` JSON 增加 `keep_user_message_tokens_resolved`、`workspace_rules_tokens`、`skill_catalog_tokens`、`skill_description_chars`、`active_state_tokens`，展示当前实际解析值。
-- ContextProfile 三档：`frugal` / `balanced`（默认） / `quality`；触发比例 0.75/0.80/0.85、最近保留 10%/16%/25% U、摘要输出 U/32、U/16、U/8、保留用户原文按档位 clamp、技能目录 0.5%/1%/2% U、active_state 1%/2%/4% U（上限 2k/4k/8k）、工作区规则 2k/4k/8k 且不超过 U/8。显式配置的阈值/保留 token/保留用户原文覆盖不被档位切换改写；`context_policy.profile` 展示当前档位。
+- ContextProfile 三档：`frugal` / `balanced`（默认） / `quality`；触发比例 0.75/0.80/0.85、最近保留 10%/16%/25% U、摘要输出 U/32、U/16、U/8、保留用户原文按档位 clamp、技能目录 0.5%/1%/2% U、active_state 1%/2%/4% U（上限 2k/4k/8k）、工作区规则 2k/4k/8k 且不超过 U/8。显式配置的阈值/保留 token/保留用户原文覆盖不被档位切换改写；`context_policy.profile` 展示当前档位。全局配置通过设置页的“上下文预算档位”字段（`package/config.schema.json`）或配置文件 `context_profile` 修改；会话级覆盖通过 `session_set_options.context_profile`（暂无独立输入框选择器）。

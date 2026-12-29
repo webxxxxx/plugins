@@ -380,6 +380,13 @@
       "type": "bool",
       "default": true,
       "description": "启用后读取当前项目工作区根目录的 AGENTS.md / GLAD.md 并作为隐藏上下文注入模型请求；总量超过 4000 token 时截断并附完整文件路径。"
+    },
+    {
+      "key": "context_profile",
+      "label": "上下文预算档位",
+      "type": "string",
+      "default": "balanced",
+      "description": "frugal / balanced / quality；frugal 更早压缩、保留更少，balanced 为默认，quality 保留更多、摘要更长。影响触发比例、最近保留、保留用户原文、摘要输出、技能目录、工作区规则与 active_state 预算；会话级可用 session_set_options.context_profile 覆盖。"
     }
   ]
 }

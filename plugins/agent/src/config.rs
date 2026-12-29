@@ -954,4 +954,28 @@ mod tests {
         assert_eq!(config.api_key_source(), "config");
         assert!(!config.summary().contains("secret-token"));
     }
+
+    #[test]
+    fn package_config_exposes_context_profile() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("package");
+        let schema: Value = serde_json::from_str(
+            &fs::read_to_string(root.join("config.schema.json")).expect("schema"),
+        )
+        .expect("schema json");
+        let field = schema["fields"]
+            .as_array()
+            .expect("fields")
+            .iter()
+            .find(|field| field["key"] == "context_profile")
+            .expect("context_profile schema field");
+        assert_eq!(field["type"], "string");
+        assert_eq!(field["default"], "balanced");
+        let package_config: Value = serde_json::from_str(
+            &fs::read_to_string(root.join("config/config.json")).expect("default config"),
+        )
+        .expect("config json");
+        assert_eq!(package_config["context_profile"], "balanced");
+        let parsed = Config::parse_value(&package_config).expect("package config parses");
+        assert_eq!(parsed.context_profile, ContextProfile::Balanced);
+    }
 }

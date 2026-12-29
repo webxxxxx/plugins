@@ -36,7 +36,7 @@
 - 技能目录按当前会话窗口/profile 生成 token 预算；完整目录在预算内保留截断后的描述，超预算先降级为“名称 + 短描述”，再超限只保留名称并受 token 硬预算约束。`Skill` 工具本身保持常驻，技能正文仍按需加载。
 - 工作区规则每次组装上下文时按当前会话策略取 `min(profile 基数, U/8)`，避免切换小窗口模型后仍使用旧的固定上限。
 - `active_state` 增加总 token 预算和 section 预算：用户约束、最近文件、运行任务、已加载技能、笔记/冷索引各自有上限，原有条数/字符限制继续作为二级上限；按现有顺序输出，超预算截断并保留可读标记。
-- 配置新增 `context_profile`（字符串，缺省 `balanced`）；`session_set_options` 支持 `context_profile`，null 恢复继承全局配置。`context_policy` JSON 暴露 profile、解析后的保留用户原文/技能目录/工作区规则/active_state 预算。
+- 配置新增 `context_profile`（字符串，缺省 `balanced`），随包 `package/config.schema.json` 暴露为设置页“上下文预算档位”字段，默认 `package/config/config.json` 包含 `balanced`；`session_set_options` 支持 `context_profile`，null 恢复继承全局配置。`context_policy` JSON 暴露 profile、解析后的保留用户原文/技能目录/工作区规则/active_state 预算。当前没有独立的聊天输入框 profile 选择器，会话级切换通过 `session_set_options`。
 
 ### 3. Profile 落地方式
 
@@ -57,7 +57,8 @@
 
 ## Verification results
 
-- `plugins/agent/core`：`cargo test --offline` 的 lib（67 项）与全部集成测试目标通过（含 `native_deferred` 4 项、`context` 59 项、`skills` 49 项、`tools` 30 项等）；`plugins/agent`：`cargo test --offline` **199 passed**。
+- `plugins/agent/core`：`cargo test --offline` 的 lib（67 项）与全部集成测试目标通过（含 `native_deferred` 4 项、`context` 59 项、`skills` 49 项、`tools` 30 项等）；`plugins/agent`：`cargo test --offline` **200 passed**。
+- 设置页暴露：随包 `config.schema.json` 增加“上下文预算档位”字段（string，默认 `balanced`），默认 `config/config.json` 增加 `"context_profile": "balanced"`；打包与 `package_config_exposes_context_profile` 回归通过。
 - 真实宿主（agent 0.41.153，默认 `deepseek-flash` 走 Chat Completions）：新建空会话 `context_tokens` 从 **9,213** 降到 **6,874**（-25.4%）；使用 `tools_search` 搜索 `read_file`，再通过 `tools_call` 成功读取 `AGENTS.md` 前 5 行，证明非原生协议的内置工具按需加载链路可用。
 - 真实宿主 profile 切换（W=1,000,000）：quality 的 threshold/keep_recent_tokens/keep_user/active_state/skill 目录预算为 `850000/247952/32000/8000/19836`；frugal 为 `750000/99180/8000/2000/4959`；清除会话覆盖后恢复全局 `frugal`。临时探针会话已删除，原检查点会话（56 条消息、10 个检查点）保持不变。
 - `node tools/size-lint.mjs`：既有 5 项存量违规未变化；`git diff --check` 通过；`plugins/agent/package/manifest.json` 更新后由插件测试与打包验证。
