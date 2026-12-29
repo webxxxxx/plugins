@@ -265,3 +265,21 @@
 
 - 现有子代理取消、并行、读写工作区与 spill 测试继续通过；新增/更新测试覆盖大输出必先落盘或明确失败、父侧结果无 events 字段、聚合统计存在。
 - core/plugins 全量测试、size-lint、`git diff --check`。
+
+## 追加：P1-7 旧轮次 reasoning 裁剪
+
+### Context
+
+- 历史消息里的 `reasoning` / `reasoning_signature` 会随活动窗口一起进入估算与请求。`svcd-llm` 的 Chat Completions、Anthropic Messages、Responses 三种受支持协议都只在当前工具调用链需要对应 assistant 的 reasoning/signature；已完成的历史用户轮次可以不再重放。
+- 直接修改 transcript 会破坏回查/回滚；在请求组装副本中裁剪更安全。裁剪旧轮次会改变该 assistant 消息之后的请求前缀，存在 prompt cache 从该点失效的代价。
+
+### Decision
+
+- `ModelProvider` 新增默认关闭的能力声明 `prune_stale_reasoning()`；未知/测试 provider 默认不裁剪。`AgentModelProvider` 在它路由的三种受支持协议上声明允许裁剪，核心据此启用。
+- 核心在组装当前模型上下文时，仅清空“最后一个 user 消息之前”的 assistant `reasoning` 与 `reasoning_signature`；当前用户轮次内的所有 reasoning/signature 保持原样，以兼容工具调用链与签名校验。transcript 与内存历史不改写。
+- 该裁剪在请求估算前发生，裁剪后的上下文进入后续估算与请求；运维/文档明确其代价：只保留稳定系统前缀的缓存，旧 assistant 处的 reasoning 被移除后，该消息之后的前缀缓存会失效。
+
+### Verification
+
+- 单元测试覆盖只在最后一条 user 消息之前裁剪、当前轮次 reasoning/signature 保留；provider 能力测试确认默认不裁剪、`AgentModelProvider` 声明允许。
+- core/plugins 全量测试、size-lint、`git diff --check`。

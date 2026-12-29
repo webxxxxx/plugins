@@ -116,6 +116,20 @@ pub(super) fn active_tool_references(messages: &[Message]) -> Vec<String> {
     references
 }
 
+/// 仅清空最后一个 user 消息之前的旧 assistant reasoning/signature，
+/// 当前用户轮次（含工具调用链）保持不变。
+pub(super) fn prune_stale_reasoning(messages: &mut [Message]) {
+    let Some(last_user) = messages.iter().rposition(|message| message.role == Role::User) else {
+        return;
+    };
+    for message in &mut messages[..last_user] {
+        if message.role == Role::Assistant {
+            message.reasoning = None;
+            message.reasoning_signature = None;
+        }
+    }
+}
+
 pub(super) fn estimate_tool_specs_tokens_for(messages: &[Message], tools: &[ToolSpec]) -> u64 {
     let loaded = active_tool_references(messages);
     let mut tokens = 0_u64;
@@ -234,5 +248,27 @@ mod tests {
             )
                 > 0
         );
+    }
+
+    #[test]
+    fn prunes_reasoning_only_before_last_user() {
+        let mut old = Message::assistant("old");
+        old.reasoning = Some("old-thought".to_string());
+        old.reasoning_signature = Some("old-sig".to_string());
+        let mut current = Message::assistant("current");
+        current.reasoning = Some("current-thought".to_string());
+        current.reasoning_signature = Some("current-sig".to_string());
+        let mut messages = vec![
+            Message::user("first"),
+            old,
+            Message::user("second"),
+            current,
+            Message::tool("call-1", "tool result"),
+        ];
+        prune_stale_reasoning(&mut messages);
+        assert_eq!(messages[1].reasoning, None);
+        assert_eq!(messages[1].reasoning_signature, None);
+        assert_eq!(messages[3].reasoning.as_deref(), Some("current-thought"));
+        assert_eq!(messages[3].reasoning_signature.as_deref(), Some("current-sig"));
     }
 }

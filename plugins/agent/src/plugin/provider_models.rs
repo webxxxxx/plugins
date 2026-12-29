@@ -89,6 +89,12 @@ impl AgentPlugin {
 
 #[async_trait]
 impl ModelProvider for AgentModelProvider {
+    fn prune_stale_reasoning(&self) -> bool {
+        // Chat Completions / Anthropic Messages / Responses 三种受支持协议都允许
+        // 不重放旧用户轮次的 reasoning；当前用户轮次由核心完整保留。
+        true
+    }
+
     async fn stream(&self, mut request: ModelRequest) -> Result<ModelStream, ModelError> {
         let profile = self
             .registry

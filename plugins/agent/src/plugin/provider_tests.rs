@@ -61,6 +61,8 @@ fn provider_catalog_reads_models_from_openai_core_config() {
         ..Config::default()
     };
     let mut plugin = AgentPlugin::new(config, &data_dir, None).expect("plugin");
+    let model_provider = AgentModelProvider::new(Arc::clone(&plugin.providers));
+    assert!(model_provider.prune_stale_reasoning());
     let catalog = call_json(&mut plugin, "provider_catalog", &json!({}));
     assert_eq!(catalog["default_provider"], "default");
     assert_eq!(catalog["default_model"], "manual-model");

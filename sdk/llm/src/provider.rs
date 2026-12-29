@@ -359,6 +359,11 @@ pub struct ModelResponse {
 /// 事件流也可以在 `Done` 之前结束，由核心报告协议错误。
 #[async_trait]
 pub trait ModelProvider: Send + Sync {
+    /// 是否允许在请求组装时丢弃最后一个 user 消息之前的旧 assistant reasoning/signature。
+    fn prune_stale_reasoning(&self) -> bool {
+        false
+    }
+
     /// 启动一次模型调用并返回规范化事件流。
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream, ModelError>;
 }

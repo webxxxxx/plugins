@@ -436,7 +436,10 @@ impl SessionInner {
             .last_request_history_len
             .lock()
             .expect("last request history length lock poisoned") = history_len;
-        let active = filter_suggest_exchanges(&active_history);
+        let mut active = filter_suggest_exchanges(&active_history);
+        if self.deps.provider.prune_stale_reasoning() {
+            prune_stale_reasoning(&mut active);
+        }
         let mut context = self.assembled_context(
             summary.as_deref(),
             active_state.as_deref(),
