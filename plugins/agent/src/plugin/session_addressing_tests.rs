@@ -1023,3 +1023,75 @@ fn chat_max_model_steps_is_opt_in_and_aborts_a_tool_loop() {
     assert_eq!(call["arguments"]["status"], json!("failed"));
     assert_eq!(call["arguments"]["event"]["status"], json!("failed"));
 }
+
+#[test]
+fn session_view_paginates_user_turns_before_across_offsets() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".to_string(),
+        model: "mock-model".to_string(),
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+    let state = call_json(&mut plugin, "state", &json!({}));
+    let session_id = parse_session_id(state["session_id"].as_str().expect("session"))
+        .expect("session id");
+    use agent_core::{StoredContent, StoredMessage};
+    let record = |role: Role, text: &str| SessionRecord::Message {
+        turn_id: TurnId::from(1),
+        message: StoredMessage {
+            role,
+            content: StoredContent::Text {
+                text: text.to_string(),
+            },
+            reasoning_content: None,
+            reasoning_signature: None,
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            images: Vec::new(),
+            tool_references: Vec::new(),
+            metadata: None,
+        },
+    };
+    plugin.runtime.block_on(async {
+        for (role, text) in [
+            (Role::User, "u1"),
+            (Role::Assistant, "a1"),
+            (Role::User, "u2"),
+            (Role::Assistant, "a2"),
+            (Role::User, "u3"),
+            (Role::Assistant, "a3"),
+            (Role::User, "u4"),
+            (Role::Assistant, "a4"),
+        ] {
+            plugin
+                .store
+                .append(session_id, record(role, text))
+                .await
+                .expect("append message");
+        }
+    });
+    let page = |plugin: &mut AgentPlugin, offset: usize, limit: usize| {
+        call_json(
+            plugin,
+            "session_view",
+            &json!({
+                "session_id": session_id.to_string(),
+                "offset": offset,
+                "limit": limit,
+            }),
+        )
+    };
+    let first = page(&mut plugin, 0, 3);
+    assert_eq!(first["messages_offset"], json!(0));
+    assert_eq!(first["user_turns_before"], json!(0));
+    let middle = page(&mut plugin, 3, 3);
+    assert_eq!(middle["messages_offset"], json!(3));
+    assert_eq!(middle["user_turns_before"], json!(2));
+    let later = page(&mut plugin, 4, 2);
+    assert_eq!(later["user_turns_before"], json!(2));
+    let after_end = page(&mut plugin, 8, 5);
+    assert_eq!(after_end["messages_offset"], json!(8));
+    assert_eq!(after_end["messages"].as_array().expect("messages").len(), 0);
+    assert_eq!(after_end["user_turns_before"], json!(4));
+}

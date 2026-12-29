@@ -117,17 +117,15 @@ pub(super) async fn session_frame_messages(
             .await
             .map_err(|error| format!("读取会话失败：{error}"))?
             .ok_or_else(|| format!("会话不存在：{session_id}"))?;
-        let (messages, dropped, _) = messages_json_for_frame(&slice.messages);
+        let (messages, dropped, dropped_users) =
+            messages_json_for_frame(&slice.messages);
         if dropped == 0 && start > 0 {
             take = take.saturating_mul(2).min(total.max(1));
             continue;
         }
-        let kept_users = messages
-            .as_array()
-            .map(|items| user_turn_count(items))
-            .unwrap_or(0);
-        let user_turns_before =
-            (stats.total_user_messages as usize).saturating_sub(kept_users);
+        let user_turns_before = slice
+            .user_messages_before
+            .saturating_add(dropped_users);
         return Ok((
             messages,
             total,
@@ -160,12 +158,10 @@ pub(super) async fn session_page_messages(
         .await
         .map_err(|error| format!("读取会话失败：{error}"))?
         .ok_or_else(|| format!("会话不存在：{session_id}"))?;
-    let (messages, dropped, _) = messages_json_for_frame(&slice.messages);
-    let kept_users = messages
-        .as_array()
-        .map(|items| user_turn_count(items))
-        .unwrap_or(0);
-    let user_turns_before = (stats.total_user_messages as usize).saturating_sub(kept_users);
+    let (messages, dropped, dropped_users) = messages_json_for_frame(&slice.messages);
+    let user_turns_before = slice
+        .user_messages_before
+        .saturating_add(dropped_users);
     Ok((
         messages,
         total,

@@ -295,9 +295,31 @@ impl JsonlSessionStore {
         let end = limit
             .map(|limit| start.saturating_add(limit).min(total))
             .unwrap_or(total);
+        let dir = self.session_dir(session_id);
+        let mut user_messages_before = 0_usize;
+        for segment in &manifest.segments {
+            let seg_start = segment.first_message as usize;
+            let seg_end = seg_start.saturating_add(segment.messages as usize);
+            if seg_end <= start {
+                user_messages_before =
+                    user_messages_before.saturating_add(segment.user_messages as usize);
+            } else if seg_start < start {
+                let entries = self.index_entries(&dir, segment).await?;
+                user_messages_before = user_messages_before.saturating_add(
+                    entries
+                        .iter()
+                        .filter(|entry| {
+                            entry.role == Some(Role::User)
+                                && entry
+                                    .message_ordinal
+                                    .is_some_and(|ordinal| (ordinal as usize) < start)
+                        })
+                        .count(),
+                );
+            }
+        }
         let mut messages = Vec::new();
         if start < end {
-            let dir = self.session_dir(session_id);
             for segment in &manifest.segments {
                 let seg_start = segment.first_message as usize;
                 let seg_end = seg_start.saturating_add(segment.messages as usize);
@@ -330,6 +352,7 @@ impl JsonlSessionStore {
             messages,
             first_message_index: start,
             total_messages: total,
+            user_messages_before,
         }))
     }
 

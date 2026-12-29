@@ -123,6 +123,8 @@ pub struct MessageSlice {
     pub messages: Vec<Message>,
     pub first_message_index: usize,
     pub total_messages: usize,
+    /// `first_message_index` 之前的 user 消息数量；用于分页回合编号。
+    pub user_messages_before: usize,
 }
 
 /// 恢复会话所需的轻量快照；`messages` 从 `first_message_index` 开始。

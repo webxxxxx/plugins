@@ -3698,6 +3698,7 @@
             &json!({"session_id": state["session_id"], "offset": 0, "limit": 5}),
         );
         assert_eq!(older["messages"].as_array().expect("older").len(), 5);
+        assert_eq!(older["user_turns_before"], json!(0));
         assert!(older["messages"][0]["content"]
             .as_str()
             .is_some_and(|content| content.starts_with("user-01-")));

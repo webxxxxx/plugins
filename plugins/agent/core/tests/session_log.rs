@@ -114,6 +114,7 @@ async fn segments_rotate_and_paged_reads_skip_earlier_segments() {
         .expect("session");
     assert_eq!(page.total_messages, 12);
     assert_eq!(page.first_message_index, 8);
+    assert_eq!(page.user_messages_before, 4);
     assert_eq!(page.messages.len(), 2);
     assert!(page.messages[0].content.starts_with("message-08-"));
     assert!(page.messages[1].content.starts_with("message-09-"));
