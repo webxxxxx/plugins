@@ -47,10 +47,17 @@ import {
   parseInlineTokens,
   parseMarkdownBlocks,
 } from "../package/payload/web/workbench-markdown.mjs";
+import { createOperationRunner } from "../package/payload/web/workbench-operation.mjs";
 
 let passed = 0;
 function test(name, fn) {
   fn();
+  passed += 1;
+  console.log(`ok   ${name}`);
+}
+
+async function testAsync(name, fn) {
+  await fn();
   passed += 1;
   console.log(`ok   ${name}`);
 }
@@ -783,6 +790,162 @@ test("workbench comments render markdown including quoted blocks", () => {
     "utf8",
   );
   assert.match(css, /\.wb-comment-body \{[^}]*white-space:\s*normal;/s);
+});
+
+await testAsync("operation runner rejects duplicate foreground work until first finishes", async () => {
+  const busyChanges = [];
+  let duplicates = 0;
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const runner = createOperationRunner({
+    onBusyChange: (value) => busyChanges.push(value),
+    onDuplicate: () => {
+      duplicates += 1;
+    },
+  });
+  let duplicateRan = false;
+  const first = runner.run(async () => {
+    await gate;
+  });
+  assert.equal(runner.busy, true);
+  await runner.run(async () => {
+    duplicateRan = true;
+  });
+  assert.equal(runner.busy, true);
+  assert.equal(duplicates, 1);
+  assert.equal(duplicateRan, false);
+  assert.deepEqual(busyChanges, [true]);
+  release();
+  await first;
+  assert.equal(runner.busy, false);
+  assert.deepEqual(busyChanges, [true, false]);
+});
+
+await testAsync("operation runner clears busy state and reports action failures", async () => {
+  const errors = [];
+  const busyChanges = [];
+  const runner = createOperationRunner({
+    onBusyChange: (value) => busyChanges.push(value),
+    onError: (error) => errors.push(error.message),
+  });
+  await runner.run(async () => {
+    throw new Error("boom");
+  });
+  assert.deepEqual(errors, ["boom"]);
+  assert.equal(runner.busy, false);
+  assert.deepEqual(busyChanges, [true, false]);
+});
+
+await testAsync("operation runner serializes background refreshes behind foreground work", async () => {
+  const order = [];
+  const busyChanges = [];
+  let releaseForeground;
+  const foregroundGate = new Promise((resolve) => {
+    releaseForeground = resolve;
+  });
+  const runner = createOperationRunner({
+    onBusyChange: (value) => busyChanges.push(value),
+  });
+  const foreground = runner.run(async () => {
+    order.push("fg:start");
+    await foregroundGate;
+    order.push("fg:end");
+  });
+  const background = runner.run(
+    async () => {
+      order.push("bg");
+    },
+    { background: true },
+  );
+  assert.equal(runner.busy, true);
+  releaseForeground();
+  await Promise.all([foreground, background]);
+  assert.deepEqual(order, ["fg:start", "fg:end", "bg"]);
+  assert.deepEqual(busyChanges, [true, false]);
+});
+
+await testAsync("operation runner shows busy while foreground waits behind a background refresh", async () => {
+  const order = [];
+  const busyChanges = [];
+  let releaseBackground;
+  const backgroundGate = new Promise((resolve) => {
+    releaseBackground = resolve;
+  });
+  const runner = createOperationRunner({
+    onBusyChange: (value) => busyChanges.push(value),
+  });
+  const background = runner.run(
+    async () => {
+      order.push("bg:start");
+      await backgroundGate;
+      order.push("bg:end");
+    },
+    { background: true },
+  );
+  assert.equal(runner.busy, false);
+  assert.deepEqual(busyChanges, []);
+  const foreground = runner.run(async () => {
+    order.push("fg");
+  });
+  assert.equal(runner.busy, true);
+  assert.deepEqual(busyChanges, [true]);
+  releaseBackground();
+  await Promise.all([background, foreground]);
+  assert.deepEqual(order, ["bg:start", "bg:end", "fg"]);
+  assert.deepEqual(busyChanges, [true, false]);
+});
+
+test("workbench shows indeterminate progress and disables actions while busy", () => {
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/workbench.html", import.meta.url),
+    "utf8",
+  );
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/workbench.css", import.meta.url),
+    "utf8",
+  );
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /id="wb-progress"[^>]*role="progressbar"/);
+  assert.ok(
+    (html.match(/data-wb-progress/g) || []).length >= 5,
+    "page and form/release dialogs must have progress bars",
+  );
+  assert.match(css, /\.wb-progress > span \{[^}]*animation:\s*wb-progress-slide/s);
+  assert.match(css, /html\.wb-busy \.wb-app button/);
+  assert.match(css, /dialog:not\(#wb-confirm-dialog\) button/);
+  assert.match(css, /pointer-events:\s*none/);
+  assert.match(app, /createOperationRunner/);
+  assert.match(app, /onBusyChange:\s*setWorkbenchBusy/);
+  assert.match(app, /aria-busy/);
+  assert.match(app, /data-wb-progress/);
+  assert.match(app, /closest\("#wb-confirm-dialog"\)/);
+  assert.match(app, /button, a\.wb-btn, \.wb-table-row/);
+  assert.match(app, /event\.stopPropagation\(\)/);
+  assert.match(app, /refresh\(\{ background: true \}\)/);
+});
+
+test("workbench confirms prototype pages and attachment removals before deleting", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  const prototypeDelete = app.match(/async function deletePrototypePage\(page\) \{[\s\S]*?\n\}/)?.[0] || "";
+  assert.match(prototypeDelete, /const ok = await confirmAction\(/);
+  assert.match(prototypeDelete, /confirm: confirmed/);
+  assert.doesNotMatch(prototypeDelete, /if \(confirmed\) \{\s*const ok/);
+  const requirementDelete = app.match(/async function deleteRequirement\(requirement\) \{[\s\S]*?\n\}/)?.[0] || "";
+  assert.match(requirementDelete, /confirmAction\(/);
+  const existingAttachments = app.match(/function renderRequirementExistingAttachments\(\) \{[\s\S]*?\n\}/)?.[0] || "";
+  assert.match(existingAttachments, /confirmAction\(/);
+  assert.match(existingAttachments, /requirementRemovedAttachments\.push/);
+  const pendingFiles = app.match(/function renderPendingFiles\(kind\) \{[\s\S]*?\n\}/)?.[0] || "";
+  assert.match(pendingFiles, /confirmAction\(/);
+  assert.match(pendingFiles, /files\.splice\(index, 1\)/);
 });
 
 

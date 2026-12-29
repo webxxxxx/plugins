@@ -3,6 +3,7 @@
 // 流程/待办语义见 docs/adr/0015-workbench-ui.md。
 
 import { pluginUI } from "./plugin-ui.mjs";
+import { createOperationRunner } from "./workbench-operation.mjs";
 import {
   decisionAnswer,
   errorMessage,
@@ -122,20 +123,42 @@ function showToast(message, { type = "info", duration = 2200 } = {}) {
   }, duration);
 }
 
-let runChain = Promise.resolve();
+function markBusyControls() {
+  for (const control of document.querySelectorAll("button, a.wb-btn")) {
+    if (control.closest("#wb-confirm-dialog")) continue;
+    if (control.disabled === true) continue;
+    if (control.hasAttribute("aria-disabled")) continue;
+    control.setAttribute("aria-disabled", "true");
+    control.dataset.wbBusyDisabled = "1";
+  }
+}
 
-function run(action) {
-  // 串行排队而不是丢弃：页面初次加载/刷新进行中时用户点创建，也要按顺序执行。
-  const next = runChain.then(async () => {
+function clearBusyControls() {
+  for (const control of document.querySelectorAll('[data-wb-busy-disabled="1"]')) {
+    control.removeAttribute("aria-disabled");
+    delete control.dataset.wbBusyDisabled;
+  }
+}
+
+function setWorkbenchBusy(busy) {
+  document.documentElement.classList.toggle("wb-busy", busy);
+  $("wb-app")?.setAttribute("aria-busy", String(busy));
+  for (const bar of document.querySelectorAll("[data-wb-progress]")) bar.hidden = !busy;
+  if (busy) markBusyControls();
+  else clearBusyControls();
+}
+
+const operationRunner = createOperationRunner({
+  onBusyChange: setWorkbenchBusy,
+  onError: showError,
+  onDuplicate: () => showToast("操作进行中，请稍候", { type: "info" }),
+});
+
+function run(action, options = {}) {
+  return operationRunner.run(async () => {
     showError(null);
-    try {
-      await action();
-    } catch (error) {
-      showError(error);
-    }
-  });
-  runChain = next.catch(() => {});
-  return next;
+    await action();
+  }, options);
 }
 
 function confirmAction({ title = "确认", message, confirmText = "确定", cancelText = "取消", danger = true, focusConfirm = false }) {
@@ -176,6 +199,28 @@ function confirmAction({ title = "确认", message, confirmText = "确定", canc
     (focusConfirm ? ok : cancel).focus();
   });
 }
+
+// 忙碌期间操作控件统一不可用；确认弹框必须保留取消/确认能力。
+document.addEventListener(
+  "click",
+  (event) => {
+    if (!operationRunner.busy) return;
+    const target =
+      event.target instanceof Element
+        ? event.target.closest("button, a.wb-btn, .wb-table-row")
+        : null;
+    if (!target || target.closest("#wb-confirm-dialog")) return;
+    event.preventDefault();
+    event.stopPropagation();
+  },
+  true,
+);
+
+// 操作进行中重渲染出的按钮也要有禁用外观；只观察新增节点，属性变更不触发自身。
+const busyObserver = new MutationObserver(() => {
+  if (operationRunner.busy) markBusyControls();
+});
+busyObserver.observe(document.body, { childList: true, subtree: true });
 
 function selectedProject() {
   return state.projects.find((project) => project.id === state.selected) || null;
@@ -711,9 +756,17 @@ function renderRequirementExistingAttachments() {
     list,
     editableAttachmentEntries(attachments, "saved"),
     (entry, index) => {
-      state.requirementRemovedAttachments.push(entry.source);
-      state.requirementExistingAttachments.splice(index, 1);
-      renderRequirementExistingAttachments();
+      run(async () => {
+        const ok = await confirmAction({
+          title: "移除附件",
+          message: `移除附件“${entry.name}”？保存需求后将从需求中删除该附件；保存前取消编辑不会删除。`,
+          confirmText: "移除",
+        });
+        if (!ok) return;
+        state.requirementRemovedAttachments.push(entry.source);
+        state.requirementExistingAttachments.splice(index, 1);
+        renderRequirementExistingAttachments();
+      });
     },
   );
 }
@@ -733,8 +786,16 @@ function renderPendingFiles(kind) {
     list,
     editableAttachmentEntries(files, "file"),
     (entry, index) => {
-      files.splice(index, 1);
-      renderPendingFiles(kind);
+      run(async () => {
+        const ok = await confirmAction({
+          title: "移除待上传文件",
+          message: `从待上传列表移除“${entry.name}”？该文件不会上传。`,
+          confirmText: "移除",
+        });
+        if (!ok) return;
+        files.splice(index, 1);
+        renderPendingFiles(kind);
+      });
     },
   );
 }
@@ -1057,14 +1118,14 @@ function renderPrototypePageList() {
 async function deletePrototypePage(page) {
   if (!state.selected) return;
   const confirmed = page.confirmed === true;
-  if (confirmed) {
-    const ok = await confirmAction({
-      title: "删除已确认页面",
-      message: `页面“${page.name}”已确认且项目可能有关联票据/开发，删除后不可恢复。确定删除？`,
-      confirmText: "删除",
-    });
-    if (!ok) return;
-  }
+  const ok = await confirmAction({
+    title: confirmed ? "删除已确认页面" : "删除页面",
+    message: confirmed
+      ? `页面“${page.name}”已确认且项目可能有关联票据/开发，删除后不可恢复。确定删除？`
+      : `确定删除页面“${page.title || page.name}”（${page.name}）？删除后不可恢复。`,
+    confirmText: "删除",
+  });
+  if (!ok) return;
   await call("wb_prototype_page_delete", {
     project_id: state.selected,
     name: page.name,
@@ -1446,12 +1507,12 @@ async function loadSelected() {
 }
 
 async function selectProject(id) {
-  state.selected = id;
-  state.detail = null;
-  state.detailStack = [];
-  state.ticketDetail = null;
-  writeHashProject(id);
   await run(async () => {
+    state.selected = id;
+    state.detail = null;
+    state.detailStack = [];
+    state.ticketDetail = null;
+    writeHashProject(id);
     await loadSelected();
   });
 }
@@ -1475,10 +1536,10 @@ async function refreshNow() {
   await loadSelected();
 }
 
-async function refresh() {
+async function refresh(options = {}) {
   await run(async () => {
     await refreshNow();
-  });
+  }, options);
 }
 
 $("wb-refresh").addEventListener("click", () => refresh());
@@ -1704,7 +1765,7 @@ async function refreshOnReturn() {
   lastReturnRefresh = now;
   await run(async () => {
     await loadSelected();
-  });
+  }, { background: true });
 }
 window.addEventListener("focus", () => void refreshOnReturn());
 document.addEventListener("visibilitychange", () => {
@@ -1714,8 +1775,10 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("hashchange", () => {
   const fromHash = readHashProject();
   if (fromHash && fromHash !== state.selected) {
-    state.selected = fromHash;
-    run(async () => loadSelected());
+    run(async () => {
+      state.selected = fromHash;
+      await loadSelected();
+    }, { background: true });
   }
 });
 
@@ -1733,9 +1796,9 @@ function scheduleWorkbenchRefresh(kind) {
     if (next === "decisions") {
       await run(async () => {
         await refreshDecisions();
-      });
+      }, { background: true });
     } else {
-      await refresh();
+      await refresh({ background: true });
     }
   }, 300);
 }

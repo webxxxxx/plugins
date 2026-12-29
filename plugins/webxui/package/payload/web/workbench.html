@@ -12,11 +12,12 @@
   <style>html, body { background: #f5f6f8; }</style>
   <link rel="icon" type="image/svg+xml" href="webxui.svg" />
   <link rel="stylesheet" href="workbench-tokens.css?v=0.3.167.1" />
-  <link rel="stylesheet" href="workbench.css?v=0.3.167.1" />
+  <link rel="stylesheet" href="workbench.css?v=0.3.211.1" />
   <link rel="stylesheet" href="dialogs.css?v=0.3.167.1" />
 </head>
 <body>
   <div class="wb-app" id="wb-app">
+    <div class="wb-progress" id="wb-progress" data-wb-progress role="progressbar" aria-label="操作处理中" aria-valuetext="正在处理，请稍候" hidden><span aria-hidden="true"></span></div>
     <header class="wb-head">
       <div>
         <h1>交付工作台</h1>
@@ -214,6 +215,7 @@
   </div>
 
   <dialog class="wb-dialog" id="wb-requirement-editor" aria-labelledby="wb-requirement-editor-title">
+    <div class="wb-progress" data-wb-progress role="progressbar" aria-label="操作处理中" aria-valuetext="正在处理，请稍候" hidden><span aria-hidden="true"></span></div>
     <div class="dialog-head">
       <h2 id="wb-requirement-editor-title">新增需求</h2>
       <button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭">
@@ -248,6 +250,7 @@
   </dialog>
 
   <dialog class="wb-dialog" id="wb-prototype-page-editor" aria-labelledby="wb-prototype-page-editor-title">
+    <div class="wb-progress" data-wb-progress role="progressbar" aria-label="操作处理中" aria-valuetext="正在处理，请稍候" hidden><span aria-hidden="true"></span></div>
     <div class="dialog-head">
       <h2 id="wb-prototype-page-editor-title">新增页面</h2>
       <button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭">
@@ -270,6 +273,7 @@
   </dialog>
 
   <dialog class="wb-dialog" id="wb-work-item-editor" aria-labelledby="wb-work-item-editor-title">
+    <div class="wb-progress" data-wb-progress role="progressbar" aria-label="操作处理中" aria-valuetext="正在处理，请稍候" hidden><span aria-hidden="true"></span></div>
     <div class="dialog-head">
       <h2 id="wb-work-item-editor-title">新增票据</h2>
       <button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭">
@@ -303,6 +307,7 @@
   </dialog>
 
   <dialog class="wb-dialog dialog-wide" id="wb-release-modal" aria-labelledby="wb-release-modal-title">
+    <div class="wb-progress" data-wb-progress role="progressbar" aria-label="操作处理中" aria-valuetext="正在处理，请稍候" hidden><span aria-hidden="true"></span></div>
     <div class="dialog-head">
       <h2 id="wb-release-modal-title">手动发布</h2>
       <button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭">
@@ -417,6 +422,6 @@
     <p class="wb-empty" id="wb-decisions-empty">暂无待办。</p>
   </aside>
   <div class="wb-toast-region" id="wb-toast-region" aria-live="polite" aria-atomic="true"></div>
-  <script type="module" src="workbench.js?v=0.3.167.1"></script>
+  <script type="module" src="workbench.js?v=0.3.211.1"></script>
 </body>
 </html>

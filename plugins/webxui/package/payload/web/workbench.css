@@ -136,6 +136,47 @@ body {
 .wb-btn.danger { background: var(--wx-color-danger); border-color: var(--wx-color-danger); color: var(--wx-color-danger-contrast, #fff); }
 .wb-btn.danger:hover { background: color-mix(in srgb, var(--wx-color-danger) 88%, #000); border-color: var(--wx-color-danger); }
 .wb-btn:disabled { opacity: var(--wx-disabled-opacity); cursor: not-allowed; }
+
+/* 前台操作等待条与统一禁用外观：确认弹框保持可操作，其余按钮/链接不可点。 */
+.wb-progress {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 1000;
+  height: 3px;
+  overflow: hidden;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--wx-color-primary) 14%, transparent);
+}
+.wb-progress > span {
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: var(--wx-radius-full);
+  background: var(--wx-color-primary);
+  animation: wb-progress-slide 1.1s ease-in-out infinite;
+}
+.wb-dialog .wb-progress {
+  position: absolute;
+  top: 0;
+  border-radius: var(--wx-radius-3) var(--wx-radius-3) 0 0;
+}
+@keyframes wb-progress-slide {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(300%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-progress > span { width: 60%; animation-duration: 2.6s; }
+}
+html.wb-busy .wb-app button,
+html.wb-busy .wb-app a.wb-btn,
+html.wb-busy dialog:not(#wb-confirm-dialog) button,
+html.wb-busy dialog:not(#wb-confirm-dialog) a.wb-btn,
+html.wb-busy .wb-attachment-preview button,
+html.wb-busy .wb-attachment-preview a.wb-btn {
+  opacity: var(--wx-disabled-opacity);
+  cursor: not-allowed;
+  pointer-events: none;
+}
 label { display: block; margin: var(--wx-space-3) 0 var(--wx-space-1); font-size: var(--wx-font-size-sm); }
 input[type="text"], select, textarea {
   width: 100%;

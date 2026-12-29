@@ -777,3 +777,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：自动待发布要求 `wb_progress_get.gates.G3` 成立；开发未完成时返回无 pending，保留 `publishing` 记录；手动发布入口和已发布记录行为不变。
 - 验证：见 ADR-0128 与票面 #207。
 - 验证结果：新增回归通过（原型提交 + 旧 `pending.json` 被隐藏，补齐 G3 后重新出现；手动 `wb_release_prepare` 仍返回 workspace）；既有待发布与 dirty tracked 校验通过；WebXUI 串行全量 195 passed、`workbench-ui-test.mjs` 33 passed；已替换安装 WebXUI 0.3.211。详见 ADR-0128 与 #207。
+
+## 90. 工作台异步操作统一忙碌态与删除确认（ADR-0129）
+
+- 现象：待办提交/跳过、流程继续/暂停/取消、确认原型页、删除等操作点击后按钮仍可点，快速连点会串行排队并重复调用能力；页面没有请求等待条。删除原型页只在“已确认”时弹确认，未确认页面直接删除；附件“移除”也没有确认。
+- 根因：`workbench.js::run()` 只是 `runChain` 串行队列，没有前台互斥与统一忙碌状态；各操作入口只靠零散的局部禁用；删除确认分散在不同函数里。
+- 修复：新增 `workbench-operation.mjs::createOperationRunner()`，前台操作互斥、自动刷新后台串行；忙碌时显示页面/弹框不确定进度条、设置 `aria-busy`、`aria-disabled` 并拦截操作按钮点击（确认弹框除外）；删除原型页无论确认状态均先确认，移除已保存/待上传附件先确认，原有删除需求、取消流程、升级确认保留。
+- 验证：见 ADR-0129 与票面 #208。
+- 验证结果：操作 runner 4 个用例、页面/样式/删除确认静态回归通过，`workbench-ui-test.mjs` 39 passed；WebXUI Rust 全量 195 passed；真实工作台资产 + 内存桩宿主的 Edge/CDP 冒烟通过（待办跳过/确认原型等待条与连续点击不重复请求、未确认页面删除先确认且只删一次、附件移除先确认并在保存时调用删除、弹框内等待条可见）；构建并替换安装 WebXUI 0.3.211，安装资产与源码一致。
