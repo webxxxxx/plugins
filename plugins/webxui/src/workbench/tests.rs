@@ -7176,6 +7176,187 @@ fn skip_review_project_skips_code_review_in_dev_prompt() {
 }
 
 #[test]
+fn progress_and_pending_count_tickets_across_requirement_efforts() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "多需求项目的实施票应进入项目进度"}),
+    );
+    let requirement_id = created["requirement"]["id"]
+        .as_str()
+        .expect("requirement id")
+        .to_string();
+    let project = store::project(&paths, "p1").expect("project");
+    let effort = super::requirements::assign_effort(&paths, &project, &requirement_id)
+        .expect("assign effort");
+    assert_ne!(effort, project.slug, "requirement effort must differ from project slug");
+    tracker.set_snapshot(deck_snapshot(
+        &effort,
+        Some("# spec"),
+        &[(1, "完成能力", "done", &[], None)],
+    ));
+
+    let progress = call_ok(
+        &wb,
+        &host,
+        "wb_progress_get",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(progress["tickets"]["total"], json!(1), "{progress}");
+    assert_eq!(progress["tickets"]["done"], json!(1), "{progress}");
+    assert_eq!(progress["tickets"]["all_done"], json!(true), "{progress}");
+    assert_eq!(progress["gates"]["G3"], json!(true), "{progress}");
+
+    let listed = call_ok(&wb, &host, "wb_releases_list", json!({"project_id": "p1"}));
+    let pending = &listed["pending"];
+    assert_eq!(pending["status"], json!("pending"), "{listed}");
+    assert_eq!(pending["completedTicketCount"], json!(1), "{listed}");
+    assert_eq!(pending["openTicketCount"], json!(0), "{listed}");
+    let pending_id = pending["id"].as_str().expect("pending id").to_string();
+
+    fs::write(workspace.join("next.txt"), "committed after pending").unwrap();
+    super::store::commit(&workspace, "feat: next commit").expect("commit");
+    let stale = super::begin_pending_publish(
+        &wb,
+        &json!({"project_id": "p1", "pending_id": pending_id}),
+    )
+    .expect_err("HEAD changed after pending snapshot must be rejected");
+    assert!(stale.contains("HEAD 已变化"), "{stale}");
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn dev_run_completion_writes_pending_release_without_a_list_refresh() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "开发完成应主动写待发布记录"}),
+    );
+    let requirement_id = created["requirement"]["id"]
+        .as_str()
+        .expect("requirement id")
+        .to_string();
+    let project = store::project(&paths, "p1").expect("project");
+    let effort = super::requirements::assign_effort(&paths, &project, &requirement_id)
+        .expect("assign effort");
+    tracker.set_snapshot(deck_snapshot(
+        &effort,
+        Some("# spec"),
+        &[(1, "完成能力", "done", &[], None)],
+    ));
+    assert!(!workspace.join("releases").join("pending.json").exists());
+
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_dev_run",
+        json!({
+            "project_id": "p1",
+            "requirement_id": requirement_id,
+            "effort": effort,
+            "interval_ms": 50,
+            "max_rounds": 10
+        }),
+    );
+    let task_id = started["task_id"].as_str().expect("task id").to_string();
+    let mut task = Value::Null;
+    for _ in 0..300 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        if task["task"]["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(task["task"]["state"], json!("completed"), "{task}");
+    assert_eq!(task["task"]["result"]["done"], json!(true), "{task}");
+
+    let pending_path = workspace.join("releases").join("pending.json");
+    let pending: Value = serde_json::from_slice(&fs::read(&pending_path).expect("pending written"))
+        .expect("pending json");
+    let head = call_ok(&wb, &host, "wb_progress_get", json!({"project_id": "p1"}));
+    assert_eq!(head["gates"]["G3"], json!(true), "{head}");
+    assert_eq!(pending["status"], json!("pending"), "{pending}");
+    assert_eq!(pending["completedTicketCount"], json!(1), "{pending}");
+    assert_eq!(pending["openTicketCount"], json!(0), "{pending}");
+    let git_head = std::process::Command::new("git")
+        .args(["-C", workspace.to_str().unwrap(), "rev-parse", "HEAD"])
+        .output()
+        .expect("git head");
+    assert!(git_head.status.success());
+    assert_eq!(
+        pending["headCommit"],
+        json!(String::from_utf8_lossy(&git_head.stdout).trim()),
+        "{pending}"
+    );
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn pending_source_snapshot_reads_commit_not_dirty_worktree() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_artifact_put",
+        json!({"project_id": "p1", "kind": "dev", "content": "development complete"}),
+    );
+    fs::write(workspace.join("source.txt"), "committed source").unwrap();
+    super::store::commit(&workspace, "feat: committed source").expect("commit");
+    let listed = call_ok(&wb, &host, "wb_releases_list", json!({"project_id": "p1"}));
+    let pending = &listed["pending"];
+    let pending_id = pending["id"].as_str().expect("pending id").to_string();
+    let head = pending["headCommit"].as_str().expect("head").to_string();
+    let project = store::project(&paths, "p1").expect("project");
+
+    fs::write(workspace.join("source.txt"), "dirty working tree").unwrap();
+    fs::write(workspace.join("untracked.txt"), "untracked").unwrap();
+    let began = super::begin_pending_publish(
+        &wb,
+        &json!({"project_id": "p1", "pending_id": pending_id}),
+    )
+    .expect("dirty workspace must not block commit snapshot publish");
+    assert_eq!(began["status"], json!("publishing"), "{began}");
+
+    let base = temp_dir("pending-source");
+    let target = base.join("worktree");
+    let snapshot = super::release::materialize_pending_source(&project, &pending_id, &target)
+        .expect("materialize pending source");
+    assert_eq!(snapshot.commit(), head);
+    assert_eq!(
+        fs::read_to_string(snapshot.workspace().join("source.txt")).unwrap(),
+        "committed source"
+    );
+    assert!(!snapshot.workspace().join("untracked.txt").exists());
+    assert_ne!(snapshot.workspace(), workspace.as_path());
+    let snapshot_path = snapshot.workspace().to_path_buf();
+    drop(snapshot);
+    assert!(!snapshot_path.exists(), "snapshot worktree should be removed");
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
 fn publish_project_lookup_uses_registered_workspace_without_project_id() {
     let paths = paths();
     let wb = workbench(&paths);

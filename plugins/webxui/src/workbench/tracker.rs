@@ -240,6 +240,23 @@ pub(super) fn ticket_rows_from(snapshot: &Value, project: &Project) -> Vec<Value
     ticket_rows_for_slug(snapshot, &project.slug)
 }
 
+/// 项目级票据汇总：多需求项目的实施票分散在各 `<slug>-req-<n>` effort 下。
+pub(super) fn ticket_rows_all_efforts(snapshot: &Value) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for effort in snapshot
+        .get("efforts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(slug) = effort.get("slug").and_then(Value::as_str) else {
+            continue;
+        };
+        rows.extend(ticket_rows_for_slug(snapshot, slug));
+    }
+    rows
+}
+
 pub(super) fn ticket_rows_for_slug(snapshot: &Value, effort_slug: &str) -> Vec<Value> {
     let Some(effort) = effort_by_slug(snapshot, effort_slug) else {
         return Vec::new();
@@ -503,4 +520,3 @@ pub fn snapshot_view(workbench: &Workbench, arguments: &Value) -> Result<Value, 
         "revision": super::store::current_revision(&project.workspace),
     }))
 }
-

@@ -1,5 +1,5 @@
 //! 代码审查修复回归（ADR-0060）：flow 终止取消失败 Decision、无 session 失败映射、
-//! 普通 Decision 取消不清理 worktree、发布前拒绝 tracked 元数据改动。
+//! 普通 Decision 取消不清理 worktree、待发布源码按 commit 快照（ADR-0135）。
 
 use super::*;
 
@@ -176,7 +176,7 @@ fn cancelling_non_failure_decision_keeps_running_worktree() {
 }
 
 #[test]
-fn pending_publish_rejects_dirty_tracked_workbench_metadata() {
+fn pending_publish_ignores_dirty_workspace_because_source_is_commit_snapshot() {
     let paths = paths();
     let wb = workbench(&paths);
     let host = FakeHost::default();
@@ -193,12 +193,12 @@ fn pending_publish_rejects_dirty_tracked_workbench_metadata() {
     let pending_id = listed["releases"][0]["id"].as_str().expect("pending id").to_string();
     fs::write(workspace.join(".workbench").join("tracked.json"), "{\"dirty\":true}")
         .expect("dirty metadata");
-    let error = super::super::begin_pending_publish(
+    let started = super::super::begin_pending_publish(
         &wb,
         &json!({"project_id": "p1", "pending_id": pending_id}),
     )
-    .expect_err("dirty metadata must block publish");
-    assert!(error.contains("未提交改动"), "{error}");
+    .expect("dirty workspace must not block commit-snapshot publish");
+    assert_eq!(started["status"], json!("publishing"), "{started}");
 }
 
 #[test]

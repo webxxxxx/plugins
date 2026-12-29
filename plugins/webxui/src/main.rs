@@ -1808,6 +1808,28 @@ impl Webui {
                     if packaging == "composite" {
                         return Err("复杂项目当前使用标准 Svelte 工程打包，不能切回旧 composite 装配".to_string());
                     }
+                    let pending_source = if let Some(pending_id) = arguments
+                        .get("pending_id")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.trim().is_empty())
+                    {
+                        let source_dir = temp_dir()?.join(format!(
+                            "pending-source-{}-{}",
+                            std::process::id(),
+                            workspace_publish::now_ms()
+                        ));
+                        Some(workbench::materialize_pending_source(
+                            &project,
+                            pending_id,
+                            &source_dir,
+                        )?)
+                    } else {
+                        None
+                    };
+                    let project_dir = pending_source
+                        .as_ref()
+                        .map(|source| source.workspace().to_path_buf())
+                        .unwrap_or_else(|| project.workspace.clone());
                     let value = self.publish_app(&json!({
                         "id": project_id,
                         "mode": mode,
@@ -1815,7 +1837,7 @@ impl Webui {
                         "packaging": "standard",
                         "app": app,
                         "platform": platform,
-                        "projectDir": project.workspace.to_string_lossy(),
+                        "projectDir": project_dir.to_string_lossy(),
                     }))?;
                     let version = value
                         .get("version")
@@ -1824,7 +1846,10 @@ impl Webui {
                     let previous_release = workspace_publish::previous_release(&root, version)?
                         .and_then(|release| release.get("version").cloned())
                         .unwrap_or(Value::Null);
-                    let git_head = git_head(&root);
+                    let git_head = pending_source
+                        .as_ref()
+                        .map(|source| source.commit().to_string())
+                        .or_else(|| git_head(&root));
                     let released_at = workspace_publish::now_ms();
                     let metadata = json!({
                         "appId": value.get("appId"),
@@ -1859,6 +1884,11 @@ impl Webui {
                         object.insert("completedTickets".to_string(), completed_tickets);
                     }
                     return Ok(output);
+        }
+        if arguments.get("pending_id").and_then(Value::as_str).is_some() {
+            return Err(
+                "待发布记录所属的已登记复杂项目与 workspace 不匹配，不能按提交构建".to_string(),
+            );
         }
         let ws = workspace_publish::read_workspace(&root)?;
         let decision = workspace_publish::packaging_decision(&ws);

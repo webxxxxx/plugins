@@ -47,7 +47,7 @@ pub fn progress_get(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         "dev": has_artifact(&project, "dev"),
         "release": has_artifact(&project, "release"),
     });
-    let tickets = tracker::ticket_rows_from(&snapshot, &project);
+    let tickets = tracker::ticket_rows_all_efforts(&snapshot);
     let ticket_count = |status: &str| {
         tickets
             .iter()

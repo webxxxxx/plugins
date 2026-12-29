@@ -433,6 +433,7 @@ fn finish_ticket(
         Ok(None) => json!({ "pushed": false, "remote": Value::Null }),
         Err(error) => json!({ "pushed": false, "remote": Value::Null, "error": error }),
     };
+    drop(_guard);
     record["status"] = json!("completed");
     record["verification"] = Value::Object(verification.clone());
     record["completed_at_ms"] = json!(now_ms());
@@ -447,6 +448,16 @@ fn finish_ticket(
     agent::save_execution(paths, &execution_id, &record)?;
     workbench.notify_wake();
     let progress = super::progress::progress_get(workbench, &json!({ "project_id": project.id }))?;
+    if progress
+        .get("tickets")
+        .and_then(|tickets| tickets.get("all_done"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        if let Err(error) = super::release::ensure_pending_record(workbench, &project) {
+            log_warn!("票据完成后刷新待发布记录失败：{error}");
+        }
+    }
     Ok(json!({
         "project_id": project.id,
         "ticket": ticket_id,
@@ -1528,6 +1539,18 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
                     "rounds": max_rounds,
                     "last": last,
                 }));
+            }
+            if result
+                .as_ref()
+                .is_ok_and(|value| value.get("done").and_then(Value::as_bool) == Some(true))
+            {
+                if let Ok(project_record) = super::store::project(&wb.paths(), &project_for_task) {
+                    if let Err(error) =
+                        super::release::ensure_pending_record(&wb, &project_record)
+                    {
+                        log_warn!("开发完成后刷新待发布记录失败：{error}");
+                    }
+                }
             }
             if !run_for_task.is_empty() {
                 let payload = match &result {

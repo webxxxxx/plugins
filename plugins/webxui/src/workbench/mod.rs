@@ -36,8 +36,8 @@ pub use flows::{FlowHost, sync_directory_with_limit};
 pub use attachments::view_file as attachment_file;
 pub use release::{
     attach_completed_tickets, begin_pending_publish, fail_pending_publish,
-    finish_pending_publish, release_attachment_file, release_attachments,
-    project_for_publish_workspace, reveal_release_attachment,
+    finish_pending_publish, materialize_pending_source, release_attachment_file,
+    release_attachments, project_for_publish_workspace, reveal_release_attachment,
 };
 pub(crate) use tasks::task_to_json;
 pub use tasks::Workbench;

@@ -86,3 +86,9 @@
 ## 更新：开发完成前的自动 pending 门禁（ADR-0128）
 
 - 原实现只按 `最新已发布 gitHead..HEAD` 生成 pending，不判断阶段，导致原型和管理提交也显示为待发布；ADR-0128 增加 `gates.G3` 门禁（开发工件或全部实施票完成）后才创建/返回自动 pending，`publishing` 状态保留，手动发布入口不变。因此上面的“自动生成待发布”仅适用于开发完成后的项目。
+
+## 更新：待发布按记录的 commit 构建（ADR-0135）
+
+- ADR-0135 把“发布的是 pending 记录中的 commit”落到构建源码：待发布发布用 pending `headCommit` 的临时 detached git worktree 作为标准发布 `projectDir`，不再直接构建当前工作区；`gitHead/sourceRevision` 写该 commit。
+- 因为源码来自不可变 commit 快照，`begin_pending_publish` 不再拒绝 tracked 工作区未提交改动，但仍要求 `HEAD == pending.headCommit`；手动发布仍构建当前工作区。上面“tracked 工作区干净”的旧校验仅属于 ADR-0051 当时构建工作区的实现，已被本条取代。
+- 项目进度改为统计所有需求 effort 下的实施票；dev-run/最后一张票完成主动刷新 pending，`wb_releases_list`/`wb_release_prepare` 的 ensure 保留兜底。

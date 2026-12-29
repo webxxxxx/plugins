@@ -826,3 +826,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：新增 `prototypeReviewClosed(requirements, g2Confirmed)`；当 `gates.G2=true` 且没有需求处于 `prototype` 或 `g2` 时，原型页统一显示已确认、隐藏逐页提交/确认动作，meta 显示“G2 已通过”；开发阶段编辑/删除保持可用。后端源码 draft 语义不变。
 - 验证：见 ADR-0134 与票面。
 - 验证结果：前端 **44 passed**；全量 Rust **201 passed**；构建替换安装 WebXUI 0.3.211（PID 31948）。Edge/CDP 加载真实 `D:\test` 原型页，meta 显示“共 1 页 · 已确认 1 · G2 已通过”，徽标已确认，仅保留打开编辑器/编辑/删除按钮，无提交/确认按钮。
+
+## 96. 开发完成不生成待发布记录与按提交构建（ADR-0135）
+
+- 现象：7 张实施票全部 done，真实项目 `D:\test` 仍没有可用待发布记录；用户要求待发布只记录当前完成的 commit，发布时按它下载原码编译打包。
+- 根因一：`wb_progress_get` 只统计 `project.slug` effort 的票，多需求项目实际票在 `todo-req-0001`；因此 `tickets.total=0`、G3=false，`ensure_pending_record` 拒绝生成。`wb_tickets_list` 遍历所有 effort，显示 7 张 done，两处口径不一致。
+- 根因二：pending 仅由 `wb_releases_list`/`wb_release_prepare` 懒生成，开发完成没有主动刷新。
+- 根因三：待发布发布虽校验 HEAD/tracked 干净，却直接在当前工作区 `publish_app`；没有按 pending `headCommit` 检出源码，untracked/未提交文件可能进入构建。
+- 修复：进度统计所有 effort 下票据；最后一张票完成和 dev-run `done=true` 时主动 `ensure_pending_record`；工作台切到发布 tab 后台刷新；待发布发布用临时 `git worktree add --detach` 检出 `headCommit` 作为标准发布 `projectDir`，构建后清理；`gitHead/sourceRevision` 记录该 commit；去掉 pending 发布的 tracked 脏检查（HEAD 仍须匹配），手动发布仍构建当前工作区。
+- 验证：见 ADR-0135 与票面。
+- 验证结果：全量 Rust **204 passed**；前端 **45 passed**；构建替换安装 WebXUI 0.3.211（PID 29944）。真实 `D:\test` 进度显示 7/7 done、G3=true；点击发布 tab 显示 `95d9d4d · 60 个提交` 的待发布；真实待发布发布完成，生成已签名 `todo-0.1.0-x86_64-pc-windows-msvc.spk`（808448 字节），release `0.1.0` 的 `gitHead/sourceRevision/headCommit` 都是 `95d9d4d…`，构建期间临时 detached worktree 同 commit，完成后 pending 与临时目录清理。生成 pending 时触发的 #210 迁移提交同时带入了原先未提交的 spec 关闭状态。

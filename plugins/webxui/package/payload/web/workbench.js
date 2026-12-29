@@ -1836,6 +1836,11 @@ $("wb-project-tabs")?.addEventListener("click", (event) => {
   const button = event.target.closest("[data-wb-tab]");
   if (!button) return;
   setActiveTab(button.dataset.wbTab);
+  if (button.dataset.wbTab === "release" && state.selected) {
+    run(async () => {
+      await loadSelected();
+    }, { background: true });
+  }
 });
 $("wb-prototype-submit")?.addEventListener("click", () =>
   run(async () => {

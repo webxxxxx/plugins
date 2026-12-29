@@ -678,6 +678,17 @@ test("manual release passes project_id with the workspace", () => {
   );
 });
 
+test("switching to the release tab refreshes selected project data", () => {
+  const source = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    source,
+    /button\.dataset\.wbTab === "release" && state\.selected[\s\S]{0,180}await loadSelected\(\)/,
+  );
+});
+
 test("workbench-view imports every model helper it calls", () => {
   const source = fs.readFileSync(
     new URL("../package/payload/web/workbench-view.mjs", import.meta.url),

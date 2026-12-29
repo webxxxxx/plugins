@@ -223,14 +223,6 @@ fn git_commit_exists(root: &Path, commit: &str) -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-fn git_tracked_dirty(root: &Path) -> bool {
-    let Some(text) = git_output(root, &["status", "--porcelain", "--untracked-files=no"]) else {
-        return true;
-    };
-    text.lines()
-        .any(|line| !line.get(3..).unwrap_or("").trim().is_empty())
-}
-
 fn git_commits(root: &Path, base: Option<&str>, head: &str) -> Vec<Value> {
     let range = match base {
         Some(base) if base != head && git_commit_exists(root, base) => {
@@ -367,6 +359,116 @@ fn write_pending_record(project: &Project, record: &Value) -> Result<(), String>
     atomic_write(&pending_path(project), &bytes)
 }
 
+/// 按待发布记录的 commit 检出的临时工作区；析构时移除 worktree 并 prune。
+pub struct PendingSource {
+    project_root: PathBuf,
+    workspace: PathBuf,
+    commit: String,
+}
+
+impl PendingSource {
+    pub fn workspace(&self) -> &Path {
+        &self.workspace
+    }
+
+    pub fn commit(&self) -> &str {
+        &self.commit
+    }
+}
+
+impl Drop for PendingSource {
+    fn drop(&mut self) {
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&self.project_root)
+            .args(["worktree", "remove", "--force"])
+            .arg(&self.workspace)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if self.workspace.exists() {
+            let _ = fs::remove_dir_all(&self.workspace);
+        }
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&self.project_root)
+            .args(["worktree", "prune"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+/// 把待发布记录 `headCommit` 的 tracked 源码检出到临时目录。
+///
+/// 构建只读取该快照，不读取当前工作区的未提交/untracked 文件；调用方负责在
+/// 发布结束后让返回值析构清理。
+pub fn materialize_pending_source(
+    project: &Project,
+    pending_id: &str,
+    target: &Path,
+) -> Result<PendingSource, String> {
+    let record = read_pending_record(project)?
+        .ok_or_else(|| "没有待发布记录，无法按提交构建".to_string())?;
+    if record.get("id").and_then(Value::as_str) != Some(pending_id) {
+        return Err("待发布记录已更新，请刷新发布列表后再发布".to_string());
+    }
+    let commit = record
+        .get("headCommit")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "待发布记录缺少 headCommit，无法按提交构建".to_string())?
+        .to_string();
+    if !git_commit_exists(&project.workspace, &commit) {
+        return Err(format!(
+            "待发布记录的提交 {commit} 不在工作区 git 历史中"
+        ));
+    }
+    if target.exists() {
+        return Err(format!(
+            "待发布源码临时目录已存在：{}",
+            target.display()
+        ));
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
+    }
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(&project.workspace)
+        .args(["worktree", "add", "--detach", "--quiet"])
+        .arg(target)
+        .arg(&commit)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| format!("检出待发布提交 {commit} 失败：{error}"))?;
+    if !output.status.success() {
+        let _ = fs::remove_dir_all(target);
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&project.workspace)
+            .args(["worktree", "prune"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        return Err(format!(
+            "检出待发布提交 {commit} 失败：{}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(PendingSource {
+        project_root: project.workspace.clone(),
+        workspace: target.to_path_buf(),
+        commit,
+    })
+}
+
 fn preview_platform(project: &Project) -> String {
     host_platform()
         .map(str::to_string)
@@ -475,7 +577,8 @@ fn pending_for_args(workbench: &Workbench, arguments: &Value) -> Result<(Project
     Ok((project, record))
 }
 
-/// 发布任务启动前：校验 HEAD 与记录的提交一致、tracked 工作区干净，标记 publishing。
+/// 发布任务启动前：校验 HEAD 与记录的提交一致，标记 publishing。
+/// 源码由 `materialize_pending_source` 从该 commit 检出，不看工作区脏文件。
 pub fn begin_pending_publish(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let (project, mut record) = pending_for_args(workbench, arguments)?;
     if record.get("status").and_then(Value::as_str) == Some("publishing") {
@@ -484,9 +587,6 @@ pub fn begin_pending_publish(workbench: &Workbench, arguments: &Value) -> Result
     let head = git_head(&project.workspace).ok_or_else(|| "工作区不是 git 仓库或没有提交".to_string())?;
     if record.get("headCommit").and_then(Value::as_str) != Some(head.as_str()) {
         return Err("工作区 HEAD 已变化，请刷新发布列表后再发布".to_string());
-    }
-    if git_tracked_dirty(&project.workspace) {
-        return Err("工作区有未提交改动；请先提交或清理 tracked 文件后再发布这些提交".to_string());
     }
     record["status"] = json!("publishing");
     record["publishingStartedAtMs"] = json!(now_ms());
