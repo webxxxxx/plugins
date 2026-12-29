@@ -50,6 +50,9 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
         fs::read_to_string(dir.join("dev-ticket.md")).expect("dev-ticket prompt");
     assert!(dev_ticket.contains("直接输出 `question` 围栏并结束本回合，不要先调用"));
     assert!(dev_ticket.contains("调用 `wb_dev_ticket_fail` 后不要在同一回复再输出 `question` 围栏"));
+    assert!(dev_ticket.contains("svelte_build({ project_id, workspace })"));
+    assert!(dev_ticket.contains("核对返回的 workspace/scope 是当前 worktree"));
+    assert!(dev_ticket.contains("不要用主工作区构建结果或临时 junction 替代"));
 
     let skill_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")

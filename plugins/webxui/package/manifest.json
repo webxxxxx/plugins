@@ -167,12 +167,16 @@
     {
       "name": "svelte_build",
       "effect": "write",
-      "desc": "为已登记项目构建 Svelte 前端：先校验 webxui/components 的 component.json（缺失/非法返回 stage=validate），再 pnpm install（缺少 node_modules 时）+ pnpm run build，生成 webxui/dist；返回 ok/stage/stdout/stderr/preview_path",
+      "desc": "为已登记项目构建 Svelte 前端；可选 workspace 指定项目根内的工作区/worktree（默认主工作区）。先校验 webxui/components 的 component.json（缺失/非法返回 stage=validate），再 pnpm install（缺少 node_modules 时）+ pnpm run build，生成 webxui/dist；返回 ok/stage/workspace/scope/stdout/stderr，主工作区带 preview_path，worktree 构建 preview_path=null",
       "inputSchema": {
         "type": "object",
         "properties": {
           "project_id": {
             "type": "string"
+          },
+          "workspace": {
+            "type": "string",
+            "description": "可选：项目主工作区或项目根内的 git worktree 绝对路径；默认项目主工作区"
           }
         },
         "required": [

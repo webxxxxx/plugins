@@ -1716,6 +1716,43 @@ fn prototype_pages_list_uses_svelte_sources_and_source_baseline() {
 }
 
 #[test]
+fn svelte_build_uses_selected_worktree_workspace() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let worktree = workspace.join(".worktrees").join("todo-req-0001-test");
+    fs::create_dir_all(&worktree).unwrap();
+    let missing = crate::svelte_pages::build(
+        &json!({
+            "project_id": "p1",
+            "workspace": worktree.to_string_lossy(),
+        }),
+        &paths,
+    )
+    .expect_err("empty worktree must not fall back to the scaffolded main workspace");
+    assert!(missing.contains("不是标准 Vite 工程"), "{missing}");
+    assert!(
+        missing.contains(&worktree.join("webxui").join("package.json").to_string_lossy().to_string()),
+        "{missing}"
+    );
+
+    let outside = temp_dir("svelte-build-outside");
+    let rejected = crate::svelte_pages::build(
+        &json!({
+            "project_id": "p1",
+            "workspace": outside.to_string_lossy(),
+        }),
+        &paths,
+    )
+    .expect_err("workspace outside the project must be rejected");
+    assert!(rejected.contains("项目工作区内"), "{rejected}");
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&outside);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
 fn work_items_create_aggregate_and_manual_implement() {
     let paths = paths();
     let tracker = Arc::new(FakeTracker::default());

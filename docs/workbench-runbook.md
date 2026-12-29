@@ -801,3 +801,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：`releases/pending.json` 加入新项目 `.gitignore`，旧项目首次 ensure 时补忽略、`git rm --cached`（保留文件）并提交取消跟踪；失败恢复 requeue 后立即提交票据状态；撤销失败 Decision 标题/选项混合，恢复为短标题和 retry/ai/back/cancel，Agent 提问在 execution 恢复 running 后使用自己的 title/options 独立进入待办；开发提示词要求需要用户选择时先提问，不要先 fail 再提问，fail 后不再输出 question。
 - 验证：见 ADR-0131 与票面 #210。
 - 验证结果：Rust 全量 **198 passed**（新增旧 pending 迁移、失败标题不借用、requeue 提交、prompt 分流断言）；前端 **41 passed**；Edge/CDP 实页冒烟 0 failures；构建替换安装 WebXUI 0.3.211（PID 30264）。真实项目 `dec-cd325da808b5` 已回答 `discard-main` 后 Agent 继续，票据 1–6 完成、票据 7 启动；旧项目 pending 忽略迁移在下次工作台加载调用 `wb_releases_list` 时执行，已由临时仓库测试覆盖。
+
+## 93. `svelte_build` 构建票据 worktree（ADR-0132）
+
+- 现象：开发 Agent 在 `D:\test\.worktrees\todo-req-0001-7` 改代码，调用 `webxui.svelte_build({project_id})` 返回 `ok`，但该能力实际构建主工作区 `D:\test\webxui`，不含 worktree 改动；Agent 只能额外在 worktree 里跑 vite build，并通过临时 junction 复用主区 `node_modules`。
+- 根因：`svelte_build` schema 只有 `project_id`，实现固定用项目主 workspace；而开发提示词要求 worktree 内工作却又用主区 `svelte_build` 验证。
+- 修复：`svelte_build` 增加可选 `workspace`（必须是已登记项目根内绝对路径，含 `.worktrees`）；组件校验、builtin 安装、pnpm install/build、dist 校验全部用该 workspace，返回 `workspace/scope`；worktree 构建 `preview_path=null` 并注明预览只服务主区。开发提示词改为传 worktree 的 `workspace` 并核对返回。
+- 验证：见 ADR-0132 与票面。
+- 验证结果：WebXUI 全量 **200 passed**；前端 **41 passed**；新增 workspace 选择/拒绝、空 worktree 不回退集成测试和 prompt 断言通过；构建替换安装 WebXUI 0.3.211（PID 15936），安装 binary 与构建产物一致。未在已安装宿主上重新调用真实票据 worktree 完整 pnpm/Vite 构建。

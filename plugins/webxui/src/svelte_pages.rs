@@ -422,6 +422,65 @@ fn command_result(stage: &str, output: &Output) -> Value {
     })
 }
 
+#[derive(Debug)]
+struct BuildTarget {
+    workspace: PathBuf,
+    main: bool,
+}
+
+fn resolve_build_target(base: &Path, requested: Option<&str>) -> Result<BuildTarget, String> {
+    let Some(raw) = requested.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(BuildTarget {
+            workspace: base.to_path_buf(),
+            main: true,
+        });
+    };
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        return Err("svelte_build 的 workspace 必须是绝对路径".to_string());
+    }
+    if path.parent().is_none() || path.file_name().is_none() {
+        return Err("svelte_build 的 workspace 不能是磁盘或文件系统根目录".to_string());
+    }
+    let base_canonical = fs::canonicalize(base)
+        .map_err(|error| format!("项目工作区不可读：{}：{error}", base.display()))?;
+    let requested_canonical = fs::canonicalize(&path)
+        .map_err(|error| format!("svelte_build 的 workspace 不存在或不可读：{}：{error}", path.display()))?;
+    if !requested_canonical.starts_with(&base_canonical) {
+        return Err(format!(
+            "svelte_build 的 workspace 必须在已登记项目工作区内：{}",
+            base_canonical.display()
+        ));
+    }
+    if !requested_canonical.is_dir() {
+        return Err(format!("svelte_build 的 workspace 必须是目录：{}", path.display()));
+    }
+    let main = requested_canonical == base_canonical;
+    Ok(BuildTarget {
+        workspace: if main { base.to_path_buf() } else { path },
+        main,
+    })
+}
+
+fn decorate_build_result(
+    mut value: Value,
+    project_id: &str,
+    target: &BuildTarget,
+) -> Value {
+    value["project_id"] = json!(project_id);
+    value["workspace"] = json!(target.workspace.to_string_lossy());
+    value["scope"] = json!(if target.main { "main" } else { "worktree" });
+    if target.main {
+        value["preview_path"] = json!(format!("/svelte/{project_id}/"));
+    } else {
+        value["preview_path"] = Value::Null;
+        value["preview_note"] = json!(
+            "worktree 构建仅用于验证；预览路由 /svelte/<project_id>/ 只服务项目主工作区"
+        );
+    }
+    value
+}
+
 /// 构建已登记项目的 Svelte 前端（pnpm install + pnpm run build），产出
 /// `<workspace>/webxui/dist`；返回可读 stdout/stderr 供编辑器展示构建错误。
 pub fn build(arguments: &Value, paths: &Paths) -> Result<Value, String> {
@@ -432,7 +491,12 @@ pub fn build(arguments: &Value, paths: &Paths) -> Result<Value, String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "需要 project_id".to_string())?;
-    let workspace = crate::workbench::project_workspace(paths, project_id)?;
+    let base_workspace = crate::workbench::project_workspace(paths, project_id)?;
+    let target = resolve_build_target(
+        &base_workspace,
+        object.get("workspace").and_then(Value::as_str),
+    )?;
+    let workspace = target.workspace.clone();
     crate::standard_project::install_builtin_components(&workspace, paths)?;
     let root = workspace.join("webxui");
     if !root.join("package.json").is_file() {
@@ -449,42 +513,37 @@ pub fn build(arguments: &Value, paths: &Paths) -> Result<Value, String> {
             .filter_map(|row| row.get("name").and_then(Value::as_str))
             .collect::<Vec<_>>()
             .join(", ");
-        return Ok(json!({
+        return Ok(decorate_build_result(json!({
             "ok": false,
             "stage": "validate",
-            "project_id": project_id,
             "error": format!("组件清单校验失败：{names}；补齐或修正 webxui/components 下的 component.json 后再构建"),
             "issues": invalid,
-        }));
+        }), project_id, &target));
     }
     if !root.join("node_modules").is_dir() {
         let install = run_pnpm(&root, &["install"])?;
-        let mut result = command_result("install", &install);
+        let result = command_result("install", &install);
         if !install.status.success() {
-            result["project_id"] = json!(project_id);
-            return Ok(result);
+            return Ok(decorate_build_result(result, project_id, &target));
         }
     }
     let built = run_pnpm(&root, &["run", "build"])?;
     let mut result = command_result("build", &built);
-    result["project_id"] = json!(project_id);
     if !built.status.success() {
-        return Ok(result);
+        return Ok(decorate_build_result(result, project_id, &target));
     }
     let dist = root.join("dist");
     if !dist.join("index.html").is_file() {
-        return Ok(json!({
+        return Ok(decorate_build_result(json!({
             "ok": false,
             "stage": "verify",
-            "project_id": project_id,
             "error": format!("Vite 构建完成但没有产出 {}", dist.join("index.html").display()),
             "stdout": result.get("stdout").cloned().unwrap_or(Value::Null),
             "stderr": result.get("stderr").cloned().unwrap_or(Value::Null),
-        }));
+        }), project_id, &target));
     }
     result["dist"] = json!(dist.to_string_lossy());
-    result["preview_path"] = json!(format!("/svelte/{project_id}/"));
-    Ok(result)
+    Ok(decorate_build_result(result, project_id, &target))
 }
 
 #[cfg(test)]
@@ -583,6 +642,47 @@ mod tests {
         let missing = build(&json!({ "project_id": "missing" }), &paths).unwrap_err();
         assert!(missing.contains("项目不存在"));
         let _ = fs::remove_dir_all(&paths.data);
+    }
+
+    #[test]
+    fn build_workspace_selection_accepts_project_worktree() {
+        let base = temp_workspace("build-base");
+        let worktree = base.join(".worktrees").join("todo-req-0001-7");
+        fs::create_dir_all(worktree.join("webxui")).unwrap();
+        let main = resolve_build_target(&base, None).unwrap();
+        assert!(main.main);
+        assert_eq!(main.workspace, base);
+        let tree = resolve_build_target(&base, Some(worktree.to_string_lossy().as_ref())).unwrap();
+        assert!(!tree.main);
+        assert_eq!(tree.workspace, worktree);
+
+        let outside = temp_workspace("build-outside");
+        let error =
+            resolve_build_target(&base, Some(outside.to_string_lossy().as_ref())).unwrap_err();
+        assert!(error.contains("项目工作区内"), "{error}");
+        let error = resolve_build_target(&base, Some("relative/path")).unwrap_err();
+        assert!(error.contains("绝对路径"), "{error}");
+        let missing = worktree.join("missing");
+        let error =
+            resolve_build_target(&base, Some(missing.to_string_lossy().as_ref())).unwrap_err();
+        assert!(error.contains("不存在") || error.contains("不可读"), "{error}");
+
+        let main_result = decorate_build_result(json!({"ok": true}), "p1", &main);
+        assert_eq!(main_result["scope"], json!("main"));
+        assert_eq!(main_result["preview_path"], json!("/svelte/p1/"));
+        let tree_result = decorate_build_result(json!({"ok": true}), "p1", &tree);
+        assert_eq!(tree_result["scope"], json!("worktree"));
+        assert_eq!(tree_result["preview_path"], Value::Null);
+        assert!(tree_result["preview_note"]
+            .as_str()
+            .unwrap()
+            .contains("只服务项目主工作区"));
+        assert_eq!(
+            tree_result["workspace"],
+            json!(worktree.to_string_lossy())
+        );
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&outside);
     }
 
     #[test]
