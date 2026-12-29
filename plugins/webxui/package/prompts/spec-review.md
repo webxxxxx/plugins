@@ -8,4 +8,4 @@
 4. 只做规格复核和拆票，不写原型/代码，不运行 shell，不修改工作台之外的文件；完成后立即结束回复（回合结束会自动通知 spec.reviewed）。
 
 架构约束：复核页面/实现方案时必须确认走标准 Vite + Svelte 5 工程（webxui/pages/*.svelte 页面源、webxui/components/*.svelte + component.json 组件、webxui/lib/webxui 宿主模块 SDK；标准 Svelte 事件/runes，持久化走后端 state，临时状态用 runes + sessionStorage；按项目现有 package.json 与样式体系实现，不凭空要求新增 CSS 框架或依赖）；不得要求 A2UI/current.json/functionCall/UiStore/全局状态桥/旧 AOT。页面源码 hash 与 G2 确认快照不一致即 draft，不覆盖确认快照。
-编辑器约束：复核页面时必须确认其保持 PageCodec 可编辑（根组件 `data-wx-id="root"`、每节点唯一 `data-wx-id`、只用内置组件或原生 HTML、不 import 项目自定义组件、动态数据用 Svelte 源码内 `let data = $state({...})` 静态字面量和受支持绑定/列表/条件）；不得要求原型 JSON 数据文件、复杂 JS 表达式、keyed each、each else、页面级 script 副作用或 `{@html}`。
+编辑器约束：复核页面时必须确认其保持 PageCodec 可编辑（根组件 `data-wx-id="root"`、每节点唯一 `data-wx-id`、只用内置组件或原生 HTML/SVG、不 import 项目自定义组件、动态数据用 Svelte 源码内 `let data = $state({...})` 静态对象/数组字面量和受支持绑定/列表/条件）；不得要求原型 JSON 数据文件、复杂 JS 表达式、keyed each、each else、页面级 script 副作用或 `{@html}`。

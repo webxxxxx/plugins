@@ -903,3 +903,42 @@
             panic!("workspace_write session should reject workspace-outside files");
         };
     }
+
+    #[test]
+    fn file_exists_checks_presence_without_reading_and_keeps_workspace_guard() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let workspace = temp.path().join("workspace").join("default");
+        std::fs::write(workspace.join("present.txt"), "present").expect("present file");
+        std::fs::write(
+            temp.path().join("workspace").join("outside.txt"),
+            "secret",
+        )
+        .expect("outside file");
+        let present = call_json(
+            &mut plugin,
+            "file_exists",
+            &json!({"session_id": state["session_id"], "path": "present.txt"}),
+        );
+        assert_eq!(present["exists"], json!(true));
+        assert_eq!(present["kind"], json!("file"));
+        assert_eq!(present["size"], json!(7));
+        let missing = call_json(
+            &mut plugin,
+            "file_exists",
+            &json!({"session_id": state["session_id"], "path": "missing.txt"}),
+        );
+        assert_eq!(missing["exists"], json!(false));
+        let ToolOutcome::Error(_) = plugin.call(
+            "file_exists",
+            &json!({"session_id": state["session_id"], "path": "../outside.txt"}),
+        ) else {
+            panic!("file_exists must keep the workspace guard");
+        };
+    }

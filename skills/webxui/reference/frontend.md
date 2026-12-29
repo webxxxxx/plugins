@@ -13,7 +13,7 @@
 
 ## 页面与组件
 
-- 页面用标准 Svelte 5 并保持 PageCodec 可编辑：runes（`$state/$derived/$props`）、标准事件（`onclick`/`oninput`/`onsubmit`…）、项目现有 CSS/class；根组件 `data-wx-id="root"`、每节点唯一 `data-wx-id`，只用内置组件或原生 HTML，不 import 项目自定义组件；动态数据写 `let data = $state({...})` 静态字面量，绑定/列表/条件只用 PageCodec 支持形式（`bind:<prop>={data.xxx}`、`{#each data.rows as item, index}` 单组件模板、单分支 `{#if data.flag}`），不写复杂表达式/keyed each/each else/页面级 script 副作用/`{@html}`。先读项目 `package.json`/app.css/现有组件，不凭空引入新的 CSS 框架；不用 `writable` store、`functionCall`、A2UI snapshot、页面 JSON 或单独的原型数据 JSON。
+- 页面用标准 Svelte 5 并保持 PageCodec 可编辑：runes（`$state/$derived/$props`）、标准事件（`onclick`/`oninput`/`onsubmit`…）、项目现有 CSS/class；根组件 `data-wx-id="root"`、每节点唯一 `data-wx-id`，只用内置组件或原生 HTML/SVG，不 import 项目自定义组件；动态数据写 `let data = $state({...})` 静态对象/数组字面量，绑定/列表/条件只用 PageCodec 支持形式（`bind:<prop>={data.xxx}`、`{#each data.rows as item, index}` 单组件模板、单分支 `{#if data.flag}`），不写复杂表达式/keyed each/each else/页面级 script 副作用/`{@html}`。先读项目 `package.json`/app.css/现有组件，不凭空引入新的 CSS 框架；不用 `writable` store、`functionCall`、A2UI snapshot、页面 JSON 或单独的原型数据 JSON。
 - 组件通过 `component.json` 声明 props/slots/events；编辑器属性面板/AI 指南读取它，运行时不依赖它。缺失/非法清单阻塞构建。
 - 内置组件：`../components/Button.svelte`、`../components/Card.svelte` 等（60 个通用 UI）；会话/平台集成类组件不在内置目录。
 - UI Pack 组件安装后位于 `../components/<Name>/<entry>.svelte`（目录含 `component.json` 与可选 assets）。

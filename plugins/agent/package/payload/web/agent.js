@@ -2,7 +2,7 @@ import { pluginUI } from './plugin-ui.mjs';
 import { renderMarkdown } from './agent-markdown.js';
 import { enhanceContent, enhanceTurn } from './agent-content.js';
 import { createExtensionClient } from './agent-extensions-client.js';
-import { createExtensionHostContext } from './agent-extensions-context.js';
+import { createExtensionHostContext, createTurnFileActions } from './agent-extensions-context.js';
 import { createExtensionModuleRuntime } from './agent-extension-runtime.js';
 import { createInteractionSystem } from './agent-interactions.js';
 import { createPanelHost } from './agent-panel-host.js';
@@ -4772,10 +4772,7 @@ function enhanceTurnFiles(container, toolCalls, turn, signal = null, turnComplet
       revealSupported: view.revealSupported,
       renderIcon: (name, size = 14) =>
         iconSvg(ICON_PATHS[name] ? name : 'layers', size),
-      actions: {
-        openFile: (filePath) => openFilePath(filePath),
-        revealFile: (filePath) => revealFilePath(filePath),
-      },
+      actions: createTurnFileActions(ui, extensionHost, openFilePath, revealFilePath),
     });
   })();
 }

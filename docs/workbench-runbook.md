@@ -761,3 +761,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 现状：Agent question 卡片与 WebXUI 待办逐题卡片只提供选项；交互协议/Decision 解析都要求至少选择一个选项，用户不能只写自己的想法。
 - 修复：交互响应新增可选 `freeText`（最多 4000 字符，可与选项并存）；Agent question 每张卡片增加可选输入框并支持只填写文字提交/草稿持久化/摘要回显；WebXUI 每张题目卡片增加输入框，答案在 `answers[]` 保留 `free_text`，单选约束保留，`wb_agent_apply_decision` 与 transcript 同步都传递 `freeText`，历史记录显示已填文字。旧仅选项数据保持兼容。
 - 验证：Agent 全量 212 passed；WebXUI 串行全量 194 passed；`workbench-ui-test.mjs` 33 passed；新增 `interaction-store.test.mjs` 通过；Agent `ui-dom.test.mjs` 仍受本机 Edge `--dump-dom` 空 DOM 限制，但已用安装后的资产做 Edge CDP 真实 DOM 冒烟（Agent 只填文字可发送/回显，WebXUI 两题只填文字进度 2/2 并提交 `freeText`）；`size-lint` 仍只有既有 5 条，`git diff --check` 通过；已部署 Agent 0.41.153、WebXUI 0.3.211，安装二进制 SHA-256 与构建产物一致。详见 ADR-0126 与 #205。
+
+## 88. 原型参考图直达 Agent 与改动文件卡片修正（ADR-0127）
+
+- 现象：原型页 `home.svelte` 已通过 `svelte_file_write` 写入并构建成功，但 Agent“改动文件 12 个”卡片只列已删除的 `imgprobe*.ps1`，用户以为没有 HTML；同时原型会话没有收到需求参考图，模型用 PowerShell/System.Drawing 写 PS1 探针逐像素测量。
+- 根因：原型 flow 的 `proto_chat` 没有 attachments（需求 chat 有）；Agent 工具目录没有 `read_image`；produced-files 只扫描顶层 `write_file/edit_file`，不会展开 `tools_call`/`batch` 宿主调用，也不判断文件是否仍存在。
+- 修复：流水线增加 `proto_attachments`（`wb_requirement_mode`）并把 attachments 传给 `proto_chat`；原型 prompt 明确不要写 PS1 像素探针，参考图随消息提供直接查看；produced-files 展开宿主调用、识别 WebXUI `svelte_file_write` 映射页面/组件路径；新增只读 `file_exists` 过滤已删除文件。同步更新 `skills/webxui` 源与宿主副本。
+- 验证：见 ADR-0127 与票面 #206；真实生成页由 WebXUI 仓 ADR-0017/0018 一并修复编辑器可解析问题。
+- 验证结果：Agent **213 passed**；WebXUI 插件 **194 passed**；Agent 新增 `produced-files.test.mjs` 通过；WebXUI 源码 **1418 passed**、typecheck 与 `build:editor` 通过；真实 `home.svelte` 在 PageCodec 中解析 34 个组件、往返一致并可通过 Svelte 编译；`size-lint` 无新增违规；已安装 Agent 0.41.153 / WebXUI 0.3.211 并同步宿主技能。完整 `D:\test\webxui\pages\home.svelte` 原本因 PageCodec 语言子集与生成写法不一致无法打开，现已按编辑器新链路验证可解析。

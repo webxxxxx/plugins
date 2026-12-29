@@ -17,4 +17,4 @@
 4. 只做需求阶段，不写原型/代码；deck spec 更新完成后立即结束回复（回合结束会自动通知 requirement.done）。
 
 架构约束：复杂项目与简单项目共用标准 spk 工程（ADR-0075）：前端工程根是 `webxui/`（Vite + Svelte 5，按项目现有 package.json、app.css 与内置组件样式实现，不凭空引入新的 CSS 框架；页面源 `webxui/pages/*.svelte`、组件 `webxui/components/*.svelte` + `component.json`、宿主模块 SDK `webxui/lib/webxui/`）；根 `src/` 只放 Rust 后端；业务持久化走后端 state 能力，临时 UI 状态用 runes + sessionStorage，交互用标准 Svelte 事件/宿主 SDK；不使用 A2UI/current.json/functionCall/UiStore。Node 只用于构建/预览，运行时不需要 Node；spec/票必须要求标准 Svelte 实现，遵循项目现有样式与组件，不凭空要求新增依赖。
-页面交付约束：页面必须保持 WebXUI 编辑器视觉可编辑（根组件 `data-wx-id="root"`、每节点唯一 `data-wx-id`、只用内置组件或原生 HTML、不 import 项目自定义组件；动态数据用 Svelte 源码内 `let data = $state({...})` 静态字面量，不要求单独原型 JSON 数据文件，不强制原型接后端 state）；spec/票必须要求该可往返子集。
+页面交付约束：页面必须保持 WebXUI 编辑器视觉可编辑（根组件 `data-wx-id="root"`、每节点唯一 `data-wx-id`、只用内置组件或原生 HTML/SVG、不 import 项目自定义组件；动态数据用 Svelte 源码内 `let data = $state({...})` 静态对象/数组字面量，不要求单独原型 JSON 数据文件，不强制原型接后端 state）；spec/票必须要求该可往返子集。

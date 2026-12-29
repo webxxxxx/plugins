@@ -44,6 +44,8 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     assert!(prototype.contains("不要 import 项目自定义组件"));
     assert!(prototype.contains("不要生成单独 JSON 数据文件"));
     assert!(!prototype.contains("新增节点可省略"));
+    assert!(!prototype.contains("read_image"));
+    assert!(prototype.contains("不要用 PowerShell/Python/System.Drawing"));
 
     let skill_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -59,6 +61,10 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
         assert!(
             text.contains("data-wx-id"),
             "{relative} 缺少编辑器 data-wx-id 约束"
+        );
+        assert!(
+            text.contains("原生 HTML/SVG"),
+            "{relative} 缺少原生 HTML/SVG 支持范围"
         );
     }
 }

@@ -342,6 +342,22 @@
         }
       },
       {
+        "id": "proto_attachments",
+        "kind": "task",
+        "uses": "webxui.wb_requirement_mode@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          }
+        }
+      },
+      {
         "id": "proto_prompt",
         "kind": "task",
         "uses": "webxui.wb_prompt_render@0",
@@ -379,6 +395,9 @@
           },
           "prompt": {
             "$from": "/nodes/proto_prompt/out/prompt"
+          },
+          "attachments": {
+            "$from": "/nodes/proto_attachments/out/attachments"
           }
         }
       },
@@ -984,6 +1003,10 @@
       },
       {
         "from": "proto_open",
+        "to": "proto_attachments"
+      },
+      {
+        "from": "proto_attachments",
         "to": "proto_prompt"
       },
       {

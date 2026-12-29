@@ -73,6 +73,7 @@ impl Plugin for AgentPlugin {
             "background_tasks" => self.background_tasks(arguments),
             "background_tasks_clear" => self.background_tasks_clear(arguments),
             "file_preview" => self.file_preview(arguments),
+            "file_exists" => self.file_exists(arguments),
             "file_download" => self.file_download(arguments),
             "reveal_path" => self.reveal_path(arguments),
             "list_directories" => list_directories_json(arguments),

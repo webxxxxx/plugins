@@ -810,6 +810,34 @@
       "effect": "write"
     },
     {
+      "name": "file_exists",
+      "desc": "轻量检查项目工作区内的文件是否存在；不读取内容，沿用 file_preview 的工作区/附件围栏",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "可选：面板关联的 tracker 工作区绝对路径"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
       "name": "file_download",
       "desc": "读取项目工作区内的文件并返回 base64 供下载；≤20MB",
       "inputSchema": {

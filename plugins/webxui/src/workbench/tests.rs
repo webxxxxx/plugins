@@ -4466,6 +4466,23 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
             "{id} passes requirement attachments"
         );
     }
+    let proto_chat = nodes
+        .iter()
+        .find(|node| node["id"] == json!("proto_chat"))
+        .expect("proto_chat node");
+    assert_eq!(
+        proto_chat["in"]["attachments"]["$from"],
+        json!("/nodes/proto_attachments/out/attachments"),
+        "proto_chat passes requirement attachments"
+    );
+    let proto_attachments = nodes
+        .iter()
+        .find(|node| node["id"] == json!("proto_attachments"))
+        .expect("proto_attachments node");
+    assert_eq!(
+        proto_attachments["uses"],
+        json!("webxui.wb_requirement_mode@0")
+    );
     let signals: Vec<String> = nodes
         .iter()
         .filter(|node| node["kind"] == json!("wait"))
@@ -4490,6 +4507,8 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     assert!(edges.iter().any(|edge| edge["from"] == json!("req_open") && edge["to"] == json!("req_prompt_init") && edge.get("when").is_some()));
     assert!(edges.iter().any(|edge| edge["from"] == json!("req_open") && edge["to"] == json!("req_prompt_add") && edge.get("when").is_some()));
     assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("proto_open") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("proto_open") && edge["to"] == json!("proto_attachments")));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("proto_attachments") && edge["to"] == json!("proto_prompt")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("gate1") && edge["to"] == json!("requirement_route") && edge.get("when").is_some()));
     assert!(edges.iter().any(|edge| edge["from"] == json!("requirement_route") && edge["to"] == json!("proto_open") && edge.get("when").is_some()));
     assert!(edges.iter().any(|edge| edge["from"] == json!("requirement_route") && edge["to"] == json!("spec_open") && edge.get("when").is_some()));

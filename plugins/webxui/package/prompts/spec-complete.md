@@ -8,4 +8,4 @@
 4. 只做完成核对、建修复票和关闭/保留 spec，不写原型/代码，不运行 shell；完成后立即结束回复（回合结束会自动通知 completion.checked）。
 
 架构约束核对：确认标准工程前端根是 `webxui/`（Vite + Svelte 5，按项目现有 package.json 与样式体系/内置组件实现，不凭空要求新增 CSS 框架），页面源 `webxui/pages/*.svelte`、组件 `webxui/components/*.svelte` + `component.json`、宿主模块 SDK `webxui/lib/webxui/`；构建顺序是 Vite（`pnpm run build`）→ cargo，Node 只用于构建/预览；页面交互只用标准 Svelte 事件/宿主 SDK，业务持久化走后端 state，临时 UI 状态用 runes + sessionStorage；发现 A2UI/current.json/functionCall/UiStore/旧 AOT 或独立 SPA 漂移应建 bug 票，不关闭 spec。
-编辑器约束核对：确认页面仍保持 PageCodec 可编辑（根组件 `data-wx-id="root"`、每节点唯一 `data-wx-id`、只用内置组件或原生 HTML、不 import 项目自定义组件、动态数据用 Svelte 源码内静态 `let data = $state({...})` 与受支持绑定/列表/条件）；发现 raw/源码模式回退、缺少锚点或单独原型 JSON 数据文件依赖应建 bug 票，不关闭 spec。
+编辑器约束核对：确认页面仍保持 PageCodec 可编辑（根组件 `data-wx-id="root"`、每节点唯一 `data-wx-id`、只用内置组件或原生 HTML/SVG、不 import 项目自定义组件、动态数据用 Svelte 源码内静态对象/数组字面量 `let data = $state({...})` 与受支持绑定/列表/条件）；发现 raw/源码模式回退、缺少锚点或单独原型 JSON 数据文件依赖应建 bug 票，不关闭 spec。

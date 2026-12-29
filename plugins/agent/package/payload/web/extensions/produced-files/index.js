@@ -15,20 +15,77 @@ function parseToolArguments(call) {
   }
 }
 
+function normalizeToolName(value) {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
 function filePathFromCall(call) {
-  if (call?.name !== 'write_file' && call?.name !== 'edit_file') return '';
+  const name = normalizeToolName(call?.name);
   const args = parseToolArguments(call);
-  return typeof args?.path === 'string' ? args.path.trim() : '';
+  if (name === 'write_file' || name === 'edit_file') {
+    return typeof args?.path === 'string' ? args.path.trim() : '';
+  }
+  if (name === 'svelte_file_write' || name.endsWith('_svelte_file_write')) {
+    const workspace =
+      typeof args?.workspace === 'string'
+        ? args.workspace.trim().replace(/\\/g, '/').replace(/\/+$/, '')
+        : '';
+    const pageName = typeof args?.name === 'string' ? args.name.trim() : '';
+    const dir = args?.kind === 'component' ? 'components' : args?.kind === 'page' ? 'pages' : '';
+    if (workspace && pageName && dir) {
+      return `${workspace}/webxui/${dir}/${pageName}.svelte`;
+    }
+  }
+  return '';
+}
+
+function unwrapToolCalls(toolCalls, depth = 0) {
+  if (!Array.isArray(toolCalls) || depth > 4) return [];
+  const calls = [];
+  for (const call of toolCalls) {
+    const name = normalizeToolName(call?.name);
+    const args = parseToolArguments(call);
+    if (name === 'tools_call' && typeof args?.name === 'string') {
+      calls.push(...unwrapToolCalls([{ name: args.name, arguments: args.arguments }], depth + 1));
+      continue;
+    }
+    if (name === 'batch' && Array.isArray(args?.calls)) {
+      calls.push(...unwrapToolCalls(args.calls, depth + 1));
+      continue;
+    }
+    calls.push(call);
+  }
+  return calls;
 }
 
 /** 按工具入参顺序提取本轮改过或新增的文件（去重）。 */
 export function turnFilesFromCalls(toolCalls) {
   const paths = [];
-  for (const call of Array.isArray(toolCalls) ? toolCalls : []) {
+  for (const call of unwrapToolCalls(toolCalls)) {
     const filePath = filePathFromCall(call);
     if (filePath && !paths.includes(filePath)) paths.push(filePath);
   }
   return paths;
+}
+
+/** 过滤回合内已删除的临时文件；没有检查能力或检查异常时保守保留。 */
+export async function existingTurnFiles(paths, fileExists) {
+  if (typeof fileExists !== 'function' || paths.length === 0) return paths;
+  const checks = await Promise.all(
+    paths.map(async (filePath) => {
+      try {
+        const result = await fileExists(filePath);
+        return result !== false && result?.exists !== false;
+      } catch {
+        return true;
+      }
+    }),
+  );
+  return paths.filter((_path, index) => checks[index]);
 }
 
 function shortPath(filePath, workspace) {
@@ -107,9 +164,12 @@ export const turnFilesEnhancer = {
       turnFilesFromCalls(context.toolCalls).length > 0
     );
   },
-  render(context) {
+  async render(context) {
     if (context.turnCompleted === false) return null;
-    const paths = turnFilesFromCalls(context.toolCalls);
+    const paths = await existingTurnFiles(
+      turnFilesFromCalls(context.toolCalls),
+      context.actions?.fileExists,
+    );
     if (paths.length === 0) return null;
     const box = document.createElement('div');
     box.className = 'agent-turn-files';

@@ -101,3 +101,23 @@ export function createExtensionHostContext() {
     },
   };
 }
+
+/** 本轮改动文件卡片使用的打开/定位/存在性动作；file_exists 只读且失败时保守保留。 */
+export function createTurnFileActions(ui, host, openFile, revealFile) {
+  return {
+    openFile: (filePath) => openFile(filePath),
+    revealFile: (filePath) => revealFile(filePath),
+    async fileExists(filePath) {
+      try {
+        const args = { path: filePath };
+        if (host.sessionId) args.session_id = host.sessionId;
+        if (host.workspace) args.workspace = host.workspace;
+        const raw = await ui.invoke('file_exists', args, { timeoutMs: 5000 });
+        const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        return data?.exists !== false;
+      } catch {
+        return true;
+      }
+    },
+  };
+}

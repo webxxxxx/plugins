@@ -4,7 +4,7 @@
     {
       "id": "produced-files",
       "title": "产出文件列表",
-      "description": "按本轮 write_file/edit_file 的工具入参统计改过或新增的文件，在回复结尾列出（默认 5 个，可展开），支持打开与在资源管理器中定位；不解析正文，也不进入模型上下文",
+      "description": "按本轮文件工具及 tools_call/batch 包装的 WebXUI svelte_file_write 统计改过或新增的文件，并在结尾只保留仍存在的文件（默认 5 个，可展开），支持打开与在资源管理器中定位；不解析正文，也不进入模型上下文",
       "type": "content",
       "entry": "extensions/produced-files/index.js",
       "permissions": []

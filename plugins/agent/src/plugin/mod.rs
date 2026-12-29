@@ -44,6 +44,7 @@ mod extensions;
 use extensions::*;
 mod files;
 use files::*;
+mod file_exists;
 mod frame;
 use frame::*;
 mod jobs;
@@ -129,6 +130,7 @@ pub const CAPABILITIES: &[&str] = &[
     "background_tasks",
     "background_tasks_clear",
     "file_preview",
+    "file_exists",
     "file_blob",
     "file_download",
     "reveal_path",
