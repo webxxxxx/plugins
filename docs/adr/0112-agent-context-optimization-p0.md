@@ -172,3 +172,21 @@
 
 - 辅助分页函数单测覆盖条数分页、字节提前截断、单条超过预算时仍推进；core 工具测试继续覆盖 `glob` 分页与 `exec` 输出/溢出。
 - 插件 provider 测试覆盖默认策略与非正窗口防御；`cargo test --offline`、size-lint、`git diff --check`。
+
+## 追加：P2-6 spill 流式 chunk 边界
+
+### Context
+
+- `exec` 以 8KB 块读取输出并写入 `SpillFileWriter`；旧实现每块独立调用 `String::from_utf8_lossy` 与 `Redactor::redact_text`。
+- 多字节 UTF-8 字符跨越 chunk 会被替换成 `�`；已知 secret 或 `sk-/rk-/pk-` 形态密钥跨越 chunk 时，脱敏正则/字面替换匹配不到，完整输出和持久原文都可能泄露或损坏。
+
+### Decision
+
+- `SpillFileWriter` 维护 UTF-8 残留字节缓冲：每次只解码可验证前缀，末尾不完整序列留到下一块；非法字节按 lossy 方式处理并在 finish 时清空。
+- 启用脱敏器时再维护一段安全文本尾缓冲（至少 8KiB，且不小于已知字面 secret 的最大长度）；只对安全前缀执行脱敏并写入，尾部等待后续 chunk，保证跨块的字面 secret 与常见密钥正则仍能匹配。无脱敏器时只保留 UTF-8 边界缓冲。
+- 写入缓存/持久原文前仍执行原有脱敏；finish 时先刷新全部残留文本，再按原逻辑处理截断标记与关闭。
+
+### Verification
+
+- core spill 单测覆盖 UTF-8 多字节字符跨 chunk、已知 secret 跨 chunk、`sk-` 形态密钥跨 chunk，校验缓存与持久原文无替换符、无明文 secret。
+- 回归 `cargo test --offline`、size-lint、`git diff --check`。
