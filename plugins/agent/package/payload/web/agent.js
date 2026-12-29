@@ -1238,11 +1238,19 @@ function renderHeaderPopover() {
       detail.textContent = [
         subagentStatusLabel(child.status),
         child.access,
-        child.prompt || child.workspace,
+        child.status === 'failed' && child.error
+          ? `原因：${child.error}`
+          : child.prompt || child.workspace,
       ]
         .filter(Boolean)
         .join(' · ');
-      detail.title = detail.textContent;
+      detail.title = [
+        detail.textContent,
+        child.status === 'failed' ? child.error : '',
+        child.prompt,
+      ]
+        .filter(Boolean)
+        .join('\n');
       text.append(label, detail);
       content.append(dot, text, iconSvg('chevronRight', 12));
       row.append(content);

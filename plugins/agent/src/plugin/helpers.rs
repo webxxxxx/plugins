@@ -266,6 +266,22 @@ pub(super) fn child_session_status(records: &[SessionRecord]) -> &'static str {
     "interrupted"
 }
 
+/// 子会话末尾为错误终态时返回其错误原因。
+pub(super) fn child_session_error(records: &[SessionRecord]) -> Option<String> {
+    for record in records.iter().rev() {
+        match record {
+            SessionRecord::Usage { .. }
+            | SessionRecord::ToolAudit { .. }
+            | SessionRecord::Approval { .. }
+            | SessionRecord::ToolResultPruned { .. }
+            | SessionRecord::ContextMaintenance { .. } => continue,
+            SessionRecord::Error { message, .. } => return Some(message.clone()),
+            _ => return None,
+        }
+    }
+    None
+}
+
 
 pub(super) fn subagent_child_dedupe_key(child: &Value) -> String {
     let prompt = child

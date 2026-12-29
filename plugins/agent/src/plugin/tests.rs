@@ -1387,6 +1387,23 @@
     }
 
     #[test]
+    fn child_session_error_returns_terminal_error_reason() {
+        let error = SessionRecord::Error {
+            turn_id: TurnId::from(1),
+            message: "模型提供方传输错误：读取模型流超时（长时间无有效响应）".to_string(),
+        };
+        let usage = SessionRecord::Usage {
+            turn_id: TurnId::from(1),
+            usage: agent_core::Usage::new(1, 1),
+        };
+        assert_eq!(
+            child_session_error(&[error, usage.clone()]),
+            Some("模型提供方传输错误：读取模型流超时（长时间无有效响应）".to_string())
+        );
+        assert_eq!(child_session_error(&[usage]), None);
+    }
+
+    #[test]
     fn subagent_references_split_completed_and_pending_children() {
         let mut assistant = Message::assistant("calling");
         assistant.tool_calls.push(agent_core::ToolCall::new(

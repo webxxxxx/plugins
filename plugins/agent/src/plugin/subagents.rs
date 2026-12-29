@@ -136,6 +136,7 @@ impl AgentPlugin {
                 running_subagents.contains(&child_id),
                 &loaded.records,
             );
+            let error = child_session_error(&loaded.records);
             children.push(json!({
                 "id": id_text,
                 "parent_id": parent_id.to_string(),
@@ -146,6 +147,7 @@ impl AgentPlugin {
                 "workspace": meta.workspace.display().to_string(),
                 "access": access,
                 "status": status,
+                "error": error,
                 "order": order,
             }));
             let (nested, _nested_pending) = subagent_references(&loaded.messages);
@@ -225,19 +227,22 @@ impl AgentPlugin {
                 SessionAccess::ReadOnly => "read",
                 SessionAccess::ReadWrite => "write",
             };
+            let loaded = self
+                .store
+                .load_session_shared(meta.id)
+                .await
+                .map_err(|error| format!("读取子会话失败：{error}"))?;
             let status = if running_subagents.contains(&meta.id) {
                 "running"
             } else {
-                match self
-                    .store
-                    .load_session_shared(meta.id)
-                    .await
-                    .map_err(|error| format!("读取子会话失败：{error}"))?
-                {
+                match &loaded {
                     Some(loaded) => status_for_child(false, &loaded.records),
                     None => "interrupted",
                 }
             };
+            let error = loaded
+                .as_ref()
+                .and_then(|loaded| child_session_error(&loaded.records));
             children.push(json!({
                 "id": meta.id.to_string(),
                 "parent_id": root_id.to_string(),
@@ -248,6 +253,7 @@ impl AgentPlugin {
                 "workspace": meta.workspace.display().to_string(),
                 "access": access,
                 "status": status,
+                "error": error,
                 "order": 9_000_000_000u64 + children.len() as u64,
             }));
         }
