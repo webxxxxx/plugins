@@ -22,7 +22,7 @@
       "type": "string",
       "maxLength": 4096,
       "default": "",
-      "description": "CLI/工具调用的默认工作区（面板不使用，面板始终显式传当前会话工作区或用户上次关联的位置）。"
+      "description": "CLI/工具调用的默认工作区（面板不使用，面板始终显式传当前项目工作区；票据 worktree 会归并到主项目根，或用户上次关联的位置）。"
     },
     {
       "key": "tracker_root",

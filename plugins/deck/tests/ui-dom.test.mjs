@@ -1175,6 +1175,45 @@ console.log('deck panel tracker location restore test passed');
 
 await runCheck(
   browser,
+  `setTimeout(async () => {
+    window.postMessage(
+      {
+        source: 'agent-host',
+        version: 1,
+        type: 'init',
+        sessionId: 's1',
+        workspace: '\\\\\\\\?\\\\D:\\\\work\\\\proj\\\\.worktrees\\\\ticket-1',
+        theme: 'light',
+        locale: 'zh-CN',
+      },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 700));
+    const calls = globalThis.__panelCalls ?? [];
+    window.postMessage(
+      { source: 'agent-host', version: 1, type: 'view', view: 'environment' },
+      '*',
+    );
+    await new Promise((r) => setTimeout(r, 180));
+    const header = document.getElementById('env_location_line')?.textContent ?? '';
+    document.body.dataset.worktree = String(
+      calls.some(
+        (call) =>
+          call.name === 'snapshot' &&
+          call.args.workspace === 'D:\\\\work\\\\proj' &&
+          call.args.trackerRoot === '',
+      ) &&
+        header.includes('D:\\\\work\\\\proj') &&
+        !header.includes('.worktrees'),
+    );
+  }, 0);`,
+  { worktree: 'true' },
+  5000,
+);
+console.log('deck panel tracker worktree root test passed');
+
+await runCheck(
+  browser,
   `globalThis.__panelPickResult = { path: 'D:/work/other/.scratch', cancelled: false };
   globalThis.__panelOtherSnapshot = { ...globalThis.__panelSnapshot };
   globalThis.__panelSnapshot = { ...globalThis.__panelSnapshot, efforts: [], warnings: [] };

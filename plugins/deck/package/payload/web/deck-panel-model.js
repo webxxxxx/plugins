@@ -143,6 +143,25 @@ export function normalizeLocalPath(value) {
   return text || '/';
 }
 
+export function normalizeWorkspacePath(value) {
+  let text = String(value ?? '').trim();
+  if (!text) return '';
+  if (text.startsWith('\\\\?\\UNC\\')) text = `\\\\${text.slice(8)}`;
+  else if (/^\\\\\?\\[A-Za-z]:[\\/]/.test(text)) text = text.slice(4);
+  return normalizeLocalPath(text);
+}
+
+/**
+ * 票据会话的 workspace 是 `<project>/.worktrees/<key>`，但 deck tracker 始终在主项目根。
+ * 这里只做路径词法归并；后端 Workspace::open 会再校验父目录的 `.git`。
+ */
+export function trackerWorkspaceForSession(value) {
+  const path = normalizeWorkspacePath(value);
+  if (!path) return '';
+  const match = /^(.*)[\\/]\.worktrees[\\/][^\\/]+$/i.exec(path);
+  return match?.[1] ? normalizeLocalPath(match[1]) : path;
+}
+
 export function isAbsoluteLocalPath(value) {
   const text = String(value ?? '').trim();
   return /^[A-Za-z]:[\\/]/.test(text) || text.startsWith('\\\\') || text.startsWith('/');

@@ -21,6 +21,7 @@ import {
   mergeRemoteSnapshot,
   nextStatus,
   normalizeLocalPath,
+  normalizeWorkspacePath,
   normalizeTheme,
   LIST_PAGE_SIZE,
   paginateList,
@@ -36,6 +37,7 @@ import {
   ticketCounts,
   ticketGroupOf,
   ticketLabels,
+  trackerWorkspaceForSession,
   unifiedListItems,
   workspaceArgs,
 } from '../package/payload/web/deck-panel-model.js';
@@ -146,6 +148,21 @@ assert.equal(normalizeTheme('weird'), 'light');
 assert.deepEqual(workspaceArgs('D:/work'), { workspace: 'D:/work' });
 assert.deepEqual(workspaceArgs(''), {});
 assert.equal(normalizeLocalPath('  D:\\work\\proj\\  '), 'D:\\work\\proj');
+assert.equal(
+  normalizeWorkspacePath('\\\\?\\D:\\test\\.worktrees\\todo-req-0001-7'),
+  'D:\\test\\.worktrees\\todo-req-0001-7',
+);
+assert.equal(
+  trackerWorkspaceForSession('\\\\?\\D:\\test\\.worktrees\\todo-req-0001-7'),
+  'D:\\test',
+);
+assert.equal(trackerWorkspaceForSession('D:/test/.worktrees/todo-req-0001-7'), 'D:/test');
+assert.equal(
+  trackerWorkspaceForSession('\\\\?\\UNC\\server\\share\\proj\\.worktrees\\ticket-1'),
+  '\\\\server\\share\\proj',
+);
+assert.equal(trackerWorkspaceForSession('D:\\test'), 'D:\\test');
+assert.equal(trackerWorkspaceForSession(''), '');
 assert.equal(isAbsoluteLocalPath('D:\\work\\proj'), true);
 assert.equal(isAbsoluteLocalPath('C:/work'), true);
 assert.equal(isAbsoluteLocalPath('/repo/.scratch'), true);

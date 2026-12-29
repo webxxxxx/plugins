@@ -836,3 +836,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：进度统计所有 effort 下票据；最后一张票完成和 dev-run `done=true` 时主动 `ensure_pending_record`；工作台切到发布 tab 后台刷新；待发布发布用临时 `git worktree add --detach` 检出 `headCommit` 作为标准发布 `projectDir`，构建后清理；`gitHead/sourceRevision` 记录该 commit；去掉 pending 发布的 tracked 脏检查（HEAD 仍须匹配），手动发布仍构建当前工作区。
 - 验证：见 ADR-0135 与票面。
 - 验证结果：全量 Rust **204 passed**；前端 **45 passed**；构建替换安装 WebXUI 0.3.211（PID 29944）。真实 `D:\test` 进度显示 7/7 done、G3=true；点击发布 tab 显示 `95d9d4d · 60 个提交` 的待发布；真实待发布发布完成，生成已签名 `todo-0.1.0-x86_64-pc-windows-msvc.spk`（808448 字节），release `0.1.0` 的 `gitHead/sourceRevision/headCommit` 都是 `95d9d4d…`，构建期间临时 detached worktree 同 commit，完成后 pending 与临时目录清理。生成 pending 时触发的 #210 迁移提交同时带入了原先未提交的 spec 关闭状态。
+
+## 97. Agent 中 Deck Tracker 位置指向票据 worktree（ADR-0136）
+
+- 现象：Agent 的 Deck 设置页 Tracker 位置显示 `\\?\D:\test\.worktrees\todo-req-0001-7`，而不是项目根 `D:\test`。
+- 根因：Agent 将开发会话的 worktree 作为扩展上下文和宿主工具 `workspace` 传给 Deck；Deck 面板和后端直接把该路径当作 tracker 工作区，和 ADR-0039“`.scratch` 只在主工作区”冲突。真实以该路径调 `deck.snapshot` 返回 worktree 路径且 efforts=0。
+- 修复：Deck 后端 `Workspace::open` 将 `<project>/.worktrees/<key>`（父目录含 `.git`）归并到主项目根，已清理路径也按词法归并；面板新增 `trackerWorkspaceForSession`，去掉 Windows verbatim 前缀并将 worktree 归并到项目根，用于偏好键、当前位置、目录选择和旧偏好迁移；文案改为“当前项目工作区”。Agent/WebXUI 的代码会话仍绑定 worktree。
+- 验证：见 ADR-0136 与票面。
+- 验证结果：Deck Rust **84 passed** + 集成 **4 passed**；Node model/markdown passed；现有 UI DOM harness 因本机 Edge `--dump-dom` 无 stdout 未能执行（未记为通过）。构建替换安装 Deck 0.2.45（PID 37904）；真实 `deck.snapshot` 以 worktree 路径返回 `D:/test`、`.scratch`、1 个 effort；真实 Deck 面板以 worktree 初始化后加载 9 行（2 容器 + 7 票），设置页显示 `当前位置：D:\test`，无 `.worktrees`。

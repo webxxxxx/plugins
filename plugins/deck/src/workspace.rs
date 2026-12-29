@@ -46,6 +46,34 @@ pub struct Workspace {
     root: PathBuf,
 }
 
+/// `<project>/.worktrees/<key>` 是票据代码 worktree；Deck 的 tracker 仍在主项目根。
+/// 在 canonicalize 前按词法归并，worktree 已被清理时也能跟随主项目。
+fn worktree_project_root(raw: &Path) -> Option<PathBuf> {
+    let raw_text = raw.to_string_lossy();
+    let text = raw_text
+        .trim_end_matches(|ch| ch == '\\' || ch == '/')
+        .to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let search = text.replace('\\', "/").to_ascii_lowercase();
+    let marker = "/.worktrees/";
+    let index = search.rfind(marker)?;
+    let name = &search[index + marker.len()..];
+    if name.is_empty() || name.contains('/') {
+        return None;
+    }
+    let parent_text = &text[..index];
+    if parent_text.is_empty() {
+        return None;
+    }
+    let project = PathBuf::from(parent_text);
+    if !project.join(".git").exists() {
+        return None;
+    }
+    Some(project)
+}
+
 impl Workspace {
     pub fn open(raw: &str) -> Result<Self, String> {
         let trimmed = raw.trim();
@@ -62,7 +90,8 @@ impl Workspace {
                 .map_err(|error| format!("读取当前目录失败：{error}"))?
                 .join(path)
         };
-        let root = absolute
+        let tracker_workspace = worktree_project_root(&absolute).unwrap_or(absolute);
+        let root = tracker_workspace
             .canonicalize()
             .map_err(|error| format!("工作区不存在或不可访问：{trimmed}（{error}）"))?;
         if !root.is_dir() {
@@ -238,6 +267,29 @@ impl Workspace {
 mod tests {
     use super::*;
 
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "deck-workspace-{label}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|value| value.as_nanos())
+                    .unwrap_or_default()
+            ));
+            fs::create_dir_all(&path).expect("temp dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn relative_resolution_rejects_escape() {
         let workspace = Workspace::open(env!("CARGO_MANIFEST_DIR")).expect("workspace");
@@ -247,5 +299,49 @@ mod tests {
         assert!(workspace
             .resolve_relative(Path::new("src/domain.rs"))
             .is_ok());
+    }
+
+    #[test]
+    fn worktree_paths_resolve_to_the_main_project_root() {
+        let dir = TempDir::new("worktree");
+        let project = dir.0.join("project");
+        fs::create_dir_all(project.join(".git").join("worktrees").join("ticket-1"))
+            .expect("project git");
+        let worktree = project.join(".worktrees").join("ticket-1");
+        fs::create_dir_all(&worktree).expect("worktree");
+        fs::write(
+            worktree.join(".git"),
+            format!(
+                "gitdir: {}\n",
+                project
+                    .join(".git")
+                    .join("worktrees")
+                    .join("ticket-1")
+                    .display()
+            ),
+        )
+        .expect("worktree git file");
+        let expected = project.canonicalize().expect("project canonical");
+
+        let opened = Workspace::open(worktree.to_str().unwrap()).expect("open worktree");
+        assert_eq!(opened.root(), expected);
+
+        let removed = project.join(".worktrees").join("removed-ticket");
+        assert!(!removed.exists());
+        let opened =
+            Workspace::open(removed.to_str().unwrap()).expect("open removed worktree path");
+        assert_eq!(opened.root(), expected);
+    }
+
+    #[test]
+    fn plain_worktrees_named_directory_is_not_rewritten() {
+        let dir = TempDir::new("plain");
+        let plain = dir.0.join("plain").join(".worktrees").join("ticket-1");
+        fs::create_dir_all(&plain).expect("plain directory");
+        let opened = Workspace::open(plain.to_str().unwrap()).expect("open plain directory");
+        assert_eq!(
+            opened.root(),
+            plain.canonicalize().expect("plain canonical")
+        );
     }
 }

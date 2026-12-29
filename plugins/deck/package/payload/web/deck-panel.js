@@ -34,6 +34,7 @@ import {
   ticketCounts,
   ticketGroupOf,
   ticketLabels,
+  trackerWorkspaceForSession,
   unifiedListItems,
 } from './deck-panel-model.js';
 
@@ -165,7 +166,8 @@ function createPanel() {
     }
     if (data.type === 'init') {
       state.hosted = true;
-      state.host.workspace = typeof data.workspace === 'string' ? data.workspace : '';
+      const rawWorkspace = typeof data.workspace === 'string' ? data.workspace : '';
+      state.host.workspace = trackerWorkspaceForSession(rawWorkspace);
       state.host.sessionId = data.sessionId ?? null;
       state.host.locale = typeof data.locale === 'string' ? data.locale : 'zh-CN';
       state.picker = { ...state.picker, open: false, error: '' };
@@ -180,7 +182,10 @@ function createPanel() {
       applyTheme(data.theme);
       applyPinned(data.pinned === true);
       sendToHost({ type: 'ready' });
-      loadWorkspaceState({ resetSelection: true });
+      loadWorkspaceState({
+        resetSelection: true,
+        migrateFrom: rawWorkspace !== state.host.workspace ? rawWorkspace : '',
+      });
       return;
     }
     if (data.type === 'theme') {
@@ -245,7 +250,8 @@ function createPanel() {
       return;
     }
     if (data.type === 'context') {
-      const nextWorkspace = typeof data.workspace === 'string' ? data.workspace : '';
+      const rawWorkspace = typeof data.workspace === 'string' ? data.workspace : '';
+      const nextWorkspace = trackerWorkspaceForSession(rawWorkspace);
       const nextSession = data.sessionId ?? null;
       const changed = nextWorkspace !== state.host.workspace;
       const sessionChanged = nextSession !== state.host.sessionId;
@@ -264,7 +270,10 @@ function createPanel() {
         state.detailBackStack = [];
         state.activeContainer = '';
         resetListLimit();
-        loadWorkspaceState({ resetSelection: true });
+        loadWorkspaceState({
+          resetSelection: true,
+          migrateFrom: rawWorkspace !== nextWorkspace ? rawWorkspace : '',
+        });
       } else if (sessionChanged) {
         // 同一工作区切换会话时也要重取当前会话的在办路线，不能沿用上一个会话的胶囊。
         state.workRoute = null;
@@ -394,7 +403,14 @@ function createPanel() {
     }
   }
 
-  async function loadWorkspaceState({ resetSelection = false, refresh = false } = {}) {
+  async function loadWorkspaceState({
+    resetSelection = false,
+    refresh = false,
+    migrateFrom = '',
+  } = {}) {
+    if (migrateFrom && migrateFrom !== state.host.workspace) {
+      await migrateWorkspacePreferences(migrateFrom, state.host.workspace);
+    }
     await loadPreferences(state.host.workspace || '');
     await loadSnapshot({ resetSelection, refresh });
   }
@@ -984,10 +1000,11 @@ function createPanel() {
     const sessionId = fallback.sessionId || state.host.sessionId;
     if (!ref?.key || !sessionId) return;
     if (!state.host.sessionId && fallback.sessionId) state.host.sessionId = fallback.sessionId;
-    if (!state.host.workspace && fallback.workspace) state.host.workspace = fallback.workspace;
+    const fallbackWorkspace = trackerWorkspaceForSession(fallback.workspace);
+    if (!state.host.workspace && fallbackWorkspace) state.host.workspace = fallbackWorkspace;
     try {
       const location = currentLocation();
-      if (!location.workspace && fallback.workspace) location.workspace = fallback.workspace;
+      if (!location.workspace && fallbackWorkspace) location.workspace = fallbackWorkspace;
       let effort = ref.effort;
       if (!effort && state.snapshot?.efforts) {
         // 旧数据可能存在跨 effort 重号；裸 `#N` 优先选当前唯一未关闭的那张。
@@ -1967,8 +1984,8 @@ function createPanel() {
         'div',
         'deck-card-meta',
         state.host.workspace
-          ? `当前工作区：${state.host.workspace}`
-          : '未收到当前会话工作区',
+          ? `当前项目工作区：${state.host.workspace}`
+          : '未收到当前项目工作区',
       ),
     );
     container.append(head);
@@ -2015,7 +2032,7 @@ function createPanel() {
     locationLine.id = 'env_location_line';
     locationCard.append(locationLine);
     locationCard.append(
-      el('div', 'deck-card-meta', '关联已有 tracker 目录，或清除关联后跟随当前会话工作区。'),
+      el('div', 'deck-card-meta', '关联已有 tracker 目录，或清除关联后跟随当前项目工作区。'),
     );
     const locationButton = actionButton('更改 Tracker 位置', openLocationPicker);
     locationButton.id = 'env_location_button';
@@ -2199,8 +2216,8 @@ function createPanel() {
         'div',
         'deck-picker-hint',
         state.host.workspace
-          ? `当前会话工作区：${state.host.workspace}`
-          : '未收到当前会话工作区',
+          ? `当前项目工作区：${state.host.workspace}`
+          : '未收到当前项目工作区',
       ),
     );
     const toolbar = el('div', 'deck-picker-toolbar');

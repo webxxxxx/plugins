@@ -77,7 +77,7 @@ tracker 后端相关能力（`snapshot` / `issue_detail` / `map_tickets` / `issu
   顶部元数据行、首个 H1 与评论节。
 - 评论位于 `## Comments` 或 `## 评论` 下，每条以 `### 作者` / `### comment N` 开头；
   `comment_add` 追加到该节末尾（或文末新建）。
-- 偏好只按 Agent 工作区保存 Tracker 位置与后端，不继承其它项目的最近位置/后端；没有显式覆盖的工作区跟随当前会话工作区，避免例如 Gitee 项目继承 GitHub 项目位置后出现主机不匹配。项目重命名时接收 `workspaceRenamed` 广播，把偏好键从旧项目路径迁移到新路径并清理旧键；偏好键统一 `/` 分隔并去掉尾斜杠。
+- 偏好只按 Agent 会话对应的 tracker 项目根保存 Tracker 位置与后端，不继承其它项目的最近位置/后端；没有显式覆盖时跟随当前项目工作区，票据开发会话的 `<project>/.worktrees/<key>` 会先归并到 `<project>`（面板去掉 Windows `\\?\` 前缀），避免例如 Gitee 项目继承 GitHub 项目位置后出现主机不匹配。项目重命名时接收 `workspaceRenamed` 广播，把偏好键从旧项目路径迁移到新路径并清理旧键；旧 worktree 键偏好也会迁移到项目根；偏好键统一 `/` 分隔并去掉尾斜杠。
 - `blocked_by` 引用支持 `01`、`#01`、`02-slug`、`effort/01`；同一 effort 内会解析成 issue id
   放进 `blockedByIds`，原始引用保留在 `blockedBy`；`map_tickets.edges` 给出 `blockerOpen`。
 - 状态 `done/closed/resolved/cancelled/wontfix/completed/fixed/archived` 等视为已关闭，其余视为 open；
@@ -167,8 +167,8 @@ Gitee 仍按正文约定（`Part of` / `Effort`）解析父子关系。远端单
 - Tracker 位置优先调用 `pick_directory` 打开系统文件夹选择器（Windows 系统文件夹选择
   对话框 FolderBrowserDialog / macOS `choose folder` / Linux zenity 或 kdialog）；服务会话
   （Windows Session 0）或缺少桌面工具时自动回退到内置目录选择器（`list_directories`，列出
-  服务端绝对目录、支持上一级/路径输入/当前工作区）。关联已有项目目录或 tracker 根目录
-  （含尚无 tracker 的外部目录）后按当前工作区保存在插件 `data/preferences.json`，
+  服务端绝对目录、支持上一级/路径输入/当前项目工作区）。关联已有项目目录或 tracker 根目录
+  （含尚无 tracker 的外部目录）后按当前项目根保存在插件 `data/preferences.json`，
   重载/切换会话/桌面版与 Web 版同步恢复，“使用当前工作区”清除；选择外部项目
   路径后打开/定位文件由 Agent 权限决定。
 - 内容区不再保留 efforts 侧栏和地图摘要卡：顶部只显示筛选条件（全部/Open/已关闭/阻塞/可接/
@@ -311,7 +311,7 @@ Gitee 仍按正文约定（`Part of` / `Effort`）解析父子关系。远端单
   或注册到 `BackendRegistry` 的适配器 id；未知 id 会报出可用后端列表。面板未在
   头部切换后端时跟随这里的值，切换后按当前 Agent 工作区保存在插件 `data/preferences.json`
   （桌面版/Web 版共享）。
-- `workspace`：CLI/工具调用的默认工作区；面板不使用，面板始终显式传当前会话工作区或用户上次关联的位置。
+- `workspace`：CLI/工具调用的默认工作区；面板不使用，面板始终显式传当前项目工作区（票据 worktree 归并到主项目根）或用户上次关联的位置。
 - `tracker_root`：本地后端的默认 tracker 根目录；面板显式传 `trackerRoot`（空串表示强制自动探测），不读取这里的值。
 - `read_only`：强制只读模式；远端后端降级为只读能力，写调用返回只读错误。
 - `issues_repo`：远端后端仓库（`owner/repo` 或多级 GitLab 路径）；空时从当前工作区 git remote 推断。
