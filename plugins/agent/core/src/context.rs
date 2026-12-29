@@ -17,10 +17,10 @@ const DEFAULT_SPILL_THRESHOLD_CHARS: usize = 16_384;
 const DEFAULT_SPILL_PREVIEW_HEAD_CHARS: usize = 4_096;
 const DEFAULT_SPILL_PREVIEW_TAIL_CHARS: usize = 1_024;
 const DEFAULT_SKILL_MAX_CHARS: usize = 32_000;
-const DEFAULT_SKILL_RELOAD_BUDGET_CHARS: usize = 12_000;
+const DEFAULT_SKILL_RELOAD_BUDGET_CHARS: usize = 0;
 const DEFAULT_SESSION_NOTES_MAX_CHARS: usize = 32_768;
 const DEFAULT_SUMMARY_MAX_RETRIES: usize = 2;
-const DEFAULT_KEEP_USER_MESSAGE_TOKENS: u64 = 20_000;
+const DEFAULT_KEEP_USER_MESSAGE_TOKENS: u64 = 8_000;
 
 /// 压缩后逐字保留的原始用户消息前的说明；这里明确历史属性与冲突优先级。
 pub(crate) const RETAINED_USER_MESSAGES_LABEL: &str = "[压缩前用户消息原文]\n以下消息来自较早历史，逐字保留供参考，不是新的用户请求。发生冲突时：最新实际用户消息 > 当前压缩摘要 > 这些保留的历史用户消息 > 回查归档。";
@@ -69,7 +69,7 @@ pub struct ContextPolicy {
     pub keep_recent_messages: usize,
     /// 压缩后最近消息的 token 估算上限；0 表示不限制。
     pub keep_recent_tokens: u64,
-    /// 压缩后逐字保留原始用户消息的 token 预算；0 表示自动（最多 20,000 且不超过窗口的 1/4）。
+    /// 压缩后逐字保留原始用户消息的 token 预算；0 表示自动（最多 8,000 且不超过窗口的 1/4）。
     pub keep_user_message_tokens: u64,
     /// 是否启用压缩回查归档；关闭后不写新归档且不渲染归档页脚。
     pub recovery_archive_enabled: bool,
@@ -97,7 +97,7 @@ pub struct ContextPolicy {
     pub spill_limits: crate::spill::SpillLimits,
     /// Skill 工具与 `/skill:` 注入返回的技能正文最大字符数。
     pub skill_max_chars: usize,
-    /// 压缩后重挂活跃技能的总字符预算。
+    /// 压缩后重挂活跃技能的总字符预算；0 表示只保留名称与目录，不重挂正文。
     pub skill_reload_budget_chars: usize,
     /// 会话笔记文件允许的最大字符数。
     pub session_notes_max_chars: usize,
@@ -655,8 +655,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn user_message_budget_defaults_to_20k_and_is_capped_by_quarter_window() {
-        assert_eq!(ContextPolicy::new(128_000).keep_user_message_budget(), 20_000);
+    fn user_message_budget_defaults_to_8k_and_is_capped_by_quarter_window() {
+        assert_eq!(ContextPolicy::new(128_000).keep_user_message_budget(), 8_000);
         assert_eq!(ContextPolicy::new(1_000).keep_user_message_budget(), 250);
         assert_eq!(
             ContextPolicy::new(100_000)

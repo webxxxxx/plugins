@@ -269,7 +269,7 @@ impl SessionInner {
                     old_messages,
                     summary.as_deref(),
                     fallback_reason,
-                    summary_char_budget(policy),
+                    SUMMARY_OUTPUT_CHAR_LIMIT,
                 ));
                 let (tokens_after, failure, retained_user_messages, planned_archive) =
                     self.validate_summary_candidate(
@@ -474,9 +474,12 @@ impl SessionInner {
                 retry_note = Some(SUMMARY_RETRY_NOTE);
                 continue;
             };
-            if summary_contains_tool_markup(&candidate) {
+            let redacted = self.deps.redactor.redact_text(&candidate);
+            let invalid_markup = summary_contains_tool_markup(&redacted);
+            let too_long = redacted.chars().count() > SUMMARY_OUTPUT_CHAR_LIMIT;
+            if invalid_markup || too_long {
                 attempts += 1;
-                fallback_reason = "摘要包含工具调用标记";
+                fallback_reason = if invalid_markup { "摘要包含工具调用标记" } else { "摘要输出超过硬上限" };
                 if let Err(error) = self
                     .note_summary_retry(
                         turn_id,
@@ -492,10 +495,9 @@ impl SessionInner {
                     return ToolLoopControl::Stop;
                 }
                 budget_divisor = budget_divisor.saturating_mul(2);
-                retry_note = Some(SUMMARY_RETRY_NOTE);
+                retry_note = Some(if invalid_markup { SUMMARY_RETRY_NOTE } else { SUMMARY_LENGTH_RETRY_NOTE });
                 continue;
             }
-            let redacted = self.deps.redactor.redact_text(&candidate);
             let (tokens_after, failure, retained_user_messages, planned_archive) =
                 self.validate_summary_candidate(
                     &redacted,

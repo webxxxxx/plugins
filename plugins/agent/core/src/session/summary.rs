@@ -491,6 +491,9 @@ pub(super) async fn send_store_error(
 
 
 pub(super) const SUMMARY_MESSAGE_CHAR_LIMIT: usize = 4_000;
+/// 摘要正文的硬上限；按当前最坏 1 字符/token 估算，也即不超过 8k token。
+pub(super) const SUMMARY_OUTPUT_CHAR_LIMIT: usize = 8_000;
+pub(super) const SUMMARY_LENGTH_RETRY_NOTE: &str = "上一次摘要输出超过长度硬上限。请更紧凑地重写同一批内容，严格控制在 8,000 字符以内：合并重复描述、删去寒暄和冗余细节，只保留固定章节中的关键决策、精确路径/标识符/命令/错误与未决事项，不要调用工具。";
 
 /// 保留用户消息的可用额度：先满足压缩后的缩小/最小回收要求，再受配置上限约束。
 fn retained_budget_limit(

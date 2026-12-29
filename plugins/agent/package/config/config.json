@@ -32,7 +32,7 @@
   "spill_max_total_bytes": 67108864,
   "spill_max_files": 64,
   "skill_max_chars": 32000,
-  "skill_reload_budget_chars": 12000,
+  "skill_reload_budget_chars": 0,
   "session_notes_max_chars": 32768,
   "summary_max_retries": 2,
   "context_spill_enabled": true,

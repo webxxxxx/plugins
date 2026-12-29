@@ -664,7 +664,7 @@ fn context_policy_exposes_configuration() {
     assert!(default.output_reserve_tokens > 0);
     assert!(default.headroom_tokens > 0);
     assert_eq!(default.skill_max_chars, 32_000);
-    assert_eq!(default.skill_reload_budget_chars, 12_000);
+    assert_eq!(default.skill_reload_budget_chars, 0);
     assert_eq!(default.session_notes_max_chars, 32_768);
     assert_eq!(default.summary_max_retries, 2);
     // DSH 风格：min(0.8W, W - O - B)；1M 窗口为 800k，保留预算 16%。
@@ -2711,6 +2711,140 @@ async fn active_state_reinjects_paths_skills_notes_and_survives_resume() {
     assert!(active.content.contains("### 技能 demo"));
     assert!(active.content.contains(&notes_path.display().to_string()));
     resumed.close();
+}
+
+#[tokio::test]
+async fn active_state_lists_skill_names_and_paths_without_bodies_when_reload_budget_is_zero() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let skills = temp.path().join("skills");
+    write_demo_skill(&skills);
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(SkillCompactionProvider {
+        requests: Arc::clone(&requests),
+        normal_calls: Mutex::new(0),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(200)
+        .with_profitable_compaction_guard(false)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_skill_limits(120, 0);
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_skill_root(&skills)
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run(format!("u1 {}", "A".repeat(3_000)))
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    let events: Vec<AgentEvent> = session
+        .run(format!("u2 {}", "B".repeat(1_000)))
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Compaction { summary, .. } if summary == "COMPACTED_SUMMARY"
+    )));
+    let requests = requests.lock().expect("requests lock");
+    let active_state = requests
+        .last()
+        .expect("final request")
+        .messages
+        .iter()
+        .find(|message| message.content.starts_with("[压缩后活跃状态]"))
+        .expect("active state system message");
+    assert!(active_state.content.contains("demo"));
+    assert!(active_state
+        .content
+        .contains(&skills.join("demo").display().to_string()));
+    assert!(active_state.content.contains("用 Skill 重新加载"));
+    assert!(!active_state.content.contains("DEMO_SKILL_BODY"));
+    assert!(!active_state.content.contains("### 技能 demo"));
+    session.close();
+}
+
+#[tokio::test]
+async fn oversized_model_summary_is_rejected_and_falls_back_under_hard_cap() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let data_dir = temp.path().join("data");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ContextProvider {
+        requests: Arc::clone(&requests),
+        summary_text: "S".repeat(9_000),
+        reply_text: "assistant-reply".to_string(),
+        normal_usage: Usage::new(0, 3),
+        summary_usage: Usage::new(2, 1),
+    });
+    let policy = ContextPolicy::new(1_000)
+        .with_compaction_threshold(50)
+        .with_profitable_compaction_guard(false)
+        .with_keep_recent_messages(1)
+        .with_keep_recent_tokens(0)
+        .with_min_reclaim_tokens(0)
+        .with_summary_max_retries(0);
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(&data_dir)
+            .with_context_policy(policy),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    let _: Vec<AgentEvent> = session
+        .run(format!("u1 {}", "A".repeat(2_000)))
+        .await
+        .expect("first")
+        .collect()
+        .await;
+    let events: Vec<AgentEvent> = session
+        .run("u2")
+        .await
+        .expect("second")
+        .collect()
+        .await;
+    let summary = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::Compaction { summary, .. } => Some(summary.clone()),
+            _ => None,
+        })
+        .expect("degraded compaction event");
+    assert!(summary.contains("自动摘要降级"), "{summary}");
+    assert!(summary.chars().count() <= 8_000, "{}", summary.chars().count());
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ContextMaintenance { kind, .. } if kind == "summary_degraded"
+    )));
+    let summary_requests = requests
+        .lock()
+        .expect("requests lock")
+        .iter()
+        .filter(|request| {
+            request.messages.iter().any(|message| {
+                message.role == Role::User
+                    && message.content.starts_with(SUMMARY_REQUEST_PREFIX)
+            })
+        })
+        .count();
+    assert_eq!(summary_requests, 1);
+    session.close();
 }
 
 struct DuplicateSkillProvider {

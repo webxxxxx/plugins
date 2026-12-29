@@ -175,7 +175,7 @@
       "min": 0,
       "max": 2000000,
       "default": 0,
-      "description": "压缩后逐字保留原始用户消息的 token 上限；0 表示自动（最多 20000 且不超过上下文窗口的 1/4）。"
+      "description": "压缩后逐字保留原始用户消息的 token 上限；0 表示自动（最多 8000 且不超过上下文窗口的 1/4）。"
     },
     {
       "key": "output_reserve_tokens",
@@ -310,8 +310,8 @@
       "type": "integer",
       "min": 0,
       "max": 1000000,
-      "default": 12000,
-      "description": "上下文压缩后把已加载技能正文按此总字符预算重挂到活跃状态；0 表示不重挂正文（保留已加载提示）。"
+      "default": 0,
+      "description": "上下文压缩后把已加载技能正文按此总字符预算重挂到活跃状态；0 表示不重挂正文，只保留已加载技能名称与目录（需要时用 Skill 重载）。"
     },
     {
       "key": "session_notes_max_chars",

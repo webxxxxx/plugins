@@ -129,3 +129,24 @@
 - `cd plugins/agent && cargo test --offline`：覆盖上传返回 SHA-256、聊天请求临时带 data URL、transcript 不含 base64、旧 transcript 文件缺失时的 `file_preview` 行为。
 - `node --check plugins/agent/package/payload/web/agent.js`、`node tools/size-lint.mjs`（不新增超预算文件/行）。
 - 验证结果：`sdk/llm` 20 passed；`agent-core` 全量通过（`core/tests/images.rs` 2 passed）；`plugins/agent` 191 passed；size-lint 仍为既有 8 条违规，其中 `src/plugin/files.rs` 从 774 降到 769、没有新增违规文件。
+
+## 追加：P1-2 压缩后基线
+
+### Context
+
+- 压缩后会逐字保留旧用户消息，当前 `DEFAULT_KEEP_USER_MESSAGE_TOKENS=20_000`（实际预算还受窗口 1/4 约束）；在 128k 窗口下仅快照就可能占约 20k token，与压缩后的近期保留和摘要叠加。
+- 活跃技能当前默认按 `skill_reload_budget_chars=12_000` 重挂正文。模型压缩后已能通过 `Skill` 重载，正文常驻与摘要、近期消息重复占用上下文。
+- `fallback_summary` 使用 `summary_char_budget(policy)` 作为输出上限，而该预算最高可到 300,000 字符；模型生成的摘要也没有单独硬上限，可能把压缩后的基线重新撑大。
+
+### Decision
+
+- `DEFAULT_KEEP_USER_MESSAGE_TOKENS` 从 20,000 降到 8,000；窗口 1/4 的封顶规则与最新/首条消息优先顺序保持不变。显式配置 `keep_user_message_tokens` 仍可覆盖。
+- `DEFAULT_SKILL_RELOAD_BUDGET_CHARS` 与 Agent 配置默认值从 12,000 改为 0。预算为 0 时活跃状态只列已加载技能名称与技能目录，并提示需要时用 `Skill` 重新加载；显式配置 >0 时保留原有的按预算重挂正文兼容路径。
+- 摘要输出新增强制上限 `SUMMARY_OUTPUT_CHAR_LIMIT=8_000` 字符（按当前估算最坏 1 字符/token，即不超过 8k token）。模型候选超过上限时按现有重试流程重试，并追加“缩短摘要输出”的针对性说明；重试耗尽后走确定性摘要，`fallback_summary` 也使用该输出上限，不再使用最高 300k 字符的输入预算。
+- 同步配置默认值/校验文案、状态接口展示、README 与配置 schema。
+
+### Verification
+
+- 单元/集成测试：默认用户原文预算为 8k；默认技能重挂预算为 0；显式 >0 仍能重挂正文；活跃状态默认含技能名称与目录且不含正文；超过 8k 字符的模型摘要被拒绝并走重试/确定性摘要，写入的摘要不超过硬上限。
+- 回归：`cd plugins/agent/core && cargo test --offline`、`cd plugins/agent && cargo test --offline`、size-lint 与 `git diff --check`。
+- 验证结果：`agent-core` 全量通过（新增 P1-2 测试 2 passed）；`plugins/agent` 191 passed；size-lint 仍为既有 8 条违规、无新增；`git diff --check` 通过。

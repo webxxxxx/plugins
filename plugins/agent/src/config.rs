@@ -134,7 +134,7 @@ pub struct Config {
     pub keep_recent_messages: usize,
     /// 0 表示自动（16% 的可用窗口）。
     pub keep_recent_tokens: u64,
-    /// 压缩后逐字保留原始用户消息的 token 预算；0 表示自动（最多 20,000 且不超过窗口的 1/4）。
+    /// 压缩后逐字保留原始用户消息的 token 预算；0 表示自动（最多 8,000 且不超过窗口的 1/4）。
     pub keep_user_message_tokens: u64,
     /// 0 表示自动（最多 8192 且不超过窗口的 1/16）。
     pub output_reserve_tokens: u64,
@@ -219,7 +219,7 @@ impl Default for Config {
             spill_max_total_bytes: SpillLimits::default().max_total_bytes,
             spill_max_files: SpillLimits::default().max_files,
             skill_max_chars: 32_000,
-            skill_reload_budget_chars: 12_000,
+            skill_reload_budget_chars: 0,
             session_notes_max_chars: 32_768,
             summary_max_retries: 2,
             context_spill_enabled: true,
@@ -844,7 +844,7 @@ mod tests {
         assert_eq!(defaults.spill_max_total_bytes, 64 * 1024 * 1024);
         assert_eq!(defaults.spill_max_files, 64);
         assert_eq!(defaults.skill_max_chars, 32_000);
-        assert_eq!(defaults.skill_reload_budget_chars, 12_000);
+        assert_eq!(defaults.skill_reload_budget_chars, 0);
         assert_eq!(defaults.session_notes_max_chars, 32_768);
         assert_eq!(defaults.summary_max_retries, 2);
         assert!(defaults.context_spill_enabled);

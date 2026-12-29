@@ -21,53 +21,64 @@ impl SessionInner {
             .lock()
             .expect("loaded skills lock poisoned")
             .clone();
-        if !loaded_skills.is_empty() && policy.skill_reload_budget_chars == 0 {
-            out.push_str(&format!(
-                "已加载技能（未重挂正文，可按需用 Skill 重新加载）：{}\n",
-                loaded_skills.join("、")
-            ));
-        } else if !loaded_skills.is_empty() {
+        if !loaded_skills.is_empty() {
             let catalog = self
                 .deps
                 .skills
                 .as_ref()
                 .and_then(|skills| skills.catalog().ok());
-            let mut budget = policy.skill_reload_budget_chars;
-            let mut sections = Vec::new();
-            let mut skipped = Vec::new();
-            for name in loaded_skills.iter().rev() {
-                let Some(skill) = catalog.as_ref().and_then(|catalog| catalog.get(name)) else {
-                    skipped.push(name.clone());
-                    continue;
-                };
-                let body_budget = budget.min(policy.skill_max_chars);
-                let body = truncate_skill_body(skill, body_budget);
-                let section = format!(
-                    "### 技能 {}\n目录：{}\n{}\n",
-                    skill.name,
-                    skill.directory.display(),
-                    body
+            if policy.skill_reload_budget_chars == 0 {
+                out.push_str(
+                    "已加载技能（正文未重挂，仅保留名称与目录；需要时用 Skill 重新加载）：\n",
                 );
-                let chars = section.chars().count();
-                if chars <= budget {
-                    budget -= chars;
-                    sections.push(section);
-                } else {
-                    skipped.push(name.clone());
+                for name in &loaded_skills {
+                    match catalog.as_ref().and_then(|catalog| catalog.get(name)) {
+                        Some(skill) => out.push_str(&format!(
+                            "- {}（目录：{}）\n",
+                            skill.name,
+                            skill.directory.display()
+                        )),
+                        None => out.push_str(&format!("- {name}\n")),
+                    }
                 }
-            }
-            if !sections.is_empty() {
-                out.push_str("活跃技能（压缩后按预算重挂）：\n");
-                for section in sections.iter().rev() {
-                    out.push_str(section);
+            } else {
+                let mut budget = policy.skill_reload_budget_chars;
+                let mut sections = Vec::new();
+                let mut skipped = Vec::new();
+                for name in loaded_skills.iter().rev() {
+                    let Some(skill) = catalog.as_ref().and_then(|catalog| catalog.get(name)) else {
+                        skipped.push(name.clone());
+                        continue;
+                    };
+                    let body_budget = budget.min(policy.skill_max_chars);
+                    let body = truncate_skill_body(skill, body_budget);
+                    let section = format!(
+                        "### 技能 {}\n目录：{}\n{}\n",
+                        skill.name,
+                        skill.directory.display(),
+                        body
+                    );
+                    let chars = section.chars().count();
+                    if chars <= budget {
+                        budget -= chars;
+                        sections.push(section);
+                    } else {
+                        skipped.push(name.clone());
+                    }
                 }
-            }
-            if !skipped.is_empty() {
-                skipped.reverse();
-                out.push_str(&format!(
-                    "超出重挂预算的已加载技能：{}（可按需用 Skill 重新加载）\n",
-                    skipped.join("、")
-                ));
+                if !sections.is_empty() {
+                    out.push_str("活跃技能（压缩后按预算重挂）：\n");
+                    for section in sections.iter().rev() {
+                        out.push_str(section);
+                    }
+                }
+                if !skipped.is_empty() {
+                    skipped.reverse();
+                    out.push_str(&format!(
+                        "超出重挂预算的已加载技能：{}（可按需用 Skill 重新加载）\n",
+                        skipped.join("、")
+                    ));
+                }
             }
         }
 
