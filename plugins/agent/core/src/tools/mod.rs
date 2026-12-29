@@ -21,6 +21,26 @@ use std::sync::Arc;
 
 use crate::tool::Tool;
 
+/// 可由原生延迟协议按需加载的内置工具；Skill、建议工具与工具目录元工具保持常驻。
+pub(crate) const DEFERRABLE_BUILTIN_TOOLS: &[&str] = &[
+    "read_file",
+    "write_file",
+    "edit_file",
+    "grep",
+    "glob",
+    "exec",
+    "batch",
+    "subagent",
+    "jobs",
+    "web_search",
+    "web_fetch",
+    "session_note",
+];
+
+pub(crate) fn is_deferrable_builtin_tool(name: &str) -> bool {
+    DEFERRABLE_BUILTIN_TOOLS.contains(&name)
+}
+
 pub(crate) fn builtin_tools() -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(file::ReadFileTool),

@@ -246,3 +246,8 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/call \
 - 核心与插件测试：在 `plugins/agent` 运行 `cargo test`，在 `plugins/agent/core` 运行 `cargo test`。
 
 - 自动部署（默认 agent）：`node tools/deploy-plugin.mjs agent`。
+
+## 上下文预算（第二批）
+
+- 原生延迟协议（Responses / Anthropic Messages，且非 `host_tool_loading=upfront`）下，`read_file`、`write_file`、`edit_file`、`grep`、`glob`、`exec`、`batch`、`subagent`、`jobs`、`web_search`、`web_fetch`、`session_note` 内置工具也按 `defer_loading` 延迟；`tools_search`/`tools_describe`/`tools_call`、`Skill` 与 `suggest_next_steps` 常驻。首个请求常驻紧凑内置工具目录（名称 + 短描述），完整 schema 通过 `tools_search` 命中后的 `tool_reference` 或 `tools_call` 加载/调用；Chat Completions 等非原生协议仍保持内置工具常驻。
+- `tools_search/tools_describe/tools_call` 统一检索内置、宿主与外部 MCP 工具；内置条目 `source=builtin`，沿用只读/工作区/工具组过滤。

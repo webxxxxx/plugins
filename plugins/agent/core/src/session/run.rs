@@ -391,6 +391,30 @@ impl SessionInner {
         let mut context = self.context_messages();
         if self.native_deferred_tools() {
             context.push(Message::system(NATIVE_DEFERRED_TOOLS_NOTICE));
+            if self.deps.tool_catalog.is_some() {
+                let specs: Vec<_> = self
+                    .available_specs()
+                    .into_iter()
+                    .filter(|spec| {
+                        spec.defer_loading
+                            && crate::tools::is_deferrable_builtin_tool(&spec.name)
+                    })
+                    .collect();
+                if !specs.is_empty() {
+                    let mut text = String::from(
+                        "[内置工具目录]\n以下内置工具已延迟加载完整 schema；先用 tools_search 搜索并加载（命中后返回 tool_reference），或直接调用已加载工具：\n",
+                    );
+                    for spec in specs {
+                        let first = spec.description.lines().next().unwrap_or("").trim();
+                        let mut short: String = first.chars().take(96).collect();
+                        if first.chars().count() > 96 {
+                            short.push('…');
+                        }
+                        text.push_str(&format!("- {}: {}\n", spec.name, short));
+                    }
+                    context.push(Message::system(text));
+                }
+            }
         }
         context
     }

@@ -216,7 +216,7 @@ fn levenshtein_distance(left: &[char], right: &[char]) -> usize {
 }
 
 /// 核心编码与 Web 工具的工具组分类；宿主/外部工具按自身规则过滤。
-fn core_tool_group(name: &str) -> Option<&'static str> {
+pub(crate) fn core_tool_group(name: &str) -> Option<&'static str> {
     match name {
         "read_file" | "write_file" | "edit_file" | "grep" | "glob" | "exec" | "subagent"
         | "Skill" | "jobs" | "session_note" | "suggest_next_steps" => Some("core"),
@@ -256,6 +256,11 @@ impl ToolRegistry {
     /// 按名称取得工具。
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
         self.tools.get(name).cloned()
+    }
+
+    /// 返回全部已注册工具，供统一工具目录按内置来源建索引。
+    pub(crate) fn all_tools(&self) -> Vec<Arc<dyn Tool>> {
+        self.tools.values().cloned().collect()
     }
 
     /// 按名称移除工具；不存在时返回 `None`。

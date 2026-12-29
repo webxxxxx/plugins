@@ -372,6 +372,18 @@ impl Core {
         tools.register(Arc::new(crate::tools::jobs::JobTool::new(
             Arc::clone(&job_manager),
         )));
+        let tool_groups = config.tool_groups.clone();
+        let tool_catalog = config.tool_catalog.map(|catalog| {
+            let builtin = Arc::new(crate::tools::catalog::BuiltinToolProvider::new(
+                tools.all_tools(),
+                &tool_groups,
+            ));
+            let catalog = Arc::new((*catalog).clone().with_provider(builtin));
+            for tool in catalog.clone().meta_tools() {
+                tools.register(tool);
+            }
+            catalog
+        });
         let deps = Arc::new(SessionDeps {
             provider: config.provider,
             tools: Arc::new(tools),
@@ -395,7 +407,7 @@ impl Core {
             job_manager,
             tool_wait_ms: config.tool_wait_ms,
             workspace_roots: config.workspace_roots,
-            tool_catalog: config.tool_catalog,
+            tool_catalog,
         });
         Self {
             inner: Arc::new(CoreInner { deps }),

@@ -397,6 +397,13 @@ impl SessionInner {
                 specs.push(spec);
             }
         }
+        if self.native_deferred_tools() && self.deps.tool_catalog.is_some() {
+            for spec in &mut specs {
+                if crate::tools::is_deferrable_builtin_tool(&spec.name) {
+                    spec.defer_loading = true;
+                }
+            }
+        }
         specs.sort_by(|left, right| left.name.cmp(&right.name));
         specs
     }

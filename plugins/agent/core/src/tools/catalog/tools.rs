@@ -39,12 +39,12 @@ impl Tool for ToolsSearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
             "tools_search",
-            "搜索统一工具目录（宿主工具与外部 MCP 工具），返回 canonical/可读名、来源、摘要与 input_schema；query 可省略或为空以分页列举。精确名/可读名优先。命中工具支持原生延迟加载时可通过 tool_reference 加载并在下一步直接调用；其余情况用 tools_describe 查看完整 schema，再用 tools_call 调用。生命周期、agent 自身能力与 mcp.* 宿主能力不在此目录。",
+            "搜索统一工具目录（内置工具、宿主工具与外部 MCP 工具），返回 canonical/可读名、来源、摘要与 input_schema；query 可省略或为空以分页列举。精确名/可读名优先。命中工具支持原生延迟加载时可通过 tool_reference 加载并在下一步直接调用；其余情况用 tools_describe 查看完整 schema，再用 tools_call 调用。生命周期、agent 自身能力与 mcp.* 宿主能力不在此目录。",
             json!({
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "关键词（匹配 canonical 名、可读名、别名/标签、来源、插件名与描述）；省略或留空表示列出全部"},
-                    "source": {"type": "string", "description": "按来源过滤：host（宿主能力/管理工具）或 mcp（外部 MCP）"},
+                    "source": {"type": "string", "description": "按来源过滤：builtin（内置工具）、host（宿主能力/管理工具）或 mcp（外部 MCP）"},
                     "server": {"type": "string", "description": "按外部 MCP server 名过滤"},
                     "plugin": {"type": "string", "description": "按宿主插件/服务 id 过滤"},
                     "read_only": {"type": "boolean", "description": "true 只返回只读工具，false 只返回写工具"},

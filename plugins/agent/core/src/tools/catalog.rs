@@ -189,6 +189,8 @@ pub enum ToolSource {
     Host,
     /// 外部 MCP 来源。
     Mcp,
+    /// 可延迟加载的内置编程/Web 工具。
+    Builtin,
 }
 
 impl ToolSource {
@@ -196,6 +198,7 @@ impl ToolSource {
         match self {
             ToolSource::Host => "host",
             ToolSource::Mcp => "mcp",
+            ToolSource::Builtin => "builtin",
         }
     }
 }
@@ -277,6 +280,123 @@ pub trait ToolProvider: Send + Sync {
     ) -> Result<ToolOutput, ToolError>;
 }
 
+/// 内置工具目录来源：只暴露可延迟工具的 schema 与调用入口。
+///
+/// 内置工具仍从会话的工具注册表直接执行；这里提供搜索/描述/兜底调用所需
+/// 目录项。构建时按工具组过滤，调用时按工作区与只读模式过滤。
+pub struct BuiltinToolProvider {
+    entries: Vec<(ToolCatalogEntry, Arc<dyn Tool>)>,
+}
+
+impl BuiltinToolProvider {
+    pub(crate) fn new(tools: Vec<Arc<dyn Tool>>, tool_groups: &[String]) -> Self {
+        let mut entries = Vec::new();
+        for tool in tools {
+            let spec = tool.spec();
+            if !crate::tools::is_deferrable_builtin_tool(&spec.name) {
+                continue;
+            }
+            if !tool_groups.is_empty() {
+                if let Some(group) = crate::tool::core_tool_group(&spec.name) {
+                    if !tool_groups.iter().any(|wanted| wanted.eq_ignore_ascii_case(group)) {
+                        continue;
+                    }
+                }
+            }
+            let plugin = if spec.name.starts_with("web_") {
+                "web"
+            } else {
+                "core"
+            };
+            let entry = ToolCatalogEntry::new(
+                spec.name,
+                plugin,
+                spec.description,
+                spec.parameters,
+                tool.permission(),
+                vec!["builtin".to_string()],
+            );
+            entries.push((entry, tool));
+        }
+        Self { entries }
+    }
+
+    fn tool(&self, entry: &ToolCatalogEntry) -> Option<&Arc<dyn Tool>> {
+        self.entries
+            .iter()
+            .find(|(candidate, _)| {
+                candidate.name == entry.name || candidate.display_name == entry.display_name
+            })
+            .map(|(_, tool)| tool)
+    }
+
+    fn allowed(&self, tool: &Arc<dyn Tool>, context: &ToolContext) -> bool {
+        tool.applies_to(&context.workspace)
+            && (!context.read_only || !tool.permission().requires_write())
+    }
+}
+
+#[async_trait]
+impl ToolProvider for BuiltinToolProvider {
+    fn source(&self) -> ToolSource {
+        ToolSource::Builtin
+    }
+
+    fn entries(&self) -> Vec<ToolCatalogEntry> {
+        self.entries
+            .iter()
+            .map(|(entry, _)| entry.clone())
+            .collect()
+    }
+
+    fn visit_entries(&self, visit: &mut dyn FnMut(&ToolCatalogEntry)) {
+        for (entry, _) in &self.entries {
+            visit(entry);
+        }
+    }
+
+    fn find_entry(&self, name: &str) -> Option<ToolCatalogEntry> {
+        self.entries.iter().find_map(|(entry, _)| {
+            (entry.name == name || entry.display_name == name).then(|| entry.clone())
+        })
+    }
+
+    fn allows(&self, entry: &ToolCatalogEntry, context: &ToolContext) -> bool {
+        self.tool(entry)
+            .is_some_and(|tool| self.allowed(tool, context))
+    }
+
+    fn check_entry(
+        &self,
+        entry: &ToolCatalogEntry,
+        context: &ToolContext,
+    ) -> Result<(), ToolError> {
+        match self.tool(entry) {
+            Some(tool) if self.allowed(tool, context) => Ok(()),
+            _ => Err(ToolError::Failed(format!(
+                "内置工具 {} 未在当前工作区或访问模式下启用",
+                entry.name
+            ))),
+        }
+    }
+
+    async fn call(
+        &self,
+        entry: &ToolCatalogEntry,
+        arguments: Value,
+        context: &ToolContext,
+    ) -> Result<ToolOutput, ToolError> {
+        self.check_entry(entry, context)?;
+        let Some(tool) = self.tool(entry).cloned() else {
+            return Err(ToolError::Failed(format!(
+                "未找到内置工具：{}",
+                entry.name
+            )));
+        };
+        tool.execute(context, arguments).await
+    }
+}
+
 /// 统一工具目录：只保存 provider 列表，查询与调用按来源分发。
 #[derive(Clone, Default)]
 pub struct ToolCatalog {
@@ -286,6 +406,11 @@ pub struct ToolCatalog {
 impl ToolCatalog {
     pub fn new(providers: Vec<Arc<dyn ToolProvider>>) -> Self {
         Self { providers }
+    }
+
+    pub(crate) fn with_provider(mut self, provider: Arc<dyn ToolProvider>) -> Self {
+        self.providers.push(provider);
+        self
     }
 
     /// 创建固定的三个发现/调用元工具。

@@ -238,7 +238,7 @@ async fn native_deferred_tools_stay_stable_load_references_and_survive_compactio
         assert!(
             summary_leading
                 .iter()
-                .any(|content| content.starts_with("宿主工具使用原生延迟加载")),
+                    .any(|content| content.starts_with("内置与宿主工具使用原生延迟加载")),
             "摘要请求缺少 native deferred 说明：{summary_leading:?}"
         );
     }
@@ -311,6 +311,83 @@ async fn native_deferred_tools_stay_stable_load_references_and_survive_compactio
         .iter()
         .find(|tool| tool.name == "webxui_list_pages")
         .is_some_and(|tool| tool.defer_loading));
+}
+
+#[tokio::test]
+async fn builtin_tools_defer_and_load_through_the_unified_catalog() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(temp.path().join("hello.txt"), "HELLO_BUILTIN").expect("write fixture");
+    let provider = Arc::new(StepProvider::new(vec![
+        Step::Tool(vec![ToolCall::new(
+            "search-read",
+            "tools_search",
+            json!({"query": "read_file"}).to_string(),
+        )]),
+        Step::Tool(vec![ToolCall::new(
+            "direct-read",
+            "read_file",
+            json!({"path": "hello.txt"}).to_string(),
+        )]),
+        Step::Tool(vec![ToolCall::new(
+            "proxy-read",
+            "tools_call",
+            json!({"name": "read_file", "arguments": {"path": "hello.txt"}}).to_string(),
+        )]),
+        Step::Text("done".to_string()),
+    ]));
+    let config = CoreConfig::new(provider.clone())
+        .with_data_dir(temp.path().join("data"))
+        .with_host_tool_loading(HostToolLoading::Search)
+        .with_tool_catalog(Arc::new(ToolCatalog::new(Vec::new())));
+    let core = Core::new(config);
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadOnly))
+        .await
+        .expect("open session");
+    session.set_native_deferred_tools(true);
+    let events: Vec<AgentEvent> = session
+        .run("read the fixture")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Error { .. })));
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    let read_spec = requests[0]
+        .tools
+        .iter()
+        .find(|tool| tool.name == "read_file")
+        .expect("builtin tool spec");
+    assert!(read_spec.defer_loading);
+    let search_spec = requests[0]
+        .tools
+        .iter()
+        .find(|tool| tool.name == "tools_search")
+        .expect("resident search tool");
+    assert!(!search_spec.defer_loading);
+    let leading = leading_system_contents(&requests[0]);
+    assert!(leading.iter().any(|content| content.starts_with("[内置工具目录]")));
+    assert!(leading
+        .iter()
+        .any(|content| content.contains("- read_file:")));
+    let search_result = requests[1]
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == agent_core::Role::Tool
+                && message.tool_call_id.as_deref() == Some("search-read")
+        })
+        .expect("search result");
+    assert!(search_result
+        .tool_references
+        .iter()
+        .any(|reference| reference == "read_file"));
+    assert!(search_result.content.contains("\"source\":\"builtin\""));
+    assert!(tool_message_content(&requests[2], "direct-read").contains("HELLO_BUILTIN"));
+    assert!(tool_message_content(&requests[3], "proxy-read").contains("HELLO_BUILTIN"));
 }
 
 #[tokio::test]
