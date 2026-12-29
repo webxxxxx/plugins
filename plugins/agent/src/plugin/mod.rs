@@ -530,6 +530,7 @@ enum ChatStart {
         title_prompt: Option<String>,
         notify: Option<ChatNotify>,
         callbacks: Vec<ChatCallback>,
+        refresh_transcript_on_start: bool,
     },
     Steered {
         session_id: SessionId,

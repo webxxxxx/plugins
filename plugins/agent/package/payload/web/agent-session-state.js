@@ -45,6 +45,10 @@ export function applySessionState(
     else if (!view.turnStartedAt) view.turnStartedAt = Date.now();
   }
   updateChrome();
+  if (Array.isArray(params.user_prompts)) view.userPrompts = params.user_prompts;
+  if (Array.isArray(params.user_attachments)) view.userAttachments = params.user_attachments;
+  if (Array.isArray(params.user_message_times)) view.userTimes = params.user_message_times;
+  if (params.last_user_at !== undefined) view.lastUserAt = params.last_user_at;
   if (params.session_id && String(params.session_id) === String(view.sessionId ?? '')) {
     refreshHeaderData?.();
   }

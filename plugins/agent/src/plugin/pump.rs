@@ -29,6 +29,7 @@ pub(super) async fn pump_run(
     notify: Option<ChatNotify>,
     callbacks: Vec<ChatCallback>,
     host_events_enabled: bool,
+    refresh_transcript_on_start: bool,
 ) {
     let now_ms = || {
         SystemTime::now()
@@ -51,6 +52,62 @@ pub(super) async fn pump_run(
     let mut overrides_saved_at = Instant::now();
     while let Some(event) = run.next().await {
         turn_status = turn_status_for(&event, turn_status);
+        if refresh_transcript_on_start
+            && matches!(&event, AgentEvent::TurnStarted { .. })
+        {
+            let (user_prompts, user_attachments, user_message_times, last_user_at) = {
+                let overrides = session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                let entry = overrides.sessions.get(&session_id.to_string());
+                (
+                    entry
+                        .map(|entry| entry.user_prompts.clone())
+                        .unwrap_or_default(),
+                    entry
+                        .map(|entry| entry.user_attachments.clone())
+                        .unwrap_or_default(),
+                    entry
+                        .map(|entry| entry.user_message_times.clone())
+                        .unwrap_or_default(),
+                    entry.and_then(|entry| entry.last_user_at),
+                )
+            };
+            emit(
+                "notifications/message",
+                json!({
+                    "type": "state",
+                    "session_id": session_id.to_string(),
+                    "running": true,
+                    "turn_started_at_ms": turn_started_at_ms,
+                    "user_prompts": user_prompts,
+                    "user_attachments": user_attachments,
+                    "user_message_times": user_message_times,
+                    "last_user_at": last_user_at,
+                }),
+            );
+            if let Ok((messages, messages_total, messages_offset, user_turns_before, _)) =
+                session_frame_messages(&store, session_id).await
+            {
+                let context = session.context_usage().await;
+                emit(
+                    "notifications/message",
+                    json!({
+                        "type": "transcript",
+                        "session_id": session_id.to_string(),
+                        "running": true,
+                        "turn_started_at_ms": turn_started_at_ms,
+                        "messages": messages,
+                        "messages_total": messages_total,
+                        "messages_offset": messages_offset,
+                        "user_turns_before": user_turns_before,
+                        "context_tokens": context.tokens,
+                        "context_window": context.window,
+                        "compaction_threshold": context.compaction_threshold,
+                    }),
+                );
+            }
+        }
         if let AgentEvent::ToolCallCompleted {
             tool_name,
             success,

@@ -736,3 +736,22 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：宿主 run 列表查询成功、需求有 effort、非完成/阻塞、无活跃 run 且无任何 run 记录时，活动阶段派生状态改为 `stopped_failed`，`flow_error` 写 `status:missing` 与“流程数据不存在（可能已被清理），请重新启动流程”；`completion_check`/`pending`/`blocked`/`completed` 与宿主流表失败时的降级行为不变。
 - 验证：WebXUI workbench 回归用例覆盖无 run + spec/未关闭票据 → `stopped_failed`、`flow_active=false`、重新 implement 能起新 run；见票面 #201。
 - 验证结果：新增回归通过；WebXUI 串行全量 189 passed（并行全量下两个既有 `dev_run` 时序用例等待窗口超时，单独复跑与串行全量通过）。
+
+## 84. 各阶段 prompt 去掉 Tailwind 强制要求（#202，ADR-0123）
+
+- 现象：实施需求 prompt 仍要求 “Vite + Svelte 5 + Tailwind” 和 “spec/票必须要求标准 Svelte/Tailwind 实现”，但 ADR-0077 后的标准工程模板没有 Tailwind 依赖、Vite 插件和配置。
+- 修复：清理 requirement-initial/added、prototype、dev-ticket、spec-review、spec-complete 六个 prompt 及脚手架 README/模块注释中的 Tailwind 要求，统一改为标准 Svelte 5 + 项目现有 CSS/内置组件样式；不向脚手架新增 Tailwind，不放行 A2UI/current.json 等旧架构。
+- 验证：prompt/skill Tailwind 断言通过；WebXUI 串行全量 190 passed；宿主共享技能副本已同步且一致；`git diff --check` 通过。
+
+## 85. WebXUI 待办回答后 Agent 页面延迟显示（#203，ADR-0124）
+
+- 现象：在 WebXUI 待办回答 `agent.question` 后，Agent 聊天页看不到用户刚选的答案，直到 AI 输出结束才出现。
+- 根因：`apply_decision` 用 `agent.chat(interaction_responses)` 启动回合；Agent 后端只在 `turn_done` 下发 transcript，回合开始只发 running 状态；外部提交没有 Agent 前端的乐观用户气泡。
+- 修复：core 在 user 消息持久化后再发 `TurnStarted`；`pump_run` 对带交互回答的回合在 `TurnStarted` 时先推送含 user_prompts/user_attachments/user_message_times/last_user_at 的 state（前端 applySessionState 接收），再推送 running=true 的 transcript（messages），前端立即重绘并显示答案/摘要；模型输出与 `turn_done` 流程不变。
+- 验证：Agent core 全量通过、Agent 插件 209 passed；新增 `tests/session-state.test.mjs` 通过；`node --check` 与 `git diff --check` 通过；完整 Edge headless UI DOM 回归本机返回空 DOM，未取得浏览器级结果。
+
+## 86. 原型/开发 prompt 对齐编辑器可编辑子集（#204，ADR-0125）
+
+- 现象：原型 prompt 允许自定义组件和“复杂动态按代码模式”，还说新增节点可省略 `data-wx-id`；但 PageCodec 要求 `root` 根、所有节点唯一 id、内置组件或原生 HTML，项目自定义组件 import 会退到 raw 源码模式，导致模型写的 Svelte 页在编辑器里无法可视化编辑。
+- 修复：所有会写页面的 prompt 与 `skills/webxui` 改为明确要求编辑器可往返子集（root/唯一 data-wx-id、只用内置组件或原生 HTML、静态数据 `let data = $state({...})` 与受支持绑定/列表/条件，不 import 自定义组件、不写复杂表达式）；示例数据内联在 Svelte/TS 源码，不要求独立原型 JSON 数据文件，`.workbench/prototype-confirmation.json` 仅是 G2 内部基线。
+- 验证：prompt 回归断言通过（root/唯一锚点/内置组件/禁止自定义组件 import/不生成独立 JSON 数据文件）；WebXUI 串行全量 190 passed；`git diff --check` 通过。

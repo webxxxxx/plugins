@@ -2,6 +2,7 @@
 
 - 状态：Accepted（2026-12-28）
 - 关联：issue #186、ADR-0076、源码仓 ADR-0016
+- 后续：ADR-0123 清理各阶段 prompt 与脚手架说明中残留的 Tailwind 强制要求。
 - 范围：`plugins/webxui/src/standard_project.rs`、`plugins/webxui/scripts/sync-editor.mjs`、`plugins/webxui/package/payload/web/editor/`
 
 ## 背景

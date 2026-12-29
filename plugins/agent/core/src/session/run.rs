@@ -11,9 +11,6 @@ impl SessionInner {
         persist_user: bool,
         max_model_steps: Option<usize>,
     ) {
-        if tx.send(AgentEvent::TurnStarted { turn_id }).await.is_err() {
-            return;
-        }
         let _turn_guard = tokio::select! {
             _ = cancel.cancelled() => {
                 send_cancelled(&tx, turn_id).await;
@@ -37,6 +34,9 @@ impl SessionInner {
                 history.extend(hidden_context);
                 history.push(user_message);
             }
+        }
+        if tx.send(AgentEvent::TurnStarted { turn_id }).await.is_err() {
+            return;
         }
         let mut total_usage = None;
         let mut overflow_retries = 0_usize;

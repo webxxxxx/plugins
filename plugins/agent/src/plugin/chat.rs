@@ -462,6 +462,7 @@ impl AgentPlugin {
                 title_prompt,
                 notify,
                 callbacks,
+                refresh_transcript_on_start: !interaction_responses.is_empty(),
             })
         })?;
         match started {
@@ -481,6 +482,7 @@ impl AgentPlugin {
                 title_prompt,
                 notify,
                 callbacks,
+                refresh_transcript_on_start,
             } => {
                 let state = Arc::clone(&self.state);
                 let store = Arc::clone(&self.store);
@@ -508,6 +510,7 @@ impl AgentPlugin {
                         notify,
                         callbacks,
                         host_events_enabled,
+                        refresh_transcript_on_start,
                     )
                     .await;
                 });

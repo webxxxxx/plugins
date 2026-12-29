@@ -1,5 +1,7 @@
 # ADR-0075：WebXUI 全面迁移到 Vite + Svelte 5 + Tailwind，移除 A2UI/AOT
 
+> 后续修订：ADR-0077 已移除标准工程模板的 Tailwind 依赖与配置；各阶段 prompt 的 Tailwind 强制要求已由 ADR-0123 清理。本文其余架构决策仍有效。
+
 - 状态：Accepted（2026-12-28）
 - 取代：ADR-0066 的发布构建链部分、ADR-0068 的 frontend 根/Node/AOT/functionCall/UiStore 决策；与 ADR-0070/0071/0072/0073/0074 的 Express/refine/槽位实现一并退役
 - 关联：`plugins/webxui/src/standard_project.rs`、`plugins/webxui/src/main.rs`、`plugins/webxui/src/edit.rs`、`plugins/webxui/src/workbench/editor.rs`、`plugins/webxui/src/workbench/flows.rs`、`plugins/webxui/src/components.rs`、`plugins/webxui/src/ui_packs.rs`、`plugins/webxui/package/prompts/*`、`skills/webxui/SKILL.md`、WebXUI 源码 `src/`、`spikes/editor-prototype/`、`docs/frontend-standards.md`、WebXUI 源码 ADR-0015

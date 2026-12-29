@@ -1,0 +1,64 @@
+use super::*;
+
+#[test]
+fn workbench_stage_prompts_do_not_require_tailwind() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("package")
+        .join("prompts");
+    let mut names: Vec<String> = fs::read_dir(&dir)
+        .expect("prompts dir")
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let path = entry.path();
+            (path.extension().and_then(|value| value.to_str()) == Some("md"))
+                .then(|| path.file_stem()?.to_str().map(str::to_string))
+                .flatten()
+        })
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        vec![
+            "dev-ticket",
+            "prototype",
+            "requirement-added",
+            "requirement-initial",
+            "spec-complete",
+            "spec-review",
+        ]
+    );
+    for name in names {
+        let text = fs::read_to_string(dir.join(format!("{name}.md"))).expect("prompt file");
+        assert!(
+            !text.to_lowercase().contains("tailwind"),
+            "{name}.md 仍要求 Tailwind，但标准工程脚手架已移除 Tailwind"
+        );
+        assert!(
+            text.contains("data-wx-id"),
+            "{name}.md 缺少编辑器 data-wx-id 约束"
+        );
+    }
+    let prototype =
+        fs::read_to_string(dir.join("prototype.md")).expect("prototype prompt");
+    assert!(prototype.contains("data-wx-id=\"root\""));
+    assert!(prototype.contains("不要 import 项目自定义组件"));
+    assert!(prototype.contains("不要生成单独 JSON 数据文件"));
+    assert!(!prototype.contains("新增节点可省略"));
+
+    let skill_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("skills")
+        .join("webxui");
+    for relative in ["SKILL.md", "reference/frontend.md"] {
+        let text = fs::read_to_string(skill_dir.join(relative)).expect("webxui skill file");
+        assert!(
+            !text.to_lowercase().contains("tailwind"),
+            "{relative} 仍要求 Tailwind"
+        );
+        assert!(
+            text.contains("data-wx-id"),
+            "{relative} 缺少编辑器 data-wx-id 约束"
+        );
+    }
+}
