@@ -2,6 +2,8 @@
 
 use super::*;
 
+const SESSION_META_SAVE_INTERVAL: Duration = Duration::from_secs(1);
+
 /// 回合开始推送给 agent UI 的 state 通知；后台/外部启动的回合也能即时显示运行指示。
 pub(super) fn turn_started_state_message(session_id: &SessionId, turn_started_at_ms: u64) -> Value {
     json!({
@@ -45,6 +47,8 @@ pub(super) async fn pump_run(
         turn_started_state_message(&session_id, turn_started_at_ms),
     );
     let mut turn_status: Option<&'static str> = None;
+    let mut overrides_dirty = false;
+    let mut overrides_saved_at = Instant::now();
     while let Some(event) = run.next().await {
         turn_status = turn_status_for(&event, turn_status);
         if let AgentEvent::ToolCallCompleted {
@@ -72,7 +76,7 @@ pub(super) async fn pump_run(
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as u64;
-            let snapshot = {
+            {
                 let mut overrides = session_overrides
                     .lock()
                     .expect("session override lock poisoned");
@@ -84,11 +88,8 @@ pub(super) async fn pump_run(
                 entry.user_message_times.push(now);
                 entry.user_prompts.push(message.content.clone());
                 entry.user_attachments.push(Vec::new());
-                overrides.clone()
-            };
-            if let Err(error) = save_session_overrides_file(&data_dir, &snapshot) {
-                log_warn!("保存会话元数据失败：{error}");
             }
+            overrides_dirty = true;
         }
         emit(
             "notifications/message",
@@ -116,6 +117,19 @@ pub(super) async fn pump_run(
                     "compaction_threshold": context.compaction_threshold,
                 }),
             );
+        }
+        if overrides_dirty && overrides_saved_at.elapsed() >= SESSION_META_SAVE_INTERVAL {
+            let snapshot = session_overrides
+                .lock()
+                .expect("session override lock poisoned")
+                .clone();
+            match save_session_overrides_file(&data_dir, &snapshot) {
+                Ok(()) => {
+                    overrides_dirty = false;
+                    overrides_saved_at = Instant::now();
+                }
+                Err(error) => log_warn!("保存会话元数据失败：{error}"),
+            }
         }
     }
     let loaded = match store.load_session_shared(session_id).await {
@@ -148,7 +162,7 @@ pub(super) async fn pump_run(
                 .filter(|message| message.role == Role::User)
                 .count();
             if user_count > 0 {
-                let snapshot = {
+                {
                     let mut overrides = session_overrides
                         .lock()
                         .expect("session override lock poisoned");
@@ -162,11 +176,8 @@ pub(super) async fn pump_run(
                     let index = user_count - 1;
                     entry.turn_durations[index] =
                         entry.turn_durations[index].saturating_add(duration_ms);
-                    overrides.clone()
-                };
-                if let Err(error) = save_session_overrides_file(&data_dir, &snapshot) {
-                    log_warn!("保存回合耗时失败：{error}");
                 }
+                overrides_dirty = true;
             }
         }
         let overrides = session_overrides
@@ -180,6 +191,15 @@ pub(super) async fn pump_run(
     } else {
         Vec::new()
     };
+    if overrides_dirty {
+        let snapshot = session_overrides
+            .lock()
+            .expect("session override lock poisoned")
+            .clone();
+        if let Err(error) = save_session_overrides_file(&data_dir, &snapshot) {
+            log_warn!("保存会话元数据失败：{error}");
+        }
+    }
     let turn_stats = turn_stats_json(&store, loaded.as_deref(), &turn_durations).await;
     let (messages, messages_total, messages_offset, user_turns_before) =
         match loaded.as_ref() {

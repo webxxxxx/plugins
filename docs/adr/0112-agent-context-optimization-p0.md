@@ -321,3 +321,20 @@
 
 - 单元测试覆盖计划保留计数在尾部超预算/overflow 时仍覆盖最后 user 与后续消息；现有上下文压缩、图片保护、摘要校验与 spill 测试按新语义更新并通过。
 - core/plugins 全量测试、size-lint、`git diff --check`。
+
+## 追加：P2-2 会话元数据防抖
+
+### Context
+
+- `pump_run` 在每个 `Steered` 事件和回合结束时都立即把整个 `SessionOverrides` 表写入 `session-meta.json`；长回合连续插话会反复重写所有会话条目。
+- P2-1 已移除前端定时轮询；`session_state` 不返回会话/项目列表，`status` 只返回运行态与上下文/配置摘要。
+
+### Decision
+
+- `pump_run` 维护会话元数据脏标记与 1 秒节流：Steered/回合耗时只先更新内存，距上次保存不足 1 秒时不再写盘；回合结束（含无后续事件）强制快照保存一次，确保最终状态落盘。
+- 不在事件循环内为每次插话同步写整个 JSON；最终保存仍使用原子写与现有的会话条目结构，加载/其他管理操作的行为不变。
+- 轮询接口不需要新增字段；已移除的轮询路径不再返回任何冗余负载。
+
+### Verification
+
+- 现有 steer、会话元数据、重启恢复与回合统计测试继续通过；`cargo test --offline`、size-lint、`git diff --check`。
