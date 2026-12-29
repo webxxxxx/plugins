@@ -55,6 +55,7 @@ impl AgentPlugin {
                 Arc::clone(&self.mcp_provider),
                 self.runtime.handle().clone(),
                 receiver,
+                Arc::clone(&self.host_catalog_dirty),
             );
         }
         self.publish_interrupted_turns();
@@ -241,6 +242,7 @@ impl AgentPlugin {
             extensions: StdMutex::new(extensions),
             extension_host_pending,
             core_rebuild_pending: AtomicBool::new(false),
+            host_catalog_dirty: Arc::new(AtomicBool::new(false)),
             extension_host_available: defer_host_tools,
             extension_refreshed_at: StdMutex::new(None),
             interactions: InteractionKindRegistry::builtin(),

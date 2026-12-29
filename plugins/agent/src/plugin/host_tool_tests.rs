@@ -428,6 +428,9 @@ fn host_catalog_follows_pages_and_retries_when_bridge_version_changes() {
     let server = thread::spawn(move || {
         let bodies = [
             json!({
+                "services": [{"summary": {"id": "a", "enabled": true}}, {"summary": {"id": "b", "enabled": true}}]
+            }),
+            json!({
                 "version": 1,
                 "tools": [{"name": "a.one", "description": "one", "inputSchema": {"type": "object"}}],
                 "next": "cursor-1"
@@ -447,11 +450,16 @@ fn host_catalog_follows_pages_and_retries_when_bridge_version_changes() {
                 "tools": [{"name": "b.three", "description": "three", "inputSchema": {"type": "object"}}]
             }),
         ];
-        for body in bodies {
+        for (index, body) in bodies.into_iter().enumerate() {
             let (mut stream, _) = listener.accept().expect("accept");
             let request = super::tests::read_request(&mut stream);
+            let expected = if index == 0 {
+                "\"name\":\"svcd.services\""
+            } else {
+                "\"name\":\"svcd.capability_catalog\""
+            };
             assert!(
-                request.contains("\"name\":\"svcd.capability_catalog\""),
+                request.contains(expected),
                 "{request}"
             );
             let body = body.to_string();

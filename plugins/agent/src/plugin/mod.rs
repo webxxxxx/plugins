@@ -533,6 +533,8 @@ pub struct AgentPlugin {
     extension_host_pending: bool,
     /// 运行中的会话结束后需要把当前会话迁移到新核心（扩展/宿主工具重建延迟生效）。
     core_rebuild_pending: AtomicBool,
+    /// 宿主插件启停事件到达；下次调用时触发核心重建，刷新宿主工具目录。
+    host_catalog_dirty: Arc<AtomicBool>,
     /// 是否处于可用宿主 Peer 的模式；单元测试/独立运行时不自动访问宿主。
     extension_host_available: bool,
     /// 上次成功读取宿主插件目录的时刻，用于扩展目录缓存过期。

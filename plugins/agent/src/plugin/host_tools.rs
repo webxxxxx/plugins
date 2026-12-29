@@ -382,6 +382,24 @@ pub(super) fn load_host_tool_catalog_with_client(
     if !enabled {
         return None;
     }
+    let disabled_plugins = runtime.block_on(async {
+        match tokio::time::timeout(
+            Duration::from_secs(5),
+            client.call("svcd.services", json!({})),
+        )
+        .await
+        {
+            Ok(Ok(value)) => disabled_host_plugins(&decode_mcp_value(value)),
+            Ok(Err(error)) => {
+                log_warn!("读取宿主服务状态失败，无法过滤已禁用插件的工具：{error}");
+                HashSet::new()
+            }
+            Err(_) => {
+                log_warn!("读取宿主服务状态超时，无法过滤已禁用插件的工具");
+                HashSet::new()
+            }
+        }
+    });
     let mut items = Vec::new();
     for attempt in 0..2 {
         items.clear();
@@ -457,14 +475,6 @@ pub(super) fn load_host_tool_catalog_with_client(
         if !host_tool_allowed(name) {
             continue;
         }
-        if let Some(replacement) = native_host_tool_replacement(name, web_tools_enabled) {
-            alternatives.push(HostToolAlternative::new(name, replacement));
-            continue;
-        }
-        let source_description = mcp_item_description(item, name).to_string();
-        let raw_schema = item.get("inputSchema").cloned().unwrap_or(Value::Null);
-        let (input_schema, schema_degraded) = normalize_host_schema(&raw_schema);
-        let permission = host_tool_permission(item);
         let plugin = item
             .get("plugin")
             .and_then(Value::as_str)
@@ -475,6 +485,17 @@ pub(super) fn load_host_tool_catalog_with_client(
                     .unwrap_or(name)
                     .to_string()
             });
+        if disabled_plugins.contains(&plugin) {
+            continue;
+        }
+        if let Some(replacement) = native_host_tool_replacement(name, web_tools_enabled) {
+            alternatives.push(HostToolAlternative::new(name, replacement));
+            continue;
+        }
+        let source_description = mcp_item_description(item, name).to_string();
+        let raw_schema = item.get("inputSchema").cloned().unwrap_or(Value::Null);
+        let (input_schema, schema_degraded) = normalize_host_schema(&raw_schema);
+        let permission = host_tool_permission(item);
         let plugin_display = item
             .get("pluginName")
             .and_then(Value::as_str)
@@ -526,6 +547,26 @@ pub(super) fn load_host_tool_catalog_with_client(
         );
     }
     Some(HostToolCatalog::new(entries, workspace).with_alternatives(alternatives))
+}
+
+/// 从宿主服务投影中收集显式禁用（`enabled=false`）的插件 id。
+/// 工具型插件常见 `enabled=true, state=stopped` 按需调用，不能仅按 state 过滤。
+fn disabled_host_plugins(services: &Value) -> HashSet<String> {
+    let mut disabled = HashSet::new();
+    for group in ["services", "cores", "packages"] {
+        let Some(items) = services.get(group).and_then(Value::as_array) else {
+            continue;
+        };
+        for item in items {
+            let summary = item.get("summary").unwrap_or(item);
+            if summary.get("enabled").and_then(Value::as_bool) == Some(false) {
+                if let Some(id) = summary.get("id").and_then(Value::as_str) {
+                    disabled.insert(id.to_string());
+                }
+            }
+        }
+    }
+    disabled
 }
 
 /// 计算顶层宿主工具名：预设显式配置优先，否则继承插件配置（默认仅 svcd.services）；其余走加载策略。

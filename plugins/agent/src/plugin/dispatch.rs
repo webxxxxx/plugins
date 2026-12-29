@@ -5,6 +5,9 @@ impl Plugin for AgentPlugin {
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         self.ensure_deferred_host_tools();
+        if self.host_catalog_dirty.swap(false, Ordering::Relaxed) {
+            self.core_rebuild_pending.store(true, Ordering::Relaxed);
+        }
         if self.core_rebuild_pending.load(Ordering::Relaxed) {
             let active_running = self.runtime.block_on(async {
                 self.state

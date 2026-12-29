@@ -85,3 +85,22 @@
 - P2 事件通知验证：core 测试覆盖 `JobManager::subscribe_changes` 注册/删除/清理通知与子代理 `SubagentProgress` 转发；插件 `events` 测试覆盖 `subagent_progress` 序列化；`node --check` 校验前端语法；UI DOM 测试需可用无头浏览器，本机当前未产出 DOM。
 - 回归用例：图片固定视觉预算；128k 默认阈值与 max_output_tokens 预留；usage 双向锚点及重置；deferred 工具未加载不计入、活动窗口引用上限与 `/clear`/恢复后旧引用消失；宿主大输出可完整返回并 spill；suggest 关闭后请求不含工具且历史过滤保持配对；read_file 32KB 分页；固定前缀无收益时跳过压缩并仅提示一次、当前用户图片会被丢弃时跳过压缩、overflow 固定前缀超可用窗口时不发起摘要并报错建议新建会话。
 - 测试设施：不验证 usage 的 mock provider 正常应答使用 0 input tokens，避免新锚点把合成用例的真实估算拉到个位数；验证锚点的用例使用合理的正 input tokens。
+
+## 追加：宿主工具目录按插件启用状态过滤（事件驱动）
+
+### Context
+
+- `svcd.capability_catalog` 会列出已安装插件声明的能力，即使对应插件处于 `enabled=false / stopped`；Agent 宿主工具目录加载只按名称、权限、工作区与原生替代过滤，导致禁用插件（如 anydoc、pdf-edit、turso、photocraft、ocr）的工具仍出现在 `tools_search` / 顶层工具中。
+- 宿主事件总线原先只有 `service.config_changed`、`service.flow_run_changed`、`service.flow_run_progress`；enable/disable 只改标记不发布事件。宿主侧已新增 `service.state_changed`（plugin-manager 票 #1183、ADR-0082），payload `{service, enabled}`。
+- 工具型插件常见 `enabled=true, state=stopped`（按需调用），不能按 `state` 过滤。
+
+### Decision
+
+- 加载宿主目录前读取 `svcd.services`，从 `services/cores/packages` 收集 `enabled=false` 的插件 id，过滤 `capability_catalog` 中 `plugin` 匹配的条目；只按 `enabled=false` 过滤，不按 `state` 过滤；状态读取失败记录警告并保留原目录（fail-open）。
+- 插件 `host_events` 订阅 `service.config_changed` 与 `service.state_changed`；旧宿主拒绝未知主题时回退只订阅 `service.config_changed`，不破坏 MCP 刷新。收到 `service.state_changed` 或 `Reset` 时设置 `host_catalog_dirty`。
+- `AgentPlugin::call` 在下次调用时把 dirty 转为既有 `core_rebuild_pending`，复用 `rebuild_core_for_new_sessions` 重建宿主工具目录；运行中的会话不打断，空闲会话立即迁移到新核心。依然不使用轮询。
+
+### Verification
+
+- 插件测试：mock `svcd.services` + `svcd.capability_catalog` 验证 `enabled=false` 工具被排除、`enabled=true, state=stopped` 的 web-search/web-fetch 保留；`cargo test --offline`（`plugins/agent`）全通过；host_events 单测覆盖 state_changed/Reset 标记 dirty。
+- 宿主测试：plugin-manager #1183 的 kernel events 白名单/发布 payload 与 bridge 订阅测试通过。

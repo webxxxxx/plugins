@@ -72,6 +72,13 @@
         let server = thread::spawn(move || {
             let mut requests = Vec::new();
             let bodies = [json!({
+                "services": [
+                    {"summary": {"id": "webxui", "enabled": true, "state": "running"}},
+                    {"summary": {"id": "svcd", "enabled": true, "state": "running"}},
+                    {"summary": {"id": "off", "enabled": false, "state": "stopped"}},
+                    {"summary": {"id": "web-search", "enabled": true, "state": "stopped"}}
+                ]
+            }), json!({
                 "version": 1,
                 "tools": [
                     {
@@ -152,6 +159,12 @@
                         "name": "mcp.call",
                         "description": "raw forwarding",
                         "inputSchema": {"type": "object"}
+                    },
+                    {
+                        "name": "off.tool",
+                        "description": "disabled plugin tool",
+                        "plugin": "off",
+                        "inputSchema": {"type": "object"}
                     }
                 ]
             })];
@@ -190,11 +203,16 @@
         )
         .expect("host catalog");
         let requests = server.join().expect("mock host");
-        assert_eq!(requests.len(), 1);
+        assert_eq!(requests.len(), 2);
         assert!(
-            requests[0].contains("\"name\":\"svcd.capability_catalog\""),
+            requests[0].contains("\"name\":\"svcd.services\""),
             "{}",
             requests[0]
+        );
+        assert!(
+            requests[1].contains("\"name\":\"svcd.capability_catalog\""),
+            "{}",
+            requests[1]
         );
         let names: Vec<&str> = catalog
             .entries()
@@ -483,7 +501,11 @@
         assert!(!plugin.host_tools_pending);
         assert_eq!(
             *calls.lock().expect("counter lock poisoned"),
-            vec!["services".to_string(), "capability_catalog".to_string()]
+            vec![
+                "services".to_string(),
+                "services".to_string(),
+                "capability_catalog".to_string()
+            ]
         );
         // TTL 内读取扩展列表复用缓存；手动刷新才会再次访问宿主目录。
         let before = calls.lock().expect("counter lock poisoned").len();
@@ -501,6 +523,11 @@
         let address = listener.local_addr().expect("mock address");
         let server = thread::spawn(move || {
             let bodies = [json!({
+                "services": [
+                    {"summary": {"id": "web-search", "enabled": true, "state": "stopped"}},
+                    {"summary": {"id": "web-fetch", "enabled": true, "state": "stopped"}}
+                ]
+            }), json!({
                 "version": 1,
                 "tools": [
                     {
@@ -876,4 +903,3 @@
             panic!("workspace_write session should reject workspace-outside files");
         };
     }
-
