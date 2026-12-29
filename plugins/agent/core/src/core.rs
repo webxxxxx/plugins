@@ -57,6 +57,8 @@ pub struct CoreConfig {
     tool_groups: Vec<String>,
     /// 会话级上下文存储根目录（spill/笔记等）；未配置时禁用 spill 与会话笔记。
     context_storage: Option<PathBuf>,
+    /// 插件 data 目录；图片附件引用相对于它解析（引用文件必须位于其 attachments/ 下）。
+    attachment_root: Option<PathBuf>,
     /// 额外允许的子代理/文件工作区根目录（canonicalize 后生效）。
     workspace_roots: Vec<PathBuf>,
     /// 宿主工具加载策略（搜索、前置加载或按窗口百分比自动）。
@@ -95,6 +97,7 @@ impl CoreConfig {
             tool_wait_ms: 10_000,
             tool_groups: Vec::new(),
             context_storage: None,
+            attachment_root: None,
             workspace_roots: Vec::new(),
             host_tool_loading: HostToolLoading::default(),
             deferred_host_tools: Vec::new(),
@@ -160,8 +163,15 @@ impl CoreConfig {
     /// 使用默认 JSONL 存储，根目录设为给定路径；同时把会话上下文存储放在其下的 `context/`。
     pub fn with_data_dir(mut self, root: impl Into<PathBuf>) -> Self {
         let root = root.into();
+        self.attachment_root = Some(root.clone());
         self.session_store = Arc::new(JsonlSessionStore::new(&root));
         self.context_storage = Some(root.join("context"));
+        self
+    }
+
+    /// 设置图片附件引用的解析根目录（通常为 Agent data 目录）。
+    pub fn with_attachment_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.attachment_root = Some(root.into());
         self
     }
 
@@ -381,6 +391,7 @@ impl Core {
             host_tool_loading: config.host_tool_loading,
             deferred_host_tools: config.deferred_host_tools,
             context_storage: config.context_storage,
+            attachment_root: config.attachment_root,
             job_manager,
             tool_wait_ms: config.tool_wait_ms,
             workspace_roots: config.workspace_roots,
@@ -428,7 +439,8 @@ impl Core {
             .registry
             .reserve(session_id, lease, SessionKind::TopLevel)?;
         let next_turn = next_turn_from_records(&loaded.records);
-        let messages = repair_interrupted_tool_calls(loaded.messages.clone());
+        let mut messages = repair_interrupted_tool_calls(loaded.messages.clone());
+        crate::attachment::downgrade_legacy_inline_images(&mut messages);
         let messages = apply_tool_result_prunes(messages, &loaded.records);
         let restored = restore_context(&loaded.records, messages.len());
         Ok(Session::resume(

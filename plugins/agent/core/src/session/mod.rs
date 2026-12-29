@@ -100,6 +100,8 @@ pub(crate) struct SessionDeps {
     pub(crate) deferred_host_tools: Vec<Arc<dyn Tool>>,
     pub(crate) tool_catalog: Option<Arc<ToolCatalog>>,
     pub(crate) context_storage: Option<PathBuf>,
+    /// 图片附件引用解析根目录（插件 data 目录）。
+    pub(crate) attachment_root: Option<PathBuf>,
     pub(crate) job_manager: Arc<JobManager>,
     pub(crate) tool_wait_ms: u64,
     pub(crate) workspace_roots: Vec<PathBuf>,
@@ -331,12 +333,17 @@ impl SessionInner {
             .clone()
     }
 
-    /// 构造携带当前会话 provider/模型/推理等级选择的模型请求。
-    pub(super) fn model_request(
+    /// 组装携带当前会话 provider/模型/推理等级选择的模型请求；图片引用在此按需展开。
+    pub(super) async fn model_request(
         &self,
-        messages: Vec<Message>,
+        mut messages: Vec<Message>,
         cancel: CancelToken,
     ) -> ModelRequest {
+        crate::attachment::materialize_images(
+            &mut messages,
+            self.deps.attachment_root.as_deref(),
+        )
+        .await;
         let selection = self.model_selection();
         let mut request = ModelRequest::new(messages, cancel);
         if let Some(provider) = selection.provider.clone() {

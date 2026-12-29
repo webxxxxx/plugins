@@ -260,6 +260,7 @@ pub(super) fn build_core(
         .with_max_sessions(config.max_loaded_sessions)
         .with_shared_workspace(true)
         .with_context_storage(data_dir.join("context"))
+        .with_attachment_root(data_dir)
         .with_context_policy(context_policy)
         .with_host_tool_loading(config.host_tool_loading)
         .with_system_prompt(system_prompt)

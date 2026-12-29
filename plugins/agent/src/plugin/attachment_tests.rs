@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::{StoredContent, StoredMessage};
 
 fn call_json(plugin: &mut AgentPlugin, name: &str, arguments: &Value) -> Value {
     let ToolOutcome::Text(text) = plugin.call(name, arguments) else {
@@ -197,4 +198,88 @@ fn attachment_upload_copies_host_blob_and_enforces_limit() {
     ) else {
         panic!("legacy inline argument should be rejected");
     };
+}
+
+#[test]
+fn file_preview_keeps_legacy_embedded_image_fallback() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".to_string(),
+        model: "mock-model".to_string(),
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+    let state = call_json(&mut plugin, "state", &json!({}));
+    let session_id = state["session_id"].as_str().expect("session").to_string();
+    let source = temp.path().join("legacy.png");
+    std::fs::write(&source, [1_u8, 2, 3, 4]).expect("blob file");
+    let upload = call_json(
+        &mut plugin,
+        "attachment_upload",
+        &json!({
+            "session_id": session_id,
+            "name": "legacy.png",
+            "mime": "image/png",
+            "blob": {
+                "$blob": "sha256:legacy",
+                "path": source.to_string_lossy(),
+                "size": 4
+            }
+        }),
+    );
+    let attachment = upload["attachment"].clone();
+    let path = attachment["path"].as_str().expect("path").to_string();
+    std::fs::remove_file(temp.path().join(&path)).expect("remove image");
+    {
+        let mut overrides = plugin
+            .session_overrides
+            .lock()
+            .expect("session override lock poisoned");
+        overrides
+            .sessions
+            .entry(session_id.clone())
+            .or_default()
+            .user_attachments
+            .push(vec![
+                serde_json::from_value(attachment).expect("attachment info"),
+            ]);
+    }
+    plugin.save_session_overrides().expect("save overrides");
+    let parsed = parse_session_id(&session_id).expect("session id");
+    plugin.runtime.block_on(async {
+        plugin
+            .store
+            .append(
+                parsed,
+                SessionRecord::Message {
+                    turn_id: TurnId::from(1),
+                    message: StoredMessage {
+                        role: Role::User,
+                        content: StoredContent::Text {
+                            text: "legacy image".to_string(),
+                        },
+                        reasoning_content: None,
+                        reasoning_signature: None,
+                        tool_calls: Vec::new(),
+                        tool_call_id: None,
+                        images: vec![ImageInput::new(
+                            "image/png",
+                            "data:image/png;base64,AQIDBA==",
+                        )],
+                        tool_references: Vec::new(),
+                        metadata: None,
+                    },
+                },
+            )
+            .await
+            .expect("append legacy image");
+    });
+    let preview = call_json(
+        &mut plugin,
+        "file_preview",
+        &json!({"session_id": session_id, "path": path}),
+    );
+    assert_eq!(preview["ok"], true);
+    assert_eq!(preview["kind"], "image");
+    assert_eq!(preview["data_url"], "data:image/png;base64,AQIDBA==");
 }

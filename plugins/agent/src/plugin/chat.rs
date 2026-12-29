@@ -210,12 +210,24 @@ impl AgentPlugin {
                     if attachment.size > 8 * 1024 * 1024 {
                         return Err(format!("图片附件过大：{}（最大 8MB）", attachment.name));
                     }
-                    let bytes = std::fs::read(&attachment_files[index])
+                    if !attachment.mime.starts_with("image/") {
+                        return Err(format!("图片附件 MIME 无效：{}", attachment.name));
+                    }
+                    let file = &attachment_files[index];
+                    if !file.starts_with(&data_attachments_canon) {
+                        return Err(format!(
+                            "图片附件必须通过 attachment_upload 保存到内部附件目录：{}",
+                            attachment.name
+                        ));
+                    }
+                    let bytes = std::fs::read(file)
                         .map_err(|error| format!("读取图片附件失败：{error}"))?;
-                    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-                    images.push(ImageInput::new(
+                    let sha256 = agent_core::sha256_hex(&bytes);
+                    images.push(ImageInput::from_attachment(
                         attachment.mime.clone(),
-                        format!("data:{};base64,{}", attachment.mime, encoded),
+                        attachment.path.clone(),
+                        bytes.len() as u64,
+                        sha256,
                     ));
                 } else {
                     text_attachments.push((attachment, &attachment_files[index]));

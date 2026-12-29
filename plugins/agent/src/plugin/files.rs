@@ -149,6 +149,7 @@ impl AgentPlugin {
                         message
                             .images
                             .get(image_index)
+                            .filter(|image| !image.data_url.is_empty())
                             .map(|image| (attachment.clone(), image.clone()))
                     } else {
                         None
@@ -544,15 +545,8 @@ impl AgentPlugin {
                 let _ = std::fs::remove_file(&path);
                 return Err("保存附件失败：写入字节数与上传内容不一致".to_string());
             }
-            let kind = if mime.starts_with("image/") {
-                "image"
-            } else if mime.starts_with("text/")
-                || matches!(mime.as_str(), "application/json" | "application/pdf")
-            {
-                "text"
-            } else {
-                "other"
-            };
+            let sha256 = saved_attachment_sha256(&path)?;
+            let kind = attachment_kind(&mime);
             let relative = format!("attachments/{session_id}/{filename}");
             Ok(json!({
                 "ok": true,
@@ -562,6 +556,7 @@ impl AgentPlugin {
                     "mime": mime,
                     "kind": kind,
                     "size": size,
+                    "sha256": sha256,
                 },
             })
             .to_string())

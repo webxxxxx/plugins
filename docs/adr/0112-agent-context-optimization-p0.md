@@ -48,7 +48,7 @@
 ## Consequences
 
 - 128k 窗口可用输入显著提高，摘要次数与 prompt cache 重建减少；输出预留更贴近模型真实上限。固定前缀已超阈值的极端配置会被判定为无收益压缩，直接提示新建会话，避免反复摘要和缓存抖动。
-- 图片不再一进来就触发压缩或丢失；当前用户消息含图片且会因压缩被丢弃时跳过压缩并提示新建会话；transcript 仍暂存 base64（P1 再改为引用）。
+- 图片不再一进来就触发压缩或丢失；当前用户消息含图片且会因压缩被丢弃时跳过压缩并提示新建会话；P1-1 后新消息在 transcript/内存只保存附件引用，旧会话的内嵌图片恢复时降级为重新附加占位。
 - 偏好关闭时工具定义与调用均消失，节省固定 schema；历史中旧建议调用不再进入模型请求，但 UI 仍可显示。
 - 宿主大结果不再永久截断，代价是单次结果会先完整进入内存再由 spill 落盘。
 - 工作区规则超 4000 token 会被截断，完整内容需模型按路径读取。
@@ -104,3 +104,28 @@
 
 - 插件测试：mock `svcd.services` + `svcd.capability_catalog` 验证 `enabled=false` 工具被排除、`enabled=true, state=stopped` 的 web-search/web-fetch 保留；`cargo test --offline`（`plugins/agent`）全通过；host_events 单测覆盖 state_changed/Reset 标记 dirty。
 - 宿主测试：plugin-manager #1183 的 kernel events 白名单/发布 payload 与 bridge 订阅测试通过。
+
+## 追加：P1-1 图片附件引用化
+
+### Context
+
+- `sdk/llm/src/message.rs` 的 `ImageInput` 只有 `mime` 与 base64 `data_url`；`StoredMessage.images`、内存 `Message.images` 与摘要/模型请求都直接使用它，因此图片二进制随 transcript 与内存长期保留。
+- Agent 的 `chat` 在启动回合前读取图片附件并编码为 data URL；`attachment_upload` 已经把文件复制到插件 data 目录 `attachments/<session_id>/`，会话元数据已有路径、类型和大小，文件本身不依赖 transcript 保存二进制。
+- 模型 provider 协议仍要求出站请求携带 data URL（Chat Completions `image_url`、Responses `input_image`、Anthropic image block 均从该字段读取）；本次只改变持久化/内存表示与请求组装时机，不改变出站协议。
+- 历史会话 transcript 可能只存了内嵌 base64 图片，没有可引用的附件文件；旧会话恢复时不能继续把这些数据发进模型请求，也不能给出无法读取的本地路径误导模型或用户。
+
+### Decision
+
+- 扩展 `ImageInput`：保留 `mime`，新增可选 `attachment: ImageAttachment { path, size, sha256 }`；`data_url` 为空时不再序列化。新增用户图片在内存与 transcript 只保存附件引用，不保存 base64；`mime` 与引用一起构成 path/mime/size/hash。
+- `CoreConfig` 新增 `attachment_root`（默认无；`with_data_dir` 同步设置，插件构建时显式设为 Agent data 目录）。组装模型请求前，按引用读取 `attachment_root` 下 `attachments/` 内的文件，校验 `image/*`、文件大小上限 8MiB、引用 size 与 SHA-256；校验通过后只在请求副本中临时编码 data URL，历史消息不被改写。
+- 引用缺失、文件被清理或校验失败时，不给可读路径，只在发给模型的副本中追加明确的“图片附件不可用，请重新附加该图片”占位并移除该图片；当前用户图片的压缩保护仍按原有图片消息判断。
+- 旧会话恢复时把没有附件引用的内嵌 `data_url` 图片降级为占位并清空内存中的图片；原始 transcript 不重写，`file_preview` 仍可使用其中的旧 data URL 预览。旧图片不会进入模型请求。
+- 插件 `chat` 对图片附件只构造引用（校验文件位于内部附件目录、≤8MiB、计算 SHA-256），不再提前 base64；`attachment_upload` 返回 SHA-256 供客户端/元数据核对，但发送时由后端按文件重算，不能信任客户端哈希。
+- `file_preview` 对新引用按附件路径读取文件，对旧会话保留 transcript data URL 回退；附件文件缺失时前端继续显示“图片文件已被清理”，不伪装成可读取路径。
+
+### Verification
+
+- `cd plugins/agent/core && cargo test --offline`：覆盖引用消息持久化、请求时 materialize、缺失/校验失败占位、旧内嵌图片恢复占位、无 data URL 写入 transcript。
+- `cd plugins/agent && cargo test --offline`：覆盖上传返回 SHA-256、聊天请求临时带 data URL、transcript 不含 base64、旧 transcript 文件缺失时的 `file_preview` 行为。
+- `node --check plugins/agent/package/payload/web/agent.js`、`node tools/size-lint.mjs`（不新增超预算文件/行）。
+- 验证结果：`sdk/llm` 20 passed；`agent-core` 全量通过（`core/tests/images.rs` 2 passed）；`plugins/agent` 191 passed；size-lint 仍为既有 8 条违规，其中 `src/plugin/files.rs` 从 774 降到 769、没有新增违规文件。

@@ -20,7 +20,7 @@ pub use cancel::CancelToken;
 pub use error::ModelError;
 pub use event::ModelEvent;
 pub use http::{JsonClient, JsonClientConfig};
-pub use message::{FinishReason, ImageInput, Message, Role, Usage};
+pub use message::{FinishReason, ImageAttachment, ImageInput, Message, Role, Usage};
 pub use models::parse_model_list;
 pub use provider::{
     AnthropicMessagesProvider, ApiFormat, ChatCompletionsProvider, GenerationOptions, ModelCatalog,

@@ -81,6 +81,28 @@ pub(super) fn safe_attachment_name(value: &str) -> String {
     }
 }
 
+/// 按 MIME 归类附件；图片、可读文本与其它文件分别处理。
+pub(super) fn attachment_kind(mime: &str) -> &'static str {
+    if mime.starts_with("image/") {
+        "image"
+    } else if mime.starts_with("text/")
+        || matches!(mime, "application/json" | "application/pdf")
+    {
+        "text"
+    } else {
+        "other"
+    }
+}
+
+/// 读取保存后的附件计算 SHA-256；读取失败时回滚已复制的文件。
+pub(super) fn saved_attachment_sha256(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|error| {
+        let _ = std::fs::remove_file(path);
+        format!("读取保存后的附件失败：{error}")
+    })?;
+    Ok(agent_core::sha256_hex(&bytes))
+}
+
 
 /// 当前项目/根工作区下的内部附件目录：`attachments/...` 或 `<project>/attachments/...`。
 pub(super) fn is_internal_attachments_dir(relative: &Path) -> bool {

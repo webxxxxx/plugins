@@ -66,6 +66,7 @@ name = "agent-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "futures",
  "glob",
  "regex",
@@ -73,6 +74,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "sha2",
  "svcd-llm",
  "thiserror",
  "tokio",

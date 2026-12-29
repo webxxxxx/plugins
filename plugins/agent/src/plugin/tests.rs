@@ -718,6 +718,10 @@
             }),
         );
         assert_eq!(upload["attachment"]["kind"], "image");
+        assert_eq!(
+            upload["attachment"]["sha256"],
+            agent_core::sha256_hex(&[1_u8, 2, 3, 4])
+        );
         let attachment_path = upload["attachment"]["path"]
             .as_str()
             .expect("attachment path")
@@ -744,15 +748,24 @@
             "{request}"
         );
         assert_eq!(state["messages"][0]["image_count"], 1);
+        let transcript = temp
+            .path()
+            .join("sessions")
+            .join("sessions")
+            .join(&session_id)
+            .join("transcript.jsonl");
+        let transcript_text = std::fs::read_to_string(&transcript).expect("transcript");
+        assert!(transcript_text.contains("\"attachment\""), "{transcript_text}");
+        assert!(transcript_text.contains("\"sha256\""), "{transcript_text}");
+        assert!(!transcript_text.contains("data:image"), "{transcript_text}");
         std::fs::remove_file(temp.path().join(&attachment_path)).expect("remove attachment");
-        let preview = call_json(
-            &mut plugin,
+        let ToolOutcome::Error(error) = plugin.call(
             "file_preview",
             &json!({"session_id": session_id, "path": attachment_path}),
-        );
-        assert_eq!(preview["ok"], true);
-        assert_eq!(preview["kind"], "image");
-        assert_eq!(preview["data_url"], "data:image/png;base64,AQIDBA==");
+        ) else {
+            panic!("missing attachment must not fall back to transcript base64");
+        };
+        assert!(error.contains("文件不存在"), "{error}");
     }
 
     #[test]

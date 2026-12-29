@@ -1,1 +1,1 @@
-pub use svcd_llm::{FinishReason, ImageInput, Message, Role, Usage};
+pub use svcd_llm::{FinishReason, ImageAttachment, ImageInput, Message, Role, Usage};

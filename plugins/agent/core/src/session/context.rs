@@ -335,7 +335,9 @@ impl SessionInner {
                 budget_divisor,
                 &tool_specs,
             );
-            let mut summary_request = self.model_request(summary_messages, cancel.clone());
+            let mut summary_request = self
+                .model_request(summary_messages, cancel.clone())
+                .await;
             if !tool_specs.is_empty() {
                 summary_request = summary_request.with_tools(tool_specs.clone());
             }

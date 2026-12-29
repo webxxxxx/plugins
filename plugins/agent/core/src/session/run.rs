@@ -74,7 +74,9 @@ impl SessionInner {
             let context_messages = self.model_context().await;
             let specs = self.available_specs();
             let request_estimate = self.estimate_request_tokens_for(&context_messages, &specs);
-            let mut request = self.model_request(context_messages, cancel.clone());
+            let mut request = self
+                .model_request(context_messages, cancel.clone())
+                .await;
             if !specs.is_empty() {
                 request = request.with_tools(specs);
             }

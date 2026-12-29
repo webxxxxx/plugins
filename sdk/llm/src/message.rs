@@ -3,11 +3,38 @@ use serde_json::Value;
 
 use crate::tool::ToolCall;
 
-/// 用户消息中的图片内容（data URL，供 OpenAI-compatible image_url 使用）。
+/// 图片附件引用：transcript/内存只保存这个引用，模型请求组装时再按需读取。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageAttachment {
+    /// 相对 Agent data 目录的路径（位于 attachments/ 下）。
+    pub path: String,
+    pub size: u64,
+    /// 文件内容的小写十六进制 SHA-256。
+    pub sha256: String,
+}
+
+impl ImageAttachment {
+    /// 创建图片附件引用。
+    pub fn new(path: impl Into<String>, size: u64, sha256: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            size,
+            sha256: sha256.into(),
+        }
+    }
+}
+
+/// 用户消息中的图片内容。
+///
+/// 新消息只保存 `mime` 与 `attachment` 引用；`data_url` 仅用于旧 transcript 兼容、
+/// 库调用方直接传入及请求组装时的临时副本，不写入新 transcript。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageInput {
     pub mime: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub data_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<ImageAttachment>,
 }
 
 impl ImageInput {
@@ -16,6 +43,21 @@ impl ImageInput {
         Self {
             mime: mime.into(),
             data_url: data_url.into(),
+            attachment: None,
+        }
+    }
+
+    /// 用附件引用创建图片内容（不携带 data URL）。
+    pub fn from_attachment(
+        mime: impl Into<String>,
+        path: impl Into<String>,
+        size: u64,
+        sha256: impl Into<String>,
+    ) -> Self {
+        Self {
+            mime: mime.into(),
+            data_url: String::new(),
+            attachment: Some(ImageAttachment::new(path, size, sha256)),
         }
     }
 }
