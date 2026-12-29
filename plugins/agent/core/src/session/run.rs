@@ -376,6 +376,30 @@ impl SessionInner {
 
     pub(super) fn context_messages(&self) -> Vec<Message> {
         let mut context = self.system_messages.clone();
+        if self.deps.workspace_instructions {
+            let budget = self.context_policy().workspace_rules_tokens();
+            let rules = crate::workspace_rules::load_workspace_instructions_with_budget(
+                &self.workspace,
+                budget,
+            );
+            if let Some(index) = context
+                .iter()
+                .position(|message| message.content.starts_with("[工作区规则]"))
+            {
+                match rules {
+                    Some(rules) => context[index] = Message::system(rules),
+                    None => {
+                        context.remove(index);
+                    }
+                }
+            } else if let Some(rules) = rules {
+                let index = context
+                    .iter()
+                    .position(|message| message.content.starts_with("[运行时权限]"))
+                    .unwrap_or(context.len());
+                context.insert(index, Message::system(rules));
+            }
+        }
         if !context.is_empty()
             || self.deps.system_prompt.is_some()
             || self.deps.runtime_context.is_some()

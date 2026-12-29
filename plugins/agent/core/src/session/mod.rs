@@ -33,7 +33,9 @@ use crate::message::{FinishReason, ImageInput, Message, Role, Usage};
 use crate::provider::{ModelProvider, ModelRequest, ModelSelection};
 use crate::redact::Redactor;
 use crate::registry::CoreRegistry;
-use crate::skills::{truncate_skill_body, SkillCatalogSource};
+use crate::skills::{
+    skill_catalog_description_budgeted, truncate_skill_body, SkillCatalogSource,
+};
 use crate::spill::{spill_preview, SpillStore, SPILL_READ_HINT};
 use crate::store::{
     SessionMeta, SessionRecord, SessionStore, SessionStoreError, StoredContent, StoredMessage,
@@ -182,8 +184,6 @@ struct RequestAnchor {
     estimated: u64,
     input_tokens: u64,
 }
-
-
 
 enum ToolLoopControl {
     Continue,
@@ -404,6 +404,24 @@ impl SessionInner {
                 }
             }
         }
+        if specs.iter().any(|spec| spec.name == "Skill") {
+            if let Some(catalog) = self
+                .deps
+                .skills
+                .as_ref()
+                .and_then(|skills| skills.catalog().ok())
+            {
+                let policy = self.context_policy();
+                let description = skill_catalog_description_budgeted(
+                    &catalog,
+                    policy.skill_catalog_tokens(),
+                    policy.skill_description_chars(),
+                );
+                if let Some(skill) = specs.iter_mut().find(|spec| spec.name == "Skill") {
+                    skill.description = description;
+                }
+            }
+        }
         specs.sort_by(|left, right| left.name.cmp(&right.name));
         specs
     }
@@ -597,52 +615,7 @@ impl SessionInner {
             .remove(&operation);
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// 一次回合的事件流。
 pub struct Run {

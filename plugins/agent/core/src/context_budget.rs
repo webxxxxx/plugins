@@ -7,6 +7,14 @@ const SUMMARY_OUTPUT_WINDOW_DIVISOR: u64 = 16;
 const SUMMARY_TARGET_NUMERATOR: u64 = 3;
 const SUMMARY_TARGET_DENOMINATOR: u64 = 4;
 pub const CONTEXT_BUDGET_ALGORITHM_VERSION: u32 = 1;
+const KEEP_USER_MESSAGE_DIVISOR: u64 = 16;
+const KEEP_USER_MESSAGE_MIN: u64 = 2_000;
+const KEEP_USER_MESSAGE_MAX: u64 = 16_000;
+const SKILL_CATALOG_RATIO_DIVISOR: u64 = 100;
+const SKILL_DESCRIPTION_MAX_CHARS: usize = 1_280;
+const WORKSPACE_RULES_BASE_TOKENS: u64 = 4_000;
+const ACTIVE_STATE_RATIO_DIVISOR: u64 = 50;
+const ACTIVE_STATE_MAX_TOKENS: u64 = 4_000;
 
 /// 摘要检查点保存的预算输入；派生预算可在加载时重算。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +25,47 @@ pub struct SummaryBudgetInputs {
     pub headroom_tokens: u64,
     pub compaction_threshold: u64,
     pub algorithm_version: u32,
+}
+
+impl ContextPolicy {
+    fn usable_tokens(&self) -> u64 {
+        self.context_window
+            .saturating_sub(self.output_reserve_tokens)
+    }
+
+    /// 本次压缩实际可用的用户消息保留预算（token）。
+    pub fn keep_user_message_budget(&self) -> u64 {
+        let cap = self.context_window / 4;
+        let resolved = if self.keep_user_message_tokens == 0 {
+            (self.usable_tokens() / KEEP_USER_MESSAGE_DIVISOR)
+                .clamp(KEEP_USER_MESSAGE_MIN, KEEP_USER_MESSAGE_MAX)
+        } else {
+            self.keep_user_message_tokens
+        };
+        resolved.min(cap)
+    }
+
+    /// 工作区规则预算：基数 4,000 token，且不超过可用窗口的 1/8。
+    pub fn workspace_rules_tokens(&self) -> u64 {
+        WORKSPACE_RULES_BASE_TOKENS.min((self.usable_tokens() / 8).max(1))
+    }
+
+    /// 技能目录 token 预算，按可用窗口比例派生。
+    pub fn skill_catalog_tokens(&self) -> u64 {
+        (self.usable_tokens() / SKILL_CATALOG_RATIO_DIVISOR).max(1)
+    }
+
+    /// 单个技能描述在目录中的字符硬上限。
+    pub fn skill_description_chars(&self) -> usize {
+        SKILL_DESCRIPTION_MAX_CHARS
+    }
+
+    /// `active_state` 的总 token 预算。
+    pub fn active_state_tokens(&self) -> u64 {
+        (self.usable_tokens() / ACTIVE_STATE_RATIO_DIVISOR)
+            .min(ACTIVE_STATE_MAX_TOKENS)
+            .max(1)
+    }
 }
 
 /// 由当前 `ContextPolicy` 和会话实际输出上限解析出的只读预算。

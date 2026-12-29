@@ -30,6 +30,7 @@ mod subagent;
 mod tool;
 mod tool_loading;
 mod tools;
+mod token_estimate;
 mod workspace_rules;
 
 pub use approval::{ApprovalDecision, ApprovalHandler, ApprovalRequest};

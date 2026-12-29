@@ -571,5 +571,10 @@ pub(super) fn context_policy_json(policy: &ContextPolicy) -> Value {
         "skill_reload_budget_chars": policy.skill_reload_budget_chars,
         "session_notes_max_chars": policy.session_notes_max_chars,
         "summary_max_retries": policy.summary_max_retries,
+        "keep_user_message_tokens_resolved": policy.keep_user_message_budget(),
+        "workspace_rules_tokens": policy.workspace_rules_tokens(),
+        "skill_catalog_tokens": policy.skill_catalog_tokens(),
+        "skill_description_chars": policy.skill_description_chars(),
+        "active_state_tokens": policy.active_state_tokens(),
     })
 }

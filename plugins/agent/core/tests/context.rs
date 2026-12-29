@@ -2734,7 +2734,7 @@ async fn active_state_reinjects_paths_skills_notes_and_survives_resume() {
         requests: Arc::clone(&requests),
         normal_calls: Mutex::new(0),
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(64_000)
         .with_compaction_threshold(200)
         .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
@@ -2868,7 +2868,7 @@ async fn active_state_lists_skill_names_and_paths_without_bodies_when_reload_bud
         requests: Arc::clone(&requests),
         normal_calls: Mutex::new(0),
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(64_000)
         .with_compaction_threshold(200)
         .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)
@@ -3059,7 +3059,7 @@ async fn active_state_lists_running_background_jobs() {
         normal_usage: Usage::new(0, 1),
         summary_usage: Usage::new(1, 1),
     });
-    let policy = ContextPolicy::new(1_000)
+    let policy = ContextPolicy::new(64_000)
         .with_compaction_threshold(50)
         .with_profitable_compaction_guard(false)
         .with_keep_recent_messages(1)

@@ -1,19 +1,71 @@
 use super::*;
+use crate::context::{clip_text_to_token_budget, estimate_text_tokens};
+
+fn clip_section(text: String, budget: u64) -> String {
+    let budget = budget.max(1);
+    if estimate_text_tokens(&text) <= budget {
+        return text;
+    }
+    let marker = "\n…（该段已按 token 预算截断）\n";
+    let marker_tokens = estimate_text_tokens(marker);
+    let body_budget = budget.saturating_sub(marker_tokens).max(1);
+    let (mut clipped, _) = clip_text_to_token_budget(&text, body_budget);
+    clipped.push_str(marker);
+    if estimate_text_tokens(&clipped) > budget {
+        return clip_text_to_token_budget(&clipped, budget).0;
+    }
+    clipped
+}
 
 impl SessionInner {
     pub(super) fn build_active_state(&self, messages: &[Message]) -> String {
         let policy = self.context_policy();
-        let mut out = String::new();
-        out.push_str(ACTIVE_STATE_PREFIX);
-        out.push('\n');
-        out.push_str(&format!("工作区：{}\n", self.workspace.display()));
+        let total_budget = policy.active_state_tokens().max(1);
+        let mut header = String::new();
+        header.push_str(ACTIVE_STATE_PREFIX);
+        header.push('\n');
+        header.push_str(&format!("工作区：{}\n", self.workspace.display()));
+        let (mut out, _) = clip_text_to_token_budget(&header, total_budget);
+        let remaining = total_budget.saturating_sub(estimate_text_tokens(&out));
+        let section_budget = |percent: u64| remaining.saturating_mul(percent) / 100;
+        let mut sections: Vec<String> = Vec::new();
+
+        let user_messages = collect_recent_user_messages(messages, 3);
+        if !user_messages.is_empty() {
+            let mut section = String::from("最近用户消息/约束：\n");
+            for message in user_messages {
+                section.push_str(&format!("- {message}\n"));
+            }
+            sections.push(clip_section(section, section_budget(25)));
+        }
 
         let recent_paths = collect_recent_paths(messages, 8);
         if !recent_paths.is_empty() {
-            out.push_str("最近文件/目录：\n");
+            let mut section = String::from("最近文件/目录：\n");
             for path in recent_paths {
-                out.push_str(&format!("- {path}\n"));
+                section.push_str(&format!("- {path}\n"));
             }
+            sections.push(clip_section(section, section_budget(20)));
+        }
+
+        let running: Vec<_> = self
+            .deps
+            .job_manager
+            .list_for(Some(self.id))
+            .into_iter()
+            .filter(|job| job.status == "running" || job.status == "stopping")
+            .collect();
+        if !running.is_empty() {
+            let mut section = String::from("运行中的后台任务：\n");
+            for job in running {
+                section.push_str(&format!(
+                    "- {} [{}] {}\n",
+                    job.id,
+                    job.status,
+                    job.command.join(" ")
+                ));
+            }
+            sections.push(clip_section(section, section_budget(20)));
         }
 
         let loaded_skills: Vec<String> = self
@@ -22,23 +74,24 @@ impl SessionInner {
             .expect("loaded skills lock poisoned")
             .clone();
         if !loaded_skills.is_empty() {
+            let mut skills = String::new();
             let catalog = self
                 .deps
                 .skills
                 .as_ref()
                 .and_then(|skills| skills.catalog().ok());
             if policy.skill_reload_budget_chars == 0 {
-                out.push_str(
+                skills.push_str(
                     "已加载技能（正文未重挂，仅保留名称与目录；需要时用 Skill 重新加载）：\n",
                 );
                 for name in &loaded_skills {
                     match catalog.as_ref().and_then(|catalog| catalog.get(name)) {
-                        Some(skill) => out.push_str(&format!(
+                        Some(skill) => skills.push_str(&format!(
                             "- {}（目录：{}）\n",
                             skill.name,
                             skill.directory.display()
                         )),
-                        None => out.push_str(&format!("- {name}\n")),
+                        None => skills.push_str(&format!("- {name}\n")),
                     }
                 }
             } else {
@@ -67,55 +120,34 @@ impl SessionInner {
                     }
                 }
                 if !sections.is_empty() {
-                    out.push_str("活跃技能（压缩后按预算重挂）：\n");
+                    skills.push_str("活跃技能（压缩后按预算重挂）：\n");
                     for section in sections.iter().rev() {
-                        out.push_str(section);
+                        skills.push_str(section);
                     }
                 }
                 if !skipped.is_empty() {
                     skipped.reverse();
-                    out.push_str(&format!(
+                    skills.push_str(&format!(
                         "超出重挂预算的已加载技能：{}（可按需用 Skill 重新加载）\n",
                         skipped.join("、")
                     ));
                 }
             }
-        }
-
-        let running: Vec<_> = self
-            .deps
-            .job_manager
-            .list_for(Some(self.id))
-            .into_iter()
-            .filter(|job| job.status == "running" || job.status == "stopping")
-            .collect();
-        if !running.is_empty() {
-            out.push_str("运行中的后台任务：\n");
-            for job in running {
-                out.push_str(&format!(
-                    "- {} [{}] {}\n",
-                    job.id,
-                    job.status,
-                    job.command.join(" ")
-                ));
-            }
+            sections.push(clip_section(skills, section_budget(30)));
         }
 
         if let Some(notes_path) = &self.notes_path {
-            out.push_str(&format!(
+            let section = format!(
                 "会话笔记：{}（使用 session_note 或 read_file 访问）\n",
                 notes_path.display()
-            ));
+            );
+            sections.push(clip_section(section, section_budget(5)));
         }
 
-        let user_messages = collect_recent_user_messages(messages, 3);
-        if !user_messages.is_empty() {
-            out.push_str("最近用户消息/约束：\n");
-            for message in user_messages {
-                out.push_str(&format!("- {message}\n"));
-            }
+        for section in sections {
+            out.push_str(&section);
         }
-        out
+        clip_text_to_token_budget(&out, total_budget).0
     }
 
 
@@ -364,4 +396,17 @@ pub(super) fn planned_keep_count(policy: ContextPolicy, active: &[Message]) -> u
         keep_count = last_user_turn.unwrap_or_else(|| keep_count.max(1));
     }
     keep_count.max(1).min(active.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_section_stays_within_token_budget() {
+        let text = format!("section\n- {}\n", "x".repeat(20_000));
+        let clipped = clip_section(text, 80);
+        assert!(estimate_text_tokens(&clipped) <= 80);
+        assert!(clipped.contains("该段已按 token 预算截断"));
+    }
 }

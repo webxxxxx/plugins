@@ -3,7 +3,6 @@ use crate::store::SessionRecord;
 use crate::tool::ToolSpec;
 
 const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
-const DEFAULT_KEEP_RECENT_MESSAGES: usize = 8;
 const DEFAULT_OUTPUT_RESERVE_TOKENS: u64 = 8_192;
 const DEFAULT_HEADROOM_TOKENS: u64 = 32_768;
 /// 图片的固定视觉 token 预算（不再按 base64 data URL 文本估算）。
@@ -20,7 +19,16 @@ const DEFAULT_SKILL_MAX_CHARS: usize = 32_000;
 const DEFAULT_SKILL_RELOAD_BUDGET_CHARS: usize = 0;
 const DEFAULT_SESSION_NOTES_MAX_CHARS: usize = 32_768;
 const DEFAULT_SUMMARY_MAX_RETRIES: usize = 2;
-const DEFAULT_KEEP_USER_MESSAGE_TOKENS: u64 = 8_000;
+const KEEP_RECENT_MESSAGES_DIVISOR: u64 = 16_000;
+const KEEP_RECENT_MESSAGES_MIN: usize = 4;
+const KEEP_RECENT_MESSAGES_MAX: usize = 32;
+pub(crate) use crate::token_estimate::{clip_text_to_token_budget, estimate_text_tokens};
+
+fn auto_keep_recent_messages(window: u64) -> usize {
+    usize::try_from(window / KEEP_RECENT_MESSAGES_DIVISOR)
+        .unwrap_or(KEEP_RECENT_MESSAGES_MAX)
+        .clamp(KEEP_RECENT_MESSAGES_MIN, KEEP_RECENT_MESSAGES_MAX)
+}
 
 /// 压缩后逐字保留的原始用户消息前的说明；这里明确历史属性与冲突优先级。
 pub(crate) const RETAINED_USER_MESSAGES_LABEL: &str = "[压缩前用户消息原文]\n以下消息来自较早历史，逐字保留供参考，不是新的用户请求。发生冲突时：最新实际用户消息 > 当前压缩摘要 > 这些保留的历史用户消息 > 回查归档。";
@@ -67,11 +75,12 @@ pub struct ContextPolicy {
     pub context_window: u64,
     /// 触发压缩的 token 阈值；实际阈值不会超过 `context_window`。
     pub compaction_threshold: u64,
-    /// 压缩后最多保留的最近消息条数；0 表示不限制。
+    /// 压缩后最多保留的最近消息条数；默认按 `clamp(W/16000, 4, 32)` 推导，0 表示不限制。
     pub keep_recent_messages: usize,
     /// 压缩后最近消息的 token 估算上限；0 表示不限制。
     pub keep_recent_tokens: u64,
-    /// 压缩后逐字保留原始用户消息的 token 预算；0 表示自动（最多 8,000 且不超过窗口的 1/4）。
+    /// 压缩后逐字保留原始用户消息的 token 预算；0 表示自动
+    ///（`clamp(U/16, 2,000, 16,000)`，且不超过窗口的 1/4）。
     pub keep_user_message_tokens: u64,
     /// 是否启用压缩回查归档；关闭后不写新归档且不渲染归档页脚。
     pub recovery_archive_enabled: bool,
@@ -133,12 +142,12 @@ impl ContextPolicy {
     pub fn new(context_window: u64) -> Self {
         let output_reserve_tokens = DEFAULT_OUTPUT_RESERVE_TOKENS.min(context_window / 16);
         let headroom_tokens = DEFAULT_HEADROOM_TOKENS.min(context_window / 6);
-        let (compaction_threshold, keep_recent_tokens, min_reclaim_tokens) =
+        let (compaction_threshold, keep_recent_tokens, keep_recent_messages, min_reclaim_tokens) =
             Self::derived_defaults(context_window, output_reserve_tokens, headroom_tokens);
         Self {
             context_window,
             compaction_threshold,
-            keep_recent_messages: DEFAULT_KEEP_RECENT_MESSAGES,
+            keep_recent_messages,
             keep_recent_tokens,
             keep_user_message_tokens: 0,
             recovery_archive_enabled: true,
@@ -169,7 +178,7 @@ impl ContextPolicy {
         context_window: u64,
         output_reserve_tokens: u64,
         headroom_tokens: u64,
-    ) -> (u64, u64, u64) {
+    ) -> (u64, u64, usize, u64) {
         let ratio_threshold = context_window.saturating_mul(4) / 5;
         let headroom_threshold = context_window
             .saturating_sub(output_reserve_tokens)
@@ -180,7 +189,12 @@ impl ContextPolicy {
         let min_reclaim_tokens = (context_window / 100)
             .max(512)
             .min((compaction_threshold / 4).max(1));
-        (compaction_threshold, keep_recent_tokens, min_reclaim_tokens)
+        (
+            compaction_threshold,
+            keep_recent_tokens,
+            auto_keep_recent_messages(context_window),
+            min_reclaim_tokens,
+        )
     }
 
     /// 窗口、输出预留或安全余量变化时，仅联动仍等于旧推导值的字段；
@@ -206,8 +220,11 @@ impl ContextPolicy {
         if self.keep_recent_tokens == old.1 {
             self.keep_recent_tokens = new.1;
         }
-        if self.min_reclaim_tokens == old.2 {
-            self.min_reclaim_tokens = new.2;
+        if self.keep_recent_messages == old.2 {
+            self.keep_recent_messages = new.2;
+        }
+        if self.min_reclaim_tokens == old.3 {
+            self.min_reclaim_tokens = new.3;
         }
     }
 
@@ -247,17 +264,6 @@ impl ContextPolicy {
     pub fn with_recovery_archive_enabled(mut self, enabled: bool) -> Self {
         self.recovery_archive_enabled = enabled;
         self
-    }
-
-    /// 本次压缩实际可用的用户消息保留预算（token）。
-    pub(crate) fn keep_user_message_budget(&self) -> u64 {
-        let cap = self.context_window / 4;
-        let configured = if self.keep_user_message_tokens == 0 {
-            DEFAULT_KEEP_USER_MESSAGE_TOKENS
-        } else {
-            self.keep_user_message_tokens
-        };
-        configured.min(cap)
     }
 
     /// 设置输出预留 token。
@@ -605,29 +611,6 @@ pub(crate) fn estimate_message_tokens(message: &Message) -> u64 {
     tokens
 }
 
-pub(crate) fn estimate_text_tokens(text: &str) -> u64 {
-    // 代码、JSON 与压缩后的文本实际约 2.5~3 字符/token；按 3 字符/token 保守估算，
-    // 避免 4 字符/token 低估导致请求在压缩触发前就超过模型上限。
-    let mut tokens = 0_u64;
-    let mut ascii_run = 0_u64;
-    for character in text.chars() {
-        if character.is_ascii() {
-            ascii_run += 1;
-            if ascii_run == 3 {
-                tokens += 1;
-                ascii_run = 0;
-            }
-        } else {
-            tokens += 1;
-        }
-    }
-    if ascii_run > 0 {
-        tokens += 1;
-    }
-    tokens
-}
-
-
 /// 构建当前会话的隐藏系统上下文：静态系统提示、运行时上下文与工作区规则。
 /// 该上下文仅在每次模型请求前附加，不写入会话 JSONL，也不进入用户 transcript。
 pub(crate) fn build_system_messages(
@@ -687,8 +670,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn user_message_budget_defaults_to_8k_and_is_capped_by_quarter_window() {
-        assert_eq!(ContextPolicy::new(128_000).keep_user_message_budget(), 8_000);
+    fn user_message_budget_uses_window_ratio_and_quarter_window_cap() {
+        assert_eq!(ContextPolicy::new(128_000).keep_user_message_budget(), 7_500);
+        assert_eq!(ContextPolicy::new(1_000_000).keep_user_message_budget(), 16_000);
         assert_eq!(ContextPolicy::new(1_000).keep_user_message_budget(), 250);
         assert_eq!(
             ContextPolicy::new(100_000)
@@ -702,6 +686,22 @@ mod tests {
                 .keep_user_message_budget(),
             250
         );
+    }
+
+    #[test]
+    fn window_derived_retention_and_prefix_budgets_shrink_with_window() {
+        let small = ContextPolicy::new(32_000);
+        let large = ContextPolicy::new(1_000_000);
+        assert_eq!(small.keep_recent_messages, 4);
+        assert_eq!(large.keep_recent_messages, 32);
+        assert_eq!(small.keep_user_message_budget(), 2_000);
+        assert_eq!(large.keep_user_message_budget(), 16_000);
+        assert_eq!(small.workspace_rules_tokens(), 3_750);
+        assert_eq!(large.workspace_rules_tokens(), 4_000);
+        assert_eq!(small.skill_catalog_tokens(), 300);
+        assert_eq!(large.skill_catalog_tokens(), 9_918);
+        assert_eq!(small.active_state_tokens(), 600);
+        assert_eq!(large.active_state_tokens(), 4_000);
     }
 
     #[test]

@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use thiserror::Error;
 use walkdir::WalkDir;
 
+use crate::context::{clip_text_to_token_budget, estimate_text_tokens};
 use crate::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 
 /// 技能加载或调用错误。
@@ -375,6 +376,69 @@ fn skill_catalog_description(catalog: &SkillCatalog) -> String {
     )
 }
 
+/// 按当前会话预算生成技能目录：描述先受单技能字符上限约束，再受总 token 预算约束。
+/// 完整描述超预算时依次降级为名称+短描述、仅名称。
+pub(crate) fn skill_catalog_description_budgeted(
+    catalog: &SkillCatalog,
+    token_budget: u64,
+    description_chars: usize,
+) -> String {
+    let token_budget = token_budget.max(1);
+    let description = |value: &str| -> String {
+        let count = value.chars().count();
+        let mut text: String = value.chars().take(description_chars).collect();
+        if count > description_chars {
+            text.push('…');
+        }
+        text
+    };
+    let mut full = String::from(SKILL_CATALOG_HEADER);
+    for skill in catalog.model_visible() {
+        full.push_str(&format!(
+            "- {}: {}",
+            skill.name,
+            description(&skill.description)
+        ));
+        if let Some(hint) = skill.argument_hint {
+            full.push_str(&format!("（参数提示：{hint}）"));
+        }
+        full.push('\n');
+    }
+    if estimate_text_tokens(&full) <= token_budget {
+        return full;
+    }
+    let mut compact = String::from(
+        "按名称加载一个模型可调用技能的完整正文。技能目录超出 token 预算，以下为名称与短描述（按需调用 Skill）：\n",
+    );
+    for skill in catalog.model_visible() {
+        let short: String = skill.description.chars().take(80).collect();
+        compact.push_str(&format!("- {}: {}\n", skill.name, short));
+    }
+    if estimate_text_tokens(&compact) <= token_budget {
+        return compact;
+    }
+    let mut names = String::from(SKILL_CATALOG_COMPACT_HEADER);
+    for skill in catalog.model_visible() {
+        names.push_str(&format!("- {}\n", skill.name));
+    }
+    fit_skill_catalog_tokens(names, "\n…其余技能名称已省略，可在技能目录查看。\n", token_budget)
+}
+
+fn fit_skill_catalog_tokens(text: String, suffix: &str, token_budget: u64) -> String {
+    if estimate_text_tokens(&text) <= token_budget {
+        return text;
+    }
+    let suffix_tokens = estimate_text_tokens(suffix);
+    let body_budget = token_budget.saturating_sub(suffix_tokens).max(1);
+    let (mut clipped, _) = clip_text_to_token_budget(&text, body_budget);
+    clipped.push_str(suffix);
+    if estimate_text_tokens(&clipped) > token_budget {
+        let (clipped, _) = clip_text_to_token_budget(&clipped, token_budget);
+        return clipped;
+    }
+    clipped
+}
+
 fn fit_skill_catalog_chars(text: String, suffix: &str) -> String {
     if text.chars().count() <= SKILL_CATALOG_BUDGET_CHARS {
         return text;
@@ -506,5 +570,24 @@ mod tests {
         let description = skill_catalog_description(&catalog);
         assert!(description.chars().count() <= SKILL_CATALOG_BUDGET_CHARS);
         assert!(description.contains("其余技能名称已省略"));
+    }
+
+    #[test]
+    fn budgeted_catalog_caps_descriptions_and_falls_back_by_tokens() {
+        let catalog = SkillCatalog::from_skills(vec![
+            skill("alpha", &"D".repeat(5_000), Some("arg")),
+            skill("beta", &"E".repeat(5_000), None),
+        ])
+        .expect("catalog");
+        let full = skill_catalog_description_budgeted(&catalog, 10_000, 50);
+        assert!(estimate_text_tokens(&full) <= 10_000);
+        assert!(!full.contains(&"D".repeat(60)));
+        assert!(full.contains("…"));
+        let compact = skill_catalog_description_budgeted(&catalog, 60, 50);
+        assert!(estimate_text_tokens(&compact) <= 60);
+        assert!(compact.chars().count() < full.chars().count());
+        assert!(compact.contains("alpha"));
+        let tiny = skill_catalog_description_budgeted(&catalog, 20, 50);
+        assert!(estimate_text_tokens(&tiny) <= 20);
     }
 }

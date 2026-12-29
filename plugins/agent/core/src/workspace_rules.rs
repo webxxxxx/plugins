@@ -30,6 +30,13 @@ fn clip_to_tokens(text: &str, max_tokens: u64) -> &str {
 }
 
 pub(crate) fn load_workspace_instructions(workspace: &Path) -> Option<String> {
+    load_workspace_instructions_with_budget(workspace, WORKSPACE_RULE_TOKEN_BUDGET)
+}
+
+pub(crate) fn load_workspace_instructions_with_budget(
+    workspace: &Path,
+    max_tokens: u64,
+) -> Option<String> {
     let root = std::fs::canonicalize(workspace).ok()?;
     let mut sections = Vec::new();
     let mut names = Vec::new();
@@ -62,16 +69,37 @@ pub(crate) fn load_workspace_instructions(workspace: &Path) -> Option<String> {
         "[工作区规则]\n以下规则来自当前项目工作区，需与系统指令一起遵守：\n{}",
         sections.join("\n\n")
     );
-    if estimate_text_tokens(&full) > WORKSPACE_RULE_TOKEN_BUDGET {
+    let max_tokens = max_tokens.max(1);
+    if estimate_text_tokens(&full) > max_tokens {
         let marker = format!(
-            "\n\n[工作区规则已按 {WORKSPACE_RULE_TOKEN_BUDGET} token 预算截断；完整文件请用 read_file 读取: {}]",
+            "\n\n[工作区规则已按 {max_tokens} token 预算截断；完整文件请用 read_file 读取: {}]",
             names.join(", ")
         );
         let marker_tokens = estimate_text_tokens(&marker);
-        let body_budget = WORKSPACE_RULE_TOKEN_BUDGET
+        let body_budget = max_tokens
             .saturating_sub(marker_tokens)
             .max(1);
         full = format!("{}{}", clip_to_tokens(&full, body_budget), marker);
     }
     Some(full)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_rules_honor_supplied_token_budget() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            temp.path().join("AGENTS.md"),
+            "a".repeat(30_000),
+        )
+        .expect("write rules");
+        let rules =
+            load_workspace_instructions_with_budget(temp.path(), 400).expect("rules");
+        assert!(estimate_text_tokens(&rules) <= 400);
+        assert!(rules.contains("已按 400 token 预算截断"));
+        assert!(rules.contains("AGENTS.md"));
+    }
 }
