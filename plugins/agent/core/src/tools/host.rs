@@ -113,14 +113,17 @@ impl HostToolCatalog {
             groups: Vec::new(),
             tools_allowlist: None,
             project_rules: Vec::new(),
-            workspace_root: workspace_root.into(),
+            workspace_root: super::host_projects::canonical_workspace(&workspace_root.into()),
             known_projects: Vec::new(),
         }
     }
 
     /// 设置已登记项目根目录及项目名，允许会话工作区位于默认根目录之外。
     pub fn with_known_projects(mut self, known_projects: Vec<(PathBuf, String)>) -> Self {
-        self.known_projects = known_projects;
+        self.known_projects = known_projects
+            .into_iter()
+            .map(|(path, name)| (super::host_projects::canonical_workspace(&path), name))
+            .collect();
         self
     }
 
@@ -273,6 +276,16 @@ impl ToolProvider for HostProvider {
 
     fn entries(&self) -> Vec<ToolCatalogEntry> {
         self.catalog.entries().to_vec()
+    }
+
+    fn visit_entries(&self, visit: &mut dyn FnMut(&ToolCatalogEntry)) {
+        for entry in self.catalog.entries() {
+            visit(entry);
+        }
+    }
+
+    fn find_entry(&self, name: &str) -> Option<ToolCatalogEntry> {
+        self.catalog.find(name).cloned()
     }
 
     fn alternatives(&self) -> &[HostToolAlternative] {

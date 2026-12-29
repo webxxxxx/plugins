@@ -134,26 +134,27 @@ impl Tool for ToolsSearchTool {
             {
                 continue;
             }
-            for entry in provider.entries() {
+            let matched_provider = Arc::clone(provider);
+            provider.visit_entries(&mut |entry| {
                 if server.as_deref().is_some_and(|wanted| {
                     !entry
                         .server
                         .as_deref()
                         .is_some_and(|server| server.eq_ignore_ascii_case(wanted))
                 }) {
-                    continue;
+                    return;
                 }
                 if plugin
                     .as_deref()
                     .is_some_and(|wanted| !entry.plugin.eq_ignore_ascii_case(wanted))
                 {
-                    continue;
+                    return;
                 }
                 if read_only.is_some_and(|wanted| entry.read_only() != wanted) {
-                    continue;
+                    return;
                 }
-                if !provider.allows(&entry, context) {
-                    continue;
+                if !provider.allows(entry, context) {
+                    return;
                 }
                 seed_names.push(entry.name.clone());
                 if entry.display_name != entry.name {
@@ -162,13 +163,13 @@ impl Tool for ToolsSearchTool {
                 let score = if query_lower.is_empty() {
                     0
                 } else {
-                    match_score(&entry, &query_lower, &tokens)
+                    match_score(entry, &query_lower, &tokens)
                 };
                 if !query_lower.is_empty() && score <= 0 {
-                    continue;
+                    return;
                 }
-                matches.push((Arc::clone(provider), entry, score));
-            }
+                matches.push((Arc::clone(&matched_provider), entry.clone(), score));
+            });
         }
         matches.sort_by(
             |(left_provider, left_entry, left_score),
@@ -569,17 +570,13 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 }
 
 fn match_score(entry: &ToolCatalogEntry, query_lower: &str, tokens: &[String]) -> i64 {
-    let name = entry.name.to_lowercase();
-    let display = entry.display_name.to_lowercase();
-    let plugin = entry.plugin.to_lowercase();
-    let plugin_display = entry.plugin_display.to_lowercase();
-    let description = entry.description.to_lowercase();
-    let tags: Vec<String> = entry.tags.iter().map(|tag| tag.to_lowercase()).collect();
-    let aliases: Vec<String> = entry
-        .aliases
-        .iter()
-        .map(|alias| alias.to_lowercase())
-        .collect();
+    let name = entry.search.name.as_str();
+    let display = entry.search.display_name.as_str();
+    let plugin = entry.search.plugin.as_str();
+    let plugin_display = entry.search.plugin_display.as_str();
+    let description = entry.search.description.as_str();
+    let tags = &entry.search.tags;
+    let aliases = &entry.search.aliases;
     let mut score = 0_i64;
     if name == query_lower {
         score += 1000;

@@ -10,7 +10,6 @@ pub(super) fn project_name(
     let workspace = canonical_workspace(workspace);
     if let Some((_, name)) = known_projects
         .iter()
-        .map(|(path, name)| (canonical_workspace(path), name))
         .filter(|(path, _)| workspace.starts_with(path))
         .max_by_key(|(path, _)| path.components().count())
     {
@@ -36,7 +35,7 @@ pub(super) fn applies_to(
     let workspace = canonical_workspace(workspace);
     if known_projects
         .iter()
-        .any(|(path, _)| workspace.starts_with(canonical_workspace(path)))
+        .any(|(path, _)| workspace.starts_with(path))
     {
         return true;
     }
@@ -44,7 +43,7 @@ pub(super) fn applies_to(
     workspace == root || workspace.parent() == Some(root.as_path())
 }
 
-fn canonical_workspace(path: &Path) -> PathBuf {
+pub(super) fn canonical_workspace(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -62,9 +61,9 @@ mod tests {
         std::fs::create_dir_all(&worktree).expect("worktree");
         std::fs::create_dir_all(outer.join("sub").join("x")).expect("outer child");
         let known = vec![
-            (root.clone(), ".".to_string()),
-            (outer.clone(), "outer".to_string()),
-            (nested.clone(), "nested".to_string()),
+            (canonical_workspace(&root), ".".to_string()),
+            (canonical_workspace(&outer), "outer".to_string()),
+            (canonical_workspace(&nested), "nested".to_string()),
         ];
 
         assert_eq!(

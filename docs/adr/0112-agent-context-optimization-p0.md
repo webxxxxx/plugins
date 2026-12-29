@@ -190,3 +190,22 @@
 
 - core spill 单测覆盖 UTF-8 多字节字符跨 chunk、已知 secret 跨 chunk、`sk-` 形态密钥跨 chunk，校验缓存与持久原文无替换符、无明文 secret。
 - 回归 `cargo test --offline`、size-lint、`git diff --check`。
+
+## 追加：P2-3 宿主工具目录开销
+
+### Context
+
+- `ToolProvider::entries()` 返回 `Vec<ToolCatalogEntry>` 的克隆；`tools_search` 与 `ToolCatalog::find` 每次遍历都会深拷贝全部目录项（含 `input_schema`）。
+- `match_score` 每次搜索都会对所有候选的 name/display/plugin/description/tags/aliases 重新 `to_lowercase` 并分配临时 Vec。
+- 宿主工具项目范围匹配在每次 `applies_to`/项目规则判断中，对 known projects 逐条调用 `std::fs::canonicalize`，而项目列表由插件层在注册变化时缓存。
+
+### Decision
+
+- `ToolProvider` 增加 `visit_entries` 与 `find_entry`：默认实现仍兼容动态来源；`HostProvider` 直接遍历 `HostToolCatalog` 的切片引用，不在搜索阶段复制 schema；`find` 只克隆命中的单个条目；`allowed_names` 也改用引用遍历。
+- `ToolCatalogEntry` 构造与 display/plugin/aliases builder 时预计算小写搜索字段（`SearchFields`），`match_score` 直接使用缓存，不再按查询重建小写文本。
+- `HostToolCatalog` 创建时一次性规范化工作区根与 known project 路径；`host_projects` 的范围判断直接使用这些已规范化路径。搜索结果继续使用紧凑 JSON（既有 `serde_json::to_string`）。
+
+### Verification
+
+- core 的 `tool_selection_eval`、`tool_catalog_stability`、`host_tool_loading`、`native_deferred` 与 MCP 目录测试全部继续通过。
+- `cargo test --offline`、size-lint、`git diff --check`。

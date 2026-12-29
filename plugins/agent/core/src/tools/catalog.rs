@@ -54,6 +54,18 @@ pub struct ToolCatalogEntry {
     /// 搜索别名（宿主目录由 tags 关键字填充；其它来源可提供自己的别名）。
     pub aliases: Vec<String>,
     pub schema_degraded: bool,
+    search: SearchFields,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct SearchFields {
+    name: String,
+    display_name: String,
+    plugin: String,
+    plugin_display: String,
+    description: String,
+    tags: Vec<String>,
+    aliases: Vec<String>,
 }
 
 impl ToolCatalogEntry {
@@ -69,7 +81,7 @@ impl ToolCatalogEntry {
         let name = name.into();
         let plugin = plugin.into();
         let display_name = readable_host_tool_name(&name);
-        Self {
+        let mut entry = Self {
             name,
             display_name,
             plugin_display: plugin.clone(),
@@ -82,24 +94,46 @@ impl ToolCatalogEntry {
             tags,
             aliases: Vec::new(),
             schema_degraded: false,
-        }
+            search: SearchFields::default(),
+        };
+        entry.rebuild_search_cache();
+        entry
+    }
+
+    fn rebuild_search_cache(&mut self) {
+        self.search = SearchFields {
+            name: self.name.to_lowercase(),
+            display_name: self.display_name.to_lowercase(),
+            plugin: self.plugin.to_lowercase(),
+            plugin_display: self.plugin_display.to_lowercase(),
+            description: self.description.to_lowercase(),
+            tags: self.tags.iter().map(|tag| tag.to_lowercase()).collect(),
+            aliases: self
+                .aliases
+                .iter()
+                .map(|alias| alias.to_lowercase())
+                .collect(),
+        };
     }
 
     /// 设置对外可读名称（由加载器保证目录内唯一）。
     pub fn with_display_name(mut self, display_name: impl Into<String>) -> Self {
         self.display_name = display_name.into();
+        self.rebuild_search_cache();
         self
     }
 
     /// 设置插件/服务显示名。
     pub fn with_plugin_display(mut self, plugin_display: impl Into<String>) -> Self {
         self.plugin_display = plugin_display.into();
+        self.rebuild_search_cache();
         self
     }
 
     /// 设置搜索别名。
     pub fn with_aliases(mut self, aliases: Vec<String>) -> Self {
         self.aliases = aliases;
+        self.rebuild_search_cache();
         self
     }
 
@@ -186,6 +220,20 @@ pub trait ToolProvider: Send + Sync {
     /// 当前来源可提供的全部条目（来源内部已做的静态过滤在这里生效）。
     fn entries(&self) -> Vec<ToolCatalogEntry>;
 
+    /// 遍历当前来源的目录项引用；静态来源可覆写以避免复制全部 schema。
+    fn visit_entries(&self, visit: &mut dyn FnMut(&ToolCatalogEntry)) {
+        for entry in self.entries() {
+            visit(&entry);
+        }
+    }
+
+    /// 按 canonical/可读名查找单个条目；默认实现基于 `entries`。
+    fn find_entry(&self, name: &str) -> Option<ToolCatalogEntry> {
+        self.entries()
+            .into_iter()
+            .find(|entry| entry.name == name || entry.display_name == name)
+    }
+
     /// 当前工作区应直接置顶的工具；会话首轮解析一次后固定。
     fn top_level_tools(&self, _workspace: &Path, _read_only: bool) -> Vec<Arc<dyn Tool>> {
         Vec::new()
@@ -247,11 +295,7 @@ impl ToolCatalog {
 
     fn find(&self, name: &str) -> Option<(Arc<dyn ToolProvider>, ToolCatalogEntry)> {
         for provider in &self.providers {
-            if let Some(entry) = provider
-                .entries()
-                .into_iter()
-                .find(|entry| entry.name == name || entry.display_name == name)
-            {
+            if let Some(entry) = provider.find_entry(name) {
                 return Some((Arc::clone(provider), entry));
             }
         }
@@ -321,14 +365,14 @@ impl ToolCatalog {
     fn allowed_names(&self, context: &ToolContext) -> Vec<String> {
         let mut names = Vec::new();
         for provider in &self.providers {
-            for entry in provider.entries() {
-                if provider.allows(&entry, context) {
+            provider.visit_entries(&mut |entry| {
+                if provider.allows(entry, context) {
                     names.push(entry.name.clone());
                     if entry.display_name != entry.name {
                         names.push(entry.display_name.clone());
                     }
                 }
-            }
+            });
         }
         names.sort();
         names.dedup();
