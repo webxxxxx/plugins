@@ -44,3 +44,4 @@
 - 安装：WebXUI 0.3.211（最终 PID 1588）主包 `svelte-BCxoZSUI.js`、按需 chunk `compiler-DJyXfc0j.js`/`live-preview-compiler-D83J4IhD.js`、CSS `svelte-r0MpGk7a.css` 的 SHA-256 与构建产物一致；预览顶栏移除，仅画布右上角“独立打开”图标；简单项目修复与实机验证见 ADR-0145 与 runbook §105。
 - 后续安装更新（2026-12-30，草稿变换修复）：同一 WebXUI 0.3.211 重新打包安装后 PID 7636，编辑器主包更新为 `svelte-BnQpo96E.js`，CSS 仍为 `svelte-r0MpGk7a.css`；回归原因与验证见 WebXUI ADR-0026 与 runbook §106。
 - 后续安装更新（2026-12-30，AI 截图素材修复）：同一 WebXUI 0.3.211 重新打包安装后 PID 2004，编辑器主包更新为 `svelte-BIfyYGcU.js`，CSS 仍为 `svelte-r0MpGk7a.css`；截图素材修复与验证见 WebXUI ADR-0027 与 runbook §107。
+- 后续安装更新（2026-12-30，草稿图片保护）：同一 WebXUI 0.3.211 重新打包安装后 PID 1796，编辑器主包更新为 `svelte-pXJJItyx.js`，CSS 仍为 `svelte-r0MpGk7a.css`；修复与验证见 WebXUI ADR-0028 与 runbook §108。
