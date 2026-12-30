@@ -12,6 +12,7 @@ export function subagentStatusLabel(status) {
   if (status === 'failed') return '失败';
   if (status === 'interrupted') return '已中断';
   if (status === 'running') return '运行中';
+  if (status === 'done') return '已完成';
   return '';
 }
 

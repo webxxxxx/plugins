@@ -17,6 +17,7 @@ import {
 } from './agent-session-state.js';
 import { appendToolOutputSection, hydrateLiveToolOutput } from './agent-tool-output.js';
 import { createPresetToolPickers } from './agent-preset-tools.js';
+import { createChildSessionLoader } from './agent-child-session.js';
 
 const ui = pluginUI();
 const extensionClient = createExtensionClient((name, args, options) =>
@@ -2050,44 +2051,16 @@ function hideTurnRail() {
   hideTurnPreview();
 }
 
-async function loadChildSession(id) {
-  try {
-    const raw = await ui.invoke('session_view', { session_id: id }, { timeoutMs: 30000 });
-    const data = JSON.parse(raw);
-    const messages = Array.isArray(data.messages) ? data.messages : [];
-    const fingerprint = JSON.stringify(messages);
-    const previousVersion = view.childMessageVersions.get(id);
-    view.childMessages.set(id, messages);
-    const currentTab = view.childTabs.find((item) => item.id === id);
-    const title =
-      (currentTab?.title && currentTab.title !== id ? currentTab.title : data.title) || id;
-    view.childTitles.set(id, title);
-    view.childUserTimes.set(
-      id,
-      Array.isArray(data.user_message_times) ? data.user_message_times : [],
-    );
-    view.childLastUserAt.set(id, data.last_user_at ?? null);
-    if (currentTab) {
-      currentTab.title = title;
-      currentTab.running = Boolean(data.running);
-    }
-    if (view.activeTab === id) {
-      const alreadyPainted = view.childPaintedId === id;
-      const changed = !alreadyPainted || previousVersion !== fingerprint;
-      if (changed) {
-        const savedState = alreadyPainted ? captureMessageViewState() : null;
-        paintMessages(messages, id, { autoScroll: false });
-        view.childPaintedId = id;
-        view.childMessageVersions.set(id, fingerprint);
-        restoreMessageViewState(savedState);
-      }
-      updateChrome();
-    }
-    renderChatTabs();
-  } catch (error) {
-    showError(`读取子会话失败：${error.message ?? error}`);
-  }
-}
+const loadChildSession = createChildSessionLoader({
+  ui,
+  view,
+  paintMessages,
+  updateChrome,
+  renderChatTabs,
+  captureMessageViewState,
+  restoreMessageViewState,
+  showError,
+});
 
 // 兼容旧评审子会话标题：模型可能只给了提交哈希，prompt 里却写明“票 N（本次实现对象）”。
 // 标题缺票号时优先从评审 prompt 补，其次借用同一评审对象（如 caf9de1）的另一轴标题里的票号；

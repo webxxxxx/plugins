@@ -1279,7 +1279,7 @@ await runCheck(
     const label = row?.querySelector('.agent-popover-label')?.textContent ?? '';
     const detail = row?.querySelector('.agent-popover-detail')?.textContent ?? '';
     body.dataset.childtitle = String(label === 'Standards 审查 #965-#966');
-    body.dataset.childdetail = String(detail.startsWith('read · ') && !label.includes('You are'));
+    body.dataset.childdetail = String(detail.startsWith('已完成 · read · ') && !label.includes('You are'));
     const reviewRow = [...document.querySelectorAll('.agent-popover-row')].find(
       (item) =>
         item.querySelector('.agent-popover-label')?.textContent === 'Standards 审查 #14 4315321',

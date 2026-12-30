@@ -424,6 +424,7 @@ impl JsonlSessionStore {
     }
 
     /// 读取日志末尾的少量记录（含非消息记录），用于子会话状态等尾判定。
+    /// `MessageBlob` 会先展开为 `Message`；blob 读取失败时保留原记录，避免拖垮子代理列表。
     pub async fn read_recent_records(
         &self,
         session_id: SessionId,
@@ -455,7 +456,12 @@ impl JsonlSessionStore {
                 offset: entry.offset,
                 bytes: entry.bytes,
             };
-            records.push(self.read_record_by_ref_locked(session_id, &record_ref).await?);
+            let record = self.read_record_by_ref_locked(session_id, &record_ref).await?;
+            let hydrated = match self.hydrate_record(record.clone()).await {
+                Ok(record) => record,
+                Err(_) => record,
+            };
+            records.push(hydrated);
         }
         Ok(Some(records))
     }

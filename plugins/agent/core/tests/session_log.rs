@@ -315,3 +315,61 @@ async fn manifest_tracks_totals_usage_and_latest_checkpoint() {
         } if content == "summary-1"
     ));
 }
+
+#[tokio::test]
+async fn recent_records_expand_message_blobs_for_child_status() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let store = JsonlSessionStore::new(temp.path().join("data"));
+    let session_id = SessionId::from(41);
+    store
+        .create_session(meta(session_id, temp.path()))
+        .await
+        .expect("create");
+    store
+        .append(session_id, message_record(1, Role::User, "task"))
+        .await
+        .expect("user");
+    let final_text = format!("final-{}", "x".repeat(2048));
+    let payload = serde_json::to_vec(&stored(Role::Assistant, &final_text)).expect("serialize");
+    let blob = store.write_blob(&payload).await.expect("write blob");
+    let blob_id = blob.clone();
+    store
+        .append(
+            session_id,
+            SessionRecord::MessageBlob {
+                turn_id: TurnId::from(1),
+                blob_id: blob,
+                bytes: payload.len(),
+                role: Role::Assistant,
+            },
+        )
+        .await
+        .expect("blob record");
+
+    let recent = store
+        .read_recent_records(session_id, 4)
+        .await
+        .expect("recent")
+        .expect("session");
+    let last = recent.last().expect("last record");
+    match last {
+        SessionRecord::Message { message, .. } => {
+            assert_eq!(message.role, Role::Assistant);
+            let StoredContent::Text { text } = &message.content;
+            assert_eq!(text, &final_text);
+        }
+        other => panic!("MessageBlob 应展开为 Message，实际为 {other:?}"),
+    }
+
+    std::fs::remove_file(store.root().join("blobs").join(blob_id.as_str()))
+        .expect("remove blob");
+    let recent = store
+        .read_recent_records(session_id, 4)
+        .await
+        .expect("recent with missing blob")
+        .expect("session");
+    assert!(
+        matches!(recent.last(), Some(SessionRecord::MessageBlob { .. })),
+        "blob 缺失时应保留原始记录而不是让子代理列表失败"
+    );
+}

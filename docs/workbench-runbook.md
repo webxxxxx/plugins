@@ -491,7 +491,7 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 现象：subagent 运行中显示黄色“已中断”，有时无图标；后台化/嵌套子代理不在 pending，子会话日志末尾未收尾被 `child_session_status` 判 interrupted；前端 childTone 只处理 failed/interrupted，done 无 done 类而基础圆点后段样式为透明。
 - 修复（agent 0.41.145）：core registry 新增 `open_subagent_ids()`（sessions+pending 的 Subagent→session_id），Core 暴露；agent `collect_subagent_children` 用 live 打开集合覆盖子会话 `status=running`（直接/嵌套/候选），否则沿用日志末尾 done/failed/interrupted；前端 childTone 补 running/done（蓝/绿圆点）、running 文案“运行中”，头部运行数计入 visible running children；running 子会话仍不可删除。
 - 验证：agent 全量 `cargo test` 186 passed；core `--test subagent` 9 passed；UI DOM 套件 subagent naming 用例（新增 running/done 图标与头部运行点断言）通过，套件后续既有 `md expected true` 失败未改变；部署 agent 0.41.145 后确认安装资产 `payload/web/agent.js` 含 `child.status === 'running'` 分支（3 处），version 0.41.145 运行中。
-- 限制：done 无额外文案；旧孤儿子会话仍按日志末尾；生产 live 集合覆盖 core registry 中子代理。
+- 限制：done 无额外文案（已在 §118 改为“已完成”）；旧孤儿子会话仍按日志末尾；生产 live 集合覆盖 core registry 中子代理。
 
 ## 48. 复杂项目发布固定标准 spk + fat（ADR-0047，票 #145）
 
@@ -1012,3 +1012,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 服务端保护：`svelte_pages::write` 读取 `<workspace>/.workbench/project.json`，复杂且 headless 的 workspace 拒绝 `kind=page` 写入/修改（组件写入保留，页面删除保留用于清理）；`wb_prototype_page_save` 对 headless 直接拒绝。简单项目、有页面复杂项目不受影响；之后把项目改回有页面应用，新提示词和新写入会使用最新元数据。
 - 验证：Rust 全量 **234 passed**（prompt 相关 4、headless 相关 3，含新增 2 项测试）；安装 WebXUI 0.3.211 PID **19428**，安装二进制与 `out/webxui.exe` 哈希一致。真实 `zword`（`proj-755a00e15aed`）的 5 个阶段提示词均返回 headless 专用内容且无 `data-wx-id`/`PageCodec`/页面交付约束；有页面项目 `proj-36c45b3695d9` 仍返回基础提示词。对 `zword` 调用 `svelte_file_write(kind=page)` 和 `wb_prototype_page_save` 均返回无页面错误且不产生文件；安装目录 prompt 与源码哈希一致。`D:\test`、`D:\bd` 用户首页哈希保持不变，临时探针已清理。
 - 边界：headless 仍保留标准前端壳与构建/发布约束，并没有删除前端工程；直接通过 shell/任意文件工具写磁盘仍可能绕过 `svelte_file_write`，需靠提示词与流程约束，受控页面写入已由服务端拦截。基础（有页面）提示词本轮未改。
+
+## 118. 子代理首轮历史与已完成状态修复（插件 ADR-0154）
+
+- 问题：用户打开无页面项目的子代理会话时看不到第一轮用户任务；已结束的子会话在列表里显示“已中断”。
+- 根因一：真实子会话 `session-1798649393757146703`（total 117、messages_offset 84）与 `session-1798648803268614802`（total 80、offset 49）的日志首条都是用户任务，但 `session_view` 默认只返回尾部帧；`agent.js::loadChildSession` 只调用一次并直接使用 `data.messages`，子会话标签页没有主会话的按 offset 补载历史逻辑。
+- 根因二：两条子会话日志尾部是 `message_blob`（role=assistant）加 `usage`，`read_recent_records` 未展开 blob，`child_session_status` 遇到 `MessageBlob` 直接判 `interrupted`；实际是正常收尾。
+- 修复：新增 `agent-child-session.js`（120 行）承接 `loadChildSession`，首次加载按 80 条/页、最多 200 页向前补齐全历史；已加载完整的会话刷新只取尾帧，按 `messages_offset` 合并，出现缺口、历史回退或无法合并时全量重载。`read_recent_records` 统一调用 `hydrate_record` 展开 `MessageBlob`，blob 缺失时保留原始记录并保守判 interrupted；`subagentStatusLabel('done')` 改为“已完成”。`agent.js` 的 size-lint 生产/总行数由 9901 降到 9874。
+- 验证：agent core 全量 **416 passed**（新增 blob 展开及缺失兜底测试）、agent 插件全量 **213 passed**；新增 JS `agent-child-session.test.mjs` 与 `session-state.test.mjs` 通过，`node --check` 通过。重装 agent 0.41.153 PID **18656**，安装 UI 文件与源码哈希一致。真实 `agent.subagent_children` 两条子会话均为 `status:"done"`；headless Edge 打开真实活动根会话后，子会话列表显示“已完成 · read”，点击子代理标签页并在消息区滚动到顶部可见首条用户任务“只读调研，不要修改任何文件…”，页面无 JS 错误。
+- 已知既有问题：`agent/tests/ui-dom.test.mjs` 在无关的 `running state sync` 用例失败；在未含本次改动的 `main`（`6d38d37`）临时 worktree 复跑同样失败，确认非本次引入。
+- 边界：首次打开极端长子会话超过 200 页上限时不会加载到最早历史；`session_view` 单条消息仍受帧预算裁剪；旧标签页需刷新或重新打开。
