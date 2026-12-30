@@ -47,4 +47,5 @@
   - 有页面且非 headless、无 pnpm：按原提示退出 1；设置 `WEBXUI_NO_WEB_UI=1` 后跳过并退出 0。
 - 真实 Windows 构建：`PYTHON=python ZWORD_PREBUILD_DOMAIN=http://spk.webx.xin sh build.sh zword 0.1.1 x86_64-pc-windows-msvc` 退出 0；`out/zword.exe` 存在，`package/payload/web` 不存在，引擎 `zword-mcp.exe` 与 `package/payload/prebuild.json` 写入成功。本机 `python3` 是 WindowsApps 别名，显式 `PYTHON=python` 使用真实 Python；该环境差异不影响 CI 的真实 python3。
 - WebXUI 全量 Rust 测试 **245 passed / 0 failed**（沿用主分支基线：两个全量并行时序用例跳过；本轮未改这两个用例）；分支构建 spk **14,333,440 B**、sha256 `b1054ede...0319936a`，替换安装并启动 PID **16840**，安装二进制与分支 `out/webxui.exe` 一致（`d3e07e41...93f2ccf4`）。
-- 未解决/边界：aarch64 交叉工具链和上层 CI workflow 未在本机重跑；在真实 CI 中仍需可用的 cargo 与该平台工具链。WebXUI 安装后的最终 main 重建结果在合并后回写。
+- 合并后 main 重建：spk **14,313,984 B**、sha256 `afb13196...6ea0b95a`；替换安装并启动后 PID **9700**，安装二进制与 main `out/webxui.exe` 一致（`7e576041...2e7f6746`）。
+- 未解决/边界：aarch64 交叉工具链和上层 CI workflow 未在本机重跑；在真实 CI 中仍需可用的 cargo 与该平台工具链。
