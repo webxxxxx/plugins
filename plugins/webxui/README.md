@@ -388,7 +388,7 @@ src/preview.rs           内置预览/静态服务（std TCP）
   单文件组件。
 - 文件/版本/资源已经有数据层、自动保存、冲突保护、资源面板与 `.wxui` 导入导出；
   Project > File > Page 的项目层级仍在后续迭代。
-- 本地只在 `x86_64-pc-windows-msvc` 上完整验证；其余 6 个平台沿用仓库交叉构建矩阵。
+- 本地完整验证在 `x86_64-pc-windows-msvc`；其余 6 个平台沿用仓库交叉/发布矩阵。`armv7-unknown-linux-musleabihf` 已通过 WSL 交叉工具链完成 release 构建验证（ADR-0163），macOS 两个平台仍由仓库 `macos-15` runner 验证。
 
 ## 许可
 

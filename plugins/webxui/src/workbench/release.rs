@@ -29,14 +29,7 @@ pub const SUPPORTED_PLATFORMS: [&str; 7] = [
 ];
 
 fn host_platform() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => Some("x86_64-pc-windows-msvc"),
-        ("linux", "x86_64") => Some("x86_64-unknown-linux-musl"),
-        ("linux", "aarch64") => Some("aarch64-unknown-linux-musl"),
-        ("macos", "aarch64") => Some("aarch64-apple-darwin"),
-        ("macos", "x86_64") => Some("x86_64-apple-darwin"),
-        _ => None,
-    }
+    crate::host_platform_for(std::env::consts::OS, std::env::consts::ARCH)
 }
 
 fn same_workspace(left: &Path, right: &Path) -> bool {

@@ -2866,15 +2866,20 @@ fn template_frontend(built: &Value) -> Result<String, String> {
         .ok_or_else(|| "template build 没有返回 frontend（请升级 template core）".to_string())
 }
 
-fn publish_platform_host() -> Option<String> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => Some("x86_64-pc-windows-msvc".into()),
-        ("linux", "x86_64") => Some("x86_64-unknown-linux-musl".into()),
-        ("linux", "aarch64") => Some("aarch64-unknown-linux-musl".into()),
-        ("macos", "aarch64") => Some("aarch64-apple-darwin".into()),
-        ("macos", "x86_64") => Some("x86_64-apple-darwin".into()),
+pub(crate) fn host_platform_for(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("windows", "x86_64") => Some("x86_64-pc-windows-msvc"),
+        ("linux", "x86_64") => Some("x86_64-unknown-linux-musl"),
+        ("linux", "aarch64") => Some("aarch64-unknown-linux-musl"),
+        ("linux", "arm") => Some("armv7-unknown-linux-musleabihf"),
+        ("macos", "aarch64") => Some("aarch64-apple-darwin"),
+        ("macos", "x86_64") => Some("x86_64-apple-darwin"),
         _ => None,
     }
+}
+
+fn publish_platform_host() -> Option<String> {
+    host_platform_for(std::env::consts::OS, std::env::consts::ARCH).map(str::to_string)
 }
 
 /// RPC 的 responsive 参数：对象或 JSON 字符串；空值表示没有 sidecar。
@@ -3302,5 +3307,46 @@ mod tests {
         );
         let error = template_frontend(&json!({})).unwrap_err();
         assert!(error.contains("请升级 template core"), "{error}");
+    }
+
+    #[test]
+    fn plugin_platforms_match_the_publish_platform_table() {
+        let meta: Value =
+            serde_json::from_str(include_str!("../.plugin.json")).expect("plugin meta");
+        let platforms: std::collections::BTreeSet<&str> = meta["platforms"]
+            .as_array()
+            .expect("platforms")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let expected: std::collections::BTreeSet<&str> =
+            crate::publish::PLATFORMS.iter().copied().collect();
+        assert_eq!(
+            platforms, expected,
+            "plugins/webxui/.plugin.json 的 platforms 必须与发布平台表一致"
+        );
+        assert!(platforms.contains("armv7-unknown-linux-musleabihf"));
+    }
+
+    #[test]
+    fn host_platform_for_covers_seven_platforms_and_rejects_unknown() {
+        assert_eq!(
+            host_platform_for("linux", "arm"),
+            Some("armv7-unknown-linux-musleabihf")
+        );
+        assert_eq!(
+            host_platform_for("windows", "x86_64"),
+            Some("x86_64-pc-windows-msvc")
+        );
+        assert_eq!(
+            host_platform_for("linux", "aarch64"),
+            Some("aarch64-unknown-linux-musl")
+        );
+        assert_eq!(
+            host_platform_for("macos", "aarch64"),
+            Some("aarch64-apple-darwin")
+        );
+        assert_eq!(host_platform_for("linux", "riscv64"), None);
+        assert_eq!(host_platform_for("freebsd", "x86_64"), None);
     }
 }

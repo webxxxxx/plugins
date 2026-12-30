@@ -1864,12 +1864,15 @@ fn verify_spk(bin: &str, spk: &Path, timeout: Option<Duration>) -> Result<(), St
 
 /// Host triple for the machine this runs on.
 pub fn host_triple() -> Result<&'static str, String> {
-    let os = std::env::consts::OS;
-    let arch = std::env::consts::ARCH;
+    host_triple_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn host_triple_for(os: &str, arch: &str) -> Result<&'static str, String> {
     match (os, arch) {
         ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc"),
         ("linux", "x86_64") => Ok("x86_64-unknown-linux-musl"),
         ("linux", "aarch64") => Ok("aarch64-unknown-linux-musl"),
+        ("linux", "arm") => Ok("armv7-unknown-linux-musleabihf"),
         ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
         ("macos", "x86_64") => Ok("x86_64-apple-darwin"),
         _ => Err(format!(
@@ -3017,5 +3020,35 @@ mod tests {
             spk_path(Path::new("/w/plugins/demo"), &package, None),
             Path::new("/w/plugins/demo/dist/demo-1.0.0-aarch64-unknown-linux-musl-sr6110.spk")
         );
+    }
+
+    #[test]
+    fn host_triple_for_maps_known_hosts_to_release_triples() {
+        assert_eq!(
+            host_triple_for("windows", "x86_64").unwrap(),
+            "x86_64-pc-windows-msvc"
+        );
+        assert_eq!(
+            host_triple_for("linux", "x86_64").unwrap(),
+            "x86_64-unknown-linux-musl"
+        );
+        assert_eq!(
+            host_triple_for("linux", "aarch64").unwrap(),
+            "aarch64-unknown-linux-musl"
+        );
+        assert_eq!(
+            host_triple_for("linux", "arm").unwrap(),
+            "armv7-unknown-linux-musleabihf"
+        );
+        assert_eq!(
+            host_triple_for("macos", "aarch64").unwrap(),
+            "aarch64-apple-darwin"
+        );
+        assert_eq!(
+            host_triple_for("macos", "x86_64").unwrap(),
+            "x86_64-apple-darwin"
+        );
+        assert!(host_triple_for("freebsd", "x86_64").is_err());
+        assert!(host_triple_for("linux", "riscv64").is_err());
     }
 }
