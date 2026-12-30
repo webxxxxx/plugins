@@ -307,8 +307,19 @@ pnpm source-kit
 node scripts/sync-editor.mjs --webxui ../../../webxui
 ```
 
-`assets/aot-bundle.js` 在 WebXUI 仓库用
-`pnpm tsx spikes/rquickjs-aot/scripts/gen-aot-bundle.mjs` 重新生成后复制过来。
+Node-free 发布前端生产编译器资产（开发机需要 Node/pnpm；插件运行时不需要）：
+
+```bash
+cd <webxui>
+pnpm run build:frontend-builder -- --out <plugin-repo>/plugins/webxui/assets
+```
+
+生成 `assets/production-compiler.js`（QuickJS 内运行的整站 Svelte 生产编译器）与
+`assets/production-runtime.js`（预构建 Svelte 客户端运行时）；来源/哈希见
+`assets/FRONTEND_PROVENANCE.md`。发布时 `publish_app` 默认 `frontend:"auto"`：标准
+`build.sh` 先用 QuickJS 预构建（rquickjs，120 s 超时、512 MiB 内存、32 MiB 线程栈），
+跳过 pnpm/Vite 只保留 cargo，失败且有 pnpm 时回退 Vite；`frontend:"quickjs"` 禁止回退，
+`frontend:"vite"` 强制旧路径。
 
 ## 安装与验收
 

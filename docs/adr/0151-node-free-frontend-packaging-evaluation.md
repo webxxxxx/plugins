@@ -1,6 +1,6 @@
 # ADR-0151：前端发布打包去 Node 化评估（QuickJS 优先，headless 浏览器兜底）
 
-- 状态：Proposed（仅评估稿，尚未开工实现）
+- 状态：Accepted / Implemented（2026-12-31；评估稿后已按计划实施）
 - 日期：2026-12-30
 - 相关：WebXUI ADR-0025（浏览器内编译预览）、WebXUI ADR-0001（QuickJS feasibility，2026-12-09/12）、插件 ADR-0149/0150（发布与工具链环境）
 
@@ -88,8 +88,20 @@
 - 记录插件二进制与 SPK 增量、冷启动/整站编译耗时、内存峰值、输出 JS/CSS 体积；明确 no-Node 的源码支持子集与错误提示。
 - 不改变开发库/发布库隔离、CrudBlock 数据库路径、工具链 env 修复等已交付行为；`D:\bd` 保持用户原有改动。
 
-## 需要用户决定的点
+## 已批准并实施的决定
 
-1. 是否接受插件二进制增加约 3–4 MB，并用 QuickJS 作为首选执行器（而不是要求机器有 headless 浏览器）？
-2. no-Node 构建是否只覆盖“标准 WebXUI 工程 + 无第三方 npm import”的子集，第三方依赖继续走 Vite/Node？
-3. 是否先批准 0.5–1 人日 spike，再决定是否进入 7–12 人日的完整实现。
+1. 用户已同意按计划开发，接受 QuickJS 作为首选执行器（不要求机器有 headless 浏览器）。
+2. no-Node 构建只覆盖标准 WebXUI 工程且满足现有浏览器编译器约束的子集；第三方 npm import/其他 Vite 特性继续走 Vite/Node 回退。
+3. 已实施：WebXUI ADR-0031 的整站生产编译器 + 插件 rquickjs 集成 + 预构建发布接入。
+
+## 实施与验证结果（2026-12-31）
+
+- **WebXUI 编译器**：`production-compiler.ts`（模块图/Svelte+sucrase/CSS/glob）+ `production-app.ts`（入口与 HTML/JS/CSS 产物）共新增 `tests/editor-production-compiler.test.ts` 5 项；定向测试 9 项、typecheck、全量 **200 文件 / 1480 passed**、`build:editor`（主包 `svelte-HNYupvOb.js`）与 mock smoke 通过。`scripts/build-production-frontend.mjs` 生成的 `production-compiler.js` 1,044,924 B（SHA-256 `a06c7599...b0175100`）、`production-runtime.js` 139,714 B（SHA-256 `1a4e971e...a56e905a531d146`）。
+- **插件 Rust**：新增 `src/frontend_build.rs`（rquickjs 0.15，32 MiB 线程栈、8 MiB QuickJS 栈、512 MiB 内存上限、120 s 中断超时；源码收集/`public` 复制/输出校验）与 `assets/FRONTEND_PROVENANCE.md`；`standard_project::apply_prebuilt_frontend_recipe`/`has_standard_build_script`、`publish_app` 的 `frontend: auto|quickjs|vite` 路径接入；Rust 全量 **225 passed**（含 `frontend_build` 2 项、`standard_project` 12 项）。
+- **QuickJS 发布**：最终安装 WebXUI 0.3.211 PID **19228**，安装二进制与 `out/webxui.exe` SHA-256 一致（`1579ccbb...6fcb72123`）；以 `frontend:"quickjs"` 对 `proj-fe8f063a987b`（app `test` 0.1.0）向隔离临时目标发布，任务 `bg-1798646990201-1` completed（**3.6 s**，含 cargo 与 store），结果 `frontend:"quickjs"`；生成 `test-0.1.0-x86_64-pc-windows-msvc.spk` **1,116,672 B**、SHA-256 `ed26b17c...e92da7aae6`，`plugin verify` 为 6 files / 签名 valid。
+- **模板日志**：QuickJS 发布的 template hook 只执行 `sh .webxui-prebuilt-build-19228-<stamp>.sh test 0.1.0 ...` 与 `cargo build`（`Finished release ... in 0.71s`），随后 `plugin bundle`；没有 pnpm install、Vite 构建或 Node 调用。构建后的 `package/payload/web/assets/app.js` 只含 `webxui/apps/test.db`，不含开发库或旧库名；`build.json` 恢复为原始 command、`test.svelte` database 恢复为 `webxui/test-proj-fe8f063a987b.db`，临时 `.webxui-prebuilt-build-*.sh` 已删除。
+- **Vite 回退**：以 `frontend:"vite"` 强制旧路径发布成功（结果 `frontend:"vite"`，包 876,544 B、SHA-256 `6189cfe6...e4cf035c`），模板日志走 `build.sh` 的 pnpm/Vite 路径并同样完成 cargo/打包。
+- **安装运行**：安装 QuickJS 生成的临时 SPK 后测试插件运行（PID 3352）：`test.ping` 返回 `{ok:true,message:"quickjs"}`，`turso.tables` 查询发布库 `webxui/apps/test.db` 返回 `orders`，headless Edge 打开已安装应用 UI 渲染出 CrudBlock/订单页面；验证后卸载 `test` 插件，发布库文件保留（安装前已存在）。未写入用户真实 catalog；其 `test` 0.1.0 仍为上一轮 Vite 产物。
+- **体积与性能**：WebXUI 插件 SPK 约 11.78 MB → **14.19 MB**（约 +2.4 MB，rquickjs + 两个嵌入资产）；整站生产编译在 QuickJS 中执行（输出 app.js 约 221 KB、runtime 139 KB、CSS 37 KB），一次发布的总后台耗时 3.6 s。`D:\bd` 仍只有用户原有 `home.svelte` 改动。
+
+未纳入首版（保持 Vite/Node 路径）：第三方 npm import、任意 Vite 插件、CSS 预处理器、动态 import、二进制资源 import、source map/minify 增强、FF/Safari 浏览器矩阵（生产输出在 Edge/Chromium 验证）。QuickJS 与编辑器现有编译器/runtime 同为 `svelte@5.60.2`；项目 `node_modules` 中不同 Svelte 版本在 no-Node 路径不生效。

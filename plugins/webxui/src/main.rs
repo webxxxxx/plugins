@@ -24,6 +24,7 @@ mod assets;
 mod components;
 mod export_zip;
 mod files;
+mod frontend_build;
 mod preview;
 mod project_bundle;
 mod publish;
@@ -1591,6 +1592,12 @@ impl Webui {
             .and_then(Value::as_str)
             .unwrap_or("local")
             .to_string();
+        let frontend_preference = match arguments.get("frontend").and_then(Value::as_str).unwrap_or("auto") {
+            "auto" => "auto",
+            "quickjs" => "quickjs",
+            "vite" => "vite",
+            other => return Err(format!("frontend 必须是 auto、quickjs 或 vite，收到：{other}")),
+        };
         let mut app = old_app.clone();
         app["version"] = json!(next_version);
         let mut effective = arguments.clone();
@@ -1620,6 +1627,7 @@ impl Webui {
         let export_root = temp.join(format!("publish-{id}-{stamp}"));
         std::fs::create_dir_all(&export_root)
             .map_err(|error| format!("创建 {} 失败：{error}", export_root.display()))?;
+        let mut frontend_mode: &'static str = "vite";
         let result = (|| -> Result<Value, String> {
             let packaging = arguments
                 .get("packaging")
@@ -1638,7 +1646,51 @@ impl Webui {
             let (project_dir, platforms): (String, Vec<String>) =
                 if let Some(dir) = standard_project_dir {
                     let project_root = PathBuf::from(dir);
-                    let guard = crate::standard_project::prepare_build(&project_root, &app)?;
+                    let mut guard = crate::standard_project::prepare_build(&project_root, &app)?;
+                    let frontend_dir = export_root.join("frontend");
+                    let standard_script =
+                        crate::standard_project::has_standard_build_script(&project_root);
+                    if frontend_preference == "vite" {
+                        frontend_mode = "vite";
+                    } else if !standard_script {
+                        if frontend_preference == "quickjs" {
+                            return Err(
+                                "项目 build.sh 不是标准生成脚本，不能使用无 Node 的 QuickJS 预构建"
+                                    .to_string(),
+                            );
+                        }
+                        if !crate::svelte_pages::pnpm_available() {
+                            return Err(
+                                "项目使用自定义 build.sh，且当前环境没有 pnpm/Vite 回退".to_string(),
+                            );
+                        }
+                        log_error!("项目使用自定义 build.sh，回退 Vite/Node 前端构建");
+                        frontend_mode = "vite";
+                    } else {
+                        match crate::frontend_build::build_frontend(&project_root, &frontend_dir) {
+                            Ok(built) => {
+                                crate::standard_project::apply_prebuilt_frontend_recipe(
+                                    &project_root,
+                                    &mut guard,
+                                    &built.dir,
+                                )?;
+                                frontend_mode = "quickjs";
+                            }
+                            Err(error) => {
+                                if frontend_preference == "quickjs" {
+                                    return Err(format!("QuickJS 前端生产构建失败：{error}"));
+                                }
+                                if crate::svelte_pages::pnpm_available() {
+                                    log_error!("QuickJS 前端构建失败，回退 Vite/Node：{error}");
+                                    frontend_mode = "vite";
+                                } else {
+                                    return Err(format!(
+                                        "WebXUI 前端生产构建失败，且当前环境没有 pnpm/Vite 回退：{error}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     let platform = arguments
                         .get("platform")
                         .and_then(Value::as_str)
@@ -1780,7 +1832,11 @@ impl Webui {
             }))
         })();
         let _ = std::fs::remove_dir_all(&export_root);
-        result
+        let mut value = result?;
+        if let Some(object) = value.as_object_mut() {
+            object.insert("frontend".to_string(), json!(frontend_mode));
+        }
+        Ok(value)
     }
 
     /// 工作区发布（S3 前置 spike）：服务端装配 descriptors/flowDefinitions/

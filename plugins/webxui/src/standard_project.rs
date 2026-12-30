@@ -232,6 +232,35 @@ case "$PLATFORM" in
 esac
 "#;
 
+/// ADR-0151：前端由插件内 QuickJS 预构建；发布只复制 `WEBXUI_PREBUILT_WEB` 并编译 cargo。
+const PREBUILT_BUILD_SH: &str = r#"#!/bin/sh
+# WebXUI 预构建前端发布脚本（ADR-0151）。
+set -eu
+NAME=$1
+PLATFORM=$3
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$HERE"
+if [ -z "${WEBXUI_PREBUILT_WEB:-}" ] || [ ! -f "$WEBXUI_PREBUILT_WEB/index.html" ]; then
+  echo "WebXUI prebuilt frontend is missing" >&2
+  exit 1
+fi
+rm -rf "$HERE/package/payload/web"
+mkdir -p "$HERE/package/payload/web"
+cp -R "$WEBXUI_PREBUILT_WEB/." "$HERE/package/payload/web/"
+command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
+TARGET_DIR=${CARGO_TARGET_DIR:-$HERE/target}
+cargo build --release --target "$PLATFORM"
+mkdir -p "$HERE/out"
+case "$PLATFORM" in
+*windows*)
+  cp "$TARGET_DIR/$PLATFORM/release/$NAME.exe" "$HERE/out/$NAME.exe"
+  ;;
+*)
+  cp "$TARGET_DIR/$PLATFORM/release/$NAME" "$HERE/out/$NAME"
+  ;;
+esac
+"#;
+
 fn write_if_missing(path: &Path, bytes: &[u8]) -> Result<bool, String> {
     if path.exists() {
         return Ok(false);
@@ -1174,6 +1203,52 @@ fn rewrite_database_sources_for_build(
     Ok(changed)
 }
 
+fn inject_prebuilt_frontend_recipe(
+    root: &Path,
+    recipe: &mut Value,
+    guard: &mut BuildGuard,
+    prebuilt: &Path,
+) -> Result<(), String> {
+    if !prebuilt.join("index.html").is_file() {
+        return Err(format!(
+            "预构建前端缺少 index.html：{}",
+            prebuilt.display()
+        ));
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let script_name = format!(".webxui-prebuilt-build-{}-{stamp}.sh", std::process::id());
+    let script_path = root.join(&script_name);
+    fs::write(&script_path, PREBUILT_BUILD_SH)
+        .map_err(|error| format!("写入 {} 失败：{error}", script_path.display()))?;
+    guard.backups.push((script_path, None));
+    let build = recipe
+        .get_mut("build")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| "build.json: 缺少 build 对象，无法启用预构建前端".to_string())?;
+    build.insert(
+        "command".to_string(),
+        json!(["sh", script_name, "{name}", "{version}", "{platform}"]),
+    );
+    let env = build
+        .entry("env")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| "build.json: build.env 必须是对象".to_string())?;
+    let star = env
+        .entry("*")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| "build.json: build.env.* 必须是对象".to_string())?;
+    star.insert(
+        "WEBXUI_PREBUILT_WEB".to_string(),
+        Value::String(prebuilt.to_string_lossy().replace('\\', "/")),
+    );
+    Ok(())
+}
+
 /// 准备标准工程构建：补齐脚手架，把发布计划里的版本/身份写进 package manifest。
 pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     ensure_scaffold(root, app)?;
@@ -1266,6 +1341,44 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
         }
     }
     Ok(guard)
+}
+
+/// 在 `prepare_build` 已经完成源码改写与 guard 建立之后，把临时 build.json 换成
+/// “复制预构建前端 + cargo 构建”，不调用 pnpm/Vite；guard drop 时恢复。
+/// 必须在 prepare_build 之后调用，预构建产物才使用已改写的发布库引用。
+pub fn apply_prebuilt_frontend_recipe(
+    root: &Path,
+    guard: &mut BuildGuard,
+    prebuilt: &Path,
+) -> Result<(), String> {
+    let build_recipe_path = root.join("build.json");
+    let current = fs::read(&build_recipe_path)
+        .map_err(|error| format!("读取 {} 失败：{error}", build_recipe_path.display()))?;
+    let mut recipe: Value = serde_json::from_slice(&current)
+        .map_err(|error| format!("{} 不是 JSON：{error}", build_recipe_path.display()))?;
+    if !guard
+        .backups
+        .iter()
+        .any(|(path, _)| path == &build_recipe_path)
+    {
+        guard
+            .backups
+            .push((build_recipe_path.clone(), Some(current)));
+    }
+    inject_prebuilt_frontend_recipe(root, &mut recipe, guard, prebuilt)?;
+    fs::write(&build_recipe_path, pretty(&recipe))
+        .map_err(|error| format!("写入 {} 失败：{error}", build_recipe_path.display()))
+}
+
+/// 预构建前端模式会绕过项目 build.sh；只有当前生成器产出的标准脚本才保证
+/// 没有用户自定义构建步骤，其他情况交给 Vite/Node 回退或明确报错。
+pub fn has_standard_build_script(root: &Path) -> bool {
+    let Ok(actual) = fs::read_to_string(root.join("build.sh")) else {
+        return false;
+    };
+    let actual = actual.replace("\r\n", "\n");
+    let expected = BUILD_SH.replace("\r\n", "\n");
+    actual.trim_end() == expected.trim_end()
 }
 
 #[cfg(test)]
@@ -1697,6 +1810,48 @@ fn main() -> Exit {
             assert_eq!(current["build"]["command"], json!(["sh", "build.sh"]));
         }
         assert_eq!(fs::read(root.join("build.json")).unwrap(), before);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn apply_prebuilt_frontend_recipe_skips_node_and_guard_restores_it() {
+        let root = temp_root("prebuilt");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        ensure_scaffold(&root, &app).unwrap();
+        let before = fs::read(root.join("build.json")).unwrap();
+        let prebuilt = root.join("prebuilt-web");
+        fs::create_dir_all(&prebuilt).unwrap();
+        fs::write(prebuilt.join("index.html"), "<div id=\"app\"></div>").unwrap();
+        let script_name;
+        {
+            let mut guard = prepare_build(&root, &app).unwrap();
+            apply_prebuilt_frontend_recipe(&root, &mut guard, &prebuilt).unwrap();
+            let recipe: Value =
+                serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
+            let command = recipe["build"]["command"].as_array().unwrap();
+            assert_eq!(command[0], json!("sh"));
+            script_name = command[1].as_str().unwrap().to_string();
+            assert!(script_name.starts_with(".webxui-prebuilt-build-"));
+            assert_eq!(recipe["build"]["env"]["*"]["WEBXUI_PREBUILT_WEB"],
+                json!(prebuilt.to_string_lossy().replace('\\', "/")));
+            let script = fs::read_to_string(root.join(&script_name)).unwrap();
+            assert!(script.contains("WEBXUI_PREBUILT_WEB"));
+            assert!(script.contains("cargo build --release --target"));
+            assert!(!script.contains("pnpm"));
+        }
+        assert_eq!(fs::read(root.join("build.json")).unwrap(), before);
+        assert!(!root.join(&script_name).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn standard_build_script_detection_rejects_custom_scripts() {
+        let root = temp_root("standard-build-script");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        ensure_scaffold(&root, &app).unwrap();
+        assert!(has_standard_build_script(&root));
+        fs::write(root.join("build.sh"), "#!/bin/sh\necho custom\n").unwrap();
+        assert!(!has_standard_build_script(&root));
         let _ = fs::remove_dir_all(&root);
     }
 }

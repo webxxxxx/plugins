@@ -432,6 +432,11 @@ fn has_pnpm_tool(dir: &Path) -> bool {
         .any(|name| dir.join(name).is_file())
 }
 
+/// 当前进程是否能发现 pnpm；供发布失败时决定能否回退 Vite。
+pub(crate) fn pnpm_available() -> bool {
+    build_tool_dirs().iter().any(|dir| has_pnpm_tool(dir))
+}
+
 fn remember_tool_dir(dirs: &mut Vec<PathBuf>, seeds: &mut Vec<PathBuf>, dir: PathBuf) {
     if !dir.is_dir() {
         return;
