@@ -42,3 +42,4 @@
 - 说明：真实 `D:\bd` 当前 `home.svelte` 有用户通过 AI 保留的改动，本轮验证以当前文件为基线，只读验证不回退、不覆盖。
 - blob 传输：真实 `svelte_preview_sources({project_id,blob:true})` 返回 `{"$blob":"sha256:...","size":1162897}`；`/api/v1/blobs/<id>` 读取 1,162,897 字节 JSON（256 个文件，`built:true`）。真实编辑器加载 `home`/`search` 时每页仅 1 次 `svelte_preview_sources` RPC（合计 2 次）+ 2 次 blob GET，未出现 `svelte_build`；真实模型 AI Refine 应用后仍只有 1 次 `svelte_file_write`，预览立即更新。
 - 安装：WebXUI 0.3.211（最终 PID 1588）主包 `svelte-BCxoZSUI.js`、按需 chunk `compiler-DJyXfc0j.js`/`live-preview-compiler-D83J4IhD.js`、CSS `svelte-r0MpGk7a.css` 的 SHA-256 与构建产物一致；预览顶栏移除，仅画布右上角“独立打开”图标；简单项目修复与实机验证见 ADR-0145 与 runbook §105。
+- 后续安装更新（2026-12-30，草稿变换修复）：同一 WebXUI 0.3.211 重新打包安装后 PID 7636，编辑器主包更新为 `svelte-BnQpo96E.js`，CSS 仍为 `svelte-r0MpGk7a.css`；回归原因与验证见 WebXUI ADR-0026 与 runbook §106。
