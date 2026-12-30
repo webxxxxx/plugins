@@ -286,13 +286,17 @@ NAME=$1
 PLATFORM=$3
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$HERE"
-if [ -z "${WEBXUI_PREBUILT_WEB:-}" ] || [ ! -f "$WEBXUI_PREBUILT_WEB/index.html" ]; then
-  echo "WebXUI prebuilt frontend is missing" >&2
-  exit 1
+if [ "${WEBXUI_NO_WEB_UI:-}" = "1" ]; then
+  rm -rf "$HERE/package/payload/web"
+else
+  if [ -z "${WEBXUI_PREBUILT_WEB:-}" ] || [ ! -f "$WEBXUI_PREBUILT_WEB/index.html" ]; then
+    echo "WebXUI prebuilt frontend is missing" >&2
+    exit 1
+  fi
+  rm -rf "$HERE/package/payload/web"
+  mkdir -p "$HERE/package/payload/web"
+  cp -R "$WEBXUI_PREBUILT_WEB/." "$HERE/package/payload/web/"
 fi
-rm -rf "$HERE/package/payload/web"
-mkdir -p "$HERE/package/payload/web"
-cp -R "$WEBXUI_PREBUILT_WEB/." "$HERE/package/payload/web/"
 command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
 TARGET_DIR=${CARGO_TARGET_DIR:-$HERE/target}
 cargo build --release --target "$PLATFORM"
@@ -415,6 +419,32 @@ fn scaffold_project_kind(root: &Path) -> Option<String> {
     let bytes = fs::read(path).ok()?;
     let meta: Value = serde_json::from_slice(&bytes).ok()?;
     meta.get("kind").and_then(Value::as_str).map(str::to_string)
+}
+
+fn scaffold_project_headless(root: &Path) -> bool {
+    let path = root.join(".workbench").join("project.json");
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|meta| meta.get("headless").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+fn has_svelte_pages(root: &Path) -> bool {
+    let pages = root.join("webxui").join("pages");
+    fs::read_dir(pages)
+        .map(|entries| {
+            entries.flatten().any(|entry| {
+                let path = entry.path();
+                path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("svelte")
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// 只有存在页面且不是 headless 的项目才向宿主暴露 Web UI。
+fn project_exposes_web_ui(root: &Path) -> bool {
+    !scaffold_project_headless(root) && has_svelte_pages(root)
 }
 
 fn ensure_scaffold_inner(
@@ -589,7 +619,7 @@ fn ensure_scaffold_inner(
                 }
             }]
         });
-        if root.join("webxui").join("index.html").exists() {
+        if project_exposes_web_ui(root) && root.join("webxui").join("index.html").is_file() {
             manifest["ui"] = json!({ "type": "web", "entry": "index.html" });
         }
         created |= write_if_missing(&manifest_path, &pretty(&manifest))?;
@@ -1312,6 +1342,104 @@ fn rewrite_database_sources_for_build(
     Ok(changed)
 }
 
+fn shell_quote_fragment(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\"'\"'"))
+}
+
+/// 把原 `build.command` 渲染成 shell 片段，并把 {name}/{version}/{platform}
+/// 转成交给临时 wrapper 的三个位置参数。
+fn recipe_command_line(args: &[String]) -> Result<String, String> {
+    if args.is_empty() {
+        return Err("build.json: build.command 不能为空".to_string());
+    }
+    let mut words = Vec::with_capacity(args.len());
+    for arg in args {
+        if arg.is_empty() {
+            words.push("''".to_string());
+            continue;
+        }
+        let mut out = String::new();
+        let mut rest = arg.as_str();
+        while !rest.is_empty() {
+            let mut found: Option<(usize, &str)> = None;
+            for token in ["{name}", "{version}", "{platform}"] {
+                if let Some(index) = rest.find(token) {
+                    if found.is_none_or(|(current, _)| index < current) {
+                        found = Some((index, token));
+                    }
+                }
+            }
+            match found {
+                Some((index, token)) => {
+                    if index > 0 {
+                        out.push_str(&shell_quote_fragment(&rest[..index]));
+                    }
+                    out.push_str(match token {
+                        "{name}" => "\"$1\"",
+                        "{version}" => "\"$2\"",
+                        _ => "\"$3\"",
+                    });
+                    rest = &rest[index + token.len()..];
+                }
+                None => {
+                    out.push_str(&shell_quote_fragment(rest));
+                    break;
+                }
+            }
+        }
+        words.push(out);
+    }
+    Ok(words.join(" "))
+}
+
+/// 无页面项目没有宿主 Web UI：在临时构建配方末尾删除前端的 payload/web。
+/// 宿主 `plugin bundle` 会在 manifest 缺少 ui 时根据 payload/web 自动补
+/// `ui:{"type":"web"}`，因此只在 manifest 去 ui 还不够，发布包也不能带 Web
+/// 产物。原 build command 被临时 wrapper 包住，失败时不会执行删除步骤。
+fn inject_no_ui_build_recipe(
+    root: &Path,
+    recipe: &mut Value,
+    guard: &mut BuildGuard,
+) -> Result<(), String> {
+    let command = recipe
+        .get("build")
+        .and_then(|build| build.get("command"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| "build.json: 缺少 build.command，无法移除无页面 Web UI 产物".to_string())?;
+    let args: Vec<String> = command
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            value
+                .as_str()
+                .map(str::to_string)
+                .ok_or_else(|| format!("build.json: build.command[{index}] 必须是字符串"))
+        })
+        .collect::<Result<_, _>>()?;
+    let command_line = recipe_command_line(&args)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let script_name = format!(".webxui-no-ui-build-{}-{stamp}.sh", std::process::id());
+    let script_path = root.join(&script_name);
+    let script = format!(
+        "#!/bin/sh\n# WebXUI 无页面发布：执行原构建命令后移除未声明的 Web UI 产物。\nset -eu\nHERE=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\ncd \"$HERE\"\n{command_line}\nrm -rf \"$HERE/package/payload/web\"\n"
+    );
+    fs::write(&script_path, script)
+        .map_err(|error| format!("写入 {} 失败：{error}", script_path.display()))?;
+    guard.backups.push((script_path, None));
+    let build = recipe
+        .get_mut("build")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| "build.json: 缺少 build 对象，无法移除无页面 Web UI 产物".to_string())?;
+    build.insert(
+        "command".to_string(),
+        json!(["sh", script_name, "{name}", "{version}", "{platform}"]),
+    );
+    Ok(())
+}
+
 fn inject_prebuilt_frontend_recipe(
     root: &Path,
     recipe: &mut Value,
@@ -1355,6 +1483,12 @@ fn inject_prebuilt_frontend_recipe(
         "WEBXUI_PREBUILT_WEB".to_string(),
         Value::String(prebuilt.to_string_lossy().replace('\\', "/")),
     );
+    if !project_exposes_web_ui(root) {
+        star.insert(
+            "WEBXUI_NO_WEB_UI".to_string(),
+            Value::String("1".to_string()),
+        );
+    }
     Ok(())
 }
 
@@ -1389,10 +1523,12 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     manifest["name"] = json!(name);
     manifest["version"] = json!(app_version(app));
     manifest["desc"] = json!(app_desc(app, &name));
-    if root.join("webxui").join("index.html").is_file()
-        || root.join("package").join("payload").join("web").join("index.html").is_file()
-    {
+    let has_index = root.join("webxui").join("index.html").is_file()
+        || root.join("package").join("payload").join("web").join("index.html").is_file();
+    if project_exposes_web_ui(root) && has_index {
         manifest["ui"] = json!({ "type": "web", "entry": "index.html" });
+    } else if let Some(object) = manifest.as_object_mut() {
+        object.remove("ui");
     }
     let meta_path = root.join(".webxui").join("project.json");
     let meta: Value = fs::read_to_string(&meta_path)
@@ -1441,7 +1577,13 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
             .map_err(|error| format!("{} 不是 JSON：{error}", build_recipe_path.display()))?;
         let toolchain = build_toolchain();
         let process_path = std::env::var_os("PATH");
-        if merge_build_toolchain_env(&mut recipe, &toolchain, process_path.as_deref())? {
+        let mut changed =
+            merge_build_toolchain_env(&mut recipe, &toolchain, process_path.as_deref())?;
+        if !project_exposes_web_ui(root) {
+            inject_no_ui_build_recipe(root, &mut recipe, &mut guard)?;
+            changed = true;
+        }
+        if changed {
             guard
                 .backups
                 .push((build_recipe_path.clone(), Some(original)));
@@ -1600,6 +1742,11 @@ mod tests {
         assert!(!root.join("webxui/pages/home.svelte").exists());
         assert!(root.join("webxui/lib/App.svelte").is_file());
         assert!(root.join("webxui/pages").is_dir());
+        let manifest: Value = serde_json::from_slice(
+            &fs::read(root.join("package/manifest.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(manifest.get("ui").is_none(), "{manifest}");
         let entry = fs::read_to_string(root.join("webxui/lib/entry-page.ts")).unwrap();
         assert_eq!(entry, EMPTY_ENTRY_PAGE_TS);
         let router = fs::read_to_string(root.join("webxui/lib/router.svelte.ts")).unwrap();
@@ -1658,6 +1805,160 @@ mod tests {
         assert_eq!(router, ROUTER_SVELTE_TS);
         let app_svelte = fs::read_to_string(root.join("webxui/lib/App.svelte")).unwrap();
         assert_eq!(app_svelte, APP_SVELTE);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_build_sets_manifest_ui_only_for_pageful_non_headless_projects() {
+        let root = temp_root("manifest-ui");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        ensure_scaffold_for_kind(&root, &app, "complex").unwrap();
+        fs::create_dir_all(root.join(".workbench")).unwrap();
+        let meta_path = root.join(".workbench/project.json");
+        let manifest_path = root.join("package/manifest.json");
+        let add_ui = || {
+            let mut manifest: Value =
+                serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+            manifest["ui"] = json!({"type": "web", "entry": "index.html"});
+            fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        };
+        let write_meta = |headless: bool| {
+            fs::write(
+                &meta_path,
+                serde_json::to_vec_pretty(&json!({"kind": "complex", "headless": headless}))
+                    .unwrap(),
+            )
+            .unwrap();
+        };
+
+        // 无页面：旧 manifest 里的 ui 在发布快照中移除。
+        add_ui();
+        write_meta(false);
+        {
+            let _guard = prepare_build(&root, &app).unwrap();
+            let prepared: Value =
+                serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+            assert!(prepared.get("ui").is_none(), "{prepared}");
+        }
+        // guard 释放后恢复源 manifest 原字节。
+        let restored: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        assert_eq!(restored["ui"]["entry"], json!("index.html"));
+
+        // 有页面且非 headless：发布快照写入 ui。
+        fs::write(root.join("webxui/pages/dashboard.svelte"), "<main>看板</main>").unwrap();
+        write_meta(false);
+        {
+            let _guard = prepare_build(&root, &app).unwrap();
+            let prepared: Value =
+                serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+            assert_eq!(prepared["ui"]["entry"], json!("index.html"), "{prepared}");
+        }
+
+        // headless 即使有页面也不声明 ui。
+        add_ui();
+        write_meta(true);
+        {
+            let _guard = prepare_build(&root, &app).unwrap();
+            let prepared: Value =
+                serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+            assert!(prepared.get("ui").is_none(), "{prepared}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_build_wraps_no_ui_build_and_removes_web_payload() {
+        let root = temp_root("no-ui-build");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        ensure_scaffold_for_kind(&root, &app, "complex").unwrap();
+        fs::create_dir_all(root.join(".workbench")).unwrap();
+        fs::write(
+            root.join(".workbench/project.json"),
+            serde_json::to_vec_pretty(&json!({"kind": "complex", "headless": true})).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("build.json"),
+            serde_json::to_vec_pretty(&json!({
+                "build": {"command": ["sh", "-c", "printf built > built-marker.txt"]}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("package/payload/web")).unwrap();
+        fs::write(root.join("package/payload/web/index.html"), "<html></html>").unwrap();
+
+        let script_name;
+        {
+            let _guard = prepare_build(&root, &app).unwrap();
+            let recipe: Value =
+                serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
+            let command = recipe["build"]["command"].as_array().unwrap();
+            assert_eq!(command[0], json!("sh"));
+            script_name = command[1].as_str().unwrap().to_string();
+            assert!(
+                script_name.starts_with(".webxui-no-ui-build-"),
+                "{script_name}"
+            );
+            let script = fs::read_to_string(root.join(&script_name)).unwrap();
+            assert!(
+                script.contains("rm -rf \"$HERE/package/payload/web\""),
+                "{script}"
+            );
+            assert!(
+                script.contains("'sh' '-c' 'printf built > built-marker.txt'"),
+                "{script}"
+            );
+            let status = std::process::Command::new("sh")
+                .arg(root.join(&script_name))
+                .args(["todo", "0.1.0", "x86_64-pc-windows-msvc"])
+                .current_dir(&root)
+                .status()
+                .expect("run wrapper");
+            assert!(status.success(), "wrapper failed");
+            assert!(root.join("built-marker.txt").is_file());
+            assert!(!root.join("package/payload/web").exists());
+        }
+        let restored: Value =
+            serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
+        assert_eq!(restored["build"]["command"][1], json!("-c"));
+        assert!(!root.join(&script_name).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prebuilt_frontend_recipe_skips_web_for_no_ui_projects() {
+        let root = temp_root("prebuilt-no-ui");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        ensure_scaffold_for_kind(&root, &app, "complex").unwrap();
+        fs::create_dir_all(root.join(".workbench")).unwrap();
+        fs::write(
+            root.join(".workbench/project.json"),
+            serde_json::to_vec_pretty(&json!({"kind": "complex", "headless": true})).unwrap(),
+        )
+        .unwrap();
+        let prebuilt = root.join("prebuilt-web");
+        fs::create_dir_all(&prebuilt).unwrap();
+        fs::write(prebuilt.join("index.html"), "<div id=\"app\"></div>").unwrap();
+        let script_name;
+        {
+            let mut guard = prepare_build(&root, &app).unwrap();
+            apply_prebuilt_frontend_recipe(&root, &mut guard, &prebuilt).unwrap();
+            let recipe: Value =
+                serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
+            assert_eq!(recipe["build"]["env"]["*"]["WEBXUI_NO_WEB_UI"], json!("1"));
+            script_name = recipe["build"]["command"][1]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let script = fs::read_to_string(root.join(&script_name)).unwrap();
+            assert!(script.contains("WEBXUI_NO_WEB_UI"), "{script}");
+            assert!(
+                script.contains("rm -rf \"$HERE/package/payload/web\""),
+                "{script}"
+            );
+        }
+        assert!(!root.join(&script_name).exists());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2093,6 +2394,9 @@ fn main() -> Exit {
             assert!(script_name.starts_with(".webxui-prebuilt-build-"));
             assert_eq!(recipe["build"]["env"]["*"]["WEBXUI_PREBUILT_WEB"],
                 json!(prebuilt.to_string_lossy().replace('\\', "/")));
+            assert!(recipe["build"]["env"]["*"]
+                .get("WEBXUI_NO_WEB_UI")
+                .is_none());
             let script = fs::read_to_string(root.join(&script_name)).unwrap();
             assert!(script.contains("WEBXUI_PREBUILT_WEB"));
             assert!(script.contains("cargo build --release --target"));
