@@ -92,6 +92,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
   画布下方给可复制的完整 snapshot 代码（List 的模板、Combobox 的 options 都有示例）；
 - 「文件」：项目文件浏览器 —— 新建、切换、复制、重命名、两步删除、导入/导出 `.wxui`；
 - 页面管理在项目工作台；编辑器顶栏只保留编辑/预览两态，不再有页面下拉；
+- 简单项目工作台的 Svelte 页面入口直接打开浏览器编辑器（`editor/svelte.html`），**不调用 `svelte_build`、不需要 Vite/Node 或 `webxui/package.json`**；页面编辑/预览由编辑器在浏览器内编译。新建页面模板的节点都带 `data-wx-id`（标题为 `data-wx-id="title"`），旧版自动生成的空模板在首次 `svelte_file_read` 时精确迁移，用户改过的页面/组件不改写。标准 Vite scaffold 仍作为可选完整构建/导出保留；
 - 源码/PageDoc 扩展模式 Svelte 页面（经典 PageCodec 解析失败，但官方 AST 可投影常见语法）不再用 iframe：编辑器在**浏览器内编译**当前页面与项目内相对模块（`.svelte`/`.ts`/`.svelte.ts`/`.js`/`.css`/`.json`）并挂到 Shadow DOM 只读预览（点击/输入正常），**预览与 AI Refine 不依赖 Node/pnpm**；不提供手动字段/节点编辑 UI；页面修改走 AI Refine（读取并校验真实 `rawSource` 后整页替换，每轮候选实时刷新预览）或源码工具，扩展页源码框只读；预览区没有顶栏或手动构建/刷新按钮，只在画布右上角显示“独立打开”图标（仅在已有 `dist` 构建产物时可用，否则禁用）。不支持第三方 npm import、`import.meta.glob`、`?raw`、动态 `import()` 或二进制资源 import；`svelte_build` 仍保留为可选完整构建/导出；
 - 自动保存：文档改动 700ms 防抖后写回文件（`save_file` 带 `expectedRevision` 乐观锁）；
   顶栏动作左对齐，保存按钮按 dirty 变色（脏=主色、干净=置灰、刚保存=绿色），

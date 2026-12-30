@@ -118,6 +118,25 @@ fn relative_path(kind: Kind, name: &str) -> String {
     format!("webxui/{}/{name}.svelte", kind.dir())
 }
 
+/// 简单项目新建页面的初始源码：节点都带 `data-wx-id`，经典 PageCodec 可直接编辑。
+/// 不使用 Tailwind 工具类（简单项目不要求 Tailwind/脚手架），用内联样式表达初始布局。
+pub(crate) fn new_page_source(title: &str) -> String {
+    format!(
+        "<script lang=\"ts\">\n</script>\n\n<main data-wx-id=\"root\" style=\"padding: 24px\">\n  <h1 data-wx-id=\"title\" style=\"font-size: 24px; font-weight: 700\">{title}</h1>\n</main>\n"
+    )
+}
+
+/// 只识别旧版自动生成的空页面模板；用户改过或标题含特殊字符时返回 None，不做改写。
+fn migrate_legacy_page_source(source: &str) -> Option<String> {
+    const PREFIX: &str = "<script lang=\"ts\">\n</script>\n\n<main data-wx-id=\"root\" class=\"p-6\">\n  <h1 class=\"text-2xl font-bold\">";
+    const SUFFIX: &str = "</h1>\n</main>\n";
+    let title = source.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
+    if title.contains('\n') || title.contains('<') || title.contains('>') {
+        return None;
+    }
+    Some(new_page_source(title))
+}
+
 fn read_source(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -299,7 +318,13 @@ pub fn read(arguments: &Value) -> Result<Value, String> {
     let kind = Kind::parse(object.get("kind"))?;
     let name = require_name(object)?;
     let path = file_path(&workspace, kind, &name);
-    let source = read_source(&path)?;
+    let mut source = read_source(&path)?;
+    if matches!(kind, Kind::Page) {
+        if let Some(migrated) = migrate_legacy_page_source(&source) {
+            atomic_write(&path, &migrated)?;
+            source = migrated;
+        }
+    }
     Ok(json!({
         "kind": kind.label(),
         "name": name,
@@ -700,6 +725,20 @@ mod tests {
         root
     }
 
+    /// 新增测试的临时目录留在项目 target/test-tmp，结束后由测试自己删除。
+    fn project_temp_workspace(tag: &str) -> PathBuf {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp")
+            .join(format!(
+                "svelte-pages-{tag}-{}-{}",
+                std::process::id(),
+                SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
     #[test]
     fn writes_reads_lists_and_cas_pages_and_components() {
         let workspace = temp_workspace("crud");
@@ -863,5 +902,84 @@ mod tests {
         assert!(next.contains("\"keep\":1"));
         let cleared = set_source_title(&next, None).unwrap();
         assert_eq!(page_title_from_source(&cleared), None);
+    }
+
+    const LEGACY_SIMPLE_PAGE: &str = r#"<script lang="ts">
+</script>
+
+<main data-wx-id="root" class="p-6">
+  <h1 class="text-2xl font-bold">test</h1>
+</main>
+"#;
+
+    #[test]
+    fn new_page_template_has_editable_title_anchor() {
+        let source = new_page_source("关于");
+        assert!(
+            source.contains("<main data-wx-id=\"root\" style=\"padding: 24px\">"),
+            "{source}"
+        );
+        assert!(
+            source.contains(
+                "<h1 data-wx-id=\"title\" style=\"font-size: 24px; font-weight: 700\">关于</h1>"
+            ),
+            "{source}"
+        );
+        assert!(!source.contains("class=\"p-6\""));
+        assert!(!source.contains("text-2xl"));
+    }
+
+    #[test]
+    fn reading_legacy_generated_simple_page_migrates_once() {
+        let workspace = project_temp_workspace("legacy");
+        let path = file_path(&workspace, Kind::Page, "test");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, LEGACY_SIMPLE_PAGE).unwrap();
+        let arguments = json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "page",
+            "name": "test",
+        });
+
+        let first = read(&arguments).unwrap();
+        let migrated = first["source"].as_str().unwrap();
+        assert_eq!(migrated, new_page_source("test"));
+        assert_eq!(first["hash"], json!(content_hash(migrated)));
+        assert_eq!(fs::read_to_string(&path).unwrap(), migrated);
+
+        let second = read(&arguments).unwrap();
+        assert_eq!(second["source"], json!(migrated));
+        assert_eq!(second["hash"], first["hash"]);
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn edited_pages_and_components_are_not_migrated() {
+        let workspace = project_temp_workspace("untouched");
+        let edited = "<script lang=\"ts\">\n</script>\n\n<main data-wx-id=\"root\" class=\"p-6\">\n  <h1 class=\"text-2xl font-bold\" data-wx-id=\"custom\">test</h1>\n</main>\n";
+        let page = file_path(&workspace, Kind::Page, "edited");
+        fs::create_dir_all(page.parent().unwrap()).unwrap();
+        fs::write(&page, edited).unwrap();
+        let page_read = read(&json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "page",
+            "name": "edited",
+        }))
+        .unwrap();
+        assert_eq!(page_read["source"], json!(edited));
+        assert_eq!(fs::read_to_string(&page).unwrap(), edited);
+
+        let component = file_path(&workspace, Kind::Component, "Legacy");
+        fs::create_dir_all(component.parent().unwrap()).unwrap();
+        fs::write(&component, LEGACY_SIMPLE_PAGE).unwrap();
+        let component_read = read(&json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "component",
+            "name": "Legacy",
+        }))
+        .unwrap();
+        assert_eq!(component_read["source"], json!(LEGACY_SIMPLE_PAGE));
+        assert_eq!(fs::read_to_string(&component).unwrap(), LEGACY_SIMPLE_PAGE);
+        let _ = fs::remove_dir_all(&workspace);
     }
 }

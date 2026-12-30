@@ -17,7 +17,7 @@
 | 能力 | 说明 | 必填参数 | 常用可选参数 |
 | --- | --- | --- | --- |
 | `svelte_files_list` | 列出 webxui/pages/*.svelte 与 webxui/components/*.svelte 及 hash | workspace | - |
-| `svelte_file_read` | 读取一个页面/组件源码与 hash | workspace, kind, name | - |
+| `svelte_file_read` | 读取一个页面/组件源码与 hash；读取页面时精确迁移旧版自动生成的简单项目空模板（其他源码不动） | workspace, kind, name | - |
 | `svelte_preview_sources` | 编辑器浏览器预览读取项目 `webxui/` 只读源码：`blob:true` 时写入宿主 blob 并返回 `$blob`（编辑器读 `/api/v1/blobs/<id>`），否则按 `after` 游标分页返回 `files/next`；带 `built` 标记；不编译、不调用 Node | project_id, blob?, after?, limit_bytes? | - |
 | `svelte_file_write` | 写入源码（base_hash 乐观锁，冲突返回 hash_conflict） | workspace, kind, name, source | base_hash |
 | `svelte_components_list` | 列出项目组件与 component.json 校验结果 | workspace | - |
@@ -46,4 +46,5 @@
 
 - 发布：`publish_workspace`、`publish_plan`、`publish_app` 等标准工程发布能力。
 - 工作台（complex）：需求/决策/票据/进度/发布能力；未列出的能力不要使用，以 manifest 为准。
+- 简单项目：工作台页面入口直接打开 `editor/svelte.html`；页面编辑/预览不调用 `svelte_build`，不需要 Vite/Node/`webxui/package.json`。新建页面模板带 `data-wx-id`（标题为 `title`），旧自动生成空模板由 `svelte_file_read` 首次读取时迁移；用户改过的页面/组件不改写。完整构建/导出仍可选用 `svelte_build`。
 - 旧 `project_create` + `page_add` + `page_context` + `page_apply` + `draft_*` + `page_export` + `export_site` 流程已被标准 Svelte 工程取代。

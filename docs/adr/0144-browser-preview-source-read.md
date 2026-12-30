@@ -35,10 +35,10 @@
 
 ## 验证结果（2026-12-30）
 
-- Rust：`svelte_preview` 定向测试 4 项（文件收集与目录过滤、`built` 标记、分页不丢不重、缺失目录错误）通过；`declared_capabilities_match_the_manifest` 通过；webxui 插件 Rust 全量 **214 passed**（含提示词回归）。
-- 真实宿主：`svelte_preview_sources` 分页返回 `D:\bd` 源码；真实编辑器加载 `home`/`search` 的浏览器预览期间只出现 `svelte_preview_sources` RPC（各页分页拉取），未出现 `svelte_build`、未启动 Node 构建；真实 AI Refine 应用后也只出现 `svelte_file_write` 写盘。
-- 真实 `D:\bd`：`home`/`search` 无 iframe、无语法面板，`home` 输入框工作；真实模型修改 `search.svelte` 页脚版权后浏览器预览立即显示新文案，随后写回文件；验证结束恢复 `search.svelte`，`D:\bd` 保持用户原有改动（`home.svelte`）不变。
-- WebXUI 全量：**193 个文件 / 1451 passed**，typecheck、`build:editor`（主包 `svelte-Bdeqr2iw.js` + `compiler-DJyXfc0j.js` / `live-preview-compiler-D83J4IhD.js` 按需 chunk）与 mock 浏览器冒烟通过；编辑器最终安装与真实验证见 ADR-0025。
+- Rust：`svelte_preview` 定向测试 4 项（文件收集与目录过滤、`built` 标记、分页不丢不重、缺失目录错误）及 `declared_capabilities_match_the_manifest` 通过；#226 简单项目修复后 webxui 插件 Rust 全量 **217 passed**（含提示词回归）；工作台 UI **45 passed**。
+- 真实宿主最终安装（PID 1588）：`svelte_preview_sources` 以 `blob:true` 返回 `D:\bd` 源码；真实编辑器加载 `home`/`search` 的浏览器预览期间 RPC 只有 `svelte_preview_sources` 各 1 次（合计 2 次）+ 2 次 `/api/v1/blobs/<id>` GET，未出现 `svelte_build`、未启动 Node 构建；真实 AI Refine 应用后仍是 1 次 `svelte_preview_sources` blob + 1 次 blob GET + 1 次 `svelte_file_write`。
+- 真实 `D:\bd`：`home`/`search` 无 iframe、无语法面板、无预览顶栏/构建刷新按钮，右上角“独立打开”图标存在且可用（已有 `dist`），`home` 输入框工作；真实模型修改 `search.svelte` 页脚版权后浏览器预览立即显示新文案，随后写回文件；验证结束恢复 `search.svelte`，`D:\bd` 保持用户原有改动（`home.svelte`）不变。
+- WebXUI 全量：**194 个文件 / 1453 passed**，typecheck、`build:editor`（主包 `svelte-BCxoZSUI.js` + `compiler-DJyXfc0j.js` / `live-preview-compiler-D83J4IhD.js` 按需 chunk、CSS `svelte-r0MpGk7a.css`）与 mock 浏览器冒烟通过；编辑器最终安装与真实验证见 ADR-0025。
 - 说明：真实 `D:\bd` 当前 `home.svelte` 有用户通过 AI 保留的改动，本轮验证以当前文件为基线，只读验证不回退、不覆盖。
 - blob 传输：真实 `svelte_preview_sources({project_id,blob:true})` 返回 `{"$blob":"sha256:...","size":1162897}`；`/api/v1/blobs/<id>` 读取 1,162,897 字节 JSON（256 个文件，`built:true`）。真实编辑器加载 `home`/`search` 时每页仅 1 次 `svelte_preview_sources` RPC（合计 2 次）+ 2 次 blob GET，未出现 `svelte_build`；真实模型 AI Refine 应用后仍只有 1 次 `svelte_file_write`，预览立即更新。
-- 安装状态：上一轮真实安装（PID 12240）仍承载 blob 版主包 `svelte-w1-FVUFC.js`，尚未包含顶栏移除；最终重装、哈希校验与真实顶栏图标验证在 #226 修复一并完成后回写（见 ADR-0145 与 runbook §105）。
+- 安装：WebXUI 0.3.211（最终 PID 1588）主包 `svelte-BCxoZSUI.js`、按需 chunk `compiler-DJyXfc0j.js`/`live-preview-compiler-D83J4IhD.js`、CSS `svelte-r0MpGk7a.css` 的 SHA-256 与构建产物一致；预览顶栏移除，仅画布右上角“独立打开”图标；简单项目修复与实机验证见 ADR-0145 与 runbook §105。

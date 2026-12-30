@@ -376,7 +376,7 @@ pub fn save_with_tokens(
                 let path = pages_dir.join(format!("{name}.svelte"));
                 if !path.is_file() {
                     let title = titles.get(name).cloned().unwrap_or_else(|| name.clone());
-                    let source = format!("<script lang=\"ts\">\n</script>\n\n<main data-wx-id=\"root\" class=\"p-6\">\n  <h1 class=\"text-2xl font-bold\">{title}</h1>\n</main>\n");
+                    let source = crate::svelte_pages::new_page_source(&title);
                     fs::write(&path, source).map_err(|error| format!("创建页面 {} 失败：{error}", path.display()))?;
                 }
             }

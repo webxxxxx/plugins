@@ -1076,5 +1076,18 @@ test("workbench confirms prototype pages and attachment removals before deleting
   assert.match(pendingFiles, /files\.splice\(index, 1\)/);
 });
 
+test("simple project svelte pages open the browser editor without svelte_build", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.js", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(app, /invoke\(\s*["']svelte_build["']/);
+  const preview = app.match(/async function renderPreview\(file, page, seq\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(preview, /if \(file\.svelte === true\) \{/);
+  const svelteBranch = preview.match(/if \(file\.svelte === true\) \{([\s\S]*?)\n  \}/)?.[1] ?? "";
+  assert.match(svelteBranch, /openEditor\(file\.id, page\.name\);/);
+  assert.doesNotMatch(svelteBranch, /svelte_build|invoke\(|iframe|frame\.src/);
+});
+
 
 console.log(`workbench-ui: ${passed} tests passed`);
