@@ -36,3 +36,15 @@
 - WebXUI `cargo test` 相关 standard_project 测试和全量 Rust 测试（记录主分支基线已有的两个全量并行时序用例）。
 - `sh -n plugins/zword/build.sh`；临时去掉 pnpm 的 harness 跑 zword `build.sh` 前端判定与后续步骤；必要时在 Windows 实际构建 zword spk 验证 headless 路径。
 - WebXUI 分支构建安装、核对 main 安装产物；文档回写 ADR/runbook 验证结果，issue 关闭并推送 main。
+
+## 验证结果（2026-12-31，功能分支）
+
+- `standard_project` 测试 **20 passed**：新脚手架包含 `WEBXUI_NO_WEB_UI`/headless/无页面跳过逻辑；旧版 `BUILD_SH_LEGACY` 仍被 `has_standard_build_script` 识别；`ensure_scaffold` 将旧标准脚本升级为新版并保留自定义 `build.sh`；生成 README 说明 headless/无页面跳过前端。
+- zword：`sh -n plugins/zword/build.sh` 通过。临时 harness 在 PATH 中移除 pnpm 后：
+  - 有 `.workbench/project.json` 且 `headless:true`、无页面：退出 0，生成 `out/zword`，不生成 `package/payload/web`，继续调用 stub Python 的 `prepare_payload.py --platform aarch64-unknown-linux-gnu`；
+  - 无 `.workbench` 且无页面：退出 0，不生成 Web payload；
+  - 有页面且 `headless:true`：退出 0，不生成 Web payload；
+  - 有页面且非 headless、无 pnpm：按原提示退出 1；设置 `WEBXUI_NO_WEB_UI=1` 后跳过并退出 0。
+- 真实 Windows 构建：`PYTHON=python ZWORD_PREBUILD_DOMAIN=http://spk.webx.xin sh build.sh zword 0.1.1 x86_64-pc-windows-msvc` 退出 0；`out/zword.exe` 存在，`package/payload/web` 不存在，引擎 `zword-mcp.exe` 与 `package/payload/prebuild.json` 写入成功。本机 `python3` 是 WindowsApps 别名，显式 `PYTHON=python` 使用真实 Python；该环境差异不影响 CI 的真实 python3。
+- WebXUI 全量 Rust 测试 **245 passed / 0 failed**（沿用主分支基线：两个全量并行时序用例跳过；本轮未改这两个用例）；分支构建 spk **14,333,440 B**、sha256 `b1054ede...0319936a`，替换安装并启动 PID **16840**，安装二进制与分支 `out/webxui.exe` 一致（`d3e07e41...93f2ccf4`）。
+- 未解决/边界：aarch64 交叉工具链和上层 CI workflow 未在本机重跑；在真实 CI 中仍需可用的 cargo 与该平台工具链。WebXUI 安装后的最终 main 重建结果在合并后回写。
