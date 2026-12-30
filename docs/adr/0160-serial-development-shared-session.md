@@ -71,3 +71,4 @@
 - WebXUI Rust：功能分支全量 **245 passed / 0 failed**（`--skip` 两个后台时序用例）；两个跳过的 `dev_run_wakes_on_ticket_completion_before_fallback_interval`、`dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat` 单独运行各 **1 passed**。未跳过的全量运行中这两个用例在全量并行下超时，主分支基线同样 `241 passed / 2 failed` 且是同样两项，确认不是本功能引入；其余 245 项通过。
 - JS：`node --check workbench-details.mjs` 通过；`workbench-ui-test.mjs` **54 tests passed**。
 - 分支构建安装（验证用）：`webxui-0.3.211-x86_64-pc-windows-msvc.spk` **14,329,856 B**、SHA-256 `8670932b...0a16745f`；替换安装并启动 WebXUI 0.3.211，PID **948**；安装二进制与分支 `out/webxui.exe` 哈希一致（`1fe0bdad...3a974e6`）。安装的 `config.schema.json`、`config/config.json`、两份 `dev-ticket*.md` 与分支源文件哈希一致，均含 `serial_development`/串行提示词变量；安装 UI 文件未变。
+- 合并后 main 重建：同一 WebXUI 源码在 main 路径重建产出 spk **14,311,424 B**、SHA-256 `7cafc372...fa0b6c28d`；替换安装并启动后 PID **10168**，安装二进制与 main `out/webxui.exe` SHA-256 一致（`0ab318fc...2f4fb4`）；安装的 config/schema、两份提示词与 UI 文件均与 main 源文件哈希一致，串行配置字段与提示词变量存在。
