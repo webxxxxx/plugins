@@ -9,7 +9,7 @@ import { bindDialogDismiss, closeDialog, openDialog } from "../dialogs.mjs";
 import { pluginUI } from "../plugin-ui.mjs";
 import { createTreeFold } from "./tree-fold.js";
 import {
-  applyMigrations,
+  applyDevelopmentMigrations,
   callTurso,
   databaseFor,
   newId,
@@ -1718,7 +1718,16 @@ async function confirmTableSave() {
   setBusy(true);
   try {
     const { plan, tableId } = pending;
-    await applyMigrations(ui, databaseFor(file.id, file.database), plan.migrations);
+    const current = await invoke("get_file", { id: file.id });
+    if (plan.revision !== null && plan.revision !== undefined && current.revision !== plan.revision) {
+      throw new Error("数据表已被修改，请重新打开项目后再保存");
+    }
+    const outcome = await applyDevelopmentMigrations(
+      ui,
+      databaseFor(file.id, file.database),
+      plan.migrations,
+      current,
+    );
     await invoke("save_tables", {
       id: file.id,
       tables: plan.tables,
@@ -1741,7 +1750,15 @@ async function confirmTableSave() {
     renderTree();
     await renderStage();
     remember();
-    toast(saved === undefined ? "已保存数据表" : `已保存数据表 ${saved.name}`, "success");
+    const cleaned = (outcome.cleanup?.dropObjects ?? []).map((object) => object.name);
+    const cleanedVersions = outcome.cleanup?.dropMigrationVersions ?? [];
+    const cleanupNote = cleaned.length > 0 || cleanedVersions.length > 0
+      ? `（已清理旧开发库对象：${[...cleaned, ...cleanedVersions.map((version) => `迁移 v${version}`)].join("、")}）`
+      : "";
+    toast(
+      `${saved === undefined ? "已保存数据表" : `已保存数据表 ${saved.name}`}${cleanupNote}`,
+      "success",
+    );
   } catch (error) {
     fail(error);
   } finally {
@@ -1767,9 +1784,18 @@ async function deleteTable(fileId, tableId) {
   if (!(await confirmDialog({ title: "删除数据表", text, ok: "删除" }))) return;
   setBusy(true);
   try {
-    const tables = (doc.tables ?? []).filter((entry) => entry.tableId !== tableId);
+    const current = await invoke("get_file", { id: fileId });
+    if (!(current.tables ?? []).some((entry) => entry.tableId === tableId)) {
+      throw new Error("数据表已被修改，请重新打开项目后再操作");
+    }
+    const tables = (current.tables ?? []).filter((entry) => entry.tableId !== tableId);
     const plan = await invoke("plan_table_change", { id: fileId, tables });
-    await applyMigrations(ui, databaseFor(fileId, doc.database), plan.migrations);
+    await applyDevelopmentMigrations(
+      ui,
+      databaseFor(fileId, current.database),
+      plan.migrations,
+      current,
+    );
     await invoke("save_tables", {
       id: fileId,
       tables: plan.tables,

@@ -922,6 +922,70 @@ fn write_entry_page(root: &Path, app: &Value) -> Result<(), String> {
     fs::write(&path, source).map_err(|error| format!("写入 {} 失败：{error}", path.display()))
 }
 
+fn is_database_source_file(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("svelte" | "ts" | "js" | "mjs" | "json")
+    )
+}
+
+/// 发布构建时临时把开发库引用替换为应用发布库；BuildGuard 在构建结束后恢复。
+fn rewrite_database_sources_for_build(
+    root: &Path,
+    guard: &mut BuildGuard,
+    development: &str,
+    published: &str,
+) -> Result<usize, String> {
+    if development.is_empty() || development == published {
+        return Ok(0);
+    }
+    fn visit(
+        dir: &Path,
+        guard: &mut BuildGuard,
+        development: &str,
+        published: &str,
+        changed: &mut usize,
+    ) -> Result<(), String> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(format!("读取 {} 失败：{error}", dir.display())),
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if path.is_dir() {
+                if matches!(
+                    name.as_str(),
+                    "node_modules" | "dist" | ".vite" | ".git" | "tests" | "public" | "target" | "out"
+                ) {
+                    continue;
+                }
+                visit(&path, guard, development, published, changed)?;
+                continue;
+            }
+            if !path.is_file() || !is_database_source_file(&path) {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if !text.contains(development) {
+                continue;
+            }
+            guard.backups.push((path.clone(), Some(text.as_bytes().to_vec())));
+            let next = text.replace(development, published);
+            fs::write(&path, next)
+                .map_err(|error| format!("写入 {} 失败：{error}", path.display()))?;
+            *changed += 1;
+        }
+        Ok(())
+    }
+    let mut changed = 0;
+    visit(&root.join("webxui"), guard, development, published, &mut changed)?;
+    Ok(changed)
+}
+
 /// 准备标准工程构建：补齐脚手架，把发布计划里的版本/身份写进 package manifest。
 pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     ensure_scaffold(root, app)?;
@@ -933,7 +997,7 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     let manifest_backup = fs::read(&manifest_path).ok();
     let cargo_backup = fs::read(&cargo_path).ok();
     let main_backup = fs::read(&main_path).ok();
-    let guard = BuildGuard {
+    let mut guard = BuildGuard {
         backups: vec![
             (manifest_path.clone(), manifest_backup),
             (cargo_path, cargo_backup),
@@ -978,12 +1042,20 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(&name);
+    let development_database = crate::tables::database_for(project_id, project_name);
+    let published_database = crate::publish::published_database(&id);
+    rewrite_database_sources_for_build(
+        root,
+        &mut guard,
+        &development_database,
+        &published_database,
+    )?;
     if !migrations.is_empty() {
         ensure_bootstrap_backend(root)?;
         ensure_manifest_bootstrap_capability(&mut manifest)?;
         apply_post_install_bootstrap(
             &mut manifest,
-            &crate::tables::database_for(project_id, project_name),
+            &published_database,
             &migrations,
         )?;
     }
@@ -1173,6 +1245,9 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+        let page_path = root.join("webxui/pages/home.svelte");
+        let original_page = "<CrudBlock database=\"webxui/todo-proj-abc.db\" />\n";
+        fs::write(&page_path, original_page).unwrap();
         let original_main = fs::read(root.join("src/main.rs")).unwrap();
         {
             let _guard = prepare_build(&root, &app).unwrap();
@@ -1183,7 +1258,7 @@ mod tests {
             assert_eq!(actions[0]["call"], json!("bootstrap"));
             assert_eq!(
                 actions[0]["arguments"]["database"],
-                json!("webxui/todo-proj-abc.db")
+                json!("webxui/apps/todo.db")
             );
             assert_eq!(actions[0]["arguments"]["migrations"][0]["version"], json!(1));
             assert!(actions[0]["arguments"]["migrations"][0].get("tableId").is_none());
@@ -1202,8 +1277,12 @@ mod tests {
             let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
             assert!(cargo.contains("webxui-app-runtime = { git ="));
             assert!(!root.join("sdk/rust/webxui-app-runtime/src/lib.rs").is_file());
+            let page = fs::read_to_string(&page_path).unwrap();
+            assert!(page.contains("webxui/apps/todo.db"), "{page}");
+            assert!(!page.contains("webxui/todo-proj-abc.db"), "{page}");
         }
         assert_eq!(fs::read(root.join("src/main.rs")).unwrap(), original_main);
+        assert_eq!(fs::read_to_string(&page_path).unwrap(), original_page);
         let manifest: Value =
             serde_json::from_slice(&fs::read(root.join("package/manifest.json")).unwrap()).unwrap();
         assert!(manifest.get("hooks").is_none());

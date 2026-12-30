@@ -50,6 +50,13 @@ import {
   parseMarkdownBlocks,
 } from "../package/payload/web/workbench-markdown.mjs";
 import { createOperationRunner } from "../package/payload/web/workbench-operation.mjs";
+import {
+  applyDevelopmentMigrations,
+  developmentCleanupPlan,
+  developmentCleanupSql,
+  parseDatabaseObjects,
+  parseTursoList,
+} from "../package/payload/web/projects/table-actions.js";
 
 let passed = 0;
 function test(name, fn) {
@@ -1102,5 +1109,125 @@ test("workbench startup falls back to project overview instead of auto-opening t
   );
 });
 
+
+test("table cleanup parser reads JSON-wrapped turso list output", () => {
+  assert.deepEqual(parseTursoList('"orders"'), ["orders"]);
+  assert.deepEqual(parseTursoList('"a\\nb"'), ["a", "b"]);
+  assert.deepEqual(parseTursoList(["a", "b"]), ["a", "b"]);
+  assert.deepEqual(parseTursoList(""), []);
+  assert.deepEqual(
+    parseDatabaseObjects('"table|orders\\nview|order_stats"'),
+    [
+      { type: "table", name: "orders" },
+      { type: "view", name: "order_stats" },
+    ],
+  );
+  assert.deepEqual(parseDatabaseObjects('"sqlite_sequence|ignored"'), []);
+});
+
+test("development cleanup keeps registered tables and drops orphan tables/migrations", () => {
+  const metadata = {
+    tables: [{ key: "Orders" }],
+    migrations: [{ version: 2 }, { version: 3 }],
+  };
+  const objects = [
+    { type: "table", name: "orders" },
+    { type: "table", name: "old_notes" },
+    { type: "view", name: "old_view" },
+  ];
+  const applied = [{ version: 1 }, { version: 2 }, { version: 5 }, { version: 5 }];
+  const plan = developmentCleanupPlan(metadata, objects, applied);
+  assert.deepEqual(plan.dropObjects, [
+    { type: "table", name: "old_notes" },
+    { type: "view", name: "old_view" },
+  ]);
+  assert.deepEqual(plan.dropMigrationVersions, [1, 5]);
+  const sql = developmentCleanupSql(plan);
+  assert.match(sql, /DROP TABLE IF EXISTS "old_notes";/);
+  assert.match(sql, /DROP VIEW IF EXISTS "old_view";/);
+  assert.match(sql, /DELETE FROM __wx_migrations WHERE kind = 'app' AND version IN \(1, 5\);/);
+  assert.doesNotMatch(sql, /DROP TABLE IF EXISTS "orders"/);
+});
+
+test("development cleanup plan handles fresh projects and quotes names", () => {
+  const plan = developmentCleanupPlan(
+    { tables: [], migrations: [] },
+    [{ type: "table", name: 'quo"te' }],
+    [{ version: 1 }],
+  );
+  assert.equal(plan.dropObjects.length, 1);
+  assert.deepEqual(plan.dropMigrationVersions, [1]);
+  assert.match(developmentCleanupSql(plan), /DROP TABLE IF EXISTS "quo""te";/);
+  assert.match(developmentCleanupSql(plan), /version IN \(1\);/);
+  const empty = developmentCleanupPlan({ tables: [], migrations: [] }, [], []);
+  assert.equal(developmentCleanupSql(empty), "");
+});
+
+function tursoUi(responses) {
+  const calls = [];
+  return {
+    calls,
+    async hostRequest(target, options) {
+      assert.equal(target, "call");
+      const { name, arguments: args } = JSON.parse(options.body);
+      calls.push({ name, args });
+      const handler = responses[name];
+      assert.ok(handler, `unexpected ${name}`);
+      return handler(args, calls);
+    },
+  };
+}
+
+await testAsync("save on a project with an orphan orders table cleans it before migrating", async () => {
+  const metadata = { tables: [], migrations: [] };
+  const ui = tursoUi({
+    "turso.sql": (args) => {
+      if (args.sql.startsWith("SELECT type, name")) return "table|orders";
+      return "";
+    },
+    "turso.migrate_status": () => ({ applied: [{ version: 1, name: "create_orders" }] }),
+    "turso.migrate": () => ({ applied: 1, skipped: 0, currentVersion: 1 }),
+  });
+  const migrations = [{ version: 1, name: "create_orders", sql: 'CREATE TABLE "orders" ("id" TEXT PRIMARY KEY);' }];
+  const outcome = await applyDevelopmentMigrations(ui, "webxui/todo-proj-abc.db", migrations, metadata);
+  assert.deepEqual(
+    ui.calls.map((call) => call.name),
+    ["turso.sql", "turso.migrate_status", "turso.sql", "turso.migrate"],
+  );
+  assert.match(ui.calls[2].args.sql, /DROP TABLE IF EXISTS "orders";/);
+  assert.match(ui.calls[2].args.sql, /DELETE FROM __wx_migrations WHERE kind = 'app' AND version IN \(1\);/);
+  assert.equal(ui.calls[3].args.database, "webxui/todo-proj-abc.db");
+  assert.deepEqual(outcome.cleanup.dropMigrationVersions, [1]);
+  assert.deepEqual(outcome.result, { applied: 1, skipped: 0, currentVersion: 1 });
+});
+
+await testAsync("save keeps registered tables and does not run empty cleanup SQL", async () => {
+  const metadata = {
+    tables: [{ key: "orders" }],
+    migrations: [{ version: 1, name: "create_orders", sql: "x" }],
+  };
+  const ui = tursoUi({
+    "turso.sql": () => "table|orders",
+    "turso.migrate_status": () => ({ applied: [{ version: 1, name: "create_orders" }] }),
+    "turso.migrate": () => ({ applied: 0, skipped: 1, currentVersion: 1 }),
+  });
+  const outcome = await applyDevelopmentMigrations(ui, "webxui/todo-proj-abc.db", [], metadata);
+  assert.deepEqual(ui.calls.map((call) => call.name), ["turso.sql", "turso.migrate_status"]);
+  assert.deepEqual(outcome.cleanup.dropObjects, []);
+  assert.deepEqual(outcome.cleanup.dropMigrationVersions, []);
+});
+
+test("workbench table save and delete go through development reconciliation", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.js", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(app, /await applyMigrations\(/);
+  const confirm = app.match(/async function confirmTableSave\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(confirm, /applyDevelopmentMigrations/);
+  assert.match(confirm, /current\.revision !== plan\.revision/);
+  const remove = app.match(/async function deleteTable\([\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(remove, /applyDevelopmentMigrations/);
+});
 
 console.log(`workbench-ui: ${passed} tests passed`);

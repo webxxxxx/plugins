@@ -114,6 +114,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 ## 数据表、公共项目与 CrudBlock
 
 - 项目 `current.json` 顶层保存 `visibility`（`private` / `public`）、`tables` 与不可变 `migrations`；页面自动保存不会覆盖这些字段。
+- 开发库是 Turso 插件数据目录下的 `webxui/<项目名 slug>-<projectId>.db`；发布构建时页面里的数据库引用与 `hooks.postInstall` bootstrap 的 database 临时改到 `webxui/apps/<appId>.db`，构建结束恢复项目源码，因此开发库与发布应用库相互独立。开发端的保存/删除/复制表以项目元数据为权威：新增表写入元数据并迁移开发库，删除表写 DROP 迁移并从元数据移除、开发库同步 DROP；迁移前若发现开发库中存在元数据未登记的表/视图或旧 app 迁移，会先删除旧对象再建新表（会删除这些未登记对象的数据）。发布库不会被开发端清理；已发布应用升级时继续使用同一 `webxui/apps/<appId>.db`。
 - 项目工作台总览展示「页面」「数据表」两个列表与「公共项目」开关；新建项目表单也能直接勾选公共项目。数据表主窗口设计器支持字段（text / longText / number / boolean / date / datetime / enum / file）、必填/唯一/默认值、`visible`/`editable`/`filterable`、审计与软删开关；保存前预览待执行迁移 SQL、破坏性变更与受影响的 CrudBlock 引用，确认后才应用 `turso.migrate` 并写回项目文档。
 - 公共项目的表在编辑器左侧「数据表」页签里列出，可复制到当前项目（`copyData` 默认关闭；勾选后连全部行一起复制，保留主键、审计时间与软删状态）；复制失败会清理本次新建的表与迁移记录。复制生成新的 `tableId`/`fieldId`/key/名称，互不影响。
 - 拖入当前项目数据表会插入一个 `CrudBlock` 智能组件，属性里带表 schema 快照与数据库标识；表设计器保存时同步更新所有引用该表的组件 schema 快照。编辑器的 CrudBlock 面板可切换 auto/custom 结构化布局（12 列栅格、断点占列/隐藏、表格列宽）、调整字段顺序，或显式「展开为普通组件」（二次确认，展开后不再跟随表结构）。

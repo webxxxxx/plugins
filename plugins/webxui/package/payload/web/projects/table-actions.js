@@ -47,6 +47,118 @@ export async function applyMigrations(ui, database, migrations) {
   return await callTurso(ui, "migrate", { database, migrations });
 }
 
+/** Parse `tursodb --output list` / JSON string responses into trimmed lines. */
+export function parseTursoList(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((entry) => (Array.isArray(entry) ? entry.join("|") : String(entry)).trim()).filter(Boolean);
+  }
+  let text = raw;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed === "string") text = parsed;
+      else if (Array.isArray(parsed)) {
+        return parsed.map((entry) => (Array.isArray(entry) ? entry.join("|") : String(entry)).trim()).filter(Boolean);
+      } else text = raw;
+    } catch {
+      text = raw;
+    }
+  }
+  if (typeof text !== "string") return [];
+  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+}
+
+/** Parse `type|name` rows from sqlite_master into table/view objects. */
+export function parseDatabaseObjects(raw) {
+  return parseTursoList(raw)
+    .map((line) => {
+      const at = line.indexOf("|");
+      if (at < 0) return null;
+      const type = line.slice(0, at).trim().toLowerCase();
+      const name = line.slice(at + 1).trim();
+      return (type === "table" || type === "view") && name !== "" ? { type, name } : null;
+    })
+    .filter(Boolean);
+}
+
+/**
+ * 开发库以项目元数据为权威：元数据未登记的表/视图和旧 app 迁移先清理，
+ * 再应用本次迁移。这样同名项目重建复用旧开发库时不会卡在 checksum 冲突。
+ */
+export function developmentCleanupPlan(metadata, databaseObjects, appliedMigrations) {
+  const tables = Array.isArray(metadata?.tables) ? metadata.tables : [];
+  const migrations = Array.isArray(metadata?.migrations) ? metadata.migrations : [];
+  const registered = new Set(
+    tables
+      .map((table) => String(table?.key ?? "").trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const metadataVersions = new Set(
+    migrations
+      .map((migration) => Number(migration?.version))
+      .filter((version) => Number.isInteger(version) && version > 0),
+  );
+  const dropObjects = (databaseObjects ?? []).filter(
+    (object) => !registered.has(String(object?.name ?? "").trim().toLowerCase()),
+  );
+  const dropMigrationVersions = [
+    ...new Set(
+      (appliedMigrations ?? [])
+        .map((migration) => Number(migration?.version))
+        .filter(
+          (version) =>
+            Number.isInteger(version) && version > 0 && !metadataVersions.has(version),
+        ),
+    ),
+  ];
+  return { dropObjects, dropMigrationVersions };
+}
+
+function quoteIdentifier(name) {
+  return `"${String(name).replace(/"/g, '""')}"`;
+}
+
+export function developmentCleanupSql(plan) {
+  const statements = [];
+  for (const object of plan?.dropObjects ?? []) {
+    const keyword = object.type === "view" ? "VIEW" : "TABLE";
+    statements.push(`DROP ${keyword} IF EXISTS ${quoteIdentifier(object.name)};`);
+  }
+  const versions = plan?.dropMigrationVersions ?? [];
+  if (versions.length > 0) {
+    statements.push(
+      `DELETE FROM __wx_migrations WHERE kind = 'app' AND version IN (${versions.join(", ")});`,
+    );
+  }
+  return statements.join("\n");
+}
+
+/** 仅开发环境使用：按项目元数据清理旧开发库，再应用本次迁移。 */
+export async function reconcileDevelopmentDatabase(ui, database, metadata) {
+  const [objectsRaw, status] = await Promise.all([
+    callTurso(ui, "sql", {
+      database,
+      sql: "SELECT type, name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__wx_%' ORDER BY name;",
+      format: "list",
+    }),
+    callTurso(ui, "migrate_status", { database }),
+  ]);
+  const cleanup = developmentCleanupPlan(
+    metadata,
+    parseDatabaseObjects(objectsRaw),
+    Array.isArray(status?.applied) ? status.applied : [],
+  );
+  const sql = developmentCleanupSql(cleanup);
+  if (sql !== "") await callTurso(ui, "sql", { database, sql });
+  return cleanup;
+}
+
+export async function applyDevelopmentMigrations(ui, database, migrations, metadata) {
+  const cleanup = await reconcileDevelopmentDatabase(ui, database, metadata);
+  const result = await applyMigrations(ui, database, migrations);
+  return { result, cleanup };
+}
+
 /** 软删关闭前检查残留软删行；返回各表的已删行数。 */
 export async function softDeletedCounts(ui, database, oldTable, newTable) {
   const oldSoft = oldTable?.softDelete?.enabled === true;
@@ -139,7 +251,11 @@ async function rollbackCopiedTable(ui, database, newTable, newMigrations) {
 export async function saveTablePlan(ctx, fileId, plan, options = {}) {
   const { ui, invoke } = ctx;
   const database = databaseFor(fileId, options.database ?? plan?.target?.database);
-  await applyMigrations(ui, database, plan.migrations);
+  const metadata = await invoke("get_file", { id: fileId });
+  if (plan.revision !== null && plan.revision !== undefined && metadata.revision !== plan.revision) {
+    throw new Error("数据表已被修改，请重新打开项目后再保存");
+  }
+  await applyDevelopmentMigrations(ui, database, plan.migrations, metadata);
   try {
     if (options.copy) {
       if (options.copy.copyData) {
