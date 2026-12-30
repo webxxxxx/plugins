@@ -254,9 +254,15 @@ pub(super) fn cleanup_worktree_for_session(workbench: &Workbench, session_id: &s
         worktree::cleanup_for_record(&project.workspace, &worktree_path, &branch)
     };
     let cleanup_json = worktree::cleanup_result_json(&cleanup);
+    let removed = cleanup_json["removed"].as_bool().unwrap_or(false);
     record["worktree_cleanup"] = cleanup_json.clone();
     record["updated_at_ms"] = json!(now_ms());
-    if !cleanup_json["removed"].as_bool().unwrap_or(false) {
+    record["worktree_removed"] = json!(removed);
+    if removed {
+        if let Some(object) = record.as_object_mut() {
+            object.remove("cleanup_error");
+        }
+    } else {
         record["cleanup_error"] = cleanup_json.get("reason").cloned().unwrap_or(Value::Null);
     }
     if let Some(execution_id) = record.get("id").and_then(Value::as_str) {
@@ -265,6 +271,51 @@ pub(super) fn cleanup_worktree_for_session(workbench: &Workbench, session_id: &s
         }
     }
     cleanup_json
+}
+
+/// 开发完成补扫：对项目/effort（及可选 requirement）下已完成票据的 worktree 清理再试一次。
+/// 失败时只记录 warning，不覆盖 dev-run 的完成结果；dirty/unmerged 仍由 cleanup_if_safe 保护。
+fn cleanup_finished_worktrees(
+    workbench: &Workbench,
+    project_id: &str,
+    effort: &str,
+    requirement_id: Option<&str>,
+) -> Vec<Value> {
+    let mut cleaned = Vec::new();
+    for record in agent::list_executions(workbench.paths()) {
+        if record.get("project_id").and_then(Value::as_str) != Some(project_id)
+            || record.get("stage").and_then(Value::as_str) != Some("development")
+            || record.get("effort").and_then(Value::as_str) != Some(effort)
+            || record
+                .get("ticket_id")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+            || requirement_id.is_some_and(|id| {
+                record.get("requirement_id").and_then(Value::as_str) != Some(id)
+            })
+            || record.get("worktree_removed").and_then(Value::as_bool) == Some(true)
+            || record
+                .get("worktree_path")
+                .and_then(Value::as_str)
+                .is_none_or(|path| path.trim().is_empty())
+        {
+            continue;
+        }
+        let Some(session_id) = record.get("session_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let cleanup = cleanup_worktree_for_session(workbench, session_id);
+        if cleanup.is_null() {
+            continue;
+        }
+        cleaned.push(json!({
+            "ticket_id": record.get("ticket_id").cloned().unwrap_or(Value::Null),
+            "session_id": session_id,
+            "worktree_path": record.get("worktree_path").cloned().unwrap_or(Value::Null),
+            "cleanup": cleanup,
+        }));
+    }
+    cleaned
 }
 
 fn find_dev_execution(
@@ -1545,6 +1596,34 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
                 .as_ref()
                 .is_ok_and(|value| value.get("done").and_then(Value::as_bool) == Some(true))
             {
+                let worktree_cleanup = cleanup_finished_worktrees(
+                    &wb,
+                    &project_for_task,
+                    &effort_for_task,
+                    requirement_for_task.as_deref(),
+                );
+                if !worktree_cleanup.is_empty() {
+                    let unresolved: Vec<Value> = worktree_cleanup
+                        .iter()
+                        .filter(|row| row["cleanup"]["removed"].as_bool() != Some(true))
+                        .cloned()
+                        .collect();
+                    if !unresolved.is_empty() {
+                        log_warn!(
+                            "开发完成后补扫 worktree 仍有 {} 项未清理：{}",
+                            unresolved.len(),
+                            json!(unresolved)
+                        );
+                    }
+                    if let Ok(value) = result.as_mut() {
+                        if let Some(object) = value.as_object_mut() {
+                            object.insert(
+                                "worktree_cleanup".to_string(),
+                                json!(worktree_cleanup),
+                            );
+                        }
+                    }
+                }
                 if let Ok(project_record) = super::store::project(&wb.paths(), &project_for_task) {
                     if let Err(error) =
                         super::release::ensure_pending_record(&wb, &project_record)

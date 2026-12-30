@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -335,7 +336,61 @@ pub fn push_main(workspace: &Path, branch: &str) -> Result<Option<String>, Strin
     result.map(|_| Some(remote))
 }
 
+const CLEANUP_RETRIES: u32 = 5;
+const CLEANUP_RETRY_BASE_MS: u64 = 100;
+
+fn inside_managed_worktree_root(workspace: &Path, path: &Path) -> bool {
+    let root = workspace.join(".worktrees");
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    target != root && target.starts_with(&root)
+}
+
+/// 删除 worktree 目录：Windows 上文件/目录句柄释放有延迟，`git worktree remove`
+/// 可能已经注销 worktree 但仍留下部分目录，因此带退避重试并在必要时直接清理残留。
+fn remove_worktree_path(workspace: &Path, path: &Path) -> Result<(), String> {
+    let path_text = path.to_string_lossy().to_string();
+    let mut last_error: Option<String> = None;
+    for attempt in 0..CLEANUP_RETRIES {
+        if !path.exists() {
+            return Ok(());
+        }
+        if path.join(".git").is_file() {
+            if let Err(error) = run(workspace, &["worktree", "remove", &path_text]) {
+                last_error = Some(error);
+            }
+        }
+        if path.exists() {
+            match std::fs::remove_dir_all(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    last_error = Some(format!(
+                        "删除残留 worktree 目录 {} 失败：{error}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        if !path.exists() {
+            return Ok(());
+        }
+        if attempt + 1 < CLEANUP_RETRIES {
+            std::thread::sleep(Duration::from_millis(
+                CLEANUP_RETRY_BASE_MS * (1u64 << attempt.min(4)),
+            ));
+        }
+    }
+    if path.exists() {
+        Err(last_error.unwrap_or_else(|| format!("worktree 目录仍在：{}", path.display())))
+    } else {
+        Ok(())
+    }
+}
+
 /// 仅在 worktree clean 且分支已合入主分支时删除 worktree 和本地分支；否则保留并说明原因。
+/// 已被 Git 注销但留下残留目录（orphan）时，只清理位于 `.worktrees/` 且分支已合入/已不存在
+/// 的路径，避免触碰未合并提交或用户任意目录。
 pub fn cleanup_if_safe(
     workspace: &Path,
     path: &Path,
@@ -346,22 +401,44 @@ pub fn cleanup_if_safe(
     let exists_branch = branch_exists(workspace, branch)?;
     let mut branch_removed = false;
     if path.exists() {
-        if !worktree_clean(path)? {
-            return Ok(CleanupResult {
-                removed: false,
-                reason: Some("worktree_dirty".to_string()),
-                branch_removed: false,
-            });
+        if path.join(".git").is_file() {
+            if !worktree_clean(path)? {
+                return Ok(CleanupResult {
+                    removed: false,
+                    reason: Some("worktree_dirty".to_string()),
+                    branch_removed: false,
+                });
+            }
+            if exists_branch && !is_ancestor(workspace, branch, base_branch)? {
+                return Ok(CleanupResult {
+                    removed: false,
+                    reason: Some("unmerged_commits".to_string()),
+                    branch_removed: false,
+                });
+            }
+        } else {
+            if !inside_managed_worktree_root(workspace, path) {
+                return Err(format!(
+                    "worktree 路径 {} 不在受管的 .worktrees/ 下，拒绝清理残留目录",
+                    path.display()
+                ));
+            }
+            if exists_branch && !is_ancestor(workspace, branch, base_branch)? {
+                return Ok(CleanupResult {
+                    removed: false,
+                    reason: Some("unmerged_commits".to_string()),
+                    branch_removed: false,
+                });
+            }
         }
-        if exists_branch && !is_ancestor(workspace, branch, base_branch)? {
-            return Ok(CleanupResult {
-                removed: false,
-                reason: Some("unmerged_commits".to_string()),
-                branch_removed: false,
-            });
+        remove_worktree_path(workspace, path)?;
+        if path.exists() {
+            return Err(format!("worktree 目录清理后仍存在：{}", path.display()));
         }
-        run(workspace, &["worktree", "remove", &path.to_string_lossy()])?;
     }
+    // 清理失败可能已让 `.git/worktrees` 留下失效元数据；路径缺失时也先 prune，
+    // 这样分支不会再被误认为仍被 worktree 占用。
+    let _ = run(workspace, &["worktree", "prune"]);
     if exists_branch {
         run(workspace, &["branch", "-d", branch])?;
         branch_removed = true;
@@ -522,5 +599,58 @@ mod tests {
             cleanup_if_safe(workspace, &info.path, &info.branch, &base).expect("cleanup");
         assert!(!unmerged.removed);
         assert_eq!(unmerged.reason.as_deref(), Some("unmerged_commits"));
+    }
+
+    #[test]
+    fn cleanup_removes_unregistered_orphan_directory_after_partial_remove() {
+        let temp = temp_repo();
+        let workspace = &temp;
+        let base = current_branch(workspace).expect("branch");
+        let info = prepare(workspace, "demo", "demo", "10").expect("prepare");
+        std::fs::write(info.path.join("ticket.txt"), "ticket 10\n").expect("write");
+        commit_worktree(&info.path, "feat: ticket 10").expect("commit");
+        merge_branch(workspace, &info.branch, &base, "10").expect("merge");
+        // 模拟 Windows 上 `git worktree remove` 已注销 worktree、但仍留下目录文件。
+        std::fs::remove_file(info.path.join(".git")).expect("remove git link");
+        run(workspace, &["worktree", "prune"]).expect("prune");
+        assert!(info.path.is_dir());
+        let cleanup =
+            cleanup_if_safe(workspace, &info.path, &info.branch, &base).expect("cleanup orphan");
+        assert!(cleanup.removed, "{cleanup:?}");
+        assert!(cleanup.branch_removed, "{cleanup:?}");
+        assert!(!info.path.exists());
+        assert!(!branch_exists(workspace, &info.branch).expect("branch exists"));
+    }
+
+    #[test]
+    fn cleanup_keeps_unmerged_orphan_directory_and_branch() {
+        let temp = temp_repo();
+        let workspace = &temp;
+        let base = current_branch(workspace).expect("branch");
+        let info = prepare(workspace, "demo", "demo", "11").expect("prepare");
+        std::fs::write(info.path.join("ticket.txt"), "ticket 11\n").expect("write");
+        commit_worktree(&info.path, "feat: ticket 11").expect("commit");
+        std::fs::remove_file(info.path.join(".git")).expect("remove git link");
+        run(workspace, &["worktree", "prune"]).expect("prune");
+        let cleanup =
+            cleanup_if_safe(workspace, &info.path, &info.branch, &base).expect("cleanup orphan");
+        assert!(!cleanup.removed, "{cleanup:?}");
+        assert_eq!(cleanup.reason.as_deref(), Some("unmerged_commits"));
+        assert!(info.path.is_dir());
+        assert!(branch_exists(workspace, &info.branch).expect("branch exists"));
+    }
+
+    #[test]
+    fn cleanup_refuses_orphan_directory_outside_managed_root() {
+        let temp = temp_repo();
+        let workspace = &temp;
+        let base = current_branch(workspace).expect("branch");
+        let outside = workspace.join("not-a-managed-worktree");
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        std::fs::write(outside.join("user.txt"), "keep\n").expect("user file");
+        let error = cleanup_if_safe(workspace, &outside, "ticket/missing", &base)
+            .expect_err("outside orphan must be refused");
+        assert!(error.contains("不在受管"), "{error}");
+        assert!(outside.join("user.txt").is_file());
     }
 }

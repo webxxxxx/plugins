@@ -8095,6 +8095,106 @@ fn dev_run_completion_writes_pending_release_without_a_list_refresh() {
 }
 
 #[test]
+fn dev_run_completion_retries_leftover_worktree_cleanup() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let effort = "demo-req-0001";
+    tracker.set_snapshot(deck_snapshot(
+        effort,
+        Some("# spec"),
+        &[(1, "完成能力", "done", &[], None)],
+    ));
+    let ticket_branch = "ticket/demo-req-0001-99";
+    let branch = std::process::Command::new("git")
+        .args(["-C", workspace.to_str().unwrap(), "branch", ticket_branch])
+        .status()
+        .expect("git branch");
+    assert!(branch.success());
+    let orphan = workspace.join(".worktrees").join("demo-req-0001-99");
+    fs::create_dir_all(orphan.join("webxui")).expect("orphan dir");
+    fs::write(orphan.join("webxui").join("package.json"), "{}\n").expect("orphan file");
+    super::agent::save_execution(
+        &paths,
+        "exec-orphan-cleanup",
+        &json!({
+            "id": "exec-orphan-cleanup",
+            "session_id": "session-orphan-cleanup",
+            "project_id": "p1",
+            "requirement_id": "req-other",
+            "effort": effort,
+            "ticket_id": "99",
+            "stage": "development",
+            "status": "completed",
+            "worktree_path": orphan.to_string_lossy(),
+            "worktree_branch": ticket_branch,
+            "worktree_removed": false,
+            "created_at_ms": 1
+        }),
+    )
+    .expect("save orphan execution");
+
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_dev_run",
+        json!({
+            "project_id": "p1",
+            "effort": effort,
+            "interval_ms": 50,
+            "max_rounds": 10
+        }),
+    );
+    let task_id = started["task_id"].as_str().expect("task id").to_string();
+    let mut task = Value::Null;
+    for _ in 0..300 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}));
+        if task["task"]["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(task["task"]["state"], json!("completed"), "{task}");
+    assert_eq!(task["task"]["result"]["done"], json!(true), "{task}");
+    assert_eq!(
+        task["task"]["result"]["worktree_cleanup"][0]["cleanup"]["removed"],
+        json!(true),
+        "{task}"
+    );
+    assert!(!orphan.exists(), "orphan worktree should be cleaned");
+    let branch_check = std::process::Command::new("git")
+        .args([
+            "-C",
+            workspace.to_str().unwrap(),
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{ticket_branch}"),
+        ])
+        .status()
+        .expect("git show-ref");
+    assert!(!branch_check.success(), "ticket branch should be deleted");
+    let record = super::agent::list_executions(&paths)
+        .into_iter()
+        .find(|record| record["id"] == json!("exec-orphan-cleanup"))
+        .expect("orphan execution record");
+    assert_eq!(
+        record["worktree_removed"],
+        json!(true),
+        "{record}"
+    );
+    assert_eq!(
+        record["worktree_cleanup"]["branch_removed"],
+        json!(true),
+        "{record}"
+    );
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
 fn pending_source_snapshot_reads_commit_not_dirty_worktree() {
     let paths = paths();
     let wb = workbench(&paths);
