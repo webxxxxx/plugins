@@ -6,6 +6,7 @@
     "round_interval_ms": 1200
   },
   "workbench": {
-    "max_model_steps": 64
+    "max_model_steps": 64,
+    "serial_development": false
   }
 }

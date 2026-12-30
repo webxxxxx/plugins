@@ -1,5 +1,6 @@
-//! 开发票据 worktree：每票独立 git worktree、提交、带锁集成、推送与清理。
-//! 只有 workbench 写主工作区；agent 会话的 workspace 绑定到具体 worktree。
+//! 开发票据 worktree：默认每票独立 git worktree；串行开发共用一个 session worktree。
+//! 提交、带锁集成、推送与清理共用本模块。只有 workbench 写主工作区；agent 会话的
+//! workspace 绑定到具体 worktree。
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -188,9 +189,16 @@ pub fn prepare(
     effort: &str,
     ticket_id: &str,
 ) -> Result<WorktreeInfo, String> {
+    let key = worktree_key(project_slug, effort, ticket_id)?;
+    prepare_key(workspace, &key)
+}
+
+/// 按已有 key 创建或复用 worktree：串行会话后续票据和重试沿用第一条 execution
+/// 记录里的 key，避免中途切换模式或手工指定会话后另建一份工作区。
+pub fn prepare_key(workspace: &Path, key: &str) -> Result<WorktreeInfo, String> {
     ensure_repo(workspace)?;
     ensure_ignored(workspace)?;
-    let key = worktree_key(project_slug, effort, ticket_id)?;
+    let key = sanitize_part(key)?;
     let base_branch = current_branch(workspace)?;
     let path = workspace.join(".worktrees").join(&key);
     let branch = format!("ticket/{key}");

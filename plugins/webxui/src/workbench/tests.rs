@@ -6262,10 +6262,27 @@ fn headless_projects_render_headless_prompts_and_keep_pageful_prompts() {
         "headless-effort",
         Some("req-0001"),
         &headless_workspace,
+        false,
     )
     .expect("headless dev prompt");
     assert!(dev_prompt.contains("无页面应用"), "{dev_prompt}");
     assert!(!dev_prompt.contains("data-wx-id"), "{dev_prompt}");
+    let serial_headless = super::dev::dev_prompt(
+        &wb,
+        &headless_project,
+        &ticket,
+        "exec-1",
+        "headless-effort",
+        Some("req-0001"),
+        &headless_workspace,
+        true,
+    )
+    .expect("serial headless dev prompt");
+    assert!(serial_headless.contains("共享 git worktree 工作区"), "{serial_headless}");
+    assert!(serial_headless.contains("同一会话会按顺序处理该需求的全部票据"), "{serial_headless}");
+    assert!(serial_headless.contains("无页面应用"), "{serial_headless}");
+    assert!(!serial_headless.contains("当前票据的独立 git worktree"), "{serial_headless}");
+    assert!(!serial_headless.contains("{{"), "{serial_headless}");
 
     let pageful_project = store::project(&paths, "p1").expect("pageful project");
     let pageful_dev = super::dev::dev_prompt(
@@ -6276,9 +6293,25 @@ fn headless_projects_render_headless_prompts_and_keep_pageful_prompts() {
         "demo-app",
         Some("req-0001"),
         &pageful_workspace,
+        false,
     )
     .expect("pageful dev prompt");
     assert!(pageful_dev.contains("data-wx-id"), "{pageful_dev}");
+    let serial_pageful = super::dev::dev_prompt(
+        &wb,
+        &pageful_project,
+        &ticket,
+        "exec-1",
+        "demo-app",
+        Some("req-0001"),
+        &pageful_workspace,
+        true,
+    )
+    .expect("serial pageful dev prompt");
+    assert!(serial_pageful.contains("共享 git worktree 工作区"), "{serial_pageful}");
+    assert!(serial_pageful.contains("data-wx-id"), "{serial_pageful}");
+    assert!(!serial_pageful.contains("当前票据的独立 git worktree"), "{serial_pageful}");
+    assert!(!serial_pageful.contains("{{"), "{serial_pageful}");
     let _ = fs::remove_dir_all(&headless_workspace);
     let _ = fs::remove_dir_all(&pageful_workspace);
     let _ = fs::remove_dir_all(&paths.data);
@@ -6906,6 +6939,364 @@ fn dev_tick_dispatches_unlocked_tickets_concurrently_one_session_each() {
             "missing session title {expected}: {session_new_titles:?}"
         );
     }
+}
+
+fn enable_serial_development(wb: &mut Workbench) {
+    let dir = temp_dir("wb-serial-config");
+    let path = dir.join("config.json");
+    fs::write(&path, r#"{"workbench":{"serial_development":true}}"#)
+        .expect("write serial config");
+    wb.set_config_path(Some(path));
+}
+
+#[test]
+fn dev_tick_serial_development_reuses_one_session_and_worktree_until_all_done() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (1, "A 基础", "todo", &[], None),
+            (2, "B 并行", "todo", &[], None),
+            (3, "C 下游", "todo", &[], None),
+        ],
+    ));
+    let mut wb =
+        agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    enable_serial_development(&mut wb);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+
+    let first = super::dev::dev_tick_once(&wb, "p1").expect("first tick");
+    assert_eq!(first["dispatched"], json!(["1"]), "{first}");
+    assert_eq!(first["active"], json!(1), "{first}");
+    assert_eq!(first["serial"], json!(true), "{first}");
+    let first_sessions = first["sessions"].as_array().expect("sessions");
+    assert_eq!(first_sessions.len(), 1, "{first}");
+    let execution_1 = first_sessions[0]["execution_id"]
+        .as_str()
+        .expect("execution 1")
+        .to_string();
+    let session_id = first_sessions[0]["session_id"]
+        .as_str()
+        .expect("session")
+        .to_string();
+    let worktree_path = {
+        let opened = super::agent::load_execution(&paths, &execution_1).expect("execution 1");
+        opened["worktree_path"]
+            .as_str()
+            .expect("worktree path")
+            .to_string()
+    };
+    assert!(worktree_path.ends_with("serial-session"), "{worktree_path}");
+    assert!(Path::new(&worktree_path).is_dir());
+    let first_chat = agent
+        .calls()
+        .into_iter()
+        .filter(|(name, _)| name == "chat")
+        .map(|(_, arguments)| arguments)
+        .next()
+        .expect("first chat");
+    let prompt = first_chat["prompt"].as_str().expect("prompt");
+    assert!(
+        prompt.contains("共享 git worktree 工作区（同一需求的串行会话共用）"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("同一会话会按顺序处理该需求的全部票据"), "{prompt}");
+    assert!(prompt.contains("全部票据完成后再统一清理"), "{prompt}");
+    assert!(prompt.contains("同一会话内自动调度"), "{prompt}");
+    assert!(!prompt.contains("当前票据的独立 git worktree"), "{prompt}");
+    assert!(!prompt.contains("{{"), "{prompt}");
+    assert_eq!(
+        agent
+            .calls()
+            .iter()
+            .filter(|(name, _)| name == "session_new")
+            .count(),
+        1
+    );
+
+    let finished_1 = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_complete",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "execution_id": execution_1,
+            "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"}
+        }),
+    );
+    assert_eq!(finished_1["status"], json!("done"), "{finished_1}");
+    assert_eq!(finished_1["worktree_cleanup"]["removed"], json!(false));
+    assert_eq!(
+        finished_1["worktree_cleanup"]["reason"],
+        json!("serial_session_waiting")
+    );
+    assert_eq!(finished_1["execution"]["worktree_removed"], json!(false));
+    assert!(
+        Path::new(&worktree_path).is_dir(),
+        "共享 worktree 在还有票时必须保留"
+    );
+
+    // Agent 打完 finish 工具后回合还需要收尾；此时不能派下一张票。
+    let busy = super::dev::dev_tick_once(&wb, "p1").expect("busy tick");
+    assert_eq!(busy["dispatched"], json!([]), "{busy}");
+    assert_eq!(busy["serial_session_busy"], json!(true), "{busy}");
+    assert_eq!(busy["stalled"], json!(false), "{busy}");
+
+    agent.set_running(&session_id, false);
+    let second = super::dev::dev_tick_once(&wb, "p1").expect("second tick");
+    assert_eq!(second["dispatched"], json!(["2"]), "{second}");
+    assert_eq!(second["active"], json!(1), "{second}");
+    let second_execution = second["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|row| row["ticket_id"] == json!("2"))
+        .expect("ticket 2 session");
+    let execution_2 = second_execution["execution_id"]
+        .as_str()
+        .expect("execution 2")
+        .to_string();
+    assert_ne!(execution_2, execution_1);
+    assert_eq!(second_execution["session_id"], json!(session_id));
+    let opened_2 = super::agent::load_execution(&paths, &execution_2).expect("execution 2");
+    assert_eq!(opened_2["worktree_path"], json!(worktree_path));
+    assert_eq!(opened_2["serial_session"], json!(true));
+    assert_eq!(
+        agent
+            .calls()
+            .iter()
+            .filter(|(name, _)| name == "chat")
+            .count(),
+        2
+    );
+    assert_eq!(
+        agent
+            .calls()
+            .iter()
+            .filter(|(name, _)| name == "retry_turn")
+            .count(),
+        0
+    );
+    assert_eq!(
+        agent
+            .calls()
+            .iter()
+            .filter(|(name, _)| name == "session_new")
+            .count(),
+        1,
+        "第二张票必须复用同一会话"
+    );
+    let second_chat = agent
+        .calls()
+        .into_iter()
+        .filter(|(name, _)| name == "chat")
+        .map(|(_, arguments)| arguments)
+        .last()
+        .expect("second chat");
+    assert_eq!(second_chat["session_id"], json!(session_id));
+    let second_prompt = second_chat["prompt"].as_str().expect("second prompt");
+    assert!(second_prompt.contains("当前票据：2 B 并行"), "{second_prompt}");
+    assert!(second_prompt.contains("共享 git worktree 工作区"), "{second_prompt}");
+    assert!(!second_prompt.contains("{{"), "{second_prompt}");
+
+    let finished_2 = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_complete",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "2",
+            "execution_id": execution_2,
+            "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"}
+        }),
+    );
+    assert_eq!(finished_2["worktree_cleanup"]["removed"], json!(false));
+    assert_eq!(
+        finished_2["worktree_cleanup"]["reason"],
+        json!("serial_session_waiting")
+    );
+    assert!(Path::new(&worktree_path).is_dir());
+
+    agent.set_running(&session_id, false);
+    let third = super::dev::dev_tick_once(&wb, "p1").expect("third tick");
+    assert_eq!(third["dispatched"], json!(["3"]), "{third}");
+    let third_execution = third["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|row| row["ticket_id"] == json!("3"))
+        .expect("ticket 3 session");
+    let execution_3 = third_execution["execution_id"]
+        .as_str()
+        .expect("execution 3")
+        .to_string();
+    assert_eq!(third_execution["session_id"], json!(session_id));
+    let opened_3 = super::agent::load_execution(&paths, &execution_3).expect("execution 3");
+    assert_eq!(opened_3["worktree_path"], json!(worktree_path));
+
+    fs::write(Path::new(&worktree_path).join("serial-3.txt"), "three\n").expect("ticket 3 file");
+    let finished_3 = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_finish",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "3",
+            "execution_id": execution_3,
+            "verification": {"build_ok": true, "tests_ok": true, "summary": "ok"}
+        }),
+    );
+    assert_eq!(finished_3["worktree_cleanup"]["removed"], json!(true), "{finished_3}");
+    assert_eq!(
+        finished_3["worktree_cleanup"]["branch_removed"],
+        json!(true),
+        "{finished_3}"
+    );
+    assert_eq!(finished_3["execution"]["worktree_removed"], json!(true));
+    assert!(
+        !Path::new(&worktree_path).exists(),
+        "最后一张票完成后共享 worktree 必须清理"
+    );
+    assert!(
+        workspace.join("serial-3.txt").is_file(),
+        "最后一张票的共享 worktree 改动应合入主工作区"
+    );
+
+    let records: Vec<Value> = super::agent::list_executions(&paths)
+        .into_iter()
+        .filter(|record| record["project_id"] == json!("p1"))
+        .collect();
+    assert_eq!(records.len(), 3, "{records:?}");
+    for record in &records {
+        assert_eq!(record["serial_session"], json!(true), "{record}");
+        assert_eq!(record["session_id"], json!(session_id), "{record}");
+        assert_eq!(record["worktree_path"], json!(worktree_path), "{record}");
+        assert_eq!(record["worktree_removed"], json!(true), "{record}");
+    }
+    let final_tick = super::dev::dev_tick_once(&wb, "p1").expect("final tick");
+    assert_eq!(final_tick["done"], json!(true), "{final_tick}");
+    assert_eq!(final_tick["active"], json!(0), "{final_tick}");
+    assert_eq!(
+        agent
+            .calls()
+            .iter()
+            .filter(|(name, _)| name == "chat")
+            .count(),
+        3
+    );
+    assert_eq!(
+        agent
+            .calls()
+            .iter()
+            .filter(|(name, _)| name == "session_new")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn dev_tick_serial_development_stops_after_current_ticket_failure() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (1, "A 基础", "todo", &[], None),
+            (2, "B 后续", "todo", &[], None),
+            (3, "C 更后", "todo", &[], None),
+        ],
+    ));
+    let mut wb =
+        agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    enable_serial_development(&mut wb);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let first = super::dev::dev_tick_once(&wb, "p1").expect("first tick");
+    assert_eq!(first["dispatched"], json!(["1"]), "{first}");
+    let execution = first["sessions"][0]["execution_id"]
+        .as_str()
+        .expect("execution")
+        .to_string();
+    let session_id = first["sessions"][0]["session_id"]
+        .as_str()
+        .expect("session")
+        .to_string();
+    call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_fail",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "execution_id": execution,
+            "reason": "环境缺少依赖"
+        }),
+    );
+    agent.set_running(&session_id, false);
+    let after_failure = super::dev::dev_tick_once(&wb, "p1").expect("failure tick");
+    assert_eq!(after_failure["dispatched"], json!([]), "{after_failure}");
+    assert_eq!(after_failure["active"], json!(0), "{after_failure}");
+    assert_eq!(after_failure["stalled"], json!(true), "{after_failure}");
+    let listed = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    let status = |id: &str| {
+        listed["tickets"]
+            .as_array()
+            .expect("tickets")
+            .iter()
+            .find(|ticket| ticket["id"] == json!(id))
+            .and_then(|ticket| ticket["status"].as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(status("1"), "blocked");
+    assert_eq!(status("2"), "todo");
+    assert_eq!(status("3"), "todo");
+    assert_eq!(
+        agent
+            .calls()
+            .iter()
+            .filter(|(name, _)| name == "chat")
+            .count(),
+        1,
+        "当前票失败后不能越过它派发后续票"
+    );
+}
+
+#[test]
+fn session_lookup_uses_latest_execution_when_serial_lane_shares_a_session() {
+    let paths = paths();
+    for (id, ticket, created) in [
+        ("exec-shared-old", "1", 10_u64),
+        ("exec-shared-new", "2", 20_u64),
+    ] {
+        super::agent::save_execution(
+            &paths,
+            id,
+            &json!({
+                "id": id,
+                "session_id": "session-shared",
+                "project_id": "p1",
+                "ticket_id": ticket,
+                "stage": "development",
+                "status": "completed",
+                "created_at_ms": created
+            }),
+        )
+        .expect("save shared execution");
+    }
+    let listed = super::agent::list_by_session(&paths, "session-shared");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0]["id"], json!("exec-shared-old"));
+    assert_eq!(listed[1]["id"], json!("exec-shared-new"));
+    let latest = super::agent::find_by_session(&paths, "session-shared")
+        .expect("find")
+        .expect("shared record");
+    assert_eq!(latest["id"], json!("exec-shared-new"));
 }
 
 #[test]

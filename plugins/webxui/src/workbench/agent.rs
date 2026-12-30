@@ -110,27 +110,17 @@ pub(super) fn list_executions(paths: &Paths) -> Vec<Value> {
     rows
 }
 
+/// 同一 Agent 会话可能被串行开发的多个开发票 execution 共用。按 created_at_ms 升序
+/// 排列后取最新一条，保证审批/提问/失败 Decision 与清理落到当前票据而不是旧票。
+pub(super) fn list_by_session(paths: &Paths, session_id: &str) -> Vec<Value> {
+    list_executions(paths)
+        .into_iter()
+        .filter(|record| record.get("session_id").and_then(Value::as_str) == Some(session_id))
+        .collect()
+}
+
 pub(super) fn find_by_session(paths: &Paths, session_id: &str) -> Result<Option<Value>, String> {
-    let dir = executions_dir(paths);
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Ok(None);
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-            continue;
-        }
-        let Ok(bytes) = fs::read(&path) else {
-            continue;
-        };
-        let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
-            continue;
-        };
-        if record.get("session_id").and_then(Value::as_str) == Some(session_id) {
-            return Ok(Some(record));
-        }
-    }
-    Ok(None)
+    Ok(list_by_session(paths, session_id).pop())
 }
 
 fn load_for_args(paths: &Paths, arguments: &Value) -> Result<Value, String> {
@@ -509,7 +499,7 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| project.workspace.to_string_lossy().to_string());
-    let record = json!({
+    let mut record = json!({
         "id": id,
         "project_id": project.id,
         "stage": object.get("stage").cloned().unwrap_or(Value::Null),
@@ -538,6 +528,9 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         "created_at_ms": now,
         "updated_at_ms": now,
     });
+    if object.get("serial_session").and_then(Value::as_bool) == Some(true) {
+        record["serial_session"] = json!(true);
+    }
     save_execution(paths, &id, &record)?;
     emit_event(
         "agent.execution.opened",

@@ -71,6 +71,16 @@ impl Workbench {
             .max_model_steps
     }
 
+    /// 读取 `workbench.serial_development`；配置损坏时记 warning 并回退 false（一票一会话）。
+    pub(crate) fn serial_development(&self) -> bool {
+        crate::workbench_config::WorkbenchConfig::load(self.config_path.as_deref())
+            .unwrap_or_else(|error| {
+                log_warn!("读取工作台配置失败，回退 serial_development=false：{error}");
+                crate::workbench_config::WorkbenchConfig::default()
+            })
+            .serial_development
+    }
+
     #[cfg(test)]
     pub fn set_config_path(&mut self, path: Option<PathBuf>) {
         self.config_path = path;

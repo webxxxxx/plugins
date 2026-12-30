@@ -99,11 +99,33 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     assert!(dev_ticket.contains("svelte_build({ project_id, workspace })"));
     assert!(dev_ticket.contains("核对返回的 workspace/scope 是当前 worktree"));
     assert!(dev_ticket.contains("不要用主工作区构建结果或临时 junction 替代"));
+    for placeholder in [
+        "{{worktree_kind}}",
+        "{{workspace_rule}}",
+        "{{finish_cleanup}}",
+        "{{next_ticket_rule}}",
+    ] {
+        assert!(
+            dev_ticket.contains(placeholder),
+            "dev-ticket.md 缺少串行模式变量 {placeholder}"
+        );
+    }
     let dev_headless =
         fs::read_to_string(dir.join("dev-ticket-headless.md")).expect("headless dev prompt");
     assert!(dev_headless.contains("无页面应用"));
     assert!(dev_headless.contains("不要创建或修改 `webxui/pages/*.svelte`"));
     assert!(!dev_headless.contains("data-wx-id"));
+    for placeholder in [
+        "{{worktree_kind}}",
+        "{{workspace_rule}}",
+        "{{finish_cleanup}}",
+        "{{next_ticket_rule}}",
+    ] {
+        assert!(
+            dev_headless.contains(placeholder),
+            "dev-ticket-headless.md 缺少串行模式变量 {placeholder}"
+        );
+    }
     let spec_review_headless = fs::read_to_string(dir.join("spec-review-headless.md"))
         .expect("headless spec review prompt");
     assert!(spec_review_headless.contains("跳过原型/G2"));

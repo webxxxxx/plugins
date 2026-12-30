@@ -1,5 +1,6 @@
-//! 开发阶段与验证（票 12）：票据驱动、blockers-first、一票一会话、TDD 提示、
-//! 完成条件与失败 Decision。
+//! 开发阶段与验证（票 12）：票据驱动、blockers-first、默认一票一会话；
+//! `workbench.serial_development` 开启时同一需求共享 worktree/会话、按票串行；
+//! TDD 提示、完成条件与失败 Decision。
 //!
 //! 验证结果由调用方（flow/开发执行）给出 `{build_ok, tests_ok}`；本票不直接
 //! 调 template.build（宿主构建接线在票 13/端到端补齐，见 ADR）。
@@ -45,6 +46,7 @@ pub(super) fn dev_prompt(
     effort: &str,
     requirement_id: Option<&str>,
     workspace: &Path,
+    serial: bool,
 ) -> Result<String, String> {
     let id = ticket.get("id").and_then(Value::as_str).unwrap_or("");
     let title = ticket.get("title").and_then(Value::as_str).unwrap_or("");
@@ -57,6 +59,7 @@ pub(super) fn dev_prompt(
     } else {
         "完成后调用 Skill 工具加载 code-review，按 Standards + Spec 双轴审查本会话改动并修复。"
     };
+    let worktree_variables = dev_worktree_prompt_variables(serial);
     super::prompts::render_text_for_project(
         workbench,
         "dev-ticket",
@@ -70,9 +73,44 @@ pub(super) fn dev_prompt(
             "requirement_id": requirement_id.unwrap_or(""),
             "effort": effort,
             "code_review_instruction": code_review_instruction,
+            "worktree_kind": worktree_variables["worktree_kind"],
+            "workspace_rule": worktree_variables["workspace_rule"],
+            "finish_cleanup": worktree_variables["finish_cleanup"],
+            "next_ticket_rule": worktree_variables["next_ticket_rule"],
         }),
         project.headless,
     )
+}
+
+/// dev-ticket 模板的 worktree 措辞；`wb_prompt_render` 直接渲染旧调用方没传这四项时
+/// 使用默认（一票一会话）措辞，避免把未替换变量发给模型。
+pub(super) fn dev_worktree_prompt_variables(serial: bool) -> Value {
+    let worktree_kind = if serial {
+        "共享 git worktree 工作区（同一需求的串行会话共用）"
+    } else {
+        "独立 git worktree 工作区"
+    };
+    let workspace_rule = if serial {
+        "你的工作区是同一需求串行会话共用的 git worktree（分支 ticket/*）；同一会话会按顺序处理该需求的全部票据，各票共用这份工作区和分支；不要新建或切换 worktree/分支"
+    } else {
+        "你的工作区就是该票据的独立 git worktree（分支 ticket/*）"
+    };
+    let finish_cleanup = if serial {
+        "保留共享 worktree/分支供下一张票继续使用，全部票据完成后再统一清理"
+    } else {
+        "清理 worktree/分支"
+    };
+    let next_ticket_rule = if serial {
+        "下一张票由工作台在同一会话内自动调度"
+    } else {
+        "下一张票由工作台 dev_run 自动调度"
+    };
+    json!({
+        "worktree_kind": worktree_kind,
+        "workspace_rule": workspace_rule,
+        "finish_cleanup": finish_cleanup,
+        "next_ticket_rule": next_ticket_rule,
+    })
 }
 
 pub fn next_ticket(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
@@ -103,6 +141,83 @@ pub fn next_ticket(workbench: &Workbench, arguments: &Value) -> Result<Value, St
     }))
 }
 
+fn is_serial_session(record: &Value) -> bool {
+    record.get("serial_session").and_then(Value::as_bool) == Some(true)
+}
+
+fn serial_worktree_key(project: &Project, effort: &str) -> Result<String, String> {
+    worktree::worktree_key(&project.slug, effort, "serial-session")
+}
+
+/// 串行开发只允许推进票据顺序中的第一张未完成票；正在收尾或仍活动的旧会话也不能跳过。
+fn ensure_serial_start_allowed(
+    workbench: &Workbench,
+    project: &Project,
+    effort: &str,
+    requirement_id: Option<&str>,
+    ticket_id: &str,
+    tickets: &[Value],
+) -> Result<(), String> {
+    let Some(first_open) = tickets
+        .iter()
+        .find(|ticket| ticket["status"].as_str() != Some("done"))
+    else {
+        return Err("串行开发里没有未完成票据".to_string());
+    };
+    let first_open_id = first_open["id"].as_str().unwrap_or("");
+    if first_open_id != ticket_id {
+        return Err(format!(
+            "串行开发当前票据是 {first_open_id}，完成它之前不能开始 {ticket_id}"
+        ));
+    }
+    for record in dev_executions_for(workbench, &project.id, effort, requirement_id) {
+        let other_ticket = record["ticket_id"].as_str().unwrap_or("");
+        if other_ticket.is_empty() || other_ticket == ticket_id {
+            continue;
+        }
+        let session_busy = record.get("session_running").and_then(Value::as_bool) == Some(true)
+            || record.get("session_pending").and_then(Value::as_bool) == Some(true);
+        if execution_active(&record) || session_busy {
+            return Err(format!(
+                "串行开发会话仍被票据 {other_ticket} 占用或收尾，完成后再开始 {ticket_id}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 串行会话的最近一条可复用记录；已清理、没有会话或没有 worktree 的记录不再作为下一张票的会话。
+fn latest_serial_lane(
+    workbench: &Workbench,
+    project_id: &str,
+    effort: &str,
+    requirement_id: Option<&str>,
+) -> Option<Value> {
+    dev_executions_for(workbench, project_id, effort, requirement_id)
+        .into_iter()
+        .filter(|record| {
+            is_serial_session(record)
+                && record.get("worktree_removed").and_then(Value::as_bool) != Some(true)
+                && record
+                    .get("session_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty())
+                && record
+                    .get("worktree_path")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty())
+                && record
+                    .get("worktree_branch")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty())
+                && record
+                    .get("worktree_key")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty())
+        })
+        .last()
+}
+
 pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let paths = workbench.paths();
     let object = arguments
@@ -127,55 +242,132 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     if let Some(body) = tracker::ticket_body_for_effort(workbench, &project, &effort, &ticket_id)? {
         ticket["description"] = json!(body);
     }
-    // 一票一会话：幂等键只用项目 + ticket id。ticket 状态更新本身会改工作区 revision，
+    // 幂等键只用项目/effort + ticket id。ticket 状态更新本身会改工作区 revision，
     // 不能把 revision 放进键里，否则同一票会不断新建会话。
     let idempotency_key = if effort == project.slug {
         format!("dev:{ticket_id}")
     } else {
         format!("dev:{effort}:{ticket_id}")
     };
-    let purpose = format!(
-        "{ticket_id} {}",
-        ticket.get("title").and_then(Value::as_str).unwrap_or("")
-    );
+    let serial_config = workbench.serial_development();
+    let existing = find_dev_execution(paths, &project, &effort, &ticket_id);
+    let existing_serial = existing.as_ref().is_some_and(is_serial_session);
+    let serial_session = existing_serial || serial_config;
+    if serial_config {
+        ensure_serial_start_allowed(
+            workbench,
+            &project,
+            &effort,
+            requirement_id.as_deref(),
+            &ticket_id,
+            &tickets,
+        )?;
+    }
+    let lane = if existing.is_some() {
+        existing.clone()
+    } else if serial_session {
+        latest_serial_lane(
+            workbench,
+            &project.id,
+            &effort,
+            requirement_id.as_deref(),
+        )
+    } else {
+        None
+    };
+    let recorded_key = existing
+        .as_ref()
+        .and_then(|record| record.get("worktree_key").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            lane.as_ref()
+                .and_then(|record| record.get("worktree_key").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        });
+    let worktree_key = match recorded_key {
+        Some(key) => key,
+        None if serial_session => serial_worktree_key(&project, &effort)?,
+        None => worktree::worktree_key(&project.slug, &effort, &ticket_id)?,
+    };
+    let lane_session_id = lane
+        .as_ref()
+        .filter(|record| serial_session)
+        .and_then(|record| record.get("session_id").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let purpose = if serial_session {
+        format!(
+            "串行开发 {effort} · {ticket_id} {}",
+            ticket.get("title").and_then(Value::as_str).unwrap_or("")
+        )
+    } else {
+        format!(
+            "{ticket_id} {}",
+            ticket.get("title").and_then(Value::as_str).unwrap_or("")
+        )
+    };
     let worktree = {
         let _guard = worktree::lock();
-        worktree::prepare(&project.workspace, &project.slug, &effort, &ticket_id)?
+        worktree::prepare_key(&project.workspace, &worktree_key)?
     };
+    let mut execution_open_arguments = json!({
+        "project_id": project.id,
+        "stage": "development",
+        "ticket_id": ticket_id,
+        "run_id": object.get("run_id").cloned().unwrap_or(Value::Null),
+        "requirement_id": requirement_id,
+        "effort": effort,
+        "purpose": purpose,
+        "idempotency_key": idempotency_key,
+        "workspace": worktree.path.to_string_lossy(),
+        "worktree_key": worktree.key,
+        "worktree_path": worktree.path.to_string_lossy(),
+        "worktree_branch": worktree.branch,
+        "base_branch": worktree.base_branch
+    });
+    if let Some(session_id) = lane_session_id {
+        execution_open_arguments["session_id"] = json!(session_id);
+    }
+    if serial_session {
+        execution_open_arguments["serial_session"] = json!(true);
+    }
     let execution = agent::execution_open(
         workbench,
-        &json!({
-            "project_id": project.id,
-            "stage": "development",
-            "ticket_id": ticket_id,
-            "run_id": object.get("run_id").cloned().unwrap_or(Value::Null),
-            "requirement_id": requirement_id,
-            "effort": effort,
-            "purpose": purpose,
-            "idempotency_key": idempotency_key,
-            "workspace": worktree.path.to_string_lossy(),
-            "worktree_key": worktree.key,
-            "worktree_path": worktree.path.to_string_lossy(),
-            "worktree_branch": worktree.branch,
-            "base_branch": worktree.base_branch
-        }),
+        &execution_open_arguments,
     )?;
-    if execution["created"] != json!(true)
-        && execution["execution"]
-            .get("worktree_path")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .is_none()
+    let execution_created = execution["created"].clone();
+    let mut execution_record = execution["execution"].clone();
+    if execution_record
+        .get("worktree_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .is_none()
     {
         return Err(format!(
             "票据 {ticket_id} 的旧执行记录没有 worktree，共享工作区模式已停用；请重新派发该票据"
         ));
     }
-    let execution_id = execution["execution"]["id"]
+    if serial_session && !is_serial_session(&execution_record) {
+        execution_record["serial_session"] = json!(true);
+        execution_record["updated_at_ms"] = json!(now_ms());
+        if let Some(id) = execution_record.get("id").and_then(Value::as_str) {
+            agent::save_execution(paths, id, &execution_record)?;
+        }
+    }
+    let execution_id = execution_record["id"]
         .as_str()
         .unwrap_or("")
         .to_string();
+    let execution_worktree = execution_record["worktree_path"]
+        .as_str()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| worktree.path.clone());
     let prompt = dev_prompt(
         workbench,
         &project,
@@ -183,15 +375,16 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         &execution_id,
         &effort,
         requirement_id.as_deref(),
-        &worktree.path,
+        &execution_worktree,
+        serial_session,
     )?;
-    let retry = execution_has_prior_dispatch(&execution["execution"]);
+    let retry = execution_has_prior_dispatch(&execution_record);
     if ticket.get("status").and_then(Value::as_str) != Some("doing") {
         tracker::mark_ticket_status_for_effort(workbench, &project, &effort, &ticket_id, "doing")?;
         commit(&project.workspace, &format!("chore: start ticket {ticket_id}"))?;
         ticket["status"] = json!("doing");
     }
-    let session_id = execution["execution"]["session_id"].clone();
+    let session_id = execution_record["session_id"].clone();
     let hint_arguments = agent_turn_arguments(
         retry,
         session_id.as_str().unwrap_or(""),
@@ -201,8 +394,8 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     Ok(json!({
         "project_id": project.id,
         "ticket": ticket,
-        "execution": execution["execution"],
-        "execution_created": execution["created"],
+        "execution": execution_record,
+        "execution_created": execution_created,
         "prompt": prompt.clone(),
         "agent_call_hint": {
             "capability": if retry { "retry_turn" } else { "chat" },
@@ -219,17 +412,79 @@ pub fn ticket_complete(workbench: &Workbench, arguments: &Value) -> Result<Value
     finish_ticket(workbench, arguments, false, "wb_dev_ticket_complete")
 }
 
+fn apply_worktree_cleanup(record: &mut Value, cleanup_json: &Value) {
+    let removed = cleanup_json["removed"].as_bool().unwrap_or(false);
+    record["worktree_cleanup"] = cleanup_json.clone();
+    record["updated_at_ms"] = json!(now_ms());
+    record["worktree_removed"] = json!(removed);
+    if removed {
+        if let Some(object) = record.as_object_mut() {
+            object.remove("cleanup_error");
+        }
+    } else {
+        record["cleanup_error"] = cleanup_json.get("reason").cloned().unwrap_or(Value::Null);
+    }
+}
+
+/// 把一次 worktree 清理结果同步给共用同一 worktree 的所有 execution 记录。
+/// 串行开发一个 session 对应多张票；只更新会话里最后一条会留下旧票
+/// `worktree_removed=false`，完成补扫会反复处理同一份已不存在的目录。
+fn persist_worktree_cleanup(
+    paths: &crate::components::Paths,
+    session_id: &str,
+    worktree_path: &str,
+    branch: &str,
+    cleanup_json: &Value,
+) -> usize {
+    let mut updated = 0;
+    for mut record in agent::list_by_session(paths, session_id) {
+        let same_worktree = record
+            .get("worktree_path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            == Some(worktree_path.trim())
+            && record
+                .get("worktree_branch")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                == Some(branch.trim());
+        if !same_worktree {
+            continue;
+        }
+        apply_worktree_cleanup(&mut record, cleanup_json);
+        let Some(execution_id) = record.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Err(error) = agent::save_execution(paths, execution_id, &record) {
+            log_warn!("记录 worktree 清理结果失败：{error}");
+        } else {
+            updated += 1;
+        }
+    }
+    updated
+}
+
 /// 显式取消/删除票据时安全清理 worktree：有未提交改动或未合并提交则保留并记录原因。
+/// 同一 session 可能有多条串行 execution，清理一次后把结果同步给共享该 worktree 的记录。
 pub(super) fn cleanup_worktree_for_session(workbench: &Workbench, session_id: &str) -> Value {
     let paths = workbench.paths();
-    let Ok(Some(mut record)) = agent::find_by_session(paths, session_id) else {
+    let records = agent::list_by_session(paths, session_id);
+    let Some(record) = records.iter().rev().find(|record| {
+        record
+            .get("worktree_path")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+            && record
+                .get("worktree_branch")
+                .and_then(Value::as_str)
+                .is_some_and(|value| !value.trim().is_empty())
+    }) else {
         return Value::Null;
     };
     let Some(worktree_path) = record
         .get("worktree_path")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|value| !value.is_empty())
         .map(str::to_string)
     else {
         return Value::Null;
@@ -238,7 +493,6 @@ pub(super) fn cleanup_worktree_for_session(workbench: &Workbench, session_id: &s
         .get("worktree_branch")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|value| !value.is_empty())
         .map(str::to_string)
     else {
         return Value::Null;
@@ -254,21 +508,15 @@ pub(super) fn cleanup_worktree_for_session(workbench: &Workbench, session_id: &s
         worktree::cleanup_for_record(&project.workspace, &worktree_path, &branch)
     };
     let cleanup_json = worktree::cleanup_result_json(&cleanup);
-    let removed = cleanup_json["removed"].as_bool().unwrap_or(false);
-    record["worktree_cleanup"] = cleanup_json.clone();
-    record["updated_at_ms"] = json!(now_ms());
-    record["worktree_removed"] = json!(removed);
-    if removed {
-        if let Some(object) = record.as_object_mut() {
-            object.remove("cleanup_error");
-        }
-    } else {
-        record["cleanup_error"] = cleanup_json.get("reason").cloned().unwrap_or(Value::Null);
-    }
-    if let Some(execution_id) = record.get("id").and_then(Value::as_str) {
-        if let Err(error) = agent::save_execution(paths, execution_id, &record) {
-            log_warn!("记录 worktree 清理结果失败：{error}");
-        }
+    let updated = persist_worktree_cleanup(
+        paths,
+        session_id,
+        &worktree_path,
+        &branch,
+        &cleanup_json,
+    );
+    if updated == 0 {
+        log_warn!("worktree 清理结果没有可写回的 execution 记录：session={session_id}");
     }
     cleanup_json
 }
@@ -282,6 +530,7 @@ fn cleanup_finished_worktrees(
     requirement_id: Option<&str>,
 ) -> Vec<Value> {
     let mut cleaned = Vec::new();
+    let mut seen = BTreeSet::new();
     for record in agent::list_executions(workbench.paths()) {
         if record.get("project_id").and_then(Value::as_str) != Some(project_id)
             || record.get("stage").and_then(Value::as_str) != Some("development")
@@ -304,6 +553,15 @@ fn cleanup_finished_worktrees(
         let Some(session_id) = record.get("session_id").and_then(Value::as_str) else {
             continue;
         };
+        let worktree_path = record
+            .get("worktree_path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        if !seen.insert((session_id.to_string(), worktree_path.clone())) {
+            continue;
+        }
         let cleanup = cleanup_worktree_for_session(workbench, session_id);
         if cleanup.is_null() {
             continue;
@@ -311,7 +569,7 @@ fn cleanup_finished_worktrees(
         cleaned.push(json!({
             "ticket_id": record.get("ticket_id").cloned().unwrap_or(Value::Null),
             "session_id": session_id,
-            "worktree_path": record.get("worktree_path").cloned().unwrap_or(Value::Null),
+            "worktree_path": worktree_path,
             "cleanup": cleanup,
         }));
     }
@@ -467,14 +725,28 @@ fn finish_ticket(
         &project.workspace,
         &format!("chore: complete ticket {ticket_id}"),
     )?;
-    let cleanup = worktree::cleanup_if_safe(
-        &project.workspace,
-        &worktree_path_buf,
-        &worktree_branch,
-        &base_branch,
-    );
-    let cleanup_json = worktree::cleanup_result_json(&cleanup);
-    if !matches!(&cleanup, Ok(result) if result.removed) {
+    let remaining_tickets = tracker::ticket_rows_for_effort(workbench, &project, &effort)?;
+    let serial_waiting = is_serial_session(&record)
+        && remaining_tickets
+            .iter()
+            .any(|ticket| ticket["status"].as_str() != Some("done"));
+    let cleanup_json = if serial_waiting {
+        json!({
+            "removed": false,
+            "branch_removed": false,
+            "reason": "serial_session_waiting",
+        })
+    } else {
+        let cleanup = worktree::cleanup_if_safe(
+            &project.workspace,
+            &worktree_path_buf,
+            &worktree_branch,
+            &base_branch,
+        );
+        worktree::cleanup_result_json(&cleanup)
+    };
+    let worktree_removed = cleanup_json["removed"].as_bool().unwrap_or(false);
+    if !worktree_removed && !serial_waiting {
         log_warn!(
             "票据 {ticket_id} 已集成但 worktree 清理未完成：{}",
             cleanup_json
@@ -496,8 +768,22 @@ fn finish_ticket(
     record["worktree_commit"] = json!(worktree_commit);
     record["worktree_cleanup"] = cleanup_json.clone();
     record["tracker_push"] = tracker_push.clone();
-    record["worktree_removed"] = json!(matches!(&cleanup, Ok(result) if result.removed));
+    record["worktree_removed"] = json!(worktree_removed);
     agent::save_execution(paths, &execution_id, &record)?;
+    if worktree_removed {
+        if let Some(session_id) = record.get("session_id").and_then(Value::as_str) {
+            let updated = persist_worktree_cleanup(
+                paths,
+                session_id,
+                &worktree_path,
+                &worktree_branch,
+                &cleanup_json,
+            );
+            if updated == 0 {
+                log_warn!("worktree 清理结果没有可写回的 execution 记录：{execution_id}");
+            }
+        }
+    }
     workbench.notify_wake();
     let progress = super::progress::progress_get(workbench, &json!({ "project_id": project.id }))?;
     if progress
@@ -1325,8 +1611,27 @@ fn dev_tick_for(
     require_complex(&project)?;
     let initial_tickets = tracker::ticket_rows_for_effort(workbench, &project, effort)?;
     let initial_lookup = ticket_lookup(&initial_tickets);
+    let serial = workbench.serial_development();
     let mut synced = Vec::new();
-    for record in dev_executions_for(workbench, project_id, effort, requirement_id) {
+    let initial_records = dev_executions_for(workbench, project_id, effort, requirement_id);
+    let latest_by_session: BTreeMap<String, String> = initial_records
+        .iter()
+        .filter_map(|record| {
+            let session_id = record.get("session_id").and_then(Value::as_str)?;
+            let execution_id = record.get("id").and_then(Value::as_str)?;
+            Some((session_id.to_string(), execution_id.to_string()))
+        })
+        .collect();
+    for record in initial_records {
+        // 串行开发中一个 session 可能有多张票的 execution。只同步最新记录，
+        // 避免旧票的“已完成”逻辑把新票正在等待的提问 Decision 当成过期项取消。
+        if let Some(session_id) = record.get("session_id").and_then(Value::as_str) {
+            if latest_by_session.get(session_id).map(String::as_str)
+                != record.get("id").and_then(Value::as_str)
+            {
+                continue;
+            }
+        }
         synced.push(sync_execution(workbench, project_id, record, &initial_lookup)?);
     }
     let tickets = tracker::ticket_rows_for_effort(workbench, &project, effort)?;
@@ -1340,44 +1645,96 @@ fn dev_tick_for(
         .collect();
     let mut dispatched = BTreeSet::new();
     let mut dispatch_errors = Vec::new();
-    for ticket in &tickets {
-        let ticket_id = ticket["id"].as_str().unwrap_or("").to_string();
-        let status = ticket["status"].as_str().unwrap_or("");
-        let ready = ticket["ready"].as_bool() == Some(true);
-        if status != "todo" && status != "doing" {
-            continue;
-        }
-        if status == "todo" && !ready {
-            continue;
-        }
-        let execution = execution_by_ticket.get(&ticket_id);
-        if execution.is_some_and(execution_active) {
-            continue;
-        }
-        if status == "doing"
-            && execution.is_some_and(|record| {
-                matches!(record["status"].as_str(), Some("failed" | "completed"))
-            })
+    let mut serial_blocked = false;
+    let serial_session_busy = serial
+        && synced.iter().any(|record| {
+            record.get("session_running").and_then(Value::as_bool) == Some(true)
+                || record.get("session_pending").and_then(Value::as_bool) == Some(true)
+        });
+    if serial {
+        let any_active = synced.iter().any(execution_active);
+        if let Some(ticket) = tickets
+            .iter()
+            .find(|ticket| ticket["status"].as_str() != Some("done"))
         {
-            continue;
-        }
-        match dispatch_ticket(workbench, project_id, ticket, effort, requirement_id, run_id) {
-            Ok(result) => {
-                if result["started"] != json!(true) {
-                    if let Some(error) = result.get("error").and_then(Value::as_str) {
+            let ticket_id = ticket["id"].as_str().unwrap_or("").to_string();
+            let status = ticket["status"].as_str().unwrap_or("");
+            let ready = ticket["ready"].as_bool() == Some(true);
+            let execution = execution_by_ticket.get(&ticket_id);
+            let dispatchable = matches!(status, "todo" | "doing")
+                && !(status == "todo" && !ready)
+                && !(status == "doing"
+                    && execution.is_some_and(|record| {
+                        matches!(record["status"].as_str(), Some("failed" | "completed"))
+                    }));
+            if any_active || serial_session_busy || !dispatchable {
+                // 当前票还在运行/收尾，或处于 blocked/未 ready/失败待恢复：
+                // 严格停下，不越过它去派发后面的票。
+                serial_blocked = !any_active && !serial_session_busy && !dispatchable;
+            } else {
+                match dispatch_ticket(
+                    workbench,
+                    project_id,
+                    ticket,
+                    effort,
+                    requirement_id,
+                    run_id,
+                ) {
+                    Ok(result) => {
+                        if result["started"] != json!(true) {
+                            if let Some(error) = result.get("error").and_then(Value::as_str) {
+                                dispatch_errors
+                                    .push(json!({ "ticket_id": ticket_id, "error": error }));
+                            }
+                        }
+                        dispatched.insert(ticket_id);
+                    }
+                    Err(error) => {
                         dispatch_errors.push(json!({ "ticket_id": ticket_id, "error": error }));
                     }
                 }
-                let concurrency_limited = result["concurrency_limited"] == json!(true);
-                dispatched.insert(ticket_id);
-                // 并发只由 agent 的 max_concurrent_sessions 控制；本轮的拒绝对
-                // 后续票同样成立，先停止派发，下一轮再重试。
-                if concurrency_limited {
-                    break;
-                }
             }
-            Err(error) => {
-                dispatch_errors.push(json!({ "ticket_id": ticket_id, "error": error }));
+        }
+    } else {
+        for ticket in &tickets {
+            let ticket_id = ticket["id"].as_str().unwrap_or("").to_string();
+            let status = ticket["status"].as_str().unwrap_or("");
+            let ready = ticket["ready"].as_bool() == Some(true);
+            if status != "todo" && status != "doing" {
+                continue;
+            }
+            if status == "todo" && !ready {
+                continue;
+            }
+            let execution = execution_by_ticket.get(&ticket_id);
+            if execution.is_some_and(execution_active) {
+                continue;
+            }
+            if status == "doing"
+                && execution.is_some_and(|record| {
+                    matches!(record["status"].as_str(), Some("failed" | "completed"))
+                })
+            {
+                continue;
+            }
+            match dispatch_ticket(workbench, project_id, ticket, effort, requirement_id, run_id) {
+                Ok(result) => {
+                    if result["started"] != json!(true) {
+                        if let Some(error) = result.get("error").and_then(Value::as_str) {
+                            dispatch_errors.push(json!({ "ticket_id": ticket_id, "error": error }));
+                        }
+                    }
+                    let concurrency_limited = result["concurrency_limited"] == json!(true);
+                    dispatched.insert(ticket_id);
+                    // 并发只由 agent 的 max_concurrent_sessions 控制；本轮的拒绝对
+                    // 后续票同样成立，先停止派发，下一轮再重试。
+                    if concurrency_limited {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    dispatch_errors.push(json!({ "ticket_id": ticket_id, "error": error }));
+                }
             }
         }
     }
@@ -1402,7 +1759,15 @@ fn dev_tick_for(
             .iter()
             .all(|ticket| ticket["status"].as_str() == Some("done"));
     let done = all_done && active_count == 0;
-    let stalled = !all_done && active_count == 0 && ready_count == 0 && open_count == 0;
+    let stalled = if serial {
+        !all_done
+            && active_count == 0
+            && open_count == 0
+            && serial_blocked
+            && !serial_session_busy
+    } else {
+        !all_done && active_count == 0 && ready_count == 0 && open_count == 0
+    };
     let sessions: Vec<Value> = execs
         .iter()
         .map(|record| {
@@ -1423,6 +1788,8 @@ fn dev_tick_for(
         "active": active_count,
         "ready": ready_count,
         "open": open_count,
+        "serial": serial,
+        "serial_session_busy": serial_session_busy,
         "tickets": {
             "total": tickets.len(),
             "done": tickets.iter().filter(|t| t["status"] == json!("done")).count(),
@@ -1438,7 +1805,8 @@ fn dev_tick_for(
 
 const DEV_RUN_GRACE_MS: u64 = 2500;
 
-/// `wb_dev_run`：后台循环调度已解锁票据（一票一会话，可并发），全部完成/卡住后
+/// `wb_dev_run`：后台循环调度已解锁票据（默认一票一会话、可并发；串行配置下同一
+/// 需求共用一个 worktree/会话、一次一张），全部完成/卡住后
 /// 向 flow 发 `development.done` 信号。flow 的 `dev_run -> dev_wait -> dev_check`
 /// 保持等待/门禁语义。
 pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {

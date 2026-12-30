@@ -21,7 +21,8 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
     "round_interval_ms": 1200
   },
   "workbench": {
-    "max_model_steps": 64
+    "max_model_steps": 64,
+    "serial_development": false
   }
 }
 ```
@@ -32,9 +33,12 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 | `refine.max_rounds` | 1–50 | 8 | 自动模式单次最多执行轮次 |
 | `refine.max_duration_ms` | 1000–3600000 | 90000 | 单次自动运行超时（毫秒） |
 | `refine.round_interval_ms` | 0–30000 | 1200 | 相邻轮等待（毫秒） |
+| `workbench.serial_development` | `true` / `false` | `false` | 开启后同一需求的全部实施票共用同一个 worktree 和同一个 Agent 会话，按票据顺序一次只派发一张；当前票失败/阻塞/未就绪时暂停，全部票据完成后才清理共享 worktree。关闭时保持一票一会话、可并发 |
 | `workbench.max_model_steps` | 0–100000 | 64 | 工作台 Agent 单回合最多模型请求次数；每次工具调用后的模型请求都计数，每个回合从 0 开始（不是用户消息数、不按票据/项目累计）；`0` 表示不限制 |
 
 配置通过 `get_refine_config` 能力供编辑器读取；打开聊天时拉取一次，下一次自动运行生效。工作台在每次开发票据派发/重试、交互响应回写时读取 `workbench.max_model_steps`；需求/原型/规格阶段的 `agent.chat` flow 节点在启动及下一次“实施需求”同步 flow 时按该配置写入或省略 `max_model_steps`（改配置后新实施/重启生效）。非法键/类型/范围由 `--check-config` 拒绝，保存配置时宿主会先跑校验。缺失配置文件时使用内置默认值；修改后重开聊天或刷新页面即可生效。工作台配置读取失败时记录 warning 并回退默认 64。
+
+`workbench.serial_development` 在每次新派发时读取：串行模式下第一条票据创建共享 worktree（项目级 effort 为 `.worktrees/serial-session`，其他需求为 `.worktrees/<effort>-serial-session`）与 Agent 会话，后续票据各自保留 execution 记录但复用同一 `session_id` 和 worktree；已有 execution 的重试沿用记录里的模式和会话。前一张票完成后共享 worktree 继续保留供后续票使用，直到该 effort 全部票据完成才删除分支和 worktree；当前票失败会暂停后续派发并进入原有失败恢复 Decision。配置在实施需求前设置最清晰；中途切换只影响之后的新派发，不迁移旧会话。工作台配置读取失败时回退 `serial_development=false` 并记录 warning。
 开发票据在 worktree 内运行；项目级宿主工具按项目根前缀继承；只有开发票据仍在 doing 时的阻塞性提问进入工作台待办并回写 deck 诊断（收尾后的“下一张票”提问不进入待办）。需要用户选择时直接输出 `question` 围栏，不要先调用 `wb_dev_ticket_fail`；只有确实无法继续时才调用 `wb_dev_ticket_fail` 写回原因，调用后不再输出 `question` 围栏。
 
 ## AI refine 后端
@@ -278,7 +282,7 @@ http://127.0.0.1:7788/p/<name>
 | `status` | 引擎状态、组件数、上次耗时 |
 | `refine` | 把 AI refine 的 messages 透传给宿主 `openai.chat`（非流式）；API key/模型在系统组件 openai 配置里，WebXUI 不持有 |
 | `save_refine_session` / `get_refine_session` / `list_refine_sessions` / `delete_refine_session` | AI refine 会话历史：插件数据目录 `refine-sessions/<id>.json`，原子写；列表按 project/page 过滤并清理超过保留期的会话；删除会级联删除图片目录 |
-| `get_refine_config` | 读取活动配置里的 refine 参数：format / maxRounds / maxDurationMs / roundIntervalMs（工作台步数上限由 WebXUI 内部读取同一配置的 `workbench.max_model_steps`） |
+| `get_refine_config` | 读取活动配置里的 refine 参数：format / maxRounds / maxDurationMs / roundIntervalMs（工作台步数上限与串行开发由 WebXUI 内部读取同一配置的 `workbench.max_model_steps` / `workbench.serial_development`） |
 | `get_refine_asset` | 读取会话图片：保存时 data URL 抽成 `refine-sessions/assets/<session>/` 文件，这里还原成 data URL |
 | `cleanup_refine_sessions` | 删除超过保留期（默认 30 天，可传 `retentionDays`）的 refine 会话，返回删除数量 |
 

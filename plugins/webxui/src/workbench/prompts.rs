@@ -119,7 +119,18 @@ pub(super) fn render_text_for_project(
 ) -> Result<String, String> {
     validate_name(name)?;
     let resolved = resolve_prompt_name(workbench, name, project_headless)?;
-    render_named_text(workbench, &resolved, variables)
+    let mut variables = variables.clone();
+    if matches!(name, "dev-ticket" | "dev-ticket-headless") {
+        let defaults = super::dev::dev_worktree_prompt_variables(false);
+        if let (Some(target), Some(defaults)) =
+            (variables.as_object_mut(), defaults.as_object())
+        {
+            for (key, value) in defaults {
+                target.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+    }
+    render_named_text(workbench, &resolved, &variables)
 }
 
 /// `wb_prompt_render {name, variables}`：flow 任务节点取阶段提示词。
