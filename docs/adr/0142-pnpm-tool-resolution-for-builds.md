@@ -1,5 +1,7 @@
 # ADR-0142：构建子进程解析 pnpm/node 工具目录
 
+> 更新（WebXUI ADR-0024）：编辑器扩展模式的手动字段/节点编辑与结构操作 UI 已撤回，改为只读预览 + AI Refine 源码编辑；本文的 pnpm 工具目录修复仍有效并继续保留，验证记录中关于节点上移/下移/删除的描述属于历史记录。
+
 ## 背景与事实
 
 - 编辑器源码/扩展模式首次打开页面会调用 `svelte_build({project_id, island:true})`；当前真实宿主的 WebXUI 0.3.211 调用返回 `ok:false, stage:"build"`，stderr 为 `'pnpm' is not recognized as an internal or external command`。页面因此只显示扩展模式说明，没有 island 画布。

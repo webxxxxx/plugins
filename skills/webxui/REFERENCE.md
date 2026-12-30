@@ -23,7 +23,7 @@
 | `svelte_component_manifest_write` | 写项目组件标准 component.json（schema v1） | workspace, name, manifest | base_hash |
 | `svelte_build` | 校验组件清单后执行 pnpm install + Vite build，生成 webxui/dist；可选 `island:true` 额外返回页面 island bundle 的 js/css 供 Shadow DOM 画布使用 | project_id, workspace?, island? | 默认 island=false，主应用构建不变 |
 
-编辑器先尝试经典 PageCodec（完整可视化往返）；失败但官方 AST 可投影常见 Svelte 语法（动态属性/表达式、函数事件、`bind:`/`class:`/`style:`、`{#if}`/`{#each}`/`{#key}`/`{#snippet}`/`{#await}`、`{@render}`/`{@html}`/`{@const}` 等）时进入 PageDoc 扩展模式：Shadow DOM 画布运行真实编译页面，右侧「页面语法节点」可编辑属性、事件/指令表达式、文本/插值和常见控制流表达式，并可在同级上移/下移或删除节点；脚本正文、RAW 节点、节点插入与跨父级拖拽/移动仍需源码或真实预览。不要声称整页可被可视化拖拽编辑。
+编辑器先尝试经典 PageCodec（完整可视化往返）；失败但官方 AST 可投影常见 Svelte 语法（动态属性/表达式、函数事件、`bind:`/`class:`/`style:`、`{#if}`/`{#each}`/`{#key}`/`{#snippet}`/`{#await}`、`{@render}`/`{@html}`/`{@const}` 等）时进入 PageDoc 扩展模式：Shadow DOM 画布只读预览真实编译页面（页面内交互可用），不提供手动字段/节点编辑 UI；页面修改用 AI Refine（读取并校验真实 `rawSource` 后整页替换）或源码工具，扩展页源码框只读。不要宣传手动画布字段/节点编辑或整页拖拽。
 
 ## 原型 / G2 源码基线（complex）
 

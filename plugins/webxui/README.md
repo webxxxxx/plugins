@@ -92,7 +92,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
   画布下方给可复制的完整 snapshot 代码（List 的模板、Combobox 的 options 都有示例）；
 - 「文件」：项目文件浏览器 —— 新建、切换、复制、重命名、两步删除、导入/导出 `.wxui`；
 - 页面管理在项目工作台；编辑器顶栏只保留编辑/预览两态，不再有页面下拉；
-- 源码/PageDoc 扩展模式 Svelte 页面（经典 PageCodec 解析失败，但官方 AST 可投影常见语法）不再用 iframe：编辑器把真实页面组件挂到 Shadow DOM；右侧「页面语法节点」可按画布点选或列表选择编辑属性、静态文本、函数事件/指令表达式和控制流条件，并支持同级上移/下移与删除；脚本正文、RAW 节点、节点插入和跨父级拖拽/移动仍走源码，页面构建由 `svelte_build island:true` 提供 `island.js/css`；
+- 源码/PageDoc 扩展模式 Svelte 页面（经典 PageCodec 解析失败，但官方 AST 可投影常见语法）不再用 iframe：编辑器把真实页面组件挂到 Shadow DOM 只读预览（点击/输入正常），不提供手动字段/节点编辑 UI；页面修改走 AI Refine（读取并校验真实 `rawSource` 后整页替换）或源码工具，扩展页源码框只读；预览工具栏只保留按状态禁用的“构建并刷新 / 刷新画布 / 独立打开”，页面构建由 `svelte_build island:true` 提供 `island.js/css`；
 - 自动保存：文档改动 700ms 防抖后写回文件（`save_file` 带 `expectedRevision` 乐观锁）；
   顶栏动作左对齐，保存按钮按 dirty 变色（脏=主色、干净=置灰、刚保存=绿色），
   不再显示「已保存/已自动保存 rN」这类状态文字；版本冲突时暂停自动保存，

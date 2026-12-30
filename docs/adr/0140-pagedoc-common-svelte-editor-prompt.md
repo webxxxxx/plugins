@@ -1,6 +1,6 @@
 # ADR-0140：PageDoc 常见 Svelte 语法扩展开关与原型提示词
 
-> 更新（WebXUI ADR-0023）：扩展模式现支持同一组兄弟节点的上移、下移和删除（根节点禁用）；`prototype.md`、`skills/webxui/{SKILL,REFERENCE,reference/frontend}.md` 已同步，节点插入、复制、拖拽和跨父级/跨分支移动仍走源码。
+> 更新（WebXUI ADR-0024）：扩展模式的手动字段编辑、`SyntaxPagePanel` 及 ADR-0023 的同级上移/下移/删除 UI 已撤回；扩展页改为只读预览，修改由 AI Refine 通过真实 `rawSource` 完成或使用源码工具。`prototype.md`、`skills/webxui/{SKILL,REFERENCE,reference/frontend}.md` 已同步（见 ADR-0143）；下文的可编辑说明仅作历史记录。
 
 ## 背景与事实
 
