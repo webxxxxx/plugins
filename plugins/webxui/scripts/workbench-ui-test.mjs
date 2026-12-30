@@ -756,6 +756,36 @@ test("release attachment actions use icons instead of text buttons", () => {
   assert.match(details, /row\.status === "published" \? "发布提交" : "待发布提交"/);
 });
 
+test("release detail commit history is collapsed by default", () => {
+  const details = fs.readFileSync(
+    new URL("../package/payload/web/workbench-details.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(details, /const commitSection = document\.createElement\("details"\)/);
+  assert.match(details, /commitSection\.className = "wb-detail-section wb-release-commits"/);
+  assert.match(details, /const commitSummary = document\.createElement\("summary"\)/);
+  assert.match(details, /commitSummary\.className = "wb-section-head wb-release-commits-toggle"/);
+  assert.match(details, /commitHeading\.textContent = `\$\{commitTitle\}（\$\{commits\.length\}）`/);
+  assert.match(details, /commitSection\.append\(commitSummary, list\)/);
+  assert.doesNotMatch(details, /commitSection\.open\s*=/);
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/workbench.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    css,
+    /\n\.wb-release-commits-toggle \{[^}]*cursor:\s*pointer;[^}]*list-style:\s*none;/s,
+  );
+  assert.match(
+    css,
+    /\n\.wb-release-commits-toggle::before \{[^}]*border-right:[^}]*transform:\s*rotate\(-45deg\);/s,
+  );
+  assert.match(
+    css,
+    /\n\.wb-release-commits\[open\] > \.wb-release-commits-toggle::before \{[^}]*transform:\s*rotate\(45deg\);/s,
+  );
+});
+
 test("project checkboxes use short labels with tooltip hints", () => {
   const app = fs.readFileSync(
     new URL("../package/payload/web/projects/app.js", import.meta.url),

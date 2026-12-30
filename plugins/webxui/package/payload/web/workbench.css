@@ -834,6 +834,28 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-section-head h3 { margin: 0; font-size: var(--wx-font-size-sm); font-weight: 600; color: var(--wx-color-text); }
 .wb-section-actions { display: flex; align-items: center; gap: var(--wx-space-2); }
 .wb-section-actions .wb-meta { margin: 0; }
+.wb-release-commits-toggle {
+  cursor: pointer;
+  justify-content: flex-start;
+  gap: var(--wx-space-2);
+  margin-bottom: 0;
+  color: var(--wx-color-text);
+  list-style: none;
+  user-select: none;
+}
+.wb-release-commits-toggle::-webkit-details-marker { display: none; }
+.wb-release-commits-toggle::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+.wb-release-commits[open] > .wb-release-commits-toggle { margin-bottom: var(--wx-space-3); }
+.wb-release-commits[open] > .wb-release-commits-toggle::before { transform: rotate(45deg); }
 .wb-detail-fields { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 10px 16px; margin: var(--wx-space-4) 0; }
 .wb-detail-field { display: contents; }
 .wb-detail-field dt { color: var(--wx-color-muted); font-size: var(--wx-font-size-xs); line-height: 1.6; }

@@ -1054,3 +1054,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：`project_exposes_web_ui(root)` = 存在 `webxui/pages/*.svelte` 且 `.workbench/project.json` 的 `headless` 不为 true。脚手架/`prepare_build` 只有该判定为真且有 index.html 时才写 `ui`，否则移除。无页面项目的临时 `build.command` 被包进 wrapper：执行原构建命令后 `rm -rf package/payload/web`；`PREBUILT_BUILD_SH` 增加 `WEBXUI_NO_WEB_UI=1` 分支，QuickJS 预构建不再复制 web。`BuildGuard` 恢复 build.json 并删除临时脚本。zword 的 `package/manifest.json` 去掉 `ui`（`2f6444b`），README 同步说明（`87cb110`）。
 - 验证：WebXUI Rust 定向 `standard_project` **20 passed**、全量 **243 passed**（134.33 s）；分支构建 WebXUI 0.3.211 spk（14,293,504 B、sha256 `aba7c9f1...935d62c4`）安装 PID **1348**，安装二进制与分支 `out` 一致（`047166cf...22f3a0fc`）。真实 zword 发布任务 `bg-1798657121999-1` completed，版本 **0.1.3**：spk **69,312,512 B**、sha256 `09cac570...163e240a`、`plugin verify` ok/files 12/signature valid；spk manifest 无 `ui` 键，tar 中 `payload/web/` 条目数 **0**；catalog index zword 0.1.3、发布列表 `total=4, pending=null, latest=0.1.3`。0.1.2 为中间失败版本（仅删源 ui，宿主自动补回）。合并后 main 重建 WebXUI spk（14,274,560 B、sha256 `dada9a77...8377c37f`）并替换安装，PID **9416**，安装二进制与 main `out/webxui.exe` 哈希一致（`b879c463...b9b65021`），zword 列表仍 `latest=0.1.3, pending=null`。
 - 边界：本轮保留 `webxui/` 前端工程与本地构建链；自定义 `build.sh` 的本地直接构建仍可能产出 `package/payload/web`，发布路径由 wrapper 在 bundle 前移除；QuickJS 标准预构建路径跳过复制 web。有页面/简单项目继续保留 `ui` 与 Web 壳；未修改宿主 plugin-manager。
+
+## 123. 发布详情页提交记录默认折叠（插件 ADR-0159）
+
+- 问题：用户截图 `zword` 发布详情页把“发布提交（51）”全部平铺，页面很长；要求提交记录默认折叠、可点击展开。
+- 修复：`workbench-details.mjs` 的 `renderReleaseDetail` 将提交区由 `section()` 改为原生 `<details class="wb-detail-section wb-release-commits">`，标题放进 `<summary class="wb-section-head wb-release-commits-toggle"><h3>…</h3></summary>`，提交 `ul` 放在 details 内且不设置 `open`；`workbench.css` 增加可点击指针、隐藏原生 marker、CSS 右箭头与 `[open]` 旋转/间距。已发布和待发布提交区都默认折叠。
+- 验证：`node --check workbench-details.mjs` 通过；`workbench-ui-test.mjs` **54 tests passed**（新增折叠断言）；最小 DOM 桩执行 `renderReleaseDetail` 得到无 `open` 的 details、summary 标题与提交 ul。分支 WebXUI 0.3.211 spk（14,294,528 B、sha256 `d7ad67d0...d28a33c6`）安装 PID **2260**，安装 UI 文件与源 `workbench-details.mjs`/`workbench.css` 哈希一致。
+- 边界：纯展示改动，不改发布数据/接口；折叠状态不持久化，切换详情后重新默认收起；附件、已完成票、未完成票等区块不折叠。

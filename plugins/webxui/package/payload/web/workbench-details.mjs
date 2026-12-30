@@ -271,7 +271,13 @@ export function renderReleaseDetail(row, handlers = {}) {
   const commits = Array.isArray(row.commits) ? row.commits : [];
   if (commits.length > 0) {
     const commitTitle = row.status === "published" ? "发布提交" : "待发布提交";
-    const commitSection = section(`${commitTitle}（${commits.length}）`);
+    const commitSection = document.createElement("details");
+    commitSection.className = "wb-detail-section wb-release-commits";
+    const commitSummary = document.createElement("summary");
+    commitSummary.className = "wb-section-head wb-release-commits-toggle";
+    const commitHeading = document.createElement("h3");
+    commitHeading.textContent = `${commitTitle}（${commits.length}）`;
+    commitSummary.append(commitHeading);
     const list = document.createElement("ul");
     list.className = "wb-list";
     list.replaceChildren(
@@ -283,7 +289,7 @@ export function renderReleaseDetail(row, handlers = {}) {
         return item;
       }),
     );
-    commitSection.append(list);
+    commitSection.append(commitSummary, list);
     root.append(commitSection);
   }
 
