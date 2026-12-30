@@ -78,9 +78,39 @@ const ENTRY_PAGE_TS: &str = r#"// 由 WebXUI 发布构建写入的默认入口�
 export const ENTRY_PAGE = "home";
 "#;
 
+const EMPTY_ENTRY_PAGE_TS: &str = r#"// 由 WebXUI 发布构建写入的默认入口页（无 hash 时打开）。
+export const ENTRY_PAGE = "";
+"#;
+
 const OLD_ROUTER_SVELTE_TS: &str = r#"function readRoute(): string {
   const raw = window.location.hash.replace(/^#\/?/, "");
   return raw || "home";
+}
+
+class Router {
+  page = $state(readRoute());
+
+  constructor() {
+    if (typeof window !== "undefined") {
+      window.addEventListener("hashchange", () => {
+        this.page = readRoute();
+      });
+    }
+  }
+
+  navigate(page: string) {
+    window.location.hash = `#/${page}`;
+  }
+}
+
+export const router = new Router();
+"#;
+
+const HOME_FALLBACK_ROUTER_SVELTE_TS: &str = r#"import { ENTRY_PAGE } from "./entry-page";
+
+function readRoute(): string {
+  const raw = window.location.hash.replace(/^#\/?/, "");
+  return raw || ENTRY_PAGE || "home";
 }
 
 class Router {
@@ -106,7 +136,7 @@ const ROUTER_SVELTE_TS: &str = r#"import { ENTRY_PAGE } from "./entry-page";
 
 function readRoute(): string {
   const raw = window.location.hash.replace(/^#\/?/, "");
-  return raw || ENTRY_PAGE || "home";
+  return raw || ENTRY_PAGE;
 }
 
 class Router {
@@ -143,7 +173,7 @@ export const pages: Record<string, Component> = Object.fromEntries(
 );
 "#;
 
-const APP_SVELTE: &str = r#"<script lang="ts">
+const HOME_FALLBACK_APP_SVELTE: &str = r#"<script lang="ts">
   import { pages } from "./pages";
   import { router } from "./router.svelte";
 
@@ -153,6 +183,22 @@ const APP_SVELTE: &str = r#"<script lang="ts">
 {#if Page}
   <Page />
 {:else}
+  <main style="min-height: 100vh; display: grid; place-items: center; padding: 24px; color: #475467; font: 14px/1.7 system-ui, sans-serif">
+    未找到页面：{router.page}
+  </main>
+{/if}
+"#;
+
+const APP_SVELTE: &str = r#"<script lang="ts">
+  import { pages } from "./pages";
+  import { router } from "./router.svelte";
+
+  const Page = $derived(pages[router.page]);
+</script>
+
+{#if Page}
+  <Page />
+{:else if router.page}
   <main style="min-height: 100vh; display: grid; place-items: center; padding: 24px; color: #475467; font: 14px/1.7 system-ui, sans-serif">
     未找到页面：{router.page}
   </main>
@@ -443,7 +489,12 @@ fn ensure_scaffold_inner(
     let lib = root.join("webxui").join("lib");
     fs::create_dir_all(&lib).map_err(|error| format!("创建 {} 失败：{error}", lib.display()))?;
     created |= write_if_missing(&lib.join("App.svelte"), APP_SVELTE.as_bytes())?;
-    created |= write_if_missing(&lib.join("entry-page.ts"), ENTRY_PAGE_TS.as_bytes())?;
+    let entry_template = if include_default_page {
+        ENTRY_PAGE_TS
+    } else {
+        EMPTY_ENTRY_PAGE_TS
+    };
+    created |= write_if_missing(&lib.join("entry-page.ts"), entry_template.as_bytes())?;
     created |= write_if_missing(
         &lib.join("router.svelte.ts"),
         ROUTER_SVELTE_TS.as_bytes(),
@@ -1152,14 +1203,22 @@ fn apply_post_install_bootstrap(
     Ok(())
 }
 
-/// 旧项目 router 升级为新模板（读取 entry-page.ts）；用户改写过的不动。
+/// 旧项目 router/App 升级为新模板（无隐式 home）；用户改写过的不动。
 fn ensure_entry_page_support(root: &Path) -> Result<(), String> {
     let lib = root.join("webxui").join("lib");
     let router = lib.join("router.svelte.ts");
     if let Ok(current) = fs::read_to_string(&router) {
-        if current.replace("\r\n", "\n") == OLD_ROUTER_SVELTE_TS {
+        let current = current.replace("\r\n", "\n");
+        if current == OLD_ROUTER_SVELTE_TS || current == HOME_FALLBACK_ROUTER_SVELTE_TS {
             fs::write(&router, ROUTER_SVELTE_TS)
                 .map_err(|error| format!("写入 {} 失败：{error}", router.display()))?;
+        }
+    }
+    let app = lib.join("App.svelte");
+    if let Ok(current) = fs::read_to_string(&app) {
+        if current.replace("\r\n", "\n") == HOME_FALLBACK_APP_SVELTE {
+            fs::write(&app, APP_SVELTE)
+                .map_err(|error| format!("写入 {} 失败：{error}", app.display()))?;
         }
     }
     let entry = lib.join("entry-page.ts");
@@ -1177,8 +1236,7 @@ fn write_entry_page(root: &Path, app: &Value) -> Result<(), String> {
         .get("entryPage")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("home");
+        .unwrap_or("");
     let lib = root.join("webxui").join("lib");
     fs::create_dir_all(&lib)
         .map_err(|error| format!("创建 {} 失败：{error}", lib.display()))?;
@@ -1515,7 +1573,11 @@ mod tests {
         assert!(script.find("pnpm run build").unwrap() < script.find("cargo build").unwrap());
         let router = fs::read_to_string(root.join("webxui/lib/router.svelte.ts")).unwrap();
         assert!(router.contains("ENTRY_PAGE"));
-        assert!(root.join("webxui/lib/entry-page.ts").is_file());
+        assert_eq!(router, ROUTER_SVELTE_TS);
+        let entry = fs::read_to_string(root.join("webxui/lib/entry-page.ts")).unwrap();
+        assert!(entry.contains("\"home\""), "{entry}");
+        let app_svelte = fs::read_to_string(root.join("webxui/lib/App.svelte")).unwrap();
+        assert_eq!(app_svelte, APP_SVELTE);
         let backend = fs::read_to_string(root.join("src/main.rs")).unwrap();
         assert!(backend.contains("use webxui_app_runtime::{"));
         assert!(backend.contains("Runtime::new(&context)"));
@@ -1538,6 +1600,12 @@ mod tests {
         assert!(!root.join("webxui/pages/home.svelte").exists());
         assert!(root.join("webxui/lib/App.svelte").is_file());
         assert!(root.join("webxui/pages").is_dir());
+        let entry = fs::read_to_string(root.join("webxui/lib/entry-page.ts")).unwrap();
+        assert_eq!(entry, EMPTY_ENTRY_PAGE_TS);
+        let router = fs::read_to_string(root.join("webxui/lib/router.svelte.ts")).unwrap();
+        assert!(!router.contains("home"), "{router}");
+        let app_svelte = fs::read_to_string(root.join("webxui/lib/App.svelte")).unwrap();
+        assert!(!app_svelte.contains("pages.home"), "{app_svelte}");
 
         let page = root.join("webxui/pages/dashboard.svelte");
         fs::write(&page, "<main>看板</main>").unwrap();
@@ -1584,6 +1652,70 @@ mod tests {
             let _guard = prepare_build(&root, &app).unwrap();
         }
         assert!(!root.join("webxui/pages/home.svelte").exists());
+        let entry = fs::read_to_string(root.join("webxui/lib/entry-page.ts")).unwrap();
+        assert_eq!(entry, EMPTY_ENTRY_PAGE_TS);
+        let router = fs::read_to_string(root.join("webxui/lib/router.svelte.ts")).unwrap();
+        assert_eq!(router, ROUTER_SVELTE_TS);
+        let app_svelte = fs::read_to_string(root.join("webxui/lib/App.svelte")).unwrap();
+        assert_eq!(app_svelte, APP_SVELTE);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_build_upgrades_legacy_entry_templates_and_keeps_custom_ones() {
+        let root = temp_root("legacy-entry");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        ensure_scaffold_for_kind(&root, &app, "complex").unwrap();
+        fs::write(
+            root.join("webxui/lib/entry-page.ts"),
+            "// 由 WebXUI 发布构建写入的默认入口页（无 hash 时打开）。\nexport const ENTRY_PAGE = \"home\";\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("webxui/lib/router.svelte.ts"),
+            HOME_FALLBACK_ROUTER_SVELTE_TS,
+        )
+        .unwrap();
+        fs::write(
+            root.join("webxui/lib/App.svelte"),
+            HOME_FALLBACK_APP_SVELTE,
+        )
+        .unwrap();
+        {
+            let _guard = prepare_build(&root, &app).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("webxui/lib/entry-page.ts")).unwrap(),
+            EMPTY_ENTRY_PAGE_TS
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("webxui/lib/router.svelte.ts")).unwrap(),
+            ROUTER_SVELTE_TS
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("webxui/lib/App.svelte")).unwrap(),
+            APP_SVELTE
+        );
+
+        let custom_router = "// user router\n";
+        let custom_app = "<!-- user app -->\n";
+        fs::write(root.join("webxui/lib/router.svelte.ts"), custom_router).unwrap();
+        fs::write(root.join("webxui/lib/App.svelte"), custom_app).unwrap();
+        {
+            let _guard = prepare_build(&root, &app).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("webxui/lib/router.svelte.ts")).unwrap(),
+            custom_router
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("webxui/lib/App.svelte")).unwrap(),
+            custom_app
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("webxui/lib/entry-page.ts")).unwrap(),
+            EMPTY_ENTRY_PAGE_TS
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1827,7 +1959,7 @@ fn main() -> Exit {
             let entry = fs::read_to_string(root.join("webxui/lib/entry-page.ts")).unwrap();
             assert!(entry.contains("\"baidu\""));
             let router = fs::read_to_string(root.join("webxui/lib/router.svelte.ts")).unwrap();
-            assert!(router.contains("ENTRY_PAGE"));
+            assert_eq!(router, ROUTER_SVELTE_TS);
         }
         // 入口页是持久配置，不随 BuildGuard 恢复；router 升级也保留。
         let entry = fs::read_to_string(root.join("webxui/lib/entry-page.ts")).unwrap();
