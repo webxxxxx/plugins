@@ -44,3 +44,4 @@
 - DOM 结构：临时最小 DOM 桩执行 `renderReleaseDetail`，输出 `DETAILS.wb-detail-section.wb-release-commits` 无 `open` 属性，包含 `SUMMARY`（`发布提交（1）`）与 `UL` 提交列表，运行时校验通过；临时脚本已删除。
 - 插件构建（分支验证用）：`webxui-0.3.211-x86_64-pc-windows-msvc.spk` **14,294,528 B**、SHA-256 `d7ad67d0...d28a33c6`；替换安装并启动 WebXUI 0.3.211，PID **2260**；安装二进制与分支 `out/webxui.exe` 哈希一致（`788657f9...cedd1df2`）；安装后的 `workbench-details.mjs`（SHA-256 `3854ecc0...90975128`）与 `workbench.css`（`628179d8...9739df12`）和源文件一致，均包含 `wb-release-commits` 折叠实现。
 - 行为：发布详情页默认只显示“发布提交（N）/待发布提交（N）”标题行，提交列表 DOM 存在但由原生 details 隐藏；点击 summary 展开、再次点击收起；提交条目内容/顺序、附件、已完成票、未完成票不变。
+- 合并后 main 重建：同一源码在 main 路径重建产出 spk **14,275,584 B**、SHA-256 `cb2efff6...bfb3472c`；替换安装并启动后 PID **5980**，安装二进制与 main `out/webxui.exe` SHA-256 一致（`dfa1f7f9...aff4dff5`）；安装后的 `workbench-details.mjs`/`workbench.css` 仍与源文件哈希一致。

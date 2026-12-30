@@ -1059,5 +1059,5 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 - 问题：用户截图 `zword` 发布详情页把“发布提交（51）”全部平铺，页面很长；要求提交记录默认折叠、可点击展开。
 - 修复：`workbench-details.mjs` 的 `renderReleaseDetail` 将提交区由 `section()` 改为原生 `<details class="wb-detail-section wb-release-commits">`，标题放进 `<summary class="wb-section-head wb-release-commits-toggle"><h3>…</h3></summary>`，提交 `ul` 放在 details 内且不设置 `open`；`workbench.css` 增加可点击指针、隐藏原生 marker、CSS 右箭头与 `[open]` 旋转/间距。已发布和待发布提交区都默认折叠。
-- 验证：`node --check workbench-details.mjs` 通过；`workbench-ui-test.mjs` **54 tests passed**（新增折叠断言）；最小 DOM 桩执行 `renderReleaseDetail` 得到无 `open` 的 details、summary 标题与提交 ul。分支 WebXUI 0.3.211 spk（14,294,528 B、sha256 `d7ad67d0...d28a33c6`）安装 PID **2260**，安装 UI 文件与源 `workbench-details.mjs`/`workbench.css` 哈希一致。
+- 验证：`node --check workbench-details.mjs` 通过；`workbench-ui-test.mjs` **54 tests passed**（新增折叠断言）；最小 DOM 桩执行 `renderReleaseDetail` 得到无 `open` 的 details、summary 标题与提交 ul。分支 WebXUI 0.3.211 spk（14,294,528 B、sha256 `d7ad67d0...d28a33c6`）安装 PID **2260**，安装 UI 文件与源 `workbench-details.mjs`/`workbench.css` 哈希一致。合并后 main 重建 WebXUI spk（14,275,584 B、sha256 `cb2efff6...bfb3472c`）并替换安装，PID **5980**，安装二进制与 main `out/webxui.exe` 哈希一致（`dfa1f7f9...aff4dff5`），安装 UI 文件仍与源一致。
 - 边界：纯展示改动，不改发布数据/接口；折叠状态不持久化，切换详情后重新默认收起；附件、已完成票、未完成票等区块不折叠。
