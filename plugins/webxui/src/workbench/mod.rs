@@ -180,13 +180,17 @@ pub fn call(
         "wb_editor_draft_discard" => editor::draft_discard(paths, arguments),
         "wb_editor_refine_check" => editor::refine_check(paths, arguments),
         "wb_editor_submit" => editor::submit(paths, host, arguments),
-        "wb_prototype_submit" => editor::submit_prototype(paths, host, arguments),
-        "wb_prototype_pages_list" => source_baseline::status(paths, arguments),
+        "wb_prototype_pages_list" => {
+            source_baseline::status(workbench, host, paths, arguments)
+        }
         "wb_prototype_page_save" => prototype_pages::save(paths, arguments),
         "wb_prototype_page_delete" => prototype_pages::delete(paths, arguments),
-        "wb_prototype_page_confirm" => source_baseline::confirm(host, paths, arguments),
-        "wb_prototype_source_status" => source_baseline::status(paths, arguments),
-        "wb_prototype_source_confirm" => source_baseline::confirm(host, paths, arguments),
+        "wb_prototype_page_confirm" => {
+            source_baseline::confirm_page(workbench, host, paths, arguments)
+        }
+        "wb_prototype_source_status" => {
+            source_baseline::status(workbench, host, paths, arguments)
+        }
         "wb_dev_next_ticket" => dev::next_ticket(workbench, arguments),
         "wb_dev_ticket_start" => dev::ticket_start(workbench, arguments),
         "wb_dev_ticket_finish" => dev::ticket_finish(workbench, arguments),
@@ -211,30 +215,11 @@ fn open_decision(
     let mut opened = decisions::open(paths, arguments)?;
     let decision = opened["decision"].clone();
     if decision.get("status").and_then(Value::as_str) == Some("resolved") {
-        maybe_confirm_prototype(host, paths, &decision);
         if let Some(flow_submit) = sync_flow_decision(host, &decision) {
             opened["flow_submit"] = flow_submit;
         }
     }
     Ok(opened)
-}
-
-fn maybe_confirm_prototype(host: &dyn FlowHost, paths: &crate::components::Paths, decision: &Value) {
-    let links = decision.get("links").cloned().unwrap_or(json!({}));
-    if links.get("gate").and_then(Value::as_str) != Some("G2") {
-        return;
-    }
-    let value = decision
-        .get("answer")
-        .and_then(|answer| answer.get("value"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if !matches!(value, "approve" | "confirm" | "ok" | "yes") {
-        return;
-    }
-    if let Some(project_id) = decision.get("project_id").and_then(Value::as_str) {
-        let _ = source_baseline::confirm(host, paths, &json!({ "project_id": project_id }));
-    }
 }
 
 /// 解决 Decision；若它来自 flow.on_pause（links 带 run_id/wait_id），把答案对齐提交给
@@ -282,7 +267,6 @@ fn resolve_decision(
         return Ok(resolved);
     }
     let outcome = (|| -> Result<Value, String> {
-        maybe_confirm_prototype(host, paths, &decision);
         if let Some(flow_submit) = sync_flow_decision(host, &decision) {
             resolved["flow_submit"] = flow_submit;
         }
@@ -510,7 +494,8 @@ fn handle_failure_decision(
         }
         return Ok(Some(action));
     }
-    let g2_confirmed = project.headless || crate::workbench::prototype::has_confirmation(&project);
+    let g2_confirmed = project.headless
+        || crate::workbench::prototype::has_confirmation_for(&project, &requirement_id);
     let start_stage = if !g2_confirmed {
         "requirement"
     } else if action == "back" {
@@ -875,13 +860,11 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_editor_draft_discard",
     "wb_editor_refine_check",
     "wb_editor_submit",
-    "wb_prototype_submit",
     "wb_prototype_pages_list",
     "wb_prototype_page_save",
     "wb_prototype_page_delete",
     "wb_prototype_page_confirm",
     "wb_prototype_source_status",
-    "wb_prototype_source_confirm",
     "wb_dev_next_ticket",
     "wb_dev_run",
     "wb_dev_ticket_start",

@@ -2465,27 +2465,6 @@
       }
     },
     {
-      "name": "wb_prototype_submit",
-      "effect": "write",
-      "desc": "把 prototype 工件（或传入的编辑后 content）提交为当前 WebXUI 项目并向原型 flow 发 prototype.submitted 信号",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "project_id": {
-            "type": "string"
-          },
-          "content": {
-            "type": "object",
-            "description": "可选：编辑后的 WebXUI 项目文件内容；缺省用 prototype 工件内容"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "project_id"
-        ]
-      }
-    },
-    {
       "name": "wb_dev_next_ticket",
       "effect": "read",
       "desc": "按票据阻塞边选择下一张可做的 todo 票据（blockers-first）",
@@ -3009,12 +2988,16 @@
     {
       "name": "wb_prototype_pages_list",
       "effect": "read",
-      "desc": "列出项目 Svelte 页面（webxui/pages/*.svelte）、路由与基于 G2 源码基线确认快照的已确认/draft 状态",
+      "desc": "列出项目原型页面（webxui/pages/*.svelte，一个页面就是一个原型）、路由、需求归属与逐页确认状态；可选 requirement_id 只看该需求；需求最后一面确认后自动完成 G2",
       "inputSchema": {
         "type": "object",
         "properties": {
           "project_id": {
             "type": "string"
+          },
+          "requirement_id": {
+            "type": "string",
+            "description": "可选：只返回该需求的原型页面"
           }
         },
         "additionalProperties": false,
@@ -3026,7 +3009,7 @@
     {
       "name": "wb_prototype_page_save",
       "effect": "write",
-      "desc": "新增/编辑原型页面（写 webxui/pages/*.svelte）；original_name 表示重命名/更新旧页",
+      "desc": "新增/编辑原型页面（写 webxui/pages/*.svelte）；每个页面归属一个需求，新页面应传 requirement_id；original_name 表示重命名/更新旧页",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3035,6 +3018,10 @@
           },
           "original_name": {
             "type": "string"
+          },
+          "requirement_id": {
+            "type": "string",
+            "description": "页面归属需求；新页面必填（单需求项目可回退），编辑已有页面缺省保留原归属"
           },
           "page": {
             "type": "object"
@@ -3074,7 +3061,7 @@
     {
       "name": "wb_prototype_page_confirm",
       "effect": "write",
-      "desc": "确认原型页面：构建并确认 G2 源基线（依赖当前构建与截图能力）",
+      "desc": "确认单个原型页面：构建并截图当前页面，记录该页面确认 hash；该需求最后一个页面确认时自动形成需求级 G2 并推进流程（无独立 G2 确认入口）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3430,29 +3417,16 @@
     {
       "name": "wb_prototype_source_status",
       "effect": "read",
-      "desc": "读取标准 Svelte 页面源基线状态：webxui/ 依赖闭包 pageSourceHash、页面列表（#/<page> 路由）、G2 确认快照与 draft 判定（hash 不一致即 draft）",
+      "desc": "读取原型页面源状态：页面列表、需求归属、逐页确认 hash 与需求级 G2 快照；页面或共享源码变化后对应页面显示 draft",
       "inputSchema": {
         "type": "object",
         "properties": {
           "project_id": {
             "type": "string"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "project_id"
-        ]
-      }
-    },
-    {
-      "name": "wb_prototype_source_confirm",
-      "effect": "write",
-      "desc": "G2 源码基线确认：构建标准工程、用工作台预览服务按 #/<page> 与 1280×900 截图到 .workbench/prototype-screenshots/、提交工作区快照并写 .workbench/prototype-confirmation.json",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "project_id": {
-            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string",
+            "description": "可选：只返回该需求的状态与确认"
           }
         },
         "additionalProperties": false,

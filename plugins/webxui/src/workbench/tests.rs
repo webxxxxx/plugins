@@ -1069,12 +1069,23 @@ fn prototype_page_save_accepts_blank_source_with_default_page() {
     let wb = workbench_with_tracker(&paths, Arc::new(FakeTracker::default()));
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
+    let requirement = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "原型页面归属测试"}),
+    );
+    let requirement_id = requirement["requirement"]["id"]
+        .as_str()
+        .expect("requirement id")
+        .to_string();
     let saved = call_ok(
         &wb,
         &host,
         "wb_prototype_page_save",
         json!({
             "project_id": "p1",
+            "requirement_id": requirement_id,
             "page": {"name": "tt", "title": "dd", "source": ""}
         }),
     );
@@ -1538,7 +1549,7 @@ fn cancelled_flow_error_surfaces_as_stopped_failed() {
     assert_eq!(row["flow_error"]["stop_source"], json!("flow"));
     assert_eq!(row["flow_active"], json!(false));
     assert_eq!(row["flow_run"]["run_id"], json!("run-cancel"));
-    assert_eq!(row["flow_run"]["steps"].as_array().map(Vec::len), Some(8));
+    assert_eq!(row["flow_run"]["steps"].as_array().map(Vec::len), Some(7));
 }
 
 #[test]
@@ -1711,6 +1722,366 @@ fn prototype_pages_list_uses_svelte_sources_and_source_baseline() {
     );
     assert_eq!(draft["confirmed"], json!(false));
     assert_eq!(draft["pages"][0]["status"], json!("draft"));
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn requirement_prototype_pages_confirm_independently_and_auto_g2_on_last_page() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    fs::remove_file(workspace.join("webxui").join("pages").join("home.svelte")).unwrap();
+    let first = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "需求 A"}),
+    );
+    let second = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "需求 B"}),
+    );
+    let requirement_a = first["requirement"]["id"]
+        .as_str()
+        .expect("requirement A")
+        .to_string();
+    let requirement_b = second["requirement"]["id"]
+        .as_str()
+        .expect("requirement B")
+        .to_string();
+    let project = store::project(&paths, "p1").expect("project");
+    let effort_a = super::requirements::assign_effort(&paths, &project, &requirement_a)
+        .expect("effort A");
+    let effort_b = super::requirements::assign_effort(&paths, &project, &requirement_b)
+        .expect("effort B");
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-a",
+        "status": "paused"
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-a".to_string(),
+        json!({
+            "run_id": "run-a",
+            "status": "paused",
+            "pause_reason": "wait",
+            "pause_node": "proto_edit_wait",
+            "input": {
+                "project_id": "p1",
+                "requirement_id": requirement_a,
+                "effort": effort_a
+            },
+            "nodes": {"proto_edit_wait": {"state": "started"}}
+        }),
+    );
+    for (name, requirement_id) in [
+        ("a-home", &requirement_a),
+        ("a-detail", &requirement_a),
+        ("b-home", &requirement_b),
+    ] {
+        call_ok(
+            &wb,
+            &host,
+            "wb_prototype_page_save",
+            json!({
+                "project_id": "p1",
+                "requirement_id": requirement_id,
+                "page": {
+                    "name": name,
+                    "title": name,
+                    "source": format!("<main data-wx-id=\"root\">{name}</main>")
+                }
+            }),
+        );
+    }
+    let write_shot = |name: &str| {
+        let relative = format!(".workbench/prototype-screenshots/{name}-1280x900.png");
+        let path = workspace.join(&relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"\x89PNG\r\n\x1a\nfake").unwrap();
+        relative
+    };
+    let a_home_shot = write_shot("a-home");
+    // 测试绕过实际 Vite 构建，但走同一逐页确认/自动 G2 核心。
+    let first_result = super::source_baseline::confirm_page_with_screenshot(
+        &wb,
+        &host,
+        &paths,
+        "p1",
+        "a-home",
+        &a_home_shot,
+    )
+    .expect("confirm A page 1");
+    assert_eq!(first_result["g2_confirmed"], json!(false), "{first_result}");
+    assert!(first_result["pageSourceHash"].as_str().is_some());
+    let confirmation_a = workspace
+        .join(".workbench")
+        .join("prototype-confirmations")
+        .join(format!("{requirement_a}.json"));
+    assert!(!confirmation_a.exists());
+    assert!(host.signals.lock().unwrap().is_empty());
+
+    let a_detail_shot = write_shot("a-detail");
+    let second_result = super::source_baseline::confirm_page_with_screenshot(
+        &wb,
+        &host,
+        &paths,
+        "p1",
+        "a-detail",
+        &a_detail_shot,
+    )
+    .expect("confirm A page 2");
+    assert_eq!(second_result["g2_confirmed"], json!(true), "{second_result}");
+    assert_eq!(second_result["g2_created"], json!(true), "{second_result}");
+    assert!(confirmation_a.exists());
+    let before_b = fs::read(&confirmation_a).unwrap();
+    let signals = host.signals.lock().unwrap().clone();
+    assert!(signals.iter().any(|signal| {
+        signal["id"] == json!("run-a")
+            && signal["signal"] == json!("prototype.confirmed")
+            && signal["payload"]["requirement_id"] == json!(requirement_a)
+    }), "{signals:?}");
+
+    let b_shot = write_shot("b-home");
+    let b_result = super::source_baseline::confirm_page_with_screenshot(
+        &wb,
+        &host,
+        &paths,
+        "p1",
+        "b-home",
+        &b_shot,
+    )
+    .expect("confirm B page");
+    assert_eq!(b_result["g2_confirmed"], json!(true), "{b_result}");
+    assert_eq!(fs::read(&confirmation_a).unwrap(), before_b);
+
+    let listed = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_pages_list",
+        json!({"project_id": "p1", "requirement_id": requirement_a}),
+    );
+    let pages = listed["pages"].as_array().expect("A pages");
+    assert_eq!(pages.len(), 2, "{listed}");
+    assert_eq!(listed["confirmed"], json!(true));
+    assert!(pages.iter().all(|page| page["requirement_id"] == json!(requirement_a)));
+    assert!(pages.iter().all(|page| page["confirmed"] == json!(true)));
+
+    let requirements = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    let rows = requirements["requirements"].as_array().expect("requirements");
+    assert!(rows
+        .iter()
+        .find(|row| row["id"] == json!(requirement_a))
+        .is_some_and(|row| row["prototype_confirmed"] == json!(true)));
+    assert!(rows
+        .iter()
+        .find(|row| row["id"] == json!(requirement_b))
+        .is_some_and(|row| row["prototype_confirmed"] == json!(true)));
+
+    // 另一个需求的页面内容变化不应改变 A 需求的确认 hash/快照。
+    fs::write(
+        workspace.join("webxui").join("pages").join("b-home.svelte"),
+        "<main data-wx-id=\"root\">B changed</main>",
+    )
+    .unwrap();
+    let listed_again = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_pages_list",
+        json!({"project_id": "p1", "requirement_id": requirement_a}),
+    );
+    assert!(listed_again["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|page| page["confirmed"] == json!(true)));
+    assert_eq!(fs::read(&confirmation_a).unwrap(), before_b);
+
+    let rejected = call_err(
+        &wb,
+        &host,
+        "wb_prototype_page_save",
+        json!({
+            "project_id": "p1",
+            "requirement_id": requirement_a,
+            "page": {"name": "a-extra", "title": "extra", "source": "<main data-wx-id=\"root\">extra</main>"}
+        }),
+    );
+    assert!(rejected.contains("原型确认"), "{rejected}");
+
+    let _ = effort_b;
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn active_prototype_requirement_claims_new_unowned_pages() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let first = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "原型 A"}),
+    );
+    let second = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "需求 B"}),
+    );
+    let requirement_a = first["requirement"]["id"]
+        .as_str()
+        .expect("requirement A")
+        .to_string();
+    let _requirement_b = second["requirement"]["id"]
+        .as_str()
+        .expect("requirement B")
+        .to_string();
+    let project = store::project(&paths, "p1").expect("project");
+    let effort_a = super::requirements::assign_effort(&paths, &project, &requirement_a)
+        .expect("effort A");
+    let _ = super::requirements::assign_effort(&paths, &project, &_requirement_b);
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-a",
+        "status": "paused"
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-a".to_string(),
+        json!({
+            "run_id": "run-a",
+            "status": "paused",
+            "pause_reason": "wait",
+            "pause_node": "proto_edit_wait",
+            "input": {"project_id": "p1", "requirement_id": requirement_a, "effort": effort_a},
+            "nodes": {"proto_edit_wait": {"state": "started"}}
+        }),
+    );
+    // 原型代理通过 svelte_file_write 写新页面，不经过原型页面保存能力。
+    fs::write(
+        workspace.join("webxui").join("pages").join("agent-made.svelte"),
+        "<main data-wx-id=\"root\">agent made</main>",
+    )
+    .unwrap();
+    let listed = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_pages_list",
+        json!({"project_id": "p1"}),
+    );
+    let page = listed["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|page| page["name"] == json!("agent-made"))
+        .expect("agent page");
+    assert_eq!(page["requirement_id"], json!(requirement_a), "{listed}");
+    assert_eq!(page["effort"], json!(effort_a), "{listed}");
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn prototype_confirmation_has_no_standalone_submit_capability() {
+    let manifest: Value = serde_json::from_str(include_str!("../../package/manifest.json"))
+        .expect("manifest json");
+    let names: Vec<&str> = manifest["capabilities"]
+        .as_array()
+        .expect("capabilities")
+        .iter()
+        .filter_map(|capability| capability["name"].as_str())
+        .collect();
+    assert!(!names.contains(&"wb_prototype_submit"), "{names:?}");
+    assert!(!names.contains(&"wb_prototype_source_confirm"), "{names:?}");
+    assert!(names.contains(&"wb_prototype_page_confirm"), "{names:?}");
+}
+
+#[test]
+fn legacy_project_confirmation_migrates_to_single_requirement() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let requirement = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "旧项目迁移"}),
+    );
+    let requirement_id = requirement["requirement"]["id"]
+        .as_str()
+        .expect("requirement id")
+        .to_string();
+    let project = store::project(&paths, "p1").expect("project");
+    let _ = super::requirements::assign_effort(&paths, &project, &requirement_id);
+    let hash = super::source_baseline::page_source_hash(&workspace).unwrap();
+    let pages = super::source_baseline::pages(&workspace).unwrap();
+    let shot = workspace.join(".workbench/prototype-screenshots/home-1280x900.png");
+    fs::create_dir_all(shot.parent().unwrap()).unwrap();
+    fs::write(&shot, b"\x89PNG\r\n\x1a\nfake").unwrap();
+    let screenshots = vec![json!({
+        "page": "home",
+        "route": "#/home",
+        "viewport": {"name": "desktop", "width": 1280, "height": 900},
+        "screenshot": ".workbench/prototype-screenshots/home-1280x900.png",
+    })];
+    super::source_baseline::write_confirmation(
+        &workspace,
+        "p1",
+        &hash,
+        "legacy-commit",
+        &pages,
+        &screenshots,
+    )
+    .unwrap();
+
+    let listed = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_pages_list",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(listed["confirmed"], json!(true), "{listed}");
+    assert_eq!(listed["pages"][0]["requirement_id"], json!(requirement_id));
+    let migrated = workspace
+        .join(".workbench")
+        .join("prototype-confirmations")
+        .join(format!("{requirement_id}.json"));
+    assert!(migrated.is_file());
+    let requirements = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    assert_eq!(
+        requirements["requirements"][0]["prototype_confirmed"],
+        json!(true)
+    );
+
+    fs::write(
+        workspace
+            .join("webxui")
+            .join("pages")
+            .join("home.svelte"),
+        "<main data-wx-id=\"root\">开发阶段修改</main>",
+    )
+    .unwrap();
+    let after_edit = call_ok(
+        &wb,
+        &host,
+        "wb_prototype_pages_list",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(after_edit["confirmed"], json!(true), "{after_edit}");
+    assert_eq!(after_edit["pages"][0]["confirmed"], json!(false));
+    let requirements = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    assert_eq!(
+        requirements["requirements"][0]["prototype_confirmed"],
+        json!(true)
+    );
+
     let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
 }
@@ -2126,8 +2497,8 @@ fn headless_project_skips_prototype_and_allows_empty_release() {
     let rejected = call_err(
         &wb,
         &host,
-        "wb_prototype_submit",
-        json!({"project_id": "p-headless"}),
+        "wb_prototype_page_confirm",
+        json!({"project_id": "p-headless", "name": "home"}),
     );
     assert!(rejected.contains("无页面"), "{rejected}");
     let release = call_ok(
@@ -3543,11 +3914,11 @@ fn flow_run_view_projects_steps_for_running_paused_failed_and_skipped_states() {
         "development",
     );
     assert_eq!(running["current_step"], json!("development"));
-    for index in 0..5 {
+    for index in 0..4 {
         assert_eq!(running["steps"][index]["state"], json!("done"), "{running}");
     }
-    assert_eq!(running["steps"][5]["state"], json!("active"));
-    assert_eq!(running["steps"][6]["state"], json!("pending"));
+    assert_eq!(running["steps"][4]["state"], json!("active"));
+    assert_eq!(running["steps"][5]["state"], json!("pending"));
 
     let paused = super::requirements::flow_run_view(
         &json!({
@@ -3576,7 +3947,6 @@ fn flow_run_view_projects_steps_for_running_paused_failed_and_skipped_states() {
                 "requirement_route": {"state": "succeeded"},
                 "proto_open": {"state": "skipped"},
                 "proto_chat": {"state": "skipped"},
-                "gate2": {"state": "skipped"},
                 "spec_chat": {"state": "failed"}
             }
         }),
@@ -3584,8 +3954,7 @@ fn flow_run_view_projects_steps_for_running_paused_failed_and_skipped_states() {
     );
     assert_eq!(failed["current_step"], json!("spec"));
     assert_eq!(failed["steps"][2]["state"], json!("skipped"));
-    assert_eq!(failed["steps"][3]["state"], json!("skipped"));
-    assert_eq!(failed["steps"][4]["state"], json!("failed"));
+    assert_eq!(failed["steps"][3]["state"], json!("failed"));
 }
 
 #[test]
@@ -4296,50 +4665,6 @@ fn editor_binding_draft_submit_is_cas_and_emits_flow_signal() {
 }
 
 #[test]
-fn prototype_submit_signals_flow_without_writing_current_json() {
-    let paths = paths();
-    let agent = Arc::new(FakeAgent::default());
-    let wb = agent_workbench(&paths, agent);
-    let host = FakeHost::default();
-    let (_created, workspace) = create_project(&wb, &host, "complex");
-    fs::write(
-        workspace.join("webxui").join("pages").join("menu.svelte"),
-        "<main data-wx-id=\"menu-main\">菜单</main>\n",
-    )
-    .unwrap();
-    let before = fs::read(workspace.join("webxui").join("current.json")).ok();
-    call_ok(
-        &wb,
-        &host,
-        "wb_agent_execution_open",
-        json!({
-            "project_id": "p1",
-            "stage": "prototype",
-            "idempotency_key": "run-1-prototype"
-        }),
-    );
-    let submitted = call_ok(
-        &wb,
-        &host,
-        "wb_prototype_submit",
-        json!({"project_id": "p1"}),
-    );
-    assert_eq!(submitted["submitted"], json!(true));
-    assert_eq!(submitted["run_id"], json!("run-1"));
-    assert_eq!(submitted["pages"], json!(2));
-    assert_eq!(submitted["pageSourceHash"].as_str().map(str::len), Some(64));
-    let after = fs::read(workspace.join("webxui").join("current.json")).ok();
-    assert_eq!(before, after, "submit 不再写 current.json");
-    let signals = host.signals.lock().unwrap().clone();
-    let last = signals.last().expect("prototype signal");
-    assert_eq!(last["id"], json!("run-1"));
-    assert_eq!(last["signal"], json!("prototype.submitted"));
-    assert_eq!(last["payload"]["pageSourceHash"], submitted["pageSourceHash"]);
-    let _ = fs::remove_dir_all(&workspace);
-    let _ = fs::remove_dir_all(&paths.data);
-}
-
-#[test]
 fn editor_refine_check_validates_without_writing() {
     let paths = paths();
     let wb = workbench(&paths);
@@ -4422,7 +4747,7 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         open_schema["inputSchema"]["properties"]["run_id"].is_object(),
         "manifest must accept run_id for wb_agent_execution_open"
     );
-    for gate in ["gate1", "gate2", "gate4"] {
+    for gate in ["gate1", "gate4"] {
         let node = nodes
             .iter()
             .find(|node| node["id"] == json!(gate))
@@ -4528,7 +4853,7 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
         .collect();
     assert!(signals.contains(&"requirement.done".to_string()));
     assert!(signals.contains(&"prototype.generated".to_string()));
-    assert!(signals.contains(&"prototype.submitted".to_string()));
+    assert!(signals.contains(&"prototype.confirmed".to_string()));
     assert!(signals.contains(&"development.done".to_string()));
     for node in nodes.iter().filter(|node| node["kind"] == json!("task")) {
         assert!(
@@ -4552,8 +4877,10 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     assert!(edges.iter().any(|edge| edge["from"] == json!("requirement_route") && edge["to"] == json!("spec_open") && edge.get("when").is_some()));
     assert!(!edges.iter().any(|edge| edge["from"] == json!("gate1") && edge["to"] == json!("proto_open")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("start") && edge["to"] == json!("dev_run") && edge.get("when").is_some()));
-    assert!(edges.iter().any(|edge| edge["from"] == json!("gate2") && edge["to"] == json!("spec_open") && edge.get("when").is_some()));
-    assert!(!edges.iter().any(|edge| edge["from"] == json!("gate2") && edge["to"] == json!("dev_run")));
+    assert!(!nodes.iter().any(|node| node["id"] == json!("gate2")));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("proto_check") && edge["to"] == json!("spec_open") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("proto_check") && edge["to"] == json!("proto_edit_wait") && edge.get("when").is_some()));
+    assert!(edges.iter().any(|edge| edge["from"] == json!("proto_edit_wait") && edge["to"] == json!("spec_open")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("spec_check") && edge["to"] == json!("dev_run")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("spec_watch") && edge["to"] == json!("spec_done_wait")));
     assert!(edges.iter().any(|edge| edge["from"] == json!("dev_run") && edge["to"] == json!("dev_wait")));

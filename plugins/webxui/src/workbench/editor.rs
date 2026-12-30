@@ -448,62 +448,6 @@ pub fn refine_check(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     }))
 }
 
-/// 把工作区里的 Svelte 原型页面提交给原型阶段 flow：页面源 `webxui/pages/*.svelte`
-/// 本身就是事实源，这里不写快照/current.json，只发 `prototype.submitted` 信号。
-pub fn submit_prototype(
-    paths: &Paths,
-    host: &dyn FlowHost,
-    arguments: &Value,
-) -> Result<Value, String> {
-    let object = arguments
-        .as_object()
-        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let project = project_target(paths, &Value::Object(object.clone()), "wb_editor")?;
-    if project.headless {
-        return Err("无页面应用（headless）跳过原型阶段，不需要提交原型".to_string());
-    }
-    let pages = super::source_baseline::pages(&project.workspace)?;
-    if pages.is_empty() {
-        return Err("webxui/pages 里没有 Svelte 页面，不能提交原型".to_string());
-    }
-    let page_source_hash = super::source_baseline::page_source_hash(&project.workspace)?;
-    let execution = super::agent::list_executions(paths)
-        .into_iter()
-        .filter(|row| {
-            row.get("project_id").and_then(Value::as_str) == Some(project.id.as_str())
-                && row.get("stage").and_then(Value::as_str) == Some("prototype")
-        })
-        .max_by_key(|row| row.get("created_at_ms").and_then(Value::as_u64).unwrap_or(0))
-        .ok_or_else(|| "没有找到原型阶段的执行记录，请先启动原型流程".to_string())?;
-    let idempotency = execution
-        .get("idempotency_key")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let run_id = idempotency
-        .strip_suffix("-prototype")
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "原型执行记录缺少 flow run_id".to_string())?;
-    let signal = host.signal_run(json!({
-        "id": run_id,
-        "signal": "prototype.submitted",
-        "key": format!("{run_id}-prototype-submitted"),
-        "payload": {
-            "project_id": project.id,
-            "pageSourceHash": page_source_hash,
-            "submitted": true,
-        },
-    }))?;
-    Ok(json!({
-        "submitted": true,
-        "project_id": project.id,
-        "pageSourceHash": page_source_hash,
-        "pages": pages.len(),
-        "signal": signal,
-        "run_id": run_id,
-        "execution_id": execution.get("id").cloned().unwrap_or(Value::Null),
-    }))
-}
-
 pub fn submit(paths: &Paths, host: &dyn FlowHost, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()

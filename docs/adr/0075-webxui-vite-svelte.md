@@ -171,6 +171,11 @@
 - 已删除插件 QuickJS 引擎、旧编辑服务、旧 UI Pack 模块/旧编译资产、旧 A2UI 预览路由、旧 payload 组件/演示/运行时目录；插件 cargo test 通过。
 - 简单项目：标准 Svelte 工程创建/列表/表/资源/版本/导入导出（`webxui-svelte-project/1`）/AI refine 截图/标准发布均已真实宿主验证。
 - 复杂项目：工作台旧 UI 保留，原型页面源码编辑、资源查询、发布准备、标准发布、导出均已切标准 Svelte 工程；`wb_project_export` 输出新格式；标准发布通过真实宿主验证并写 `releases/*.json`。
+
+## 更新：需求级逐页原型确认（ADR-0137）
+
+- 第 6 节中“项目级单一 `.workbench/prototype-confirmation.json`、人工 G2 确认”的部分由 ADR-0137 修订：一个页面就是一个原型，页面归属需求；逐页确认，需求最后一面确认后自动形成需求级 G2 快照 `.workbench/prototype-confirmations/<requirement_id>.json` 并推进 flow，不再有独立提交原型/G2 人工确认入口。
+- 旧项目级确认文件保留为单需求迁移/兼容来源；多需求历史页面归属不明时不自动猜测。
 - 编辑器：旧外壳（旧 Palette/Tree/PreviewControls/VersionHistory/EditorAsk/OpenFileDialog/ExportMenu/图标/旧样式）保留；底层为 `src/svelte-editor` Svelte 源码内核；预览选择/拖放/移动/删除/属性/代码/主题/线框桥接已接通；旧编辑器入口与旧运行时不再构建。
 - 尚有清理债：源码仓旧 A2UI/runtime/旧编辑器死代码与旧测试；插件旧 `workspace_publish.rs` 装配与复杂旧 agent/editor 流程的 `current.json` 兼容骨架。活动产品链路已不依赖 A2UI/AOT/QuickJS 新写入或旧编辑器入口。
 

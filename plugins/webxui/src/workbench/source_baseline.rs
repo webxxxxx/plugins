@@ -1,10 +1,8 @@
-//! G2 页面源码基线与确认快照（ADR-0075 第 6 节）。
+//! 需求级原型页面源码确认与 G2 快照（ADR-0075、ADR-0137）。
 //!
-//! 页面事实源是 `webxui/` 的标准 Svelte 工程；`pageSourceHash` 对影响页面的
-//! 源码/清单/配置按相对路径排序做确定性 SHA-256。G2 确认前用项目 Vite 构建
-//! 产物，在预览服务上按固定路由 `#/<page>` 与桌面视口 1280×900 截图，提交
-//! 工作区快照后写 `.workbench/prototype-confirmation.json`；确认快照只读，
-//! 开发修改后 hash 不一致即显示 draft。
+//! 页面事实源是 `webxui/` 的标准 Svelte 工程；一个页面就是一个原型。逐页确认
+//! 记录该页面 + 共享源码的 hash 与截图；需求最后一面确认后写需求级 G2 快照。
+//! 旧项目级 `.workbench/prototype-confirmation.json` 只作为单需求迁移来源。
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -15,6 +13,7 @@ use serde_json::{json, Value};
 
 use super::flows::FlowHost;
 use super::store::{atomic_write, commit, current_revision, now_ms, project, require_complex, require_string};
+use super::tasks::Workbench;
 use crate::components::Paths;
 
 const SOURCE_HASH_EXCLUDED_DIRS: &[&str] = &[
@@ -78,8 +77,10 @@ fn collect_source_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)
     }
 }
 
-/// `webxui/` 依赖闭包的确定性 SHA-256（按相对路径排序，排除依赖/构建产物/测试）。
-pub fn page_source_hash(workspace: &Path) -> Result<String, String> {
+fn page_source_hash_selected(
+    workspace: &Path,
+    selected_pages: Option<&HashSet<String>>,
+) -> Result<String, String> {
     let root = workspace.join("webxui");
     if !root.is_dir() {
         return Err(format!("缺少前端工程根：{}", root.display()));
@@ -89,6 +90,16 @@ pub fn page_source_hash(workspace: &Path) -> Result<String, String> {
     files.sort_by(|left, right| left.0.cmp(&right.0));
     let mut buffer = Vec::new();
     for (rel, path) in files {
+        if let Some(selected) = selected_pages {
+            if let Some(page) = rel
+                .strip_prefix("pages/")
+                .and_then(|value| value.strip_suffix(".svelte"))
+            {
+                if !selected.contains(page) {
+                    continue;
+                }
+            }
+        }
         let bytes = fs::read(&path).map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
         buffer.extend_from_slice(rel.as_bytes());
         buffer.push(0);
@@ -96,6 +107,17 @@ pub fn page_source_hash(workspace: &Path) -> Result<String, String> {
         buffer.extend_from_slice(&bytes);
     }
     Ok(crate::publish::sha256_hex(&buffer))
+}
+
+/// 整项目页面源码 hash（旧项目级确认兼容）。
+pub fn page_source_hash(workspace: &Path) -> Result<String, String> {
+    page_source_hash_selected(workspace, None)
+}
+
+/// 指定页面 + 全部共享非页面源码的 hash；其他页面变化不影响本集合。
+pub fn page_source_hash_for_pages(workspace: &Path, pages: &[String]) -> Result<String, String> {
+    let selected: HashSet<String> = pages.iter().cloned().collect();
+    page_source_hash_selected(workspace, Some(&selected))
 }
 
 /// 列出 `webxui/pages/*.svelte` 页面与 hash 路由 `#/<page>`。
@@ -140,34 +162,96 @@ fn read_confirmation(workspace: &Path) -> Option<Value> {
     serde_json::from_slice::<Value>(&bytes).ok()
 }
 
-fn status_of(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+fn record_owner(record: &Value) -> Option<(String, String)> {
+    let requirement_id = record
+        .get("requirement_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?
+        .to_string();
+    let effort = record
+        .get("effort")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    Some((requirement_id, effort))
+}
+
+fn status_of(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    paths: &Paths,
+    arguments: &Value,
+) -> Result<Value, String> {
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project_id = require_string(object, "project_id")?;
     let project = project(paths, project_id)?;
     require_complex(&project)?;
+    let requested_requirement = object
+        .get("requirement_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    if super::prototype_pages::sync_ownership(workbench, host, &project)? {
+        // 旧项目/原型代理新页的归属同步需要落地；失败不阻塞只读状态。
+        let _ = commit(&project.workspace, "chore: migrate prototype page ownership");
+    }
     let workspace = &project.workspace;
     let hash = page_source_hash(workspace)?;
     let pages = pages(workspace)?;
-    let confirmation = read_confirmation(workspace);
-    let confirmed = confirmation.as_ref().is_some_and(|value| {
-        value.get("schema").and_then(Value::as_u64) == Some(1)
-            && value.get("pageSourceHash").and_then(Value::as_str) == Some(hash.as_str())
-            && value
-                .get("screenshots")
-                .and_then(Value::as_array)
-                .is_some_and(|rows| !rows.is_empty())
-    });
-    let pages_with_status: Vec<Value> = pages
-        .iter()
-        .map(|page| {
-            let mut row = page.clone();
-            row["status"] = json!(if confirmed { "confirmed" } else { "draft" });
-            row["confirmed"] = json!(confirmed);
-            row
-        })
-        .collect();
+    let legacy = super::prototype::legacy_confirmation(&project);
+    let legacy_hash_matches = legacy
+        .as_ref()
+        .and_then(|value| value.get("pageSourceHash").and_then(Value::as_str))
+        == Some(hash.as_str());
+    let records = super::prototype_pages::all_records(&project)?;
+    let mut pages_with_status = Vec::new();
+    for page in &pages {
+        let name = page.get("name").and_then(Value::as_str).unwrap_or("");
+        let record = records.get(name).cloned().unwrap_or(Value::Null);
+        let owner = record_owner(&record);
+        let page_hash = page_source_hash_for_pages(workspace, &[name.to_string()])?;
+        let recorded_hash = record.get("confirmedHash").and_then(Value::as_str);
+        let confirmed = recorded_hash == Some(page_hash.as_str())
+            || (recorded_hash.is_none() && legacy_hash_matches);
+        let mut row = page.clone();
+        row["status"] = json!(if confirmed { "confirmed" } else { "draft" });
+        row["confirmed"] = json!(confirmed);
+        row["requirement_id"] = owner
+            .as_ref()
+            .map(|(id, _)| json!(id))
+            .unwrap_or(Value::Null);
+        row["effort"] = owner
+            .as_ref()
+            .map(|(_, effort)| json!(effort))
+            .filter(|value| value.as_str().is_some_and(|text| !text.is_empty()))
+            .unwrap_or(Value::Null);
+        if let Some(confirmed_at) = record.get("confirmedAtMs") {
+            row["confirmedAtMs"] = confirmed_at.clone();
+        }
+        if let Some(screenshot) = record.get("screenshot") {
+            row["screenshot"] = screenshot.clone();
+        }
+        pages_with_status.push(row);
+    }
+    if let Some(requirement_id) = requested_requirement.as_deref() {
+        pages_with_status.retain(|row| {
+            row.get("requirement_id").and_then(Value::as_str) == Some(requirement_id)
+        });
+    }
+    let confirmed = if let Some(requirement_id) = requested_requirement.as_deref() {
+        super::prototype::has_confirmation_for(&project, requirement_id)
+    } else {
+        super::prototype::has_requirement_confirmations(&project) || legacy_hash_matches
+    };
+    let confirmation = if let Some(requirement_id) = requested_requirement.as_deref() {
+        super::prototype::confirmation_for(&project, requirement_id)
+    } else {
+        legacy
+    };
     Ok(json!({
         "projectId": project.id,
         "pageSourceHash": hash,
@@ -175,12 +259,18 @@ fn status_of(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         "draft": !confirmed,
         "pages": pages_with_status,
         "confirmation": confirmation.unwrap_or(Value::Null),
+        "requirement_id": requested_requirement,
         "revision": current_revision(workspace),
     }))
 }
 
-pub fn status(paths: &Paths, arguments: &Value) -> Result<Value, String> {
-    status_of(paths, arguments)
+pub fn status(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    paths: &Paths,
+    arguments: &Value,
+) -> Result<Value, String> {
+    status_of(workbench, host, paths, arguments)
 }
 
 fn valid_screenshot_path(relative: &str) -> bool {
@@ -278,18 +368,40 @@ fn screenshot_url(preview_base: &str, project_id: &str, route: &str) -> String {
     format!("{}/svelte/{}/{}", preview_base.trim_end_matches('/'), project_id, route)
 }
 
-/// G2 确认：构建标准工程，在预览服务截图，提交工作区快照并写确认文件。
-pub fn confirm(host: &dyn FlowHost, paths: &Paths, arguments: &Value) -> Result<Value, String> {
+/// 确认单个原型页面：构建、截图该页面，写入逐页确认；若这是该需求最后一个
+/// 未确认页面，自动形成需求级 G2 快照并推进 flow。
+pub fn confirm_page(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    paths: &Paths,
+    arguments: &Value,
+) -> Result<Value, String> {
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let project_id = require_string(object, "project_id")?.to_string();
+    let name = require_string(object, "name")?.to_string();
     let project = project(paths, &project_id)?;
     require_complex(&project)?;
     if project.headless {
-        return Err("无页面应用（headless）不使用原型/G2 页面确认".to_string());
+        return Err("无页面应用（headless）不使用原型页面确认".to_string());
     }
     let workspace = &project.workspace;
+    if super::prototype_pages::sync_ownership(workbench, host, &project)? {
+        let _ = commit(workspace, "chore: migrate prototype page ownership");
+    }
+    let Some((_requirement_id, _)) = super::prototype_pages::page_owner(&project, &name)? else {
+        return Err(format!("页面 {name} 尚未归属需求，不能确认"));
+    };
+    let page_rows = pages(workspace)?;
+    let Some(route) = page_rows
+        .iter()
+        .find(|row| row.get("name").and_then(Value::as_str) == Some(name.as_str()))
+        .and_then(|row| row.get("route").and_then(Value::as_str))
+        .map(str::to_string)
+    else {
+        return Err(format!("页面 {name} 不存在"));
+    };
     let built = crate::svelte_pages::build(&json!({ "project_id": project_id }), paths)?;
     if built.get("ok").and_then(Value::as_bool) != Some(true) {
         let stage = built.get("stage").and_then(Value::as_str).unwrap_or("build");
@@ -304,48 +416,182 @@ pub fn confirm(host: &dyn FlowHost, paths: &Paths, arguments: &Value) -> Result<
     let preview_base = host
         .preview_base()
         .ok_or_else(|| "G2 确认需要运行中的预览服务".to_string())?;
-    let pages = pages(workspace)?;
-    if pages.is_empty() {
-        return Err("项目没有页面，不能做 G2 确认".to_string());
-    }
-    let mut screenshots = Vec::new();
     let shots_dir = workspace.join(SCREENSHOT_DIR);
     fs::create_dir_all(&shots_dir).map_err(|error| format!("创建 {} 失败：{error}", shots_dir.display()))?;
-    for page in &pages {
-        let name = page.get("name").and_then(Value::as_str).unwrap_or("");
-        let route = page.get("route").and_then(Value::as_str).unwrap_or("");
-        let url = screenshot_url(&preview_base, &project_id, route);
-        let bytes = host
-            .capture_url_screenshot(&url, VIEWPORT_WIDTH as u32, VIEWPORT_HEIGHT as u32)?
-            .ok_or_else(|| "没有可用的截图方式（桌面 WebView2/Obscura 都不可用）".to_string())?;
-        if !is_png(&bytes) {
-            return Err("截图结果不是 PNG".to_string());
-        }
-        let file_name = format!("{name}-{VIEWPORT_WIDTH}x{VIEWPORT_HEIGHT}.png");
-        let relative = format!("{SCREENSHOT_DIR}/{file_name}");
-        fs::write(workspace.join(&relative), &bytes)
-            .map_err(|error| format!("写入截图 {relative} 失败：{error}"))?;
-        screenshots.push(json!({
-            "page": name,
-            "route": route,
-            "viewport": { "name": "desktop", "width": VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT },
-            "screenshot": relative,
-        }));
+    let url = screenshot_url(&preview_base, &project_id, &route);
+    let bytes = host
+        .capture_url_screenshot(&url, VIEWPORT_WIDTH as u32, VIEWPORT_HEIGHT as u32)?
+        .ok_or_else(|| "没有可用的截图方式（桌面 WebView2/Obscura 都不可用）".to_string())?;
+    if !is_png(&bytes) {
+        return Err("截图结果不是 PNG".to_string());
     }
-    validate_screenshots(workspace, &pages, &screenshots)?;
-    let hash = page_source_hash(workspace)?;
-    let snapshot = commit(workspace, "chore: confirm prototype source baseline")?;
+    let file_name = format!("{name}-{VIEWPORT_WIDTH}x{VIEWPORT_HEIGHT}.png");
+    let relative = format!("{SCREENSHOT_DIR}/{file_name}");
+    fs::write(workspace.join(&relative), &bytes)
+        .map_err(|error| format!("写入截图 {relative} 失败：{error}"))?;
+    confirm_page_with_screenshot(workbench, host, paths, &project_id, &name, &relative)
+}
+
+pub(super) fn confirm_page_with_screenshot(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    paths: &Paths,
+    project_id: &str,
+    name: &str,
+    screenshot: &str,
+) -> Result<Value, String> {
+    let project = project(paths, project_id)?;
+    require_complex(&project)?;
+    if project.headless {
+        return Err("无页面应用（headless）不使用原型页面确认".to_string());
+    }
+    let workspace = &project.workspace;
+    if super::prototype_pages::sync_ownership(workbench, host, &project)? {
+        let _ = commit(workspace, "chore: migrate prototype page ownership");
+    }
+    let Some((requirement_id, _)) = super::prototype_pages::page_owner(&project, name)? else {
+        return Err(format!("页面 {name} 尚未归属需求，不能确认"));
+    };
+    let all_pages = pages(workspace)?;
+    if !all_pages
+        .iter()
+        .any(|row| row.get("name").and_then(Value::as_str) == Some(name))
+    {
+        return Err(format!("页面 {name} 不存在"));
+    }
+    if !valid_screenshot_path(screenshot) {
+        return Err("页面确认截图路径不合法".to_string());
+    }
+    let shot_bytes = fs::read(workspace.join(screenshot))
+        .map_err(|error| format!("读取页面截图 {screenshot} 失败：{error}"))?;
+    if !is_png(&shot_bytes) {
+        return Err(format!("页面截图不是 PNG：{screenshot}"));
+    }
+    let page_hash = page_source_hash_for_pages(workspace, &[name.to_string()])?;
+    super::prototype_pages::set_page_confirmation(
+        &project,
+        name,
+        &page_hash,
+        screenshot,
+        now_ms(),
+    )?;
+    let snapshot = commit(workspace, &format!("chore: confirm prototype page {name}"))?;
     let commit_hash = snapshot
         .get("git")
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| "G2 确认需要 git 提交，工作区快照提交失败".to_string())?
+        .ok_or_else(|| "页面确认需要 git 提交，工作区快照提交失败".to_string())?
         .to_string();
-    write_confirmation(workspace, &project_id, &hash, &commit_hash, &pages, &screenshots)?;
-    let _ = commit(workspace, "chore: record prototype confirmation")?;
-    let mut result = status_of(paths, arguments)?;
+
+    let records = super::prototype_pages::all_records(&project)?;
+    let requirement_pages: Vec<Value> = all_pages
+        .iter()
+        .filter(|row| {
+            row.get("name")
+                .and_then(Value::as_str)
+                .and_then(|page_name| records.get(page_name))
+                .and_then(record_owner)
+                .is_some_and(|(owner, _)| owner == requirement_id)
+        })
+        .cloned()
+        .collect();
+    let mut all_confirmed = !requirement_pages.is_empty();
+    let mut screenshots = Vec::new();
+    for row in &requirement_pages {
+        let page_name = row.get("name").and_then(Value::as_str).unwrap_or("");
+        let record = records.get(page_name).cloned().unwrap_or(Value::Null);
+        let current_hash = page_source_hash_for_pages(workspace, &[page_name.to_string()])?;
+        if record.get("confirmedHash").and_then(Value::as_str) != Some(current_hash.as_str()) {
+            all_confirmed = false;
+        }
+        let shot = record.get("screenshot").and_then(Value::as_str).unwrap_or("");
+        let shot_path = workspace.join(shot);
+        let shot_ok = valid_screenshot_path(shot)
+            && fs::read(&shot_path).is_ok_and(|bytes| is_png(&bytes));
+        if !shot_ok {
+            all_confirmed = false;
+        } else {
+            screenshots.push(json!({
+                "page": page_name,
+                "route": row.get("route").cloned().unwrap_or(Value::Null),
+                "viewport": {
+                    "name": "desktop",
+                    "width": VIEWPORT_WIDTH,
+                    "height": VIEWPORT_HEIGHT
+                },
+                "screenshot": shot,
+            }));
+        }
+    }
+
+    let mut g2_created = false;
+    let mut requirement_hash = Value::Null;
+    if all_confirmed {
+        let names: Vec<String> = requirement_pages
+            .iter()
+            .filter_map(|row| row.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        let hash = page_source_hash_for_pages(workspace, &names)?;
+        requirement_hash = json!(hash);
+        if super::prototype::requirement_confirmation(&project, &requirement_id).is_none() {
+            validate_screenshots(workspace, &requirement_pages, &screenshots)?;
+            let ms = now_ms();
+            let record = json!({
+                "schema": 1,
+                "projectId": project.id,
+                "requirementId": requirement_id,
+                "effort": super::requirements::effort_id(&project, &requirement_id),
+                "pageSourceHash": requirement_hash,
+                "commit": commit_hash,
+                "confirmedAt": rfc3339_utc(ms),
+                "confirmedAtMs": ms,
+                "pages": requirement_pages,
+                "screenshots": screenshots,
+            });
+            super::prototype::write_requirement_confirmation(
+                &project,
+                &requirement_id,
+                &record,
+            )?;
+            let _ = commit(
+                workspace,
+                &format!("chore: record prototype confirmation {requirement_id}"),
+            );
+            g2_created = true;
+        }
+    }
+    let g2_confirmed = super::prototype::has_confirmation_for(&project, &requirement_id);
+    let signal = if g2_confirmed {
+        match super::active_run_for(host, &project.id, &requirement_id)? {
+            Some(run_id) => {
+                let result = host.signal_run(json!({
+                    "id": run_id,
+                    "signal": "prototype.confirmed",
+                    "key": format!("{run_id}-prototype-confirmed-{requirement_id}"),
+                    "payload": {
+                        "project_id": project.id,
+                        "requirement_id": requirement_id,
+                        "pageSourceHash": requirement_hash,
+                    },
+                }))?;
+                result
+            }
+            None => Value::Null,
+        }
+    } else {
+        Value::Null
+    };
+    let mut result = status_of(
+        workbench,
+        host,
+        paths,
+        &json!({ "project_id": project.id, "requirement_id": requirement_id }),
+    )?;
     result["built"] = json!(true);
-    result["screenshots"] = json!(screenshots);
+    result["page"] = json!(name);
+    result["g2_confirmed"] = json!(g2_confirmed);
+    result["g2_created"] = json!(g2_created);
+    result["signal"] = signal;
     Ok(result)
 }
 
@@ -423,6 +669,30 @@ mod tests {
             write(&workspace.join(ignored), b"ignored");
         }
         assert_eq!(with_config, page_source_hash(&workspace).unwrap());
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn selected_page_hash_ignores_other_pages_but_includes_shared_sources() {
+        let workspace = temp_workspace("selected-hash");
+        write(&workspace.join("webxui/pages/home.svelte"), b"<main>home</main>");
+        write(&workspace.join("webxui/pages/menu.svelte"), b"<main>menu</main>");
+        write(&workspace.join("webxui/components/Shared.svelte"), b"<div />");
+        let home = vec!["home".to_string()];
+        let menu = vec!["menu".to_string()];
+        let home_hash = page_source_hash_for_pages(&workspace, &home).unwrap();
+        let menu_hash = page_source_hash_for_pages(&workspace, &menu).unwrap();
+        assert_ne!(home_hash, menu_hash);
+
+        write(&workspace.join("webxui/pages/menu.svelte"), b"<main>menu v2</main>");
+        assert_eq!(page_source_hash_for_pages(&workspace, &home).unwrap(), home_hash);
+        assert_ne!(page_source_hash_for_pages(&workspace, &menu).unwrap(), menu_hash);
+
+        write(
+            &workspace.join("webxui/components/Shared.svelte"),
+            b"<div>shared changed</div>",
+        );
+        assert_ne!(page_source_hash_for_pages(&workspace, &home).unwrap(), home_hash);
         let _ = fs::remove_dir_all(&workspace);
     }
 

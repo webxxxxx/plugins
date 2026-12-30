@@ -104,7 +104,7 @@
               <div class="wb-toolbar">
                 <p class="wb-meta wb-toolbar-meta" id="wb-prototype-pages-meta"></p>
                 <div class="wb-table-tools">
-                  <button class="wb-icon-btn primary" id="wb-prototype-submit" type="button" title="提交原型进入 G2" aria-label="提交原型进入 G2" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8 13 3l-2.8 10L7.7 9.3zM7.7 9.3 13 3"/></svg></button>
+                  <select id="wb-prototype-requirement" aria-label="选择原型所属需求"></select>
                   <button class="wb-icon-btn primary" id="wb-prototype-page-new" type="button" title="新增页面" aria-label="新增页面"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
                 </div>
               </div>
@@ -262,6 +262,8 @@
       <input id="wb-prototype-page-name" type="text" maxlength="120" />
       <label for="wb-prototype-page-title-input">页面标题</label>
       <input id="wb-prototype-page-title-input" type="text" maxlength="120" />
+      <label for="wb-prototype-page-requirement">所属需求</label>
+      <select id="wb-prototype-page-requirement"></select>
       <label for="wb-prototype-page-snapshot">页面源码（Svelte）</label>
       <textarea id="wb-prototype-page-snapshot" rows="10" spellcheck="false"></textarea>
     </div>

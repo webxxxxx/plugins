@@ -28,7 +28,6 @@ import {
   pushDetailStack,
   projectCreateArgs,
   prototypeReviewClosed,
-  prototypeSubmitVisible,
   requirementContentForSave,
   requirementPendingFailureNote,
   requirementRetryControl,
@@ -381,43 +380,40 @@ test("approval history status distinguishes approve and deny", () => {
 });
 
 
-test("prototype submit only shows while a requirement is in prototype stage", () => {
-  const pages = [{ confirmed: true }];
-  assert.equal(prototypeSubmitVisible(pages, [{ status: "prototype" }]), true);
-  assert.equal(prototypeSubmitVisible(pages, [{ status: "g2" }]), false);
-  assert.equal(prototypeSubmitVisible(pages, [{ status: "development" }]), false);
-  assert.equal(prototypeSubmitVisible([{ confirmed: false }], [{ status: "prototype" }]), false);
+test("prototype review follows the requirement-level auto G2", () => {
+  assert.equal(prototypeReviewClosed({ prototype_confirmed: true }), true);
+  assert.equal(prototypeReviewClosed({ prototype_confirmed: false, status: "prototype" }), false);
+  assert.equal(prototypeReviewClosed({ status: "prototype" }), false);
+  assert.equal(prototypeReviewClosed(null), false);
 });
 
-test("prototype review closes after G2 while development has no prototype requirement", () => {
-  assert.equal(prototypeReviewClosed([], false), false);
-  assert.equal(prototypeReviewClosed([{ status: "prototype" }], true), false);
-  assert.equal(prototypeReviewClosed([{ status: "g2" }], true), false);
-  assert.equal(prototypeReviewClosed([{ status: "development" }], true), true);
-  assert.equal(prototypeReviewClosed([{ status: "completed" }], true), true);
-  assert.equal(prototypeReviewClosed([], true), true);
-  assert.equal(prototypeReviewClosed(null, true), true);
-});
-
-test("closed prototype stage shows confirmed and hides submit and confirm actions", () => {
+test("prototype tab scopes pages by requirement and has no standalone G2 action", () => {
   const view = fs.readFileSync(
     new URL("../package/payload/web/workbench-prototype.mjs", import.meta.url),
     "utf8",
   );
   assert.match(view, /export function renderPrototypePages\(pages, handlers, \{ stageClosed = false \} = \{\}\)/);
   assert.match(view, /const confirmed = stageClosed \|\| page\.confirmed === true/);
-  assert.match(view, /if \(!confirmed\) \{/);
+  assert.match(view, /if \(!confirmed && page\.requirement_id\) \{/);
   assert.match(view, /开发阶段源码变化不会回退为待确认/);
+  assert.doesNotMatch(view, /提交原型/);
   const app = fs.readFileSync(
     new URL("../package/payload/web/workbench.js", import.meta.url),
     "utf8",
   );
-  assert.match(
-    app,
-    /prototypeReviewClosed\(\s*state\.requirements,\s*state\.progress\?\.gates\?\.G2 === true,?\s*\)/,
-  );
+  assert.match(app, /prototypeReviewClosed\(requirement\)/);
   assert.match(app, /\{ stageClosed \}/);
-  assert.match(app, /G2 已通过/);
+  assert.match(app, /G2 已确认/);
+  assert.match(app, /wb-prototype-requirement/);
+  assert.match(app, /wb_prototype_page_confirm/);
+  assert.doesNotMatch(app, /wb_prototype_submit/);
+  assert.doesNotMatch(app, /wb-prototype-submit/);
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/workbench.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /id="wb-prototype-requirement"/);
+  assert.doesNotMatch(html, /id="wb-prototype-submit"/);
 });
 
 test("pending failure decision disables requirement retry and explains why", () => {

@@ -1679,11 +1679,16 @@ pub fn stage_check(workbench: &Workbench, arguments: &Value) -> Result<Value, St
                 ));
             }
             let page_source_hash = super::source_baseline::page_source_hash(&project.workspace)?;
+            let confirmed = requirement_id
+                .as_deref()
+                .map(|id| super::prototype::has_confirmation_for(&project, id))
+                .unwrap_or_else(|| super::prototype::has_confirmation(&project));
             Ok(json!({
                 "ok": true,
                 "stage": "prototype",
                 "pages": pages.len(),
                 "pageSourceHash": page_source_hash,
+                "confirmed": confirmed,
                 "revision": current_revision(&project.workspace),
             }))
         }

@@ -844,3 +844,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：Deck 后端 `Workspace::open` 将 `<project>/.worktrees/<key>`（父目录含 `.git`）归并到主项目根，已清理路径也按词法归并；面板新增 `trackerWorkspaceForSession`，去掉 Windows verbatim 前缀并将 worktree 归并到项目根，用于偏好键、当前位置、目录选择和旧偏好迁移；文案改为“当前项目工作区”。Agent/WebXUI 的代码会话仍绑定 worktree。
 - 验证：见 ADR-0136 与票面。
 - 验证结果：Deck Rust **84 passed** + 集成 **4 passed**；Node model/markdown passed；现有 UI DOM harness 因本机 Edge `--dump-dom` 无 stdout 未能执行（未记为通过）。构建替换安装 Deck 0.2.45（PID 37904）；真实 `deck.snapshot` 以 worktree 路径返回 `D:/test`、`.scratch`、1 个 effort；真实 Deck 面板以 worktree 初始化后加载 9 行（2 容器 + 7 票），设置页显示 `当前位置：D:\test`，无 `.worktrees`。
+
+## 98. 需求级原型页面与最后一面自动 G2（ADR-0137）
+
+- 语义：原型就是一个页面；一个需求可对应多个原型页面。原型确认不是独立功能，需求下最后一个页面确认后自动成为该需求的 G2。
+- 现状：页面无需求归属，页面列表只按项目；项目级确认快照覆盖全部页面；逐页确认实际写整项目快照；仍有独立提交原型能力和 `gate2` 人工 Decision。
+- 修复方向：新增页面需求归属元数据与按需求保存的确认快照；逐页确认写入页面 hash/截图，最后一面确认自动写需求 G2 并发 `prototype.confirmed`；删除 `wb_prototype_submit`/`wb_prototype_source_confirm`、UI 提交原型按钮和 `gate2` 人工节点；需求状态使用需求级 `prototype_confirmed`；旧单需求项目自动迁移，多需求旧项目不猜测历史归属。
+- 验证：实现后回写。
+- 验证结果：全量 Rust **208 passed**；前端 **44 passed**；构建替换安装 WebXUI 0.3.211（PID 33800）。安装 manifest 不含独立提交/整项目确认能力，安装 flow 不含 `gate2` 且等待 `prototype.confirmed`，二进制哈希一致。真实 `D:\test` 迁移生成页面归属与 `prototype-confirmations/req-0001.json`，需求 `prototype_confirmed=true`，原页面源 draft 不回退 G2；原型 tab 显示“共 1 个原型 · 已确认 1 · G2 已确认”，有需求选择器、无独立提交按钮；迁移提交同时带入当时未跟踪的 `.webxui/project.json` 与 `releases/0.1.0.json`。真实宿主临时两页项目验证：第一页确认 `g2_confirmed=false`，第二页确认 `g2_confirmed=true`/`g2_created=true` 并生成需求级快照；项目已清理。flow 自动推进由 flow 图/FakeHost 信号测试覆盖，未启动真实完整 flow。

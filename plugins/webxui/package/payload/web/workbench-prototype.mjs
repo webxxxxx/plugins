@@ -41,18 +41,12 @@ export function renderPrototypePages(pages, handlers, { stageClosed = false } = 
       actions.className = "wb-col-actions";
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
-      if (!confirmed) {
+      if (!confirmed && page.requirement_id) {
         bar.append(
-          iconButton({
-            icon: "submit",
-            label: `提交原型 ${page.title || page.name}`,
-            title: "提交原型（进入 G2 审核，推进 flow）",
-            onClick: () => handlers.onSubmit(page),
-          }),
           iconButton({
             icon: "check",
             label: `确认页面 ${page.title || page.name}`,
-            title: "确认页面（写入 G2 确认快照，不推进 flow）",
+            title: "确认这个原型页面（该需求最后一面确认后自动完成 G2）",
             onClick: () => handlers.onConfirm(page),
           }),
         );
@@ -85,12 +79,26 @@ export function renderPrototypePages(pages, handlers, { stageClosed = false } = 
   );
 }
 
-export function renderPrototypePageEditor(page, isNew) {
+export function renderPrototypePageEditor(page, isNew, { requirements = [], requirementId = "" } = {}) {
   const editor = byId("wb-prototype-page-editor");
   openDialog(editor);
   byId("wb-prototype-page-editor-title").textContent = isNew ? "新增页面" : `编辑页面 ${page?.name || ""}`;
   byId("wb-prototype-page-name").value = page?.name || "";
   byId("wb-prototype-page-title-input").value = page?.title || "";
+  const target = byId("wb-prototype-page-requirement");
+  if (target) {
+    target.replaceChildren(
+      ...requirements.map((requirement) => {
+        const option = document.createElement("option");
+        option.value = requirement.id;
+        option.textContent = requirement.title || requirement.id;
+        return option;
+      }),
+    );
+    target.value =
+      page?.requirement_id || requirementId || requirements[0]?.id || "";
+    target.disabled = requirements.length === 0;
+  }
   // 列表 API 把原始页面放在 page.page 下；兼容直接传页面对象的调用。
   const source = page?.page ?? page;
   byId("wb-prototype-page-snapshot").value = source?.source ?? page?.source ?? "";
@@ -114,5 +122,6 @@ export function readPrototypePageForm() {
   const title = byId("wb-prototype-page-title-input").value.trim() || name;
   const rawSource = byId("wb-prototype-page-snapshot").value;
   const source = rawSource.trim() === "" ? defaultPrototypePageSource(title) : rawSource;
-  return { name, title, source };
+  const requirementId = byId("wb-prototype-page-requirement")?.value || "";
+  return { name, title, source, requirement_id: requirementId };
 }

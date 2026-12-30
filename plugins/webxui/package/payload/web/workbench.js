@@ -9,7 +9,6 @@ import {
   errorMessage,
   projectCreateArgs,
   prototypeReviewClosed,
-  prototypeSubmitVisible,
   releaseFixedOptions,
 } from "./workbench-model.mjs";
 import {
@@ -78,6 +77,7 @@ const state = {
   selectedRequirementId: null,
   requirementEditingId: null,
   prototypePages: [],
+  prototypeRequirementId: null,
   prototypeEditingName: null,
   releasePrepare: null,
   releases: [],
@@ -1053,60 +1053,81 @@ function openPrototypeInWebxuiEditor(page) {
   window.open(`editor/svelte.html?${query.toString()}`, "_blank", "noopener");
 }
 
-async function submitPrototype() {
-  if (!prototypeSubmitVisible(state.prototypePages, state.requirements)) {
-    showToast("当前流程不在原型阶段，不能重复提交原型", { type: "info" });
-    return;
-  }
-  const button = $("wb-prototype-submit");
-  if (button?.disabled) return;
-  if (button) button.disabled = true;
-  try {
-    const bound = await call("wb_bind_workspace", { project_id: state.selected });
-    await call("wb_prototype_submit", {
-      project_id: state.selected,
-      content: bound.content,
-    });
-    await loadSelected();
-    $("wb-prototype-pages-meta").textContent = "原型已提交，等待 G2 确认";
-    showToast("原型已提交，等待 G2 确认", { type: "success" });
-  } catch (error) {
-    showToast(errorMessage(error), { type: "error", duration: 3200 });
-    throw error;
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
 function renderPrototypePageList() {
-  const submit = $("wb-prototype-submit");
-  if (submit) {
-    submit.hidden = !prototypeSubmitVisible(state.prototypePages, state.requirements);
+  const requirementSelect = $("wb-prototype-requirement");
+  const hasUnowned = state.prototypePages.some((page) => !page.requirement_id);
+  const isRequirement = (id) => state.requirements.some((row) => row.id === id);
+  let selectedId = state.prototypeRequirementId;
+  if (!isRequirement(selectedId) && selectedId !== "__unassigned__") {
+    selectedId = isRequirement(state.selectedRequirementId)
+      ? state.selectedRequirementId
+      : state.requirements[0]?.id || (hasUnowned ? "__unassigned__" : "");
+  } else if (selectedId === "__unassigned__" && !hasUnowned) {
+    selectedId = state.requirements[0]?.id || "";
   }
-  const stageClosed = prototypeReviewClosed(
-    state.requirements,
-    state.progress?.gates?.G2 === true,
-  );
-  renderPrototypePages(state.prototypePages, {
+  state.prototypeRequirementId = selectedId || null;
+  if (requirementSelect) {
+    const options = state.requirements.map((requirement) => {
+      const option = document.createElement("option");
+      option.value = requirement.id;
+      option.textContent = `${requirement.title || requirement.id} · ${
+        requirement.prototype_confirmed ? "原型已确认" : "原型未确认"
+      }`;
+      return option;
+    });
+    if (hasUnowned) {
+      const option = document.createElement("option");
+      option.value = "__unassigned__";
+      option.textContent = `未归属原型 · ${
+        state.prototypePages.filter((page) => !page.requirement_id).length
+      }`;
+      options.push(option);
+    }
+    if (!options.length) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "请先创建需求";
+      options.push(option);
+    }
+    requirementSelect.replaceChildren(...options);
+    requirementSelect.value = selectedId;
+    requirementSelect.disabled = !state.requirements.length && !hasUnowned;
+  }
+  const requirement = isRequirement(selectedId)
+    ? state.requirements.find((row) => row.id === selectedId) || null
+    : null;
+  const pages =
+    selectedId === "__unassigned__"
+      ? state.prototypePages.filter((page) => !page.requirement_id)
+      : requirement
+        ? state.prototypePages.filter((page) => page.requirement_id === requirement.id)
+        : [];
+  const stageClosed = prototypeReviewClosed(requirement);
+  const newButton = $("wb-prototype-page-new");
+  if (newButton) newButton.disabled = !requirement || stageClosed;
+  renderPrototypePages(pages, {
     onOpenEditor: openPrototypeInWebxuiEditor,
-    onSubmit(page) {
-      run(async () => {
-        await submitPrototype();
-      });
-    },
     onConfirm(page) {
       run(async () => {
-        await call("wb_prototype_page_confirm", {
+        const confirmed = await call("wb_prototype_page_confirm", {
           project_id: state.selected,
           name: page.name,
         });
         await loadSelected();
-        showToast(`页面「${page.title || page.name}」已确认`, { type: "success" });
+        showToast(
+          confirmed?.g2_confirmed
+            ? `页面「${page.title || page.name}」已确认；需求原型已全部确认，G2 自动通过`
+            : `页面「${page.title || page.name}」已确认`,
+          { type: "success" },
+        );
       });
     },
     onEdit(page) {
       state.prototypeEditingName = page.name;
-      renderPrototypePageEditor(page, false);
+      renderPrototypePageEditor(page, false, {
+        requirements: state.requirements,
+        requirementId: requirement?.id || state.selectedRequirementId || "",
+      });
     },
     onDelete(page) {
       run(async () => {
@@ -1114,12 +1135,16 @@ function renderPrototypePageList() {
       });
     },
   }, { stageClosed });
-  const confirmed = state.prototypePages.filter((page) => page.confirmed).length;
-  $("wb-prototype-pages-meta").textContent = !state.prototypePages.length
-    ? ""
-    : stageClosed
-      ? `共 ${state.prototypePages.length} 页 · 已确认 ${state.prototypePages.length} · G2 已通过`
-      : `共 ${state.prototypePages.length} 页 · 已确认 ${confirmed} · 待确认 ${state.prototypePages.length - confirmed}`;
+  const confirmed = pages.filter((page) => page.confirmed).length;
+  $("wb-prototype-pages-meta").textContent = selectedId === "__unassigned__"
+    ? `共 ${pages.length} 个未归属原型 · 请在编辑页选择所属需求`
+    : !requirement
+    ? "请先创建需求"
+    : !pages.length
+      ? `需求「${requirement.title || requirement.id}」还没有原型页面`
+      : stageClosed
+        ? `共 ${pages.length} 个原型 · 已确认 ${pages.length} · G2 已确认`
+        : `共 ${pages.length} 个原型 · 已确认 ${confirmed} · 待确认 ${pages.length - confirmed}`;
 }
 
 async function deletePrototypePage(page) {
@@ -1842,16 +1867,25 @@ $("wb-project-tabs")?.addEventListener("click", (event) => {
     }, { background: true });
   }
 });
-$("wb-prototype-submit")?.addEventListener("click", () =>
-  run(async () => {
-    await submitPrototype();
-  }),
-);
+$("wb-prototype-requirement")?.addEventListener("change", (event) => {
+  state.prototypeRequirementId = event.target.value || null;
+  renderPrototypePageList();
+});
 $("wb-prototype-page-new").addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
+    const requirement = state.requirements.find(
+      (row) => row.id === state.prototypeRequirementId,
+    );
+    if (!requirement) {
+      showToast("请先选择需求，再新增原型页面", { type: "info" });
+      return;
+    }
     state.prototypeEditingName = null;
-    renderPrototypePageEditor(null, true);
+    renderPrototypePageEditor(null, true, {
+      requirements: state.requirements,
+      requirementId: requirement.id,
+    });
   }),
 );
 $("wb-cancel-prototype-page").addEventListener("click", () => {
@@ -1865,8 +1899,10 @@ $("wb-save-prototype-page").addEventListener("click", () =>
     await call("wb_prototype_page_save", {
       project_id: state.selected,
       page,
+      requirement_id: page.requirement_id || undefined,
       ...(state.prototypeEditingName ? { original_name: state.prototypeEditingName } : {}),
     });
+    if (page.requirement_id) state.prototypeRequirementId = page.requirement_id;
     state.prototypeEditingName = null;
     await loadSelected();
   }),

@@ -457,65 +457,9 @@
         "id": "proto_edit_wait",
         "kind": "wait",
         "for": {
-          "signal": "prototype.submitted"
+          "signal": "prototype.confirmed"
         },
         "timeout_secs": 86400
-      },
-      {
-        "id": "gate2",
-        "kind": "human",
-        "form": {
-          "schema": {
-            "type": "object",
-            "properties": {
-              "ok": {
-                "type": "boolean"
-              },
-              "answer": {
-                "type": "string"
-              },
-              "feedback": {
-                "type": "string"
-              }
-            }
-          }
-        },
-        "on_pause": {
-          "uses": "webxui.wb_decisions_open@0",
-          "in": {
-            "project_id": {
-              "$from": "/input/project_id"
-            },
-            "question": "确认原型（G2）",
-            "options": [
-              {
-                "id": "approve",
-                "label": "确认原型，复核规格并拆票"
-              },
-              {
-                "id": "rework",
-                "label": "退回继续编辑"
-              }
-            ],
-            "allow_free_text": true,
-            "resolver": {
-              "kind": "human",
-              "auto": false
-            },
-            "source": "flow.on_pause",
-            "stage": "prototype",
-            "gate": "G2",
-            "run_id": {
-              "$from": "/run_id"
-            },
-            "requirement_id": {
-              "$from": "/input/requirement_id"
-            },
-            "effort": {
-              "$from": "/input/effort"
-            }
-          }
-        }
       },
       {
         "id": "spec_open",
@@ -1027,23 +971,31 @@
       },
       {
         "from": "proto_check",
-        "to": "proto_edit_wait"
-      },
-      {
-        "from": "proto_edit_wait",
-        "to": "gate2"
-      },
-      {
-        "from": "gate2",
         "to": "spec_open",
         "when": {
           "$eq": [
             {
-              "$from": "/nodes/gate2/out/ok"
+              "$from": "/nodes/proto_check/out/confirmed"
             },
             true
           ]
         }
+      },
+      {
+        "from": "proto_check",
+        "to": "proto_edit_wait",
+        "when": {
+          "$eq": [
+            {
+              "$from": "/nodes/proto_check/out/confirmed"
+            },
+            false
+          ]
+        }
+      },
+      {
+        "from": "proto_edit_wait",
+        "to": "spec_open"
       },
       {
         "from": "dev_run",

@@ -428,7 +428,7 @@ struct FlowStepDef {
     nodes: &'static [&'static str],
 }
 
-const FLOW_STEPS: [FlowStepDef; 8] = [
+const FLOW_STEPS: [FlowStepDef; 7] = [
     FlowStepDef {
         id: "requirement",
         label: "需求拆解",
@@ -461,11 +461,6 @@ const FLOW_STEPS: [FlowStepDef; 8] = [
             "proto_check",
             "proto_edit_wait",
         ],
-    },
-    FlowStepDef {
-        id: "g2",
-        label: "G2 确认",
-        nodes: &["gate2"],
     },
     FlowStepDef {
         id: "spec",
@@ -504,8 +499,8 @@ fn start_stage_index(run: &Value) -> usize {
         .unwrap_or("requirement");
     match stage {
         "prototype" => 2,
-        "spec" => 4,
-        "development" => 5,
+        "spec" => 3,
+        "development" => 4,
         _ => 0,
     }
 }
@@ -520,7 +515,7 @@ fn node_state<'a>(
         .and_then(Value::as_str)
 }
 
-/// 把单条权威 RunView 投影成工作台 8 步步骤条；调用方在需求没有 run 时返回 null。
+/// 把单条权威 RunView 投影成工作台 7 步步骤条；调用方在需求没有 run 时返回 null。
 pub(super) fn flow_run_view(run: &Value, requirement_status: &str) -> Value {
     let status = run
         .get("status")
@@ -1045,6 +1040,8 @@ fn requirement_view(derived: &Derived, project: &Project, row: &Value) -> Value 
         "flow_run": derived.flow_runs.get(id).cloned().unwrap_or(Value::Null),
         "flow_error": derived.flow_errors.get(id).cloned().unwrap_or(Value::Null),
         "pending_failure_decision": derived.pending_failures.get(id).cloned().unwrap_or(Value::Null),
+        "prototype_confirmed": project.headless
+            || super::prototype::has_confirmation_for(project, id),
         "revision": current_revision(&project.workspace),
     })
 }
@@ -1614,7 +1611,8 @@ pub fn implement(
     // 失败重试不能只看 deck 里有没有 spec：旧失败 run 可能已经建空 spec。
     // 非 headless 项目只有在真实的 G2 确认快照存在时才允许从 spec/开发续跑；
     // 否则从需求阶段重来，确保 G1、原型、G2 不会被跳过。
-    let g2_confirmed = project.headless || super::prototype::has_confirmation(&project);
+    let g2_confirmed =
+        project.headless || super::prototype::has_confirmation_for(&project, &id);
     let start_stage = if existing_effort.is_none() || !g2_confirmed {
         "requirement"
     } else if matches!(status.as_str(), "prototype" | "g2") {
