@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime};
 use plugin_tools::{
     artifact_name, check_variant_dirs, host_triple, is_git_spec, languages_for, parse_meta,
     plugin_id_of, read_base, resolve_units, variant_overlay, BuildRequest, Repo, Ui, FAMILIES,
-    LANGUAGES, PLATFORMS,
+    FrontendMode, LANGUAGES, PLATFORMS,
 };
 use serde_json::{json, Value};
 use svcd_plugin::{oneshot, Plugin, ToolOutcome};
@@ -322,6 +322,10 @@ impl Template {
         }
         let device = opt_str(arguments, "device")?.map(str::to_string);
         let fat = opt_bool(arguments, "fat")?;
+        let frontend = match opt_str(arguments, "frontend")? {
+            Some(value) => FrontendMode::parse(value)?,
+            None => FrontendMode::Auto,
+        };
         let verify = opt_bool(arguments, "verify")?.unwrap_or(true);
         let stage = opt_str(arguments, "stage")?.map(PathBuf::from);
         let out = opt_str(arguments, "out")?.map(PathBuf::from);
@@ -346,6 +350,7 @@ impl Template {
         };
         let timeout = Duration::from_secs(self.config.build_timeout_seconds);
         let mut packages = Vec::new();
+        let mut frontend_mode: Option<String> = None;
         let selected: Vec<Option<&str>> = if platforms.is_empty() {
             vec![None]
         } else {
@@ -362,8 +367,12 @@ impl Template {
                 verify,
                 host_bin: host_bin.as_deref(),
                 timeout: Some(timeout),
+                frontend,
             })?;
             for package in built {
+                if frontend_mode.is_none() {
+                    frontend_mode = Some(package.frontend.clone());
+                }
                 packages.push(json!({
                     "id": package.id,
                     "version": package.version,
@@ -373,6 +382,7 @@ impl Template {
                     "stage": package.stage.as_ref().map(|path| path.to_string_lossy().to_string()),
                     "fat": package.fat,
                     "signed": package.signed,
+                    "frontend": package.frontend,
                 }));
             }
         }
@@ -381,6 +391,7 @@ impl Template {
             "dir": dir.to_string_lossy(),
             "packages": packages,
             "unsigned": true,
+            "frontend": frontend_mode.unwrap_or_else(|| frontend.as_str().to_string()),
         }))
     }
 

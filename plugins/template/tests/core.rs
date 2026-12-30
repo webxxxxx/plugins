@@ -219,10 +219,12 @@ fn build_calls_the_host_bundle_and_returns_unsigned_stage() {
     ));
     assert_eq!(built["ok"], true, "{built}");
     assert_eq!(built["unsigned"], true);
+    assert_eq!(built["frontend"], "vite", "{built}");
     let package = &built["packages"][0];
     assert_eq!(package["signed"], false);
     assert_eq!(package["id"], "build-demo");
     assert_eq!(package["platform"], "x86_64-unknown-linux-musl");
+    assert_eq!(package["frontend"], "vite");
     let spk = PathBuf::from(package["spk"].as_str().unwrap());
     assert!(spk.is_file(), "{}", spk.display());
     let stage = PathBuf::from(package["stage"].as_str().unwrap());
@@ -292,4 +294,218 @@ fn check_config_reports_unknown_keys_and_bad_repository_layout() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("default_language"));
     let _ = fs::remove_dir_all(&root);
+}
+
+fn host_target() -> String {
+    let output = Command::new("rustc")
+        .arg("-vV")
+        .output()
+        .expect("rustc -vV");
+    assert!(output.status.success());
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("host: ").map(str::to_string))
+        .expect("rustc host")
+}
+
+fn put(path: &Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, content).unwrap();
+}
+
+fn cargo_bin_dir() -> PathBuf {
+    let path = std::env::var_os("PATH").expect("PATH");
+    for dir in std::env::split_paths(&path) {
+        for name in ["cargo", "cargo.exe"] {
+            if dir.join(name).is_file() {
+                return dir;
+            }
+        }
+    }
+    panic!("cargo is not on PATH");
+}
+
+#[cfg(unix)]
+fn build_path(root: &Path) -> String {
+    use std::os::unix::fs::symlink;
+    let bin = root.join(".test-bin");
+    let _ = fs::remove_dir_all(&bin);
+    fs::create_dir_all(&bin).unwrap();
+    let process_path = std::env::var_os("PATH").expect("PATH");
+    for name in ["sh", "dirname", "rm", "mkdir", "cp", "cc"] {
+        let found = std::env::split_paths(&process_path)
+            .map(|dir| dir.join(name))
+            .find(|candidate| candidate.is_file())
+            .unwrap_or_else(|| panic!("{name} not on PATH"));
+        symlink(&found, bin.join(name)).unwrap();
+    }
+    std::env::join_paths([bin, cargo_bin_dir()])
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(windows)]
+fn build_path(_root: &Path) -> String {
+    cargo_bin_dir().to_string_lossy().into_owned()
+}
+
+fn standard_quickjs_project(tag: &str, platform: &str) -> PathBuf {
+    let root = temp(tag);
+    put(
+        &root.join("Cargo.toml"),
+        "[package]\nname = \"qjsdemo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"qjsdemo\"\npath = \"src/main.rs\"\n",
+    );
+    put(&root.join("src/main.rs"), "fn main() {}\n");
+    put(
+        &root.join(".plugin.json"),
+        &serde_json::json!({
+            "name": "qjsdemo",
+            "language": "rust",
+            "platforms": [platform],
+            "variants": [],
+        })
+        .to_string(),
+    );
+    put(
+        &root.join("package/manifest.json"),
+        r#"{"schema":1,"id":"qjsdemo","name":"QuickJS Demo","version":"0.1.0","desc":"fixture","exec":{"path":"payload/bin/qjsdemo","ready":"notify"},"capabilities":[]}"#,
+    );
+    put(
+        &root.join("build.json"),
+        &serde_json::json!({
+            "build": {
+                "command": ["sh", "build.sh", "{name}", "{version}", "{platform}"],
+                "artifact": "out/{name}",
+                "env": {"*": {"PATH": build_path(&root)}}
+            }
+        })
+        .to_string(),
+    );
+    put(
+        &root.join("build.sh"),
+        plugin_tools::webxui_build::STANDARD_BUILD_SH,
+    );
+    put(
+        &root.join(".workbench/project.json"),
+        r#"{"kind":"complex","headless":false}"#,
+    );
+    put(
+        &root.join("webxui/index.html"),
+        "<!doctype html><html><head><title>fixture</title></head><body><div id=\"app\"></div><script type=\"module\" src=\"/main.ts\"></script></body></html>\n",
+    );
+    put(
+        &root.join("webxui/main.ts"),
+        "import { mount } from \"svelte\";\nimport App from \"./lib/App.svelte\";\nimport \"./app.css\";\nmount(App, { target: document.getElementById(\"app\")! });\n",
+    );
+    put(
+        &root.join("webxui/lib/App.svelte"),
+        "<script lang=\"ts\">\n  import { pages } from \"./pages\";\n  const Page = $derived(pages[location.hash.slice(2) || \"home\"]);\n</script>\n<Page />\n",
+    );
+    put(
+        &root.join("webxui/lib/pages.ts"),
+        "import type { Component } from \"svelte\";\nconst modules = import.meta.glob(\"../pages/*.svelte\", { eager: true }) as Record<string, { default: Component }>;\nexport const pages: Record<string, Component> = Object.fromEntries(Object.entries(modules).map(([path, module]) => [path.replace(/^.*\\/pages\\//, \"\").replace(/\\.svelte$/, \"\"), module.default]));\n",
+    );
+    put(
+        &root.join("webxui/pages/home.svelte"),
+        "<main data-wx-id=\"root\"><h1>home</h1></main>\n",
+    );
+    put(&root.join("webxui/app.css"), "body { margin: 0; }\n");
+    root
+}
+
+#[test]
+fn build_with_plugin_tools_quickjs_produces_a_standard_webxui_package() {
+    let scratch = temp("quickjs-config");
+    let repo = workspace_root();
+    let host = fake_host();
+    let platform = host_target();
+    let config = write_config(
+        &scratch,
+        &repo,
+        serde_json::json!({"host_plugin_bin": host.to_string_lossy()}),
+    );
+    let project = standard_quickjs_project("quickjs-project", &platform);
+    let before = fs::read(project.join("build.json")).unwrap();
+    let built = json(&run(
+        &config,
+        &["build"],
+        &serde_json::json!({
+            "dir": project,
+            "platform": platform,
+            "verify": false,
+            "frontend": "quickjs"
+        })
+        .to_string(),
+    ));
+    assert_eq!(built["ok"], true, "{built}");
+    assert_eq!(built["frontend"], "quickjs", "{built}");
+    let package = &built["packages"][0];
+    assert_eq!(package["frontend"], "quickjs", "{built}");
+    let app = fs::read_to_string(project.join("package/payload/web/assets/app.js"))
+        .expect("QuickJS frontend output");
+    assert!(app.contains("__WEBXUI_PRODUCTION_RUNTIME__"), "{app}");
+    assert_eq!(fs::read(project.join("build.json")).unwrap(), before);
+    let leftovers: Vec<_> = fs::read_dir(&project)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".webxui-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    let _ = fs::remove_dir_all(project);
+    let _ = fs::remove_dir_all(scratch);
+}
+
+#[test]
+fn build_with_plugin_tools_quickjs_headless_produces_no_web_payload() {
+    let scratch = temp("quickjs-headless-config");
+    let repo = workspace_root();
+    let host = fake_host();
+    let platform = host_target();
+    let config = write_config(
+        &scratch,
+        &repo,
+        serde_json::json!({"host_plugin_bin": host.to_string_lossy()}),
+    );
+    let project = standard_quickjs_project("quickjs-headless-project", &platform);
+    put(
+        &project.join(".workbench/project.json"),
+        r#"{"kind":"complex","headless":true}"#,
+    );
+    fs::remove_dir_all(project.join("webxui/pages")).unwrap();
+    let before = fs::read(project.join("build.json")).unwrap();
+    let built = json(&run(
+        &config,
+        &["build"],
+        &serde_json::json!({
+            "dir": project,
+            "platform": platform,
+            "verify": false,
+            "frontend": "auto"
+        })
+        .to_string(),
+    ));
+    assert_eq!(built["ok"], true, "{built}");
+    assert_eq!(built["frontend"], "quickjs", "{built}");
+    assert_eq!(built["packages"][0]["frontend"], "quickjs", "{built}");
+    assert!(
+        !project.join("package/payload/web").exists(),
+        "headless project must not ship a web payload"
+    );
+    assert!(
+        project.join("package/payload/bin/qjsdemo").is_file()
+            || project.join("package/payload/bin/qjsdemo.exe").is_file(),
+        "cargo backend must still be built"
+    );
+    assert_eq!(fs::read(project.join("build.json")).unwrap(), before);
+    let leftovers: Vec<_> = fs::read_dir(&project)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".webxui-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    let _ = fs::remove_dir_all(project);
+    let _ = fs::remove_dir_all(scratch);
 }

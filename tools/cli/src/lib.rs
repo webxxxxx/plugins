@@ -20,6 +20,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub mod frontend_build;
+pub mod frontend_pack;
+pub mod webxui_build;
+
+pub use frontend_pack::{prepare_frontend, FrontendMode, PreparedFrontend};
+
 /// Directories that never travel from a template into a project.
 const SKIP_DIRS: &[&str] = &[
     "target",
@@ -1660,6 +1666,8 @@ pub struct BuiltPackage {
     pub stage: Option<PathBuf>,
     pub fat: bool,
     pub signed: bool,
+    /// Frontend path actually taken for this build (`quickjs` or `vite`).
+    pub frontend: String,
 }
 
 /// Build options shared by the CLI and the template core. Signing is never
@@ -1674,6 +1682,7 @@ pub struct BuildRequest<'a> {
     pub verify: bool,
     pub host_bin: Option<&'a str>,
     pub timeout: Option<Duration>,
+    pub frontend: FrontendMode,
 }
 
 /// Run a project's recipe and bundle each resolved unit through the host's
@@ -1683,8 +1692,6 @@ pub fn build_project(request: BuildRequest<'_>) -> Result<Vec<BuiltPackage>, Str
     let base = read_base(root)?;
     let meta = parse_meta(&base)?;
     let id = plugin_id_of(root, meta.id.as_deref())?;
-    let recipe = read_recipe(root)?;
-    let core_kind = core_kind_from_recipe(recipe.as_ref())?;
     let project = read_project(root)?;
     let composite = composite_project(root);
     let fat = match request.fat {
@@ -1717,6 +1724,9 @@ pub fn build_project(request: BuildRequest<'_>) -> Result<Vec<BuiltPackage>, Str
 
     let has_scripts = !platform_scripts(root)?.is_empty() || !platform_libs(root)?.is_empty();
     let host_bin = request.host_bin;
+    let prepared = prepare_frontend(root, request.frontend)?;
+    let recipe = read_recipe(root)?;
+    let core_kind = core_kind_from_recipe(recipe.as_ref())?;
     let mut packages = Vec::new();
     for unit in &units {
         let platform = unit.platform.as_str();
@@ -1832,6 +1842,7 @@ pub fn build_project(request: BuildRequest<'_>) -> Result<Vec<BuiltPackage>, Str
             stage,
             fat,
             signed: false,
+            frontend: prepared.mode().to_string(),
         });
     }
     Ok(packages)

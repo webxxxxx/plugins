@@ -124,7 +124,7 @@
     {
       "name": "build",
       "effect": "write",
-      "desc": "运行工程 build.json 并调用宿主 plugin bundle --unsigned 产出未签名 .spk/stage；支持平台、设备变体、fat、stage、out；不接收签名私钥",
+      "desc": "运行工程 build.json 并调用宿主 plugin bundle --unsigned 产出未签名 .spk/stage；支持平台、设备变体、fat、stage、out、frontend（auto|quickjs|vite，标准 WebXUI 工程可由内嵌 QuickJS 构建前端并只跑 cargo）；不接收签名私钥",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -150,6 +150,16 @@
           "fat": {
             "type": "boolean",
             "description": "复合应用工程内嵌依赖组件载荷"
+          },
+          "frontend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "quickjs",
+              "vite"
+            ],
+            "default": "auto",
+            "description": "前端构建方式：auto 默认，标准 WebXUI 工程优先用内嵌 QuickJS，失败且环境有 pnpm 时回退 Vite；quickjs 禁止回退；vite 强制走项目 build.json"
           },
           "stage": {
             "type": "string",

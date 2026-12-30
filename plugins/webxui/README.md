@@ -315,15 +315,17 @@ Node-free 发布前端生产编译器资产（开发机需要 Node/pnpm；插件
 
 ```bash
 cd <webxui>
-pnpm run build:frontend-builder -- --out <plugin-repo>/plugins/webxui/assets
+pnpm run build:frontend-builder -- --out <plugin-repo>/tools/cli/assets
 ```
 
-生成 `assets/production-compiler.js`（QuickJS 内运行的整站 Svelte 生产编译器）与
-`assets/production-runtime.js`（预构建 Svelte 客户端运行时）；来源/哈希见
-`assets/FRONTEND_PROVENANCE.md`。发布时 `publish_app` 默认 `frontend:"auto"`：标准
-`build.sh` 先用 QuickJS 预构建（rquickjs，120 s 超时、512 MiB 内存、32 MiB 线程栈），
-跳过 pnpm/Vite 只保留 cargo，失败且有 pnpm 时回退 Vite；`frontend:"quickjs"` 禁止回退，
-`frontend:"vite"` 强制旧路径。
+生成 `tools/cli/assets/production-compiler.js`（QuickJS 内运行的整站 Svelte 生产编译器）与
+`production-runtime.js`（预构建 Svelte 客户端运行时）；来源/哈希见
+`tools/cli/assets/FRONTEND_PROVENANCE.md`。QuickJS 执行模块与资产归 plugin-tools，
+WebXUI、plugin-tools CLI 与 template core 共用同一实现。发布时 `publish_app` 把
+`frontend`（默认 `auto`）传给 template core：标准 `build.sh` 由 plugin-tools 先用 QuickJS
+预构建前端（rquickjs，120 s 超时、512 MiB 内存、32 MiB 线程栈），跳过 pnpm/Vite 只保留
+cargo，失败且环境有 pnpm 时回退 Vite；`frontend:"quickjs"` 禁止回退，`frontend:"vite"`
+强制旧路径。
 
 ## 安装与验收
 

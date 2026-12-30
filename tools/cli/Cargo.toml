@@ -4,6 +4,10 @@ version = "0.2.20"
 edition = "2021"
 publish = false
 
+[lib]
+name = "plugin_tools"
+path = "src/lib.rs"
+
 [[bin]]
 name = "plugin-tools"
 path = "src/main.rs"
@@ -12,5 +16,12 @@ path = "src/main.rs"
 base64 = "0.22"
 ed25519-dalek = "2.2"
 getrandom = "0.2"
+rquickjs = { version = "0.15", features = ["loader"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# rquickjs-sys 0.15 带 armv7 gnu 的预生成绑定，却没有 armv7 musl 的；上游在
+# build.rs 里明确让这种目标改用 bindgen 生成。只在这个目标打开 bindgen，
+# 其余六个平台继续用上游预生成绑定，构建时不需要 libclang。
+[target.'cfg(all(target_os = "linux", target_arch = "arm", target_env = "musl"))'.dependencies]
+rquickjs = { version = "0.15", features = ["loader", "bindgen"] }

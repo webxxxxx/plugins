@@ -15,12 +15,15 @@ JSON 结果。组件包自带 `templates/` 与 `sdk/`（构建时从仓库根复
 |---|---|
 | `templates` | 列出模板仓库里的模板：语言、支持平台、UI 选项、是否复合应用与参数说明 |
 | `create` | 按模板创建工程（`rust` / `c` / `shell` / `powershell` / `script` / `app`），支持名称、输出目录、语言、平台、UI、描述、覆盖、刷新模板缓存 |
-| `build` | 运行工程 `build.json` 并调用宿主 `plugin bundle --unsigned`，产出未签名 `.spk` / stage；支持 `platform` / `platforms` / `device` / `fat` / `stage` / `out` / `verify` |
+| `build` | 运行工程 `build.json` 并调用宿主 `plugin bundle --unsigned`，产出未签名 `.spk` / stage；支持 `platform` / `platforms` / `device` / `fat` / `stage` / `out` / `verify` / `frontend`（`auto` 默认、`quickjs`、`vite`） |
 | `units` | 列出工程会产出的平台、设备变体与产物名（与 `build` 同一套解析） |
 | `verify` | 调用宿主 `plugin verify --json` 校验一个已构建的 `.spk` |
 
-边界：`build` 不接收签名私钥、不做发布、不访问 Git；清单/打包/签名/复合包逻辑仍由
-`plugin-tools` 与宿主 `plugin bundle` 实现。创建工程时 Rust 模板会把 SDK 复制到工程
+边界：`build` 不接收签名私钥、不做发布、不访问 Git；QuickJS 前端生产编译器、标准
+WebXUI `build.sh` 契约与打包/校验逻辑都在 `plugin-tools` crate（本组件直接依赖它），
+最终仍由宿主 `plugin bundle` 打包。标准 WebXUI 工程在 `frontend:auto`（默认）下先用
+QuickJS 构建前端，再只跑 cargo，不需要 Node/pnpm；QuickJS 失败且环境有 pnpm 时才回退
+项目原 `build.json`（Vite），`quickjs` 禁止回退，自定义 `build.sh` 保持原流程。创建工程时 Rust 模板会把 SDK 复制到工程
 内的 `sdk/rust/` 并把 `Cargo.toml` 指向它，因此工程不在 plugins 仓库里也能独立构建。
 
 ## 配置

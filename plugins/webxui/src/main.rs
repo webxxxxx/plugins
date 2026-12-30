@@ -26,7 +26,6 @@ mod assets;
 mod components;
 mod export_zip;
 mod files;
-mod frontend_build;
 mod preview;
 mod project_bundle;
 mod publish;
@@ -1629,7 +1628,7 @@ impl Webui {
         let export_root = temp.join(format!("publish-{id}-{stamp}"));
         std::fs::create_dir_all(&export_root)
             .map_err(|error| format!("创建 {} 失败：{error}", export_root.display()))?;
-        let mut frontend_mode: &'static str = "vite";
+        let mut frontend_mode: Option<String> = None;
         let result = (|| -> Result<Value, String> {
             let packaging = arguments
                 .get("packaging")
@@ -1649,50 +1648,6 @@ impl Webui {
                 if let Some(dir) = standard_project_dir {
                     let project_root = PathBuf::from(dir);
                     let mut guard = crate::standard_project::prepare_build(&project_root, &app)?;
-                    let frontend_dir = export_root.join("frontend");
-                    let standard_script =
-                        crate::standard_project::has_standard_build_script(&project_root);
-                    if frontend_preference == "vite" {
-                        frontend_mode = "vite";
-                    } else if !standard_script {
-                        if frontend_preference == "quickjs" {
-                            return Err(
-                                "项目 build.sh 不是标准生成脚本，不能使用无 Node 的 QuickJS 预构建"
-                                    .to_string(),
-                            );
-                        }
-                        if !crate::svelte_pages::pnpm_available() {
-                            return Err(
-                                "项目使用自定义 build.sh，且当前环境没有 pnpm/Vite 回退".to_string(),
-                            );
-                        }
-                        log_error!("项目使用自定义 build.sh，回退 Vite/Node 前端构建");
-                        frontend_mode = "vite";
-                    } else {
-                        match crate::frontend_build::build_frontend(&project_root, &frontend_dir) {
-                            Ok(built) => {
-                                crate::standard_project::apply_prebuilt_frontend_recipe(
-                                    &project_root,
-                                    &mut guard,
-                                    &built.dir,
-                                )?;
-                                frontend_mode = "quickjs";
-                            }
-                            Err(error) => {
-                                if frontend_preference == "quickjs" {
-                                    return Err(format!("QuickJS 前端生产构建失败：{error}"));
-                                }
-                                if crate::svelte_pages::pnpm_available() {
-                                    log_error!("QuickJS 前端构建失败，回退 Vite/Node：{error}");
-                                    frontend_mode = "vite";
-                                } else {
-                                    return Err(format!(
-                                        "WebXUI 前端生产构建失败，且当前环境没有 pnpm/Vite 回退：{error}"
-                                    ));
-                                }
-                            }
-                        }
-                    }
                     let platform = arguments
                         .get("platform")
                         .and_then(Value::as_str)
@@ -1705,8 +1660,6 @@ impl Webui {
                         })
                         .or_else(publish_platform_host)
                         .unwrap_or_else(|| "x86_64-pc-windows-msvc".to_string());
-                    // 标准本地发布：前端由项目内 Vite 构建（build.sh 执行）写入
-                    // package/payload/web；WebXUI 标准工程由 Vite 构建产物覆盖该目录。
                     _standard_guard = Some(guard);
                     (project_root.to_string_lossy().to_string(), vec![platform])
                 } else {
@@ -1727,6 +1680,7 @@ impl Webui {
                 "dir": project_dir.as_str(),
                 "verify": true,
                 "fat": fat,
+                "frontend": frontend_preference,
             });
             let local = target_kind == "local";
             let mut artifacts = Vec::new();
@@ -1741,6 +1695,7 @@ impl Webui {
                             .call_with_budget("template", "build", args, Duration::from_secs(300))
                             .map_err(template_error)?,
                     )?;
+                    frontend_mode = Some(template_frontend(&built)?);
                     let packages = built
                         .get("packages")
                         .and_then(Value::as_array)
@@ -1776,6 +1731,7 @@ impl Webui {
                         .call_with_budget("template", "build", build_args, Duration::from_secs(300))
                         .map_err(template_error)?,
                 )?;
+                frontend_mode = Some(template_frontend(&built)?);
                 if built
                     .get("packages")
                     .and_then(Value::as_array)
@@ -1836,7 +1792,10 @@ impl Webui {
         let _ = std::fs::remove_dir_all(&export_root);
         let mut value = result?;
         if let Some(object) = value.as_object_mut() {
-            object.insert("frontend".to_string(), json!(frontend_mode));
+            object.insert(
+                "frontend".to_string(),
+                json!(frontend_mode.unwrap_or_else(|| frontend_preference.to_string())),
+            );
         }
         Ok(value)
     }
@@ -2898,6 +2857,15 @@ fn peer_json(value: Value) -> Result<Value, String> {
     }
 }
 
+/// The frontend path template.build actually took; older cores do not report it.
+fn template_frontend(built: &Value) -> Result<String, String> {
+    built
+        .get("frontend")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "template build 没有返回 frontend（请升级 template core）".to_string())
+}
+
 fn publish_platform_host() -> Option<String> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows", "x86_64") => Some("x86_64-pc-windows-msvc".into()),
@@ -3324,5 +3292,15 @@ mod tests {
         .expect("inject screenshot");
         let content = args["messages"][0]["content"].as_array().expect("content");
         assert_eq!(content[1]["type"], json!("image_url"));
+    }
+
+    #[test]
+    fn template_frontend_reads_actual_mode_or_asks_for_newer_core() {
+        assert_eq!(
+            template_frontend(&json!({ "frontend": "quickjs" })).unwrap(),
+            "quickjs"
+        );
+        let error = template_frontend(&json!({})).unwrap_err();
+        assert!(error.contains("请升级 template core"), "{error}");
     }
 }

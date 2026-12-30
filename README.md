@@ -148,7 +148,7 @@ plugin-tools
 plugin-tools --help
 ```
 
-`plugin-tools` 不依赖 Node、Python 或任何解释器；它只做编排：读取模板、执行 `build.json`、调用宿主的 `plugin bundle` / `plugin verify`。
+`plugin-tools` 不依赖外部 Node/Python 或解释器；它读取模板、执行 `build.json`、调用宿主的 `plugin bundle` / `plugin verify`。标准 WebXUI 工程在 `build` 时可用内嵌 QuickJS 构建前端（`--frontend auto|quickjs|vite`，默认 `auto`）再只跑 cargo；其 crate 也供 `template` core 与 WebXUI 共用。
 
 ### 1.4 准备宿主的 `plugin` 入口
 
@@ -2481,7 +2481,7 @@ python tools/tag.py all patch              # v*
 | [`plugins/store`](plugins/store)（kind=core） / [`plugins/store-ui`](plugins/store-ui) | 宿主托管的目录/下载与发布后端（联网/本地目录、私有签名、GitHub/Gitee 提交/PR）+ `ready: notify` 的界面插件（web UI、经 `svcd.call` 代理） |
 | [`plugins/template`](plugins/template)（kind=core） | tool 模式的模板工具链：内置模板/SDK、全部模板创建、经宿主 `plugin bundle` 的未签名构建与校验 |
 | [`plugins/agent`](plugins/agent) | 编程 agent SPK 插件：agent-core 会话、工具审批、SSE 事件与参考 DSH 的 WebXUI 工作台 |
-| [`plugins/webxui`](plugins/webxui) | 内嵌 Svelte 编译器 + QuickJS 的 WebXUI 编辑器：无 Node 的 A2UI 渲染、组件 zip 导入、页面保存、独立预览、AOT 导出与接入 template/store 的发布闭环 |
+| [`plugins/webxui`](plugins/webxui) | 内嵌 Svelte 编译器的 WebXUI 编辑器：无 Node 的 A2UI 渲染、组件 zip 导入、页面保存、独立预览、AOT 导出与接入 template/store 的发布闭环；标准工程的无 Node 前端构建经 plugin-tools 的 QuickJS 完成 |
 | [`plugins/sshd`](plugins/sshd) / [`plugins/sshfs`](plugins/sshfs) | shell 常驻服务、`exec`、`lifecycle.stop/status`、`configCheck` |
 | [`plugins/wireguard`](plugins/wireguard) | 设备变体、`compat.devices`、web UI、跨平台脚本 |
 | [`plugins/webbind`](plugins/webbind) | 单设备 `compat.devices` 的挂载型插件 |

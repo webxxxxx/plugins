@@ -3,9 +3,9 @@
 use plugin_tools::{
     apply_entry, apply_ui, build_from_recipe, check_overlay_names, check_variant_dirs,
     composite_project, devkey, host_triple, instantiate, languages_for, merged_manifest, overlays,
-    pack, parse_manifest, parse_meta, pascal, plugin_id_of, read_base, read_project, read_recipe,
-    stage_package, sync, valid_name, vendor_sdk, write_project, Package, Project, Repo, TempStage,
-    Ui, FAMILIES, PLATFORMS,
+    pack, parse_manifest, parse_meta, pascal, plugin_id_of, prepare_frontend, read_base,
+    read_project, read_recipe, stage_package, sync, valid_name, vendor_sdk, write_project,
+    FrontendMode, Package, Project, Repo, TempStage, Ui, FAMILIES, PLATFORMS,
 };
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -99,6 +99,8 @@ fn usage() {
       --stage <dir>       把包写到 <dir>/package 并从那里打包（发布流水线打 tar 用）
       --fat               复合包：把依赖组件载荷打进包（默认精简包；
                           .plugin.json 的 bundle=fat 也打开，命令行优先）
+      --frontend <mode>   auto（默认）| quickjs | vite。标准 WebXUI 工程在 auto/quickjs
+                          下用内嵌 QuickJS 构建前端并只跑 cargo；auto 失败且有 pnpm 才回退 Vite
       --no-verify         跳过 plugin verify
 
   不给 --platform 时按插件声明的 platforms 打；.plugin.json 没写 platforms 就打全部 7 个。
@@ -163,6 +165,7 @@ const KNOWN_FLAGS: &[&str] = &[
     "--out",
     "--stage",
     "--fat",
+    "--frontend",
     "--no-verify",
     "--json",
     "--help",
@@ -210,6 +213,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--out",
     "--platform",
     "--stage",
+    "--frontend",
     "--repo",
     "--template-repo",
     "--conf",
@@ -690,6 +694,10 @@ fn dev(args: &[String]) -> Result<(), String> {
 
 fn pack_plugin(args: &[String]) -> Result<Packed, String> {
     let root = find_plugin_root(flag(args, "--dir"))?;
+    let frontend_mode = match flag(args, "--frontend") {
+        Some(value) => FrontendMode::parse(value)?,
+        None => FrontendMode::Auto,
+    };
     // The base manifest describes the plugin; the entry is whatever this
     // platform's overlays make of it. Only the platform-neutral part — the id
     // and the version that names the artifact — is read before a platform is
@@ -697,8 +705,6 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
     let base = read_base(&root)?;
     let meta = parse_meta(&base)?;
     let id = plugin_id_of(&root, meta.id.as_deref())?;
-    let recipe = read_recipe(&root)?;
-    let core_kind = plugin_tools::core_kind_from_recipe(recipe.as_ref())?;
     let project = read_project(&root)?;
     let composite = composite_project(&root);
     // The project file carries the publish dialog's full/slim choice; --fat
@@ -750,6 +756,9 @@ fn pack_plugin(args: &[String]) -> Result<Packed, String> {
     // only exist in the package once a staged copy has chosen the matching ones.
     let has_scripts = !plugin_tools::platform_scripts(&root)?.is_empty()
         || !plugin_tools::platform_libs(&root)?.is_empty();
+    let _frontend = prepare_frontend(&root, frontend_mode)?;
+    let recipe = read_recipe(&root)?;
+    let core_kind = plugin_tools::core_kind_from_recipe(recipe.as_ref())?;
     if units.len() > 1 {
         if let Some(spec) = recipe.as_ref().and_then(|recipe| recipe.build.as_ref()) {
             let mentions = spec.artifact.contains("{platform}")

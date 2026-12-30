@@ -1,7 +1,7 @@
-//! Node-free 前端生产构建：在插件内用 QuickJS 运行 WebXUI 生产编译器。
+//! Node-free 前端生产构建：在 plugin-tools 里用 QuickJS 运行 WebXUI 生产编译器。
 //!
-//! 编译器与 Svelte 客户端 runtime 是 WebXUI 仓库在发布插件前生成的 IIFE 资产
-//! （`assets/production-compiler.js` / `assets/production-runtime.js`）。构建时只读取
+//! 编译器与 Svelte 客户端 runtime 是 WebXUI 仓库生成的 IIFE 资产
+//! （`tools/cli/assets/production-compiler.js` / `production-runtime.js`）。构建时只读取
 //! 项目文本源码，把输出写进调用方给出的临时目录；public/ 里的静态文件由 Rust 复制。
 //! 不运行 Node/pnpm/Vite，也不把项目运行时代码放进 QuickJS 执行。
 
