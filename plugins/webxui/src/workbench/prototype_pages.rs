@@ -321,6 +321,9 @@ pub fn save(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     if project.kind != "complex" {
         return Err("只有复杂项目才有原型页面".to_string());
     }
+    if project.headless {
+        return Err("无页面应用（headless）不创建或修改原型页面".to_string());
+    }
     let page = object
         .get("page")
         .and_then(Value::as_object)

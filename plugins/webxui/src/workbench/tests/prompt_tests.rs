@@ -20,11 +20,16 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
         names,
         vec![
             "dev-ticket",
+            "dev-ticket-headless",
             "prototype",
             "requirement-added",
+            "requirement-added-headless",
             "requirement-initial",
+            "requirement-initial-headless",
             "spec-complete",
+            "spec-complete-headless",
             "spec-review",
+            "spec-review-headless",
         ]
     );
     for name in names {
@@ -33,10 +38,29 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
             !text.to_lowercase().contains("tailwind"),
             "{name}.md 仍要求 Tailwind，但标准工程脚手架已移除 Tailwind"
         );
-        assert!(
-            text.contains("data-wx-id"),
-            "{name}.md 缺少编辑器 data-wx-id 约束"
-        );
+        if name.ends_with("-headless") {
+            assert!(
+                text.contains("无页面应用"),
+                "{name}.md 缺少无页面应用约束"
+            );
+            assert!(
+                text.contains("webxui/pages/*.svelte"),
+                "{name}.md 缺少禁止页面写入的说明"
+            );
+            assert!(
+                !text.contains("data-wx-id") && !text.contains("PageCodec"),
+                "{name}.md 不应要求页面编辑器约束"
+            );
+            assert!(
+                !text.contains("wb_prototype_pages_list"),
+                "{name}.md 不应要求读取原型页面"
+            );
+        } else {
+            assert!(
+                text.contains("data-wx-id"),
+                "{name}.md 缺少编辑器 data-wx-id 约束"
+            );
+        }
         for legacy in ["a2ui", "aot", "quickjs", "functioncall", "uistore", "current.json", "express"] {
             assert!(
                 !text.to_lowercase().contains(legacy),
@@ -75,6 +99,15 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     assert!(dev_ticket.contains("svelte_build({ project_id, workspace })"));
     assert!(dev_ticket.contains("核对返回的 workspace/scope 是当前 worktree"));
     assert!(dev_ticket.contains("不要用主工作区构建结果或临时 junction 替代"));
+    let dev_headless =
+        fs::read_to_string(dir.join("dev-ticket-headless.md")).expect("headless dev prompt");
+    assert!(dev_headless.contains("无页面应用"));
+    assert!(dev_headless.contains("不要创建或修改 `webxui/pages/*.svelte`"));
+    assert!(!dev_headless.contains("data-wx-id"));
+    let spec_review_headless = fs::read_to_string(dir.join("spec-review-headless.md"))
+        .expect("headless spec review prompt");
+    assert!(spec_review_headless.contains("跳过原型/G2"));
+    assert!(!spec_review_headless.contains("wb_prototype_pages_list"));
 
     let skill_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")

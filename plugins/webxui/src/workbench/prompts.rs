@@ -52,8 +52,44 @@ fn value_text(value: &Value) -> String {
     }
 }
 
+const HEADLESS_PROMPTS: [&str; 5] = [
+    "requirement-initial",
+    "requirement-added",
+    "spec-review",
+    "spec-complete",
+    "dev-ticket",
+];
+
+fn resolve_prompt_name(
+    workbench: &Workbench,
+    name: &str,
+    project_headless: bool,
+) -> Result<String, String> {
+    if !project_headless {
+        return Ok(name.to_string());
+    }
+    if name == "prototype" {
+        return Err("无页面应用（headless）不使用原型提示词".to_string());
+    }
+    if !HEADLESS_PROMPTS.contains(&name) {
+        return Ok(name.to_string());
+    }
+    let dir = workbench
+        .prompts_dir()
+        .ok_or_else(|| "工作台 prompts 目录未找到（检查插件包是否包含 package/prompts）".to_string())?;
+    let variant = format!("{name}-headless");
+    if !dir.join(format!("{variant}.md")).is_file() {
+        return Err(format!("无页面应用缺少专用提示词：{variant}.md"));
+    }
+    Ok(variant)
+}
+
 /// 渲染模板；缺失变量或未替换的 `{{...}}` 直接报错，避免把占位符发给模型。
-pub(super) fn render_text(workbench: &Workbench, name: &str, variables: &Value) -> Result<String, String> {
+fn render_named_text(
+    workbench: &Workbench,
+    name: &str,
+    variables: &Value,
+) -> Result<String, String> {
     validate_name(name)?;
     let dir = workbench
         .prompts_dir()
@@ -72,6 +108,18 @@ pub(super) fn render_text(workbench: &Workbench, name: &str, variables: &Value) 
         return Err(format!("提示词 {name} 有未替换变量：{}", &tail[..end]));
     }
     Ok(text)
+}
+
+/// 按项目类型选择提示词：无页面应用使用 `-headless` 变体，找不到专用模板时直接报错。
+pub(super) fn render_text_for_project(
+    workbench: &Workbench,
+    name: &str,
+    variables: &Value,
+    project_headless: bool,
+) -> Result<String, String> {
+    validate_name(name)?;
+    let resolved = resolve_prompt_name(workbench, name, project_headless)?;
+    render_named_text(workbench, &resolved, variables)
 }
 
 /// `wb_prompt_render {name, variables}`：flow 任务节点取阶段提示词。
@@ -93,6 +141,11 @@ pub fn render(workbench: &Workbench, arguments: &Value) -> Result<Value, String>
         Some(value) if value.is_object() => value.clone(),
         Some(_) => return Err("variables 必须是对象".to_string()),
     };
-    let prompt = render_text(workbench, name, &variables)?;
+    let project_headless = variables
+        .get("project_id")
+        .and_then(Value::as_str)
+        .and_then(|id| super::store::project(workbench.paths(), id).ok())
+        .is_some_and(|project| project.headless);
+    let prompt = render_text_for_project(workbench, name, &variables, project_headless)?;
     Ok(json!({ "name": name, "prompt": prompt }))
 }

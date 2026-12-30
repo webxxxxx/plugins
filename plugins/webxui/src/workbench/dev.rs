@@ -37,7 +37,7 @@ fn requirement_id_of(object: &serde_json::Map<String, Value>) -> Option<String> 
 
 
 
-fn dev_prompt(
+pub(super) fn dev_prompt(
     workbench: &Workbench,
     project: &Project,
     ticket: &Value,
@@ -57,7 +57,7 @@ fn dev_prompt(
     } else {
         "完成后调用 Skill 工具加载 code-review，按 Standards + Spec 双轴审查本会话改动并修复。"
     };
-    super::prompts::render_text(
+    super::prompts::render_text_for_project(
         workbench,
         "dev-ticket",
         &json!({
@@ -71,6 +71,7 @@ fn dev_prompt(
             "effort": effort,
             "code_review_instruction": code_review_instruction,
         }),
+        project.headless,
     )
 }
 

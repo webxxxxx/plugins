@@ -1002,3 +1002,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 启动迁移：`workbench::store::migrate_complex_default_pages` 在插件启动时扫描已登记的复杂项目；对缺少 `default_page_migrated` 标记的项目，仅当 `webxui/pages/home.svelte` 统一 CRLF/LF 后与 `HOME_SVELTE` 模板完全一致时删除；用户改写页、非 home 页和由简单项目升级而来的页面保留；迁移后写入 `default_page_migrated: true`。新复杂项目创建/升级元数据直接带该标记；迁移不代为提交项目 Git。
 - 验证：Rust 全量 **232 passed**（`standard_project` 16、启动迁移 3）；`node --check projects/app.js` 通过；`workbench-ui-test` **53 tests passed**。重装 WebXUI 0.3.211（PID **11320**）后，真实 `zword` 的 `home.svelte` 已清理、元数据标记为真、`wb_project_resources` 返回 `pages: []`；`D:\test` 的改写首页、`D:\bd` 的用户首页和简单项目 `test` 的默认首页哈希均保持原值。临时 `headless:true`、0 页面复杂项目从工作台发布成功，结果 `frontend:"quickjs"`，模板日志无 pnpm/Vite 调用（详见 §115）。
 - 边界：复杂项目仍可通过原型流程或源码有意创建页面；无页面应用的项目树不展示页面入口。启动迁移只处理已登记项目，且无法识别“用户刻意恢复成与模板逐字相同”的页面，因此用一次性标记避免后续误删。
+
+## 117. 无页面应用使用专用提示词并禁止页面写入（插件 ADR-0153）
+
+- 问题：用户发现勾选“无页面应用”（`headless:true`）的复杂项目仍收到 requirement/spec/dev 共用的前端架构与页面交付提示词，询问是否影响。核对后确认：requirement-initial/added 无条件附加页面交付约束；spec-review 假设 G2 已完成并要求读取原型页面；spec-complete 检查页面与 PageCodec；dev-ticket 要求页面源码实现和 `data-wx-id`。但 headless 路由只跳过原型/G2，仍复用这些 prompt，存在让 agent 写页面或把页面写成验收项的冲突。
+- 根因：`package/prompts/*.md` 只有 6 个基础模板；`wb_prompt_render` 与 `dev_prompt` 都不按项目类型选择模板；后端只拦了原型确认，`wb_prototype_page_save` 未检查 headless，`svelte_file_write` 也未检查项目元数据。
+- 修复：新增 `requirement-initial-headless.md`、`requirement-added-headless.md`、`spec-review-headless.md`、`spec-complete-headless.md`、`dev-ticket-headless.md`。headless 模板保留标准 spk、`webxui/` 前端壳、Rust 后端、后端 state、deck 工作流与 worktree 约束，删除页面交付/PageCodec/原型确认/G2/页面 hash 要求，并明确禁止创建或修改 `webxui/pages/*.svelte` 以及把页面、原型、G2 写成验收项。
+- 模板选择：`wb_prompt_render` 根据变量中的 `project_id` 查找项目并在 headless 时选择 `-headless` 变体；`dev_prompt` 直接把 `project.headless` 传给同一渲染器。headless 请求 `prototype` 直接拒绝；需要专用模板却缺失时直接报错，不回退到有页面模板。找不到项目时沿用基础模板以兼容历史调用。
+- 服务端保护：`svelte_pages::write` 读取 `<workspace>/.workbench/project.json`，复杂且 headless 的 workspace 拒绝 `kind=page` 写入/修改（组件写入保留，页面删除保留用于清理）；`wb_prototype_page_save` 对 headless 直接拒绝。简单项目、有页面复杂项目不受影响；之后把项目改回有页面应用，新提示词和新写入会使用最新元数据。
+- 验证：Rust 全量 **234 passed**（prompt 相关 4、headless 相关 3，含新增 2 项测试）；安装 WebXUI 0.3.211 PID **19428**，安装二进制与 `out/webxui.exe` 哈希一致。真实 `zword`（`proj-755a00e15aed`）的 5 个阶段提示词均返回 headless 专用内容且无 `data-wx-id`/`PageCodec`/页面交付约束；有页面项目 `proj-36c45b3695d9` 仍返回基础提示词。对 `zword` 调用 `svelte_file_write(kind=page)` 和 `wb_prototype_page_save` 均返回无页面错误且不产生文件；安装目录 prompt 与源码哈希一致。`D:\test`、`D:\bd` 用户首页哈希保持不变，临时探针已清理。
+- 边界：headless 仍保留标准前端壳与构建/发布约束，并没有删除前端工程；直接通过 shell/任意文件工具写磁盘仍可能绕过 `svelte_file_write`，需靠提示词与流程约束，受控页面写入已由服务端拦截。基础（有页面）提示词本轮未改。

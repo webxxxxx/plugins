@@ -2676,6 +2676,21 @@ fn headless_project_skips_prototype_and_allows_empty_release() {
     );
     assert_eq!(created["project"]["headless"], json!(true));
     assert!(!workspace.join("webxui").join("pages").join("home.svelte").exists());
+    let rejected_save = call_err(
+        &wb,
+        &host,
+        "wb_prototype_page_save",
+        json!({
+            "project_id": "p-headless",
+            "page": {
+                "name": "home",
+                "title": "首页",
+                "source": "<main data-wx-id=\"root\">首页</main>\n"
+            }
+        }),
+    );
+    assert!(rejected_save.contains("无页面"), "{rejected_save}");
+    assert!(!workspace.join("webxui").join("pages").join("home.svelte").exists());
     let route = call_ok(
         &wb,
         &host,
@@ -6012,6 +6027,141 @@ fn prompt_templates_render_and_reject_missing_variables() {
         json!({"name": "requirement-initial", "variables": {"project_id": "p1", "effort": "demo-app"}}),
     );
     assert!(error.contains("未替换变量"), "{error}");
+}
+
+#[test]
+fn headless_projects_render_headless_prompts_and_keep_pageful_prompts() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, pageful_workspace) = create_project(&wb, &host, "complex");
+    let pageful = call_ok(
+        &wb,
+        &host,
+        "wb_prompt_render",
+        json!({
+            "name": "requirement-initial",
+            "variables": {
+                "project_id": "p1",
+                "requirement_id": "req-0001",
+                "requirement_body": "新增后端能力",
+                "effort": "demo-app",
+                "feedback": ""
+            }
+        }),
+    );
+    let pageful_prompt = pageful["prompt"].as_str().expect("pageful prompt");
+    assert!(pageful_prompt.contains("页面交付约束"), "{pageful_prompt}");
+    assert!(pageful_prompt.contains("data-wx-id"), "{pageful_prompt}");
+
+    let headless_workspace = temp_dir("prompt-headless-workspace");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p-headless",
+            "workspace": headless_workspace.to_string_lossy(),
+            "title": "Headless Prompt",
+            "kind": "complex",
+            "headless": true
+        }),
+    );
+    assert_eq!(created["project"]["headless"], json!(true));
+    let cases: Vec<(&str, Value, &str)> = vec![
+        (
+            "requirement-initial",
+            json!({"requirement_body": "新增后端能力"}),
+            "requirement.done",
+        ),
+        (
+            "requirement-added",
+            json!({"requirement_body": "新增后端能力"}),
+            "requirement.done",
+        ),
+        ("spec-review", json!({}), "spec.reviewed"),
+        ("spec-complete", json!({}), "completion.checked"),
+        (
+            "dev-ticket",
+            json!({
+                "workspace": headless_workspace.to_string_lossy(),
+                "ticket_id": "t1",
+                "ticket_title": "后端能力",
+                "ticket_description": "实现接口",
+                "execution_id": "exec-1",
+                "code_review_instruction": "完成后加载 code-review 技能。"
+            }),
+            "wb_dev_ticket_finish",
+        ),
+    ];
+    for (name, extra, expected) in cases {
+        let mut variables = json!({
+            "project_id": "p-headless",
+            "requirement_id": "req-0001",
+            "effort": "headless-effort",
+            "feedback": ""
+        });
+        for (key, value) in extra.as_object().expect("extra variables") {
+            variables[key.as_str()] = value.clone();
+        }
+        let rendered = call_ok(
+            &wb,
+            &host,
+            "wb_prompt_render",
+            json!({"name": name, "variables": variables}),
+        );
+        let prompt = rendered["prompt"].as_str().expect("headless prompt");
+        assert!(prompt.contains("无页面应用"), "{name}: {prompt}");
+        assert!(!prompt.contains("data-wx-id"), "{name}: {prompt}");
+        assert!(!prompt.contains("PageCodec"), "{name}: {prompt}");
+        assert!(prompt.contains(expected), "{name}: {prompt}");
+    }
+    let prototype_error = call_err(
+        &wb,
+        &host,
+        "wb_prompt_render",
+        json!({
+            "name": "prototype",
+            "variables": {
+                "project_id": "p-headless",
+                "requirement_id": "req-0001",
+                "effort": "headless-effort",
+                "feedback": ""
+            }
+        }),
+    );
+    assert!(prototype_error.contains("无页面应用"), "{prototype_error}");
+
+    let headless_project = store::project(&paths, "p-headless").expect("headless project");
+    let ticket = json!({"id": "t1", "title": "后端能力", "description": "实现接口"});
+    let dev_prompt = super::dev::dev_prompt(
+        &wb,
+        &headless_project,
+        &ticket,
+        "exec-1",
+        "headless-effort",
+        Some("req-0001"),
+        &headless_workspace,
+    )
+    .expect("headless dev prompt");
+    assert!(dev_prompt.contains("无页面应用"), "{dev_prompt}");
+    assert!(!dev_prompt.contains("data-wx-id"), "{dev_prompt}");
+
+    let pageful_project = store::project(&paths, "p1").expect("pageful project");
+    let pageful_dev = super::dev::dev_prompt(
+        &wb,
+        &pageful_project,
+        &ticket,
+        "exec-1",
+        "demo-app",
+        Some("req-0001"),
+        &pageful_workspace,
+    )
+    .expect("pageful dev prompt");
+    assert!(pageful_dev.contains("data-wx-id"), "{pageful_dev}");
+    let _ = fs::remove_dir_all(&headless_workspace);
+    let _ = fs::remove_dir_all(&pageful_workspace);
+    let _ = fs::remove_dir_all(&paths.data);
 }
 
 #[test]

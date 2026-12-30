@@ -114,6 +114,18 @@ fn file_path(workspace: &Path, kind: Kind, name: &str) -> PathBuf {
         .join(format!("{name}.svelte"))
 }
 
+fn headless_complex_workspace(workspace: &Path) -> bool {
+    let path = workspace.join(".workbench").join("project.json");
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
+    let Ok(meta) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    meta.get("kind").and_then(Value::as_str) == Some("complex")
+        && meta.get("headless").and_then(Value::as_bool) == Some(true)
+}
+
 fn relative_path(kind: Kind, name: &str) -> String {
     format!("webxui/{}/{name}.svelte", kind.dir())
 }
@@ -344,6 +356,12 @@ pub fn write(arguments: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "需要 source 字符串".to_string())?;
     let path = file_path(&workspace, kind, &name);
+    if matches!(kind, Kind::Page) && headless_complex_workspace(&workspace) {
+        return Err(format!(
+            "无页面应用（headless）不创建或修改页面：{}；如项目已改为有页面应用，请刷新项目元数据后重试",
+            relative_path(kind, &name)
+        ));
+    }
     if let Some(expected) = object
         .get("base_hash")
         .and_then(Value::as_str)
@@ -985,6 +1003,48 @@ mod tests {
         .unwrap();
         assert_eq!(component_read["source"], json!(LEGACY_SIMPLE_PAGE));
         assert_eq!(fs::read_to_string(&component).unwrap(), LEGACY_SIMPLE_PAGE);
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn headless_complex_workspace_rejects_page_writes() {
+        let workspace = project_temp_workspace("headless-write");
+        let meta_dir = workspace.join(".workbench");
+        fs::create_dir_all(&meta_dir).unwrap();
+        let meta_path = meta_dir.join("project.json");
+        fs::write(
+            &meta_path,
+            serde_json::to_vec(&json!({"kind": "complex", "headless": true})).unwrap(),
+        )
+        .unwrap();
+        let page_args = json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "page",
+            "name": "home",
+            "source": "<main data-wx-id=\"root\">首页</main>\n",
+        });
+        let error = write(&page_args).unwrap_err();
+        assert!(error.contains("无页面应用"), "{error}");
+        assert!(!file_path(&workspace, Kind::Page, "home").exists());
+
+        let component = write(&json!({
+            "workspace": workspace.to_string_lossy(),
+            "kind": "component",
+            "name": "Panel",
+            "source": "<div>panel</div>\n",
+        }))
+        .unwrap();
+        assert_eq!(component["written"], json!(true));
+        assert!(file_path(&workspace, Kind::Component, "Panel").is_file());
+
+        fs::write(
+            &meta_path,
+            serde_json::to_vec(&json!({"kind": "complex", "headless": false})).unwrap(),
+        )
+        .unwrap();
+        let written = write(&page_args).unwrap();
+        assert_eq!(written["written"], json!(true));
+        assert!(file_path(&workspace, Kind::Page, "home").is_file());
         let _ = fs::remove_dir_all(&workspace);
     }
 }
