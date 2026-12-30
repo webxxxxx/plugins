@@ -963,3 +963,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 验证：插件 Rust 全量 **218 passed**（`standard_project` 7 项通过，含 bootstrap 发布库、页面改写、BuildGuard 恢复断言）；工作台 UI **52 passed**；`node --check app.js`/`table-actions.js` 通过。WebXUI `pnpm run typecheck`、全量 **198 文件 / 1472 passed**、`pnpm run build:editor`（主包 `svelte-BokwCwp7.js`、CSS `svelte-r0MpGk7a.css`）、`node scripts/smoke-old-editor.mjs` 通过。真实宿主用当前开发库只读备份副本（旧 orders 2 行 + v1）调用**安装版** `applyDevelopmentMigrations`：清理 **orders + 迁移 v1**，随后新 `create_orders` v1 应用成功，checksum 与新 SQL SHA-256 匹配，新表 0 行且 schema 为新设计；真实开发库本身未在本轮改动（仍为旧 orders 2 行、v1、元数据空），用户下次保存新表时自动先删旧再建新。
 - 安装：WebXUI 0.3.211 PID **5480**；安装的编辑器主包/CSS、`app.js`、`table-actions.js` 与构建/源产物 SHA-256 一致，安装二进制与 `out/webxui.exe` 哈希一致；`D:\bd` 仍只有用户原有 `home.svelte` 改动。
 - 边界：发布库不会被开发端清理；已发布旧版本不会自动迁移到新库，重新发布后使用空的 `webxui/apps/<appId>.db`（同一 app id 后续版本共用）。开发端清理以项目元数据为权威，会删除未登记旧表/迁移里的数据；重要数据先备份。本轮未执行真实店铺发布/安装测试应用，发布隔离由 `prepare_build` 单测覆盖。
+
+## 113. CrudBlock 插入回退旧库名导致预览 TABLE_NOT_FOUND（WebXUI ADR-0030）
+
+- 问题：用户新建 `orders` 表后预览报 `the hook exited exit code: 1: turso.select: TABLE_NOT_FOUND: table orders does not exist`。核对：项目元数据 `tables`/`migrations` 已登记 `orders`；真实开发库 `webxui/test-proj-fe8f063a987b.db` 有 `orders`（0 行、新 schema）与 v1；但页面 `webxui/pages/test.svelte` 的 CrudBlock 写 `database="webxui/proj-fe8f063a987b.db"`（旧命名，缺少项目名），Turso 据此创建了 0 字节旧库文件。
+- 根因：编辑器 `files.svelte.ts` 的 `CurrentFile` 只保留 id/name/revision；初始 `current`、`adopt`（保存/重命名等返回的 FileSummary）、`adoptProject` 都丢掉插件返回的 `database`。`App.svelte` 插入数据表时传 `files.current.database` 得到 `undefined`，`crud-actions.ts` 的 `crudSpecFor` 回退 `webxui/${projectId}.db`，因而写入旧库路径。编辑器 spikes 目录不在 `tsconfig.json` include，typecheck 未拦截该字段访问。
+- 修复：`CurrentFile` 增加可选 `database`，初始/adopt/adoptProject 均保留服务端值；`crudSpecFor` 必须使用项目传入的 database，缺失或空串时抛“当前项目缺少数据库标识”并拒绝插入，不再回退旧库名。CrudBlock 不增加开发/生产两套字段：源码只保存开发库标识，发布构建仍按插件 ADR-0149/WebXUI ADR-0029 临时改写为 `webxui/apps/<appId>.db`。
+- 验证：定向 3 文件 / **20 passed**（文件工作区 12、CrudBlock 2、开发库清理 6）；WebXUI `pnpm run typecheck`、全量 **199 文件 / 1475 passed**、`build:editor`（主包 `svelte-DmeG9gaN.js`、CSS `svelte-r0MpGk7a.css`）、mock smoke 通过。重装 WebXUI 0.3.211 PID **18344**，安装主包/CSS 与构建产物 SHA-256 一致、安装二进制与 `out/webxui.exe` 一致。
+- 真实项目：宿主调用 `webxui.get_file` 触发插件既有旧库迁移后，`test.svelte` 的 database 改为 `webxui/test-proj-fe8f063a987b.db`，0 字节旧库清理；`turso.tables` 返回 `orders`，`turso.select` 查询 orders 返回 200、`rows=[]`，不再 `TABLE_NOT_FOUND`；真实 orders 表仍 0 行。`D:\bd` 保持只有用户原有 `home.svelte` 改动。
+- 边界：这是编辑器插入链路回退旧库名，不是开发/发布环境缺少区分，也不是开发库表丢失。已打开的编辑器页需要刷新加载新主包与修正后的页面源码；发布侧未真实发布测试应用。

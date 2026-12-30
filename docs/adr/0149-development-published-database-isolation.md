@@ -46,3 +46,4 @@
 - 真实宿主开发库验证：用当前开发库（`webxui/test-proj-fe8f063a987b.db`，旧 orders 表 2 行 + 已应用 v1）的只读备份副本，调用**安装版** `payload/web/projects/table-actions.js` 的 `applyDevelopmentMigrations`；结果为 `dropObjects=[orders]`、`dropMigrationVersions=[1]`，随后新 `create_orders` v1 成功应用，checksum 与新 SQL 的 SHA-256 一致，新表行数为 0 且 schema 为本次新设计；真实开发库未在本轮改动，仍是旧 orders 2 行、v1、元数据为空。
 - 安装：`plugin-tools build --dir plugins/webxui --platform x86_64-pc-windows-msvc` → `plugin stop webxui` → `plugin install ... --strategy replace` → `plugin start webxui`，WebXUI 0.3.211 PID **5480**；安装的编辑器主包/CSS、`app.js`、`table-actions.js` 与构建/源产物 SHA-256 一致，安装二进制与 `plugins/webxui/out/webxui.exe` SHA-256 一致。`D:\bd` 仍只有用户原有 `home.svelte` 改动，真实项目元数据 revision/空 tables/migrations 未变。
 - 未执行真实店铺发布/安装一个测试应用：发布隔离由 `prepare_build` 的单测与构建期源码改写/恢复断言覆盖。发布库不会被开发端清理；已发布旧版本不会自动重新指向新库，重新发布后新发布应用从空的 `webxui/apps/<appId>.db` 开始。
+- 后续 CrudBlock 数据库路径回归（编辑器写入旧库名）修复后重装为 PID **18344**、主包 `svelte-DmeG9gaN.js`；详见 WebXUI ADR-0030 与 runbook §113。
