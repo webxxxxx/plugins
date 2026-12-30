@@ -40,3 +40,4 @@
 - 迁移后的真实页面源码为带 `data-wx-id="root"`（`style="padding: 24px"`）与 `data-wx-id="title"`（`style="font-size: 24px; font-weight: 700"`）的可编辑模板，标题文本保持 `test`；用户原有 `D:\bd\webxui\pages\home.svelte` 改动未触碰，`D:\bd` 状态仍只有该文件修改。
 - 安装包内编辑器主包 `svelte-BCxoZSUI.js`、CSS `svelte-r0MpGk7a.css` 与构建产物 SHA-256 一致；`svelte_build` 仍作为可选完整构建/导出保留，简单项目页面编辑/预览不再经过它。
 - 后续安装更新（2026-12-30，草稿变换修复）：编辑器主包更新为 `svelte-BnQpo96E.js`、安装 PID 7636；简单项目真实页面草稿模式已验证图片/文字/容器选框对齐，见 WebXUI ADR-0026 与 runbook §106。
+- 后续安装更新（2026-12-30，AI 截图素材修复）：编辑器主包更新为 `svelte-BIfyYGcU.js`、安装 PID 2004；简单项目草稿 AI Refine 截图已验证包含任务卡片图片，见 WebXUI ADR-0027 与 runbook §107。

@@ -923,3 +923,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：`applyDraftTransforms` 对所有非单位 `data-wx-id` 草稿变换写入 `transform-origin: top left`，清空/删除/非节点时同时清除；`hitTestDraft` 对面积相同的嵌套框优先命中后出现的内层节点（点击图片优先 `Image`，不是等大的包裹 `Column`，父容器仍可从结构树选中）。不改变页面源码、普通 Canvas 或预览。
 - 验证：WebXUI 草稿定向 30 项（含文字/按钮/图片/容器/SVG 五类节点变换原点设置/清除，以及等大嵌套框命中）通过；WebXUI 全量 **195 文件 / 1456 passed**、typecheck、`build:editor`（主包 `svelte-BnQpo96E.js`、CSS `svelte-r0MpGk7a.css`）与 mock 冒烟通过。
 - 真实简单项目 `test` 页面（重装 WebXUI 0.3.211，最终 PID **7636**）：草稿模式点击图片选中 `node:image`；图片 512×489 → 407×404 后选框与 `<img>` 边界均为 (24,24,407,404)（修复前元素 (77,66)）；文字节点 30×23 → 24×24、Row 容器 512×23 → 447×24 的选框与元素边界均一致；SVG Icon 由单元测试覆盖。插件重新打包安装后主包 `svelte-BnQpo96E.js` 与 CSS `svelte-r0MpGk7a.css` 哈希与构建产物一致；`D:\bd` 保持只有用户的 `home.svelte` 改动。
+
+## 107. 草稿 / 普通画布 AI Refine 截图内联项目图片（WebXUI ADR-0027）
+
+- 问题：用户草稿画板里的任务卡片图片正常显示，但发给 AI Refine 的草稿截图是白底、红色删除框、无图片。真实 `draftScreenshotAttachment` 用 `modern-screenshot` 截 `[data-draft-artboard]`；项目图片经资源解析器指向预览服务跨端口 URL（`http://127.0.0.1:7788/svelte/<project>/assets/<stored>`），该响应没有 `Access-Control-Allow-Origin`，截图库的 fetch 失败后使用透明占位图。普通画布的 `canvasScreenshotAttachment` 走同一图片路径，因此一并修复。
+- 修复：新增 `screenshot-assets.ts`，在 `connectSvelteProject` 构造标准项目 API 后登记当前项目来源；`screenshotFetchFn()` 识别当前项目 `/svelte/<id>/assets/<stored>` 与 `/f/<id>/assets/<stored>` URL，调用插件 `get_asset` 取 `$blob`，用 `/api/v1/blobs/<id>` 读取字节并按 png/jpeg/webp/svg/woff2 补 MIME 后转为 data URL，交给 `modern-screenshot` 的 `fetchFn`；草稿截图与普通画布截图共用。非项目 URL/读取失败返回 `false`，保留默认 fetch 与线框兜底；删除批注、过滤选中框等逻辑不变；未给预览服务器加全局 CORS，也未修改 App.svelte。
+- 验证：`tests/editor-screenshot-assets.test.ts` 5 项通过；WebXUI 全量 **196 文件 / 1461 passed**、typecheck、`build:editor`（主包 `svelte-BIfyYGcU.js`、CSS `svelte-r0MpGk7a.css`）与 mock 冒烟通过。真实简单项目 `test` 页面草稿模式发送 AI Refine 后，用户消息附件 `draft-canvas.png` 为 560×800、34,958 字节，附件 PNG 中任务卡片图片完整显示（修复前透明）；最终重装 WebXUI 0.3.211 PID **2004**，安装主包/CSS 与构建产物 SHA-256 一致；`D:\bd` 保持只有用户的 `home.svelte` 改动。
