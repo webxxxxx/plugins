@@ -2862,6 +2862,15 @@ async function boot() {
     } else {
       state.selected = null;
     }
+    // 简单项目页面现在由浏览器编辑器承载；启动时若恢复出上次页面选择，
+    // 直接进入编辑器会在打开插件/从编辑器返回时形成“又跳回 test 页”的循环。
+    // 启动和返回工作台一律落在项目总览；显式点击页面/编辑入口仍按原逻辑进编辑器。
+    if (state.selected?.kind === "page") {
+      const restoredPageFile = selectedFile();
+      if (restoredPageFile?.svelte === true) {
+        state.selected = { kind: "project", fileId: state.selected.fileId };
+      }
+    }
     const params = new URLSearchParams(location.search);
     const requestedFile = params.get("file");
     const requestedTable = params.get("table");

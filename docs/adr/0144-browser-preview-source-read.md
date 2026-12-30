@@ -47,3 +47,4 @@
 - 后续安装更新（2026-12-30，草稿图片保护）：同一 WebXUI 0.3.211 重新打包安装后 PID 1796，编辑器主包更新为 `svelte-pXJJItyx.js`，CSS 仍为 `svelte-r0MpGk7a.css`；修复与验证见 WebXUI ADR-0028 与 runbook §108。
 - 最终安装（2026-12-30，含源码 ZIP 导出修复）：WebXUI 0.3.211 PID **1532**，主包 `svelte-pXJJItyx.js`、CSS `svelte-r0MpGk7a.css` 与构建产物 SHA-256 一致；简单项目源码 ZIP 见 ADR-0146 与 runbook §109。
 - 最终安装更新（2026-12-30，源码 ZIP 补齐构建脚手架）：WebXUI 0.3.211 PID **11036**，编辑器主包/ CSS 不变且哈希一致；源码 ZIP 现包含标准构建脚本，见 ADR-0147 与 runbook §110。
+- 最终安装更新（2026-12-30，工作台启动不再自动跳编辑器）：WebXUI 0.3.211 PID **16572**，编辑器主包/CSS 不变且哈希一致；工作台启动恢复行为见 ADR-0148 与 runbook §111。

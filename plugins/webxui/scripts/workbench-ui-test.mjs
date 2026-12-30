@@ -1089,5 +1089,18 @@ test("simple project svelte pages open the browser editor without svelte_build",
   assert.doesNotMatch(svelteBranch, /svelte_build|invoke\(|iframe|frame\.src/);
 });
 
+test("workbench startup falls back to project overview instead of auto-opening the editor", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.js", import.meta.url),
+    "utf8",
+  );
+  const boot = app.match(/async function boot\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(boot, /if \(state\.selected\?\.kind === "page"\) \{/);
+  assert.match(
+    boot,
+    /if \(restoredPageFile\?\.svelte === true\) \{[\s\S]*?state\.selected = \{ kind: "project", fileId: state\.selected\.fileId \}/,
+  );
+});
+
 
 console.log(`workbench-ui: ${passed} tests passed`);

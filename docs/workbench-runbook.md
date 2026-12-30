@@ -948,3 +948,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 问题：§109 只让无 `Cargo.toml` 的简单项目“能下载”，但导出包没有 `build.sh`、`build.json`、`Cargo.toml`、`src/main.rs`、`package/manifest.json`、`webxui/package.json`、`webxui/vite.config.ts` 等构建文件，用户指出“导出zip源码，没有打包脚本”/“没有构建脚本”，该结果不可接受。
 - 修复：导出缺少 `Cargo.toml` 的简单项目时，先在宿主临时目录（优先 `SVCD_TEMP_DIR`）创建 staging，复制现有源码后调用 `standard_project::ensure_scaffold` 补齐标准脚手架，并 `ensure_source_backend` 规范后端依赖，再从 staging 收集 ZIP；成功/失败都清理 staging。原工作区不写入脚手架。已有 `Cargo.toml` 的完整工程仍按原流程执行。ZIP 使用标准构建说明并注明补齐来源。
 - 验证：新增 `project_bundle` 测试断言 ZIP 含构建脚本与保留原页面；`cargo test --offline project_bundle` 2 项、插件 Rust 全量 **218 passed**。最终重装 WebXUI 0.3.211 PID **11036**；真实宿主导出 `proj-fe8f063a987b` 得到 **404,872 字节 / 270 文件**，含 `build.sh`、`build.json`、`Cargo.toml`、`src/main.rs`、`package/manifest.json`、`webxui/package.json`、`webxui/vite.config.ts`、`webxui/index.html`、`webxui/main.ts`、`.plugin.json`、`README.md` 与原 `webxui/pages/test.svelte`；导出后工作区仍没有 `Cargo.toml`。`D:\bd` 保持只有用户的 `home.svelte` 改动。
+
+## 111. 工作台启动/返回不再自动跳转上次页面编辑器（插件 ADR-0148）
+
+- 问题：用户反馈“现在一启动 webxui 就默认打开了 test 页面”。根因是工作台 `localStorage["webxui.workbench.state"]` 保存了 `{kind:"page",page:"test"}`，而 ADR-0145 后 `renderPreview` 对 Svelte 页面直接 `openEditor`；启动恢复该选中项后，工作台立即跳转到 `editor/svelte.html?...page=test`，从编辑器返回工作台也会再次跳回，形成循环。
+- 修复：`boot()` 在恢复并加载文件之后，若选中项仍是 `kind === "page"` 且其文件 `svelte === true`，降级为项目总览 `{kind:"project", fileId}` 再 `renderStage`；显式点击页面/编辑按钮仍走 `openEditor`，编辑器自身 last-page 记忆不变。
+- 验证：真实预置 `webxui.workbench.state` 的 page/test 选择后打开新 token 工作台，修复前跳到 `editor/svelte.html?...page=test`；修复后最终 URL 停在 `/plugin-ui/webxui/<token>/`、标题“WebXUI · 项目”，随后点击 test 页面入口仍进入编辑器。`node scripts/workbench-ui-test.mjs` **46 passed**、`node --check app.js` 通过；最终重装 WebXUI 0.3.211 PID **16572**，`D:\bd` 保持用户 `home.svelte` 改动。

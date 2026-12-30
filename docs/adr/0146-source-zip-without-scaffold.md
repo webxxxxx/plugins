@@ -35,3 +35,4 @@
 - Rust：`cargo test --offline project_bundle` 2 项通过（原有完整工程导出仍含 `Cargo.toml` 并执行模板迁移；新增无 `Cargo.toml` 的简单项目导出）；webxui 插件 Rust 全量 **218 passed**。
 - 真实宿主（最终安装 WebXUI 0.3.211，PID 1532）：调用 `export_source_zip({id:"proj-fe8f063a987b"})` 返回 `$blob`，blob 读取 397,115 字节；ZIP 含 `webxui/pages/test.svelte`、`.webxui/project.json`、`webxui/` 组件资源与 `源码使用说明.md`，不含 `Cargo.toml`；导出后工作区仍没有 `Cargo.toml`（没有被补写脚手架）。说明文件写明“简单项目当前源码包、缺少标准构建文件、不能直接按标准 spk 工程构建或发布”。
 - 安装：WebXUI 0.3.211（PID 1532），编辑器主包仍为 `svelte-pXJJItyx.js`、CSS `svelte-r0MpGk7a.css`，与构建产物 SHA-256 一致；`D:\bd` 保持用户原有 `home.svelte` 改动。
+- 说明：ADR-0146 的导出实现随后被 ADR-0147 取代（源码 ZIP 会补齐构建脚手架）；本节验证的“无构建脚手架的 ZIP 可下载”仅为当时中间状态。
