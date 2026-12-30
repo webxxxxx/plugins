@@ -55,6 +55,7 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     assert!(prototype.contains("页面语法节点"));
     assert!(prototype.contains("真实预览"));
     assert!(prototype.contains("Shadow DOM"));
+    assert!(prototype.contains("同级上移、下移或删除"));
     assert!(!prototype.contains("静态属性和静态文本"));
     assert!(!prototype.contains("仅静态属性/文本可通过可视化孤岛编辑"));
     assert!(!prototype.contains("标准 Svelte 事件（onclick/oninput 等）"));
@@ -103,6 +104,10 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
         assert!(
             text.contains("Shadow DOM"),
             "{relative} 缺少 Shadow DOM 画布说明"
+        );
+        assert!(
+            text.contains("同级上移"),
+            "{relative} 缺少同级上移/下移/删除说明"
         );
         assert!(
             text.contains("{item.field}") || text.contains("{item.label}"),

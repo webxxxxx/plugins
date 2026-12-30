@@ -1,5 +1,7 @@
 # ADR-0140：PageDoc 常见 Svelte 语法扩展开关与原型提示词
 
+> 更新（WebXUI ADR-0023）：扩展模式现支持同一组兄弟节点的上移、下移和删除（根节点禁用）；`prototype.md`、`skills/webxui/{SKILL,REFERENCE,reference/frontend}.md` 已同步，节点插入、复制、拖拽和跨父级/跨分支移动仍走源码。
+
 ## 背景与事实
 
 - WebXUI 源码仓 ADR-0021 新增 PageDoc 常见语法投影：`parseSyntaxPage` 用官方 `svelte/compiler.parse` 投影元素/组件、动态属性、函数事件、`bind:`/`class:`/`style:`、spread、`{#if}`/`{#each}`/`{#key}`/`{#snippet}`/`{#await}`、`{@render}`/`{@html}`/`{@const}` 和 RAW 节点，并保留脚本、模块脚本、样式与源码区间。

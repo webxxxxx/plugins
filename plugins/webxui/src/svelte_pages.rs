@@ -397,6 +397,120 @@ pub fn delete(arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+fn has_node_tool(dir: &Path) -> bool {
+    ["node.exe", "node"].iter().any(|name| dir.join(name).is_file())
+}
+
+fn has_pnpm_tool(dir: &Path) -> bool {
+    ["pnpm.cmd", "pnpm.exe", "pnpm.bat", "pnpm"]
+        .iter()
+        .any(|name| dir.join(name).is_file())
+}
+
+fn remember_tool_dir(dirs: &mut Vec<PathBuf>, seeds: &mut Vec<PathBuf>, dir: PathBuf) {
+    if !dir.is_dir() {
+        return;
+    }
+    let has_tool = has_node_tool(&dir) || has_pnpm_tool(&dir);
+    if !dirs.iter().any(|existing| existing == &dir) {
+        dirs.push(dir.clone());
+    }
+    if has_tool && !seeds.iter().any(|existing| existing == &dir) {
+        seeds.push(dir);
+    }
+}
+
+/// 收集 pnpm/node 可能所在的目录，供构建子进程补齐 PATH。
+///
+/// 插件服务进程的 PATH 不一定包含用户级 npm/pnpm 目录；这里只使用环境变量和
+/// 标准安装位置，不硬编码具体盘符。node 与 npm/pnpm 分目录安装时，通过父目录
+/// 的同级目录补回。
+fn build_tool_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut seeds = Vec::new();
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            if has_node_tool(&dir) || has_pnpm_tool(&dir) {
+                remember_tool_dir(&mut dirs, &mut seeds, dir);
+            }
+        }
+    }
+    for key in [
+        "NPM_HOME",
+        "PNPM_HOME",
+        "NPM_CONFIG_PREFIX",
+        "NODE_HOME",
+        "NVM_SYMLINK",
+    ] {
+        let Some(value) = std::env::var_os(key) else {
+            continue;
+        };
+        if value.is_empty() {
+            continue;
+        }
+        let home = PathBuf::from(value);
+        remember_tool_dir(&mut dirs, &mut seeds, home.clone());
+        remember_tool_dir(&mut dirs, &mut seeds, home.join("bin"));
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        remember_tool_dir(&mut dirs, &mut seeds, PathBuf::from(appdata).join("npm"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        remember_tool_dir(&mut dirs, &mut seeds, local.join("pnpm"));
+        remember_tool_dir(
+            &mut dirs,
+            &mut seeds,
+            local.join("Programs").join("nodejs"),
+        );
+    }
+    for key in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(root) = std::env::var_os(key) {
+            remember_tool_dir(
+                &mut dirs,
+                &mut seeds,
+                PathBuf::from(root).join("nodejs"),
+            );
+        }
+    }
+    for seed in seeds.clone() {
+        let Some(parent) = seed.parent() else {
+            continue;
+        };
+        for name in ["npm", "pnpm", "nodejs", "node"] {
+            remember_tool_dir(&mut dirs, &mut seeds, parent.join(name));
+        }
+    }
+    dirs
+}
+
+fn tool_search_path() -> Option<std::ffi::OsString> {
+    let mut entries = build_tool_dirs();
+    if entries.is_empty() {
+        return std::env::var_os("PATH");
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        entries.extend(std::env::split_paths(&path));
+    }
+    std::env::join_paths(entries).ok()
+}
+
+fn ensure_pnpm_pathext(command: &mut Command) {
+    let current = std::env::var("PATHEXT").unwrap_or_default();
+    let has_cmd = current
+        .split(';')
+        .any(|extension| extension.trim().eq_ignore_ascii_case(".CMD"));
+    if has_cmd {
+        return;
+    }
+    let value = if current.trim().is_empty() {
+        ".COM;.EXE;.BAT;.CMD".to_string()
+    } else {
+        format!("{current};.CMD")
+    };
+    command.env("PATHEXT", value);
+}
+
 pub(crate) fn run_pnpm(dir: &Path, args: &[&str]) -> Result<Output, String> {
     let mut command = if cfg!(windows) {
         let mut command = Command::new("cmd");
@@ -405,6 +519,12 @@ pub(crate) fn run_pnpm(dir: &Path, args: &[&str]) -> Result<Output, String> {
     } else {
         Command::new("pnpm")
     };
+    if cfg!(windows) {
+        ensure_pnpm_pathext(&mut command);
+    }
+    if let Some(path) = tool_search_path() {
+        command.env("PATH", path);
+    }
     command
         .args(args)
         .current_dir(dir)
