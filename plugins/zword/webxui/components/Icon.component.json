@@ -1,0 +1,66 @@
+{
+  "format": "webxui.component/1",
+  "name": "Icon",
+  "title": "Icon",
+  "description": "图标：name 用 Lucide 图标名（如 check/close/plus/star/search/arrow-right/calendar-heart），也兼容核心旧名",
+  "entry": "Icon.svelte",
+  "props": {
+    "name": {
+      "type": "string",
+      "required": true
+    },
+    "label": {
+      "type": "string",
+      "description": "读屏名；装饰性图标用 @accessibility.hidden"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {},
+  "events": {}
+}

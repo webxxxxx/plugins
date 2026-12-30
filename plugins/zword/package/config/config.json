@@ -1,0 +1,7 @@
+{
+  "store_dir": "",
+  "budget_ms": 5000,
+  "timeout_ms": 120000,
+  "allow_roots": [],
+  "strict_path_trust": false
+}

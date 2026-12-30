@@ -1,0 +1,16 @@
+.workbench/
+releases/
+.webxui/
+target/
+out/
+dist/
+.vite/
+node_modules/
+sdk/
+.cache/
+package/payload/bin/
+package/payload/web/
+package/payload/third-party/
+package/payload/prebuild.json
+__pycache__/
+*.pyc

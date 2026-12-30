@@ -1,0 +1,80 @@
+{
+  "format": "webxui.component/1",
+  "name": "CheckBox",
+  "title": "CheckBox",
+  "description": "复选开关；value 双向绑定，name 区分组，indeterminate 半选",
+  "entry": "CheckBox.svelte",
+  "props": {
+    "value": {
+      "type": "boolean"
+    },
+    "label": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string",
+      "description": "同组/表单提交标识；多组用不同 name"
+    },
+    "indeterminate": {
+      "type": "boolean",
+      "default": false,
+      "description": "半选态，点击后清除"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {},
+  "events": {
+    "change": {
+      "description": "组件发出的标准 Svelte 事件"
+    }
+  }
+}

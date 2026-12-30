@@ -1,0 +1,17 @@
+{
+  "build": {
+    "artifact": "out/{name}",
+    "command": [
+      "sh",
+      "build.sh",
+      "{name}",
+      "{version}",
+      "{platform}"
+    ],
+    "env": {
+      "*": {
+        "ZWORD_PREBUILD_DOMAIN": "http://spk.webx.xin"
+      }
+    }
+  }
+}

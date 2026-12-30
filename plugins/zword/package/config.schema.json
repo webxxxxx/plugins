@@ -1,0 +1,53 @@
+{
+  "schema": 2,
+  "title": "zword 逆向引擎",
+  "format": "json",
+  "fields": [
+    {
+      "key": "store_dir",
+      "label": "分析库目录（store）",
+      "type": "string",
+      "maxLength": 4096,
+      "default": "",
+      "placeholder": "留空使用 <插件 data>/zs；或填绝对路径，例如 %LOCALAPPDATA%\\zword\\store",
+      "description": "传给引擎的 --store。留空时用插件 data 目录下的专用短路径子目录 zs（首次需要时创建为空目录，不预放文件）。必须是绝对路径，且不能指向文件。Windows 上如果引擎因为该目录的 ACL 校验失败而拒绝，请把它改到你自己的短路径目录（例如 %LOCALAPPDATA%\\zword\\store）；插件不会自动搬目录。"
+    },
+    {
+      "key": "budget_ms",
+      "label": "单次调用预算（毫秒）",
+      "type": "integer",
+      "min": 100,
+      "max": 600000,
+      "default": 5000,
+      "description": "传给引擎的 --call-budget-ms。预算用满时引擎返回 status=preparing（属正常结果，不是错误），可以照原样重试或把这个值调大。"
+    },
+    {
+      "key": "timeout_ms",
+      "label": "单次调用硬超时（毫秒）",
+      "type": "integer",
+      "min": 1000,
+      "max": 3600000,
+      "default": 120000,
+      "description": "插件侧硬超时（含排队时间），到点立刻返回超时错误并重启状态不可信的引擎子进程；宿主取消同样立即生效。"
+    },
+    {
+      "key": "allow_roots",
+      "label": "允许分析的根目录（白名单）",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "default": [],
+      "description": "留空 = 放行任意可读本地路径（引擎加 --allow-path-open）。填了就改成白名单模式：每项必须是一个已存在的绝对目录路径，每项对应一个 --import-root，白名单外的路径由引擎拒绝。两种模式互斥，不会同时出现。"
+    },
+    {
+      "key": "strict_path_trust",
+      "label": "严格路径信任",
+      "type": "bool",
+      "default": false,
+      "description": "打开时给引擎加 --strict-path-trust，收紧对输入路径的信任；默认关闭。"
+    }
+  ]
+}

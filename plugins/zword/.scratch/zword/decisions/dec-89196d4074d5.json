@@ -1,0 +1,77 @@
+{
+  "ai_recommendation": null,
+  "allow_free_text": true,
+  "answer": {
+    "label": "确认，进入原型",
+    "value": "approve"
+  },
+  "created_at_ms": 1798650428613,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798650428613,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798650538817,
+      "revision": 2,
+      "source": "human",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-89196d4074d5",
+  "links": {
+    "effort": "zword-req-0001",
+    "gate": "G1",
+    "interaction_group_key": null,
+    "interaction_id": null,
+    "interaction_kind": null,
+    "interactions": null,
+    "multiple": null,
+    "node": "gate1",
+    "requirement_id": "req-0001",
+    "revision": "r5-b23fb68fc3be6821",
+    "run_id": "run-1798648759320-0",
+    "session_id": null,
+    "source_message_index": null,
+    "stage": "requirement",
+    "ticket_id": null,
+    "tool_call_id": null,
+    "wait_id": "gate1#1",
+    "work_item": null
+  },
+  "options": [
+    {
+      "description": null,
+      "id": "approve",
+      "label": "确认，进入原型"
+    },
+    {
+      "description": null,
+      "id": "rework",
+      "label": "退回修改需求"
+    }
+  ],
+  "project_id": "proj-755a00e15aed",
+  "question": "确认需求与规格（G1）",
+  "question_reason": null,
+  "questions": [],
+  "resolution": {
+    "at_ms": 1798650538817,
+    "rationale": null,
+    "source": "human"
+  },
+  "resolver": {
+    "auto": false,
+    "kind": "human"
+  },
+  "revision": 2,
+  "source": "flow.on_pause",
+  "status": "resolved",
+  "tool_arguments_summary": null,
+  "tool_name": null,
+  "tool_target": null,
+  "updated_at_ms": 1798650538817
+}

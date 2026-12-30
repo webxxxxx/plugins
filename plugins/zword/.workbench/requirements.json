@@ -1,0 +1,16 @@
+{
+  "next_id": 2,
+  "requirements": [
+    {
+      "attachments": [],
+      "blocked_by": [],
+      "body": "把zword打包成标准的spk插件，提供常用的反向能力，方便agent调用",
+      "created_at_ms": 1798648756181,
+      "effort": "zword-req-0001",
+      "id": "req-0001",
+      "title": "zword",
+      "updated_at_ms": 1798648759137
+    }
+  ],
+  "version": 1
+}

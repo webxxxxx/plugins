@@ -1,0 +1,567 @@
+{
+  "ai_recommendation": null,
+  "allow_free_text": false,
+  "answer": {
+    "answers": [
+      {
+        "interaction_id": "plugin-shape",
+        "key": "76:1:plugin-shape",
+        "kind": "question",
+        "labels": [
+          "（推荐）Rust 能力插件：protocol 1 + notify + headerless，每个能力调用内部 spawn 内置 `zword` CLI 并解析它的 JSON stdout；无驻留进程、无端口"
+        ],
+        "ordinal": 1,
+        "selected": [
+          "cap-plugin"
+        ],
+        "source_message_index": 76
+      },
+      {
+        "free_text": "把预编译的放qiniu的prebuild目录下，打包时按平台拉取",
+        "interaction_id": "engine-source",
+        "key": "76:2:engine-source",
+        "kind": "question",
+        "labels": [],
+        "ordinal": 2,
+        "selected": [],
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "platforms",
+        "key": "76:3:platforms",
+        "kind": "question",
+        "labels": [
+          "（推荐）4 个：x86_64-pc-windows-msvc、x86_64-unknown-linux-gnu、aarch64-unknown-linux-gnu、aarch64-apple-darwin；同时把 .plugin.json 的 platforms 收窄到这 4 个"
+        ],
+        "ordinal": 3,
+        "selected": [
+          "four"
+        ],
+        "source_message_index": 76
+      },
+      {
+        "free_text": "怎么做让agent中能直接调用它全部能力",
+        "interaction_id": "capabilities",
+        "key": "76:4:capabilities",
+        "kind": "question",
+        "labels": [],
+        "ordinal": 4,
+        "selected": [],
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "result-shape",
+        "key": "76:5:result-shape",
+        "kind": "question",
+        "labels": [
+          "（推荐）透传引擎 JSON 文本（保留 status / binary_id / next_offset / next_call / 证据字段），插件不改写结构"
+        ],
+        "ordinal": 5,
+        "selected": [
+          "json-passthrough"
+        ],
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "input-shape",
+        "key": "76:6:input-shape",
+        "kind": "question",
+        "labels": [
+          "（推荐）只收宿主机本地路径 path（引擎自己读盘、首次调用会复制进 store）；$file 上传留到后续迭代"
+        ],
+        "ordinal": 6,
+        "selected": [
+          "local-path"
+        ],
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "store-placement",
+        "key": "76:7:store-placement",
+        "kind": "question",
+        "labels": [
+          "（推荐）固定在插件 data 目录下的短路径（如 <SVCD_DATA_DIR>/store），跨调用/跨会话复用；配 list_store 与清理能力；配置可覆盖位置"
+        ],
+        "ordinal": 7,
+        "selected": [
+          "plugin-data"
+        ],
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "web-ui",
+        "key": "76:8:web-ui",
+        "kind": "question",
+        "labels": [
+          "（推荐）headerless：纯能力插件，manifest ui.type=headerless，不新增 webxui 页面，前端骨架保持原样"
+        ],
+        "ordinal": 8,
+        "selected": [
+          "headerless"
+        ],
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "config-security",
+        "key": "76:9:config-security",
+        "kind": "question",
+        "labels": [
+          "（推荐）最小配置（config 模板 + schema + configCheck）：store 路径、默认 budget_ms、可分析根目录白名单 allow_roots（默认空=不限制并在文档说明）、是否启用严格路径信任"
+        ],
+        "ordinal": 9,
+        "selected": [
+          "config-min"
+        ],
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "docs",
+        "key": "76:10:docs",
+        "kind": "question",
+        "labels": [
+          "（推荐）README 写能力清单 + agent 调用顺序（find_function → decompile → callers；status=preparing 重试；复用 binary_id；缺席≠不存在），并把上游 skills/zword 说明随包附带"
+        ],
+        "ordinal": 10,
+        "selected": [
+          "docs-basic"
+        ],
+        "source_message_index": 76
+      }
+    ]
+  },
+  "created_at_ms": 1798649090257,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798649090257,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798649383546,
+      "revision": 2,
+      "source": "human",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-ac25cdf9254d",
+  "links": {
+    "effort": "zword-req-0001",
+    "gate": null,
+    "interaction_group_key": "feb98a46e6b1",
+    "interaction_id": null,
+    "interaction_kind": null,
+    "interactions": [
+      {
+        "interaction_id": "plugin-shape",
+        "key": "76:1:plugin-shape",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 1,
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "engine-source",
+        "key": "76:2:engine-source",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 2,
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "platforms",
+        "key": "76:3:platforms",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 3,
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "capabilities",
+        "key": "76:4:capabilities",
+        "kind": "question",
+        "multiple": true,
+        "ordinal": 4,
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "result-shape",
+        "key": "76:5:result-shape",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 5,
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "input-shape",
+        "key": "76:6:input-shape",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 6,
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "store-placement",
+        "key": "76:7:store-placement",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 7,
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "web-ui",
+        "key": "76:8:web-ui",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 8,
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "config-security",
+        "key": "76:9:config-security",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 9,
+        "source_message_index": 76
+      },
+      {
+        "interaction_id": "docs",
+        "key": "76:10:docs",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 10,
+        "source_message_index": 76
+      }
+    ],
+    "multiple": null,
+    "node": "interaction-group:feb98a46e6b1",
+    "requirement_id": "req-0001",
+    "revision": "r3-c54e702ecfd441e2",
+    "run_id": null,
+    "session_id": "session-1798648759725936901",
+    "source_message_index": null,
+    "stage": "requirement",
+    "ticket_id": null,
+    "tool_call_id": null,
+    "wait_id": null,
+    "work_item": null
+  },
+  "options": [],
+  "project_id": "proj-755a00e15aed",
+  "question": "请一次回答本轮 10 个问题",
+  "question_reason": "已完成事实调研，并写入 deck map。现在进入需求取舍的关键问题轮（第 1 轮）。\n\n事实摘要：原文中的“zword”指的是[sai2fast/zword](https://github.com/sai2fast/zword)（Apache-2.0，Rust），即面向 AI agent 的**逆向（反编译）引擎**。它带 `zword` CLI（默认输出 JSON）和 `zword-mcp` MCP 服务器，分析结果保存在 `--store` 指定的目录中并可复用。所以“常用的反向能力”实际指的是逆向能力：找出函数、反编译成带字节证据的 C 伪代码、查调用者或字符串引用、检索字节或指令、对比版本等。而当前工作区（插件 `zword`）只是一个标准 spk 空骨架（`manifest` 中只有 `ping`、`state`、`bootstrap` 三项能力，`webxui/pages` 为空，deck 中没有任何既有实施票需要保留）。",
+  "questions": [
+    {
+      "description": null,
+      "interaction_id": "plugin-shape",
+      "key": "76:1:plugin-shape",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "cap-plugin",
+          "label": "（推荐）Rust 能力插件：protocol 1 + notify + headerless，每个能力调用内部 spawn 内置 `zword` CLI 并解析它的 JSON stdout；无驻留进程、无端口"
+        },
+        {
+          "description": null,
+          "id": "mcp-service",
+          "label": "服务包装：插件把内置 `zword-mcp` 起成常驻服务，能力只做转发，可共享 worker 池与内存缓存（但要管端口/生命周期，且宿主禁止插件自起对外服务）"
+        },
+        {
+          "description": null,
+          "id": "in-process",
+          "label": "把 zword 当 Rust 库链接进插件进程内调用（构建最重，需 Rust ≥1.98）"
+        }
+      ],
+      "ordinal": 1,
+      "source_message_index": 76,
+      "title": "插件形态：Rust 能力插件（内置 zword CLI，每次调用起子进程）还是服务包装（常驻 zword-mcp）？"
+    },
+    {
+      "description": null,
+      "interaction_id": "engine-source",
+      "key": "76:2:engine-source",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "prebuilt-026",
+          "label": "（推荐）构建时按目标平台下载官方 v0.2.6 预编译归档，用上游 SHA256SUMS 校验后把引擎二进制放进 package/payload/，版本钉死在构建脚本常量里"
+        },
+        {
+          "description": null,
+          "id": "prebuilt-latest",
+          "label": "构建时拉最新 release（不推荐：上游 0.2.7 起 sweep 产物需重新 prepare，产物不兼容）"
+        },
+        {
+          "description": null,
+          "id": "source-build",
+          "label": "构建时从源码 cargo 构建引擎（需 Rust ≥1.98、约 2 GiB 构建盘、构建时间长）"
+        },
+        {
+          "description": null,
+          "id": "system-path",
+          "label": "不内置引擎，运行时用配置指定的本机 zword 可执行文件（包小，但 agent 开箱即用性差）"
+        }
+      ],
+      "ordinal": 2,
+      "source_message_index": 76,
+      "title": "引擎从哪来、怎么钉版本？"
+    },
+    {
+      "description": null,
+      "interaction_id": "platforms",
+      "key": "76:3:platforms",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "four",
+          "label": "（推荐）4 个：x86_64-pc-windows-msvc、x86_64-unknown-linux-gnu、aarch64-unknown-linux-gnu、aarch64-apple-darwin；同时把 .plugin.json 的 platforms 收窄到这 4 个"
+        },
+        {
+          "description": null,
+          "id": "five",
+          "label": "5 个：上面 4 个 + aarch64-pc-windows-msvc"
+        },
+        {
+          "description": null,
+          "id": "win-only",
+          "label": "先只做本机 x86_64-pc-windows-msvc，跑通后再扩"
+        },
+        {
+          "description": null,
+          "id": "keep-seven",
+          "label": "保留 7 个平台声明，无预编译包的平台在构建时明确报错退出"
+        }
+      ],
+      "ordinal": 3,
+      "source_message_index": 76,
+      "title": "包要覆盖哪些平台？（上游只有 4 个平台有官方预编译包；当前 .plugin.json 列了 7 个，其中 intel mac / musl / armv7 无包）"
+    },
+    {
+      "description": null,
+      "interaction_id": "capabilities",
+      "key": "76:4:capabilities",
+      "kind": "question",
+      "multiple": true,
+      "options": [
+        {
+          "description": null,
+          "id": "core-qa",
+          "label": "（推荐）核心问答：decompile、find_function、callers、callees、find_string、xrefs、function_at"
+        },
+        {
+          "description": null,
+          "id": "search",
+          "label": "（推荐）检索：search_bytes、search_constants、search_instructions、instructions_at"
+        },
+        {
+          "description": null,
+          "id": "diff-emulate",
+          "label": "（推荐）对比与模拟：diff（旧/新两版本）、emulate（在引擎 IR 上跑函数，不执行样本）"
+        },
+        {
+          "description": null,
+          "id": "store-ops",
+          "label": "（推荐）store 管理：list_store（已分析二进制）、inspect（架构/格式元信息）、清理 store 的能力"
+        },
+        {
+          "description": null,
+          "id": "raw-escape",
+          "label": "通用逃生口：一个 zword_call / zword_raw 能力，透传任意子命令+参数，覆盖没列入的 140 条命令"
+        },
+        {
+          "description": null,
+          "id": "sweep",
+          "label": "整二进制批量：sweep（全量反编译导出 TSV / 作业状态）"
+        },
+        {
+          "description": null,
+          "id": "all-171",
+          "label": "全量映射（不推荐）：把 zword-mcp 的 171 个工具逐个做成插件能力"
+        }
+      ],
+      "ordinal": 4,
+      "source_message_index": 76,
+      "title": "能力清单：暴露哪些逆向能力？（可多选；我推荐 ①②③④，即约 12 个精选能力）"
+    },
+    {
+      "description": null,
+      "interaction_id": "result-shape",
+      "key": "76:5:result-shape",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "json-passthrough",
+          "label": "（推荐）透传引擎 JSON 文本（保留 status / binary_id / next_offset / next_call / 证据字段），插件不改写结构"
+        },
+        {
+          "description": null,
+          "id": "json-plus-text",
+          "label": "JSON 为主，另给 decompile 一个可选纯文本开关（伪代码直出，便于小上下文模型）"
+        },
+        {
+          "description": null,
+          "id": "summary",
+          "label": "插件把引擎 JSON 整理成人读摘要（不推荐：会丢 next_call 与证据字段）"
+        }
+      ],
+      "ordinal": 5,
+      "source_message_index": 76,
+      "title": "能力返回给 agent 的形态？"
+    },
+    {
+      "description": null,
+      "interaction_id": "input-shape",
+      "key": "76:6:input-shape",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "local-path",
+          "label": "（推荐）只收宿主机本地路径 path（引擎自己读盘、首次调用会复制进 store）；$file 上传留到后续迭代"
+        },
+        {
+          "description": null,
+          "id": "path-and-file",
+          "label": "同时支持 path 与 svcd 的 $file 文件包（agent 上传样本即分析，要处理落盘目录与 Windows ACL 限制）"
+        }
+      ],
+      "ordinal": 6,
+      "source_message_index": 76,
+      "title": "被分析文件怎么交给插件？"
+    },
+    {
+      "description": null,
+      "interaction_id": "store-placement",
+      "key": "76:7:store-placement",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "plugin-data",
+          "label": "（推荐）固定在插件 data 目录下的短路径（如 <SVCD_DATA_DIR>/store），跨调用/跨会话复用；配 list_store 与清理能力；配置可覆盖位置"
+        },
+        {
+          "description": null,
+          "id": "user-home",
+          "label": "放用户目录（如 ~/zword/store，对齐上游 zword-mcp setup 默认）"
+        },
+        {
+          "description": null,
+          "id": "per-call",
+          "label": "每次调用由 agent 传 store 参数（灵活但易碎片化）"
+        }
+      ],
+      "ordinal": 7,
+      "source_message_index": 76,
+      "title": "分析库（--store）放哪、怎么清理？"
+    },
+    {
+      "description": null,
+      "interaction_id": "web-ui",
+      "key": "76:8:web-ui",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "headerless",
+          "label": "（推荐）headerless：纯能力插件，manifest ui.type=headerless，不新增 webxui 页面，前端骨架保持原样"
+        },
+        {
+          "description": null,
+          "id": "web-lite",
+          "label": "轻量页面：只读展示 store 里的二进制 / 函数列表 / 伪代码（用现有内置组件与样式，保持编辑器可往返）"
+        },
+        {
+          "description": null,
+          "id": "web-full",
+          "label": "完整工作台页面：函数树 + 伪代码证据 + 版本 diff"
+        }
+      ],
+      "ordinal": 8,
+      "source_message_index": 76,
+      "title": "要不要 Web 页面？（项目是标准 WebXUI 工程，但本需求聚焦 agent 调用）"
+    },
+    {
+      "description": null,
+      "interaction_id": "config-security",
+      "key": "76:9:config-security",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "config-min",
+          "label": "（推荐）最小配置（config 模板 + schema + configCheck）：store 路径、默认 budget_ms、可分析根目录白名单 allow_roots（默认空=不限制并在文档说明）、是否启用严格路径信任"
+        },
+        {
+          "description": null,
+          "id": "no-config",
+          "label": "零配置：全部走内置默认（store 在插件 data、budget 2000ms、不限制路径），以后需要再加"
+        },
+        {
+          "description": null,
+          "id": "config-full",
+          "label": "完整配置：再加 workers、最大输出字节、decompile 默认 detail、emulate 开关等"
+        }
+      ],
+      "ordinal": 9,
+      "source_message_index": 76,
+      "title": "配置项与路径安全边界：要不要配置和白名单？（逆向会读任意本地二进制，并把整个文件复制进 store）"
+    },
+    {
+      "description": null,
+      "interaction_id": "docs",
+      "key": "76:10:docs",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "docs-basic",
+          "label": "（推荐）README 写能力清单 + agent 调用顺序（find_function → decompile → callers；status=preparing 重试；复用 binary_id；缺席≠不存在），并把上游 skills/zword 说明随包附带"
+        },
+        {
+          "description": null,
+          "id": "docs-manifest-only",
+          "label": "只把用法写进每个能力的 manifest desc，不额外加文档"
+        },
+        {
+          "description": null,
+          "id": "docs-none",
+          "label": "不加任何文档"
+        }
+      ],
+      "ordinal": 10,
+      "source_message_index": 76,
+      "title": "文档交付到什么程度？"
+    }
+  ],
+  "resolution": {
+    "at_ms": 1798649383546,
+    "rationale": "在 agent 界面直接回答",
+    "source": "human"
+  },
+  "resolver": {
+    "auto": false,
+    "kind": "human"
+  },
+  "revision": 2,
+  "source": "agent.question",
+  "status": "resolved",
+  "tool_arguments_summary": null,
+  "tool_name": null,
+  "tool_target": null,
+  "updated_at_ms": 1798649383546
+}

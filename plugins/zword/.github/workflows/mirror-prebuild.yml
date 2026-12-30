@@ -1,0 +1,73 @@
+name: mirror-prebuild
+
+# 把上游 zword 的预编译归档镜像到七牛 prebuild/zword/<version>/。
+# 布局与清单字段对齐仓库根 prebuild.json（scripts/upload_prebuild.py 读写同一份定义），
+# 七牛凭据与镜像域名都来自现有 secrets，仓库里不写死域名。
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只打印上传计划，不真正上传'
+        type: boolean
+        default: false
+  # 只有主分支才真上传；别的分支用 workflow_dispatch + dry_run 看计划
+  push:
+    branches: [master]
+    paths:
+      - prebuild.json
+      - scripts/upload_prebuild.py
+      - scripts/prepare_payload.py
+      - .github/workflows/mirror-prebuild.yml
+
+concurrency:
+  group: mirror-prebuild-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 预编译脚本自测
+        run: python -m unittest discover -s scripts -p "test_*.py" -v
+
+      # 干跑不需要 SDK：先把归档取齐（缺的或摘要不符的从 prebuild.json 的 releaseUrl
+      # 重新下载）并核对大小/摘要与 prebuild.json 一致，再决定要不要真的上传。
+      - name: 校验归档摘要（干跑，不装 SDK）
+        run: python scripts/upload_prebuild.py --fetch --dry-run
+
+      - name: 安装七牛 SDK
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
+        run: python -m pip install --disable-pip-version-check 'qiniu<8'
+
+      - name: 上传到七牛镜像
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
+        env:
+          QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
+          QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
+          QINIU_BUCKET: ${{ secrets.QINIU_BUCKET }}
+          ZWORD_PREBUILD_DOMAIN: ${{ secrets.QINIU_DOMAIN }}
+        run: python scripts/upload_prebuild.py
+
+      # 闭环：用构建期那套 prepare_payload.py 走同一个域名把四个平台各拉一遍，
+      # 证明"缺文件时能从镜像拉到"，键或域名漂移会在这里红。
+      - name: 从镜像回读验证（走 prepare_payload 的布局）
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
+        env:
+          ZWORD_PREBUILD_DOMAIN: ${{ secrets.QINIU_DOMAIN }}
+        run: |
+          set -eu
+          for platform in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu \
+                          aarch64-unknown-linux-gnu aarch64-apple-darwin; do
+            python scripts/prepare_payload.py --platform "$platform" \
+              --package "$RUNNER_TEMP/verify-$platform" \
+              --cache-dir "$RUNNER_TEMP/verify-cache-$platform"
+          done

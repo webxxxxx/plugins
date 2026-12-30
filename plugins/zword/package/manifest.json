@@ -1,0 +1,699 @@
+{
+  "capabilities": [
+    {
+      "desc": "示例能力：回显 message，用于验证插件协议",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "ping"
+    },
+    {
+      "desc": "标准项目状态持久化：load/save/delete/get/set/patch，写插件 data/state/state.json",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "type": "string"
+          },
+          "patch": {
+            "type": "object"
+          },
+          "path": {
+            "type": "string"
+          },
+          "state": {},
+          "value": {}
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      "name": "state"
+    },
+    {
+      "name": "bootstrap",
+      "desc": "安装时执行项目表迁移（经宿主 Turso 插件执行幂等 migrate）",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "database": {
+            "type": "string"
+          },
+          "migrations": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "database",
+          "migrations"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "find_function",
+      "desc": "find_function：按名字定位函数、导入或数据符号（映射上游同名 MCP 工具）：从 path 或 binary_id 搜索 ELF/Mach-O 符号、PE 导入导出与 Go 表等；行在 matches 里，按 next_offset 翻页。参数名与上游 inputSchema 一致，返回上游原始 JSON（status/binary_id/next_offset 等字段原样保留）",
+      "effect": "write",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "annotations": {
+            "description": "Show saved annotations (default true).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "binary_id": {
+            "description": "64-digit binary ID returned by an earlier call. The fastest way to\nname a binary. Provide binary_id or path, not both.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "budget_ms": {
+            "description": "Milliseconds this call may wait for index preparation before it\nreturns status preparing. Defaults to 2000. Maximum 600000.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "classes": {
+            "description": "decompile, callers, callees: add C++ class facts (resolved virtual\ncalls, Class::slot_N names; inferred) at read time (default true).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "contains": {
+            "default": false,
+            "description": "Match names that contain the text instead of the whole name. Defaults to false.",
+            "type": "boolean"
+          },
+          "detail": {
+            "description": "Reply shape: brief (default) or full. brief keeps the answer,\nstatus, partial (which sources are partial), inferred (which parts\nare inferred), and the binary_id of a call made by path. full adds\nindex summaries and IDs, artifact pins, coverage, extents, evidence,\nevery call or string site, and notes. A brief answer is the full\nanswer with keys left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ignore_case": {
+            "default": false,
+            "description": "Compare without regard to case. Defaults to false.",
+            "type": "boolean"
+          },
+          "image": {
+            "description": "For a container, the member image to analyze in this same call: a\nkext bundle id or com.apple.kernel of a kernelcache or kernel\ncollection; a member name of an IPSW or other archive (or text only\none member name contains), then ! and an image inside the member;\nan install name (or its last component) of a dyld shared cache\ngiven by path; a slice index or architecture (x86_64, arm64,\narm64e, i386, arm) of a universal Mach-O. The result's binary_id is\nthe member's; image_selection records the choice. An archive is\nread in place. A dyld cache path is read in place too: its files are\nhashed, not copied, and later analysis re-verifies them and fails,\nnaming the file, if one changed. image_selection reports the address\nmapping and the bytes hashed and stored.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "Matches per page, from 1 to 256. Defaults to 32.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Raw or demangled name, for example main, CreateFileW, or core::fmt::write.",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Zero-based offset among matches. Use the previous next_offset.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "Local file under the server's import root: an ELF, PE, or thin\nMach-O image, or with image a container (IPSW or other ZIP-family\narchive, kernelcache, kernel collection, dyld shared cache,\nuniversal Mach-O). Relative paths use that root. The file is\nimported on first use and the result carries its binary_id for\nlater calls. Absolute paths must still resolve within the import root.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "decompile",
+      "desc": "decompile：把原生函数反编译成带字节证据的 C 伪代码（映射上游同名 MCP 工具）：按 name、address、export 或 entry 指定函数，instruction_limit 一并给出解码后的原始字节证据，按 next_call 续页。参数名与上游 inputSchema 一致，返回上游原始 JSON",
+      "effect": "write",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "address": {
+            "description": "Hexadecimal virtual address. For decompile, callers, and callees it\nmay be anywhere inside the function.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "annotations": {
+            "description": "Show saved annotations (default true).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "assume_entry": {
+            "default": false,
+            "description": "Treat address as a function start and skip the function index.\nFastest on a cold store.",
+            "type": "boolean"
+          },
+          "binary_id": {
+            "description": "64-digit binary ID returned by an earlier call. The fastest way to\nname a binary. Provide binary_id or path, not both.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "budget_ms": {
+            "description": "Milliseconds this call may wait for index preparation before it\nreturns status preparing. Defaults to 2000. Maximum 600000.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "classes": {
+            "description": "decompile, callers, callees: add C++ class facts (resolved virtual\ncalls, Class::slot_N names; inferred) at read time (default true).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "compact_evidence": {
+            "default": false,
+            "description": "Return line sources, bytes and call sites instead of a pseudocode string. Leave off when a decoded window suffices.",
+            "type": "boolean"
+          },
+          "debug_info": {
+            "description": "Load the ELF's own DWARF first (default true); false also skips pdb.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "detail": {
+            "description": "Reply shape: brief (default) or full. brief keeps the answer,\nstatus, partial (which sources are partial), inferred (which parts\nare inferred), and the binary_id of a call made by path. full adds\nindex summaries and IDs, artifact pins, coverage, extents, evidence,\nevery call or string site, and notes. A brief answer is the full\nanswer with keys left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entry": {
+            "default": false,
+            "description": "Decompile and save the executable header entry. Supply this in place of name or address.",
+            "type": "boolean"
+          },
+          "export": {
+            "description": "Exact, case-sensitive executable PE export name. Supply this in place of entry, name, or address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image": {
+            "description": "For a container, the member image to analyze in this same call: a\nkext bundle id or com.apple.kernel of a kernelcache or kernel\ncollection; a member name of an IPSW or other archive (or text only\none member name contains), then ! and an image inside the member;\nan install name (or its last component) of a dyld shared cache\ngiven by path; a slice index or architecture (x86_64, arm64,\narm64e, i386, arm) of a universal Mach-O. The result's binary_id is\nthe member's; image_selection records the choice. An archive is\nread in place. A dyld cache path is read in place too: its files are\nhashed, not copied, and later analysis re-verifies them and fails,\nnaming the file, if one changed. image_selection reports the address\nmapping and the bytes hashed and stored.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "immediates": {
+            "default": false,
+            "description": "Include exact decimal operands from observed instruction bytes where supported. Defaults to 16 rows without instruction_limit.",
+            "type": "boolean"
+          },
+          "instruction_address": {
+            "description": "Known instruction address for a sequential evidence window on any pseudocode page.\nDefaults to 16 rows without instruction_limit. next_call advances the text only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instruction_before": {
+            "description": "Rows before instruction_address for earlier setup. Defaults to one third of instruction_limit. Use 0 to decode forward only.",
+            "format": "uint",
+            "maximum": 63,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "instruction_limit": {
+            "description": "Add 1 to 64 decoded rows with file bytes. Without instruction_address, use a graph prefix.\nInclude immediates to read exact decoded decimal operands.",
+            "format": "uint",
+            "maximum": 64,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_bytes": {
+            "description": "Pseudocode bytes to return before paging, from 1 to 1048576.\nDefaults to 32768. A longer function comes back with complete_text false, next_offset\nand next_call (the call that returns the next lines).",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_reply_bytes": {
+            "description": "JSON reply bytes including metadata and evidence. Defaults to 16384.",
+            "format": "uint",
+            "maximum": 1572864,
+            "minimum": 1024,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Function, import, or symbol name. Provide name or address, not both.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "offset": {
+            "description": "First pseudocode line to return. Use the previous next_offset. Defaults to 0.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "Local file under the server's import root: an ELF, PE, or thin\nMach-O image, or with image a container (IPSW or other ZIP-family\narchive, kernelcache, kernel collection, dyld shared cache,\nuniversal Mach-O). Relative paths use that root. The file is\nimported on first use and the result carries its binary_id for\nlater calls. Absolute paths must still resolve within the import root.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pdb": {
+            "description": "PE: load a matching local PDB first (default true); see reply pdb.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "types": {
+            "description": "Apply saved types (define_types, apply_type, load_debug_info):\nfield names, parameter names, prototypes. Defaults to true.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "with_evidence": {
+            "default": false,
+            "description": "Verbose line records include source and control evidence, stack accesses, and\ntoken tuples for syntax coloring and provenance. Token IDs index metadata.\nUse compact_evidence for line sources or instruction_limit for decoded bytes.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "callers",
+      "desc": "callers：查谁调用了目标函数（映射上游同名 MCP 工具）：按 name 或 address 找出直接控制转移的调用者，via 说明调用方式（call、tail_jump 等），decompile_rows 可附带调用者伪代码。参数名与上游 inputSchema 一致，返回上游原始 JSON",
+      "effect": "write",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "address": {
+            "description": "Hexadecimal virtual address. For decompile, callers, and callees it\nmay be anywhere inside the function.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "annotations": {
+            "description": "Show saved annotations (default true).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "binary_id": {
+            "description": "64-digit binary ID returned by an earlier call. The fastest way to\nname a binary. Provide binary_id or path, not both.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "budget_ms": {
+            "description": "Milliseconds this call may wait for index preparation before it\nreturns status preparing. Defaults to 2000. Maximum 600000.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "classes": {
+            "description": "decompile, callers, callees: add C++ class facts (resolved virtual\ncalls, Class::slot_N names; inferred) at read time (default true).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "decompile_bytes": {
+            "description": "Pseudocode bytes of each attached decompilation, from 1 to 131072.\nDefaults to 24576 each and 49152 for all of one answer. An\nattachment with complete_text false was cut or left out: its\nnext_call is the decompile call that returns the rest.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "decompile_rows": {
+            "description": "Also decompile the first listed functions, from 0 to 8, and return\ntheir pseudocode in decompiled, so one call answers what the code\ndoes. Defaults to 0.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "detail": {
+            "description": "Reply shape: brief (default) or full. brief keeps the answer,\nstatus, partial (which sources are partial), inferred (which parts\nare inferred), and the binary_id of a call made by path. full adds\nindex summaries and IDs, artifact pins, coverage, extents, evidence,\nevery call or string site, and notes. A brief answer is the full\nanswer with keys left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image": {
+            "description": "For a container, the member image to analyze in this same call: a\nkext bundle id or com.apple.kernel of a kernelcache or kernel\ncollection; a member name of an IPSW or other archive (or text only\none member name contains), then ! and an image inside the member;\nan install name (or its last component) of a dyld shared cache\ngiven by path; a slice index or architecture (x86_64, arm64,\narm64e, i386, arm) of a universal Mach-O. The result's binary_id is\nthe member's; image_selection records the choice. An archive is\nread in place. A dyld cache path is read in place too: its files are\nhashed, not copied, and later analysis re-verifies them and fails,\nnaming the file, if one changed. image_selection reports the address\nmapping and the bytes hashed and stored.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "Rows per page, from 1 to 256. Defaults to 32.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Function, import, or symbol name. Provide name or address, not both.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "offset": {
+            "description": "Zero-based offset among rows. Use the previous next_offset.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "Local file under the server's import root: an ELF, PE, or thin\nMach-O image, or with image a container (IPSW or other ZIP-family\narchive, kernelcache, kernel collection, dyld shared cache,\nuniversal Mach-O). Relative paths use that root. The file is\nimported on first use and the result carries its binary_id for\nlater calls. Absolute paths must still resolve within the import root.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "with_target": {
+            "default": false,
+            "description": "Also decompile the function or address asked about and return it as\ntarget_decompilation.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "find_string",
+      "desc": "find_string：按文本查字符串及其引用函数（映射上游同名 MCP 工具）：默认子串匹配，exact 求整串，decompile_rows 可附带引用者伪代码。参数名与上游 inputSchema 一致，返回上游原始 JSON（status/next_offset 等字段原样保留）",
+      "effect": "write",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "annotations": {
+            "description": "Show saved annotations (default true).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "binary_id": {
+            "description": "64-digit binary ID returned by an earlier call. The fastest way to\nname a binary. Provide binary_id or path, not both.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "budget_ms": {
+            "description": "Milliseconds this call may wait for index preparation before it\nreturns status preparing. Defaults to 2000. Maximum 600000.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "classes": {
+            "description": "decompile, callers, callees: add C++ class facts (resolved virtual\ncalls, Class::slot_N names; inferred) at read time (default true).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "decompile_bytes": {
+            "description": "Pseudocode bytes of each attached decompilation, from 1 to 131072.\nDefaults to 24576 each and 49152 for all of one answer. An\nattachment with complete_text false was cut or left out: its\nnext_call is the decompile call that returns the rest.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "decompile_rows": {
+            "description": "Also decompile the first functions that use the listed strings, from 0 to 8, and return\ntheir pseudocode in decompiled, so one call answers what the code\ndoes. Defaults to 0.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "detail": {
+            "description": "Reply shape: brief (default) or full. brief keeps the answer,\nstatus, partial (which sources are partial), inferred (which parts\nare inferred), and the binary_id of a call made by path. full adds\nindex summaries and IDs, artifact pins, coverage, extents, evidence,\nevery call or string site, and notes. A brief answer is the full\nanswer with keys left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exact": {
+            "default": false,
+            "description": "Whole-string equality. Leave false for a fragment, a log-message excerpt, or text\ninside a longer constant.",
+            "type": "boolean"
+          },
+          "ignore_case": {
+            "default": false,
+            "description": "Compare without regard to case.",
+            "type": "boolean"
+          },
+          "image": {
+            "description": "For a container, the member image to analyze in this same call: a\nkext bundle id or com.apple.kernel of a kernelcache or kernel\ncollection; a member name of an IPSW or other archive (or text only\none member name contains), then ! and an image inside the member;\nan install name (or its last component) of a dyld shared cache\ngiven by path; a slice index or architecture (x86_64, arm64,\narm64e, i386, arm) of a universal Mach-O. The result's binary_id is\nthe member's; image_selection records the choice. An archive is\nread in place. A dyld cache path is read in place too: its files are\nhashed, not copied, and later analysis re-verifies them and fails,\nnaming the file, if one changed. image_selection reports the address\nmapping and the bytes hashed and stored.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "Strings per page, from 1 to 32. Defaults to 8.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_references": {
+            "description": "References listed per string, from 1 to 128. Defaults to 16.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "offset": {
+            "description": "Zero-based offset among matching strings. Use the previous next_offset.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "Local file under the server's import root: an ELF, PE, or thin\nMach-O image, or with image a container (IPSW or other ZIP-family\narchive, kernelcache, kernel collection, dyld shared cache,\nuniversal Mach-O). Relative paths use that root. The file is\nimported on first use and the result carries its binary_id for\nlater calls. Absolute paths must still resolve within the import root.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Text to find anywhere in a string, including a fragment of a longer constant.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "zword_tools",
+      "desc": "实时向运行中的 zword 引擎要权威工具目录（打包期不落任何目录快照）：无参返回上游 server instructions 与分页目录；name 取单个工具的完整描述与 inputSchema；query 按关键词检索；offset/limit 分页。调用任意工具用 zword_call {tool, arguments}",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "每页条目数，1 到 20，默认 10（与上游 discover_tools 一致）",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "description": "上游工具名，精确匹配：返回该工具的完整描述与 inputSchema。不能与 query、offset、limit 同用，最多 128 字节",
+            "type": "string"
+          },
+          "offset": {
+            "description": "分页起始偏移，默认 0；用上一页返回的 next_offset 续页",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query": {
+            "description": "按关键词检索工具名与描述（不区分大小写，空格分隔的词全都要命中），最多 128 字节",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "zword_call",
+      "desc": "转发任意 zword 引擎 MCP 工具：{tool, arguments}；原样透传上游 JSON 结果（超过 1 MiB 走 $blobPath），黑名单（patch_write、debug_*、show_in_gui、set_session_focus）返回明确说明且不发起调用",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "description": "传给上游 zword 工具的参数对象，字段按上游 inputSchema（可用 zword_tools 查询）",
+            "type": "object"
+          },
+          "tool": {
+            "description": "上游 zword MCP 工具名，例如 find_function / decompile / callers / find_string / diff_binaries",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "list_store",
+      "desc": "只读列出分析库（store）里已有哪些二进制与占用：映射上游 zword 的 list_store 工具，参数与结果原样透传（字段与分页语义由上游负责，插件不改写）；给 binary_id 或 path 可以只看一个二进制的索引与 sweep",
+      "effect": "read",
+      "inputSchema": {
+        "properties": {
+          "binary_id": {
+            "description": "只看一个二进制（上游列出它的索引与 sweep 明细），原样透传给上游 list_store",
+            "type": "string"
+          },
+          "limit": {
+            "description": "每页条数，原样透传给上游 list_store（语义由上游负责）",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "分页偏移，原样透传给上游 list_store（语义由上游负责）",
+            "type": "integer"
+          },
+          "path": {
+            "description": "已导入 store 内文件的路径，代替 binary_id，原样透传给上游 list_store",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "store_clear",
+      "desc": "清理分析库（store）：默认只删 sweep 中间产物，force:true 才删整个 store 目录；删前先停止常驻引擎子进程，删完不自动重启（下次能力调用会重新拉起）；只操作插件解析出的那个 store 目录，不受 allow_roots 影响",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "force": {
+            "description": "默认 false：只清 sweep 中间产物；true：删除整个 store 目录（含全部已分析二进制与索引）",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    }
+  ],
+  "dependencies": [],
+  "desc": "zword · 标准 spk 应用",
+  "exec": {
+    "path": "payload/bin/zword",
+    "ready": "notify"
+  },
+  "config": "config/config.json",
+  "configSchema": "config.schema.json",
+  "configCheck": {
+    "path": "payload/bin/zword",
+    "args": [
+      "--check-config"
+    ]
+  },
+  "id": "zword",
+  "minSvcd": "0.2.13",
+  "name": "zword",
+  "protocol": 1,
+  "schema": 1,
+  "version": "0.1.0"
+}
