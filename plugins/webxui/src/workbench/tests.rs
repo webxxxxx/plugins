@@ -2731,6 +2731,126 @@ fn headless_project_skips_prototype_and_allows_empty_release() {
 }
 
 #[test]
+fn headless_g1_decision_label_matches_spec_route() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({"project_id": "p1", "title": "Demo App", "headless": true}),
+    );
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "确认需求与规格（G1）",
+            "options": [
+                {"id": "approve", "label": "确认，进入原型"},
+                {"id": "rework", "label": "退回修改需求"}
+            ],
+            "allow_free_text": true,
+            "source": "flow.on_pause",
+            "gate": "G1"
+        }),
+    );
+    let id = opened["decision"]["id"]
+        .as_str()
+        .expect("decision id")
+        .to_string();
+    assert_eq!(
+        opened["decision"]["options"][0]["label"],
+        json!("确认，进入规格复核")
+    );
+    assert_eq!(
+        opened["decision"]["options"][1]["label"],
+        json!("退回修改需求")
+    );
+
+    // Simulate an existing pending decision written with the legacy pageful label.
+    let project = store::project(&paths, "p1").expect("project");
+    let path = store::scratch_dir(&project)
+        .join("decisions")
+        .join(format!("{id}.json"));
+    let mut raw: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    raw["options"][0]["label"] = json!("确认，进入原型");
+    fs::write(&path, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+    let listed = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_list",
+        json!({"project_id": "p1"}),
+    );
+    let row = listed["decisions"]
+        .as_array()
+        .expect("decisions")
+        .iter()
+        .find(|row| row["id"] == json!(id))
+        .expect("listed decision");
+    assert_eq!(row["options"][0]["label"], json!("确认，进入规格复核"));
+    let got = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_get",
+        json!({"project_id": "p1", "id": id}),
+    );
+    assert_eq!(
+        got["decision"]["options"][0]["label"],
+        json!("确认，进入规格复核")
+    );
+
+    // Resolved G1 history uses the same label mapping for options and answer.label.
+    raw["status"] = json!("resolved");
+    raw["answer"] = json!({"label": "确认，进入原型", "value": "approve"});
+    fs::write(&path, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+    let listed = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_list",
+        json!({"project_id": "p1"}),
+    );
+    let row = listed["decisions"]
+        .as_array()
+        .expect("decisions")
+        .iter()
+        .find(|row| row["id"] == json!(id))
+        .expect("listed decision");
+    assert_eq!(row["options"][0]["label"], json!("确认，进入规格复核"));
+    assert_eq!(
+        row["answer"]["label"],
+        json!("确认，进入规格复核")
+    );
+    assert_eq!(row["answer"]["value"], json!("approve"));
+
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({"project_id": "p1", "title": "Demo App", "headless": false}),
+    );
+    let listed = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_list",
+        json!({"project_id": "p1"}),
+    );
+    let row = listed["decisions"]
+        .as_array()
+        .expect("decisions")
+        .iter()
+        .find(|row| row["id"] == json!(id))
+        .expect("listed decision");
+    assert_eq!(row["options"][0]["label"], json!("确认，进入原型"));
+    assert_eq!(row["answer"]["label"], json!("确认，进入原型"));
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
 fn simple_projects_use_standard_svelte_scaffold_and_can_bind_and_delete() {
     let paths = paths();
     let wb = workbench(&paths);

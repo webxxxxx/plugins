@@ -1022,3 +1022,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 验证：agent core 全量 **416 passed**（新增 blob 展开及缺失兜底测试）、agent 插件全量 **213 passed**；新增 JS `agent-child-session.test.mjs` 与 `session-state.test.mjs` 通过，`node --check` 通过。重装 agent 0.41.153 PID **18656**，安装 UI 文件与源码哈希一致。真实 `agent.subagent_children` 两条子会话均为 `status:"done"`；headless Edge 打开真实活动根会话后，子会话列表显示“已完成 · read”，点击子代理标签页并在消息区滚动到顶部可见首条用户任务“只读调研，不要修改任何文件…”，页面无 JS 错误。
 - 已知既有问题：`agent/tests/ui-dom.test.mjs` 在无关的 `running state sync` 用例失败；在未含本次改动的 `main`（`6d38d37`）临时 worktree 复跑同样失败，确认非本次引入。
 - 边界：首次打开极端长子会话超过 200 页上限时不会加载到最早历史；`session_view` 单条消息仍受帧预算裁剪；旧标签页需刷新或重新打开。
+
+## 119. 无页面应用 G1 选项文案与实际路由对齐（插件 ADR-0155）
+
+- 问题：截图显示 `zword`（`headless:true`）的“确认需求与规格（G1）”待办仍提供“确认，进入原型”。用户质疑无页面应用为什么还有这个待办。
+- 设计核对：G1 是需求/规格确认门，headless 仍需要用户确认；`requirement_route` 在 G1 后把 headless 直接送到 `spec`，跳过原型/G2。G1 不能删，问题只是 flow 的 `on_pause` 选项静态写成“确认，进入原型”。
+- 修复：`workbench/decisions.rs` 新增按项目类型规范化 G1 标签：headless 的 `approve` 显示“确认，进入规格复核”，有页面项目显示“确认，进入原型”；同时规范化 resolved/skipped 历史记录的 `options` 和 `answer.label`，只替换两个已知标签，不改选项 id、`answer.value`、状态、时间或审计历史。`open` 保存前调用，`all_decisions`/`load_decision` 读取时调用；因此新待办、已有 pending、列表/详情/history、resolve/skip 路径均一致。
+- 验证：Rust 全量 **235 passed**（新增 `headless_g1_decision_label_matches_spec_route`，含 legacy pending、resolved history、headless 切回有页面）；重装 WebXUI 0.3.211 PID **6668**。真实 `zword` 的 `dec-89196d4074d5` 在验证期间已由用户提交为 resolved（pending=0），安装新版后其选项与 `answer.label` 都显示“确认，进入规格复核”，`answer.value=approve`；`D:\test` 两条 G1 历史仍显示“确认，进入原型”。未代为重提或修改用户决策。
+- 边界：G1 仍会保留，只是文案按项目类型对齐；读取时规范化不写盘，用户提交时才会保存归一文案；历史 G1 标签跟随当前项目类型，审计状态/value 不变。

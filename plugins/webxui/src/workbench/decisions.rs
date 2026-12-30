@@ -28,7 +28,10 @@ fn decision_path(project: &Project, id: &str) -> PathBuf {
 fn load_decision(project: &Project, id: &str) -> Result<Value, String> {
     let path = decision_path(project, id);
     let bytes = fs::read(&path).map_err(|error| format!("Decision {id} 不存在或不可读：{error}"))?;
-    serde_json::from_slice(&bytes).map_err(|error| format!("Decision {id} 不是有效 JSON：{error}"))
+    let mut decision: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("Decision {id} 不是有效 JSON：{error}"))?;
+    normalize_gate_labels(project, &mut decision);
+    Ok(decision)
 }
 
 fn save_decision(project: &Project, id: &str, decision: &Value) -> Result<(), String> {
@@ -50,7 +53,8 @@ fn all_decisions(project: &Project) -> Result<Vec<Value>, String> {
         let Ok(bytes) = fs::read(&path) else {
             continue;
         };
-        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+        if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) {
+            normalize_gate_labels(project, &mut value);
             rows.push(value);
         }
     }
@@ -64,6 +68,55 @@ fn all_decisions(project: &Project) -> Result<Vec<Value>, String> {
         key(left).cmp(&key(right))
     });
     Ok(rows)
+}
+
+const G1_PAGE_APPROVE_LABEL: &str = "确认，进入原型";
+const G1_HEADLESS_APPROVE_LABEL: &str = "确认，进入规格复核";
+
+/// G1 确认文案按项目类型对齐实际路由（含历史记录显示）；
+/// 仅识别两个已知标签，不覆盖自定义文案，也不改状态、选项 id 或答案 value。
+fn normalize_gate_labels(project: &Project, decision: &mut Value) {
+    if decision
+        .pointer("/links/gate")
+        .and_then(Value::as_str)
+        != Some("G1")
+    {
+        return;
+    }
+    let (from, to) = if project.headless {
+        (G1_PAGE_APPROVE_LABEL, G1_HEADLESS_APPROVE_LABEL)
+    } else {
+        (G1_HEADLESS_APPROVE_LABEL, G1_PAGE_APPROVE_LABEL)
+    };
+    let Some(options) = decision.get_mut("options").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for option in options {
+        if option.get("id").and_then(Value::as_str) == Some("approve")
+            && option.get("label").and_then(Value::as_str) == Some(from)
+        {
+            option["label"] = json!(to);
+        }
+    }
+    if let Some(answer) = decision.get_mut("answer") {
+        replace_known_label(answer, from, to);
+    }
+}
+
+fn replace_known_label(value: &mut Value, from: &str, to: &str) {
+    match value {
+        Value::Object(object) => {
+            if object.get("label").and_then(Value::as_str) == Some(from) {
+                object.insert("label".to_string(), json!(to));
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                replace_known_label(item, from, to);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn normalize_options(value: Option<&Value>) -> Result<Vec<Value>, String> {
@@ -408,6 +461,7 @@ pub fn open(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         "updated_at_ms": now,
         "deadline_ms": object.get("deadline_ms").cloned().unwrap_or(Value::Null),
     });
+    normalize_gate_labels(&project, &mut decision);
     // auto=true 且有确定性建议时直接定案并写审计；建议缺失/无法解析时保持
     // pending 等人处理（失败降级，不阻断 open）。
     let auto = decision
