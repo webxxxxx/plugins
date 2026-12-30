@@ -42,3 +42,4 @@
 - 后续安装更新（2026-12-30，草稿变换修复）：编辑器主包更新为 `svelte-BnQpo96E.js`、安装 PID 7636；简单项目真实页面草稿模式已验证图片/文字/容器选框对齐，见 WebXUI ADR-0026 与 runbook §106。
 - 后续安装更新（2026-12-30，AI 截图素材修复）：编辑器主包更新为 `svelte-BIfyYGcU.js`、安装 PID 2004；简单项目草稿 AI Refine 截图已验证包含任务卡片图片，见 WebXUI ADR-0027 与 runbook §107。
 - 后续安装更新（2026-12-30，草稿图片保护）：编辑器主包更新为 `svelte-pXJJItyx.js`、安装 PID 1796；简单项目草稿小删除框不再触发 AI 删除任务卡片图片，见 WebXUI ADR-0028 与 runbook §108。
+- 最终安装（2026-12-30，含源码 ZIP 导出修复）：WebXUI 0.3.211 PID **1532**，主包 `svelte-pXJJItyx.js`；简单项目无 `Cargo.toml` 时也能导出源码 ZIP，见 ADR-0146 与 runbook §109。

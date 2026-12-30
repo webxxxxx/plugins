@@ -936,3 +936,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：`draftPromptContext` 为节点增加 `preserve`/`deleteTarget`，按删除批注分别计算实际 `covers`，无目标删除框标为 `ignored: true`；提示词明确只有 `covers` 命中的组件才可删除，未标记删除的 Image 必须保留，不能因“优化”或局部删除框而替换/重建位图。`DraftOverlay`/`DraftAnnotationLayer` 给无目标删除框打 `data-draft-delete-inert`，`draft-screenshot.ts` 过滤该标记；真实画布仍显示该框，结构树/检查器显示“删除框（未覆盖组件）”。`src/editor/draft.ts` 选择逻辑抽到 `draft-selection.ts`，主文件 562 行。
 - 验证：新增 `tests/editor-draft-image-preservation.test.ts` 5 项通过；定向 34 项；WebXUI 全量 **197 文件 / 1466 passed**、typecheck、`build:editor`（主包 `svelte-pXJJItyx.js`、CSS `svelte-r0MpGk7a.css`）与 mock 冒烟通过。
 - 真实简单项目 `test` 页面（安装 PID **1796**）：画小删除框后树显示“删除框（未覆盖组件）”，`inertDeletes=1`，AI 截图附件中不含红框；发送“优化”后 AI 状态 `applied`，画板仍保留任务卡片图片（`[data-draft-artboard] img` 与 `[data-wx-id="image"]` 均为 true）；`D:\bd` 保持只有用户的 `home.svelte` 改动。用户当前草稿应用结果可在草稿时间线撤回，正式页面源码没有丢图。
+
+## 109. 缺少构建脚手架的简单项目导出源码 ZIP（插件 ADR-0146）
+
+- 问题：简单项目 `proj-fe8f063a987b`（工作区 `C:\Users\zh\.webxui\projects\test-996e84c1`）点击“下载源码”时报 `读取 ...\Cargo.toml 失败：系统找不到指定的文件。(os error 2)`。该工作区只有 `.webxui/project.json` 与 `webxui/` 源码，没有 `Cargo.toml`/`src/main.rs` 等；`export_source_zip` 无条件调用 `ensure_source_backend`，后端迁移在找不到 `src/main.rs` 后强制读取 `Cargo.toml`，因此失败。
+- 修复：`project_bundle::export_source_zip` 仅在 `Cargo.toml` 存在时执行标准后端准备；缺失时跳过，不补写脚手架，按现有文件收集源码并生成“当前工作区没有标准构建文件、仅导出已有源码”的 `源码使用说明.md`。完整标准工程仍走原有模板迁移与 Cargo 依赖修正，文件名与下载协议不变。
+- 验证：`project_bundle` 测试 2 项通过（含无 `Cargo.toml` 简单项目导出、完整工程导出回归）；插件全量 Rust **218 passed**。最终重装 WebXUI 0.3.211 PID **1532**，真实宿主 `export_source_zip({id:"proj-fe8f063a987b"})` 返回 blob 397,115 字节；ZIP 含 `webxui/pages/test.svelte`、`.webxui/project.json`、组件资源与说明文件，不含 `Cargo.toml`，导出后工作区也没有被补写 `Cargo.toml`。`D:\bd` 保持只有用户的 `home.svelte` 改动。

@@ -45,3 +45,4 @@
 - 后续安装更新（2026-12-30，草稿变换修复）：同一 WebXUI 0.3.211 重新打包安装后 PID 7636，编辑器主包更新为 `svelte-BnQpo96E.js`，CSS 仍为 `svelte-r0MpGk7a.css`；回归原因与验证见 WebXUI ADR-0026 与 runbook §106。
 - 后续安装更新（2026-12-30，AI 截图素材修复）：同一 WebXUI 0.3.211 重新打包安装后 PID 2004，编辑器主包更新为 `svelte-BIfyYGcU.js`，CSS 仍为 `svelte-r0MpGk7a.css`；截图素材修复与验证见 WebXUI ADR-0027 与 runbook §107。
 - 后续安装更新（2026-12-30，草稿图片保护）：同一 WebXUI 0.3.211 重新打包安装后 PID 1796，编辑器主包更新为 `svelte-pXJJItyx.js`，CSS 仍为 `svelte-r0MpGk7a.css`；修复与验证见 WebXUI ADR-0028 与 runbook §108。
+- 最终安装（2026-12-30，含源码 ZIP 导出修复）：WebXUI 0.3.211 PID **1532**，主包 `svelte-pXJJItyx.js`、CSS `svelte-r0MpGk7a.css` 与构建产物 SHA-256 一致；简单项目源码 ZIP 见 ADR-0146 与 runbook §109。
