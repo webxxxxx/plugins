@@ -8,7 +8,7 @@
 
 可行，但只应把“发布时前端生产构建”做到不依赖用户 Node/pnpm；Rust/cargo 仍需保留。推荐把现有浏览器内 Svelte 编译器扩展为**生产编译器**，以 IIFE/固定产物形式嵌入 WebXUI 插件的 **QuickJS（rquickjs）** 中执行，由插件在发布后台任务里直接产出 `package/payload/web`，再走现有 `template.build` 的 cargo 步骤与打包。浏览器内构建（要求用户开着工作台）和宿主拉起 headless Edge/Chromium 都不作为首选；保留现有 Vite/Node 作为高级项目回退。
 
-先做 1–2 人日的 QuickJS + 当前编译器 spike，验证通过后再实施。完整范围初估 **10–17 人日**（不含第三方 npm 依赖支持、压缩/minify/source map、SSR 等扩展）。
+历史 QuickJS 引擎外壳、rquickjs 依赖与 Svelte+Sucrase 编译器资产的复用可节省一部分工作；按“找回旧资产并适配”的口径重新估算，先做 **0.5–1 人日**的 spike，完整范围约 **7–12 人日**（不含第三方 npm 依赖支持、压缩/minify/source map、SSR 等扩展）。这些历史资产面向旧 A2UI/UI Pack，不能直接当成当前整站生产编译器使用。
 
 ## 当前事实
 
@@ -34,6 +34,16 @@
 - 插件仓历史中 `plugins/webxui/assets/svelte-compiler.js` 是嵌入的预构建编译器；`plugins/webxui/assets/ui-pack-compiler.js`（1,050,379 字符）是 **Svelte + Sucrase** 的 IIFE 编译器，曾直接在 QuickJS 中 `ctx.eval` 使用；`engine.rs` 还带 `rquickjs` 的 `loader` 特性。相关代码在 `d7802b7e`（refactor(webxui): remove QuickJS engine...）被移除；当前 `Cargo.toml` 已无 rquickjs，需要重新引入并重新验证/重新生成产物，不是现成可用。
 - WebXUI ADR-0001 的后半段还在真实 Edge 中验证过 import-map + 预构建 Svelte client runtime 的浏览器交付路径（仅限当时三个 fixture 的 Chromium 矩阵；Firefox/Safari 未覆盖）。这证明“预构建框架运行时 + 编译器产物”的边界可行，但不等于当前整站生产编译器已经存在。
 - 本机有 `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`；宿主桌面端使用 WebView2，但 WebXUI 插件发布清单声明 6 个平台（Windows、macOS、Linux musl/gnu），没有跨平台一致的 headless 浏览器保证。
+
+### 历史资产能直接找回什么
+
+- `d7802b7e^`（移除 QuickJS 前的最后一个提交）可恢复：
+  - `plugins/webxui/src/engine.rs`（1035 行）：rquickjs 运行时/专用线程/32 MiB 原生栈/8 MiB QuickJS 栈/通道并发/模块 Loader/错误处理的骨架；其中 SSR、edit-core、A2UI/UI Pack 任务不能直接复用，需要拆掉并换成生产编译任务。
+  - `plugins/webxui/assets/svelte-compiler.js`（Svelte 5.60.2 预构建 UMD）与 `plugins/webxui/assets/ui-pack-compiler.js`（1,050,379 字符，Svelte + Sucrase IIFE，旧 API 为 `WebxuiUiPack.compilePack`）。
+  - `docs/adr/0001-node-free-aot-feasibility.md` 的实测数据（rquickjs 0.15、QuickJS-NG 0.18、二进制增量、冷/热耗时、栈要求）和 `assets/PROVENANCE.md` 的资产生成/新鲜度流程。
+  - 旧 `Cargo.toml` 的 `rquickjs = { version = "0.15", features = ["loader"] }` 与对应 Cargo.lock 条目；本机 cargo 缓存已有 rquickjs 0.15.0。
+- 旧 WebXUI 历史的 `src/ui-pack/runtime-compile.ts`、`quickjs-entry.ts`、`pnpm run build:ui-pack-compiler` 及其产物生成方式可作参考/模板；当前浏览器编译器所需的 `svelte/compiler` + Sucrase 已在现有编辑器依赖和 `live-preview-compiler.ts` 中使用。
+- **不能直接复用**：旧 `ui-pack-compiler.js` 只编译旧 UI Pack 的组件/打包输入，不承担当前 `main.ts` → `lib/App.svelte` → `lib/pages.ts`（含 `import.meta.glob`）的整站生产构建；旧引擎的 SSR/AOT/edit 任务属于已退役 A2UI；当前发布链路需要新增预构建前端的 staging/guard/cargo-only 接入。历史运行时/导入 map 资产也只覆盖旧框架产物，当前生产 runtime 需按当前 Svelte 版本重新生成并验证。
 
 ## 候选方案对比
 
@@ -61,12 +71,12 @@
 
 | 工作项 | 主要落点 | 估算 |
 | --- | --- | --- |
-| QuickJS spike：把当前 Svelte compiler + Sucrase + 现有 live-preview 编译器打成 IIFE，在 rquickjs 0.15 中复现页面编译；测语言/全局对象/栈深度/耗时/二进制增量与跨平台编译风险 | WebXUI `live-preview-compiler.ts` 的临时入口；插件临时 spike 模块/资产 | 1–2 人日 |
-| 生产编译器 MVP：整站入口、`import.meta.glob`、预构建 Svelte runtime、HTML/CSS/资源输出、错误定位；保持预览回归 | WebXUI `live-preview-compiler.ts` 或新 `production-compiler.ts`、新 runtime/构建入口、测试 | 3–5 人日 |
-| 插件 QuickJS 集成：重新引入 rquickjs、专用线程/栈/时间预算/取消、嵌入编译器/runtime、JSON 桥接与构建 capability/服务 | 插件 `Cargo.toml`/新 `frontend_build.rs`、资产/生成脚本/许可说明 | 2–3 人日 |
+| QuickJS spike：从历史恢复编译器/引擎资产，把当前 Svelte compiler + Sucrase + 现有 live-preview 编译器打成 IIFE，在 rquickjs 0.15 中复现页面编译；测语言/全局对象/栈深度/耗时/二进制增量与跨平台编译风险 | WebXUI `live-preview-compiler.ts` 的临时入口；插件临时 spike 模块/资产 | 0.5–1 人日 |
+| 生产编译器 MVP：整站入口、`import.meta.glob`、预构建 Svelte runtime、HTML/CSS/资源输出、错误定位；保持预览回归 | WebXUI `live-preview-compiler.ts` 或新 `production-compiler.ts`、新 runtime/构建入口、测试 | 2–4 人日 |
+| 插件 QuickJS 集成：恢复并改造历史引擎骨架、重新引入 rquickjs、专用线程/栈/时间预算/取消、嵌入编译器/runtime、JSON 桥接与构建 capability/服务 | 插件 `Cargo.toml`/新 `frontend_build.rs`、资产/生成脚本/许可说明 | 1–2 人日 |
 | 发布接入：预构建前端模式跳过 Vite/Node，保留 cargo；构建/guard/staging 与 Vite 回退；工作台 API 与 CLI 一致；测试 | `standard_project.rs`、`publish.rs`/`main.rs`、`BUILD_SH`/build.json 模板 | 2–3 人日 |
-| 验证与收尾：Rust/前端测试、无 Node PATH 的真实服务发布、安装运行、Vite 回退回归、体积/耗时记录、README/skills/ADR/runbook | 两仓测试与文档 | 2–4 人日 |
-| **合计** | | **10–17 人日**（先花 1–2 人日 spike；若不通过立刻停止） |
+| 验证与收尾：Rust/前端测试、无 Node PATH 的真实服务发布、安装运行、Vite 回退回归、体积/耗时记录、README/skills/ADR/runbook | 两仓测试与文档 | 1–2 人日 |
+| **合计** | | **7–12 人日**（先花 0.5–1 人日 spike；若不通过立刻停止） |
 
 若要求 no-Node 模式支持第三方 npm 包、任意 Vite 特性或完整 minify/source map，估算会显著高于上表，建议保留 Vite/Node 作为这些项目的唯一路径，不把它们纳入首版。
 
@@ -82,4 +92,4 @@
 
 1. 是否接受插件二进制增加约 3–4 MB，并用 QuickJS 作为首选执行器（而不是要求机器有 headless 浏览器）？
 2. no-Node 构建是否只覆盖“标准 WebXUI 工程 + 无第三方 npm import”的子集，第三方依赖继续走 Vite/Node？
-3. 是否先批准 1–2 人日 spike，再决定是否进入 10–17 人日的完整实现。
+3. 是否先批准 0.5–1 人日 spike，再决定是否进入 7–12 人日的完整实现。
