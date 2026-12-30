@@ -23,6 +23,8 @@
 | `svelte_component_manifest_write` | 写项目组件标准 component.json（schema v1） | workspace, name, manifest | base_hash |
 | `svelte_build` | 校验组件清单后执行 pnpm install + Vite build，生成 webxui/dist；可选 `island:true` 额外返回页面 island bundle 的 js/css 供 Shadow DOM 画布使用 | project_id, workspace?, island? | 默认 island=false，主应用构建不变 |
 
+编辑器先尝试经典 PageCodec（完整可视化往返）；失败但官方 AST 可投影常见 Svelte 语法（动态属性/表达式、函数事件、`bind:`/`class:`/`style:`、`{#if}`/`{#each}`/`{#key}`/`{#snippet}`/`{#await}`、`{@render}`/`{@html}`/`{@const}` 等）时进入 PageDoc 扩展模式：Shadow DOM 画布运行真实编译页面，右侧「页面语法节点」可编辑属性、事件/指令表达式、文本/插值和常见控制流表达式；脚本正文、RAW 节点与结构增删/拖拽仍需源码或真实预览。不要声称整页可被可视化拖拽编辑。
+
 ## 原型 / G2 源码基线（complex）
 
 | 能力 | 说明 | 必填参数 | 常用可选参数 |
@@ -30,17 +32,17 @@
 | `wb_prototype_pages_list` | 列出 Svelte 页面、路由与 G2 确认/draft 状态 | project_id | - |
 | `wb_prototype_source_status` | 同页面列表 + pageSourceHash + 确认快照 | project_id | - |
 | `wb_prototype_source_confirm` | 构建 + 预览截图 + git 快照 + 写 prototype-confirmation.json | project_id | - |
-| `wb_prototype_submit` | 向原型 flow 发 prototype.submitted（不写工件/current.json） | project_id | - |
+| `wb_prototype_submit` | 向原型 flow 发 prototype.submitted（不写额外工件） | project_id | - |
 
 ## 组件包 / UI Pack
 
 | 能力 | 说明 | 必填参数 | 常用可选参数 |
 | --- | --- | --- | --- |
-| `ui_packs` | 索引已安装 Svelte UI Pack（webxui.ui-pack/1），旧 A2UI pack 进入 rejected | - | - |
+| `ui_packs` | 索引已安装 Svelte UI Pack（webxui.ui-pack/1），不兼容的 pack 进入 rejected | - | - |
 | `ui_pack_install` | 安装 pack 中选定组件到项目 webxui/components/<Name>/ | project_id, pack_id, pack_version, component | pluginId |
 
 ## 发布与工作台
 
 - 发布：`publish_workspace`、`publish_plan`、`publish_app` 等标准工程发布能力。
-- 工作台（complex）：需求/决策/票据/进度/发布能力；未列出的旧 `page_*`/A2UI/QuickJS 能力随迁移退役，不要使用。
+- 工作台（complex）：需求/决策/票据/进度/发布能力；未列出的能力不要使用，以 manifest 为准。
 - 旧 `project_create` + `page_add` + `page_context` + `page_apply` + `draft_*` + `page_export` + `export_site` 流程已被标准 Svelte 工程取代。

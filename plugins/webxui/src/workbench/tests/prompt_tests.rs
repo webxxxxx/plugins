@@ -37,6 +37,12 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
             text.contains("data-wx-id"),
             "{name}.md 缺少编辑器 data-wx-id 约束"
         );
+        for legacy in ["a2ui", "aot", "quickjs", "functioncall", "uistore", "current.json", "express"] {
+            assert!(
+                !text.to_lowercase().contains(legacy),
+                "{name}.md 仍强调已退役技术：{legacy}"
+            );
+        }
     }
     let prototype =
         fs::read_to_string(dir.join("prototype.md")).expect("prototype prompt");
@@ -45,10 +51,12 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     assert!(prototype.contains("不要生成单独 JSON 数据文件"));
     assert!(prototype.contains("createPageAction"));
     assert!(prototype.contains("{item.field}"));
-    assert!(prototype.contains("源码模式"));
+    assert!(prototype.contains("PageDoc 扩展模式"));
+    assert!(prototype.contains("页面语法节点"));
     assert!(prototype.contains("真实预览"));
     assert!(prototype.contains("Shadow DOM"));
-    assert!(prototype.contains("静态属性和静态文本"));
+    assert!(!prototype.contains("静态属性和静态文本"));
+    assert!(!prototype.contains("仅静态属性/文本可通过可视化孤岛编辑"));
     assert!(!prototype.contains("标准 Svelte 事件（onclick/oninput 等）"));
     assert!(!prototype.contains("新增节点可省略"));
     assert!(!prototype.contains("read_image"));
@@ -85,12 +93,26 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
             "{relative} 缺少 PageCodec 事件约束"
         );
         assert!(
-            text.contains("源码模式"),
-            "{relative} 缺少源码模式例外说明"
+            text.contains("PageDoc 扩展模式"),
+            "{relative} 缺少 PageDoc 扩展模式说明"
+        );
+        assert!(
+            text.contains("页面语法节点"),
+            "{relative} 缺少页面语法节点说明"
+        );
+        assert!(
+            text.contains("Shadow DOM"),
+            "{relative} 缺少 Shadow DOM 画布说明"
         );
         assert!(
             text.contains("{item.field}") || text.contains("{item.label}"),
             "{relative} 缺少模板文字限制"
         );
+        for legacy in ["a2ui", "aot", "quickjs", "functioncall", "uistore", "current.json", "express"] {
+            assert!(
+                !text.to_lowercase().contains(legacy),
+                "{relative} 仍强调已退役技术：{legacy}"
+            );
+        }
     }
 }
