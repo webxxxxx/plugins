@@ -28,6 +28,7 @@ mod preview;
 mod project_bundle;
 mod publish;
 mod svelte_components;
+mod svelte_islands;
 mod svelte_pages;
 mod svelte_ui_packs;
 mod refine_config;

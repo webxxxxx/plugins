@@ -861,3 +861,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复结果：WebXUI 编辑器新增 `SourcePagePreview.svelte` 与源码模式/预览控制器，真实 iframe 使用 `/svelte/<projectId>/#/<page>`、宿主对齐 `host` 参数；编辑态显示 PageCodec 原因与“不可视化编辑”说明，预览态共用真实页面。`构建并刷新` 先保存再调用 `svelte_build`，成功后重载；`刷新预览` 只重载最近构建；预览服务缺失显示说明。raw 占位提示改为“已进入源码模式”，标题改为 `[源码] <page>`，保留原始源码编辑/写回和拒绝可视化写回。
 - 提示词修复：`prototype.md`、`skills/webxui/SKILL.md`、`skills/webxui/reference/frontend.md` 不再鼓励“标准事件 onclick/oninput”，明确可编辑时事件必须 `createPageAction`、模板文字只能静态或单一数据路径且不能裸 `{item}`、高级交互可走源码模式但必须构建成功并说明不可视化编辑；共享技能中过时的原型确认说明与“可省略 data-wx-id”也一并纠正。
 - 验证：WebXUI 源码单测 7 项（4 纯函数 + 3 组件）、冒烟通过；全量前端 **190 文件 / 1425 passed**、typecheck、`build:editor` 通过；编辑器同步进插件并构建替换安装 WebXUI 0.3.211（PID 48464），插件全量 Rust **208 passed**，prompt 回归通过；Agent `size-lint` 无新增违规（仍为既有 5 条）。真实 `D:\bd` 两页在编辑态/预览态均显示真实内容；真实点击“构建并刷新”更新了 `D:\bd\webxui\dist\index.html` 并重载，项目源码无改动、两页仍为 draft/未确认。QuickJS 因只是 JS 引擎、不提供 Svelte 编译/DOM/PageDoc 双向映射，未采用。
+
+## 100. AST 可视孤岛与 Shadow DOM 画布（WebXUI ADR-0020、ADR-0139）
+
+- 用户判定 iframe 画布太卡不可行，否决“编译后转 PageDoc”和 SSR 静态快照作为完整方案，选择 AST 可视孤岛 + Shadow DOM 编译态运行时：在现有画布位置挂载真实编译页面，点选 `data-wx-id` 后映射回 Svelte AST，只改静态属性/文本的源码片段。
+- 现状：编辑器源码页由 `SourcePagePreview.svelte` 用 iframe 展示；`svelte_build` 只构建主应用，不产出可单独挂载的页面组件 bundle。
+- 原型验证：`D:\bd` 在 `dist` 生成临时 Vite library 入口（导入 `lib/pages` 和 `app.css`，导出 `mountPage`）后产出 `island.js` 90,742 字节 / `island.css` 23,255 字节、无外部 import；Shadow DOM 挂载 `home` 有 94 个 `data-wx-id` 节点，按钮样式正确、无 console 错误。已知 `100vh` 仍取编辑器视口（host 600px、root 800px）、全局 CSS 需做 `:root/body` 到 `:host` 的最小适配、`window.location` 等共享编辑器窗口。
+- 修复结果：`svelte_build` 增加可选 `island` 参数，在主应用构建后生成并执行临时 Vite library 构建（入口导入 `lib/pages` 与 `app.css`，导出 `mountPage`），返回自包含 `island.js|css` 文本并落盘 `dist/islands/`；默认调用不产生 island 字段。编辑器源码页画布改为 `SourcePagePreview` + `ShadowIslandMount`，经 Blob URL 动态 import 后在 Shadow DOM 挂载页面组件、卸载旧实例，并在注入 CSS 前把 `:root`/顶层 `html,body` 映射为 `:host`；不再使用 iframe。
+- AST 与 UI：浏览器端 `svelte/compiler` 解析识别带静态 `data-wx-id` 的原生元素/组件岛屿，画布点选/高亮与右侧 `AstIslandPanel` 互通；只编辑静态引号属性和单个纯静态文本，按目标源码 span 最小替换并重新解析校验，动态表达式、事件、指令、布尔/spread 属性保持只读。结构调整、增删、拖拽与任意表达式编辑不在第一版。
+- 验证：WebXUI 源码全量 **192 文件 / 1438 passed**、typecheck、`build:editor` 通过；浏览器冒烟覆盖 Shadow DOM 挂载、点选、class/文本写回、预览态放行、构建重挂载与页面切换；插件全量 Rust **210 passed**、工作台前端 **44 passed**；真实 `svelte_build` 默认/`island:true` 均通过。最终安装 WebXUI 0.3.211（PID 43060），安装 editor bundle `svelte-S_LsBldz.js` 与构建产物哈希一致，宿主共享技能已同步。
+- 真实 `D:\bd`：`home` ShadowRoot 有 94 个 `data-wx-id` 节点、`search` 有 121 个，均无 iframe；真实点击 `home-footer-copy` 后修改文本并写回，再改回原始文本，`home.svelte` 恢复原始字节且工作区干净；`search` 的 `s-submit` 可选并显示静态 class。已知限制：`100vh`/`viewport` 单位、`position:fixed`、`window.location`/localStorage 等与编辑器共享，island 入口不包含 app shell/router，第一版不做结构编辑和自定义 Vite 别名/插件。

@@ -47,6 +47,8 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     assert!(prototype.contains("{item.field}"));
     assert!(prototype.contains("源码模式"));
     assert!(prototype.contains("真实预览"));
+    assert!(prototype.contains("Shadow DOM"));
+    assert!(prototype.contains("静态属性和静态文本"));
     assert!(!prototype.contains("标准 Svelte 事件（onclick/oninput 等）"));
     assert!(!prototype.contains("新增节点可省略"));
     assert!(!prototype.contains("read_image"));

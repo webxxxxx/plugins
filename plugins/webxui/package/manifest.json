@@ -167,7 +167,7 @@
     {
       "name": "svelte_build",
       "effect": "write",
-      "desc": "为已登记项目构建 Svelte 前端；可选 workspace 指定项目根内的工作区/worktree（默认主工作区）。先校验 webxui/components 的 component.json（缺失/非法返回 stage=validate），再 pnpm install（缺少 node_modules 时）+ pnpm run build，生成 webxui/dist；返回 ok/stage/workspace/scope/stdout/stderr，主工作区带 preview_path，worktree 构建 preview_path=null",
+      "desc": "为已登记项目构建 Svelte 前端；可选 workspace 指定项目根内的工作区/worktree（默认主工作区）。先校验 webxui/components 的 component.json（缺失/非法返回 stage=validate），再 pnpm install（缺少 node_modules 时）+ pnpm run build，生成 webxui/dist；返回 ok/stage/workspace/scope/stdout/stderr，主工作区带 preview_path，worktree 构建 preview_path=null。传 island=true 时主应用构建成功后额外产出页面 island bundle（dist/islands/island.js|css），返回值 island 带 js/css 文本供编辑器 Shadow DOM 画布挂载；island 构建失败返回 stage=island",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -177,6 +177,10 @@
           "workspace": {
             "type": "string",
             "description": "可选：项目主工作区或项目根内的 git worktree 绝对路径；默认项目主工作区"
+          },
+          "island": {
+            "type": "boolean",
+            "description": "可选：额外构建可挂载页面 island bundle（dist/islands/island.js|css）并在返回值的 island.js/css 中提供文本；默认 false，主应用构建和发布语义不变"
           }
         },
         "required": [

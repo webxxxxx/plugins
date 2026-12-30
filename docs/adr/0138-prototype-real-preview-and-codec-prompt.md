@@ -46,3 +46,7 @@
   - WebXUI 仓实现真实预览后，全量前端 **190 文件 / 1425 passed**、`pnpm run typecheck`、`pnpm run build:editor` 与浏览器冒烟通过；编辑器同步进插件并构建替换安装 WebXUI 0.3.211（PID 48464）。`D:\svcd\data\skills\webxui` 的 `SKILL.md` 与 `reference/frontend.md` 已与 `skills/webxui` 源哈希一致。
   - 真实宿主打开 `D:\bd` 的 `home`、`search`：编辑器编辑态/预览态均显示真实百度页面内容，替换安装后不再只剩只读警告；真实点击“构建并刷新”调用 `svelte_build` 并更新 `D:\bd\webxui\dist\index.html`。两页未自动重写，工作区源码无变化，原型状态仍为 draft/未确认。
   - 同步更新 `docs/workbench-runbook.md` §99；WebXUI 编辑器 README 记录源码模式真实预览行为。
+
+## 更新：源模式画布改用 Shadow DOM（ADR-0020 / ADR-0139）
+
+- 用户随后判定 iframe 画布“太卡不可行”，选择 AST 可视孤岛 + Shadow DOM 编译态运行时。编辑器源码页画布不再使用 iframe；`svelte_build` 增加可选 `island` 参数产出可挂载的 island bundle，详见 [ADR-0139](0139-svelte-build-island-bundle.md) 与 WebXUI 仓 ADR-0020。原真实预览路由保留给独立打开/工作台确认，不用于编辑器画布。

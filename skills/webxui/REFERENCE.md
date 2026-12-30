@@ -21,7 +21,7 @@
 | `svelte_file_write` | 写入源码（base_hash 乐观锁，冲突返回 hash_conflict） | workspace, kind, name, source | base_hash |
 | `svelte_components_list` | 列出项目组件与 component.json 校验结果 | workspace | - |
 | `svelte_component_manifest_write` | 写项目组件标准 component.json（schema v1） | workspace, name, manifest | base_hash |
-| `svelte_build` | 校验组件清单后执行 pnpm install + Vite build，生成 webxui/dist | project_id | - |
+| `svelte_build` | 校验组件清单后执行 pnpm install + Vite build，生成 webxui/dist；可选 `island:true` 额外返回页面 island bundle 的 js/css 供 Shadow DOM 画布使用 | project_id, workspace?, island? | 默认 island=false，主应用构建不变 |
 
 ## 原型 / G2 源码基线（complex）
 

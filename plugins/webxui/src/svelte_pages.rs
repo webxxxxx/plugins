@@ -397,7 +397,7 @@ pub fn delete(arguments: &Value) -> Result<Value, String> {
     }))
 }
 
-fn run_pnpm(dir: &Path, args: &[&str]) -> Result<Output, String> {
+pub(crate) fn run_pnpm(dir: &Path, args: &[&str]) -> Result<Output, String> {
     let mut command = if cfg!(windows) {
         let mut command = Command::new("cmd");
         command.args(["/C", "pnpm"]);
@@ -412,7 +412,7 @@ fn run_pnpm(dir: &Path, args: &[&str]) -> Result<Output, String> {
         .map_err(|error| format!("执行 pnpm {} 失败：{error}（WebXUI 构建需要 Node/pnpm）", args.join(" ")))
 }
 
-fn command_result(stage: &str, output: &Output) -> Value {
+pub(crate) fn command_result(stage: &str, output: &Output) -> Value {
     json!({
         "ok": output.status.success(),
         "stage": stage,
@@ -496,6 +496,11 @@ pub fn build(arguments: &Value, paths: &Paths) -> Result<Value, String> {
         &base_workspace,
         object.get("workspace").and_then(Value::as_str),
     )?;
+    let island = match object.get("island") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Err("svelte_build 的 island 必须是布尔值".to_string()),
+    };
     let workspace = target.workspace.clone();
     crate::standard_project::install_builtin_components(&workspace, paths)?;
     let root = workspace.join("webxui");
@@ -543,6 +548,21 @@ pub fn build(arguments: &Value, paths: &Paths) -> Result<Value, String> {
         }), project_id, &target));
     }
     result["dist"] = json!(dist.to_string_lossy());
+    if island {
+        let mut bundle = crate::svelte_islands::build(&root);
+        if bundle.get("ok").and_then(Value::as_bool) != Some(true) {
+            bundle["stage"] = json!("island");
+            if bundle.get("error").and_then(Value::as_str).is_none() {
+                bundle["error"] = json!("island bundle 构建失败；查看 stdout/stderr");
+            }
+            return Ok(decorate_build_result(bundle, project_id, &target));
+        }
+        result["island"] = json!({
+            "js": bundle.get("js").cloned().unwrap_or(Value::Null),
+            "css": bundle.get("css").cloned().unwrap_or(Value::Null),
+            "bytes": bundle.get("bytes").cloned().unwrap_or(Value::Null),
+        });
+    }
     Ok(decorate_build_result(result, project_id, &target))
 }
 

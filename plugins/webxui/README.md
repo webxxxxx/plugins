@@ -92,6 +92,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
   画布下方给可复制的完整 snapshot 代码（List 的模板、Combobox 的 options 都有示例）；
 - 「文件」：项目文件浏览器 —— 新建、切换、复制、重命名、两步删除、导入/导出 `.wxui`；
 - 页面管理在项目工作台；编辑器顶栏只保留编辑/预览两态，不再有页面下拉；
+- 源码模式 Svelte 页面（PageCodec 解析失败）不再用 iframe：编辑器在画布中把真实页面组件挂到 Shadow DOM，点选带 `data-wx-id` 的节点后可在右侧「可视化孤岛」编辑静态属性和静态文本；脚本、事件、动态表达式和结构增删/拖拽仍走源码，页面构建由 `svelte_build island:true` 提供 `island.js/css`；
 - 自动保存：文档改动 700ms 防抖后写回文件（`save_file` 带 `expectedRevision` 乐观锁）；
   顶栏动作左对齐，保存按钮按 dirty 变色（脏=主色、干净=置灰、刚保存=绿色），
   不再显示「已保存/已自动保存 rN」这类状态文字；版本冲突时暂停自动保存，
@@ -262,7 +263,7 @@ http://127.0.0.1:7788/p/<name>
 | `component_module` | 编译导入组件的客户端实现/适配器/CSS |
 | `ui_packs` | 只读发现已安装且启用的 SPK UI Pack（读取宿主插件根，同一 pack id 保留最高版本；含 `agent` 与 `agent-test` 并存时的去重；组件数为 0 的占位 pack 不进列表） |
 | `ui_pack_install` | 把已安装 Svelte UI Pack 的组件目录复制到目标项目 `webxui/components/<Name>/`（不覆盖已有组件）；构建与预览交给项目 Vite |
-| `svelte_files_list` / `svelte_file_read` / `svelte_file_write` / `svelte_file_delete` / `svelte_build` | 标准 Svelte 页面/组件源码读写、乐观锁与构建（旧 A2UI page API 已移除） |
+| `svelte_files_list` / `svelte_file_read` / `svelte_file_write` / `svelte_file_delete` / `svelte_build` | 标准 Svelte 页面/组件源码读写、乐观锁与构建（旧 A2UI page API 已移除）。`svelte_build` 可选 `island:true` 额外产出 `dist/islands/island.js|css` 并返回 `island.js/css` 文本，供编辑器 Shadow DOM 画布挂载；默认不改变主应用构建 |
 | `list_files` / `get_file` / `save_file` / `delete_file` | 项目文件读写；`save_file` 支持 `checkpoint` 与 `expectedRevision` 乐观锁 |
 | `create_file` / `duplicate_file` / `import_file` | 新建空项目（0 页、r1 起步）、复制内容、导入 `.wxui`（校验 pages 后落盘） |
 | `save_version` / `list_versions` / `restore_version` / `delete_version` | 命名版本、历史列表、恢复（恢复前自动存 `before-restore` 版本）、删除历史记录 |
