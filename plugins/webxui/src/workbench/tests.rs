@@ -611,6 +611,15 @@ fn create_project(workbench: &Workbench, host: &FakeHost, kind: &str) -> (Value,
     (result, workspace)
 }
 
+fn clear_default_page_migration_marker(workspace: &Path) {
+    let path = workspace.join(".workbench").join("project.json");
+    let mut meta: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    meta.as_object_mut()
+        .unwrap()
+        .remove("default_page_migrated");
+    fs::write(&path, serde_json::to_vec_pretty(&meta).unwrap()).unwrap();
+}
+
 #[test]
 fn complex_project_creates_workspace_files_and_lists() {
     let paths = paths();
@@ -622,6 +631,10 @@ fn complex_project_creates_workspace_files_and_lists() {
     assert_eq!(created["project"]["slug"], json!("demo-app"));
     assert!(workspace.join("webxui").join("current.json").is_file());
     assert!(workspace.join(".workbench").join("project.json").is_file());
+    assert!(!workspace.join("webxui").join("pages").join("home.svelte").exists());
+    let meta: Value =
+        serde_json::from_slice(&fs::read(workspace.join(".workbench/project.json")).unwrap()).unwrap();
+    assert_eq!(meta["default_page_migrated"], json!(true));
     assert!(workspace
         .join(".scratch")
         .join("demo-app")
@@ -646,6 +659,78 @@ fn complex_project_creates_workspace_files_and_lists() {
     assert_eq!(got["project"]["workspace"], json!(workspace.to_string_lossy()));
     let list = call_ok(&wb, &host, "wb_project_list", json!({}));
     assert_eq!(list["total"], json!(1));
+}
+
+#[test]
+fn startup_migration_removes_untouched_default_page_from_complex_project() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let home = workspace.join("webxui").join("pages").join("home.svelte");
+    fs::write(&home, crate::standard_project::default_home_page_source()).unwrap();
+    clear_default_page_migration_marker(&workspace);
+
+    assert_eq!(store::migrate_complex_default_pages(&paths).unwrap(), 1);
+    assert!(!home.exists());
+    let meta: Value =
+        serde_json::from_slice(&fs::read(workspace.join(".workbench/project.json")).unwrap()).unwrap();
+    assert_eq!(meta["default_page_migrated"], json!(true));
+    assert_eq!(store::migrate_complex_default_pages(&paths).unwrap(), 0);
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn startup_migration_keeps_user_modified_home_and_marks_once() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let home = workspace.join("webxui").join("pages").join("home.svelte");
+    let edited = "<main data-wx-id=\"root\">我的首页</main>\n";
+    fs::write(&home, edited).unwrap();
+    clear_default_page_migration_marker(&workspace);
+
+    assert_eq!(store::migrate_complex_default_pages(&paths).unwrap(), 0);
+    assert_eq!(fs::read_to_string(&home).unwrap(), edited);
+    let meta: Value =
+        serde_json::from_slice(&fs::read(workspace.join(".workbench/project.json")).unwrap()).unwrap();
+    assert_eq!(meta["default_page_migrated"], json!(true));
+
+    // 迁移标记写入后，用户之后手工创建的模板页也不会被再次清理。
+    fs::write(&home, crate::standard_project::default_home_page_source()).unwrap();
+    assert_eq!(store::migrate_complex_default_pages(&paths).unwrap(), 0);
+    assert!(home.is_file());
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn startup_migration_keeps_page_inherited_from_simple_project() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "simple");
+    let home = workspace.join("webxui").join("pages").join("home.svelte");
+    assert!(home.is_file());
+    let upgraded = call_ok(
+        &wb,
+        &host,
+        "wb_project_upgrade",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(upgraded["upgraded"], json!(true));
+    clear_default_page_migration_marker(&workspace);
+
+    assert_eq!(store::migrate_complex_default_pages(&paths).unwrap(), 0);
+    assert!(home.is_file());
+    let meta: Value =
+        serde_json::from_slice(&fs::read(workspace.join(".workbench/project.json")).unwrap()).unwrap();
+    assert!(meta.get("upgraded_at_ms").is_some());
+    assert_eq!(meta["default_page_migrated"], json!(true));
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
 }
 
 #[test]
@@ -1753,6 +1838,11 @@ fn prototype_pages_list_uses_svelte_sources_and_source_baseline() {
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
     fs::write(
+        workspace.join("webxui").join("pages").join("home.svelte"),
+        "<main data-wx-id=\"home-main\">首页</main>\n",
+    )
+    .unwrap();
+    fs::write(
         workspace.join("webxui").join("pages").join("menu.svelte"),
         "<main data-wx-id=\"menu-main\">菜单</main>\n",
     )
@@ -1826,7 +1916,7 @@ fn requirement_prototype_pages_confirm_independently_and_auto_g2_on_last_page() 
     let wb = workbench(&paths);
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
-    fs::remove_file(workspace.join("webxui").join("pages").join("home.svelte")).unwrap();
+    assert!(!workspace.join("webxui").join("pages").join("home.svelte").exists());
     let first = call_ok(
         &wb,
         &host,
@@ -2102,6 +2192,11 @@ fn legacy_project_confirmation_migrates_to_single_requirement() {
     let wb = workbench(&paths);
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
+    fs::write(
+        workspace.join("webxui").join("pages").join("home.svelte"),
+        "<main data-wx-id=\"home-main\">首页</main>\n",
+    )
+    .unwrap();
     let requirement = call_ok(
         &wb,
         &host,
@@ -2580,6 +2675,7 @@ fn headless_project_skips_prototype_and_allows_empty_release() {
         }),
     );
     assert_eq!(created["project"]["headless"], json!(true));
+    assert!(!workspace.join("webxui").join("pages").join("home.svelte").exists());
     let route = call_ok(
         &wb,
         &host,
@@ -5272,6 +5368,7 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
     let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
     let host = FakeHost::default();
     let (_created, _workspace) = create_project(&wb, &host, "complex");
+    assert!(!_workspace.join("webxui").join("pages").join("home.svelte").exists());
     let err = call_err(
         &wb,
         &host,
@@ -5318,7 +5415,6 @@ fn stage_check_requires_artifacts_tickets_prototype_and_done_tickets() {
     assert_eq!(ok["ok"], json!(true));
     assert_eq!(ok["tickets"]["total"], json!(2));
     assert_eq!(ok["tracker"], json!("deck"));
-    fs::remove_file(_workspace.join("webxui").join("pages").join("home.svelte")).unwrap();
     let err = call_err(
         &wb,
         &host,

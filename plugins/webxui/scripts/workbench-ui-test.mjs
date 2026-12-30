@@ -776,6 +776,21 @@ test("project checkboxes use short labels with tooltip hints", () => {
   assert.match(html, /id="wb-skip-review"[^>]*\/> 快速交付 <span class="wb-hint-tip"/);
 });
 
+test("complex headless projects do not render the pages group", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.js", import.meta.url),
+    "utf8",
+  );
+  const tree = app.match(/function renderTree\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(tree, /const showPages = project\.headless !== true;/);
+  assert.match(tree, /const pageLeaves = showPages\s*\?/);
+  assert.match(tree, /\.\.\.\(showPages\s*\? \[/);
+  assert.match(
+    tree,
+    /complexGroupItem\(\s*complexChildRow\(project, "prototype", "页面"/s,
+  );
+});
+
 test("project checkbox groups use consistent production spacing", () => {
   const app = fs.readFileSync(
     new URL("../package/payload/web/projects/app.js", import.meta.url),

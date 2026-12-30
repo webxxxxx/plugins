@@ -198,6 +198,69 @@ pub fn list_projects(paths: &Paths) -> Result<Value, String> {
     Ok(json!({ "projects": rows, "total": rows.len() }))
 }
 
+/// 对启动前已存在的复杂项目执行一次默认首页迁移。
+///
+/// 只清理与脚手架模板完全一致的 `home.svelte`；用户改写过的页面和由简单项目
+/// 升级而来的页面保留。无论是否实际删除，都写入一次性标记。
+pub fn migrate_complex_default_pages(paths: &Paths) -> Result<usize, String> {
+    let mut removed = 0;
+    let mut errors = Vec::new();
+    for project in load_projects(paths)?.into_values() {
+        if project.kind != "complex" {
+            continue;
+        }
+        match migrate_complex_default_page(&project) {
+            Ok(true) => removed += 1,
+            Ok(false) => {}
+            Err(error) => errors.push(format!("{}: {error}", project.id)),
+        }
+    }
+    if errors.is_empty() {
+        Ok(removed)
+    } else {
+        Err(format!(
+            "复杂项目默认首页迁移失败：{}；已清理 {removed} 个",
+            errors.join("；")
+        ))
+    }
+}
+
+fn migrate_complex_default_page(project: &Project) -> Result<bool, String> {
+    let path = project.workspace.join(".workbench").join("project.json");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("读取 {} 失败：{error}", path.display())),
+    };
+    let mut meta: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("{} 不是 JSON：{error}", path.display()))?;
+    let (migrated, is_complex, upgraded_from_simple) = {
+        let object = meta
+            .as_object()
+            .ok_or_else(|| format!("{} 不是对象", path.display()))?;
+        (
+            object
+                .get("default_page_migrated")
+                .and_then(Value::as_bool)
+                == Some(true),
+            object.get("kind").and_then(Value::as_str) == Some("complex"),
+            object.contains_key("upgraded_at_ms"),
+        )
+    };
+    if migrated || !is_complex {
+        return Ok(false);
+    }
+    let removed = if upgraded_from_simple {
+        false
+    } else {
+        crate::standard_project::remove_generated_home_page(&project.workspace)?
+    };
+    meta["default_page_migrated"] = json!(true);
+    let bytes = serde_json::to_vec_pretty(&meta).map_err(|error| error.to_string())?;
+    atomic_write(&path, &bytes)?;
+    Ok(removed)
+}
+
 pub fn project(paths: &Paths, id: &str) -> Result<Project, String> {
     let projects = load_projects(paths)?;
     projects
@@ -806,7 +869,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
             .map_err(|error| format!("创建 .scratch 失败：{error}"))?;
         fs::create_dir_all(workspace.join(".scratch").join(&slug).join("decisions"))
             .map_err(|error| format!("创建 decks 失败：{error}"))?;
-        crate::standard_project::ensure_scaffold(&workspace, &app)?;
+        crate::standard_project::ensure_scaffold_for_kind(&workspace, &app, "complex")?;
         crate::standard_project::install_builtin_components(&workspace, paths)?;
         let meta = json!({
             "version": 1,
@@ -817,6 +880,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
             "skip_review": skip_review,
             "slug": slug,
             "created_at_ms": now_ms(),
+            "default_page_migrated": true,
         });
         let bytes = serde_json::to_vec_pretty(&meta).map_err(|error| error.to_string())?;
         atomic_write(&workspace.join(".workbench").join("project.json"), &bytes)?;
@@ -824,7 +888,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         let _ = commit(&workspace, "chore: initialize complex workbench project");
     } else {
         // simple：标准 Vite/Svelte 工程 + 内置组件，无 .workbench/需求/git 流程。
-        crate::standard_project::ensure_scaffold(&workspace, &app)?;
+        crate::standard_project::ensure_scaffold_for_kind(&workspace, &app, "simple")?;
         crate::standard_project::install_builtin_components(&workspace, paths)?;
     }
     let now = now_ms();
@@ -883,6 +947,7 @@ pub fn upgrade_project(paths: &Paths, arguments: &Value) -> Result<Value, String
         "slug": slug,
         "created_at_ms": project.created_at_ms,
         "upgraded_at_ms": now_ms(),
+        "default_page_migrated": true,
     });
     let bytes = serde_json::to_vec_pretty(&meta).map_err(|error| error.to_string())?;
     atomic_write(&workspace.join(".workbench").join("project.json"), &bytes)?;

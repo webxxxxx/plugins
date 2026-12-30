@@ -507,19 +507,26 @@ function renderTree() {
         backend: { flows: [] },
       };
       const pages = Array.isArray(resource.pages) ? resource.pages : [];
-      const pageLeaves = pages
-        .map((page) =>
-          `<li role="none">${complexLeafRow(project, "prototype", "页面", ICONS.page, page.title || page.name, page.name)}</li>`,
-        )
-        .join("");
+      const showPages = project.headless !== true;
+      const pageLeaves = showPages
+        ? pages
+            .map((page) =>
+              `<li role="none">${complexLeafRow(project, "prototype", "页面", ICONS.page, page.title || page.name, page.name)}</li>`,
+            )
+            .join("")
+        : "";
       // 复杂项目的树只导航工作台阶段：需求、页面。数据表/后端不在这里伪装成
       // 可点击分组（它们没有对应的工作台页面，避免点开落到开发票据表）。
       const entries = [
         complexGroupItem(complexChildRow(project, "requirement", "需求", "需求", ICONS.spec), ""),
-        complexGroupItem(
-          complexChildRow(project, "prototype", "页面", pages.length > 0 ? `页面 (${pages.length})` : "页面", ICONS.page),
-          pageLeaves,
-        ),
+        ...(showPages
+          ? [
+              complexGroupItem(
+                complexChildRow(project, "prototype", "页面", pages.length > 0 ? `页面 (${pages.length})` : "页面", ICONS.page),
+                pageLeaves,
+              ),
+            ]
+          : []),
       ].join("");
       const children = expanded ? `<ul class="children" role="group">${entries}</ul>` : "";
       return `<li class="tree-group" role="none">${complexRow(project)}${children}</li>`;

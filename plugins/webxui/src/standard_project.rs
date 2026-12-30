@@ -351,6 +351,31 @@ fn ensure_gitignore(root: &Path) -> Result<(), String> {
 /// 标准项目的插件依赖写在 `package/manifest.json` 的 `dependencies`（插件 id 数组），
 /// 发布时不再区分“精简/完整”包形态：标准 spk 本身已包含完整前端。
 pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
+    let kind = scaffold_project_kind(root).unwrap_or_else(|| "simple".to_string());
+    ensure_scaffold_for_kind(root, app, &kind)
+}
+
+/// 按项目类型补齐脚手架：复杂项目不生成默认首页，简单项目保留默认首页。
+pub fn ensure_scaffold_for_kind(
+    root: &Path,
+    app: &Value,
+    kind: &str,
+) -> Result<bool, String> {
+    ensure_scaffold_inner(root, app, kind != "complex")
+}
+
+fn scaffold_project_kind(root: &Path) -> Option<String> {
+    let path = root.join(".workbench").join("project.json");
+    let bytes = fs::read(path).ok()?;
+    let meta: Value = serde_json::from_slice(&bytes).ok()?;
+    meta.get("kind").and_then(Value::as_str).map(str::to_string)
+}
+
+fn ensure_scaffold_inner(
+    root: &Path,
+    app: &Value,
+    include_default_page: bool,
+) -> Result<bool, String> {
     let id = app_id(app);
     let name = app_name(app, &id);
     let version = app_version(app);
@@ -426,7 +451,9 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
     created |= write_if_missing(&lib.join("pages.ts"), PAGES_TS.as_bytes())?;
     let pages = root.join("webxui").join("pages");
     fs::create_dir_all(&pages).map_err(|error| format!("创建 {} 失败：{error}", pages.display()))?;
-    created |= write_if_missing(&pages.join("home.svelte"), HOME_SVELTE.as_bytes())?;
+    if include_default_page {
+        created |= write_if_missing(&pages.join("home.svelte"), HOME_SVELTE.as_bytes())?;
+    }
     let sdk_git = SDK_GIT_URL;
     let sdk_rev = SDK_GIT_REV;
     created |= write_if_missing(
@@ -517,6 +544,30 @@ pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
         created |= write_if_missing(&manifest_path, &pretty(&manifest))?;
     }
     Ok(created)
+}
+
+/// 脚手架默认首页的源码，仅供迁移识别与测试使用。
+pub(crate) fn default_home_page_source() -> &'static str {
+    HOME_SVELTE
+}
+
+fn normalize_line_endings(source: &str) -> String {
+    source.replace("\r\n", "\n")
+}
+
+/// 只删除仍与脚手架模板完全一致的 `home.svelte`；用户改写过的页面保留。
+pub fn remove_generated_home_page(root: &Path) -> Result<bool, String> {
+    let path = root.join("webxui").join("pages").join("home.svelte");
+    let source = match fs::read_to_string(&path) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("读取 {} 失败：{error}", path.display())),
+    };
+    if normalize_line_endings(&source) != normalize_line_endings(HOME_SVELTE) {
+        return Ok(false);
+    }
+    fs::remove_file(&path).map_err(|error| format!("删除 {} 失败：{error}", path.display()))?;
+    Ok(true)
 }
 
 /// 把项目内自定义组件临时包装成 imported component data 目录，供 AOT 编译使用；
@@ -1476,6 +1527,82 @@ mod tests {
         fs::write(root.join("src/main.rs"), preserved).unwrap();
         assert!(!ensure_scaffold(&root, &app).unwrap());
         assert_eq!(fs::read_to_string(root.join("src/main.rs")).unwrap(), preserved);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn complex_scaffold_omits_default_page_and_preserves_existing_pages() {
+        let root = temp_root("complex-scaffold");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0", "desc": "待办"});
+        assert!(ensure_scaffold_for_kind(&root, &app, "complex").unwrap());
+        assert!(!root.join("webxui/pages/home.svelte").exists());
+        assert!(root.join("webxui/lib/App.svelte").is_file());
+        assert!(root.join("webxui/pages").is_dir());
+
+        let page = root.join("webxui/pages/dashboard.svelte");
+        fs::write(&page, "<main>看板</main>").unwrap();
+        assert!(!ensure_scaffold_for_kind(&root, &app, "complex").unwrap());
+        assert_eq!(fs::read_to_string(&page).unwrap(), "<main>看板</main>");
+        assert!(!root.join("webxui/pages/home.svelte").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scaffold_reads_project_kind_and_skips_home_only_for_complex() {
+        let root = temp_root("complex-detect");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        fs::create_dir_all(root.join(".workbench")).unwrap();
+        let meta = root.join(".workbench/project.json");
+        fs::write(&meta, serde_json::to_vec_pretty(&json!({"kind": "complex"})).unwrap()).unwrap();
+        ensure_scaffold(&root, &app).unwrap();
+        assert!(!root.join("webxui/pages/home.svelte").exists());
+
+        fs::write(&meta, serde_json::to_vec_pretty(&json!({"kind": "simple"})).unwrap()).unwrap();
+        ensure_scaffold(&root, &app).unwrap();
+        assert!(root.join("webxui/pages/home.svelte").is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_build_does_not_restore_default_page_for_complex_project() {
+        let root = temp_root("complex-publish-home");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        ensure_scaffold_for_kind(&root, &app, "complex").unwrap();
+        fs::create_dir_all(root.join(".workbench")).unwrap();
+        fs::write(
+            root.join(".workbench/project.json"),
+            serde_json::to_vec_pretty(&json!({
+                "kind": "complex",
+                "id": "proj-complex",
+                "name": "Todo",
+                "default_page_migrated": true
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        {
+            let _guard = prepare_build(&root, &app).unwrap();
+        }
+        assert!(!root.join("webxui/pages/home.svelte").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_generated_home_page_only_removes_untouched_template() {
+        let root = temp_root("remove-home-template");
+        let home = root.join("webxui/pages/home.svelte");
+        fs::create_dir_all(home.parent().unwrap()).unwrap();
+        fs::write(&home, HOME_SVELTE.replace('\n', "\r\n")).unwrap();
+        assert!(remove_generated_home_page(&root).unwrap());
+        assert!(!home.exists());
+        assert!(!remove_generated_home_page(&root).unwrap());
+
+        fs::write(&home, "<main data-wx-id=\"root\">我的首页</main>\n").unwrap();
+        assert!(!remove_generated_home_page(&root).unwrap());
+        assert_eq!(
+            fs::read_to_string(&home).unwrap(),
+            "<main data-wx-id=\"root\">我的首页</main>\n"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

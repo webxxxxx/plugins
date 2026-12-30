@@ -18,7 +18,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use svcd_plugin::{log_error, log_info, CallError, Context, Exit, Peer, Plugin, ToolOutcome};
+use svcd_plugin::{
+    log_error, log_info, log_warn, CallError, Context, Exit, Peer, Plugin, ToolOutcome,
+};
 
 mod assets;
 mod components;
@@ -2629,6 +2631,11 @@ fn main() -> Exit {
             return;
         }
     };
+    match workbench::store::migrate_complex_default_pages(&paths) {
+        Ok(0) => {}
+        Ok(removed) => log_info!("已清理 {removed} 个旧复杂项目的默认首页"),
+        Err(error) => log_warn!("{error}"),
+    }
     let preview = match preview::start(paths.clone()) {
         Ok(preview) => {
             log_info!("preview server: {}/", preview.base);
