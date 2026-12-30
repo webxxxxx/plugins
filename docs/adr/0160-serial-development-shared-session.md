@@ -46,6 +46,7 @@
    - 完成补扫按 `(session_id, worktree_path)` 去重；共享 worktree 失败仍保留 `cleanup_error`，由后续补扫按原有安全规则重试。
 5. **提示词按模式切换措辞**
    - `dev_prompt` 增加 `worktree_kind`、`workspace_rule`、`finish_cleanup`、`next_ticket_rule` 变量；默认模式保持现有“独立 git worktree / 清理 worktree 与分支”语义，串行模式明确“共享 worktree / 同一会话 / 全部票据完成后统一清理 / 下一张票由工作台在同一会话自动派发”。
+   - `render_text_for_project` 对 `dev-ticket` 的这四项在调用方未提供时补默认并发模式措辞，兼容 `wb_prompt_render` 的直接旧调用；`dev_prompt` 始终显式传入按 execution 模式生成的值。
    - 保留现有 `svelte_build`、`workspace/scope`、`tdd`、`code-review`、question/fail 分流等固定指令和 headless 约束，模板变量全部在 `dev_prompt` 中填齐，渲染结果不得残留 `{{...}}`。
 
 ## 取舍与边界
@@ -62,3 +63,11 @@
 - 串行失败测试：第 1 张失败并 blocked 后不派发第 2 张；串行提示词包含共享 worktree/同会话/最后统一清理语义且不含未替换变量。
 - 运行 WebXUI 全量 Rust 测试（共享 `CARGO_TARGET_DIR`，避免新 worktree 重复编译 C++ 工具链）、`workbench-ui-test.mjs`（如触及 UI/schema）、分支构建并替换安装验证；合入 main 后重建安装并记录最终哈希/PID。
 - 文档回写 ADR/runbook 验证结果，GitHub issue 关闭并推送 main。
+
+## 验证结果（2026-12-31）
+
+- 配置：`workbench_config` 测试 6 passed；`--check-config` 对 `{"workbench":{"max_model_steps":10,"serial_development":true}}` 输出 `workbench.max_model_steps=10 workbench.serial_development=true` 并退出 0；`serial_development:"true"` 报“必须是布尔值”并退出 1。
+- 调度与清理：串行测试 3 passed。3 张票 serial=true 首轮只派发第 1 张，仅 1 次 `session_new`；Agent 回合未结束时下一轮不派发；第 1 张完成后共享 worktree 保留且 `worktree_cleanup.reason=serial_session_waiting`；第 2/3 张 execution_id 不同但 `session_id`、worktree 相同；最后一张完成才删除 worktree/分支，三条 execution 记录均 `worktree_removed=true`；第 1 张失败后第 2/3 张保持 todo 且不派发。
+- WebXUI Rust：功能分支全量 **245 passed / 0 failed**（`--skip` 两个后台时序用例）；两个跳过的 `dev_run_wakes_on_ticket_completion_before_fallback_interval`、`dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat` 单独运行各 **1 passed**。未跳过的全量运行中这两个用例在全量并行下超时，主分支基线同样 `241 passed / 2 failed` 且是同样两项，确认不是本功能引入；其余 245 项通过。
+- JS：`node --check workbench-details.mjs` 通过；`workbench-ui-test.mjs` **54 tests passed**。
+- 分支构建安装（验证用）：`webxui-0.3.211-x86_64-pc-windows-msvc.spk` **14,329,856 B**、SHA-256 `8670932b...0a16745f`；替换安装并启动 WebXUI 0.3.211，PID **948**；安装二进制与分支 `out/webxui.exe` 哈希一致（`1fe0bdad...3a974e6`）。安装的 `config.schema.json`、`config/config.json`、两份 `dev-ticket*.md` 与分支源文件哈希一致，均含 `serial_development`/串行提示词变量；安装 UI 文件未变。

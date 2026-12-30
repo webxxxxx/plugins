@@ -1061,3 +1061,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复：`workbench-details.mjs` 的 `renderReleaseDetail` 将提交区由 `section()` 改为原生 `<details class="wb-detail-section wb-release-commits">`，标题放进 `<summary class="wb-section-head wb-release-commits-toggle"><h3>…</h3></summary>`，提交 `ul` 放在 details 内且不设置 `open`；`workbench.css` 增加可点击指针、隐藏原生 marker、CSS 右箭头与 `[open]` 旋转/间距。已发布和待发布提交区都默认折叠。
 - 验证：`node --check workbench-details.mjs` 通过；`workbench-ui-test.mjs` **54 tests passed**（新增折叠断言）；最小 DOM 桩执行 `renderReleaseDetail` 得到无 `open` 的 details、summary 标题与提交 ul。分支 WebXUI 0.3.211 spk（14,294,528 B、sha256 `d7ad67d0...d28a33c6`）安装 PID **2260**，安装 UI 文件与源 `workbench-details.mjs`/`workbench.css` 哈希一致。合并后 main 重建 WebXUI spk（14,275,584 B、sha256 `cb2efff6...bfb3472c`）并替换安装，PID **5980**，安装二进制与 main `out/webxui.exe` 哈希一致（`dfa1f7f9...aff4dff5`），安装 UI 文件仍与源一致。
 - 边界：纯展示改动，不改发布数据/接口；折叠状态不持久化，切换详情后重新默认收起；附件、已完成票、未完成票等区块不折叠。
+
+## 124. 工作台串行开发：同需求共享 worktree 和 Agent 会话（插件 ADR-0160）
+
+- 需求：`webxui` 增加配置，支持串行开发，在同一个会话中处理同一需求的全部 ticket。
+- 实现：新增布尔配置 `workbench.serial_development`（默认 `false`）；`Workbench::serial_development()` 每次读取活动配置，缺失/非法值回退 false 并记 warning。模板、`config.schema.json`（`type: bool`）与 README 同步。
+- 调度：串行模式下 `dev_tick_for` 只处理票据顺序中的第一张未完成票，前一张有活动 execution、Agent 回合仍在运行/收尾、未 ready、blocked 或 failed/completed 时停止，不跳过后面的票；同一时刻只派一张。`ticket_start`/手动实施同样受第一张未完成票和共享会话占用门禁约束。
+- 会话/worktree：`serial_session: true` 的 execution 共享同一 `session_id` 与 worktree；首张创建固定键 `serial-session`（项目级）或 `<effort>-serial-session` 的共享 worktree 与 session，后续每票仍各自保留 execution 记录和幂等键，首次派发用 `chat`，重试仍用 `retry_turn`。`execution_open` 持久化 `serial_session`。
+- 收尾：有后续未完成票时 `finish_ticket` 保留共享 worktree/分支并返回 `worktree_cleanup.reason=serial_session_waiting`，不记清理 warning；全部票据完成后才 `cleanup_if_safe`，并把清理结果同步给同 session/同 worktree 的所有 execution。`cleanup_worktree_for_session` 按 session 找全部记录、一次清理、批量写回；`find_by_session` 稳定返回最新记录；串行同步只同步同 session 最新 execution；完成补扫按 session/worktree 去重。
+- 验证：WebXUI Rust 全量 **245 passed / 0 failed**（跳过两个主分支基线同样失败的后台时序用例）；两个被跳过的用例单独运行各 **1 passed**。`workbench_config` 6 passed、串行相关 3 passed；`workbench-ui-test.mjs` **54 passed**；`node --check workbench-details.mjs` 通过；`--check-config` 好配置输出 `workbench.serial_development=true` 并退出 0，非布尔值退出 1。分支构建安装 WebXUI 0.3.211 spk 14,329,856 B、sha256 `8670932b...0a16745f`，PID **948**，安装二进制与分支 `out/webxui.exe` 一致（`1fe0bdad...3a974e6`）；安装模板/schema/提示词与源哈希一致。
+- 边界：配置在实施前设置最清晰；中途切换只影响之后的新派发，已有 execution 重试沿用原会话/模式。串行记录中途关闭配置后仍保护其共享 worktree 到该 effort 全部完成。票据顺序按 deck 映射后的编号顺序严格推进，不绕过未 ready/失败票。本轮未修改宿主 agent、未做真实模型端到端票据运行。
