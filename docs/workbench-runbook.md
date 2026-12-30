@@ -852,3 +852,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 修复方向：新增页面需求归属元数据与按需求保存的确认快照；逐页确认写入页面 hash/截图，最后一面确认自动写需求 G2 并发 `prototype.confirmed`；删除 `wb_prototype_submit`/`wb_prototype_source_confirm`、UI 提交原型按钮和 `gate2` 人工节点；需求状态使用需求级 `prototype_confirmed`；旧单需求项目自动迁移，多需求旧项目不猜测历史归属。
 - 验证：实现后回写。
 - 验证结果：全量 Rust **208 passed**；前端 **44 passed**；构建替换安装 WebXUI 0.3.211（PID 33800）。安装 manifest 不含独立提交/整项目确认能力，安装 flow 不含 `gate2` 且等待 `prototype.confirmed`，二进制哈希一致。真实 `D:\test` 迁移生成页面归属与 `prototype-confirmations/req-0001.json`，需求 `prototype_confirmed=true`，原页面源 draft 不回退 G2；原型 tab 显示“共 1 个原型 · 已确认 1 · G2 已确认”，有需求选择器、无独立提交按钮；迁移提交同时带入当时未跟踪的 `.webxui/project.json` 与 `releases/0.1.0.json`。真实宿主临时两页项目验证：第一页确认 `g2_confirmed=false`，第二页确认 `g2_confirmed=true`/`g2_created=true` 并生成需求级快照；项目已清理。flow 自动推进由 flow 图/FakeHost 信号测试覆盖，未启动真实完整 flow。
+
+## 99. 百度复刻原型只读警告与源码模式真实预览（ADR-0138、WebXUI ADR-0019）
+
+- 现象：`D:\bd` 的 `home`、`search` 两个原型在编辑器中都只剩只读警告，预览 tab 也显示同一警告，用户认为两个原型无法显示；真实 `/svelte/proj-9aa71b222992/#/home`、`#/search` 实际构建成功且浏览器完整渲染。
+- 根因：两页是合法 Svelte，但使用函数事件、模板 `{item}` 与页面级副作用，不在 PageCodec 安全子集；编辑器把解析失败页渲染成警告占位 PageDoc，编辑态和预览态共用同一占位画布。原型 prompt 又明确写着“标准 Svelte 事件（onclick/oninput 等）”，与“保持 PageCodec 可编辑”冲突。
+- 修复方向：WebXUI 编辑器把 `rawSource` 页面显示为真实构建预览 iframe（保存/构建/刷新/独立打开），不再用警告占位充当画布；保留源码编辑能力和 PageCodec 边界。原型 prompt、共享技能和前端参考明确 `createPageAction` 事件、文字限制与“源码模式”例外；不新增 PageCodec 硬门禁。
+- 修复结果：WebXUI 编辑器新增 `SourcePagePreview.svelte` 与源码模式/预览控制器，真实 iframe 使用 `/svelte/<projectId>/#/<page>`、宿主对齐 `host` 参数；编辑态显示 PageCodec 原因与“不可视化编辑”说明，预览态共用真实页面。`构建并刷新` 先保存再调用 `svelte_build`，成功后重载；`刷新预览` 只重载最近构建；预览服务缺失显示说明。raw 占位提示改为“已进入源码模式”，标题改为 `[源码] <page>`，保留原始源码编辑/写回和拒绝可视化写回。
+- 提示词修复：`prototype.md`、`skills/webxui/SKILL.md`、`skills/webxui/reference/frontend.md` 不再鼓励“标准事件 onclick/oninput”，明确可编辑时事件必须 `createPageAction`、模板文字只能静态或单一数据路径且不能裸 `{item}`、高级交互可走源码模式但必须构建成功并说明不可视化编辑；共享技能中过时的原型确认说明与“可省略 data-wx-id”也一并纠正。
+- 验证：WebXUI 源码单测 7 项（4 纯函数 + 3 组件）、冒烟通过；全量前端 **190 文件 / 1425 passed**、typecheck、`build:editor` 通过；编辑器同步进插件并构建替换安装 WebXUI 0.3.211（PID 48464），插件全量 Rust **208 passed**，prompt 回归通过；Agent `size-lint` 无新增违规（仍为既有 5 条）。真实 `D:\bd` 两页在编辑态/预览态均显示真实内容；真实点击“构建并刷新”更新了 `D:\bd\webxui\dist\index.html` 并重载，项目源码无改动、两页仍为 draft/未确认。QuickJS 因只是 JS 引擎、不提供 Svelte 编译/DOM/PageDoc 双向映射，未采用。

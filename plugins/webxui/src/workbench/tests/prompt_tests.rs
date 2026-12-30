@@ -43,6 +43,11 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     assert!(prototype.contains("data-wx-id=\"root\""));
     assert!(prototype.contains("不要 import 项目自定义组件"));
     assert!(prototype.contains("不要生成单独 JSON 数据文件"));
+    assert!(prototype.contains("createPageAction"));
+    assert!(prototype.contains("{item.field}"));
+    assert!(prototype.contains("源码模式"));
+    assert!(prototype.contains("真实预览"));
+    assert!(!prototype.contains("标准 Svelte 事件（onclick/oninput 等）"));
     assert!(!prototype.contains("新增节点可省略"));
     assert!(!prototype.contains("read_image"));
     assert!(prototype.contains("不要用 PowerShell/Python/System.Drawing"));
@@ -72,6 +77,18 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
         assert!(
             text.contains("原生 HTML/SVG"),
             "{relative} 缺少原生 HTML/SVG 支持范围"
+        );
+        assert!(
+            text.contains("createPageAction"),
+            "{relative} 缺少 PageCodec 事件约束"
+        );
+        assert!(
+            text.contains("源码模式"),
+            "{relative} 缺少源码模式例外说明"
+        );
+        assert!(
+            text.contains("{item.field}") || text.contains("{item.label}"),
+            "{relative} 缺少模板文字限制"
         );
     }
 }

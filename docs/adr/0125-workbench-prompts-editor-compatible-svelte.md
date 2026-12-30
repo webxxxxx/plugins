@@ -18,3 +18,7 @@
 - WebXUI prompt 测试断言六个阶段 prompt 不含 Tailwind，并断言 prototype/dev 等页面 prompt 包含 `data-wx-id="root"`、唯一锚点、内置组件/原生元素、禁止自定义组件 import 与“不生成单独原型 JSON 数据文件”的约束。
 - `cd plugins/webxui && cargo test --offline`、Agent 前端/后端既有测试与 `git diff --check`。
 - 验证结果（2026-12-30）：`workbench_stage_prompts_do_not_require_tailwind` 扩展断言通过（含 prototype 的 root/自定义组件/JSON 约束）；WebXUI 串行全量 190 passed；`skills/webxui` 已同步宿主并一致；`git diff --check` 通过。
+
+## 更新：PageCodec 事件与源码模式例外
+
+- ADR-0125 只补齐了锚点、组件与数据形状约束，仍沿用“标准 Svelte 事件”的泛化说法，导致原型代理生成函数事件后落入源码模式。事件必须 `createPageAction`、模板文字限制和源码模式例外由 [ADR-0138](0138-prototype-real-preview-and-codec-prompt.md) 补充；不放宽 PageCodec。
