@@ -6,8 +6,8 @@
 - `package/config/config.json` / `package/config.schema.json`：配置模板与配置表单 schema
 - `src/main.rs` + `src/`：Rust 后端（引擎桥、能力层、配置与 `configCheck`、store 清理）；标准工程 `src/` 只放后端
 - `webxui/`：Vite + Svelte 5 前端壳（本项目 headless：`webxui/pages/` 不新增页面；样式沿用项目现有 CSS、`styles/` 令牌与内置组件样式）
-- `build.json` / `build.sh`：先 Vite 构建到 `package/payload/web`，再 `cargo build --release`，最后 `scripts/prepare_payload.py` 拉预编译引擎；Node/pnpm 只用于构建/预览，运行时不依赖 Node
-- 无页面应用发布：WebXUI 在打包前移除 `package/payload/web`，spk 不携带 Web 壳，manifest 不声明 `ui`；本地 `build.sh` 仍按标准工程构建前端产物
+- `build.json` / `build.sh`：有页面的项目先 Vite 构建到 `package/payload/web`；headless/无页面项目跳过前端，不要求 Node/pnpm；随后 `cargo build --release`，最后 `scripts/prepare_payload.py` 拉预编译引擎
+- 无页面应用发布：WebXUI 在打包前移除 `package/payload/web`，spk 不携带 Web 壳，manifest 不声明 `ui`；本地/CI 的 `build.sh` 对 headless/无页面项目同样跳过前端，不要求 Node/pnpm
 - `scripts/`：`prepare_payload.py`（拉引擎/校验摘要）、`upload_prebuild.py`（镜像到七牛）与各自单测
 
 ## 安装、启动与生命周期
@@ -122,7 +122,7 @@ plugin stop zword
 - **ACL 拒绝文案**：真机拒绝 store 的工具级原文是 `the server's store or output location failed the Windows access-control check, …`（启动期还会在 stderr 打印 `Windows access-control check refused … its access list gives … to S-1-5-…` 与 `icacls` 修复命令）。所以 `with_store_hint` 的关键词表补了 `access-control` 与 `access list`（原有 `acl`/`icacls`/`dacl`/`access control`/`私有化` 保留）；父目录只是"别的账户能改"而并未被拒时，上游只在 stderr 提示、工具结果不带 ACL 字样，插件不会误加提示。
 - **`tools/list` 分页**：v0.2.6 不分页（`result` 里没有 `nextCursor`，单次 171 个工具），`zword_tools` 单次就要全量目录；上游将来若分页，这里要先补 `nextCursor` 循环（`tests/real_engine.rs` 的断言会先红）。
 - **8 个能力的真机返回体**：都是引擎原始 JSON（`status`/`binary_id`/`next_offset`/`retry`/`next` 等字段逐字不改）；`status:"preparing"`（真机 `budget_ms` 用尽，大文件 + `budget_ms: 1`）原样透传不当错误；错参（未知工具的 `tool not found`、上游 `unknown_argument`、非法 `arguments`、`zword_tools` 未命中）返回 `isError` 且不崩、不重启子进程；黑名单命中不拉起引擎。
-- **完整打包与安装链路**：真机上 `sh build.sh zword 0.1.0 x86_64-pc-windows-msvc`（Vite → `package/payload/web`、`cargo build --release` → `out/`、`prepare_payload.py` → `package/payload/bin/zword-mcp.exe`）退出 0；宿主 `plugin bundle --unsigned` + `plugin verify` 退出 0（`ok: true`）——这两步就是规格里写的 `plugin-tools build` / `plugin-tools check`（宿主工具目录里叫 `template.build` / `template.verify`）；宿主 `plugin install` → `start` → `status` → `stop` 全通，`stop` 后无残留 `zword-mcp`/`zword` 进程。本机的注意点：`plugin bundle` 的工程目录里不能有硬链接（`target/`、`node_modules/` 会触发 `hard links are not allowed`，要在干净暂存目录里打）、`--exec` 要写前斜杠且指向工程内的构建产物（`out/zword.exe`）、`-o` 的父目录要已存在；`template.build` 这类宿主工具还要求它的 PATH 里有 pnpm/cargo（本机没有）。
+- **完整打包与安装链路**：0.1.0 真机验收时 `sh build.sh zword 0.1.0 x86_64-pc-windows-msvc`（当时 Vite → `package/payload/web`、`cargo build --release` → `out/`、`prepare_payload.py` → `package/payload/bin/zword-mcp.exe`）退出 0；宿主 `plugin bundle --unsigned` + `plugin verify` 退出 0（`ok: true`）——这两步就是规格里写的 `plugin-tools build` / `plugin-tools check`（宿主工具目录里叫 `template.build` / `template.verify`）；宿主 `plugin install` → `start` → `status` → `stop` 全通，`stop` 后无残留 `zword-mcp`/`zword` 进程。当前 headless 构建已跳过 pnpm/Vite，只需 cargo/Python；本机的注意点：`plugin bundle` 的工程目录里不能有硬链接（`target/`、`node_modules/` 会触发 `hard links are not allowed`，要在干净暂存目录里打）、`--exec` 要写前斜杠且指向工程内的构建产物（`out/zword.exe`）、`-o` 的父目录要已存在。
 
 真机验收怎么跑（先备好随包引擎，见下面「预编译引擎 payload」）：
 

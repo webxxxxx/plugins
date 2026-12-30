@@ -2,9 +2,9 @@
 //!
 //! 项目根目录就是标准插件工程：`package/` 是唯一打包根（manifest + 前端代码），
 //! `src/main.rs` 是 Rust 后端，`webxui/` 是 Vite + Svelte 5 前端工程根（样式使用项目现有 CSS/内置组件），
-//! `build.json`/`build.sh` 是标准构建脚本。构建时先执行 Vite 构建写入
-//! `package/payload/web`，再 cargo 构建后端；打包交给 `plugin bundle`。
-//! Node 只用于构建/预览，运行时不依赖 Node；使用 Vite + Svelte 前端编译。
+//! `build.json`/`build.sh` 是标准构建脚本。有页面的项目先执行 Vite 构建写入
+//! `package/payload/web`，再 cargo 构建后端；无页面/headless 项目跳过前端，不要求 Node/pnpm。
+//! 打包交给 `plugin bundle`；运行时都不依赖 Node。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -233,7 +233,8 @@ const INDEX_HTML: &str = r#"<!doctype html>
 </html>
 "#;
 
-const BUILD_SH: &str = r#"#!/bin/sh
+/// 旧版标准构建脚本：保留精确文本用于迁移和预构建发布识别（ADR-0161）。
+const BUILD_SH_LEGACY: &str = r#"#!/bin/sh
 # WebXUI 标准 spk 构建脚本（ADR-0075）。
 # 用法：sh build.sh <name> <version> <platform>
 # 前端由项目内 Vite 构建到 package/payload/web；Node 只用于构建，运行时不依赖 Node。
@@ -262,6 +263,78 @@ fi
 rm -rf "$HERE/package/payload/web"
 mkdir -p "$HERE/package/payload/web"
 cp -R "$HERE/webxui/dist/." "$HERE/package/payload/web/"
+
+command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
+TARGET_DIR=${CARGO_TARGET_DIR:-$HERE/target}
+cargo build --release --target "$PLATFORM"
+
+mkdir -p "$HERE/out"
+case "$PLATFORM" in
+*windows*)
+  cp "$TARGET_DIR/$PLATFORM/release/$NAME.exe" "$HERE/out/$NAME.exe"
+  ;;
+*)
+  cp "$TARGET_DIR/$PLATFORM/release/$NAME" "$HERE/out/$NAME"
+  ;;
+esac
+"#;
+
+/// 无页面/headless 项目直接跳过 pnpm/Vite；有页面且非 headless 的项目保持原流程。
+const BUILD_SH: &str = r#"#!/bin/sh
+# WebXUI 标准 spk 构建脚本（ADR-0075）。
+# 用法：sh build.sh <name> <version> <platform>
+# 有页面的项目由 Vite 构建到 package/payload/web；无页面/headless 项目跳过前端，
+# 不要求 Node/pnpm；运行时不依赖 Node。
+set -eu
+NAME=$1
+VERSION=$2
+PLATFORM=$3
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$HERE"
+
+WEB_UI=1
+if [ "${WEBXUI_NO_WEB_UI:-}" = "1" ]; then
+  WEB_UI=0
+fi
+if [ -f "$HERE/.workbench/project.json" ] && grep -Eq '"headless"[[:space:]]*:[[:space:]]*true' "$HERE/.workbench/project.json"; then
+  WEB_UI=0
+fi
+if [ "$WEB_UI" = "1" ]; then
+  HAS_PAGE=0
+  for page in "$HERE"/webxui/pages/*.svelte; do
+    if [ -f "$page" ]; then
+      HAS_PAGE=1
+      break
+    fi
+  done
+  if [ "$HAS_PAGE" = "0" ]; then
+    WEB_UI=0
+  fi
+fi
+
+if [ "$WEB_UI" = "0" ]; then
+  echo "WebXUI headless/no-page project: skipping frontend build (Node/pnpm not required)" >&2
+  rm -rf "$HERE/package/payload/web"
+else
+  if ! command -v pnpm >/dev/null 2>&1; then
+    echo "WebXUI frontend build requires pnpm (Node.js); install Node/pnpm before building" >&2
+    exit 1
+  fi
+
+  (
+    cd "$HERE/webxui"
+    if [ -f pnpm-lock.yaml ]; then
+      pnpm install --frozen-lockfile
+    else
+      pnpm install
+    fi
+    pnpm run build
+  )
+
+  rm -rf "$HERE/package/payload/web"
+  mkdir -p "$HERE/package/payload/web"
+  cp -R "$HERE/webxui/dist/." "$HERE/package/payload/web/"
+fi
 
 command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
 TARGET_DIR=${CARGO_TARGET_DIR:-$HERE/target}
@@ -476,7 +549,17 @@ fn ensure_scaffold_inner(
             }
         })),
     )?;
-    created |= write_if_missing(&root.join("build.sh"), BUILD_SH.as_bytes())?;
+    let build_script_path = root.join("build.sh");
+    match fs::read_to_string(&build_script_path) {
+        Ok(current) if is_legacy_standard_build_script(&current) => {
+            fs::write(&build_script_path, BUILD_SH.as_bytes())
+                .map_err(|error| format!("写入 {} 失败：{error}", build_script_path.display()))?;
+        }
+        Ok(_) => {}
+        Err(_) => {
+            created |= write_if_missing(&build_script_path, BUILD_SH.as_bytes())?;
+        }
+    }
     created |= write_if_missing(
         &root.join("webxui").join("package.json"),
         &pretty(&json!({
@@ -548,7 +631,7 @@ fn ensure_scaffold_inner(
     created |= write_if_missing(
         &root.join("README.md"),
         format!(
-            "# {name}\n\n标准 spk 工程（ADR-0075）。\n\n- `package/manifest.json`：插件声明（能力/入口）\n- `webxui/`：Vite + Svelte 5 前端工程根（`pages/*.svelte` 页面源、`components/*.svelte` 项目组件、`lib/`、`tests/`）；样式使用项目现有 CSS、`styles/` 令牌与内置组件样式\n- `src/main.rs`：Rust 后端；标准工程 `src/` 只放后端\n- `build.json` / `build.sh`：先执行 Vite 构建到 `package/payload/web`，再构建 Rust 后端；Node/pnpm 只用于构建/预览，运行时不依赖 Node\n\n页面交互使用标准 Svelte 事件与宿主模块 SDK；业务持久化走项目后端 `state` 能力，临时 UI 状态用 Svelte runes + sessionStorage；不使用旧声明式动作协议、旧 UI 状态桥或 window 全局状态桥。\n"
+            "# {name}\n\n标准 spk 工程（ADR-0075）。\n\n- `package/manifest.json`：插件声明（能力/入口）\n- `webxui/`：Vite + Svelte 5 前端工程根（`pages/*.svelte` 页面源、`components/*.svelte` 项目组件、`lib/`、`tests/`）；样式使用项目现有 CSS、`styles/` 令牌与内置组件样式\n- `src/main.rs`：Rust 后端；标准工程 `src/` 只放后端\n- `build.json` / `build.sh`：有页面的项目先执行 Vite 构建到 `package/payload/web`，再构建 Rust 后端；无页面/headless 项目跳过前端，不要求 Node/pnpm；运行时不依赖 Node\n\n页面交互使用标准 Svelte 事件与宿主模块 SDK；业务持久化走项目后端 `state` 能力，临时 UI 状态用 Svelte runes + sessionStorage；不使用旧声明式动作协议、旧 UI 状态桥或 window 全局状态桥。\n"
         )
         .as_bytes(),
     )?;
@@ -1621,15 +1704,23 @@ pub fn apply_prebuilt_frontend_recipe(
         .map_err(|error| format!("写入 {} 失败：{error}", build_recipe_path.display()))
 }
 
-/// 预构建前端模式会绕过项目 build.sh；只有当前生成器产出的标准脚本才保证
-/// 没有用户自定义构建步骤，其他情况交给 Vite/Node 回退或明确报错。
+/// 预构建前端模式会绕过项目 build.sh；新旧标准生成脚本都保证没有用户自定义构建
+/// 步骤，其他情况交给 Vite/Node 回退或明确报错。
 pub fn has_standard_build_script(root: &Path) -> bool {
     let Ok(actual) = fs::read_to_string(root.join("build.sh")) else {
         return false;
     };
-    let actual = actual.replace("\r\n", "\n");
-    let expected = BUILD_SH.replace("\r\n", "\n");
-    actual.trim_end() == expected.trim_end()
+    let actual = normalized_build_script(&actual);
+    actual == normalized_build_script(BUILD_SH)
+        || actual == normalized_build_script(BUILD_SH_LEGACY)
+}
+
+fn normalized_build_script(text: &str) -> String {
+    text.replace("\r\n", "\n").trim_end().to_string()
+}
+
+fn is_legacy_standard_build_script(text: &str) -> bool {
+    normalized_build_script(text) == normalized_build_script(BUILD_SH_LEGACY)
 }
 
 #[cfg(test)]
@@ -1711,8 +1802,13 @@ mod tests {
         let script = fs::read_to_string(root.join("build.sh")).unwrap();
         assert!(script.contains("pnpm install"));
         assert!(script.contains("pnpm run build"));
+        assert!(script.contains("WEBXUI_NO_WEB_UI"));
+        assert!(script.contains("\"headless\""));
+        assert!(script.contains("webxui/pages/*.svelte"));
         assert!(!script.contains("front/"));
         assert!(script.find("pnpm run build").unwrap() < script.find("cargo build").unwrap());
+        let readme = fs::read_to_string(root.join("README.md")).unwrap();
+        assert!(readme.contains("无页面/headless 项目跳过前端"));
         let router = fs::read_to_string(root.join("webxui/lib/router.svelte.ts")).unwrap();
         assert!(router.contains("ENTRY_PAGE"));
         assert_eq!(router, ROUTER_SVELTE_TS);
@@ -2413,8 +2509,26 @@ fn main() -> Exit {
         let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
         ensure_scaffold(&root, &app).unwrap();
         assert!(has_standard_build_script(&root));
+        fs::write(root.join("build.sh"), BUILD_SH_LEGACY).unwrap();
+        assert!(
+            has_standard_build_script(&root),
+            "旧版标准 build.sh 仍应被识别，保证预构建前端路径不回退"
+        );
+        ensure_scaffold(&root, &app).unwrap();
+        let upgraded = fs::read_to_string(root.join("build.sh")).unwrap();
+        assert_eq!(
+            normalized_build_script(&upgraded),
+            normalized_build_script(BUILD_SH),
+            "旧版标准脚本应升级为带 headless/no-page 判定的新版"
+        );
         fs::write(root.join("build.sh"), "#!/bin/sh\necho custom\n").unwrap();
         assert!(!has_standard_build_script(&root));
+        ensure_scaffold(&root, &app).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("build.sh")).unwrap(),
+            "#!/bin/sh\necho custom\n",
+            "用户自定义 build.sh 不能被覆盖"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }
