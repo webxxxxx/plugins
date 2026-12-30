@@ -398,12 +398,42 @@ pub fn cleanup_result_json(cleanup: &Result<CleanupResult, String>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ops::Deref;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    fn temp_repo() -> PathBuf {
+    struct TempRoot {
+        path: PathBuf,
+    }
+
+    impl Deref for TempRoot {
+        type Target = Path;
+
+        fn deref(&self) -> &Self::Target {
+            &self.path
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            for attempt in 0..20 {
+                if std::fs::remove_dir_all(&self.path).is_ok() {
+                    return;
+                }
+                if attempt < 19 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        }
+    }
+
+    fn temp_repo() -> TempRoot {
         static SEQ: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "webxui-worktree-test-{}-{}-{}",
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp");
+        std::fs::create_dir_all(&base).expect("temp base");
+        let path = base.join(format!(
+            "worktree-test-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -413,13 +443,14 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("temp dir");
-        run(&path, &["init", "-q"]).expect("init");
-        run(&path, &["config", "user.name", "test"]).expect("name");
-        run(&path, &["config", "user.email", "test@localhost"]).expect("email");
-        std::fs::write(path.join("README.md"), "base\n").expect("readme");
-        run(&path, &["add", "-A"]).expect("add");
-        run(&path, &["commit", "-q", "-m", "base"]).expect("base commit");
-        path
+        let root = TempRoot { path };
+        run(&root.path, &["init", "-q"]).expect("init");
+        run(&root.path, &["config", "user.name", "test"]).expect("name");
+        run(&root.path, &["config", "user.email", "test@localhost"]).expect("email");
+        std::fs::write(root.path.join("README.md"), "base\n").expect("readme");
+        run(&root.path, &["add", "-A"]).expect("add");
+        run(&root.path, &["commit", "-q", "-m", "base"]).expect("base commit");
+        root
     }
 
     #[test]

@@ -3,13 +3,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const webDir = path.join(root, 'package/payload/web');
+const TEST_TMP = path.join(root, 'target', 'test-tmp');
 
 function findBrowser() {
   const candidates = [
@@ -416,13 +416,16 @@ function runCheck(browser, checkScript, expected, budget = 5000) {
   return new Promise(async (resolve, reject) => {
     const server = await startServer(checkScript);
     const port = server.address().port;
-    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-ui-dom-'));
+    fs.mkdirSync(TEST_TMP, { recursive: true });
+    const runRoot = fs.mkdtempSync(path.join(TEST_TMP, 'run-'));
+    const profile = path.join(runRoot, 'profile');
+    fs.mkdirSync(profile, { recursive: true });
     let stdout = '';
     let stderr = '';
     let settled = false;
     const cleanup = () => {
       server.close();
-      fs.rmSync(profile, { recursive: true, force: true });
+      fs.rmSync(runRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     };
     const fail = (error) => {
       if (settled) return;
@@ -442,7 +445,10 @@ function runCheck(browser, checkScript, expected, budget = 5000) {
           '--dump-dom',
           `http://127.0.0.1:${port}/index.html`,
         ],
-        { stdio: ['ignore', 'pipe', 'pipe'] },
+        {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: { ...process.env, TEMP: runRoot, TMP: runRoot, TMPDIR: runRoot },
+        },
       );
       const timer = setTimeout(() => {
         child.kill('SIGKILL');

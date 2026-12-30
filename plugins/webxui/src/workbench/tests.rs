@@ -1,7 +1,9 @@
 //! 票 07 workbench 领域/能力测试（真实文件系统 + 假 flow 宿主 + 真实后台任务）。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
 use std::fs;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,29 +17,121 @@ use super::tracker::TrackerHost;
 use super::{call, Workbench};
 use crate::components::Paths;
 
-fn temp_dir(label: &str) -> PathBuf {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "webxui-workbench-{label}-{}-{}-{}",
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    static TEST_ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+fn test_root_base() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("test-tmp")
+}
+
+fn unique_temp_root(label: &str) -> PathBuf {
+    let root = test_root_base().join(format!(
+        "{label}-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|value| value.as_nanos())
             .unwrap_or_default(),
-        SEQ.fetch_add(1, Ordering::SeqCst)
+        TEMP_SEQ.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("temp root");
+    root
+}
+
+fn temp_dir(label: &str) -> PathBuf {
+    let root = TEST_ROOT
+        .with(|cell| cell.borrow().clone())
+        .expect("temp_dir 必须在 paths() 守卫生命周期内调用");
+    let dir = root.join(format!(
+        "{label}-{}-{}",
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, Ordering::SeqCst)
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("temp dir");
     dir
 }
 
-fn paths() -> Paths {
-    Paths {
-        web: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("package")
-            .join("payload")
-            .join("web"),
-        data: temp_dir("data"),
+struct TestPaths {
+    inner: Paths,
+    root: PathBuf,
+}
+
+struct TempRoot {
+    path: PathBuf,
+}
+
+fn remove_temp_root(root: &Path) {
+    for attempt in 0..20 {
+        if fs::remove_dir_all(root).is_ok() {
+            return;
+        }
+        if attempt < 19 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+}
+
+impl Deref for TempRoot {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.path
+    }
+}
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        remove_temp_root(&self.path);
+    }
+}
+
+fn temp_root(label: &str) -> TempRoot {
+    TempRoot {
+        path: unique_temp_root(label),
+    }
+}
+
+impl Deref for TestPaths {
+    type Target = Paths;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl Drop for TestPaths {
+    fn drop(&mut self) {
+        TEST_ROOT.with(|cell| {
+            let mut current = cell.borrow_mut();
+            if current.as_deref() == Some(self.root.as_path()) {
+                *current = None;
+            }
+        });
+        remove_temp_root(&self.root);
+    }
+}
+
+fn paths() -> TestPaths {
+    let root = unique_temp_root("workbench");
+    let data = root.join("data");
+    fs::create_dir_all(&data).expect("data dir");
+    TEST_ROOT.with(|cell| *cell.borrow_mut() = Some(root.clone()));
+    TestPaths {
+        inner: Paths {
+            web: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("package")
+                .join("payload")
+                .join("web"),
+            data,
+        },
+        root,
     }
 }
 
@@ -2690,7 +2784,7 @@ fn flow_sync_is_idempotent_and_cleanup_deletes_owned_flows() {
     assert_ne!(third["flows"][0]["revision"], revision);
 
     // 目录同步：随包 flow/*.json。
-    let dir = temp_dir("flows");
+    let dir = temp_root("flows");
     fs::write(
         dir.join("demo.flow.json"),
         serde_json::to_vec(&changed).unwrap(),
@@ -4939,7 +5033,7 @@ fn packaged_pipeline_flow_fixture_declares_stages_gates_and_registers() {
     )
     .expect("register pipeline");
     assert_eq!(registered["flows"][0]["action"], json!("upserted"));
-    let dir = temp_dir("pipeline-flows");
+    let dir = temp_root("pipeline-flows");
     fs::write(
         dir.join("workbench.pipeline.json"),
         serde_json::to_vec(&value).unwrap(),

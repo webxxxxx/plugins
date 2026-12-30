@@ -18,7 +18,6 @@
 // 小文件本身不是问题，给行数设下限只会逼实现加样板、注释或空洞的抽象。
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -334,7 +333,9 @@ function selftest() {
     }
   };
 
-  const root = mkdtempSync(join(tmpdir(), "svcd-size-lint-"));
+  const tmpRoot = join(REPO, "target", "test-tmp");
+  mkdirSync(tmpRoot, { recursive: true });
+  const root = mkdtempSync(join(tmpRoot, "size-lint-"));
   const srcDir = root;
   const budgetPath = join(root, "size-budget.json");
   const cliArgs = ["--src", srcDir, "--budget", budgetPath];

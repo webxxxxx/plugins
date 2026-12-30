@@ -5,11 +5,10 @@
  *
  * 覆盖：项目页入口 → 打开工作台 → 创建复杂项目 → 保存需求 → 添加/回答/重开待办 →
  * 阶段/门/进度刷新 → simple 项目升级确认。脚本需要本机可用工作区路径，默认在
- * 系统临时目录创建并在结束时清理。
+ * 插件项目的 target/test-tmp 下创建并在结束时清理。
  */
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 const EDGE = process.env.BROWSER_PATH ?? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
@@ -19,8 +18,13 @@ if (!BASE) {
   process.exit(2);
 }
 const PORT = 10100 + Math.floor(Math.random() * 200);
-const profile = mkdtempSync(join(tmpdir(), "wxui-wb-"));
-const workspace = mkdtempSync(join(tmpdir(), "wxui-wb-workspace-"));
+const TEST_TMP = join(import.meta.dirname, "..", "target", "test-tmp");
+mkdirSync(TEST_TMP, { recursive: true });
+const RUN_ROOT = mkdtempSync(join(TEST_TMP, "run-"));
+const profile = join(RUN_ROOT, "profile");
+const workspace = join(RUN_ROOT, "workspace");
+mkdirSync(profile, { recursive: true });
+mkdirSync(workspace, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const edge = spawn(
   EDGE,
@@ -32,7 +36,7 @@ const edge = spawn(
     "--disable-gpu",
     "about:blank",
   ],
-  { stdio: "ignore" },
+  { stdio: "ignore", env: { ...process.env, TEMP: RUN_ROOT, TMP: RUN_ROOT, TMPDIR: RUN_ROOT } },
 );
 
 let socket;
@@ -190,7 +194,8 @@ try {
   );
 
   // simple 项目创建 → 升级确认 → 变成复杂项目。
-  const simpleWorkspace = mkdtempSync(join(tmpdir(), "wxui-wb-simple-"));
+  const simpleWorkspace = join(RUN_ROOT, "simple-workspace");
+  mkdirSync(simpleWorkspace, { recursive: true });
   await evaluate(`(() => {
     const set = (id, value) => {
       const input = document.getElementById(id);
@@ -225,14 +230,16 @@ try {
   } catch {
     // ignore
   }
-  edge.kill();
-  await sleep(300);
-  for (const dir of [profile, workspace]) {
-    try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    } catch {
-      // 临时目录清理失败不影响冒烟结果
-    }
+  if (process.platform === "win32" && edge.pid) {
+    spawnSync("taskkill", ["/PID", String(edge.pid), "/T", "/F"], { stdio: "ignore" });
+  } else {
+    edge.kill("SIGKILL");
+  }
+  await sleep(500);
+  try {
+    rmSync(RUN_ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    // 临时目录清理失败不影响冒烟结果，目录留在项目 target/test-tmp
   }
   const failed = results.filter((row) => !row.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);

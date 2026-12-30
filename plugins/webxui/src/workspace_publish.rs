@@ -829,6 +829,7 @@ fn string_array(value: Option<&Value>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ops::Deref;
     use crate::publish::ResolvedPackage;
 
     const PLATFORM: &str = "x86_64-unknown-linux-musl";
@@ -850,16 +851,47 @@ mod tests {
         }
     }
 
-    fn temp_root(tag: &str) -> PathBuf {
+    struct TempRoot {
+        path: PathBuf,
+    }
+
+    impl Deref for TempRoot {
+        type Target = Path;
+
+        fn deref(&self) -> &Self::Target {
+            &self.path
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            for attempt in 0..20 {
+                if fs::remove_dir_all(&self.path).is_ok() {
+                    return;
+                }
+                if attempt < 19 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        }
+    }
+
+    fn temp_root(tag: &str) -> TempRoot {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "webxui-ws-{tag}-{}-{nanos}",
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp");
+        fs::create_dir_all(&base).unwrap();
+        let root = TempRoot {
+            path: base.join(format!(
+            "ws-{tag}-{}-{nanos}",
             std::process::id()
-        ));
-        fs::create_dir_all(&root).unwrap();
+        )),
+        };
+        fs::create_dir_all(&root.path).unwrap();
         root
     }
 
@@ -870,7 +902,7 @@ mod tests {
         fs::write(path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
     }
 
-    fn workspace_fixture() -> PathBuf {
+    fn workspace_fixture() -> TempRoot {
         let root = temp_root("fixture");
         let project = json!({
             "format": files::FILE_FORMAT,

@@ -5,9 +5,8 @@
  *
  * 覆盖：项目行发布入口、元数据表单、精简包默认选中、保存后重开回填、发布计划区有输出。
  */
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 const EDGE = process.env.BROWSER_PATH ?? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
@@ -17,7 +16,11 @@ if (!BASE) {
   process.exit(2);
 }
 const PORT = 9800 + Math.floor(Math.random() * 200);
-const profile = mkdtempSync(join(tmpdir(), "wxui-pub-"));
+const TEST_TMP = join(import.meta.dirname, "..", "target", "test-tmp");
+mkdirSync(TEST_TMP, { recursive: true });
+const RUN_ROOT = mkdtempSync(join(TEST_TMP, "run-"));
+const profile = join(RUN_ROOT, "profile");
+mkdirSync(profile, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const edge = spawn(
   EDGE,
@@ -29,7 +32,7 @@ const edge = spawn(
     "--disable-gpu",
     "about:blank",
   ],
-  { stdio: "ignore" },
+  { stdio: "ignore", env: { ...process.env, TEMP: RUN_ROOT, TMP: RUN_ROOT, TMPDIR: RUN_ROOT } },
 );
 
 let socket;
@@ -283,7 +286,11 @@ try {
   process.exitCode = 1;
 } finally {
   socket?.close();
-  edge.kill("SIGKILL");
-  await sleep(200);
-  rmSync(profile, { recursive: true, force: true });
+  if (process.platform === "win32" && edge.pid) {
+    spawnSync("taskkill", ["/PID", String(edge.pid), "/T", "/F"], { stdio: "ignore" });
+  } else {
+    edge.kill("SIGKILL");
+  }
+  await sleep(500);
+  rmSync(RUN_ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
