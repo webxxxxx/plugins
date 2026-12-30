@@ -92,7 +92,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
   画布下方给可复制的完整 snapshot 代码（List 的模板、Combobox 的 options 都有示例）；
 - 「文件」：项目文件浏览器 —— 新建、切换、复制、重命名、两步删除、导入/导出 `.wxui`；
 - 页面管理在项目工作台；编辑器顶栏只保留编辑/预览两态，不再有页面下拉；
-- 源码/PageDoc 扩展模式 Svelte 页面（经典 PageCodec 解析失败，但官方 AST 可投影常见语法）不再用 iframe：编辑器在**浏览器内编译**当前页面与项目内相对模块（`.svelte`/`.ts`/`.svelte.ts`/`.js`/`.css`/`.json`）并挂到 Shadow DOM 只读预览（点击/输入正常），**预览与 AI Refine 不依赖 Node/pnpm**；不提供手动字段/节点编辑 UI；页面修改走 AI Refine（读取并校验真实 `rawSource` 后整页替换，每轮候选实时刷新预览）或源码工具，扩展页源码框只读；预览工具栏只保留按状态禁用的“重新编译 / 刷新画布 / 独立打开（仅在已有 `dist` 构建产物时可用）”。不支持第三方 npm import、`import.meta.glob`、`?raw`、动态 `import()` 或二进制资源 import；`svelte_build` 仍保留为可选完整构建/导出；
+- 源码/PageDoc 扩展模式 Svelte 页面（经典 PageCodec 解析失败，但官方 AST 可投影常见语法）不再用 iframe：编辑器在**浏览器内编译**当前页面与项目内相对模块（`.svelte`/`.ts`/`.svelte.ts`/`.js`/`.css`/`.json`）并挂到 Shadow DOM 只读预览（点击/输入正常），**预览与 AI Refine 不依赖 Node/pnpm**；不提供手动字段/节点编辑 UI；页面修改走 AI Refine（读取并校验真实 `rawSource` 后整页替换，每轮候选实时刷新预览）或源码工具，扩展页源码框只读；预览区没有顶栏或手动构建/刷新按钮，只在画布右上角显示“独立打开”图标（仅在已有 `dist` 构建产物时可用，否则禁用）。不支持第三方 npm import、`import.meta.glob`、`?raw`、动态 `import()` 或二进制资源 import；`svelte_build` 仍保留为可选完整构建/导出；
 - 自动保存：文档改动 700ms 防抖后写回文件（`save_file` 带 `expectedRevision` 乐观锁）；
   顶栏动作左对齐，保存按钮按 dirty 变色（脏=主色、干净=置灰、刚保存=绿色），
   不再显示「已保存/已自动保存 rN」这类状态文字；版本冲突时暂停自动保存，
@@ -263,7 +263,7 @@ http://127.0.0.1:7788/p/<name>
 | `component_module` | 编译导入组件的客户端实现/适配器/CSS |
 | `ui_packs` | 只读发现已安装且启用的 SPK UI Pack（读取宿主插件根，同一 pack id 保留最高版本；含 `agent` 与 `agent-test` 并存时的去重；组件数为 0 的占位 pack 不进列表） |
 | `ui_pack_install` | 把已安装 Svelte UI Pack 的组件目录复制到目标项目 `webxui/components/<Name>/`（不覆盖已有组件）；构建与预览交给项目 Vite |
-| `svelte_files_list` / `svelte_file_read` / `svelte_file_write` / `svelte_file_delete` / `svelte_build` / `svelte_preview_sources` | 标准 Svelte 页面/组件源码读写与乐观锁（旧 A2UI page API 已移除）。编辑器浏览器预览用 `svelte_preview_sources` 分页读取 `webxui/` 只读源码（默认每页约 250 KB，返回 `files/next/built`，不调用 Node、不编译）。`svelte_build` 仅用于可选完整应用构建/导出与预览路由（需要 Node/pnpm）；`island:true` 仅保留兼容 |
+| `svelte_files_list` / `svelte_file_read` / `svelte_file_write` / `svelte_file_delete` / `svelte_build` / `svelte_preview_sources` | 标准 Svelte 页面/组件源码读写与乐观锁（旧 A2UI page API 已移除）。编辑器浏览器预览用 `svelte_preview_sources` 读取 `webxui/` 只读源码：传 `blob:true` 时写入宿主 blob 并返回 `$blob`（编辑器读 `/api/v1/blobs/<id>`），不支持 blob 时回退约 250 KB/页的 `files/next/built` 分页；不调用 Node、不编译。`svelte_build` 仅用于可选完整应用构建/导出与预览路由（需要 Node/pnpm）；`island:true` 仅保留兼容 |
 | `list_files` / `get_file` / `save_file` / `delete_file` | 项目文件读写；`save_file` 支持 `checkpoint` 与 `expectedRevision` 乐观锁 |
 | `create_file` / `duplicate_file` / `import_file` | 新建空项目（0 页、r1 起步）、复制内容、导入 `.wxui`（校验 pages 后落盘） |
 | `save_version` / `list_versions` / `restore_version` / `delete_version` | 命名版本、历史列表、恢复（恢复前自动存 `before-restore` 版本）、删除历史记录 |

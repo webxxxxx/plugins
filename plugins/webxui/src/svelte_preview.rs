@@ -220,13 +220,18 @@ fn paginate(full: Value, after: Option<&str>, limit_bytes: usize) -> Value {
     result
 }
 
-/// 供编辑器浏览器预览读取项目源码；纯读取，不依赖 Node。
-/// 单页结果限制在约 250 KB 源码，由编辑器按 `next` 游标拉取完整映射。
-pub fn sources(arguments: &Value, paths: &Paths) -> Result<Value, String> {
+/// 完整源码快照（blob 分支使用）；不调用 Node、不做编译。
+pub(crate) fn bundle(arguments: &Value, paths: &Paths) -> Result<Value, String> {
     let project_id = project_id(arguments)?;
     let workspace = crate::workbench::project_workspace(paths, &project_id)?;
     let root: PathBuf = workspace.join("webxui");
-    let full = collect(&project_id, &workspace, &root)?;
+    collect(&project_id, &workspace, &root)
+}
+
+/// 供编辑器浏览器预览读取项目源码；纯读取，不依赖 Node。
+/// 单页结果限制在约 250 KB 源码，由编辑器按 `next` 游标拉取完整映射；大结果优先走 blob。
+pub fn sources(arguments: &Value, paths: &Paths) -> Result<Value, String> {
+    let full = bundle(arguments, paths)?;
     let after = arguments.get("after").and_then(Value::as_str);
     let limit = chunk_limit(arguments)?;
     Ok(paginate(full, after, limit))

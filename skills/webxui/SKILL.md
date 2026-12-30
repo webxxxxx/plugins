@@ -48,7 +48,7 @@ WebXUI（simple 与 complex）共用标准 spk 工程：根 `src/` 只放 Rust �
 | 完整构建失败（可选） | 看 `svelte_build` 的 stdout/stderr；先修 Svelte/TS/CSS 语法与项目依赖使用再重试 |
 | 旧 UI Pack 被 rejected | 按 `webxui.ui-pack/1`（component.json + .svelte + assets）重建 |
 | `data-wx-id` 校验错误 | 不要改已有 id；代理写页面时每个新节点都必须显式带唯一 data-wx-id，不能省略 |
-| 编辑器预览编译失败 | 看预览区错误；检查第三方 npm import、`import.meta`、`?raw`、动态 `import()`、二进制资源 import 或缺失本地文件。浏览器内编译不需要 Node；界面上的「重新编译」不会写盘，完整构建/导出另用 `svelte_build` |
+| 编辑器预览编译失败 | 看预览区错误；检查第三方 npm import、`import.meta`、`?raw`、动态 `import()`、二进制资源 import 或缺失本地文件。浏览器内编译不需要 Node，源码变化会自动重编译，界面没有手动构建按钮；完整构建/导出另用 `svelte_build` |
 | 只支持 complex 的能力报 simple 错误 | simple 只做编辑/预览/发布；需求/票据/原型/G2 需先升级 complex |
 
 ## 5. 参考

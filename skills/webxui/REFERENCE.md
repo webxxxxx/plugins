@@ -18,7 +18,7 @@
 | --- | --- | --- | --- |
 | `svelte_files_list` | 列出 webxui/pages/*.svelte 与 webxui/components/*.svelte 及 hash | workspace | - |
 | `svelte_file_read` | 读取一个页面/组件源码与 hash | workspace, kind, name | - |
-| `svelte_preview_sources` | 编辑器浏览器预览读取项目 `webxui/` 只读源码（按 `after` 游标分页返回 `files/next`，并带 `built` 标记）；不编译、不调用 Node | project_id, after?, limit_bytes? | - |
+| `svelte_preview_sources` | 编辑器浏览器预览读取项目 `webxui/` 只读源码：`blob:true` 时写入宿主 blob 并返回 `$blob`（编辑器读 `/api/v1/blobs/<id>`），否则按 `after` 游标分页返回 `files/next`；带 `built` 标记；不编译、不调用 Node | project_id, blob?, after?, limit_bytes? | - |
 | `svelte_file_write` | 写入源码（base_hash 乐观锁，冲突返回 hash_conflict） | workspace, kind, name, source | base_hash |
 | `svelte_components_list` | 列出项目组件与 component.json 校验结果 | workspace | - |
 | `svelte_component_manifest_write` | 写项目组件标准 component.json（schema v1） | workspace, name, manifest | base_hash |

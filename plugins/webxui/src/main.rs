@@ -232,8 +232,8 @@ impl Plugin for Webui {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
-            "svelte_preview_sources" => match svelte_preview::sources(arguments, &self.paths) {
-                Ok(output) => ToolOutcome::text(output.to_string()),
+            "svelte_preview_sources" => match self.preview_sources(arguments) {
+                Ok(output) => output,
                 Err(error) => ToolOutcome::error(error),
             },
             "svelte_file_write" => match svelte_pages::write(arguments) {
@@ -743,6 +743,23 @@ impl Webui {
         let mut writer = svcd_plugin::blob::BlobWriter::create_in(temp, name, mime)?;
         writer.write_all(bytes)?;
         Ok(writer.finish())
+    }
+
+    /// 预览源码默认按分页文本返回；传 blob=true 时写入宿主 blob，避免大 JSON 占 RPC 帧。
+    fn preview_sources(&self, arguments: &Value) -> Result<ToolOutcome, String> {
+        let blob = match arguments.get("blob") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("svelte_preview_sources 的 blob 必须是布尔值".to_string()),
+        };
+        if !blob {
+            let value = svelte_preview::sources(arguments, &self.paths)?;
+            return Ok(ToolOutcome::text(value.to_string()));
+        }
+        let value = svelte_preview::bundle(arguments, &self.paths)?;
+        let bytes = serde_json::to_vec(&value)
+            .map_err(|error| format!("预览源码序列化失败：{error}"))?;
+        self.write_blob(&bytes, "webxui-preview-sources.json", "application/json")
     }
 
     /// AI refine 的模型调用：不在插件里持有 API key，直接转给宿主托管的

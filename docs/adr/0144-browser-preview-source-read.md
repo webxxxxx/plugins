@@ -1,5 +1,7 @@
 # ADR-0144：浏览器实时预览的只读项目源码能力
 
+> 更新（blob 传输）：`svelte_preview_sources` 支持可选 `blob:true`：插件把完整源码结果写成宿主 blob（`svcd_plugin::blob::BlobWriter`），返回 `structuredContent.$blob`，避免大 JSON 占用 RPC 帧；RPC 分页保留为旧宿主/无 blob 能力时的兜底。编辑器通过 `invokeResult` + `/api/v1/blobs/<id>` 读取。
+
 ## 背景与事实
 
 - WebXUI ADR-0025 把编辑器预览与 AI Refine 从 Node/Vite island 构建改为浏览器内 Svelte 编译，编辑器需要一次性读取项目 `webxui/` 下的页面、组件、TS/TSX helper、`.svelte.ts`、CSS 与 JSON 源码来解析相对 import。
@@ -10,7 +12,7 @@
 ## 决策
 
 1. 新增只读 capability `svelte_preview_sources`：
-   - 参数为 `project_id`，可选 `after`（上一页最后一个路径游标）与 `limit_bytes`（默认 250000，限制在 16 KB–1 MB）；通过工作台项目记录解析主工作区，读取 `<workspace>/webxui/` 下的源码。
+   - 参数为 `project_id`，可选 `blob`、`after`（上一页最后一个路径游标）与 `limit_bytes`（默认 250000，限制在 16 KB–1 MB）；通过工作台项目记录解析主工作区，读取 `<workspace>/webxui/` 下的源码。
    - 返回本页 `files`（相对 `webxui/` 的 POSIX 路径 → UTF-8 源码）、`next`（下一页游标，结束为 null）、`chunk_bytes`、`root`、`workspace`，以及 `built`（`webxui/dist/index.html` 是否存在）。`built` 只用于编辑器决定“独立打开”是否可用，不参与编译。
    - 收集扩展名：`.svelte`、`.ts`、`.mts`、`.js`、`.mjs`、`.css`、`.json`；跳过 `node_modules`、`dist`、`.vite`、`.git`、`tests`、`target`、`out`、`.workbench`、`.scratch`、`versions`；跳过 `.d.ts` 和非 UTF-8 文件。
    - 单文件超过 2 MiB 会跳过并列入 `skipped`；总数超过 4096 或总大小超过 16 MiB 时返回明确错误，不截断源码；所有路径从项目根内部拼接，不跟随符号链接/越界路径。
@@ -21,7 +23,7 @@
 
 ## 取舍与边界
 
-- 能力只读、只在已登记项目内。实测 `D:\bd` 约 1 MB / 256 个文本文件，宿主 RPC 单帧上限约 1 MiB，一次返回全部源码会导致控制请求超时（收集本身约 8 ms）；因此按路径游标分页（默认每页约 250 KB），由编辑器自动拉完并按项目缓存，在手动重新编译时失效。
+- 能力只读、只在已登记项目内。实测 `D:\bd` 约 1 MB / 256 个文本文件，宿主 RPC 单帧上限约 1 MiB，一次返回全部源码会导致控制请求超时（收集本身约 8 ms）；因此大结果走宿主 blob（`blob:true`，约 1.16 MB blob；RPC 只返回 `$blob`/size），RPC 分页（约 250 KB/页）作为不支持 blob 时的兜底。编辑器按项目缓存，当前页面源码通过快照覆盖。
 - 不解析/不转换源码：Svelte/TS/ESM 编译完全在编辑器浏览器内完成；插件不引入第二套编译器。
 - 只收集项目内模块；不支持第三方 npm 包源码读取，浏览器编译器会对这类 import 明确报错，而不是静默调用 Node。
 
@@ -38,3 +40,5 @@
 - 真实 `D:\bd`：`home`/`search` 无 iframe、无语法面板，`home` 输入框工作；真实模型修改 `search.svelte` 页脚版权后浏览器预览立即显示新文案，随后写回文件；验证结束恢复 `search.svelte`，`D:\bd` 保持用户原有改动（`home.svelte`）不变。
 - WebXUI 全量：**193 个文件 / 1451 passed**，typecheck、`build:editor`（主包 `svelte-Bdeqr2iw.js` + `compiler-DJyXfc0j.js` / `live-preview-compiler-D83J4IhD.js` 按需 chunk）与 mock 浏览器冒烟通过；编辑器最终安装与真实验证见 ADR-0025。
 - 说明：真实 `D:\bd` 当前 `home.svelte` 有用户通过 AI 保留的改动，本轮验证以当前文件为基线，只读验证不回退、不覆盖。
+- blob 传输：真实 `svelte_preview_sources({project_id,blob:true})` 返回 `{"$blob":"sha256:...","size":1162897}`；`/api/v1/blobs/<id>` 读取 1,162,897 字节 JSON（256 个文件，`built:true`）。真实编辑器加载 `home`/`search` 时每页仅 1 次 `svelte_preview_sources` RPC（合计 2 次）+ 2 次 blob GET，未出现 `svelte_build`；真实模型 AI Refine 应用后仍只有 1 次 `svelte_file_write`，预览立即更新。
+- 安装状态：上一轮真实安装（PID 12240）仍承载 blob 版主包 `svelte-w1-FVUFC.js`，尚未包含顶栏移除；最终重装、哈希校验与真实顶栏图标验证在 #226 修复一并完成后回写（见 ADR-0145 与 runbook §105）。
