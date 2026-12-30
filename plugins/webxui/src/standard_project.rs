@@ -553,10 +553,198 @@ pub fn prepare_components_data(root: &Path, temp_root: Option<&Path>) -> Result<
     Ok(Some(base))
 }
 
-/// 发布构建前的临时改动（manifest 版本/身份、template.build vendor 改写的 Cargo.toml）；
-/// drop 时恢复，避免发布把只读版本号写进工作区。
+/// 发布构建前的临时改动（manifest 版本/身份、template.build vendor 改写的 Cargo.toml、
+/// build.json 的工具链环境）；drop 时恢复，避免发布把只读版本号或构建环境写进工作区。
 pub struct BuildGuard {
     backups: Vec<(PathBuf, Option<Vec<u8>>)>,
+}
+
+/// 发布 hook 使用的工具链发现结果；只注入到本次构建的 build.json，
+/// 不修改系统 PATH 或 svcd 服务配置。
+#[derive(Default)]
+struct BuildToolchain {
+    dirs: Vec<PathBuf>,
+    cargo_home: Option<PathBuf>,
+    rustup_home: Option<PathBuf>,
+}
+
+fn push_tool_dir(dirs: &mut Vec<PathBuf>, dir: &Path) {
+    if !dir.is_dir() {
+        return;
+    }
+    let duplicate = dirs.iter().any(|existing| {
+        if cfg!(windows) {
+            existing
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&dir.to_string_lossy())
+        } else {
+            existing == dir
+        }
+    });
+    if !duplicate {
+        dirs.push(dir.to_path_buf());
+    }
+}
+
+fn has_cargo_bin(dir: &Path) -> bool {
+    ["cargo.exe", "cargo"].iter().any(|name| dir.join(name).is_file())
+}
+
+/// 从 `<cargo_home>/bin` 反推 CARGO_HOME，并寻找同级 rustup 家目录。
+fn infer_rust_homes(bin_dir: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    let cargo_home = if bin_dir.file_name().and_then(|name| name.to_str()) == Some("bin") {
+        bin_dir.parent().map(Path::to_path_buf)
+    } else {
+        None
+    };
+    let rustup_home = cargo_home.as_ref().and_then(|home| {
+        let parent = home.parent()?;
+        ["rustup", ".rustup"]
+            .iter()
+            .map(|name| parent.join(name))
+            .find(|candidate| candidate.is_dir())
+    });
+    (cargo_home, rustup_home)
+}
+
+fn build_toolchain() -> BuildToolchain {
+    let mut toolchain = BuildToolchain::default();
+    // 复用编辑器/构建侧已有的 node/pnpm 目录发现：PATH、NPM_HOME 等环境变量、
+    // 标准安装目录以及 Node 安装目录的同级目录。
+    let node_dirs = crate::svelte_pages::build_tool_dirs();
+    for dir in &node_dirs {
+        push_tool_dir(&mut toolchain.dirs, dir);
+    }
+    let mut cargo_candidates: Vec<PathBuf> = Vec::new();
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            if has_cargo_bin(&dir) {
+                cargo_candidates.push(dir);
+            }
+        }
+    }
+    if let Some(value) = std::env::var_os("CARGO_HOME").filter(|value| !value.is_empty()) {
+        cargo_candidates.push(PathBuf::from(value).join("bin"));
+    }
+    for key in ["HOME", "USERPROFILE"] {
+        if let Some(value) = std::env::var_os(key).filter(|value| !value.is_empty()) {
+            cargo_candidates.push(PathBuf::from(value).join(".cargo").join("bin"));
+        }
+    }
+    // 用户级工具链与 Node 分目录安装时，常位于同一开发根目录下（如
+    // `D:\soft\nodejs` 与 `D:\soft\rust\cargo\bin`）。
+    for dir in &node_dirs {
+        if let Some(parent) = dir.parent() {
+            cargo_candidates.push(parent.join("rust").join("cargo").join("bin"));
+            cargo_candidates.push(parent.join("cargo").join("bin"));
+        }
+    }
+    if cfg!(windows) {
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+        if let Ok(entries) = fs::read_dir(PathBuf::from(format!("{drive}\\Users"))) {
+            for entry in entries.filter_map(Result::ok) {
+                cargo_candidates.push(entry.path().join(".cargo").join("bin"));
+            }
+        }
+    }
+    if let Some(bin) = cargo_candidates.into_iter().find(|dir| has_cargo_bin(dir)) {
+        push_tool_dir(&mut toolchain.dirs, &bin);
+        let (inferred_cargo, inferred_rustup) = infer_rust_homes(&bin);
+        toolchain.cargo_home = std::env::var_os("CARGO_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or(inferred_cargo);
+        toolchain.rustup_home = std::env::var_os("RUSTUP_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or(inferred_rustup);
+    } else {
+        if let Some(value) = std::env::var_os("CARGO_HOME").filter(|value| !value.is_empty()) {
+            let home = PathBuf::from(value);
+            push_tool_dir(&mut toolchain.dirs, &home.join("bin"));
+            toolchain.cargo_home = Some(home);
+        }
+        if let Some(value) = std::env::var_os("RUSTUP_HOME").filter(|value| !value.is_empty()) {
+            toolchain.rustup_home = Some(PathBuf::from(value));
+        }
+    }
+    toolchain
+}
+
+/// 把发现到的工具目录和环境写入 build.json 的 `build.env["*"]`；
+/// 保留项目已有的命令与其他 env 键。
+fn merge_build_toolchain_env(
+    recipe: &mut Value,
+    toolchain: &BuildToolchain,
+    process_path: Option<&std::ffi::OsStr>,
+) -> Result<bool, String> {
+    if toolchain.dirs.is_empty()
+        && toolchain.cargo_home.is_none()
+        && toolchain.rustup_home.is_none()
+    {
+        return Ok(false);
+    }
+    let Some(object) = recipe.as_object_mut() else {
+        return Ok(false);
+    };
+    let Some(build) = object.get_mut("build") else {
+        return Ok(false);
+    };
+    let Some(build_object) = build.as_object_mut() else {
+        return Err("build.json: build 必须是对象".to_string());
+    };
+    let env_value = build_object.entry("env").or_insert_with(|| json!({}));
+    let Some(env) = env_value.as_object_mut() else {
+        return Err("build.json: build.env 必须是对象".to_string());
+    };
+    let star_value = env.entry("*").or_insert_with(|| json!({}));
+    let Some(star) = star_value.as_object_mut() else {
+        return Err("build.json: build.env.* 必须是对象".to_string());
+    };
+    let existing_path = star
+        .get("PATH")
+        .and_then(Value::as_str)
+        .map(std::ffi::OsString::from)
+        .or_else(|| process_path.map(|path| path.to_os_string()));
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for dir in &toolchain.dirs {
+        if !entries.iter().any(|existing| existing == dir) {
+            entries.push(dir.clone());
+        }
+    }
+    if let Some(path) = existing_path {
+        for dir in std::env::split_paths(&path) {
+            if dir.as_os_str().is_empty() || entries.iter().any(|existing| existing == &dir) {
+                continue;
+            }
+            entries.push(dir);
+        }
+    }
+    if !entries.is_empty() {
+        let joined = std::env::join_paths(&entries)
+            .map_err(|error| format!("构建工具链 PATH 无效：{error}"))?;
+        star.insert(
+            "PATH".to_string(),
+            Value::String(joined.to_string_lossy().to_string()),
+        );
+    }
+    if let Some(cargo_home) = &toolchain.cargo_home {
+        if !star.contains_key("CARGO_HOME") {
+            star.insert(
+                "CARGO_HOME".to_string(),
+                Value::String(cargo_home.to_string_lossy().to_string()),
+            );
+        }
+    }
+    if let Some(rustup_home) = &toolchain.rustup_home {
+        if !star.contains_key("RUSTUP_HOME") {
+            star.insert(
+                "RUSTUP_HOME".to_string(),
+                Value::String(rustup_home.to_string_lossy().to_string()),
+            );
+        }
+    }
+    Ok(true)
 }
 
 impl Drop for BuildGuard {
@@ -1061,6 +1249,22 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     }
     fs::write(&manifest_path, pretty(&manifest))
         .map_err(|error| format!("写入 {} 失败：{error}", manifest_path.display()))?;
+    let build_recipe_path = root.join("build.json");
+    if build_recipe_path.is_file() {
+        let original = fs::read(&build_recipe_path)
+            .map_err(|error| format!("读取 {} 失败：{error}", build_recipe_path.display()))?;
+        let mut recipe: Value = serde_json::from_slice(&original)
+            .map_err(|error| format!("{} 不是 JSON：{error}", build_recipe_path.display()))?;
+        let toolchain = build_toolchain();
+        let process_path = std::env::var_os("PATH");
+        if merge_build_toolchain_env(&mut recipe, &toolchain, process_path.as_deref())? {
+            guard
+                .backups
+                .push((build_recipe_path.clone(), Some(original)));
+            fs::write(&build_recipe_path, pretty(&recipe))
+                .map_err(|error| format!("写入 {} 失败：{error}", build_recipe_path.display()))?;
+        }
+    }
     Ok(guard)
 }
 
@@ -1408,6 +1612,91 @@ fn main() -> Exit {
         }
         assert_eq!(fs::read(root.join("package/manifest.json")).unwrap(), before);
         assert_eq!(fs::read(root.join("Cargo.toml")).unwrap(), cargo_before);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn build_toolchain_env_merges_into_recipe_without_losing_custom_keys() {
+        let mut recipe = json!({
+            "build": {
+                "command": ["sh", "build.sh", "{name}", "{version}", "{platform}"],
+                "artifact": "out/{name}",
+                "env": {
+                    "*": {
+                        "CUSTOM": "keep",
+                        "PATH": "/old/bin",
+                        "CARGO_HOME": "/custom/cargo"
+                    },
+                    "x86_64-pc-windows-msvc": { "PLATFORM_FLAG": "keep" }
+                }
+            }
+        });
+        let toolchain = BuildToolchain {
+            dirs: vec![
+                PathBuf::from("/tools/pnpm"),
+                PathBuf::from("/tools/cargo/bin"),
+            ],
+            cargo_home: Some(PathBuf::from("/inferred/cargo")),
+            rustup_home: Some(PathBuf::from("/inferred/rustup")),
+        };
+        assert!(merge_build_toolchain_env(
+            &mut recipe,
+            &toolchain,
+            Some(std::ffi::OsStr::new("/system/bin"))
+        )
+        .unwrap());
+        let star = &recipe["build"]["env"]["*"];
+        let path = star["PATH"].as_str().unwrap();
+        assert!(path.starts_with("/tools/pnpm"), "{path}");
+        assert!(path.contains("/old/bin"), "{path}");
+        assert!(!path.contains("/system/bin"), "{path}");
+        assert_eq!(star["CUSTOM"], json!("keep"));
+        assert_eq!(star["CARGO_HOME"], json!("/custom/cargo"));
+        assert_eq!(star["RUSTUP_HOME"], json!("/inferred/rustup"));
+        assert_eq!(
+            recipe["build"]["env"]["x86_64-pc-windows-msvc"]["PLATFORM_FLAG"],
+            json!("keep")
+        );
+        assert_eq!(
+            recipe["build"]["command"],
+            json!(["sh", "build.sh", "{name}", "{version}", "{platform}"])
+        );
+    }
+
+    #[test]
+    fn infer_rust_homes_finds_cargo_and_sibling_rustup() {
+        let root = temp_root("rust-homes");
+        let bin = root.join("rust").join("cargo").join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(root.join("rust").join("rustup")).unwrap();
+        let (cargo, rustup) = infer_rust_homes(&bin);
+        assert_eq!(cargo, Some(root.join("rust").join("cargo")));
+        assert_eq!(rustup, Some(root.join("rust").join("rustup")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_build_restores_build_recipe_after_guard() {
+        let root = temp_root("build-env-guard");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0"});
+        ensure_scaffold(&root, &app).unwrap();
+        let recipe = json!({
+            "build": {
+                "command": ["sh", "build.sh"],
+                "artifact": "out/{name}",
+                "env": { "*": { "CUSTOM": "keep" } }
+            }
+        });
+        let before = pretty(&recipe);
+        fs::write(root.join("build.json"), &before).unwrap();
+        {
+            let _guard = prepare_build(&root, &app).unwrap();
+            let current: Value =
+                serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
+            assert_eq!(current["build"]["env"]["*"]["CUSTOM"], json!("keep"));
+            assert_eq!(current["build"]["command"], json!(["sh", "build.sh"]));
+        }
+        assert_eq!(fs::read(root.join("build.json")).unwrap(), before);
         let _ = fs::remove_dir_all(&root);
     }
 }

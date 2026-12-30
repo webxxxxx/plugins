@@ -450,7 +450,7 @@ fn remember_tool_dir(dirs: &mut Vec<PathBuf>, seeds: &mut Vec<PathBuf>, dir: Pat
 /// 插件服务进程的 PATH 不一定包含用户级 npm/pnpm 目录；这里只使用环境变量和
 /// 标准安装位置，不硬编码具体盘符。node 与 npm/pnpm 分目录安装时，通过父目录
 /// 的同级目录补回。
-fn build_tool_dirs() -> Vec<PathBuf> {
+pub(crate) fn build_tool_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let mut seeds = Vec::new();
     if let Some(path) = std::env::var_os("PATH") {
