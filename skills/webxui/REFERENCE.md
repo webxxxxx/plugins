@@ -18,12 +18,13 @@
 | --- | --- | --- | --- |
 | `svelte_files_list` | 列出 webxui/pages/*.svelte 与 webxui/components/*.svelte 及 hash | workspace | - |
 | `svelte_file_read` | 读取一个页面/组件源码与 hash | workspace, kind, name | - |
+| `svelte_preview_sources` | 编辑器浏览器预览读取项目 `webxui/` 只读源码（按 `after` 游标分页返回 `files/next`，并带 `built` 标记）；不编译、不调用 Node | project_id, after?, limit_bytes? | - |
 | `svelte_file_write` | 写入源码（base_hash 乐观锁，冲突返回 hash_conflict） | workspace, kind, name, source | base_hash |
 | `svelte_components_list` | 列出项目组件与 component.json 校验结果 | workspace | - |
 | `svelte_component_manifest_write` | 写项目组件标准 component.json（schema v1） | workspace, name, manifest | base_hash |
-| `svelte_build` | 校验组件清单后执行 pnpm install + Vite build，生成 webxui/dist；可选 `island:true` 额外返回页面 island bundle 的 js/css 供 Shadow DOM 画布使用 | project_id, workspace?, island? | 默认 island=false，主应用构建不变 |
+| `svelte_build` | 可选完整应用构建/导出：校验组件清单后执行 pnpm install + Vite build，生成 webxui/dist；需要 Node/pnpm。编辑器预览不调用它；`island:true` 仅保留兼容 | project_id, workspace?, island? | 默认 island=false，主应用构建不变 |
 
-编辑器先尝试经典 PageCodec（完整可视化往返）；失败但官方 AST 可投影常见 Svelte 语法（动态属性/表达式、函数事件、`bind:`/`class:`/`style:`、`{#if}`/`{#each}`/`{#key}`/`{#snippet}`/`{#await}`、`{@render}`/`{@html}`/`{@const}` 等）时进入 PageDoc 扩展模式：Shadow DOM 画布只读预览真实编译页面（页面内交互可用），不提供手动字段/节点编辑 UI；页面修改用 AI Refine（读取并校验真实 `rawSource` 后整页替换）或源码工具，扩展页源码框只读。不要宣传手动画布字段/节点编辑或整页拖拽。
+编辑器先尝试经典 PageCodec（完整可视化往返）；失败但官方 AST 可投影常见 Svelte 语法（动态属性/表达式、函数事件、`bind:`/`class:`/`style:`、`{#if}`/`{#each}`/`{#key}`/`{#snippet}`/`{#await}`、`{@render}`/`{@html}`/`{@const}` 等）时进入 PageDoc 扩展模式：Shadow DOM 画布只读预览浏览器内编译的真实页面（页面内交互可用，不依赖 Node），不提供手动字段/节点编辑 UI；页面修改用 AI Refine（读取并校验真实 `rawSource` 后整页替换）或源码工具，扩展页源码框只读。浏览器内编译支持项目内相对 `.svelte`/`.ts`/`.svelte.ts`/`.js`/`.css`/`.json` 与 Svelte 运行时子路径；不使用第三方 npm import、`import.meta`、`?raw`、动态 `import()` 或二进制资源 import。不要宣传手动画布字段/节点编辑或整页拖拽。
 
 ## 原型 / G2 源码基线（complex）
 

@@ -54,10 +54,14 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     assert!(prototype.contains("PageDoc 扩展模式"));
     assert!(prototype.contains("只读预览"));
     assert!(prototype.contains("AI Refine"));
+    assert!(prototype.contains("浏览器内编译"));
+    assert!(prototype.contains("不依赖 Node"));
     assert!(prototype.contains("真实预览"));
     assert!(prototype.contains("Shadow DOM"));
     assert!(!prototype.contains("页面语法节点"));
     assert!(!prototype.contains("同级上移"));
+    assert!(!prototype.contains("仍必须通过 svelte_build"));
+    assert!(!prototype.contains("必须 `ok:true`"));
     assert!(!prototype.contains("静态属性和静态文本"));
     assert!(!prototype.contains("仅静态属性/文本可通过可视化孤岛编辑"));
     assert!(!prototype.contains("标准 Svelte 事件（onclick/oninput 等）"));
@@ -112,12 +116,28 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
             "{relative} 缺少 AI Refine 源码修改说明"
         );
         assert!(
+            text.contains("浏览器内编译"),
+            "{relative} 缺少浏览器内编译预览说明"
+        );
+        assert!(
+            text.contains("不依赖 Node"),
+            "{relative} 缺少预览不依赖 Node 的说明"
+        );
+        assert!(
             !text.contains("页面语法节点"),
             "{relative} 仍宣传已移除的手动节点面板"
         );
         assert!(
             !text.contains("同级上移"),
             "{relative} 仍宣传已移除的同级移动操作"
+        );
+        assert!(
+            !text.contains("Node/pnpm 是构建/预览前置条件"),
+            "{relative} 仍把 Node/pnpm 说成预览前置条件"
+        );
+        assert!(
+            !text.contains("预览前必须构建通过"),
+            "{relative} 仍要求预览前必须构建"
         );
         assert!(
             text.contains("{item.field}") || text.contains("{item.label}"),

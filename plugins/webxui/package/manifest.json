@@ -81,6 +81,31 @@
       }
     },
     {
+      "name": "svelte_preview_sources",
+      "effect": "read",
+      "desc": "读取项目 webxui/ 下浏览器实时预览所需的只读文本源码（.svelte/.ts/.mts/.js/.mjs/.css/.json，跳过依赖与构建目录），按路径游标分页返回（默认每页约 250 KB，避免宿主控制通道一次传输约 1 MiB 超时），并返回 webxui/dist/index.html 是否存在的 built 标记；不调用 Node、不编译、不写文件",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string",
+            "description": "可选：上一页最后一个路径游标；不传表示第一页"
+          },
+          "limit_bytes": {
+            "type": "integer",
+            "description": "可选：每页源码字节上限（16 KB–1 MB），默认 250000"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "svelte_file_write",
       "effect": "write",
       "desc": "写入一个 Svelte 页面/组件源码；支持 base_hash 乐观锁，冲突返回 hash_conflict",

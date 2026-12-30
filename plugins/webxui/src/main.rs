@@ -30,6 +30,7 @@ mod publish;
 mod svelte_components;
 mod svelte_islands;
 mod svelte_pages;
+mod svelte_preview;
 mod svelte_ui_packs;
 mod refine_config;
 mod workbench_config;
@@ -48,6 +49,7 @@ const CAPABILITIES: &[&str] = &[
     "preview_url",
     "svelte_files_list",
     "svelte_file_read",
+    "svelte_preview_sources",
     "svelte_file_write",
     "svelte_file_delete",
     "svelte_page_rename",
@@ -227,6 +229,10 @@ impl Plugin for Webui {
                 Err(error) => ToolOutcome::error(error),
             },
             "svelte_file_read" => match svelte_pages::read(arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "svelte_preview_sources" => match svelte_preview::sources(arguments, &self.paths) {
                 Ok(output) => ToolOutcome::text(output.to_string()),
                 Err(error) => ToolOutcome::error(error),
             },
