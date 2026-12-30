@@ -1,0 +1,105 @@
+{
+  "format": "webxui.component/1",
+  "name": "Slider",
+  "title": "Slider",
+  "description": "滑块；支持双滑块区间、刻度与竖向，value 双向绑定",
+  "entry": "Slider.svelte",
+  "props": {
+    "value": {
+      "type": "json"
+    },
+    "min": {
+      "type": "number",
+      "default": 0
+    },
+    "max": {
+      "type": "number",
+      "default": 100
+    },
+    "step": {
+      "type": "number",
+      "default": 1
+    },
+    "label": {
+      "type": "string"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "range": {
+      "type": "boolean",
+      "default": false,
+      "description": "双滑块；value 为 [起点, 终点]"
+    },
+    "marks": {
+      "type": "json",
+      "description": "刻度：number[] 或 { value, label? }[]"
+    },
+    "vertical": {
+      "type": "boolean",
+      "default": false,
+      "description": "竖向排列"
+    },
+    "unit": {
+      "type": "string",
+      "description": "显示值后缀，例如 %"
+    },
+    "precision": {
+      "type": "number",
+      "description": "显示值小数位（0–6）"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {},
+  "events": {
+    "change": {
+      "description": "组件发出的标准 Svelte 事件"
+    }
+  }
+}

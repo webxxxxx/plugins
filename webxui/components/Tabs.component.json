@@ -1,0 +1,93 @@
+{
+  "format": "webxui.component/1",
+  "name": "Tabs",
+  "title": "Tabs",
+  "description": "标签页；tabs 项可带 key/child/header/icon/disabled/closable，activeKey 可绑定，支持横向/竖向",
+  "entry": "Tabs.svelte",
+  "props": {
+    "tabs": {
+      "type": "json",
+      "required": true,
+      "description": "{ label, key?, child?, header?, icon?, disabled?, closable? }[]"
+    },
+    "activeKey": {
+      "type": "string",
+      "description": "当前标签 key；可绑定"
+    },
+    "variant": {
+      "type": "\"underline\" | \"pill\"",
+      "default": "underline",
+      "description": "下划线或胶囊标签外观"
+    },
+    "orientation": {
+      "type": "\"horizontal\" | \"vertical\"",
+      "default": "horizontal",
+      "description": "horizontal 横向标签栏；vertical 左侧竖排（设置页样式）"
+    },
+    "closable": {
+      "type": "boolean",
+      "default": false,
+      "description": "每个标签都显示关闭按钮；单项 closable:true/false 可覆盖"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {
+    "tabs": {
+      "description": "标签项（Svelte snippet）"
+    }
+  },
+  "events": {
+    "tabChange": {
+      "description": "组件发出的标准 Svelte 事件"
+    },
+    "tabClose": {
+      "description": "组件发出的标准 Svelte 事件"
+    }
+  }
+}

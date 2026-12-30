@@ -1,0 +1,12 @@
+{
+  "build": {
+    "artifact": "out/{name}",
+    "command": [
+      "sh",
+      "build.sh",
+      "{name}",
+      "{version}",
+      "{platform}"
+    ]
+  }
+}

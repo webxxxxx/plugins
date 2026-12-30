@@ -1,0 +1,76 @@
+{
+  "format": "webxui.component/1",
+  "name": "Tooltip",
+  "title": "Tooltip",
+  "description": "悬浮提示：hover/focus 延迟显示，Esc/移出关闭",
+  "entry": "Tooltip.svelte",
+  "props": {
+    "text": {
+      "type": "string",
+      "required": true,
+      "description": "提示文字"
+    },
+    "placement": {
+      "type": "\"top\" | \"right\" | \"bottom\" | \"left\"",
+      "default": "top"
+    },
+    "delay": {
+      "type": "number",
+      "default": 300,
+      "description": "显示延迟（ms）"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {
+    "trigger": {
+      "description": "单个子内容（Svelte snippet）"
+    }
+  },
+  "events": {}
+}
