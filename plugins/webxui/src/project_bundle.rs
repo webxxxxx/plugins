@@ -212,18 +212,84 @@ fn collect_source(
     Ok(())
 }
 
+fn export_temp_base() -> PathBuf {
+    std::env::var_os("SVCD_TEMP_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+fn scaffold_app(project: &store::Project) -> Value {
+    let mut app = fs::read_to_string(project.workspace.join(".webxui").join("project.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|meta| meta.get("app").and_then(Value::as_object).cloned())
+        .unwrap_or_default();
+    app.entry("id".to_string()).or_insert_with(|| json!(project.slug));
+    app.entry("name".to_string()).or_insert_with(|| json!(project.title));
+    app.entry("version".to_string()).or_insert_with(|| json!("0.1.0"));
+    Value::Object(app)
+}
+
+/// 缺少构建脚手架的旧简单项目：把已有源码复制到临时目录，补齐标准脚手架后收集。
+fn collect_scaffolded_source(
+    project: &store::Project,
+    temp_base: Option<&Path>,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let root = &project.workspace;
+    let mut existing = Vec::new();
+    let mut _existing_total = 0usize;
+    collect_source(root, root, &mut existing, &mut _existing_total)?;
+
+    let base = temp_base.map(Path::to_path_buf).unwrap_or_else(export_temp_base);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let staging = base.join(format!("webxui-source-export-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(&staging)
+        .map_err(|error| format!("创建导出临时目录 {} 失败：{error}", staging.display()))?;
+    let result = (|| -> Result<Vec<(String, Vec<u8>)>, String> {
+        for (relative, bytes) in &existing {
+            let target = staging.join(relative);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
+            }
+            fs::write(&target, bytes)
+                .map_err(|error| format!("写入 {} 失败：{error}", target.display()))?;
+        }
+        crate::standard_project::ensure_scaffold(&staging, &scaffold_app(project))?;
+        crate::standard_project::ensure_source_backend(&staging)?;
+        let mut files = Vec::new();
+        let mut total = 0usize;
+        collect_source(&staging, &staging, &mut files, &mut total)?;
+        Ok(files)
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
 /// Export the whole standard Svelte workspace as a buildable source ZIP.
 pub fn export_source_zip(project: &store::Project) -> Result<(String, Vec<u8>), String> {
+    let temp_base = std::env::var_os("SVCD_TEMP_DIR").map(PathBuf::from);
+    export_source_zip_with_temp(project, temp_base.as_deref())
+}
+
+fn export_source_zip_with_temp(
+    project: &store::Project,
+    temp_base: Option<&Path>,
+) -> Result<(String, Vec<u8>), String> {
     let root = &project.workspace;
-    // 旧简单项目可能只有 webxui/ 源码而没有构建脚手架；缺少 Cargo.toml 时
-    // 不能进入标准后端迁移（它会强读 Cargo.toml），按现有源码导出即可。
     let has_cargo = root.join("Cargo.toml").is_file();
-    if has_cargo {
+    let mut files = if has_cargo {
         crate::standard_project::ensure_source_backend(root)?;
-    }
-    let mut files = Vec::new();
-    let mut total = 0usize;
-    collect_source(root, root, &mut files, &mut total)?;
+        let mut files = Vec::new();
+        let mut total = 0usize;
+        collect_source(root, root, &mut files, &mut total)?;
+        files
+    } else {
+        collect_scaffolded_source(project, temp_base)?
+    };
     // 模板构建会把 SDK vendor 到临时目录并改写 Cargo.toml 路径；源码包已带
     // 根目录 sdk/rust，导出时改为项目内相对路径，保证解压后可直接构建。
     if root.join("sdk").join("rust").join("Cargo.toml").is_file() {
@@ -234,17 +300,13 @@ pub fn export_source_zip(project: &store::Project) -> Result<(String, Vec<u8>), 
             }
         }
     }
-    let usage = if has_cargo {
-        format!(
-            "# {} 源码使用说明\n\n这是 WebXUI 标准 Svelte 项目源码包（不是旧 AOT 工程）。\n\n## 环境要求\n\n- Node.js 与 pnpm\n- Rust 工具链；构建目标平台前可执行 `rustup target add <platform>`\n- Windows 可在 Git Bash 中执行 `sh` 脚本\n\n## 构建\n\n1. 解压后进入项目根目录\n2. 安装前端依赖并构建前端：`pnpm --dir webxui install && pnpm --dir webxui run build`\n3. 构建 Rust 后端与产物：`sh build.sh <appId> <version> <platform>`\n   - 例如：`sh build.sh {} 0.1.0 x86_64-pc-windows-msvc`\n   - 产物在 `out/<appId>.exe`（Windows）或 `out/<appId>`（其他平台）\n4. 可选打包成插件包：`plugin-tools build --dir . --platform <platform> --out dist/<appId>.spk`\n\n## 目录\n\n- `webxui/`：Vite + Svelte 5 前端与页面源码（`pages/*.svelte`、`components/`）\n- `package/manifest.json`：标准 spk 清单\n- `src/main.rs`：Rust 后端\n- `build.sh` / `build.json`：构建脚本与构建描述\n- `sdk/rust/`：构建所需的 Rust SDK；`sdk/rust/webxui-app-runtime/` 提供标准后端的 ping/state/bootstrap 通用能力\n\n## 数据库\n\n页面数据表通过宿主 Turso 插件访问；首次安装/运行前确认目标宿主已安装 Turso 与项目依赖的插件。\n",
-            project.title, project.slug
-        )
-    } else {
-        format!(
-            "# {} 源码使用说明\n\n这是 WebXUI 简单项目当前工作区的源码导出包。\n\n## 已包含\n\n- `webxui/`：页面、组件与资源源码\n- `.webxui/project.json`：项目元数据（如果存在）\n\n## 说明\n\n- 当前工作区没有 `Cargo.toml` 等标准构建文件，本次只导出已有源码，不能直接按标准 spk 工程构建或发布。\n- 缺少构建文件不影响在 WebXUI 编辑器中继续编辑页面；如需完整构建/发布，请在标准简单项目中补齐构建脚手架后再导出。\n",
-            project.title
-        )
-    };
+    let mut usage = format!(
+        "# {} 源码使用说明\n\n这是 WebXUI 标准 Svelte 项目源码包（不是旧 AOT 工程）。\n\n## 环境要求\n\n- Node.js 与 pnpm\n- Rust 工具链；构建目标平台前可执行 `rustup target add <platform>`\n- Windows 可在 Git Bash 中执行 `sh` 脚本\n\n## 构建\n\n1. 解压后进入项目根目录\n2. 安装前端依赖并构建前端：`pnpm --dir webxui install && pnpm --dir webxui run build`\n3. 构建 Rust 后端与产物：`sh build.sh <appId> <version> <platform>`\n   - 例如：`sh build.sh {} 0.1.0 x86_64-pc-windows-msvc`\n   - 产物在 `out/<appId>.exe`（Windows）或 `out/<appId>`（其他平台）\n4. 可选打包成插件包：`plugin-tools build --dir . --platform <platform> --out dist/<appId>.spk`\n\n## 目录\n\n- `webxui/`：Vite + Svelte 5 前端与页面源码（`pages/*.svelte`、`components/`）\n- `package/manifest.json`：标准 spk 清单\n- `src/main.rs`：Rust 后端\n- `build.sh` / `build.json`：构建脚本与构建描述\n- `sdk/rust/`：构建所需的 Rust SDK；`sdk/rust/webxui-app-runtime/` 提供标准后端的 ping/state/bootstrap 通用能力\n\n## 数据库\n\n页面数据表通过宿主 Turso 插件访问；首次安装/运行前确认目标宿主已安装 Turso 与项目依赖的插件。\n",
+        project.title, project.slug
+    );
+    if !has_cargo {
+        usage.push_str("\n> 说明：原项目工作区缺少标准构建文件，本源码包的 `build.sh`、`Cargo.toml`、`package/manifest.json`、`webxui/package.json` 等脚手架是在导出时的临时目录中补齐的，不会写回原工作区。\n");
+    }
     files.push(("源码使用说明.md".to_string(), usage.into_bytes()));
     let safe_name: String = project.title.chars().map(|ch| {
         if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' }
@@ -317,7 +379,11 @@ mod tests {
     }
 
     #[test]
-    fn source_zip_exports_existing_files_when_cargo_toml_is_missing() {
+    fn source_zip_adds_build_scaffold_without_touching_workspace() {
+        let temp_base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp");
+        fs::create_dir_all(&temp_base).unwrap();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target")
             .join("test-tmp")
@@ -345,7 +411,7 @@ mod tests {
             updated_at_ms: 0,
         };
 
-        let (filename, bytes) = export_source_zip(&project).unwrap();
+        let (filename, bytes) = export_source_zip_with_temp(&project, Some(&temp_base)).unwrap();
         assert_eq!(filename, "Minimal-source.zip");
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let mut names = Vec::new();
@@ -354,12 +420,28 @@ mod tests {
         }
         assert!(names.contains(&"webxui/pages/home.svelte".to_string()));
         assert!(names.contains(&".webxui/project.json".to_string()));
+        assert!(names.contains(&"Cargo.toml".to_string()));
+        assert!(names.contains(&"build.sh".to_string()));
+        assert!(names.contains(&"build.json".to_string()));
+        assert!(names.contains(&"src/main.rs".to_string()));
+        assert!(names.contains(&"package/manifest.json".to_string()));
+        assert!(names.contains(&"webxui/package.json".to_string()));
+        assert!(names.contains(&"webxui/vite.config.ts".to_string()));
         assert!(names.contains(&"源码使用说明.md".to_string()));
-        assert!(!names.contains(&"Cargo.toml".to_string()));
-        let mut usage_entry = archive.by_name("源码使用说明.md").unwrap();
-        let mut usage = String::new();
-        std::io::Read::read_to_string(&mut usage_entry, &mut usage).unwrap();
-        assert!(usage.contains("没有 `Cargo.toml` 等标准构建文件"));
+        let usage = {
+            let mut usage_entry = archive.by_name("源码使用说明.md").unwrap();
+            let mut usage = String::new();
+            std::io::Read::read_to_string(&mut usage_entry, &mut usage).unwrap();
+            usage
+        };
+        assert!(usage.contains("在导出时的临时目录中补齐"));
+        let home = {
+            let mut home_entry = archive.by_name("webxui/pages/home.svelte").unwrap();
+            let mut home = String::new();
+            std::io::Read::read_to_string(&mut home_entry, &mut home).unwrap();
+            home
+        };
+        assert_eq!(home, "<Column data-wx-id=\"root\" />");
         assert!(!root.join("Cargo.toml").exists());
         let _ = fs::remove_dir_all(&root);
     }

@@ -942,3 +942,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 问题：简单项目 `proj-fe8f063a987b`（工作区 `C:\Users\zh\.webxui\projects\test-996e84c1`）点击“下载源码”时报 `读取 ...\Cargo.toml 失败：系统找不到指定的文件。(os error 2)`。该工作区只有 `.webxui/project.json` 与 `webxui/` 源码，没有 `Cargo.toml`/`src/main.rs` 等；`export_source_zip` 无条件调用 `ensure_source_backend`，后端迁移在找不到 `src/main.rs` 后强制读取 `Cargo.toml`，因此失败。
 - 修复：`project_bundle::export_source_zip` 仅在 `Cargo.toml` 存在时执行标准后端准备；缺失时跳过，不补写脚手架，按现有文件收集源码并生成“当前工作区没有标准构建文件、仅导出已有源码”的 `源码使用说明.md`。完整标准工程仍走原有模板迁移与 Cargo 依赖修正，文件名与下载协议不变。
 - 验证：`project_bundle` 测试 2 项通过（含无 `Cargo.toml` 简单项目导出、完整工程导出回归）；插件全量 Rust **218 passed**。最终重装 WebXUI 0.3.211 PID **1532**，真实宿主 `export_source_zip({id:"proj-fe8f063a987b"})` 返回 blob 397,115 字节；ZIP 含 `webxui/pages/test.svelte`、`.webxui/project.json`、组件资源与说明文件，不含 `Cargo.toml`，导出后工作区也没有被补写 `Cargo.toml`。`D:\bd` 保持只有用户的 `home.svelte` 改动。
+
+## 110. 简单项目源码 ZIP 补齐标准构建脚手架（插件 ADR-0147，取代 §109 的不可构建方案）
+
+- 问题：§109 只让无 `Cargo.toml` 的简单项目“能下载”，但导出包没有 `build.sh`、`build.json`、`Cargo.toml`、`src/main.rs`、`package/manifest.json`、`webxui/package.json`、`webxui/vite.config.ts` 等构建文件，用户指出“导出zip源码，没有打包脚本”/“没有构建脚本”，该结果不可接受。
+- 修复：导出缺少 `Cargo.toml` 的简单项目时，先在宿主临时目录（优先 `SVCD_TEMP_DIR`）创建 staging，复制现有源码后调用 `standard_project::ensure_scaffold` 补齐标准脚手架，并 `ensure_source_backend` 规范后端依赖，再从 staging 收集 ZIP；成功/失败都清理 staging。原工作区不写入脚手架。已有 `Cargo.toml` 的完整工程仍按原流程执行。ZIP 使用标准构建说明并注明补齐来源。
+- 验证：新增 `project_bundle` 测试断言 ZIP 含构建脚本与保留原页面；`cargo test --offline project_bundle` 2 项、插件 Rust 全量 **218 passed**。最终重装 WebXUI 0.3.211 PID **11036**；真实宿主导出 `proj-fe8f063a987b` 得到 **404,872 字节 / 270 文件**，含 `build.sh`、`build.json`、`Cargo.toml`、`src/main.rs`、`package/manifest.json`、`webxui/package.json`、`webxui/vite.config.ts`、`webxui/index.html`、`webxui/main.ts`、`.plugin.json`、`README.md` 与原 `webxui/pages/test.svelte`；导出后工作区仍没有 `Cargo.toml`。`D:\bd` 保持只有用户的 `home.svelte` 改动。
