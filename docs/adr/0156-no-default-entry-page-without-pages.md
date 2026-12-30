@@ -43,7 +43,7 @@
 
 - Rust 定向：`standard_project` **17 passed**（新增 `prepare_build_upgrades_legacy_entry_templates_and_keeps_custom_ones`，覆盖旧 router/App 模板升级为空入口并保留用户改写的模板；原有脚手架、发布准备和简单项目用例全通过）。
 - Rust 全量：`cargo test --offline --manifest-path plugins/webxui/Cargo.toml -- --test-threads=1` **236 passed**（128.43 s）。
-- 插件构建：`plugin-tools build --dir plugins/webxui --platform x86_64-pc-windows-msvc` 产出 `webxui-0.3.211-x86_64-pc-windows-msvc.spk` **14,270,464 B**、SHA-256 `7cb4ea08...390aa64`，`plugin verify` 返回 `ok:true`（files 294，签名 missing/未签名）。
-- 安装运行：替换安装并启动 WebXUI 0.3.211，运行 PID **19440**；安装二进制 `payload/bin/webxui.exe` 与分支 `out/webxui.exe` SHA-256 一致（`288c3e72...385659f2`）。
+- 分支构建（验证用）：`plugin-tools build --dir plugins/webxui --platform x86_64-pc-windows-msvc` 产出 `webxui-0.3.211-x86_64-pc-windows-msvc.spk` **14,270,464 B**、SHA-256 `7cb4ea08...3390aa64`，`plugin verify` 返回 `ok:true`（files 294，签名 missing/未签名）；替换安装并启动 WebXUI 0.3.211，运行 PID **19440**；安装二进制 `payload/bin/webxui.exe` 与分支 `out/webxui.exe` SHA-256 一致（`288c3e72...385659f2`）。zword 0.1.1 的发布验证使用这份同源码分支构建。
+- 合并后 main 重建：同一源码在 main 路径重建产出 spk **14,251,520 B**、SHA-256 `981e8fda...6371ba3f`（与分支产物差异来自 release 二进制内嵌的源码路径不同）；替换安装并启动后运行 PID **17856**，安装二进制与 main `out/webxui.exe` SHA-256 一致（`ccaf22e7...664aa42f`），zword 发布列表仍为 `latest=0.1.1, pending=null`。
 - 真实发布：zword 源文件提交 `e2a5aa4`（`webxui/lib/entry-page.ts` 入口为空、router 去掉 `||"home"`、App 去掉 `pages.home`）；刷新得到待发布 `pending-1798655731433`，发布任务 `bg-1798655734209-1` 状态 `completed`，版本自动升为 **0.1.1**。`plugin verify` 新 spk：`ok:true`、files 15、签名 valid、SHA-256 `5f006272...8d5695f48`。解包 `payload/web/assets/index-274V90li.js` 中 `home`（不区分大小写）出现 **0** 次，不再含 `ENTRY_PAGE`/`pages.home` 兜底；`未找到页面` 文案只在显式请求不存在的非空路由时使用。catalog 已更新为 zword 0.1.1（size 69,364,736 B），发布列表 `total=2, pending=null, latest=0.1.1`，旧 0.1.0 保留为历史发布记录。
 - 边界保持：`webxui/pages/` 仍为空；简单项目与有页面项目的入口规则未改（`normalize_meta` 默认取第一个页面）；zword 源目录仍有生成的未跟踪 `.webxui/`、`releases/`，未代为提交。
