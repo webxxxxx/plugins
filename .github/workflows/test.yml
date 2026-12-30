@@ -122,6 +122,7 @@ jobs:
           "$py" tools/check-vendor.py
           "$py" tools/sdk-stdio-test.py
           ( cd tools/ci && "$py" -m unittest -q test_matrix )
+          ( cd skills/qiniu-prebuild/scripts && "$py" -m unittest -q test_qiniu_prebuild )
 
       # wireguard 的 macOS 分支没法在 macOS runner 上跑（那台机器只负责编包）：
       # 用假 uname/ifconfig/route 在 Linux 上执行一遍平台层，钉住「macOS 调的是

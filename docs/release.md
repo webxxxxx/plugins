@@ -174,6 +174,21 @@ curl -fsS "$QINIU_DOMAIN/index.json" | jq -r '.packages[] | "\(.plugin) \(.versi
 
 代价要心里有数：七牛的免费额度是每月 10GB 标准存储，**外网流出流量按量计费**（约 0.26 元/GB），不是免费下载；`index.json` 只记录根目录的当前版本，历史包永远留在 `history/` 里，需要时自己清理。
 
+### 预构建包镜像（通用 Skill / 工具）
+
+`plugins/zword`、`plugins/photocraft` 这类插件会把上游预编译包镜像到七牛 `prebuild/<project>/<version>/`，供构建期下载；这和上面发布根目录的 `.spk` 镜像是两件事。通用流程在 [skills/qiniu-prebuild/SKILL.md](../skills/qiniu-prebuild/SKILL.md)，自包含工具是 `skills/qiniu-prebuild/scripts/qiniu_prebuild.py`（Python 3.8+，上传时才需要 `qiniu`）：
+
+```bash
+python3 skills/qiniu-prebuild/scripts/qiniu_prebuild.py --manifest prebuild.json --dir .cache/prebuild --dry-run
+python3 skills/qiniu-prebuild/scripts/qiniu_prebuild.py --manifest prebuild.json --dir .cache/prebuild --out-dir /tmp/prebuild-mirror
+QINIU_ACCESS_KEY=… QINIU_SECRET_KEY=… QINIU_BUCKET=… \
+  python3 skills/qiniu-prebuild/scripts/qiniu_prebuild.py --manifest prebuild.json --dir .cache/prebuild
+```
+
+- 布局固定为 `<prefix>/<version>/<资产>`、`SHA256SUMS`、`manifest.json`；上传前校验本地文件的存在、大小与 SHA-256，上传顺序是资产 → `SHA256SUMS` → `manifest.json`，版本目录不可变，工具不删除旧版本。
+- `--dry-run`/`--out-dir` 不需要凭据和 SDK、不访问网络；真实上传使用 `QINIU_ACCESS_KEY`/`QINIU_SECRET_KEY`/`QINIU_BUCKET`，`--domain` 或 `QINIU_DOMAIN` 只用于打印回读地址（仓库不写死域名）。
+- `prebuild.json` 通用字段（`prefix`/`version`/`files`，文件项可带 `platform`/`members` 等元数据）与完整示例见 [reference/prebuild.example.json](../skills/qiniu-prebuild/reference/prebuild.example.json)；CI 片段、构建期消费与回读验证见 Skill。工具不替代发布根目录的 `.github/scripts/sync_qiniu.py`。
+
 ### Gitee 镜像
 
 Gitee 的 Pull 镜像是官方支持的「GitHub → Gitee」路径（分支、标签、提交），不是 GitHub 反向推送：
@@ -223,4 +238,3 @@ token，自动或手动都可以。
 `tools/ci/matrix.py` 都不再自己解析 `.plugin.json`——`pack.sh` 直接调
 `plugin-tools units`（平台、设备、产物名一次给全），CI 矩阵跑在任何构建之前、只能自己算，
 所以 `tools/ci/test_units.py` 会把它和 `units` 的输出比一遍，两边漂了就红。
-

@@ -11,7 +11,7 @@
 5. 本地构建未签名包，安装到本机宿主上测试；
 6. 跑检查、提交 PR。
 
-读完之后，你应该能独立完成一个“能被宿主安装、启动、调用、显示、配置、停止”的插件。想快速执行时先看 [`skills/svcd-plugin/SKILL.md`](skills/svcd-plugin/SKILL.md) 的决策表和验收命令；用 AI 创建 WebXUI 页面看 [`skills/webxui/SKILL.md`](skills/webxui/SKILL.md)；完整细节和边界在本 README。发布与镜像流程在 [`docs/release.md`](docs/release.md)。
+读完之后，你应该能独立完成一个“能被宿主安装、启动、调用、显示、配置、停止”的插件。想快速执行时先看 [`skills/svcd-plugin/SKILL.md`](skills/svcd-plugin/SKILL.md) 的决策表和验收命令；用 AI 创建 WebXUI 页面看 [`skills/webxui/SKILL.md`](skills/webxui/SKILL.md)；把预构建包镜像到七牛看 [`skills/qiniu-prebuild/SKILL.md`](skills/qiniu-prebuild/SKILL.md)；完整细节和边界在本 README。发布与镜像流程在 [`docs/release.md`](docs/release.md)。
 
 阅读路线：
 
@@ -88,6 +88,7 @@ icons/...              可选：包图标
 | `tools/check-shell.py` / `check-vendor.py` | 仓库守卫：脚本换行/可执行位、vendor 里不许提交二进制 |
 | `skills/svcd-plugin/SKILL.md` | 给 AI/开发者的快速执行手册：决策表、脚手架、验收命令、失败速查 |
 | `skills/webxui/SKILL.md` | 给 AI 的 WebXUI 页面创建手册：项目/页面/草稿、语义 ops、预览导出与失败处理 |
+| `skills/qiniu-prebuild/SKILL.md` | 把预构建包镜像到七牛 `prebuild/<project>/<version>/` 的通用 Skill：自包含工具、manifest、dry-run、凭据/CI 与回读验证 |
 
 模板是唯一真源。`samples/hello-*` 是手写参考实现，不要为了迁就样例去改模板；由模板生成的项目也不要在模板目录里手改。复合应用工程（`--lang app`）是静态 UI + flow 定义 + 依赖 `.spk` 的工程，见 §9.2 的构建过程说明和 ADR-0008。
 
@@ -2494,6 +2495,7 @@ python tools/tag.py all patch              # v*
 
 - [`skills/svcd-plugin/SKILL.md`](skills/svcd-plugin/SKILL.md)：AI 快速执行手册（决策表、脚手架、验收命令、失败速查）；
 - [`skills/webxui/SKILL.md`](skills/webxui/SKILL.md)：AI 使用 WebXUI 插件创建/修改页面、表与导出的执行手册（能力与 ops 参考在 [skills/webxui/REFERENCE.md](skills/webxui/REFERENCE.md)）；
+- [`skills/qiniu-prebuild/SKILL.md`](skills/qiniu-prebuild/SKILL.md)：七牛预构建包镜像通用 Skill（manifest 校验、`SHA256SUMS`/`manifest.json`、dry-run、上传与 CI 集成）；
 - [`GLOSSARY.md`](GLOSSARY.md)：术语（id、显示名、协议 3、控制流等）；
 - [`docs/adr/`](docs/adr/)：本仓库的架构决策；
 - [`docs/release.md`](docs/release.md)：发布、签名、镜像；
