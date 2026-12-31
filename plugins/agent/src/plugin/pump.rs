@@ -53,9 +53,10 @@ pub(super) async fn pump_run(
     let mut overrides_saved_at = Instant::now();
     while let Some(event) = run.next().await {
         turn_status = turn_status_for(&event, turn_status);
-        if refresh_transcript_on_start
-            && matches!(&event, AgentEvent::TurnStarted { .. })
-        {
+        // TurnStarted 在 user 消息持久化之后发出；对普通 chat 也发送权威
+        // transcript，外部调用（WebXUI 串行后续票、交互回答等）无需乐观消息
+        // 即可即时显示。retry_turn 不新增 user 消息，调用方传 false。
+        if refresh_transcript_on_start && matches!(&event, AgentEvent::TurnStarted { .. }) {
             let (user_prompts, user_attachments, user_message_times, last_user_at) = {
                 let overrides = session_overrides
                     .lock()

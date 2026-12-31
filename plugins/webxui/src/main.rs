@@ -213,6 +213,23 @@ struct Webui {
     temp_dir: Option<PathBuf>,
 }
 
+/// 已登记复杂项目（标准 spk 工程）的发布计划：不扫描旧 Svelte 页面清单，
+/// 因此自带 UI / 0 页项目不会被“项目没有可导出的页面”误拦。依赖闭包由标准
+/// 工程的 manifest 与 template.build 负责，这里只校验应用元数据并合并 store 计划。
+fn standard_project_plan(file: &Value, raw: &Value) -> Value {
+    let (app, errors) = publish::normalize_meta(file, raw);
+    json!({
+        "ok": errors.is_empty(),
+        "app": app,
+        "errors": errors,
+        "dependencies": [],
+        "flows": [],
+        "hostDependencies": [],
+        "missing": [],
+        "svelte": true,
+    })
+}
+
 impl Plugin for Webui {
     const CAPABILITIES: &'static [&'static str] = CAPABILITIES;
 
@@ -1429,10 +1446,30 @@ impl Webui {
     /// 再向 store 解析目标、已有版本与下一版本，供发布对话框展示。
     fn publish_plan(&self, arguments: &Value) -> Result<Value, String> {
         if let Some(workspace) = arguments.get("workspace").and_then(Value::as_str) {
+            if let Some(project) = crate::workbench::project_for_publish_workspace(
+                &self.paths,
+                arguments
+                    .get("project_id")
+                    .and_then(Value::as_str),
+                Path::new(workspace),
+            ) {
+                let file = files::get(&self.paths, &project.id)?;
+                let raw = arguments
+                    .get("app")
+                    .cloned()
+                    .or_else(|| file.get("app").cloned())
+                    .unwrap_or_else(|| json!({}));
+                let planned = standard_project_plan(&file, &raw);
+                return Ok(self.attach_target_publish_plan(
+                    planned,
+                    arguments.get("target"),
+                ));
+            }
             return self.publish_workspace_plan(arguments, workspace);
         }
         let id = arguments
             .get("id")
+            .or_else(|| arguments.get("project_id"))
             .and_then(Value::as_str)
             .ok_or_else(|| "publish_plan 需要 id 或 workspace".to_string())?;
         let file = files::get(&self.paths, id)?;
@@ -1442,30 +1479,10 @@ impl Webui {
             .or_else(|| file.get("app").cloned())
             .unwrap_or_else(|| json!({}));
         if crate::workbench::project_record(&self.paths, id).is_ok() {
-            let (app, errors) = publish::normalize_meta(&file, &raw);
-            let mut planned = json!({
-                "ok": errors.is_empty(),
-                "app": app,
-                "errors": errors,
-                "dependencies": [],
-                "flows": [],
-                "hostDependencies": [],
-                "missing": [],
-                "svelte": true,
-            });
-            if let Some(target) = arguments.get("target") {
-                if planned.get("ok").and_then(Value::as_bool) == Some(true) {
-                    let app = planned.get("app").cloned().unwrap_or_else(|| json!({}));
-                    match self.store_publish_plan(&app, target) {
-                        Ok(publish_plan) => planned["publish"] = publish_plan,
-                        Err(error) => {
-                            planned["ok"] = json!(false);
-                            planned["errors"] = json!([format!("发布目标检查失败：{error}")]);
-                        }
-                    }
-                }
-            }
-            return Ok(planned);
+            return Ok(self.attach_target_publish_plan(
+                standard_project_plan(&file, &raw),
+                arguments.get("target"),
+            ));
         }
         let descriptors = self.descriptors_for(arguments)?;
         let mut planned = publish::plan(&file, &raw, &descriptors);
@@ -1488,6 +1505,27 @@ impl Webui {
             }
         }
         Ok(planned)
+    }
+
+    fn attach_target_publish_plan(&self, mut planned: Value, target: Option<&Value>) -> Value {
+        if let Some(target) = target {
+            if planned.get("ok").and_then(Value::as_bool) == Some(true) {
+                let app = planned.get("app").cloned().unwrap_or_else(|| json!({}));
+                match self.store_publish_plan(&app, target) {
+                    Ok(publish_plan) => planned["publish"] = publish_plan,
+                    Err(error) => {
+                        planned["ok"] = json!(false);
+                        let message = format!("发布目标检查失败：{error}");
+                        if let Some(errors) = planned.get_mut("errors").and_then(Value::as_array_mut) {
+                            errors.push(json!(message));
+                        } else {
+                            planned["errors"] = json!([message]);
+                        }
+                    }
+                }
+            }
+        }
+        planned
     }
 
     /// 统一发布计划：`workspace` 走工作区装配，`id` 走 WebXUI 项目；两条路
@@ -1832,6 +1870,10 @@ impl Webui {
             &root,
         ) {
                 let project_id = project.id.as_str();
+                    // 项目主工作区是发布历史/pending 的事实源；串行开发传入的
+                    // shared worktree 只作为本次构建的源码快照，不能把 release
+                    // 写到 worktree 里导致 wb_releases_list 看不到。
+                    let release_root = project.workspace.clone();
                     let file = files::get(&self.paths, project_id)?;
                     let app = arguments
                         .get("app")
@@ -1872,8 +1914,8 @@ impl Webui {
                     let project_dir = pending_source
                         .as_ref()
                         .map(|source| source.workspace().to_path_buf())
-                        .unwrap_or_else(|| project.workspace.clone());
-                    let value = self.publish_app(&json!({
+                        .unwrap_or_else(|| root.clone());
+                    let mut publish_arguments = json!({
                         "id": project_id,
                         "mode": mode,
                         "target": target,
@@ -1881,12 +1923,17 @@ impl Webui {
                         "app": app,
                         "platform": platform,
                         "projectDir": project_dir.to_string_lossy(),
-                    }))?;
+                    });
+                    if let Some(frontend) = arguments.get("frontend") {
+                        publish_arguments["frontend"] = frontend.clone();
+                    }
+                    let value = self.publish_app(&publish_arguments)?;
                     let version = value
                         .get("version")
                         .and_then(Value::as_str)
                         .ok_or_else(|| "发布结果缺少 version".to_string())?;
-                    let previous_release = workspace_publish::previous_release(&root, version)?
+                    let previous_release =
+                        workspace_publish::previous_release(&release_root, version)?
                         .and_then(|release| release.get("version").cloned())
                         .unwrap_or(Value::Null);
                     let git_head = pending_source
@@ -1913,16 +1960,24 @@ impl Webui {
                         "attachments": workbench::release_attachments(&value),
                         "result": value.get("result"),
                     });
-                    let release_path = workspace_publish::write_release_metadata(&root, &metadata)?;
+                    let release_path =
+                        workspace_publish::write_release_metadata(&release_root, &metadata)?;
                     let completed_tickets = workbench::attach_completed_tickets(
                         &self.workbench,
-                        &root,
+                        &release_root,
                         &release_path,
                     )
                     .unwrap_or(Value::Null);
                     let mut output = value;
                     if let Some(object) = output.as_object_mut() {
-                        object.insert("workspace".to_string(), json!(root.to_string_lossy()));
+                        object.insert(
+                            "workspace".to_string(),
+                            json!(release_root.to_string_lossy()),
+                        );
+                        object.insert(
+                            "sourceWorkspace".to_string(),
+                            json!(root.to_string_lossy()),
+                        );
                         object.insert("releasePath".to_string(), json!(release_path.to_string_lossy()));
                         object.insert("completedTickets".to_string(), completed_tickets);
                     }
@@ -3343,6 +3398,54 @@ mod tests {
             "plugins/webxui/.plugin.json 的 platforms 必须与发布平台表一致"
         );
         assert!(platforms.contains("armv7-unknown-linux-musleabihf"));
+    }
+
+    #[test]
+    fn standard_publish_plan_accepts_zero_page_self_hosted_ui_app() {
+        let file = json!({
+            "format": "webxui-file/1",
+            "pages": [],
+            "app": {
+                "id": "gridcraft",
+                "name": "GridCraft",
+                "version": "0.1.0",
+                "platforms": ["x86_64-pc-windows-msvc"]
+            }
+        });
+        let planned = standard_project_plan(&file, &file["app"]);
+        assert_eq!(planned["ok"], json!(true), "{planned}");
+        assert_eq!(planned["errors"], json!([]), "{planned}");
+        assert_eq!(planned["app"]["id"], json!("gridcraft"));
+        assert!(
+            planned.to_string().find("没有可导出的页面").is_none(),
+            "standard self_hosted_ui plan must not apply the legacy Svelte page check: {planned}"
+        );
+    }
+
+    #[test]
+    fn publish_capability_schemas_declare_project_routing_fields() {
+        let manifest: Value = serde_json::from_str(include_str!("../package/manifest.json"))
+            .expect("manifest json");
+        let capabilities = manifest["capabilities"]
+            .as_array()
+            .expect("capabilities");
+        let properties = |name: &str| {
+            capabilities
+                .iter()
+                .find(|row| row["name"] == json!(name))
+                .and_then(|row| row["inputSchema"]["properties"].as_object())
+                .unwrap_or_else(|| panic!("{name} schema"))
+        };
+        for name in ["publish", "publish_workspace"] {
+            let props = properties(name);
+            for field in ["project_id", "pending_id", "packaging", "frontend", "platform"] {
+                assert!(props.contains_key(field), "{name} must declare {field}");
+            }
+        }
+        let plan = properties("publish_plan");
+        for field in ["project_id", "platform"] {
+            assert!(plan.contains_key(field), "publish_plan must declare {field}");
+        }
     }
 
     #[test]

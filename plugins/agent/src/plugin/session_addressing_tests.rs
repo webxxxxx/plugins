@@ -356,6 +356,70 @@ fn background_session_retry_turn_reuses_history_without_new_user_message() {
 }
 
 #[test]
+fn retry_turn_allows_empty_display_prompt_when_user_history_exists() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base_url = start_model(|_index, _request, stream| {
+        write_response(stream, "200 OK", &text_sse("reply"));
+    });
+    let (mut plugin, _host_calls) = make_plugin(temp.path(), base_url, true);
+    let active = call_json(&mut plugin, "session_new", &json!({}));
+    let active_id = active["session_id"].as_str().expect("active id").to_string();
+    let background = call_json(&mut plugin, "session_new", &json!({"active": false}));
+    let background_id = background["session_id"]
+        .as_str()
+        .expect("background id")
+        .to_string();
+    let accepted = call_json(
+        &mut plugin,
+        "chat",
+        &json!({"session_id": background_id, "prompt": "原始输入"}),
+    );
+    assert_eq!(accepted["accepted"], json!(true));
+    wait_until("background first turn done", || {
+        let view = call_json(
+            &mut plugin,
+            "session_view",
+            &json!({"session_id": background_id}),
+        );
+        view["running"] == json!(false) && view["messages_total"].as_u64().unwrap_or(0) >= 2
+    });
+
+    // 交互回答回合会把空显示 prompt 记入 user_prompts（界面用 interaction
+    // summary 显示答案）；模拟这种历史，会话实际已有 user 消息。
+    {
+        let mut overrides = plugin
+            .session_overrides
+            .lock()
+            .expect("session override lock poisoned");
+        let entry = overrides
+            .sessions
+            .get_mut(&background_id.to_string())
+            .expect("background override");
+        entry.user_prompts.push(String::new());
+    }
+    let retried = call_json(
+        &mut plugin,
+        "retry_turn",
+        &json!({"session_id": background_id, "max_model_steps": 8}),
+    );
+    assert_eq!(
+        retried["accepted"],
+        json!(true),
+        "空显示 prompt 不应阻断已有用户消息的 retry_turn: {retried}"
+    );
+    wait_until("retry with empty display prompt done", || {
+        let view = call_json(
+            &mut plugin,
+            "session_view",
+            &json!({"session_id": background_id}),
+        );
+        view["running"] == json!(false) && view["messages_total"].as_u64().unwrap_or(0) >= 3
+    });
+    let state = call_json(&mut plugin, "state", &json!({}));
+    assert_eq!(state["session_id"], json!(active_id), "retry 后台会话不抢 active");
+}
+
+#[test]
 fn background_session_new_can_bind_workspace_inside_project() {
     let temp = tempfile::tempdir().expect("tempdir");
     let (mut plugin, _calls) = make_plugin(

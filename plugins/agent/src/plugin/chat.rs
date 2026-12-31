@@ -44,7 +44,15 @@ impl AgentPlugin {
                     .unwrap_or_default(),
             )
         };
-        if prompt.trim().is_empty() && attachments.is_empty() {
+        let has_user_message = self.runtime.block_on(async {
+            self.store
+                .session_log_stats(session_id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|stats| stats.total_user_messages > 0)
+        });
+        if prompt.trim().is_empty() && attachments.is_empty() && !has_user_message {
             return Err("没有可重试的用户输入".to_string());
         }
         // 原地重试上一个失败的模型步骤：不把上一条用户输入再作为新 user 消息追加进会话。
@@ -462,7 +470,11 @@ impl AgentPlugin {
                 title_prompt,
                 notify,
                 callbacks,
-                refresh_transcript_on_start: !interaction_responses.is_empty(),
+                // 所有会持久化新 user 消息的 chat 都要在 TurnStarted 后推送权威
+                // transcript；否则 WebXUI 串行开发等外部 chat 追加的消息只能等
+                // turn_done/刷新才出现在 Agent 页面。retry_turn 不追加 user 消息，
+                // 保持不额外刷新的语义。
+                refresh_transcript_on_start: !retry,
             })
         })?;
         match started {

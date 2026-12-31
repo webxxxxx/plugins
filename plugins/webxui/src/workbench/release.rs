@@ -39,25 +39,100 @@ fn same_workspace(left: &Path, right: &Path) -> bool {
     }
 }
 
+/// 复杂项目 worktree 内的 `.workbench/project.json` 记录所属项目 id；缺少、
+/// 读取失败或字段为空时返回 None，由调用方继续按 git common-dir 查证。
+fn workspace_project_meta_id(workspace: &Path) -> Option<String> {
+    let path = workspace.join(".workbench").join("project.json");
+    let bytes = fs::read(path).ok()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    let id = value.get("id").and_then(Value::as_str)?.trim();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_string())
+    }
+}
+
+/// 同一个 git 仓库的 common-dir。只接受本身是 git 工作树根（含 `.git`）
+/// 的路径，避免把主工作区里的普通子目录误当成 linked worktree。
+fn git_common_dir(workspace: &Path) -> Option<PathBuf> {
+    if !workspace.join(".git").exists() {
+        return None;
+    }
+    let output = Command::new("git")
+        .args(["-C"])
+        .arg(workspace)
+        .args(["rev-parse", "--git-common-dir"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(raw);
+    let absolute = if path.is_absolute() {
+        path
+    } else {
+        workspace.join(path)
+    };
+    fs::canonicalize(absolute).ok()
+}
+
+fn project_matches_publish_workspace(project: &Project, workspace: &Path) -> bool {
+    if project.kind != "complex" {
+        return false;
+    }
+    if same_workspace(&project.workspace, workspace) {
+        return true;
+    }
+    if !workspace.join(".git").exists() {
+        return false;
+    }
+    if let Some(meta_id) = workspace_project_meta_id(workspace) {
+        if meta_id != project.id {
+            return false;
+        }
+    }
+    match (
+        git_common_dir(&project.workspace),
+        git_common_dir(workspace),
+    ) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
+}
+
 /// 发布入口按 workspace 解析已登记复杂项目。
 ///
-/// 显式 `project_id` 时只接受匹配该工作区的复杂项目；缺省时从项目索引里按
-/// 规范化路径反查。简单项目和未登记工作区返回 None，继续走旧装配兼容路径。
+/// 接受已登记 complex 项目的主工作区及其 linked git worktree（串行开发的
+/// 共享 worktree）；显式 `project_id` 时只接受该项目自身的主工作区/worktree。
+/// 缺省时先按 `.workbench/project.json` 中项目 id 查证，再回退到项目索引
+/// 中的 workspace 精确匹配或同 git common-dir 的 linked worktree。
+/// 简单项目、普通子目录和未登记工作区返回 None，继续走旧装配兼容路径。
 pub fn project_for_publish_workspace(
     paths: &Paths,
     project_id: Option<&str>,
     workspace: &Path,
 ) -> Option<Project> {
-    let matches = |project: &Project| {
-        project.kind == "complex" && same_workspace(&project.workspace, workspace)
-    };
     if let Some(project_id) = project_id {
-        return project(paths, project_id).ok().filter(matches);
+        return project(paths, project_id)
+            .ok()
+            .filter(|project| project_matches_publish_workspace(project, workspace));
     }
-    super::store::all_projects(paths)
-        .ok()?
+    let projects = super::store::all_projects(paths).ok()?;
+    if let Some(meta_id) = workspace_project_meta_id(workspace) {
+        if let Some(found) = projects.iter().find(|project| {
+            project.id == meta_id && project_matches_publish_workspace(project, workspace)
+        }) {
+            return Some(found.clone());
+        }
+    }
+    projects
         .into_iter()
-        .find(matches)
+        .find(|project| project_matches_publish_workspace(project, workspace))
 }
 
 fn all_ticket_rows(workbench: &Workbench, project: &Project) -> Vec<Value> {

@@ -976,6 +976,15 @@
             "type": "string",
             "minLength": 1,
             "description": "工作区绝对路径（与 id 二选一）"
+          },
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "已登记复杂项目 id；workspace 为其主工作区或 linked worktree 时走标准 spk 计划"
+          },
+          "platform": {
+            "type": "string",
+            "description": "旧工作区装配的目标平台；标准复杂项目计划可省略"
           }
         },
         "required": [],
@@ -1203,6 +1212,29 @@
           "workspace": {
             "type": "string",
             "minLength": 1
+          },
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "已登记复杂项目 id；主工作区或 linked worktree（如串行开发共享 worktree）都可"
+          },
+          "pending_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "待发布记录 id；按记录的提交物化标准工程源码"
+          },
+          "app": {
+            "type": "object",
+            "description": "可选应用元数据覆盖；缺省使用项目已保存的 app"
+          },
+          "frontend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "quickjs",
+              "vite"
+            ],
+            "description": "标准工程前端构建模式；缺省 auto"
           },
           "platform": {
             "type": "string"
@@ -2927,6 +2959,34 @@
           },
           "platform": {
             "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "已登记复杂项目 id；workspace 为其主工作区或 linked worktree 时走标准 spk 分支"
+          },
+          "pending_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "待发布记录 id；按记录的提交物化标准工程源码"
+          },
+          "packaging": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "standard",
+              "composite"
+            ],
+            "description": "auto（无 plugin/flow 依赖默认 standard）| standard | composite"
+          },
+          "frontend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "quickjs",
+              "vite"
+            ],
+            "description": "标准工程前端构建模式；缺省 auto"
           },
           "app": {
             "type": "object"

@@ -380,7 +380,7 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         &execution_worktree,
         serial_session,
     )?;
-    let retry = execution_has_prior_dispatch(&execution_record);
+    let (hint_retry, hint_prompt, _) = execution_dispatch_choice(&execution_record, &prompt);
     if ticket.get("status").and_then(Value::as_str) != Some("doing") {
         tracker::mark_ticket_status_for_effort(workbench, &project, &effort, &ticket_id, "doing")?;
         commit(&project.workspace, &format!("chore: start ticket {ticket_id}"))?;
@@ -388,9 +388,9 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     }
     let session_id = execution_record["session_id"].clone();
     let hint_arguments = agent_turn_arguments(
-        retry,
+        hint_retry,
         session_id.as_str().unwrap_or(""),
-        prompt.as_str(),
+        hint_prompt.as_str(),
         workbench.max_model_steps(),
     );
     Ok(json!({
@@ -400,7 +400,7 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         "execution_created": execution_created,
         "prompt": prompt.clone(),
         "agent_call_hint": {
-            "capability": if retry { "retry_turn" } else { "chat" },
+            "capability": if hint_retry { "retry_turn" } else { "chat" },
             "arguments": hint_arguments,
         }
     }))
@@ -771,6 +771,10 @@ fn finish_ticket(
     record["worktree_cleanup"] = cleanup_json.clone();
     record["tracker_push"] = tracker_push.clone();
     record["worktree_removed"] = json!(worktree_removed);
+    if let Some(object) = record.as_object_mut() {
+        object.remove("recovery_prompt");
+        object.remove("recovery_set_at_ms");
+    }
     agent::save_execution(paths, &execution_id, &record)?;
     if worktree_removed {
         if let Some(session_id) = record.get("session_id").and_then(Value::as_str) {
@@ -1130,15 +1134,20 @@ pub fn work_item_implement(workbench: &Workbench, arguments: &Value) -> Result<V
         .to_string();
     let prompt = started["prompt"].as_str().unwrap_or("").to_string();
     let mut record = agent::load_execution(paths, &execution_id)?;
-    let retry = execution_has_prior_dispatch(&record);
-    match call_agent_turn(workbench, retry, &session_id, &prompt) {
-        Ok(_) => {
+    match dispatch_agent_turn(workbench, &record, &session_id, &prompt) {
+        Ok((_, dispatch_mode)) => {
             let now = now_ms();
             record["status"] = json!("running");
             record["dispatched"] = json!(true);
             record["session_running"] = json!(true);
             record["session_pending"] = json!(false);
             record["started_at_ms"] = json!(now);
+            record["last_dispatch_mode"] = json!(dispatch_mode);
+            record["last_dispatch_error"] = Value::Null;
+            if let Some(object) = record.as_object_mut() {
+                object.remove("recovery_prompt");
+                object.remove("recovery_set_at_ms");
+            }
             record["updated_at_ms"] = json!(now);
             agent::save_execution(paths, &execution_id, &record)?;
             workbench.notify_wake();
@@ -1219,6 +1228,93 @@ fn execution_has_prior_dispatch(record: &Value) -> bool {
         || record.get("started_at_ms").and_then(Value::as_u64).is_some()
 }
 
+fn execution_recovery_prompt(record: &Value) -> Option<String> {
+    record
+        .get("recovery_prompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// 返回 (是否 retry_turn, 本次要发送的提示, 实际派发模式)。
+fn execution_dispatch_choice(record: &Value, ticket_prompt: &str) -> (bool, String, &'static str) {
+    if let Some(recovery_prompt) = execution_recovery_prompt(record) {
+        return (false, recovery_prompt, "chat_recovery");
+    }
+    if execution_has_prior_dispatch(record) {
+        (true, ticket_prompt.to_string(), "retry_turn")
+    } else {
+        (false, ticket_prompt.to_string(), "chat")
+    }
+}
+
+fn retry_turn_has_no_user_input(error: &str) -> bool {
+    error.contains("没有可重试的用户输入")
+}
+
+/// 失败票据上待派发的 AI 恢复提示。`handle_failure_decision` 写入，下一次
+/// ticket_start/dispatch_ticket/work_item_implement 读取；成功派发后清除。
+pub(super) fn failure_recovery_prompt(
+    project: &Project,
+    ticket_id: &str,
+    ticket_title: &str,
+    failure_reason: &str,
+) -> String {
+    let reason = failure_reason.trim();
+    let reason = if reason.is_empty() {
+        "（上游未提供失败原因）"
+    } else {
+        reason
+    };
+    let title = ticket_title.trim();
+    let ticket = if title.is_empty() {
+        ticket_id.to_string()
+    } else {
+        format!("{ticket_id} {title}")
+    };
+    format!(
+        "【失败恢复：AI 分析/修复后重试】\n项目：{}（{}）\n票据：{}\n\n上游记录的失败原因：\n{}\n\n请先分析上述失败原因，修复项目侧可修复的问题，然后继续完成这张票据，按要求重新验证并收尾（完成后调用 wb_dev_ticket_finish）。不要只复述错误或停在这里，也不要重复已经完成的代码工作；如果确实需要用户决定，按工作台 question 流程提出。若确认是平台/宿主工具缺陷且无法在项目内解决，不要在平台内部继续排查或逆向已安装插件，记录明确错误与证据并按工作台失败流程收尾。",
+        project.title,
+        project.id,
+        ticket,
+        reason
+    )
+}
+
+/// 写入或清除某票据 execution 的待派发 AI 恢复提示；找不到 execution 返回 false。
+pub(super) fn set_ticket_recovery(
+    workbench: &Workbench,
+    project: &Project,
+    effort: &str,
+    ticket_id: &str,
+    prompt: Option<&str>,
+) -> Result<bool, String> {
+    let paths = workbench.paths();
+    let Some(mut record) = find_dev_execution(paths, project, effort, ticket_id) else {
+        return Ok(false);
+    };
+    match prompt.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(prompt) => {
+            record["recovery_prompt"] = json!(prompt);
+            record["recovery_set_at_ms"] = json!(now_ms());
+        }
+        None => {
+            if let Some(object) = record.as_object_mut() {
+                object.remove("recovery_prompt");
+                object.remove("recovery_set_at_ms");
+            }
+        }
+    }
+    record["updated_at_ms"] = json!(now_ms());
+    let execution_id = record["id"]
+        .as_str()
+        .ok_or_else(|| "开发 execution 缺少 id".to_string())?
+        .to_string();
+    agent::save_execution(paths, &execution_id, &record)?;
+    Ok(true)
+}
+
 /// 工作台 Agent 回合参数：首次 chat 带 prompt，已有的派发历史用 retry_turn 不带 prompt；
 /// `max_model_steps` 按配置写入，配置为不限（0）时省略让 agent 使用缺省不限。
 fn agent_turn_arguments(
@@ -1255,6 +1351,28 @@ fn call_agent_turn(
         if retry { "retry_turn" } else { "chat" },
         arguments,
     )
+}
+
+/// 按 execution 状态派发：AI 恢复提示强制走新 chat；普通重试先用 retry_turn，
+/// 若 Agent 明确表示没有可重试的用户输入，则回退到当前票据渲染 prompt 的 chat。
+fn dispatch_agent_turn(
+    workbench: &Workbench,
+    record: &Value,
+    session_id: &str,
+    ticket_prompt: &str,
+) -> Result<(Value, &'static str), String> {
+    let (retry, prompt, mode) = execution_dispatch_choice(record, ticket_prompt);
+    match call_agent_turn(workbench, retry, session_id, &prompt) {
+        Ok(value) => Ok((value, mode)),
+        Err(error) if retry && retry_turn_has_no_user_input(&error) => call_agent_turn(
+            workbench,
+            false,
+            session_id,
+            ticket_prompt,
+        )
+        .map(|value| (value, "chat_retry_fallback")),
+        Err(error) => Err(error),
+    }
 }
 
 /// 处理一个开发会话的审批、提问 Decision 与一次回写，返回宿主最新状态。
@@ -1524,7 +1642,6 @@ fn dispatch_ticket(
         .to_string();
     let prompt = started["prompt"].as_str().unwrap_or("").to_string();
     let mut record = agent::load_execution(paths, &execution_id)?;
-    let retry = execution_has_prior_dispatch(&record);
     record["status"] = json!("open");
     record["dispatched"] = json!(false);
     record["session_running"] = json!(false);
@@ -1534,14 +1651,19 @@ fn dispatch_ticket(
         object.remove("completed_at_ms");
     }
     let now = now_ms();
-    match call_agent_turn(workbench, retry, &session_id, &prompt) {
-        Ok(_) => {
+    match dispatch_agent_turn(workbench, &record, &session_id, &prompt) {
+        Ok((_, dispatch_mode)) => {
             record["status"] = json!("running");
             record["dispatched"] = json!(true);
             record["started_at_ms"] = json!(now);
             record["session_running"] = json!(true);
             record["dispatch_attempts"] = json!(0);
+            record["last_dispatch_mode"] = json!(dispatch_mode);
             record["last_dispatch_error"] = Value::Null;
+            if let Some(object) = record.as_object_mut() {
+                object.remove("recovery_prompt");
+                object.remove("recovery_set_at_ms");
+            }
             record["updated_at_ms"] = json!(now);
             agent::save_execution(paths, &execution_id, &record)?;
             Ok(json!({

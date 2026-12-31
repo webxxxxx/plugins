@@ -183,6 +183,15 @@ fn issue_key(issue: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// 票据编号排序：纯数字按数值升序，非数字按稳定字典序；数字与非数字之间
+/// 沿用既有的 Option 排序（非数字在前），避免改变 tracker 既有列表语义。
+pub(super) fn compare_ticket_ids(left: &str, right: &str) -> std::cmp::Ordering {
+    left.parse::<u64>()
+        .ok()
+        .cmp(&right.parse::<u64>().ok())
+        .then_with(|| left.cmp(right))
+}
+
 fn mapped_status(issue: &Value) -> &'static str {
     if issue.get("isOpen").and_then(Value::as_bool) == Some(false) {
         return "done";
@@ -307,11 +316,10 @@ pub(super) fn ticket_rows_for_slug(snapshot: &Value, effort_slug: &str) -> Vec<V
         }));
     }
     rows.sort_by(|left, right| {
-        let left_number = left["id"].as_str().and_then(|id| id.parse::<u64>().ok());
-        let right_number = right["id"].as_str().and_then(|id| id.parse::<u64>().ok());
-        left_number
-            .cmp(&right_number)
-            .then_with(|| left["id"].as_str().cmp(&right["id"].as_str()))
+        compare_ticket_ids(
+            left["id"].as_str().unwrap_or(""),
+            right["id"].as_str().unwrap_or(""),
+        )
     });
     rows
 }

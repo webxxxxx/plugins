@@ -925,6 +925,44 @@ fn work_item_get_reads_full_body_from_tracker_detail() {
 }
 
 #[test]
+fn tickets_list_sorts_numeric_ticket_ids_ascending_within_effort() {
+    let paths = paths();
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (10, "J 收尾", "todo", &[], None),
+            (2, "B 基础", "todo", &[], None),
+            (1, "A 入口", "todo", &[], None),
+            (3, "C 扩展", "todo", &[], None),
+        ],
+    ));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let listed = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    let ids: Vec<&str> = listed["tickets"]
+        .as_array()
+        .expect("tickets")
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["1", "2", "3", "10"], "{listed}");
+}
+
+#[test]
+fn ticket_id_comparator_keeps_numeric_order_and_stable_text_fallback() {
+    use std::cmp::Ordering;
+
+    assert_eq!(super::tracker::compare_ticket_ids("2", "10"), Ordering::Less);
+    assert_eq!(super::tracker::compare_ticket_ids("10", "2"), Ordering::Greater);
+    assert_eq!(super::tracker::compare_ticket_ids("2", "2"), Ordering::Equal);
+    assert_eq!(super::tracker::compare_ticket_ids("01", "1"), Ordering::Less);
+    assert_eq!(super::tracker::compare_ticket_ids("a", "b"), Ordering::Less);
+    assert_eq!(super::tracker::compare_ticket_ids("b", "a"), Ordering::Greater);
+}
+
+#[test]
 fn tickets_validate_blockers_and_progress_is_derived() {
     let paths = paths();
     let tracker = FakeTracker::seeded(deck_snapshot(
@@ -3577,6 +3615,7 @@ struct FakeAgentState {
     calls: Vec<(String, Value)>,
     chat_calls: usize,
     fail_chat_on_call: usize,
+    fail_retry_without_input: bool,
     fail_session_set_options: bool,
 }
 
@@ -3712,6 +3751,11 @@ impl FakeAgent {
     fn fail_chat_on_call(&self, call: usize) {
         self.state.lock().unwrap().fail_chat_on_call = call;
     }
+
+    /// 模拟 Agent 历史中最后一条显示 prompt 为空（例如交互回答回合）。
+    fn fail_retry_without_input(&self) {
+        self.state.lock().unwrap().fail_retry_without_input = true;
+    }
 }
 
 impl super::agent::AgentHost for FakeAgent {
@@ -3808,6 +3852,12 @@ impl super::agent::AgentHost for FakeAgent {
                 Ok(json!({ "ok": true, "pending_interactions": rows }))
             }
             "retry_turn" => {
+                if state.fail_retry_without_input {
+                    return Err(
+                        "agent.retry_turn 失败：没有可重试的用户输入 (implementation_error, code -32000)"
+                            .to_string(),
+                    );
+                }
                 let session_id = arguments["session_id"].as_str().unwrap_or("");
                 if let Some(session) = state.sessions.get_mut(session_id) {
                     session["running"] = json!(true);
@@ -8363,6 +8413,228 @@ fn dev_ticket_retry_uses_retry_turn_instead_of_duplicate_chat() {
 }
 
 #[test]
+fn resolved_failure_ai_starts_new_chat_turn_with_failure_context() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础", "todo", &[], None)],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let first = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "effort": "demo-app",
+            "requirement_id": "req-shared"
+        }),
+    );
+    let execution_id = first["execution"]["id"]
+        .as_str()
+        .expect("execution")
+        .to_string();
+    let session_id = first["execution"]["session_id"]
+        .as_str()
+        .expect("session")
+        .to_string();
+    agent.set_running(&session_id, false);
+    let failed = call_ok(
+        &wb,
+        &host,
+        "wb_dev_ticket_fail",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "effort": "demo-app",
+            "requirement_id": "req-shared",
+            "reason": "发布检查失败：项目没有可导出的页面",
+            "execution_id": execution_id
+        }),
+    );
+    assert_eq!(failed["status"], json!("blocked"), "{failed}");
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({"project_id": "p1"}));
+    let decision_id = listed["decisions"]
+        .as_array()
+        .expect("decisions")
+        .iter()
+        .find(|row| {
+            row["source"] == json!("agent.failure")
+                && row["links"]["ticket_id"] == json!("1")
+        })
+        .and_then(|row| row["id"].as_str())
+        .expect("failure decision id")
+        .to_string();
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-ai-recovery",
+        "status": "paused",
+        "started_at": "2026-01-01T00:00:00Z"
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-ai-recovery".to_string(),
+        json!({
+            "run_id": "run-ai-recovery",
+            "status": "paused",
+            "pause_reason": "wait",
+            "pause_node": "dev_wait",
+            "started_at": "2026-01-01T00:00:00Z",
+            "input": {
+                "project_id": "p1",
+                "requirement_id": "req-shared",
+                "effort": "demo-app"
+            }
+        }),
+    );
+    let resolved = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({
+            "project_id": "p1",
+            "id": decision_id,
+            "answer": "ai",
+            "source": "human"
+        }),
+    );
+    assert_eq!(resolved["failure_action"]["requeued"], json!(true), "{resolved}");
+    assert_eq!(resolved["failure_action"]["recovery_set"], json!(true), "{resolved}");
+    let task_id = resolved["failure_action"]["dev_run"]["task_id"]
+        .as_str()
+        .expect("dev-run task recovered")
+        .to_string();
+    let mut recovery_prompt = None;
+    for _ in 0..300 {
+        let calls = agent.calls();
+        if let Some((_, arguments)) = calls.iter().filter(|(name, _)| name == "chat").nth(1) {
+            recovery_prompt = arguments
+                .get("prompt")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if recovery_prompt.is_some() {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let recovery_prompt = recovery_prompt.expect("AI recovery must dispatch a new chat");
+    assert!(
+        recovery_prompt.contains("失败恢复：AI 分析/修复后重试"),
+        "{recovery_prompt}"
+    );
+    assert!(
+        recovery_prompt.contains("票据：1 A 基础"),
+        "{recovery_prompt}"
+    );
+    assert!(
+        recovery_prompt.contains("发布检查失败：项目没有可导出的页面"),
+        "{recovery_prompt}"
+    );
+    let calls = agent.calls();
+    assert_eq!(
+        calls.iter().filter(|(name, _)| name == "chat").count(),
+        2,
+        "首次派发 + AI 恢复各一次 chat: {calls:?}"
+    );
+    assert!(
+        calls.iter().all(|(name, _)| name != "retry_turn"),
+        "AI 恢复必须走新 chat，不能复用 retry_turn: {calls:?}"
+    );
+    let record = super::agent::load_execution(&paths, &execution_id).expect("execution");
+    assert_eq!(record["status"], json!("running"));
+    assert_eq!(record["last_dispatch_mode"], json!("chat_recovery"));
+    assert!(
+        record.get("recovery_prompt").is_none(),
+        "recovery_prompt 成功后必须清除: {record}"
+    );
+    let _ = call_ok(&wb, &host, "wb_tasks_cancel", json!({"id": task_id}));
+}
+
+#[test]
+fn retry_turn_without_retryable_input_falls_back_to_ticket_chat() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础", "todo", &[], None)],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let first = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "effort": "demo-app",
+            "requirement_id": "req-shared"
+        }),
+    );
+    let execution_id = first["execution"]["id"]
+        .as_str()
+        .expect("execution")
+        .to_string();
+    let session_id = first["execution"]["session_id"]
+        .as_str()
+        .expect("session")
+        .to_string();
+    agent.set_running(&session_id, false);
+    let mut record =
+        super::agent::load_execution(&paths, &execution_id).expect("execution record");
+    record["status"] = json!("failed");
+    record["dispatched"] = json!(true);
+    record["session_running"] = json!(false);
+    super::agent::save_execution(&paths, &execution_id, &record).expect("save failed execution");
+    tracker.set_snapshot(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "A 基础", "todo", &[], None)],
+    ));
+    agent.fail_retry_without_input();
+    let retried = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "effort": "demo-app",
+            "requirement_id": "req-shared"
+        }),
+    );
+    assert_eq!(retried["dispatched"], json!(true), "{retried}");
+    let calls = agent.calls();
+    assert_eq!(
+        calls.iter().filter(|(name, _)| name == "retry_turn").count(),
+        1,
+        "先走 retry_turn: {calls:?}"
+    );
+    let chats: Vec<_> = calls
+        .iter()
+        .filter(|(name, _)| name == "chat")
+        .map(|(_, args)| args)
+        .collect();
+    assert_eq!(chats.len(), 2, "首次 + 回退各一次 chat: {calls:?}");
+    let fallback_prompt = chats[1]["prompt"].as_str().unwrap_or("");
+    assert!(
+        fallback_prompt.contains("/implement")
+            && fallback_prompt.contains("票据：1")
+            && fallback_prompt.contains("A 基础"),
+        "回退 chat 应发送当前票据渲染 prompt: {fallback_prompt}"
+    );
+    let record = super::agent::load_execution(&paths, &execution_id).expect("execution");
+    assert_eq!(record["last_dispatch_mode"], json!("chat_retry_fallback"));
+    assert_eq!(record["last_dispatch_error"], Value::Null);
+}
+
+#[test]
 fn workbench_max_model_steps_config_controls_dispatch_and_retry() {
     for (configured, expected) in [("10", Some(10_u64)), ("0", None)] {
         let paths = paths();
@@ -9278,6 +9550,64 @@ fn publish_project_lookup_uses_registered_workspace_without_project_id() {
     )
     .is_none());
 
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn publish_project_lookup_accepts_linked_worktree_and_rejects_plain_subdirectories() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let worktree_parent = temp_dir("publish-linked-worktree");
+    let worktree = worktree_parent.join("shared");
+    let status = std::process::Command::new("git")
+        .args(["-C"])
+        .arg(&workspace)
+        .args(["worktree", "add", "-b", "test-publish-linked-worktree"])
+        .arg(&worktree)
+        .output()
+        .expect("git worktree add");
+    assert!(
+        status.status.success(),
+        "worktree add failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    assert!(worktree.join(".git").exists());
+
+    let by_workspace = super::release::project_for_publish_workspace(&paths, None, &worktree)
+        .expect("linked worktree should resolve to the registered complex project");
+    assert_eq!(by_workspace.id, "p1");
+    let explicit =
+        super::release::project_for_publish_workspace(&paths, Some("p1"), &worktree)
+            .expect("explicit project id should accept its linked worktree");
+    assert_eq!(explicit.id, "p1");
+    assert!(
+        super::release::project_for_publish_workspace(
+            &paths,
+            Some("p1"),
+            &worktree.join(".workbench")
+        )
+        .is_none(),
+        "a plain subdirectory must not be mistaken for a linked worktree"
+    );
+    assert!(
+        super::release::project_for_publish_workspace(
+            &paths,
+            None,
+            &worktree.join("missing")
+        )
+        .is_none()
+    );
+
+    let _ = std::process::Command::new("git")
+        .args(["-C"])
+        .arg(&workspace)
+        .args(["worktree", "remove", "--force"])
+        .arg(&worktree)
+        .output();
+    let _ = fs::remove_dir_all(&worktree_parent);
     let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
 }

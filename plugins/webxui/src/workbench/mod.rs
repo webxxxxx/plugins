@@ -654,13 +654,21 @@ fn handle_failure_decision(
         })));
     };
     let mut requeued = false;
+    let mut ticket_title = String::new();
+    let mut ticket_done = false;
     if !ticket_id.is_empty() {
         if let Ok(tickets) = tracker::ticket_rows_for_effort(workbench, &project, &effort) {
-            let done = tickets.iter().any(|ticket| {
+            if let Some(ticket) = tickets.iter().find(|ticket| {
                 ticket.get("id").and_then(Value::as_str) == Some(ticket_id.as_str())
-                    && ticket.get("status").and_then(Value::as_str) == Some("done")
-            });
-            if !done {
+            }) {
+                ticket_title = ticket
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                ticket_done = ticket.get("status").and_then(Value::as_str) == Some("done");
+            }
+            if !ticket_done {
                 let _ = tracker::mark_ticket_status_for_effort(
                     workbench, &project, &effort, &ticket_id, "todo",
                 )?;
@@ -672,6 +680,31 @@ fn handle_failure_decision(
             }
         }
     }
+    let failure_reason = decision
+        .get("question_reason")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            record
+                .as_ref()
+                .and_then(|row| row.get("error"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("");
+    let mut recovery_set = false;
+    if !ticket_id.is_empty() && !ticket_done {
+        if action == "ai" {
+            let prompt = dev::failure_recovery_prompt(
+                &project,
+                &ticket_id,
+                &ticket_title,
+                failure_reason,
+            );
+            recovery_set =
+                dev::set_ticket_recovery(workbench, &project, &effort, &ticket_id, Some(&prompt))?;
+        } else if matches!(action.as_str(), "retry" | "back") {
+            dev::set_ticket_recovery(workbench, &project, &effort, &ticket_id, None)?;
+        }
+    }
     if let Some(active_run) = active_run_for(host, project_id, &requirement_id)? {
         let dev_run = dev::ensure_dev_run_for_run(workbench, host, &active_run)?;
         workbench.notify_wake();
@@ -681,6 +714,7 @@ fn handle_failure_decision(
             "requeued": requeued,
             "reason": "active_run",
             "run_id": active_run,
+            "recovery_set": recovery_set,
         });
         if let Some(started) = dev_run {
             action["dev_run"] = started;
@@ -735,6 +769,7 @@ fn handle_failure_decision(
         "requeued": requeued,
         "start_stage": start_stage,
         "run": started,
+        "recovery_set": recovery_set,
     })))
 }
 
@@ -963,17 +998,14 @@ fn tickets_list(workbench: &Workbench, arguments: &Value) -> Result<Value, Strin
         }
     }
     tickets.sort_by(|left, right| {
-        let left_key = format!(
-            "{}:{}",
-            left.get("effort").and_then(Value::as_str).unwrap_or(""),
-            left.get("id").and_then(Value::as_str).unwrap_or("")
-        );
-        let right_key = format!(
-            "{}:{}",
-            right.get("effort").and_then(Value::as_str).unwrap_or(""),
-            right.get("id").and_then(Value::as_str).unwrap_or("")
-        );
-        left_key.cmp(&right_key)
+        let left_effort = left.get("effort").and_then(Value::as_str).unwrap_or("");
+        let right_effort = right.get("effort").and_then(Value::as_str).unwrap_or("");
+        left_effort.cmp(right_effort).then_with(|| {
+            tracker::compare_ticket_ids(
+                left.get("id").and_then(Value::as_str).unwrap_or(""),
+                right.get("id").and_then(Value::as_str).unwrap_or(""),
+            )
+        })
     });
     Ok(json!({
         "tickets": tickets,
