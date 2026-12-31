@@ -18,6 +18,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -440,6 +441,87 @@ class PinPrebuildTest(unittest.TestCase):
 
             self.assertEqual(path.read_text(encoding="utf-8"), before)
             self.assertTrue(any("SHA256SUMS" in line for line in fx.logs))
+
+
+class _FakeSecretResponse:
+    status = 200
+
+    def __init__(self, payload):
+        self.raw = json.dumps(payload).encode("utf-8")
+
+    def read(self, limit):
+        return self.raw[:limit]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class _FakeSecretOpener:
+    def __init__(self, payload):
+        self.response = _FakeSecretResponse(payload)
+        self.request = None
+
+    def open(self, request, timeout=None):
+        self.request = request
+        return self.response
+
+
+class HostSecretLookupTest(unittest.TestCase):
+    def test_bare_domain_uses_http_and_only_domain_leaves_the_helper(self):
+        opener = _FakeSecretOpener(
+            {
+                "id": "qiniu",
+                "ak": "FAKE-AK",
+                "sk": "FAKE-SK",
+                "items": {"domain": "cdn.example.test", "ak": "FAKE-AK", "sk": "FAKE-SK"},
+            }
+        )
+        logs = []
+        with mock.patch.object(pp.urllib.request, "build_opener", return_value=opener):
+            base = pp.secret_mirror_base({}, logs.append)
+
+        self.assertEqual(base, "http://cdn.example.test")
+        self.assertEqual(opener.request.get_method(), "POST")
+        self.assertEqual(opener.request.get_header("X-svcd-csrf"), "1")
+        body = json.loads(opener.request.data.decode("utf-8"))
+        self.assertEqual(body, {"name": "secret.get", "arguments": {"id": "qiniu"}})
+        self.assertFalse(any("FAKE-AK" in line or "FAKE-SK" in line for line in logs))
+
+    def test_explicit_scheme_is_kept(self):
+        opener = _FakeSecretOpener({"items": {"domain": "https://cdn.example.test/"}})
+        with mock.patch.object(pp.urllib.request, "build_opener", return_value=opener):
+            base = pp.secret_mirror_base({}, [].append)
+        self.assertEqual(base, "https://cdn.example.test")
+
+    def test_remote_secret_api_is_rejected_before_any_request(self):
+        logs = []
+        with mock.patch.object(pp.urllib.request, "build_opener") as build:
+            base = pp.secret_mirror_base(
+                {"WORDCRAFT_SECRET_API": "https://example.test/api/v1/call"}, logs.append
+            )
+        self.assertIsNone(base)
+        build.assert_not_called()
+        self.assertTrue(any("loopback" in line for line in logs))
+
+    def test_main_uses_secret_domain_when_prebuild_base_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            fx.write_prebuild()
+            env = fx.env()
+            env.pop("WORDCRAFT_PREBUILD_BASE")
+            with mock.patch.object(pp, "secret_mirror_base", return_value=fx.mirror.as_uri()) as lookup:
+                code = pp.main(
+                    ["--root", str(fx.root), "--platform", fx.platform],
+                    env=env,
+                    log=fx.logs.append,
+                )
+            self.assertEqual(code, 0)
+            lookup.assert_called_once()
+            self.assertTrue((fx.web_dir / "index.html").is_file())
+            self.assertFalse(any("fallback" in line.lower() for line in fx.logs))
 
 
 class UnsupportedPlatformTest(unittest.TestCase):

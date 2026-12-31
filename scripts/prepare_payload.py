@@ -31,12 +31,17 @@ import re
 import shutil
 import sys
 import tarfile
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
 
 PREBUILD_FILE = "prebuild.json"
 MIRROR_PREFIX = "prebuild/wordcraft"
+DEFAULT_SECRET_API = "http://127.0.0.1:8787/api/v1/call"
+DEFAULT_SECRET_GROUP = "qiniu"
+SECRET_RESPONSE_LIMIT = 256 * 1024
 CLI_BINARY_NAMES = ("wordcraft-cli", "wordcraft-cli.exe")
 WEB_DIR = Path("package") / "payload" / "web"
 BIN_DIR = Path("package") / "payload" / "bin"
@@ -126,6 +131,69 @@ def mirror_url(env: dict, prebuild: dict, name: str):
     if not base:
         return None
     return f"{base.rstrip('/')}/{MIRROR_PREFIX}/{prebuild['version']}/{name}"
+
+
+class _RejectRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        raise urllib.error.HTTPError(req.full_url, code, "redirect not allowed", headers, fp)
+
+
+def secret_mirror_base(env: dict, log):
+    """Resolve the Qiniu mirror base from the host secret component, if available.
+
+    Only the domain is used here; ak/sk never leave this process and are never
+    logged. The host API is restricted to loopback so a repo-supplied env value
+    cannot make the build post to a remote endpoint.
+    """
+    api = (env.get("WORDCRAFT_SECRET_API") or DEFAULT_SECRET_API).strip()
+    group = (env.get("WORDCRAFT_SECRET_GROUP") or DEFAULT_SECRET_GROUP).strip()
+    if not group:
+        return None
+    parsed = urllib.parse.urlparse(api)
+    if parsed.scheme not in ("http", "https") or parsed.hostname not in (
+        "127.0.0.1",
+        "localhost",
+        "::1",
+    ):
+        log("WORDCRAFT_SECRET_API is not a loopback endpoint: skipping host secret lookup")
+        return None
+    request = urllib.request.Request(
+        api,
+        data=json.dumps(
+            {"name": "secret.get", "arguments": {"id": group}}
+        ).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-Svcd-Csrf": "1"},
+        method="POST",
+    )
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _RejectRedirects()
+    )
+    try:
+        with opener.open(request, timeout=5) as response:
+            if response.status != 200:
+                raise RuntimeError("secret API returned non-200")
+            raw = response.read(SECRET_RESPONSE_LIMIT + 1)
+        if len(raw) > SECRET_RESPONSE_LIMIT:
+            raise RuntimeError("secret API response too large")
+        payload = json.loads(raw.decode("utf-8"))
+    except Exception:
+        log("host secret lookup for the qiniu mirror domain failed; not retrying")
+        return None
+    items = payload.get("items") if isinstance(payload, dict) else None
+    if not isinstance(items, dict):
+        items = payload if isinstance(payload, dict) else {}
+    domain = items.get("domain")
+    if not isinstance(domain, str) or not domain.strip():
+        log("host secret group has no qiniu domain; not retrying")
+        return None
+    domain = domain.strip()
+    if "://" in domain:
+        scheme, rest = domain.split("://", 1)
+        if scheme not in ("http", "https") or not rest:
+            log("host secret qiniu domain has an unsupported scheme; not retrying")
+            return None
+        return f"{scheme}://{rest}".rstrip("/")
+    return f"http://{domain.lstrip('/')}".rstrip("/")
 
 
 def release_base(env: dict, prebuild: dict) -> str:
@@ -428,6 +496,15 @@ def main(argv=None, env=None, log=None) -> int:
     env = os.environ if env is None else env
     if log is None:
         log = lambda message: print(f"[prepare_payload] {message}", file=sys.stderr)  # noqa: E731
+    if (
+        env.get("WORDCRAFT_SKIP_PREBUILD") != "1"
+        and not (env.get("WORDCRAFT_PREBUILD_BASE") or "").strip()
+    ):
+        base = secret_mirror_base(env, log)
+        if base:
+            env = dict(env)
+            env["WORDCRAFT_PREBUILD_BASE"] = base
+            log("WORDCRAFT_PREBUILD_BASE is not set: using the qiniu domain from the host secret group")
 
     root = Path(args.root).resolve()
     prebuild_path = Path(args.prebuild) if args.prebuild else root / PREBUILD_FILE

@@ -138,8 +138,10 @@ python3 scripts/prepare_payload.py --root . --pin
 ```
 
 取回顺序：缓存命中 → 七牛镜像（`WORDCRAFT_PREBUILD_BASE`，等于桶的域名，例如
-`https://<七牛域名>`）→ 显式打印回退到上游 GitHub release。镜像缺失时构建不会静默拿到
-错误版本：回退会在日志里写清楚。
+`https://<七牛域名>`）→ 显式打印回退到上游 GitHub release。本机未设置 `WORDCRAFT_PREBUILD_BASE`
+时，`prepare_payload.py` 会经回环宿主 API 从 `secret` 核心组 `qiniu` 读取 `domain`（只使用
+域名，不打印/落盘凭据）；CI 里没有宿主 API 时仍按原样回退到 GitHub release。镜像缺失时
+构建不会静默拿到错误版本：回退会在日志里写清楚。
 
 ### 镜像上传（七牛）
 
