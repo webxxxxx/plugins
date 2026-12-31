@@ -1,7 +1,7 @@
 ---
 id: 01-prebuild-ui
 title: prebuild 资产管线与自带 UI 构建脚本
-status: claimed
+status: closed
 labels: [ready-for-agent]
 blocked_by: []
 part_of: gridcraft-req-0001/spec
@@ -30,3 +30,16 @@ GridCraft（`gridcraft-req-0001/spec`）。
 ## Blocked by
 
 None（可立即开工）
+
+## Comments
+
+### comment 1
+<!-- deck:at_ms=1798731573745 -->
+
+verified
+
+### comment 2
+<!-- deck:at_ms=1798731573745 -->
+
+workbench verification: build_ok=true, tests_ok=true; 构建：`sh build.sh gridcraft 0.1.0 x86_64-pc-windows-msvc` 全流程通过，日志顺序为 prepare_payload → 跳过 Vite（不再 rm -rf payload/web） → cargo build（6.7s，产出 out/gridcraft.exe）。构建后 package/payload/web/index.html 与 wasm/js/snippets 均在，package/payload/bin/gridcraft-cli.exe 落位且实测 `gridcraft-cli.exe --version` = gridcraft-cli 0.20.0；payload/bin 清空只针对 CLI 资产，插件后端 gridcraft(.exe) 不受影响（单测覆盖）。web zip 摊平：按 zip 内目录枚举 13 个成员，剥掉唯一的 gridcraft-web-0.20.0/ 顶层目录落到 payload/web 根；index.html 的 4 处资源引用逐个核对（./gridcraft-*.ico、./gridcraft-web-*.js、./snippets/eframe-*/inline0.js、./gridcraft-web-*_bg.wasm）均为相对路径，无需修正（改写逻辑仍实现并单测覆盖绝对路径与协议相对路径两种情形）。GRIDCRAFT_SKIP_PREBUILD=1 走 build.sh 通过：payload/web 只剩手写最小 index.html（含 GRIDCRAFT_SKIP_PREBUILD 提示、无 script/无 wasm），payload/bin 无 CLI。校验：任一资产 size/sha256 不符即非零退出且不动 payload（单测）；--pin 模式对真实 4 个资产（web zip、windows-x64-portable.zip、linux-x86_64.tar.gz、macos-universal cli zip）逐个下载核对，sha256 全部与上游 SHA256SUMS.txt 一致、其自身摘要 0178336501… 与 release 页显示一致，摘要不符则拒绝写 prebuild.json（单测覆盖）。事实修正：上游只有 macOS 才有独立 CLI zip，Windows/Linux 的 CLI 在 portable zip / tar.gz 内，故 prebuild.json 用 3 个 CLI 资产覆盖 4 个目标平台（两个 darwin 平台共用 macos-universal），各存档内 gridcraft-cli(.exe) 均已按实际枚举确认唯一命中。测试：python -m unittest discover -s scripts/tests 17 passed（成员提取、摊平、sha256/size 校验、缓存命中、镜像缺失回退日志、index 相对化、SKIP_PREBUILD、--pin、未知平台）；cargo test --release 通过（当前 0 个 Rust 用例，本票未改 Rust 代码）。.gitignore 已加 package/payload/web/ 与 .cache/（另加 __pycache__/）。
+
