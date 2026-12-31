@@ -1,0 +1,163 @@
+{
+  "ai_recommendation": {
+    "answer": {
+      "answers": [
+        {
+          "interaction_id": "publish-blocker",
+          "key": "1541:1:publish-blocker",
+          "kind": "question",
+          "ordinal": 1,
+          "selected": [
+            "seed-cache-and-publish-from-main"
+          ],
+          "source_message_index": 1541
+        }
+      ]
+    },
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question"
+  },
+  "allow_free_text": false,
+  "answer": {
+    "answers": [
+      {
+        "interaction_id": "publish-blocker",
+        "key": "1541:1:publish-blocker",
+        "kind": "question",
+        "labels": [
+          "允许把 worktree 的 .cache/prebuild/v0.20.0 复制进主工作区，然后用 publish_workspace(workspace=主工作区) 正式发布（master 已含票 1–9，spk 内容与 worktree 相同，docs 不进包）"
+        ],
+        "ordinal": 1,
+        "selected": [
+          "seed-cache-and-publish-from-main"
+        ],
+        "source_message_index": 1541
+      }
+    ],
+    "label": "允许把 worktree 的 .cache/prebuild/v0.20.0 复制进主工作区，然后用 publish_workspace(workspace=主工作区) 正式发布（master 已含票 1–9，spk 内容与 worktree 相同，docs 不进包）",
+    "labels": [
+      "允许把 worktree 的 .cache/prebuild/v0.20.0 复制进主工作区，然后用 publish_workspace(workspace=主工作区) 正式发布（master 已含票 1–9，spk 内容与 worktree 相同，docs 不进包）"
+    ],
+    "value": "seed-cache-and-publish-from-main",
+    "values": [
+      "seed-cache-and-publish-from-main"
+    ]
+  },
+  "created_at_ms": 1798733652670,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798733652670,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798733652670,
+      "revision": 2,
+      "source": "ai",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-db710d357ff5",
+  "links": {
+    "effort": "gridcraft-req-0001",
+    "gate": null,
+    "interaction_group_key": "051a7826e9c1",
+    "interaction_id": "publish-blocker",
+    "interaction_kind": "question",
+    "interactions": [
+      {
+        "interaction_id": "publish-blocker",
+        "key": "1541:1:publish-blocker",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 1,
+        "source_message_index": 1541
+      }
+    ],
+    "multiple": false,
+    "node": "interaction-group:051a7826e9c1",
+    "requirement_id": "req-0001",
+    "revision": "r34-db7319aafeb8b6e9",
+    "run_id": null,
+    "session_id": "session-1798731318571463203",
+    "source_message_index": 1541,
+    "stage": "development",
+    "ticket_id": "10",
+    "tool_call_id": null,
+    "wait_id": null,
+    "work_item": null
+  },
+  "options": [
+    {
+      "description": null,
+      "id": "seed-cache-and-publish-from-main",
+      "label": "允许把 worktree 的 .cache/prebuild/v0.20.0 复制进主工作区，然后用 publish_workspace(workspace=主工作区) 正式发布（master 已含票 1–9，spk 内容与 worktree 相同，docs 不进包）"
+    },
+    {
+      "description": null,
+      "id": "publish-from-main-after-you-fix-network",
+      "label": "主工作区保持不动；你先放开 release-assets 下载或给出 GRIDCRAFT_PREBUILD_BASE 镜像地址，我再重跑 publish_workspace"
+    },
+    {
+      "description": null,
+      "id": "finish-without-publish",
+      "label": "不做真发布：把两条精确错误与证据写进验收记录并 wb_dev_ticket_finish 收尾，发布留给主工作区/CI"
+    }
+  ],
+  "project_id": "proj-07f1dfd86473",
+  "question": "发布被路由与本机网络双重阻塞，选择下一步",
+  "question_reason": "我已运行完 spec 验收 1–9 所需的全部证据（cargo 115 通过、python 62 通过、端到端 35/35、`template.verify` ok:true、spk 18 个条目齐全），验收记录 `docs/acceptance-0.1.0.md` 也已提交到分支（`77b5c80`）。\n\n但**发布这一步被卡住了**，需要你决定；以下是我实测到的证据：\n\n- `webxui.publish_workspace`（以及别名 `webxui.publish`）传入当前 worktree 路径时，后台任务 `bg-1798733551988-3` / `bg-1798733604560-4` 都以 `failed` 结束，错误是 `工作区发布检查未通过：\\n项目没有可导出的页面：请先新建页面`。\n- 原因是路由问题（见 ADR-0133）：只有传入的 workspace 与已登记复杂项目的 workspace 一致时，才会走标准 spk 发布分支。`wb_project_get` 显示 `proj-07f1dfd86473` 的 workspace 是主工作区 `D:\\learn\\harmess_workspace\\plugins\\plugins\\GridCraft`，而不是本 worktree；不匹配时就会落到旧装配，而该装配从 `webxui/current.json` 取页面，自带 UI 项目是 0 页，于是必报该错误。`wb_release_prepare` 返回的 workspace 也是主工作区。\n- 从主工作区发布还有一个实测阻塞：主工作区没有 `.cache/prebuild/v0.20.0`（worktree 有），**`release-assets.githubusercontent.com` 在本机不可达**（`curl: (7) Failed to connect ... after 2240 ms`，而 `github.com` 是 200），且环境里没有 `GRIDCRAFT_PREBUILD_BASE`。因此主工作区一跑 `build.sh` 就会在 `prepare_payload` 的下载步骤失败。",
+  "questions": [
+    {
+      "description": null,
+      "interaction_id": "publish-blocker",
+      "key": "1541:1:publish-blocker",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "seed-cache-and-publish-from-main",
+          "label": "允许把 worktree 的 .cache/prebuild/v0.20.0 复制进主工作区，然后用 publish_workspace(workspace=主工作区) 正式发布（master 已含票 1–9，spk 内容与 worktree 相同，docs 不进包）"
+        },
+        {
+          "description": null,
+          "id": "publish-from-main-after-you-fix-network",
+          "label": "主工作区保持不动；你先放开 release-assets 下载或给出 GRIDCRAFT_PREBUILD_BASE 镜像地址，我再重跑 publish_workspace"
+        },
+        {
+          "description": null,
+          "id": "finish-without-publish",
+          "label": "不做真发布：把两条精确错误与证据写进验收记录并 wb_dev_ticket_finish 收尾，发布留给主工作区/CI"
+        }
+      ],
+      "ordinal": 1,
+      "recommendation": {
+        "selected": [
+          "seed-cache-and-publish-from-main"
+        ]
+      },
+      "source_message_index": 1541,
+      "title": "发布被路由与本机网络双重阻塞，选择下一步"
+    }
+  ],
+  "resolution": {
+    "at_ms": 1798733652670,
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question",
+    "source": "ai"
+  },
+  "resolver": {
+    "auto": true,
+    "kind": "ai"
+  },
+  "revision": 2,
+  "source": "agent.question",
+  "status": "resolved",
+  "tool_arguments_summary": null,
+  "tool_name": null,
+  "tool_target": null,
+  "updated_at_ms": 1798733652670
+}
