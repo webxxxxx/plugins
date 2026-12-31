@@ -17,10 +17,12 @@ import {
   joinLocalPath,
   locationArgs,
   mapPrompt,
+  mapStatusWithSpec,
   mapViewFromSnapshot,
   mergeRemoteSnapshot,
   nextStatus,
   normalizeLocalPath,
+  normalizeMapView,
   normalizeWorkspacePath,
   normalizeTheme,
   LIST_PAGE_SIZE,
@@ -445,6 +447,88 @@ assert.deepEqual(bothContainers.find((item) => item.id === 'effort:both:spec').s
   total: 2,
   closed: 1,
 });
+assert.equal(mapStatusWithSpec({ status: 'active' }, { status: 'closed' }), 'closed');
+assert.equal(mapStatusWithSpec({ status: 'closed' }, { status: 'open' }), 'closed');
+assert.equal(mapStatusWithSpec({ status: 'active' }, { status: 'open' }), 'active');
+assert.equal(mapStatusWithSpec({ status: 'active' }, null), 'active');
+assert.equal(mapStatusWithSpec({ status: 'active' }, { status: '' }), 'active');
+const closedSpecSnapshot = {
+  efforts: [
+    {
+      slug: 'closed-spec',
+      title: '已完成需求',
+      path: '.scratch/closed-spec',
+      map: { path: '.scratch/closed-spec/map.md', title: '地图', status: 'active', labels: [] },
+      spec: { path: '.scratch/closed-spec/spec.md', title: '规格', status: 'closed', labels: [] },
+      issues: [
+        {
+          id: '.scratch/closed-spec/issues/01-a.md',
+          path: '.scratch/closed-spec/issues/01-a.md',
+          number: 1,
+          title: '票一',
+          status: 'closed',
+          isOpen: false,
+          labels: [],
+        },
+      ],
+    },
+  ],
+};
+const closedSpecItems = unifiedListItems(closedSpecSnapshot);
+const closedSpecMap = closedSpecItems.find(
+  (item) => item.id === 'effort:closed-spec',
+);
+const closedSpecSpec = closedSpecItems.find(
+  (item) => item.id === 'effort:closed-spec:spec',
+);
+assert.equal(closedSpecMap.containerKind, 'map');
+assert.equal(closedSpecMap.status, 'closed');
+assert.equal(closedSpecMap.isOpen, false);
+assert.equal(closedSpecSpec.status, 'closed');
+assert.equal(closedSpecItems.find((item) => item.mapItem === false).isOpen, false);
+const closedSpecView = mapViewFromSnapshot(closedSpecSnapshot, 'closed-spec');
+assert.equal(closedSpecView.map.status, 'closed');
+assert.equal(closedSpecView.spec.status, 'closed');
+assert.equal(closedSpecSnapshot.efforts[0].map.status, 'active');
+assert.notEqual(closedSpecView.map, closedSpecSnapshot.efforts[0].map);
+const normalizedMapView = normalizeMapView({
+  effort: 'closed-spec',
+  map: { status: 'active' },
+  spec: { status: 'done' },
+});
+assert.equal(normalizedMapView.map.status, 'done');
+assert.equal(
+  normalizeMapView({
+    effort: 'open-spec',
+    map: { status: 'closed' },
+    spec: { status: 'open' },
+  }).map.status,
+  'closed',
+);
+const openSpecMap = unifiedListItems({
+  efforts: [
+    {
+      slug: 'open-spec',
+      map: { path: 'map.md', status: 'closed', labels: [] },
+      spec: { path: 'spec.md', status: 'open', labels: [] },
+      issues: [],
+    },
+  ],
+}).find((item) => item.containerKind === 'map');
+assert.equal(openSpecMap.status, 'closed');
+assert.equal(openSpecMap.isOpen, false);
+const noSpecMap = unifiedListItems({
+  efforts: [
+    {
+      slug: 'no-spec',
+      map: { path: 'map.md', status: 'active', labels: [] },
+      spec: null,
+      issues: [],
+    },
+  ],
+}).find((item) => item.containerKind === 'map');
+assert.equal(noSpecMap.status, 'active');
+assert.equal(noSpecMap.isOpen, true);
 assert.deepEqual(
   filterAndSortTickets(bothContainers, { tickets: bothContainers, group: 'triage' }).map(
     (item) => item.id,

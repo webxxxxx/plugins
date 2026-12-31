@@ -23,6 +23,7 @@ import {
   mapViewFromSnapshot,
   mergeRemoteSnapshot,
   normalizeLocalPath,
+  normalizeMapView,
   normalizeTheme,
   paginateList,
   parentTicketOf,
@@ -800,9 +801,11 @@ function createPanel() {
   async function loadEffort(slug, { keepIssue = true } = {}) {
     state.activeEffort = slug;
     try {
-      const view = !isLocalBackend(state.snapshot?.backend)
-        ? mapViewFromSnapshot(state.snapshot, slug)
-        : await rpc('map_tickets', { effort: slug });
+      const view = normalizeMapView(
+        !isLocalBackend(state.snapshot?.backend)
+          ? mapViewFromSnapshot(state.snapshot, slug)
+          : await rpc('map_tickets', { effort: slug }),
+      );
       if (!view) throw new Error(`找不到需求：${slug}`);
       state.mapView = view;
       if (state.activeContainer === 'spec' && view.spec) state.activeContainer = 'spec';

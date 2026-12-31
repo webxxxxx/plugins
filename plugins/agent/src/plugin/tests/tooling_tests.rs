@@ -905,6 +905,64 @@
     }
 
     #[test]
+    fn explicit_registered_workspace_opens_after_session_worktree_is_removed() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = Config {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            model: "mock-model".to_string(),
+            ..Config::default()
+        };
+        let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+        let state = call_json(&mut plugin, "state", &json!({}));
+        let session_workspace = temp.path().join("workspace").join("default");
+        assert!(session_workspace.is_dir(), "default session workspace");
+
+        call_json(&mut plugin, "project_create", &json!({"name": "tracker"}));
+        let tracker_workspace = temp.path().join("workspace").join("tracker");
+        let map_path = tracker_workspace.join("map.md");
+        std::fs::write(&map_path, "# map").expect("map file");
+
+        // 模拟 ticket 工作树清理：会话记录还在，但 session_workspace 已不存在。
+        std::fs::remove_dir_all(&session_workspace).expect("remove session workspace");
+        let ToolOutcome::Error(_) = plugin.call(
+            "file_preview",
+            &json!({
+                "session_id": state["session_id"],
+                "path": map_path,
+            }),
+        ) else {
+            panic!("missing session workspace should still reject without an override");
+        };
+
+        let preview = call_json(
+            &mut plugin,
+            "file_preview",
+            &json!({
+                "session_id": state["session_id"],
+                "path": map_path,
+                "workspace": tracker_workspace,
+            }),
+        );
+        assert_eq!(preview["kind"], "text");
+        assert_eq!(preview["text"], "# map");
+
+        std::env::set_var("SVCD_TEMP_DIR", temp.path());
+        let blob = plugin.call(
+            "file_blob",
+            &json!({
+                "session_id": state["session_id"],
+                "path": map_path,
+                "workspace": tracker_workspace,
+            }),
+        );
+        std::env::remove_var("SVCD_TEMP_DIR");
+        let ToolOutcome::Blob { name, .. } = blob else {
+            panic!("registered workspace should allow opening a file after session worktree removal");
+        };
+        assert_eq!(name, "map.md");
+    }
+
+    #[test]
     fn file_exists_checks_presence_without_reading_and_keeps_workspace_guard() {
         let temp = tempfile::tempdir().expect("tempdir");
         let config = Config {

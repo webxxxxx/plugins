@@ -24,6 +24,23 @@ export function isClosedStatus(status) {
   return value !== '' && CLOSED_STATUSES.has(value);
 }
 
+// DSH deck 关闭规格时不会改写 map.md；需求完成口径以 spec 关闭为准（ADR-0028），
+// 因此面板把同 effort 已关闭的 spec 视为地图的有效完成态，不写回用户文件。
+export function mapStatusWithSpec(map, spec) {
+  const specStatus = typeof spec?.status === 'string' ? spec.status.trim() : '';
+  if (isClosedStatus(specStatus)) return specStatus;
+  return typeof map?.status === 'string' ? map.status.trim() : '';
+}
+
+export function normalizeMapView(view) {
+  const map = view?.map;
+  const spec = view?.spec;
+  if (!map || !spec || !isClosedStatus(spec.status)) return view;
+  const status = mapStatusWithSpec(map, spec);
+  if (map.status === status) return view;
+  return { ...view, map: { ...map, status } };
+}
+
 export function paginateList(items = [], limit = LIST_PAGE_SIZE) {
   const list = Array.isArray(items) ? items : [];
   const requested = Number(limit);
@@ -115,14 +132,14 @@ export function mapViewFromSnapshot(snapshot, slug) {
       });
     }
   }
-  return {
+  return normalizeMapView({
     effort: effort.slug,
     title: effort.title,
     map: effort.map ?? null,
     spec: effort.spec ?? null,
     tickets,
     edges,
-  };
+  });
 }
 
 import { fixateText, handoffText, issueActionPrompt, mapActionPrompt } from './deck-prompts.js';
@@ -383,7 +400,12 @@ export function unifiedListItems(snapshot = {}) {
       if (containerKind === 'map' && !labels.includes('wayfinder:map')) {
         labels.push('wayfinder:map');
       }
-      const status = typeof container.status === 'string' ? container.status.trim() : '';
+      const status =
+        containerKind === 'map'
+          ? mapStatusWithSpec(container, spec)
+          : typeof container.status === 'string'
+            ? container.status.trim()
+            : '';
       const id =
         containerKind === 'map'
           ? `effort:${effort.slug}`

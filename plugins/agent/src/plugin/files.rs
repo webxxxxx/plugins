@@ -57,10 +57,9 @@ impl AgentPlugin {
                 )
             }
         };
-        let session_workspace_canon = std::fs::canonicalize(&session_workspace)
-            .map_err(|error| format!("当前项目工作区不存在 {}：{error}", session_workspace.display()))?;
         let allow_outside =
             self.session_allows_outside_workspace(policy_session_id, root_session_id);
+        let session_workspace_canon = std::fs::canonicalize(&session_workspace);
         let workspace_canon = match workspace_override.map(str::trim).filter(|value| !value.is_empty()) {
             Some(raw) => {
                 let path = PathBuf::from(raw);
@@ -70,8 +69,11 @@ impl AgentPlugin {
                 let canonical = std::fs::canonicalize(&path)
                     .map_err(|error| format!("面板工作区不存在 {}：{error}", path.display()))?;
                 let registered = self.registered_project_roots();
+                let same_session_workspace = session_workspace_canon
+                    .as_ref()
+                    .is_ok_and(|root| root == &canonical);
                 if !allow_outside
-                    && canonical != session_workspace_canon
+                    && !same_session_workspace
                     && !registered.contains(&canonical)
                 {
                     return Err(format!(
@@ -81,7 +83,12 @@ impl AgentPlugin {
                 }
                 canonical
             }
-            None => session_workspace_canon,
+            None => session_workspace_canon.map_err(|error| {
+                format!(
+                    "当前项目工作区不存在 {}：{error}",
+                    session_workspace.display()
+                )
+            })?,
         };
         let requested = Path::new(raw_path);
         if let Some(found) = resolve_internal_attachment(&self.data_dir, &workspace_canon, requested) {
