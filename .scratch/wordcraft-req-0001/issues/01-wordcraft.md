@@ -1,7 +1,7 @@
 ---
 id: 01-wordcraft
 title: WordCraft
-status: open
+status: claimed
 labels: [ready-for-agent]
 blocked_by: []
 part_of: wordcraft-req-0001/spec
