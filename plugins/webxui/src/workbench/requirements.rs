@@ -1596,6 +1596,7 @@ pub fn implement(
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
         .unwrap_or("需求");
+    let body = row.get("body").and_then(Value::as_str).unwrap_or("");
     if existing_effort.is_none() {
         for kind in ["map", "spec"] {
             workbench.tracker.issue_create(json!({
@@ -1603,17 +1604,65 @@ pub fn implement(
                 "effort": effort,
                 "kind": kind,
                 "title": title,
-                "body": Value::Null,
+                "body": if kind == "spec" && project.fast_mode {
+                    json!(body)
+                } else {
+                    Value::Null
+                },
             }))?;
         }
         assign_effort(paths, &project, &id)?;
+    } else if project.fast_mode {
+        // 极速模式的重启可能来自旧失败 run 只写入了 effort 记录而未落全文档。
+        // 在开发前补齐 map/spec；已有 spec 不覆盖，避免改写用户规格。
+        let snapshot = tracker::snapshot(workbench, &project)?;
+        let effort_row = effort_of(&snapshot, &effort);
+        let map_present = effort_row
+            .and_then(|row| row.get("map"))
+            .is_some_and(|value| !value.is_null() && value != &Value::Bool(false));
+        let spec_present = effort_row.is_some_and(spec_doc_for_snapshot);
+        for (kind, present) in [("map", map_present), ("spec", spec_present)] {
+            if present {
+                continue;
+            }
+            workbench.tracker.issue_create(json!({
+                "workspace": project.workspace.to_string_lossy(),
+                "effort": effort,
+                "kind": kind,
+                "title": title,
+                "body": if kind == "spec" {
+                    json!(body)
+                } else {
+                    Value::Null
+                },
+            }))?;
+        }
+    }
+    let mut fast_mode_ticket_created = false;
+    if project.fast_mode {
+        let tickets = tracker::ticket_rows_for_effort(workbench, &project, &effort)?;
+        if tickets.is_empty() {
+            super::dev::work_item_create(
+                workbench,
+                &json!({
+                    "project_id": project.id,
+                    "kind": "ticket",
+                    "title": title,
+                    "body": body,
+                    "requirement_id": id.clone(),
+                }),
+            )?;
+            fast_mode_ticket_created = true;
+        }
     }
     // 失败重试不能只看 deck 里有没有 spec：旧失败 run 可能已经建空 spec。
     // 需要 Svelte 原型的项目只有在真实的 G2 确认快照存在时才允许从 spec/开发续跑；
     // 否则从需求阶段重来，确保 G1、原型、G2 不会被跳过。
     let g2_confirmed =
         project.skips_prototype() || super::prototype::has_confirmation_for(&project, &id);
-    let start_stage = if existing_effort.is_none() || !g2_confirmed {
+    let start_stage = if project.fast_mode {
+        "development"
+    } else if existing_effort.is_none() || !g2_confirmed {
         "requirement"
     } else if matches!(status.as_str(), "prototype" | "g2") {
         "prototype"
@@ -1636,6 +1685,16 @@ pub fn implement(
             _ => "requirement",
         }
     };
+    let requeued_stalled_tickets = if start_stage == "development" {
+        super::dev::requeue_stalled_tickets_for_restart(
+            workbench,
+            &project,
+            &effort,
+            &id,
+        )?
+    } else {
+        Vec::new()
+    };
     let started = host.start_run(json!({
         "flow": "webxui.workbench.pipeline",
         "input": {
@@ -1656,6 +1715,9 @@ pub fn implement(
         "started": true,
         "retry": existing_effort.is_some(),
         "start_stage": start_stage,
+        "fast_mode": project.fast_mode,
+        "ticket_created": fast_mode_ticket_created,
+        "requeued_stalled_tickets": requeued_stalled_tickets,
     }))
 }
 

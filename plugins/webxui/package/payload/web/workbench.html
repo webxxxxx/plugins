@@ -329,14 +329,16 @@
         <p class="wb-hint">不生成、不要求 WebXUI 管理的 Svelte 页面，也不声明 ui；打包会移除 package/payload/web。</p>
         <label class="wb-check" title="跳过 Svelte 原型/G2，保留自带 payload/WebASM UI 入口"><input id="wb-settings-self-hosted-ui" type="checkbox" /> 自带 UI <span class="wb-hint-tip" title="跳过 Svelte 原型/G2，保留自带 payload/WebASM UI 入口" aria-label="跳过 Svelte 原型/G2，保留自带 payload/WebASM UI 入口">?</span></label>
         <p class="wb-hint">适用于自带 WebASM/payload 等 UI 的项目；跳过 Svelte 原型/G2，打包保留 package/payload/web 与 manifest ui 入口。与无页面应用不能同时勾选，修改对之后启动或重启的流程生效。</p>
-        <label class="wb-check" title="跳过完成核对与 code review"><input id="wb-settings-skip-review" type="checkbox" /> 快速交付 <span class="wb-hint-tip" title="跳过完成核对与 code review" aria-label="跳过完成核对与 code review">?</span></label>
-        <p class="wb-hint">跳过完成核对与 code review；修改对之后启动或重启的流程生效。</p>
+        <label class="wb-check" title="强制串行、直接使用 /implement；实施需求时直接建一张开发票进入开发"><input id="wb-settings-fast-mode" type="checkbox" /> 极速模式 <span class="wb-hint-tip" title="强制串行、直接使用 /implement；实施需求时直接建一张开发票进入开发" aria-label="强制串行、直接使用 /implement；实施需求时直接建一张开发票进入开发">?</span></label>
+        <p class="wb-hint">实施需求时跳过需求拆解、G1、原型/G2 与规格复核，直接创建一张开发票并进入开发；开发按串行执行并使用 /implement，后续质量检查与发布流程保持现状。修改对之后启动或重启的流程生效。</p>
+        <label class="wb-check" title="开启后执行 code review 与完成核对确认，关闭则跳过"><input id="wb-settings-quality-check" type="checkbox" /> 质量检查 <span class="wb-hint-tip" title="开启后执行 code review 与完成核对确认，关闭则跳过" aria-label="开启后执行 code review 与完成核对确认，关闭则跳过">?</span></label>
+        <p class="wb-hint">开启后开发票执行 code review 并走完成核对确认；关闭则跳过。修改对之后启动或重启的流程生效。</p>
       </fieldset>
       <fieldset class="wb-blockers">
         <legend>自动确认流程门</legend>
         <label class="wb-check"><input id="wb-auto-g1" type="checkbox" /> G1 需求确认：自动通过需求确认门</label>
         <label class="wb-check"><input id="wb-auto-g2" type="checkbox" /> G2 原型页面确认：自动确认需求下的页面</label>
-        <p class="wb-hint" id="wb-auto-g2-note" hidden>无页面应用或自带 UI 项目不适用 G2，保存时自动关闭。</p>
+        <p class="wb-hint" id="wb-auto-g2-note" hidden>无页面应用、自带 UI 或极速模式项目不适用 G2，保存时自动关闭。</p>
         <label class="wb-check"><input id="wb-auto-g4" type="checkbox" /> G4 发布确认：自动通过发布门（不自动执行发布）</label>
       </fieldset>
       <fieldset class="wb-blockers">

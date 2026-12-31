@@ -91,7 +91,7 @@ function asText(value) {
 
 /**
  * 创建项目表单 → wb_project_create 参数；校验失败抛 Error。
- * 快速交付（skip_review）统一在创建后的“项目设置”中修改，不随创建请求发送。
+ * 质量检查（内部字段 skip_review，界面取反）与极速模式（fast_mode）统一在创建后的项目设置中修改，不随创建请求发送。
  */
 export function projectCreateArgs(form) {
   const workspace = asText(form?.workspace);
@@ -110,17 +110,19 @@ export function projectCreateArgs(form) {
   return args;
 }
 
-/** 项目维度上的原型入口模式：headless 与自带 UI 都跳过 WebXUI 管理的 Svelte 原型。 */
+/** 项目维度上的原型入口模式：headless、自带 UI 与极速模式都跳过 WebXUI 管理的 Svelte 原型。 */
 export function prototypeProjectMode(project) {
   const complex = project?.kind === 'complex';
   const headless = complex && project.headless === true;
   const selfHostedUi = complex && project.self_hosted_ui === true;
+  const fastMode = complex && project.fast_mode === true;
   return {
     complex,
     simple: project?.kind === 'simple',
     headless,
     selfHostedUi,
-    skipsPrototype: headless || selfHostedUi,
+    fastMode,
+    skipsPrototype: headless || selfHostedUi || fastMode,
   };
 }
 
@@ -463,11 +465,12 @@ export function autoApprovalSettings(input) {
   const selected = new Set(Array.isArray(input?.stages) ? input.stages : []);
   const headless = input?.headless === true;
   const selfHostedUi = input?.self_hosted_ui === true;
+  const fastMode = input?.fast_mode === true;
   return {
     version: 1,
     gates: {
       G1: gates.G1 === true,
-      G2: !headless && !selfHostedUi && gates.G2 === true,
+      G2: !headless && !selfHostedUi && !fastMode && gates.G2 === true,
       G4: gates.G4 === true,
     },
     questions: {

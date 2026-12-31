@@ -374,7 +374,7 @@ impl TrackerHost for FakeTracker {
                 "title": title,
                 "status": "open",
                 "labels": [],
-                "body": "",
+                "body": object.get("body").and_then(Value::as_str).unwrap_or(""),
                 "open": {"kind": "file", "path": format!(".scratch/{effort}/{kind}.md")},
                 "frontmatter": {}
             });
@@ -10741,3 +10741,4 @@ mod reconcile_tests;
 mod recovery_tests;
 mod prompt_tests;
 mod skip_tests;
+mod quality_fast_tests;

@@ -89,6 +89,10 @@ test("project create validates workspace and defaults kind/title", () => {
     undefined,
   );
   assert.equal(
+    projectCreateArgs({ workspace: "/tmp/x", kind: "complex", fast_mode: true }).fast_mode,
+    undefined,
+  );
+  assert.equal(
     projectCreateArgs({ workspace: "/tmp/x", kind: "complex", headless: true }).headless,
     true,
   );
@@ -115,7 +119,7 @@ test("project create passes selected frontend and backend and keeps old calls co
   );
 });
 
-test("project settings serialize auto approval gates, stages, tools, and disable G2 for headless", () => {
+test("project settings serialize auto approval gates, stages, tools, and disable G2 when prototype is skipped", () => {
   const settings = autoApprovalSettings({
     gates: { G1: true, G2: true, G4: true },
     stages: ["complete", "requirement", "unknown", "requirement"],
@@ -144,6 +148,13 @@ test("project settings serialize auto approval gates, stages, tools, and disable
     }).gates.G2,
     false,
   );
+  assert.equal(
+    autoApprovalSettings({
+      fast_mode: true,
+      gates: { G1: true, G2: true, G4: false },
+    }).gates.G2,
+    false,
+  );
   assert.deepEqual(autoApprovalSettings({}).tools, { auto_approve: false });
   assert.deepEqual(autoApprovalSettings({ tools: { auto_approve: "yes" } }).tools, {
     auto_approve: false,
@@ -161,7 +172,8 @@ test("project settings serialize auto approval gates, stages, tools, and disable
     "wb-project-settings-dialog",
     "wb-settings-headless",
     "wb-settings-self-hosted-ui",
-    "wb-settings-skip-review",
+    "wb-settings-fast-mode",
+    "wb-settings-quality-check",
     "wb-auto-g1",
     "wb-auto-g2",
     "wb-auto-g4",
@@ -191,7 +203,7 @@ test("project settings serialize auto approval gates, stages, tools, and disable
   );
   assert.match(
     app,
-    /const auto_approval = autoApprovalSettings\(\{\s*headless,\s*self_hosted_ui: selfHostedUi,\s*gates: \{/,
+    /const auto_approval = autoApprovalSettings\(\{\s*headless,\s*self_hosted_ui: selfHostedUi,\s*fast_mode: fastMode,\s*gates: \{/,
   );
   assert.match(
     app,
@@ -208,6 +220,8 @@ test("project settings serialize auto approval gates, stages, tools, and disable
   assert.match(app, /syncProjectSettingsShape/);
   assert.match(app, /\$\("wb-settings-headless"\)\?\.addEventListener\("change", syncProjectSettingsShape\)/);
   assert.match(app, /\$\("wb-settings-self-hosted-ui"\)\?\.addEventListener\("change", syncProjectSettingsShape\)/);
+  assert.match(app, /\$\("wb-settings-fast-mode"\)\?\.addEventListener\("change", syncProjectSettingsShape\)/);
+  assert.doesNotMatch(html, /wb-settings-skip-review/);
 });
 
 test("project settings save updates project shape before auto approval", () => {
@@ -218,15 +232,23 @@ test("project settings save updates project shape before auto approval", () => {
   const fill = app.match(/function fillProjectSettingsDialog\(project, settings\) \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(fill, /\$\("wb-settings-headless"\)\.checked = project\.headless === true/);
   assert.match(fill, /\$\("wb-settings-self-hosted-ui"\)\.checked = project\.self_hosted_ui === true/);
-  assert.match(fill, /\$\("wb-settings-skip-review"\)\.checked = project\.skip_review === true/);
+  assert.match(fill, /\$\("wb-settings-fast-mode"\)\.checked = project\.fast_mode === true/);
+  assert.match(fill, /\$\("wb-settings-quality-check"\)\.checked = project\.skip_review !== true/);
   assert.match(fill, /syncProjectSettingsShape\(\)/);
+  assert.match(app, /const qualityCheck = \$\("wb-settings-quality-check"\)\.checked;/);
+  assert.match(app, /const skipReview = !qualityCheck;/);
   const save = app.match(/async function saveProjectSettingsDialog\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(
     save,
-    /headless !== \(project\.headless === true\) \|\|\s*selfHostedUi !== \(project\.self_hosted_ui === true\) \|\|\s*skipReview !== \(project\.skip_review === true\)/,
+    /headless !== \(project\.headless === true\) \|\|\s*selfHostedUi !== \(project\.self_hosted_ui === true\) \|\|\s*fastMode !== \(project\.fast_mode === true\) \|\|\s*skipReview !== \(project\.skip_review === true\)/,
   );
   assert.match(save, /title: project\.title \|\| project\.id/);
-  assert.match(save, /headless,\s*self_hosted_ui: selfHostedUi,\s*skip_review: skipReview/);
+  assert.match(
+    save,
+    /headless,\s*self_hosted_ui: selfHostedUi,\s*skip_review: skipReview,\s*fast_mode: fastMode/,
+  );
+  assert.match(save, /project\.skip_review = skipReview;/);
+  assert.match(save, /project\.fast_mode = fastMode;/);
   const renameIndex = save.indexOf('"wb_project_rename"');
   const autoIndex = save.indexOf('"wb_project_auto_approval_set"');
   assert.ok(renameIndex > 0, "settings save must call wb_project_rename for shape changes");
@@ -275,6 +297,7 @@ test("prototype entry policy unifies headless and empty-requirement display", ()
     simple: false,
     headless: true,
     selfHostedUi: false,
+    fastMode: false,
     skipsPrototype: true,
   });
   const selfHosted = prototypeEntryPolicy(
@@ -287,6 +310,15 @@ test("prototype entry policy unifies headless and empty-requirement display", ()
     simple: false,
     headless: false,
     selfHostedUi: true,
+    fastMode: false,
+    skipsPrototype: true,
+  });
+  assert.deepEqual(prototypeProjectMode({ kind: "complex", fast_mode: true }), {
+    complex: true,
+    simple: false,
+    headless: false,
+    selfHostedUi: false,
+    fastMode: true,
     skipsPrototype: true,
   });
   assert.equal(selfHosted.hidePrototypeTab, true);
@@ -297,6 +329,11 @@ test("prototype entry policy unifies headless and empty-requirement display", ()
   assert.equal(headless.hidePrototypeTools, true);
   assert.equal(headless.noTargets, false);
   assert.equal(headless.hasUnowned, false);
+  const fast = prototypeEntryPolicy({ kind: "complex", fast_mode: true }, [], []);
+  assert.equal(fast.fastMode, true);
+  assert.equal(fast.hidePrototypeTab, true);
+  assert.equal(fast.hidePrototypeTools, true);
+  assert.equal(fast.noTargets, false);
   const empty = prototypeEntryPolicy({ kind: "complex", headless: false }, [], []);
   assert.equal(empty.hidePrototypeTab, false);
   assert.equal(empty.hidePrototypeTools, true);
@@ -1042,7 +1079,7 @@ test("release detail commit history is collapsed by default", () => {
   );
 });
 
-test("project creation keeps headless while quick delivery moves to project settings", () => {
+test("project creation keeps headless while quality check and fast mode move to project settings", () => {
   const app = fs.readFileSync(
     new URL("../package/payload/web/projects/app.js", import.meta.url),
     "utf8",
@@ -1052,14 +1089,20 @@ test("project creation keeps headless while quick delivery moves to project sett
   assert.match(newProject, /label: "无页面应用"/);
   assert.match(newProject, /hint: "跳过原型\/G2"/);
   assert.doesNotMatch(newProject, /name: "skip_review"/);
+  assert.doesNotMatch(newProject, /name: "fast_mode"/);
   assert.doesNotMatch(newProject, /label: "快速交付"/);
+  assert.doesNotMatch(newProject, /label: "质量检查"/);
+  assert.doesNotMatch(newProject, /label: "极速模式"/);
   assert.doesNotMatch(newProject, /跳过完成核对与 code review/);
   assert.doesNotMatch(newProject, /skip_review: values\.skip_review/);
   const rename = app.match(/async function renameComplexProject\(project\) \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(rename, /name: "title"/);
   assert.doesNotMatch(rename, /name: "headless"/);
   assert.doesNotMatch(rename, /name: "skip_review"/);
+  assert.doesNotMatch(rename, /name: "fast_mode"/);
   assert.doesNotMatch(rename, /快速交付/);
+  assert.doesNotMatch(rename, /质量检查/);
+  assert.doesNotMatch(rename, /极速模式/);
   assert.match(
     rename,
     /await invoke\("wb_project_rename", \{\s*project_id: project\.id,\s*title: nextTitle,\s*\}\);/,
@@ -1071,15 +1114,22 @@ test("project creation keeps headless while quick delivery moves to project sett
   );
   const createForm = html.match(/<form id="wb-create-form"[\s\S]*?<\/form>/)?.[0] ?? "";
   assert.match(createForm, /id="wb-headless"[^>]*\/> 无页面应用 <span class="wb-hint-tip"/);
-  assert.doesNotMatch(createForm, /wb-skip-review|快速交付/);
+  assert.doesNotMatch(
+    createForm,
+    /wb-skip-review|wb-settings-quality-check|wb-settings-fast-mode|快速交付|质量检查|极速模式/,
+  );
   const settingsDialog =
     html.match(/<dialog[^>]*id="wb-project-settings-dialog"[\s\S]*?<\/dialog>/)?.[0] ?? "";
   assert.match(settingsDialog, /id="wb-settings-headless"[^>]*\/> 无页面应用 <span class="wb-hint-tip"/);
   assert.match(settingsDialog, /id="wb-settings-self-hosted-ui"[^>]*\/> 自带 UI <span class="wb-hint-tip"/);
-  assert.match(settingsDialog, /id="wb-settings-skip-review"[^>]*\/> 快速交付 <span class="wb-hint-tip"/);
+  assert.match(settingsDialog, /id="wb-settings-fast-mode"[^>]*\/> 极速模式 <span class="wb-hint-tip"/);
+  assert.match(settingsDialog, /id="wb-settings-quality-check"[^>]*\/> 质量检查 <span class="wb-hint-tip"/);
+  assert.doesNotMatch(settingsDialog, /wb-settings-skip-review|快速交付/);
   assert.match(settingsDialog, /title="跳过原型\/G2，不声明 UI 入口"/);
   assert.match(settingsDialog, /title="跳过 Svelte 原型\/G2，保留自带 payload\/WebASM UI 入口"/);
-  assert.match(settingsDialog, /title="跳过完成核对与 code review"/);
+  assert.match(settingsDialog, /title="开启后执行 code review 与完成核对确认，关闭则跳过"/);
+  assert.match(settingsDialog, /title="跳过原型\/G2，不声明 UI 入口"/);
+  assert.match(settingsDialog, /title="强制串行、直接使用 \/implement；实施需求时直接建一张开发票进入开发"/);
 });
 
 test("complex headless projects do not render the pages group", () => {

@@ -40,29 +40,34 @@ pub fn progress_get(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     require_complex(&project)?;
     let snapshot = tracker::snapshot(workbench, &project)?;
     let spec_present = tracker::spec_doc(&snapshot, &project).is_some();
+    let tickets = tracker::ticket_rows_all_efforts(&snapshot);
+    let total = tickets.len();
+    let fast_mode = project.fast_mode;
+    let prototype_done =
+        project.skips_prototype() || super::prototype::has_confirmation(&project);
     let artifacts = json!({
         "requirement": has_artifact(&project, "requirement"),
         "spec": spec_present,
-        "prototype": project.skips_prototype() || super::prototype::has_confirmation(&project),
+        "prototype": prototype_done,
         "dev": has_artifact(&project, "dev"),
         "release": has_artifact(&project, "release"),
     });
-    let tickets = tracker::ticket_rows_all_efforts(&snapshot);
     let ticket_count = |status: &str| {
         tickets
             .iter()
             .filter(|row| row.get("status").and_then(Value::as_str) == Some(status))
             .count()
     };
-    let total = tickets.len();
     let done = ticket_count("done");
     let decisions = decision_counts(&project)?;
     let release_metadata = has_release_metadata(&project);
-    let requirement_done = artifacts["requirement"] == json!(true)
-        && artifacts["spec"] == json!(true)
-        && total > 0;
-    let prototype_done =
-        project.skips_prototype() || super::prototype::has_confirmation(&project);
+    let requirement_done = if fast_mode {
+        spec_present && total > 0
+    } else {
+        artifacts["requirement"] == json!(true)
+            && artifacts["spec"] == json!(true)
+            && total > 0
+    };
     let development_done = artifacts["dev"] == json!(true) || (total > 0 && done == total);
     let release_done = artifacts["release"] == json!(true) || release_metadata;
     let stages = [
@@ -94,6 +99,7 @@ pub fn progress_get(workbench: &Workbench, arguments: &Value) -> Result<Value, S
             "G4": release_done,
         },
         "artifacts": artifacts,
+        "fast_mode": fast_mode,
         "decisions": decisions,
         "tickets": {
             "total": total,

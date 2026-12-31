@@ -322,7 +322,7 @@ pub fn save(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         return Err("只有复杂项目才有原型页面".to_string());
     }
     if project.skips_prototype() {
-        return Err("无页面应用（headless）或自带 UI 项目不创建或修改原型页面".to_string());
+        return Err("无页面应用（headless）、自带 UI 或极速模式项目不创建或修改原型页面".to_string());
     }
     let page = object
         .get("page")

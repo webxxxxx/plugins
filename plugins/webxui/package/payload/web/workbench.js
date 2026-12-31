@@ -235,13 +235,16 @@ function selectedProject() {
 function syncProjectSettingsShape(event) {
   const headlessInput = $("wb-settings-headless");
   const selfHostedInput = $("wb-settings-self-hosted-ui");
+  const fastModeInput = $("wb-settings-fast-mode");
   if (event?.target === headlessInput && headlessInput?.checked) {
     if (selfHostedInput) selfHostedInput.checked = false;
   } else if (event?.target === selfHostedInput && selfHostedInput?.checked) {
     if (headlessInput) headlessInput.checked = false;
   }
   const skipsPrototype =
-    headlessInput?.checked === true || selfHostedInput?.checked === true;
+    headlessInput?.checked === true ||
+    selfHostedInput?.checked === true ||
+    fastModeInput?.checked === true;
   const g2 = $("wb-auto-g2");
   if (!g2) return;
   g2.disabled = skipsPrototype;
@@ -252,7 +255,8 @@ function syncProjectSettingsShape(event) {
 function fillProjectSettingsDialog(project, settings) {
   $("wb-settings-headless").checked = project.headless === true;
   $("wb-settings-self-hosted-ui").checked = project.self_hosted_ui === true;
-  $("wb-settings-skip-review").checked = project.skip_review === true;
+  $("wb-settings-fast-mode").checked = project.fast_mode === true;
+  $("wb-settings-quality-check").checked = project.skip_review !== true;
   const gates = settings?.gates || {};
   $("wb-auto-g1").checked = gates.G1 === true;
   $("wb-auto-g2").checked = gates.G2 === true;
@@ -286,10 +290,13 @@ async function saveProjectSettingsDialog() {
   }
   const headless = $("wb-settings-headless").checked;
   const selfHostedUi = $("wb-settings-self-hosted-ui").checked;
-  const skipReview = $("wb-settings-skip-review").checked;
+  const fastMode = $("wb-settings-fast-mode").checked;
+  const qualityCheck = $("wb-settings-quality-check").checked;
+  const skipReview = !qualityCheck;
   const auto_approval = autoApprovalSettings({
     headless,
     self_hosted_ui: selfHostedUi,
+    fast_mode: fastMode,
     gates: {
       G1: $("wb-auto-g1").checked,
       G2: $("wb-auto-g2").checked,
@@ -305,6 +312,7 @@ async function saveProjectSettingsDialog() {
   if (
     headless !== (project.headless === true) ||
     selfHostedUi !== (project.self_hosted_ui === true) ||
+    fastMode !== (project.fast_mode === true) ||
     skipReview !== (project.skip_review === true)
   ) {
     await call("wb_project_rename", {
@@ -313,10 +321,12 @@ async function saveProjectSettingsDialog() {
       headless,
       self_hosted_ui: selfHostedUi,
       skip_review: skipReview,
+      fast_mode: fastMode,
     });
     project.headless = headless;
     project.self_hosted_ui = selfHostedUi;
     project.skip_review = skipReview;
+    project.fast_mode = fastMode;
   }
   await call("wb_project_auto_approval_set", {
     project_id: projectId,
@@ -1471,7 +1481,13 @@ async function loadSelected() {
       : project.self_hosted_ui
         ? " · 自带 UI（跳过原型/G2）"
         : ""
-  }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
+  }${project.fast_mode ? " · 极速模式（串行·直接开发）" : ""}${
+    project.kind === "complex" && project.skip_review
+      ? " · 跳过质量检查"
+      : project.kind === "complex"
+        ? " · 质量检查"
+        : ""
+  } · ${project.workspace}`;
   const { complex, simple, skipsPrototype } = prototypeProjectMode(project);
   $("wb-upgrade").hidden = !simple;
   syncPrototypeTabForProject(project);
@@ -1798,6 +1814,7 @@ $("wb-project-settings").addEventListener("click", () =>
 );
 $("wb-settings-headless")?.addEventListener("change", syncProjectSettingsShape);
 $("wb-settings-self-hosted-ui")?.addEventListener("change", syncProjectSettingsShape);
+$("wb-settings-fast-mode")?.addEventListener("change", syncProjectSettingsShape);
 $("wb-cancel-project-settings").addEventListener("click", () => {
   state.projectSettingsProject = null;
   closeDialog($("wb-project-settings-dialog"));

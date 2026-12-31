@@ -62,11 +62,11 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 ```
 
 - **G1 / G4**：开启后只接管真实的 `flow.on_pause` 流程门，分别自动定案 `approve` / `publish`，仍写 Decision 审计；定案后由后台任务延迟把答案提交给 flow（避免在 `on_pause` 回调里同步提交与 flow 引擎互锁），自动门会短间隔重试直到 flow 接受答案。G4 自动确认会真实触发发布确认动作，单独开关且默认关闭。普通手工 Decision 或缺少 `run_id`/`wait_id` 的不自动处理。
-- **G2**：开启后，在原型阶段检查时，如果项目既非 headless 也非自带 UI、需求尚无 G2 快照，且该项目/需求最近的 prototype execution 对应 Agent 会话空闲、无待审批和待回答交互，才对该需求名下未确认页面执行现有的构建 → 截图 → PNG/hash 校验 → 逐页确认 → 需求级快照路径。自动路径不额外投递 `prototype.confirmed` 信号；任一构建/截图/校验失败则保持未确认，交人工处理。
+- **G2**：开启后，在原型阶段检查时，如果项目既非 headless、非自带 UI、也非极速模式，需求尚无 G2 快照，且该项目/需求最近的 prototype execution 对应 Agent 会话空闲、无待审批和待回答交互，才对该需求名下未确认页面执行现有的构建 → 截图 → PNG/hash 校验 → 逐页确认 → 需求级快照路径。自动路径不额外投递 `prototype.confirmed` 信号；任一构建/截图/校验失败则保持未确认，交人工处理。
 - **question**：只对勾选的执行阶段自动回答。Agent 提问可选带 `recommendation: { selected: [optionId...] }`；WebXUI 校验所有题目的推荐都合法且完整后，按推荐构造 `ai_recommendation` 自动定案，并复用现有 `agent.chat interaction_responses` 回写。推荐缺失、非法或只能回答部分题目时整组转人工；不调用模型或新增 API 配置。
 - **Agent 工具调用**：独立开关，默认关闭；只影响 WebXUI 创建或复用的 Agent 会话。开启后，`wb_agent_execution_open` 在确定或创建会话后调用 Agent `session_set_options`，把该会话的 `auto_approve` 设为 `true`；之后该执行对应的 flow `agent.chat` 与开发调度沿用同一会话策略。显式传入 `session_id` 时只接受该项目已有 WebXUI 执行记录引用的会话，外部 Agent 手工会话会被拒绝，不会被项目策略修改。关闭时不下发 `auto_approve: false`，沿用 Agent 自身策略；因此此前已开启的会话不会因关闭项目开关而自动恢复人工审批，需要 Agent 侧修改会话或全局设置。该开关不修改 Agent 全局 `auto_approve`，也不改变工具安全规则与 `read_only` 等权限模式。
 
-`headless`、`self_hosted_ui` 与 `skip_review` 保存在项目注册记录和 `.workbench/project.json`，修改对之后启动或重启的流程生效；已经运行的 flow 使用启动时的输入快照，不会追溯改写。`headless` 与 `self_hosted_ui` 互斥，工作台勾选一个会自动取消另一个；两者都跳过原型/G2，G2 在项目设置中禁用并强制保存为 `false`。切换开关不会删除已有 `webxui/pages`、`package/payload/web` 文件。项目设置保存时先通过 `wb_project_rename` 更新项目形态，再调用 `wb_project_auto_approval_set` 保存自动审批；两步不是跨文件事务，后一步失败时已保存的项目形态仍保留，可重新保存自动审批。复杂项目在非 headless/非自带 UI 且没有任何需求（也没有未归属原型页）时，工作台原型页隐藏需求选择器并显示“去创建需求”入口，不再把“请先创建需求”渲染成 `<option>`；简单项目的原型面板只保留说明与空态，也隐藏空需求选择器与新增按钮。
+`headless`、`self_hosted_ui`、`fast_mode` 与 `skip_review` 保存在项目注册记录和 `.workbench/project.json`，修改对之后启动或重启的流程生效；已经运行的 flow 使用启动时的输入快照，不会追溯改写。`headless` 与 `self_hosted_ui` 互斥，工作台勾选一个会自动取消另一个；两者与极速模式都跳过原型/G2，G2 在项目设置中禁用并强制保存为 `false`。极速模式仍保留标准 Svelte 前端工程，切换开关不会删除已有 `webxui/pages`、`package/payload/web` 文件。项目设置保存时先通过 `wb_project_rename` 更新项目形态，再调用 `wb_project_auto_approval_set` 保存自动审批；两步不是跨文件事务，后一步失败时已保存的项目形态仍保留，可重新保存自动审批。未跳过原型的复杂项目在没有任何需求（也没有未归属原型页）时，工作台原型页隐藏需求选择器并显示“去创建需求”入口，不再把“请先创建需求”渲染成 `<option>`；简单项目的原型面板只保留说明与空态，也隐藏空需求选择器与新增按钮。
 
 自带 UI 项目的提示词使用 `*-self-ui.md` 变体：不要求 `webxui/pages/*.svelte` 或 G2，但保留 WebASM/payload 入口、manifest `ui`、构建与打包验收。它不会把“自带 UI”归到 headless；旧 ADR-0179 中“headless 不影响自带 payload/WebASM”的结论已由 ADR-0180 纠正。
 

@@ -384,7 +384,7 @@ pub fn confirm_page(
     let project = project(paths, &project_id)?;
     require_complex(&project)?;
     if project.skips_prototype() {
-        return Err("无页面应用（headless）或自带 UI 项目不使用原型页面确认".to_string());
+        return Err("无页面应用（headless）、自带 UI 或极速模式项目不使用原型页面确认".to_string());
     }
     let workspace = &project.workspace;
     if super::prototype_pages::sync_ownership(workbench, host, &project)? {
@@ -463,7 +463,7 @@ fn confirm_page_with_screenshot_impl(
     let project = project(paths, project_id)?;
     require_complex(&project)?;
     if project.skips_prototype() {
-        return Err("无页面应用（headless）或自带 UI 项目不使用原型页面确认".to_string());
+        return Err("无页面应用（headless）、自带 UI 或极速模式项目不使用原型页面确认".to_string());
     }
     let workspace = &project.workspace;
     if super::prototype_pages::sync_ownership(workbench, host, &project)? {

@@ -28,6 +28,7 @@ pub struct Project {
     pub backend: String,
     pub headless: bool,
     pub self_hosted_ui: bool,
+    pub fast_mode: bool,
     pub skip_review: bool,
     pub slug: String,
     pub created_at_ms: u64,
@@ -45,6 +46,7 @@ impl Project {
             "backend": self.backend,
             "headless": self.headless,
             "self_hosted_ui": self.self_hosted_ui,
+            "fast_mode": self.fast_mode,
             "skip_review": self.skip_review,
             "slug": self.slug,
             "created_at_ms": self.created_at_ms,
@@ -52,9 +54,15 @@ impl Project {
         })
     }
 
-    /// 无页面应用与自带 UI 都不走 WebXUI 管理的 Svelte 原型/G2。
+    /// 无页面应用、自带 UI 与极速模式都不走 WebXUI 管理的 Svelte 原型/G2。
     pub fn skips_prototype(&self) -> bool {
-        self.headless || self.self_hosted_ui
+        self.headless || self.self_hosted_ui || self.fast_mode
+    }
+
+    /// 是否仍由 WebXUI 管理 Svelte 前端工程（打包/源码说明需要 Node 与前端目录）。
+    /// 极速模式只跳过需求/原型阶段，不改变标准 Svelte 前端是否存在。
+    pub fn has_managed_frontend(&self) -> bool {
+        !self.headless && !self.self_hosted_ui
     }
 }
 
@@ -365,6 +373,10 @@ fn parse_project(id: &str, value: &Value) -> Result<Project, String> {
             .get("self_hosted_ui")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        fast_mode: object
+            .get("fast_mode")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         skip_review: object
             .get("skip_review")
             .and_then(Value::as_bool)
@@ -486,6 +498,7 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     let previous_headless = existing.headless;
     let next_headless = object.get("headless").and_then(Value::as_bool);
     let next_self_hosted_ui = object.get("self_hosted_ui").and_then(Value::as_bool);
+    let next_fast_mode = object.get("fast_mode").and_then(Value::as_bool);
     let effective_headless = next_headless.unwrap_or(existing.headless);
     let effective_self_hosted_ui = next_self_hosted_ui.unwrap_or(existing.self_hosted_ui);
     if effective_headless && effective_self_hosted_ui {
@@ -493,6 +506,9 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     }
     if existing.kind != "complex" && effective_self_hosted_ui {
         return Err("自带 UI（self_hosted_ui）只适用于复杂项目".to_string());
+    }
+    if existing.kind != "complex" && next_fast_mode == Some(true) {
+        return Err("极速模式（fast_mode）只适用于复杂项目".to_string());
     }
     let mut registry = load_registry(paths)?;
     let row = registry
@@ -507,6 +523,9 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     }
     if let Some(skip_review) = object.get("skip_review").and_then(Value::as_bool) {
         row["skip_review"] = json!(skip_review);
+    }
+    if let Some(fast_mode) = next_fast_mode {
+        row["fast_mode"] = json!(fast_mode);
     }
     row["updated_at_ms"] = json!(now_ms());
     save_registry(paths, &registry)?;
@@ -527,6 +546,9 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
                 }
                 if let Some(skip_review) = object.get("skip_review").and_then(Value::as_bool) {
                     meta["skip_review"] = json!(skip_review);
+                }
+                if let Some(fast_mode) = next_fast_mode {
+                    meta["fast_mode"] = json!(fast_mode);
                 }
                 meta["updated_at_ms"] = json!(now_ms());
                 if let Ok(bytes) = serde_json::to_vec_pretty(&meta) {
@@ -1093,6 +1115,11 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
             .get("self_hosted_ui")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+    let fast_mode = kind == "complex"
+        && object
+            .get("fast_mode")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     if headless && self_hosted_ui {
         return Err("无页面应用（headless）与自带 UI（self_hosted_ui）不能同时开启".to_string());
     }
@@ -1180,6 +1207,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
             "backend": backend_id.clone(),
             "headless": headless,
             "self_hosted_ui": self_hosted_ui,
+            "fast_mode": fast_mode,
             "skip_review": skip_review,
             "slug": slug,
             "created_at_ms": now_ms(),
@@ -1212,6 +1240,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         backend: backend_id,
         headless,
         self_hosted_ui,
+        fast_mode,
         skip_review,
         slug,
         created_at_ms: now,
@@ -1260,6 +1289,7 @@ pub fn upgrade_project(paths: &Paths, arguments: &Value) -> Result<Value, String
         "backend": project.backend.clone(),
         "headless": project.headless,
         "self_hosted_ui": project.self_hosted_ui,
+        "fast_mode": project.fast_mode,
         "skip_review": project.skip_review,
         "slug": slug,
         "created_at_ms": project.created_at_ms,

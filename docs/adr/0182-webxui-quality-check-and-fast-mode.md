@@ -55,13 +55,13 @@
    - 极速模式不改变质量检查开关：开/关质量检查仍分别决定 code-review 与完成核对；也不修改 Agent 的 `/implement` 技能要求、验证、提交和合并流程。
 
 4. **“重新启动流程”自愈：重新排队孤儿 `doing + failed` 票据**
-   - `wb_requirements_implement` 在确定 `start_stage=development`（包括极速模式）时，调用新增的显式恢复助手：对当前 effort/requirement 下所有 `status=doing`、最新 execution 为 `failed`/`interrupted`/`cancelled`、会话不在运行/等待的票据，写入带原始失败原因的 `recovery_prompt`（复用 ADR-0181 的 AI 恢复提示结构），把票据 `doing -> todo` 并提交；随后启动 development run，`dev_run` 用 `agent.chat` 新提示恢复。
+   - `wb_requirements_implement` 在确定 `start_stage=development`（包括极速模式）时，调用新增的显式恢复助手：对当前 effort/requirement 下所有 `status=doing`、最新 execution 为 `failed`/`interrupted`/`cancelled`、Agent 实时会话不在运行且无待审批/待回答交互的票据，写入带原始失败原因的 `recovery_prompt`（复用 ADR-0181 的 AI 恢复提示结构），把票据 `doing -> todo` 并提交；随后启动 development run，`dev_run` 用 `agent.chat` 新提示恢复。
    - 只在用户显式实施/重新启动时执行，不在 `dev_tick_for` 每轮自动 requeue，避免失败票据无限自动重试；存在 pending failure Decision 时仍按现有规则拒绝启动并提示先处理待办。
-   - 票据重排队提交失败时清掉刚写入的 recovery prompt；恢复提示成功派发后按 ADR-0181 清理。该助手不修改已完成/正常运行的票据。
+   - 以 Agent 实时 `session_status`/待审批/待交互为准，不信任 execution 文件里的陈旧 `session_running`/`session_pending`（流程取消后可能是 true）；记录中尚未写入的票不重排。票据状态写回失败时清掉刚写入的 recovery prompt；状态已重排但提交失败时保留提示，下次显式启动仍可恢复。恢复提示成功派发后按 ADR-0181 清理。该助手不修改已完成/正常运行的票据。
    - 现场 `req-0001`/票据 10 在本轮不自动改用户数据；修复部署后用户再次点击“重新启动流程”即重新排队票据 10、带原失败原因启动新回合。
 
 5. **UI 与文档**
-   - 项目设置：质量检查（勾选=执行 code review 与完成核对，提示说明关闭即跳过）、极速模式（强制串行、直接 `/implement`、实施需求直接建一张开发票进入开发、跳过需求拆解/G1/原型/G2/规格复核）；G2 在无页面/自带 UI/极速模式时禁用清空；项目头部 meta 显示质量检查状态与极速模式。
+   - 项目设置：质量检查（勾选=执行 code review 与完成核对，提示说明关闭即跳过）、极速模式（强制串行、直接 `/implement`、实施需求直接建一张开发票进入开发、跳过需求拆解/G1/原型/G2/规格复核）；G2 在无页面/自带 UI/极速模式时禁用清空；复杂项目头部 meta 显示质量检查状态与极速模式。
    - 同步 README、REFERENCE、runbook §147，修订 ADR-0051/0160/0179；新增 ADR-0182。
 
 ## 取舍与边界
@@ -74,7 +74,7 @@
 
 ## 验证方式
 
-- Rust 单测：`fast_mode` 创建/重命名/注册表/`.workbench/project.json` 往返；simple 拒绝；`skips_prototype()` 与 `has_managed_frontend()`；极速实施自动建一张票、标题/正文、`start_stage=development`、已有票不重复；极速模式强制串行（非全局 serial 配置下创建共享串行会话且第二张票被串行门禁拦住）；进度投影；显式重启将 `doing+failed` 票据 requeue 并写 recovery prompt，正常跑票不受影响；质量检查既有 skip_review 行为回归。
+- Rust 单测：`fast_mode` 创建/重命名/注册表/`.workbench/project.json` 往返；simple 拒绝；`skips_prototype()` 与 `has_managed_frontend()`；极速实施自动建一张票、标题/正文、`start_stage=development`、已有票不重复；极速模式强制串行（非全局 serial 配置下创建共享串行会话且第二张票被串行门禁拦住）；进度投影；显式重启将 `doing+failed` 票据 requeue 并写 recovery prompt，陈旧记录字段但 Agent 实际空闲可恢复，真实仍在运行/已完成票据不受影响；质量检查既有 skip_review 行为回归。
 - JS/UI：`workbench-ui-test.mjs` 断言质量检查/极速模式 DOM、质量检查勾选方向、G2 在极速模式禁用、原型页签策略、创建表单仍不下发交付设置。
 - 工程门禁：`node --check`、`git diff --check`、`size-lint` 无新增。
 - 真实宿主：Edge/Playwright 验证项目设置保存/宿主读回/刷新读回、G2 禁用清空、原型页签隐藏；临时项目验证极速实施直接生成一张票并从 development 启动、`serial_session` 为真、全局 serial 配置不变；临时项目验证 `doing+failed` 票据点击重启后重新排队并收到 recovery 提示/新 Agent 回合；保持 GridCraft 用户登记/工作区不被本轮自动修改。

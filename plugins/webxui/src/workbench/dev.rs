@@ -251,7 +251,7 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     } else {
         format!("dev:{effort}:{ticket_id}")
     };
-    let serial_config = workbench.serial_development();
+    let serial_config = workbench.serial_development() || project.fast_mode;
     let existing = find_dev_execution(paths, &project, &effort, &ticket_id);
     let existing_serial = existing.as_ref().is_some_and(is_serial_session);
     let serial_session = existing_serial || serial_config;
@@ -1333,6 +1333,83 @@ pub(super) fn set_ticket_recovery(
     set_execution_recovery(workbench, execution_id, prompt)
 }
 
+/// 显式“实施/重新启动流程”时恢复孤儿的 `doing + failed/interrupted/cancelled`
+/// 票据：写入带原因的恢复提示、重排队为 todo，随后由正常 dev-run 用新 chat 派发。
+/// 只在用户显式启动流程时调用，不在每轮 dev_tick 自动重试。
+pub(super) fn requeue_stalled_tickets_for_restart(
+    workbench: &Workbench,
+    project: &Project,
+    effort: &str,
+    requirement_id: &str,
+) -> Result<Vec<String>, String> {
+    let paths = workbench.paths();
+    let tickets = tracker::ticket_rows_for_effort(workbench, project, effort)?;
+    let mut requeued = Vec::new();
+    for ticket in tickets {
+        if ticket["status"].as_str() != Some("doing") {
+            continue;
+        }
+        let ticket_id = ticket["id"].as_str().unwrap_or("").to_string();
+        let Some(record) = find_dev_execution(paths, project, effort, &ticket_id) else {
+            continue;
+        };
+        if !matches!(
+            record["status"].as_str(),
+            Some("failed" | "interrupted" | "cancelled")
+        ) {
+            continue;
+        }
+        // 以 Agent 实时状态为准：流程取消后 execution 文件里的 session_running
+        // 可能是陈旧 true，而会话实际已空闲；反过来正在跑的会话也不能被重排。
+        if !agent::execution_session_idle(workbench, &record) {
+            continue;
+        }
+        let Some(execution_id) = record["id"].as_str().map(str::to_string) else {
+            continue;
+        };
+        let reason = record
+            .get("error")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                record
+                    .get("last_dispatch_error")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+            })
+            .unwrap_or("票据上次运行未完成，需求流程重新启动");
+        let title = ticket["title"].as_str().unwrap_or("");
+        let prompt = failure_recovery_prompt(
+            project,
+            requirement_id,
+            &ticket_id,
+            title,
+            reason,
+        );
+        set_execution_recovery(workbench, &execution_id, Some(&prompt))?;
+        if let Err(error) = tracker::mark_ticket_status_for_effort(
+            workbench,
+            project,
+            effort,
+            &ticket_id,
+            "todo",
+        ) {
+            // 票据状态未变时撤销恢复提示；若状态已重排、仅提交失败，保留提示供下次显式启动恢复。
+            let _ = set_execution_recovery(workbench, &execution_id, None);
+            return Err(error);
+        }
+        commit(
+            &project.workspace,
+            &format!("chore: requeue stalled ticket {ticket_id}"),
+        )?;
+        requeued.push(ticket_id);
+    }
+    if !requeued.is_empty() {
+        workbench.notify_wake();
+    }
+    Ok(requeued)
+}
+
 /// 工作台 Agent 回合参数：首次 chat 带 prompt，已有的派发历史用 retry_turn 不带 prompt；
 /// `max_model_steps` 按配置写入，配置为不限（0）时省略让 agent 使用缺省不限。
 fn agent_turn_arguments(
@@ -1750,7 +1827,7 @@ fn dev_tick_for(
     require_complex(&project)?;
     let initial_tickets = tracker::ticket_rows_for_effort(workbench, &project, effort)?;
     let initial_lookup = ticket_lookup(&initial_tickets);
-    let serial = workbench.serial_development();
+    let serial = workbench.serial_development() || project.fast_mode;
     let mut synced = Vec::new();
     let initial_records = dev_executions_for(workbench, project_id, effort, requirement_id);
     let latest_by_session: BTreeMap<String, String> = initial_records

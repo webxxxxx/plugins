@@ -353,7 +353,7 @@ fn source_usage(
     needs_scaffold: bool,
 ) -> String {
     let mut requirements = Vec::new();
-    if !project.skips_prototype() {
+    if project.has_managed_frontend() {
         requirements.push("- Node.js 与 pnpm".to_string());
     }
     let backend_step = match backend.language.as_str() {
@@ -417,7 +417,7 @@ fn source_usage(
         )
     };
     let mut directories = Vec::new();
-    if !project.skips_prototype() {
+    if project.has_managed_frontend() {
         directories.push(format!(
             "- `{}/`：{} 前端与页面源码（`pages/*.svelte`、`components/`）",
             frontend.frontend_root, frontend.label
@@ -552,6 +552,7 @@ mod tests {
             backend: crate::project_templates::LEGACY_BACKEND_ID.to_string(),
             headless: false,
             self_hosted_ui: false,
+            fast_mode: false,
             skip_review: false,
             slug: "demo".to_string(),
             created_at_ms: 0,
@@ -614,6 +615,7 @@ mod tests {
             backend: crate::project_templates::LEGACY_BACKEND_ID.to_string(),
             headless: false,
             self_hosted_ui: false,
+            fast_mode: false,
             skip_review: false,
             slug: "minimal".to_string(),
             created_at_ms: 0,
@@ -684,6 +686,7 @@ mod tests {
             backend: crate::project_templates::LEGACY_BACKEND_ID.to_string(),
             headless: false,
             self_hosted_ui: false,
+            fast_mode: false,
             skip_review: false,
             slug: "marker".to_string(),
             created_at_ms: 0,
