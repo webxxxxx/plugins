@@ -1,0 +1,517 @@
+{
+  "ai_recommendation": {
+    "answer": {
+      "answers": [
+        {
+          "interaction_id": "build-and-web-root",
+          "key": "134:1:build-and-web-root",
+          "kind": "question",
+          "ordinal": 1,
+          "selected": [
+            "photocraft-style"
+          ],
+          "source_message_index": 134
+        },
+        {
+          "interaction_id": "capability-list",
+          "key": "134:2:capability-list",
+          "kind": "question",
+          "ordinal": 2,
+          "selected": [
+            "all-23-plus-batch"
+          ],
+          "source_message_index": 134
+        },
+        {
+          "interaction_id": "cli-surface",
+          "key": "134:3:cli-surface",
+          "kind": "question",
+          "ordinal": 3,
+          "selected": [
+            "no-cli"
+          ],
+          "source_message_index": 134
+        },
+        {
+          "interaction_id": "prebuild-deliverables",
+          "key": "134:4:prebuild-deliverables",
+          "kind": "question",
+          "ordinal": 4,
+          "selected": [
+            "manifest-script-workflow"
+          ],
+          "source_message_index": 134
+        },
+        {
+          "interaction_id": "state-usage",
+          "key": "134:5:state-usage",
+          "kind": "question",
+          "ordinal": 5,
+          "selected": [
+            "recent-workbooks"
+          ],
+          "source_message_index": 134
+        },
+        {
+          "interaction_id": "upstream-pin",
+          "key": "134:6:upstream-pin",
+          "kind": "question",
+          "ordinal": 6,
+          "selected": [
+            "pin-0200"
+          ],
+          "source_message_index": 134
+        },
+        {
+          "interaction_id": "license-assets",
+          "key": "134:7:license-assets",
+          "kind": "question",
+          "ordinal": 7,
+          "selected": [
+            "notice-icon"
+          ],
+          "source_message_index": 134
+        }
+      ]
+    },
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question"
+  },
+  "allow_free_text": false,
+  "answer": {
+    "answers": [
+      {
+        "interaction_id": "build-and-web-root",
+        "key": "134:1:build-and-web-root",
+        "kind": "question",
+        "labels": [
+          "A（推荐）照 photocraft：build.sh 在 cargo 之前调用 scripts/prepare_payload.py——先清空 payload/web，把 WebASM 摊平到 payload/web 根；webxui 的 Vite 构建在纯 WebASM 入口模式下跳过（保留前端工程，不参与打包）"
+        ],
+        "ordinal": 1,
+        "selected": [
+          "photocraft-style"
+        ],
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "capability-list",
+        "key": "134:2:capability-list",
+        "kind": "question",
+        "labels": [
+          "A（推荐）tools + call + 23 个工具同名薄封装 + batch（一次 MCP 会话内串行多步，最多 256 项，photocraft 先例）"
+        ],
+        "ordinal": 2,
+        "selected": [
+          "all-23-plus-batch"
+        ],
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "cli-surface",
+        "key": "134:3:cli-surface",
+        "kind": "question",
+        "labels": [
+          "A（推荐）不暴露：只走 MCP 面，避免两条入口行为漂移；evaluate_formula/execute_command 已覆盖 eval 与 run 的主用途"
+        ],
+        "ordinal": 3,
+        "selected": [
+          "no-cli"
+        ],
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "prebuild-deliverables",
+        "key": "134:4:prebuild-deliverables",
+        "kind": "question",
+        "labels": [
+          "A（推荐）仓库内带 prebuild.json（固定四平台 CLI + web zip 的 sha256/size）＋ 从 skill 复制的 scripts/qiniu_prebuild.py ＋ GitHub workflow（dry-run + 上传）＋ README 说明"
+        ],
+        "ordinal": 4,
+        "selected": [
+          "manifest-script-workflow"
+        ],
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "state-usage",
+        "key": "134:5:state-usage",
+        "kind": "question",
+        "labels": [
+          "A（推荐）保留模板 state 语义，并用它记录最近打开/保存的工作簿与最近一次会话参数（经 state/state.json），供 UI/agent 复用"
+        ],
+        "ordinal": 5,
+        "selected": [
+          "recent-workbooks"
+        ],
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "upstream-pin",
+        "key": "134:6:upstream-pin",
+        "kind": "question",
+        "labels": [
+          "A（推荐）固定 v0.20.0，prebuild.json 里钉死每个资产名/sha256/size，升级另开票"
+        ],
+        "ordinal": 6,
+        "selected": [
+          "pin-0200"
+        ],
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "license-assets",
+        "key": "134:7:license-assets",
+        "kind": "question",
+        "labels": [
+          "A（推荐）随包放 package/NOTICE-gridcraft.md（MIT OR Apache-2.0 归属与商标说明），并从上游取 app 图标放 payload/icons（取不到则省略 icons 字段）"
+        ],
+        "ordinal": 7,
+        "selected": [
+          "notice-icon"
+        ],
+        "source_message_index": 134
+      }
+    ]
+  },
+  "created_at_ms": 1798724002488,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798724002488,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798724002488,
+      "revision": 2,
+      "source": "ai",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-ef8272f88d42",
+  "links": {
+    "effort": "gridcraft-req-0001",
+    "gate": null,
+    "interaction_group_key": "fed34602361d",
+    "interaction_id": null,
+    "interaction_kind": null,
+    "interactions": [
+      {
+        "interaction_id": "build-and-web-root",
+        "key": "134:1:build-and-web-root",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 1,
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "capability-list",
+        "key": "134:2:capability-list",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 2,
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "cli-surface",
+        "key": "134:3:cli-surface",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 3,
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "prebuild-deliverables",
+        "key": "134:4:prebuild-deliverables",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 4,
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "state-usage",
+        "key": "134:5:state-usage",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 5,
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "upstream-pin",
+        "key": "134:6:upstream-pin",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 6,
+        "source_message_index": 134
+      },
+      {
+        "interaction_id": "license-assets",
+        "key": "134:7:license-assets",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 7,
+        "source_message_index": 134
+      }
+    ],
+    "multiple": null,
+    "node": "interaction-group:fed34602361d",
+    "requirement_id": "req-0001",
+    "revision": "r7-3bd6be05240e2e2d",
+    "run_id": null,
+    "session_id": "session-1798723715138704602",
+    "source_message_index": null,
+    "stage": "requirement",
+    "ticket_id": null,
+    "tool_call_id": null,
+    "wait_id": null,
+    "work_item": null
+  },
+  "options": [],
+  "project_id": "proj-07f1dfd86473",
+  "question": "请一次回答本轮 7 个问题",
+  "question_reason": "Round 1 已确定 7 项内容（MCP 桥、两层能力覆盖、文件访问边界、四平台、镜像优先并显式回退、保留模板的三个能力、WebASM 作为根入口）。\n\n补充查证到的事实（不占用你的提问）：\n\n- 上游 MCP 工具的**实际名称**是 `gridcraft-cli mcp`（stdio、JSON-RPC，协议 2025-06-18）；headless 形态为 `gridcraft-cli mcp --headless --automation-read-root <dir> --automation-write-root <dir>`，root 缺失时以退出码 2 退出。**共 23 个工具**：`execute_command`、`list_commands`、`list_windows`、`inspect_workbook`、`read_range`、`write_range`、`set_cell`、`get_cell`、`evaluate_formula`、`select`、`format_range`、`insert_chart`、`create_table`、`sort_range`、`filter`、`open_workbook`、`save_workbook`、`new_workbook`、`undo`、`redo`、`screenshot`、`list_functions`、`agent_folders`（**没有** `command_list`/`command_run`/`batch`）。\n- CLI 子命令：`info/convert/cat/eval/run(--cmd|--script,--out)/commands/functions/check/mcp/send`。\n- 本项目的 `webxui/` 是真实的 Vite 工程（有 `package.json`、`vite.config.ts`、`index.html`，但**没有 `pages/`**、无自定义组件），而模板 `build.sh` 会把 Vite 产物拷到 `package/payload/web`；WebASM 站需要在 `payload/web` 根（宿主注入 `<base href=\"/plugin-ui/<id>/<token>/\">`），**此处确有冲突**。\n- 上游 `gridcraft-web-0.20.0.zip`（13.8 MB）内部是 `gridcraft-web-0.20.0/` 子目录（需摊平）；许可证 **MIT OR Apache-2.0**，要求保留 `NOTICE`/`ATTRIBUTION.md`，商标只可原样使用。`SHA256SUMS.txt` 的下载请求被重定向并拦截，因此对应摘要需要在实施期核对确认。",
+  "questions": [
+    {
+      "description": null,
+      "interaction_id": "build-and-web-root",
+      "key": "134:1:build-and-web-root",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "photocraft-style",
+          "label": "A（推荐）照 photocraft：build.sh 在 cargo 之前调用 scripts/prepare_payload.py——先清空 payload/web，把 WebASM 摊平到 payload/web 根；webxui 的 Vite 构建在纯 WebASM 入口模式下跳过（保留前端工程，不参与打包）"
+        },
+        {
+          "description": null,
+          "id": "both-trees",
+          "label": "B 两棵树都留：Vite 构建产物放 payload/web-ui/，WebASM 摊到 payload/web 根，ui.entry=index.html 指向 WebASM"
+        },
+        {
+          "description": null,
+          "id": "template-web-broken",
+          "label": "C 严格保留模板 build.sh 不动（Vite 产物进 payload/web），WebASM 只能放 payload/web/webasm/ 子目录，接受 base href 404 风险"
+        }
+      ],
+      "ordinal": 1,
+      "recommendation": {
+        "selected": [
+          "photocraft-style"
+        ]
+      },
+      "source_message_index": 134,
+      "title": "build.sh 流程 + payload/web 归谁（WebASM 与 Vite 产物冲突）"
+    },
+    {
+      "description": null,
+      "interaction_id": "capability-list",
+      "key": "134:2:capability-list",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "all-23-plus-batch",
+          "label": "A（推荐）tools + call + 23 个工具同名薄封装 + batch（一次 MCP 会话内串行多步，最多 256 项，photocraft 先例）"
+        },
+        {
+          "description": null,
+          "id": "all-23-only",
+          "label": "B tools + call + 23 个同名薄封装，不加 batch（多步由 agent 连续调用）"
+        },
+        {
+          "description": null,
+          "id": "prefixed",
+          "label": "C 同上但能力名加前缀（如 gc_execute_command），避免与其它插件能力撞名"
+        }
+      ],
+      "ordinal": 2,
+      "recommendation": {
+        "selected": [
+          "all-23-plus-batch"
+        ]
+      },
+      "source_message_index": 134,
+      "title": "能力清单与命名（23 个工具怎么暴露）"
+    },
+    {
+      "description": null,
+      "interaction_id": "cli-surface",
+      "key": "134:3:cli-surface",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "no-cli",
+          "label": "A（推荐）不暴露：只走 MCP 面，避免两条入口行为漂移；evaluate_formula/execute_command 已覆盖 eval 与 run 的主用途"
+        },
+        {
+          "description": null,
+          "id": "single-shot-run",
+          "label": "B 加一个 one-shot 能力（如 cli_run：run --in/--cmd/--script/--out 或 eval），适合“不开会话直接算一格”"
+        },
+        {
+          "description": null,
+          "id": "full-cli",
+          "label": "C 把 info/convert/cat/eval/run/commands/functions 都各包一个能力"
+        }
+      ],
+      "ordinal": 3,
+      "recommendation": {
+        "selected": [
+          "no-cli"
+        ]
+      },
+      "source_message_index": 134,
+      "title": "是否额外暴露 gridcraft-cli 子命令面"
+    },
+    {
+      "description": null,
+      "interaction_id": "prebuild-deliverables",
+      "key": "134:4:prebuild-deliverables",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "manifest-script-workflow",
+          "label": "A（推荐）仓库内带 prebuild.json（固定四平台 CLI + web zip 的 sha256/size）＋ 从 skill 复制的 scripts/qiniu_prebuild.py ＋ GitHub workflow（dry-run + 上传）＋ README 说明"
+        },
+        {
+          "description": null,
+          "id": "manifest-script",
+          "label": "B 只带 prebuild.json ＋ scripts/qiniu_prebuild.py ＋ README（不做 workflow）"
+        },
+        {
+          "description": null,
+          "id": "manifest-only",
+          "label": "C 只带 prebuild.json，上传由人工按 skill 手工执行"
+        }
+      ],
+      "ordinal": 4,
+      "recommendation": {
+        "selected": [
+          "manifest-script-workflow"
+        ]
+      },
+      "source_message_index": 134,
+      "title": "七牛 prebuild 侧的交付物范围"
+    },
+    {
+      "description": null,
+      "interaction_id": "state-usage",
+      "key": "134:5:state-usage",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "recent-workbooks",
+          "label": "A（推荐）保留模板 state 语义，并用它记录最近打开/保存的工作簿与最近一次会话参数（经 state/state.json），供 UI/agent 复用"
+        },
+        {
+          "description": null,
+          "id": "placeholder",
+          "label": "B 只保留模板占位，不写业务数据（纯 WebASM 入口 + MCP 桥不产生自己的状态）"
+        },
+        {
+          "description": null,
+          "id": "session-snapshot",
+          "label": "C 用 state 存 agent 调用快照/审计记录（每次调用的参数与结果摘要，容量受 state.json 限制）"
+        }
+      ],
+      "ordinal": 5,
+      "recommendation": {
+        "selected": [
+          "recent-workbooks"
+        ]
+      },
+      "source_message_index": 134,
+      "title": "后端 state 能力的业务用途"
+    },
+    {
+      "description": null,
+      "interaction_id": "upstream-pin",
+      "key": "134:6:upstream-pin",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "pin-0200",
+          "label": "A（推荐）固定 v0.20.0，prebuild.json 里钉死每个资产名/sha256/size，升级另开票"
+        },
+        {
+          "description": null,
+          "id": "pin-plus-override",
+          "label": "B 默认 v0.20.0，同时支持环境变量覆盖版本（便于临时试新版）"
+        },
+        {
+          "description": null,
+          "id": "latest-track",
+          "label": "C 跟随上游最新 release（每次构建检查最新版）"
+        }
+      ],
+      "ordinal": 6,
+      "recommendation": {
+        "selected": [
+          "pin-0200"
+        ]
+      },
+      "source_message_index": 134,
+      "title": "上游版本固定策略"
+    },
+    {
+      "description": null,
+      "interaction_id": "license-assets",
+      "key": "134:7:license-assets",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "notice-icon",
+          "label": "A（推荐）随包放 package/NOTICE-gridcraft.md（MIT OR Apache-2.0 归属与商标说明），并从上游取 app 图标放 payload/icons（取不到则省略 icons 字段）"
+        },
+        {
+          "description": null,
+          "id": "notice-only",
+          "label": "B 只放 NOTICE-gridcraft.md，不做 icons"
+        },
+        {
+          "description": null,
+          "id": "web-zip-only",
+          "label": "C 不额外加文件：WebASM zip 自带 LICENSE/NOTICE/ATTRIBUTION 随 payload/web 一起分发即可"
+        }
+      ],
+      "ordinal": 7,
+      "recommendation": {
+        "selected": [
+          "notice-icon"
+        ]
+      },
+      "source_message_index": 134,
+      "title": "许可/归属/图标等打包内容怎么处理"
+    }
+  ],
+  "resolution": {
+    "at_ms": 1798724002488,
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question",
+    "source": "ai"
+  },
+  "resolver": {
+    "auto": true,
+    "kind": "ai"
+  },
+  "revision": 2,
+  "source": "agent.question",
+  "status": "resolved",
+  "tool_arguments_summary": null,
+  "tool_name": null,
+  "tool_target": null,
+  "updated_at_ms": 1798724002488
+}
