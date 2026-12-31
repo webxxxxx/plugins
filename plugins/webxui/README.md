@@ -38,7 +38,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 配置通过 `get_refine_config` 能力供编辑器读取；打开聊天时拉取一次，下一次自动运行生效。工作台在每次开发票据派发/重试、交互响应回写时读取 `workbench.max_model_steps`；需求/原型/规格阶段的 `agent.chat` flow 节点在启动及下一次“实施需求”同步 flow 时按该配置写入或省略 `max_model_steps`（改配置后新实施/重启生效）。非法键/类型/范围由 `--check-config` 拒绝，保存配置时宿主会先跑校验。缺失配置文件时使用内置默认值；修改后重开聊天或刷新页面即可生效。工作台配置读取失败时记录 warning 并回退默认 64。
 
-`workbench.serial_development` 在每次新派发时读取：串行模式下第一条票据创建共享 worktree（项目级 effort 为 `.worktrees/serial-session`，其他需求为 `.worktrees/<effort>-serial-session`）与 Agent 会话，后续票据各自保留 execution 记录但复用同一 `session_id` 和 worktree；已有 execution 的重试沿用记录里的模式和会话。前一张票完成后共享 worktree 继续保留供后续票使用，直到该 effort 全部票据完成才删除分支和 worktree；当前票失败会暂停后续派发并进入原有失败恢复 Decision。配置在实施需求前设置最清晰；中途切换只影响之后的新派发，不迁移旧会话。工作台配置读取失败时回退 `serial_development=false` 并记录 warning。
+`workbench.serial_development` 在每次新派发时读取：串行模式下第一条票据创建共享 worktree（项目级 effort 为 `.worktrees/serial-session`，其他需求为 `.worktrees/<effort>-serial-session`）与 Agent 会话，后续票据各自保留 execution 记录但复用同一 `session_id` 和 worktree；已有 execution 的重试沿用记录里的模式和会话。前一张票完成后共享 worktree 继续保留供后续票使用，直到该 effort 全部票据完成才删除分支和 worktree；当前票失败会暂停后续派发并进入原有失败恢复 Decision。配置在实施需求前设置最清晰；中途切换只影响之后的新派发，不迁移旧会话。工作台配置读取失败时回退 `serial_development=false` 并记录 warning。串行门禁在放行下一票前读取 Agent 实时会话状态，不信任 execution 文件里可能残留的 `session_running`/`session_pending`：完成票据的旧会话已清理（Missing）或实时空闲（Idle）不阻塞，实时运行/待审批或 Agent 状态不可确认（Busy/Unknown）仍阻塞。
 开发票据在 worktree 内运行；项目级宿主工具按项目根前缀继承；只有开发票据仍在 doing 时的阻塞性提问进入工作台待办并回写 deck 诊断（收尾后的“下一张票”提问不进入待办）。需要用户选择时直接输出 `question` 围栏，不要先调用 `wb_dev_ticket_fail`；只有确实无法继续时才调用 `wb_dev_ticket_fail` 写回原因，调用后不再输出 `question` 围栏。
 串行后续票首次派发走 `agent.chat` 追加新票提示；Agent 会在普通 chat 的 TurnStarted 后立即推送权威 transcript，因此 Agent 页面无需刷新或等回合结束即可显示新 user 消息。`wb_tickets_list` 按 effort 分组后按票据编号数值升序返回（`1, 2, ..., 10`），非数字 id 走稳定字典序回退。
 

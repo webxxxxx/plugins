@@ -1,0 +1,41 @@
+# ADR-0183：串行开发门禁使用 Agent 实时会话状态
+
+- 状态：Accepted（2027-01-01）
+- 关联 issue：#268
+- 关联 ADR：ADR-0160（串行开发共享会话）、ADR-0182（质量检查、极速模式与重启自愈）
+- 关联代码：`plugins/webxui/src/workbench/{agent.rs,dev.rs,tests/serial_gate_tests.rs}`；文档 `plugins/webxui/README.md`、`docs/workbench-runbook.md` §148。
+
+## 背景与现场事实
+
+1. GridCraft（`proj-07f1dfd86473`，complex，`fast_mode=false`）当前启用全局串行配置，活动配置文件是宿主 `D:\svcd\data\plugins\webxui\config`，值为 `workbench.serial_development=true`、`max_model_steps=0`。
+2. 用户创建缺陷票 #11：`qiniu上未上传prebuild,而且安装后没有ui入口`，effort 为 `gridcraft-req-0001`，`kind=bug`、`status=todo`、`ready=true`，无阻塞项、无自己的 execution。
+3. 点击票据行“实施”按钮时前端按钮可用，确实发出 `wb_work_item_implement`；UI 顶部 `#wb-error` 显示后端返回：
+   `串行开发会话仍被票据 10 占用或收尾，完成后再开始 11`。
+4. 同项目票据 10 的 execution `exec-8914d5f240ec` 此时已经是 `status=completed`、`worktree_removed=true`，但 execution 文件仍残留 `session_running=true`、`session_pending=false`；票据 1–9 的完成记录均为 false。Agent 实时 `session_status` 对共享会话 `session-1798731318571463203` 返回 `running=false`，待审批/交互为空。
+5. `dev.rs::ensure_serial_start_allowed` 在新票进入串行车道前扫描其它 execution 记录，当前使用 execution JSON 中的 `session_running`/`session_pending` 布尔值；完成票据 10 的陈旧 `true` 因此错误阻塞了票据 11。`agent::execution_session_idle` 已按 Agent 实时状态判定空闲，并在 ADR-0182 的恢复路径与 G2 自动确认中使用，但串行门禁没有使用它。
+
+## 决策
+
+1. **实时会话状态成为唯一判据**
+   - `agent.rs` 新增 `ExecutionSessionState`（`Idle`/`Busy`/`Missing`/`Unknown`）与 `execution_session_state(workbench, record)`：读取 `agent.session_status(running)`、`pending_approvals`、`pending_interactions`；会话不存在或没有 `session_id` 归类 `Missing`，Agent 调用失败/字段异常归类 `Unknown`。
+   - `execution_session_idle` 改为仅 `Idle` 返回 true，保持恢复助手与 G2 自动确认现有保守行为。
+2. **串行门禁不再信任 execution 文件中的会话忙碌字段**
+   - `ensure_serial_start_allowed` 对其它票据记录：`execution_active(record)` 仍直接阻塞；否则读取实时状态，`Busy`/`Unknown` 阻塞，`Idle`/`Missing` 不阻塞。`Missing` 允许继续是因为完成票据的旧会话已被清理/删除时不应永久阻塞下一张票；真正仍在执行的记录由 `execution_active` 拦截。若 Agent 暂时不可用则 `Unknown` 保守阻塞。
+   - 新票首次派发的串行判定仍为 `workbench.serial_development() || project.fast_mode`；已有 execution 重试仍保留记录模式（ADR-0160/0182）。
+3. **不改变 UI 交互与票据模型**
+   - 点击“实施”仍调用现有 `wb_work_item_implement`，不在前端补做门禁判断；用户可见的错误来自后端，后端修复后同一按钮直接进入开发。
+   - 不自动清理或改写用户现有 execution 文件；修复部署后下一次点击/新派发按实时状态判断，陈旧字段不再阻塞。
+
+## 取舍与边界
+
+- real-time 查询可能多一次 Agent RPC；只在串行门禁检查其它票据记录时按需调用，且异常保守阻塞，避免并发写坏共享 worktree。
+- 若 Agent 完全不可用，门禁返回 `Unknown` 阻塞，而不是误放行；此时本来也无法启动新会话。
+- `Missing` 不阻塞仅适用于“其它记录”的串行占用检查；恢复助手仍不会在会话缺失时自动重建，与 ADR-0182 的边界一致。
+- 不修改用户 GridCraft 的票据 10/11、execution 文件或全局串行配置。
+
+## 验证方式
+
+- Rust 单测：完成记录带陈旧 `session_running=true` 但实时会话空闲时，新票可开始；实时会话仍在运行/待审批时即使记录字段为 false 仍阻塞；会话缺失的完成记录不阻塞；运行中 execution 仍阻塞。
+- 全量 WebXUI Rust 测试、工作台 UI 测试、`node --check`、`git diff --check`、`size-lint`。
+- 真实宿主：在全局串行模式下使用临时项目/临时会话复现“完成记录陈旧 true 阻塞下一票”，部署后确认同场景新票可启动独立/串行执行；不触碰用户 GridCraft 的票据执行。
+- 合并 main、推送、关闭 issue、记录 main 验证结果并清理临时资源。

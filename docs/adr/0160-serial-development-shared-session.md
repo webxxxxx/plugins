@@ -81,3 +81,7 @@
 ## 修订（2027-01-01，ADR-0182 / #267）
 
 - 项目极速模式（`Project.fast_mode`）在每次开发派发时强制启用现有串行车道：`ticket_start` 与 `dev_tick_for` 的串行判定为 `workbench.serial_development() || project.fast_mode`。同一需求/effort 共用 worktree 与 Agent 会话、一次只派发一张票；不修改全局配置，也不新增跨需求队列。
+
+## 修订（2027-01-01，ADR-0183 / #268）
+
+- `ensure_serial_start_allowed` 不再信任 execution 文件里的 `session_running`/`session_pending`（完成记录可能残留陈旧 true），改为读取 Agent 实时会话状态：其它记录仍 `execution_active` 时阻塞；实时 `Busy`/`Unknown` 阻塞；实时 `Idle`/会话已删除（`Missing`）允许下一票。
