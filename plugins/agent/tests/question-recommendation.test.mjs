@@ -108,6 +108,37 @@ assert.ok(longOptionQuestion, '321-character option label parses');
 assert.equal(longOptionQuestion.options[0].label, longOptionLabel);
 assert.deepEqual(longOptionQuestion.recommendation, { selected: ['per-tool'] });
 
+const dottedOptionQuestion = parse(
+  questionJson({
+    id: 'version',
+    options: [
+      { id: '0.2.0', label: '0.2.0' },
+      { id: '0.1.4', label: '0.1.4' },
+      { id: 'changelog+comment', label: 'changelog+comment' },
+      { id: 'SpecOnly', label: 'SpecOnly' },
+    ],
+    recommendation: { selected: ['0.2.0'] },
+  }),
+);
+assert.ok(dottedOptionQuestion, 'dotted, plus, and uppercase option ids parse');
+assert.deepEqual(
+  dottedOptionQuestion.options.map((option) => option.id),
+  ['0.2.0', '0.1.4', 'changelog+comment', 'SpecOnly'],
+);
+assert.deepEqual(dottedOptionQuestion.recommendation, { selected: ['0.2.0'] });
+
+const emojiLabel = '😀'.repeat(1001);
+assert.ok(emojiLabel.length > 2000 && [...emojiLabel].length < 2000);
+const emojiQuestion = parse(
+  questionJson({
+    id: 'emoji-label',
+    options: [{ id: 'emoji', label: emojiLabel }],
+    recommendation: { selected: ['emoji'] },
+  }),
+);
+assert.ok(emojiQuestion, 'label length is counted in Unicode code points like the Agent core');
+assert.equal(emojiQuestion.options[0].label, emojiLabel);
+
 function createFakeDocument() {
   return {
     createElement(tag) {
@@ -216,6 +247,13 @@ try {
   const longOptionLabels = findAll(longOption, 'agent-question-label');
   assert.equal(longOptionLabels[0].textContent, longOptionLabel);
   assert.equal(findAll(longOption, 'agent-question-option-badge').length, 1);
+
+  const dottedOption = render(dottedOptionQuestion, { ...renderContext, ordinal: 3 });
+  assert.equal(findAll(dottedOption, 'agent-question').length, 1);
+  assert.deepEqual(
+    findAll(dottedOption, 'agent-question-label').map((label) => label.textContent),
+    ['0.2.0', '0.1.4', 'changelog+comment', 'SpecOnly'],
+  );
 } finally {
   if (previousDocument === undefined) delete globalThis.document;
   else globalThis.document = previousDocument;

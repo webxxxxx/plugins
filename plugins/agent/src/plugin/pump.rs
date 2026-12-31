@@ -30,7 +30,7 @@ pub(super) async fn pump_run(
     callbacks: Vec<ChatCallback>,
     host_events_enabled: bool,
     refresh_transcript_on_start: bool,
-    question_events: Arc<StdMutex<HashMap<String, HashSet<String>>>>,
+    question_events: Arc<super::question_events::QuestionEventTracker>,
 ) {
     let now_ms = || {
         SystemTime::now()
@@ -326,26 +326,12 @@ pub(super) async fn pump_run(
         log_warn!("清理回合租约失败：{error}");
     }
     session_events::publish_state_if(host_events_enabled, &host_client, session_id, turn_id, "idle", Some(turn_status));
-    if host_events_enabled {
-        for (topic, payload) in super::question_events::question_transition_events(
-            &question_events,
-            session_id,
-            &pending_questions,
-        ) {
-            let client = Arc::clone(&host_client);
-            tokio::spawn(async move {
-                if let Err(error) = client
-                    .call(
-                        "svcd.events_publish",
-                        json!({ "topic": topic, "payload": payload }),
-                    )
-                    .await
-                {
-                    log_warn!("发布 {topic} 失败：{error}");
-                }
-            });
-        }
-    }
+    question_events.publish_async(
+        host_events_enabled,
+        &host_client,
+        session_id,
+        &pending_questions,
+    );
     if let Some(notify) = &notify {
         notify_flow(&host_client, notify, turn_status, session_id, turn_id).await;
     }

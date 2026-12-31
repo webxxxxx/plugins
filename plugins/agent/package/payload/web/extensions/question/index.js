@@ -8,12 +8,13 @@ const MAX_OPTION_LABEL = 2000;
 const MAX_OPTIONS = 50;
 const MAX_FREE_TEXT = 4000;
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const OPTION_SLUG = /^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$/;
 
 function cleanText(value, max) {
   return (
     typeof value === 'string' &&
     value.trim().length > 0 &&
-    value.length <= max &&
+    [...value].length <= max &&
     !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)
   );
 }
@@ -69,7 +70,7 @@ function parseQuestion(code) {
   for (const option of raw.options) {
     if (!option || typeof option !== 'object' || Array.isArray(option)) return null;
     if (Object.keys(option).some((key) => !['id', 'label'].includes(key))) return null;
-    if (!SLUG.test(option.id ?? '') || !cleanText(option.label, MAX_OPTION_LABEL)) return null;
+    if (!OPTION_SLUG.test(option.id ?? '') || !cleanText(option.label, MAX_OPTION_LABEL)) return null;
     if (seen.has(option.id)) return null;
     seen.add(option.id);
     options.push({ id: option.id, label: option.label });

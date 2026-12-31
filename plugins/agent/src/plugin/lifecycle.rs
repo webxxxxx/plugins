@@ -247,7 +247,7 @@ impl AgentPlugin {
             extension_refreshed_at: StdMutex::new(None),
             interactions: InteractionKindRegistry::builtin(),
             tool_metrics: Arc::new(StdMutex::new(ToolCallMetrics::default())),
-            question_events: Arc::new(StdMutex::new(HashMap::new())),
+            question_events: Arc::new(super::question_events::QuestionEventTracker::new()),
             interrupted_turns: StdMutex::new(interrupted_turns),
         })
     }

@@ -754,108 +754,6 @@ fn interaction_questions_are_pending_by_session_and_answer_via_chat() {
 }
 
 #[test]
-fn question_transition_events_are_published_at_turn_end() {
-    const QUESTION: &str = "```question\n{\"id\":\"deploy\",\"title\":\"怎么部署\",\"options\":[{\"id\":\"local\",\"label\":\"本地\"},{\"id\":\"remote\",\"label\":\"远端\"}],\"recommendation\":{\"selected\":[\"local\"]}}\n```";
-    let temp = tempfile::tempdir().expect("tempdir");
-    let base_url = start_model(move |index, _request, stream| {
-        let body = if index == 0 {
-            text_sse(QUESTION)
-        } else {
-            text_sse("收到选择")
-        };
-        write_response(stream, "200 OK", &body);
-    });
-    let (mut plugin, host_calls) =
-        make_plugin_with_host_events(temp.path(), base_url, true, true);
-    let created = call_json(&mut plugin, "session_new", &json!({}));
-    let session_id = created["session_id"].as_str().expect("session id").to_string();
-    call_json(
-        &mut plugin,
-        "chat",
-        &json!({"session_id": session_id, "prompt": "提问"}),
-    );
-
-    let found_requested = |calls: &Arc<StdMutex<Vec<Value>>>| {
-        calls
-            .lock()
-            .expect("calls")
-            .iter()
-            .find(|call| {
-                call["capability"] == "events_publish"
-                    && call["arguments"]["topic"] == "agent.question.requested"
-            })
-            .cloned()
-    };
-    wait_until("question requested event after turn end", || {
-        found_requested(&host_calls).is_some()
-    });
-    let requested = found_requested(&host_calls).expect("question requested event");
-    assert_eq!(
-        requested["arguments"]["payload"]["session_id"],
-        json!(session_id)
-    );
-    assert_eq!(
-        requested["arguments"]["payload"]["interactions"],
-        json!(["1:deploy"])
-    );
-    let state = call_json(
-        &mut plugin,
-        "state",
-        &json!({"session_id": session_id}),
-    );
-    assert_eq!(state["pending_interactions"].as_array().map(Vec::len), Some(1));
-
-    let accepted = call_json(
-        &mut plugin,
-        "chat",
-        &json!({
-            "session_id": session_id,
-            "prompt": "",
-            "interaction_responses": [{
-                "kind": "question",
-                "interactionId": "deploy",
-                "sourceMessageIndex": 1,
-                "selected": ["remote"]
-            }]
-        }),
-    );
-    assert_eq!(accepted["accepted"], json!(true));
-    let found_resolved = |calls: &Arc<StdMutex<Vec<Value>>>| {
-        calls
-            .lock()
-            .expect("calls")
-            .iter()
-            .find(|call| {
-                call["capability"] == "events_publish"
-                    && call["arguments"]["topic"] == "agent.question.resolved"
-            })
-            .cloned()
-    };
-    wait_until("question resolved event after answer turn", || {
-        found_resolved(&host_calls).is_some()
-    });
-    let resolved = found_resolved(&host_calls).expect("question resolved event");
-    assert_eq!(
-        resolved["arguments"]["payload"]["session_id"],
-        json!(session_id)
-    );
-    assert_eq!(
-        resolved["arguments"]["payload"]["interactions"],
-        json!(["1:deploy"])
-    );
-    let state = call_json(
-        &mut plugin,
-        "state",
-        &json!({"session_id": session_id}),
-    );
-    assert!(
-        state["pending_interactions"]
-            .as_array()
-            .is_some_and(Vec::is_empty)
-    );
-}
-
-#[test]
 fn pending_approvals_and_approve_work_for_a_background_session() {
     let temp = tempfile::tempdir().expect("tempdir");
     let outside = temp.path().join("outside-workspace.txt");
@@ -1198,3 +1096,5 @@ fn session_view_paginates_user_turns_before_across_offsets() {
     assert_eq!(after_end["messages"].as_array().expect("messages").len(), 0);
     assert_eq!(after_end["user_turns_before"], json!(4));
 }
+
+mod question_event_tests;
