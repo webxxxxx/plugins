@@ -15,7 +15,7 @@
       "name": "ping"
     },
     {
-      "desc": "标准项目状态持久化：load/save/delete/get/set/patch，写插件 data/state/state.json",
+      "desc": "标准项目状态持久化：load/save/delete/get/set/patch，写插件 data/state/state.json；GridCraft 另外在 /recent 记最近工作簿（最多 20 条，只存 path/opened_at/root，按时间倒序）",
       "effect": "write",
       "inputSchema": {
         "additionalProperties": false,
