@@ -60,3 +60,8 @@
 - JS/UI：bug 行显示“分诊”而非“实施”，ready 后显示实施；必要时静态断言/真实浏览器验证。
 - 真实宿主：用临时项目/会话验证 WebXUI 新会话由 webxui preset 启动且 hot tools 顶层可见；问题自动审批无 watcher 时能自动回写；bug 分诊->标签 ready->自动开发；不修改用户现有 GridCraft 数据。
 - 合并 main、推送、关闭 issue、回写 main 验证与清理临时资源。
+
+## 修订（2027-01-01）：分诊中状态可见性
+
+- 现场：点击“分诊”后票据仍是 `todo`，列表按钮仍显示（后端拒绝重复分诊，但用户看起来像点击无效）。
+- 修订：`wb_tickets_list` / `wb_work_item_get` 的票据行暴露 `triage_running`（按该票运行中的 `workbench.triage-followup` 任务判断）；工作台列表在分诊中显示“分诊中”状态并隐藏分诊按钮，详情页显示禁用的“分诊中…”并保留状态说明；triage 任务结束或等待用户回答后（任务仍运行则继续显示分诊中），按钮按 `needs-triage` / `ready` 规则恢复。后端 `wb_work_item_triage` 的重复拒绝保持不变。

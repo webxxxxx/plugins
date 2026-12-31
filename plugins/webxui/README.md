@@ -84,6 +84,7 @@ WebXUI 创建的 Agent 会话统一带 Agent 内置 `webxui`（「WebXUI 开发�
 - `kind=bug` 且带 `needs-triage` 的票据不能直接实施：`wb_work_item_implement` 返回需先分诊，工作台列表对这类 bug 显示“分诊”而不是“实施”。
 - 新增 `wb_work_item_triage`：只接受 complex 项目 `todo+ready` 且带 `needs-triage` 的 bug；创建 `stage=triage` 的后台 Agent 会话直接使用项目主工作区，不建开发 worktree、不改票据为 doing、不占开发串行车道。分诊提示只读分析复现、影响、验收与依赖，信息不足时用 `question` 进入待办；确认可独立实施后通过 Deck `deck_issue_patch` 移除 `needs-triage`、加 `ready-for-agent` 并写 comment。
 - 分诊启动 `workbench.triage-followup` 幂等任务；等分诊会话 Idle 且无未回答交互后检查标签，ready 则自动调用内部实施入口进入开发，未 ready 则保留 `needs-triage` 并结束等待人工重新分诊。续跑期间对该票再次点击实施会被拒绝。
+- 分诊运行态可见性：`wb_tickets_list` 与 `wb_work_item_get` 的票据行带 `triage_running`（由该票运行中的 `triage-followup` 任务判断）。分诊进行中列表状态显示“分诊中”并隐藏分诊/实施按钮，详情页显示禁用的“分诊中…”；任务结束且仍需分诊后按钮恢复。票据状态在分诊期间继续保持 `todo`，不会误报 doing 或占用开发车道。
 
 ## AI refine 后端
 
