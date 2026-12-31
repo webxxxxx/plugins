@@ -65,3 +65,13 @@
 
 - 现场：点击“分诊”后票据仍是 `todo`，列表按钮仍显示（后端拒绝重复分诊，但用户看起来像点击无效）。
 - 修订：`wb_tickets_list` / `wb_work_item_get` 的票据行暴露 `triage_running`（按该票运行中的 `workbench.triage-followup` 任务判断）；工作台列表在分诊中显示“分诊中”状态并隐藏分诊按钮，详情页显示禁用的“分诊中…”并保留状态说明；triage 任务结束或等待用户回答后（任务仍运行则继续显示分诊中），按钮按 `needs-triage` / `ready` 规则恢复。后端 `wb_work_item_triage` 的重复拒绝保持不变。
+
+## 修订（2027-01-01）：watcher 生命周期与重启恢复
+
+- 现场：WordCraft 缺陷 #2 的分诊 Agent 先问“怎么推进”（用户已在 Agent 面板回答），随后再问“实施前前提”（用户在 WebXUI 待办里回答，Decision `dec-5566744bf106` 已 `resolved/human`）。同一 execution 的 `workbench.triage-followup` 仍在运行，但 `watch:exec-e2138c959ad9` 已在第一条问题后 `completed`（stopped=idle）；第二条问题不再有关联 watcher，Agent 仍 `pending_interactions=1`，看起来“待办已提交但 Agent 没动作”。
+- 原因：事件 watcher 创建时固定使用 `watch:{execution_id}`；`svcd_plugin::BackgroundRuntime` 对同 kind+幂等键的 `Completed` 任务也会直接复用，导致新问题事件拿回旧任务、不会启动新 watcher。启动恢复 `recover_watches` 只扫描 `status=open`，遗漏了等待提问/审批的 `status=running` 执行（如 stage=triage）。
+- 修订：
+  1. `execution_watch` 先检查该 execution 是否有运行中的 `workbench.approval-watch`（按 `watch:{execution_id}` 前缀）；有则复用，正在运行的任务不被重复创建。若基础键已被 Completed 任务占用，新 watcher 使用 `watch:{execution_id}:{now_ms}` 这一代键启动；首个 watcher 仍保持 `watch:{execution_id}` 以兼容既有测试和任务。
+  2. watcher 在把 `agent.question` Decision 回写前，检查 Agent session 当前是否仍有该交互待回答；已不存在（例如用户已在 Agent 面板回答并通过对账写回 Decision）则直接标记本轮已处理，不重复发送旧 interaction response。
+  3. `recover_watches` 对 `open` 与 `running` execution 都执行启动恢复；重启 WebXUI 后会为运行中的 triage 及开发 execution 重新确保 watcher，已 resolved 但尚未回写的 Decision 会得到应用。
+- 边界：修复不改变 Decision 的 source/history，不重新执行已消耗的交互；旧 execution 的 `running` 状态仍按原流程在 watcher 收到停止/完成信号时收口。

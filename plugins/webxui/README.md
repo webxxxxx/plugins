@@ -78,6 +78,7 @@ WebXUI 创建的 Agent 会话统一带 Agent 内置 `webxui`（「WebXUI 开发�
 - Workbench 订阅 `agent.approval.requested` / `agent.question.requested`；收到后按 session 找到对应 execution，并幂等确保 `workbench.approval-watch`（键 `watch:{execution_id}`）。因此手动点击票据“实施”启动的会话也会在真正提问/审批时自动挂上 watcher，不再依赖启动扫描；审批/问题 Decision 的自动答案经 watcher 回写 Agent。
 - `agent.question.resolved` 后对账 transcript：若 Decision 由 `ai` 自动解决，而 Agent 面板里已有手工 `interaction_responses` 且与自动答案不同，则重开该 Decision，以 `human` source 写入真实手工答案、保留历史并记录“在 agent 界面直接回答（覆盖自动审批）”；自动答案与手工答案一致时不重复改写。
 - 分诊阶段（`stage=triage`）不在项目自动审批 `questions.stages` 的合法值中，分诊问题不会被推荐答案自动解决，会进入工作台待办等待人工回答。
+- watcher 生命周期：运行中的 `approval-watch` 按 execution 复用；上一代 watcher 已完成后，同一 execution 的新审批/问题事件会用 `watch:{execution_id}:{now_ms}` 启动新一代任务，不再被 Completed 幂等键阻塞。回写提问 Decision 前若 Agent 已无该待回答交互（例如已在 Agent 面板回答），本轮直接跳过，避免重复投递旧答案。WebXUI 重启恢复同时扫描 `status=open` 与 `running` 的 execution，运行中的分诊/开发会话会重新确保 watcher。
 
 ### 缺陷分诊门禁与自动续跑（ADR-0184）
 

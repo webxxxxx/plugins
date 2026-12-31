@@ -19,7 +19,7 @@
 - 失败流程自愈：显式实施/重新启动且 `start_stage=development` 时，`wb_requirements_implement` 会把该 effort 中 `doing` 且最新 execution 为 `failed`/`interrupted`/`cancelled`、Agent 能读取且实时空闲的会话所对应的孤儿票据写入 recovery prompt 并重排队为 `todo`，再由 `dev_run` 用新 `chat` 回合恢复；不会在每轮 dev tick 自动重排，存在 pending failure Decision 时仍先处理待办。会话记录已被外部删除时不自动重建。
 - 极速模式、质量检查与项目形态的修改影响后续检查和新票派发；已经启动的 flow 不重排阶段，已有 execution 保留记录的串行/独立 worktree 与会话模式。
 - 缺陷分诊（ADR-0184）：`kind=bug` 且带 `needs-triage` 的票不能直接实施，工作台显示“分诊”；`wb_work_item_triage` 创建 `stage=triage` 的只读分析会话（主工作区，不建开发 worktree、不占开发车道），通过 Deck 标签从 `needs-triage` 改为 `ready-for-agent` 后由后台 follow-up 自动继续实施；分诊信息不足时输出 `question` 进入待办。分诊问题不参与项目自动审批。分诊任务运行期间 `wb_tickets_list` / `wb_work_item_get` 行带 `triage_running=true`，UI 显示“分诊中”并隐藏/禁用再次分诊；票据状态仍是 `todo`，任务结束后按标签状态恢复按钮。
-- 问题事件闭环（ADR-0184）：审批/问题 requested 事件会为 execution 幂等启动 approval-watch，自动答案可回写 Agent；Agent 面板手动回答覆盖 AI 自动 Decision 时，对账会以 human source 重写 Decision 与历史。
+- 问题事件闭环（ADR-0184）：审批/问题 requested 事件会为 execution 确保 approval-watch（只复用运行中的任务；旧 watcher 已完成时为新事件启动带时间后缀的新一代键），自动答案可回写 Agent；回写提问前若 Agent 已无对应待回答交互则跳过；插件重启恢复同时覆盖 `open`/`running` execution；Agent 面板手动回答覆盖 AI 自动 Decision 时，对账会以 human source 重写 Decision 与历史。
 
 ## Svelte 页面/组件文件
 

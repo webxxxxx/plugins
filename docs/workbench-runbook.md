@@ -1315,3 +1315,9 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 实现：票据行新增 `triage_running`（按运行中的 `workbench.triage-followup` 任务判断）；列表在分诊中显示“分诊中”并隐藏分诊/实施按钮，详情页显示禁用的“分诊中…”及说明；任务结束且仍需分诊时恢复按钮。票据状态不提前改为 doing。
 - 验证：待实现完成后回填。
 - 双轴 code-review（固定点 docs `9b59217`，实现 `4f453bd`，修复 `40bd941`/`22baa52`）：Standards 首轮硬项已修复（`session_profile.rs` 补入 Agent README 模块地图与 ADR 关联代码；GLOSSARY 缺陷票可直接实施的说法改为分诊门禁并新增“缺陷分诊”词条）；Spec 首轮问题已修复（移除 triage 提示中 ADR 外的第三种标签分支；follow-up 在 Idle/会话缺失/超时/取消等所有未 ready 结束路径恢复 `needs-triage`；`session_fork` 使用源会话 profile Core；清理旧 §144 的 preset 矛盾；补 fast_mode 串行车道断言）。复核确认无剩余硬性/规格问题；保留非阻塞判断项：多处 resume Core 选择与门禁校验重复、任务字段以四元组传递、前端 triage 处理重复、内置预设知识仍分散在 presets/state 两处。最终分支全量：Agent **229 passed**、WebXUI **303 passed**；tools/cli **98 passed**、工作台 UI **65 passed**、`node --check`、manifest JSON、`git diff --check` 通过，`size-lint` 仍仅既有 5 条。
+
+## 151. watcher 完成后新事件重启与运行中 execution 恢复（#272，ADR-0184 修订）
+
+- 背景：WordCraft 缺陷 #2 的分诊会话先由用户 Agent 面板回答第一问，随后在 WebXUI 待办提交第二问。第二条 Decision `dec-5566744bf106` 已 `resolved/human`，但 Agent 仍 `pending_interactions=1`；`exec-e2138c959ad9` 的 `watch:exec-e2138c959ad9` 已在第一问后 `completed`，第二个提问事件复用了 Completed 幂等键，没有新 watcher。
+- 修复：watcher 只复用运行中的任务；基础键被 Completed 占用时后续 watcher 使用 `watch:{execution_id}:{now_ms}`。回写 `agent.question` Decision 前先检查 Agent 是否仍有对应待回答交互，已无交互则本轮跳过；`recover_watches` 同时恢复 `open` 与 `running` execution。
+- 验证：待实现完成后回填。
