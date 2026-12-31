@@ -3647,6 +3647,7 @@ struct FakeAgentState {
     fail_session_set_options: bool,
     session_status_error: Option<String>,
     session_status_override: Option<Value>,
+    active: Option<String>,
 }
 
 impl FakeAgent {
@@ -3675,6 +3676,10 @@ impl FakeAgent {
                 "title": "manual session"
             }),
         );
+    }
+
+    fn set_active_session(&self, session_id: &str) {
+        self.state.lock().unwrap().active = Some(session_id.to_string());
     }
 
     fn push_pending(&self, session_id: &str, tool_call_id: &str, tool_name: &str, arguments: Value) {
@@ -3962,8 +3967,26 @@ impl super::agent::AgentHost for FakeAgent {
                     "messages_offset": start,
                 }))
             }
+            "session_switch" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                if !state.sessions.contains_key(session_id) {
+                    return Err(format!("会话不存在：{session_id}"));
+                }
+                state.active = Some(session_id.to_string());
+                Ok(json!({ "ok": true, "session_id": session_id }))
+            }
             "session_archive" => {
                 let session_id = arguments["session_id"].as_str().unwrap_or("");
+                if state.active.as_deref() == Some(session_id) {
+                    return Err("不能归档当前活动会话，请先切换到其他会话".to_string());
+                }
+                if state
+                    .sessions
+                    .get(session_id)
+                    .is_some_and(|session| session["running"] == json!(true))
+                {
+                    return Err("当前会话正在运行，请先停止或等待完成".to_string());
+                }
                 if let Some(session) = state.sessions.get_mut(session_id) {
                     session["archived"] = json!(true);
                 }
@@ -3984,6 +4007,8 @@ impl super::agent::AgentHost for FakeAgent {
                             "title": session["title"],
                             "project": "fake-project",
                             "running": session["running"],
+                            "active": state.active.as_deref() == Some(id.as_str()),
+                            "archived": session["archived"].as_bool().unwrap_or(false),
                             "workspace": "fake-workspace",
                         })
                     })
@@ -8436,6 +8461,7 @@ fn triage_followup_auto_implements_after_agent_marks_ready() {
         .as_str()
         .expect("triage session")
         .to_string();
+    agent.set_active_session(&triage_session);
     let task_id = triaged["task_id"]
         .as_str()
         .expect("task id")
@@ -8511,6 +8537,30 @@ fn triage_followup_auto_implements_after_agent_marks_ready() {
         .as_array()
         .is_some_and(|labels| labels.contains(&json!("ready-for-agent"))
             && !labels.contains(&json!("needs-triage"))));
+    let calls = agent.calls();
+    assert!(
+        calls.iter().any(|(capability, arguments)| {
+            capability == "session_switch" && arguments["session_id"] == dev["session_id"]
+        }),
+        "implemented handoff must switch the active Agent session to development: {calls:?}"
+    );
+    assert!(
+        calls.iter().any(|(capability, arguments)| {
+            capability == "session_archive" && arguments["session_id"] == json!(triage_session)
+        }),
+        "completed triage session must be archived: {calls:?}"
+    );
+    let state = agent.state.lock().unwrap();
+    assert_eq!(
+        state.active.as_deref(),
+        dev["session_id"].as_str(),
+        "development session must be active after handoff"
+    );
+    assert_eq!(
+        state.sessions[&triage_session]["archived"],
+        json!(true),
+        "triage session must be archived after handoff"
+    );
 }
 
 #[test]
@@ -8632,6 +8682,112 @@ fn triage_followup_waits_for_pending_question_and_keeps_needs_triage_without_rea
         json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
     );
     assert!(error.contains("需要先分诊"), "{error}");
+    assert!(agent.calls().iter().any(|(capability, arguments)| {
+        capability == "session_archive" && arguments["session_id"] == json!(triage_session)
+    }), "non-active triage session should be archived on needs-human completion");
+}
+
+#[test]
+fn recover_watches_restarts_running_triage_followup_and_auto_implements() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(needs_triage_bug_snapshot("demo-app"));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({"project_id": "p1", "title": "Demo App", "fast_mode": true}),
+    );
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "triage",
+            "ticket_id": "1",
+            "effort": "demo-app",
+            "purpose": "缺陷分诊 1",
+            "idempotency_key": "triage-recover-followup",
+            "workspace": workspace.to_string_lossy(),
+        }),
+    );
+    let triage_execution = opened["execution"]["id"]
+        .as_str()
+        .expect("triage execution")
+        .to_string();
+    let triage_session = opened["execution"]["session_id"]
+        .as_str()
+        .expect("triage session")
+        .to_string();
+    let mut record = super::agent::load_execution(&paths, &triage_execution).expect("execution");
+    record["status"] = json!("running");
+    super::agent::save_execution(&paths, &triage_execution, &record).expect("save execution");
+    assert!(wb.tasks_list().expect("tasks")["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|task| task["kind"] != json!("workbench.triage-followup")));
+
+    let recovered = super::recover_watches(&wb).expect("recover");
+    let followup_task_id = recovered["recovered"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["execution_id"] == json!(triage_execution) && row["followup_task_id"].is_string()
+        })
+        .and_then(|row| row["followup_task_id"].as_str())
+        .expect("recovered triage followup task")
+        .to_string();
+    let tasks = wb.tasks_list().expect("tasks");
+    assert!(tasks["tasks"].as_array().unwrap().iter().any(|task| {
+        task["id"] == json!(followup_task_id)
+            && task["kind"] == json!("workbench.triage-followup")
+            && task["state"] == json!("running")
+    }), "{tasks}");
+
+    tracker
+        .issue_patch(json!({
+            "key": "1",
+            "removeLabels": ["needs-triage"],
+            "addLabels": ["ready-for-agent"],
+            "comment": "重启恢复后继续自动实施。"
+        }))
+        .expect("mark triaged");
+    agent.set_running(&triage_session, false);
+    wb.notify_wake();
+    let mut task = Value::Null;
+    for _ in 0..1500 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": followup_task_id}))["task"].clone();
+        if task["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+    assert_eq!(task["result"]["outcome"], json!("implemented"), "{task}");
+    let triage = super::agent::load_execution(&paths, &triage_execution).expect("triage");
+    assert_eq!(triage["status"], json!("completed"), "{triage}");
+    assert_eq!(triage["triage_outcome"], json!("implemented"), "{triage}");
+    let development: Vec<Value> = super::agent::list_executions(&paths)
+        .into_iter()
+        .filter(|record| {
+            record["stage"] == json!("development")
+                && record["ticket_id"] == json!("1")
+                && record["effort"] == json!("demo-app")
+        })
+        .collect();
+    assert_eq!(development.len(), 1, "{development:?}");
+    let worktree = development[0]["worktree_path"].as_str().expect("worktree");
+    assert!(worktree.contains(".worktrees"), "{worktree}");
+    assert_ne!(worktree, workspace.to_string_lossy(), "{development:?}");
+    assert!(agent.calls().iter().any(|(capability, arguments)| {
+        capability == "session_archive" && arguments["session_id"] == json!(triage_session)
+    }));
 }
 
 #[test]

@@ -1322,14 +1322,80 @@ fn triage_prompt(
     Ok(text)
 }
 
+fn archive_triage_session(
+    workbench: &Workbench,
+    triage_session: &str,
+    handoff_session: Option<&str>,
+) {
+    if triage_session.is_empty() {
+        return;
+    }
+    match workbench.agent.call(
+        "session_status",
+        json!({ "session_id": triage_session }),
+    ) {
+        Ok(status) if status["running"] == json!(true) => {
+            log_warn!("分诊会话 {triage_session} 仍在运行，暂不归档");
+            return;
+        }
+        Ok(_) => {}
+        Err(error) => {
+            log_warn!("查询分诊会话 {triage_session} 状态失败，跳过归档：{error}");
+            return;
+        }
+    }
+    let active = workbench
+        .agent
+        .call("sessions_list", json!({}))
+        .ok()
+        .and_then(|listed| {
+            listed["sessions"]
+                .as_array()
+                .and_then(|rows| {
+                    rows.iter()
+                        .find(|row| row["id"].as_str() == Some(triage_session))
+                })
+                .and_then(|row| row["active"].as_bool())
+        });
+    if active == Some(true) {
+        let Some(handoff) = handoff_session.filter(|session| {
+            !session.is_empty() && *session != triage_session
+        }) else {
+            log_warn!("分诊会话 {triage_session} 仍是 Agent 活动会话，无法归档");
+            return;
+        };
+        if let Err(error) = workbench.agent.call(
+            "session_switch",
+            json!({ "session_id": handoff }),
+        ) {
+            log_warn!(
+                "分诊已转到开发会话 {handoff}，但切换 Agent 活动会话失败，暂不归档 {triage_session}：{error}"
+            );
+            return;
+        }
+    }
+    if let Err(error) = workbench.agent.call(
+        "session_archive",
+        json!({ "session_id": triage_session }),
+    ) {
+        log_warn!("归档分诊会话 {triage_session} 失败：{error}");
+    }
+}
+
 fn finish_triage_execution(
     workbench: &Workbench,
     execution_id: &str,
     status: &str,
     outcome: &str,
     error: Option<&str>,
+    handoff_session: Option<&str>,
 ) -> Result<(), String> {
     let mut record = agent::load_execution(workbench.paths(), execution_id)?;
+    let triage_session = record
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     record["status"] = json!(status);
     record["triage_outcome"] = json!(outcome);
     record["session_running"] = json!(false);
@@ -1338,7 +1404,9 @@ fn finish_triage_execution(
         record["last_dispatch_error"] = json!(error);
     }
     record["updated_at_ms"] = json!(now_ms());
-    agent::save_execution(workbench.paths(), execution_id, &record)
+    agent::save_execution(workbench.paths(), execution_id, &record)?;
+    archive_triage_session(workbench, &triage_session, handoff_session);
+    Ok(())
 }
 
 fn ensure_needs_triage_label(
@@ -1473,18 +1541,53 @@ pub fn work_item_triage(workbench: &Workbench, arguments: &Value) -> Result<Valu
             return Err(format!("启动缺陷 {ticket_id} 分诊会话失败：{error}"));
         }
     }
-    let task_key = format!(
-        "{}{}",
-        triage_followup_prefix(&project.id, &effort, &ticket_id),
-        execution_id
-    );
+    let task = ensure_triage_followup(
+        workbench,
+        &project.id,
+        &effort,
+        &ticket_id,
+        requirement_id.as_deref(),
+        &execution_id,
+    )?;
+    workbench.notify_wake();
+    Ok(json!({
+        "project_id": project.id,
+        "ticket": ticket_id,
+        "effort": effort,
+        "execution": record,
+        "task_id": task.id,
+        "task": super::tasks::task_to_json(&task),
+        "dispatched": true,
+    }))
+}
+
+pub(super) fn ensure_triage_followup(
+    workbench: &Workbench,
+    project_id: &str,
+    effort: &str,
+    ticket_id: &str,
+    requirement_id: Option<&str>,
+    triage_execution: &str,
+) -> Result<svcd_plugin::TaskInfo, String> {
+    let prefix = triage_followup_prefix(project_id, effort, ticket_id);
+    if let Some(existing) = workbench.running_task_with_prefix(TRIAGE_FOLLOWUP_TASK, &prefix) {
+        return Ok(existing);
+    }
+    let base_key = format!("{prefix}{triage_execution}");
+    // Completed 的基础键会被 BackgroundRuntime 复用；分诊续跑已结束但
+    // execution 又回到运行态时，必须开启新一代任务才真正执行。
+    let task_key = if workbench.has_task_with_key(TRIAGE_FOLLOWUP_TASK, &base_key) {
+        format!("{base_key}:{}", now_ms())
+    } else {
+        base_key
+    };
     let task_wb = workbench.clone();
-    let task_project = project.id.clone();
-    let task_effort = effort.clone();
-    let task_ticket = ticket_id.clone();
-    let task_requirement = requirement_id.clone();
-    let task_execution = execution_id.clone();
-    let task = workbench.spawn_task(
+    let task_project = project_id.to_string();
+    let task_effort = effort.to_string();
+    let task_ticket = ticket_id.to_string();
+    let task_requirement = requirement_id.map(str::to_string);
+    let task_execution = triage_execution.to_string();
+    workbench.spawn_task(
         TRIAGE_FOLLOWUP_TASK,
         Some(&task_key),
         move |context| {
@@ -1498,17 +1601,7 @@ pub fn work_item_triage(workbench: &Workbench, arguments: &Value) -> Result<Valu
                 &context,
             )
         },
-    )?;
-    workbench.notify_wake();
-    Ok(json!({
-        "project_id": project.id,
-        "ticket": ticket_id,
-        "effort": effort,
-        "execution": record,
-        "task_id": task.id,
-        "task": super::tasks::task_to_json(&task),
-        "dispatched": true,
-    }))
+    )
 }
 
 fn triage_followup_task(
@@ -1558,6 +1651,7 @@ fn triage_followup_task(
                     "failed",
                     "session_missing",
                     Some("分诊会话已不存在，无法继续等待"),
+                    None,
                 )?;
                 return Ok(json!({
                     "outcome": "session_missing",
@@ -1578,6 +1672,7 @@ fn triage_followup_task(
                         "failed",
                         "missing_ticket",
                         Some("分诊结束后票据已不存在"),
+                        None,
                     )?;
                     return Ok(json!({
                         "outcome": "missing_ticket",
@@ -1603,6 +1698,7 @@ fn triage_followup_task(
                         "completed",
                         "needs-human",
                         None,
+                        None,
                     )?;
                     return Ok(json!({
                         "outcome": "needs-human",
@@ -1616,12 +1712,14 @@ fn triage_followup_task(
                     implement_ticket(workbench, &project, ticket_id, effort, requirement_id);
                 match implemented {
                     Ok(value) => {
+                        let handoff = value["execution"]["session_id"].as_str();
                         finish_triage_execution(
                             workbench,
                             triage_execution,
                             "completed",
                             "implemented",
                             None,
+                            handoff,
                         )?;
                         return Ok(json!({
                             "outcome": "implemented",
@@ -1638,6 +1736,7 @@ fn triage_followup_task(
                             "completed",
                             "implement_failed",
                             Some(&error),
+                            None,
                         )?;
                         return Err(format!("分诊已通过但自动继续实施失败：{error}"));
                     }
@@ -1665,6 +1764,7 @@ fn triage_followup_task(
         "completed",
         "timeout",
         Some("分诊等待超过最大轮次"),
+        None,
     )?;
     Ok(json!({
         "outcome": "timeout",

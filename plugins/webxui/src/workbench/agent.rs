@@ -2678,6 +2678,32 @@ pub fn recover_watches(workbench: &Workbench) -> Result<Value, String> {
                 continue;
             }
         }
+        if record.get("stage").and_then(Value::as_str) == Some("triage") {
+            if let (Some(effort), Some(ticket_id)) = (
+                record.get("effort").and_then(Value::as_str),
+                record.get("ticket_id").and_then(Value::as_str),
+            ) {
+                let requirement_id = record.get("requirement_id").and_then(Value::as_str);
+                match super::dev::ensure_triage_followup(
+                    workbench,
+                    project_id,
+                    effort,
+                    ticket_id,
+                    requirement_id,
+                    execution_id,
+                ) {
+                    Ok(task) => recovered.push(json!({
+                        "execution_id": execution_id,
+                        "followup_task_id": task.id,
+                        "state": task.state,
+                    })),
+                    Err(error) => skipped.push(json!({
+                        "execution_id": execution_id,
+                        "error": error,
+                    })),
+                }
+            }
+        }
         let running = status["session_status"]["running"] == json!(true);
         let pending = status["pending_approvals"]
             .as_array()
