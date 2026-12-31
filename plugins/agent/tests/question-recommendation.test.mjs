@@ -92,6 +92,22 @@ assert.equal(emptyMulti.recommendation, null);
 
 assert.equal(parse(questionJson({ extra: true })), null, 'unknown top-level field still drops the question');
 
+const longOptionLabel = `${'工具'.repeat(160)}A`;
+assert.equal(longOptionLabel.length, 321);
+const longOptionQuestion = parse(
+  questionJson({
+    id: 'effect-declaration',
+    options: [
+      { id: 'per-tool', label: longOptionLabel },
+      { id: 'all-write', label: '全部写操作' },
+    ],
+    recommendation: { selected: ['per-tool'] },
+  }),
+);
+assert.ok(longOptionQuestion, '321-character option label parses');
+assert.equal(longOptionQuestion.options[0].label, longOptionLabel);
+assert.deepEqual(longOptionQuestion.recommendation, { selected: ['per-tool'] });
+
 function createFakeDocument() {
   return {
     createElement(tag) {
@@ -194,6 +210,12 @@ try {
   const plain = render(parse(questionJson()), renderContext);
   assert.equal(findAll(plain, 'agent-question-option-badge').length, 0);
   assert.equal(renderContext.readOnly, false);
+
+  const longOption = render(longOptionQuestion, { ...renderContext, ordinal: 2 });
+  assert.equal(findAll(longOption, 'agent-question').length, 1);
+  const longOptionLabels = findAll(longOption, 'agent-question-label');
+  assert.equal(longOptionLabels[0].textContent, longOptionLabel);
+  assert.equal(findAll(longOption, 'agent-question-option-badge').length, 1);
 } finally {
   if (previousDocument === undefined) delete globalThis.document;
   else globalThis.document = previousDocument;

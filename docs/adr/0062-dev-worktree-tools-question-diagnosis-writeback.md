@@ -2,6 +2,7 @@
 
 - 状态：Accepted（2026-12-27；实施票 [#159](https://github.com/webxxxxx/plugins/issues/159)，待办边界补充见 #161）
 - 关联：ADR-0039、ADR-0051、`plugins/agent/core/src/tools/host_projects.rs`、`plugins/webxui/src/workbench/{agent,dev}.rs`、`plugins/webxui/package/prompts/dev-ticket.md`
+- 修订：ADR-0178（2026-12-31）修复了本 ADR 记录的“agent.question.requested 只在 transcript 发出时发布”的限制：现在普通回合结束也会按 pending question 变化发布 requested/resolved；question 选项标签上限同步放宽到 2000 字符。
 
 ## 背景
 

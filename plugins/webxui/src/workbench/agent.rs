@@ -1447,7 +1447,6 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
     }
     if auto_resolved_now {
         changed = true;
-        workbench.notify_wake();
     }
     let results: Vec<Value> = questions
         .iter()
@@ -1462,9 +1461,12 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
             })
         })
         .collect();
-    record["updated_at_ms"] = json!(now_ms());
     let execution_id = record["id"].as_str().unwrap_or("").to_string();
-    save_execution(paths, &execution_id, &record)?;
+    // 本函数可能在 watcher 回写 interaction_audit 的同时运行（例如 question.resolved
+    // 对账）；保存前重读最新记录，只刷新 updated_at_ms，避免用开头的旧快照覆盖审计。
+    let mut latest = load_execution(paths, &execution_id)?;
+    latest["updated_at_ms"] = json!(now_ms());
+    save_execution(paths, &execution_id, &latest)?;
     if changed {
         emit_event(
             "agent.interaction.checked",
@@ -1476,9 +1478,14 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
             }),
         );
     }
+    // 自动定案后要等执行记录落盘再唤醒 watcher：否则 watcher 会先回写
+    // interaction_audit，随后这里用创建 Decision 前的旧 record 覆盖掉审计。
+    if auto_resolved_now {
+        workbench.notify_wake();
+    }
     Ok(json!({
         "execution_id": execution_id,
-        "execution": record,
+        "execution": latest,
         "results": results,
     }))
 }

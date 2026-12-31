@@ -578,7 +578,7 @@ pub struct AgentPlugin {
     interactions: InteractionKindRegistry,
     tool_metrics: Arc<StdMutex<ToolCallMetrics>>,
     /// 每个会话上一轮 emit_transcript 时已发布的待回答 question key。
-    question_events: StdMutex<HashMap<String, HashSet<String>>>,
+    question_events: Arc<StdMutex<HashMap<String, HashSet<String>>>>,
     /// 启动时从租约恢复出的中断回合；供启动事件发布与测试读取。
     interrupted_turns: StdMutex<Vec<TurnLease>>,
 }

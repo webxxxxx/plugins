@@ -9,7 +9,7 @@ use super::{InteractionKind, InteractionKindRegistry, InteractionResponse};
 const MAX_ID_CHARS: usize = 64;
 const MAX_TITLE_CHARS: usize = 300;
 const MAX_DESCRIPTION_CHARS: usize = 1000;
-const MAX_OPTION_LABEL_CHARS: usize = 300;
+const MAX_OPTION_LABEL_CHARS: usize = 2000;
 const MAX_OPTIONS: usize = 50;
 const MAX_QUESTION_JSON_CHARS: usize = 16 * 1024;
 
@@ -514,6 +514,41 @@ mod tests {
         let definitions = parse_questions(content).expect("multiline question");
         assert_eq!(definitions.len(), 1);
         assert!(definitions[0].description.as_deref().unwrap().contains('\n'));
+    }
+
+    #[test]
+    fn long_option_labels_are_accepted() {
+        let label = format!("{}A", "工具".repeat(160));
+        assert_eq!(label.chars().count(), 321);
+        let content = format!(
+            "```question\n{}\n```",
+            serde_json::json!({
+                "id": "effect-declaration",
+                "title": "能力 effect 声明",
+                "options": [
+                    {"id": "per-tool", "label": label},
+                    {"id": "all-write", "label": "全部写操作"}
+                ],
+                "recommendation": {"selected": ["per-tool"]}
+            })
+        );
+        let definitions = parse_questions(&content).expect("long label question parses");
+        assert_eq!(definitions.len(), 1);
+        assert_eq!(definitions[0].id, "effect-declaration");
+        assert_eq!(definitions[0].options[0].label, label);
+        assert_eq!(
+            definitions[0].recommendation,
+            Some(QuestionRecommendation {
+                selected: vec!["per-tool".to_string()],
+            })
+        );
+        let messages = vec![
+            Message::user("请回答"),
+            Message::assistant(content),
+        ];
+        let pending = pending_questions_json(&messages);
+        assert_eq!(pending.as_array().map(Vec::len), Some(1));
+        assert_eq!(pending[0]["interactionId"], json!("effect-declaration"));
     }
 
     #[test]

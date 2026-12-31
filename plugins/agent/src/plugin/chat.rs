@@ -490,6 +490,7 @@ impl AgentPlugin {
                 let data_dir = self.data_dir.clone();
                 let tool_metrics = Arc::clone(&self.tool_metrics);
                 let host_client = Arc::clone(&self.host_client);
+                let question_events = Arc::clone(&self.question_events);
                 let host_events_enabled = self.extension_host_available;
                 if let Err(error) = turn_leases::mark_running(&data_dir, session_id, turn_id) {
                     log_warn!("记录回合租约失败：{error}");
@@ -511,6 +512,7 @@ impl AgentPlugin {
                         callbacks,
                         host_events_enabled,
                         refresh_transcript_on_start,
+                        question_events,
                     )
                     .await;
                 });
