@@ -85,6 +85,13 @@ fn main() {
         standard_build_sh,
     )
     .expect("write embedded WebXUI standard build script");
+    let standard_build_scripts = collect_standard_build_scripts(&templates_root);
+    fs::write(
+        out_dir.join("webxui_standard_build_scripts.json"),
+        serde_json::to_string(&standard_build_scripts)
+            .expect("serialize standard WebXUI backend build scripts"),
+    )
+    .expect("write standard WebXUI backend build scripts");
     fs::write(
         out_dir.join("webxui_templates.json"),
         serde_json::to_string(&catalog).expect("serialize embedded WebXUI templates"),
@@ -241,6 +248,36 @@ fn collect_vendor(
         files.push(json!({"source": source, "target": target, "content": content}));
     }
     files
+}
+
+/// 当前标准后端都接受 `WEBXUI_NO_WEB_UI=1`，并在有页面时调用前端 helper。
+/// 这些脚本是 plugin-tools 选择 QuickJS 预构建 wrapper 的白名单。
+fn collect_standard_build_scripts(templates_root: &Path) -> Vec<String> {
+    let backends = templates_root.join("backends");
+    let mut dirs = child_dirs(&backends);
+    dirs.sort();
+    let mut scripts = Vec::new();
+    for dir in dirs {
+        let path = dir.join("project").join("build.sh");
+        if !path.is_file() {
+            continue;
+        }
+        let content = fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+            .replace("\r\n", "\n");
+        assert!(
+            content.contains("WEBXUI_NO_WEB_UI"),
+            "{}: standard WebXUI backend build.sh must honor WEBXUI_NO_WEB_UI",
+            path.display()
+        );
+        scripts.push(content);
+    }
+    assert!(
+        !scripts.is_empty(),
+        "{}: no standard WebXUI backend build.sh found",
+        backends.display()
+    );
+    scripts
 }
 
 fn collect_prompts(dir: &Path, owner: &str) -> Vec<Value> {

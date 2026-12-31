@@ -3,6 +3,7 @@
 - 状态：Accepted（2026-12-31）
 - 相关：ADR-0075（标准 spk 工程）、ADR-0078（postInstall 迁移）、ADR-0087（`webxui-app-runtime` crate）、ADR-0088（SDK git 依赖）、ADR-0153（headless 提示词）、ADR-0158（无页面 manifest 无 ui）、ADR-0161（headless 构建不依赖 pnpm）、ADR-0162（QuickJS 构建契约下沉 plugin-tools）
 - 关联代码：`templates/webxui/`、`tools/cli/`、`plugins/webxui/`、`sdk/{rust,c,powershell}/`
+- 后续扩展：ADR-0166 将 QuickJS 前端预构建扩展到所有标准 WebXUI 后端（C/PowerShell 与 Rust 共用，Node/第三方 npm 依赖走 Vite 回退）；本 ADR 中“只有 Rust 标准脚本走 QuickJS、非 Rust 页面工程走 Vite”的边界以 ADR-0166 为准。
 
 ## 背景与目标
 

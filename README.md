@@ -150,7 +150,7 @@ plugin-tools
 plugin-tools --help
 ```
 
-`plugin-tools` 不依赖外部 Node/Python 或解释器；它读取模板、执行 `build.json`、调用宿主的 `plugin bundle` / `plugin verify`。标准 WebXUI 工程在 `build` 时可用内嵌 QuickJS 构建前端（`--frontend auto|quickjs|vite`，默认 `auto`）再只跑 cargo；其 crate 也供 `template` core 与 WebXUI 共用。
+`plugin-tools` 自身不依赖外部 Node/Python 或解释器；它读取模板、执行 `build.json`、调用宿主的 `plugin bundle` / `plugin verify`。标准 WebXUI 后端工程（Rust/C/PowerShell 标准脚本）在 `build` 时可用内嵌 QuickJS 构建前端（`--frontend auto|quickjs|vite`，默认 `auto`），再执行对应后端 `build.sh` 的后端步骤；QuickJS 不支持的页面（例如第三方 npm 依赖）在有 pnpm 时回退 Vite；其 crate 也供 `template` core 与 WebXUI 共用。
 
 ### 1.4 准备宿主的 `plugin` 入口
 

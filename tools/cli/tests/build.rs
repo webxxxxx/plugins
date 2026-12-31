@@ -1493,3 +1493,108 @@ fn quickjs_headless_standard_project_builds_without_frontend_or_pnpm() {
     );
     let _ = std::fs::remove_dir_all(root);
 }
+
+fn template_quickjs_project(tag: &str, backend: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "plugin-tools-template-quickjs-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let context = plugin_tools::webxui_template::WebxuiTemplateContext {
+        app_id: "qjsdemo".to_string(),
+        app_name: "QuickJS Demo".to_string(),
+        app_version: "0.1.0".to_string(),
+        app_desc: "fixture".to_string(),
+        headless: false,
+        include_default_page: true,
+    };
+    plugin_tools::webxui_template::apply_webxui_project(&root, "svelte", backend, &context)
+        .expect("apply templates");
+    put(
+        &root.join(".workbench/project.json"),
+        r#"{"kind":"complex","headless":false}"#,
+    );
+    // Keep the frontend on the same small QuickJS-safe subset as the Rust fixture.
+    put(
+        &root.join("webxui/index.html"),
+        "<!doctype html><html><head><title>fixture</title></head><body><div id=\"app\"></div><script type=\"module\" src=\"/main.ts\"></script></body></html>\n",
+    );
+    put(
+        &root.join("webxui/main.ts"),
+        "import { mount } from \"svelte\";\nimport App from \"./lib/App.svelte\";\nimport \"./app.css\";\nmount(App, { target: document.getElementById(\"app\")! });\n",
+    );
+    put(
+        &root.join("webxui/lib/App.svelte"),
+        "<script lang=\"ts\">\n  import { pages } from \"./pages\";\n  const Page = $derived(pages[location.hash.slice(2) || \"home\"]);\n</script>\n<Page />\n",
+    );
+    put(
+        &root.join("webxui/lib/pages.ts"),
+        "import type { Component } from \"svelte\";\nconst modules = import.meta.glob(\"../pages/*.svelte\", { eager: true }) as Record<string, { default: Component }>;\nexport const pages: Record<string, Component> = Object.fromEntries(Object.entries(modules).map(([path, module]) => [path.replace(/^.*\\/pages\\//, \"\").replace(/\\.svelte$/, \"\"), module.default]));\n",
+    );
+    put(
+        &root.join("webxui/pages/home.svelte"),
+        "<main data-wx-id=\"root\"><h1>home</h1></main>\n",
+    );
+    put(&root.join("webxui/app.css"), "body { margin: 0; }\n");
+    let mut recipe: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("build.json")).unwrap()).unwrap();
+    recipe["build"]["env"] = serde_json::json!({
+        "*": {
+            "PATH": build_path(&root),
+            "CC": "cc"
+        }
+    });
+    put(
+        &root.join("build.json"),
+        &serde_json::to_string_pretty(&recipe).unwrap(),
+    );
+    root
+}
+
+fn assert_quickjs_build_without_node(tag: &str, backend: &str) {
+    let platform = host_target();
+    let root = template_quickjs_project(tag, backend);
+    let before = std::fs::read(root.join("build.json")).unwrap();
+    let (output, calls) = run(
+        &root,
+        &[
+            "build",
+            "--platform",
+            &platform,
+            "--frontend",
+            "quickjs",
+            "--no-verify",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let web = root.join("package/payload/web");
+    assert!(web.join("index.html").is_file(), "{}", web.display());
+    let app = std::fs::read_to_string(web.join("assets/app.js")).expect("QuickJS app.js");
+    assert!(app.contains("__WEBXUI_PRODUCTION_RUNTIME__"), "{app}");
+    assert_eq!(std::fs::read(root.join("build.json")).unwrap(), before);
+    let leftovers: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".webxui-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    assert!(
+        calls
+            .iter()
+            .any(|argv| argv.first().map(String::as_str) == Some("bundle")),
+        "{calls:?}"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn quickjs_builds_powershell_template_without_pnpm() {
+    assert_quickjs_build_without_node("powershell", "powershell");
+}
+
+#[cfg(unix)]
+#[test]
+fn quickjs_builds_c_template_without_pnpm() {
+    assert_quickjs_build_without_node("c", "c");
+}

@@ -124,7 +124,7 @@
     {
       "name": "build",
       "effect": "write",
-      "desc": "运行工程 build.json 并调用宿主 plugin bundle --unsigned 产出未签名 .spk/stage；支持平台、设备变体、fat、stage、out、frontend（auto|quickjs|vite，标准 WebXUI 工程可由内嵌 QuickJS 构建前端并只跑 cargo）；不接收签名私钥",
+      "desc": "运行工程 build.json 并调用宿主 plugin bundle --unsigned 产出未签名 .spk/stage；支持平台、设备变体、fat、stage、out、frontend（auto|quickjs|vite，标准 WebXUI 后端工程可由内嵌 QuickJS 构建前端并执行各自 build.sh 的后端步骤）；不接收签名私钥",
       "inputSchema": {
         "type": "object",
         "properties": {

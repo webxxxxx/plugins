@@ -1,9 +1,11 @@
 //! QuickJS frontend planning around a project's existing `build.json`.
 //!
-//! The plugin repository's standard WebXUI build scripts are a closed set: they
-//! build the optional Vite frontend and then cargo. When one is recognized we
-//! can replace that command for this build with the prebuilt QuickJS frontend
-//! plus cargo, then restore every temporary file when the plan drops.
+//! Standard WebXUI backend build scripts all skip the frontend helper when
+//! `WEBXUI_NO_WEB_UI=1` and build their own backend. When one is recognized we
+//! run a temporary wrapper for this build: the standard backend script runs
+//! without its frontend step, then the prebuilt QuickJS frontend is copied back.
+//! Legacy Rust scripts keep their cargo-only wrapper. Every temporary file is
+//! restored when the plan drops.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -13,7 +15,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 use crate::frontend_build::build_frontend;
-use crate::webxui_build::{has_standard_build_script, project_exposes_web_ui, PREBUILT_BUILD_SH};
+use crate::webxui_build::{
+    build_script_kind, project_exposes_web_ui, BuildScriptKind, PREBUILT_BUILD_SH,
+    PREBUILT_LEGACY_BUILD_SH,
+};
 use crate::TempStage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +94,7 @@ fn pretty_json(value: &Value) -> Result<Vec<u8>, String> {
 fn inject_prebuilt_recipe(
     root: &Path,
     prebuilt: Option<&Path>,
+    script_kind: BuildScriptKind,
 ) -> Result<FrontendRecipeGuard, String> {
     if let Some(dir) = prebuilt {
         if !dir.join("index.html").is_file() {
@@ -104,7 +110,14 @@ fn inject_prebuilt_recipe(
         .unwrap_or(0);
     let script_name = format!(".webxui-prebuilt-build-{}-{stamp}.sh", std::process::id());
     let script_path = root.join(&script_name);
-    fs::write(&script_path, PREBUILT_BUILD_SH)
+    let script = match script_kind {
+        BuildScriptKind::Legacy => PREBUILT_LEGACY_BUILD_SH,
+        BuildScriptKind::Current => PREBUILT_BUILD_SH,
+        BuildScriptKind::Custom => {
+            return Err("项目 build.sh 不是标准生成脚本，不能启用预构建前端".to_string());
+        }
+    };
+    fs::write(&script_path, script)
         .map_err(|error| format!("写入 {} 失败：{error}", script_path.display()))?;
     let guard = FrontendRecipeGuard {
         build_json_path: build_json_path.clone(),
@@ -189,11 +202,12 @@ fn recipe_pnpm_available(root: &Path) -> bool {
 fn quickjs_plan(
     root: &Path,
     web_ui: bool,
+    script_kind: BuildScriptKind,
     allow_pnpm_fallback: bool,
     pnpm_ready: bool,
 ) -> Result<PreparedFrontend, String> {
     if !web_ui {
-        let recipe = inject_prebuilt_recipe(root, None)?;
+        let recipe = inject_prebuilt_recipe(root, None, script_kind)?;
         return Ok(PreparedFrontend {
             mode: "quickjs",
             _frontend: None,
@@ -203,7 +217,7 @@ fn quickjs_plan(
     let frontend = TempStage::new()?;
     match build_frontend(root, frontend.path()) {
         Ok(_) => {
-            let recipe = inject_prebuilt_recipe(root, Some(frontend.path()))?;
+            let recipe = inject_prebuilt_recipe(root, Some(frontend.path()), script_kind)?;
             Ok(PreparedFrontend {
                 mode: "quickjs",
                 _frontend: Some(frontend),
@@ -227,19 +241,20 @@ fn quickjs_plan(
 ///
 /// The returned guard must stay alive until every recipe command has finished.
 pub fn prepare_frontend(root: &Path, mode: FrontendMode) -> Result<PreparedFrontend, String> {
-    let standard = has_standard_build_script(root);
+    let script_kind = build_script_kind(root);
+    let standard = !matches!(script_kind, BuildScriptKind::Custom);
     let web_ui = project_exposes_web_ui(root);
     match mode {
         FrontendMode::Vite => Ok(PreparedFrontend::plain("vite")),
         FrontendMode::QuickJs if !standard => {
             Err("项目 build.sh 不是标准生成脚本，不能使用无 Node 的 QuickJS 预构建".to_string())
         }
-        FrontendMode::QuickJs => quickjs_plan(root, web_ui, false, false),
+        FrontendMode::QuickJs => quickjs_plan(root, web_ui, script_kind, false, false),
         FrontendMode::Auto => {
             if !standard {
                 return Ok(PreparedFrontend::plain("vite"));
             }
-            quickjs_plan(root, web_ui, true, pnpm_available(root))
+            quickjs_plan(root, web_ui, script_kind, true, pnpm_available(root))
         }
     }
 }
@@ -303,6 +318,20 @@ mod tests {
             json!({"headless": headless, "kind": "complex"}).to_string(),
         )
         .unwrap();
+    }
+
+    fn backend_build_script(backend: &str) -> String {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("templates")
+            .join("webxui")
+            .join("backends")
+            .join(backend)
+            .join("project")
+            .join("build.sh");
+        fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
     }
 
     #[test]
@@ -374,8 +403,89 @@ mod tests {
         fs::write(root.join("build.sh"), STANDARD_BUILD_SH_LEGACY).unwrap();
         let prepared = prepare_frontend(&root, FrontendMode::Auto).expect("legacy quickjs plan");
         assert_eq!(prepared.mode(), "quickjs");
+        let recipe: Value =
+            serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
+        let command = recipe["build"]["command"][1].as_str().unwrap();
+        let script = fs::read_to_string(root.join(command)).unwrap();
+        assert!(script.contains("cargo build --release"), "{script}");
+        assert!(!script.contains("sh \"$HERE/build.sh\""), "{script}");
         drop(prepared);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn quickjs_supports_all_current_standard_backends() {
+        for backend in ["rust", "c", "powershell"] {
+            let root = temp_root(&format!("quickjs-{backend}"));
+            standard_project(&root, false, true);
+            if backend != "rust" {
+                fs::write(root.join("build.sh"), backend_build_script(backend)).unwrap();
+            }
+            assert_eq!(
+                crate::webxui_build::build_script_kind(&root),
+                BuildScriptKind::Current
+            );
+            let prepared = prepare_frontend(&root, FrontendMode::QuickJs).expect("quickjs plan");
+            assert_eq!(prepared.mode(), "quickjs");
+            let recipe: Value =
+                serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
+            let command = recipe["build"]["command"][1].as_str().unwrap();
+            assert!(command.starts_with(".webxui-prebuilt-build-"), "{backend}: {command}");
+            let script = fs::read_to_string(root.join(command)).unwrap();
+            assert!(
+                script.contains("WEBXUI_NO_WEB_UI=1 sh \"$HERE/build.sh\""),
+                "{backend}: wrapper must run the backend build script: {script}"
+            );
+            let prebuilt = recipe["build"]["env"]["*"]["WEBXUI_PREBUILT_WEB"]
+                .as_str()
+                .expect("prebuilt env");
+            assert!(Path::new(prebuilt).join("index.html").is_file());
+            drop(prepared);
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn headless_c_and_powershell_standard_scripts_use_no_web_recipe() {
+        for backend in ["c", "powershell"] {
+            let root = temp_root(&format!("quickjs-headless-{backend}"));
+            standard_project(&root, true, false);
+            fs::write(root.join("build.sh"), backend_build_script(backend)).unwrap();
+            let prepared = prepare_frontend(&root, FrontendMode::Auto).expect("headless plan");
+            assert_eq!(prepared.mode(), "quickjs");
+            let recipe: Value =
+                serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
+            assert_eq!(recipe["build"]["env"]["*"]["WEBXUI_NO_WEB_UI"], json!("1"));
+            assert!(recipe["build"]["env"]["*"]
+                .get("WEBXUI_PREBUILT_WEB")
+                .is_none());
+            drop(prepared);
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn node_dependency_pages_can_still_use_vite_for_c_and_powershell() {
+        for backend in ["c", "powershell"] {
+            let root = unsupported_frontend_project(&format!("{backend}-node-deps"));
+            fs::write(root.join("build.sh"), backend_build_script(backend)).unwrap();
+            let before = fs::read(root.join("build.json")).unwrap();
+            let prepared = quickjs_plan(&root, true, BuildScriptKind::Current, true, true)
+                .expect("auto vite fallback");
+            assert_eq!(prepared.mode(), "vite");
+            assert_eq!(fs::read(root.join("build.json")).unwrap(), before);
+            drop(prepared);
+            let prepared =
+                prepare_frontend(&root, FrontendMode::Vite).expect("explicit vite mode");
+            assert_eq!(prepared.mode(), "vite");
+            assert_eq!(fs::read(root.join("build.json")).unwrap(), before);
+            drop(prepared);
+            let error = quickjs_plan(&root, true, BuildScriptKind::Current, false, true)
+                .err()
+                .expect("quickjs mode must not fall back");
+            assert!(error.contains("QuickJS 前端生产构建失败"), "{error}");
+            let _ = fs::remove_dir_all(&root);
+        }
     }
 
     #[test]
@@ -408,11 +518,12 @@ mod tests {
     fn quickjs_failure_falls_back_to_vite_only_when_pnpm_is_allowed() {
         let root = unsupported_frontend_project("fallback");
         let before = fs::read(root.join("build.json")).unwrap();
-        let prepared = quickjs_plan(&root, true, true, true).expect("auto fallback");
+        let prepared = quickjs_plan(&root, true, BuildScriptKind::Current, true, true)
+            .expect("auto fallback");
         assert_eq!(prepared.mode(), "vite");
         assert_eq!(fs::read(root.join("build.json")).unwrap(), before);
         drop(prepared);
-        let error = quickjs_plan(&root, true, false, true)
+        let error = quickjs_plan(&root, true, BuildScriptKind::Current, false, true)
             .err()
             .expect("quickjs mode must not fall back");
         assert!(error.contains("QuickJS 前端生产构建失败"), "{error}");
@@ -423,7 +534,7 @@ mod tests {
     fn quickjs_failure_without_pnpm_is_an_error() {
         let root = unsupported_frontend_project("no-pnpm");
         let before = fs::read(root.join("build.json")).unwrap();
-        let error = quickjs_plan(&root, true, true, false)
+        let error = quickjs_plan(&root, true, BuildScriptKind::Current, true, false)
             .err()
             .expect("no pnpm fallback must fail");
         assert!(error.contains("没有 pnpm/Vite 回退"), "{error}");

@@ -1,12 +1,13 @@
 //! WebXUI 标准工程的构建脚本契约与预构建前端打包工具。
 //!
-//! 这些脚本由 WebXUI 脚手架写入项目；`plugin-tools` 负责识别它们并把页面工程
-//! 的前端构建切换到 QuickJS 预构建产物。当前标准 Rust 构建脚本直接从
-//! `templates/webxui/backends/rust/project/build.sh` 嵌入，避免模板与识别常量漂移；
-//! 旧版脚本原文保留在这里，仅用于识别和升级。
+//! 当前标准后端构建脚本（`templates/webxui/backends/*/project/build.sh`）都接受
+//! `WEBXUI_NO_WEB_UI=1` 并在有页面时调用前端 helper；`plugin-tools` 识别这些脚本后
+//! 用 QuickJS 预构建前端，再经通用 wrapper 执行原标准脚本的后端步骤。旧版 Rust
+//! 脚本（`STANDARD_BUILD_SH_LEGACY`）继续用 cargo 专用 wrapper 识别和升级。
 
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use serde_json::Value;
 
@@ -58,8 +59,43 @@ esac
 pub const STANDARD_BUILD_SH: &str =
     include_str!(concat!(env!("OUT_DIR"), "/webxui_standard_build_sh.txt"));
 
+const STANDARD_BUILD_SCRIPTS_JSON: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/webxui_standard_build_scripts.json"));
+
+/// 当前标准后端脚本：执行它时传 `WEBXUI_NO_WEB_UI=1` 跳过前端步骤，构建结束后再放回
+/// QuickJS 预构建的前端。
 pub const PREBUILT_BUILD_SH: &str = r#"#!/bin/sh
-# WebXUI 预构建前端发布脚本（ADR-0151）。
+# WebXUI 预构建前端发布脚本（ADR-0166）。
+# 标准后端 build.sh 在 WEBXUI_NO_WEB_UI=1 时跳过自己的前端步骤；
+# 这里执行后端构建，再把 QuickJS 预构建前端放回 package/payload/web。
+set -eu
+NAME=$1
+VERSION=$2
+PLATFORM=$3
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$HERE"
+if [ "${WEBXUI_NO_WEB_UI:-}" = "1" ]; then
+  PREBUILT=
+else
+  PREBUILT=${WEBXUI_PREBUILT_WEB:-}
+  if [ -z "$PREBUILT" ] || [ ! -f "$PREBUILT/index.html" ]; then
+    echo "WebXUI prebuilt frontend is missing" >&2
+    exit 1
+  fi
+fi
+WEBXUI_NO_WEB_UI=1 sh "$HERE/build.sh" "$NAME" "$VERSION" "$PLATFORM"
+if [ -n "$PREBUILT" ]; then
+  rm -rf "$HERE/package/payload/web"
+  mkdir -p "$HERE/package/payload/web"
+  cp -R "$PREBUILT/." "$HERE/package/payload/web/"
+else
+  rm -rf "$HERE/package/payload/web"
+fi
+"#;
+
+/// 旧版 Rust 标准脚本不识别 `WEBXUI_NO_WEB_UI`，因此仍用 bypass 脚本直接执行 cargo。
+pub const PREBUILT_LEGACY_BUILD_SH: &str = r#"#!/bin/sh
+# WebXUI 旧版 Rust 标准脚本的预构建前端发布脚本（ADR-0151）。
 set -eu
 NAME=$1
 PLATFORM=$3
@@ -90,6 +126,23 @@ case "$PLATFORM" in
 esac
 "#;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildScriptKind {
+    Current,
+    Legacy,
+    Custom,
+}
+
+fn standard_build_scripts() -> &'static [String] {
+    static SCRIPTS: OnceLock<Vec<String>> = OnceLock::new();
+    SCRIPTS
+        .get_or_init(|| {
+            serde_json::from_str::<Vec<String>>(STANDARD_BUILD_SCRIPTS_JSON)
+                .expect("内嵌的 WebXUI 标准 backend build.sh 列表损坏")
+        })
+        .as_slice()
+}
+
 pub fn normalized_build_script(text: &str) -> String {
     text.replace("\r\n", "\n").trim_end().to_string()
 }
@@ -98,13 +151,26 @@ pub fn is_legacy_standard_build_script(text: &str) -> bool {
     normalized_build_script(text) == normalized_build_script(STANDARD_BUILD_SH_LEGACY)
 }
 
-pub fn has_standard_build_script(root: &Path) -> bool {
+pub fn build_script_kind(root: &Path) -> BuildScriptKind {
     let Ok(actual) = fs::read_to_string(root.join("build.sh")) else {
-        return false;
+        return BuildScriptKind::Custom;
     };
     let actual = normalized_build_script(&actual);
-    actual == normalized_build_script(STANDARD_BUILD_SH)
-        || actual == normalized_build_script(STANDARD_BUILD_SH_LEGACY)
+    if actual == normalized_build_script(STANDARD_BUILD_SH_LEGACY) {
+        return BuildScriptKind::Legacy;
+    }
+    if actual == normalized_build_script(STANDARD_BUILD_SH)
+        || standard_build_scripts()
+            .iter()
+            .any(|script| normalized_build_script(script) == actual)
+    {
+        return BuildScriptKind::Current;
+    }
+    BuildScriptKind::Custom
+}
+
+pub fn has_standard_build_script(root: &Path) -> bool {
+    !matches!(build_script_kind(root), BuildScriptKind::Custom)
 }
 
 fn scaffold_project_headless(root: &Path) -> bool {

@@ -21,10 +21,11 @@ JSON 结果。组件包自带 `templates/` 与 `sdk/`（构建时从仓库根复
 
 边界：`build` 不接收签名私钥、不做发布、不访问 Git；QuickJS 前端生产编译器、标准
 WebXUI `build.sh` 契约与打包/校验逻辑都在 `plugin-tools` crate（本组件直接依赖它），
-最终仍由宿主 `plugin bundle` 打包。标准 WebXUI 工程在 `frontend:auto`（默认）下先用
-QuickJS 构建前端，再只跑 cargo，不需要 Node/pnpm；QuickJS 失败且环境有 pnpm 时才回退
-项目原 `build.json`（Vite），`quickjs` 禁止回退，自定义 `build.sh` 保持原流程（C/PowerShell
-后端的页面工程因此走项目自己的 Vite helper，需要 Node/pnpm）。标准 Rust 工程的 `Cargo.toml` 以 git
+最终仍由宿主 `plugin bundle` 打包。所有标准 WebXUI 后端工程（Rust/C/PowerShell 的标准 `build.sh`）
+在 `frontend:auto`（默认）下先用 QuickJS 构建前端，再执行项目 `build.sh` 的后端步骤，不需要
+Node/pnpm；QuickJS 不支持的页面（例如第三方 npm 依赖）失败且环境有 pnpm 时才回退项目原
+`build.json`（Vite），`quickjs` 禁止回退，`vite` 强制原路径，自定义 `build.sh` 保持原流程。
+标准 Rust 工程的 `Cargo.toml` 以 git
 依赖引用 `svcd-plugin` 与 `webxui-app-runtime`；C/PowerShell 后端模板在创建项目时把 SDK 协议壳与
 WebXUI runtime 写入工程（由模板的 `backend.json` 声明）。
 
