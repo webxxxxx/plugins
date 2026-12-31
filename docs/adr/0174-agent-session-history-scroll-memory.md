@@ -1,6 +1,7 @@
 # ADR-0174：Agent 会话切换保留主聊天历史位置
 
-- 状态：Accepted（2026-12-31）
+- 状态：Superseded（2026-12-31，由 ADR-0175 撤回）
+- 撤回说明：用户反馈会话切换后的历史滚动卡顿，并明确要求还原上次更改；已由 ADR-0175 撤回实现，下文保留当时记录与验证证据。
 - 关联 issue：#259
 - 关联代码：`plugins/agent/package/payload/web/agent.js`、`plugins/agent/package/payload/web/agent-scroll-state.js`、`plugins/agent/tests/ui-dom.test.mjs`、`plugins/agent/tests/agent-scroll-state.test.mjs`、`plugins/agent/README.md`
 

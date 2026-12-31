@@ -1204,3 +1204,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 真实宿主（分支）：Agent 0.41.153 PID **12940**；Edge CDP **8 项全部通过**。A「5 保存失败路径…」底部 `698/698`，滚动到顶加载更早历史后 `scrollHeight=3118`（原尾部 1264），定位 `scrollTop=60`；切到 B「查询有哪些逆向工具」（`maxScroll=1481`、底部）再回 A，在人为延迟 600ms 的 `session_view(offset=0, limit=14)` 期间界面仍停留 B，随后恢复 `scrollTop=60`、`scrollHeight=3118`、更早内容可见、回到底部按钮可见且不在底部。A 回到底部后再切走/切回仍为 `698/698` 且按钮隐藏。页面无脚本异常；唯一 404 为宿主既有 `favicon.ico`。分支 SPK **12,336,128 B**（sha256 `e48d28f2…b4772b99`），安装二进制 `019bf48f…83ac02d3` 与分支 target release 一致，安装后的 `agent.js`/`agent-scroll-state.js` 与分支源文件哈希一致。
 - 边界：只保留页面内存中的主聊天位置，不跨刷新/重启；底部会话恢复后继续跟随最新底部（不再保留之前加载的更早窗口）；离开期间历史被回退/改写导致锚点/布局不匹配时按 top 回退，不修改历史内容。
 - 合并后 main（`f53edfa`）：重建并安装 Agent 0.41.153 SPK **12,326,400 B**（sha256 `63c01940…3debc933`），安装二进制 `326a40e7…5af5f64d` 与 main target release 一致，Agent PID **10152**；安装后的 `agent.js`/`agent-scroll-state.js`/`index.html` 与 main 源文件哈希一致。main 安装后再次运行同一真实宿主 Edge 8 项检查全部通过，唯一 404 仍为 `favicon.ico`，活动会话仍为原来的 `session-1798586296811766405`。
+- 已撤回：用户反馈滚动卡顿并要求还原上次更改，见 §140 / ADR-0175；恢复会话切换后回到消息底部的原行为。
+
+## 140. Agent 撤回会话切换保留历史位置（#260，ADR-0175）
+
+- 用户决定：上次改动安装后反馈“现在滚动感觉卡卡的”，随后明确要求“agent还原上次更改”。撤回 #259 / ADR-0174 的会话历史位置保持，不加保留新功能的折中补丁。
+- 实现：将 `agent.js`、`ui-dom.test.mjs`、Agent README 恢复到 ADR-0174 之前的基线；删除 `agent-scroll-state.js` 与 `agent-scroll-state.test.mjs`。保留 ADR-0174 / §139 作为历史并标记 Superseded，新增 ADR-0175 记录撤回；不改后端、消息发送/流式输出、turn rail、同会话内文件/子会话 tab，不触碰 main 上用户的 zword / WebXUI 未提交文件或其他 worktree。
+- 自动验证（分支）：`agent.js`、`ui-dom.test.mjs`、Agent README 与基线 `971f4a0` 对应文件 SHA-256 一致；相关 Agent Node 测试、`node --check`、`git diff --check` 通过；`plugins/agent` 无 `agent-scroll-state`、`sessionScroll`、`pendingSessionScroll` 引用。
+- 真实宿主（分支）：Agent 0.41.153 PID **11816**；Edge 检查 5 项全部通过。长会话 A 定位 `scrollTop=60`、`scrollHeight=2434`，切到 B 再回 A 后回到 `scrollTop=1603` / `maxScroll=1603`、`scrollHeight=2169`、位于底部且按钮隐藏；资源中没有 `agent-scroll-state.js`，无页面脚本异常，活动会话恢复为 `session-1798562620331270203`。分支 SPK **12,328,960 B**（sha256 `05b4c17e…6cc5646a3`），安装二进制 `95572d9f…800a5da2` 与分支 target release 一致；安装后的 `agent.js` 与基线哈希一致，`agent-scroll-state.js` 不存在。
+- 边界：恢复切换会话后回到消息底部的旧行为，不再保留之前的查看位置；历史 ADR/runbook 记录和原活动会话保留。
