@@ -130,8 +130,8 @@ WORDCRAFT_SKIP_PREBUILD=1 sh build.sh wordcraft 0.1.0 x86_64-pc-windows-msvc
 | `package/payload/bin/wordcraft-cli(.exe)` | Windows 取自 `wordcraft-0.22.0-windows-x64-portable.zip`、Linux 取自 `wordcraft-0.22.0-linux-x86_64.tar.gz`、macOS 取自 `wordcraft-cli-0.22.0-macos-universal.zip` |
 
 `sha256` 来自上游发布的 `SHA256SUMS.txt`（该文件自身的摘要钉在 `prebuild.json` 的
-`sums_sha256`），所以**没下载过资产也能先把摘要钉对**；`size` 不钉就不校验字节数，
-在一台能联网的机器上跑一次 `--pin` 会把 sha256/size 一并写回去：
+`sums_sha256`），所以**没下载过资产也能先把摘要钉对**；`size` 已由一次 `--pin` 补全
+（4 个资产都钉了字节数，构建时 sha256 与 size 都校）。上游换版本时照旧：
 
 ```sh
 python3 scripts/prepare_payload.py --root . --pin
@@ -144,6 +144,9 @@ python3 scripts/prepare_payload.py --root . --pin
 ### 镜像上传（七牛）
 
 同一套文件由 `scripts/prebuild_mirror.py` 镜像到七牛桶的 `prebuild/wordcraft/v0.22.0/`：
+
+凭据（`ak`/`sk`/`bucket`/`domain`）本机从宿主 `secret` 核心组件取（组 `qiniu`，只注入进程环境，
+用完即删的 runner）；CI 从 `QINIU_*` secrets 取。两者都不进仓库、不进日志。
 
 ```
 prebuild/wordcraft/v0.22.0/<资产文件>
@@ -168,7 +171,8 @@ QINIU_DOMAIN=https://<七牛域名> python3 scripts/prebuild_mirror.py verify --
 
 版本目录不可变：`<prefix>/<version>/manifest.json` 已存在时上传会被拒绝，要换内容就发新版本。
 工具本身是 `skills/qiniu-prebuild` 的通用 `scripts/qiniu_prebuild.py`（本仓 `scripts/qiniu_prebuild.py`
-是它的副本）。CI 由 `.github/workflows/wordcraft-prebuild.yml` 跑 dry-run + 上传。
+是它的副本）。CI 由 `.github/workflows/wordcraft-prebuild.yml` 跑 dry-run + 上传；**没配
+`QINIU_*` secrets 时上传任务明确跳过并打印缺哪个，不算失败**（dry-run 任务照常跑）。
 
 ### 测试
 

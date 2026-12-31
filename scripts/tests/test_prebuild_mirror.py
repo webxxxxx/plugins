@@ -519,6 +519,24 @@ class RepoHygieneTest(unittest.TestCase):
         self.assertIn("--dry-run", text, "dry-run 任务要真的跑 --dry-run")
         self.assertIn("scripts/prebuild_mirror.py", text)
 
+    def test_the_upload_job_skips_when_the_secrets_are_missing(self):
+        workflow = REPO / ".github" / "workflows" / "wordcraft-prebuild.yml"
+        text = workflow.read_text(encoding="utf-8")
+        # 缺 secrets 时要有守卫：装 SDK 与上传都被 ready 输出门住，dry-run 任务不受影响。
+        self.assertIn(
+            "steps.creds.outputs.ready == 'true'",
+            text,
+            "上传与装 SDK 的步骤要被 secrets 守卫门住，缺凭据时跳过而不是失败",
+        )
+        self.assertIn("GITHUB_OUTPUT", text, "守卫步骤要把 ready 写成 step output")
+        self.assertIn("id: creds", text, "守卫步骤要有 id，上面的门才能引用")
+        # 守卫要检查四个必需项（域名缺了 version_base 会直接报错，也算没凭据）。
+        for name in ("QINIU_ACCESS_KEY", "QINIU_SECRET_KEY", "QINIU_BUCKET", "QINIU_DOMAIN"):
+            self.assertIn(name, text, "守卫要检查 %s" % name)
+        # 守卫不能把凭据值打出来。
+        self.assertNotIn("echo $QINIU_ACCESS_KEY", text)
+        self.assertNotIn("echo \"$QINIU_ACCESS_KEY\"", text)
+
     def test_the_skill_tool_is_copied_verbatim_and_exposes_dry_run_and_out_dir(self):
         tool = SCRIPTS / "qiniu_prebuild.py"
         self.assertTrue(tool.is_file(), "缺 scripts/qiniu_prebuild.py")
