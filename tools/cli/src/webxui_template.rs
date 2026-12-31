@@ -276,6 +276,12 @@ fn validate_frontend(embedded: EmbeddedTemplate) -> Result<FrontendTemplate, Str
             ));
         }
     }
+    let frontend_prefix = format!("{frontend_root}/");
+    if !paths.iter().any(|path| path.starts_with(&frontend_prefix)) {
+        return Err(format!(
+            "WebXUI 前端模板 {id}: frontend_root 指向的工程目录不存在：{frontend_root}"
+        ));
+    }
     project.sort_by(|left, right| left.path.cmp(&right.path));
 
     let mut prompts = BTreeMap::new();
@@ -1064,5 +1070,39 @@ mod tests {
         };
         let error = validate_backend(embedded).unwrap_err();
         assert!(error.contains("缺少提示词 guidelines.md"), "{error}");
+    }
+
+    #[test]
+    fn rejects_frontend_root_missing_from_embedded_project_files() {
+        let embedded = EmbeddedTemplate {
+            dir: "svelte".to_string(),
+            meta: json!({
+                "schema": 1,
+                "id": "svelte",
+                "label": "Svelte",
+                "description": "d",
+                "frontend": "svelte",
+                "editor": "svelte",
+                "frontend_root": "front",
+                "default_page": "webxui/pages/home.svelte"
+            }),
+            project: vec![EmbeddedFile {
+                path: "webxui/pages/home.svelte".to_string(),
+                content: "x".to_string(),
+            }],
+            prompts: vec![
+                EmbeddedPrompt {
+                    name: "guidelines".to_string(),
+                    content: "x".to_string(),
+                },
+                EmbeddedPrompt {
+                    name: "prototype".to_string(),
+                    content: "x".to_string(),
+                },
+            ],
+            vendor: vec![],
+        };
+        let error = validate_frontend(embedded).unwrap_err();
+        assert!(error.contains("frontend_root"), "{error}");
     }
 }

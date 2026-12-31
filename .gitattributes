@@ -29,3 +29,7 @@ plugins/*/vendor/prebuilt/*/SHA256SUMS -binary text eol=lf
 # 用的：CRLF 会给名字尾巴添一个 \r，Windows 检出就校验不过。
 plugins/*/variants/*/SHA256SUMS text eol=lf
 *.py   text eol=lf
+
+# WebXUI 模板会被编译期嵌入为生成工程文件；统一 LF，避免 Windows 检出把
+# Svelte/TS/C/PowerShell 转成 CRLF 后与脚手架识别常量或跨平台产物不一致。
+templates/webxui/** text eol=lf

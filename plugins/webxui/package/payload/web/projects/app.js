@@ -7,6 +7,7 @@
  */
 import { bindDialogDismiss, closeDialog, openDialog } from "../dialogs.mjs";
 import { pluginUI } from "../plugin-ui.mjs";
+import { importedProjectSelection } from "../workbench-model.mjs";
 import { createTreeFold } from "./tree-fold.js";
 import {
   applyDevelopmentMigrations,
@@ -2525,7 +2526,11 @@ async function importProject(event) {
     if (payload?.format === "webxui-svelte-project/1") {
       const imported = await invoke("import_file", { document: payload });
       await loadFiles();
-      await selectProject(imported.id);
+      if (importedProjectSelection(imported.id, state.complexes) === "complex") {
+        await selectComplex(imported.id);
+      } else {
+        await selectProject(imported.id);
+      }
       return;
     }
     if (payload === null || typeof payload !== "object" || !Array.isArray(payload.pages)) {

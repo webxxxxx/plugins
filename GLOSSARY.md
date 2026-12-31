@@ -136,11 +136,11 @@ _Avoid_: 文件块、图片 base64、独立 bug 附件表
 _Avoid_: A2UI UI Pack、QuickJS pack 编译
 
 **标准 spk 工程（Standard spk project）**:
-简单与复杂项目共用的标准插件工程：`package/` 打包根、`src/` 只放 Rust 后端、`webxui/` Vite + Svelte + Tailwind 前端工程根、`build.json`/`build.sh` 等标准构建文件；简单项目只跳过 workbench/需求/git 流程，不另造前端或构建模型。本地标准包发布直接把项目根交给 `template.build`，不再导出 AOT 工程。区别于本仓库早先定义的“应用工程”（见 ADR-0008/ADR-0068）。
+简单与复杂项目共用的标准插件工程：`package/` 打包根；前端由所选前端模板提供（默认 Svelte，前端工程根为 `webxui/`，Vite + Svelte 5，按项目现有 CSS 与内置组件样式，不依赖 Tailwind）；后端由所选后端模板提供（默认 Rust，另有 C、PowerShell 后端；入口分别为 `src/main.rs`、`src/main.c`、`src/main.ps1`）；`build.json`/`build.sh` 等构建文件也来自对应后端模板。简单项目只跳过 workbench/需求/git 流程，不另造前端或构建模型；复杂项目可标记 headless，此时没有前端工程，只保留后端与 manifest。本地标准包发布直接把项目根交给 `template.build`，不再导出 AOT 工程。区别于本仓库早先定义的“应用工程”（见 ADR-0008/ADR-0068/ADR-0165）。
 _Avoid_: front 工程、导出工程
 
 **前端工程根（Frontend project root）**:
-项目里的 `webxui/` 目录，是 Vite + Svelte + Tailwind 前端工程：`pages/*.svelte`、`components/*.svelte`、`lib/`、`tests/`、`package.json`、`vite.config.ts` 等；是标准 spk 工程的唯一前端事实源。Node 只用于构建/预览，运行时不需要 Node；不再使用 A2UI/AOT。
+所选前端模板的前端工程根（Svelte 默认 `webxui/`），是标准 spk 工程的前端事实源。Svelte 模板是 Vite + Svelte 5 工程：`pages/*.svelte`、`components/*.svelte`、`lib/`、`tests/`、`package.json`、`vite.config.ts` 等，使用项目现有 CSS/组件样式，不依赖 Tailwind。Node 只用于构建/预览，运行时不需要 Node；不再使用 A2UI/AOT。headless 项目没有前端工程根。
 _Avoid_: front、前端 dist、无 Node 前端
 
 **页面源（Page source）**:
@@ -160,7 +160,7 @@ _Avoid_: 原型草稿、已确认快照（指工件）
 _Avoid_: 导入组件、A2UI 组件包
 
 **后端状态能力（Backend state capability）**:
-标准 spk 工程 Rust 后端自带的 `state` 能力：把 JSON 状态原子写入插件 data 目录，提供 load/save/delete/get/set/patch；只负责持久化，业务规则仍由应用后端能力实现。Svelte 页面通过模块化宿主 SDK 的 capability 调用访问；不使用宿主 `file` 能力替代它。
+标准 spk 工程后端 SDK 自带的 `state` 能力（Rust/C/PowerShell runtime 语义一致）：把 JSON 状态原子写入插件 data 目录，提供 load/save/delete/get/set/patch；只负责持久化，业务规则仍由应用后端能力实现。Svelte 页面通过模块化宿主 SDK 的 capability 调用访问；不使用宿主 `file` 能力替代它。
 _Avoid_: 前端 store、localStorage 状态、functionCall 状态
 
 **临时 UI 状态（Transient UI state）**:

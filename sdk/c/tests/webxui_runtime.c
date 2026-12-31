@@ -29,6 +29,17 @@ static void expect_error(const char *name, const char *args, const char *needle)
     svcd_outcome_free(&outcome);
 }
 
+static void expect_absent(const char *name, const char *args, const char *needle) {
+    svcd_outcome outcome = webxui_app_handle(name, args, NULL);
+    assert(outcome.kind == 0);
+    assert(outcome.text != NULL);
+    if (strstr(outcome.text, needle) != NULL) {
+        fprintf(stderr, "%s: unexpected %s in %s\n", name, needle, outcome.text);
+        abort();
+    }
+    svcd_outcome_free(&outcome);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
 #ifdef _WIN32
@@ -67,6 +78,25 @@ int main(int argc, char **argv) {
     expect_error("state", "{\"op\":\"get\"}", "需要 path");
     expect_ok("state", "{\"op\":\"delete\"}", "\"ok\":true");
     expect_ok("state", "{\"op\":\"load\"}", "\"state\":null");
+    expect_ok(
+        "state",
+        "{\"op\":\"patch\",\"patch\":{\"gone\":null,\"keep\":1,\"nested\":{\"drop\":null,\"kept\":2}}}",
+        "\"keep\":1");
+    expect_ok("state", "{\"op\":\"load\"}", "\"kept\":2");
+    expect_absent("state", "{\"op\":\"load\"}", "\"gone\"");
+    expect_absent("state", "{\"op\":\"load\"}", "\"drop\"");
+    expect_ok("state", "{\"op\":\"save\",\"state\":\"not-object\"}", "\"persisted\":true");
+    expect_ok(
+        "state",
+        "{\"op\":\"patch\",\"patch\":{\"a\":null,\"b\":1,\"z\":{\"n\":null,\"v\":2}}}",
+        "\"b\":1");
+    expect_ok("state", "{\"op\":\"load\"}", "\"v\":2");
+    expect_absent("state", "{\"op\":\"load\"}", "\"a\":null");
+    expect_absent("state", "{\"op\":\"load\"}", "\"n\":null");
+    expect_ok(
+        "state",
+        "{\"op\":\"patch\",\"patch\":\"replacement\"}",
+        "\"state\":\"replacement\"");
 
     FILE *capture = tmpfile();
     assert(capture != NULL);

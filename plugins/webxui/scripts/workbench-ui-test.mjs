@@ -19,6 +19,7 @@ import {
   flowStepStateLabel,
   formatLocalTimestamp,
   gateRows,
+  importedProjectSelection,
   isCompletionComment,
   nextStageLabel,
   parseRequirementContent,
@@ -104,6 +105,17 @@ test("project create passes selected frontend and backend and keeps old calls co
     projectCreateArgs({ workspace: "/tmp/x", frontend: " ", backend: " " }).backend,
     undefined,
   );
+});
+
+test("imported headless archives select the complex project view", () => {
+  assert.equal(importedProjectSelection("p1", [{ id: "p1" }]), "complex");
+  assert.equal(importedProjectSelection("p1", []), "project");
+  assert.equal(importedProjectSelection("p1", null), "project");
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(app, /importedProjectSelection\(imported\.id, state\.complexes\)/);
 });
 
 test("decision open parses option lines and free text guard", () => {

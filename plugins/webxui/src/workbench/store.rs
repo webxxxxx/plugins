@@ -436,6 +436,20 @@ fn validate_project_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 默认项目目录：用户目录下 `.webxui/projects/<slug>-<hash>`。
+pub(crate) fn default_project_workspace(title: &str) -> Result<PathBuf, String> {
+    let slug = slugify(title, "work");
+    let suffix = &stable_hash(&format!("{title}|{slug}"))[..8];
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .ok_or_else(|| "无法确定默认项目目录（缺少 USERPROFILE/HOME）".to_string())?;
+    Ok(home
+        .join(".webxui")
+        .join("projects")
+        .join(format!("{slug}-{suffix}")))
+}
+
 fn fnv1a(seed: u64, bytes: &[u8]) -> u64 {
     let mut hash = seed;
     for byte in bytes {
@@ -856,15 +870,7 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         });
     let workspace = match requested_workspace {
         Some(raw) => PathBuf::from(raw),
-        None if kind == "simple" => {
-            let slug = slugify(&title, "work");
-            let suffix = &stable_hash(&format!("{title}|{slug}"))[..8];
-            let home = std::env::var_os("USERPROFILE")
-                .or_else(|| std::env::var_os("HOME"))
-                .map(PathBuf::from)
-                .ok_or_else(|| "无法确定默认项目目录（缺少 USERPROFILE/HOME）".to_string())?;
-            home.join(".webxui").join("projects").join(format!("{slug}-{suffix}"))
-        }
+        None if kind == "simple" => default_project_workspace(&title)?,
         None => return Err("复杂项目需要 workspace（绝对路径）".to_string()),
     };
     if !workspace.is_absolute() {

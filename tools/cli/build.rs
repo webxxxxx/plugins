@@ -71,6 +71,20 @@ fn main() {
         "backends": backends,
     });
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let rust_build_sh = templates_root
+        .join("backends")
+        .join("rust")
+        .join("project")
+        .join("build.sh");
+    println!("cargo:rerun-if-changed={}", rust_build_sh.display());
+    let standard_build_sh = fs::read_to_string(&rust_build_sh)
+        .unwrap_or_else(|error| panic!("read {}: {error}", rust_build_sh.display()))
+        .replace("\r\n", "\n");
+    fs::write(
+        out_dir.join("webxui_standard_build_sh.txt"),
+        standard_build_sh,
+    )
+    .expect("write embedded WebXUI standard build script");
     fs::write(
         out_dir.join("webxui_templates.json"),
         serde_json::to_string(&catalog).expect("serialize embedded WebXUI templates"),
@@ -222,7 +236,8 @@ fn collect_vendor(
             .unwrap_or_else(|| panic!("WebXUI backend {template_id}: vendor item missing target"));
         let path = repo_root.join(source);
         let content = fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("read vendor {}: {error}", path.display()));
+            .unwrap_or_else(|error| panic!("read vendor {}: {error}", path.display()))
+            .replace("\r\n", "\n");
         files.push(json!({"source": source, "target": target, "content": content}));
     }
     files
@@ -253,7 +268,8 @@ fn collect_prompts(dir: &Path, owner: &str) -> Vec<Value> {
             dir.display()
         );
         let content = fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+            .replace("\r\n", "\n");
         assert!(
             !content.trim().is_empty(),
             "{}: prompt {name} is empty",
@@ -292,7 +308,8 @@ fn collect_files(root: &Path, dir: &Path) -> Vec<Value> {
                 .to_string_lossy()
                 .replace('\\', "/");
             let content = fs::read_to_string(&path)
-                .unwrap_or_else(|error| panic!("{} must be UTF-8 text: {error}", path.display()));
+                .unwrap_or_else(|error| panic!("{} must be UTF-8 text: {error}", path.display()))
+                .replace("\r\n", "\n");
             json!({"path": relative, "content": content})
         })
         .collect()

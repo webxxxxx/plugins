@@ -108,6 +108,13 @@ export function projectCreateArgs(form) {
   return args;
 }
 
+/** 导入的 .wxui 若创建了 complex 项目（例如 headless 归档），界面应进入 complex 视图。 */
+export function importedProjectSelection(id, complexes) {
+  return Array.isArray(complexes) && complexes.some((project) => project?.id === id)
+    ? 'complex'
+    : 'project';
+}
+
 /** 手动添加 Decision 表单 → wb_decisions_open 参数。 */
 export function decisionOpenArgs(projectId, form) {
   const question = asText(form?.question);

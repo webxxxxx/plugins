@@ -163,7 +163,7 @@ function Merge-WebXuiPatch {
         return Copy-WebXuiJsonValue $Patch
     }
     if (-not (Test-WebXuiObjectLike $Base)) {
-        return Copy-WebXuiJsonValue $Patch
+        $Base = [pscustomobject]@{}
     }
     if ($Patch -is [System.Collections.IDictionary]) {
         $pairs = @()
@@ -303,9 +303,6 @@ function Invoke-WebXuiStateCall {
                 return New-WebXuiErrorOutcome 'state 的 patch 需要 patch'
             }
             $patch = Get-WebXuiArgument $Arguments 'patch'
-            if (-not (Test-WebXuiObjectLike $patch)) {
-                return New-WebXuiErrorOutcome 'state 的 patch 必须是对象'
-            }
             $state = Read-WebXuiState $path
             $state = Merge-WebXuiPatch -Base $state -Patch $patch
             $persisted = Write-WebXuiState -Path $path -State $state

@@ -183,3 +183,17 @@ templates/webxui/
   - 宿主服务进程 PATH 未包含 gcc 时，C 项目真实发布最初报 `template.build: sh exited 127`；在测试项目 `build.json` 的 `build.env["*"]` 配置本机 `PATH=D:\\soft\\mingw64\\bin` 与 `CC=D:\\soft\\mingw64\\bin\\gcc.exe` 后成功。该配置属于项目的构建 env，`prepare_build` 保留它；普通用户需在宿主进程 PATH 或项目 `build.json` 提供 C 编译器。
   - 有页面 C/PowerShell 的真实发布需要 Node/pnpm（`prepare_build` 已自动合并发现到的 node/pnpm 与 cargo 目录）；Rust 走 QuickJS 无 Node。未把 Shell 接入标准后端，未实现任意非 Svelte 前端。
 - 验证清理：6 个临时项目登记逐个调用 `wb_project_delete` 删除；临时 workspaces、catalog、解包目录与脚本在提交前清理。
+
+### 审查修复（2026-12-31，#250）
+
+- `.wxui`：导出内容增加 `headless`；导入 headless 归档时创建 complex headless 项目（默认工作区在用户目录 `.webxui/projects/`），按项目两轴走模板且不写入前端；不带该字段的旧归档仍按 simple 项目导入；UI 导入后按项目类型选择 simple/complex 视图。补 headless 往返与有页面兼容测试。
+- 源码 ZIP：非 Cargo staging 改用 `ensure_scaffold_for_templates(..., project.kind, frontend, backend, project.headless)`，按项目真实类型/headless 补脚手架，不再把 headless 当非 headless；生成的源码说明改为按所选前端/后端/headless 描述环境、构建和目录（C 不要求 Node、headless 不写 `webxui/`，也不再声称存在 `sdk/rust/`）。补三后端 headless 源码 ZIP 测试与 usage 断言。
+- C/PowerShell merge-patch：按 RFC 7396 与 Rust 对齐；patch 为对象时无论 base 是否对象都先归一为 `{}` 再递归，null 成员删除键（含旧状态缺失/非对象和嵌套对象）；PowerShell 同时去掉 patch 必须是对象的额外限制，允许非对象 patch 与 Rust/C 一致。补空状态/非对象状态/patch 与 null 删除测试。
+- 模板校验：`frontend_root` 必须匹配嵌入工程的某个目录前缀，缺失报错；补校验测试。
+- 构建与换行：`STANDARD_BUILD_SH` 改为从 Rust 后端模板的 `build.sh` 在编译期嵌入，避免模板与识别常量漂移；build.rs 嵌入文本统一 CRLF→LF，并给 `templates/webxui/**` 设置 LF 属性，防止 Windows 检出把 Svelte/TS 模板转成 CRLF 后与生成文件/常量失配。
+- 文档与边界：GLOSSARY 与 WebXUI README 同步多后端、无 Tailwind、headless；AGENTS 明确 `tools/cross-env.sh` 只约束仓库插件自身的构建脚本，模板生成给用户项目的脚本自包含、通过 `CC`/`build.json` 提供交叉编译器。
+- 验证（修复分支，Windows）：
+  - plugin-tools **42 + 36 + 13 = 91 passed**；template **17 passed**（11+6）；WebXUI **255 passed / 0 failed / 2 filtered**（两个时序用例单跑各 **1 passed**）；UI **56 passed**；`sdk-stdio-test.py` 7 项通过。
+  - 重建分支插件：plugin-tools release sha256 `3d803479…f1965ee0`；template core 0.1.8 SPK **3,229,696 B**、sha256 `6b7776be…daae5368`；WebXUI 0.3.211 SPK **13,074,432 B**、sha256 `7b3fd281…45bba757`；安装二进制 `1750b8f9…edd5bb01` / `b805b970…cfd8e961` 与分支 `out` 一致，WebXUI PID **3408**。
+  - 真实宿主创建 headless C complex 项目，`wb_project_export` 返回 `content.headless=true` 且文件只有后端/marker（无 `webxui/*`）；`export_source_zip` 的 blob 12 个文件，无 `webxui/`/`.workbench/`，说明文档无 Node/pnpm、含 C 编译器与 `src/main.c`；临时项目已删除。
+- 未改动项：审查中属于基线判断建议的 build.rs 与运行时校验重复、Svelte 脚手架常量与模板重复、裸字符串/转发包装，本次未做结构性重构，保留为后续可选项。

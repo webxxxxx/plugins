@@ -961,10 +961,13 @@ static webxui_json *webxui_merge_patch(webxui_json *base, const webxui_json *pat
         webxui_json_free(base);
         return webxui_json_null();
     }
-    if (patch->type != WEBXUI_JSON_OBJECT || base == NULL ||
-        base->type != WEBXUI_JSON_OBJECT) {
+    if (patch->type != WEBXUI_JSON_OBJECT) {
         webxui_json_free(base);
         return webxui_json_clone(patch);
+    }
+    if (base == NULL || base->type != WEBXUI_JSON_OBJECT) {
+        webxui_json_free(base);
+        base = webxui_json_new(WEBXUI_JSON_OBJECT);
     }
     for (webxui_json_member *member = patch->as.object.head; member != NULL;
          member = member->next) {
@@ -978,9 +981,14 @@ static webxui_json *webxui_merge_patch(webxui_json *base, const webxui_json *pat
             continue;
         }
         webxui_json_member *existing = webxui_object_member(base, member->key);
-        if (existing != NULL && member->value->type == WEBXUI_JSON_OBJECT &&
-            existing->value != NULL && existing->value->type == WEBXUI_JSON_OBJECT) {
-            existing->value = webxui_merge_patch(existing->value, member->value);
+        if (member->value->type == WEBXUI_JSON_OBJECT) {
+            webxui_json *merged = webxui_merge_patch(
+                existing == NULL ? NULL : existing->value, member->value);
+            if (existing != NULL) {
+                existing->value = merged;
+            } else {
+                webxui_object_set_n(base, member->key, member->key_len, merged);
+            }
         } else {
             webxui_json *clone = webxui_json_clone(member->value);
             webxui_object_set_n(base, member->key, member->key_len, clone);
