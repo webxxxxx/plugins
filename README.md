@@ -142,7 +142,9 @@ sh build.sh gridcraft 0.1.1 x86_64-pc-windows-msvc
 （缓存 `.cache/prebuild/v0.20.0/`）。
 
 下载源：七牛镜像优先（`GRIDCRAFT_PREBUILD_BASE`，桶内 prefix `prebuild/gridcraft`），
-镜像缺失时**显式**回退上游 GitHub release 并把回退打进日志。
+镜像缺失时**显式**回退上游 GitHub release 并把回退打进日志。基址写完整 scheme，
+例如 `GRIDCRAFT_PREBUILD_BASE=http://<CDN 域名>`（CDN 没绑可信证书时 https 过不了
+严格校验，用 http 基址）。
 
 同一套文件由 `scripts/prebuild_mirror.py` 镜像到七牛桶的 `prebuild/gridcraft/v0.20.0/`：
 
@@ -185,9 +187,9 @@ python3 scripts/prebuild_mirror.py upload
 
 规则：
 
-- **镜像桶里还没有 `prebuild/gridcraft/v0.20.0/` 时**：构建会按上面的回退路径显式取
-  GitHub release；要把镜像补上，在有 `QINIU_*` 凭据的机器或 CI 上跑一次 `upload`
-  （仓库与工作区里不存储凭据，所以本地无凭据的会话只能跑 `plan` / `local`）。
+- **镜像已在七牛上**：`prebuild/gridcraft/v0.20.0/` 的 7 个对象已上传并通过回读校验
+  （size / sha256 与 `manifest.json`、`SHA256SUMS`、`prebuild.json` 一致）；构建时设
+  `GRIDCRAFT_PREBUILD_BASE=<CDN 基址>` 就命中七牛，不再回退 GitHub release。
 - **版本目录不可变**：目标 `prebuild/gridcraft/<version>/manifest.json` 已存在就拒绝
   覆盖，非零退出、一个对象都不写；要换内容就发新版本。
 - **上传后回读校验**：逐个下载回去，比对 size / sha256 与 `manifest.json`、

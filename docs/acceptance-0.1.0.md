@@ -240,17 +240,53 @@ CLI 资产同样钉在 `prebuild.json` 并进了镜像清单；本次只真装�
 - 文档同步：README、GLOSSARY、`docs/adr/0001-webasm-site-at-payload-web-root.md`
 - `payload/web` 树、`modes`、29 项 capabilities、`icons` 都没改
 
-### 2. 七牛 prebuild 镜像还没上传 —— 待凭据
+### 2. 七牛 prebuild 镜像 —— 已真上传并通过回读校验
 
-工具链本身已就绪并被 0.1.0 验收覆盖（`prebuild_mirror.py plan/local/verify`、
-`qiniu_prebuild.py --dry-run/--out-dir`、GitHub workflow 的 `mirror` 任务）。0.1.0 与本次都只
-跑了不需要凭据的自检：工作区环境里没有任何 `QINIU_*` 变量（`QINIU_ACCESS_KEY` /
-`QINIU_SECRET_KEY` / `QINIU_BUCKET` / `QINIU_DOMAIN` 全空），而规范要求域名与凭据不进仓库。
+0.1.0 只跑了不需要凭据的自检（`plan` / `local` / `--dry-run` / `--out-dir`），镜像桶里当时
+没有对象。本轮从本机 **Secret 组件**（core `secret`，组 `qiniu`）取凭据，真传了一次：
 
-补上传的办法（任选其一）：
+- 凭据来源：`secret.list` → 组 `qiniu`（`ak` / `sk` / `bucket=svcd-packages` / `domain`）；
+  凭据只交给进程环境，未写入仓库（临时 runner 脚本用完即删）。
+- 上传：`python scripts/prebuild_mirror.py upload --domain http://spk.webx.xin`（SDK `qiniu==7.18.0`，
+  版本目录 `prebuild/gridcraft/v0.20.0/` 之前不存在，所以不可变检查放行；一次写 7 个对象）。
+- 回读校验：`python scripts/prebuild_mirror.py verify --domain http://spk.webx.xin` →
+  **“回读校验通过：7 个对象的 size 与 sha256 与 manifest.json / SHA256SUMS 一致”**。
+- 真装箱前最后一次 `sh build.sh gridcraft 0.1.1 x86_64-pc-windows-msvc` 走的是本地
+  `.cache/prebuild/v0.20.0/` 缓存命中；镜像命中路径在上面“构建端到端验证”里单独跑过。
+- 桶里实测（HEAD 每个 key）：
 
-1. 在有凭据的机器上 `python -m pip install 'qiniu==7.18.0'`，设好四项环境变量后跑
-   `python scripts/prebuild_mirror.py upload`（成功后 `python scripts/prebuild_mirror.py verify`）；
-2. 在 GitHub 仓库 secrets 里配那四项并触发 `gridcraft-prebuild` workflow。
+  | key（`prebuild/gridcraft/v0.20.0/` 下） | 字节 |
+  |---|---|
+  | `gridcraft-web-0.20.0.zip` | 14 452 431 |
+  | `gridcraft-0.20.0-windows-x64-portable.zip` | 63 113 797 |
+  | `gridcraft-0.20.0-linux-x86_64.tar.gz` | 63 805 153 |
+  | `gridcraft-cli-0.20.0-macos-universal.zip` | 21 049 868 |
+  | `SHA256SUMS.txt` | 5 076 |
+  | `SHA256SUMS`（生成） | 490 |
+  | `manifest.json`（生成） | 1 428 |
 
-镜像补上后，构建的 `GRIDCRAFT_PREBUILD_BASE=<CDN 基址>` 就会命中七牛而不是回退 GitHub release。
+- 构建端到端验证（镜像优先路径真命中）：把 `.cache/prebuild/` 移走后，带
+  `GRIDCRAFT_PREBUILD_BASE=http://spk.webx.xin` 跑 `python scripts/prepare_payload.py --root . --platform x86_64-pc-windows-msvc`，
+  日志逐字：
+
+  ```
+  [prepare_payload] prebuild fetched from qiniu mirror: http://spk.webx.xin/prebuild/gridcraft/v0.20.0/gridcraft-web-0.20.0.zip
+  [prepare_payload] prebuild verified gridcraft-web-0.20.0.zip (14452431 bytes, sha256 0ae1cc078775…)
+  [prepare_payload] prebuild fetched from qiniu mirror: http://spk.webx.xin/prebuild/gridcraft/v0.20.0/gridcraft-0.20.0-windows-x64-portable.zip
+  [prepare_payload] prebuild verified gridcraft-0.20.0-windows-x64-portable.zip (63113797 bytes, sha256 947fc02b71b3…)
+  … prebuild ready for x86_64-pc-windows-msvc: package/payload/web/index.html + package/payload/bin/gridcraft-cli.exe
+  ```
+
+  即构建不再回退 GitHub release，且 sha256/size 对 `prebuild.json` 核对通过。
+
+#### 搭建时踩到的事实：CDN 域名的 https 证书过不了严格校验，用 http 基址
+
+`https://spk.webx.xin/...` 在 Python `urllib` 严格校验下报
+`CERTIFICATE_VERIFY_FAILED: EE certificate key too weak`（自签/弱密钥证书），
+`http://spk.webx.xin/...` 正常 200。因此：
+
+- 上传/回读与构建请用 `GRIDCRAFT_PREBUILD_BASE=http://spk.webx.xin`（或 `--domain http://spk.webx.xin`）；
+- 要改用 https，需要在七牛 CDN 侧绑一张能被校验的证书（项目侧不用改代码）。
+
+域名与凭据仍然不进仓库：`GRIDCRAFT_PREBUILD_BASE` / `QINIU_*` 只从环境变量或 CI secrets 来
+（`scripts/tests/test_prebuild_mirror.py` 的 `RepoHygieneTest` 盯着）。

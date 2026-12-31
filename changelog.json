@@ -5,7 +5,7 @@
     {
       "version": "0.1.1",
       "released": "2027-01-01T00:00:00Z",
-      "notes": "- fix(gridcraft): 安装后没有 UI 入口 —— manifest 的 ui 声明改回宿主约定值：ui.type = web（宿主只把 web/gui 当可打开页面，0.1.0 写的 static 能过打包校验但宿主不认）、ui.entry = index.html（相对 payload/web/，0.1.0 写的 payload/web/index.html 会被宿主再拼一次而 404）\n- test(gridcraft): tests/manifest_contract.rs 与 scripts/tests/test_docs_contract.py 钉住宿主 ui 约定（类型必须是 web/gui、entry 不得带目录前缀），README/GLOSSARY/ADR/验收记录同步"
+      "notes": "- fix(gridcraft): 安装后没有 UI 入口 —— manifest 的 ui 声明改回宿主约定值：ui.type = web（宿主只把 web/gui 当可打开页面，0.1.0 写的 static 能过打包校验但宿主不认）、ui.entry = index.html（相对 payload/web/，0.1.0 写的 payload/web/index.html 会被宿主再拼一次而 404）\n- chore(prebuild): 七牛镜像 prebuild/gridcraft/v0.20.0/ 的 7 个对象已真上传并通过回读校验（size/sha256 对 manifest.json、SHA256SUMS、prebuild.json）；带 GRIDCRAFT_PREBUILD_BASE 时构建直走七牛镜像\n- test(gridcraft): tests/manifest_contract.rs 与 scripts/tests/test_docs_contract.py 钉住宿主 ui 约定（类型必须是 web/gui、entry 不得带目录前缀），README/GLOSSARY/ADR/验收记录同步"
     },
     {
       "version": "0.1.0",
