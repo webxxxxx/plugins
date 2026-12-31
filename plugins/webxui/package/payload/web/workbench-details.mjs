@@ -132,11 +132,13 @@ export function renderTicketDetail(item, handlers) {
   const title = document.createElement("h2");
   title.className = "wb-detail-title";
   title.textContent = `#${item.id} ${item.title || ""}`;
+  const triageRunning = item.triage_running === true;
   const statusLine = document.createElement("div");
   statusLine.className = "wb-detail-status-line";
   statusLine.append(
     badge(TICKET_STATUS_LABELS[item.status] || item.status || "待实施", ticketStatusTone(item.status)),
     badge(item.kind === "bug" ? "缺陷" : "实施票", item.kind === "bug" ? "danger" : "pending"),
+    ...(triageRunning ? [badge("分诊中", ticketStatusTone("doing"))] : []),
   );
   const meta = document.createElement("dl");
   meta.className = "wb-detail-fields";
@@ -158,15 +160,17 @@ export function renderTicketDetail(item, handlers) {
   const implement = document.createElement("button");
   implement.type = "button";
   implement.className = "wb-btn primary";
-  implement.textContent = needsTriage ? "分诊" : "实施";
-  implement.disabled = !(item.status === "todo" && item.ready === true);
-  implement.title = implement.disabled
-    ? item.status !== "todo"
-      ? `当前状态：${TICKET_STATUS_LABELS[item.status] || item.status}`
-      : "被阻塞项未完成"
-    : needsTriage
-      ? "先分诊：只读确认信息是否足够，可实施时自动继续"
-      : "";
+  implement.textContent = triageRunning ? "分诊中…" : needsTriage ? "分诊" : "实施";
+  implement.disabled = triageRunning || !(item.status === "todo" && item.ready === true);
+  implement.title = triageRunning
+    ? "分诊进行中，完成后会自动继续实施"
+    : implement.disabled
+      ? item.status !== "todo"
+        ? `当前状态：${TICKET_STATUS_LABELS[item.status] || item.status}`
+        : "被阻塞项未完成"
+      : needsTriage
+        ? "先分诊：只读确认信息是否足够，可实施时自动继续"
+        : "";
   implement.addEventListener("click", () =>
     needsTriage ? handlers.Triage(item) : handlers.Implement(item),
   );

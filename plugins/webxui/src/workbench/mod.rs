@@ -1034,6 +1034,12 @@ fn tickets_list(workbench: &Workbench, arguments: &Value) -> Result<Value, Strin
                 row["unassigned"] = json!(true);
             }
             let ticket_id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            row["triage_running"] = json!(dev::triage_followup_running(
+                workbench,
+                &project.id,
+                slug,
+                &ticket_id
+            ));
             row["attachments"] = json!(attachments::issue_attachments(&project, slug, &ticket_id));
             tickets.push(row);
         }

@@ -1752,8 +1752,13 @@ test("needs-triage bugs expose the triage action in list and detail views", () =
   assert.match(workitems, /item\.labels\.includes\("needs-triage"\)/);
   assert.match(workitems, /const actionLabel = needsTriage \? "分诊" : "实施"/);
   assert.match(workitems, /needsTriage \? handlers\.onTriage\(item\) : handlers\.onImplement\(item\)/);
+  assert.match(workitems, /item\.triage_running === true/);
+  assert.match(workitems, /triageRunning \? "分诊中" : statusLabel\(item\.status\)/);
+  assert.match(workitems, /if \(!triageRunning\) bar\.append\(implement\)/);
   const details = read("workbench-details.mjs");
-  assert.match(details, /implement\.textContent = needsTriage \? "分诊" : "实施"/);
+  assert.match(details, /item\.triage_running === true/);
+  assert.match(details, /implement\.textContent = triageRunning \? "分诊中…" : needsTriage \? "分诊" : "实施"/);
+  assert.match(details, /implement\.disabled = triageRunning \|\|/);
   assert.match(details, /needsTriage \? handlers\.Triage\(item\) : handlers\.Implement\(item\)/);
   const icons = read("workbench-icons.mjs");
   assert.match(icons, /triage:/);

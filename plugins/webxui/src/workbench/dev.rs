@@ -54,7 +54,7 @@ fn triage_followup_prefix(project_id: &str, effort: &str, ticket_id: &str) -> St
     format!("triage-followup:{project_id}:{effort}:{ticket_id}:")
 }
 
-fn triage_followup_running(
+pub(super) fn triage_followup_running(
     workbench: &Workbench,
     project_id: &str,
     effort: &str,
@@ -1099,6 +1099,12 @@ pub fn work_item_get(workbench: &Workbench, arguments: &Value) -> Result<Value, 
     let mut ticket = ticket_of(&tickets, &ticket_id)
         .cloned()
         .ok_or_else(|| format!("deck tracker 里找不到票据：{ticket_id}"))?;
+    ticket["triage_running"] = json!(triage_followup_running(
+        workbench,
+        &project.id,
+        &effort,
+        &ticket_id
+    ));
     let detail = tracker::ticket_detail_for_effort(workbench, &project, &effort, &ticket_id)?;
     if let Some(body) = detail.get("body").and_then(Value::as_str) {
         ticket["description"] = json!(body);

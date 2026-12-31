@@ -7813,6 +7813,15 @@ fn needs_triage_bug_rejects_implement_and_triage_starts_main_workspace_session()
     assert!(ticket["labels"]
         .as_array()
         .is_some_and(|labels| labels.contains(&json!("needs-triage"))));
+    assert_eq!(ticket["triage_running"], json!(true), "{ticket}");
+    let listed = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    let listed_ticket = listed["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!("1"))
+        .expect("listed ticket");
+    assert_eq!(listed_ticket["triage_running"], json!(true), "{listed_ticket}");
 
     let tasks = wb.tasks_list().expect("tasks");
     let followup = tasks["tasks"]
@@ -8061,6 +8070,15 @@ fn triage_followup_waits_for_pending_question_and_keeps_needs_triage_without_rea
     )["ticket"]
         .clone();
     assert_eq!(ticket["status"], json!("todo"), "{ticket}");
+    assert_eq!(ticket["triage_running"], json!(false), "{ticket}");
+    let listed = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    let listed_ticket = listed["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!("1"))
+        .expect("listed ticket");
+    assert_eq!(listed_ticket["triage_running"], json!(false), "{listed_ticket}");
     assert!(ticket["labels"]
         .as_array()
         .is_some_and(|labels| labels.contains(&json!("needs-triage"))

@@ -60,11 +60,12 @@ export function renderWorkItems(items, filter, handlers) {
       kind.textContent = item.kind === "bug" ? "缺陷" : "实施票";
       kindCell.append(kind);
 
+      const triageRunning = item.triage_running === true;
       const statusCell = document.createElement("td");
       statusCell.dataset.label = "状态";
       const status = document.createElement("span");
-      status.className = `wb-badge ${ticketStatusTone(item.status)}`;
-      status.textContent = statusLabel(item.status);
+      status.className = `wb-badge ${ticketStatusTone(triageRunning ? "doing" : item.status)}`;
+      status.textContent = triageRunning ? "分诊中" : statusLabel(item.status);
       statusCell.append(status);
 
       const actions = document.createElement("td");
@@ -95,7 +96,8 @@ export function renderWorkItems(items, filter, handlers) {
         title: "查看详情",
         onClick: openDetail,
       });
-      bar.append(implement, detail);
+      if (!triageRunning) bar.append(implement);
+      bar.append(detail);
       actions.append(bar);
       row.append(idCell, titleCell, kindCell, statusCell, actions);
       return row;
