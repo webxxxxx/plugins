@@ -3626,6 +3626,8 @@ struct FakeAgentState {
     fail_chat_on_call: usize,
     fail_retry_without_input: bool,
     fail_session_set_options: bool,
+    session_status_error: Option<String>,
+    session_status_override: Option<Value>,
 }
 
 impl FakeAgent {
@@ -3635,6 +3637,14 @@ impl FakeAgent {
 
     fn fail_session_set_options(&self, fail: bool) {
         self.state.lock().unwrap().fail_session_set_options = fail;
+    }
+
+    fn fail_session_status(&self, error: &str) {
+        self.state.lock().unwrap().session_status_error = Some(error.to_string());
+    }
+
+    fn override_session_status(&self, value: Value) {
+        self.state.lock().unwrap().session_status_override = Some(value);
     }
 
     fn add_manual_session(&self, session_id: &str) {
@@ -3822,6 +3832,12 @@ impl super::agent::AgentHost for FakeAgent {
                 }))
             }
             "session_status" => {
+                if let Some(error) = state.session_status_error.clone() {
+                    return Err(error);
+                }
+                if let Some(value) = state.session_status_override.clone() {
+                    return Ok(value);
+                }
                 let session_id = arguments["session_id"].as_str().unwrap_or("");
                 let session = state
                     .sessions

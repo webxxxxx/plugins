@@ -178,15 +178,11 @@ fn ensure_serial_start_allowed(
             continue;
         }
         if execution_active(&record) {
-            return Err(format!(
-                "串行开发会话仍被票据 {other_ticket} 占用或收尾，完成后再开始 {ticket_id}"
-            ));
+            return Err(serial_busy_error(other_ticket, ticket_id));
         }
         match agent::execution_session_state(workbench, &record) {
             agent::ExecutionSessionState::Busy => {
-                return Err(format!(
-                    "串行开发会话仍被票据 {other_ticket} 占用或收尾，完成后再开始 {ticket_id}"
-                ));
+                return Err(serial_busy_error(other_ticket, ticket_id));
             }
             agent::ExecutionSessionState::Unknown => {
                 return Err(format!(
@@ -197,6 +193,10 @@ fn ensure_serial_start_allowed(
         }
     }
     Ok(())
+}
+
+fn serial_busy_error(other_ticket: &str, ticket_id: &str) -> String {
+    format!("串行开发会话仍被票据 {other_ticket} 占用或收尾，完成后再开始 {ticket_id}")
 }
 
 fn serial_dispatch_enabled(workbench: &Workbench, project: &Project) -> bool {

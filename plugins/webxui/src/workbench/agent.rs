@@ -142,12 +142,10 @@ pub(super) enum ExecutionSessionState {
     Unknown,
 }
 
-fn session_missing_error(error: &str) -> bool {
-    let lower = error.to_ascii_lowercase();
-    error.contains("不存在")
-        || lower.contains("no session")
-        || lower.contains("not found")
-        || lower.contains("does not exist")
+fn session_missing_error(error: &str, session_id: &str) -> bool {
+    let error = error.trim();
+    (error.starts_with("会话不存在") || error.starts_with("no session "))
+        && error.contains(session_id)
 }
 
 /// 读取 Agent 实时会话状态；execution 文件里的 session_running/session_pending 可能是陈旧值。
@@ -168,7 +166,9 @@ pub(super) fn execution_session_state(
         .call("session_status", json!({ "session_id": session_id }))
     {
         Ok(status) => status,
-        Err(error) if session_missing_error(&error) => return ExecutionSessionState::Missing,
+        Err(error) if session_missing_error(&error, session_id) => {
+            return ExecutionSessionState::Missing;
+        }
         Err(_) => return ExecutionSessionState::Unknown,
     };
     match status.get("running").and_then(Value::as_bool) {

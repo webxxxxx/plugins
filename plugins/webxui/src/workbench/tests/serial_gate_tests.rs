@@ -71,6 +71,20 @@ fn serial_gate_allows_next_ticket_when_completed_record_session_is_missing() {
 }
 
 #[test]
+fn serial_gate_allows_next_ticket_when_completed_record_has_no_session_id() {
+    let agent = Arc::new(FakeAgent::default());
+    let mut execution = completed_execution("unused");
+    execution
+        .as_object_mut()
+        .expect("object")
+        .remove("session_id");
+    let started = start_second_ticket(&agent, execution)
+        .expect("没有 session_id 的完成记录应按实时会话缺失处理");
+    assert_eq!(started["ticket"], json!("2"), "{started}");
+    assert_eq!(started["dispatched"], json!(true), "{started}");
+}
+
+#[test]
 fn serial_gate_blocks_when_live_session_is_running_even_if_record_flags_are_false() {
     let agent = Arc::new(FakeAgent::default());
     agent.add_manual_session("session-live-running");
@@ -101,6 +115,51 @@ fn serial_gate_blocks_when_live_session_has_pending_interaction() {
         error.contains("串行开发会话仍被票据 1 占用或收尾"),
         "{error}"
     );
+}
+
+#[test]
+fn serial_gate_blocks_when_live_session_has_pending_approval() {
+    let agent = Arc::new(FakeAgent::default());
+    agent.add_manual_session("session-pending-approval");
+    agent.push_pending(
+        "session-pending-approval",
+        "call-1",
+        "exec",
+        json!({"argv": ["echo", "hello"]}),
+    );
+    let mut execution = completed_execution("session-pending-approval");
+    execution["session_running"] = json!(false);
+    execution["session_pending"] = json!(false);
+    let error = start_second_ticket(&agent, execution).expect_err("实时待审批必须阻塞下一票");
+    assert!(
+        error.contains("串行开发会话仍被票据 1 占用或收尾"),
+        "{error}"
+    );
+}
+
+#[test]
+fn serial_gate_blocks_generic_agent_not_found_error_as_unknown() {
+    let agent = Arc::new(FakeAgent::default());
+    agent.add_manual_session("session-generic-error");
+    agent.fail_session_status("capability not found");
+    let mut execution = completed_execution("session-generic-error");
+    execution["session_running"] = json!(false);
+    execution["session_pending"] = json!(false);
+    let error =
+        start_second_ticket(&agent, execution).expect_err("通用 not found 不能当作会话缺失");
+    assert!(error.contains("无法确认串行开发会话是否空闲"), "{error}");
+}
+
+#[test]
+fn serial_gate_blocks_malformed_session_status_as_unknown() {
+    let agent = Arc::new(FakeAgent::default());
+    agent.add_manual_session("session-malformed");
+    agent.override_session_status(json!({"ok": true, "running": "yes"}));
+    let mut execution = completed_execution("session-malformed");
+    execution["session_running"] = json!(false);
+    execution["session_pending"] = json!(false);
+    let error = start_second_ticket(&agent, execution).expect_err("字段异常必须保守阻塞");
+    assert!(error.contains("无法确认串行开发会话是否空闲"), "{error}");
 }
 
 #[test]
