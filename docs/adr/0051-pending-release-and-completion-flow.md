@@ -92,3 +92,8 @@
 - ADR-0135 把“发布的是 pending 记录中的 commit”落到构建源码：待发布发布用 pending `headCommit` 的临时 detached git worktree 作为标准发布 `projectDir`，不再直接构建当前工作区；`gitHead/sourceRevision` 写该 commit。
 - 因为源码来自不可变 commit 快照，`begin_pending_publish` 不再拒绝 tracked 工作区未提交改动，但仍要求 `HEAD == pending.headCommit`；手动发布仍构建当前工作区。上面“tracked 工作区干净”的旧校验仅属于 ADR-0051 当时构建工作区的实现，已被本条取代。
 - 项目进度改为统计所有需求 effort 下的实施票；dev-run/最后一张票完成主动刷新 pending，`wb_releases_list`/`wb_release_prepare` 的 ensure 保留兜底。
+
+## 修订（2027-01-01，ADR-0182 / #267）
+
+- 项目设置界面把“快速交付（skip_review）”改为“质量检查”，勾选方向取反：勾选=质量检查开启=`skip_review=false`（执行 code review 与完成核对），不勾选=关闭=`skip_review=true`（跳过）。后端/flow/提示词中的 `skip_review` 字段与行为不变，已有项目无需迁移；旧“快速交付”标签仅作历史记录。
+- 极速模式的项目实施从 development 启动，直接创建一张开发票并复用现有 `/implement` 开发链路；之后仍按 `skip_review` 决定完成核对还是 complete_skip，G3/G4 与发布流程不变。

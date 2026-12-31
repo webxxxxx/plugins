@@ -6,10 +6,10 @@
 
 | 能力 | 说明 | 必填参数 | 常用可选参数 |
 | --- | --- | --- | --- |
-| `wb_project_create` | 创建并登记 simple/complex 标准工程（workspace 绝对路径） | workspace, title | kind, project_id, headless, self_hosted_ui, skip_review, slug |
+| `wb_project_create` | 创建并登记 simple/complex 标准工程（workspace 绝对路径） | workspace, title | kind, project_id, headless, self_hosted_ui, skip_review, fast_mode, slug |
 | `wb_project_get` | 读取项目登记（含 workspace 与宿主侧 auto_approval 设置） | project_id | - |
 | `wb_project_auto_approval_get` / `wb_project_auto_approval_set` | 读取/保存复杂项目的 G1/G2/G4 流程门、question 阶段与 Agent 工具调用自动审批设置；宿主侧保存、默认全关，不随项目导出 | project_id；set 另需 auto_approval | gates.G1/G2/G4，questions.stages，questions.mode 固定 recommended，tools.auto_approve（只对 WebXUI 创建/复用的 Agent 会话下发会话级 auto_approve=true，不改全局设置） |
-| `wb_project_rename` | 修改复杂项目标题、无页面应用（headless）、自带 UI（self_hosted_ui）与快速交付（skip_review）；不改 project_id/工作区 | project_id, title | headless, self_hosted_ui, skip_review |
+| `wb_project_rename` | 修改复杂项目标题、无页面应用（headless）、自带 UI（self_hosted_ui）、质量检查（界面取反的 skip_review）与极速模式（fast_mode）；不改 project_id/工作区 | project_id, title | headless, self_hosted_ui, skip_review, fast_mode |
 | `wb_bind_workspace` | 绑定项目工作区（新编辑器入口） | project_id | workspace（仅 complex） |
 | `wb_project_list` | 列出登记项目 | - | - |
 | `wb_project_delete` | 删除项目登记（保留工作区文件） | project_id | - |

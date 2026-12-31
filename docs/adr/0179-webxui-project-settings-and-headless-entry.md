@@ -58,3 +58,7 @@
 本 ADR 关于“headless 只表示没有 WebXUI Svelte 页面、插件包自带 payload/WebASM UI 不受影响”的结论与发布实现不符：`standard_project::prepare_build` 在 headless 时会删除 manifest `ui` 并注入 no-UI wrapper 删除 `package/payload/web`，`frontend_pack` 对无 Svelte 页面的标准工程也会走 no-UI 预构建。因此 headless 不能用于自带 WebASM/payload UI 的 GridCraft 类项目。
 
 ADR-0180 新增独立 `self_hosted_ui`（自带 UI）字段与项目设置开关：与 headless 互斥，跳过 Svelte 原型/G2，但保留 `package/payload/web` 与 manifest `ui.entry`，并使用 `*-self-ui.md` 提示词。headless 的原义（无 UI，打包不声明 ui 并移除 web payload）保持不变。本文其余设置收口、创建表单与原型下拉框决策仍有效，字段说明以 ADR-0180 为准。
+
+## 后续修订（ADR-0182，2027-01-01）
+
+项目设置继续作为复杂项目的唯一交付设置入口；原“快速交付（skip_review）”在界面更名为“质量检查”并反转勾选方向（勾选=保留 code review 与完成核对），后端字段仍为 `skip_review`。新增“极速模式（fast_mode）”项目开关：强制串行、直接使用 `/implement`、实施需求时直接创建一张开发票并从 development 启动；创建表单仍不下发 skip_review/fast_mode，极速模式与质量检查均在创建后的工作台项目设置中修改。G2 在极速模式下与 headless/self_hosted_ui 一样禁用并强制清空。

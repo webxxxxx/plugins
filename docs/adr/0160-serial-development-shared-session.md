@@ -77,3 +77,7 @@
 
 - 后续票首次派发仍使用 `agent.chat` 追加新票提示；Agent 的普通 chat 回合开始在 TurnStarted 后推送权威 transcript，客户端的 WebXUI 外部 user 消息无需刷新或等 `turn_done` 即显示。
 - 串行 worktree 的 `webxui.publish_workspace`/`publish` 和 `publish_plan` 通过 `.workbench/project.json`/git common-dir 解析到已登记 complex 项目；源码取 worktree，发布记录写回项目主工作区。`self_hosted_ui` 项目没有 Svelte 页面不再被 0 页检查阻断。
+
+## 修订（2027-01-01，ADR-0182 / #267）
+
+- 项目极速模式（`Project.fast_mode`）在每次开发派发时强制启用现有串行车道：`ticket_start` 与 `dev_tick_for` 的串行判定为 `workbench.serial_development() || project.fast_mode`。同一需求/effort 共用 worktree 与 Agent 会话、一次只派发一张票；不修改全局配置，也不新增跨需求队列。

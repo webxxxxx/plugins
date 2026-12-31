@@ -42,13 +42,14 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 开发票据在 worktree 内运行；项目级宿主工具按项目根前缀继承；只有开发票据仍在 doing 时的阻塞性提问进入工作台待办并回写 deck 诊断（收尾后的“下一张票”提问不进入待办）。需要用户选择时直接输出 `question` 围栏，不要先调用 `wb_dev_ticket_fail`；只有确实无法继续时才调用 `wb_dev_ticket_fail` 写回原因，调用后不再输出 `question` 围栏。
 串行后续票首次派发走 `agent.chat` 追加新票提示；Agent 会在普通 chat 的 TurnStarted 后立即推送权威 transcript，因此 Agent 页面无需刷新或等回合结束即可显示新 user 消息。`wb_tickets_list` 按 effort 分组后按票据编号数值升序返回（`1, 2, ..., 10`），非数字 id 走稳定字典序回退。
 
-## 项目设置与项目级自动审批（ADR-0176、ADR-0177、ADR-0179、ADR-0180）
+## 项目设置与项目级自动审批（ADR-0176、ADR-0177、ADR-0179、ADR-0180、ADR-0182）
 
 复杂项目工作台头部有“项目设置”入口（简单项目不显示），统一管理项目形态、交付方式和项目级自动审批：
 
 - **无页面应用（headless）**：不生成、也不要求 WebXUI 管理的 Svelte 页面；不声明 manifest `ui`，打包会移除 `package/payload/web`。创建复杂项目时可勾选，之后可在项目设置中修改。
 - **自带 UI（self_hosted_ui）**：项目自带 WebASM/payload 等 UI 入口，跳过 Svelte 原型/G2；打包保留项目自带的 `package/payload/web` 与 manifest `ui.entry`，WebXUI 不运行 Svelte 前端构建。与无页面应用互斥。默认不在创建表单中暴露，创建复杂项目后在工作台“项目设置”中开启。通过 WebXUI / plugin-tools 打包时，标准构建脚本会暂存并在构建后恢复构建前已存在的 `package/payload/web`；直接执行 `sh build.sh` 时标准脚本仍会按无页面分支清理 web payload，需要在构建期生成或直接构建保留 UI 时使用自定义 `build.sh` 并自行产出该目录。
-- **快速交付（skip_review）**：跳过完成核对与 code review。创建表单不再提供该选项，新复杂项目默认关闭，创建后在工作台“项目设置”中开启。
+- **质量检查（内部字段 `skip_review`，界面取反）**：勾选时执行 code review 与完成核对确认（`skip_review=false`，新复杂项目默认）；取消勾选则跳过（`skip_review=true`）。创建表单不再提供该选项，统一在工作台“项目设置”修改；修改对之后启动或重启的流程生效。
+- **极速模式（fast_mode）**：复杂项目项目设置中的开关。开启后该项目的开发按串行车道执行（共享 worktree/会话，即使全局 `workbench.serial_development=false`）；实施需求时直接创建一张开发票（尚无票时）并从 development 启动，跳过需求拆解、G1、原型/G2 与规格复核；开发票仍使用现有 `/implement` 提示，后续质量检查、完成核对与发布流程保持现状。极速模式与质量检查开关相互独立；主要对之后启动或重启的需求流程生效。创建表单不下发该字段，统一在工作台项目设置中修改。
 - **项目级自动审批**：G1/G2/G4 流程门、question 阶段与 Agent 工具调用自动审批。设置按项目保存在 WebXUI 宿主插件数据的 `workbench/projects.json` 注册记录中，不写入工作区 `.workbench/project.json`，也不随 `.wxui` 导出；同一项目在其他机器上默认关闭。设置默认为：
 
 ```json
