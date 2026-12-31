@@ -134,43 +134,83 @@ pub(super) fn latest_execution_for_stage(
         })
 }
 
-/// Agent 会话是否可安全自动确认：不在运行中，且没有待审批或待回答交互。
-pub(super) fn execution_session_idle(workbench: &Workbench, record: &Value) -> bool {
-    let Some(session_id) = record.get("session_id").and_then(Value::as_str) else {
-        return false;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExecutionSessionState {
+    Idle,
+    Busy,
+    Missing,
+    Unknown,
+}
+
+fn session_missing_error(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    error.contains("不存在")
+        || lower.contains("no session")
+        || lower.contains("not found")
+        || lower.contains("does not exist")
+}
+
+/// 读取 Agent 实时会话状态；execution 文件里的 session_running/session_pending 可能是陈旧值。
+pub(super) fn execution_session_state(
+    workbench: &Workbench,
+    record: &Value,
+) -> ExecutionSessionState {
+    let Some(session_id) = record
+        .get("session_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return ExecutionSessionState::Missing;
     };
-    let Ok(status) = workbench
+    let status = match workbench
         .agent
         .call("session_status", json!({ "session_id": session_id }))
-    else {
-        return false;
+    {
+        Ok(status) => status,
+        Err(error) if session_missing_error(&error) => return ExecutionSessionState::Missing,
+        Err(_) => return ExecutionSessionState::Unknown,
     };
-    if status.get("running").and_then(Value::as_bool) != Some(false) {
-        return false;
+    match status.get("running").and_then(Value::as_bool) {
+        Some(true) => return ExecutionSessionState::Busy,
+        Some(false) => {}
+        None => return ExecutionSessionState::Unknown,
     }
-    let Ok(approvals) = workbench
+    let approvals = match workbench
         .agent
         .call("pending_approvals", json!({ "session_id": session_id }))
-    else {
-        return false;
+    {
+        Ok(value) => value,
+        Err(_) => return ExecutionSessionState::Unknown,
     };
-    if approvals
+    match approvals
         .get("pending_approvals")
         .and_then(Value::as_array)
-        .is_none_or(|rows| !rows.is_empty())
     {
-        return false;
+        Some(rows) if rows.is_empty() => {}
+        Some(_) => return ExecutionSessionState::Busy,
+        None => return ExecutionSessionState::Unknown,
     }
-    let Ok(interactions) = workbench
+    let interactions = match workbench
         .agent
         .call("pending_interactions", json!({ "session_id": session_id }))
-    else {
-        return false;
+    {
+        Ok(value) => value,
+        Err(_) => return ExecutionSessionState::Unknown,
     };
-    interactions
+    match interactions
         .get("pending_interactions")
         .and_then(Value::as_array)
-        .is_some_and(|rows| rows.is_empty())
+    {
+        Some(rows) if rows.is_empty() => ExecutionSessionState::Idle,
+        Some(_) => ExecutionSessionState::Busy,
+        None => ExecutionSessionState::Unknown,
+    }
+}
+
+/// Agent 会话是否可安全自动确认/恢复：必须能读取且实时空闲、无待审批或待回答交互。
+pub(super) fn execution_session_idle(workbench: &Workbench, record: &Value) -> bool {
+    execution_session_state(workbench, record) == ExecutionSessionState::Idle
 }
 
 /// 同一 Agent 会话可能被串行开发的多个开发票 execution 共用。按 created_at_ms 升序

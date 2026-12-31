@@ -10742,3 +10742,4 @@ mod recovery_tests;
 mod prompt_tests;
 mod skip_tests;
 mod quality_fast_tests;
+mod serial_gate_tests;

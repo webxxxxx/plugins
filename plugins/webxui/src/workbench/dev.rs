@@ -177,12 +177,23 @@ fn ensure_serial_start_allowed(
         if other_ticket.is_empty() || other_ticket == ticket_id {
             continue;
         }
-        let session_busy = record.get("session_running").and_then(Value::as_bool) == Some(true)
-            || record.get("session_pending").and_then(Value::as_bool) == Some(true);
-        if execution_active(&record) || session_busy {
+        if execution_active(&record) {
             return Err(format!(
                 "串行开发会话仍被票据 {other_ticket} 占用或收尾，完成后再开始 {ticket_id}"
             ));
+        }
+        match agent::execution_session_state(workbench, &record) {
+            agent::ExecutionSessionState::Busy => {
+                return Err(format!(
+                    "串行开发会话仍被票据 {other_ticket} 占用或收尾，完成后再开始 {ticket_id}"
+                ));
+            }
+            agent::ExecutionSessionState::Unknown => {
+                return Err(format!(
+                    "无法确认串行开发会话是否空闲（票据 {other_ticket}），请稍后重试再开始 {ticket_id}"
+                ));
+            }
+            agent::ExecutionSessionState::Idle | agent::ExecutionSessionState::Missing => {}
         }
     }
     Ok(())
