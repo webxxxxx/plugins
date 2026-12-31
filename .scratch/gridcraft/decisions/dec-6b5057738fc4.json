@@ -1,7 +1,10 @@
 {
   "ai_recommendation": null,
   "allow_free_text": false,
-  "answer": null,
+  "answer": {
+    "label": "批准",
+    "value": "approve"
+  },
   "created_at_ms": 1798723731039,
   "deadline_ms": null,
   "history": [
@@ -10,6 +13,12 @@
       "revision": 1,
       "source": "created",
       "status": "pending"
+    },
+    {
+      "at_ms": 1798723747031,
+      "revision": 2,
+      "source": "human",
+      "status": "resolved"
     }
   ],
   "id": "dec-6b5057738fc4",
@@ -49,16 +58,20 @@
   "question": "agent 请求调用 tools_search，是否批准？",
   "question_reason": null,
   "questions": [],
-  "resolution": null,
+  "resolution": {
+    "at_ms": 1798723747031,
+    "rationale": "已在 agent 中批准",
+    "source": "human"
+  },
   "resolver": {
     "auto": false,
     "kind": "human"
   },
-  "revision": 1,
+  "revision": 2,
   "source": "agent.approval",
-  "status": "pending",
+  "status": "resolved",
   "tool_arguments_summary": "{\"limit\":20,\"query\":\"manifest\"}",
   "tool_name": "tools_call",
   "tool_target": "tools_search",
-  "updated_at_ms": 1798723731039
+  "updated_at_ms": 1798723747031
 }
