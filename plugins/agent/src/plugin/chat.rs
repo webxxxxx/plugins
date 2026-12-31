@@ -3,6 +3,15 @@ use super::chat_options::{parse_mode_patch, ChatSelectionPatch};
 use super::*;
 
 impl AgentPlugin {
+    async fn session_has_user_messages(&self, session_id: SessionId) -> bool {
+        self.store
+            .session_log_stats(session_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|stats| stats.total_user_messages > 0)
+    }
+
     pub(super) fn retry_turn(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
             .as_object()
@@ -44,14 +53,9 @@ impl AgentPlugin {
                     .unwrap_or_default(),
             )
         };
-        let has_user_message = self.runtime.block_on(async {
-            self.store
-                .session_log_stats(session_id)
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|stats| stats.total_user_messages > 0)
-        });
+        let has_user_message = self
+            .runtime
+            .block_on(self.session_has_user_messages(session_id));
         if prompt.trim().is_empty() && attachments.is_empty() && !has_user_message {
             return Err("没有可重试的用户输入".to_string());
         }
@@ -401,13 +405,7 @@ impl AgentPlugin {
                 if has_title {
                     None
                 } else {
-                    let has_user_message = self
-                        .store
-                        .session_log_stats(session_id)
-                        .await
-                        .ok()
-                        .flatten()
-                        .is_some_and(|stats| stats.total_user_messages > 0);
+                    let has_user_message = self.session_has_user_messages(session_id).await;
                     if has_user_message {
                         None
                     } else {

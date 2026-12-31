@@ -771,10 +771,7 @@ fn finish_ticket(
     record["worktree_cleanup"] = cleanup_json.clone();
     record["tracker_push"] = tracker_push.clone();
     record["worktree_removed"] = json!(worktree_removed);
-    if let Some(object) = record.as_object_mut() {
-        object.remove("recovery_prompt");
-        object.remove("recovery_set_at_ms");
-    }
+    clear_recovery_fields(&mut record);
     agent::save_execution(paths, &execution_id, &record)?;
     if worktree_removed {
         if let Some(session_id) = record.get("session_id").and_then(Value::as_str) {
@@ -1144,10 +1141,7 @@ pub fn work_item_implement(workbench: &Workbench, arguments: &Value) -> Result<V
             record["started_at_ms"] = json!(now);
             record["last_dispatch_mode"] = json!(dispatch_mode);
             record["last_dispatch_error"] = Value::Null;
-            if let Some(object) = record.as_object_mut() {
-                object.remove("recovery_prompt");
-                object.remove("recovery_set_at_ms");
-            }
+            clear_recovery_fields(&mut record);
             record["updated_at_ms"] = json!(now);
             agent::save_execution(paths, &execution_id, &record)?;
             workbench.notify_wake();
@@ -1257,6 +1251,7 @@ fn retry_turn_has_no_user_input(error: &str) -> bool {
 /// ticket_start/dispatch_ticket/work_item_implement 读取；成功派发后清除。
 pub(super) fn failure_recovery_prompt(
     project: &Project,
+    requirement_id: &str,
     ticket_id: &str,
     ticket_title: &str,
     failure_reason: &str,
@@ -1273,13 +1268,52 @@ pub(super) fn failure_recovery_prompt(
     } else {
         format!("{ticket_id} {title}")
     };
+    let requirement = if requirement_id.trim().is_empty() {
+        "（未提供）"
+    } else {
+        requirement_id.trim()
+    };
     format!(
-        "【失败恢复：AI 分析/修复后重试】\n项目：{}（{}）\n票据：{}\n\n上游记录的失败原因：\n{}\n\n请先分析上述失败原因，修复项目侧可修复的问题，然后继续完成这张票据，按要求重新验证并收尾（完成后调用 wb_dev_ticket_finish）。不要只复述错误或停在这里，也不要重复已经完成的代码工作；如果确实需要用户决定，按工作台 question 流程提出。若确认是平台/宿主工具缺陷且无法在项目内解决，不要在平台内部继续排查或逆向已安装插件，记录明确错误与证据并按工作台失败流程收尾。",
+        "【失败恢复：AI 分析/修复后重试】\n项目：{}（{}）\n需求：{}\n票据：{}\n\n上游记录的失败原因：\n{}\n\n请先分析上述失败原因，修复项目侧可修复的问题，然后继续完成这张票据，按要求重新验证并收尾（完成后调用 wb_dev_ticket_finish）。不要只复述错误或停在这里，也不要重复已经完成的代码工作；如果确实需要用户决定，按工作台 question 流程提出。若确认是平台/宿主工具缺陷且无法在项目内解决，不要在平台内部继续排查或逆向已安装插件，记录明确错误与证据并按工作台失败流程收尾。",
         project.title,
         project.id,
+        requirement,
         ticket,
         reason
     )
+}
+
+fn clear_recovery_fields(record: &mut Value) {
+    if let Some(object) = record.as_object_mut() {
+        object.remove("recovery_prompt");
+        object.remove("recovery_set_at_ms");
+    }
+}
+
+fn apply_recovery_fields(record: &mut Value, prompt: Option<&str>) {
+    match prompt.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(prompt) => {
+            record["recovery_prompt"] = json!(prompt);
+            record["recovery_set_at_ms"] = json!(now_ms());
+        }
+        None => clear_recovery_fields(record),
+    }
+}
+
+/// 按 execution id 写入/清除待派发 AI 恢复提示；记录不存在返回 false。
+pub(super) fn set_execution_recovery(
+    workbench: &Workbench,
+    execution_id: &str,
+    prompt: Option<&str>,
+) -> Result<bool, String> {
+    let paths = workbench.paths();
+    let Ok(mut record) = agent::load_execution(paths, execution_id) else {
+        return Ok(false);
+    };
+    apply_recovery_fields(&mut record, prompt);
+    record["updated_at_ms"] = json!(now_ms());
+    agent::save_execution(paths, &execution_id, &record)?;
+    Ok(true)
 }
 
 /// 写入或清除某票据 execution 的待派发 AI 恢复提示；找不到 execution 返回 false。
@@ -1290,29 +1324,13 @@ pub(super) fn set_ticket_recovery(
     ticket_id: &str,
     prompt: Option<&str>,
 ) -> Result<bool, String> {
-    let paths = workbench.paths();
-    let Some(mut record) = find_dev_execution(paths, project, effort, ticket_id) else {
+    let Some(record) = find_dev_execution(workbench.paths(), project, effort, ticket_id) else {
         return Ok(false);
     };
-    match prompt.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(prompt) => {
-            record["recovery_prompt"] = json!(prompt);
-            record["recovery_set_at_ms"] = json!(now_ms());
-        }
-        None => {
-            if let Some(object) = record.as_object_mut() {
-                object.remove("recovery_prompt");
-                object.remove("recovery_set_at_ms");
-            }
-        }
-    }
-    record["updated_at_ms"] = json!(now_ms());
-    let execution_id = record["id"]
-        .as_str()
-        .ok_or_else(|| "开发 execution 缺少 id".to_string())?
-        .to_string();
-    agent::save_execution(paths, &execution_id, &record)?;
-    Ok(true)
+    let Some(execution_id) = record.get("id").and_then(Value::as_str) else {
+        return Ok(false);
+    };
+    set_execution_recovery(workbench, execution_id, prompt)
 }
 
 /// 工作台 Agent 回合参数：首次 chat 带 prompt，已有的派发历史用 retry_turn 不带 prompt；
@@ -1660,10 +1678,7 @@ fn dispatch_ticket(
             record["dispatch_attempts"] = json!(0);
             record["last_dispatch_mode"] = json!(dispatch_mode);
             record["last_dispatch_error"] = Value::Null;
-            if let Some(object) = record.as_object_mut() {
-                object.remove("recovery_prompt");
-                object.remove("recovery_set_at_ms");
-            }
+            clear_recovery_fields(&mut record);
             record["updated_at_ms"] = json!(now);
             agent::save_execution(paths, &execution_id, &record)?;
             Ok(json!({

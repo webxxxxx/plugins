@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 use svcd_plugin::ToolOutcome;
 
-fn text_sse(text: &str) -> String {
+pub(super) fn text_sse(text: &str) -> String {
     format!(
         "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
         json!({"choices": [{"index": 0, "delta": {"content": text}}]}),
@@ -19,7 +19,7 @@ fn text_sse(text: &str) -> String {
     )
 }
 
-fn read_request(stream: &mut TcpStream) -> String {
+pub(super) fn read_request(stream: &mut TcpStream) -> String {
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .expect("read timeout");
@@ -46,7 +46,7 @@ fn read_request(stream: &mut TcpStream) -> String {
     String::from_utf8_lossy(&data).into_owned()
 }
 
-fn write_response(stream: &mut TcpStream, status: &str, body: &str) {
+pub(super) fn write_response(stream: &mut TcpStream, status: &str, body: &str) {
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{body}"
     );
@@ -54,7 +54,7 @@ fn write_response(stream: &mut TcpStream, status: &str, body: &str) {
     let _ = stream.flush();
 }
 
-fn start_model(
+pub(super) fn start_model(
     handler: impl Fn(usize, &str, &mut TcpStream) + Send + 'static,
 ) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock model");
@@ -69,7 +69,7 @@ fn start_model(
     format!("http://{address}/v1")
 }
 
-fn call_json(plugin: &mut AgentPlugin, name: &str, arguments: &Value) -> Value {
+pub(super) fn call_json(plugin: &mut AgentPlugin, name: &str, arguments: &Value) -> Value {
     let ToolOutcome::Text(text) = plugin.call(name, arguments) else {
         panic!("{name} should return text");
     };
@@ -86,7 +86,7 @@ fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
     panic!("timed out waiting for {what}");
 }
 
-fn make_plugin(
+pub(super) fn make_plugin(
     temp: &Path,
     base_url: String,
     auto_approve: bool,

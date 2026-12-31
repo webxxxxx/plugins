@@ -960,6 +960,15 @@ fn ticket_id_comparator_keeps_numeric_order_and_stable_text_fallback() {
     assert_eq!(super::tracker::compare_ticket_ids("01", "1"), Ordering::Less);
     assert_eq!(super::tracker::compare_ticket_ids("a", "b"), Ordering::Less);
     assert_eq!(super::tracker::compare_ticket_ids("b", "a"), Ordering::Greater);
+    assert_eq!(
+        super::tracker::compare_ticket_ids("2", "a"),
+        Ordering::Less,
+        "mixed numeric/text ids fall back to the original string, not type buckets"
+    );
+    assert_eq!(
+        super::tracker::compare_ticket_ids("a", "10"),
+        Ordering::Greater
+    );
 }
 
 #[test]
@@ -8531,6 +8540,10 @@ fn resolved_failure_ai_starts_new_chat_turn_with_failure_context() {
         "{recovery_prompt}"
     );
     assert!(
+        recovery_prompt.contains("需求：req-shared"),
+        "{recovery_prompt}"
+    );
+    assert!(
         recovery_prompt.contains("发布检查失败：项目没有可导出的页面"),
         "{recovery_prompt}"
     );
@@ -8544,7 +8557,16 @@ fn resolved_failure_ai_starts_new_chat_turn_with_failure_context() {
         calls.iter().all(|(name, _)| name != "retry_turn"),
         "AI 恢复必须走新 chat，不能复用 retry_turn: {calls:?}"
     );
-    let record = super::agent::load_execution(&paths, &execution_id).expect("execution");
+    let mut record = super::agent::load_execution(&paths, &execution_id).expect("execution");
+    for _ in 0..300 {
+        if record["status"] == json!("running")
+            && record["last_dispatch_mode"] == json!("chat_recovery")
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        record = super::agent::load_execution(&paths, &execution_id).expect("execution");
+    }
     assert_eq!(record["status"], json!("running"));
     assert_eq!(record["last_dispatch_mode"], json!("chat_recovery"));
     assert!(

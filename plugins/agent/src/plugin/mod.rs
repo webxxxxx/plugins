@@ -675,6 +675,9 @@ mod tests;
 mod session_addressing_tests;
 
 #[cfg(test)]
+mod pump_tests;
+
+#[cfg(test)]
 mod session_delete_tests;
 
 #[cfg(test)]

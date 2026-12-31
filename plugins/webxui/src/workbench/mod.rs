@@ -653,11 +653,12 @@ fn handle_failure_decision(
             "reason": "missing_requirement_or_effort",
         })));
     };
-    let mut requeued = false;
     let mut ticket_title = String::new();
     let mut ticket_done = false;
+    let mut tickets_loaded = false;
     if !ticket_id.is_empty() {
         if let Ok(tickets) = tracker::ticket_rows_for_effort(workbench, &project, &effort) {
+            tickets_loaded = true;
             if let Some(ticket) = tickets.iter().find(|ticket| {
                 ticket.get("id").and_then(Value::as_str) == Some(ticket_id.as_str())
             }) {
@@ -667,16 +668,6 @@ fn handle_failure_decision(
                     .unwrap_or("")
                     .to_string();
                 ticket_done = ticket.get("status").and_then(Value::as_str) == Some("done");
-            }
-            if !ticket_done {
-                let _ = tracker::mark_ticket_status_for_effort(
-                    workbench, &project, &effort, &ticket_id, "todo",
-                )?;
-                requeued = true;
-                store::commit(
-                    &project.workspace,
-                    &format!("chore: requeue ticket {ticket_id}"),
-                )?;
             }
         }
     }
@@ -695,15 +686,64 @@ fn handle_failure_decision(
         if action == "ai" {
             let prompt = dev::failure_recovery_prompt(
                 &project,
+                &requirement_id,
                 &ticket_id,
                 &ticket_title,
                 failure_reason,
             );
-            recovery_set =
-                dev::set_ticket_recovery(workbench, &project, &effort, &ticket_id, Some(&prompt))?;
+            recovery_set = dev::set_ticket_recovery(
+                workbench,
+                &project,
+                &effort,
+                &ticket_id,
+                Some(&prompt),
+            )?;
+            if !recovery_set {
+                let execution_id = record
+                    .as_ref()
+                    .filter(|row| {
+                        row.get("project_id").and_then(Value::as_str) == Some(project.id.as_str())
+                            && row.get("ticket_id").and_then(Value::as_str)
+                                == Some(ticket_id.as_str())
+                    })
+                    .and_then(|row| row.get("id"))
+                    .and_then(Value::as_str);
+                if let Some(execution_id) = execution_id {
+                    recovery_set = dev::set_execution_recovery(
+                        workbench,
+                        execution_id,
+                        Some(&prompt),
+                    )?;
+                }
+            }
+            if !recovery_set {
+                return Err(format!(
+                    "票据 {ticket_id} 选择 AI 分析/修复，但找不到对应的开发 execution，无法写入恢复提示"
+                ));
+            }
         } else if matches!(action.as_str(), "retry" | "back") {
             dev::set_ticket_recovery(workbench, &project, &effort, &ticket_id, None)?;
         }
+    }
+    let mut requeued = false;
+    if !ticket_id.is_empty() && tickets_loaded && !ticket_done {
+        if let Err(error) = tracker::mark_ticket_status_for_effort(
+            workbench, &project, &effort, &ticket_id, "todo",
+        )
+        .and_then(|_| {
+            store::commit(
+                &project.workspace,
+                &format!("chore: requeue ticket {ticket_id}"),
+            )
+            .map(|_| ())
+        })
+        {
+            if action == "ai" {
+                let _ = dev::set_ticket_recovery(workbench, &project, &effort, &ticket_id, None);
+            }
+            return Err(error);
+        }
+        requeued = true;
     }
     if let Some(active_run) = active_run_for(host, project_id, &requirement_id)? {
         let dev_run = dev::ensure_dev_run_for_run(workbench, host, &active_run)?;

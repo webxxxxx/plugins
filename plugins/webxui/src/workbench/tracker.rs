@@ -183,13 +183,15 @@ fn issue_key(issue: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// 票据编号排序：纯数字按数值升序，非数字按稳定字典序；数字与非数字之间
-/// 沿用既有的 Option 排序（非数字在前），避免改变 tracker 既有列表语义。
+/// 票据编号排序：两边都是纯数字时按数值升序（相等再比原串）；只要有一边
+/// 不是数字，就按原串稳定字典序回退，数字与文本 id 不按类型分桶。
 pub(super) fn compare_ticket_ids(left: &str, right: &str) -> std::cmp::Ordering {
-    left.parse::<u64>()
-        .ok()
-        .cmp(&right.parse::<u64>().ok())
-        .then_with(|| left.cmp(right))
+    match (left.parse::<u64>(), right.parse::<u64>()) {
+        (Ok(left_number), Ok(right_number)) => left_number
+            .cmp(&right_number)
+            .then_with(|| left.cmp(right)),
+        _ => left.cmp(right),
+    }
 }
 
 fn mapped_status(issue: &Value) -> &'static str {

@@ -230,6 +230,30 @@ fn standard_project_plan(file: &Value, raw: &Value) -> Value {
     })
 }
 
+/// 发布前检查的 workspace 标准分支：先按已登记复杂项目（含 linked worktree）
+/// 解析，再使用标准元数据计划，不进入旧 `workspace_publish::assemble` 的
+/// Svelte 页面数检查。未登记工作区返回 None，由调用方保留旧兼容路径。
+fn standard_publish_plan_for_workspace(
+    paths: &crate::components::Paths,
+    arguments: &Value,
+    workspace: &Path,
+) -> Result<Option<Value>, String> {
+    let Some(project) = crate::workbench::project_for_publish_workspace(
+        paths,
+        arguments.get("project_id").and_then(Value::as_str),
+        workspace,
+    ) else {
+        return Ok(None);
+    };
+    let file = files::get(paths, &project.id)?;
+    let raw = arguments
+        .get("app")
+        .cloned()
+        .or_else(|| file.get("app").cloned())
+        .unwrap_or_else(|| json!({}));
+    Ok(Some(standard_project_plan(&file, &raw)))
+}
+
 impl Plugin for Webui {
     const CAPABILITIES: &'static [&'static str] = CAPABILITIES;
 
@@ -1446,20 +1470,11 @@ impl Webui {
     /// 再向 store 解析目标、已有版本与下一版本，供发布对话框展示。
     fn publish_plan(&self, arguments: &Value) -> Result<Value, String> {
         if let Some(workspace) = arguments.get("workspace").and_then(Value::as_str) {
-            if let Some(project) = crate::workbench::project_for_publish_workspace(
+            if let Some(planned) = standard_publish_plan_for_workspace(
                 &self.paths,
-                arguments
-                    .get("project_id")
-                    .and_then(Value::as_str),
+                arguments,
                 Path::new(workspace),
-            ) {
-                let file = files::get(&self.paths, &project.id)?;
-                let raw = arguments
-                    .get("app")
-                    .cloned()
-                    .or_else(|| file.get("app").cloned())
-                    .unwrap_or_else(|| json!({}));
-                let planned = standard_project_plan(&file, &raw);
+            )? {
                 return Ok(self.attach_target_publish_plan(
                     planned,
                     arguments.get("target"),
@@ -1972,11 +1987,11 @@ impl Webui {
                     if let Some(object) = output.as_object_mut() {
                         object.insert(
                             "workspace".to_string(),
-                            json!(release_root.to_string_lossy()),
+                            json!(root.to_string_lossy()),
                         );
                         object.insert(
-                            "sourceWorkspace".to_string(),
-                            json!(root.to_string_lossy()),
+                            "releaseWorkspace".to_string(),
+                            json!(release_root.to_string_lossy()),
                         );
                         object.insert("releasePath".to_string(), json!(release_path.to_string_lossy()));
                         object.insert("completedTickets".to_string(), completed_tickets);
@@ -3420,6 +3435,67 @@ mod tests {
             planned.to_string().find("没有可导出的页面").is_none(),
             "standard self_hosted_ui plan must not apply the legacy Svelte page check: {planned}"
         );
+    }
+
+    #[test]
+    fn publish_plan_workspace_routes_registered_self_hosted_ui_to_standard_plan() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp")
+            .join(format!("publish-plan-selfui-{}-{stamp}", std::process::id()));
+        let data = base.join("data");
+        fs::create_dir_all(&data).expect("data dir");
+        let paths = crate::components::Paths {
+            web: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("package")
+                .join("payload")
+                .join("web"),
+            data,
+        };
+        let workspace = base.join("workspace");
+        let created = workbench::store::create_project(
+            &paths,
+            &json!({
+                "workspace": workspace.to_string_lossy(),
+                "title": "Self UI plan test",
+                "kind": "complex",
+                "frontend": "svelte",
+                "backend": "rust",
+                "headless": false,
+                "self_hosted_ui": true,
+                "skip_review": true
+            }),
+        )
+        .expect("create registered complex project");
+        let project_id = created["project"]["id"]
+            .as_str()
+            .expect("project id")
+            .to_string();
+        let _ = fs::remove_dir_all(workspace.join("webxui").join("pages"));
+        let planned = standard_publish_plan_for_workspace(
+            &paths,
+            &json!({"workspace": workspace.to_string_lossy()}),
+            &workspace,
+        )
+        .expect("workspace plan")
+        .expect("registered complex workspace must route to standard plan");
+        assert_eq!(planned["ok"], json!(true), "{planned}");
+        assert_eq!(planned["errors"], json!([]), "{planned}");
+        assert!(
+            planned.to_string().find("没有可导出的页面").is_none(),
+            "0-page self_hosted_ui workspace must not hit legacy page check: {planned}"
+        );
+        assert_eq!(
+            workbench::project_record(&paths, &project_id)
+                .expect("project record")
+                .self_hosted_ui,
+            true
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
