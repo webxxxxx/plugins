@@ -28,6 +28,8 @@ import {
   popDetailStack,
   releaseFixedOptions,
   progressRows,
+  prototypeEntryPolicy,
+  prototypeProjectMode,
   pushDetailStack,
   projectCreateArgs,
   prototypeReviewClosed,
@@ -185,8 +187,9 @@ test("project settings serialize auto approval gates, stages, tools, and disable
   );
   assert.match(
     app,
-    /G2: headless \? false : \$\("wb-auto-g2"\)\.checked,/,
+    /G2: \$\("wb-auto-g2"\)\.checked,/,
   );
+  assert.doesNotMatch(app, /G2: headless \? false/);
   assert.match(
     app,
     /call\("wb_project_auto_approval_set", \{\s*project_id: projectId,\s*auto_approval,/,
@@ -228,19 +231,19 @@ test("prototype entry hides for headless and guides empty requirements to creati
     "utf8",
   );
   assert.match(app, /function syncPrototypeTabForProject\(project\)/);
+  assert.match(app, /const \{ headless \} = prototypeProjectMode\(project\);/);
+  assert.match(app, /if \(prototypeTab\) prototypeTab\.hidden = headless;/);
   assert.match(
     app,
-    /const hidePrototype = project\?\.kind === "complex" && project\.headless === true;/,
-  );
-  assert.match(app, /if \(prototypeTab\) prototypeTab\.hidden = hidePrototype;/);
-  assert.match(
-    app,
-    /if \(hidePrototype && activeTab === "prototype"\) setActiveTab\("requirement"\);/,
+    /if \(headless && activeTab === "prototype"\) setActiveTab\("requirement"\);/,
   );
   assert.match(app, /syncPrototypeTabForProject\(project\);/);
-  assert.match(app, /const noTargets = complex && !headless && !hasTargets;/);
-  assert.match(app, /requirementSelect\.hidden = headless \|\| noTargets;/);
-  assert.match(app, /newButton\.hidden = headless \|\| noTargets;/);
+  assert.match(
+    app,
+    /const \{ simple, headless, hasUnowned, noTargets, hidePrototypeTools \} =\s*prototypeEntryPolicy\(project, state\.requirements, state\.prototypePages\);/,
+  );
+  assert.match(app, /requirementSelect\.hidden = hidePrototypeTools;/);
+  assert.match(app, /newButton\.hidden = hidePrototypeTools;/);
   assert.match(app, /if \(goButton\) goButton\.hidden = !noTargets;/);
   assert.doesNotMatch(app, /option\.textContent = "请先创建需求"/);
   assert.match(app, /"还没有需求。请先在“需求”页创建需求，再回来添加原型页面。"/);
@@ -254,6 +257,43 @@ test("prototype entry hides for headless and guides empty requirements to creati
     "utf8",
   );
   assert.match(html, /id="wb-prototype-go-requirement"[^>]*hidden>去创建需求/);
+});
+
+test("prototype entry policy unifies headless and empty-requirement display", () => {
+  assert.deepEqual(prototypeProjectMode({ kind: "complex", headless: true }), {
+    complex: true,
+    simple: false,
+    headless: true,
+  });
+  const headless = prototypeEntryPolicy({ kind: "complex", headless: true }, [], []);
+  assert.equal(headless.hidePrototypeTab, true);
+  assert.equal(headless.hidePrototypeTools, true);
+  assert.equal(headless.noTargets, false);
+  assert.equal(headless.hasUnowned, false);
+  const empty = prototypeEntryPolicy({ kind: "complex", headless: false }, [], []);
+  assert.equal(empty.hidePrototypeTab, false);
+  assert.equal(empty.hidePrototypeTools, true);
+  assert.equal(empty.noTargets, true);
+  const unowned = prototypeEntryPolicy(
+    { kind: "complex" },
+    [],
+    [{ requirement_id: null }],
+  );
+  assert.equal(unowned.hasUnowned, true);
+  assert.equal(unowned.hidePrototypeTools, false);
+  assert.equal(unowned.noTargets, false);
+  const withRequirement = prototypeEntryPolicy(
+    { kind: "complex" },
+    [{ id: "r1" }],
+    [],
+  );
+  assert.equal(withRequirement.hidePrototypeTools, false);
+  assert.equal(withRequirement.noTargets, false);
+  const simple = prototypeEntryPolicy({ kind: "simple" }, [], []);
+  assert.equal(simple.simple, true);
+  assert.equal(simple.hidePrototypeTools, true);
+  assert.equal(simple.noTargets, false);
+  assert.equal(prototypeEntryPolicy(null, [], []).hidePrototypeTab, false);
 });
 
 test("imported headless archives select the complex project view", () => {

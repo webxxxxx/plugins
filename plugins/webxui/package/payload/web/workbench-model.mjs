@@ -110,6 +110,36 @@ export function projectCreateArgs(form) {
   return args;
 }
 
+/** 项目维度上的原型入口模式：只有复杂项目可能进入原型，headless 复杂项目隐藏原型入口。 */
+export function prototypeProjectMode(project) {
+  const complex = project?.kind === 'complex';
+  return {
+    complex,
+    simple: project?.kind === 'simple',
+    headless: complex && project.headless === true,
+  };
+}
+
+/** 原型页展示策略：DOM 只应用布尔结果，页签切换与原型面板共用同一判断。 */
+export function prototypeEntryPolicy(project, requirements, pages) {
+  const mode = prototypeProjectMode(project);
+  const requirementRows = Array.isArray(requirements) ? requirements : [];
+  const pageRows = Array.isArray(pages) ? pages : [];
+  const hasUnowned = pageRows.some((page) => !page.requirement_id);
+  const noTargets =
+    mode.complex &&
+    !mode.headless &&
+    requirementRows.length === 0 &&
+    !hasUnowned;
+  return {
+    ...mode,
+    hasUnowned,
+    noTargets,
+    hidePrototypeTab: mode.headless,
+    hidePrototypeTools: mode.headless || mode.simple || noTargets,
+  };
+}
+
 /** 导入的 .wxui 若创建了 complex 项目（例如 headless 归档），界面应进入 complex 视图。 */
 export function importedProjectSelection(id, complexes) {
   return Array.isArray(complexes) && complexes.some((project) => project?.id === id)

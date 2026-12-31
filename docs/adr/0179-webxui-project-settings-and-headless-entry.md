@@ -21,16 +21,17 @@
    - 快速交付：`skip_review`，跳过完成核对与 code review；
    - 无页面应用：`headless`，跳过原型/G2，适用于自带 payload UI、无 WebXUI Svelte 页面的项目；
    - 保留 G1/G2/G4、question 阶段和 Agent 工具自动审批的全部既有字段与语义。
-   保存时用当前项目标题调 `wb_project_rename` 写 `headless/skip_review`（仅在值变化时），再调 `wb_project_auto_approval_set`；headless 勾选时 G2 禁用并强制保存为 false；保存后刷新项目并在必要时切换页签。自动审批仍存宿主项目注册记录；`headless/skip_review` 仍存项目注册记录与 `.workbench/project.json`，不引入新存储。
+   保存时用当前项目标题调 `wb_project_rename` 写 `headless/skip_review`（仅在值变化时；历史空标题记录因能力要求 `title` 必填而回退为项目 id），再调 `wb_project_auto_approval_set`；headless 勾选时 G2 禁用并强制保存为 false；保存后刷新项目并在必要时切换页签。自动审批仍存宿主项目注册记录；`headless/skip_review` 仍存项目注册记录与 `.workbench/project.json`，不引入新存储。
 2. **创建时不再提供快速交付**：工作台创建表单和主应用复杂项目创建表单都移除“快速交付”，`projectCreateArgs` 不再拼 `skip_review`；新项目默认 `skip_review=false`，创建后在工作台“项目设置”中开启。保留创建时的“无页面应用”，它决定初始工程是否生成前端模板；创建后也可在项目设置里修改。主应用“重命名项目/修改项目信息”弹框只负责标题（复杂项目的设置统一到工作台），避免同一项目出现多套设置入口。
 3. **修复原型入口与空需求下拉框**：
    - 复杂项目 `headless=true` 时隐藏“原型设计”页签、需求选择器和相关操作；若当前激活页签是 `prototype`，切回 `requirement`。切回非 headless 时恢复显示。
    - 复杂项目非 headless 且没有任何需求（也没有未归属原型页）时，隐藏需求下拉框和新增按钮，显示“去创建需求”按钮与空态说明；点击后切到需求页并打开新增需求编辑器。删除把“请先创建需求”当 `<option>` 的实现。
    - 有需求或未归属原型时保持现有需求选择器与状态文案；已有原型页在切到 headless 后不自动删除，但不再通过原型页签展示。
+   - 简单项目仍不进入原型阶段；删除占位 option 后，其原型面板也隐藏需求选择器与新增按钮（不显示“去创建需求”），只保留“简单项目不进入原型阶段”说明与空态。
 4. **语义边界**：`skip_review/headless` 的修改对之后启动或重启的流程生效，已经在运行的 flow 使用启动时的 `input` 快照，不追溯改写。自动审批仍按当前项目策略在下一次检查生效。切换到 headless 不会删除已有 `webxui/pages` 文件；切回非 headless 时沿用现有 `wb_project_rename` 的脚手架恢复逻辑。
 5. **编码预设（编程模式）不在本轮接入**：WebXUI 不传 preset、不调用 `preset_activate`；Agent 预设继续在 Agent UI 中全局切换。若未来要按项目/会话隔离 coding，另行设计 Agent 会话级 preset。
 6. **刷新读回的配套修复**：真实宿主会在插件 UI HTML 前注入 `<base href="/plugin-ui/webxui/<token>/">`。原 `writeHashProject` 用相对 URL 只写 `#project=…`，在 `<base>` 下会把页面路径从 `workbench.html` 改到 token 根目录，刷新后进入项目页而不是工作台。现改为用 `new URL(next, location.href).href` 解析 hash 目标，保留当前文档路径；只影响独立工作台的地址栏同步，嵌入模式仍不写 hash。
-7. **测试与文档**：更新工作台 UI 单测和主应用创建/重命名字段断言，增加项目设置/创建表单/原型入口源码断言；用真实宿主浏览器验证设置保存、headless 隐藏原型入口、空需求“去创建需求”路径与页面恢复。同步 WebXUI README、技能参考、runbook §144；后端不新增能力，相关 Rust 全量测试不回归。
+7. **测试与文档**：更新工作台 UI 单测和主应用创建/重命名字段断言，增加项目设置/创建表单/原型入口源码断言与 `prototypeEntryPolicy` 纯逻辑单测；用真实宿主浏览器验证设置保存、headless 隐藏原型入口、空需求“去创建需求”路径与页面恢复。同步 WebXUI README、技能参考、runbook §144；后端不新增能力，相关 Rust 全量测试不回归。
 
 ## 取舍与边界
 

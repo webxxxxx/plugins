@@ -63,7 +63,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - **question**：只对勾选的执行阶段自动回答。Agent 提问可选带 `recommendation: { selected: [optionId...] }`；WebXUI 校验所有题目的推荐都合法且完整后，按推荐构造 `ai_recommendation` 自动定案，并复用现有 `agent.chat interaction_responses` 回写。推荐缺失、非法或只能回答部分题目时整组转人工；不调用模型或新增 API 配置。
 - **Agent 工具调用**：独立开关，默认关闭；只影响 WebXUI 创建或复用的 Agent 会话。开启后，`wb_agent_execution_open` 在确定或创建会话后调用 Agent `session_set_options`，把该会话的 `auto_approve` 设为 `true`；之后该执行对应的 flow `agent.chat` 与开发调度沿用同一会话策略。显式传入 `session_id` 时只接受该项目已有 WebXUI 执行记录引用的会话，外部 Agent 手工会话会被拒绝，不会被项目策略修改。关闭时不下发 `auto_approve: false`，沿用 Agent 自身策略；因此此前已开启的会话不会因关闭项目开关而自动恢复人工审批，需要 Agent 侧修改会话或全局设置。该开关不修改 Agent 全局 `auto_approve`，也不改变工具安全规则与 `read_only` 等权限模式。
 
-`headless` 与 `skip_review` 保存在项目注册记录和 `.workbench/project.json`，修改对之后启动或重启的流程生效；已经运行的 flow 使用启动时的输入快照，不会追溯改写。切换到 headless 不会删除已有 `webxui/pages` 文件，G2 会在项目设置中禁用并强制保存为 `false`。项目设置保存时先通过 `wb_project_rename` 更新项目形态，再调用 `wb_project_auto_approval_set` 保存自动审批；两步不是跨文件事务，后一步失败时已保存的项目形态仍保留，可重新保存自动审批。复杂项目在非 headless 且没有任何需求（也没有未归属原型页）时，工作台原型页隐藏需求选择器并显示“去创建需求”入口，不再把“请先创建需求”渲染成 `<option>`。
+`headless` 与 `skip_review` 保存在项目注册记录和 `.workbench/project.json`，修改对之后启动或重启的流程生效；已经运行的 flow 使用启动时的输入快照，不会追溯改写。切换到 headless 不会删除已有 `webxui/pages` 文件，G2 会在项目设置中禁用并强制保存为 `false`。项目设置保存时先通过 `wb_project_rename` 更新项目形态，再调用 `wb_project_auto_approval_set` 保存自动审批；两步不是跨文件事务，后一步失败时已保存的项目形态仍保留，可重新保存自动审批。复杂项目在非 headless 且没有任何需求（也没有未归属原型页）时，工作台原型页隐藏需求选择器并显示“去创建需求”入口，不再把“请先创建需求”渲染成 `<option>`；简单项目的原型面板只保留说明与空态，也隐藏空需求选择器与新增按钮。
 
 复杂项目不会自动切换 Agent 预设：“编程模式”仍需在 Agent UI 中手动切换全局预设。当前 `agent.chat`、`session_new`、`session_set_options` 都不接受 preset 参数，WebXUI 也不调用全局 `preset_activate`，因此不能只对复杂项目会话生效。
 

@@ -10,6 +10,8 @@ import {
   decisionAnswer,
   errorMessage,
   projectCreateArgs,
+  prototypeEntryPolicy,
+  prototypeProjectMode,
   prototypeReviewClosed,
   releaseFixedOptions,
 } from "./workbench-model.mjs";
@@ -279,7 +281,7 @@ async function saveProjectSettingsDialog() {
     headless,
     gates: {
       G1: $("wb-auto-g1").checked,
-      G2: headless ? false : $("wb-auto-g2").checked,
+      G2: $("wb-auto-g2").checked,
       G4: $("wb-auto-g4").checked,
     },
     stages: AUTO_APPROVAL_STAGES.filter(
@@ -336,10 +338,10 @@ async function openReleaseModal() {
 }
 
 function syncPrototypeTabForProject(project) {
-  const hidePrototype = project?.kind === "complex" && project.headless === true;
+  const { headless } = prototypeProjectMode(project);
   const prototypeTab = $("wb-project-tabs")?.querySelector('[data-wb-tab="prototype"]');
-  if (prototypeTab) prototypeTab.hidden = hidePrototype;
-  if (hidePrototype && activeTab === "prototype") setActiveTab("requirement");
+  if (prototypeTab) prototypeTab.hidden = headless;
+  if (headless && activeTab === "prototype") setActiveTab("requirement");
 }
 
 function setActiveTab(tab) {
@@ -1168,12 +1170,8 @@ function openPrototypeInWebxuiEditor(page) {
 function renderPrototypePageList() {
   const requirementSelect = $("wb-prototype-requirement");
   const project = selectedProject();
-  const complex = project?.kind === "complex";
-  const simple = project?.kind === "simple";
-  const headless = complex && project.headless === true;
-  const hasUnowned = state.prototypePages.some((page) => !page.requirement_id);
-  const hasTargets = state.requirements.length > 0 || hasUnowned;
-  const noTargets = complex && !headless && !hasTargets;
+  const { simple, headless, hasUnowned, noTargets, hidePrototypeTools } =
+    prototypeEntryPolicy(project, state.requirements, state.prototypePages);
   const isRequirement = (id) => state.requirements.some((row) => row.id === id);
   let selectedId = state.prototypeRequirementId;
   if (!isRequirement(selectedId) && selectedId !== "__unassigned__") {
@@ -1204,7 +1202,7 @@ function renderPrototypePageList() {
     requirementSelect.replaceChildren(...options);
     requirementSelect.value = selectedId;
     requirementSelect.disabled = !state.requirements.length && !hasUnowned;
-    requirementSelect.hidden = headless || noTargets;
+    requirementSelect.hidden = hidePrototypeTools;
   }
   const requirement = isRequirement(selectedId)
     ? state.requirements.find((row) => row.id === selectedId) || null
@@ -1218,7 +1216,7 @@ function renderPrototypePageList() {
   const stageClosed = prototypeReviewClosed(requirement);
   const newButton = $("wb-prototype-page-new");
   if (newButton) {
-    newButton.hidden = headless || noTargets;
+    newButton.hidden = hidePrototypeTools;
     newButton.disabled = !requirement || stageClosed;
   }
   const goButton = $("wb-prototype-go-requirement");
@@ -1454,8 +1452,8 @@ async function loadSelected() {
   $("wb-project-meta").textContent = `${project.id} · ${project.kind}${
     project.headless ? " · 无页面（跳过原型/G2）" : ""
   }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
-  $("wb-upgrade").hidden = project.kind !== "simple";
-  const complex = project.kind === "complex";
+  const { complex, simple } = prototypeProjectMode(project);
+  $("wb-upgrade").hidden = !simple;
   syncPrototypeTabForProject(project);
   $("wb-project-settings").hidden = !complex;
   if (!complex) {
