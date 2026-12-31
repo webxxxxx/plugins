@@ -1,0 +1,148 @@
+{
+  "appId": "gridcraft",
+  "attachments": [
+    {
+      "kind": "app",
+      "name": "gridcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+      "path": "d:\\svcd\\data\\catalog\\packages\\gridcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+      "platform": "x86_64-pc-windows-msvc",
+      "sha256": "1de3f943e2384a0af286af02eca6c7e0bfbf5ecf46aa29589138d87c8ce28247",
+      "size": 67352576
+    }
+  ],
+  "completedTicketCount": 9,
+  "completedTickets": [
+    {
+      "effort": "gridcraft-req-0001",
+      "id": "1",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "GridCraft",
+      "title": "prebuild 资产管线与自带 UI 构建脚本"
+    },
+    {
+      "effort": "gridcraft-req-0001",
+      "id": "2",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "GridCraft",
+      "title": "自带 UI 入口声明与真装箱验收"
+    },
+    {
+      "effort": "gridcraft-req-0001",
+      "id": "3",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "GridCraft",
+      "title": "MCP 常驻会话桥与最小闭环能力"
+    },
+    {
+      "effort": "gridcraft-req-0001",
+      "id": "4",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "GridCraft",
+      "title": "23 个同名薄封装与 manifest 能力清单同步"
+    },
+    {
+      "effort": "gridcraft-req-0001",
+      "id": "5",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "GridCraft",
+      "title": "batch 语义与异常处理清单收口"
+    },
+    {
+      "effort": "gridcraft-req-0001",
+      "id": "6",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "GridCraft",
+      "title": "screenshot 与大结果的 blob 交回"
+    },
+    {
+      "effort": "gridcraft-req-0001",
+      "id": "7",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "GridCraft",
+      "title": "state 最近工作簿与数据表边界"
+    },
+    {
+      "effort": "gridcraft-req-0001",
+      "id": "8",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "GridCraft",
+      "title": "七牛 prebuild 上传与镜像发布流程"
+    },
+    {
+      "effort": "gridcraft-req-0001",
+      "id": "9",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "GridCraft",
+      "title": "文档、许可与归属"
+    }
+  ],
+  "components": [],
+  "flowDependencies": [],
+  "flows": [],
+  "gitHead": "1dcc71e13afd81ffc5a32cd8e6acef866e8f35fd",
+  "mode": "thin",
+  "openTicketCount": 1,
+  "openTickets": [
+    {
+      "effort": "gridcraft-req-0001",
+      "id": "10",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "GridCraft",
+      "title": "端到端验收与发布"
+    }
+  ],
+  "packaging": "standard",
+  "platform": "x86_64-pc-windows-msvc",
+  "pluginDependencies": [],
+  "previous_release": null,
+  "publishedAtMs": 1798739228875,
+  "releasedAt": 1798739228875,
+  "result": {
+    "appId": "gridcraft",
+    "catalog": "d:\\svcd\\data\\catalog\\index.json",
+    "changelog": "d:\\svcd\\data\\catalog\\changelog\\gridcraft.json",
+    "detail": "d:\\svcd\\data\\catalog\\details\\gridcraft.md",
+    "existingVersion": null,
+    "ok": true,
+    "packages": [
+      {
+        "device": null,
+        "file": "gridcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+        "path": "d:\\svcd\\data\\catalog\\packages\\gridcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+        "platform": "x86_64-pc-windows-msvc",
+        "sha256": "1de3f943e2384a0af286af02eca6c7e0bfbf5ecf46aa29589138d87c8ce28247",
+        "size": 67352576
+      }
+    ],
+    "signed": true,
+    "target": {
+      "branch": "main",
+      "kind": "local",
+      "official": true,
+      "officialRepo": null,
+      "path": "d:\\svcd\\data\\catalog",
+      "repo": null
+    },
+    "version": "0.1.0"
+  },
+  "sourceRevision": "1dcc71e13afd81ffc5a32cd8e6acef866e8f35fd",
+  "target": {
+    "branch": "main",
+    "kind": "local",
+    "official": true,
+    "officialRepo": null,
+    "path": "d:\\svcd\\data\\catalog",
+    "repo": null
+  },
+  "version": "0.1.0"
+}

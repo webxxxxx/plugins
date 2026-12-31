@@ -1,0 +1,20 @@
+{
+  "app": {
+    "desc": "GridCraft · 标准 spk 应用",
+    "entryPage": "",
+    "icon": "",
+    "id": "gridcraft",
+    "name": "GridCraft",
+    "platforms": [],
+    "version": "0.1.0"
+  },
+  "format": "webxui-project/1",
+  "id": "proj-07f1dfd86473",
+  "migrations": [],
+  "name": "GridCraft",
+  "revision": 1798731215741,
+  "tables": [],
+  "tokens": null,
+  "updatedAt": 1798731215741,
+  "visibility": "private"
+}

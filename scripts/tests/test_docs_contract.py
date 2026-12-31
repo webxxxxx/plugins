@@ -204,5 +204,53 @@ class NoticeAndIconTest(unittest.TestCase):
         self.assertIn("package/payload/icons/", ignore, "上游图标是构建产物，不该进版本库")
 
 
+class AcceptanceRecordTest(unittest.TestCase):
+    """发布前验收记录：spec 九条验收逐条有证据，且不依赖 Svelte/原型/G2。"""
+
+    RECORD = REPO / "docs" / "acceptance-0.1.0.md"
+
+    def record(self) -> str:
+        self.assertTrue(self.RECORD.is_file(), "缺发布验收记录 docs/acceptance-0.1.0.md")
+        return self.RECORD.read_text(encoding="utf-8")
+
+    def test_every_spec_acceptance_item_has_its_own_section(self):
+        text = self.record()
+        for number in range(1, 10):
+            self.assertIn("验收 %d" % number, text, "验收记录缺 spec 验收第 %d 条" % number)
+
+    def test_the_record_names_the_commands_that_produce_the_evidence(self):
+        text = self.record()
+        for needle in (
+            "cargo test",
+            "cargo build",
+            "python -m unittest",
+            "qiniu_prebuild.py --dry-run",
+            "--out-dir",
+            "template.build",
+            "template.verify",
+            "publish_workspace",
+            "GRIDCRAFT_SKIP_PREBUILD=1",
+        ):
+            self.assertIn(needle, text, "验收记录要写出证据命令：%s" % needle)
+
+    def test_the_record_carries_the_measured_numbers(self):
+        text = self.record()
+        self.assertIn("115", text, "要记下 cargo test 的通过数（115）")
+        self.assertIn("62", text, "要记下 python 单测的通过数（62）")
+        self.assertIn("29", text, "要记下能力清单 29 项")
+        self.assertIn("ok:true", text, "要记下 template.verify 的结果")
+
+    def test_the_record_does_not_ask_for_svelte_pages_or_g2(self):
+        text = self.record()
+        for needle in FORBIDDEN_IN_DOCS + [
+            "PageCodec",
+            "原型快照",
+            "G2 确认",
+            "默认首页",
+        ]:
+            self.assertNotIn(needle, text, "验收记录不该要求 %s" % needle)
+        self.assertIn("自带 UI", text, "验收记录要说明本项目是自带 UI（WebASM），不需要 Svelte 页面")
+
+
 if __name__ == "__main__":
     unittest.main()
