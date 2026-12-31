@@ -1102,14 +1102,14 @@ fn ensure_event_watch(
     workbench: &Workbench,
     project_id: &str,
     execution_id: &str,
-) -> Result<Value, String> {
+) -> Result<(), String> {
     let record = load_execution(workbench.paths(), execution_id)?;
     let status = record
         .get("status")
         .and_then(Value::as_str)
         .unwrap_or("");
     if is_terminal_execution_status(status) {
-        return Ok(json!({ "ignored": "terminal_execution" }));
+        return Ok(());
     }
     execution_watch(
         workbench,
@@ -1120,6 +1120,7 @@ fn ensure_event_watch(
             "max_rounds": 172800,
         }),
     )
+    .map(|_| ())
 }
 
 /// 开发票据已关闭时，agent 收尾后的“下一张做哪张”之类提问不再代表待办阻塞。

@@ -3,7 +3,7 @@
 - 状态：Accepted（2027-01-01）
 - 关联 issue：#269
 - 关联 ADR：ADR-0119（Deck 常驻工具）、ADR-0179（项目设置）、ADR-0182（质量检查与极速模式）、ADR-0183（串行门禁实时状态）
-- 关联代码：`plugins/agent/src/plugin/{mod.rs,runtime.rs,session_addressing.rs,sessions.rs,session_ops.rs,state.rs,presets.rs,host_tools.rs}`、`plugins/agent/package/manifest.json`、`plugins/webxui/src/workbench/{agent.rs,dev.rs,host_events.rs,mod.rs}`、`plugins/webxui/package/{manifest.json,payload/web/workbench*.{js,mjs,html}}`、`plugins/webxui/src/workbench/tests*`。
+- 关联代码：`plugins/agent/src/plugin/{mod.rs,runtime.rs,session_profile.rs,session_addressing.rs,sessions.rs,session_ops.rs,state.rs,presets.rs,host_tools.rs}`、`plugins/agent/package/manifest.json`、`plugins/webxui/src/workbench/{agent.rs,dev.rs,host_events.rs,mod.rs}`、`plugins/webxui/package/{manifest.json,payload/web/workbench*.{js,mjs,html}}`、`plugins/webxui/src/workbench/tests*`、`templates/webxui/common/prompts/triage-ticket.md`。
 
 ## 背景与事实
 

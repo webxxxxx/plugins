@@ -1530,6 +1530,33 @@ fn triage_followup_task(
                     && ticket_has_label(ticket, "ready-for-agent")
                     && !ticket_has_label(ticket, "needs-triage");
                 if !ready {
+                    if !ticket_has_label(ticket, "needs-triage") {
+                        // 分诊 Agent 只能按提示同时 remove/add；若它只移除了待分诊标签
+                        // 或误改其它标签，后端按契约恢复 needs-triage，保证可重新分诊。
+                        match workbench.tracker.issue_patch(json!({
+                            "workspace": project.workspace.to_string_lossy(),
+                            "effort": effort,
+                            "key": ticket_id,
+                            "addLabels": ["needs-triage"],
+                            "comment": "分诊未满足 ready-for-agent 条件，恢复 needs-triage 标签，等待重新分诊。",
+                        })) {
+                            Ok(_) => {
+                                if let Err(error) = commit(
+                                    &project.workspace,
+                                    &format!("chore: restore needs-triage for ticket {ticket_id}"),
+                                ) {
+                                    log_warn!(
+                                        "提交分诊标签恢复失败（票据 {ticket_id}）：{error}"
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                log_warn!(
+                                    "恢复票据 {ticket_id} 的 needs-triage 标签失败：{error}"
+                                );
+                            }
+                        }
+                    }
                     finish_triage_execution(
                         workbench,
                         triage_execution,

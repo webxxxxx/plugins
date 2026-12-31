@@ -47,13 +47,14 @@ impl AgentPlugin {
                     .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| session_title_from_messages(&loaded.messages))
             };
+            let profile_core = self.core_for_session_profile(source_id)?;
             let mut state = self.state.lock().await;
             if state.active.as_ref().is_some_and(|active| active.running) {
                 return Err("当前会话正在运行，请先停止或等待完成".to_string());
             }
             let closed = retire_active(&mut state);
-            let fork = state
-                .core
+            let fork_core = profile_core.unwrap_or_else(|| state.core.clone());
+            let fork = fork_core
                 .open_session(SessionOptions::new(
                     source_meta.workspace.clone(),
                     source_meta.access,
@@ -68,8 +69,7 @@ impl AgentPlugin {
                     .await
                     .map_err(|error| format!("复制会话历史失败：{error}"))?;
             }
-            let session = state
-                .core
+            let session = fork_core
                 .resume_session(fork_id)
                 .await
                 .map_err(|error| format!("恢复分叉会话失败：{error}"))?;
@@ -86,7 +86,7 @@ impl AgentPlugin {
                 running: false,
                 turn_started_at_ms: None,
                 generation,
-                _core_guard: state.core.clone(),
+                _core_guard: fork_core,
             });
             drop(state);
             if let Some(closed_id) = closed {

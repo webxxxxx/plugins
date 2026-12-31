@@ -7864,6 +7864,12 @@ fn triage_followup_auto_implements_after_agent_marks_ready() {
     let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({"project_id": "p1", "title": "Demo App", "fast_mode": true}),
+    );
     let triaged = call_ok(
         &wb,
         &host,
@@ -7874,6 +7880,10 @@ fn triage_followup_auto_implements_after_agent_marks_ready() {
         .as_str()
         .expect("triage execution")
         .to_string();
+    assert!(
+        triaged["execution"]["serial_session"] != json!(true),
+        "triage must not occupy a serial development lane: {triaged}"
+    );
     let triage_session = triaged["execution"]["session_id"]
         .as_str()
         .expect("triage session")
@@ -7932,6 +7942,11 @@ fn triage_followup_auto_implements_after_agent_marks_ready() {
     assert_eq!(dev_executions.len(), 1, "{dev_executions:?}");
     let dev = &dev_executions[0];
     assert_eq!(dev["status"], json!("running"), "{dev}");
+    assert_eq!(
+        dev["serial_session"],
+        json!(true),
+        "triage itself must not occupy the serial lane; implementation may enter it: {dev}"
+    );
     let worktree = dev["worktree_path"].as_str().expect("worktree");
     assert!(worktree.contains(".worktrees"), "{worktree}");
     assert_ne!(worktree, workspace.to_string_lossy(), "{dev}");
@@ -7997,6 +8012,15 @@ fn triage_followup_waits_for_pending_question_and_keeps_needs_triage_without_rea
             "options": []
         }),
     );
+    // 即便分诊 Agent 误移除了 needs-triage 而没有加 ready-for-agent，
+    // 后端也必须按契约恢复待分诊标签，保证可以重新分诊。
+    tracker
+        .issue_patch(json!({
+            "key": "1",
+            "removeLabels": ["needs-triage"],
+            "comment": "模拟未通过分诊却误删待分诊标签"
+        }))
+        .expect("remove needs-triage without ready");
     std::thread::sleep(Duration::from_millis(150));
     let pending_task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}))["task"].clone();
     assert_eq!(pending_task["state"], json!("running"), "{pending_task}");

@@ -120,8 +120,12 @@ _Avoid_: 并行目录、每票 clone
 _Avoid_: 合并分支、关票
 
 **缺陷票（Bug）**:
-deck 的普通 issue（kind=bug），不是 map/spec 容器，也不是 spec-ticket；在开发 tab 与实施票合并展示、筛选用类型区分，可手动新增和实施。新增走 deck 的 issue_create(kind=bug)，deck 面板与开发 tab 读同一份 deck snapshot，是同一张票的两个入口，不存独立副本也不做同步任务。缺陷放在某个需求 effort 时会阻塞该需求 spec 关闭；放在未归属 effort 时不阻塞需求。
+deck 的普通 issue（kind=bug），不是 map/spec 容器，也不是 spec-ticket；在开发 tab 与实施票合并展示、筛选用类型区分，可手动新增。带 `needs-triage` 的缺陷票不能直接实施，必须先经缺陷分诊；不带该标签的缺陷票按普通 ready 票实施。新增走 deck 的 issue_create(kind=bug)，deck 面板与开发 tab 读同一份 deck snapshot，是同一张票的两个入口，不存独立副本也不做同步任务。缺陷放在某个需求 effort 时会阻塞该需求 spec 关闭；放在未归属 effort 时不阻塞需求。
 _Avoid_: 故障需求、需求 bug、workbench bug 表
+
+**缺陷分诊（Bug triage）**:
+实施带 `needs-triage` 的缺陷票前的只读预检：工作台创建 `stage=triage` 的后台 Agent 会话（项目主工作区，不建开发 worktree、不把票据置为 doing、不占开发车道），确认复现、影响、验收判据与依赖。信息不足时 Agent 用 `question` 进入工作台待办；信息足够时通过 Deck 标签移除 `needs-triage`、添加 `ready-for-agent` 并写分诊评论，后台 follow-up 任务再自动转入实施。分诊阶段不参与项目问题自动审批。
+_Avoid_: 缺陷修复、直接实施 bug
 
 **手动发布（Manual publish）**:
 不依赖 G4 的发布入口，打包当前工作区快照并写入 releases 记录；未完成 ticket 只警告不阻止，记录当时已完成的 ticket 列表，不做按 ticket 隔离打包。

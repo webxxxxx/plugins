@@ -51,6 +51,21 @@ fn session_new_preset_builds_background_profile_without_switching_active_preset(
         listed["active"], "standard",
         "profile switch must not change active preset"
     );
+    let forked = call_json(
+        &mut plugin,
+        "session_fork",
+        &json!({"session_id": background_id}),
+    );
+    assert_eq!(forked["ok"], true, "{forked}");
+    let fork_id = parse_session_id(forked["session_id"].as_str().expect("fork id"))
+        .expect("fork id");
+    assert_eq!(
+        plugin.session_tool_profile(fork_id).as_deref(),
+        Some("webxui"),
+        "fork must inherit tool profile"
+    );
+    let listed = call_json(&mut plugin, "presets_list", &json!({}));
+    assert_eq!(listed["active"], "standard");
 
     // 只有后台会话支持 preset；未知预设明确报错。
     let ToolOutcome::Error(message) =
