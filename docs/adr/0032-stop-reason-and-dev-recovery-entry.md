@@ -73,4 +73,9 @@ Accepted（2026-12-27；实施票 [#130](https://github.com/webxxxxx/plugins/iss
 - `stop.rs`/`agent.rs`：agent 中断常量统一到 `agent 回合中断`；execution `stop_reason` 与 Decision `question_reason` 均有断言。
 - 真实宿主（2026-12-27；host 0.2.17 / agent 0.41.139 / webxui 0.3.169）：对临时需求 `req-0006` 启动 requirement run 后强杀 agent 进程；WebXUI 收到 `agent.turn.interrupted` 与 `service.flow_run_changed`，execution 为 `interrupted`/`stop_reason=agent 回合中断`/`stop_source=agent`；需求 `flow_error={message:"agent 回合中断",status:"cancelled",stop_source:"agent"}`；验证后临时需求已删除，当前无活跃 run/任务。
 - 未做真实宿主验证的部分：开发票据中断后 flow 停留在 `dev_wait` 等待 Decision 的完整链路仅由单元测试覆盖（临时需求已删除，未再跑真实模型开发流程）；Decision 取消后 blocked 票据的 UI 手工恢复入口未提供。
+
+## 修订（2027-01-01，ADR-0181 / #266）
+
+- `agent.failure` 的 `ai` 选项不再与 `retry` 共用“仅重排队”的语义：`handle_failure_decision` 在对应 execution 写入带失败原因、票据上下文和修复要求的 `recovery_prompt`，下一次派发强制走新 `agent.chat`；成功后清除。`retry` 仍优先 `retry_turn`，无可重试输入时回退新 `chat`。
+- 修复现场“选择 AI 后 Agent 无动作”：Agent 交互回答回合写入空 `user_prompts` 导致 `retry_turn` 误报“没有可重试的用户输入”；Agent 改以持久化 user 消息历史判断可重试。
 EOF

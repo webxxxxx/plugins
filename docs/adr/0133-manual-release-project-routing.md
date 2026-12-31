@@ -34,3 +34,10 @@
 - Rust 全量 **201 passed**；新增 `publish_project_lookup_uses_registered_workspace_without_project_id` 覆盖无 id 按工作区反查、显式 id、尾分隔符、工作区不匹配返回 None；前端 `workbench-ui-test.mjs` **42 passed**，新增手动发布请求带 `project_id` 的源码断言；`git diff --check` 通过。
 - 构建并替换安装 WebXUI 0.3.211（PID 33472，running）；安装后的 `payload/web/workbench.js` 已包含 `project_id: state.releasePrepare.project_id || state.selected`。
 - 真实项目 `D:\test` 通过宿主 API 验证无副作用路由：不传 `project_id`、传 `packaging=composite` 调用 `publish_workspace`，任务失败原因是“复杂项目当前使用标准 Svelte 工程打包，不能切回旧 composite 装配”，说明已进入已登记复杂项目的标准 Svelte 分支，而不是旧装配的“项目没有可导出的页面”。本轮没有正式发布新版本。
+
+## 修订（2027-01-01，ADR-0181 / #266）
+
+- 项目解析追加 linked git worktree：已登记 complex 项目的主工作区和同仓库 worktree 都走标准 spk 分支；worktree 必须是带 `.git` 的 linked worktree，或由 `.workbench/project.json` 中已登记项目 id 指向且 git common-dir 一致。普通子目录、缺失路径仍返回 None。
+- 从 worktree 发布时，源码构建目录取传入的 worktree，发布元数据、pending 记录、上一版本和完成后票据列表写回已登记项目主工作区；不再只在 worktree 下写孤立 release。
+- `publish_plan` 的 workspace 分支复用同一项目解析，命中已登记 complex 项目后返回标准项目元数据计划，不经过 `publish::plan` 的 Svelte 页面数检查；`self_hosted_ui` 项目 0 页面不再被误拦。
+- manifest 的 `publish_plan`/`publish_workspace`/`publish` inputSchema 补充 `project_id`、`pending_id`、`packaging`、`frontend`、`platform` 等实际参数；`publish_workspace` 标准分支向 `publish_app` 透传 `frontend`。

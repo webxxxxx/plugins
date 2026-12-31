@@ -48,7 +48,7 @@
 
 ## 发布与工作台
 
-- 发布：`publish_workspace`、`publish_plan`、`publish_app` 等标准工程发布能力。
+- 发布：`publish_workspace`、`publish_plan`、`publish_app` 等标准工程发布能力。复杂项目按主工作区、已登记项目 id 或 linked worktree 解析；串行 worktree 发布源码取该 worktree，release/pending 记录写回项目主工作区。`self_hosted_ui` 项目不需要 Svelte 页面；`publish_workspace` 与 `publish` 的 `project_id`、`pending_id`、`packaging`、`frontend`、`platform` 都是显式参数。
 - 工作台（complex）：需求/决策/票据/进度/发布能力；未列出的能力不要使用，以 manifest 为准。
 - 简单项目：工作台页面入口直接打开 `editor/svelte.html`；页面编辑/预览不调用 `svelte_build`，不需要 Vite/Node/`webxui/package.json`。新建页面模板带 `data-wx-id`（标题为 `title`），旧自动生成空模板由 `svelte_file_read` 首次读取时迁移；用户改过的页面/组件不改写。完整构建/导出仍可选用 `svelte_build`。
 - 旧 `project_create` + `page_add` + `page_context` + `page_apply` + `draft_*` + `page_export` + `export_site` 流程已被标准 Svelte 工程取代。

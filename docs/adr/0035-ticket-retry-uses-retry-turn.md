@@ -66,3 +66,8 @@
 - 真实宿主（2026-12-27；agent 0.41.141 / webxui 0.3.171，部署顺序先 agent 后 webxui）：新建后台会话 `session-1798366929458859800`，`agent.chat {session_id,prompt:"只回复：ok",max_model_steps:8}` 完成（messages_total=2、user_prompts=1）；随后 `agent.retry_turn {session_id,max_model_steps:8}` 完成（messages_total=3、**user_prompts 仍为 1**），active session 前后均为 `session-1798320430142436702` 未被抢走；临时会话已删除。用户当前 pending failure Decision `dec-cd929bd4b1ab` 保留原状，未替用户自动解决；真实模型下的 WebXUI 待办 retry 完整链路由单元测试覆盖，限制在此记录。
 - 计数事实：对应用户会话 `session-1798320430142436702` 的 transcript 统计为 turn-1 `usage=1`（1 次模型调用）与 turn-2 `usage=64`（64 次模型调用；assistant=64、tool=77），用户消息仍只有两条（首次派发 + 本次重试）。64 是单回合模型请求步数，不是用户消息数/项目累计；每个回合从 0 计数。
 - 已知既有基线：agent UI DOM 全套在 `md expected true` 失败（未修改 main 同样失败，见 ADR-0034）；`tools/size-lint.mjs` 在 main 已有 9 项违规，本票未新增违规文件。
+
+## 修订（2027-01-01，ADR-0181 / #266）
+
+- 现场 `session-meta.json` 的 `user_prompts` 最后一项为交互回答回合写入的空字符串，但会话实际存在 user 消息；`retry_turn` 只检查最后一条 prompt 文本而误报“没有可重试的用户输入”。Agent 改为以持久化 user 消息历史判断是否可重试，交互回答的空显示 prompt 不再阻断重试。
+- WebXUI 保留 `retry` 的 `retry_turn` 语义；当 Agent 明确返回“没有可重试的用户输入”时回退为带当前票据渲染 prompt 的新 `chat`，并记录实际派发模式。`ai` 选项不再等同于 retry：解决时在 execution 上写入带失败原因的 `recovery_prompt`，派发强制使用新 `chat`，成功后清除。

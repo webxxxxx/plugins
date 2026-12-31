@@ -47,3 +47,7 @@
 - 自带 UI 的 UI 源码/资产由项目自身负责；WebXUI 只保留其 `package/payload/web` 与 manifest `ui`，并跳过 Svelte 原型/G2。标准构建脚本只支持“构建前已存在自带 UI 树”的快照恢复；需要在构建期生成 UI（如 GridCraft 的 `prepare_payload.py`）时使用自定义 `build.sh`，该脚本必须自行产出/保留 `package/payload/web`。
 - 现有 `.workbench/project.json`/注册记录没有 `self_hosted_ui` 时按 false 处理；迁移不做隐式开启。旧标准构建脚本、旧提示词和旧 runbook 记录不追改，由本节与 ADR 说明事实变化。
 - 进行中的 flow 不追溯修改路由；用户需重启/续跑需求流程。自带 UI 的 G2 确认门本轮按用户选择跳过，不实现 WebASM 截图的 G2 确认。
+
+## 修订（2027-01-01，ADR-0181 / #266）
+
+- 现场 GridCraft 的 `publish_workspace`/`publish` 五次任务均落到旧 `workspace_publish::assemble` 的 0 页检查；`publish_plan` 的 workspace 分支也同样未走已登记复杂项目标准计划。现已统一：`publish_plan`/`publish_workspace` 在解析到已登记 `self_hosted_ui` complex 项目（含串行 linked worktree）时走标准 spk 分支/标准元数据计划，不要求 `webxui/pages/*.svelte` 或占位页面；发布历史写回项目主工作区。旧未登记工作区仍保留原兼容检查。
