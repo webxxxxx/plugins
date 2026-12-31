@@ -499,6 +499,9 @@ struct FakeHost {
     starts: Mutex<Vec<Value>>,
     runs: Mutex<Vec<Value>>,
     run_views: Mutex<BTreeMap<String, Value>>,
+    preview_base: Mutex<Option<String>>,
+    screenshot_bytes: Mutex<Vec<u8>>,
+    screenshot_urls: Mutex<Vec<String>>,
     seq: AtomicU64,
 }
 
@@ -592,6 +595,24 @@ impl FlowHost for FakeHost {
         self.calls.lock().unwrap().push("start_run".to_string());
         self.starts.lock().unwrap().push(arguments);
         Ok(json!({ "id": "run-new", "accepted": true }))
+    }
+
+    fn preview_base(&self) -> Option<String> {
+        self.preview_base.lock().unwrap().clone()
+    }
+
+    fn capture_url_screenshot(
+        &self,
+        url: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<Vec<u8>>, String> {
+        self.screenshot_urls
+            .lock()
+            .unwrap()
+            .push(format!("{url}|{width}x{height}"));
+        let bytes = self.screenshot_bytes.lock().unwrap().clone();
+        Ok((!bytes.is_empty()).then_some(bytes))
     }
 }
 
@@ -8935,6 +8956,660 @@ fn publish_project_lookup_uses_registered_workspace_without_project_id() {
         &workspace.join("missing")
     )
     .is_none());
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn project_auto_approval_settings_are_host_side_normalized_and_persisted() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+
+    let initial = call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_get",
+        json!({ "project_id": "p1" }),
+    );
+    assert_eq!(
+        initial["auto_approval"],
+        json!({
+            "version": 1,
+            "gates": { "G1": false, "G2": false, "G4": false },
+            "questions": { "stages": [], "mode": "recommended" },
+        }),
+        "{initial}"
+    );
+
+    let saved = call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": {
+                "gates": { "G1": true, "G2": true, "G4": false },
+                "questions": {
+                    "stages": ["development", "requirement", "development"],
+                    "mode": "recommended"
+                }
+            }
+        }),
+    );
+    assert_eq!(
+        saved["auto_approval"]["questions"]["stages"],
+        json!(["development", "requirement"])
+    );
+    let project = call_ok(
+        &wb,
+        &host,
+        "wb_project_get",
+        json!({ "project_id": "p1" }),
+    );
+    assert_eq!(project["auto_approval"], saved["auto_approval"]);
+
+    let registry: Value = serde_json::from_slice(
+        &fs::read(paths.data.join("workbench").join("projects.json")).expect("registry"),
+    )
+    .expect("registry json");
+    assert_eq!(
+        registry["projects"]["p1"]["auto_approval"],
+        saved["auto_approval"]
+    );
+    let workspace_meta: Value = serde_json::from_slice(
+        &fs::read(workspace.join(".workbench").join("project.json")).expect("project meta"),
+    )
+    .expect("project meta json");
+    assert!(workspace_meta.get("auto_approval").is_none(), "{workspace_meta}");
+
+    let invalid = call_err(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "gates": { "G3": true } }
+        }),
+    );
+    assert!(invalid.contains("G3"), "{invalid}");
+    let invalid_stage = call_err(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "questions": { "stages": ["release"] } }
+        }),
+    );
+    assert!(invalid_stage.contains("release"), "{invalid_stage}");
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn auto_gate_approval_resolves_only_enabled_flow_gates() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "gates": { "G1": true, "G4": false } }
+        }),
+    );
+
+    let g1 = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "确认需求与规格（G1）",
+            "options": [
+                { "id": "approve", "label": "确认，进入原型" },
+                { "id": "rework", "label": "退回修改需求" }
+            ],
+            "allow_free_text": true,
+            "source": "flow.on_pause",
+            "stage": "requirement",
+            "gate": "G1",
+            "run_id": "run-auto-g1",
+            "wait_id": "gate1#1",
+            "ai_recommendation": { "answer": "rework" }
+        }),
+    );
+    assert_eq!(g1["decision"]["status"], json!("resolved"), "{g1}");
+    assert_eq!(g1["decision"]["answer"]["value"], json!("approve"));
+    assert_eq!(g1["decision"]["resolver"]["kind"], json!("rule"));
+    assert_eq!(g1["decision"]["resolver"]["auto"], json!(true));
+    assert_eq!(g1["flow_submit"]["action"], json!("submit"), "{g1}");
+    assert_eq!(
+        host.submits.lock().unwrap().last().unwrap()["values"]["answer"],
+        json!("approve")
+    );
+
+    let g4_pending = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "确认发布（G4）",
+            "options": [
+                { "id": "publish", "label": "确认发布" },
+                { "id": "cancel", "label": "暂不发布" }
+            ],
+            "source": "flow.on_pause",
+            "stage": "release",
+            "gate": "G4",
+            "run_id": "run-manual-g4",
+            "wait_id": "gate4#1"
+        }),
+    );
+    assert_eq!(g4_pending["decision"]["status"], json!("pending"), "{g4_pending}");
+    assert_eq!(g4_pending["decision"]["resolver"]["kind"], json!("human"));
+    assert!(g4_pending.get("flow_submit").is_none());
+
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "gates": { "G1": false, "G4": true } }
+        }),
+    );
+    let g4 = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "确认发布（G4）",
+            "options": [
+                { "id": "publish", "label": "确认发布" },
+                { "id": "cancel", "label": "暂不发布" }
+            ],
+            "source": "flow.on_pause",
+            "stage": "release",
+            "gate": "G4",
+            "run_id": "run-auto-g4",
+            "wait_id": "gate4#1"
+        }),
+    );
+    assert_eq!(g4["decision"]["status"], json!("resolved"), "{g4}");
+    assert_eq!(g4["decision"]["answer"]["value"], json!("publish"));
+    assert_eq!(g4["flow_submit"]["action"], json!("submit"), "{g4}");
+    assert_eq!(
+        host.submits.lock().unwrap().last().unwrap()["values"]["answer"],
+        json!("publish")
+    );
+
+    let manual = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "普通手工问题",
+            "options": [{ "id": "publish", "label": "发布" }],
+            "source": "manual",
+            "gate": "G4",
+            "run_id": "run-manual",
+            "wait_id": "gate4#2"
+        }),
+    );
+    assert_eq!(manual["decision"]["status"], json!("pending"), "{manual}");
+    let incomplete = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_open",
+        json!({
+            "project_id": "p1",
+            "question": "缺少 wait 的 G4",
+            "options": [{ "id": "publish", "label": "发布" }],
+            "source": "flow.on_pause",
+            "gate": "G4",
+            "run_id": "run-manual-missing-wait"
+        }),
+    );
+    assert_eq!(incomplete["decision"]["status"], json!("pending"));
+    assert_eq!(incomplete["decision"]["resolver"]["kind"], json!("human"));
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn question_recommendation_auto_resolves_all_questions_and_writes_back() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": {
+                "questions": { "stages": ["development"], "mode": "recommended" }
+            }
+        }),
+    );
+    let opened = open_execution(&wb, &host, "question-auto-all");
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id").to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "deploy",
+            "sourceMessageIndex": 1,
+            "ordinal": 1,
+            "title": "怎么部署",
+            "multiple": false,
+            "options": [{ "id": "local", "label": "本地" }, { "id": "remote", "label": "远端" }],
+            "recommendation": { "selected": ["local"] }
+        }),
+    );
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "features",
+            "sourceMessageIndex": 1,
+            "ordinal": 2,
+            "title": "启用功能",
+            "multiple": true,
+            "options": [{ "id": "logs", "label": "日志" }, { "id": "metrics", "label": "指标" }],
+            "recommendation": { "selected": ["logs", "metrics"] }
+        }),
+    );
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_agent_interaction_check",
+        json!({ "project_id": "p1", "execution_id": execution_id, "apply": true }),
+    );
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({ "project_id": "p1" }));
+    let decision = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == json!("agent.question"))
+        .expect("question decision");
+    assert_eq!(decision["status"], json!("resolved"), "{decision}");
+    assert_eq!(decision["resolver"]["kind"], json!("ai"));
+    assert_eq!(decision["resolver"]["auto"], json!(true));
+    assert_eq!(decision["resolution"]["source"], json!("ai"));
+    assert_eq!(
+        decision["questions"][0]["recommendation"]["selected"],
+        json!(["local"])
+    );
+    assert_eq!(
+        decision["questions"][1]["recommendation"]["selected"],
+        json!(["logs", "metrics"])
+    );
+    assert_eq!(decision["answer"]["answers"][0]["selected"], json!(["local"]));
+    assert_eq!(
+        decision["answer"]["answers"][1]["selected"],
+        json!(["logs", "metrics"])
+    );
+    assert_eq!(checked["results"][0]["action"], json!("decision_resolved"));
+    assert_eq!(
+        agent
+            .calls()
+            .iter()
+            .filter(|(capability, _)| capability == "chat")
+            .count(),
+        0,
+        "auto resolve must not call a model"
+    );
+
+    let decision_id = decision["id"].as_str().expect("decision id");
+    call_ok(
+        &wb,
+        &host,
+        "wb_agent_apply_decision",
+        json!({ "project_id": "p1", "decision_id": decision_id }),
+    );
+    let chat = agent
+        .calls()
+        .into_iter()
+        .rev()
+        .find(|(capability, _)| capability == "chat")
+        .expect("chat writeback");
+    let responses = chat.1["interaction_responses"].as_array().expect("responses");
+    assert_eq!(responses[0]["interactionId"], json!("deploy"));
+    assert_eq!(responses[0]["selected"], json!(["local"]));
+    assert_eq!(responses[1]["interactionId"], json!("features"));
+    assert_eq!(responses[1]["selected"], json!(["logs", "metrics"]));
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn question_auto_approval_falls_back_when_any_recommendation_is_missing_or_invalid() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": {
+                "questions": { "stages": ["development"], "mode": "recommended" }
+            }
+        }),
+    );
+    let opened = open_execution(&wb, &host, "question-auto-fallback");
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id").to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    for (ordinal, interaction_id, recommendation) in [
+        (1, "no-recommendation", Value::Null),
+        (2, "unknown-option", json!({ "selected": ["ghost"] })),
+        (3, "single-too-many", json!({ "selected": ["a", "b"] })),
+    ] {
+        let mut interaction = json!({
+            "kind": "question",
+            "interactionId": interaction_id,
+            "sourceMessageIndex": 1,
+            "ordinal": ordinal,
+            "title": interaction_id,
+            "multiple": false,
+            "options": [{ "id": "a", "label": "A" }, { "id": "b", "label": "B" }]
+        });
+        if !recommendation.is_null() {
+            interaction["recommendation"] = recommendation;
+        }
+        agent.push_interaction(&session_id, interaction);
+    }
+    call_ok(
+        &wb,
+        &host,
+        "wb_agent_interaction_check",
+        json!({ "project_id": "p1", "execution_id": execution_id, "apply": true }),
+    );
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({ "project_id": "p1" }));
+    let decision = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == json!("agent.question"))
+        .expect("question decision");
+    assert_eq!(decision["status"], json!("pending"), "{decision}");
+    assert_eq!(decision["resolver"]["kind"], json!("human"));
+    assert_eq!(decision["resolver"]["auto"], json!(false));
+    assert!(decision["answer"].is_null());
+    let questions = decision["questions"].as_array().expect("questions");
+    assert_eq!(questions.len(), 3, "malformed recommendations must not drop questions");
+    assert!(questions.iter().all(|question| question["recommendation"].is_null()));
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn question_auto_approval_requires_current_stage_to_be_enabled() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": {
+                "questions": { "stages": ["requirement"], "mode": "recommended" }
+            }
+        }),
+    );
+    let opened = open_execution(&wb, &host, "question-auto-stage");
+    let execution_id = opened["execution"]["id"].as_str().expect("execution id").to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "deploy",
+            "sourceMessageIndex": 1,
+            "ordinal": 1,
+            "title": "怎么部署",
+            "multiple": false,
+            "options": [{ "id": "local", "label": "本地" }],
+            "recommendation": { "selected": ["local"] }
+        }),
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_agent_interaction_check",
+        json!({ "project_id": "p1", "execution_id": execution_id, "apply": true }),
+    );
+    let listed = call_ok(&wb, &host, "wb_decisions_list", json!({ "project_id": "p1" }));
+    let decision = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == json!("agent.question"))
+        .expect("question decision");
+    assert_eq!(decision["status"], json!("pending"));
+    assert_eq!(decision["resolver"]["kind"], json!("human"));
+    assert_eq!(
+        decision["questions"][0]["recommendation"]["selected"],
+        json!(["local"]),
+        "recommendation remains visible even when auto approval is disabled"
+    );
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn g2_auto_confirmation_uses_existing_build_screenshot_confirm_path_without_signal() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let requirement = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({ "project_id": "p1", "body": "自动确认 G2" }),
+    );
+    let requirement_id = requirement["requirement"]["id"]
+        .as_str()
+        .expect("requirement id")
+        .to_string();
+    let project = store::project(&paths, "p1").expect("project");
+    let effort = super::requirements::assign_effort(&paths, &project, &requirement_id)
+        .expect("effort");
+    for name in ["auto-home", "auto-detail"] {
+        call_ok(
+            &wb,
+            &host,
+            "wb_prototype_page_save",
+            json!({
+                "project_id": "p1",
+                "requirement_id": requirement_id,
+                "page": {
+                    "name": name,
+                    "title": name,
+                    "source": format!("<main data-wx-id=\"root\">{name}</main>")
+                }
+            }),
+        );
+    }
+    *host.preview_base.lock().unwrap() = Some("http://127.0.0.1:4321".to_string());
+    *host.screenshot_bytes.lock().unwrap() = b"\x89PNG\r\n\x1a\nfake".to_vec();
+
+    let auto = super::source_baseline::auto_confirm_requirement_with(
+        &wb,
+        &host,
+        &paths,
+        &project,
+        &requirement_id,
+        |_, _| Ok(json!({ "ok": true })),
+    )
+    .expect("auto confirm");
+    assert_eq!(auto["confirmed"], json!(true), "{auto}");
+    assert_eq!(auto["auto_confirmed_pages"], json!(2));
+    assert!(auto["signal"].is_null());
+    assert!(host.signals.lock().unwrap().is_empty());
+    let urls = host.screenshot_urls.lock().unwrap().clone();
+    assert_eq!(urls.len(), 2, "{urls:?}");
+    assert!(urls.iter().any(|url| url.contains("/svelte/p1/#/auto-home")));
+    assert!(urls.iter().any(|url| url.contains("/svelte/p1/#/auto-detail")));
+    assert!(
+        workspace
+            .join(".workbench/prototype-confirmations")
+            .join(format!("{requirement_id}.json"))
+            .exists()
+    );
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_stage_check",
+        json!({
+            "project_id": "p1",
+            "stage": "prototype",
+            "requirement_id": requirement_id,
+            "effort": effort
+        }),
+    );
+    assert_eq!(checked["confirmed"], json!(true), "{checked}");
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn g2_auto_confirmation_waits_for_idle_agent_and_enabled_policy() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let requirement = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({ "project_id": "p1", "body": "等待 Agent 空闲" }),
+    );
+    let requirement_id = requirement["requirement"]["id"]
+        .as_str()
+        .expect("requirement id")
+        .to_string();
+    call_ok(
+        &wb,
+        &host,
+        "wb_prototype_page_save",
+        json!({
+            "project_id": "p1",
+            "requirement_id": requirement_id,
+            "page": {
+                "name": "guard-home",
+                "title": "guard-home",
+                "source": "<main data-wx-id=\"root\">guard-home</main>"
+            }
+        }),
+    );
+    let check = || {
+        call_ok(
+            &wb,
+            &host,
+            "wb_stage_check",
+            json!({
+                "project_id": "p1",
+                "stage": "prototype",
+                "requirement_id": requirement_id
+            }),
+        )
+    };
+    let off = check();
+    assert_eq!(off["confirmed"], json!(false));
+    assert!(off["auto_confirm"].is_null());
+
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "gates": { "G2": true } }
+        }),
+    );
+    let missing = check();
+    assert_eq!(
+        missing["auto_confirm"]["reason"],
+        json!("prototype_execution_not_found"),
+        "{missing}"
+    );
+
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "prototype",
+            "requirement_id": requirement_id,
+            "idempotency_key": "prototype-auto-guard"
+        }),
+    );
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let running = check();
+    assert_eq!(
+        running["auto_confirm"]["reason"],
+        json!("agent_session_not_idle"),
+        "{running}"
+    );
+    assert_eq!(running["confirmed"], json!(false));
+
+    agent.set_running(&session_id, false);
+    agent.push_pending(
+        &session_id,
+        "call-auto-guard",
+        "write_file",
+        json!({ "path": "webxui/pages/guard-home.svelte" }),
+    );
+    let pending = check();
+    assert_eq!(
+        pending["auto_confirm"]["reason"],
+        json!("agent_session_not_idle"),
+        "{pending}"
+    );
+    assert_eq!(pending["confirmed"], json!(false));
 
     let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);

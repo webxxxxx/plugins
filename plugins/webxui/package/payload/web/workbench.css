@@ -881,6 +881,14 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-form-attachments .wb-attachments { flex-basis: 100%; margin-top: var(--wx-space-1); }
 .wb-form-attachments[hidden] { display: none; }
 .wb-dialog .wb-blocker-list { max-height: 180px; overflow: auto; }
+.wb-auto-approval-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--wx-space-1) var(--wx-space-4);
+}
+@media (max-width: 520px) {
+  .wb-auto-approval-options { grid-template-columns: 1fr; }
+}
 
 @media (max-width: 720px) {
   .wb-app { padding: var(--wx-space-4); }

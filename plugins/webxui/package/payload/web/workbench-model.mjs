@@ -412,6 +412,34 @@ export function releaseFixedOptions(prepare) {
   };
 }
 
+/** 项目自动审批 question 阶段；对话框与保存载荷共用这一顺序。 */
+export const AUTO_APPROVAL_STAGES = [
+  { id: "requirement", label: "需求阶段" },
+  { id: "prototype", label: "原型阶段" },
+  { id: "spec", label: "规格阶段" },
+  { id: "development", label: "开发阶段" },
+  { id: "complete", label: "完成阶段" },
+];
+
+/** 自动审批表单 → wb_project_auto_approval_set 的 auto_approval 载荷。 */
+export function autoApprovalSettings(input) {
+  const gates = input?.gates || {};
+  const selected = new Set(Array.isArray(input?.stages) ? input.stages : []);
+  const headless = input?.headless === true;
+  return {
+    version: 1,
+    gates: {
+      G1: gates.G1 === true,
+      G2: !headless && gates.G2 === true,
+      G4: gates.G4 === true,
+    },
+    questions: {
+      stages: AUTO_APPROVAL_STAGES.filter(({ id }) => selected.has(id)).map(({ id }) => id),
+      mode: "recommended",
+    },
+  };
+}
+
 /** 详情来源栈：比较两个详情是否同一目标（票据按 id+effort）。 */
 export function sameDetail(detail, other) {
   if (!detail || !other || detail.type !== other.type) return false;

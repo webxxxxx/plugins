@@ -12,7 +12,7 @@
   <style>html, body { background: #f5f6f8; }</style>
   <link rel="icon" type="image/svg+xml" href="webxui.svg" />
   <link rel="stylesheet" href="workbench-tokens.css?v=0.3.167.1" />
-  <link rel="stylesheet" href="workbench.css?v=0.3.211.5" />
+  <link rel="stylesheet" href="workbench.css?v=0.3.211.6" />
   <link rel="stylesheet" href="dialogs.css?v=0.3.167.1" />
 </head>
 <body>
@@ -73,6 +73,7 @@
               <p class="wb-meta" id="wb-project-meta"></p>
             </div>
             <div class="wb-head-actions">
+              <button class="wb-btn" id="wb-auto-approval" type="button" hidden>自动审批</button>
               <button class="wb-btn" id="wb-upgrade" type="button" hidden>升级为复杂项目</button>
             </div>
           </header>
@@ -312,6 +313,43 @@
     </div>
   </dialog>
 
+  <dialog class="wb-dialog" id="wb-auto-approval-dialog" aria-labelledby="wb-auto-approval-title" aria-describedby="wb-auto-approval-desc">
+    <div class="wb-progress" data-wb-progress role="progressbar" aria-label="操作处理中" aria-valuetext="正在处理，请稍候" hidden><span aria-hidden="true"></span></div>
+    <div class="dialog-head">
+      <h2 id="wb-auto-approval-title">项目自动审批</h2>
+      <button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <p class="wb-hint" id="wb-auto-approval-desc">只对当前项目生效，默认全部关闭。G2 会自动构建、截图并确认原型页面；G4 会自动确认发布并真正触发发布确认动作。</p>
+      <fieldset class="wb-blockers">
+        <legend>自动确认流程门</legend>
+        <label class="wb-check"><input id="wb-auto-g1" type="checkbox" /> G1 需求确认：自动通过需求确认门</label>
+        <label class="wb-check"><input id="wb-auto-g2" type="checkbox" /> G2 原型页面确认：自动确认需求下的页面</label>
+        <p class="wb-hint" id="wb-auto-g2-note" hidden>无页面（headless）项目不适用 G2。</p>
+        <label class="wb-check"><input id="wb-auto-g4" type="checkbox" /> G4 发布确认：自动确认发布（会真实发布）</label>
+      </fieldset>
+      <fieldset class="wb-blockers">
+        <legend>question：按 Agent 推荐答案自动回答</legend>
+        <p class="wb-hint">只使用提问 Agent 给出的推荐选项；推荐缺失、非法或不完整时转人工。至少勾选一个阶段才会自动回答。</p>
+        <div class="wb-auto-approval-options">
+          <label class="wb-check"><input id="wb-auto-q-requirement" type="checkbox" /> 需求阶段</label>
+          <label class="wb-check"><input id="wb-auto-q-prototype" type="checkbox" /> 原型阶段</label>
+          <label class="wb-check"><input id="wb-auto-q-spec" type="checkbox" /> 规格阶段</label>
+          <label class="wb-check"><input id="wb-auto-q-development" type="checkbox" /> 开发阶段</label>
+          <label class="wb-check"><input id="wb-auto-q-complete" type="checkbox" /> 完成阶段</label>
+        </div>
+      </fieldset>
+      <p class="wb-hint">工具审批不受项目设置影响，仍使用 Agent 的审批开关和安全规则。本功能不调用决策模型。</p>
+    </div>
+    <div class="dialog-actions">
+      <span class="wb-meta" id="wb-auto-approval-meta"></span>
+      <button class="wb-btn" id="wb-cancel-auto-approval" type="button">取消</button>
+      <button class="wb-btn primary" id="wb-save-auto-approval" type="button">保存</button>
+    </div>
+  </dialog>
+
   <dialog class="wb-dialog dialog-wide" id="wb-release-modal" aria-labelledby="wb-release-modal-title">
     <div class="wb-progress" data-wb-progress role="progressbar" aria-label="操作处理中" aria-valuetext="正在处理，请稍候" hidden><span aria-hidden="true"></span></div>
     <div class="dialog-head">
@@ -428,6 +466,6 @@
     <p class="wb-empty" id="wb-decisions-empty">暂无待办。</p>
   </aside>
   <div class="wb-toast-region" id="wb-toast-region" aria-live="polite" aria-atomic="true"></div>
-  <script type="module" src="workbench.js?v=0.3.211.3"></script>
+  <script type="module" src="workbench.js?v=0.3.211.4"></script>
 </body>
 </html>

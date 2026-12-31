@@ -2512,6 +2512,7 @@ html[data-theme="dark"] .agent-mermaid-rendered { border-color: #26313f; backgro
 .agent-question-option-key { flex: none; min-width: 17px; color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; font-weight: 600; }
 .agent-question:not(.is-readonly):not(.is-answered) .agent-question-option:hover .agent-question-option-key { color: inherit; }
 .agent-question-label { min-width: 0; overflow-wrap: anywhere; }
+.agent-question-option-badge { flex: 0 0 auto; padding: 1px 6px; border: 1px solid #bfd4ff; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font-size: 10px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
 .agent-question-custom { display: block; margin-top: 9px; color: #6b7280; font-size: 12px; line-height: 1.5; }
 .agent-question-custom-hint { display: block; }
 .agent-question-free-text {
@@ -2549,6 +2550,7 @@ html[data-theme="dark"] .agent-question-mode { background: transparent; color: #
 html[data-theme="dark"] .agent-question-option-key { color: #8f9bac; }
 html[data-theme="dark"] .agent-question-description { color: #9aa8bc; }
 html[data-theme="dark"] .agent-question-option { border: 0; background: transparent; color: inherit; }
+html[data-theme="dark"] .agent-question-option-badge { border-color: #3b5b8c; background: #172a45; color: #9ec5ff; }
 html[data-theme="dark"] .agent-question:not(.is-readonly):not(.is-answered) .agent-question-option:hover { color: #7db0ff; }
 html[data-theme="dark"] .agent-question-option.selected { border: 0; background: transparent; color: inherit; }
 html[data-theme="dark"] .agent-question-custom { color: #9aa8bc; }

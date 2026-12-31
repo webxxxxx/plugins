@@ -2041,7 +2041,11 @@ pub fn run(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
 }
 
 /// 阶段门禁检查：在进入人类门/编辑等待前校验工作区事实（工件/票据/原型 pages）。
-pub fn stage_check(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+pub fn stage_check(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
     let paths = workbench.paths();
     let object = arguments
         .as_object()
@@ -2128,16 +2132,76 @@ pub fn stage_check(workbench: &Workbench, arguments: &Value) -> Result<Value, St
                 ));
             }
             let page_source_hash = super::source_baseline::page_source_hash(&project.workspace)?;
-            let confirmed = requirement_id
+            let mut confirmed = requirement_id
                 .as_deref()
                 .map(|id| super::prototype::has_confirmation_for(&project, id))
                 .unwrap_or_else(|| super::prototype::has_confirmation(&project));
+            let mut auto_confirm = Value::Null;
+            if !confirmed && !project.headless {
+                if let Some(requirement_id) = requirement_id.as_deref() {
+                    let policy = super::store::auto_approval_for(paths, &project.id);
+                    if policy.pointer("/gates/G2").and_then(Value::as_bool) == Some(true) {
+                        match agent::latest_execution_for_stage(
+                            paths,
+                            &project.id,
+                            "prototype",
+                            requirement_id,
+                        ) {
+                            Some(execution)
+                                if agent::execution_session_idle(workbench, &execution) =>
+                            {
+                                match super::source_baseline::auto_confirm_requirement(
+                                    workbench,
+                                    host,
+                                    paths,
+                                    &project,
+                                    requirement_id,
+                                ) {
+                                    Ok(result) => {
+                                        confirmed =
+                                            result.get("confirmed").and_then(Value::as_bool)
+                                                == Some(true);
+                                        auto_confirm = json!({
+                                            "attempted": true,
+                                            "ok": confirmed,
+                                            "auto_confirmed_pages": result
+                                                .get("auto_confirmed_pages")
+                                                .cloned()
+                                                .unwrap_or(Value::Null),
+                                        });
+                                    }
+                                    Err(error) => {
+                                        auto_confirm = json!({
+                                            "attempted": true,
+                                            "ok": false,
+                                            "error": error,
+                                        });
+                                    }
+                                }
+                            }
+                            Some(_) => {
+                                auto_confirm = json!({
+                                    "attempted": false,
+                                    "reason": "agent_session_not_idle",
+                                });
+                            }
+                            None => {
+                                auto_confirm = json!({
+                                    "attempted": false,
+                                    "reason": "prototype_execution_not_found",
+                                });
+                            }
+                        }
+                    }
+                }
+            }
             Ok(json!({
                 "ok": true,
                 "stage": "prototype",
                 "pages": pages.len(),
                 "pageSourceHash": page_source_hash,
                 "confirmed": confirmed,
+                "auto_confirm": auto_confirm,
                 "revision": current_revision(&project.workspace),
             }))
         }

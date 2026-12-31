@@ -110,6 +110,69 @@ pub(super) fn list_executions(paths: &Paths) -> Vec<Value> {
     rows
 }
 
+/// 某项目/需求/阶段最近更新的执行记录；G2 自动确认用它确认对应 Agent
+/// 会话当前空闲，避免在 Agent 还在写页面时抢先确认。
+pub(super) fn latest_execution_for_stage(
+    paths: &Paths,
+    project_id: &str,
+    stage: &str,
+    requirement_id: &str,
+) -> Option<Value> {
+    list_executions(paths)
+        .into_iter()
+        .filter(|record| {
+            record.get("project_id").and_then(Value::as_str) == Some(project_id)
+                && record.get("stage").and_then(Value::as_str) == Some(stage)
+                && record.get("requirement_id").and_then(Value::as_str) == Some(requirement_id)
+        })
+        .max_by_key(|record| {
+            record
+                .get("updated_at_ms")
+                .or_else(|| record.get("created_at_ms"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+        })
+}
+
+/// Agent 会话是否可安全自动确认：不在运行中，且没有待审批或待回答交互。
+pub(super) fn execution_session_idle(workbench: &Workbench, record: &Value) -> bool {
+    let Some(session_id) = record.get("session_id").and_then(Value::as_str) else {
+        return false;
+    };
+    let Ok(status) = workbench
+        .agent
+        .call("session_status", json!({ "session_id": session_id }))
+    else {
+        return false;
+    };
+    if status.get("running").and_then(Value::as_bool) != Some(false) {
+        return false;
+    }
+    let Ok(approvals) = workbench
+        .agent
+        .call("pending_approvals", json!({ "session_id": session_id }))
+    else {
+        return false;
+    };
+    if approvals
+        .get("pending_approvals")
+        .and_then(Value::as_array)
+        .is_none_or(|rows| !rows.is_empty())
+    {
+        return false;
+    }
+    let Ok(interactions) = workbench
+        .agent
+        .call("pending_interactions", json!({ "session_id": session_id }))
+    else {
+        return false;
+    };
+    interactions
+        .get("pending_interactions")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| rows.is_empty())
+}
+
 /// 同一 Agent 会话可能被串行开发的多个开发票 execution 共用。按 created_at_ms 升序
 /// 排列后取最新一条，保证审批/提问/失败 Decision 与清理落到当前票据而不是旧票。
 pub(super) fn list_by_session(paths: &Paths, session_id: &str) -> Vec<Value> {
@@ -995,6 +1058,97 @@ fn interaction_diagnosis(
     Some(text)
 }
 
+/// 校验 Agent 给出的推荐选择：必须是当前题目里的选项 id，单选恰好一个，
+/// 多选至少一个；畸形推荐还原成 null，题目本身仍保留为人工待办。
+fn normalize_question_recommendation(interaction: &Value, multiple: bool) -> Option<Value> {
+    let recommendation = interaction.get("recommendation")?.as_object()?;
+    if recommendation
+        .keys()
+        .any(|key| key.as_str() != "selected")
+    {
+        return None;
+    }
+    let selected = recommendation.get("selected")?.as_array()?;
+    if selected.is_empty() {
+        return None;
+    }
+    let options = interaction.get("options")?.as_array()?;
+    let mut ids = Vec::new();
+    for item in selected {
+        let id = item.as_str()?;
+        if !options
+            .iter()
+            .any(|option| option.get("id").and_then(Value::as_str) == Some(id))
+        {
+            return None;
+        }
+        if ids.iter().any(|existing: &String| existing == id) {
+            return None;
+        }
+        ids.push(id.to_string());
+    }
+    if !multiple && ids.len() != 1 {
+        return None;
+    }
+    Some(json!({ "selected": ids }))
+}
+
+/// 项目策略允许当前阶段且本轮所有 question 都有合法推荐时，才生成
+/// `ai_recommendation.answer.answers`；任一题缺推荐或非法都退回人工。
+fn question_auto_plan(policy: &Value, stage: &Value, questions: &[Value]) -> (Value, Value) {
+    let stage_enabled = stage.as_str().is_some_and(|stage| {
+        policy
+            .pointer("/questions/stages")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| rows.iter().any(|row| row.as_str() == Some(stage)))
+    });
+    let answers = stage_enabled
+        .then(|| {
+            questions
+                .iter()
+                .map(|question| {
+                    let selected = question
+                        .pointer("/recommendation/selected")
+                        .and_then(Value::as_array)?
+                        .clone();
+                    if selected.is_empty() {
+                        return None;
+                    }
+                    Some(json!({
+                        "key": question.get("key").cloned().unwrap_or(Value::Null),
+                        "kind": question.get("kind").cloned().unwrap_or(json!("question")),
+                        "interaction_id": question
+                            .get("interaction_id")
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                        "source_message_index": question
+                            .get("source_message_index")
+                            .cloned()
+                            .unwrap_or(json!(0)),
+                        "ordinal": question.get("ordinal").cloned().unwrap_or(json!(1)),
+                        "selected": selected,
+                    }))
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .flatten()
+        .filter(|answers| !answers.is_empty());
+    match answers {
+        Some(answers) => (
+            json!({ "kind": "ai", "auto": true }),
+            json!({
+                "answer": { "answers": answers },
+                "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question",
+                "confidence": 1.0,
+            }),
+        ),
+        None => (
+            json!({ "kind": "human", "auto": false }),
+            Value::Null,
+        ),
+    }
+}
+
 /// 把 agent 当前未答的全部 question 交互聚合成 **一个** Decision：
 /// session + 排序后的全部 interaction 引用作为幂等组键。一个 question 围栏对应
 /// 一道题；一轮里的多道题只建一个 Decision，回写时一次提交全部 response。
@@ -1067,6 +1221,7 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
             .unwrap_or("agent 提问")
             .to_string();
         let key = format!("{source_index}:{ordinal}:{interaction_id}");
+        let recommendation = normalize_question_recommendation(&interaction, multiple);
         questions.push(json!({
             "key": key,
             "kind": kind,
@@ -1077,6 +1232,7 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
             "description": interaction.get("description").cloned().unwrap_or(Value::Null),
             "multiple": multiple,
             "options": interaction.get("options").cloned().unwrap_or(json!([])),
+            "recommendation": recommendation,
         }));
         refs.push(format!("{kind}:{source_index}:{ordinal}:{interaction_id}"));
     }
@@ -1098,6 +1254,7 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
     )?;
     let mut decision_id = String::new();
     let mut action = "decision_needed";
+    let mut auto_resolved_now = false;
     if !questions.is_empty() {
         let group_key = group_key.clone().unwrap_or_default();
         let existing = find_interaction_group_decision(
@@ -1152,6 +1309,9 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
                     json!([])
                 };
                 let diagnosis = interaction_diagnosis(workbench, &session_id, &questions);
+                let policy = super::store::auto_approval_for(paths, &project.id);
+                let (resolver, ai_recommendation) =
+                    question_auto_plan(&policy, &stage, &questions);
                 let opened = decisions::open(
                     paths,
                     &json!({
@@ -1161,7 +1321,8 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
                         "options": options,
                         "questions": questions.clone(),
                         "allow_free_text": false,
-                        "resolver": {"kind": "human", "auto": false},
+                        "resolver": resolver,
+                        "ai_recommendation": ai_recommendation,
                         "source": "agent.question",
                         "session_id": session_id,
                         "stage": stage.clone(),
@@ -1188,6 +1349,8 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
                     .as_str()
                     .unwrap_or("")
                     .to_string();
+                auto_resolved_now =
+                    opened["decision"]["status"].as_str() == Some("resolved");
                 opened_diagnosis = diagnosis;
                 (
                     id,
@@ -1239,6 +1402,10 @@ pub fn interaction_check(workbench: &Workbench, arguments: &Value) -> Result<Val
         }
         decision_id = id;
         action = state;
+    }
+    if auto_resolved_now {
+        changed = true;
+        workbench.notify_wake();
     }
     let results: Vec<Value> = questions
         .iter()

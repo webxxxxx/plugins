@@ -82,8 +82,13 @@ pub fn call(
         "wb_project_list" => store::list_projects(paths),
         "wb_project_get" => {
             let project = store::project(paths, require_string(object, "project_id")?)?;
-            Ok(json!({ "project": project.to_json() }))
+            Ok(json!({
+                "project": project.to_json(),
+                "auto_approval": store::auto_approval_for(paths, &project.id),
+            }))
         }
+        "wb_project_auto_approval_get" => store::auto_approval_get(paths, arguments),
+        "wb_project_auto_approval_set" => store::auto_approval_set(paths, arguments),
         "wb_project_resources" => store::resources(paths, arguments),
         "wb_project_upgrade" => store::upgrade_project(paths, arguments),
         "wb_project_rename" => store::rename_project(paths, arguments),
@@ -137,7 +142,7 @@ pub fn call(
         "wb_artifact_list" => artifacts::artifact_list(paths, arguments),
         "wb_artifacts_graph" => artifacts::graph(paths, arguments),
         "wb_artifacts_reconcile" => artifacts::reconcile(host, paths, arguments),
-        "wb_decisions_open" => open_decision(host, paths, arguments),
+        "wb_decisions_open" => open_decision(workbench, host, paths, arguments),
         "wb_decisions_list" => {
             if let Ok(project_id) = require_string(object, "project_id") {
                 let _ = agent::reconcile_approvals(
@@ -197,7 +202,7 @@ pub fn call(
         "wb_dev_ticket_finish" => dev::ticket_finish(workbench, arguments),
         "wb_dev_ticket_complete" => dev::ticket_complete(workbench, arguments),
         "wb_dev_ticket_fail" => dev::ticket_fail(workbench, arguments),
-        "wb_stage_check" => dev::stage_check(workbench, arguments),
+        "wb_stage_check" => dev::stage_check(workbench, host, arguments),
         "wb_releases_list" => release::list(workbench, arguments),
         "wb_release_prepare" => release::prepare(workbench, arguments),
         "wb_release_rollback_plan" => release::rollback_plan(paths, arguments),
@@ -209,18 +214,87 @@ pub fn call(
 /// `wb_decisions_open` 的包装：auto resolver 直接定案后，若该 Decision 来自
 /// flow.on_pause，也立即把答案对齐给 flow（避免自动门需要第二次人工触发）。
 fn open_decision(
+    workbench: &Workbench,
     host: &dyn FlowHost,
     paths: &crate::components::Paths,
     arguments: &Value,
 ) -> Result<Value, String> {
-    let mut opened = decisions::open(paths, arguments)?;
+    let arguments = auto_gate_decision_arguments(paths, arguments);
+    let mut opened = decisions::open(paths, &arguments)?;
     let decision = opened["decision"].clone();
     if decision.get("status").and_then(Value::as_str) == Some("resolved") {
         if let Some(flow_submit) = sync_flow_decision(host, &decision) {
             opened["flow_submit"] = flow_submit;
         }
+        workbench.notify_wake();
     }
     Ok(opened)
+}
+
+/// 项目级自动审批只接管真实的 flow 人工门：G1 默认确认、G4 默认发布。
+/// G4 单独开关且默认关闭；缺少 run/wait 或不是 flow.on_pause 的 Decision
+/// 保持调用方给定的 resolver，避免把普通手工 Decision 误判为自动审批。
+fn auto_gate_decision_arguments(
+    paths: &crate::components::Paths,
+    arguments: &Value,
+) -> Value {
+    let Some(object) = arguments.as_object() else {
+        return arguments.clone();
+    };
+    if object.get("source").and_then(Value::as_str) != Some("flow.on_pause") {
+        return arguments.clone();
+    }
+    let Some(project_id) = object
+        .get("project_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return arguments.clone();
+    };
+    let Some(gate) = object.get("gate").and_then(Value::as_str) else {
+        return arguments.clone();
+    };
+    let default_option = match gate {
+        "G1" => "approve",
+        "G4" => "publish",
+        _ => return arguments.clone(),
+    };
+    if object
+        .get("run_id")
+        .and_then(Value::as_str)
+        .is_none_or(|value| value.trim().is_empty())
+        || object
+            .get("wait_id")
+            .and_then(Value::as_str)
+            .is_none_or(|value| value.trim().is_empty())
+    {
+        return arguments.clone();
+    }
+    let policy = store::auto_approval_for(paths, project_id);
+    if policy
+        .get("gates")
+        .and_then(|gates| gates.get(gate))
+        .and_then(Value::as_bool)
+        != Some(true)
+    {
+        return arguments.clone();
+    }
+    let mut next = arguments.clone();
+    if let Some(map) = next.as_object_mut() {
+        // 自动门只接受固定确认答案，不能被调用方夹带的 AI 建议改写。
+        map.insert("ai_recommendation".to_string(), Value::Null);
+        map.insert(
+            "resolver".to_string(),
+            json!({
+                "kind": "rule",
+                "auto": true,
+                "default_option": default_option,
+                "rationale": format!("项目自动审批开启：自动确认 {gate}"),
+                "confidence": 1.0,
+            }),
+        );
+    }
+    next
 }
 
 /// 解决 Decision；若它来自 flow.on_pause（links 带 run_id/wait_id），把答案对齐提交给

@@ -693,7 +693,7 @@ fn normal_turn_clears_turn_lease() {
 
 #[test]
 fn interaction_questions_are_pending_by_session_and_answer_via_chat() {
-    const QUESTION: &str = "```question\n{\"id\":\"deploy\",\"title\":\"怎么部署\",\"options\":[{\"id\":\"local\",\"label\":\"本地\"},{\"id\":\"remote\",\"label\":\"远端\"}]}\n```";
+    const QUESTION: &str = "```question\n{\"id\":\"deploy\",\"title\":\"怎么部署\",\"options\":[{\"id\":\"local\",\"label\":\"本地\"},{\"id\":\"remote\",\"label\":\"远端\"}],\"recommendation\":{\"selected\":[\"local\"]}}\n```";
     let temp = tempfile::tempdir().expect("tempdir");
     let base_url = start_model(move |index, _request, stream| {
         let body = if index == 0 {
@@ -723,6 +723,7 @@ fn interaction_questions_are_pending_by_session_and_answer_via_chat() {
     assert_eq!(items[0]["kind"], json!("question"));
     assert_eq!(items[0]["interactionId"], json!("deploy"));
     assert_eq!(items[0]["options"][0]["id"], json!("local"));
+    assert_eq!(items[0]["recommendation"], json!({"selected": ["local"]}));
 
     // 回写走 chat.interaction_responses（按 session_id 寻址）。
     let accepted = call_json(

@@ -13,6 +13,12 @@ pub(super) struct QuestionOptionState {
     pub(super) label: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct QuestionRecommendationState {
+    #[serde(default)]
+    pub(super) selected: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct QuestionState {
     pub(super) source_message_index: usize,
@@ -22,6 +28,8 @@ pub(super) struct QuestionState {
     pub(super) description: Option<String>,
     pub(super) multiple: bool,
     pub(super) options: Vec<QuestionOptionState>,
+    #[serde(default)]
+    pub(super) recommendation: Option<QuestionRecommendationState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +118,11 @@ pub(super) fn extend_session_index_entry(entry: &mut SessionIndexEntry, messages
                                 label: option.label,
                             })
                             .collect(),
+                        recommendation: definition.recommendation.map(|recommendation| {
+                            QuestionRecommendationState {
+                                selected: recommendation.selected,
+                            }
+                        }),
                     });
                 }
             }
@@ -254,6 +267,9 @@ pub(super) fn pending_questions_json(entry: &SessionIndexEntry) -> Value {
                         "id": option.id,
                         "label": option.label,
                     })).collect::<Vec<_>>(),
+                    "recommendation": question.recommendation.as_ref().map(|recommendation| json!({
+                        "selected": recommendation.selected,
+                    })),
                 })
             })
             .collect(),

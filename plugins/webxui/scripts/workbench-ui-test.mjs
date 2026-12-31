@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
+  AUTO_APPROVAL_STAGES,
+  autoApprovalSettings,
   commentTimestamp,
   decisionAnswer,
   decisionAnswerSummary,
@@ -105,6 +107,58 @@ test("project create passes selected frontend and backend and keeps old calls co
     projectCreateArgs({ workspace: "/tmp/x", frontend: " ", backend: " " }).backend,
     undefined,
   );
+});
+
+test("auto approval settings serialize gates, stages, and disable G2 for headless", () => {
+  const settings = autoApprovalSettings({
+    gates: { G1: true, G2: true, G4: true },
+    stages: ["complete", "requirement", "unknown", "requirement"],
+  });
+  assert.deepEqual(settings, {
+    version: 1,
+    gates: { G1: true, G2: true, G4: true },
+    questions: {
+      stages: ["requirement", "complete"],
+      mode: "recommended",
+    },
+  });
+  assert.equal(
+    autoApprovalSettings({
+      headless: true,
+      gates: { G1: true, G2: true, G4: false },
+    }).gates.G2,
+    false,
+  );
+  assert.deepEqual(
+    AUTO_APPROVAL_STAGES.map(({ id }) => id),
+    ["requirement", "prototype", "spec", "development", "complete"],
+  );
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/workbench.html", import.meta.url),
+    "utf8",
+  );
+  for (const id of [
+    "wb-auto-approval",
+    "wb-auto-approval-dialog",
+    "wb-auto-g1",
+    "wb-auto-g2",
+    "wb-auto-g4",
+    "wb-auto-q-requirement",
+    "wb-auto-q-prototype",
+    "wb-auto-q-spec",
+    "wb-auto-q-development",
+    "wb-auto-q-complete",
+    "wb-save-auto-approval",
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`), id);
+  }
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(app, /wb_project_auto_approval_get/);
+  assert.match(app, /wb_project_auto_approval_set/);
+  assert.match(app, /wb-auto-approval-dialog/);
 });
 
 test("imported headless archives select the complex project view", () => {
@@ -1369,7 +1423,7 @@ test("mobile workbench lists become cards, comments expand and phase tabs split 
     new URL("../package/payload/web/workbench.html", import.meta.url),
     "utf8",
   );
-  assert.match(html, /workbench\.css\?v=0\.3\.211\.5/);
+  assert.match(html, /workbench\.css\?v=0\.3\.211\.6/);
   const css = fs.readFileSync(
     new URL("../package/payload/web/workbench.css", import.meta.url),
     "utf8",

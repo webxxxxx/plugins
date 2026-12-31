@@ -18,6 +18,23 @@ function cleanText(value, max) {
   );
 }
 
+function parseRecommendation(raw, options, multiple) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length !== 1 || keys[0] !== 'selected') return null;
+  if (!Array.isArray(raw.selected) || raw.selected.length === 0) return null;
+  if (!multiple && raw.selected.length !== 1) return null;
+  const known = new Set(options.map((option) => option.id));
+  const seen = new Set();
+  const selected = [];
+  for (const id of raw.selected) {
+    if (typeof id !== 'string' || !known.has(id) || seen.has(id)) return null;
+    seen.add(id);
+    selected.push(id);
+  }
+  return { selected };
+}
+
 function parseQuestion(code) {
   let raw;
   try {
@@ -27,7 +44,12 @@ function parseQuestion(code) {
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const keys = Object.keys(raw);
-  if (keys.some((key) => !['id', 'title', 'description', 'multiple', 'options'].includes(key))) {
+  if (
+    keys.some(
+      (key) =>
+        !['id', 'title', 'description', 'multiple', 'options', 'recommendation'].includes(key),
+    )
+  ) {
     return null;
   }
   if (!SLUG.test(raw.id ?? '') || !cleanText(raw.title, MAX_TITLE)) return null;
@@ -52,12 +74,14 @@ function parseQuestion(code) {
     seen.add(option.id);
     options.push({ id: option.id, label: option.label });
   }
+  const multiple = raw.multiple === true;
   return {
     id: raw.id,
     title: raw.title,
     description: raw.description ?? null,
-    multiple: raw.multiple === true,
+    multiple,
     options,
+    recommendation: parseRecommendation(raw.recommendation, options, multiple),
   };
 }
 
@@ -158,6 +182,11 @@ export default {
         const list = document.createElement('div');
         list.className = 'agent-question-options';
         const controls = new Map();
+        const recommended = new Set(
+          Array.isArray(definition.recommendation?.selected)
+            ? definition.recommendation.selected
+            : [],
+        );
         for (const [optionIndex, option] of definition.options.entries()) {
           const label = document.createElement('label');
           label.className = 'agent-question-option';
@@ -173,6 +202,12 @@ export default {
           text.className = 'agent-question-label';
           text.textContent = option.label;
           label.append(input, key, text);
+          if (recommended.has(option.id)) {
+            const badge = document.createElement('span');
+            badge.className = 'agent-question-option-badge';
+            badge.textContent = '推荐';
+            label.append(badge);
+          }
           list.append(label);
           controls.set(option.id, input);
           input.addEventListener('change', () => {

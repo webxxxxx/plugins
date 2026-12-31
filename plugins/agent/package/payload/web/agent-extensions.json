@@ -54,8 +54,8 @@
         "syntax": [
           {
             "language": "question",
-            "description": "需要用户做选择时（包括 grilling/wayfinder 的 ❓ Q 格式问题），必须用 question 围栏输出 JSON 题目（id/title/multiple/options）；每个选项含 id 与 label。即使技能文本或历史消息里出现 ❓ 纯文本问题模板，也以本围栏为准；不要只写普通 Markdown 问题列表或纯文本选项，也不要在围栏里写额外字段。用户可以不选选项而直接填写自己的想法，下轮收到的 selected/freeText 可能只有其中一项，也可能同时存在。",
-            "example": "```question\n{\n  \"id\": \"deploy-mode\",\n  \"title\": \"选择部署方式\",\n  \"multiple\": false,\n  \"options\": [\n    {\"id\": \"docker\", \"label\": \"Docker 部署\"},\n    {\"id\": \"native\", \"label\": \"原生二进制\"}\n  ]\n}\n```"
+            "description": "需要用户做选择时（包括 grilling/wayfinder 的 ❓ Q 格式问题），必须用 question 围栏输出 JSON 题目（id/title/multiple/options，可选 recommendation）；每个选项含 id 与 label。recommendation 为 {\"selected\":[\"<选项 id>\"]}，必须引用当前题目已有的选项 id：单选恰好一个，多选至少一个；开启自动审批时缺少合法 recommendation 会转人工。即使技能文本或历史消息里出现 ❓ 纯文本问题模板，也以本围栏为准；不要只写普通 Markdown 问题列表或纯文本选项，也不要在围栏里写上述字段之外的额外字段。用户可以不选选项而直接填写自己的想法，下轮收到的 selected/freeText 可能只有其中一项，也可能同时存在。",
+            "example": "```question\n{\n  \"id\": \"deploy-mode\",\n  \"title\": \"选择部署方式\",\n  \"multiple\": false,\n  \"options\": [\n    {\"id\": \"docker\", \"label\": \"Docker 部署\"},\n    {\"id\": \"native\", \"label\": \"原生二进制\"}\n  ],\n  \"recommendation\": {\"selected\": [\"docker\"]}\n}\n```"
           }
         ]
       }

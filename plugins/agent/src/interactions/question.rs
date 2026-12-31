@@ -13,7 +13,7 @@ const MAX_OPTION_LABEL_CHARS: usize = 300;
 const MAX_OPTIONS: usize = 50;
 const MAX_QUESTION_JSON_CHARS: usize = 16 * 1024;
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct RawQuestion {
     id: String,
@@ -23,6 +23,9 @@ struct RawQuestion {
     #[serde(default)]
     multiple: bool,
     options: Vec<RawOption>,
+    /// 可选推荐；先按任意 JSON 接收，再单独校验，畸形推荐不能拖垮整道题。
+    #[serde(default)]
+    recommendation: Option<Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -39,6 +42,12 @@ pub struct QuestionDefinition {
     pub description: Option<String>,
     pub multiple: bool,
     pub options: Vec<QuestionOption>,
+    pub recommendation: Option<QuestionRecommendation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionRecommendation {
+    pub selected: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +95,32 @@ fn clean_text(value: &str, max: usize) -> bool {
             .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
 }
 
+/// 解析可选推荐；任何不合法的推荐都返回 None，只忽略推荐本身。
+fn parse_recommendation(
+    raw: Option<&Value>,
+    multiple: bool,
+    options: &[QuestionOption],
+) -> Option<QuestionRecommendation> {
+    let object = raw?.as_object()?;
+    if object.len() != 1 || !object.contains_key("selected") {
+        return None;
+    }
+    let selected = object.get("selected")?.as_array()?;
+    if selected.is_empty() || (!multiple && selected.len() != 1) {
+        return None;
+    }
+    let mut ids = Vec::with_capacity(selected.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for value in selected {
+        let id = value.as_str()?;
+        if !options.iter().any(|option| option.id == id) || !seen.insert(id) {
+            return None;
+        }
+        ids.push(id.to_string());
+    }
+    Some(QuestionRecommendation { selected: ids })
+}
+
 fn parse_question(code: &str) -> Result<QuestionDefinition, String> {
     if code.chars().count() > MAX_QUESTION_JSON_CHARS {
         return Err("question 定义过长".to_string());
@@ -123,12 +158,15 @@ fn parse_question(code: &str) -> Result<QuestionDefinition, String> {
             label: option.label,
         });
     }
+    let recommendation =
+        parse_recommendation(raw.recommendation.as_ref(), raw.multiple, &options);
     Ok(QuestionDefinition {
         id: raw.id,
         title: raw.title,
         description: raw.description,
         multiple: raw.multiple,
         options,
+        recommendation,
     })
 }
 
@@ -218,6 +256,9 @@ pub fn pending_questions_json(messages: &[Message]) -> Value {
                     "id": option.id,
                     "label": option.label,
                 })).collect::<Vec<_>>(),
+                "recommendation": definition.recommendation.as_ref().map(|recommendation| json!({
+                    "selected": recommendation.selected,
+                })),
             }));
         }
     }
@@ -315,6 +356,16 @@ mod tests {
 
     const QUESTION: &str = "```question\n{\"id\":\"q1\",\"title\":\"选一个\",\"options\":[{\"id\":\"a\",\"label\":\"A\"},{\"id\":\"b\",\"label\":\"B\"}]}\n```\n\n```question\n{\"id\":\"q2\",\"title\":\"多选\",\"multiple\":true,\"options\":[{\"id\":\"x\",\"label\":\"X\"},{\"id\":\"y\",\"label\":\"Y\"}]}\n```";
     const SINGLE: &str = "```question\n{\"id\":\"q1\",\"title\":\"选一个\",\"options\":[{\"id\":\"a\",\"label\":\"A\"},{\"id\":\"b\",\"label\":\"B\"}]}\n```";
+
+    fn single_question_with(extra: &str) -> String {
+        [
+            "```question\n",
+            r#"{"id":"q1","title":"选一个","options":[{"id":"a","label":"A"},{"id":"b","label":"B"}]"#,
+            extra,
+            "}\n```",
+        ]
+        .concat()
+    }
 
     fn response(id: &str, selected: &[&str], index: usize) -> InteractionResponse {
         InteractionResponse {
@@ -463,6 +514,83 @@ mod tests {
         let definitions = parse_questions(content).expect("multiline question");
         assert_eq!(definitions.len(), 1);
         assert!(definitions[0].description.as_deref().unwrap().contains('\n'));
+    }
+
+    #[test]
+    fn parses_valid_single_and_multi_recommendations() {
+        let single = single_question_with(r#","recommendation":{"selected":["a"]}"#);
+        let definitions = parse_questions(&single).expect("single recommendation");
+        assert_eq!(definitions.len(), 1);
+        assert_eq!(
+            definitions[0].recommendation,
+            Some(QuestionRecommendation {
+                selected: vec!["a".to_string()],
+            })
+        );
+
+        let multi = "```question\n{\"id\":\"q2\",\"title\":\"多选\",\"multiple\":true,\"options\":[{\"id\":\"x\",\"label\":\"X\"},{\"id\":\"y\",\"label\":\"Y\"}],\"recommendation\":{\"selected\":[\"x\",\"y\"]}}\n```";
+        let definitions = parse_questions(multi).expect("multi recommendation");
+        assert_eq!(definitions.len(), 1);
+        assert_eq!(
+            definitions[0].recommendation,
+            Some(QuestionRecommendation {
+                selected: vec!["x".to_string(), "y".to_string()],
+            })
+        );
+    }
+
+    #[test]
+    fn malformed_recommendations_are_ignored_without_dropping_the_question() {
+        for extra in [
+            r#","recommendation":"a""#,
+            r#","recommendation":["a"]"#,
+            r#","recommendation":null"#,
+            r#","recommendation":{}"#,
+            r#","recommendation":{"selected":"a"}"#,
+            r#","recommendation":{"selected":[]}"#,
+            r#","recommendation":{"selected":["a","b"]}"#,
+            r#","recommendation":{"selected":["a","a"]}"#,
+            r#","recommendation":{"selected":["missing"]}"#,
+            r#","recommendation":{"selected":["a",1]}"#,
+            r#","recommendation":{"selected":["a"],"extra":true}"#,
+            r#","recommendation":{"ids":["a"]}"#,
+        ] {
+            let definitions = parse_questions(&single_question_with(extra))
+                .unwrap_or_else(|error| panic!("{extra}: {error}"));
+            assert_eq!(definitions.len(), 1, "{extra}");
+            assert_eq!(definitions[0].recommendation, None, "{extra}");
+        }
+
+        let empty_multi = "```question\n{\"id\":\"q2\",\"title\":\"多选\",\"multiple\":true,\"options\":[{\"id\":\"x\",\"label\":\"X\"}],\"recommendation\":{\"selected\":[]}}\n```";
+        let definitions = parse_questions(empty_multi).expect("multi question kept");
+        assert_eq!(definitions.len(), 1);
+        assert_eq!(definitions[0].recommendation, None);
+
+        let missing = single_question_with("");
+        let definitions = parse_questions(&missing).expect("no recommendation");
+        assert_eq!(definitions[0].recommendation, None);
+    }
+
+    #[test]
+    fn unknown_top_level_fields_still_drop_the_question() {
+        let content = single_question_with(r#","recommendation":{"selected":["a"]},"extra":true"#);
+        let definitions = parse_questions(&content).expect("unknown field ignored as before");
+        assert!(definitions.is_empty());
+    }
+
+    #[test]
+    fn pending_questions_json_includes_valid_recommendation_or_null() {
+        let content = format!(
+            "{}\n\n{}",
+            single_question_with(r#","recommendation":{"selected":["a"]}"#),
+            "```question\n{\"id\":\"q2\",\"title\":\"没有推荐\",\"options\":[{\"id\":\"x\",\"label\":\"X\"}]}\n```",
+        );
+        let messages = vec![Message::user("请选择"), Message::assistant(content)];
+        let pending = pending_questions_json(&messages);
+        let entries = pending.as_array().expect("pending array");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["recommendation"], json!({"selected": ["a"]}));
+        assert_eq!(entries[1]["recommendation"], Value::Null);
     }
 
 }

@@ -5,6 +5,8 @@
 import { pluginUI } from "./plugin-ui.mjs";
 import { createOperationRunner } from "./workbench-operation.mjs";
 import {
+  AUTO_APPROVAL_STAGES,
+  autoApprovalSettings,
   decisionAnswer,
   errorMessage,
   projectCreateArgs,
@@ -91,6 +93,7 @@ const state = {
   requirementRemovedAttachments: [],
   workItemPendingFiles: [],
   attachmentPreviewUrl: null,
+  autoApprovalProject: null,
 };
 
 async function call(name, args = {}) {
@@ -225,6 +228,60 @@ busyObserver.observe(document.body, { childList: true, subtree: true });
 
 function selectedProject() {
   return state.projects.find((project) => project.id === state.selected) || null;
+}
+
+function fillAutoApprovalDialog(project, settings) {
+  const gates = settings?.gates || {};
+  $("wb-auto-g1").checked = gates.G1 === true;
+  $("wb-auto-g2").checked = gates.G2 === true;
+  $("wb-auto-g4").checked = gates.G4 === true;
+  const stages = new Set(
+    Array.isArray(settings?.questions?.stages) ? settings.questions.stages : [],
+  );
+  for (const { id } of AUTO_APPROVAL_STAGES) {
+    const input = $(`wb-auto-q-${id}`);
+    if (input) input.checked = stages.has(id);
+  }
+  const headless = project.headless === true;
+  $("wb-auto-g2").disabled = headless;
+  if (headless) $("wb-auto-g2").checked = false;
+  $("wb-auto-g2-note").hidden = !headless;
+  $("wb-auto-approval-meta").textContent = `${project.id} · 默认全部关闭`;
+}
+
+async function openAutoApprovalDialog() {
+  const project = selectedProject();
+  if (!project || project.kind !== "complex") return;
+  const result = await call("wb_project_auto_approval_get", { project_id: project.id });
+  state.autoApprovalProject = project.id;
+  fillAutoApprovalDialog(project, result?.auto_approval || {});
+  openDialog($("wb-auto-approval-dialog"));
+}
+
+async function saveAutoApprovalDialog() {
+  const projectId = state.autoApprovalProject;
+  const project = state.projects.find((row) => row.id === projectId);
+  if (!project) {
+    throw new Error("项目已变化，请重新打开自动审批设置");
+  }
+  const auto_approval = autoApprovalSettings({
+    headless: project.headless === true,
+    gates: {
+      G1: $("wb-auto-g1").checked,
+      G2: $("wb-auto-g2").checked,
+      G4: $("wb-auto-g4").checked,
+    },
+    stages: AUTO_APPROVAL_STAGES.filter(
+      ({ id }) => $(`wb-auto-q-${id}`)?.checked,
+    ).map(({ id }) => id),
+  });
+  await call("wb_project_auto_approval_set", {
+    project_id: projectId,
+    auto_approval,
+  });
+  closeDialog($("wb-auto-approval-dialog"));
+  state.autoApprovalProject = null;
+  showToast("自动审批设置已保存");
 }
 
 function readHashProject() {
@@ -1329,7 +1386,10 @@ async function loadSelected() {
   }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
   $("wb-upgrade").hidden = project.kind !== "simple";
   const complex = project.kind === "complex";
+  $("wb-auto-approval").hidden = !complex;
   if (!complex) {
+    closeDialog($("wb-auto-approval-dialog"));
+    state.autoApprovalProject = null;
     state.progress = null;
     state.pendingDecisions = [];
     state.historyDecisions = [];
@@ -1642,6 +1702,20 @@ $("wb-upgrade").addEventListener("click", () =>
     if (!ok) return;
     await call("wb_project_upgrade", { project_id: state.selected });
     await refreshNow();
+  }),
+);
+$("wb-auto-approval").addEventListener("click", () =>
+  run(async () => {
+    await openAutoApprovalDialog();
+  }),
+);
+$("wb-cancel-auto-approval").addEventListener("click", () => {
+  state.autoApprovalProject = null;
+  closeDialog($("wb-auto-approval-dialog"));
+});
+$("wb-save-auto-approval").addEventListener("click", () =>
+  run(async () => {
+    await saveAutoApprovalDialog();
   }),
 );
 $("wb-requirement-new").addEventListener("click", () =>

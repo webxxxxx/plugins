@@ -440,6 +440,26 @@ pub(super) fn confirm_page_with_screenshot(
     name: &str,
     screenshot: &str,
 ) -> Result<Value, String> {
+    confirm_page_with_screenshot_impl(
+        workbench,
+        host,
+        paths,
+        project_id,
+        name,
+        screenshot,
+        true,
+    )
+}
+
+fn confirm_page_with_screenshot_impl(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    paths: &Paths,
+    project_id: &str,
+    name: &str,
+    screenshot: &str,
+    signal_flow: bool,
+) -> Result<Value, String> {
     let project = project(paths, project_id)?;
     require_complex(&project)?;
     if project.headless {
@@ -561,7 +581,7 @@ pub(super) fn confirm_page_with_screenshot(
         }
     }
     let g2_confirmed = super::prototype::has_confirmation_for(&project, &requirement_id);
-    let signal = if g2_confirmed {
+    let signal = if g2_confirmed && signal_flow {
         match super::active_run_for(host, &project.id, &requirement_id)? {
             Some(run_id) => {
                 let result = host.signal_run(json!({
@@ -592,6 +612,135 @@ pub(super) fn confirm_page_with_screenshot(
     result["g2_confirmed"] = json!(g2_confirmed);
     result["g2_created"] = json!(g2_created);
     result["signal"] = signal;
+    Ok(result)
+}
+
+/// 自动确认当前需求下所有尚未确认的页面。它与人工确认共用同一套构建、
+/// 截图、PNG 校验、hash、逐页提交和需求级快照；只是不向 flow 投递
+/// `prototype.confirmed`，让调用方 `stage_check` 直接返回 confirmed=true。
+pub(super) fn auto_confirm_requirement(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    paths: &Paths,
+    project: &super::store::Project,
+    requirement_id: &str,
+) -> Result<Value, String> {
+    auto_confirm_requirement_with(
+        workbench,
+        host,
+        paths,
+        project,
+        requirement_id,
+        |project_id, paths| {
+            crate::svelte_pages::build(&json!({ "project_id": project_id }), paths)
+        },
+    )
+}
+
+pub(super) fn auto_confirm_requirement_with<F>(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    paths: &Paths,
+    project: &super::store::Project,
+    requirement_id: &str,
+    build: F,
+) -> Result<Value, String>
+where
+    F: FnOnce(&str, &Paths) -> Result<Value, String>,
+{
+    let status = status_of(
+        workbench,
+        host,
+        paths,
+        &json!({ "project_id": project.id, "requirement_id": requirement_id }),
+    )?;
+    if status.get("confirmed").and_then(Value::as_bool) == Some(true) {
+        return Ok(status);
+    }
+    let pending: Vec<(String, String)> = status
+        .get("pages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("confirmed").and_then(Value::as_bool) != Some(true))
+        .map(|row| {
+            let name = row
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| "原型页面缺少 name".to_string())?
+                .to_string();
+            let route = row
+                .get("route")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| format!("原型页面 {name} 缺少 route"))?
+                .to_string();
+            Ok((name, route))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if pending.is_empty() {
+        return Err(format!(
+            "需求 {requirement_id} 没有可自动确认的原型页面"
+        ));
+    }
+    let built = build(&project.id, paths)?;
+    if built.get("ok").and_then(Value::as_bool) != Some(true) {
+        let stage = built
+            .get("stage")
+            .and_then(Value::as_str)
+            .unwrap_or("build");
+        let detail = built
+            .get("error")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| built.get("stderr").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| "构建失败".to_string());
+        return Err(format!("G2 自动确认前构建失败（{stage}）：{detail}"));
+    }
+    let preview_base = host
+        .preview_base()
+        .ok_or_else(|| "G2 自动确认需要运行中的预览服务".to_string())?;
+    let shots_dir = project.workspace.join(SCREENSHOT_DIR);
+    fs::create_dir_all(&shots_dir)
+        .map_err(|error| format!("创建 {} 失败：{error}", shots_dir.display()))?;
+    let confirmed_count = pending.len();
+    for (name, route) in pending {
+        let url = screenshot_url(&preview_base, &project.id, &route);
+        let bytes = host
+            .capture_url_screenshot(&url, VIEWPORT_WIDTH as u32, VIEWPORT_HEIGHT as u32)?
+            .ok_or_else(|| "没有可用的截图方式（桌面 WebView2/Obscura 都不可用）".to_string())?;
+        if !is_png(&bytes) {
+            return Err(format!("页面 {name} 的自动截图结果不是 PNG"));
+        }
+        let file_name = format!("{name}-{VIEWPORT_WIDTH}x{VIEWPORT_HEIGHT}.png");
+        let relative = format!("{SCREENSHOT_DIR}/{file_name}");
+        fs::write(project.workspace.join(&relative), &bytes)
+            .map_err(|error| format!("写入截图 {relative} 失败：{error}"))?;
+        confirm_page_with_screenshot_impl(
+            workbench,
+            host,
+            paths,
+            &project.id,
+            &name,
+            &relative,
+            false,
+        )?;
+    }
+    let mut result = status_of(
+        workbench,
+        host,
+        paths,
+        &json!({ "project_id": project.id, "requirement_id": requirement_id }),
+    )?;
+    if result.get("confirmed").and_then(Value::as_bool) != Some(true) {
+        return Err(format!(
+            "需求 {requirement_id} 自动确认页面后仍未形成完整 G2 快照"
+        ));
+    }
+    result["auto_confirmed_pages"] = json!(confirmed_count);
+    result["built"] = json!(true);
+    result["signal"] = Value::Null;
     Ok(result)
 }
 

@@ -245,6 +245,7 @@ fn normalize_questions(value: Option<&Value>) -> Result<Vec<Value>, String> {
             "description": map.get("description").cloned().unwrap_or(Value::Null),
             "multiple": multiple,
             "options": options,
+            "recommendation": map.get("recommendation").cloned().unwrap_or(Value::Null),
         }));
     }
     Ok(questions)

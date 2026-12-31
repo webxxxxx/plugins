@@ -110,6 +110,157 @@ fn save_registry(paths: &Paths, projects: &Map<String, Value>) -> Result<(), Str
     atomic_write(&path, &bytes)
 }
 
+const AUTO_APPROVAL_VERSION: u64 = 1;
+const QUESTION_AUTO_STAGES: [&str; 5] = [
+    "requirement",
+    "prototype",
+    "spec",
+    "development",
+    "complete",
+];
+
+fn default_auto_approval() -> Value {
+    json!({
+        "version": AUTO_APPROVAL_VERSION,
+        "gates": { "G1": false, "G2": false, "G4": false },
+        "questions": { "stages": [], "mode": "recommended" },
+    })
+}
+
+fn normalize_auto_approval(value: Option<&Value>) -> Result<Value, String> {
+    let Some(value) = value else {
+        return Ok(default_auto_approval());
+    };
+    let object = value
+        .as_object()
+        .ok_or_else(|| "auto_approval 必须是对象".to_string())?;
+    for key in object.keys() {
+        if !matches!(key.as_str(), "version" | "gates" | "questions") {
+            return Err(format!("auto_approval 不支持的字段：{key}"));
+        }
+    }
+    if let Some(version) = object.get("version") {
+        if version.as_u64() != Some(AUTO_APPROVAL_VERSION) {
+            return Err(format!("auto_approval.version 必须是 {AUTO_APPROVAL_VERSION}"));
+        }
+    }
+    let gates = match object.get("gates") {
+        None => None,
+        Some(Value::Object(map)) => Some(map),
+        Some(_) => return Err("auto_approval.gates 必须是对象".to_string()),
+    };
+    if let Some(gates) = gates {
+        for key in gates.keys() {
+            if !matches!(key.as_str(), "G1" | "G2" | "G4") {
+                return Err(format!("auto_approval.gates 不支持的闸门：{key}"));
+            }
+        }
+    }
+    let gate_bool = |key: &str| -> Result<bool, String> {
+        match gates.and_then(|map| map.get(key)) {
+            None => Ok(false),
+            Some(Value::Bool(value)) => Ok(*value),
+            Some(_) => Err(format!("auto_approval.gates.{key} 必须是布尔值")),
+        }
+    };
+    let mut stages = Vec::new();
+    let questions = match object.get("questions") {
+        None => None,
+        Some(Value::Object(map)) => Some(map),
+        Some(_) => return Err("auto_approval.questions 必须是对象".to_string()),
+    };
+    if let Some(questions) = questions {
+        for key in questions.keys() {
+            if !matches!(key.as_str(), "stages" | "mode") {
+                return Err(format!("auto_approval.questions 不支持的字段：{key}"));
+            }
+        }
+        let mode = questions
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("recommended");
+        if mode != "recommended" {
+            return Err("auto_approval.questions.mode 目前只支持 recommended".to_string());
+        }
+        if let Some(value) = questions.get("stages") {
+            let rows = value
+                .as_array()
+                .ok_or_else(|| "auto_approval.questions.stages 必须是数组".to_string())?;
+            for row in rows {
+                let stage = row
+                    .as_str()
+                    .ok_or_else(|| "auto_approval.questions.stages 只能包含阶段字符串".to_string())?;
+                if !QUESTION_AUTO_STAGES.contains(&stage) {
+                    return Err(format!(
+                        "auto_approval.questions.stages 不支持的阶段：{stage}"
+                    ));
+                }
+                if !stages.iter().any(|existing| existing == stage) {
+                    stages.push(stage.to_string());
+                }
+            }
+        }
+    }
+    Ok(json!({
+        "version": AUTO_APPROVAL_VERSION,
+        "gates": {
+            "G1": gate_bool("G1")?,
+            "G2": gate_bool("G2")?,
+            "G4": gate_bool("G4")?,
+        },
+        "questions": { "stages": stages, "mode": "recommended" },
+    }))
+}
+
+pub(super) fn auto_approval_for(paths: &Paths, project_id: &str) -> Value {
+    load_registry(paths)
+        .ok()
+        .and_then(|registry| {
+            registry
+                .get(project_id)
+                .and_then(|row| normalize_auto_approval(row.get("auto_approval")).ok())
+        })
+        .unwrap_or_else(default_auto_approval)
+}
+
+pub fn auto_approval_get(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project_id = require_string(object, "project_id")?;
+    let _ = project(paths, project_id)?;
+    Ok(json!({
+        "ok": true,
+        "project_id": project_id,
+        "auto_approval": auto_approval_for(paths, project_id),
+    }))
+}
+
+pub fn auto_approval_set(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project_id = require_string(object, "project_id")?.to_string();
+    let current = project(paths, &project_id)?;
+    require_complex(&current)?;
+    let value = object
+        .get("auto_approval")
+        .ok_or_else(|| "wb_project_auto_approval_set 需要 auto_approval 对象".to_string())?;
+    let normalized = normalize_auto_approval(Some(value))?;
+    let mut registry = load_registry(paths)?;
+    let row = registry
+        .get_mut(&project_id)
+        .ok_or_else(|| format!("项目不存在：{project_id}"))?;
+    row["auto_approval"] = normalized.clone();
+    row["updated_at_ms"] = json!(now_ms());
+    save_registry(paths, &registry)?;
+    Ok(json!({
+        "ok": true,
+        "project_id": project_id,
+        "auto_approval": normalized,
+    }))
+}
+
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
