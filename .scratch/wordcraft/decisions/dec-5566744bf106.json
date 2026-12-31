@@ -1,7 +1,33 @@
 {
   "ai_recommendation": null,
   "allow_free_text": false,
-  "answer": null,
+  "answer": {
+    "answers": [
+      {
+        "free_text": "能从secret core组件中获取吗",
+        "interaction_id": "qiniu-prebuild-prereqs",
+        "key": "49:1:qiniu-prebuild-prereqs",
+        "kind": "question",
+        "labels": [
+          "三项都就位：QINIU_* 与域名已写进 agent 运行环境的环境变量、4 个上游资产已放入 .cache/prebuild/v0.22.0/、会话切到 full_access（可写 skills/qiniu-prebuild）"
+        ],
+        "ordinal": 1,
+        "selected": [
+          "ready-all"
+        ],
+        "source_message_index": 49
+      }
+    ],
+    "free_text": "能从secret core组件中获取吗",
+    "label": "三项都就位：QINIU_* 与域名已写进 agent 运行环境的环境变量、4 个上游资产已放入 .cache/prebuild/v0.22.0/、会话切到 full_access（可写 skills/qiniu-prebuild）",
+    "labels": [
+      "三项都就位：QINIU_* 与域名已写进 agent 运行环境的环境变量、4 个上游资产已放入 .cache/prebuild/v0.22.0/、会话切到 full_access（可写 skills/qiniu-prebuild）"
+    ],
+    "value": "ready-all",
+    "values": [
+      "ready-all"
+    ]
+  },
   "created_at_ms": 1798747171723,
   "deadline_ms": null,
   "history": [
@@ -10,6 +36,12 @@
       "revision": 1,
       "source": "created",
       "status": "pending"
+    },
+    {
+      "at_ms": 1798747228105,
+      "revision": 2,
+      "source": "human",
+      "status": "resolved"
     }
   ],
   "id": "dec-5566744bf106",
@@ -106,16 +138,20 @@
       "title": "实施前需要就位的前提（凭据、资产、跨仓写权限），你现在能给到哪几项"
     }
   ],
-  "resolution": null,
+  "resolution": {
+    "at_ms": 1798747228105,
+    "rationale": null,
+    "source": "human"
+  },
   "resolver": {
     "auto": false,
     "kind": "human"
   },
-  "revision": 1,
+  "revision": 2,
   "source": "agent.question",
-  "status": "pending",
+  "status": "resolved",
   "tool_arguments_summary": null,
   "tool_name": null,
   "tool_target": null,
-  "updated_at_ms": 1798747171723
+  "updated_at_ms": 1798747228105
 }
