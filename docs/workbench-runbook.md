@@ -1176,3 +1176,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 真实宿主（分支）：WebXUI 0.3.211 PID **14832**；Edge CDP 1280×900 与 390×844 共 **11 项全部通过**、无运行时错误。1280 内容视口 1265×900（15px 滚动条），抽屉矩形 `0,0,1265,900`，`width=1265px`、`maxWidth=none`、`borderLeftWidth=0px`、`boxShadow=none`；390 下 `0,0,390,844`。两尺寸均无横向溢出、头部 sticky、数量 `待处理 0 · 历史 8`；历史 tab 加载 8 条顶层历史决策可见；关闭按钮与 Escape 均可关闭并恢复 `aria-expanded=false`。分支 SPK **13,078,528 B**（sha256 `2c20e48f…da334d18`），安装二进制 `28eecd6f…55d1b09c` 与分支 target release 一致。
 - 边界：全屏覆盖工作台内容视口，不含浏览器滚动条占位；桌面内容不设最大宽度，卡片铺满全宽（按用户要求）；移动端维持全视口并统一去掉侧边边框/阴影；未改 `test` 待办应用和后端接口。
 - 合并后 main（`4d64e9d`）：重建并安装 WebXUI 0.3.211 SPK **13,060,096 B**（sha256 `a4ca657c…7039e0a3`），安装二进制 `c7dfea66…023d21c4` 与 main target release 一致，WebXUI PID **19028**；安装后的 `workbench.css`/`workbench.html` 与分支真实 Edge 验证版本哈希一致，含全屏规则与 `workbench.css?v=0.3.211.5`。
+
+## 137. Deck 已完成 ticket 正文任务清单按已勾选显示（#257，ADR-0172）
+
+- 需求：用户问已完成 ticket 的票内容 checkbox 为什么没有勾选；并追问开发中途更新进度是否也应更新。确认关闭票只改 `status`/`isOpen`，不改写 Markdown 正文，`test` 项目 7 张 closed ticket 正文各有 7–9 个 `- [ ]`、0 个 `- [x]`。
+- 实现：`deck-markdown.js` 的 `parseList` / `renderBlocks` 增加并透传 `forceTaskChecked`，`renderMarkdown(source, options)` 在 true 时把任务项（含嵌套列表、引用块内列表）全部渲染为 `checked` 的禁用 checkbox；`deck-panel.js` 的 `markdownNode` 接受选项，ticket 详情正文仅在 `detail.isOpen === false` 时启用，评论/未完成票保持原文。不写回 Markdown，不改后端与其他入口。
+- 自动验证：`markdown.test.mjs`、`model.test.mjs` 通过；Deck Rust **84 + 4 passed**；相关 JS `node --check`、`git diff --check` 通过；既有 deck UI DOM harness 的「tracker worktree root」失败仍是基线。
+- 真实宿主（分支）：Deck 0.2.45 PID **18500**；Edge CDP **4 项全部通过**、无运行时错误：真实已完成 ticket `01-state.md` 正文 9 个 checkbox 全部 `checked` 且 `disabled`；临时 open fixture 正文 2 个 checkbox 保持原文 1 勾 1 不勾；临时 closed fixture 正文 3 个 checkbox 全勾、同票评论中的任务项仍不勾。临时 fixture 已删除。分支 SPK **4,506,624 B**（sha256 `00d9fd57…ea0f803a`），安装二进制 `a461c299…ecc2afa7` 与分支 target release 一致。
+- 边界：只做展示层；票面 Markdown 仍为 `- [ ]`，其他直接读取 Markdown 的工具/DSH deck 面板仍看到原文；票重开后恢复原文显示；开发中途（票仍 open）不因进度字段、评论或状态变化自动改勾选，逐项进度需 Agent/开发者写 `- [x]`；评论清单不受影响。

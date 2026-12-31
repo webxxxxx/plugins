@@ -45,4 +45,27 @@ assert.match(xss, /<a href="https:\/\/example\.com"/);
 
 const unfinished = renderMarkdown('```python\nprint(1)\n');
 assert.match(unfinished, /<pre><code>print\(<span class="md-tok-number">1<\/span>\)\n<\/code><\/pre>/);
+
+const openTasks = renderMarkdown(
+  ['- [ ] 未完成', '  - [ ] 嵌套未完成', '- [x] 已完成', '', '> - [ ] 引用内未完成'].join('\n'),
+);
+assert.equal((openTasks.match(/<input type="checkbox" disabled>/g) ?? []).length, 3);
+assert.equal((openTasks.match(/<input type="checkbox" disabled checked>/g) ?? []).length, 1);
+assert.match(openTasks, /<li><input type="checkbox" disabled> 未完成/);
+assert.match(openTasks, /<li><input type="checkbox" disabled checked> 已完成/);
+assert.match(openTasks, /<blockquote><ul class="md-list"><li><input type="checkbox" disabled> 引用内未完成/);
+
+const closedTasks = renderMarkdown(
+  ['- [ ] 未完成', '  - [ ] 嵌套未完成', '- [x] 已完成', '', '> - [ ] 引用内未完成'].join('\n'),
+  { forceTaskChecked: true },
+);
+assert.equal((closedTasks.match(/<input type="checkbox" disabled checked>/g) ?? []).length, 4);
+assert.doesNotMatch(closedTasks, /<input type="checkbox" disabled>/);
+assert.match(closedTasks, /<li><input type="checkbox" disabled checked> 未完成/);
+assert.match(closedTasks, /<blockquote><ul class="md-list"><li><input type="checkbox" disabled checked> 引用内未完成/);
+assert.equal(
+  (renderMarkdown('- [ ] 仍未勾选', { forceTaskChecked: false }).match(/<input type="checkbox" disabled>/g) ?? [])
+    .length,
+  1,
+);
 console.log('markdown tests passed');
