@@ -1,7 +1,7 @@
 ---
 id: 09-issue
 title: 文档、许可与归属
-status: open
+status: claimed
 labels: [ready-for-agent]
 blocked_by: [4, 8]
 part_of: gridcraft-req-0001/spec
