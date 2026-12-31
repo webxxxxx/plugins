@@ -41,6 +41,7 @@ export function renderWorkItems(items, filter, handlers) {
 
       const idCell = document.createElement("td");
       idCell.className = "wb-cell-id";
+      idCell.dataset.label = "编号";
       idCell.textContent = `#${item.id}`;
 
       const titleCell = document.createElement("td");
@@ -53,12 +54,14 @@ export function renderWorkItems(items, filter, handlers) {
       titleCell.append(title);
 
       const kindCell = document.createElement("td");
+      kindCell.dataset.label = "类型";
       const kind = document.createElement("span");
       kind.className = "wb-kind";
       kind.textContent = item.kind === "bug" ? "缺陷" : "实施票";
       kindCell.append(kind);
 
       const statusCell = document.createElement("td");
+      statusCell.dataset.label = "状态";
       const status = document.createElement("span");
       status.className = `wb-badge ${ticketStatusTone(item.status)}`;
       status.textContent = statusLabel(item.status);

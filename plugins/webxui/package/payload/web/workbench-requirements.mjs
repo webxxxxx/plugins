@@ -81,6 +81,7 @@ export function renderRequirementList(requirements, selectedId, handlers) {
 
       const description = document.createElement("td");
       description.className = "wb-cell-description";
+      description.dataset.label = "说明";
       const body = document.createElement("div");
       body.className = "wb-cell-sub";
       body.textContent = excerpt(requirement.body, 120) || "—";
@@ -108,6 +109,7 @@ export function renderRequirementList(requirements, selectedId, handlers) {
       }
 
       const statusCell = document.createElement("td");
+      statusCell.dataset.label = "状态";
       statusCell.append(textBadge(requirementStatusLabel(requirement.status), statusTone(requirement.status)));
 
       const actions = document.createElement("td");

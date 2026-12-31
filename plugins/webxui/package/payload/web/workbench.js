@@ -1474,10 +1474,12 @@ async function loadSelected() {
         version.append(sha);
       }
       const published = document.createElement("td");
+      published.dataset.label = "发布时间";
       published.textContent = row.publishedAtMs
         ? new Date(row.publishedAtMs).toLocaleString()
         : "—";
       const status = document.createElement("td");
+      status.dataset.label = "状态";
       status.append(releaseStatusBadge(row));
       const actions = document.createElement("td");
       actions.className = "wb-col-actions";

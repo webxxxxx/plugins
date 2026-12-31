@@ -1364,4 +1364,45 @@ test("mobile project workbench switches between list and stage", () => {
   assert.match(fold, /app\?\.classList\.toggle\("is-tree-collapsed", collapsed\)/);
 });
 
+test("mobile workbench lists become cards, comments expand and phase tabs split equally", () => {
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/workbench.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /workbench\.css\?v=0\.3\.211\.4/);
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/workbench.css", import.meta.url),
+    "utf8",
+  );
+  const commentsRule = css.match(/\.wb-comments \{[^}]*\}/)?.[0] ?? "";
+  assert.ok(commentsRule.length > 0);
+  assert.doesNotMatch(commentsRule, /max-height|overflow/);
+  assert.match(
+    css,
+    /@media \(max-width: 720px\) \{[\s\S]*?\.wb-tabs \{\s*display: grid;\s*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\) auto;/,
+  );
+  assert.match(css, /\.wb-table-wrap,\s*\.wb-tab-panel \.wb-table-wrap \{ overflow: visible; \}/);
+  assert.match(
+    css,
+    /\.wb-table,\s*\.wb-tab-panel \.wb-table \{ display: block; width: 100%; min-width: 0; \}/,
+  );
+  assert.match(css, /td\[data-label\]::before[\s\S]*?content: attr\(data-label\);/);
+
+  const read = (name) =>
+    fs.readFileSync(new URL(`../package/payload/web/${name}`, import.meta.url), "utf8");
+  const requirements = read("workbench-requirements.mjs");
+  assert.match(requirements, /description\.dataset\.label = "说明"/);
+  assert.match(requirements, /statusCell\.dataset\.label = "状态"/);
+  const workitems = read("workbench-workitems.mjs");
+  assert.match(workitems, /idCell\.dataset\.label = "编号"/);
+  assert.match(workitems, /kindCell\.dataset\.label = "类型"/);
+  assert.match(workitems, /statusCell\.dataset\.label = "状态"/);
+  const prototype = read("workbench-prototype.mjs");
+  assert.match(prototype, /nameCell\.dataset\.label = "页面名"/);
+  assert.match(prototype, /statusCell\.dataset\.label = "状态"/);
+  const app = read("workbench.js");
+  assert.match(app, /published\.dataset\.label = "发布时间"/);
+  assert.match(app, /status\.dataset\.label = "状态"/);
+});
+
 console.log(`workbench-ui: ${passed} tests passed`);

@@ -226,7 +226,7 @@ textarea { resize: vertical; }
 .wb-badge.skipped { color: var(--wx-color-muted); }
 .wb-badge.pending { color: var(--wx-color-primary); }
 .wb-badge.warning { color: var(--wx-color-warning); }
-.wb-comments { display: grid; gap: 10px; max-height: 320px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.wb-comments { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .wb-comment { padding: 8px 0; background: transparent; border: 0; border-bottom: 1px solid var(--wx-color-border); border-radius: 0; }
 .wb-comment:last-child { border-bottom: 0; }
 .wb-comment-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 6px; font-size: 12px; }
@@ -893,6 +893,97 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   .wb-toolbar { align-items: flex-start; }
   .wb-detail-fields { grid-template-columns: 1fr; gap: 4px; }
   .wb-detail-field dd { margin-bottom: var(--wx-space-3); }
+
+  .wb-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  }
+  .wb-tab {
+    min-width: 0;
+    padding: var(--wx-space-3) var(--wx-space-1);
+    text-align: center;
+    white-space: nowrap;
+  }
+  .wb-tab-spacer { display: none; }
+  .wb-todo-toggle { justify-self: end; margin-left: var(--wx-space-1); }
+
+  .wb-table-wrap,
+  .wb-tab-panel .wb-table-wrap { overflow: visible; }
+  .wb-table,
+  .wb-tab-panel .wb-table { display: block; width: 100%; min-width: 0; }
+  .wb-table colgroup,
+  .wb-table thead { display: none; }
+  .wb-table tbody,
+  .wb-tab-panel .wb-table tbody {
+    display: grid;
+    gap: var(--wx-space-3);
+  }
+  .wb-table tbody tr,
+  .wb-tab-panel .wb-table tbody tr {
+    display: block;
+    padding: var(--wx-space-3);
+    border: 1px solid var(--wx-color-border);
+    border-radius: var(--wx-radius-3);
+    background: var(--wx-color-surface);
+  }
+  .wb-table tbody td,
+  .wb-tab-panel .wb-table tbody td,
+  .wb-tab-panel .wb-table tbody td:first-child,
+  .wb-tab-panel .wb-table tbody td:last-child {
+    display: block;
+    width: auto;
+    padding: 0;
+    border-bottom: 0;
+    text-align: left;
+    white-space: normal;
+  }
+  .wb-table tbody td + td,
+  .wb-tab-panel .wb-table tbody td + td { margin-top: 6px; }
+  .wb-table tbody td[data-label]::before,
+  .wb-tab-panel .wb-table tbody td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    color: var(--wx-color-muted);
+    font-size: var(--wx-font-size-xs);
+    font-weight: var(--wx-font-weight-medium);
+    line-height: 1.4;
+  }
+  .wb-table tbody td.wb-cell-main::before,
+  .wb-table tbody td.wb-col-actions::before,
+  .wb-tab-panel .wb-table tbody td.wb-cell-main::before,
+  .wb-tab-panel .wb-table tbody td.wb-col-actions::before { display: none; }
+  .wb-table .wb-col-actions,
+  .wb-tab-panel .wb-table tbody td.wb-col-actions {
+    width: auto;
+    margin-top: 10px;
+    text-align: right;
+  }
+  .wb-table .wb-col-actions .wb-table-actions,
+  .wb-tab-panel .wb-table tbody td.wb-col-actions .wb-table-actions {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .wb-table .wb-cell-main,
+  .wb-tab-panel .wb-table .wb-cell-main { min-width: 0; }
+  .wb-table .wb-cell-main .wb-link,
+  .wb-tab-panel .wb-table .wb-cell-main .wb-link,
+  .wb-table .wb-cell-main strong,
+  .wb-tab-panel .wb-table .wb-cell-main strong {
+    font-size: var(--wx-font-size-md);
+    line-height: 1.45;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .wb-table .wb-cell-description,
+  .wb-tab-panel .wb-table .wb-cell-description { max-width: none; }
+  .wb-table .wb-cell-id,
+  .wb-table .wb-cell-mono,
+  .wb-tab-panel .wb-table .wb-cell-id,
+  .wb-tab-panel .wb-table .wb-cell-mono {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* 待办 Sheet：固定头部、分段筛选、答题卡 */

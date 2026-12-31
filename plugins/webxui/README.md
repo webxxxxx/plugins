@@ -86,6 +86,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 页面可以全部删掉（项目允许 0 页），编辑器打开空项目时给一页未命名草稿；
 - 选择与展开状态记在 `localStorage`，刷新回到上次的项目与页面；
 - 手机竖屏（≤760px）采用单屏主从视图：先只显示项目列表，点击项目/页面/简单分组/数据表后只显示主窗口，主窗口顶栏左侧「返回项目列表」图标可切回列表；桌面端始终是左侧项目树 + 右侧主窗口的左右布局。项目/页面的行内操作常驻并放大到触控尺寸。
+- 复杂项目交付工作台在 ≤720px 移动端把需求、原型页面、开发票据、发布记录四个列表改成卡片（不再横向滚动），ticket 详情评论完整展开不内部滚动，阶段页签四个等宽；桌面端仍使用原表格和页签布局。
 
 **编辑器**（`editor/index.html`）是 `spikes/editor-prototype` 的完整构建产物：
 
@@ -96,7 +97,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 空的 Row/Column 在编辑态保留 72×72 最小投放面积，不用先调大尺寸；
 - 组件列表/自定义组件可以直接拖到结构树：容器行「放进去」，普通行「插到它后面」；
 - 调色板还有「插件能力」「流程」两组只读拖入描述符（来自宿主 `GET /api/v1/editor/descriptors`）：拖到画布或点该项的「插入」会按描述符的表单 schema 生成入口表单、按约定地址生成 `capability.invoke` / `flow.start` 等宿主动作；flow 描述符还会生成 `FlowRun` 运行面板。编辑器「预览」里能力调用走 `POST /api/v1/call`，flow 入口/提交/暂停/继续/取消走 `/api/v1/runs/...` 与 SSE 事件流，和发布后的应用 UI 共用同一实现；
-- 「SPK 组件」页签经插件能力 `ui_packs` / `ui_pack_install` 自动发现宿主已安装且启用的 Svelte UI Pack（`webxui.ui-pack/1`）：同一 pack id 取最高版本，按 pack 分组展示组件，点击安装把组件目录复制到项目 `webxui/components/<Name>/`，构建由项目 Vite 完成。没有任何组件的占位 pack 不进入列表；旧 A2UI pack 显示 rejected 原因；
+- 「SPK 组件」页签位于调色板最后一项，经插件能力 `ui_packs` / `ui_pack_install` 自动发现宿主已安装且启用的 Svelte UI Pack（`webxui.ui-pack/1`）：同一 pack id 取最高版本，按 pack 分组展示组件，点击安装把组件目录复制到项目 `webxui/components/<Name>/`，构建由项目 Vite 完成。没有任何组件的占位 pack 不进入列表；旧 A2UI pack 显示 rejected 原因；
 - 「导入组件」：组件列表标题右侧的图标按钮（有 tooltip），选 `.zip` 写进数据目录，刷新后进列表；
 - 浏览器只缓存「上次打开的文件/页面」；页面、版本、自定义组件、导入组件都在插件数据目录；
 - 自定义组件（多选后「存为组件」）持久化在 `$SVCD_DATA_DIR/snippets/<id>.json`，

@@ -1146,3 +1146,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 真实宿主（分支）：Agent 0.41.153 PID **2212**；活动会话 `background_tasks` 为 `tasks=[]/jobs=[]/running_count=0`，页面角标 `0`、无圆点、弹窗 jobRows/statusRows 均 0 且显示“暂无后台任务”，新模块可加载，无运行时错误。分支 SPK **12,322,304 B**（sha256 `428eb54d…7b50407a`），安装二进制 `938be48d…09f32847`。
 - 边界：已结束 jobs 在清空前继续计入；不隐藏 subagent 调用作业，也不改“子会话”计数；不改后端 `running_count` 字段。
 - 合并后 main（`0195482`）：重建并安装 Agent 0.41.153 SPK **12,319,744 B**（sha256 `6e1b71bf…1d0ca872`）；安装二进制 `a9477abf…77976555` 与 main `target/x86_64-pc-windows-msvc/release/agent.exe` 一致（前端改动不改变二进制哈希），Agent PID **1920**；安装 `agent-task-summary.js` 含 `summarizeBackgroundTasks` 与 `total: jobList.length`。
+
+## 134. WebXUI 移动端复杂项目列表、评论与四阶段页签（#254，ADR-0169）
+
+- 需求：移动端复杂项目工作台的需求/原型/开发/发布几个列表出现横向滚动条；ticket 详情评论不要内部滚动、完整显示；编辑器调色板 SPK 组件页签保留并放到最后（用户先问是否删除，随后明确不删）；复杂项目四个阶段页签平分空间。
+- 实现：≤720px 下四个工作台列表隐藏 thead/colgroup，`tbody` 改卡片网格，行/单元格块化并按 `data-label` 展示说明/状态/编号/类型/页面名/发布时间，`wb-table-wrap` 改 `overflow:visible`、表格 `min-width:0`，消除四个横向滚动条；`.wb-comments` 移除 `max-height`/`overflow` 让评论随详情页完整展开；工作台四阶段页签改 `repeat(4,minmax(0,1fr)) auto` 网格并隐藏 `.wb-tab-spacer`，四个页签等宽居中，待办按钮保留在右侧；桌面表格和 flex 页签不变。`workbench.html` 的 CSS 版本查询更新为 `0.3.211.4`。
+- 编辑器源码：WebXUI 仓 `Palette.svelte` 的 `TABS` 只把 SPK 组件从第二项移到第五项，客户端/控制器/`ui-packs.ts`/宿主 API/后端 `ui_packs`、`ui_pack_install` 全部保留；源仓提交 `efbc918`，ADR-0032 与测试同步。插件侧用 `sync-editor.mjs` 同步构建，旧 `svelte-HNYupvOb.js` 换为 `svelte-v2Z6nXnW.js`，页签顺序为组件列表、插件、工作流、数据表、SPK 组件。WebXUI 插件 README 已同步说明。
+- 自动验证：WebXUI 源码相关 Vitest **6 passed**、全量 **200 files / 1480 passed**、typecheck、`build:editor` 通过；插件 `workbench-ui-test.mjs` **58 passed**、相关 JS `node --check`、`git diff --check` 通过；WebXUI Rust 全量 **255 passed**，两个时序用例并行全量下超时、单独重跑各 **1 passed**（既有基线）。
+- 真实宿主（分支）：WebXUI 0.3.211 PID **4624**；Edge CDP 9 项全部通过、无运行时错误：390×844 下四阶段页签均宽 **76.3px**（maxDelta 0）、无横向溢出；四个列表 wrapOverflow=visible、table min-width=0、wrapScrollWidth=wrapWidth=366、卡片行与标签可见；ticket 详情 4 条评论 maxHeight=none、overflow=visible、clientHeight=scrollHeight=4290，无内部滚动；1280 桌面表格 display=table/min-width=620px、thead 可见、wb-tabs 仍为 flex；编辑器调色板 5 页签且 SPK 最后，SPK 页签存在。分支包 WebXUI SPK **13,078,528 B**（sha256 `9dd1e6a8…b593c17f`），安装二进制 `3aecbcf3…4cd9d854` 与 out 一致。
+- 边界：评论完整展开导致详情页更长，按用户要求保留；仅复杂项目工作台 ≤720px 列表改卡片/页签等宽，桌面布局不变；编辑器 SPK UI Pack 功能与后端能力不删除，仅调整调色板顺序；未对 Android/iOS 真机测试，使用 Edge 移动视口模拟。

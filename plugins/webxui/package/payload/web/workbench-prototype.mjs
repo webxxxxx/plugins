@@ -25,9 +25,11 @@ export function renderPrototypePages(pages, handlers, { stageClosed = false } = 
 
       const nameCell = document.createElement("td");
       nameCell.className = "wb-cell-mono";
+      nameCell.dataset.label = "页面名";
       nameCell.textContent = page.name;
 
       const statusCell = document.createElement("td");
+      statusCell.dataset.label = "状态";
       const badge = document.createElement("span");
       const confirmed = stageClosed || page.confirmed === true;
       badge.className = `wb-badge ${confirmed ? "done" : "pending"}`;
