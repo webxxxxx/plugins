@@ -163,9 +163,48 @@ python scripts/qiniu_prebuild.py --out-dir .cache/qp-out \
 
 ## 发布
 
-- 发布入口：`webxui.publish_workspace`（`workspace` = 本 worktree，`target={kind:"local"}`，
-  `platform=x86_64-pc-windows-msvc`）。发布链路不运行 Svelte 前端构建：
-  `build.sh` 在无 `webxui/pages/*.svelte` 时跳过 Vite，产物里没有任何 Svelte 页面产物。
+发布入口是 `webxui.publish_workspace`（`target={kind:"local"}`，`mode=thin`，
+`packaging=standard`，`platform=x86_64-pc-windows-msvc`）。**共尝试 5 次，全部在后台任务里
+失败**，错误逐字相同：
+
+```
+工作区发布检查未通过：
+项目没有可导出的页面：请先新建页面
+```
+
+| # | 调用 | 参数 | 后台任务 | 结果 |
+|---|---|---|---|---|
+| 1 | `webxui.publish_workspace` | workspace=本 worktree | `bg-1798733551988-3` | failed，同上错误 |
+| 2 | `webxui.publish`（别名） | workspace=本 worktree | `bg-1798733604560-4` | failed，同上错误 |
+| 3 | `webxui.publish_workspace` | workspace=项目主工作区 | `bg-1798733671047-5` | failed，同上错误 |
+| 4 | `webxui.publish_workspace` | workspace=项目主工作区 + `project_id=proj-07f1dfd86473` | `bg-1798733674518-6` | failed，同上错误 |
+| 5 | `webxui.publish`（别名） | workspace=项目主工作区 + `project_id=proj-07f1dfd86473` | `bg-1798733687337-7` | failed，同上错误 |
+
+现场事实（可复现）：
+
+- 已装 WebXUI **0.3.211**（`svcd_services`）；`wb_project_get` 显示
+  `kind=complex`、`self_hosted_ui=true`、`workspace=D:\learn\harmess_workspace\plugins\plugins\GridCraft`。
+- `wb_releases_list` → `releases: []`、`total: 0`（没有任何发布记录落地）。
+- 主工作区（master，含 1–9 号票）与本 worktree 的 `build.sh` / `package/manifest.json` /
+  `scripts/prepare_payload.py` / `src/*` 内容完全一致（仅 CRLF 差异），所以这不是"源码不同"
+  导致的；把 `.cache/prebuild/v0.20.0` 的 5 个对象（sha256 与 `prebuild.json` 一致）复制进主
+  工作区后重试，仍是同一条错误。
+- 主工作区从零下载不可行：`release-assets.githubusercontent.com` 在本机不可达
+  （`curl: (7) Failed to connect ... after 2240 ms`，而 `github.com` 返回 200），因此缓存是
+  必需的输入。
+- 错误来自发布检查把本项目当作"0 页项目"（自带 UI 项目本来就没有 WebXUI 管理的页面），
+  5 次调用都没进到标准 spk 发布分支。按"平台工具报错不继续在平台内部排查"的约束，没有继续
+  深挖平台内部，也**没有**用一个占位页面去糊弄这条检查——那与自带 UI 约束直接冲突。
+
+发布尝试没有影响已核对过的产物：
+
+- 可直接发布的包：`dist/gridcraft-0.1.0-x86_64-pc-windows-msvc.spk`，67 351 552 字节，
+  sha256 `dc8d4adc563b1084a7e350cc76f05ce447412cf70722db4e4da21cf43b7743e2`，
+  由 `template.build` + `template.verify`（`ok:true`、`warnings:[]`、29 capabilities）产出，
+  内容即"验收 8"的清单。发布链路不跑 Svelte 前端构建：`build.sh` 在无 `webxui/pages/*.svelte`
+  时跳过 Vite，包里没有任何 Svelte 页面产物。
+- 待平台/用户决定：升级或修复 WebXUI 自带 UI 项目的发布检查（让它走标准 spk 分支），
+  或由平台侧接受 `dist/` 里这份已校验的 `.spk` 作为 0.1.0 产物。
 - 其它平台（`x86_64-unknown-linux-gnu`、`x86_64-apple-darwin`、`aarch64-apple-darwin`）的
   CLI 资产同样钉在 `prebuild.json` 并进了镜像清单；本次只真装箱了 Windows 一个平台。
 - 上游版本钉死 `v0.20.0`；镜像版本目录 `prebuild/gridcraft/v0.20.0/` 不可变。
