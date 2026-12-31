@@ -1,7 +1,7 @@
 ---
 id: 05-batch
 title: batch 语义与异常处理清单收口
-status: open
+status: claimed
 labels: [ready-for-agent]
 blocked_by: [3]
 part_of: gridcraft-req-0001/spec
