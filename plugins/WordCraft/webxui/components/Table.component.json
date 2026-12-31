@@ -1,0 +1,130 @@
+{
+  "format": "webxui.component/1",
+  "name": "Table",
+  "title": "Table",
+  "description": "数据表格：列/行、排序、选择、状态徽标/链接/行操作、空态/加载态",
+  "entry": "Table.svelte",
+  "props": {
+    "columns": {
+      "type": "json",
+      "description": "列：{ key, title, width?, hidden?, align?, sortable?, kind?, toneKey?, hrefKey?, queryKey? }；kind=text|badge|link|button；响应式模式可按断点覆盖列 hidden/width"
+    },
+    "rows": {
+      "type": "json",
+      "description": "行数据数组（通常来自 {path}）"
+    },
+    "rowKey": {
+      "type": "string",
+      "default": "id"
+    },
+    "striped": {
+      "type": "boolean",
+      "default": false
+    },
+    "density": {
+      "type": "\"sm\" | \"md\" | \"lg\"",
+      "default": "md"
+    },
+    "emptyText": {
+      "type": "string",
+      "default": "暂无数据"
+    },
+    "emptyAction": {
+      "type": "string",
+      "description": "空态操作按钮文字；点击派发 emptyAction"
+    },
+    "loading": {
+      "type": "boolean",
+      "default": false
+    },
+    "selectable": {
+      "type": "boolean",
+      "default": false
+    },
+    "selectedKeys": {
+      "type": "json",
+      "description": "选中行 key 数组（可绑定）"
+    },
+    "selectedRow": {
+      "type": "json",
+      "description": "最近选中行对象（可绑定，供编辑表单回显）"
+    },
+    "sticky": {
+      "type": "boolean",
+      "default": false,
+      "description": "表头 sticky"
+    },
+    "query": {
+      "type": "json",
+      "description": "合并到所有 link 单元格 href 的查询参数（对象或查询串，可绑定数据）"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {},
+  "events": {
+    "sortChange": {
+      "description": "组件发出的标准 Svelte 事件"
+    },
+    "rowClick": {
+      "description": "组件发出的标准 Svelte 事件"
+    },
+    "selectionChange": {
+      "description": "组件发出的标准 Svelte 事件"
+    },
+    "cellAction": {
+      "description": "组件发出的标准 Svelte 事件"
+    },
+    "emptyAction": {
+      "description": "组件发出的标准 Svelte 事件"
+    },
+    "mount": {
+      "description": "动作处理器（回调 prop）"
+    }
+  }
+}

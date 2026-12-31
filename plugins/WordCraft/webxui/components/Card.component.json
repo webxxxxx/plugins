@@ -1,0 +1,76 @@
+{
+  "format": "webxui.component/1",
+  "name": "Card",
+  "title": "Card",
+  "description": "卡片容器；只有一个 child 槽，放多个内容时 child 指向 Column；顶层 click 是整卡点击动作",
+  "entry": "Card.svelte",
+  "props": {
+    "weight": {
+      "type": "number"
+    },
+    "padding": {
+      "type": "number",
+      "description": "内边距（DIP）"
+    },
+    "variant": {
+      "type": "\"plain\" | \"outlined\" | \"elevated\""
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {
+    "child": {
+      "description": "单个子内容（Svelte snippet）"
+    }
+  },
+  "events": {
+    "click": {
+      "description": "动作处理器（回调 prop）"
+    }
+  }
+}

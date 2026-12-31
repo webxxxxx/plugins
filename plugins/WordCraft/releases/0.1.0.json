@@ -1,0 +1,216 @@
+{
+  "appId": "wordcraft",
+  "attachments": [
+    {
+      "kind": "app",
+      "name": "wordcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+      "path": "d:\\svcd\\data\\catalog\\packages\\wordcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+      "platform": "x86_64-pc-windows-msvc",
+      "sha256": "569d5026d487e4b35e935b742be1d09e60590b341b02d8e325db17fda7c1ac07",
+      "size": 258460160
+    }
+  ],
+  "baseCommit": null,
+  "commits": [
+    {
+      "author": "svcd-workbench",
+      "sha": "cab09868d9acf0456ed956e8f7651f9e518271f4",
+      "subject": "chore: initialize complex workbench project",
+      "time": "2027-01-01T03:05:53+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "86e92a590f5aecbd4cd716edabaa5d963a47a095",
+      "subject": "chore: rename project proj-5badfddfc9fd",
+      "time": "2027-01-01T03:06:27+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "de7a45872838753b9c827c361f7ce61cb32dfaf0",
+      "subject": "chore: create requirement req-0001",
+      "time": "2027-01-01T03:07:31+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "17201efb9ced6e8bce77a5b580b516fe8ae0857b",
+      "subject": "chore: assign effort to requirement req-0001",
+      "time": "2027-01-01T03:08:36+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "e715784e48cba3893d0ebe086d99b5189dda0c80",
+      "subject": "chore: create ticket WordCraft",
+      "time": "2027-01-01T03:08:37+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "58aeeffe2b245c57432746476b9d5947b0eefade",
+      "subject": "chore: start ticket 1",
+      "time": "2027-01-01T03:08:38+08:00"
+    },
+    {
+      "author": "workbench",
+      "sha": "aebdf22f42d9ab7516a7b189a90d9b3ad48707db",
+      "subject": "feat(wordcraft): 打包成标准 spk 插件（WebASM UI 入口 + 24 个能力 + 七牛 prebuild 镜像链路）",
+      "time": "2027-01-01T03:14:23+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "380261a3ff896e5907ec0c568737ed8d0a7d89a0",
+      "subject": "merge: ticket #1",
+      "time": "2027-01-01T03:14:31+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "bec7609cf9a78d7b7454a9316c542f930a0a82ce",
+      "subject": "chore: complete ticket 1",
+      "time": "2027-01-01T03:14:32+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "42e5b5b29457fc1125e2e1d3c6110df0551be8d0",
+      "subject": "chore: create bug 上传qiniu prebuild,完善qiniu_prebuild skills,若本地无法上传可使用github ci上传",
+      "time": "2027-01-01T03:22:14+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "e15bf5e548bd413b8c9c6fef790c5f312a8b71a6",
+      "subject": "chore: open decision dec-89d967feb34e",
+      "time": "2027-01-01T03:55:08+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "ae9dc0cafff4492036ba8c9cc55d6e7b0c1d1380",
+      "subject": "chore: record ticket 2 diagnosis",
+      "time": "2027-01-01T03:55:09+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "aa8d077e2ddb2b11cba4d3bb39316f0cfd9334f9",
+      "subject": "chore: resolve decision dec-89d967feb34e",
+      "time": "2027-01-01T03:59:26+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "466ed0769164fc76c3e3f99bf137dfb5cb408294",
+      "subject": "chore: open decision dec-5566744bf106",
+      "time": "2027-01-01T03:59:31+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "0f406c5b9d289941d8dcf751d1fe0866d58d9602",
+      "subject": "chore: record ticket 2 diagnosis",
+      "time": "2027-01-01T03:59:32+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "3c55cd6fdea1ffbcf86caa0b42d0c1d25640d6ea",
+      "subject": "chore: resolve decision dec-5566744bf106",
+      "time": "2027-01-01T04:00:28+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "bf01bcb67e4c4ad836b83954c82adc6f587d7903",
+      "subject": "fix(wordcraft): 真上传 qiniu prebuild 镜像并钉住 size，补上缺凭据时的 CI 跳过守卫",
+      "time": "2027-01-01T04:18:38+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "0f93c6a08c4ddd6c20b043025d1f0647f8b9dcdb",
+      "subject": "docs(wordcraft): 记录 build.sh 真装箱结果（真 WebASM 页面 + wordcraft-cli 落位）",
+      "time": "2027-01-01T04:23:31+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "f55e71493a0b4a9064cb0b6babcd3efe445c0349",
+      "subject": "chore: start ticket 2",
+      "time": "2027-01-01T04:23:44+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "b1d9427d21113132e8b1cc5b42211ee0178b5ad9",
+      "subject": "chore: complete ticket 2",
+      "time": "2027-01-01T04:23:49+08:00"
+    },
+    {
+      "author": "svcd-workbench",
+      "sha": "4be3a0627b9c642f93fb4ff5553ff4e2797ec8bb",
+      "subject": "fix(wordcraft): resolve qiniu prebuild mirror from host secret domain",
+      "time": "2027-01-01T04:31:48+08:00"
+    }
+  ],
+  "completedTicketCount": 2,
+  "completedTickets": [
+    {
+      "effort": "wordcraft-req-0001",
+      "id": "1",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "WordCraft",
+      "title": "WordCraft"
+    },
+    {
+      "effort": "wordcraft-req-0001",
+      "id": "2",
+      "kind": "bug",
+      "requirement_id": "req-0001",
+      "requirement_title": "WordCraft",
+      "title": "上传qiniu prebuild,完善qiniu_prebuild skills,若本地无法上传可使用github ci上传"
+    }
+  ],
+  "components": [],
+  "createdAtMs": 1798749298803,
+  "flowDependencies": [],
+  "flows": [],
+  "gitHead": "4be3a0627b9c642f93fb4ff5553ff4e2797ec8bb",
+  "headCommit": "4be3a0627b9c642f93fb4ff5553ff4e2797ec8bb",
+  "id": "pending-1798749298803",
+  "mode": "fat",
+  "openTicketCount": 0,
+  "openTickets": [],
+  "packaging": "standard",
+  "platform": "x86_64-pc-windows-msvc",
+  "pluginDependencies": [],
+  "previous_release": null,
+  "publishedAtMs": 1798749341559,
+  "releasedAt": 1798749341559,
+  "result": {
+    "appId": "wordcraft",
+    "catalog": "d:\\svcd\\data\\catalog\\index.json",
+    "changelog": "d:\\svcd\\data\\catalog\\changelog\\wordcraft.json",
+    "detail": "d:\\svcd\\data\\catalog\\details\\wordcraft.md",
+    "existingVersion": null,
+    "ok": true,
+    "packages": [
+      {
+        "device": null,
+        "file": "wordcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+        "path": "d:\\svcd\\data\\catalog\\packages\\wordcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+        "platform": "x86_64-pc-windows-msvc",
+        "sha256": "569d5026d487e4b35e935b742be1d09e60590b341b02d8e325db17fda7c1ac07",
+        "size": 258460160
+      }
+    ],
+    "signed": true,
+    "target": {
+      "branch": "main",
+      "kind": "local",
+      "official": true,
+      "officialRepo": null,
+      "path": "d:\\svcd\\data\\catalog",
+      "repo": null
+    },
+    "version": "0.1.0"
+  },
+  "sourceRevision": "4be3a0627b9c642f93fb4ff5553ff4e2797ec8bb",
+  "status": "published",
+  "target": {
+    "branch": "main",
+    "kind": "local",
+    "official": true,
+    "officialRepo": null,
+    "path": "d:\\svcd\\data\\catalog",
+    "repo": null
+  },
+  "version": "0.1.0"
+}

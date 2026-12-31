@@ -1,0 +1,95 @@
+/*
+ * 全局响应式底线：组件默认不溢出，布局原语负责断点重排。
+ *
+ * 这里只做所有组件共享的约束（max-width / min-width / 媒体元素），
+ * 具体断点行为放在组件自己的 CSS 里（Row/List/Grid/Table/Tabs/...）。
+ * 这样宿主不必给每个页面写第二套移动布局。
+ */
+:where(
+  .wx-text,
+  .wx-image,
+  .wx-video,
+  .wx-audio,
+  .wx-row,
+  .wx-column,
+  .wx-list,
+  .wx-card,
+  .wx-tabs,
+  .wx-modal,
+  .wx-divider,
+  .wx-button,
+  .wx-field,
+  .wx-checkbox,
+  .wx-choice,
+  .wx-slider,
+  .wx-datetime,
+  .wx-virtual-list,
+  .wx-chart,
+  .wx-approve,
+  .wx-canvas,
+  .wx-grid,
+  .wx-link,
+  .wx-embed,
+  .wx-alert,
+  .wx-drawer,
+  .wx-tooltip,
+  .wx-popover,
+  .wx-skeleton,
+  .wx-spinner,
+  .wx-upload,
+  .wx-table,
+  .wx-pagination,
+  .wx-toast-stack,
+  .wx-switch,
+  .wx-radio-group,
+  .wx-textarea,
+  .wx-number,
+  .wx-segmented,
+  .wx-progress,
+  .wx-badge,
+  .wx-empty,
+  .wx-avatar,
+  .wx-menu,
+  .wx-breadcrumb,
+  .wx-accordion,
+  .wx-code-block,
+  .wx-markdown,
+  .wx-calendar,
+  .wx-date-picker,
+  .wx-rating,
+  .wx-stepper,
+  .wx-carousel,
+  .wx-combobox,
+  .wx-tree,
+  .wx-timeline,
+  .wx-statistic,
+  .wx-descriptions,
+  .wx-result,
+  .wx-splitter,
+  .wx-transfer
+) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+img,
+video,
+iframe,
+canvas {
+  max-width: 100%;
+}
+
+input,
+select,
+textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .wx-tooltip-content,
+  .wx-menu-panel,
+  .wx-popover-panel {
+    max-width: calc(100vw - 24px);
+  }
+}
