@@ -1,5 +1,11 @@
 {
   "id": "gridcraft",
-  "releases": [],
-  "schema": 1
+  "schema": 1,
+  "releases": [
+    {
+      "version": "0.1.0",
+      "released": "2026-12-31T00:00:00Z",
+      "notes": "- feat(gridcraft): spk 化交付 —— 包内 payload/bin/gridcraft-cli、payload/web WebASM 站、payload/icons 与 package/NOTICE-gridcraft.md；prebuild.json 钉死上游 v0.20.0 四平台产物，build.sh 取回校验后落位\n- feat(gridcraft): MCP 桥 —— 常驻 `gridcraft-cli mcp` 会话（initialize 握手、管道断即重启、只读重试一次、写类不重试、超时一律不重试），配置 cli_path/read_roots/write_root/timeout_ms/extra_args/env\n- feat(gridcraft): 29 项能力 —— 模板 ping/state/bootstrap + tools/call/batch + 23 个与上游同名的薄封装，inputSchema 静态镜像进 manifest，只走 MCP 不暴露 CLI 子命令\n- feat(gridcraft): WebASM 入口 —— 上游静态站摊平到 payload/web 根，ui.entry = payload/web/index.html（宿主注入的 <base href> 要求放根）；纯 WebASM 模式下跳过 Vite 构建但不删 payload/web\n- feat(gridcraft): 大结果与大截图走 $blobPath —— screenshot 的 PNG 与超过 900 KiB 的 JSON 写到宿主 temp 的 incoming/ 交回\n- feat(gridcraft): state 记最近工作簿 /recent（最多 20 条，只存 path/opened_at/root），写失败只警告不阻塞主能力\n- feat(gridcraft): prebuild 七牛镜像 —— scripts/prebuild_mirror.py 上传 prebuild/gridcraft/v0.20.0/（版本目录不可变、上传后回读校验 size/sha256），GitHub workflow 含 dry-run 与上传两个任务"
+    }
+  ]
 }

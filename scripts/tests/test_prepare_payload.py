@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import struct
 import sys
 import tarfile
 import tempfile
@@ -40,12 +41,33 @@ def sha256_of(path):
     return h.hexdigest()
 
 
-def make_web_zip(path, index_html=WEB_INDEX, top="gridcraft-web-0.20.0"):
+def make_ico(pngs):
+    """A real .ico container holding PNG entries (what the upstream web zip ships)."""
+    header = struct.pack("<HHH", 0, 1, len(pngs))
+    offset = 6 + 16 * len(pngs)
+    entries = b""
+    blobs = b""
+    for png in pngs:
+        entries += struct.pack("<BBBBHHII", 0, 0, 0, 0, 1, 32, len(png), offset + len(blobs))
+        blobs += png
+    return header + entries + blobs
+
+
+def tiny_png(tag):
+    """A minimal PNG-looking blob (magic + tag); the extractor only checks the magic."""
+    return b"\x89PNG\r\n\x1a\n" + tag
+
+
+BIG_ICON_PNG = tiny_png(b"256x256" + b"x" * 200)
+
+
+def make_web_zip(path, index_html=WEB_INDEX, top="gridcraft-web-0.20.0", with_ico=True):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(f"{top}/", b"")
         z.writestr(f"{top}/index.html", index_html)
         z.writestr(f"{top}/app-ABC.js", b"console.log('gridcraft');\n")
-        z.writestr(f"{top}/gridcraft.app.ico", b"\x00\x01icon")
+        if with_ico:
+            z.writestr(f"{top}/gridcraft.app.ico", make_ico([tiny_png(b"16x16"), BIG_ICON_PNG]))
         z.writestr(f"{top}/snippets/eframe-1234/inline0.js", b"export {};\n")
     return path
 
@@ -212,6 +234,51 @@ class PrepareWebAndCliTest(unittest.TestCase):
             self.assertTrue((fx.bin_dir / "gridcraft-cli").is_file())
             self.assertFalse((fx.bin_dir / "gridcraft").exists())
             self.assertFalse((fx.bin_dir / "gridcraft-cli.exe").exists())
+
+
+class IconExtractionTest(unittest.TestCase):
+    def test_the_upstream_app_icon_lands_in_payload_icons_as_the_largest_png(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            fx.write_prebuild()
+
+            self.assertEqual(fx.run(), 0)
+
+            icon = fx.root / "package" / "payload" / "icons" / "gridcraft.png"
+            self.assertTrue(icon.is_file(), "payload/icons/gridcraft.png 要落位")
+            self.assertEqual(
+                icon.read_bytes(),
+                BIG_ICON_PNG,
+                "要从 web zip 的 .ico 里抽出最大那张 PNG（256x256）",
+            )
+
+    def test_stale_icons_are_cleared_like_the_rest_of_the_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            fx.write_prebuild()
+            stale = fx.root / "package" / "payload" / "icons" / "stale.png"
+            stale.parent.mkdir(parents=True, exist_ok=True)
+            stale.write_bytes(b"stale")
+
+            self.assertEqual(fx.run(), 0)
+
+            self.assertFalse(stale.exists(), "上一次构建留下的图标要清掉")
+            self.assertTrue((fx.root / "package" / "payload" / "icons" / "gridcraft.png").is_file())
+
+    def test_a_web_zip_without_an_icon_is_reported_not_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            # 换一份没有 .ico 的 web zip
+            web = make_web_zip(Path(tmp) / "web-noicon.zip", with_ico=False)
+            fx.publish(web, Path(tmp) / "cli.zip")
+            fx.prebuild["web"]["sha256"] = hashlib.sha256(web.read_bytes()).hexdigest()
+            fx.prebuild["web"]["size"] = web.stat().st_size
+            fx.write_prebuild()
+
+            code = fx.run()
+
+            self.assertNotEqual(code, 0, "manifest 声明的 icons 落不了位时要报错")
+            self.assertTrue(any("ico" in line for line in fx.logs), fx.logs)
 
 
 class PrepareVerificationTest(unittest.TestCase):

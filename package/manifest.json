@@ -983,6 +983,9 @@
     "path": "payload/bin/gridcraft",
     "ready": "notify"
   },
+  "icons": {
+    "png": "payload/icons/gridcraft.png"
+  },
   "id": "gridcraft",
   "minSvcd": "0.2.13",
   "modes": [
