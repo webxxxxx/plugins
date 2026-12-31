@@ -1335,6 +1335,46 @@ fn finish_triage_execution(
     agent::save_execution(workbench.paths(), execution_id, &record)
 }
 
+fn ensure_needs_triage_label(
+    workbench: &Workbench,
+    project_id: &str,
+    effort: &str,
+    ticket_id: &str,
+    reason: &str,
+) {
+    let Ok(project) = project(workbench.paths(), project_id) else {
+        return;
+    };
+    let Ok(tickets) = tracker::ticket_rows_for_effort(workbench, &project, effort) else {
+        return;
+    };
+    let Some(ticket) = ticket_of(&tickets, ticket_id) else {
+        return;
+    };
+    if ticket_has_label(ticket, "needs-triage") {
+        return;
+    }
+    // 分诊 Agent 只能按提示同时 remove/add；若它只移除了待分诊标签或异常结束，
+    // 后端按契约恢复 needs-triage，保证票据仍可重新分诊。
+    match workbench.tracker.issue_patch(json!({
+        "workspace": project.workspace.to_string_lossy(),
+        "effort": effort,
+        "key": ticket_id,
+        "addLabels": ["needs-triage"],
+        "comment": format!("分诊未满足 ready-for-agent 条件，恢复 needs-triage 标签（{reason}），等待重新分诊。"),
+    })) {
+        Ok(_) => {
+            if let Err(error) = commit(
+                &project.workspace,
+                &format!("chore: restore needs-triage for ticket {ticket_id}"),
+            ) {
+                log_warn!("提交分诊标签恢复失败（票据 {ticket_id}）：{error}");
+            }
+        }
+        Err(error) => log_warn!("恢复票据 {ticket_id} 的 needs-triage 标签失败：{error}"),
+    }
+}
+
 pub fn work_item_triage(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let paths = workbench.paths();
     let object = arguments
@@ -1479,6 +1519,13 @@ fn triage_followup_task(
     let mut wake_seen = workbench.wake_generation();
     for round in 1..=28800_u64 {
         if context.cancel.is_cancelled() {
+            ensure_needs_triage_label(
+                workbench,
+                project_id,
+                effort,
+                ticket_id,
+                "分诊任务被取消",
+            );
             return Ok(json!({
                 "outcome": "cancelled",
                 "ticket": ticket_id,
@@ -1492,6 +1539,13 @@ fn triage_followup_task(
                 saw_busy = true;
             }
             agent::ExecutionSessionState::Missing => {
+                ensure_needs_triage_label(
+                    workbench,
+                    project_id,
+                    effort,
+                    ticket_id,
+                    "分诊会话已不存在",
+                );
                 finish_triage_execution(
                     workbench,
                     triage_execution,
@@ -1530,33 +1584,13 @@ fn triage_followup_task(
                     && ticket_has_label(ticket, "ready-for-agent")
                     && !ticket_has_label(ticket, "needs-triage");
                 if !ready {
-                    if !ticket_has_label(ticket, "needs-triage") {
-                        // 分诊 Agent 只能按提示同时 remove/add；若它只移除了待分诊标签
-                        // 或误改其它标签，后端按契约恢复 needs-triage，保证可重新分诊。
-                        match workbench.tracker.issue_patch(json!({
-                            "workspace": project.workspace.to_string_lossy(),
-                            "effort": effort,
-                            "key": ticket_id,
-                            "addLabels": ["needs-triage"],
-                            "comment": "分诊未满足 ready-for-agent 条件，恢复 needs-triage 标签，等待重新分诊。",
-                        })) {
-                            Ok(_) => {
-                                if let Err(error) = commit(
-                                    &project.workspace,
-                                    &format!("chore: restore needs-triage for ticket {ticket_id}"),
-                                ) {
-                                    log_warn!(
-                                        "提交分诊标签恢复失败（票据 {ticket_id}）：{error}"
-                                    );
-                                }
-                            }
-                            Err(error) => {
-                                log_warn!(
-                                    "恢复票据 {ticket_id} 的 needs-triage 标签失败：{error}"
-                                );
-                            }
-                        }
-                    }
+                    ensure_needs_triage_label(
+                        workbench,
+                        project_id,
+                        effort,
+                        ticket_id,
+                        "分诊结束未标记 ready",
+                    );
                     finish_triage_execution(
                         workbench,
                         triage_execution,
@@ -1612,6 +1646,13 @@ fn triage_followup_task(
             Duration::from_secs(10),
         );
     }
+    ensure_needs_triage_label(
+        workbench,
+        project_id,
+        effort,
+        ticket_id,
+        "分诊等待超时",
+    );
     finish_triage_execution(
         workbench,
         triage_execution,
