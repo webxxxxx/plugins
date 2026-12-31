@@ -29,12 +29,12 @@
 
 4. **分类与限制**
    - `Project::skips_prototype()` 当前表示“不使用 WebXUI 管理的 Svelte 原型/G2”（headless、self_hosted_ui），也被 `project_bundle::source_usage` 用来判断是否需要 Node/pnpm 与前端目录。极速模式同样不使用原型/G2，但标准 Svelte 前端工程仍然存在，不能简单把它并入“无前端”判断。
-   - 项目设置的 `start_stage`/`skip_review` 在启动 flow 时固化；进行中的 flow 不重排阶段。`headless`/`self_hosted_ui`/`fast_mode` 的跳过原型守卫和新票串行策略在后续检查/派发时读取当前项目设置；已有 execution 保留记录的 worktree/会话模式（ADR-0160）。
+   - 项目设置的 `start_stage` 与 `skip_review` 的 flow 完成核对输入在启动时固化；进行中的 flow 不重排阶段。`skip_review` 的新票开发提示、`headless`/`self_hosted_ui`/`fast_mode` 的跳过原型守卫和新票串行策略在后续检查/派发时读取当前项目设置；已有 execution 保留记录的 worktree/会话模式（ADR-0160）。
 
 ## 决策
 
 1. **“快速交付”改为“质量检查”，后端字段保持 `skip_review`**
-   - 项目设置弹框的 checkbox 改为 `#wb-settings-quality-check`，标签“质量检查”，勾选值 = `!project.skip_review`；保存时写回 `skip_review = !qualityCheck`。修改只影响之后启动或重启的流程，与原有设置生效边界一致。
+   - 项目设置弹框的 checkbox 改为 `#wb-settings-quality-check`，标签“质量检查”，勾选值 = `!project.skip_review`；保存时写回 `skip_review = !qualityCheck`。修改影响之后的新票提示，以及之后启动或重启流程的完成核对分支；不追溯已完成步骤。
    - 现有 `skip_review` 的 backend/flow/dev prompt 语义完全保留：`skip_review=false`（质量检查开启）要求 code-review 并走完成核对确认；`skip_review=true`（质量检查关闭）跳过 code-review 与完成核对。API 仍接受/返回 `skip_review`，不新增迁移或第二份布尔存储。
    - 项目头部元数据与 README 明确显示“质量检查”或“跳过质量检查”，不再用“快速交付”描述该开关；历史 ADR 中的旧标签保留为历史事实。
 
@@ -47,7 +47,7 @@
 3. **极速模式的调度与实施行为**
    - 串行：`ticket_start` 和 `dev_tick_for` 的串行判定改为 `workbench.serial_development() || project.fast_mode`。极速模式即使全局未开 `serial_development`，同一需求/effort 仍使用现有共享 worktree + 共享 Agent 会话的串行车道；不改全局配置、不跨需求新增调度队列。
    - 需求实施：`wb_requirements_implement` 在 `project.fast_mode` 时：
-     1. 与普通实施一样校验阻塞、完成状态、pending failure Decision、活跃 flow，并清理空的需求会话；
+     1. 与普通实施一样校验阻塞、完成状态、pending failure Decision、活跃 flow，并清理空的需求会话；已写入 recovery prompt 的恢复目标会话保留，其它空会话照常清理；
      2. 确保需求 effort、map/spec 文档存在；新建 spec 的正文写入需求正文，供完成核对读取；
      3. 若该 effort 还没有实施票，自动创建**一张** `spec-ticket`，标题/正文取需求标题/正文（`parentKey=effort/spec`），已有票则复用且不重复创建；
      4. `start_stage` 固定为 `development`，启动现有 pipeline；`dev_run` 用现有 `dev-ticket` 的 `/implement` 提示派发这张票。后续 G3/G4、完成核对/跳过质量检查与发布完全沿用现有流程；
@@ -70,6 +70,7 @@
 - 极速模式的一个需求只自动创建一张开发票，不自动拆成多票；需要多票时仍可在开发页手动新增，后续按串行车道执行。极速模式不新增跨需求抢占/全局队列，仍遵守现有项目并发与原型互斥约束。
 - 极速模式跳过需求拆解、G1、原型/G2 与规格复核，因此不会生成这些阶段的工件；spec 文档用需求正文占位，票的 requirement_id 仍指向原需求。质量检查开启时的完成核对应以需求正文、spec 文档和票据/实现证据为准。
 - 极速模式不改变“重新启动流程”对 pending failure Decision 的既有保护：用户仍须先处理失败待办，不能绕过 Decision 重跑。
+- 恢复助手要求 Agent 能读取该 execution 的会话并确认不在运行、无待审批/待交互；会话记录已被外部删除时不自动重建 session/worktree，保留原状态避免盲跑。现场 GridCraft 的 `session-1798731318571463203` 仍存在，本次修复直接覆盖该故障。
 - 本次不引入新的 Agent 能力或模板；`/implement`、code-review、完成核对、发布均复用现有链路。
 
 ## 验证方式
@@ -79,3 +80,13 @@
 - 工程门禁：`node --check`、`git diff --check`、`size-lint` 无新增。
 - 真实宿主：Edge/Playwright 验证项目设置保存/宿主读回/刷新读回、G2 禁用清空、原型页签隐藏；临时项目验证极速实施直接生成一张票并从 development 启动、`serial_session` 为真、全局 serial 配置不变；临时项目验证 `doing+failed` 票据点击重启后重新排队并收到 recovery 提示/新 Agent 回合；保持 GridCraft 用户登记/工作区不被本轮自动修改。
 - 合并 main、推送、关闭 issue、清理 worktree/临时资源。
+
+## 验证结果（分支）
+
+- 全量 Rust `--test-threads=1`：**288 passed / 0 failed**；新增 6 项覆盖 fast_mode 往返、极速实施建票与 spec 正文、强制串行、已有 execution 模式保持、真实 effort 进度投影、孤儿票据恢复（含空会话保留与实时 Agent 空闲判定）。
+- JS：`workbench-ui-test.mjs` **64 passed**，`node --check` 与 manifest JSON 解析通过；`git diff --check` 通过；`size-lint` 发布前既有 5 条违规，无新增。
+- 分支构建安装：WebXUI 0.3.211 SPK **13,308,928 B**、sha256 `be5674bd…1c6dd472`；安装二进制 `467adb43…7df7b196` 与分支 `out/webxui.exe` 一致，WebXUI PID **20044**；Agent 保持 0.41.153 PID **19472**。
+- Edge/Playwright 真实宿主 **28/28**：质量检查默认勾选、关闭保存/读回/刷新、项目头状态；极速模式保存/刷新回显、G2 禁用清空与说明、原型页签隐藏、需求实施入口；无 console/page error。
+- 真实宿主极速实施 **15/15**：直接创建一张开发票并从 development 启动，票标题/正文取需求，`serial_session=true` 与共享 `serial-session` worktree，全局 `serial_development=false`，进度投影进入 development，真实 Agent 收到 `/implement` 提示。
+- 真实宿主重启自愈 **12/12**：`doing + failed` 孤儿票据（陈旧 session 标志但 Agent 实时空闲）被重排队并保留恢复会话，不重复建票；新流程从 development 启动，execution 以 `chat_recovery` 运行并清除 recovery prompt，真实 Agent transcript 收到含原失败原因的恢复提示；无 pending failure Decision。
+- 真实宿主验证后临时项目、流程、Agent 会话与 workspace 已清理；用户 GridCraft 仅只读检查，未自动修改；其现有数据仍需部署后由用户再次点击“重新启动流程”触发修复。

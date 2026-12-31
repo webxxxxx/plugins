@@ -599,6 +599,22 @@ fn explicit_restart_requeues_only_idle_orphan_tickets_with_recovery_prompt() {
         "{restarted}"
     );
     assert_eq!(restarted["requeued_stalled_tickets"], json!(["1"]));
+    let deleted_sessions: Vec<String> = agent
+        .calls()
+        .into_iter()
+        .filter(|(name, _)| name == "session_delete")
+        .filter_map(|(_, arguments)| arguments["session_id"].as_str().map(str::to_string))
+        .collect();
+    assert!(
+        !deleted_sessions.iter().any(|id| id == "session-stalled-1"),
+        "恢复目标会话不能被空会话清理删除: {deleted_sessions:?}"
+    );
+    assert!(
+        deleted_sessions
+            .iter()
+            .any(|id| id == "session-stalled-2" || id == "session-stalled-3"),
+        "其它空会话应照常清理: {deleted_sessions:?}"
+    );
     let start = host
         .starts
         .lock()

@@ -16,8 +16,8 @@
 
 工作台的项目设置入口集中管理 headless、self_hosted_ui、fast_mode、质量检查（界面取反的 skip_review）与自动审批；创建表单不暴露这些项目形态/交付设置，新复杂项目默认关闭，之后在项目设置修改。`headless` 表示无 UI：不声明 manifest `ui`，打包会移除 `package/payload/web`；`self_hosted_ui` 表示项目自带 WebASM/payload UI：跳过 Svelte 原型/G2，打包保留 `package/payload/web` 与 manifest `ui.entry`，标准构建脚本按构建前已有 UI 树暂存恢复，构建期生成 UI 时使用自定义 `build.sh`。`headless` 与 `self_hosted_ui` 互斥。`fast_mode`（极速模式，仅复杂项目）强制串行共享 worktree/会话、实现需求时直接建一张开发票并从 development 启动，跳过需求拆解、G1、原型/G2 与规格复核；后续 `/implement` 开发、质量检查、完成核对与发布保持现状。复杂项目不会自动切换 Agent 编程模式，仍需在 Agent UI 手动切换全局预设。
 
-- 失败流程自愈：显式实施/重新启动且 `start_stage=development` 时，`wb_requirements_implement` 会把该 effort 中 `doing` 且最新 execution 为 `failed`/`interrupted`/`cancelled`、Agent 实时会话空闲的孤儿票据写入 recovery prompt 并重排队为 `todo`，再由 `dev_run` 用新 `chat` 回合恢复；不会在每轮 dev tick 自动重排，存在 pending failure Decision 时仍先处理待办。
-- 极速模式与项目形态的修改影响后续检查和新票派发；已经启动的 flow 不重排阶段，已有 execution 保留记录的串行/独立 worktree 与会话模式。
+- 失败流程自愈：显式实施/重新启动且 `start_stage=development` 时，`wb_requirements_implement` 会把该 effort 中 `doing` 且最新 execution 为 `failed`/`interrupted`/`cancelled`、Agent 能读取且实时空闲的会话所对应的孤儿票据写入 recovery prompt 并重排队为 `todo`，再由 `dev_run` 用新 `chat` 回合恢复；不会在每轮 dev tick 自动重排，存在 pending failure Decision 时仍先处理待办。会话记录已被外部删除时不自动重建。
+- 极速模式、质量检查与项目形态的修改影响后续检查和新票派发；已经启动的 flow 不重排阶段，已有 execution 保留记录的串行/独立 worktree 与会话模式。
 
 ## Svelte 页面/组件文件
 

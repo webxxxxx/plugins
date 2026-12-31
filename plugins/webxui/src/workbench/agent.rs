@@ -258,6 +258,7 @@ pub(super) fn cleanup_requirement_sessions(
     requirement_id: &str,
     archive_non_empty: bool,
     remove_executions: bool,
+    preserve_sessions: &BTreeSet<String>,
 ) -> Result<Value, String> {
     let paths = workbench.paths();
     let records: Vec<Value> = list_executions(paths)
@@ -276,6 +277,9 @@ pub(super) fn cleanup_requirement_sessions(
     let mut deleted_sessions = Vec::new();
     let mut archived_sessions = Vec::new();
     for session_id in sessions {
+        if preserve_sessions.contains(&session_id) {
+            continue;
+        }
         let empty = workbench
             .agent
             .call(

@@ -197,6 +197,27 @@ fn effort_of<'a>(snapshot: &'a Value, slug: &str) -> Option<&'a Value> {
         .find(|effort| effort.get("slug").and_then(Value::as_str) == Some(slug))
 }
 
+fn ensure_effort_document(
+    workbench: &Workbench,
+    project: &Project,
+    effort: &str,
+    title: &str,
+    kind: &str,
+    body: Option<&str>,
+) -> Result<(), String> {
+    let mut arguments = json!({
+        "workspace": project.workspace.to_string_lossy(),
+        "effort": effort,
+        "kind": kind,
+        "title": title,
+    });
+    if let Some(body) = body {
+        arguments["body"] = json!(body);
+    }
+    workbench.tracker.issue_create(arguments)?;
+    Ok(())
+}
+
 fn spec_closed(effort: &Value) -> bool {
     effort
         .get("spec")
@@ -1329,12 +1350,14 @@ pub fn delete(
         })
         .collect();
     save_store(&project, &store, &format!("chore: delete requirement {id}"))?;
+    let preserve_sessions = BTreeSet::new();
     let cleanup = super::agent::cleanup_requirement_sessions(
         workbench,
         &project.id,
         &id,
         true,
         true,
+        &preserve_sessions,
     )?;
     Ok(json!({
         "project_id": project.id,
@@ -1597,17 +1620,8 @@ pub fn implement(
     let body = row.get("body").and_then(Value::as_str).unwrap_or("");
     if existing_effort.is_none() {
         for kind in ["map", "spec"] {
-            workbench.tracker.issue_create(json!({
-                "workspace": project.workspace.to_string_lossy(),
-                "effort": effort,
-                "kind": kind,
-                "title": title,
-                "body": if kind == "spec" && project.fast_mode {
-                    json!(body)
-                } else {
-                    Value::Null
-                },
-            }))?;
+            let spec_body = (kind == "spec" && project.fast_mode).then_some(body);
+            ensure_effort_document(workbench, &project, &effort, title, kind, spec_body)?;
         }
         assign_effort(paths, &project, &id)?;
     } else if project.fast_mode {
@@ -1623,17 +1637,8 @@ pub fn implement(
             if present {
                 continue;
             }
-            workbench.tracker.issue_create(json!({
-                "workspace": project.workspace.to_string_lossy(),
-                "effort": effort,
-                "kind": kind,
-                "title": title,
-                "body": if kind == "spec" {
-                    json!(body)
-                } else {
-                    Value::Null
-                },
-            }))?;
+            let spec_body = (kind == "spec").then_some(body);
+            ensure_effort_document(workbench, &project, &effort, title, kind, spec_body)?;
         }
     }
     let mut fast_mode_ticket_created = false;
@@ -1693,11 +1698,33 @@ pub fn implement(
     } else {
         Vec::new()
     };
-    if requeued_stalled_tickets.is_empty() {
-        // 重新实施时清掉上一次失败留下的空会话，避免需求会话列表堆积空壳。
-        // 一旦有票据要恢复，必须保留其会话作为 recovery chat 的目标。
-        let _ = super::agent::cleanup_requirement_sessions(workbench, &project.id, &id, false, false);
-    }
+    // 重新实施时清掉上一次失败留下的空会话，避免需求会话列表堆积空壳；
+    // 仅保留刚写入 recovery_prompt 的恢复目标会话，其它空会话照常清理。
+    let preserve_sessions: BTreeSet<String> = super::agent::list_executions(paths)
+        .into_iter()
+        .filter(|record| {
+            record.get("project_id").and_then(Value::as_str) == Some(project.id.as_str())
+                && record.get("requirement_id").and_then(Value::as_str) == Some(id.as_str())
+                && record
+                    .get("recovery_prompt")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty())
+        })
+        .filter_map(|record| {
+            record
+                .get("session_id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    let _ = super::agent::cleanup_requirement_sessions(
+        workbench,
+        &project.id,
+        &id,
+        false,
+        false,
+        &preserve_sessions,
+    );
     let started = host.start_run(json!({
         "flow": "webxui.workbench.pipeline",
         "input": {

@@ -62,3 +62,5 @@ ADR-0180 新增独立 `self_hosted_ui`（自带 UI）字段与项目设置开关
 ## 后续修订（ADR-0182，2027-01-01）
 
 项目设置继续作为复杂项目的唯一交付设置入口；原“快速交付（skip_review）”在界面更名为“质量检查”并反转勾选方向（勾选=保留 code review 与完成核对），后端字段仍为 `skip_review`。新增“极速模式（fast_mode）”项目开关：强制串行、直接使用 `/implement`、实施需求时直接创建一张开发票并从 development 启动；创建表单仍不下发 skip_review/fast_mode，极速模式与质量检查均在创建后的工作台项目设置中修改。G2 在极速模式下与 headless/self_hosted_ui 一样禁用并强制清空。
+
+另按 ADR-0182 修订第 4 条语义边界：`start_stage` 与 `skip_review` 的 flow 完成核对输入在启动时固化，已启动 flow 不重排阶段；但 `skip_review` 的新票开发提示、`headless`/`self_hosted_ui`/`fast_mode` 的原型跳过守卫以及极速模式的新票串行策略会在后续检查或派发时读取当前项目设置，影响之后的新票派发与检查。已有 execution 保留记录的 worktree/会话模式。因此旧文“已经在运行的 flow 使用启动 input 快照、不追溯改写”只适用于启动阶段与 flow 完成核对输入，不覆盖后续新票派发与项目形态守卫。
