@@ -1588,8 +1588,6 @@ pub fn implement(
             ));
         }
     }
-    // 重新实施时先清掉上一次失败留下的空 agent 会话，避免需求会话列表堆积空壳。
-    let _ = super::agent::cleanup_requirement_sessions(workbench, &project.id, &id, false, false);
     let effort = existing_effort.clone().unwrap_or_else(|| effort_slug(&project, &id));
     let title = row
         .get("title")
@@ -1695,6 +1693,11 @@ pub fn implement(
     } else {
         Vec::new()
     };
+    if requeued_stalled_tickets.is_empty() {
+        // 重新实施时清掉上一次失败留下的空会话，避免需求会话列表堆积空壳。
+        // 一旦有票据要恢复，必须保留其会话作为 recovery chat 的目标。
+        let _ = super::agent::cleanup_requirement_sessions(workbench, &project.id, &id, false, false);
+    }
     let started = host.start_run(json!({
         "flow": "webxui.workbench.pipeline",
         "input": {

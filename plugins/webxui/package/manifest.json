@@ -2672,7 +2672,7 @@
     {
       "name": "wb_dev_run",
       "effect": "write",
-      "desc": "后台调度开发：只启动已解锁票据、一票一会话、每票加载 matt implement/tdd/code-review；由会话/票据事件唤醒，等待期间不发 RPC，interval_ms 为低频兜底对账间隔（默认 15000ms）；并发只由 agent 的 max_concurrent_sessions 控制（遇到并发拒绝就停止本轮派发，下轮重试）；全部完成或卡住后向 flow 发 development.done",
+      "desc": "后台调度开发：只启动已解锁票据；默认一票一会话，workbench.serial_development 或极速模式下同一需求复用共享 worktree/会话并一次一票；每票加载 matt implement/tdd/code-review；由会话/票据事件唤醒，等待期间不发 RPC，interval_ms 为低频兜底对账间隔（默认 15000ms）；非串行并发只由 agent 的 max_concurrent_sessions 控制（遇到并发拒绝就停止本轮派发，下轮重试）；全部完成或卡住后向 flow 发 development.done",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2704,7 +2704,7 @@
     {
       "name": "wb_dev_ticket_start",
       "effect": "write",
-      "desc": "开始一张 deck tracker 实施票：校验 ready→doing（写 deck status=claimed），创建/复用该票 worktree 与独立后台会话（会话 workspace 绑定 worktree），返回 matt implement/tdd/code-review 提示",
+      "desc": "开始一张 deck tracker 实施票：校验 ready→doing（写 deck status=claimed），创建/复用该票 worktree 与会话（默认独立；串行/极速模式复用同需求共享 worktree 与 Agent 会话，已有 execution 保留记录模式），返回 matt implement/tdd/code-review 提示",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3035,7 +3035,7 @@
     {
       "name": "wb_requirements_implement",
       "effect": "write",
-      "desc": "实施需求：创建需求专属 deck effort（空 map/spec）并启动需求级 flow",
+      "desc": "实施需求：创建需求专属 deck effort（默认空 map/spec）并启动需求级 flow；极速模式把需求正文写入 spec、自动创建一张开发票并从 development 启动；显式从 development 启动时重排 doing+failed/interrupted/cancelled 且会话空闲的孤儿票据并写入 recovery prompt",
       "inputSchema": {
         "type": "object",
         "properties": {

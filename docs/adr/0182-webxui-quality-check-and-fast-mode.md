@@ -29,7 +29,7 @@
 
 4. **分类与限制**
    - `Project::skips_prototype()` 当前表示“不使用 WebXUI 管理的 Svelte 原型/G2”（headless、self_hosted_ui），也被 `project_bundle::source_usage` 用来判断是否需要 Node/pnpm 与前端目录。极速模式同样不使用原型/G2，但标准 Svelte 前端工程仍然存在，不能简单把它并入“无前端”判断。
-   - 项目设置按钮/字段修改对之后启动或重启的 flow 生效；进行中的 run 保留启动时快照。
+   - 项目设置的 `start_stage`/`skip_review` 在启动 flow 时固化；进行中的 flow 不重排阶段。`headless`/`self_hosted_ui`/`fast_mode` 的跳过原型守卫和新票串行策略在后续检查/派发时读取当前项目设置；已有 execution 保留记录的 worktree/会话模式（ADR-0160）。
 
 ## 决策
 
@@ -40,7 +40,7 @@
 
 2. **新增项目字段 `fast_mode`（极速模式）**
    - `Project.fast_mode` 布尔，默认 false；复杂项目专用。保存到项目注册记录与 `.workbench/project.json`；`wb_project_create`/`wb_project_rename` 接受 `fast_mode`，simple 项目不能开启（创建时按 false 处理，重命名时拒绝 true）。项目设置弹框增加 `#wb-settings-fast-mode`，仅复杂项目可见。创建表单不新增该字段，保持项目设置收口（ADR-0179）。
-   - `Project::skips_prototype()` 增加 `fast_mode`：极速模式不进入原型/G2，工作台隐藏原型页签，项目设置中 G2 自动禁用并强制清空；G1 不单独禁用（极速实施直接从开发阶段开始，不再经过 G1），进行中的 flow 不受开关变更影响。
+   - `Project::skips_prototype()` 增加 `fast_mode`：极速模式不进入原型/G2，工作台隐藏原型页签，项目设置中 G2 自动禁用并强制清空；G1 不单独禁用（极速实施直接从开发阶段开始，不再经过 G1）。已启动 flow 不重算 `start_stage`；之后的新票派发按当前极速模式，已有 execution 保留记录的串行/独立模式。
    - 为打包说明区分“是否由 WebXUI 管理 Svelte 前端”：新增 `Project::has_managed_frontend()`（`!headless && !self_hosted_ui`），`project_bundle::source_usage` 改用它；极速模式标准 Svelte 项目仍列出 Node/pnpm 与前端目录，不因跳过原型而误报无前端。
    - 进度投影：极速模式下只要 spec 已存在且已有一张票，requirement/spec 阶段按已完成投影，prototype 视为跳过，当前阶段进入 development；新增可检查的 `fast_mode` 字段，避免项目头部错误显示“需求拆解”。
 

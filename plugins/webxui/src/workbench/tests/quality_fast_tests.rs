@@ -304,10 +304,86 @@ fn fast_mode_forces_serial_lane_without_global_serial_config() {
 }
 
 #[test]
-fn fast_mode_progress_projects_direct_development_start() {
+fn fast_mode_keeps_existing_non_serial_execution_mode_on_retry() {
     let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
     let tracker = FakeTracker::seeded(deck_snapshot(
         "demo-app",
+        Some("# spec"),
+        &[(1, "已有独立会话", "todo", &[], None)],
+    ));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let first = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    let execution_id = first["execution"]["id"]
+        .as_str()
+        .expect("execution id")
+        .to_string();
+    let session_id = first["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let original =
+        super::super::agent::load_execution(&paths, &execution_id).expect("original execution");
+    assert!(
+        !original["serial_session"].as_bool().unwrap_or(false),
+        "{original}"
+    );
+    let worktree_path = original["worktree_path"]
+        .as_str()
+        .expect("worktree path")
+        .to_string();
+    assert!(
+        !worktree_path.ends_with("serial-session"),
+        "{worktree_path}"
+    );
+
+    agent.set_running(&session_id, false);
+    let mut failed = original;
+    failed["status"] = json!("failed");
+    failed["session_running"] = json!(false);
+    failed["session_pending"] = json!(false);
+    super::super::agent::save_execution(&paths, &execution_id, &failed)
+        .expect("save failed execution");
+    tracker.set_snapshot(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "已有独立会话", "todo", &[], None)],
+    ));
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({"project_id": "p1", "title": "Demo App", "fast_mode": true}),
+    );
+    call_ok(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    let retried =
+        super::super::agent::load_execution(&paths, &execution_id).expect("retried execution");
+    assert!(
+        !retried["serial_session"].as_bool().unwrap_or(false),
+        "已有独立 execution 的重试不得被极速模式改成串行: {retried}"
+    );
+    assert_eq!(retried["worktree_path"], json!(worktree_path));
+    assert_eq!(retried["session_id"], json!(session_id));
+}
+
+#[test]
+fn fast_mode_progress_projects_direct_development_start() {
+    let paths = paths();
+    // 真实需求实施把 spec 写在 demo-app-req-0001，而不是旧单 effort 的 demo-app。
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app-req-0001",
         Some("# spec"),
         &[(1, "直接开发票", "todo", &[], None)],
     ));
@@ -355,11 +431,6 @@ fn explicit_restart_requeues_only_idle_orphan_tickets_with_recovery_prompt() {
     for ticket_id in 1..=3 {
         let session_id = format!("session-stalled-{ticket_id}");
         agent.add_manual_session(&session_id);
-        // 重实施前的空壳会话清理不得把有历史的串行会话删掉，否则无法按实时空闲状态恢复。
-        agent.set_session_messages(
-            &session_id,
-            json!([{"role": "user", "content": "上一次开发回合"}]),
-        );
     }
     agent.set_running("session-stalled-2", true);
     let tracker = Arc::new(FakeTracker::default());

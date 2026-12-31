@@ -188,6 +188,10 @@ fn ensure_serial_start_allowed(
     Ok(())
 }
 
+fn serial_dispatch_enabled(workbench: &Workbench, project: &Project) -> bool {
+    workbench.serial_development() || project.fast_mode
+}
+
 /// 串行会话的最近一条可复用记录；已清理、没有会话或没有 worktree 的记录不再作为下一张票的会话。
 fn latest_serial_lane(
     workbench: &Workbench,
@@ -251,11 +255,13 @@ pub fn ticket_start(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     } else {
         format!("dev:{effort}:{ticket_id}")
     };
-    let serial_config = workbench.serial_development() || project.fast_mode;
+    let serial_enabled = serial_dispatch_enabled(workbench, &project);
     let existing = find_dev_execution(paths, &project, &effort, &ticket_id);
-    let existing_serial = existing.as_ref().is_some_and(is_serial_session);
-    let serial_session = existing_serial || serial_config;
-    if serial_config {
+    let serial_session = match &existing {
+        Some(record) => is_serial_session(record),
+        None => serial_enabled,
+    };
+    if serial_session {
         ensure_serial_start_allowed(
             workbench,
             &project,
@@ -1827,7 +1833,7 @@ fn dev_tick_for(
     require_complex(&project)?;
     let initial_tickets = tracker::ticket_rows_for_effort(workbench, &project, effort)?;
     let initial_lookup = ticket_lookup(&initial_tickets);
-    let serial = workbench.serial_development() || project.fast_mode;
+    let serial = serial_dispatch_enabled(workbench, &project);
     let mut synced = Vec::new();
     let initial_records = dev_executions_for(workbench, project_id, effort, requirement_id);
     let latest_by_session: BTreeMap<String, String> = initial_records

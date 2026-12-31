@@ -241,10 +241,12 @@ function syncProjectSettingsShape(event) {
   } else if (event?.target === selfHostedInput && selfHostedInput?.checked) {
     if (headlessInput) headlessInput.checked = false;
   }
-  const skipsPrototype =
-    headlessInput?.checked === true ||
-    selfHostedInput?.checked === true ||
-    fastModeInput?.checked === true;
+  const skipsPrototype = prototypeProjectMode({
+    kind: "complex",
+    headless: headlessInput?.checked === true,
+    self_hosted_ui: selfHostedInput?.checked === true,
+    fast_mode: fastModeInput?.checked === true,
+  }).skipsPrototype;
   const g2 = $("wb-auto-g2");
   if (!g2) return;
   g2.disabled = skipsPrototype;

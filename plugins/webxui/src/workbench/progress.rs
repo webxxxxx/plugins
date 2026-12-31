@@ -39,10 +39,22 @@ pub fn progress_get(workbench: &Workbench, arguments: &Value) -> Result<Value, S
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
     let snapshot = tracker::snapshot(workbench, &project)?;
-    let spec_present = tracker::spec_doc(&snapshot, &project).is_some();
+    let fast_mode = project.fast_mode;
+    let spec_present = if fast_mode {
+        // 极速模式的 spec 写在需求专属 effort 下，不是项目 slug 的旧单 effort。
+        snapshot
+            .get("efforts")
+            .and_then(Value::as_array)
+            .is_some_and(|efforts| {
+                efforts
+                    .iter()
+                    .any(|effort| effort.get("spec").is_some_and(Value::is_object))
+            })
+    } else {
+        tracker::spec_doc(&snapshot, &project).is_some()
+    };
     let tickets = tracker::ticket_rows_all_efforts(&snapshot);
     let total = tickets.len();
-    let fast_mode = project.fast_mode;
     let prototype_done =
         project.skips_prototype() || super::prototype::has_confirmation(&project);
     let artifacts = json!({

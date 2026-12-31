@@ -110,6 +110,14 @@ export function projectCreateArgs(form) {
   return args;
 }
 
+function skipsPrototypeFlags(flags) {
+  return (
+    flags?.headless === true ||
+    flags?.self_hosted_ui === true ||
+    flags?.fast_mode === true
+  );
+}
+
 /** 项目维度上的原型入口模式：headless、自带 UI 与极速模式都跳过 WebXUI 管理的 Svelte 原型。 */
 export function prototypeProjectMode(project) {
   const complex = project?.kind === 'complex';
@@ -122,7 +130,7 @@ export function prototypeProjectMode(project) {
     headless,
     selfHostedUi,
     fastMode,
-    skipsPrototype: headless || selfHostedUi || fastMode,
+    skipsPrototype: complex && skipsPrototypeFlags(project),
   };
 }
 
@@ -470,7 +478,12 @@ export function autoApprovalSettings(input) {
     version: 1,
     gates: {
       G1: gates.G1 === true,
-      G2: !headless && !selfHostedUi && !fastMode && gates.G2 === true,
+      G2:
+        !skipsPrototypeFlags({
+          headless,
+          self_hosted_ui: selfHostedUi,
+          fast_mode: fastMode,
+        }) && gates.G2 === true,
       G4: gates.G4 === true,
     },
     questions: {
