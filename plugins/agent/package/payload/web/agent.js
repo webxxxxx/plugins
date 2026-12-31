@@ -20,6 +20,10 @@ import { createPresetToolPickers } from './agent-preset-tools.js';
 import { createChildSessionLoader } from './agent-child-session.js';
 import { ICON_PATHS, iconSvg } from './agent-icons.js';
 import { summarizeBackgroundTasks } from './agent-task-summary.js';
+import {
+  captureScrollState, layoutMatchesBlocks, prefetchHistoryWindow, restoreScrollLocation,
+  savedTabRenderOptions, virtualAnchorFor, virtualAnchorIndex,
+} from './agent-scroll-state.js';
 
 const ui = pluginUI();
 const extensionClient = createExtensionClient((name, args, options) =>
@@ -112,6 +116,7 @@ const view = {
   fileTabs: [],
   fileScroll: new Map(),
   tabScroll: new Map(),
+  sessionScroll: new Map(),
   activeTab: 'main',
   mainMessages: [],
   childMessages: new Map(),
@@ -150,6 +155,7 @@ const view = {
   mainUserTurnsBefore: 0,
   turnStats: [],
   historyLoading: false,
+  pendingSessionScroll: null,
   historyGeneration: 0,
   virtualList: null,
   followBottom: true,
@@ -1718,47 +1724,6 @@ function saveActiveFileScroll() {
   if (tab) saveFileTabScroll(tab.key);
 }
 
-function virtualBlockKeys(blocks) {
-  return (blocks ?? []).map(
-    (block) =>
-      `${block.turnNumber ?? ''}:${block.userTurn ?? ''}:${(block.messages ?? []).length}`,
-  );
-}
-
-function virtualAnchorFor(vl, scrollTop) {
-  if (!vl?.blocks?.length || !Array.isArray(vl.offsets)) return null;
-  let index = 0;
-  for (let i = 0; i < vl.blocks.length; i += 1) {
-    if ((vl.offsets[i] ?? 0) <= scrollTop) index = i;
-    else break;
-  }
-  const block = vl.blocks[index];
-  return {
-    index,
-    turnNumber: block?.turnNumber ?? null,
-    userTurn: block?.userTurn ?? null,
-    firstMessage: block?.messages?.[0] ?? null,
-    offset: Math.max(0, scrollTop - (vl.offsets[index] ?? 0)),
-  };
-}
-
-function virtualAnchorIndex(vl, anchor) {
-  if (!vl || !anchor) return -1;
-  if (anchor.firstMessage) {
-    const byMessage = vl.blocks.findIndex((block) =>
-      (block.messages ?? []).some((message) => message === anchor.firstMessage),
-    );
-    if (byMessage >= 0) return byMessage;
-  }
-  if (anchor.turnNumber != null && anchor.userTurn != null) {
-    return vl.blocks.findIndex(
-      (block) =>
-        block.turnNumber === anchor.turnNumber && block.userTurn === anchor.userTurn,
-    );
-  }
-  return -1;
-}
-
 function cacheInputDraft(sessionId = view.sessionId) {
   const key = sessionId ? String(sessionId) : '';
   if (!key) return;
@@ -1795,78 +1760,25 @@ function saveActiveTabScroll() {
   if (key !== 'main' && !view.childTabs.some((tab) => tab.id === key)) return;
   const scroller = byId('messages_scroll');
   if (!scroller) return;
-  const vl = view.virtualList;
-  view.tabScroll.set(key, {
-    top: scroller.scrollTop,
-    followBottom: view.followBottom !== false,
-    anchor: virtualAnchorFor(vl, scroller.scrollTop),
-    layout: vl
-      ? {
-          keys: virtualBlockKeys(vl.blocks),
-          heights: [...vl.heights],
-          measured: [...vl.measured],
-        }
-      : null,
-  });
-}
-
-function savedTabRenderOptions(saved) {
-  const layout = saved?.layout;
-  if (!layout || !Array.isArray(layout.keys)) return {};
-  return {
-    blockLayout: {
-      keys: layout.keys,
-      heights: layout.heights,
-      measured: layout.measured,
-    },
-  };
+  const saved = captureScrollState(scroller, view.virtualList, view.followBottom);
+  if (!saved) return;
+  if (key === 'main') saved.messagesOffset = view.mainMessagesOffset ?? 0;
+  view.tabScroll.set(key, saved);
 }
 
 function restoreTabScroll(key) {
-  const saved = view.tabScroll.get(key);
-  if (!saved) return;
-  view.followBottom = saved.followBottom;
-  if (view.virtualList) view.virtualList.stickToBottom = saved.followBottom;
-  const scroller = byId('messages_scroll');
-  if (scroller) {
-    let top = saved.top;
-    const vl = view.virtualList;
-    const anchor = saved.anchor;
-    if (vl && anchor) {
-      let index = virtualAnchorIndex(vl, anchor);
-      if (
-        index < 0 &&
-        anchor.index >= 0 &&
-        anchor.index < vl.blocks.length &&
-        layoutMatchesBlocks(saved.layout, vl.blocks)
-      ) {
-        index = anchor.index;
-      }
-      if (index >= 0) top = Math.max(0, (vl.offsets[index] ?? 0) + anchor.offset);
-    }
-    scroller.scrollTop = top;
-    // followBottom 允许“接近底部”的容差；恢复精确位置后只有确实仍在底部才继续跟随，
-    // 否则后续异步扩展撑高内容时 measureVirtualBlock 会把视口再次吸到底部。
-    if (view.followBottom) {
-      const atBottom =
-        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
-      if (!atBottom) {
-        view.followBottom = false;
-        if (view.virtualList) view.virtualList.stickToBottom = false;
-      }
-    }
-  }
-  updateScrollBottomButton();
-  updateActiveTurn();
+  applySavedScrollState(view.tabScroll.get(key));
 }
 
-function layoutMatchesBlocks(layout, blocks) {
-  if (!layout || !Array.isArray(layout.keys)) return false;
-  const keys = virtualBlockKeys(blocks);
-  return (
-    layout.keys.length === keys.length &&
-    layout.keys.every((key, index) => key === keys[index])
-  );
+function applySavedScrollState(saved) {
+  if (!saved) return false;
+  const vl = view.virtualList;
+  const restored = restoreScrollLocation(byId('messages_scroll'), vl, saved);
+  view.followBottom = restored?.followBottom ?? saved.followBottom !== false;
+  if (vl) vl.stickToBottom = view.followBottom;
+  updateScrollBottomButton();
+  updateActiveTurn();
+  return true;
 }
 
 function activeChildTabId() {
@@ -5946,18 +5858,20 @@ function renderMessages(messages, options = {}) {
   const cachedLayout =
     options.blockLayout &&
     layoutMatchesBlocks(options.blockLayout, blocks) &&
-    Array.isArray(options.blockLayout.heights) &&
-    options.blockLayout.heights.length === blocks.length
+    Array.isArray(options.blockLayout.heights)
       ? options.blockLayout
       : null;
   const vl = {
     blocks,
-    heights: cachedLayout
-      ? cachedLayout.heights.map((height) => Math.max(1, Number(height) || 1))
-      : blocks.map(estimateVirtualBlockHeight),
-    measured: cachedLayout
-      ? blocks.map((_, index) => Boolean(cachedLayout.measured?.[index]))
-      : blocks.map(() => false),
+    heights: blocks.map((block, index) => {
+      if (!cachedLayout || index >= cachedLayout.heights.length) {
+        return estimateVirtualBlockHeight(block);
+      }
+      return Math.max(1, Number(cachedLayout.heights[index]) || 1);
+    }),
+    measured: blocks.map((_, index) =>
+      Boolean(cachedLayout?.measured?.[index]),
+    ),
     offsets: [],
     mounted: new Map(),
     canvas,
@@ -8394,10 +8308,28 @@ function extensionWorkspaceForState(data) {
   return data.workspace ?? '';
 }
 
+function saveSessionMainScroll(sessionId) {
+  const key = sessionId ? String(sessionId) : '';
+  if (!key) return;
+  let saved = null;
+  if (view.activeTab === 'main') {
+    const scroller = byId('messages_scroll');
+    if (!scroller) return;
+    saved = captureScrollState(scroller, view.virtualList, view.followBottom);
+    if (saved) saved.messagesOffset = view.mainMessagesOffset ?? 0;
+  } else {
+    saved = view.tabScroll.get('main') ?? null;
+  }
+  if (saved) view.sessionScroll.set(key, saved);
+}
+
 function applyState(data) {
   const previousSession = view.sessionId;
   const previousSelectedProject = view.selectedProject;
   if (previousSession) cacheInputDraft(previousSession);
+  if (previousSession && data.session_id && previousSession !== data.session_id) {
+    saveSessionMainScroll(previousSession);
+  }
   view.sessionId = data.session_id ?? null;
   const sessionChanged = previousSession !== view.sessionId;
   if (sessionChanged) {
@@ -8414,7 +8346,6 @@ function applyState(data) {
     }
   }
   if (previousSession && data.session_id && previousSession !== data.session_id) {
-    view.followBottom = true;
     view.childTabs = [];
     for (const tab of view.fileTabs) releaseFileTabUrls(tab);
     view.fileTabs = [];
@@ -8436,6 +8367,24 @@ function applyState(data) {
     view.imagePreviews.clear();
     view.imagePreviewErrors.clear();
     releaseImageObjectUrls();
+  }
+  if (sessionChanged) {
+    const restoredScroll =
+      view.sessionId == null
+        ? null
+        : view.sessionScroll.get(String(view.sessionId)) ?? null;
+    view.pendingSessionScroll = restoredScroll
+      ? {
+          sessionId: String(view.sessionId),
+          generation: view.historyGeneration,
+          saved: restoredScroll,
+        }
+      : null;
+    view.followBottom = restoredScroll
+      ? restoredScroll.followBottom !== false
+      : true;
+  } else {
+    view.pendingSessionScroll = null;
   }
   view.running = Boolean(data.running);
   if (view.running) {
@@ -8601,7 +8550,42 @@ async function loadUiPreferences() {
 }
 
 async function applyRefreshState(data, { skipStatic = false } = {}) {
+  const requestedSession = data.session_id ?? null;
+  let historyPrefetched = true;
+  if (requestedSession && String(view.sessionId) !== String(requestedSession)) {
+    const saved = view.sessionScroll.get(String(requestedSession));
+    if (
+      saved &&
+      saved.followBottom === false &&
+      Number.isFinite(Number(saved.messagesOffset))
+    ) {
+      try {
+        await prefetchHistoryWindow(
+          data,
+          Number(saved.messagesOffset),
+          async ({ offset, limit }) => {
+            const raw = await ui.invoke(
+              'session_view',
+              {
+                session_id: String(requestedSession),
+                offset,
+                limit,
+              },
+              { timeoutMs: 30000 },
+            );
+            return JSON.parse(raw);
+          },
+        );
+      } catch (error) {
+        historyPrefetched = false;
+        showError(`加载历史消息失败：${error.message ?? error}`);
+      }
+    }
+  }
   applyState(data);
+  const pendingScroll = view.pendingSessionScroll;
+  view.pendingSessionScroll = null;
+  if (!historyPrefetched && pendingScroll) view.followBottom = true;
     view.stream = null;
     view.mainMessages = data.messages ?? [];
     view.mainMessagesOffset = Number(data.messages_offset ?? 0);
@@ -8620,8 +8604,22 @@ async function applyRefreshState(data, { skipStatic = false } = {}) {
     if (showsCreateSessionView()) {
       paintCreateSessionView();
     } else if (view.activeTab === 'main') {
-      paintMessages(view.mainMessages);
+      const restoreScroll =
+        historyPrefetched &&
+        pendingScroll &&
+        view.sessionId != null &&
+        String(view.sessionId) === pendingScroll.sessionId &&
+        view.historyGeneration === pendingScroll.generation &&
+        view.activeTab === 'main'
+          ? pendingScroll.saved
+          : null;
+      paintMessages(
+        view.mainMessages,
+        null,
+        savedTabRenderOptions(restoreScroll),
+      );
       resetTurnRailState();
+      if (restoreScroll) applySavedScrollState(restoreScroll);
     } else {
       if (activeFileTab()) saveActiveFileScroll();
       renderActiveChat();

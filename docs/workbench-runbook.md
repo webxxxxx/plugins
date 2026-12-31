@@ -1194,3 +1194,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 真实宿主（分支）：Deck 0.2.45 PID **10700**；Edge CDP **3 项全部通过**、无运行时错误。`D:\test` 已完成 ticket `01-state.md` 正文 9 个 checkbox 全部未勾选；临时 closed fixture 正文保持 1 勾选 / 1 未勾选，且 `## 进度` 区 50% 记录可见。临时 fixture 已删除。分支 SPK **4,506,624 B**（sha256 `2dfa326f…ddca43e9`），安装二进制 `347be62e…81473622` 与分支 target release 一致。
 - 边界：关闭票若正文未写 `- [x]` 会如实显示未勾选；逐项完成由 Agent/开发者写入 `- [x]`，本次不新增写入逻辑或改提示词；票级完成仍由绿色对勾/“已完成”状态体现。
 - 合并后 main（`81c74de`）：重建并安装 Deck 0.2.45 SPK **4,506,624 B**（sha256 `968aa119…3decbfc7`），安装二进制 `7ca9ff4e…d76c024e` 与 main target release 一致，Deck PID **12012**；安装后的 `deck-markdown.js`/`deck-panel.js` 与分支真实 Edge 验证版本哈希完全一致。
+
+## 139. Agent 会话切换保留主聊天历史位置（#259，ADR-0174）
+
+- 需求：在 Agent 会话里向上查看历史消息，切换到另一个会话后再切回，应继续停在之前的查看位置，并且切换过程不能先显示底部/尾部再跳到目标位置。
+- 当前事实：主聊天使用虚拟列表；同一会话的 main/子会话/文件 tab 由 `tabScroll`/`fileScroll` 保存位置，但会话切换时 `applyState` 会强制 `followBottom=true` 并清空这些映射。`session_state` 只返回尾部消息窗口，更早历史需 `session_view` 分页；长回合会被拆成 continuation block（`userTurn: null`），原锚点的对象引用在重新加载后失效。
+- 实现：`agent.js` 新增内存 `sessionScroll`，离开会话时保存主聊天 `{top, followBottom, anchor, layout, messagesOffset}`；切回时在首次绘制前按保存偏移预取更早历史（每页最多 80 条），再按锚点/布局同步恢复；`followBottom=true` 的会话仍回到底部。虚拟列表 key/锚点加入 `turnBlockIndex`，布局支持前缀复用；滚动/锚点/预取辅助提取到 `agent-scroll-state.js`。只影响主聊天，子会话/文件 tab 仍随会话切换关闭；不跨刷新持久化，不改后端接口、发送/流式输出、turn rail 或“回到底部”逻辑。
+- 自动验证（分支）：`agent-scroll-state.test.mjs` 通过（continuation 锚点、布局前缀、捕获/恢复、历史分页与无操作边界）；相关 Node 测试、`node --check`、`git diff --check` 通过；`agent.js` 生产行数 **9809 → 9807**。headless Edge 新增「session mid-history round trip」「session paged history restore」与既有自动加载更早历史、滚动到底部、deep file tab scroll、轻量切换及 5 个 turn rail/older-history 场景通过。完整 `ui-dom.test.mjs` 在当前 main 基线同样先于 `runstate` 失败；`markdown preview`、`file tab scroll memory` 在 main 也单独失败（文件预览打开基线），与本次无关。
+- 真实宿主（分支）：Agent 0.41.153 PID **12940**；Edge CDP **8 项全部通过**。A「5 保存失败路径…」底部 `698/698`，滚动到顶加载更早历史后 `scrollHeight=3118`（原尾部 1264），定位 `scrollTop=60`；切到 B「查询有哪些逆向工具」（`maxScroll=1481`、底部）再回 A，在人为延迟 600ms 的 `session_view(offset=0, limit=14)` 期间界面仍停留 B，随后恢复 `scrollTop=60`、`scrollHeight=3118`、更早内容可见、回到底部按钮可见且不在底部。A 回到底部后再切走/切回仍为 `698/698` 且按钮隐藏。页面无脚本异常；唯一 404 为宿主既有 `favicon.ico`。分支 SPK **12,336,128 B**（sha256 `e48d28f2…b4772b99`），安装二进制 `019bf48f…83ac02d3` 与分支 target release 一致，安装后的 `agent.js`/`agent-scroll-state.js` 与分支源文件哈希一致。
+- 边界：只保留页面内存中的主聊天位置，不跨刷新/重启；底部会话恢复后继续跟随最新底部（不再保留之前加载的更早窗口）；离开期间历史被回退/改写导致锚点/布局不匹配时按 top 回退，不修改历史内容。

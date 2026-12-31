@@ -2066,6 +2066,209 @@ await runCheck(
 );
 console.log('ui-dom auto load older history test passed');
 
+const stateSessionScrollTall = {
+  ...stateTall,
+  sessions: [
+    {
+      ...stateTall.sessions[0],
+      id: 'session-1',
+      title: '会话 A',
+      active: true,
+      pinned: false,
+    },
+    {
+      ...stateTall.sessions[0],
+      id: 'session-2',
+      title: '会话 B',
+      active: false,
+      pinned: false,
+    },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({ state: stateSessionScrollTall }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const waitFor = async (check, timeout = 3000) => {
+      const started = Date.now();
+      while (Date.now() - started < timeout) {
+        const value = check();
+        if (value) return value;
+        await wait(60);
+      }
+      return null;
+    };
+    const scroller = () => document.querySelector('[data-agent-id="messages_scroll"]');
+    const activeTitle = () =>
+      document.querySelector('.agent-session-row.active .agent-session-title')?.textContent ?? '';
+    const row = (title) => [...document.querySelectorAll('.agent-session-row')].find(
+      (item) => item.querySelector('.agent-session-title')?.textContent === title,
+    );
+    await wait(900);
+    await waitFor(() => {
+      const current = scroller();
+      return current && current.scrollHeight > current.clientHeight + 400;
+    });
+    const first = scroller();
+    const savedTop = Math.min(600, Math.max(100, first.scrollHeight - first.clientHeight - 120));
+    first.scrollTop = savedTop;
+    first.dispatchEvent(new Event('scroll'));
+    await wait(180);
+    const before = first.scrollTop;
+    row('会话 B')?.click();
+    await waitFor(() => activeTitle() === '会话 B');
+    await wait(300);
+    const second = scroller();
+    const bAtBottom = Boolean(second) &&
+      second.scrollTop + second.clientHeight >= second.scrollHeight - 24;
+    row('会话 A')?.click();
+    await waitFor(() => activeTitle() === '会话 A');
+    await wait(350);
+    const restored = scroller();
+    body.dataset.sessionmid = String(
+      savedTop > 100 &&
+        before > 100 &&
+        bAtBottom &&
+        Boolean(restored) &&
+        Math.abs(restored.scrollTop - before) <= 2 &&
+        !(restored.scrollTop + restored.clientHeight >= restored.scrollHeight - 24),
+    );
+    if (restored) {
+      restored.scrollTop = restored.scrollHeight;
+      restored.dispatchEvent(new Event('scroll'));
+    }
+    await wait(150);
+    row('会话 B')?.click();
+    await waitFor(() => activeTitle() === '会话 B');
+    await wait(250);
+    row('会话 A')?.click();
+    await waitFor(() => activeTitle() === '会话 A');
+    await wait(350);
+    const final = scroller();
+    body.dataset.sessionfollow = String(
+      Boolean(final) &&
+        final.scrollTop + final.clientHeight >= final.scrollHeight - 4 &&
+        document.querySelector('.agent-scroll-bottom')?.hidden === true,
+    );
+  }, 1000);`,
+  { sessionmid: 'true', sessionfollow: 'true' },
+  6000,
+  '1200,800',
+);
+console.log('ui-dom session mid-history round trip test passed');
+
+const stateSessionScrollPaged = {
+  ...stateHistoryPaged,
+  sessions: [
+    {
+      ...stateHistoryPaged.sessions[0],
+      id: 'session-1',
+      title: '历史会话 A',
+      active: true,
+      pinned: false,
+    },
+    {
+      ...stateHistoryPaged.sessions[0],
+      id: 'session-2',
+      title: '历史会话 B',
+      active: false,
+      pinned: false,
+    },
+  ],
+};
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateSessionScrollPaged,
+    historyOlder: {
+      messages: [
+        { role: 'user', content: '更早的问题', tool_calls: [], tool_call_id: null, image_count: 0 },
+        { role: 'assistant', content: '更早的回答', tool_calls: [], tool_call_id: null, image_count: 0 },
+      ],
+      messages_offset: 0,
+      messages_total: 60,
+      user_turns_before: 0,
+    },
+    historyOlderDelay: 250,
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const waitFor = async (check, timeout = 3000) => {
+      const started = Date.now();
+      while (Date.now() - started < timeout) {
+        const value = check();
+        if (value) return value;
+        await wait(60);
+      }
+      return null;
+    };
+    const calls = (name) => (globalThis.__pluginArgs ?? []).filter((call) => call.name === name);
+    const scroller = () => document.querySelector('[data-agent-id="messages_scroll"]');
+    const activeTitle = () =>
+      document.querySelector('.agent-session-row.active .agent-session-title')?.textContent ?? '';
+    const row = (title) => [...document.querySelectorAll('.agent-session-row')].find(
+      (item) => item.querySelector('.agent-session-title')?.textContent === title,
+    );
+    await wait(900);
+    const initial = scroller();
+    if (initial) {
+      initial.scrollTop = 0;
+      initial.dispatchEvent(new Event('scroll'));
+    }
+    await wait(750);
+    const loaded = scroller();
+    if (loaded) {
+      loaded.scrollTop = 40;
+      loaded.dispatchEvent(new Event('scroll'));
+    }
+    await wait(180);
+    const savedTop = loaded?.scrollTop ?? -1;
+    row('历史会话 B')?.click();
+    await waitFor(() => activeTitle() === '历史会话 B');
+    await wait(300);
+    const viewCallsBefore = calls('session_view').filter(
+      (call) => call.args?.session_id === 'session-1',
+    ).length;
+    const switchesBefore = calls('session_switch').length;
+    row('历史会话 A')?.click();
+    await waitFor(() => calls('session_switch').length > switchesBefore, 1000);
+    await wait(80);
+    const stayedOnPrevious = activeTitle() === '历史会话 B';
+    const viewCallsDuringPrefetch = calls('session_view').filter(
+      (call) => call.args?.session_id === 'session-1',
+    ).length;
+    await waitFor(() => activeTitle() === '历史会话 A');
+    await wait(350);
+    const restored = scroller();
+    const newerCalls = calls('session_view')
+      .filter((call) => call.args?.session_id === 'session-1')
+      .slice(viewCallsBefore);
+    const olderVisible = [...document.querySelectorAll('.agent-user')].some(
+      (node) => node.textContent.includes('更早的问题'),
+    );
+    body.dataset.sessionhistory = String(
+      olderVisible &&
+        newerCalls.some((call) => Number(call.args?.offset) === 0) &&
+        Boolean(restored) &&
+        savedTop > 20 &&
+        Math.abs(restored.scrollTop - savedTop) <= 2 &&
+        !(restored.scrollTop + restored.clientHeight >= restored.scrollHeight - 24),
+    );
+    body.dataset.sessionnoflash = String(
+      stayedOnPrevious && viewCallsDuringPrefetch > viewCallsBefore,
+    );
+  }, 1000);`,
+  { sessionhistory: 'true', sessionnoflash: 'true' },
+  7000,
+  '1200,800',
+);
+console.log('ui-dom session paged history restore test passed');
+
 await runCheck(
   browser,
   makeStub({
