@@ -114,25 +114,23 @@ fn invalid_json_from_upstream_is_surfaced_and_the_session_is_replaced() {
     assert_eq!(fx.spawns().len(), 2, "坏掉的会话要重启：{:?}", fx.spawns());
 }
 
+// 昔票 5 的“超大结果→报错”已由票据 6 接管：超过 900 KiB 的 JSON 结果走 blob
+// （见 tests/blob_contract.rs）。这里留的是“没有宿主 temp 时”的报错：
+// 本该走 blob 却无处可写时，错误要同时说清结果多大、缺什么。
 #[test]
-fn a_result_over_the_control_frame_limit_is_a_readable_error_with_a_next_step() {
-    let fx = Fixture::new("too-big").with_env("FAKE_CLI_PAD_TEXT_BYTES", "1500000");
-    let mut app = fx.plugin();
+fn an_oversized_result_with_no_temp_dir_still_gives_a_readable_error() {
+    let fx = Fixture::new("too-big").with_env("FAKE_CLI_PAD_TEXT_BYTES", "1200000");
+    // 不给 temp（相当于宿主没设 SVCD_TEMP_DIR）
+    let mut app = fx.plugin_with_settings_and_temp(fx.settings(), None);
 
     let error = error_of(app.call("call", &json!({ "tool": "read_range", "arguments": {} })));
 
     assert!(error.contains("read_range"), "要点出是哪个能力的结果：{error}");
-    assert!(error.contains("1500") || error.contains("1.5"), "要给出实际大小：{error}");
+    assert!(error.contains("字节"), "要给出实际大小：{error}");
+    assert!(error.contains("SVCD_TEMP_DIR"), "要指出缺的是宿主 temp：{error}");
+    assert!(error.contains("incoming"), "要说出本该写到哪：{error}");
     assert!(
-        error.contains("1 MiB") || error.contains("1048576") || error.contains("1MiB"),
-        "要说出限制是多少：{error}"
-    );
-    assert!(
-        error.contains("batch") || error.contains("缩小") || error.contains("分批"),
-        "要给出下一步怎么办：{error}"
-    );
-    assert!(
-        !error.contains("xxxxx"),
+        !error.contains("xxxxxxxxxx"),
         "错误里不能把那份大结果原样倒出来：{error}"
     );
 }

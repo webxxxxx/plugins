@@ -930,7 +930,7 @@
       "name": "redo"
     },
     {
-      "desc": "Save a PNG screenshot of the GridCraft window to `path`. Desktop app only (`gridcraft-cli mcp --connect 7979`).",
+      "desc": "Save a PNG screenshot of the GridCraft window to `path`. Desktop app only (`gridcraft-cli mcp --connect 7979`). 插件把 PNG 解码后写到宿主 temp 的 incoming/，按 $blobPath 交回（不占 1 MiB 控制帧）。",
       "effect": "read",
       "inputSchema": {
         "additionalProperties": false,

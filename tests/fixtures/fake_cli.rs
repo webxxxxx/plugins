@@ -18,14 +18,46 @@
 //!                          exit-on-initialize（握手期直接退出）
 //!                          invalid-json（tools/call 时写一行非 JSON，不给回复）
 //!   FAKE_CLI_PAD_TEXT_BYTES 把 tools/call 的文本块垫到这么多字节（测超大结果）
+//!   FAKE_CLI_PAD_TOOL       只垫这个工具的文本块（默认全部）
 //!   FAKE_CLI_MARKER        crash-once 用的标记文件
 //!   FAKE_CLI_TOOLS         tools/list 报的工具名（逗号分隔）；列表外的工具名回 -32602
 //!                          （照真 CLI 的行为）
+//!   FAKE_CLI_PNG_TOOL      这个工具的回复带一个 PNG 图像内容块
+//!   FAKE_CLI_PNG_BASE64    覆盖图像块里的 data（测解码失败）
+//!   FAKE_CLI_PNG_AS_TEXT   "1" = 把 base64 放进 text 块而不是 image 块
+//!   FAKE_CLI_PNG_AS_FILE   "1" = 把 PNG 写到参数 path 并在 text 块里回 {"path","bytes"}
 
 use std::fs::OpenOptions;
 use std::io::{BufRead, Write};
 
 const DEFAULT_TOOLS: &str = "read_range,get_cell,set_cell,save_workbook,open_workbook,inspect_workbook";
+
+/// 1x1 透明 PNG 的 base64（70 字节，开头是 PNG 魔数）。
+pub const ONE_PIXEL_PNG_BASE64: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+/// 只给 `FAKE_CLI_PNG_AS_FILE` 用：把已知 base64 转成字节（不算通用解码器）。
+fn base64_decode_lenient(text: &str) -> Vec<u8> {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::new();
+    let mut buffer: u32 = 0;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        if byte == b'=' {
+            break;
+        }
+        let Some(index) = TABLE.iter().position(|item| *item == byte) else {
+            continue;
+        };
+        buffer = (buffer << 6) | index as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+        }
+    }
+    out
+}
 
 fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|value| !value.is_empty())
@@ -203,6 +235,41 @@ fn serve() {
                     continue;
                 }
                 let text = serde_json::json!({ "tool": tool, "arguments": arguments }).to_string();
+                if env("FAKE_CLI_PNG_TOOL").as_deref() == Some(tool.as_str()) {
+                    let png_b64 = env("FAKE_CLI_PNG_BASE64").unwrap_or_else(|| ONE_PIXEL_PNG_BASE64.to_string());
+                    if env("FAKE_CLI_PNG_AS_FILE").as_deref() == Some("1") {
+                        let path = arguments
+                            .get("path")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("shot.png")
+                            .to_string();
+                        let bytes = base64_decode_lenient(&png_b64);
+                        let _ = std::fs::write(&path, &bytes);
+                        let text = serde_json::json!({ "path": path, "bytes": bytes.len() }).to_string();
+                        reply(
+                            &mut stdout,
+                            id,
+                            serde_json::json!({
+                                "content": [{ "type": "text", "text": text }],
+                                "isError": false,
+                            }),
+                        );
+                        continue;
+                    }
+                    let content = if env("FAKE_CLI_PNG_AS_TEXT").as_deref() == Some("1") {
+                        serde_json::json!([{ "type": "text", "text": png_b64 }])
+                    } else {
+                        serde_json::json!([
+                            { "type": "image", "data": png_b64, "mimeType": "image/png" }
+                        ])
+                    };
+                    reply(
+                        &mut stdout,
+                        id,
+                        serde_json::json!({ "content": content, "isError": false }),
+                    );
+                    continue;
+                }
                 let is_error = env("FAKE_CLI_ISERROR_TOOL").as_deref() == Some(tool.as_str());
                 let mut text = if is_error {
                     format!("boom: {text}")
@@ -210,7 +277,12 @@ fn serve() {
                     text
                 };
                 if let Some(pad) = env("FAKE_CLI_PAD_TEXT_BYTES").and_then(|value| value.parse::<usize>().ok()) {
-                    if pad > text.len() {
+                    let only_for = env("FAKE_CLI_PAD_TOOL");
+                    let applies = match only_for.as_deref() {
+                        None => true,
+                        Some(target) => target == tool,
+                    };
+                    if applies && pad > text.len() {
                         text.push_str(&"x".repeat(pad - text.len()));
                     }
                 }

@@ -61,6 +61,8 @@ pub struct Fixture {
     pub write: PathBuf,
     pub spawn_log: PathBuf,
     pub call_log: PathBuf,
+    /// 宿主 temp 目录（`$SVCD_TEMP_DIR`）：blob 写到它的 `incoming/` 下。
+    pub temp: PathBuf,
     pub env: Vec<(String, String)>,
 }
 
@@ -69,8 +71,10 @@ impl Fixture {
         let root = temp_dir(tag);
         let read = root.join("read");
         let write = root.join("write");
+        let temp = root.join("temp");
         fs::create_dir_all(&read).unwrap();
         fs::create_dir_all(&write).unwrap();
+        fs::create_dir_all(&temp).unwrap();
         let spawn_log = root.join("spawns.log");
         let call_log = root.join("calls.log");
         let env = vec![
@@ -79,7 +83,7 @@ impl Fixture {
             ("FAKE_CLI_CALL_LOG".to_string(), call_log.display().to_string()),
             ("FAKE_CLI_MARKER".to_string(), root.join("marker").display().to_string()),
         ];
-        Fixture { root, read, write, spawn_log, call_log, env }
+        Fixture { root, read, write, spawn_log, call_log, temp, env }
     }
 
     pub fn settings(&self) -> Settings {
@@ -135,6 +139,7 @@ impl Fixture {
         let context = Context::from_env();
         let empty = self.root.join("no-cli-here");
         fs::create_dir_all(&empty).unwrap();
+        // 显式给 temp：不然进程环境里的 SVCD_TEMP_DIR 会泄进测试，blob 写到外面去
         GridCraft::with_settings(
             &context,
             settings,
@@ -143,6 +148,17 @@ impl Fixture {
                 path_env: Some(empty.into_os_string()),
             },
         )
+        .with_temp_dir(Some(self.temp.clone()))
+    }
+
+    /// 带宿主 temp 的插件（blob 要写它的 `incoming/`）：与 `plugin()` 同一份。
+    pub fn plugin_with_temp(&self) -> GridCraft {
+        self.plugin()
+    }
+
+    /// 带上宿主 temp 的变体（自带 settings）。
+    pub fn plugin_with_settings_and_temp(&self, settings: Settings, temp: Option<PathBuf>) -> GridCraft {
+        self.plugin_with(settings).with_temp_dir(temp)
     }
 }
 
