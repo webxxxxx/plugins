@@ -14,10 +14,12 @@
 | `wb_project_list` | 列出登记项目 | - | - |
 | `wb_project_delete` | 删除项目登记（保留工作区文件） | project_id | - |
 
-工作台的项目设置入口集中管理 headless、self_hosted_ui、fast_mode、质量检查（界面取反的 skip_review）与自动审批；创建表单不暴露这些项目形态/交付设置，新复杂项目默认关闭，之后在项目设置修改。`headless` 表示无 UI：不声明 manifest `ui`，打包会移除 `package/payload/web`；`self_hosted_ui` 表示项目自带 WebASM/payload UI：跳过 Svelte 原型/G2，打包保留 `package/payload/web` 与 manifest `ui.entry`，标准构建脚本按构建前已有 UI 树暂存恢复，构建期生成 UI 时使用自定义 `build.sh`。`headless` 与 `self_hosted_ui` 互斥。`fast_mode`（极速模式，仅复杂项目）强制串行共享 worktree/会话、实现需求时直接建一张开发票并从 development 启动，跳过需求拆解、G1、原型/G2 与规格复核；后续 `/implement` 开发、质量检查、完成核对与发布保持现状。复杂项目不会自动切换 Agent 编程模式，仍需在 Agent UI 手动切换全局预设。
+工作台的项目设置入口集中管理 headless、self_hosted_ui、fast_mode、质量检查（界面取反的 skip_review）与自动审批；创建表单不暴露这些项目形态/交付设置，新复杂项目默认关闭，之后在项目设置修改。`headless` 表示无 UI：不声明 manifest `ui`，打包会移除 `package/payload/web`；`self_hosted_ui` 表示项目自带 WebASM/payload UI：跳过 Svelte 原型/G2，打包保留 `package/payload/web` 与 manifest `ui.entry`，标准构建脚本按构建前已有 UI 树暂存恢复，构建期生成 UI 时使用自定义 `build.sh`。`headless` 与 `self_hosted_ui` 互斥。`fast_mode`（极速模式，仅复杂项目）强制串行共享 worktree/会话、实现需求时直接建一张开发票并从 development 启动，跳过需求拆解、G1、原型/G2 与规格复核；后续 `/implement` 开发、质量检查、完成核对与发布保持现状。WebXUI 创建的 Agent 会话显式使用内置 `webxui` 会话 profile（不切换用户全局 active preset），顶层带 16 个热路径 Deck/WebXUI 工具；其余能力仍走 `tools_search`。
 
 - 失败流程自愈：显式实施/重新启动且 `start_stage=development` 时，`wb_requirements_implement` 会把该 effort 中 `doing` 且最新 execution 为 `failed`/`interrupted`/`cancelled`、Agent 能读取且实时空闲的会话所对应的孤儿票据写入 recovery prompt 并重排队为 `todo`，再由 `dev_run` 用新 `chat` 回合恢复；不会在每轮 dev tick 自动重排，存在 pending failure Decision 时仍先处理待办。会话记录已被外部删除时不自动重建。
 - 极速模式、质量检查与项目形态的修改影响后续检查和新票派发；已经启动的 flow 不重排阶段，已有 execution 保留记录的串行/独立 worktree 与会话模式。
+- 缺陷分诊（ADR-0184）：`kind=bug` 且带 `needs-triage` 的票不能直接实施，工作台显示“分诊”；`wb_work_item_triage` 创建 `stage=triage` 的只读分析会话（主工作区，不建开发 worktree、不占开发车道），通过 Deck 标签从 `needs-triage` 改为 `ready-for-agent` 后由后台 follow-up 自动继续实施；分诊信息不足时输出 `question` 进入待办。分诊问题不参与项目自动审批。
+- 问题事件闭环（ADR-0184）：审批/问题 requested 事件会为 execution 幂等启动 approval-watch，自动答案可回写 Agent；Agent 面板手动回答覆盖 AI 自动 Decision 时，对账会以 human source 重写 Decision 与历史。
 
 ## Svelte 页面/组件文件
 
@@ -52,6 +54,6 @@
 ## 发布与工作台
 
 - 发布：`publish_workspace`、`publish_plan`、`publish_app` 等标准工程发布能力。复杂项目按主工作区、已登记项目 id 或 linked worktree 解析；串行 worktree 发布源码取该 worktree，release/pending 记录写回项目主工作区。`self_hosted_ui` 项目不需要 Svelte 页面；`publish_workspace` 与 `publish` 的 `project_id`、`pending_id`、`packaging`、`frontend`、`platform` 都是显式参数。
-- 工作台（complex）：需求/决策/票据/进度/发布能力；未列出的能力不要使用，以 manifest 为准。
+- 工作台（complex）：需求/决策/票据/进度/发布能力；未列出的能力不要使用，以 manifest 为准。票据实施前若为带 `needs-triage` 的 bug，先用 `wb_work_item_triage` 分诊；普通票据和规格票仍用 `wb_work_item_implement`。
 - 简单项目：工作台页面入口直接打开 `editor/svelte.html`；页面编辑/预览不调用 `svelte_build`，不需要 Vite/Node/`webxui/package.json`。新建页面模板带 `data-wx-id`（标题为 `title`），旧自动生成空模板由 `svelte_file_read` 首次读取时迁移；用户改过的页面/组件不改写。完整构建/导出仍可选用 `svelte_build`。
 - 旧 `project_create` + `page_add` + `page_context` + `page_apply` + `draft_*` + `page_export` + `export_site` 流程已被标准 Svelte 工程取代。

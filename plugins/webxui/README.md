@@ -71,7 +71,19 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 自带 UI 项目的提示词使用 `*-self-ui.md` 变体：不要求 `webxui/pages/*.svelte` 或 G2，但保留 WebASM/payload 入口、manifest `ui`、构建与打包验收。它不会把“自带 UI”归到 headless；旧 ADR-0179 中“headless 不影响自带 payload/WebASM”的结论已由 ADR-0180 纠正。
 
-复杂项目不会自动切换 Agent 预设：“编程模式”仍需在 Agent UI 中手动切换全局预设。当前 `agent.chat`、`session_new`、`session_set_options` 都不接受 preset 参数，WebXUI 也不调用全局 `preset_activate`，因此不能只对复杂项目会话生效。
+WebXUI 创建的 Agent 会话统一带 Agent 内置 `webxui`（「WebXUI 开发」）会话 profile：`wb_agent_execution_open` 的 `session_new` 传 `preset: "webxui"`，Agent 用该预设构建独立 Core，不切换用户全局 active preset。该预设顶层固定 16 个热路径宿主工具：Deck `deck_context`、`deck_issue_list`、`deck_issue_create`、`deck_issue_patch`；WebXUI `publish_workspace`、`svelte_build`、`svelte_file_read`/`svelte_file_write`/`svelte_files_list`、`wb_dev_ticket_fail`/`wb_dev_ticket_finish`、`wb_project_get`、`wb_prototype_pages_list`/`wb_prototype_source_status`、`wb_requirements_get`、`wb_tickets_list`。其余能力（`wb_project_resources`、`wb_work_item_*`、地图类 Deck 工具等）仍走 `tools_search`/`tools_call`。既有手工创建的 Agent 会话不会自动换 preset；用户在 Agent 设置中修改 `webxui` 预设后，之后新创建的 WebXUI 会话使用其新定义。
+
+### 问题自动审批、approval-watch 与手动回答对账（ADR-0184）
+
+- Workbench 订阅 `agent.approval.requested` / `agent.question.requested`；收到后按 session 找到对应 execution，并幂等确保 `workbench.approval-watch`（键 `watch:{execution_id}`）。因此手动点击票据“实施”启动的会话也会在真正提问/审批时自动挂上 watcher，不再依赖启动扫描；审批/问题 Decision 的自动答案经 watcher 回写 Agent。
+- `agent.question.resolved` 后对账 transcript：若 Decision 由 `ai` 自动解决，而 Agent 面板里已有手工 `interaction_responses` 且与自动答案不同，则重开该 Decision，以 `human` source 写入真实手工答案、保留历史并记录“在 agent 界面直接回答（覆盖自动审批）”；自动答案与手工答案一致时不重复改写。
+- 分诊阶段（`stage=triage`）不在项目自动审批 `questions.stages` 的合法值中，分诊问题不会被推荐答案自动解决，会进入工作台待办等待人工回答。
+
+### 缺陷分诊门禁与自动续跑（ADR-0184）
+
+- `kind=bug` 且带 `needs-triage` 的票据不能直接实施：`wb_work_item_implement` 返回需先分诊，工作台列表对这类 bug 显示“分诊”而不是“实施”。
+- 新增 `wb_work_item_triage`：只接受 complex 项目 `todo+ready` 且带 `needs-triage` 的 bug；创建 `stage=triage` 的后台 Agent 会话直接使用项目主工作区，不建开发 worktree、不改票据为 doing、不占开发串行车道。分诊提示只读分析复现、影响、验收与依赖，信息不足时用 `question` 进入待办；确认可独立实施后通过 Deck `deck_issue_patch` 移除 `needs-triage`、加 `ready-for-agent` 并写 comment。
+- 分诊启动 `workbench.triage-followup` 幂等任务；等分诊会话 Idle 且无未回答交互后检查标签，ready 则自动调用内部实施入口进入开发，未 ready 则保留 `needs-triage` 并结束等待人工重新分诊。续跑期间对该票再次点击实施会被拒绝。
 
 ## AI refine 后端
 
