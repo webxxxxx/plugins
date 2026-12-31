@@ -60,8 +60,8 @@ const READ_EFFECT: &[&str] = &[
 /// 模板自带的三个能力（runtime 提供，语义不变）。
 const TEMPLATE: &[&str] = &["ping", "state", "bootstrap"];
 
-/// 插件侧能力面（`call` 的 `batch` 属于票据 5，此处不含）。
-const BRIDGE: &[&str] = &["tools", "call"];
+/// 插件侧能力面（`batch` 在票据 5 落地）。
+const BRIDGE: &[&str] = &["tools", "call", "batch"];
 
 /// v0.20.0 的 `gridcraft-cli mcp` 只报 22 个工具：`agent_folders` 是上游 AGENTS.md
 /// 里“应有”的工具，该版本还没实现，因此由插件自己回答（返回本插件的读写根）。
@@ -139,7 +139,7 @@ fn the_capability_list_is_exactly_template_plus_bridge_plus_the_23_wrappers() {
         .collect();
     let expected_owned: BTreeSet<String> = expected.iter().map(|name| name.to_string()).collect();
     assert_eq!(declared, expected_owned, "manifest capabilities 与实现不一致");
-    assert_eq!(declared.len(), 28, "3 模板 + tools + call + 23 薄封装（batch 归票据 5）");
+    assert_eq!(declared.len(), 29, "3 模板 + tools + call + batch + 23 薄封装");
 }
 
 #[test]
@@ -164,6 +164,7 @@ fn each_wrapper_is_declared_with_the_effect_the_ticket_asks_for() {
         );
     }
     assert_eq!(manifest_capability("call")["effect"], json!("write"));
+    assert_eq!(manifest_capability("batch")["effect"], json!("write"));
     assert_eq!(manifest_capability("tools")["effect"], json!("read"));
 }
 

@@ -67,6 +67,24 @@ pub const WRAPPER_TOOLS: &[&str] = &[
 /// 上游 v0.20.0 还没有的工具（上游 AGENTS.md 里“应有”但从没实现），由插件自己回答。
 pub const PLUGIN_ANSWERED_TOOLS: &[&str] = &["agent_folders"];
 
+/// 插件侧能力（不是上游 MCP 工具）：`batch` 的项只能转发上游 MCP 工具，不能是这些。
+pub const LOCAL_CAPABILITIES: &[&str] = &["ping", "state", "bootstrap", "tools", "call", "batch"];
+
+/// `batch` 一次最多转发多少项（含 256；超过就报错，不静默截断）。
+pub const BATCH_MAX_ITEMS: usize = 256;
+
+/// 返回值文本的字节预算。宿主控制帧上限是 1 MiB（`svcd_plugin::MAX_FRAME_BYTES`），
+/// 返回值还套着一层 JSON-RPC 信封，所以给信封留出余量。
+pub const MAX_RESULT_TEXT_BYTES: usize = 900 * 1024;
+
+/// 结果超出控制帧时的可读错误：说清多大、卡在哪、下一步怎么办。
+pub fn oversized_result_message(tool: &str, bytes: usize) -> String {
+    format!(
+        "`{tool}` 的结果有 {bytes} 字节，超过宿主 1 MiB（{} 字节）的控制帧上限，整份无法交回。\n下一步：缩小查询范围（例如 read_range 只取需要的 range、list_commands 用 search 过滤），或者用 batch 分几次读。",
+        1024 * 1024
+    )
+}
+
 pub fn is_wrapper(name: &str) -> bool {
     WRAPPER_TOOLS.contains(&name)
 }
@@ -108,6 +126,8 @@ pub enum BridgeError {
         candidates: Vec<String>,
         all: Vec<String>,
     },
+    /// 协议层坏掉了（握手不过 / 版本不匹配 / 上游吐非法 JSON）。
+    Protocol(String),
     Timeout(String),
     Broken(String),
     Upstream(String),
@@ -119,6 +139,7 @@ impl BridgeError {
         match self {
             BridgeError::Unavailable(text)
             | BridgeError::Denied(text)
+            | BridgeError::Protocol(text)
             | BridgeError::Timeout(text)
             | BridgeError::Broken(text)
             | BridgeError::Upstream(text)
@@ -284,6 +305,13 @@ impl Bridge {
             Err(FailureKind::Upstream(message)) => Err(BridgeError::Upstream(format!(
                 "上游返回 JSON-RPC 错误 {message}（会话仍然可用，未重启）"
             ))),
+            Err(FailureKind::Protocol(message)) => {
+                // 协议层坏掉（握手不过 / 版本不匹配 / 上游吐非法 JSON）：会话丢掉，不重试。
+                self.drop_session();
+                Err(BridgeError::Protocol(format!(
+                    "{message}\n会话已丢弃，下一次调用会重启子进程；在那之前不要重发写类调用。"
+                )))
+            }
             Err(FailureKind::Timeout(message)) => {
                 // 超时一律不重试；顺手把会话丢掉，免得迟到的回复污染下一次调用。
                 self.drop_session();
@@ -309,6 +337,10 @@ impl Bridge {
                     Err(FailureKind::Upstream(message)) => Err(BridgeError::Upstream(format!(
                         "重试时上游返回 JSON-RPC 错误 {message}"
                     ))),
+                    Err(FailureKind::Protocol(message)) => {
+                        self.drop_session();
+                        Err(BridgeError::Protocol(message))
+                    }
                     Err(FailureKind::Timeout(message)) => {
                         self.drop_session();
                         Err(BridgeError::Timeout(format!(
@@ -418,12 +450,13 @@ fn detect_automation_roots(cli: &ResolvedCli, settings: &Settings) -> bool {
     }
 }
 
-/// 把会话层的失败分成「会话坏了 / 超时 / 上游抱怨 / 装不起来」四类。
+/// 把会话层的失败分成「会话坏了 / 超时 / 上游抱怨 / 协议层 / 装不起来」。
 enum FailureKind {
     Unavailable(String),
     Timeout(String),
     Broken(String),
     Upstream(String),
+    Protocol(String),
     Cancelled(String),
 }
 
@@ -433,6 +466,7 @@ impl From<CallFailure> for FailureKind {
             CallFailure::Timeout(message) => FailureKind::Timeout(message),
             CallFailure::Broken(message) => FailureKind::Broken(message),
             CallFailure::Upstream(message) => FailureKind::Upstream(message),
+            CallFailure::Protocol(message) => FailureKind::Protocol(message),
             CallFailure::Cancelled(message) => FailureKind::Cancelled(message),
         }
     }

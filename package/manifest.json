@@ -100,6 +100,47 @@
       "name": "call"
     },
     {
+      "desc": "一次 MCP 会话里按顺序串行转发最多 256 个上游 MCP 工具调用，逐项返回结果；continueOnError 默认 true（单项失败不中断），false 时首个失败项短路并给出失败序号/能力名/错误。非原子：已成功的项不会回滚。",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "desc": "按顺序执行的步骤，最多 256 项（超过直接报错，不截断）；每项给 tool（上游 MCP 工具名）或 capability（别名）与 arguments",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "arguments": {
+                  "desc": "该工具的 arguments 对象；无参数可省",
+                  "type": "object"
+                },
+                "capability": {
+                  "desc": "tool 的别名（与 call 一致）",
+                  "type": "string"
+                },
+                "tool": {
+                  "desc": "上游 MCP 工具名，例如 set_cell；先用 tools 看清单",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "continueOnError": {
+            "desc": "单项失败后是否继续后面的项；默认 true。false 时首个失败项短路并回填 stoppedAt",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "calls"
+        ],
+        "type": "object"
+      },
+      "name": "batch"
+    },
+    {
       "desc": "Run ANY GridCraft command by id with JSON params — every ribbon/menu action is a command. Find ids and parameter docs with list_commands. Examples: {\"command\":\"cell.set\",\"params\":{\"cell\":\"B2\",\"input\":\"=SUM(A1:A9)\"}}; {\"command\":\"home.bold\",\"params\":{\"range\":\"A1:C1\"}}; {\"command\":\"sheet.insert\"}; {\"…",
       "effect": "write",
       "inputSchema": {

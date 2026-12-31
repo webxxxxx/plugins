@@ -13,6 +13,11 @@
 //!   FAKE_CLI_MODE          crash-once（第一次 tools/call 直接死，不给回复）
 //!                          hang:<tool>（那个工具永不回复）
 //!                          jsonrpc-error:<tool>（那个工具回 JSON-RPC 错误）
+//!                          bad-protocol（initialize 回一个奇怪的 protocolVersion）
+//!                          handshake-fail（initialize 回 JSON-RPC 错误）
+//!                          exit-on-initialize（握手期直接退出）
+//!                          invalid-json（tools/call 时写一行非 JSON，不给回复）
+//!   FAKE_CLI_PAD_TEXT_BYTES 把 tools/call 的文本块垫到这么多字节（测超大结果）
 //!   FAKE_CLI_MARKER        crash-once 用的标记文件
 //!   FAKE_CLI_TOOLS         tools/list 报的工具名（逗号分隔）；列表外的工具名回 -32602
 //!                          （照真 CLI 的行为）
@@ -98,8 +103,28 @@ fn serve() {
         let method = frame.get("method").and_then(|value| value.as_str()).unwrap_or("");
         match method {
             "initialize" => {
+                let mode = env("FAKE_CLI_MODE").unwrap_or_default();
+                if mode == "exit-on-initialize" {
+                    // 握手期就死：不回任何东西直接退出
+                    std::process::exit(1);
+                }
+                if mode == "handshake-fail" {
+                    let error = serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32603, "message": "initialize refused by test double" },
+                    });
+                    let _ = writeln!(stdout, "{error}");
+                    let _ = stdout.flush();
+                    continue;
+                }
+                let protocol = if mode == "bad-protocol" {
+                    "1999-01-01".to_string()
+                } else {
+                    "2025-06-18".to_string()
+                };
                 let result = serde_json::json!({
-                    "protocolVersion": "2025-06-18",
+                    "protocolVersion": protocol,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": { "name": "gridcraft", "version": env("FAKE_CLI_VERSION").unwrap_or_else(|| "0.20.0".into()) },
                     "instructions": "fake gridcraft mcp",
@@ -150,6 +175,12 @@ fn serve() {
                         std::thread::sleep(std::time::Duration::from_secs(60));
                     }
                 }
+                if mode == "invalid-json" {
+                    // 上游往 stdout 吐了一句不是 JSON 的东西：插件必须报错而不是默默忽略
+                    let _ = writeln!(stdout, "this is not json {{oops");
+                    let _ = stdout.flush();
+                    continue;
+                }
                 if mode == format!("jsonrpc-error:{tool}") {
                     let error = serde_json::json!({
                         "jsonrpc": "2.0",
@@ -173,11 +204,16 @@ fn serve() {
                 }
                 let text = serde_json::json!({ "tool": tool, "arguments": arguments }).to_string();
                 let is_error = env("FAKE_CLI_ISERROR_TOOL").as_deref() == Some(tool.as_str());
-                let text = if is_error {
+                let mut text = if is_error {
                     format!("boom: {text}")
                 } else {
                     text
                 };
+                if let Some(pad) = env("FAKE_CLI_PAD_TEXT_BYTES").and_then(|value| value.parse::<usize>().ok()) {
+                    if pad > text.len() {
+                        text.push_str(&"x".repeat(pad - text.len()));
+                    }
+                }
                 reply(
                     &mut stdout,
                     id,
