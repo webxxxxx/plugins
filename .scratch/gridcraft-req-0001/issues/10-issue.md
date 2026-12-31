@@ -1,7 +1,7 @@
 ---
 id: 10-issue
 title: 端到端验收与发布
-status: claimed
+status: closed
 labels: [ready-for-agent]
 blocked_by: [2, 5, 6, 7, 8, 9]
 part_of: gridcraft-req-0001/spec
@@ -41,6 +41,35 @@ GridCraft（`gridcraft-req-0001/spec`）。
 <!-- deck:at_ms=1798733747390 -->
 
 workbench failure: 验收 1–10 的证据全部跑出并已提交，唯一未达成的是“发布走 webxui.publish_workspace”：该平台能力在本机对本项目必失败，且不能在项目侧修复。
+
+### comment 2
+<!-- deck:at_ms=1798739333129 -->
+
+verified
+
+### comment 3
+<!-- deck:at_ms=1798739333129 -->
+
+workbench verification: build_ok=true, tests_ok=true; 验收 1–9 逐条证据 + 0.1.0 已发布。
+
+失败原因分析：上轮失败不是代码问题；真正的阻塞是 webxui 发布检查把自带 UI 项目当“0 页项目”拒了（“工作区发布检查未通过：项目没有可导出的页面：请先新建页面”，5 次尝试逐字相同）。本轮未改任何业务代码，重跑同一调用即成功 → 平台检查已修。另外本轮修了项目侧的真实阻塞：主工作区有两个未跟踪文件（.webxui/project.json、releases/0.1.0.json），会拦住 worktree 集成；仓库本来就跟踪 .workbench/project.json 与 .webxui/template.json，.gitignore 只忽略 releases/pending.json，所以把这两个文件纳入分支提交（3b61f4a），主工作区的本地副本用 .git/info/exclude 忽略，两边 git status 均干净。
+
+## 端到端证据（docs/acceptance-0.1.0.md，逐条可复现）
+- cargo test 115 passed；cargo build 无 warning。
+- python -m unittest discover -s scripts/tests -p "test_*.py" → 62 passed（test_docs_contract 18，含 AcceptanceRecordTest 4 条）。
+- 端到端 .cache/accept_e2e.py（真插件 + 真 gridcraft-cli 0.20.0）→ 35/35：tools 22、23 薄封装可调、call 透传、batch（executed=5/4/1、continueOnError=false 短路、257 项报错）、ping/state/bootstrap、new_workbook→set_cell→read_range=[[42],[84]]→evaluate_formula=126→save_workbook 4032 B→open_workbook、越界读写被拒不落盘、headless screenshot 可读报错、12×list_commands 大结果走 $blobPath（1 669 674 B 在 <temp>/incoming 下）、/recent 只存 opened_at/path/root、shutdown 无残留 cli 进程。
+- 验收 5：注入 <base href> 后 5 个请求全 200（含 38 855 681 B wasm，application/wasm，魔数 0061736d01000000）；SKIP_PREBUILD 提示页；连跑两次 build.sh 后 payload/web 13 成员与图标都在（不再 rm -rf payload/web）。
+- 验收 7：qiniu_prebuild.py --dry-run → 7 objects 不发包；--out-dir .cache/qp-out → 落盘 7 个对象，prebuild_mirror.py verify → 回读校验通过。
+- 验收 8：template.build + template.verify → ok:true、warnings:[]、files 17、capabilities 29、spk 67 351 552 B（sha256 dc8d4adc…43b7743e2）；清单 18 条目含 payload/web/index.html + 13 个 WebASM 成员、payload/bin/gridcraft-cli.exe、payload/bin/gridcraft.exe、package/manifest.json（ui.entry/modes/29 capabilities/icons）、NOTICE-gridcraft.md；无 src/target/out/.cache/webxui/node_modules/.gitkeep。
+- 验收 9：sha256/size 不符即非零退出且不动 payload、--pin 不写 prebuild.json、镜像 plan/verify 抓篡改。
+
+## 发布
+webxui.publish_workspace（workspace=本 worktree、target local、platform x86_64-pc-windows-msvc、mode thin、packaging standard）→ 后台任务 bg-1798739226205-4 state completed、ok:true、frontend "self-ui"、version 0.1.0、signed:true；产物 gridcraft-0.1.0-x86_64-pc-windows-msvc.spk 67 352 576 B、sha256 1de3f943e2384a0af286af02eca6c7e0bfbf5ecf46aa29589138d87c8ce28247，catalog 落位 d:\svcd\data\catalog\packages\…，发布记录 releases/0.1.0.json；wb_releases_list → total 1、status published。发布包比未签名包多 1024 B 即签名，内容清单同验收 8；无任何 Svelte 页面产物，也未加占位页面绕过检查。
+
+## 提交
+77b5c80、1dcc71e、511e042（验收记录/测试）、3b61f4a（releases/0.1.0.json + .webxui/project.json 入库）。
+
+
 
 ## 根因
 webxui.publish_workspace / webxui.publish 的后台任务在工作区发布检查阶段立即失败（~300ms）：
