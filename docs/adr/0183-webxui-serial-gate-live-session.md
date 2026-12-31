@@ -39,3 +39,9 @@
 - 全量 WebXUI Rust 测试、工作台 UI 测试、`node --check`、`git diff --check`、`size-lint`。
 - 真实宿主：在全局串行模式下使用临时项目/临时会话复现“完成记录陈旧 true 阻塞下一票”，部署后确认同场景新票可启动独立/串行执行；不触碰用户 GridCraft 的票据执行。
 - 合并 main、推送、关闭 issue、记录 main 验证结果并清理临时资源。
+
+## 验证结果（分支）
+
+- WebXUI Rust 全量 `--test-threads=1`：**293 passed / 0 failed**（新增 5 项覆盖陈旧 busy 字段+实时空闲放行、完成记录会话缺失放行、实时运行阻塞、实时待回答交互阻塞、运行中 execution 仍阻塞）；工作台 UI **64 passed**；`node --check`、`git diff --check`、manifest JSON 通过，`size-lint` 仍仅既有 5 条。
+- 分支构建安装 WebXUI 0.3.211：SPK **13,304,832 B**、sha256 `f349e447…ffb6cb08`；安装二进制 `f88feb81…e35a1307` 与分支 `out/webxui.exe` 一致，WebXUI PID **3168**，Agent 保持 0.41.153 PID **19472**。
+- 真实宿主验证 **11/11**：读取活动配置 `D:\svcd\data\plugins\webxui\config` 确认 `serial_development=true`；临时项目创建两张缺陷票，前一张关闭且 execution 记录为 completed+`session_running=true`，其 Agent 会话真实空闲；点击实施后一张通过并进入串行共享车道（`serial_session=true`、新 Agent 会话），未切换用户活动会话。验证后临时项目、execution、会话、workspace 清理；用户 GridCraft 数据未自动修改。
