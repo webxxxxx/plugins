@@ -87,7 +87,7 @@ function listMatch(line) {
   };
 }
 
-function parseList(lines, start, depth = 0, forceTaskChecked = false) {
+function parseList(lines, start, depth = 0) {
   const first = listMatch(lines[start]);
   if (!first) return null;
   const ordered = first.ordered;
@@ -99,7 +99,7 @@ function parseList(lines, start, depth = 0, forceTaskChecked = false) {
     if (!match) break;
     if (match.indent < baseIndent) break;
     if (match.indent > baseIndent) {
-      const nested = parseList(lines, index, depth + 1, forceTaskChecked);
+      const nested = parseList(lines, index, depth + 1);
       if (!nested) break;
       if (items.length > 0) items[items.length - 1].children.push(nested.html);
       index = nested.index;
@@ -109,7 +109,7 @@ function parseList(lines, start, depth = 0, forceTaskChecked = false) {
     let checkbox = '';
     const task = text.match(/^\[([ xX])\]\s+(.*)$/);
     if (task) {
-      const checked = task[1].toLowerCase() === 'x' || forceTaskChecked;
+      const checked = task[1].toLowerCase() === 'x';
       checkbox = `<input type="checkbox" disabled${checked ? ' checked' : ''}> `;
       text = task[2];
     }
@@ -217,7 +217,7 @@ function highlightCode(source, language) {
   return html;
 }
 
-function renderBlocks(lines, depth = 0, forceTaskChecked = false) {
+function renderBlocks(lines, depth = 0) {
   let html = '';
   let index = 0;
   while (index < lines.length) {
@@ -258,11 +258,11 @@ function renderBlocks(lines, depth = 0, forceTaskChecked = false) {
         quoted.push(lines[index].replace(/^\s*>\s?/, ''));
         index += 1;
       }
-      html += `<blockquote>${renderBlocks(quoted, depth + 1, forceTaskChecked)}</blockquote>`;
+      html += `<blockquote>${renderBlocks(quoted, depth + 1)}</blockquote>`;
       continue;
     }
     if (depth < 8 && listMatch(line)) {
-      const list = parseList(lines, index, depth, forceTaskChecked);
+      const list = parseList(lines, index, depth);
       if (list) {
         html += list.html;
         index = list.index;
@@ -289,11 +289,10 @@ function renderBlocks(lines, depth = 0, forceTaskChecked = false) {
 }
 
 /** 把 Markdown 文本渲染成安全 HTML（无脚本、无原始 HTML）。 */
-export function renderMarkdown(source, options = {}) {
-  const forceTaskChecked = options?.forceTaskChecked === true;
+export function renderMarkdown(source) {
   const lines = String(source ?? '')
     .replace(/\r\n?/g, '\n')
     .split('\n');
-  const html = renderBlocks(lines, 0, forceTaskChecked);
+  const html = renderBlocks(lines);
   return html || '<p></p>';
 }

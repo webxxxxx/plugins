@@ -1185,3 +1185,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 真实宿主（分支）：Deck 0.2.45 PID **18500**；Edge CDP **4 项全部通过**、无运行时错误：真实已完成 ticket `01-state.md` 正文 9 个 checkbox 全部 `checked` 且 `disabled`；临时 open fixture 正文 2 个 checkbox 保持原文 1 勾 1 不勾；临时 closed fixture 正文 3 个 checkbox 全勾、同票评论中的任务项仍不勾。临时 fixture 已删除。分支 SPK **4,506,624 B**（sha256 `00d9fd57…ea0f803a`），安装二进制 `a461c299…ecc2afa7` 与分支 target release 一致。
 - 边界：只做展示层；票面 Markdown 仍为 `- [ ]`，其他直接读取 Markdown 的工具/DSH deck 面板仍看到原文；票重开后恢复原文显示；开发中途（票仍 open）不因进度字段、评论或状态变化自动改勾选，逐项进度需 Agent/开发者写 `- [x]`；评论清单不受影响。
 - 合并后 main（`8bbeaba`）：重建并安装 Deck 0.2.45 SPK **4,506,624 B**（sha256 `0bc7d73b…f315f060`），安装二进制 `7ca9ff4e…d76c024e` 与 main target release 一致，Deck PID **19448**；安装后的 `deck-markdown.js`/`deck-panel.js` 与分支真实 Edge 验证版本哈希一致。
+
+## 138. Deck 撤回已完成 ticket 正文强制全勾（#258，ADR-0173）
+
+- 用户决定：撤掉 ADR-0172（#257）的“关闭即全部勾选”展示逻辑。原因是 ticket 状态不能证明正文每一条清单项都完成：关闭但只开发了部分、或 cancelled/wontfix 的票会被错误显示为全部完成；DSH 的 `## 进度` 区（percent+note）与 checkbox 无逐项映射。
+- 实现：删除 `deck-markdown.js` 的 `forceTaskChecked` 选项及 `parseList` / `renderBlocks` 透传；`deck-panel.js` 的 `markdownNode` 去掉选项，ticket 详情正文恢复 `markdownNode(detail.body)`，不再按 `detail.isOpen` 强制 checkbox。保留禁用 tag、进度区 Markdown 显示和票级“已完成”对勾；不改票面、后端、进度能力或开发流程提示词。README 同步恢复，ADR-0172 标记 Superseded。
+- 自动验证：`markdown.test.mjs`、`model.test.mjs` 通过；相关 JS `node --check`、`git diff --check` 通过；Deck Rust **84 + 4 passed**；代码与测试无 `forceTaskChecked` 残留。
+- 真实宿主（分支）：Deck 0.2.45 PID **10700**；Edge CDP **3 项全部通过**、无运行时错误。`D:\test` 已完成 ticket `01-state.md` 正文 9 个 checkbox 全部未勾选；临时 closed fixture 正文保持 1 勾选 / 1 未勾选，且 `## 进度` 区 50% 记录可见。临时 fixture 已删除。分支 SPK **4,506,624 B**（sha256 `2dfa326f…ddca43e9`），安装二进制 `347be62e…81473622` 与分支 target release 一致。
+- 边界：关闭票若正文未写 `- [x]` 会如实显示未勾选；逐项完成由 Agent/开发者写入 `- [x]`，本次不新增写入逻辑或改提示词；票级完成仍由绿色对勾/“已完成”状态体现。

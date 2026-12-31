@@ -1368,9 +1368,9 @@ function createPanel() {
     return wrap;
   }
 
-  function markdownNode(source, extraClass = '', options = {}) {
+  function markdownNode(source, extraClass = '') {
     const node = el('div', extraClass ? `deck-markdown ${extraClass}` : 'deck-markdown');
-    node.innerHTML = renderMarkdown(source, options);
+    node.innerHTML = renderMarkdown(source);
     return node;
   }
 
@@ -2149,9 +2149,7 @@ function createPanel() {
     }
     card.append(el('div', 'deck-section-title', '描述'));
     if (detail.body) {
-      card.append(
-        markdownNode(detail.body, '', { forceTaskChecked: detail.isOpen === false }),
-      );
+      card.append(markdownNode(detail.body));
     } else {
       card.append(el('div', 'deck-empty', '无描述'));
     }

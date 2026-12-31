@@ -1,8 +1,10 @@
 # ADR-0172：已完成 deck ticket 的正文任务清单按已勾选显示
 
-- 状态：Accepted（2026-12-31）
-- 相关：ADR-0015（工作台 UI）、ADR-0170（deck 面板完成态派生）
+- 状态：Superseded（2026-12-31，由 ADR-0173 撤回强制全勾决策）
+- 相关：ADR-0015（工作台 UI）、ADR-0170（deck 面板完成态派生）、ADR-0173（本 ADR 的撤回）
 - 关联代码：`plugins/deck/package/payload/web/{deck-markdown.js,deck-panel.js}`、`plugins/deck/tests/markdown.test.mjs`
+
+> 注：本 ADR 的 `forceTaskChecked` 强制勾选实现已被 ADR-0173 撤回；ticket 详情 checkbox 恢复按 Markdown 原文显示。以下保留历史背景、决策与验证记录。
 
 ## 背景与用户问题
 
