@@ -1,7 +1,7 @@
 ---
 id: 07-state
 title: state 最近工作簿与数据表边界
-status: open
+status: claimed
 labels: [ready-for-agent]
 blocked_by: [4]
 part_of: gridcraft-req-0001/spec
