@@ -67,8 +67,8 @@ QINIU_ACCESS_KEY=... QINIU_SECRET_KEY=... QINIU_BUCKET=... QINIU_DOMAIN=https://
    `{"type": "object"}`（不锁 `additionalProperties`），避免猜错参数名把合法调用拒在宿主那一层；
    准确 schema 以 `tools` 能力返回的为准。
 3. **真实 WebASM 页面**：0.1.0 那一轮本环境拿不到 `wordcraft-web-0.22.0.zip`，`package/payload/web/index.html`
-   是 `WORDCRAFT_SKIP_PREBUILD=1` 的提示页。→ bug 2 里该 zip 已取回并校验（45 911 168 字节），
-   但没有重跑 `build.sh` 把它摊进 `package/payload/web/`，所以随包页面仍未验。
+   是 `WORDCRAFT_SKIP_PREBUILD=1` 的提示页。→ **bug 2 已解决**：zip 取回并校验后重跑了 `build.sh`，
+   26 个成员摊平到 `package/payload/web/`，`index.html` 是真站点（Trunk/WASM 入口，资源引用已相对化）。
 4. **七牛镜像是否已上传**：0.1.0 那一轮没有凭据，没有传。→ **bug 2 已解决**：用宿主 `secret`
    核心组件组 `qiniu` 的凭据真上传了 7 个对象并回读校验通过；`wordcraft-prebuild.yml` 在缺 secrets
    时改为跳过上传（见文末「0.1.0 修订（bug 2）」）。
@@ -121,14 +121,30 @@ QINIU_ACCESS_KEY=... QINIU_SECRET_KEY=... QINIU_BUCKET=... QINIU_DOMAIN=https://
 脚本层测试从 63 项增到 **64 项**（新增 `test_the_upload_job_skips_when_the_secrets_are_missing`，
 钉住 workflow 的 secrets 守卫），全绿。
 
-### 4. 本次仍没能验证的东西
+### 4. `sh build.sh` 真装箱（缓存命中，不联网）
+
+`prebuild/wordcraft/v0.22.0/` 真上传之后，用本地 `.cache/prebuild/v0.22.0/` 重跑了一次构建：
+
+```sh
+sh build.sh wordcraft 0.1.0 x86_64-pc-windows-msvc
+```
+
+- `prepare_payload.py` 两次缓存命中并校验通过（web 45 911 168 字节 sha256 `ea3eeb3b4239…`、
+  windows portable 178 734 727 字节 sha256 `a1776c0ae0f9…`）；
+- `prebuild flattened 26 web member(s)` → `package/payload/web/`；`index.html` 是真站点
+  （Trunk/WASM 入口，资源引用已相对化）不是占位页；
+- `package/payload/bin/wordcraft-cli.exe`（123 577 712 字节）由 windows portable zip 抽出落位；
+- 无 Svelte 页面 → 跳过 Vite 前端构建（不删 `package/payload/web`）；
+- `cargo build --release --target x86_64-pc-windows-msvc` finished，`out/wordcraft.exe`（1 110 528 字节）；
+- 三样产物都在 `.gitignore` 里（`out/`、`package/payload/web/`、`package/payload/bin/`），
+  构建后 `git status` 只余票据 tracker 文件的改动。
+
+### 5. 本次仍没能验证的东西
 
 1. **GitHub CI 里真跑一遍**：本仓没有 git remote，也拿不到 `secrets.QINIU_*`，所以
    `.github/workflows/wordcraft-prebuild.yml` 的 dry-run 与上传两个 job 只在本地按同样命令跑过；
    workflow 本身（含新加的「缺 secrets 跳过」守卫）没有被 GitHub 执行过。
-2. **`sh build.sh` 真装箱**：本轮只验证了 pin、上传与回读，没有重跑 `build.sh` 生成 `.spk`，
-   也没有确认 `package/payload/web/` 与 `package/payload/bin/wordcraft-cli(.exe)` 的落位。
-3. 其余同 0.1.0 的「没能验证」清单（CLI 成员名、上游 MCP 工具的真实 `inputSchema`）。
+2. 其余同 0.1.0 的「没能验证」清单（CLI 成员名、上游 MCP 工具的真实 `inputSchema`）。
 
 重跑命令：
 
@@ -136,4 +152,5 @@ QINIU_ACCESS_KEY=... QINIU_SECRET_KEY=... QINIU_BUCKET=... QINIU_DOMAIN=https://
 python3 -m unittest discover -s scripts/tests -p "test_*.py"   # 64 项
 cargo test
 python3 scripts/prebuild_mirror.py verify --root . --domain http://<基址>
+sh build.sh wordcraft 0.1.0 x86_64-pc-windows-msvc
 ```
