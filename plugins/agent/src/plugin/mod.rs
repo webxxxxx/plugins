@@ -577,7 +577,8 @@ pub struct AgentPlugin {
     extension_refreshed_at: StdMutex<Option<Instant>>,
     interactions: InteractionKindRegistry,
     tool_metrics: Arc<StdMutex<ToolCallMetrics>>,
-    /// 每个会话上一轮 emit_transcript 时已发布的待回答 question key。
+    /// 每个会话上次处理的待回答 question key，用于 requested/resolved 去重；
+    /// 普通回合结束、transcript 发出和无宿主桥时都会推进。
     question_events: Arc<question_events::QuestionEventTracker>,
     /// 启动时从租约恢复出的中断回合；供启动事件发布与测试读取。
     interrupted_turns: StdMutex<Vec<TurnLease>>,
