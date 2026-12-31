@@ -8,3 +8,6 @@ dist/
 node_modules/
 sdk/
 package/payload/bin/
+package/payload/web/
+.cache/
+__pycache__/
