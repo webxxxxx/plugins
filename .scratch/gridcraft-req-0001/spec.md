@@ -1,6 +1,6 @@
 ---
 title: "GridCraft"
-status: open
+status: closed
 labels: ["ready-for-agent"]
 ---
 
@@ -160,3 +160,15 @@ GridCraft 是上游开源电子表格（storytold/gridcraft，纯 Rust，当前 
 10. 补齐七牛镜像细节：URL 形态与缓存路径、版本目录不可变（已存在拒绝覆盖）、上传后回读校验、--out-dir 自检；并注明 skills/qiniu-prebuild 在插件工作区之外。
 11. 新增「明确不做 / 不得要求」节：不要求 Svelte 页面、默认首页、PageCodec、原型/G2 快照与页面编辑器可编辑性，不新增 Svelte/CSS 框架与依赖、不做全局状态桥；同时锁定不得删除自带 UI 交付与打包验收。
 12. 验收项从 9 条扩到 11 条：拆出自带 UI 入口验收（含 base href 注入后逐条请求无 404、SKIP_PREBUILD 占位页）、构建脚本回归、发布走 webxui.publish_workspace，并在真装箱验收里加入 gridcraft-cli 与插件后端的共存检查及 .cache/ out/ webxui/ 不得进包。
+
+### comment 2
+<!-- deck:at_ms=1798739334675 -->
+
+项目已勾选“跳过完成核对与 code review”，流程直接关闭 spec。
+
+### comment 3
+<!-- deck:at_ms=1798739334675 -->
+
+verified
+
+
