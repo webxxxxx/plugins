@@ -19,6 +19,7 @@ import { appendToolOutputSection, hydrateLiveToolOutput } from './agent-tool-out
 import { createPresetToolPickers } from './agent-preset-tools.js';
 import { createChildSessionLoader } from './agent-child-session.js';
 import { ICON_PATHS, iconSvg } from './agent-icons.js';
+import { summarizeBackgroundTasks } from './agent-task-summary.js';
 
 const ui = pluginUI();
 const extensionClient = createExtensionClient((name, args, options) =>
@@ -1440,10 +1441,7 @@ function ensureMobileMoreMenu() {
 function renderMobileMoreMenu() {
   const menu = ensureMobileMoreMenu();
   menu.replaceChildren();
-  const runningTasks =
-    view.tasks.filter((task) => task.status === 'running').length +
-    view.jobs.filter((job) => ['running', 'stopping'].includes(job.status)).length;
-  const taskCount = runningTasks > 0 ? runningTasks : view.tasks.length + view.jobs.length;
+  const { total: taskCount } = summarizeBackgroundTasks(view.tasks, view.jobs);
   const items = [
     {
       icon: 'layers',
@@ -1576,13 +1574,13 @@ function updateHeaderControls() {
     dot.className = 'agent-session-dot running';
     ui.subButton.append(dot);
   }
-  const runningTasks =
-    view.tasks.filter((task) => task.status === 'running').length +
-    view.jobs.filter((job) => ['running', 'stopping'].includes(job.status)).length;
-  const totalTasks = view.tasks.length + view.jobs.length;
+  const { total: totalTasks, running: runningTasks } = summarizeBackgroundTasks(
+    view.tasks,
+    view.jobs,
+  );
   ui.taskButton.replaceChildren(iconSvg('layers', 14));
   const taskLabel = document.createElement('span');
-  taskLabel.textContent = String(runningTasks > 0 ? runningTasks : totalTasks);
+  taskLabel.textContent = String(totalTasks);
   ui.taskButton.append(taskLabel);
   if (runningTasks > 0) {
     const dot = document.createElement('span');

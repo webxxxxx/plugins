@@ -1137,3 +1137,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 真实宿主（分支）：WebXUI 0.3.211 PID **17808**、Agent 0.41.153 PID **6560**；390×844 与 1280×900 的 Edge CDP 10 项断言全部通过、无运行时错误：WebXUI 初始只显示 390px 项目列表，点击项目后只显示 390px 主窗口且返回按钮变为“返回项目列表”，返回列表并聚焦行；桌面 sidebar 320 + stage 960 并排；Agent 手机主视图按钮在 49px header 内、位置 static、使用 DSH panel-left 图标，展开后按钮移入品牌行且图标一致，暗色无边框透明底，桌面隐藏移动按钮。分支包：WebXUI SPK **13,074,432 B**（sha256 `480f9136…ad08e794`），Agent SPK **12,327,424 B**（sha256 `73603c14…ef7471a5`）。
 - 边界：移动端一次只显示一栏是主从布局的代价；Agent 的 `subagent` 自动转后台仍是既有设计，不在本票处理；Android/iOS 真机未测，使用 Edge 移动视口模拟。
 - 合并后 main（`27ddf46`）：重建并安装 WebXUI 0.3.211 SPK **13,056,000 B**（sha256 `a7f0486c…59934368`）、Agent 0.41.153 SPK **12,317,696 B**（sha256 `b0a6d998…8ed692ff`）；安装二进制 `c7dfea66…023d21c4`、`a9477abf…77976555` 分别与 main `out/webxui.exe`、`target/x86_64-pc-windows-msvc/release/agent.exe` 一致，WebXUI PID **18992**、Agent PID **3352**；安装后的 `agent-icons.js` 含 DSH panel-left 路径，WebXUI 安装资源含“返回项目列表”与 `.app.is-tree-collapsed .stage`。
+
+## 133. Agent 后台任务数量按后台作业总数统一计算（#253，ADR-0168）
+
+- 需求：用户反馈 Agent 顶栏“后台任务”数字与面板条目不一致；讨论确认口径为只统计后台 jobs（含已结束直到清空），主会话当前回合状态行单列不计数，数字始终为总数，运行中状态用圆点表示。
+- 实现：新增 `plugins/agent/package/payload/web/agent-task-summary.js::summarizeBackgroundTasks(tasks, jobs)`；`updateHeaderControls()` 固定显示 `total`（jobs 长度），仅有运行中/停止中 jobs 时点亮运行中圆点；`renderMobileMoreMenu()` 复用同一汇总。弹窗继续显示主会话状态行和全部 jobs；未改变 subagent 作业的展示或后端接口。`agent.js` 9811→9809 行。
+- 自动化（分支）：纯函数 `task-summary.test.mjs` 通过；目标 UI DOM 用例通过（主会话+2 jobs 角标 2 且有点、清空后变 1、已结束 job 角标 1 且无点、仅主会话角标 0 且无点但状态行仍在、移动端菜单“后台任务（2）”；既有 job popover/call jobs/job settled 通过）；相关 JS `node --check`、`git diff --check` 通过；`size-lint --report` agent.js 9809、agent-task-summary.js 20。完整套件仍有 main 既有基线失败（ADR-0034）。
+- 真实宿主（分支）：Agent 0.41.153 PID **2212**；活动会话 `background_tasks` 为 `tasks=[]/jobs=[]/running_count=0`，页面角标 `0`、无圆点、弹窗 jobRows/statusRows 均 0 且显示“暂无后台任务”，新模块可加载，无运行时错误。分支 SPK **12,322,304 B**（sha256 `428eb54d…7b50407a`），安装二进制 `938be48d…09f32847`。
+- 边界：已结束 jobs 在清空前继续计入；不隐藏 subagent 调用作业，也不改“子会话”计数；不改后端 `running_count` 字段。

@@ -17,6 +17,7 @@ const homeSources = {
   'agent.css': fs.readFileSync(path.join(webDir, 'agent.css'), 'utf8'),
   'agent.js': fs.readFileSync(path.join(webDir, 'agent.js'), 'utf8'),
   'agent-icons.js': fs.readFileSync(path.join(webDir, 'agent-icons.js'), 'utf8'),
+  'agent-task-summary.js': fs.readFileSync(path.join(webDir, 'agent-task-summary.js'), 'utf8'),
   'agent-preset-tools.js': fs.readFileSync(path.join(webDir, 'agent-preset-tools.js'), 'utf8'),
 };
 for (const id of [
@@ -1690,7 +1691,11 @@ await runCheck(
   }),
   `setTimeout(async () => {
     const body = document.body;
-    document.querySelector('[title="查看后台任务"]')?.click();
+    const taskButton = document.querySelector('[title="查看后台任务"]');
+    const initialBadge = taskButton?.querySelector('span')?.textContent ?? '';
+    const initialDot = Boolean(taskButton?.querySelector('.agent-session-dot.running'));
+    body.dataset.taskbadge = String(initialBadge === '2' && initialDot);
+    taskButton?.click();
     await new Promise((r) => setTimeout(r, 120));
     body.dataset.taskstop = String(Boolean(document.querySelector('.agent-popover-row .agent-task-stop')));
     document.querySelector('.agent-job-summary')?.click();
@@ -1716,14 +1721,16 @@ await runCheck(
     document.querySelector('.agent-popover-clear')?.click();
     await new Promise((r) => setTimeout(r, 200));
     const labels = [...document.querySelectorAll('.agent-popover-label')].map((node) => node.textContent);
+    const badgeAfterClear = taskButton?.querySelector('span')?.textContent ?? '';
     body.dataset.popoverclear = String(
       (globalThis.__pluginCalls ?? []).includes('background_tasks_clear') &&
         labels.includes('运行中会话') &&
         !labels.some((label) => label.includes('finished-job')) &&
-        document.querySelector('.agent-popover-clear')?.disabled === true,
+        document.querySelector('.agent-popover-clear')?.disabled === true &&
+        badgeAfterClear === '1',
     );
   }, 1200);`,
-  { taskstop: 'true', jobopen: 'true', jobkeep: 'true', taskstopclick: 'true', popoverclear: 'true' },
+  { taskbadge: 'true', taskstop: 'true', jobopen: 'true', jobkeep: 'true', taskstopclick: 'true', popoverclear: 'true' },
 );
 console.log('ui-dom job popover test passed');
 
@@ -1758,6 +1765,7 @@ await runCheck(
     const jobRows = [...document.querySelectorAll('.agent-popover-job')];
     body.dataset.settledjob = String(
       badge === '1' &&
+        !taskButton?.querySelector('.agent-session-dot.running') &&
         jobRows.length === 1 &&
         jobRows[0]?.textContent?.includes('cargo test') &&
         jobRows[0]?.textContent?.includes('已结束'),
@@ -1766,6 +1774,87 @@ await runCheck(
   { settledjob: 'true' },
 );
 console.log('ui-dom completed background job stays visible test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateBase,
+    backgroundTasks: {
+      ok: true,
+      session_id: 'session-1',
+      running_count: 1,
+      tasks: [
+        {
+          id: 'main-turn',
+          kind: 'session',
+          label: '运行中会话',
+          status: 'running',
+          detail: '主会话回合运行中',
+          session_id: 'session-1',
+        },
+      ],
+      jobs: [],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 200));
+    const taskButton = document.querySelector('[title="查看后台任务"]');
+    const badge = taskButton?.querySelector('span')?.textContent ?? '';
+    body.dataset.mainonlytask = String(
+      badge === '0' && !taskButton?.querySelector('.agent-session-dot.running'),
+    );
+    taskButton?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const labels = [...document.querySelectorAll('.agent-popover-label')].map((node) => node.textContent);
+    body.dataset.mainonlyrow = String(labels.includes('运行中会话'));
+  }, 800);`,
+  { mainonlytask: 'true', mainonlyrow: 'true' },
+);
+console.log('ui-dom main-session-only background task count test passed');
+
+await runCheck(
+  browser,
+  makeStub({
+    state: stateBase,
+    backgroundTasks: {
+      ok: true,
+      session_id: 'session-1',
+      tasks: [
+        {
+          id: 'main-turn',
+          kind: 'session',
+          label: '运行中会话',
+          status: 'running',
+          detail: '主会话回合运行中',
+          session_id: 'session-1',
+        },
+      ],
+      jobs: [
+        { id: 'job-mobile-1', status: 'running', command: ['cargo', 'build'] },
+        { id: 'job-mobile-2', status: 'settled', command: ['cargo', 'test'], exit_code: 0 },
+      ],
+    },
+  }),
+  `setTimeout(async () => {
+    const body = document.body;
+    await new Promise((r) => setTimeout(r, 250));
+    const taskButton = document.querySelector('[title="查看后台任务"]');
+    body.dataset.mobiletaskbadge = String(
+      taskButton?.querySelector('span')?.textContent === '2',
+    );
+    document.querySelector('.agent-header-more')?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const items = [...document.querySelectorAll('.agent-mobile-more-item')];
+    body.dataset.mobiletaskcount = String(
+      items[0]?.textContent?.includes('后台任务（2）'),
+    );
+  }, 1000);`,
+  { mobiletaskbadge: 'true', mobiletaskcount: 'true' },
+  3500,
+  '390,844',
+);
+console.log('ui-dom mobile background task menu count test passed');
 
 await runCheck(
   browser,
