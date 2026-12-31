@@ -1,0 +1,475 @@
+{
+  "ai_recommendation": {
+    "answer": {
+      "answers": [
+        {
+          "interaction_id": "config-keys",
+          "key": "136:1:config-keys",
+          "kind": "question",
+          "ordinal": 1,
+          "selected": [
+            "photocraft-parity"
+          ],
+          "source_message_index": 136
+        },
+        {
+          "interaction_id": "modes",
+          "key": "136:2:modes",
+          "kind": "question",
+          "ordinal": 2,
+          "selected": [
+            "service-tool"
+          ],
+          "source_message_index": 136
+        },
+        {
+          "interaction_id": "webxui-pages-role",
+          "key": "136:3:webxui-pages-role",
+          "kind": "question",
+          "ordinal": 3,
+          "selected": [
+            "no-pages"
+          ],
+          "source_message_index": 136
+        },
+        {
+          "interaction_id": "skip-prebuild-switch",
+          "key": "136:4:skip-prebuild-switch",
+          "kind": "question",
+          "ordinal": 4,
+          "selected": [
+            "skip-switch"
+          ],
+          "source_message_index": 136
+        },
+        {
+          "interaction_id": "webasm-vs-agent-scope",
+          "key": "136:5:webasm-vs-agent-scope",
+          "kind": "question",
+          "ordinal": 5,
+          "selected": [
+            "independent"
+          ],
+          "source_message_index": 136
+        },
+        {
+          "interaction_id": "out-of-scope",
+          "key": "136:6:out-of-scope",
+          "kind": "question",
+          "ordinal": 6,
+          "selected": [
+            "no-desktop-app",
+            "no-arm-linux",
+            "no-macos-sign",
+            "no-auto-update",
+            "no-remote-control"
+          ],
+          "source_message_index": 136
+        }
+      ]
+    },
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question"
+  },
+  "allow_free_text": false,
+  "answer": {
+    "answers": [
+      {
+        "interaction_id": "config-keys",
+        "key": "136:1:config-keys",
+        "kind": "question",
+        "labels": [
+          "A（推荐）照 photocraft：cli_path（空=包内 CLI）、read_roots（留空=<插件>/data/read）、write_root（留空=<插件>/data/write）、timeout_ms（1..300000，默认 60000）、extra_args、env；configCheck 跑 gridcraft-cli --version"
+        ],
+        "ordinal": 1,
+        "selected": [
+          "photocraft-parity"
+        ],
+        "source_message_index": 136
+      },
+      {
+        "interaction_id": "modes",
+        "key": "136:2:modes",
+        "kind": "question",
+        "labels": [
+          "A（推荐）[\"service\",\"tool\"]：既是常驻服务（UI 与 MCP 会话保持）也可一次性工具调用，和 photocraft 一致"
+        ],
+        "ordinal": 2,
+        "selected": [
+          "service-tool"
+        ],
+        "source_message_index": 136
+      },
+      {
+        "interaction_id": "webxui-pages-role",
+        "key": "136:3:webxui-pages-role",
+        "kind": "question",
+        "labels": [
+          "A（推荐）不新增业务页面、不建 webxui/pages：ui.entry 直接指向 WebASM 站 index.html；webxui/ 工程保持模板现状，仅用于将来扩展"
+        ],
+        "ordinal": 3,
+        "selected": [
+          "no-pages"
+        ],
+        "source_message_index": 136
+      },
+      {
+        "interaction_id": "skip-prebuild-switch",
+        "key": "136:4:skip-prebuild-switch",
+        "kind": "question",
+        "labels": [
+          "A（推荐）支持 GRIDCRAFT_SKIP_PREBUILD=1 只编 Rust 桥、清空 payload（照 photocraft）；入口页缺 WebASM 时给明确提示"
+        ],
+        "ordinal": 4,
+        "selected": [
+          "skip-switch"
+        ],
+        "source_message_index": 136
+      },
+      {
+        "interaction_id": "webasm-vs-agent-scope",
+        "key": "136:5:webasm-vs-agent-scope",
+        "kind": "question",
+        "labels": [
+          "A（推荐）互不打通：WebASM 站是浏览器内纯前端（打开/保存/导出本地文件），agent 走无头 CLI 的 MCP 会话；两者共享同一 config 的读写根约定但不共享进程"
+        ],
+        "ordinal": 5,
+        "selected": [
+          "independent"
+        ],
+        "source_message_index": 136
+      },
+      {
+        "interaction_id": "out-of-scope",
+        "key": "136:6:out-of-scope",
+        "kind": "question",
+        "labels": [
+          "A（推荐）不打包桌面端 GUI（.msi/.dmg/.AppImage 等），只取 CLI + Web build",
+          "B（推荐）不发布 linux aarch64 / arm64 windows 的 .spk",
+          "C（推荐）不做 macOS 公证/签名（沿用仓库未签名 spk 现状）",
+          "D（推荐）不做上游版本自动跟随与自动更新",
+          "E（推荐）不实现 --control 回环端口/远程 MCP 连接（只 stdio）"
+        ],
+        "ordinal": 6,
+        "selected": [
+          "no-desktop-app",
+          "no-arm-linux",
+          "no-macos-sign",
+          "no-auto-update",
+          "no-remote-control"
+        ],
+        "source_message_index": 136
+      }
+    ]
+  },
+  "created_at_ms": 1798724074024,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798724074024,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798724074024,
+      "revision": 2,
+      "source": "ai",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-0a3046444060",
+  "links": {
+    "effort": "gridcraft-req-0001",
+    "gate": null,
+    "interaction_group_key": "a188037c81bd",
+    "interaction_id": null,
+    "interaction_kind": null,
+    "interactions": [
+      {
+        "interaction_id": "config-keys",
+        "key": "136:1:config-keys",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 1,
+        "source_message_index": 136
+      },
+      {
+        "interaction_id": "modes",
+        "key": "136:2:modes",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 2,
+        "source_message_index": 136
+      },
+      {
+        "interaction_id": "webxui-pages-role",
+        "key": "136:3:webxui-pages-role",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 3,
+        "source_message_index": 136
+      },
+      {
+        "interaction_id": "skip-prebuild-switch",
+        "key": "136:4:skip-prebuild-switch",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 4,
+        "source_message_index": 136
+      },
+      {
+        "interaction_id": "webasm-vs-agent-scope",
+        "key": "136:5:webasm-vs-agent-scope",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 5,
+        "source_message_index": 136
+      },
+      {
+        "interaction_id": "out-of-scope",
+        "key": "136:6:out-of-scope",
+        "kind": "question",
+        "multiple": true,
+        "ordinal": 6,
+        "source_message_index": 136
+      }
+    ],
+    "multiple": null,
+    "node": "interaction-group:a188037c81bd",
+    "requirement_id": "req-0001",
+    "revision": "r8-8af0a41c1d34aac9",
+    "run_id": null,
+    "session_id": "session-1798723715138704602",
+    "source_message_index": null,
+    "stage": "requirement",
+    "ticket_id": null,
+    "tool_call_id": null,
+    "wait_id": null,
+    "work_item": null
+  },
+  "options": [],
+  "project_id": "proj-07f1dfd86473",
+  "question": "请一次回答本轮 6 个问题",
+  "question_reason": "第 2 轮已确定 7 项。现在进入第 3 轮，处理剩余的决策分支；这里需要确定配置、能力声明以及打包和预览的细节：",
+  "questions": [
+    {
+      "description": null,
+      "interaction_id": "config-keys",
+      "key": "136:1:config-keys",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "photocraft-parity",
+          "label": "A（推荐）照 photocraft：cli_path（空=包内 CLI）、read_roots（留空=<插件>/data/read）、write_root（留空=<插件>/data/write）、timeout_ms（1..300000，默认 60000）、extra_args、env；configCheck 跑 gridcraft-cli --version"
+        },
+        {
+          "description": null,
+          "id": "minimal-config",
+          "label": "B 只要 read_roots / write_root 两项，其余硬编码（timeout 固定 60s，不开放 extra_args/env）"
+        },
+        {
+          "description": null,
+          "id": "no-config",
+          "label": "C 完全不做配置文件：固定用 <插件>/data/read 与 data/write，CLI 只从包内找"
+        }
+      ],
+      "ordinal": 1,
+      "recommendation": {
+        "selected": [
+          "photocraft-parity"
+        ]
+      },
+      "source_message_index": 136,
+      "title": "插件配置键与默认值"
+    },
+    {
+      "description": null,
+      "interaction_id": "modes",
+      "key": "136:2:modes",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "service-tool",
+          "label": "A（推荐）[\"service\",\"tool\"]：既是常驻服务（UI 与 MCP 会话保持）也可一次性工具调用，和 photocraft 一致"
+        },
+        {
+          "description": null,
+          "id": "service-only",
+          "label": "B 只声明 [\"service\"]（最贴近 webxui-app-runtime 模板）"
+        }
+      ],
+      "ordinal": 2,
+      "recommendation": {
+        "selected": [
+          "service-tool"
+        ]
+      },
+      "source_message_index": 136,
+      "title": "manifest 的 modes 声明"
+    },
+    {
+      "description": null,
+      "interaction_id": "webxui-pages-role",
+      "key": "136:3:webxui-pages-role",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "no-pages",
+          "label": "A（推荐）不新增业务页面、不建 webxui/pages：ui.entry 直接指向 WebASM 站 index.html；webxui/ 工程保持模板现状，仅用于将来扩展"
+        },
+        {
+          "description": null,
+          "id": "one-notice-page",
+          "label": "B 建一个最小页面（webxui/pages/index.svelte，静态说明“入口是 WebASM 站”），让编辑器可预览/G2 有可确认快照；打包时仍以 WebASM 为入口"
+        },
+        {
+          "description": null,
+          "id": "control-console",
+          "label": "C 建一个 Svelte 控制台页（读 state 的最近工作簿、展示已加载能力），但 ui.entry 仍指 WebASM"
+        }
+      ],
+      "ordinal": 3,
+      "recommendation": {
+        "selected": [
+          "no-pages"
+        ]
+      },
+      "source_message_index": 136,
+      "title": "webxui/ 前端工程在本次交付里的角色（影响原型/G2 与编辑器预览）"
+    },
+    {
+      "description": null,
+      "interaction_id": "skip-prebuild-switch",
+      "key": "136:4:skip-prebuild-switch",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "skip-switch",
+          "label": "A（推荐）支持 GRIDCRAFT_SKIP_PREBUILD=1 只编 Rust 桥、清空 payload（照 photocraft）；入口页缺 WebASM 时给明确提示"
+        },
+        {
+          "description": null,
+          "id": "no-switch",
+          "label": "B 不提供跳过开关：每次构建都必须成功下载并校验 prebuild"
+        },
+        {
+          "description": null,
+          "id": "cache-only",
+          "label": "C 只允许用 .cache/prebuild 命中缓存（离线可编），不新增环境变量"
+        }
+      ],
+      "ordinal": 4,
+      "recommendation": {
+        "selected": [
+          "skip-switch"
+        ]
+      },
+      "source_message_index": 136,
+      "title": "开发期跳过 prebuild 的开关"
+    },
+    {
+      "description": null,
+      "interaction_id": "webasm-vs-agent-scope",
+      "key": "136:5:webasm-vs-agent-scope",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "independent",
+          "label": "A（推荐）互不打通：WebASM 站是浏览器内纯前端（打开/保存/导出本地文件），agent 走无头 CLI 的 MCP 会话；两者共享同一 config 的读写根约定但不共享进程"
+        },
+        {
+          "description": null,
+          "id": "shared-state",
+          "label": "B 轻桥接：WebASM 站通过 host-sdk 读插件的 state（最近工作簿列表）做展示"
+        },
+        {
+          "description": null,
+          "id": "agent-driven-ui",
+          "label": "C 深桥接：让 agent 通过 control 端口驱动浏览器里的 WebASM 实例（上游有 --control 7979 + agent-control.token）"
+        }
+      ],
+      "ordinal": 5,
+      "recommendation": {
+        "selected": [
+          "independent"
+        ]
+      },
+      "source_message_index": 136,
+      "title": "WebASM 站与 agent 面的关系（是否需要交互打通）"
+    },
+    {
+      "description": null,
+      "interaction_id": "out-of-scope",
+      "key": "136:6:out-of-scope",
+      "kind": "question",
+      "multiple": true,
+      "options": [
+        {
+          "description": null,
+          "id": "no-desktop-app",
+          "label": "A（推荐）不打包桌面端 GUI（.msi/.dmg/.AppImage 等），只取 CLI + Web build"
+        },
+        {
+          "description": null,
+          "id": "no-arm-linux",
+          "label": "B（推荐）不发布 linux aarch64 / arm64 windows 的 .spk"
+        },
+        {
+          "description": null,
+          "id": "no-macos-sign",
+          "label": "C（推荐）不做 macOS 公证/签名（沿用仓库未签名 spk 现状）"
+        },
+        {
+          "description": null,
+          "id": "no-auto-update",
+          "label": "D（推荐）不做上游版本自动跟随与自动更新"
+        },
+        {
+          "description": null,
+          "id": "no-remote-control",
+          "label": "E（推荐）不实现 --control 回环端口/远程 MCP 连接（只 stdio）"
+        }
+      ],
+      "ordinal": 6,
+      "recommendation": {
+        "selected": [
+          "no-desktop-app",
+          "no-arm-linux",
+          "no-macos-sign",
+          "no-auto-update",
+          "no-remote-control"
+        ]
+      },
+      "source_message_index": 136,
+      "title": "明确不做（Out of scope）确认"
+    }
+  ],
+  "resolution": {
+    "at_ms": 1798724074024,
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question",
+    "source": "ai"
+  },
+  "resolver": {
+    "auto": true,
+    "kind": "ai"
+  },
+  "revision": 2,
+  "source": "agent.question",
+  "status": "resolved",
+  "tool_arguments_summary": null,
+  "tool_name": null,
+  "tool_target": null,
+  "updated_at_ms": 1798724074024
+}
