@@ -1,7 +1,7 @@
 ---
 id: 04-23-manifest
 title: 23 个同名薄封装与 manifest 能力清单同步
-status: open
+status: claimed
 labels: [ready-for-agent]
 blocked_by: [3]
 part_of: gridcraft-req-0001/spec
