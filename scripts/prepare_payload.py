@@ -29,6 +29,7 @@ import os
 import posixpath
 import re
 import shutil
+import struct
 import sys
 import tarfile
 import urllib.request
@@ -40,6 +41,8 @@ MIRROR_PREFIX = "prebuild/gridcraft"
 CLI_BINARY_NAMES = ("gridcraft-cli", "gridcraft-cli.exe")
 WEB_DIR = Path("package") / "payload" / "web"
 BIN_DIR = Path("package") / "payload" / "bin"
+ICONS_DIR = Path("package") / "payload" / "icons"
+ICON_NAME = "gridcraft.png"
 
 MINIMAL_INDEX_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -203,7 +206,9 @@ def verify_asset(path: Path, entry: dict) -> None:
 
 
 def clear_payload(root: Path) -> None:
-    """Drop the previous web tree and the CLI binaries; never the plugin binary."""
+    """Drop the previous web tree, the CLI binaries and the extracted icon.
+
+    Never touches the plugin binary itself (payload/bin/gridcraft(.exe))."""
     web_dir = root / WEB_DIR
     if web_dir.exists():
         shutil.rmtree(web_dir)
@@ -213,6 +218,9 @@ def clear_payload(root: Path) -> None:
         candidate = bin_dir / name
         if candidate.exists():
             candidate.unlink()
+    icons_dir = root / ICONS_DIR
+    if icons_dir.exists():
+        shutil.rmtree(icons_dir)
 
 
 def shared_top_dir(names) -> str:
@@ -292,6 +300,55 @@ def extract_cli(archive: Path, binary: str, bin_dir: Path, log) -> Path:
     raise PrebuildError(f"unsupported CLI archive type for {name} (expected .zip, .tar.gz or .tgz)")
 
 
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def largest_png_in_ico(data: bytes) -> bytes:
+    """Pull the biggest PNG embedded in an .ico (Vista+ icon containers are PNGs)."""
+    if len(data) < 6:
+        raise PrebuildError("ICO 文件太小，没有图像条目")
+    _reserved, kind, count = struct.unpack_from("<HHH", data, 0)
+    if kind != 1:
+        raise PrebuildError(f"不是 .ico 文件（type={kind}）")
+    best = b""
+    for index in range(count):
+        offset = 6 + index * 16
+        if offset + 16 > len(data):
+            break
+        _w, _h, _colors, _res, _planes, _bpp, size, image_offset = struct.unpack_from(
+            "<BBBBHHII", data, offset
+        )
+        blob = data[image_offset : image_offset + size]
+        if blob.startswith(PNG_MAGIC) and len(blob) > len(best):
+            best = blob
+    if not best:
+        raise PrebuildError(".ico 里没有 PNG 图像条目（只有旧式 BMP 条目）")
+    return best
+
+
+def extract_icon(web_dir: Path, icons_dir: Path, log) -> Path:
+    """Take the upstream app icon out of the flattened web site and write it as PNG.
+
+    The web zip ships the app icon as `gridcraft-<hash>.ico`; its entries are PNGs,
+    so the largest one becomes `payload/icons/gridcraft.png` (the manifest's `icons`).
+    """
+    icons = sorted(web_dir.glob("*.ico"))
+    if not icons:
+        raise PrebuildError(
+            f"{WEB_DIR.as_posix()} 里没有 .ico 文件：manifest 声明的 icons 会落位失败"
+        )
+    source = icons[0]
+    png = largest_png_in_ico(source.read_bytes())
+    icons_dir.mkdir(parents=True, exist_ok=True)
+    target = icons_dir / ICON_NAME
+    target.write_bytes(png)
+    log(
+        f"prebuild extracted the app icon: {(ICONS_DIR / ICON_NAME).as_posix()} "
+        f"({len(png)} bytes, largest PNG in {source.name})"
+    )
+    return target
+
+
 def normalize_index_html(web_dir: Path, log) -> list:
     """Rewrite root-absolute asset references so the site works under a base href."""
     index = web_dir / "index.html"
@@ -345,6 +402,7 @@ def prepare(root: Path, platform: str, prebuild: dict, env: dict, log) -> int:
     web_dir = root / WEB_DIR
     extract_web(sources[web_entry_for(prebuild)["name"]], web_dir, log)
     normalize_index_html(web_dir, log)
+    extract_icon(web_dir, root / ICONS_DIR, log)
     extract_cli(sources[cli_entry["name"]], binary, root / BIN_DIR, log)
     log(f"prebuild ready for {platform}: {WEB_DIR.as_posix()}/index.html + {BIN_DIR.as_posix()}/{binary}")
     return 0

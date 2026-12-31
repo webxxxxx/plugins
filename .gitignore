@@ -9,5 +9,6 @@ node_modules/
 sdk/
 package/payload/bin/
 package/payload/web/
+package/payload/icons/
 .cache/
 __pycache__/
