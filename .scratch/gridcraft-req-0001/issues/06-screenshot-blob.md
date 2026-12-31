@@ -1,7 +1,7 @@
 ---
 id: 06-screenshot-blob
 title: screenshot 与大结果的 blob 交回
-status: open
+status: claimed
 labels: [ready-for-agent]
 blocked_by: [3]
 part_of: gridcraft-req-0001/spec
