@@ -59,6 +59,45 @@
         "type": "object"
       },
       "name": "bootstrap"
+    },
+    {
+      "desc": "发现上游 GridCraft MCP 工具面（tools/list 动态返回，含名称、描述与 inputSchema）",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "tools"
+    },
+    {
+      "desc": "透传调用任意上游 GridCraft MCP 工具：tool 是 tools 返回的名字，arguments 原样转发；tools 类之外的调用为 write，路径限制在读/写根内",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "desc": "该工具的参数对象；无参数时传 {}",
+            "type": "object"
+          },
+          "timeout_ms": {
+            "desc": "本次调用的超时；缺省用配置里的 timeout_ms",
+            "maximum": 300000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "tool": {
+            "desc": "上游 MCP 工具名，例如 read_range、set_cell、save_workbook",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "type": "object"
+      },
+      "name": "call"
     }
   ],
   "dependencies": [],

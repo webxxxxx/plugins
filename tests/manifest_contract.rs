@@ -5,7 +5,7 @@
 //! 插件既作为常驻服务又暴露能力面。自带 UI 的路径写错会让宿主注入的
 //! `<base href>` 下所有静态资源 404，所以路径与目录深度的断言不放宽。
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 fn manifest() -> Value {
     let raw = include_str!("../package/manifest.json");
@@ -74,6 +74,64 @@ fn ui_declaration_carries_the_type_field_the_packager_requires() {
     assert_eq!(
         ui_type, "static",
         "自带 UI 是上游静态站（WebASM），ui.type 固定为 static"
+    );
+}
+
+#[test]
+fn manifest_capabilities_match_the_plugin_surface() {
+    // `Plugin::CAPABILITIES` 必须与 manifest 的 capabilities[].name 完全一致：
+    // 多了宿主会拒绝声明，少了宿主根本不会转发那个调用。
+    let manifest = manifest();
+    let declared: Vec<&str> = manifest["capabilities"]
+        .as_array()
+        .expect("capabilities 必须是数组")
+        .iter()
+        .map(|capability| capability["name"].as_str().expect("能力要有 name"))
+        .collect();
+    let implemented = <gridcraft::GridCraft as svcd_plugin::Plugin>::CAPABILITIES;
+
+    let mut declared_sorted = declared.clone();
+    declared_sorted.sort_unstable();
+    let mut implemented_sorted = implemented.to_vec();
+    implemented_sorted.sort_unstable();
+    assert_eq!(
+        declared_sorted, implemented_sorted,
+        "manifest 的能力清单与 Plugin::CAPABILITIES 不一致"
+    );
+
+    // 每个能力都要有 inputSchema，否则宿主没法把参数告诉调用方
+    for capability in manifest["capabilities"].as_array().unwrap() {
+        assert!(
+            capability["inputSchema"].is_object(),
+            "能力 {} 缺 inputSchema",
+            capability["name"]
+        );
+    }
+}
+
+#[test]
+fn the_mcp_capabilities_are_declared_with_their_effects() {
+    let manifest = manifest();
+    let capability = |name: &str| -> Value {
+        manifest["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["name"] == json!(name))
+            .cloned()
+            .unwrap_or_else(|| panic!("manifest 缺能力 {name}"))
+    };
+
+    let tools = capability("tools");
+    assert_eq!(tools["effect"], json!("read"), "tools 只是发现面，应当是 read");
+
+    let call = capability("call");
+    assert_eq!(call["effect"], json!("write"), "call 能写工作簿，必须标 write");
+    let required = call["inputSchema"]["required"].as_array().expect("call 要有 required");
+    assert!(required.contains(&json!("tool")), "call 必须要求 tool");
+    assert!(
+        call["inputSchema"]["properties"]["timeout_ms"]["maximum"] == json!(300_000),
+        "timeout_ms 的上限要与配置一致"
     );
 }
 
