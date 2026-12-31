@@ -33,3 +33,17 @@ workbench diagnosis:
 > `skills/qiniu-prebuild` 的实体在 `D:\learn\harmess_workspace\plugins\skills\qiniu-prebuild`，属于宿主插件仓（它自成一个 git 仓库），不在 WordCraft 项目工作区内；而当前是 read_write 模式，写入被限制在工作区内。而且“完善 skills”具体要补什么没有写明：候选是把它吸收进 WordCraft 已经实现的“版本目录不可变检查”和“上传后逐对象回读校验”，以及补上“无凭据时 CI 上传”的实际可执行步骤。这属于业务和范围决策。
 > 
 > 因此我没有改动任何标签，`needs-triage` 保持不变。需要你定一下推进方式：
+
+### comment 2
+<!-- deck:at_ms=1798747171912 -->
+
+workbench diagnosis:
+
+> 本轮我又复核了两点事实，它们决定实施时能否顺利执行：
+> 
+> - 脚本层测试（`python -B -m unittest discover -s scripts/tests`）**63 项全过**，仓库内与镜像、上传、回读相关的逻辑、workflow、README、验收记录都已就位，因此 `repo-side` 的可改动范围其实很窄，只剩两项：给 workflow 上传任务加“无 secrets 就跳过”的守卫，并让验收文档等真实上传后再更新。
+> - 关键阻塞仍未解除：① `QINIU_ACCESS_KEY/SECRET_KEY/BUCKET/DOMAIN` 在运行环境里仍全为 `<unset>`；② 仓库里没有 `.cache/prebuild/v0.22.0/`，而且 `release-assets.githubusercontent.com` 在本机 DNS 被解析成 `127.0.0.1`，导致资产下载不下来；③ 当前会话仍是 `read_write`，而 `skills/qiniu-prebuild` 位于 `D:\learn\harmess_workspace\plugins\skills\`（工作区外），所以我无法写入该目录；另外，仓库中 `scripts/qiniu_prebuild.py` 与技能版只是同源副本，测试只检查本仓副本存在，**没有**跨仓库逐字节断言，跨仓库改动能通过测试。
+> - 顺带发现一个待确认点：workflow 的 `mirror` 任务直接引用 `secrets.QINIU_*`；这些 secrets 未配置时，环境变量为空，该任务会失败退出，而不是“跳过”。这正落在“完善 skills 和工作流”的范围内。
+> 
+> 请确认就绪条件，确认后我再完成分诊并把标签切到 `ready-for-agent`：
+
