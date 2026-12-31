@@ -1,0 +1,278 @@
+{
+  "ai_recommendation": {
+    "answer": {
+      "answers": [
+        {
+          "interaction_id": "schema-fidelity",
+          "key": "147:1:schema-fidelity",
+          "kind": "question",
+          "ordinal": 1,
+          "selected": [
+            "static-mirror"
+          ],
+          "source_message_index": 147
+        },
+        {
+          "interaction_id": "screenshot-blob",
+          "key": "147:2:screenshot-blob",
+          "kind": "question",
+          "ordinal": 2,
+          "selected": [
+            "blob-like-photocraft"
+          ],
+          "source_message_index": 147
+        },
+        {
+          "interaction_id": "docs-scope",
+          "key": "147:3:docs-scope",
+          "kind": "question",
+          "ordinal": 3,
+          "selected": [
+            "readme-full",
+            "changelog",
+            "glossary-adr"
+          ],
+          "source_message_index": 147
+        }
+      ]
+    },
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question"
+  },
+  "allow_free_text": false,
+  "answer": {
+    "answers": [
+      {
+        "interaction_id": "schema-fidelity",
+        "key": "147:1:schema-fidelity",
+        "kind": "question",
+        "labels": [
+          "A（推荐）按上游 docs/mcp.md 的 23 个工具手写静态 inputSchema 进 manifest（agent 不用先 tools 也能知道参数），运行期仍以 tools 返回为准"
+        ],
+        "ordinal": 1,
+        "selected": [
+          "static-mirror"
+        ],
+        "source_message_index": 147
+      },
+      {
+        "interaction_id": "screenshot-blob",
+        "key": "147:2:screenshot-blob",
+        "kind": "question",
+        "labels": [
+          "A（推荐）照 photocraft 的 render_preview：PNG 内容块解码后写宿主 temp incoming/，按 $blobPath 交回；超过 1 MiB 的 JSON 结果同样走 blob"
+        ],
+        "ordinal": 2,
+        "selected": [
+          "blob-like-photocraft"
+        ],
+        "source_message_index": 147
+      },
+      {
+        "interaction_id": "docs-scope",
+        "key": "147:3:docs-scope",
+        "kind": "question",
+        "labels": [
+          "A（推荐）README.md：能力表（23+2）、配置、文件边界、WebASM 入口、构建与七牛镜像、许可与体积说明，按正文重写",
+          "B（推荐）changelog.json 增加 0.1.0 条目（spk 化 + MCP 桥 + WebASM 入口 + prebuild 镜像）",
+          "C（推荐）仓库内写 GLOSSARY.md（预构建镜像、桥、WebASM入口等术语）与一条 ADR（为何 WebASM 占 payload/web 根、Vite 构建在纯 WebASM 模式下跳过）"
+        ],
+        "ordinal": 3,
+        "selected": [
+          "readme-full",
+          "changelog",
+          "glossary-adr"
+        ],
+        "source_message_index": 147
+      }
+    ]
+  },
+  "created_at_ms": 1798724310176,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798724310176,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798724310176,
+      "revision": 2,
+      "source": "ai",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-052b6f68d6df",
+  "links": {
+    "effort": "gridcraft-req-0001",
+    "gate": null,
+    "interaction_group_key": "b3955cd40be1",
+    "interaction_id": null,
+    "interaction_kind": null,
+    "interactions": [
+      {
+        "interaction_id": "schema-fidelity",
+        "key": "147:1:schema-fidelity",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 1,
+        "source_message_index": 147
+      },
+      {
+        "interaction_id": "screenshot-blob",
+        "key": "147:2:screenshot-blob",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 2,
+        "source_message_index": 147
+      },
+      {
+        "interaction_id": "docs-scope",
+        "key": "147:3:docs-scope",
+        "kind": "question",
+        "multiple": true,
+        "ordinal": 3,
+        "source_message_index": 147
+      }
+    ],
+    "multiple": null,
+    "node": "interaction-group:b3955cd40be1",
+    "requirement_id": "req-0001",
+    "revision": "r10-9c3e3f3e9c86d1cd",
+    "run_id": null,
+    "session_id": "session-1798723715138704602",
+    "source_message_index": null,
+    "stage": "requirement",
+    "ticket_id": null,
+    "tool_call_id": null,
+    "wait_id": null,
+    "work_item": null
+  },
+  "options": [],
+  "project_id": "proj-07f1dfd86473",
+  "question": "请一次回答本轮 3 个问题",
+  "question_reason": "第 4 轮已确认：当包内 CLI 缺失时，能力调用返回明确错误、插件照常启动；摘要信息在实施阶段固定下来；版本保持 0.1.0；常驻会话在出错后自动重启；验收覆盖 cargo/python/dry-run/打包后校验。\n\n再补充两项待定内容（`effect-declaration` 连续两轮没收到答复，这里再放一次）：",
+  "questions": [
+    {
+      "description": null,
+      "interaction_id": "schema-fidelity",
+      "key": "147:1:schema-fidelity",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "static-mirror",
+          "label": "A（推荐）按上游 docs/mcp.md 的 23 个工具手写静态 inputSchema 进 manifest（agent 不用先 tools 也能知道参数），运行期仍以 tools 返回为准"
+        },
+        {
+          "description": null,
+          "id": "loose-schema",
+          "label": "B 每个薄封装能力只声明宽松 schema（对象/可选字段），精确 schema 一律靠 tools 动态发现"
+        },
+        {
+          "description": null,
+          "id": "hybrid",
+          "label": "C 高频工具（set_cell/read_range/write_range/evaluate_formula/execute_command/open_workbook/save_workbook）写静态精确 schema，其余宽松"
+        }
+      ],
+      "ordinal": 1,
+      "recommendation": {
+        "selected": [
+          "static-mirror"
+        ]
+      },
+      "source_message_index": 147,
+      "title": "23 个能力的 inputSchema 从哪里来"
+    },
+    {
+      "description": null,
+      "interaction_id": "screenshot-blob",
+      "key": "147:2:screenshot-blob",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "blob-like-photocraft",
+          "label": "A（推荐）照 photocraft 的 render_preview：PNG 内容块解码后写宿主 temp incoming/，按 $blobPath 交回；超过 1 MiB 的 JSON 结果同样走 blob"
+        },
+        {
+          "description": null,
+          "id": "base64-inline",
+          "label": "B 直接把 PNG 以 base64 塞进 JSON（简单，但受 1 MiB 控制帧限制）"
+        },
+        {
+          "description": null,
+          "id": "blob-plus-scope",
+          "label": "C 走 blob，并把结果路径限定在插件 data 目录（不放宿主 temp）"
+        }
+      ],
+      "ordinal": 2,
+      "recommendation": {
+        "selected": [
+          "blob-like-photocraft"
+        ]
+      },
+      "source_message_index": 147,
+      "title": "screenshot / 大结果怎么交回宿主"
+    },
+    {
+      "description": null,
+      "interaction_id": "docs-scope",
+      "key": "147:3:docs-scope",
+      "kind": "question",
+      "multiple": true,
+      "options": [
+        {
+          "description": null,
+          "id": "readme-full",
+          "label": "A（推荐）README.md：能力表（23+2）、配置、文件边界、WebASM 入口、构建与七牛镜像、许可与体积说明，按正文重写"
+        },
+        {
+          "description": null,
+          "id": "changelog",
+          "label": "B（推荐）changelog.json 增加 0.1.0 条目（spk 化 + MCP 桥 + WebASM 入口 + prebuild 镜像）"
+        },
+        {
+          "description": null,
+          "id": "glossary-adr",
+          "label": "C（推荐）仓库内写 GLOSSARY.md（预构建镜像、桥、WebASM入口等术语）与一条 ADR（为何 WebASM 占 payload/web 根、Vite 构建在纯 WebASM 模式下跳过）"
+        },
+        {
+          "description": null,
+          "id": "no-docs",
+          "label": "D 不动文档，只留代码与 manifest"
+        }
+      ],
+      "ordinal": 3,
+      "recommendation": {
+        "selected": [
+          "readme-full",
+          "changelog",
+          "glossary-adr"
+        ]
+      },
+      "source_message_index": 147,
+      "title": "随本次交付更新的文档"
+    }
+  ],
+  "resolution": {
+    "at_ms": 1798724310176,
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question",
+    "source": "ai"
+  },
+  "resolver": {
+    "auto": true,
+    "kind": "ai"
+  },
+  "revision": 2,
+  "source": "agent.question",
+  "status": "resolved",
+  "tool_arguments_summary": null,
+  "tool_name": null,
+  "tool_target": null,
+  "updated_at_ms": 1798724310176
+}

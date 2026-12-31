@@ -1,0 +1,81 @@
+{
+  "ai_recommendation": null,
+  "allow_free_text": true,
+  "answer": {
+    "label": "确认，进入原型",
+    "value": "approve"
+  },
+  "created_at_ms": 1798724363113,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798724363113,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798724363113,
+      "revision": 2,
+      "source": "rule",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-a4956e602213",
+  "links": {
+    "effort": "gridcraft-req-0001",
+    "gate": "G1",
+    "interaction_group_key": null,
+    "interaction_id": null,
+    "interaction_kind": null,
+    "interactions": null,
+    "multiple": null,
+    "node": "gate1",
+    "requirement_id": "req-0001",
+    "revision": "r12-1eb51d9d2bf15d7f",
+    "run_id": "run-1798723714814-4",
+    "session_id": null,
+    "source_message_index": null,
+    "stage": "requirement",
+    "ticket_id": null,
+    "tool_call_id": null,
+    "wait_id": "gate1#1",
+    "work_item": null
+  },
+  "options": [
+    {
+      "description": null,
+      "id": "approve",
+      "label": "确认，进入原型"
+    },
+    {
+      "description": null,
+      "id": "rework",
+      "label": "退回修改需求"
+    }
+  ],
+  "project_id": "proj-07f1dfd86473",
+  "question": "确认需求与规格（G1）",
+  "question_reason": null,
+  "questions": [],
+  "resolution": {
+    "at_ms": 1798724363113,
+    "confidence": 1.0,
+    "rationale": "项目自动审批开启：自动确认 G1",
+    "source": "rule"
+  },
+  "resolver": {
+    "auto": true,
+    "confidence": 1.0,
+    "default_option": "approve",
+    "kind": "rule",
+    "rationale": "项目自动审批开启：自动确认 G1"
+  },
+  "revision": 2,
+  "source": "flow.on_pause",
+  "status": "resolved",
+  "tool_arguments_summary": null,
+  "tool_name": null,
+  "tool_target": null,
+  "updated_at_ms": 1798724363113
+}

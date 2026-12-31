@@ -1,0 +1,15 @@
+{
+  "backend": "rust",
+  "created_at_ms": 1798659060978,
+  "default_page_migrated": true,
+  "frontend": "svelte",
+  "headless": false,
+  "id": "proj-07f1dfd86473",
+  "kind": "complex",
+  "self_hosted_ui": true,
+  "skip_review": true,
+  "slug": "gridcraft",
+  "title": "GridCraft",
+  "updated_at_ms": 1798731215565,
+  "version": 1
+}

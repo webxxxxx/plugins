@@ -1,0 +1,69 @@
+{
+  "format": "webxui.component/1",
+  "name": "PluginView",
+  "title": "PluginView",
+  "description": "插件页面：用短期 UI token 加载插件首页（类似 iframe），可用 plugin.action 通过同源 DOM 触发页面里的点击/输入/上传动作",
+  "entry": "PluginView.svelte",
+  "props": {
+    "plugin": {
+      "type": "string",
+      "required": true,
+      "description": "插件 id"
+    },
+    "query": {
+      "type": "json",
+      "description": "加载参数（对象或查询串，可绑定数据）：自动转为 query string 合并进插件页面 URL"
+    },
+    "title": {
+      "type": "string",
+      "description": "iframe 的可访问名称"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "enum"
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  }
+}

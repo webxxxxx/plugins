@@ -1,0 +1,142 @@
+{
+  "format": "webxui.component/1",
+  "name": "Canvas",
+  "title": "Canvas",
+  "description": "画布：scene（静态形状）或 nodes/edges（工作流节点图）；支持左侧节点库（nodeTemplates）拖入/点击添加、DragSource 外部投放、平移/缩放、拖节点、状态色调与连线色调",
+  "entry": "Canvas.svelte",
+  "props": {
+    "scene": {
+      "type": "json",
+      "description": "静态形状：rect/line/circle/text"
+    },
+    "nodes": {
+      "type": "json",
+      "description": "工作流节点：{id,x,y,label?,overline?,subtitle?,icon?,kind?,width?,height?,status?,tools?}[]；status 决定整块色调与右上角图标，tools 是选中时工具条的图标名"
+    },
+    "nodeTemplates": {
+      "type": "json",
+      "description": "左侧节点库模板：{label,kind?,overline?,subtitle?,icon?,status?,width?,height?,tools?}[]；非空时渲染节点库（palette=false 时只作为外部拖拽的模板表），拖入或点击模板会生成节点写回 nodes 并发 nodeAdd"
+    },
+    "paletteTitle": {
+      "type": "string",
+      "default": "节点库",
+      "description": "节点库标题；空串只隐藏标题"
+    },
+    "palette": {
+      "type": "boolean",
+      "default": true,
+      "description": "是否渲染内置节点库；false 时仍可用 nodeTemplates 解析外部 DragSource 的 kind"
+    },
+    "acceptDrop": {
+      "type": "boolean",
+      "description": "接受 DragSource 投放；为空画布也进入工作流模式并成为投放目标"
+    },
+    "edges": {
+      "type": "json",
+      "description": "连线：{from,to,label?,tone?,dashed?}[]；tone=default/success/warning/danger/muted"
+    },
+    "viewport": {
+      "type": "json",
+      "description": "视口：{x,y,zoom}（bindable）"
+    },
+    "selected": {
+      "type": "string",
+      "description": "选中节点 id（bindable）"
+    },
+    "selectedIds": {
+      "type": "json",
+      "description": "多选节点 id（bindable）"
+    },
+    "selectedEdge": {
+      "type": "json",
+      "description": "选中的连线详情 {from,to,label?,fromLabel,toLabel}（bindable）"
+    },
+    "selectedNode": {
+      "type": "json",
+      "description": "选中的完整节点对象 {id,label,...}（bindable）"
+    },
+    "grid": {
+      "type": "boolean",
+      "description": "点阵背景"
+    },
+    "snap": {
+      "type": "boolean",
+      "description": "拖动吸附（对齐其它节点 / 8px 网格）"
+    },
+    "minimap": {
+      "type": "boolean",
+      "description": "右下角缩略图"
+    },
+    "minZoom": {
+      "type": "number"
+    },
+    "maxZoom": {
+      "type": "number"
+    },
+    "background": {
+      "type": "string"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "enum"
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "events": {
+    "nodeClick": {},
+    "nodeDoubleClick": {},
+    "nodeMove": {},
+    "nodeTool": {},
+    "nodeAdd": {},
+    "nodeDrop": {},
+    "viewportChange": {},
+    "canvasClick": {},
+    "connect": {},
+    "deleteSelected": {},
+    "edgeClick": {},
+    "edgeDelete": {},
+    "edgeReconnect": {}
+  }
+}

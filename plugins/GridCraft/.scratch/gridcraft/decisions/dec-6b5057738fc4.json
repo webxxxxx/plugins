@@ -1,0 +1,77 @@
+{
+  "ai_recommendation": null,
+  "allow_free_text": false,
+  "answer": {
+    "label": "批准",
+    "value": "approve"
+  },
+  "created_at_ms": 1798723731039,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798723731039,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798723747031,
+      "revision": 2,
+      "source": "human",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-6b5057738fc4",
+  "links": {
+    "effort": null,
+    "gate": null,
+    "interaction_group_key": null,
+    "interaction_id": null,
+    "interaction_kind": null,
+    "interactions": null,
+    "multiple": null,
+    "node": "approval:call_01_F96BoCNczDZsBGsbAlGF1712",
+    "requirement_id": null,
+    "revision": "r4-eaf907cbf0d9b9bd",
+    "run_id": null,
+    "session_id": "session-1798723715138704602",
+    "source_message_index": null,
+    "stage": "requirement",
+    "ticket_id": null,
+    "tool_call_id": "call_01_F96BoCNczDZsBGsbAlGF1712",
+    "wait_id": null,
+    "work_item": null
+  },
+  "options": [
+    {
+      "description": null,
+      "id": "approve",
+      "label": "批准"
+    },
+    {
+      "description": null,
+      "id": "deny",
+      "label": "拒绝"
+    }
+  ],
+  "project_id": "proj-07f1dfd86473",
+  "question": "agent 请求调用 tools_search，是否批准？",
+  "question_reason": null,
+  "questions": [],
+  "resolution": {
+    "at_ms": 1798723747031,
+    "rationale": "已在 agent 中批准",
+    "source": "human"
+  },
+  "resolver": {
+    "auto": false,
+    "kind": "human"
+  },
+  "revision": 2,
+  "source": "agent.approval",
+  "status": "resolved",
+  "tool_arguments_summary": "{\"limit\":20,\"query\":\"manifest\"}",
+  "tool_name": "tools_call",
+  "tool_target": "tools_search",
+  "updated_at_ms": 1798723747031
+}

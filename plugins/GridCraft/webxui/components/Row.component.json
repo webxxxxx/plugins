@@ -1,0 +1,112 @@
+{
+  "format": "webxui.component/1",
+  "name": "Row",
+  "title": "Row",
+  "description": "水平布局容器；children 放子组件，gap/padding/align/justify/wrap 控制排布，fillViewport 撑满视口高度",
+  "entry": "Row.svelte",
+  "props": {
+    "gap": {
+      "type": "number",
+      "description": "子元素间距（DIP）"
+    },
+    "align": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "justify": {
+      "type": "\"start\" | \"center\" | \"end\" | \"space-between\""
+    },
+    "weight": {
+      "type": "number",
+      "description": "flex-grow 权重，按比例分配剩余空间"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow（与 weight 同义）"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    },
+    "fillViewport": {
+      "type": "boolean",
+      "description": "占满可视窗口高度（min-height:100vh）；页面根 Column 或全高侧栏用，比固定 height 更适应窗口变化"
+    },
+    "gapX": {
+      "type": "number",
+      "description": "列间距（DIP）"
+    },
+    "gapY": {
+      "type": "number",
+      "description": "行间距（DIP）"
+    },
+    "padding": {
+      "type": "number",
+      "description": "四边内边距（DIP）"
+    },
+    "paddingX": {
+      "type": "number",
+      "description": "水平内边距（DIP）"
+    },
+    "paddingY": {
+      "type": "number",
+      "description": "垂直内边距（DIP）"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "overflow": {
+      "type": "\"visible\" | \"hidden\" | \"auto\""
+    },
+    "wrap": {
+      "type": "boolean",
+      "description": "主轴放不下时换行"
+    },
+    "responsive": {
+      "type": "\"none\" | \"wrap\" | \"stack\" | \"card\" | \"hide\"",
+      "default": "none",
+      "description": "移动端行为：隐藏 / 换行 / 纵向堆叠 / 首项独占一行"
+    }
+  },
+  "slots": {
+    "children": {
+      "description": "子内容列表（Svelte snippet）"
+    }
+  },
+  "events": {}
+}

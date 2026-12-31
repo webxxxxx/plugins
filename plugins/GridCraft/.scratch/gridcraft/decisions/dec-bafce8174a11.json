@@ -1,0 +1,522 @@
+{
+  "ai_recommendation": {
+    "answer": {
+      "answers": [
+        {
+          "interaction_id": "bridge-shape",
+          "key": "113:1:bridge-shape",
+          "kind": "question",
+          "ordinal": 1,
+          "selected": [
+            "mcp-bridge"
+          ],
+          "source_message_index": 113
+        },
+        {
+          "interaction_id": "capability-surface",
+          "key": "113:2:capability-surface",
+          "kind": "question",
+          "ordinal": 2,
+          "selected": [
+            "two-layer"
+          ],
+          "source_message_index": 113
+        },
+        {
+          "interaction_id": "ui-entry",
+          "key": "113:3:ui-entry",
+          "kind": "question",
+          "ordinal": 3,
+          "selected": [
+            "webasm-root"
+          ],
+          "source_message_index": 113
+        },
+        {
+          "interaction_id": "prebuild-strategy",
+          "key": "113:4:prebuild-strategy",
+          "kind": "question",
+          "ordinal": 4,
+          "selected": [
+            "mirror-first-fallback"
+          ],
+          "source_message_index": 113
+        },
+        {
+          "interaction_id": "file-boundary",
+          "key": "113:5:file-boundary",
+          "kind": "question",
+          "ordinal": 5,
+          "selected": [
+            "photocraft-like"
+          ],
+          "source_message_index": 113
+        },
+        {
+          "interaction_id": "platforms",
+          "key": "113:6:platforms",
+          "kind": "question",
+          "ordinal": 6,
+          "selected": [
+            "same-as-photocraft"
+          ],
+          "source_message_index": 113
+        },
+        {
+          "interaction_id": "template-caps",
+          "key": "113:7:template-caps",
+          "kind": "question",
+          "ordinal": 7,
+          "selected": [
+            "keep-all"
+          ],
+          "source_message_index": 113
+        }
+      ]
+    },
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question"
+  },
+  "allow_free_text": false,
+  "answer": {
+    "answers": [
+      {
+        "interaction_id": "bridge-shape",
+        "key": "113:1:bridge-shape",
+        "kind": "question",
+        "labels": [
+          "A（推荐）Rust 桥 + 包内 CLI 的 MCP stdio：插件能力映射 GridCraft MCP 工具，复用 photocraft 的桥/握手/超时骨架"
+        ],
+        "ordinal": 1,
+        "selected": [
+          "mcp-bridge"
+        ],
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "capability-surface",
+        "key": "113:2:capability-surface",
+        "kind": "question",
+        "labels": [
+          "A（推荐）两层都给：tools（动态发现上游工具面）+ call（通用透传，新工具不用改插件）＋ 对上游全部 MCP 工具做薄封装能力，并在 manifest 里声明"
+        ],
+        "ordinal": 2,
+        "selected": [
+          "two-layer"
+        ],
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "ui-entry",
+        "key": "113:3:ui-entry",
+        "kind": "question",
+        "labels": [
+          "A（推荐）照 photocraft：web zip 解到 package/payload/web 根，manifest ui.entry 直接指向 WebASM 的 index.html；现有 webxui 前端工程保留但不承载业务页面"
+        ],
+        "ordinal": 3,
+        "selected": [
+          "webasm-root"
+        ],
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "prebuild-strategy",
+        "key": "113:4:prebuild-strategy",
+        "kind": "question",
+        "labels": [
+          "B 七牛优先，镜像缺失时显式回退 GitHub release 并在日志里打印回退（qiniu-prebuild skill §4.3 的做法）"
+        ],
+        "ordinal": 4,
+        "selected": [
+          "mirror-first-fallback"
+        ],
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "file-boundary",
+        "key": "113:5:file-boundary",
+        "kind": "question",
+        "labels": [
+          "A（推荐）沿用 photocraft：config 里 read_roots / write_root，插件只把根目录原样传给 CLI，路径越界由 GridCraft 自己拒绝"
+        ],
+        "ordinal": 5,
+        "selected": [
+          "photocraft-like"
+        ],
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "platforms",
+        "key": "113:6:platforms",
+        "kind": "question",
+        "labels": [
+          "A（推荐）x86_64-pc-windows-msvc、x86_64-unknown-linux-gnu、x86_64-apple-darwin、aarch64-apple-darwin（上游都有对应 CLI 资产）"
+        ],
+        "ordinal": 6,
+        "selected": [
+          "same-as-photocraft"
+        ],
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "template-caps",
+        "key": "113:7:template-caps",
+        "kind": "question",
+        "labels": [
+          "A（推荐）保留 ping / state / bootstrap 原样：state 继续作为业务持久化（state/state.json），bootstrap 安装时排队 turso.migrate"
+        ],
+        "ordinal": 7,
+        "selected": [
+          "keep-all"
+        ],
+        "source_message_index": 113
+      }
+    ]
+  },
+  "created_at_ms": 1798723909411,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798723909411,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798723909411,
+      "revision": 2,
+      "source": "ai",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-bafce8174a11",
+  "links": {
+    "effort": "gridcraft-req-0001",
+    "gate": null,
+    "interaction_group_key": "9830f0764476",
+    "interaction_id": null,
+    "interaction_kind": null,
+    "interactions": [
+      {
+        "interaction_id": "bridge-shape",
+        "key": "113:1:bridge-shape",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 1,
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "capability-surface",
+        "key": "113:2:capability-surface",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 2,
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "ui-entry",
+        "key": "113:3:ui-entry",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 3,
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "prebuild-strategy",
+        "key": "113:4:prebuild-strategy",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 4,
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "file-boundary",
+        "key": "113:5:file-boundary",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 5,
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "platforms",
+        "key": "113:6:platforms",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 6,
+        "source_message_index": 113
+      },
+      {
+        "interaction_id": "template-caps",
+        "key": "113:7:template-caps",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 7,
+        "source_message_index": 113
+      }
+    ],
+    "multiple": null,
+    "node": "interaction-group:9830f0764476",
+    "requirement_id": "req-0001",
+    "revision": "r6-564f66d3db574dd7",
+    "run_id": null,
+    "session_id": "session-1798723715138704602",
+    "source_message_index": null,
+    "stage": "requirement",
+    "ticket_id": null,
+    "tool_call_id": null,
+    "wait_id": null,
+    "work_item": null
+  },
+  "options": [],
+  "project_id": "proj-07f1dfd86473",
+  "question": "请一次回答本轮 7 个问题",
+  "question_reason": "已确认上游事实与参考实现，接下来进入第一轮提问；下面是本轮的决策树题目。\n\n先说明**已查证的事实**，它们不占用提问：\n\n- 上游是 `storytold/gridcraft`（ArtCraft 家族，纯 Rust 电子表格）**v0.20.0**：官方提供 headless CLI（`gridcraft-cli`，面向上脚本与 agent）、desktop app、**Web build `gridcraft-web-0.20.0.zip`**，并明确写着“每个 ribbon 按钮、菜单项和公式都能被 agent 通过 MCP server / CLI / JSON 控制通道驱动”。\n- 本仓库的现成参考：`plugins/photocraft`（无头 MCP 桥 + 内置 WebASM 站做 `ui.entry` + `.cache/prebuild` 校验下载），以及 `skills/qiniu-prebuild`（`prebuild/<project>/<version>/` + `SHA256SUMS` + `manifest.json`，凭据只进环境变量）。\n- 本项目现状：标准 spk 模板，只有 `ping` / `state` / `bootstrap` 三个能力与空 `webxui/` 前端工程，没有业务代码。",
+  "questions": [
+    {
+      "description": null,
+      "interaction_id": "bridge-shape",
+      "key": "113:1:bridge-shape",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "mcp-bridge",
+          "label": "A（推荐）Rust 桥 + 包内 CLI 的 MCP stdio：插件能力映射 GridCraft MCP 工具，复用 photocraft 的桥/握手/超时骨架"
+        },
+        {
+          "description": null,
+          "id": "cli-json",
+          "label": "B Rust 桥 + CLI 一次性 JSON 命令行（不保持 MCP 长连接，每次调用起一个子进程）"
+        },
+        {
+          "description": null,
+          "id": "web-only",
+          "label": "C 不打包 CLI：只做 WebASM 静态站 + state 能力，agent 能力仅限文件/状态读写"
+        },
+        {
+          "description": null,
+          "id": "other",
+          "label": "D 其它（我在下面补充说明）"
+        }
+      ],
+      "ordinal": 1,
+      "recommendation": {
+        "selected": [
+          "mcp-bridge"
+        ]
+      },
+      "source_message_index": 113,
+      "title": "能力怎么落到插件里（桥接形态）"
+    },
+    {
+      "description": null,
+      "interaction_id": "capability-surface",
+      "key": "113:2:capability-surface",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "two-layer",
+          "label": "A（推荐）两层都给：tools（动态发现上游工具面）+ call（通用透传，新工具不用改插件）＋ 对上游全部 MCP 工具做薄封装能力，并在 manifest 里声明"
+        },
+        {
+          "description": null,
+          "id": "thin-only",
+          "label": "B 只给 tools + call（最薄，上游工具变更零成本，但 manifest 上看不到具体能力名）"
+        },
+        {
+          "description": null,
+          "id": "core-subset",
+          "label": "C 只封装电子表格核心子集（工作簿/单元格/公式/图表/透视表），其余靠 call 兜底"
+        }
+      ],
+      "ordinal": 2,
+      "recommendation": {
+        "selected": [
+          "two-layer"
+        ]
+      },
+      "source_message_index": 113,
+      "title": "“提供全部的能力”覆盖到哪一层"
+    },
+    {
+      "description": null,
+      "interaction_id": "ui-entry",
+      "key": "113:3:ui-entry",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "webasm-root",
+          "label": "A（推荐）照 photocraft：web zip 解到 package/payload/web 根，manifest ui.entry 直接指向 WebASM 的 index.html；现有 webxui 前端工程保留但不承载业务页面"
+        },
+        {
+          "description": null,
+          "id": "webxui-shell",
+          "label": "B 保留并扩展 webxui/pages 做 Svelte 外壳页，页面里嵌入 WebASM 站（可加宿主 SDK 交互）"
+        },
+        {
+          "description": null,
+          "id": "both",
+          "label": "C 两者并存：默认入口是 WebASM 站，另提供一页 Svelte 控制台（列出工作簿/调用能力/查看 state）"
+        }
+      ],
+      "ordinal": 3,
+      "recommendation": {
+        "selected": [
+          "webasm-root"
+        ]
+      },
+      "source_message_index": 113,
+      "title": "WebASM 作为 UI 入口的具体做法"
+    },
+    {
+      "description": null,
+      "interaction_id": "prebuild-strategy",
+      "key": "113:4:prebuild-strategy",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "mirror-first-strict",
+          "label": "A（推荐）构建默认只从七牛下载（桶内 prebuild/gridcraft/<version>/），域名/基址走环境变量，缺配置就失败退出，不静默回退"
+        },
+        {
+          "description": null,
+          "id": "mirror-first-fallback",
+          "label": "B 七牛优先，镜像缺失时显式回退 GitHub release 并在日志里打印回退（qiniu-prebuild skill §4.3 的做法）"
+        },
+        {
+          "description": null,
+          "id": "github-first",
+          "label": "C GitHub release 仍为默认源，七牛只作为可选镜像（--base / 环境变量切换）"
+        }
+      ],
+      "ordinal": 4,
+      "recommendation": {
+        "selected": [
+          "mirror-first-fallback"
+        ]
+      },
+      "source_message_index": 113,
+      "title": "qiniu prebuild 的下载/回退策略"
+    },
+    {
+      "description": null,
+      "interaction_id": "file-boundary",
+      "key": "113:5:file-boundary",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "photocraft-like",
+          "label": "A（推荐）沿用 photocraft：config 里 read_roots / write_root，插件只把根目录原样传给 CLI，路径越界由 GridCraft 自己拒绝"
+        },
+        {
+          "description": null,
+          "id": "single-root",
+          "label": "B 单个 workspace 根，读写都在同一个目录里"
+        },
+        {
+          "description": null,
+          "id": "no-boundary",
+          "label": "C 不做边界配置，让 agent 直接传绝对路径（最自由，也最危险）"
+        }
+      ],
+      "ordinal": 5,
+      "recommendation": {
+        "selected": [
+          "photocraft-like"
+        ]
+      },
+      "source_message_index": 113,
+      "title": "文件访问边界（若走 CLI 桥）"
+    },
+    {
+      "description": null,
+      "interaction_id": "platforms",
+      "key": "113:6:platforms",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "same-as-photocraft",
+          "label": "A（推荐）x86_64-pc-windows-msvc、x86_64-unknown-linux-gnu、x86_64-apple-darwin、aarch64-apple-darwin（上游都有对应 CLI 资产）"
+        },
+        {
+          "description": null,
+          "id": "windows-first",
+          "label": "B 先只做 x86_64-pc-windows-msvc，跑通后再扩"
+        },
+        {
+          "description": null,
+          "id": "with-linux-arm",
+          "label": "C 在 A 的基础上再加 linux aarch64（上游有 linux-aarch64 tar.gz）"
+        }
+      ],
+      "ordinal": 6,
+      "recommendation": {
+        "selected": [
+          "same-as-photocraft"
+        ]
+      },
+      "source_message_index": 113,
+      "title": "要发布哪些平台的 .spk"
+    },
+    {
+      "description": null,
+      "interaction_id": "template-caps",
+      "key": "113:7:template-caps",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "keep-all",
+          "label": "A（推荐）保留 ping / state / bootstrap 原样：state 继续作为业务持久化（state/state.json），bootstrap 安装时排队 turso.migrate"
+        },
+        {
+          "description": null,
+          "id": "drop-bootstrap",
+          "label": "B 保留 ping/state，去掉 bootstrap（不建表）"
+        },
+        {
+          "description": null,
+          "id": "minimal",
+          "label": "C 只留 ping，其余都改成 GridCraft 自己的能力"
+        }
+      ],
+      "ordinal": 7,
+      "recommendation": {
+        "selected": [
+          "keep-all"
+        ]
+      },
+      "source_message_index": 113,
+      "title": "模板自带能力怎么处理"
+    }
+  ],
+  "resolution": {
+    "at_ms": 1798723909411,
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question",
+    "source": "ai"
+  },
+  "resolver": {
+    "auto": true,
+    "kind": "ai"
+  },
+  "revision": 2,
+  "source": "agent.question",
+  "status": "resolved",
+  "tool_arguments_summary": null,
+  "tool_name": null,
+  "tool_target": null,
+  "updated_at_ms": 1798723909411
+}

@@ -1,0 +1,16 @@
+{
+  "next_id": 2,
+  "requirements": [
+    {
+      "attachments": [],
+      "blocked_by": [],
+      "body": "把GridCraft打包成标准的spk插件，提供全部的能力，方便agent调用，可以把prebuild包上传qiniu参考\\skills\\qiniu-prebuild，打包时从qiniu下载；把webasm做为ui入口",
+      "created_at_ms": 1798723522428,
+      "effort": "gridcraft-req-0001",
+      "id": "req-0001",
+      "title": "GridCraft",
+      "updated_at_ms": 1798723714647
+    }
+  ],
+  "version": 1
+}

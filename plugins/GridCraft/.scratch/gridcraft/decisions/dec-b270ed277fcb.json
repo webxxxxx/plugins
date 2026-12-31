@@ -1,0 +1,163 @@
+{
+  "ai_recommendation": {
+    "answer": {
+      "answers": [
+        {
+          "interaction_id": "qiniu-upload",
+          "key": "219:1:qiniu-upload",
+          "kind": "question",
+          "ordinal": 1,
+          "selected": [
+            "provide-creds"
+          ],
+          "source_message_index": 219
+        }
+      ]
+    },
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question"
+  },
+  "allow_free_text": false,
+  "answer": {
+    "answers": [
+      {
+        "interaction_id": "qiniu-upload",
+        "key": "219:1:qiniu-upload",
+        "kind": "question",
+        "labels": [
+          "你把四项凭据（QINIU_ACCESS_KEY / QINIU_SECRET_KEY / QINIU_BUCKET / QINIU_DOMAIN）写到本机一个仓库外的本地文件并告诉我路径，我用 scripts/prebuild_mirror.py upload 真上传 + verify 后 finish 本票"
+        ],
+        "ordinal": 1,
+        "selected": [
+          "provide-creds"
+        ],
+        "source_message_index": 219
+      }
+    ],
+    "label": "你把四项凭据（QINIU_ACCESS_KEY / QINIU_SECRET_KEY / QINIU_BUCKET / QINIU_DOMAIN）写到本机一个仓库外的本地文件并告诉我路径，我用 scripts/prebuild_mirror.py upload 真上传 + verify 后 finish 本票",
+    "labels": [
+      "你把四项凭据（QINIU_ACCESS_KEY / QINIU_SECRET_KEY / QINIU_BUCKET / QINIU_DOMAIN）写到本机一个仓库外的本地文件并告诉我路径，我用 scripts/prebuild_mirror.py upload 真上传 + verify 后 finish 本票"
+    ],
+    "value": "provide-creds",
+    "values": [
+      "provide-creds"
+    ]
+  },
+  "created_at_ms": 1798741259377,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798741259377,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798741259377,
+      "revision": 2,
+      "source": "ai",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-b270ed277fcb",
+  "links": {
+    "effort": "gridcraft-req-0001",
+    "gate": null,
+    "interaction_group_key": "3ca80b120c28",
+    "interaction_id": "qiniu-upload",
+    "interaction_kind": "question",
+    "interactions": [
+      {
+        "interaction_id": "qiniu-upload",
+        "key": "219:1:qiniu-upload",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 1,
+        "source_message_index": 219
+      }
+    ],
+    "multiple": false,
+    "node": "interaction-group:3ca80b120c28",
+    "requirement_id": "req-0001",
+    "revision": "r45-db584d418f9bb9b7",
+    "run_id": null,
+    "session_id": "session-1798741037486085013",
+    "source_message_index": 219,
+    "stage": "development",
+    "ticket_id": "11",
+    "tool_call_id": null,
+    "wait_id": null,
+    "work_item": null
+  },
+  "options": [
+    {
+      "description": null,
+      "id": "provide-creds",
+      "label": "你把四项凭据（QINIU_ACCESS_KEY / QINIU_SECRET_KEY / QINIU_BUCKET / QINIU_DOMAIN）写到本机一个仓库外的本地文件并告诉我路径，我用 scripts/prebuild_mirror.py upload 真上传 + verify 后 finish 本票"
+    },
+    {
+      "description": null,
+      "id": "ci-upload",
+      "label": "上传走 GitHub secrets + gridcraft-prebuild workflow（由你们/CI 触发），我按“上传由 CI 完成”记录证据并 finish 本票"
+    },
+    {
+      "description": null,
+      "id": "defer",
+      "label": "本票只交付 UI 入口修复与镜像工具链，七牛实际上传另开一张票跟踪"
+    }
+  ],
+  "project_id": "proj-07f1dfd86473",
+  "question": "七牛 prebuild 镜像还没上传：本机没有任何 QINIU_* 凭据，这一半怎么收？",
+  "question_reason": "已完成本票可修的部分并发布 0.1.1，还剩“七牛镜像上传”这一半卡在凭据上。\n\n**已诊断并修复：安装后没有 UI 入口**（根因在 `package/manifest.json` 的 `ui` 声明，0.1.0 写的值两处都不合宿主约定）\n\n| 0.1.0（错） | 0.1.1（宿主约定） | 后果 |\n|---|---|---|\n| `\"type\": \"static\"` | `\"type\": \"web\"` | 宿主只把 `web`/`gui` 当可打开的页面类型；`static` 能过打包器校验但设备上没有可点界面 |\n| `\"entry\": \"payload/web/index.html\"` | `\"entry\": \"index.html\"` | `ui.entry` 相对 `payload/web/` 解析，带前缀会被拼成 `payload/web/payload/web/index.html` |\n\n宿主约定出处：`plugin-tools template --ui web` 生成的标准清单就是 `{\"entry\": \"index.html\", \"type\": \"web\"}`（页面文件仍在 `package/payload/web/index.html`）。\n\n改动（提交 `35ae88b`、`e427c86`）：\n- `package/manifest.json`：`ui = {\"type\":\"web\",\"entry\":\"index.html\"}`，版本 0.1.1（`Cargo.toml`/`Cargo.lock` 同步）；`payload/web` 树、`modes`、29 项 capabilities、`icons` 未动\n- 测试（先红后绿）：`tests/manifest_contract.rs` 钉 `ui.type ∈ {web,gui}` 且为 `web`、`ui.entry` 不得带目录前缀、拼到 `payload/web/` 即 `payload/web/index.html`；`scripts/tests/test_docs_contract.py` 新增 `SelfHostedUiDeclarationTest` 钉 manifest + README 文字\n- 文档同步：README、GLOSSARY、`docs/adr/0001-*`、`docs/acceptance-0.1.0.md`（新增 0.1.1 修订节）、`changelog.json` 0.1.1 条目\n- 验证：`cargo test` 115 passed、`cargo build` 无 warning、`python -m unittest discover -s scripts/tests -p \"test_*.py\"` 64 passed、`plugin-tools check` ok(17 files, 0.1.1)\n- 发布：`webxui.publish_workspace` 任务 `bg-1798741231244-2` completed → `gridcraft-0.1.1-x86_64-pc-windows-msvc.spk`（67 352 576 B，signed，sha256 `fc1994e9…0648571b`）已进 catalog，`releases/0.1.1.json` 与 `.webxui/project.json`(0.1.1) 已入库\n\n**未完成：qiniu 上未上传 prebuild** —— 工具链本身齐备（`prebuild_mirror.py` plan/local/upload/verify、`qiniu_prebuild.py`、GitHub workflow `mirror` 任务），但真上传需要 `QINIU_ACCESS_KEY` / `QINIU_SECRET_KEY` / `QINIU_BUCKET` / `QINIU_DOMAIN`，本机环境里一个都没有（`set` 全量输出里无 `QINIU_*`），而规范要求域名与凭据不进仓库，所以我在这里无法自己完成上传。",
+  "questions": [
+    {
+      "description": null,
+      "interaction_id": "qiniu-upload",
+      "key": "219:1:qiniu-upload",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "provide-creds",
+          "label": "你把四项凭据（QINIU_ACCESS_KEY / QINIU_SECRET_KEY / QINIU_BUCKET / QINIU_DOMAIN）写到本机一个仓库外的本地文件并告诉我路径，我用 scripts/prebuild_mirror.py upload 真上传 + verify 后 finish 本票"
+        },
+        {
+          "description": null,
+          "id": "ci-upload",
+          "label": "上传走 GitHub secrets + gridcraft-prebuild workflow（由你们/CI 触发），我按“上传由 CI 完成”记录证据并 finish 本票"
+        },
+        {
+          "description": null,
+          "id": "defer",
+          "label": "本票只交付 UI 入口修复与镜像工具链，七牛实际上传另开一张票跟踪"
+        }
+      ],
+      "ordinal": 1,
+      "recommendation": {
+        "selected": [
+          "provide-creds"
+        ]
+      },
+      "source_message_index": 219,
+      "title": "七牛 prebuild 镜像还没上传：本机没有任何 QINIU_* 凭据，这一半怎么收？"
+    }
+  ],
+  "resolution": {
+    "at_ms": 1798741259377,
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question",
+    "source": "ai"
+  },
+  "resolver": {
+    "auto": true,
+    "kind": "ai"
+  },
+  "revision": 2,
+  "source": "agent.question",
+  "status": "resolved",
+  "tool_arguments_summary": null,
+  "tool_name": null,
+  "tool_target": null,
+  "updated_at_ms": 1798741259377
+}

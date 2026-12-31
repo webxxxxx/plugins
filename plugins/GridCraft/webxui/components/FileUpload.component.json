@@ -1,0 +1,89 @@
+{
+  "format": "webxui.component/1",
+  "name": "FileUpload",
+  "title": "FileUpload",
+  "description": "文件选择/拖拽：只发元数据事件，上传由宿主函数/action 处理",
+  "entry": "FileUpload.svelte",
+  "props": {
+    "label": {
+      "type": "string",
+      "default": "上传文件"
+    },
+    "hint": {
+      "type": "string"
+    },
+    "accept": {
+      "type": "string",
+      "description": "原生 accept：.png,image/*,application/pdf"
+    },
+    "multiple": {
+      "type": "boolean",
+      "default": false
+    },
+    "maxSize": {
+      "type": "number",
+      "default": 0,
+      "description": "单文件上限（字节），0 不限制"
+    },
+    "disabled": {
+      "type": "boolean",
+      "default": false
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {},
+  "events": {
+    "select": {
+      "description": "组件发出的标准 Svelte 事件"
+    },
+    "reject": {
+      "description": "组件发出的标准 Svelte 事件"
+    }
+  }
+}

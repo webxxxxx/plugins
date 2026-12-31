@@ -1,0 +1,94 @@
+{
+  "format": "webxui.component/1",
+  "name": "CrudBlock",
+  "title": "CrudBlock",
+  "description": "数据表 CRUD 智能组件：绑定项目表定义，列表/分页/筛选/排序/新增/编辑/删除；字段开关与布局随表定义生效",
+  "entry": "CrudBlock.svelte",
+  "props": {
+    "tableId": {
+      "type": "string",
+      "required": true,
+      "description": "当前项目数据表 tableId"
+    },
+    "schema": {
+      "type": "json",
+      "description": "表定义快照（字段、枚举、开关）；由编辑器/表设计器同步"
+    },
+    "database": {
+      "type": "string",
+      "description": "turso 数据库标识，由项目配置解析"
+    },
+    "capability": {
+      "type": "string",
+      "default": "turso",
+      "description": "能力前缀，默认 turso"
+    },
+    "mode": {
+      "type": "enum",
+      "default": "crud"
+    },
+    "pageSize": {
+      "type": "number",
+      "default": 10,
+      "description": "每页行数 1..200"
+    },
+    "layout": {
+      "type": "json",
+      "default": {
+        "mode": "auto"
+      },
+      "description": "结构化布局（auto / custom 栅格与列宽）"
+    },
+    "title": {
+      "type": "string",
+      "description": "组件标题，缺省用表显示名"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "enum"
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  }
+}
