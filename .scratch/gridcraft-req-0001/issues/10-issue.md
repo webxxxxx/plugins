@@ -1,7 +1,7 @@
 ---
 id: 10-issue
 title: 端到端验收与发布
-status: blocked
+status: open
 labels: [ready-for-agent]
 blocked_by: [2, 5, 6, 7, 8, 9]
 part_of: gridcraft-req-0001/spec
