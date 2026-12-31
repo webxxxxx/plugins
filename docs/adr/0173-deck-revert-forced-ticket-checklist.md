@@ -42,3 +42,4 @@ ADR-0172（#257）为了让已关闭 ticket 的正文验收清单显示为已完
 - 真实宿主（分支安装）：Deck 0.2.45 PID **10700**；Edge CDP **3 项全部通过**、无运行时错误：`D:\test` 已完成 ticket `01-state.md` 正文 **9 个 checkbox 全部未勾选**（与原文一致）；临时 closed fixture 正文 **2 个 checkbox 保持 1 勾选 / 1 未勾选**，且 `## 进度` 区 `进度：50%…只完成第一条的验证` 正常显示。临时 fixture 已删除。
 - 分支包：Deck SPK **4,506,624 B**（sha256 `2dfa326f…ddca43e9`），安装二进制 `347be62e…81473622` 与分支 `target/x86_64-pc-windows-msvc/release/deck.exe` 一致。
 - 边界：已关闭但正文仍写 `- [ ]` 的票会按原文显示未勾选；票级完成仍由列表/详情顶部绿色对勾和“已完成”状态显示；逐项完成需要 Agent/开发者写入 `- [x]`，本次不新增写入逻辑或提示词变更。
+- 合并后 main（`81c74de`）：重建并安装 Deck 0.2.45 SPK **4,506,624 B**（sha256 `968aa119…3decbfc7`），安装二进制 `7ca9ff4e…d76c024e` 与 main `target/x86_64-pc-windows-msvc/release/deck.exe` 一致，Deck PID **12012**；安装后的 `deck-markdown.js`/`deck-panel.js` 与已做真实 Edge 面板验证的分支文件 SHA-256 完全一致，且 `deck-panel.js` 已恢复到 #257 前内容。

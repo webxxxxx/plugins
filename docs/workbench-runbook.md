@@ -1193,3 +1193,4 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 自动验证：`markdown.test.mjs`、`model.test.mjs` 通过；相关 JS `node --check`、`git diff --check` 通过；Deck Rust **84 + 4 passed**；代码与测试无 `forceTaskChecked` 残留。
 - 真实宿主（分支）：Deck 0.2.45 PID **10700**；Edge CDP **3 项全部通过**、无运行时错误。`D:\test` 已完成 ticket `01-state.md` 正文 9 个 checkbox 全部未勾选；临时 closed fixture 正文保持 1 勾选 / 1 未勾选，且 `## 进度` 区 50% 记录可见。临时 fixture 已删除。分支 SPK **4,506,624 B**（sha256 `2dfa326f…ddca43e9`），安装二进制 `347be62e…81473622` 与分支 target release 一致。
 - 边界：关闭票若正文未写 `- [x]` 会如实显示未勾选；逐项完成由 Agent/开发者写入 `- [x]`，本次不新增写入逻辑或改提示词；票级完成仍由绿色对勾/“已完成”状态体现。
+- 合并后 main（`81c74de`）：重建并安装 Deck 0.2.45 SPK **4,506,624 B**（sha256 `968aa119…3decbfc7`），安装二进制 `7ca9ff4e…d76c024e` 与 main target release 一致，Deck PID **12012**；安装后的 `deck-markdown.js`/`deck-panel.js` 与分支真实 Edge 验证版本哈希完全一致。
