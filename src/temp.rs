@@ -12,12 +12,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// 宿主 temp 下唯一允许插件写入的子目录名。
 pub const INCOMING_SUBDIR: &str = "incoming";
 
+/// `SVCD_TEMP_DIR` 没设时的可读说明（blob 结果必须有它）。
+pub fn missing_temp_message() -> String {
+    format!(
+        "拿不到宿主 temp 目录（SVCD_TEMP_DIR 未设置）：大结果的 blob 与 screenshot 要写到 <temp>/{INCOMING_SUBDIR}/ 再按 $blobPath 交回。\n下一步：确认插件是宿主拉起的（外面手工跑时用 SVCD_TEMP_DIR=... 指向一个可写目录）。"
+    )
+}
+
 /// 解析并确认 `incoming/` 可写；不可写就返回可读错误。
 pub fn incoming_dir(temp_dir: Option<&Path>) -> Result<PathBuf, String> {
     let Some(temp_dir) = temp_dir else {
-        return Err(format!(
-            "拿不到宿主 temp 目录（SVCD_TEMP_DIR 未设置）：大结果的 blob 与 screenshot 要写到 <temp>/{INCOMING_SUBDIR}/ 再按 $blobPath 交回。\n下一步：确认插件是宿主拉起的（外面手工跑时用 SVCD_TEMP_DIR=... 指向一个可写目录）。"
-        ));
+        return Err(missing_temp_message());
     };
     let dir = temp_dir.join(INCOMING_SUBDIR);
     fs::create_dir_all(&dir).map_err(|error| {

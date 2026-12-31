@@ -9,19 +9,36 @@
 //! * `batch` —— 一次会话里串行转发多步，逐项返回，**非原子**。
 //!
 //! 四者共用同一套转发、文件边界与重试语义（见 `bridge.rs`），区别只在参数外形。
+//! 返回体有两种交法：小的走 JSON 文本，`screenshot` 的 PNG 与超过内联上限的 JSON
+//! 走 `$blobPath`（写 `<temp>/incoming/`，见 `blob.rs`）。
 
+use crate::blob::{png_from_reply, write_blob, MAX_INLINE_RESULT_BYTES};
 use crate::bridge::{
-    call_payload, folders_payload, is_plugin_answered, is_wrapper, oversized_result_message,
-    tools_payload, Bridge, CliSearch, BATCH_MAX_ITEMS, LOCAL_CAPABILITIES, MAX_RESULT_TEXT_BYTES,
+    call_payload, folders_payload, is_plugin_answered, is_wrapper, tools_payload, Bridge,
+    CliSearch, BATCH_MAX_ITEMS, LOCAL_CAPABILITIES,
 };
 use crate::config::Settings;
+use crate::session::ToolReply;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use svcd_plugin::CallCancel;
 use webxui_app_runtime::{Context, Plugin, Runtime, ToolOutcome};
 
 pub struct GridCraft {
     runtime: Runtime,
     bridge: Bridge,
+    /// 宿主 temp（`$SVCD_TEMP_DIR`）：blob 写到它的 `incoming/` 下。
+    temp_dir: Option<PathBuf>,
+}
+
+/// 一次上游调用的结果：要么是一份 JSON，要么是一个要交给宿主的 blob 文件。
+enum ToolOutput {
+    Json(Value),
+    Blob {
+        path: PathBuf,
+        name: String,
+        mime_type: String,
+    },
 }
 
 impl GridCraft {
@@ -48,17 +65,24 @@ impl GridCraft {
         Self::build(context, settings, search)
     }
 
+    /// 显式指定宿主 temp（测试里不想改进程环境变量时用）。
+    pub fn with_temp_dir(mut self, temp_dir: Option<PathBuf>) -> Self {
+        self.temp_dir = temp_dir;
+        self
+    }
+
     fn build(context: &Context, settings: Result<Settings, String>, search: CliSearch) -> Self {
         GridCraft {
             runtime: Runtime::new(context),
             bridge: Bridge::new(settings, search),
+            temp_dir: context.temp_dir().map(|path| path.to_path_buf()),
         }
     }
 
     fn tools_capability(&mut self, cancel: &CallCancel) -> ToolOutcome {
         let cancelled = || cancel.is_cancelled();
         match self.bridge.list_tools(&cancelled) {
-            Ok(result) => json_outcome("tools", &tools_payload(&result), false),
+            Ok(result) => self.json_outcome("tools", &tools_payload(&result), false),
             Err(error) => ToolOutcome::error(error.message()),
         }
     }
@@ -195,13 +219,31 @@ impl GridCraft {
 
         for (index, (name, step_arguments)) in steps.iter().enumerate() {
             match self.dispatch_tool(name, step_arguments, None, cancel) {
-                Ok(payload) => {
+                Ok(ToolOutput::Json(payload)) => {
                     succeeded += 1;
                     results.push(json!({
                         "index": index,
                         "tool": name,
                         "ok": true,
                         "result": payload,
+                    }));
+                }
+                Ok(ToolOutput::Blob {
+                    path,
+                    name: blob_name,
+                    mime_type,
+                }) => {
+                    succeeded += 1;
+                    // 批里的 blob 也在 incoming/ 里，把路径按 $blobPath 的形状带上
+                    results.push(json!({
+                        "index": index,
+                        "tool": name,
+                        "ok": true,
+                        "blob": {
+                            "$blobPath": path.display().to_string(),
+                            "name": blob_name,
+                            "mimeType": mime_type,
+                        },
                     }));
                 }
                 Err(message) => {
@@ -233,7 +275,7 @@ impl GridCraft {
             "stoppedAt": stopped_at,
             "results": results,
         });
-        json_outcome("batch", &payload, failed > 0)
+        self.json_outcome("batch", &payload, failed > 0)
     }
 
     /// 转发一次上游调用（`call`、薄封装、`batch` 的每一项都走这里）。
@@ -245,23 +287,36 @@ impl GridCraft {
         cancel: &CallCancel,
     ) -> ToolOutcome {
         match self.dispatch_tool(tool, arguments, timeout_override, cancel) {
-            Ok(payload) => json_outcome(tool, &payload, false),
+            Ok(ToolOutput::Json(payload)) => self.json_outcome(tool, &payload, false),
+            Ok(ToolOutput::Blob {
+                path,
+                name,
+                mime_type,
+            }) => ToolOutcome::Blob {
+                path,
+                name,
+                mime_type,
+            },
             Err(message) => ToolOutcome::error(message),
         }
     }
 
-    /// 查工具名（未知名字给候选）→ 交给 Bridge 转发。
+    /// 查工具名（未知名字给候选）→ 交给 Bridge 转发 → `screenshot` 解 PNG 走 blob。
     fn dispatch_tool(
         &mut self,
         tool: &str,
         arguments: &Value,
         timeout_override: Option<u64>,
         cancel: &CallCancel,
-    ) -> Result<Value, String> {
+    ) -> Result<ToolOutput, String> {
         let cancelled = || cancel.is_cancelled();
 
         if is_plugin_answered(tool) {
-            return self.bridge.settings().map(|settings| folders_payload(&settings)).map_err(|error| error.message());
+            return self
+                .bridge
+                .settings()
+                .map(|settings| ToolOutput::Json(folders_payload(&settings)))
+                .map_err(|error| error.message());
         }
 
         // 未知工具名不发给上游：回显名字 + 近似候选 + 可用工具清单
@@ -280,27 +335,89 @@ impl GridCraft {
             Ok(reply) => {
                 let payload = call_payload(tool, &reply);
                 if reply.is_error {
-                    Err(payload.to_string())
-                } else {
-                    Ok(payload)
+                    return Err(payload.to_string());
                 }
+                if tool == "screenshot" {
+                    return self.screenshot_blob(tool, &reply);
+                }
+                Ok(ToolOutput::Json(payload))
             }
             Err(error) => Err(error.message()),
         }
     }
-}
 
-/// 把 JSON 返回体交回：超出宿主控制帧上限就换成可读错误（不把大结果原样倒出去，
-/// 也不让宿主拿一个超限帧糊一脸）。
-fn json_outcome(tool: &str, payload: &Value, failed: bool) -> ToolOutcome {
-    let text = payload.to_string();
-    if text.len() > MAX_RESULT_TEXT_BYTES {
-        return ToolOutcome::error(oversized_result_message(tool, text.len()));
+    /// `screenshot` 的 PNG：解码后写 `<temp>/incoming/`，按 `$blobPath` 交回。
+    fn screenshot_blob(&self, tool: &str, reply: &ToolReply) -> Result<ToolOutput, String> {
+        let incoming = crate::temp::incoming_dir(self.temp_dir.as_deref());
+        let png = match png_from_reply(&reply.result) {
+            Ok(png) => png,
+            Err(reason) => {
+                return Err(match &incoming {
+                    Ok(dir) => format!(
+                        "{tool} 的 PNG 内容块解码失败：{reason}（解出来的字节本该写到 {}）",
+                        dir.display()
+                    ),
+                    Err(temp_error) => format!("{tool} 的 PNG 内容块解码失败：{reason}；另外{temp_error}"),
+                });
+            }
+        };
+
+        let outcome = write_blob(
+            self.temp_dir.as_deref(),
+            &png.name,
+            &png.mime_type,
+            &png.bytes,
+        )
+        .map_err(|message| {
+            format!(
+                "{tool} 的 PNG 已从内容块解码（{} 字节），但{message}",
+                png.bytes.len()
+            )
+        })?;
+
+        match outcome {
+            ToolOutcome::Blob {
+                path,
+                name,
+                mime_type,
+            } => Ok(ToolOutput::Blob {
+                path,
+                name,
+                mime_type,
+            }),
+            ToolOutcome::Error(text) => Err(format!(
+                "{tool} 的 PNG 已从内容块解码（{} 字节），但写 blob 收尾失败：{text}",
+                png.bytes.len()
+            )),
+            ToolOutcome::Text(text) => Err(format!(
+                "{tool} 的 PNG blob 写入返回了意料之外的文本：{text}"
+            )),
+        }
     }
-    if failed {
-        ToolOutcome::error(text)
-    } else {
-        ToolOutcome::text(text)
+
+    /// 把 JSON 返回体交回：小的内联，超过上限的改走 blob（写 `incoming/`）。
+    fn json_outcome(&self, tool: &str, payload: &Value, failed: bool) -> ToolOutcome {
+        let text = payload.to_string();
+        if text.len() > MAX_INLINE_RESULT_BYTES {
+            let name = format!("{tool}-result.json");
+            return match write_blob(
+                self.temp_dir.as_deref(),
+                &name,
+                "application/json",
+                text.as_bytes(),
+            ) {
+                Ok(outcome) => outcome,
+                Err(message) => ToolOutcome::error(format!(
+                    "`{tool}` 的结果有 {} 字节，超过一次内联交回的上限（{MAX_INLINE_RESULT_BYTES} 字节；宿主控制帧 1 MiB），本该改成 blob 走 incoming/，但{message}",
+                    text.len()
+                )),
+            };
+        }
+        if failed {
+            ToolOutcome::error(text)
+        } else {
+            ToolOutcome::text(text)
+        }
     }
 }
 

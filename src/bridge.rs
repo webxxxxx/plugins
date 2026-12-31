@@ -73,18 +73,6 @@ pub const LOCAL_CAPABILITIES: &[&str] = &["ping", "state", "bootstrap", "tools",
 /// `batch` 一次最多转发多少项（含 256；超过就报错，不静默截断）。
 pub const BATCH_MAX_ITEMS: usize = 256;
 
-/// 返回值文本的字节预算。宿主控制帧上限是 1 MiB（`svcd_plugin::MAX_FRAME_BYTES`），
-/// 返回值还套着一层 JSON-RPC 信封，所以给信封留出余量。
-pub const MAX_RESULT_TEXT_BYTES: usize = 900 * 1024;
-
-/// 结果超出控制帧时的可读错误：说清多大、卡在哪、下一步怎么办。
-pub fn oversized_result_message(tool: &str, bytes: usize) -> String {
-    format!(
-        "`{tool}` 的结果有 {bytes} 字节，超过宿主 1 MiB（{} 字节）的控制帧上限，整份无法交回。\n下一步：缩小查询范围（例如 read_range 只取需要的 range、list_commands 用 search 过滤），或者用 batch 分几次读。",
-        1024 * 1024
-    )
-}
-
 pub fn is_wrapper(name: &str) -> bool {
     WRAPPER_TOOLS.contains(&name)
 }

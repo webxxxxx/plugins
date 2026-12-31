@@ -248,7 +248,8 @@ fn the_static_input_schemas_mirror_upstream_tools_list() {
 
 #[test]
 fn every_wrapper_forwards_the_same_named_tool_and_its_arguments() {
-    let fx = fake_fixture("wrapper-forward");
+    // screenshot 现在返回 PNG 的 blob（见 tests/blob_contract.rs），所以替身对它回 PNG 内容块
+    let fx = fake_fixture("wrapper-forward").with_env("FAKE_CLI_PNG_TOOL", "screenshot");
     let mut app = fx.plugin();
 
     for (index, name) in WRAPPERS.iter().enumerate() {
@@ -256,7 +257,18 @@ fn every_wrapper_forwards_the_same_named_tool_and_its_arguments() {
             continue; // 由插件自己回答，走另一个用例
         }
         let arguments = json!({ "probe": index });
-        let value = json_of(wrapper(&mut app, name, arguments.clone()));
+        let outcome = wrapper(&mut app, name, arguments.clone());
+        if *name == "screenshot" {
+            match outcome {
+                webxui_app_runtime::ToolOutcome::Blob { path, mime_type, .. } => {
+                    assert_eq!(mime_type, "image/png");
+                    assert!(path.starts_with(fx.temp.join("incoming")), "{}", path.display());
+                }
+                _ => panic!("screenshot 应当交回 blob"),
+            }
+            continue;
+        }
+        let value = json_of(outcome);
 
         assert_eq!(value["ok"], json!(true), "{name} 应当转发成功");
         assert_eq!(value["tool"], json!(name), "{name} 必须转发同名上游工具");
