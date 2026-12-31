@@ -76,7 +76,11 @@ python scripts/qiniu_prebuild.py --out-dir .cache/qp-out \
 
 ## 验收 5：UI 入口
 
-- `ui.entry = payload/web/index.html`，在 `.spk` 里就在 `payload/web/` 根。
+- 清单的 ui 声明是 `{"type": "web", "entry": "index.html"}`：`ui.entry` 相对
+  `payload/web/`，宿主拼成 `payload/web/index.html`——在 `.spk` 里就在 `payload/web/` 根。
+  （订正：0.1.0 发的是 `{"type": "static", "entry": "payload/web/index.html"}`，能过
+  打包校验，但宿主只把 `web`/`gui` 当可打开页面、又把 entry 再拼一次 `payload/web/`；就是
+  bug 11 报的“安装后没有 ui 入口”。0.1.1 改成上面那组宿主约定值。）
 - 按宿主方式在 `index.html` 注入 `<base href="/plugin-ui/gridcraft/tok-accept/">` 后逐个请求：
   `index.html`(1822 B, text/html) / `gridcraft-45f84b7721cb79a9.ico`(26895, image/x-icon) /
   `gridcraft-web-1e8d4f6cb124dea7.js`(177846, text/javascript) /
@@ -101,7 +105,7 @@ python scripts/qiniu_prebuild.py --out-dir .cache/qp-out \
 | `src/lib.rs` 单测 | 11 | `roots.rs` 边界与相对路径解析；`state.rs` upsert/去重/上限/坏条目/排序 |
 | `tests/config_contract.rs` | 7 | 配置键解析、默认根创建、相对/不存在根拒绝、`timeout_ms` 区间、类型错误 |
 | `tests/cli_lookup.rs` | 8 | CLI 查找顺序、无效 `cli_path` 不回落、`--version` 下限、缺 CLI 的候选清单 |
-| `tests/manifest_contract.rs` | 7 | `ui.entry`、`ui.type`、`modes`、能力清单与 `Plugin::CAPABILITIES` 一致、Capabilities 表 |
+| `tests/manifest_contract.rs` | 7 | `ui.type`（宿主可打开的 web）、`ui.entry`（相对 payload/web/）、`modes`、能力清单与 `Plugin::CAPABILITIES` 一致、Capabilities 表 |
 | `tests/mcp_bridge.rs` | 19 | 会话桥、重试语义、超时、取消、未知工具名候选、越界拒绝、子进程回收、真 CLI 闭环 |
 | `tests/wrappers_contract.rs` | 10 | 29 项能力集、effect、静态 inputSchema 与上游 `tools/list` 镜像、封装转发、agent_folders |
 | `tests/batch_contract.rs` | 15 | 串行/逐项/非原子、`continueOnError`、256 上限、请求校验、真 CLI 多步 |
@@ -146,7 +150,7 @@ python scripts/qiniu_prebuild.py --out-dir .cache/qp-out \
   `gridcraft-45f84b7721cb79a9.ico`、`gridcraft-web-1e8d4f6cb124dea7.js`、
   `gridcraft-web-1e8d4f6cb124dea7_bg.wasm`、`snippets/eframe-d31a8450ea12dfc1/inline0.js`）。
 - **无** `src/`、`target/`、`out/`、`.cache/`、`webxui/`、`node_modules/`、`.gitkeep`。
-- 打包后的 `manifest.json` 保留 `ui.entry = payload/web/index.html`、
+- 打包后的 `manifest.json` 保留 `ui = {"type":"web","entry":"index.html"}`、
   `modes = ["service","tool"]`、29 项 capabilities 与 `icons`。
 
 ## 验收 9：未确认摘要不写入
@@ -181,7 +185,8 @@ python scripts/qiniu_prebuild.py --out-dir .cache/qp-out \
 "验收 8"核对过的那份）多 1024 字节，差额就是发布链路追加的签名；两者内容清单相同。
 
 发布链接不跑 Svelte 前端构建：`build.sh` 在无 `webxui/pages/*.svelte` 时跳过 Vite，
-包里没有任何 Svelte 页面产物；`ui.entry = payload/web/index.html` 与整棵 WebASM 资源保留。
+包里没有任何 Svelte 页面产物；`ui = {"type":"web","entry":"index.html"}`（即
+`payload/web/index.html`）与整棵 WebASM 资源保留。
 
 ### 早先 5 次失败（已解决，留作记录）
 
@@ -210,3 +215,42 @@ python scripts/qiniu_prebuild.py --out-dir .cache/qp-out \
 其它平台（`x86_64-unknown-linux-gnu`、`x86_64-apple-darwin`、`aarch64-apple-darwin`）的
 CLI 资产同样钉在 `prebuild.json` 并进了镜像清单；本次只真装箱了 Windows 一个平台。
 上游版本钉死 `v0.20.0`；镜像版本目录 `prebuild/gridcraft/v0.20.0/` 不可变。
+
+## 0.1.1 修订（bug 11：安装后没有 UI 入口 / 七牛镜像还没上传）
+
+### 1. 安装后没有 UI 入口 —— 已修
+
+根因两处都在 `package/manifest.json` 的 `ui` 声明里（0.1.0 发布时写的值）：
+
+| 0.1.0（错） | 0.1.1（宿主约定） | 后果 |
+|---|---|---|
+| `"type": "static"` | `"type": "web"` | 宿主只把 `web` / `gui` 当可打开的页面类型；`static` 能过打包器 schema 校验，但设备上不会出现可点的界面 |
+| `"entry": "payload/web/index.html"` | `"entry": "index.html"` | `ui.entry` 相对 `payload/web/` 解析；带前缀会被宿主再拼一次成 `payload/web/payload/web/index.html` |
+
+宿主约定出处：`plugin-tools template --ui web` 生成的标准清单就是
+`"ui": {"entry": "index.html", "type": "web"}`（页面文件在 `package/payload/web/index.html`，
+“验收 5”里注入 `<base href>` 后逐条请求无 404 的证据依然成立，因为 `payload/web` 树没动）。
+
+改动与验证：
+
+- `package/manifest.json`：`ui = {"type":"web","entry":"index.html"}`；版本 0.1.1（`Cargo.toml` 同步）
+- `tests/manifest_contract.rs`：钉住宿主约定（`ui.type` 必须是 `web`/`gui` 且为 `web`；`ui.entry`
+  不能带目录前缀，拼到 `payload/web/` 下就是 `payload/web/index.html`）
+- `scripts/tests/test_docs_contract.py`：`SelfHostedUiDeclarationTest` 同步钉 manifest 与 README 文字
+- 文档同步：README、GLOSSARY、`docs/adr/0001-webasm-site-at-payload-web-root.md`
+- `payload/web` 树、`modes`、29 项 capabilities、`icons` 都没改
+
+### 2. 七牛 prebuild 镜像还没上传 —— 待凭据
+
+工具链本身已就绪并被 0.1.0 验收覆盖（`prebuild_mirror.py plan/local/verify`、
+`qiniu_prebuild.py --dry-run/--out-dir`、GitHub workflow 的 `mirror` 任务）。0.1.0 与本次都只
+跑了不需要凭据的自检：工作区环境里没有任何 `QINIU_*` 变量（`QINIU_ACCESS_KEY` /
+`QINIU_SECRET_KEY` / `QINIU_BUCKET` / `QINIU_DOMAIN` 全空），而规范要求域名与凭据不进仓库。
+
+补上传的办法（任选其一）：
+
+1. 在有凭据的机器上 `python -m pip install 'qiniu==7.18.0'`，设好四项环境变量后跑
+   `python scripts/prebuild_mirror.py upload`（成功后 `python scripts/prebuild_mirror.py verify`）；
+2. 在 GitHub 仓库 secrets 里配那四项并触发 `gridcraft-prebuild` workflow。
+
+镜像补上后，构建的 `GRIDCRAFT_PREBUILD_BASE=<CDN 基址>` 就会命中七牛而不是回退 GitHub release。

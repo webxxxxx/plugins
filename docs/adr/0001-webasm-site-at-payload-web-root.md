@@ -19,12 +19,24 @@ Vite 产物构建到 `package/payload/web`，再 `cargo build`」；当项目没
 
 ## 决定
 
-### 1. WebASM 站摊平到 `package/payload/web` 根，`ui.entry` 指向根上的 `index.html`
+### 1. WebASM 站摊平到 `package/payload/web` 根，清单的 `ui.entry` 是根上的 `index.html`
 
 上游 zip 里所有文件都在一个顶层目录 `gridcraft-web-0.20.0/` 下。构建时
 （`scripts/prepare_payload.py`）把它**摊平**：剥掉这层目录，成员直接落到
-`package/payload/web/` 根，`package/manifest.json` 的 `ui.entry` 写
-`payload/web/index.html`。
+`package/payload/web/` 根，`package/manifest.json` 的清单写
+`"ui": {"entry": "index.html", "type": "web"}`。
+
+2026-01-01 修订（bug 11）：0.1.0 发布时这里写的是
+`{"entry": "payload/web/index.html", "type": "static"}`，装好的插件没有 UI 入口：
+
+- 宿主只把 `web` / `gui` 当成可打开的页面类型，`static` 能过打包器 schema 校验，但
+  宿主不认，设备上就没有能点的界面；
+- `ui.entry` 是相对 `payload/web/` 解析的，写 `payload/web/index.html` 会被宿主再拼一次
+  变成 `payload/web/payload/web/index.html`。
+
+修好后的形状就是标准模板 `plugin-tools template --ui web` 生成的那份清单（
+`{"entry": "index.html", "type": "web"}`），由 `tests/manifest_contract.rs` 与
+`scripts/tests/test_docs_contract.py` 盯住。
 
 理由：
 

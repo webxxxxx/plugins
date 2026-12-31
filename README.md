@@ -4,9 +4,9 @@
 svcd 的标准 spk 插件：agent 走插件内常驻的 `gridcraft-cli mcp` 会话操作工作簿，人在浏览器里
 直接用它自带的 WebASM 站。上游产物不进仓库，构建时按 `prebuild.json` 取回并校验。
 
-- 插件 id：`gridcraft`，版本 `0.1.0`，模式 `service` + `tool`
+- 插件 id：`gridcraft`，版本 `0.1.1`，模式 `service` + `tool`
 - 后端：`src/`（Rust，`src/main.rs` 是薄入口，本体在 `src/plugin.rs`）
-- 界面：自带 UI（上游 WebASM 站摊平在 `package/payload/web` 根，`ui.entry = payload/web/index.html`）
+- 界面：自带 UI（上游 WebASM 站摊平在 `package/payload/web` 根，`ui.type = web`、`ui.entry = index.html`）
 
 ## 能力（29 项）
 
@@ -106,7 +106,11 @@ svcd 的标准 spk 插件：agent 走插件内常驻的 `gridcraft-cli mcp` 会�
 
 - 静态站摊平在 `package/payload/web` **根**（不是子目录）——宿主会给页面注入
   `<base href="/plugin-ui/<id>/<token>/">`，放子目录会全部 404
-- `ui.entry = payload/web/index.html`；`GRIDCRAFT_SKIP_PREBUILD=1` 的开发构建下它是
+- 清单里写 `ui.type = web`、`ui.entry = index.html`（**相对 `payload/web/`**，宿主拼成
+  `payload/web/<entry>`）：`web` 是宿主认识的可打开页面类型，`entry` 不带
+  `payload/web/` 前缀（带前缀会被再拼一次变成 `payload/web/payload/web/index.html`，
+  装好的插件就找不到 UI 入口）。标准形状照 `plugin-tools template --ui web` 生成的那份清单
+- `payload/web/index.html` 就是那页入口；`GRIDCRAFT_SKIP_PREBUILD=1` 的开发构建下它是
   一张提示 prebuild 缺失的最小页
 - 本项目**不建** `webxui/pages/*.svelte`、不做 Svelte 控制台，构建也**不运行 Vite**：
   页面来自上游 WebASM 站（见 `docs/adr/0001-webasm-site-at-payload-web-root.md`）
@@ -115,7 +119,7 @@ svcd 的标准 spk 插件：agent 走插件内常驻的 `gridcraft-cli mcp` 会�
 ## 构建
 
 ```sh
-sh build.sh gridcraft 0.1.0 x86_64-pc-windows-msvc
+sh build.sh gridcraft 0.1.1 x86_64-pc-windows-msvc
 ```
 
 `build.sh` 的顺序：
@@ -181,6 +185,9 @@ python3 scripts/prebuild_mirror.py upload
 
 规则：
 
+- **镜像桶里还没有 `prebuild/gridcraft/v0.20.0/` 时**：构建会按上面的回退路径显式取
+  GitHub release；要把镜像补上，在有 `QINIU_*` 凭据的机器或 CI 上跑一次 `upload`
+  （仓库与工作区里不存储凭据，所以本地无凭据的会话只能跑 `plan` / `local`）。
 - **版本目录不可变**：目标 `prebuild/gridcraft/<version>/manifest.json` 已存在就拒绝
   覆盖，非零退出、一个对象都不写；要换内容就发新版本。
 - **上传后回读校验**：逐个下载回去，比对 size / sha256 与 `manifest.json`、

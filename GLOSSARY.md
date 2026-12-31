@@ -71,7 +71,10 @@
 
 - **spk**：svcd 的插件包格式，由宿主按 `package/` 打成；`package/manifest.json` 是声明，
   `package/payload/` 是载荷（`web/`、`bin/`、`icons/`），`package/NOTICE-gridcraft.md` 是归属。
-- **ui.entry**：manifest 里指向自带 UI 入口的字段，本项目是 `payload/web/index.html`。
+- **ui.type / ui.entry**：manifest 里描述自带 UI 的两个字段。宿主只把 `web` / `gui` 当成
+  可打开的页面类型，所以 `ui.type = web`（0.1.0 写过 `static`，能过打包校验但安装后没有
+  UI 入口）；`ui.entry` 是**相对 `payload/web/`** 的入口文件名 `index.html`（宿主拼成
+  `payload/web/index.html`，带前缀会拼两次而 404）。
 - **icons**：manifest 里声明的图标路径，本项目是 `payload/icons/gridcraft.png`（构建期从上游
   web zip 的 `.ico` 里抽出的最大一张 PNG）。
 - **版本目录不可变**：七牛镜像的 `prebuild/gridcraft/<version>/` 一旦存在就拒绝覆盖；要换
