@@ -2436,6 +2436,30 @@ pub fn apply_decision(workbench: &Workbench, arguments: &Value) -> Result<Value,
                 "Decision {decision_id} 没有可回写的交互选择或自由填写"
             ));
         }
+        let pending = workbench.agent.call(
+            "pending_interactions",
+            json!({ "session_id": session_id }),
+        )?;
+        let pending_rows = pending
+            .get("pending_interactions")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "agent.pending_interactions 返回格式不正确".to_string())?;
+        responses.retain(|response| {
+            let interaction_id = response["interactionId"].as_str().unwrap_or("");
+            let source = response["sourceMessageIndex"].as_u64().unwrap_or(0);
+            pending_rows.iter().any(|row| {
+                row["interactionId"].as_str() == Some(interaction_id)
+                    && row["sourceMessageIndex"].as_u64().unwrap_or(0) == source
+            })
+        });
+        if responses.is_empty() {
+            let id = record["id"].as_str().unwrap_or("").to_string();
+            return Ok(json!({
+                "execution_id": id,
+                "execution": record,
+                "already_applied": true,
+            }));
+        }
         let mut chat_arguments = json!({
             "session_id": session_id,
             "prompt": "",
@@ -2815,27 +2839,6 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                                         .collect()
                                 })
                         });
-                    let pending_approvals: Option<std::collections::BTreeSet<String>> = wb
-                        .agent
-                        .call(
-                            "pending_approvals",
-                            json!({ "session_id": session_for_task }),
-                        )
-                        .ok()
-                        .and_then(|value| {
-                            value
-                                .get("pending_approvals")
-                                .and_then(Value::as_array)
-                                .map(|rows| {
-                                    rows.iter()
-                                        .filter_map(|row| {
-                                            row.get("tool_call_id")
-                                                .and_then(Value::as_str)
-                                                .map(str::to_string)
-                                        })
-                                        .collect()
-                                })
-                        });
                     for decision in listed["decisions"].as_array().into_iter().flatten() {
                         if !matches!(
                             decision.get("source").and_then(Value::as_str),
@@ -2858,24 +2861,16 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                             .and_then(Value::as_str)
                             .unwrap_or("");
                         if source == "agent.question" {
-                            if let Some(pending) = &pending_interactions {
-                                if !question_decision_still_pending(decision, pending) {
-                                    // 已在 Agent 面板回答（或已由另一条路径消费）的旧提问，
-                                    // 不再重复投递 interaction_responses。
-                                    applied_decisions.insert(decision_id.to_string());
-                                    continue;
-                                }
-                            }
-                        } else if source == "agent.approval" {
-                            if let Some(pending) = &pending_approvals {
-                                if let Some(tool_call_id) =
-                                    decision["links"]["tool_call_id"].as_str()
-                                {
-                                    if !pending.contains(tool_call_id) {
-                                        applied_decisions.insert(decision_id.to_string());
-                                        continue;
-                                    }
-                                }
+                            let Some(pending) = &pending_interactions else {
+                                // 查询 pending 失败时本轮不投递，下一轮重试；宁可延迟，
+                                // 也不能把已经在 Agent 面板回答过的旧答案重复发一遍。
+                                continue;
+                            };
+                            if !question_decision_still_pending(decision, pending) {
+                                // 已在 Agent 面板回答（或已由另一条路径消费）的旧提问，
+                                // 不再重复投递 interaction_responses。
+                                applied_decisions.insert(decision_id.to_string());
+                                continue;
                             }
                         }
                         // agent.chat 可能因为会话正在运行而暂时失败；成功才记已回写，

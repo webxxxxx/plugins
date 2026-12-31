@@ -108,7 +108,10 @@ pub(super) fn stop_execution_by_id(
     record["stopped_at_ms"] = json!(now);
     record["updated_at_ms"] = json!(now);
     agent::save_execution(paths, execution_id, &record)?;
-    workbench.cancel_task_by_key(&format!("watch:{execution_id}"));
+    workbench.cancel_tasks_with_prefix(
+        "workbench.approval-watch",
+        &format!("watch:{execution_id}"),
+    );
     // 先落执行终态并停止 watcher，再通知 agent；即使 agent 桥响应慢，也不会让
     // watcher 继续把停止后的状态当正常空闲。
     if cancel_agent && !session_id.is_empty() {

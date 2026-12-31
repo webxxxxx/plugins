@@ -7854,6 +7854,227 @@ fn watch_skips_question_decision_already_answered_removed_from_agent_pending() {
 }
 
 #[test]
+fn watch_sends_only_still_pending_interactions_of_grouped_decision() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = open_execution(&wb, &host, "watch-partial-group");
+    let execution_id = opened["execution"]["id"]
+        .as_str()
+        .expect("execution id")
+        .to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "group-a",
+            "sourceMessageIndex": 1,
+            "ordinal": 1,
+            "title": "第一问",
+            "multiple": false,
+            "options": [{ "id": "a", "label": "A" }]
+        }),
+    );
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "group-b",
+            "sourceMessageIndex": 1,
+            "ordinal": 2,
+            "title": "第二问",
+            "multiple": false,
+            "options": [{ "id": "x", "label": "X" }, { "id": "y", "label": "Y" }]
+        }),
+    );
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_agent_interaction_check",
+        json!({"project_id": "p1", "execution_id": execution_id, "apply": true}),
+    );
+    let decision_id = checked["results"][0]["decision_id"]
+        .as_str()
+        .expect("decision id")
+        .to_string();
+    {
+        let mut state = agent.state.lock().unwrap();
+        state
+            .interactions
+            .retain(|row| row["interactionId"].as_str() != Some("group-a"));
+    }
+    agent.push_interaction_response(&session_id, 1, "group-a", &["a"]);
+    call_ok(
+        &wb,
+        &host,
+        "wb_decisions_resolve",
+        json!({
+            "project_id": "p1",
+            "id": decision_id,
+            "source": "human",
+            "answer": {
+                "answers": [
+                    {
+                        "interaction_id": "group-a",
+                        "source_message_index": 1,
+                        "ordinal": 1,
+                        "selected": ["a"]
+                    },
+                    {
+                        "interaction_id": "group-b",
+                        "source_message_index": 1,
+                        "ordinal": 2,
+                        "selected": ["y"]
+                    }
+                ]
+            }
+        }),
+    );
+    let watch = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 5,
+            "max_rounds": 100
+        }),
+    );
+    let task_id = watch["task_id"].as_str().expect("task id").to_string();
+    let mut task = Value::Null;
+    for _ in 0..400 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}))["task"].clone();
+        if task["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+    let got = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_get",
+        json!({"project_id": "p1", "execution_id": execution_id}),
+    );
+    let audit = got["execution"]["interaction_audit"]
+        .as_array()
+        .expect("audit");
+    assert_eq!(audit.len(), 1, "{audit:?}");
+    assert_eq!(audit[0]["interaction_id"], json!("group-b"), "{audit:?}");
+    let responses: Vec<Value> = agent
+        .calls()
+        .into_iter()
+        .filter(|(capability, _)| capability == "chat")
+        .filter_map(|(_, arguments)| arguments.get("interaction_responses").cloned())
+        .collect();
+    assert!(responses.iter().any(|rows| {
+        rows.as_array().is_some_and(|rows| {
+            rows.len() == 1 && rows[0]["interactionId"] == json!("group-b")
+        })
+    }), "{responses:?}");
+    assert!(responses.iter().all(|rows| {
+        rows.as_array()
+            .is_some_and(|rows| rows.iter().all(|row| row["interactionId"] != json!("group-a")))
+    }), "already answered group member must not be re-sent: {responses:?}");
+}
+
+#[test]
+fn flow_stop_cancels_timestamped_watcher_generation() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let opened = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "requirement",
+            "requirement_id": "req-stop-gen",
+            "effort": "demo-app",
+            "idempotency_key": "run-stop-gen-requirement"
+        }),
+    );
+    let execution_id = opened["execution"]["id"]
+        .as_str()
+        .expect("execution id")
+        .to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.set_running(&session_id, false);
+    let first = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 5,
+            "max_rounds": 1
+        }),
+    );
+    let first_task = first["task_id"].as_str().expect("first task").to_string();
+    for _ in 0..200 {
+        let got = call_ok(&wb, &host, "wb_tasks_get", json!({"id": first_task}));
+        if got["task"]["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    agent.set_running(&session_id, true);
+    let second = call_ok(
+        &wb,
+        &host,
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 60_000,
+            "max_rounds": 50
+        }),
+    );
+    let second_task = second["task_id"].as_str().expect("second task").to_string();
+    assert_ne!(first_task, second_task);
+    let run = json!({
+        "run_id": "run-stop-gen",
+        "flow": "webxui.workbench.pipeline",
+        "status": "cancelled",
+        "input": {
+            "project_id": "p1",
+            "requirement_id": "req-stop-gen",
+            "effort": "demo-app"
+        }
+    });
+    super::stop::apply_flow_stop(
+        &wb,
+        "run-stop-gen",
+        &run,
+        &json!({"status": "cancelled", "reason": "用户取消"}),
+    )
+    .expect("stop");
+    let mut task = Value::Null;
+    for _ in 0..200 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": second_task}))["task"].clone();
+        if task["state"] == json!("cancelled") || task["state"] == json!("completed") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("cancelled"), "{task}");
+}
+
+#[test]
 fn recover_watches_includes_running_execution_waiting_for_answer() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());

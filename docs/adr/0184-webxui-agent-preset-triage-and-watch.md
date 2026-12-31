@@ -72,6 +72,7 @@
 - 原因：事件 watcher 创建时固定使用 `watch:{execution_id}`；`svcd_plugin::BackgroundRuntime` 对同 kind+幂等键的 `Completed` 任务也会直接复用，导致新问题事件拿回旧任务、不会启动新 watcher。启动恢复 `recover_watches` 只扫描 `status=open`，遗漏了等待提问/审批的 `status=running` 执行（如 stage=triage）。
 - 修订：
   1. `execution_watch` 先检查该 execution 是否有运行中的 `workbench.approval-watch`（按 `watch:{execution_id}` 前缀）；有则复用，正在运行的任务不被重复创建。若基础键已被 Completed 任务占用，新 watcher 使用 `watch:{execution_id}:{now_ms}` 这一代键启动；首个 watcher 仍保持 `watch:{execution_id}` 以兼容既有测试和任务。
-  2. watcher 在把 `agent.question` Decision 回写前，检查 Agent session 当前是否仍有该交互待回答；已不存在（例如用户已在 Agent 面板回答并通过对账写回 Decision）则直接标记本轮已处理，不重复发送旧 interaction response。
+  2. watcher 在把 `agent.question` Decision 回写前，检查 Agent session 当前是否仍有该交互待回答；已不存在（例如用户已在 Agent 面板回答并通过对账写回 Decision）则直接标记本轮已处理，不重复发送旧 interaction response。组合提问按 `interactionId` + `sourceMessageIndex` 只投递仍待回答的成员；`pending_interactions` 查询失败时本轮不投递，留到下一轮重试，避免在无法确认时重复发送。
   3. `recover_watches` 对 `open` 与 `running` execution 都执行启动恢复；重启 WebXUI 后会为运行中的 triage 及开发 execution 重新确保 watcher，已 resolved 但尚未回写的 Decision 会得到应用。
+  4. `stop_execution_by_id` 按 `watch:{execution_id}` 前缀取消该 execution 的全部运行中 watcher（含带时间后缀的新一代），避免停止后 timestamped watcher 继续回写。
 - 边界：修复不改变 Decision 的 source/history，不重新执行已消耗的交互；旧 execution 的 `running` 状态仍按原流程在 watcher 收到停止/完成信号时收口。

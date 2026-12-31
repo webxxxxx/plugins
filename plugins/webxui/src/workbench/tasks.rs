@@ -252,24 +252,6 @@ impl Workbench {
         .map_err(|error| format!("取消 flow run {run_id} 失败：{error}"))
     }
 
-    pub(super) fn cancel_task_by_key(&self, key: &str) -> bool {
-        let ids: Vec<String> = self
-            .tasks
-            .list()
-            .into_iter()
-            .filter(|task| {
-                task.state == TaskState::Running
-                    && task.idempotency_key.as_deref() == Some(key)
-            })
-            .map(|task| task.id)
-            .collect();
-        let mut cancelled = false;
-        for id in ids {
-            cancelled |= self.tasks.cancel(&id);
-        }
-        cancelled
-    }
-
     pub(super) fn cancel_tasks_with_prefix(&self, kind: &str, prefix: &str) -> usize {
         let ids: Vec<String> = self
             .tasks
