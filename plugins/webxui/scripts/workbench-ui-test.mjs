@@ -1369,7 +1369,7 @@ test("mobile workbench lists become cards, comments expand and phase tabs split 
     new URL("../package/payload/web/workbench.html", import.meta.url),
     "utf8",
   );
-  assert.match(html, /workbench\.css\?v=0\.3\.211\.4/);
+  assert.match(html, /workbench\.css\?v=0\.3\.211\.5/);
   const css = fs.readFileSync(
     new URL("../package/payload/web/workbench.css", import.meta.url),
     "utf8",
@@ -1403,6 +1403,48 @@ test("mobile workbench lists become cards, comments expand and phase tabs split 
   const app = read("workbench.js");
   assert.match(app, /published\.dataset\.label = "发布时间"/);
   assert.match(app, /status\.dataset\.label = "状态"/);
+});
+
+test("todo drawer expands to the full viewport and keeps its existing controls", () => {
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/workbench.html", import.meta.url),
+    "utf8",
+  );
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/workbench.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    css,
+    /\.wb-todo-drawer \{\s*position: fixed;\s*inset: 0;\s*width: auto;[\s\S]*?z-index: 100;\s*\}/,
+  );
+  assert.match(
+    css,
+    /\.wb-todo-drawer \{\s*width: auto;\s*max-width: none;\s*padding: 0;\s*overflow-y: auto;\s*overscroll-behavior: contain;/,
+  );
+  assert.doesNotMatch(css, /\.wb-todo-drawer \{[^}]*width:\s*min\(440px,\s*100vw\)/);
+  assert.doesNotMatch(css, /\.wb-todo-drawer \{[^}]*border-left:/);
+  assert.doesNotMatch(css, /\.wb-todo-drawer \{[^}]*box-shadow:/);
+
+  assert.match(
+    html,
+    /<aside class="wb-todo-drawer" id="wb-todo-drawer" hidden aria-label="决策待办">/,
+  );
+  assert.match(html, /id="wb-todo-toggle"[^>]*aria-controls="wb-todo-drawer"/);
+  assert.match(html, /id="wb-decision-filter-pending"/);
+  assert.match(html, /id="wb-decision-filter-history"/);
+  assert.match(html, /id="wb-todo-close"/);
+  assert.match(html, /id="wb-decisions"/);
+  assert.match(html, /id="wb-decisions-empty"/);
+
+  const js = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(js, /\$\("wb-todo-toggle"\)\?\.addEventListener\("click"/);
+  assert.match(js, /todoDrawer\?\.addEventListener\("scroll"/);
+  assert.match(js, /\$\("wb-todo-close"\)\?\.addEventListener\("click"/);
+  assert.match(js, /event\.key === "Escape" && !\$\("wb-todo-drawer"\)\?\.hidden/);
 });
 
 console.log(`workbench-ui: ${passed} tests passed`);

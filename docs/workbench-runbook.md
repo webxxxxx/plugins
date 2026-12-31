@@ -1166,3 +1166,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 真实宿主（分支）：Agent 0.41.153 PID **2912**、deck 0.2.45 PID **14516**。已删除工作树的真实会话 + `workspace=D:/test` 调 `agent.file_blob` 成功打开 map.md/spec.md/01-state.md，`file_preview` 成功；未登记目录仍被拒绝。已安装 deck 面板 Edge CDP **9 项全部通过**、无运行时错误：需求列表地图/规格均为「已完成」，地图详情显示 `closed` 且无完成主操作；「查看地图详情」「查看规格正文」「打开原票」均发出正确 `D:/test/.scratch/todo-req-0001/...` 与 `workspace=D:/test` 的 `openFile`。`map.md` 未被改写（仍 active，mtime 04:45:49），`deck.snapshot` 仍返回 map=active/spec=closed。分支包：Agent SPK **12,320,256 B**（sha256 `1e08f3fd…cb5d1001`）、Deck SPK **4,506,624 B**（sha256 `120a62e7…7adc88ae`），安装二进制分别 `9d206a98…fd4fcbdf`、`d3676fc0…599938e9`。
 - 边界：展示层派生而非写回，DSH deck 自己的面板与 `map.md` 原文仍可能显示地图自身状态；不恢复已删除 worktree，不放宽未登记目录访问；UI DOM harness 既有工作树场景失败另属基线，不影响本次真实面板验证。
 - 合并后 main（`a192d96`）：重建并安装 Agent 0.41.153 SPK **12,319,744 B**（sha256 `851fb28b…75f6b10f`）、Deck 0.2.45 SPK **4,506,624 B**（sha256 `6149c2cd…48eba0c6`）；安装二进制 `326a40e7…5af5f64d`、`1f8d7eb5…af6155b9` 分别与 main target release 一致，Agent PID **11812**、Deck PID **4148**。main 安装后用同一已删除工作树会话调用 `agent.file_blob` 打开 map/spec/ticket 均 200，安装面板资源与分支验证文件哈希一致，`map.md` 未改写。
+
+## 136. WebXUI 工作台待办抽屉全屏展开（#256，ADR-0171）
+
+- 需求：用户要求“webxui待办要全屏展开”，确认目标是复杂项目工作台右上角“待办”打开的决策待办抽屉。
+- 当前事实：真实 1280×900 下抽屉为右侧 440×900（`x=825`，带左边框和阴影），390×844 下已是 390×844 全视口；抽屉结构与 JS 开关/筛选/Escape/历史滚动分页均不依赖宽度。
+- 实现：`workbench.css` 把 `.wb-todo-drawer` 改为全视口覆盖（`position: fixed; inset: 0; width: auto; max-width: none`），去掉 440px 宽度上限、左边框和阴影；保留 sticky 头部、待处理/历史筛选、空态、待办卡片、pending 角标、关闭按钮、Escape 与历史滚动分页。`workbench.html` 只更新 CSS 查询版本到 `0.3.211.5`，未改 DOM/JS；`workbench-ui-test.mjs` 补全屏 CSS 与保留控件断言并更新版本断言。
+- 自动验证：`workbench-ui-test.mjs` **59 passed**，相关 JS `node --check`、`git diff --check` 通过；WebXUI Rust 全量 **255 passed**，两个并行时序用例全量下失败、单独重跑各 **1 passed**（既有基线）。
+- 真实宿主（分支）：WebXUI 0.3.211 PID **14832**；Edge CDP 1280×900 与 390×844 共 **11 项全部通过**、无运行时错误。1280 内容视口 1265×900（15px 滚动条），抽屉矩形 `0,0,1265,900`，`width=1265px`、`maxWidth=none`、`borderLeftWidth=0px`、`boxShadow=none`；390 下 `0,0,390,844`。两尺寸均无横向溢出、头部 sticky、数量 `待处理 0 · 历史 8`；历史 tab 加载 8 条顶层历史决策可见；关闭按钮与 Escape 均可关闭并恢复 `aria-expanded=false`。分支 SPK **13,078,528 B**（sha256 `2c20e48f…da334d18`），安装二进制 `28eecd6f…55d1b09c` 与分支 target release 一致。
+- 边界：全屏覆盖工作台内容视口，不含浏览器滚动条占位；桌面内容不设最大宽度，卡片铺满全宽（按用户要求）；移动端维持全视口并统一去掉侧边边框/阴影；未改 `test` 待办应用和后端接口。

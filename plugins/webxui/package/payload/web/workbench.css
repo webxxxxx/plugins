@@ -55,15 +55,9 @@ body {
 }
 .wb-todo-drawer {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(440px, 100vw);
-  padding: var(--wx-space-4);
-  overflow: auto;
-  background: var(--wx-color-surface);
-  border-left: 1px solid var(--wx-color-border);
-  box-shadow: -12px 0 32px rgb(15 23 42 / 12%);
+  inset: 0;
+  width: auto;
+  background: var(--wx-color-bg);
   z-index: 100;
 }
 .wb-todo-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--wx-space-3); }
@@ -988,7 +982,8 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 
 /* 待办 Sheet：固定头部、分段筛选、答题卡 */
 .wb-todo-drawer {
-  width: min(440px, 100vw);
+  width: auto;
+  max-width: none;
   padding: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
