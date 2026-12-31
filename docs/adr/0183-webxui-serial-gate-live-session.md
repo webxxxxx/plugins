@@ -17,7 +17,7 @@
 ## 决策
 
 1. **实时会话状态成为唯一判据**
-   - `agent.rs` 新增 `ExecutionSessionState`（`Idle`/`Busy`/`Missing`/`Unknown`）与 `execution_session_state(workbench, record)`：读取 `agent.session_status(running)`、`pending_approvals`、`pending_interactions`；会话不存在或没有 `session_id` 归类 `Missing`，Agent 调用失败/字段异常归类 `Unknown`。
+   - `agent.rs` 新增 `ExecutionSessionState`（`Idle`/`Busy`/`Missing`/`Unknown`）与 `execution_session_state(workbench, record)`：读取 `agent.session_status(running)`、`pending_approvals`、`pending_interactions`；会话不存在或没有 `session_id` 归类 `Missing`，Agent 调用失败/字段异常归类 `Unknown`。分类前剥离 `PeerAgentHost` 的 `agent.session_status 失败：` 包装，只接受以“会话不存在”/“no session”开头且包含当前 `session_id` 的错误；通用 `not found`、能力/传输失败仍为 `Unknown`。
    - `execution_session_idle` 改为仅 `Idle` 返回 true，保持恢复助手与 G2 自动确认现有保守行为。
 2. **串行门禁不再信任 execution 文件中的会话忙碌字段**
    - `ensure_serial_start_allowed` 对其它票据记录：`execution_active(record)` 仍直接阻塞；否则读取实时状态，`Busy`/`Unknown` 阻塞，`Idle`/`Missing` 不阻塞。`Missing` 允许继续是因为完成票据的旧会话已被清理/删除时不应永久阻塞下一张票；真正仍在执行的记录由 `execution_active` 拦截。若 Agent 暂时不可用则 `Unknown` 保守阻塞。
@@ -42,6 +42,6 @@
 
 ## 验证结果（分支）
 
-- WebXUI Rust 全量 `--test-threads=1`：**297 passed / 0 failed**（新增 9 项覆盖陈旧 busy 字段+实时空闲放行、缺 `session_id`/会话缺失放行、实时运行/待审批/待回答交互阻塞、通用 `not found` 与字段异常保守阻塞、运行中 execution 仍阻塞）；工作台 UI **64 passed**；`node --check`、`git diff --check`、manifest JSON 通过，`size-lint` 仍仅既有 5 条。
-- 分支构建安装 WebXUI 0.3.211：SPK **13,304,320 B**、sha256 `db4c021f…48a33f69`；安装二进制 `604f4bdb…f4fc724c` 与分支 `out/webxui.exe` 一致，WebXUI PID **9148**，Agent 保持 0.41.153 PID **19472**。
+- WebXUI Rust 全量 `--test-threads=1`：**298 passed / 0 failed**（新增 10 项覆盖陈旧 busy 字段+实时空闲放行、缺 `session_id`/会话缺失（含真实 AgentHost 包装错误）放行、实时运行/待审批/待回答交互阻塞、通用 `not found` 与字段异常保守阻塞、运行中 execution 仍阻塞）；工作台 UI **64 passed**；`node --check`、`git diff --check`、manifest JSON 通过，`size-lint` 仍仅既有 5 条。
+- 分支构建安装 WebXUI 0.3.211：SPK **13,304,320 B**、sha256 `078438fb…59e3cf8f`；安装二进制 `995322b1…628a15a3` 与分支 `out/webxui.exe` 一致，WebXUI PID **19684**，Agent 保持 0.41.153 PID **19472**。
 - 真实宿主验证 **11/11**：读取活动配置 `D:\svcd\data\plugins\webxui\config` 确认 `serial_development=true`；临时项目创建两张缺陷票，前一张关闭且 execution 记录为 completed+`session_running=true`，其 Agent 会话真实空闲；点击实施后一张通过并进入串行共享车道（`serial_session=true`、新 Agent 会话），未切换用户活动会话。验证后临时项目、execution、会话、workspace 清理；用户 GridCraft 数据未自动修改。
