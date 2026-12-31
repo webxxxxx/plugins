@@ -1,0 +1,408 @@
+{
+  "ai_recommendation": {
+    "answer": {
+      "answers": [
+        {
+          "interaction_id": "session-lifecycle",
+          "key": "142:1:session-lifecycle",
+          "kind": "question",
+          "ordinal": 1,
+          "selected": [
+            "resident-restart"
+          ],
+          "source_message_index": 142
+        },
+        {
+          "interaction_id": "degraded-mode",
+          "key": "142:2:degraded-mode",
+          "kind": "question",
+          "ordinal": 2,
+          "selected": [
+            "error-per-call"
+          ],
+          "source_message_index": 142
+        },
+        {
+          "interaction_id": "plugin-version",
+          "key": "142:3:plugin-version",
+          "kind": "question",
+          "ordinal": 3,
+          "selected": [
+            "keep-010"
+          ],
+          "source_message_index": 142
+        },
+        {
+          "interaction_id": "digest-pinning",
+          "key": "142:4:digest-pinning",
+          "kind": "question",
+          "ordinal": 4,
+          "selected": [
+            "pin-at-impl"
+          ],
+          "source_message_index": 142
+        },
+        {
+          "interaction_id": "verification-scope",
+          "key": "142:5:verification-scope",
+          "kind": "question",
+          "ordinal": 5,
+          "selected": [
+            "cargo-tests",
+            "python-tests",
+            "dry-run-build",
+            "spk-verify"
+          ],
+          "source_message_index": 142
+        }
+      ]
+    },
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question"
+  },
+  "allow_free_text": false,
+  "answer": {
+    "answers": [
+      {
+        "interaction_id": "session-lifecycle",
+        "key": "142:1:session-lifecycle",
+        "kind": "question",
+        "labels": [
+          "A（推荐）照 photocraft：插件进程内常驻一个 gridcraft-cli mcp 会话；会话报错/管道断时重启；只读调用在新子进程重试一次，写类调用不自动重试；超时一律不重试"
+        ],
+        "ordinal": 1,
+        "selected": [
+          "resident-restart"
+        ],
+        "source_message_index": 142
+      },
+      {
+        "interaction_id": "degraded-mode",
+        "key": "142:2:degraded-mode",
+        "kind": "question",
+        "labels": [
+          "A（推荐）插件照常启动、WebASM 站照常可用；MCP 类能力返回明确错误（指出 cli_path/包内路径与配置提示），不静默失败"
+        ],
+        "ordinal": 2,
+        "selected": [
+          "error-per-call"
+        ],
+        "source_message_index": 142
+      },
+      {
+        "interaction_id": "plugin-version",
+        "key": "142:3:plugin-version",
+        "kind": "question",
+        "labels": [
+          "A（推荐）本次发布后保为 0.1.0（模板初始版本，首个功能发布）"
+        ],
+        "ordinal": 3,
+        "selected": [
+          "keep-010"
+        ],
+        "source_message_index": 142
+      },
+      {
+        "interaction_id": "digest-pinning",
+        "key": "142:4:digest-pinning",
+        "kind": "question",
+        "labels": [
+          "A（推荐）需求只定“四平台 CLI 资产 + web zip 的 sha256/size 必须钉在 prebuild.json”；实施时从上游 release 逐个下载核对后写入，校验不过不得写入与构建"
+        ],
+        "ordinal": 4,
+        "selected": [
+          "pin-at-impl"
+        ],
+        "source_message_index": 142
+      },
+      {
+        "interaction_id": "verification-scope",
+        "key": "142:5:verification-scope",
+        "kind": "question",
+        "labels": [
+          "A（推荐）cargo test：配置解析/拒绝非法根、CLI 查找、--version 下限、能力清单与 manifest 一致（drift test）",
+          "B（推荐）python 侧：prepare_payload 的成员提取/摊平/校验+缓存的单测（照 photocraft 测试方式）",
+          "C（推荐）prebuild 侧可跑：qiniu_prebuild.py --dry-run 与 --out-dir 本地落盘校验",
+          "D（推荐）真装箱：plugin-tools build + check 出一个平台 .spk，确认 payload/web/index.html 与 payload/bin 齐全、ui.entry 可打开"
+        ],
+        "ordinal": 5,
+        "selected": [
+          "cargo-tests",
+          "python-tests",
+          "dry-run-build",
+          "spk-verify"
+        ],
+        "source_message_index": 142
+      }
+    ]
+  },
+  "created_at_ms": 1798724144942,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798724144942,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798724144942,
+      "revision": 2,
+      "source": "ai",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-19b9568586c5",
+  "links": {
+    "effort": "gridcraft-req-0001",
+    "gate": null,
+    "interaction_group_key": "a37e765cfea6",
+    "interaction_id": null,
+    "interaction_kind": null,
+    "interactions": [
+      {
+        "interaction_id": "session-lifecycle",
+        "key": "142:1:session-lifecycle",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 1,
+        "source_message_index": 142
+      },
+      {
+        "interaction_id": "degraded-mode",
+        "key": "142:2:degraded-mode",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 2,
+        "source_message_index": 142
+      },
+      {
+        "interaction_id": "plugin-version",
+        "key": "142:3:plugin-version",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 3,
+        "source_message_index": 142
+      },
+      {
+        "interaction_id": "digest-pinning",
+        "key": "142:4:digest-pinning",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 4,
+        "source_message_index": 142
+      },
+      {
+        "interaction_id": "verification-scope",
+        "key": "142:5:verification-scope",
+        "kind": "question",
+        "multiple": true,
+        "ordinal": 5,
+        "source_message_index": 142
+      }
+    ],
+    "multiple": null,
+    "node": "interaction-group:a37e765cfea6",
+    "requirement_id": "req-0001",
+    "revision": "r9-8de52cccc9a01bae",
+    "run_id": null,
+    "session_id": "session-1798723715138704602",
+    "source_message_index": null,
+    "stage": "requirement",
+    "ticket_id": null,
+    "tool_call_id": null,
+    "wait_id": null,
+    "work_item": null
+  },
+  "options": [],
+  "project_id": "proj-07f1dfd86473",
+  "question": "请一次回答本轮 5 个问题",
+  "question_reason": "抱歉，上一条误发了工具调用；问题应写在下面的围栏里。",
+  "questions": [
+    {
+      "description": null,
+      "interaction_id": "session-lifecycle",
+      "key": "142:1:session-lifecycle",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "resident-restart",
+          "label": "A（推荐）照 photocraft：插件进程内常驻一个 gridcraft-cli mcp 会话；会话报错/管道断时重启；只读调用在新子进程重试一次，写类调用不自动重试；超时一律不重试"
+        },
+        {
+          "description": null,
+          "id": "per-call-spawn",
+          "label": "B 每次能力调用起一个新子进程、拿完结果就退出（简单，但每次调用重新加载工作簿/冷启动慢）"
+        },
+        {
+          "description": null,
+          "id": "lazy-idle-close",
+          "label": "C 常驻但有空闲超时（如 10 分钟无调用自动关，下次再启）"
+        }
+      ],
+      "ordinal": 1,
+      "recommendation": {
+        "selected": [
+          "resident-restart"
+        ]
+      },
+      "source_message_index": 142,
+      "title": "MCP 子进程会话生命周期"
+    },
+    {
+      "description": null,
+      "interaction_id": "degraded-mode",
+      "key": "142:2:degraded-mode",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "error-per-call",
+          "label": "A（推荐）插件照常启动、WebASM 站照常可用；MCP 类能力返回明确错误（指出 cli_path/包内路径与配置提示），不静默失败"
+        },
+        {
+          "description": null,
+          "id": "fail-start",
+          "label": "B 插件启动就失败（notify 不去，宿主显示启动失败）"
+        },
+        {
+          "description": null,
+          "id": "config-check",
+          "label": "C 靠 configCheck 拦截（保存配置时用 gridcraft-cli --version 报错），运行期不再重复提示"
+        }
+      ],
+      "ordinal": 2,
+      "recommendation": {
+        "selected": [
+          "error-per-call"
+        ]
+      },
+      "source_message_index": 142,
+      "title": "包内 CLI 找不到时的行为"
+    },
+    {
+      "description": null,
+      "interaction_id": "plugin-version",
+      "key": "142:3:plugin-version",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "keep-010",
+          "label": "A（推荐）本次发布后保为 0.1.0（模板初始版本，首个功能发布）"
+        },
+        {
+          "description": null,
+          "id": "minor-020",
+          "label": "B 升到 0.2.0（表示从模板骨架进入首个功能版本）"
+        },
+        {
+          "description": null,
+          "id": "patch",
+          "label": "C 每次实施推进自己决定，不写进需求"
+        }
+      ],
+      "ordinal": 3,
+      "recommendation": {
+        "selected": [
+          "keep-010"
+        ]
+      },
+      "source_message_index": 142,
+      "title": "插件版本号怎么定位"
+    },
+    {
+      "description": null,
+      "interaction_id": "digest-pinning",
+      "key": "142:4:digest-pinning",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "pin-at-impl",
+          "label": "A（推荐）需求只定“四平台 CLI 资产 + web zip 的 sha256/size 必须钉在 prebuild.json”；实施时从上游 release 逐个下载核对后写入，校验不过不得写入与构建"
+        },
+        {
+          "description": null,
+          "id": "pin-with-source",
+          "label": "B 只钉 web zip 的 sha256（已从上游页面确认：0ae1cc07…e4e），CLI 资产用上游 SHA256SUMS 在 CI 现场校"
+        },
+        {
+          "description": null,
+          "id": "no-pin-yet",
+          "label": "C 先不钉摘要，等有人能拿到 SHA256SUMS.txt 再补"
+        }
+      ],
+      "ordinal": 4,
+      "recommendation": {
+        "selected": [
+          "pin-at-impl"
+        ]
+      },
+      "source_message_index": 142,
+      "title": "prebuild.json 的 sha256/size 怎么落地（上游 SHA256SUMS.txt 本次抓不到）"
+    },
+    {
+      "description": null,
+      "interaction_id": "verification-scope",
+      "key": "142:5:verification-scope",
+      "kind": "question",
+      "multiple": true,
+      "options": [
+        {
+          "description": null,
+          "id": "cargo-tests",
+          "label": "A（推荐）cargo test：配置解析/拒绝非法根、CLI 查找、--version 下限、能力清单与 manifest 一致（drift test）"
+        },
+        {
+          "description": null,
+          "id": "python-tests",
+          "label": "B（推荐）python 侧：prepare_payload 的成员提取/摊平/校验+缓存的单测（照 photocraft 测试方式）"
+        },
+        {
+          "description": null,
+          "id": "dry-run-build",
+          "label": "C（推荐）prebuild 侧可跑：qiniu_prebuild.py --dry-run 与 --out-dir 本地落盘校验"
+        },
+        {
+          "description": null,
+          "id": "spk-verify",
+          "label": "D（推荐）真装箱：plugin-tools build + check 出一个平台 .spk，确认 payload/web/index.html 与 payload/bin 齐全、ui.entry 可打开"
+        }
+      ],
+      "ordinal": 5,
+      "recommendation": {
+        "selected": [
+          "cargo-tests",
+          "python-tests",
+          "dry-run-build",
+          "spk-verify"
+        ]
+      },
+      "source_message_index": 142,
+      "title": "验收与测试范围"
+    }
+  ],
+  "resolution": {
+    "at_ms": 1798724144942,
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question",
+    "source": "ai"
+  },
+  "resolver": {
+    "auto": true,
+    "kind": "ai"
+  },
+  "revision": 2,
+  "source": "agent.question",
+  "status": "resolved",
+  "tool_arguments_summary": null,
+  "tool_name": null,
+  "tool_target": null,
+  "updated_at_ms": 1798724144942
+}
