@@ -9,5 +9,6 @@ pub mod config;
 pub mod plugin;
 pub mod roots;
 pub mod session;
+pub mod temp;
 
 pub use plugin::GridCraft;

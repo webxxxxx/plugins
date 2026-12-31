@@ -18,6 +18,12 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const POLL: Duration = Duration::from_millis(25);
 const STDERR_TAIL: usize = 20;
 
+/// 上游回出来的东西：合法的一帧，或者一行根本不是 JSON 的输出。
+enum Reply {
+    Frame(Value),
+    Invalid { line: usize, preview: String },
+}
+
 /// 一次会话级失败。重试语义由调用方（Bridge）决定。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallFailure {
@@ -27,6 +33,9 @@ pub enum CallFailure {
     Broken(String),
     /// 上游回了 JSON-RPC error：会话还活着。
     Upstream(String),
+    /// 协议层坏掉：握手不过、版本不匹配、上游吐出非法 JSON。
+    /// 一律不重试，会话丢掉。
+    Protocol(String),
     /// 宿主取消了这个调用（或服务正在停）。
     Cancelled(String),
 }
@@ -37,10 +46,14 @@ impl CallFailure {
             CallFailure::Timeout(text)
             | CallFailure::Broken(text)
             | CallFailure::Upstream(text)
+            | CallFailure::Protocol(text)
             | CallFailure::Cancelled(text) => text,
         }
     }
 }
+
+/// 插件会说的 MCP 协议版本（上游 v0.20.0 报 2025-06-18；另两个是它愿意降级应答的旧版）。
+pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &[PROTOCOL_VERSION, "2025-03-26", "2024-11-05"];
 
 /// 上游 `tools/call` 的回复：`content` 块与 `isError` 标志原样带回。
 #[derive(Clone, Debug)]
@@ -52,7 +65,7 @@ pub struct ToolReply {
 pub struct Session {
     child: Child,
     stdin: ChildStdin,
-    replies: Receiver<Value>,
+    replies: Receiver<Reply>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
     next_id: u64,
 }
@@ -91,18 +104,28 @@ impl Session {
         let stdout = child.stdout.take().expect("stdout was piped");
         let stderr = child.stderr.take().expect("stderr was piped");
 
-        let (sender, replies) = mpsc::channel::<Value>();
+        let (sender, replies) = mpsc::channel::<Reply>();
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
+            for (index, line) in BufReader::new(stdout).lines().enumerate() {
                 let Ok(line) = line else { break };
                 let text = line.trim();
                 if text.is_empty() {
                     continue;
                 }
-                if let Ok(frame) = serde_json::from_str::<Value>(text) {
-                    if sender.send(frame).is_err() {
-                        break;
-                    }
+                let reply = match serde_json::from_str::<Value>(text) {
+                    Ok(frame) => Reply::Frame(frame),
+                    Err(_) => Reply::Invalid {
+                        line: index + 1,
+                        preview: preview_of(text),
+                    },
+                };
+                let is_invalid = matches!(reply, Reply::Invalid { .. });
+                if sender.send(reply).is_err() {
+                    break;
+                }
+                if is_invalid {
+                    // 协议层已经坏掉：后面的行不可信，把这个会话读到尽头。
+                    break;
                 }
             }
             // 读到这里要么管道断了，要么子进程死了：sender 随之释放，
@@ -129,16 +152,49 @@ impl Session {
             stderr_tail,
             next_id: 0,
         };
-        session.request(
-            "initialize",
-            json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": { "name": "gridcraft-svcd-plugin", "version": env!("CARGO_PKG_VERSION") },
-            }),
-            Duration::from_millis(settings.timeout_ms),
-            &|| false,
-        )?;
+        let handshake = session
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": { "name": "gridcraft-svcd-plugin", "version": env!("CARGO_PKG_VERSION") },
+                }),
+                Duration::from_millis(settings.timeout_ms),
+                &|| false,
+            )
+            .map_err(|failure| match failure {
+                CallFailure::Upstream(message) => CallFailure::Protocol(format!(
+                    "initialize 握手失败：上游拒绝了握手（{message}）"
+                )),
+                CallFailure::Broken(message) => CallFailure::Protocol(format!(
+                    "initialize 握手失败：还没握上手会话就断了（{message}）——这个 CLI 可能不是 MCP server"
+                )),
+                CallFailure::Timeout(message) => CallFailure::Protocol(format!(
+                    "initialize 握手失败：{message}——这个 CLI 可能不是 MCP server，或者太慢"
+                )),
+                other => other,
+            })?;
+
+        match handshake.get("protocolVersion").and_then(Value::as_str) {
+            Some(version) if SUPPORTED_PROTOCOL_VERSIONS.contains(&version) => {}
+            Some(other) => {
+                return Err(CallFailure::Protocol(format!(
+                    "MCP 协议版本不匹配：{} 在 initialize 里报 {other}，插件只会说 {}（另支持 {}）。\n下一步：把包内 gridcraft-cli 换回钉住的 v0.20.0（scripts/prepare_payload.py），或者升级插件。",
+                    cli.path.display(),
+                    PROTOCOL_VERSION,
+                    SUPPORTED_PROTOCOL_VERSIONS.join(" / ")
+                )));
+            }
+            None => {
+                return Err(CallFailure::Protocol(format!(
+                    "initialize 的回复里没有 protocolVersion：{} 报出来的东西不像一个 MCP server（回复：{}）。\n下一步：确认 cli_path 指向的是 gridcraft-cli，而不是别的可执行文件。",
+                    cli.path.display(),
+                    preview_of(&handshake.to_string())
+                )));
+            }
+        }
+
         session.notify("notifications/initialized", json!({}))?;
         Ok(session)
     }
@@ -200,7 +256,12 @@ impl Session {
             }
             let wait = POLL.min(deadline.saturating_duration_since(now));
             match self.replies.recv_timeout(wait) {
-                Ok(frame) => {
+                Ok(Reply::Invalid { line, preview }) => {
+                    return Err(CallFailure::Protocol(format!(
+                        "上游输出了非法 JSON（子进程 stdout 第 {line} 行，等 {method} 的回复时读到）：`{preview}`"
+                    )));
+                }
+                Ok(Reply::Frame(frame)) => {
                     if frame.get("id").and_then(Value::as_u64) != Some(id) {
                         continue; // 通知或过期的回复，不是这一次的
                     }
@@ -243,6 +304,19 @@ impl Session {
         } else {
             format!("；子进程 stderr 末尾：{}", tail.iter().rev().take(3).cloned().collect::<Vec<_>>().join(" | "))
         }
+    }
+}
+
+/// 把一段上游输出压成报错里能看的一小截（不把整份大结果倒进错误）。
+fn preview_of(text: &str) -> String {
+    const LIMIT: usize = 160;
+    let single_line = text.replace(['\r', '\n'], " ");
+    let trimmed = single_line.trim();
+    if trimmed.chars().count() <= LIMIT {
+        trimmed.to_string()
+    } else {
+        let head: String = trimmed.chars().take(LIMIT).collect();
+        format!("{head}…")
     }
 }
 
