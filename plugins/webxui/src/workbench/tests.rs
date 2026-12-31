@@ -4071,6 +4071,40 @@ fn open_execution(wb: &Workbench, host: &FakeHost, key: &str) -> Value {
     )
 }
 
+fn open_running_triage_execution(
+    wb: &Workbench,
+    host: &FakeHost,
+    workspace: &std::path::Path,
+    key: &str,
+) -> (String, String) {
+    let opened = call_ok(
+        wb,
+        host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "triage",
+            "ticket_id": "1",
+            "effort": "demo-app",
+            "purpose": "缺陷分诊 1",
+            "idempotency_key": key,
+            "workspace": workspace.to_string_lossy(),
+        }),
+    );
+    let execution_id = opened["execution"]["id"]
+        .as_str()
+        .expect("triage execution")
+        .to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("triage session")
+        .to_string();
+    let mut record = super::agent::load_execution(wb.paths(), &execution_id).expect("execution");
+    record["status"] = json!("running");
+    super::agent::save_execution(wb.paths(), &execution_id, &record).expect("save execution");
+    (execution_id, session_id)
+}
+
 fn open_execution_with_session(
     wb: &Workbench,
     host: &FakeHost,
@@ -8701,31 +8735,14 @@ fn recover_watches_restarts_running_triage_followup_and_auto_implements() {
         "wb_project_rename",
         json!({"project_id": "p1", "title": "Demo App", "fast_mode": true}),
     );
-    let opened = call_ok(
+    let dirty = workspace.join("wip-from-triage.txt");
+    fs::write(&dirty, "keep uncommitted main workspace change\n").expect("dirty main workspace");
+    let (triage_execution, triage_session) = open_running_triage_execution(
         &wb,
         &host,
-        "wb_agent_execution_open",
-        json!({
-            "project_id": "p1",
-            "stage": "triage",
-            "ticket_id": "1",
-            "effort": "demo-app",
-            "purpose": "缺陷分诊 1",
-            "idempotency_key": "triage-recover-followup",
-            "workspace": workspace.to_string_lossy(),
-        }),
+        &workspace,
+        "triage-recover-followup",
     );
-    let triage_execution = opened["execution"]["id"]
-        .as_str()
-        .expect("triage execution")
-        .to_string();
-    let triage_session = opened["execution"]["session_id"]
-        .as_str()
-        .expect("triage session")
-        .to_string();
-    let mut record = super::agent::load_execution(&paths, &triage_execution).expect("execution");
-    record["status"] = json!("running");
-    super::agent::save_execution(&paths, &triage_execution, &record).expect("save execution");
     assert!(wb.tasks_list().expect("tasks")["tasks"]
         .as_array()
         .unwrap()
@@ -8785,6 +8802,58 @@ fn recover_watches_restarts_running_triage_followup_and_auto_implements() {
     let worktree = development[0]["worktree_path"].as_str().expect("worktree");
     assert!(worktree.contains(".worktrees"), "{worktree}");
     assert_ne!(worktree, workspace.to_string_lossy(), "{development:?}");
+    assert_eq!(
+        fs::read_to_string(&dirty).expect("dirty main workspace preserved"),
+        "keep uncommitted main workspace change\n"
+    );
+    assert!(agent.calls().iter().any(|(capability, arguments)| {
+        capability == "session_archive" && arguments["session_id"] == json!(triage_session)
+    }));
+}
+
+#[test]
+fn recover_watches_restarts_running_triage_followup_and_marks_needs_human() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(needs_triage_bug_snapshot("demo-app"));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let (triage_execution, triage_session) = open_running_triage_execution(
+        &wb,
+        &host,
+        &workspace,
+        "triage-recover-needs-human",
+    );
+    let recovered = super::recover_watches(&wb).expect("recover");
+    let followup_task_id = recovered["recovered"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["execution_id"] == json!(triage_execution) && row["followup_task_id"].is_string()
+        })
+        .and_then(|row| row["followup_task_id"].as_str())
+        .expect("recovered triage followup task")
+        .to_string();
+    agent.set_running(&triage_session, false);
+    wb.notify_wake();
+    let mut task = Value::Null;
+    for _ in 0..1500 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": followup_task_id}))["task"].clone();
+        if task["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+    assert_eq!(task["result"]["outcome"], json!("needs-human"), "{task}");
+    let triage = super::agent::load_execution(&paths, &triage_execution).expect("triage");
+    assert_eq!(triage["status"], json!("completed"), "{triage}");
+    assert_eq!(triage["triage_outcome"], json!("needs-human"), "{triage}");
+    assert!(super::agent::list_executions(&paths)
+        .iter()
+        .all(|record| record["stage"] != json!("development")));
     assert!(agent.calls().iter().any(|(capability, arguments)| {
         capability == "session_archive" && arguments["session_id"] == json!(triage_session)
     }));

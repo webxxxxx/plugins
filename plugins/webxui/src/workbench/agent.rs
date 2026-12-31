@@ -2678,7 +2678,9 @@ pub fn recover_watches(workbench: &Workbench) -> Result<Value, String> {
                 continue;
             }
         }
-        if record.get("stage").and_then(Value::as_str) == Some("triage") {
+        if record.get("status").and_then(Value::as_str) == Some("running")
+            && record.get("stage").and_then(Value::as_str) == Some("triage")
+        {
             if let (Some(effort), Some(ticket_id)) = (
                 record.get("effort").and_then(Value::as_str),
                 record.get("ticket_id").and_then(Value::as_str),
