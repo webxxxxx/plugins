@@ -491,6 +491,9 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     if effective_headless && effective_self_hosted_ui {
         return Err("无页面应用（headless）与自带 UI（self_hosted_ui）不能同时开启".to_string());
     }
+    if existing.kind != "complex" && effective_self_hosted_ui {
+        return Err("自带 UI（self_hosted_ui）只适用于复杂项目".to_string());
+    }
     let mut registry = load_registry(paths)?;
     let row = registry
         .get_mut(id)

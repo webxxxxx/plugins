@@ -353,7 +353,7 @@ fn source_usage(
     needs_scaffold: bool,
 ) -> String {
     let mut requirements = Vec::new();
-    if !project.headless && !project.self_hosted_ui {
+    if !project.skips_prototype() {
         requirements.push("- Node.js 与 pnpm".to_string());
     }
     let backend_step = match backend.language.as_str() {
@@ -378,6 +378,12 @@ fn source_usage(
         _ => "- 按所选后端模板构建。",
     };
     requirements.push("- Windows 可在 Git Bash 中执行 `sh` 脚本".to_string());
+    if project.self_hosted_ui {
+        requirements.push(
+            "- 自带 UI 的构建工具链按项目 `build.sh` / README 准备（WebXUI 不运行 Svelte 前端构建）"
+                .to_string(),
+        );
+    }
     let flavor = if project.headless {
         format!("{} 后端", backend.label)
     } else if project.self_hosted_ui {
@@ -395,7 +401,7 @@ fn source_usage(
     let build_scope = if project.headless {
         "无页面应用（headless）跳过前端构建，只构建后端。".to_string()
     } else if project.self_hosted_ui {
-        "自带 UI（self_hosted_ui）跳过 Svelte 前端构建，保留 `package/payload/web` 与 manifest `ui` 入口；如需构建期生成 UI，由项目自己的 `build.sh` 负责。".to_string()
+        "通过 WebXUI / plugin-tools 打包时跳过 Svelte 前端构建，暂存并在构建结束后恢复构建前已有的 `package/payload/web` 与 manifest `ui`；直接执行 `sh build.sh` 时标准后端脚本仍按无页面分支清理 web payload，因此构建期生成或直接构建保留 UI 请使用自定义 `build.sh`。".to_string()
     } else {
         format!(
             "页面工程会先由 `{}/build-frontend.sh` 构建前端并写入 `package/payload/web`，再构建后端。",
@@ -411,7 +417,7 @@ fn source_usage(
         )
     };
     let mut directories = Vec::new();
-    if !project.headless && !project.self_hosted_ui {
+    if !project.skips_prototype() {
         directories.push(format!(
             "- `{}/`：{} 前端与页面源码（`pages/*.svelte`、`components/`）",
             frontend.frontend_root, frontend.label

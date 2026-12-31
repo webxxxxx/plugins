@@ -1472,7 +1472,7 @@ async function loadSelected() {
         ? " · 自带 UI（跳过原型/G2）"
         : ""
   }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
-  const { complex, simple } = prototypeProjectMode(project);
+  const { complex, simple, skipsPrototype } = prototypeProjectMode(project);
   $("wb-upgrade").hidden = !simple;
   syncPrototypeTabForProject(project);
   $("wb-project-settings").hidden = !complex;
@@ -1562,7 +1562,7 @@ async function loadSelected() {
   hideWorkItemForm();
   renderWorkItemList();
   renderRequirementUi();
-  if (project.headless || project.self_hosted_ui) {
+  if (skipsPrototype) {
     state.prototypePages = [];
     state.prototypeEditingName = null;
     $("wb-prototype-page-new").disabled = true;

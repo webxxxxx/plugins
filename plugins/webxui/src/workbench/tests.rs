@@ -2887,6 +2887,30 @@ fn self_hosted_ui_project_skips_prototype_but_keeps_ui_manifest_and_payload() {
         }),
     );
     assert_eq!(renamed_off["project"]["self_hosted_ui"], json!(false));
+    let simple_workspace = temp_dir("self-ui-simple-workspace");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p-self-ui-simple",
+            "workspace": simple_workspace.to_string_lossy(),
+            "title": "Simple",
+            "kind": "simple"
+        }),
+    );
+    let simple_conflict = call_err(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({
+            "project_id": "p-self-ui-simple",
+            "title": "Simple",
+            "self_hosted_ui": true
+        }),
+    );
+    assert!(simple_conflict.contains("只适用于复杂项目"), "{simple_conflict}");
+    let _ = fs::remove_dir_all(&simple_workspace);
     let route_back = call_ok(
         &wb,
         &host,
@@ -10127,6 +10151,76 @@ fn g2_auto_confirmation_is_skipped_for_headless_projects() {
     assert!(checked["auto_confirm"].is_null(), "{checked}");
     assert!(host.screenshot_urls.lock().unwrap().is_empty());
 
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn g2_auto_confirmation_is_skipped_for_self_hosted_ui_projects() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let workspace = temp_dir("self-ui-g2-workspace");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p1",
+            "workspace": workspace.to_string_lossy(),
+            "title": "Self UI",
+            "kind": "complex",
+            "self_hosted_ui": true
+        }),
+    );
+    fs::create_dir_all(workspace.join("package/payload/web")).unwrap();
+    fs::write(
+        workspace.join("package/payload/web/index.html"),
+        "<!doctype html><title>WebASM</title>",
+    )
+    .unwrap();
+    fs::create_dir_all(workspace.join("webxui/pages")).unwrap();
+    fs::write(
+        workspace.join("webxui/pages/self-ui-home.svelte"),
+        "<main data-wx-id=\"root\">self ui</main>",
+    )
+    .unwrap();
+    let manifest_path = workspace.join("package/manifest.json");
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["ui"] = json!({"type": "web", "entry": "index.html"});
+    fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    let requirement = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({ "project_id": "p1", "body": "self-ui G2" }),
+    );
+    let requirement_id = requirement["requirement"]["id"]
+        .as_str()
+        .expect("requirement id");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "gates": { "G2": true } }
+        }),
+    );
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_stage_check",
+        json!({
+            "project_id": "p1",
+            "stage": "prototype",
+            "requirement_id": requirement_id
+        }),
+    );
+    assert_eq!(checked["confirmed"], json!(false), "{checked}");
+    assert!(checked["auto_confirm"].is_null(), "{checked}");
+    assert!(host.screenshot_urls.lock().unwrap().is_empty());
     let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
 }

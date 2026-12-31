@@ -70,3 +70,7 @@ simple 项目现有的建页面/表/绑能力/发布路径，同时给 complex �
 
 - 本 ADR 第 3 条早期写的“操作防重入；对话框/确认用浏览器原生 confirm”已被后续实现替换：现在确认统一走页面内 `#wb-confirm-dialog`。
 - 原先 `run()` 只有串行队列、没有前台互斥/等待条，按钮在响应前仍可重复点击；ADR-0129 新增统一操作 runner、页面/弹框等待条、忙碌时操作按钮禁用与点击拦截，并要求工作台删除入口先经过二次确认。具体代码事实、边界与验证见 `docs/adr/0129-workbench-busy-and-delete-confirmation.md`。
+
+## 后续修订（ADR-0180）
+
+兼容性一节早期写“其 `projects/app.js` 行为未改”。ADR-0180 新增复杂项目 `self_hosted_ui`（自带 UI）后，项目树对该模式隐藏 Svelte“页面”分组与叶子，避免显示空的页面入口；普通复杂项目与简单项目路径不变。具体语义见 `docs/adr/0180-webxui-self-hosted-ui.md`。

@@ -92,24 +92,23 @@ pub fn project_selection(root: &Path) -> Result<WebxuiTemplateSelection, String>
     Ok(WebxuiTemplateSelection { frontend, backend })
 }
 
-/// 工作区是否标记为无页面应用（headless）。
-pub fn headless(root: &Path) -> bool {
+fn meta_flag(root: &Path, key: &str) -> bool {
     let meta_path = root.join(".workbench").join("project.json");
     fs::read(meta_path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|meta| meta.get("headless").and_then(Value::as_bool))
+        .and_then(|meta| meta.get(key).and_then(Value::as_bool))
         .unwrap_or(false)
+}
+
+/// 工作区是否标记为无页面应用（headless）。
+pub fn headless(root: &Path) -> bool {
+    meta_flag(root, "headless")
 }
 
 /// 工作区是否保留项目自带 UI（payload/WebASM）；headless 仍是“无 UI”原义。
 pub fn self_hosted_ui(root: &Path) -> bool {
-    let meta_path = root.join(".workbench").join("project.json");
-    fs::read(meta_path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|meta| meta.get("self_hosted_ui").and_then(Value::as_bool))
-        .unwrap_or(false)
+    meta_flag(root, "self_hosted_ui")
 }
 
 pub fn context(

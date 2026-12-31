@@ -46,7 +46,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 复杂项目工作台头部有“项目设置”入口（简单项目不显示），统一管理项目形态、交付方式和项目级自动审批：
 
 - **无页面应用（headless）**：不生成、也不要求 WebXUI 管理的 Svelte 页面；不声明 manifest `ui`，打包会移除 `package/payload/web`。创建复杂项目时可勾选，之后可在项目设置中修改。
-- **自带 UI（self_hosted_ui）**：项目自带 WebASM/payload 等 UI 入口，跳过 Svelte 原型/G2；打包保留项目自带的 `package/payload/web` 与 manifest `ui.entry`，WebXUI 不运行 Svelte 前端构建。与无页面应用互斥。默认不在创建表单中暴露，创建复杂项目后在工作台“项目设置”中开启。标准构建脚本支持构建前已存在的 `package/payload/web`（暂存并在构建后恢复）；需要在构建期生成 UI 的项目使用自定义 `build.sh` 并自行产出该目录。
+- **自带 UI（self_hosted_ui）**：项目自带 WebASM/payload 等 UI 入口，跳过 Svelte 原型/G2；打包保留项目自带的 `package/payload/web` 与 manifest `ui.entry`，WebXUI 不运行 Svelte 前端构建。与无页面应用互斥。默认不在创建表单中暴露，创建复杂项目后在工作台“项目设置”中开启。通过 WebXUI / plugin-tools 打包时，标准构建脚本会暂存并在构建后恢复构建前已存在的 `package/payload/web`；直接执行 `sh build.sh` 时标准脚本仍会按无页面分支清理 web payload，需要在构建期生成或直接构建保留 UI 时使用自定义 `build.sh` 并自行产出该目录。
 - **快速交付（skip_review）**：跳过完成核对与 code review。创建表单不再提供该选项，新复杂项目默认关闭，创建后在工作台“项目设置”中开启。
 - **项目级自动审批**：G1/G2/G4 流程门、question 阶段与 Agent 工具调用自动审批。设置按项目保存在 WebXUI 宿主插件数据的 `workbench/projects.json` 注册记录中，不写入工作区 `.workbench/project.json`，也不随 `.wxui` 导出；同一项目在其他机器上默认关闭。设置默认为：
 

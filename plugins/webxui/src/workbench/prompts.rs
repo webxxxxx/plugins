@@ -28,7 +28,7 @@ fn value_text(value: &Value) -> String {
     }
 }
 
-const HEADLESS_PROMPTS: [&str; 5] = [
+const SHAPE_PROMPTS: [&str; 5] = [
     "requirement-initial",
     "requirement-added",
     "spec-review",
@@ -41,25 +41,27 @@ fn resolve_prompt_name(
     project_headless: bool,
     project_self_hosted_ui: bool,
 ) -> Result<String, String> {
-    if project_headless {
-        if name == "prototype" {
-            return Err("无页面应用（headless）不使用原型提示词".to_string());
-        }
-        if !HEADLESS_PROMPTS.contains(&name) {
-            return Ok(name.to_string());
-        }
-        return Ok(format!("{name}-headless"));
+    let suffix = if project_headless {
+        Some("headless")
+    } else if project_self_hosted_ui {
+        Some("self-ui")
+    } else {
+        None
+    };
+    let Some(suffix) = suffix else {
+        return Ok(name.to_string());
+    };
+    if name == "prototype" {
+        return Err(if project_headless {
+            "无页面应用（headless）不使用原型提示词".to_string()
+        } else {
+            "自带 UI 项目不使用原型提示词".to_string()
+        });
     }
-    if project_self_hosted_ui {
-        if name == "prototype" {
-            return Err("自带 UI 项目不使用原型提示词".to_string());
-        }
-        if !HEADLESS_PROMPTS.contains(&name) {
-            return Ok(name.to_string());
-        }
-        return Ok(format!("{name}-self-ui"));
+    if !SHAPE_PROMPTS.contains(&name) {
+        return Ok(name.to_string());
     }
-    Ok(name.to_string())
+    Ok(format!("{name}-{suffix}"))
 }
 
 /// 按前端/后端模板与项目类型组合并渲染提示词；没有任何 `{{...}}` 残留。

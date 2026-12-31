@@ -173,23 +173,22 @@ pub fn has_standard_build_script(root: &Path) -> bool {
     !matches!(build_script_kind(root), BuildScriptKind::Custom)
 }
 
-fn scaffold_project_headless(root: &Path) -> bool {
+fn scaffold_project_flag(root: &Path, key: &str) -> bool {
     let path = root.join(".workbench").join("project.json");
     fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|meta| meta.get("headless").and_then(Value::as_bool))
+        .and_then(|meta| meta.get(key).and_then(Value::as_bool))
         .unwrap_or(false)
+}
+
+fn scaffold_project_headless(root: &Path) -> bool {
+    scaffold_project_flag(root, "headless")
 }
 
 /// 项目是否保留自带 UI（payload/WebASM）；它与 headless 的“无 UI”互斥。
 pub fn scaffold_project_self_hosted_ui(root: &Path) -> bool {
-    let path = root.join(".workbench").join("project.json");
-    fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|meta| meta.get("self_hosted_ui").and_then(Value::as_bool))
-        .unwrap_or(false)
+    scaffold_project_flag(root, "self_hosted_ui")
 }
 
 pub fn has_svelte_pages(root: &Path) -> bool {
