@@ -3412,11 +3412,27 @@ struct FakeAgentState {
     calls: Vec<(String, Value)>,
     chat_calls: usize,
     fail_chat_on_call: usize,
+    fail_session_set_options: bool,
 }
 
 impl FakeAgent {
     fn calls(&self) -> Vec<(String, Value)> {
         self.state.lock().unwrap().calls.clone()
+    }
+
+    fn fail_session_set_options(&self, fail: bool) {
+        self.state.lock().unwrap().fail_session_set_options = fail;
+    }
+
+    fn add_manual_session(&self, session_id: &str) {
+        self.state.lock().unwrap().sessions.insert(
+            session_id.to_string(),
+            json!({
+                "session_id": session_id,
+                "running": false,
+                "title": "manual session"
+            }),
+        );
     }
 
     fn push_pending(&self, session_id: &str, tool_call_id: &str, tool_name: &str, arguments: Value) {
@@ -3556,6 +3572,9 @@ impl super::agent::AgentHost for FakeAgent {
                 Ok(json!({ "ok": true, "session_id": id }))
             }
             "session_set_options" => {
+                if state.fail_session_set_options {
+                    return Err("fake session_set_options failure".to_string());
+                }
                 let session_id = arguments["session_id"].as_str().unwrap_or("");
                 if let Some(session) = state.sessions.get_mut(session_id) {
                     if let Some(auto_approve) = arguments.get("auto_approve") {
@@ -3764,6 +3783,26 @@ fn open_execution(wb: &Workbench, host: &FakeHost, key: &str) -> Value {
             "stage": "development",
             "ticket_id": "t1",
             "idempotency_key": key
+        }),
+    )
+}
+
+fn open_execution_with_session(
+    wb: &Workbench,
+    host: &FakeHost,
+    project_id: &str,
+    key: &str,
+    session_id: &str,
+) -> Value {
+    call_ok(
+        wb,
+        host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": project_id,
+            "stage": "development",
+            "idempotency_key": key,
+            "session_id": session_id
         }),
     )
 }
@@ -9918,6 +9957,35 @@ fn execution_open_applies_project_agent_tool_auto_approval() {
             "auto_approval": { "tools": { "auto_approve": true } }
         }),
     );
+    agent.add_manual_session("session-fake-manual");
+    let foreign = call_err(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "requirement",
+            "idempotency_key": "tool-auto-manual",
+            "session_id": "session-fake-manual"
+        }),
+    );
+    assert!(
+        foreign.contains("不是该项目已有的 WebXUI 执行会话"),
+        "{foreign}"
+    );
+    assert!(!agent.calls().iter().any(|(capability, arguments)| {
+        capability == "session_set_options"
+            && arguments["session_id"] == json!("session-fake-manual")
+    }));
+
+    let shared = open_execution_with_session(&wb, &host, "p1", "tool-auto-shared", &first_session);
+    assert_eq!(shared["execution"]["session_id"], json!(first_session));
+    assert!(agent.calls().iter().any(|(capability, arguments)| {
+        capability == "session_set_options"
+            && arguments["session_id"] == json!(first_session)
+            && arguments["auto_approve"] == json!(true)
+    }));
+
     let reopened = open_execution(&wb, &host, "tool-auto-off-before");
     assert_eq!(reopened["created"], json!(false));
     assert_eq!(reopened["execution"]["session_id"], json!(first_session));
@@ -9937,6 +10005,22 @@ fn execution_open_applies_project_agent_tool_auto_approval() {
             && arguments["session_id"] == json!(second_session)
             && arguments["auto_approve"] == json!(true)
     }));
+    agent.fail_session_set_options(true);
+    let failure = call_err(
+        &wb,
+        &host,
+        "wb_agent_execution_open",
+        json!({
+            "project_id": "p1",
+            "stage": "development",
+            "idempotency_key": "tool-auto-on"
+        }),
+    );
+    assert!(
+        failure.contains("设置 Agent 工具自动审批失败") && failure.contains("fake session_set_options failure"),
+        "{failure}"
+    );
+    agent.fail_session_set_options(false);
 
     call_ok(
         &wb,

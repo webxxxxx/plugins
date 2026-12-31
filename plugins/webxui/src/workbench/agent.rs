@@ -530,7 +530,20 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
     {
-        Some(session_id) => session_id.to_string(),
+        Some(session_id) => {
+            let session_id = session_id.to_string();
+            let owned = list_executions(paths).iter().any(|record| {
+                record.get("project_id").and_then(Value::as_str) == Some(project.id.as_str())
+                    && record.get("session_id").and_then(Value::as_str)
+                        == Some(session_id.as_str())
+            });
+            if !owned {
+                return Err(format!(
+                    "session_id 不是该项目已有的 WebXUI 执行会话：{session_id}"
+                ));
+            }
+            session_id
+        }
         None => {
             // 重启需求/原型流程时旧会话保留为历史并自动归档，不删除；默认会话列表里
             // 不会再把旧 run 和新 run 显示成两个同名会话。
