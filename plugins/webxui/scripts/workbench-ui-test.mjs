@@ -137,6 +137,13 @@ test("project settings serialize auto approval gates, stages, tools, and disable
     }).gates.G2,
     false,
   );
+  assert.equal(
+    autoApprovalSettings({
+      self_hosted_ui: true,
+      gates: { G1: true, G2: true, G4: false },
+    }).gates.G2,
+    false,
+  );
   assert.deepEqual(autoApprovalSettings({}).tools, { auto_approve: false });
   assert.deepEqual(autoApprovalSettings({ tools: { auto_approve: "yes" } }).tools, {
     auto_approve: false,
@@ -153,6 +160,7 @@ test("project settings serialize auto approval gates, stages, tools, and disable
     "wb-project-settings",
     "wb-project-settings-dialog",
     "wb-settings-headless",
+    "wb-settings-self-hosted-ui",
     "wb-settings-skip-review",
     "wb-auto-g1",
     "wb-auto-g2",
@@ -183,7 +191,7 @@ test("project settings serialize auto approval gates, stages, tools, and disable
   );
   assert.match(
     app,
-    /const auto_approval = autoApprovalSettings\(\{\s*headless,\s*gates: \{/,
+    /const auto_approval = autoApprovalSettings\(\{\s*headless,\s*self_hosted_ui: selfHostedUi,\s*gates: \{/,
   );
   assert.match(
     app,
@@ -197,8 +205,9 @@ test("project settings serialize auto approval gates, stages, tools, and disable
   assert.match(app, /wb-project-settings-dialog/);
   assert.doesNotMatch(app, /wb-auto-approval/);
   assert.doesNotMatch(html, /id="wb-auto-approval/);
-  assert.match(app, /syncProjectSettingsHeadless/);
-  assert.match(app, /\$\("wb-settings-headless"\)\?\.addEventListener\("change", syncProjectSettingsHeadless\)/);
+  assert.match(app, /syncProjectSettingsShape/);
+  assert.match(app, /\$\("wb-settings-headless"\)\?\.addEventListener\("change", syncProjectSettingsShape\)/);
+  assert.match(app, /\$\("wb-settings-self-hosted-ui"\)\?\.addEventListener\("change", syncProjectSettingsShape\)/);
 });
 
 test("project settings save updates project shape before auto approval", () => {
@@ -208,15 +217,16 @@ test("project settings save updates project shape before auto approval", () => {
   );
   const fill = app.match(/function fillProjectSettingsDialog\(project, settings\) \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(fill, /\$\("wb-settings-headless"\)\.checked = project\.headless === true/);
+  assert.match(fill, /\$\("wb-settings-self-hosted-ui"\)\.checked = project\.self_hosted_ui === true/);
   assert.match(fill, /\$\("wb-settings-skip-review"\)\.checked = project\.skip_review === true/);
-  assert.match(fill, /syncProjectSettingsHeadless\(\)/);
+  assert.match(fill, /syncProjectSettingsShape\(\)/);
   const save = app.match(/async function saveProjectSettingsDialog\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(
     save,
-    /headless !== \(project\.headless === true\) \|\|\s*skipReview !== \(project\.skip_review === true\)/,
+    /headless !== \(project\.headless === true\) \|\|\s*selfHostedUi !== \(project\.self_hosted_ui === true\) \|\|\s*skipReview !== \(project\.skip_review === true\)/,
   );
   assert.match(save, /title: project\.title \|\| project\.id/);
-  assert.match(save, /headless,\s*skip_review: skipReview/);
+  assert.match(save, /headless,\s*self_hosted_ui: selfHostedUi,\s*skip_review: skipReview/);
   const renameIndex = save.indexOf('"wb_project_rename"');
   const autoIndex = save.indexOf('"wb_project_auto_approval_set"');
   assert.ok(renameIndex > 0, "settings save must call wb_project_rename for shape changes");
@@ -231,16 +241,16 @@ test("prototype entry hides for headless and guides empty requirements to creati
     "utf8",
   );
   assert.match(app, /function syncPrototypeTabForProject\(project\)/);
-  assert.match(app, /const \{ headless \} = prototypeProjectMode\(project\);/);
-  assert.match(app, /if \(prototypeTab\) prototypeTab\.hidden = headless;/);
+  assert.match(app, /const \{ skipsPrototype \} = prototypeProjectMode\(project\);/);
+  assert.match(app, /if \(prototypeTab\) prototypeTab\.hidden = skipsPrototype;/);
   assert.match(
     app,
-    /if \(headless && activeTab === "prototype"\) setActiveTab\("requirement"\);/,
+    /if \(skipsPrototype && activeTab === "prototype"\) setActiveTab\("requirement"\);/,
   );
   assert.match(app, /syncPrototypeTabForProject\(project\);/);
   assert.match(
     app,
-    /const \{ simple, headless, hasUnowned, noTargets, hidePrototypeTools \} =\s*prototypeEntryPolicy\(project, state\.requirements, state\.prototypePages\);/,
+    /const \{ simple, headless, selfHostedUi, hasUnowned, noTargets, hidePrototypeTools \} =\s*prototypeEntryPolicy\(project, state\.requirements, state\.prototypePages\);/,
   );
   assert.match(app, /requirementSelect\.hidden = hidePrototypeTools;/);
   assert.match(app, /newButton\.hidden = hidePrototypeTools;/);
@@ -264,7 +274,24 @@ test("prototype entry policy unifies headless and empty-requirement display", ()
     complex: true,
     simple: false,
     headless: true,
+    selfHostedUi: false,
+    skipsPrototype: true,
   });
+  const selfHosted = prototypeEntryPolicy(
+    { kind: "complex", headless: false, self_hosted_ui: true },
+    [{ id: "r1" }],
+    [],
+  );
+  assert.deepEqual(prototypeProjectMode({ kind: "complex", self_hosted_ui: true }), {
+    complex: true,
+    simple: false,
+    headless: false,
+    selfHostedUi: true,
+    skipsPrototype: true,
+  });
+  assert.equal(selfHosted.hidePrototypeTab, true);
+  assert.equal(selfHosted.hidePrototypeTools, true);
+  assert.equal(selfHosted.noTargets, false);
   const headless = prototypeEntryPolicy({ kind: "complex", headless: true }, [], []);
   assert.equal(headless.hidePrototypeTab, true);
   assert.equal(headless.hidePrototypeTools, true);
@@ -1048,8 +1075,10 @@ test("project creation keeps headless while quick delivery moves to project sett
   const settingsDialog =
     html.match(/<dialog[^>]*id="wb-project-settings-dialog"[\s\S]*?<\/dialog>/)?.[0] ?? "";
   assert.match(settingsDialog, /id="wb-settings-headless"[^>]*\/> 无页面应用 <span class="wb-hint-tip"/);
+  assert.match(settingsDialog, /id="wb-settings-self-hosted-ui"[^>]*\/> 自带 UI <span class="wb-hint-tip"/);
   assert.match(settingsDialog, /id="wb-settings-skip-review"[^>]*\/> 快速交付 <span class="wb-hint-tip"/);
-  assert.match(settingsDialog, /title="跳过原型\/G2"/);
+  assert.match(settingsDialog, /title="跳过原型\/G2，不声明 UI 入口"/);
+  assert.match(settingsDialog, /title="跳过 Svelte 原型\/G2，保留自带 payload\/WebASM UI 入口"/);
   assert.match(settingsDialog, /title="跳过完成核对与 code review"/);
 });
 
@@ -1059,7 +1088,10 @@ test("complex headless projects do not render the pages group", () => {
     "utf8",
   );
   const tree = app.match(/function renderTree\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
-  assert.match(tree, /const showPages = project\.headless !== true;/);
+  assert.match(
+    tree,
+    /const showPages =\s*project\.headless !== true && project\.self_hosted_ui !== true;/,
+  );
   assert.match(tree, /const pageLeaves = showPages\s*\?/);
   assert.match(tree, /\.\.\.\(showPages\s*\? \[/);
   assert.match(

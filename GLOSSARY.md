@@ -136,8 +136,12 @@ _Avoid_: 文件块、图片 base64、独立 bug 附件表
 _Avoid_: A2UI UI Pack、QuickJS pack 编译
 
 **标准 spk 工程（Standard spk project）**:
-简单与复杂项目共用的标准插件工程：`package/` 打包根；前端由所选前端模板提供（默认 Svelte，前端工程根为 `webxui/`，Vite + Svelte 5，按项目现有 CSS 与内置组件样式，不依赖 Tailwind）；后端由所选后端模板提供（默认 Rust，另有 C、PowerShell 后端；入口分别为 `src/main.rs`、`src/main.c`、`src/main.ps1`）；`build.json`/`build.sh` 等构建文件也来自对应后端模板。简单项目只跳过 workbench/需求/git 流程，不另造前端或构建模型；复杂项目可标记 headless，此时没有前端工程，只保留后端与 manifest。本地标准包发布直接把项目根交给 `template.build`，不再导出 AOT 工程。区别于本仓库早先定义的“应用工程”（见 ADR-0008/ADR-0068/ADR-0165）。
+简单与复杂项目共用的标准插件工程：`package/` 打包根；前端由所选前端模板提供（默认 Svelte，前端工程根为 `webxui/`，Vite + Svelte 5，按项目现有 CSS 与内置组件样式，不依赖 Tailwind）；后端由所选后端模板提供（默认 Rust，另有 C、PowerShell 后端；入口分别为 `src/main.rs`、`src/main.c`、`src/main.ps1`）；`build.json`/`build.sh` 等构建文件也来自对应后端模板。简单项目只跳过 workbench/需求/git 流程，不另造前端或构建模型；复杂项目可标记 headless（无前端工程、无 UI，打包移除 web payload），或标记自带 UI（self_hosted_ui，保留项目自带的 payload/WebASM UI 与 manifest `ui`，跳过 Svelte 原型/G2）。两种标记互斥。本地标准包发布直接把项目根交给 `template.build`，不再导出 AOT 工程。区别于本仓库早先定义的“应用工程”（见 ADR-0008/ADR-0068/ADR-0165）。
 _Avoid_: front 工程、导出工程
+
+**自带 UI（Self-hosted UI）**:
+复杂项目的 `self_hosted_ui=true` 形态：项目自带 WebASM/payload 等 UI 入口（通常在 `package/payload/web` 与 `package/manifest.json` 的 `ui`），WebXUI 跳过 Svelte 原型与 G2，打包不运行 Svelte 前端构建、保留自带 UI 树；标准构建脚本使用构建前已有的 UI 快照恢复，构建期生成 UI 时由项目自定义 `build.sh` 产出。与无页面应用（headless）互斥。
+_Avoid_: 把 headless 当作“自带 payload UI”的替代开关
 
 **前端工程根（Frontend project root）**:
 所选前端模板的前端工程根（Svelte 默认 `webxui/`），是标准 spk 工程的前端事实源。Svelte 模板是 Vite + Svelte 5 工程：`pages/*.svelte`、`components/*.svelte`、`lib/`、`tests/`、`package.json`、`vite.config.ts` 等，使用项目现有 CSS/组件样式，不依赖 Tailwind。Node 只用于构建/预览，运行时不需要 Node；不再使用 A2UI/AOT。headless 项目没有前端工程根。

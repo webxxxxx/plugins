@@ -2757,6 +2757,147 @@ fn headless_project_skips_prototype_and_allows_empty_release() {
 }
 
 #[test]
+fn self_hosted_ui_project_skips_prototype_but_keeps_ui_manifest_and_payload() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let workspace = temp_dir("self-ui-workspace");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p-self-ui",
+            "workspace": workspace.to_string_lossy(),
+            "title": "Self UI App",
+            "kind": "complex",
+            "headless": false,
+        }),
+    );
+    assert_eq!(created["project"]["headless"], json!(false));
+    assert_eq!(created["project"]["self_hosted_ui"], json!(false));
+    fs::create_dir_all(workspace.join("package/payload/web")).unwrap();
+    fs::write(
+        workspace.join("package/payload/web/index.html"),
+        "<!doctype html><title>WebASM</title>",
+    )
+    .unwrap();
+    let manifest_path = workspace.join("package/manifest.json");
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["ui"] = json!({"type": "web", "entry": "index.html"});
+    fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    let renamed = call_ok(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({
+            "project_id": "p-self-ui",
+            "title": "Self UI App",
+            "headless": false,
+            "self_hosted_ui": true
+        }),
+    );
+    assert_eq!(renamed["project"]["self_hosted_ui"], json!(true));
+    assert_eq!(renamed["project"]["headless"], json!(false));
+    let meta: Value = serde_json::from_slice(
+        &fs::read(workspace.join(".workbench/project.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(meta["self_hosted_ui"], json!(true));
+    assert_eq!(meta["headless"], json!(false));
+    assert!(
+        workspace.join("package/payload/web/index.html").is_file(),
+        "切换自带 UI 不能删除 payload"
+    );
+
+    let route = call_ok(
+        &wb,
+        &host,
+        "wb_requirement_route",
+        json!({"project_id": "p-self-ui"}),
+    );
+    assert_eq!(route["next"], json!("spec"));
+    assert_eq!(route["headless"], json!(false));
+    assert_eq!(route["self_hosted_ui"], json!(true));
+    let progress = call_ok(
+        &wb,
+        &host,
+        "wb_progress_get",
+        json!({"project_id": "p-self-ui"}),
+    );
+    assert_eq!(progress["artifacts"]["prototype"], json!(true));
+    let rejected_save = call_err(
+        &wb,
+        &host,
+        "wb_prototype_page_save",
+        json!({
+            "project_id": "p-self-ui",
+            "page": {
+                "name": "home",
+                "title": "首页",
+                "source": "<main data-wx-id=\"root\">首页</main>\n"
+            }
+        }),
+    );
+    assert!(rejected_save.contains("自带 UI"), "{rejected_save}");
+    let conflict = call_err(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({
+            "project_id": "p-self-ui",
+            "title": "Self UI App",
+            "headless": true,
+            "self_hosted_ui": true
+        }),
+    );
+    assert!(conflict.contains("不能同时开启"), "{conflict}");
+    let conflict_workspace = temp_dir("self-ui-conflict");
+    let create_conflict = call_err(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p-self-ui-conflict",
+            "workspace": conflict_workspace.to_string_lossy(),
+            "title": "Conflict",
+            "kind": "complex",
+            "headless": true,
+            "self_hosted_ui": true
+        }),
+    );
+    assert!(create_conflict.contains("不能同时开启"), "{create_conflict}");
+    let _ = fs::remove_dir_all(&conflict_workspace);
+    let manifest_after: Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    assert_eq!(manifest_after["ui"]["entry"], json!("index.html"));
+    let renamed_off = call_ok(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({
+            "project_id": "p-self-ui",
+            "title": "Self UI App",
+            "self_hosted_ui": false
+        }),
+    );
+    assert_eq!(renamed_off["project"]["self_hosted_ui"], json!(false));
+    let route_back = call_ok(
+        &wb,
+        &host,
+        "wb_requirement_route",
+        json!({"project_id": "p-self-ui"}),
+    );
+    assert_eq!(route_back["next"], json!("prototype"));
+    let _ = fs::remove_dir_all(&workspace);
+}
+
+#[test]
 fn project_templates_catalog_lists_frontends_backends_and_defaults() {
     let paths = paths();
     let wb = workbench(&paths);
@@ -6653,6 +6794,110 @@ fn headless_projects_render_headless_prompts_and_keep_pageful_prompts() {
     assert!(!serial_pageful.contains("{{"), "{serial_pageful}");
     let _ = fs::remove_dir_all(&headless_workspace);
     let _ = fs::remove_dir_all(&pageful_workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn self_hosted_ui_projects_render_self_ui_prompts_and_reject_prototype() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let workspace = temp_dir("prompt-self-ui-workspace");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p-self-ui-prompt",
+            "workspace": workspace.to_string_lossy(),
+            "title": "Self UI Prompt",
+            "kind": "complex",
+            "self_hosted_ui": true
+        }),
+    );
+    assert_eq!(created["project"]["self_hosted_ui"], json!(true));
+    assert_eq!(created["project"]["headless"], json!(false));
+    let cases: Vec<(&str, Value, &str)> = vec![
+        (
+            "requirement-initial",
+            json!({"requirement_body": "接入自带 WebASM UI"}),
+            "requirement.done",
+        ),
+        (
+            "requirement-added",
+            json!({"requirement_body": "接入自带 WebASM UI"}),
+            "requirement.done",
+        ),
+        ("spec-review", json!({}), "spec.reviewed"),
+        ("spec-complete", json!({}), "completion.checked"),
+        (
+            "dev-ticket",
+            json!({
+                "workspace": workspace.to_string_lossy(),
+                "ticket_id": "t1",
+                "ticket_title": "打包 WebASM",
+                "ticket_description": "保留 payload/web 与 ui.entry",
+                "execution_id": "exec-1",
+                "code_review_instruction": "完成后加载 code-review 技能。"
+            }),
+            "wb_dev_ticket_finish",
+        ),
+    ];
+    for (name, extra, expected) in cases {
+        let mut variables = json!({
+            "project_id": "p-self-ui-prompt",
+            "requirement_id": "req-0001",
+            "effort": "self-ui-effort",
+            "feedback": ""
+        });
+        for (key, value) in extra.as_object().expect("extra variables") {
+            variables[key.as_str()] = value.clone();
+        }
+        let rendered = call_ok(
+            &wb,
+            &host,
+            "wb_prompt_render",
+            json!({"name": name, "variables": variables}),
+        );
+        let prompt = rendered["prompt"].as_str().expect("self-ui prompt");
+        assert!(prompt.contains("自带 UI"), "{name}: {prompt}");
+        assert!(prompt.contains("package/payload/web"), "{name}: {prompt}");
+        assert!(!prompt.contains("data-wx-id"), "{name}: {prompt}");
+        assert!(!prompt.contains("{{"), "{name}: {prompt}");
+        assert!(prompt.contains(expected), "{name}: {prompt}");
+    }
+    let prototype_error = call_err(
+        &wb,
+        &host,
+        "wb_prompt_render",
+        json!({
+            "name": "prototype",
+            "variables": {
+                "project_id": "p-self-ui-prompt",
+                "requirement_id": "req-0001",
+                "effort": "self-ui-effort",
+                "feedback": ""
+            }
+        }),
+    );
+    assert!(prototype_error.contains("自带 UI"), "{prototype_error}");
+    let project = store::project(&paths, "p-self-ui-prompt").expect("self-ui project");
+    let ticket = json!({"id": "t1", "title": "打包 WebASM", "description": "保留 UI"});
+    let dev_prompt = super::dev::dev_prompt(
+        &wb,
+        &project,
+        &ticket,
+        "exec-1",
+        "self-ui-effort",
+        Some("req-0001"),
+        &workspace,
+        false,
+    )
+    .expect("self-ui dev prompt");
+    assert!(dev_prompt.contains("自带 UI"), "{dev_prompt}");
+    assert!(dev_prompt.contains("package/payload/web"), "{dev_prompt}");
+    assert!(!dev_prompt.contains("data-wx-id"), "{dev_prompt}");
+    let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
 }
 

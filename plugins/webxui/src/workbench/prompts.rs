@@ -36,17 +36,30 @@ const HEADLESS_PROMPTS: [&str; 5] = [
     "dev-ticket",
 ];
 
-fn resolve_prompt_name(name: &str, project_headless: bool) -> Result<String, String> {
-    if !project_headless {
-        return Ok(name.to_string());
+fn resolve_prompt_name(
+    name: &str,
+    project_headless: bool,
+    project_self_hosted_ui: bool,
+) -> Result<String, String> {
+    if project_headless {
+        if name == "prototype" {
+            return Err("无页面应用（headless）不使用原型提示词".to_string());
+        }
+        if !HEADLESS_PROMPTS.contains(&name) {
+            return Ok(name.to_string());
+        }
+        return Ok(format!("{name}-headless"));
     }
-    if name == "prototype" {
-        return Err("无页面应用（headless）不使用原型提示词".to_string());
+    if project_self_hosted_ui {
+        if name == "prototype" {
+            return Err("自带 UI 项目不使用原型提示词".to_string());
+        }
+        if !HEADLESS_PROMPTS.contains(&name) {
+            return Ok(name.to_string());
+        }
+        return Ok(format!("{name}-self-ui"));
     }
-    if !HEADLESS_PROMPTS.contains(&name) {
-        return Ok(name.to_string());
-    }
-    Ok(format!("{name}-headless"))
+    Ok(name.to_string())
 }
 
 /// 按前端/后端模板与项目类型组合并渲染提示词；没有任何 `{{...}}` 残留。
@@ -56,16 +69,25 @@ pub(super) fn render_text_for_project(
     name: &str,
     variables: &Value,
     project_headless: bool,
+    project_self_hosted_ui: bool,
 ) -> Result<String, String> {
     validate_name(name)?;
-    let resolved = resolve_prompt_name(name, project_headless)?;
+    let resolved = resolve_prompt_name(name, project_headless, project_self_hosted_ui)?;
     let mut text = plugin_tools::webxui_template::webxui_compose_prompt(
         &resolved,
-        if project_headless { None } else { frontend_id },
+        if project_headless || project_self_hosted_ui {
+            None
+        } else {
+            frontend_id
+        },
         backend_id,
+        project_self_hosted_ui,
     )?;
     let mut variables = variables.clone();
-    if matches!(name, "dev-ticket" | "dev-ticket-headless") {
+    if matches!(
+        name,
+        "dev-ticket" | "dev-ticket-headless" | "dev-ticket-self-ui"
+    ) {
         let defaults = super::dev::dev_worktree_prompt_variables(false);
         if let (Some(target), Some(defaults)) =
             (variables.as_object_mut(), defaults.as_object())
@@ -89,7 +111,10 @@ pub(super) fn render_text_for_project(
 }
 
 /// 当前项目（或默认模板）的前端/后端选择。
-fn project_axes(workbench: &Workbench, variables: &Value) -> Result<(Option<String>, String, bool), String> {
+fn project_axes(
+    workbench: &Workbench,
+    variables: &Value,
+) -> Result<(Option<String>, String, bool, bool), String> {
     let project = variables
         .get("project_id")
         .and_then(Value::as_str)
@@ -99,11 +124,13 @@ fn project_axes(workbench: &Workbench, variables: &Value) -> Result<(Option<Stri
             Some(project.frontend),
             project.backend,
             project.headless,
+            project.self_hosted_ui,
         ));
     }
     Ok((
         Some(crate::project_templates::default_frontend_id()?),
         crate::project_templates::default_backend_id()?,
+        false,
         false,
     ))
 }
@@ -127,13 +154,15 @@ pub fn render(workbench: &Workbench, arguments: &Value) -> Result<Value, String>
         Some(value) if value.is_object() => value.clone(),
         Some(_) => return Err("variables 必须是对象".to_string()),
     };
-    let (frontend, backend, headless) = project_axes(workbench, &variables)?;
+    let (frontend, backend, headless, self_hosted_ui) =
+        project_axes(workbench, &variables)?;
     let prompt = render_text_for_project(
         frontend.as_deref(),
         &backend,
         name,
         &variables,
         headless,
+        self_hosted_ui,
     )?;
     Ok(json!({ "name": name, "prompt": prompt }))
 }

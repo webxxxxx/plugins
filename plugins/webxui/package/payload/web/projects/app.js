@@ -508,7 +508,8 @@ function renderTree() {
         backend: { flows: [] },
       };
       const pages = Array.isArray(resource.pages) ? resource.pages : [];
-      const showPages = project.headless !== true;
+      const showPages =
+        project.headless !== true && project.self_hosted_ui !== true;
       const pageLeaves = showPages
         ? pages
             .map((page) =>

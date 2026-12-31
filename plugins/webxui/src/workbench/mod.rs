@@ -687,7 +687,7 @@ fn handle_failure_decision(
         }
         return Ok(Some(action));
     }
-    let g2_confirmed = project.headless
+    let g2_confirmed = project.skips_prototype()
         || crate::workbench::prototype::has_confirmation_for(&project, &requirement_id);
     let start_stage = if !g2_confirmed {
         "requirement"

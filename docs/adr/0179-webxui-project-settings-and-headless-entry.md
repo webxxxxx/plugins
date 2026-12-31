@@ -52,3 +52,9 @@
   4. 非 headless、无需求项目：原型下拉框与新增按钮隐藏，显示“去创建需求”，点击进入需求编辑器；创建需求后下拉框出现；
   5. 临时项目、session、工作区清理，原活动 Agent 会话与全局自动审批不变。
 - 构建安装 WebXUI SPK，记录版本、哈希、PID；合并 main 后再跑完整测试与生产验证，清理 worktree。
+
+## 后续修订（ADR-0180，2026-12-31）
+
+本 ADR 关于“headless 只表示没有 WebXUI Svelte 页面、插件包自带 payload/WebASM UI 不受影响”的结论与发布实现不符：`standard_project::prepare_build` 在 headless 时会删除 manifest `ui` 并注入 no-UI wrapper 删除 `package/payload/web`，`frontend_pack` 对无 Svelte 页面的标准工程也会走 no-UI 预构建。因此 headless 不能用于自带 WebASM/payload UI 的 GridCraft 类项目。
+
+ADR-0180 新增独立 `self_hosted_ui`（自带 UI）字段与项目设置开关：与 headless 互斥，跳过 Svelte 原型/G2，但保留 `package/payload/web` 与 manifest `ui.entry`，并使用 `*-self-ui.md` 提示词。headless 的原义（无 UI，打包不声明 ui 并移除 web payload）保持不变。本文其余设置收口、创建表单与原型下拉框决策仍有效，字段说明以 ADR-0180 为准。

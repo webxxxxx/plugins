@@ -83,7 +83,7 @@ fn normalize_gate_labels(project: &Project, decision: &mut Value) {
     {
         return;
     }
-    let (from, to) = if project.headless {
+    let (from, to) = if project.skips_prototype() {
         (G1_PAGE_APPROVE_LABEL, G1_HEADLESS_APPROVE_LABEL)
     } else {
         (G1_HEADLESS_APPROVE_LABEL, G1_PAGE_APPROVE_LABEL)

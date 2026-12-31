@@ -16,7 +16,8 @@ use serde_json::{json, Value};
 
 use crate::frontend_build::build_frontend;
 use crate::webxui_build::{
-    build_script_kind, project_exposes_web_ui, BuildScriptKind, PREBUILT_BUILD_SH,
+    build_script_kind, project_exposes_web_ui, scaffold_project_self_hosted_ui, BuildScriptKind,
+    PREBUILT_BUILD_SH,
     PREBUILT_LEGACY_BUILD_SH,
 };
 use crate::TempStage;
@@ -237,11 +238,40 @@ fn quickjs_plan(
     }
 }
 
+/// 自带 UI：不走 Svelte 前端预构建。标准构建脚本先把现有 payload/web 暂存，
+/// 用 no-web wrapper 跳过 Svelte 前端，再在构建结束后恢复暂存目录；
+/// 自定义 build.sh 自行生成/保留 UI，不注入任何配方。
+fn self_hosted_ui_plan(
+    root: &Path,
+    script_kind: BuildScriptKind,
+) -> Result<PreparedFrontend, String> {
+    if matches!(script_kind, BuildScriptKind::Custom) {
+        return Ok(PreparedFrontend::plain("self-ui"));
+    }
+    let payload = root.join("package").join("payload").join("web");
+    if !payload.join("index.html").is_file() {
+        return Err(
+            "自带 UI（self_hosted_ui）使用标准构建脚本时，需要先提供 package/payload/web/index.html；如需在构建期生成 UI，请使用自定义 build.sh".to_string(),
+        );
+    }
+    let stage = TempStage::new()?;
+    crate::copy_tree(&payload, stage.path())?;
+    let recipe = inject_prebuilt_recipe(root, Some(stage.path()), script_kind)?;
+    Ok(PreparedFrontend {
+        mode: "self-ui",
+        _frontend: Some(stage),
+        _recipe: Some(recipe),
+    })
+}
+
 /// Prepare frontend handling once for all build units of a project.
 ///
 /// The returned guard must stay alive until every recipe command has finished.
 pub fn prepare_frontend(root: &Path, mode: FrontendMode) -> Result<PreparedFrontend, String> {
     let script_kind = build_script_kind(root);
+    if scaffold_project_self_hosted_ui(root) {
+        return self_hosted_ui_plan(root, script_kind);
+    }
     let standard = !matches!(script_kind, BuildScriptKind::Custom);
     let web_ui = project_exposes_web_ui(root);
     match mode {
@@ -389,6 +419,75 @@ mod tests {
             .get("WEBXUI_PREBUILT_WEB")
             .is_none());
         drop(prepared);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn self_hosted_ui_standard_project_preserves_payload_with_prebuilt_wrapper() {
+        let root = temp_root("self-ui-standard");
+        standard_project(&root, false, false);
+        fs::create_dir_all(root.join(".workbench")).unwrap();
+        fs::write(
+            root.join(".workbench/project.json"),
+            r#"{"headless":false,"self_hosted_ui":true}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("package/payload/web/assets")).unwrap();
+        fs::write(root.join("package/payload/web/index.html"), "<title>WebASM</title>").unwrap();
+        fs::write(root.join("package/payload/web/assets/self-ui.js"), "export {}").unwrap();
+        let before = fs::read(root.join("build.json")).unwrap();
+        {
+            let prepared = prepare_frontend(&root, FrontendMode::Auto).expect("self-ui plan");
+            assert_eq!(prepared.mode(), "self-ui");
+            let recipe: Value =
+                serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
+            let env = &recipe["build"]["env"]["*"];
+            assert!(env["WEBXUI_PREBUILT_WEB"].is_string(), "{recipe}");
+            assert!(env.get("WEBXUI_NO_WEB_UI").is_none(), "{recipe}");
+            assert!(
+                recipe["build"]["command"][1]
+                    .as_str()
+                    .is_some_and(|script| script.starts_with(".webxui-prebuilt-build-")),
+                "{recipe}"
+            );
+        }
+        assert_eq!(fs::read(root.join("build.json")).unwrap(), before);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn self_hosted_ui_custom_build_runs_without_frontend_recipe() {
+        let root = temp_root("self-ui-custom");
+        standard_project(&root, false, false);
+        fs::write(root.join("build.sh"), "#!/bin/sh\nmkdir -p out\n: > out/self-ui\n").unwrap();
+        fs::create_dir_all(root.join(".workbench")).unwrap();
+        fs::write(
+            root.join(".workbench/project.json"),
+            r#"{"headless":false,"self_hosted_ui":true}"#,
+        )
+        .unwrap();
+        let before = fs::read(root.join("build.json")).unwrap();
+        let prepared = prepare_frontend(&root, FrontendMode::Auto).expect("custom self-ui plan");
+        assert_eq!(prepared.mode(), "self-ui");
+        assert_eq!(fs::read(root.join("build.json")).unwrap(), before);
+        drop(prepared);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn self_hosted_ui_standard_project_requires_existing_web_entry() {
+        let root = temp_root("self-ui-missing");
+        standard_project(&root, false, false);
+        fs::create_dir_all(root.join(".workbench")).unwrap();
+        fs::write(
+            root.join(".workbench/project.json"),
+            r#"{"headless":false,"self_hosted_ui":true}"#,
+        )
+        .unwrap();
+        let error = prepare_frontend(&root, FrontendMode::Auto)
+            .err()
+            .expect("missing self-hosted UI must fail");
+        assert!(error.contains("package/payload/web/index.html"), "{error}");
         let _ = fs::remove_dir_all(&root);
     }
 

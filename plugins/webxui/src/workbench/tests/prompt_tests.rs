@@ -4,12 +4,17 @@ const FRONTEND_ID: &str = "svelte";
 const BACKEND_ID: &str = "rust";
 
 fn prompt_text(name: &str) -> String {
-    let frontend = if name.ends_with("-headless") {
+    let frontend = if name.ends_with("-headless") || name.ends_with("-self-ui") {
         None
     } else {
         Some(FRONTEND_ID)
     };
-    plugin_tools::webxui_template::webxui_compose_prompt(name, frontend, BACKEND_ID)
+    plugin_tools::webxui_template::webxui_compose_prompt(
+        name,
+        frontend,
+        BACKEND_ID,
+        name.ends_with("-self-ui"),
+    )
         .unwrap_or_else(|error| panic!("读取提示词 {name} 失败：{error}"))
 }
 
@@ -24,15 +29,20 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
         vec![
             "dev-ticket",
             "dev-ticket-headless",
+            "dev-ticket-self-ui",
             "prototype",
             "requirement-added",
             "requirement-added-headless",
+            "requirement-added-self-ui",
             "requirement-initial",
             "requirement-initial-headless",
+            "requirement-initial-self-ui",
             "spec-complete",
             "spec-complete-headless",
+            "spec-complete-self-ui",
             "spec-review",
             "spec-review-headless",
+            "spec-review-self-ui",
         ]
     );
     for name in names {
@@ -59,6 +69,19 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
             assert!(
                 !text.contains("wb_prototype_pages_list"),
                 "{name}.md 不应要求读取原型页面"
+            );
+        } else if name.ends_with("-self-ui") {
+            assert!(
+                text.contains("自带 UI"),
+                "{name}.md 缺少自带 UI 约束"
+            );
+            assert!(
+                text.contains("self_hosted_ui") || text.contains("package/payload/web"),
+                "{name}.md 缺少自带 UI 入口说明"
+            );
+            assert!(
+                !text.contains("data-wx-id"),
+                "{name}.md 不应要求页面编辑器约束"
             );
         } else {
             assert!(
@@ -132,6 +155,24 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     let spec_review_headless = prompt_text("spec-review-headless");
     assert!(spec_review_headless.contains("跳过原型/G2"));
     assert!(!spec_review_headless.contains("wb_prototype_pages_list"));
+    let dev_self_ui = prompt_text("dev-ticket-self-ui");
+    assert!(dev_self_ui.contains("自带 UI"));
+    assert!(dev_self_ui.contains("package/payload/web"));
+    assert!(!dev_self_ui.contains("data-wx-id"));
+    for placeholder in [
+        "{{worktree_kind}}",
+        "{{workspace_rule}}",
+        "{{finish_cleanup}}",
+        "{{next_ticket_rule}}",
+    ] {
+        assert!(
+            dev_self_ui.contains(placeholder),
+            "dev-ticket-self-ui.md 缺少串行模式变量 {placeholder}"
+        );
+    }
+    let spec_review_self_ui = prompt_text("spec-review-self-ui");
+    assert!(spec_review_self_ui.contains("自带 UI"));
+    assert!(spec_review_self_ui.contains("package/payload/web"));
 
     let skill_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")

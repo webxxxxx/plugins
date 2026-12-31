@@ -232,17 +232,26 @@ function selectedProject() {
   return state.projects.find((project) => project.id === state.selected) || null;
 }
 
-function syncProjectSettingsHeadless() {
-  const headless = $("wb-settings-headless")?.checked === true;
+function syncProjectSettingsShape(event) {
+  const headlessInput = $("wb-settings-headless");
+  const selfHostedInput = $("wb-settings-self-hosted-ui");
+  if (event?.target === headlessInput && headlessInput?.checked) {
+    if (selfHostedInput) selfHostedInput.checked = false;
+  } else if (event?.target === selfHostedInput && selfHostedInput?.checked) {
+    if (headlessInput) headlessInput.checked = false;
+  }
+  const skipsPrototype =
+    headlessInput?.checked === true || selfHostedInput?.checked === true;
   const g2 = $("wb-auto-g2");
   if (!g2) return;
-  g2.disabled = headless;
-  if (headless) g2.checked = false;
-  $("wb-auto-g2-note").hidden = !headless;
+  g2.disabled = skipsPrototype;
+  if (skipsPrototype) g2.checked = false;
+  $("wb-auto-g2-note").hidden = !skipsPrototype;
 }
 
 function fillProjectSettingsDialog(project, settings) {
   $("wb-settings-headless").checked = project.headless === true;
+  $("wb-settings-self-hosted-ui").checked = project.self_hosted_ui === true;
   $("wb-settings-skip-review").checked = project.skip_review === true;
   const gates = settings?.gates || {};
   $("wb-auto-g1").checked = gates.G1 === true;
@@ -256,7 +265,7 @@ function fillProjectSettingsDialog(project, settings) {
     if (input) input.checked = stages.has(id);
   }
   $("wb-auto-tools").checked = settings?.tools?.auto_approve === true;
-  syncProjectSettingsHeadless();
+  syncProjectSettingsShape();
   $("wb-project-settings-meta").textContent = `${project.id} · 自动审批默认全部关闭`;
 }
 
@@ -276,9 +285,11 @@ async function saveProjectSettingsDialog() {
     throw new Error("项目已变化，请重新打开项目设置");
   }
   const headless = $("wb-settings-headless").checked;
+  const selfHostedUi = $("wb-settings-self-hosted-ui").checked;
   const skipReview = $("wb-settings-skip-review").checked;
   const auto_approval = autoApprovalSettings({
     headless,
+    self_hosted_ui: selfHostedUi,
     gates: {
       G1: $("wb-auto-g1").checked,
       G2: $("wb-auto-g2").checked,
@@ -293,15 +304,18 @@ async function saveProjectSettingsDialog() {
   });
   if (
     headless !== (project.headless === true) ||
+    selfHostedUi !== (project.self_hosted_ui === true) ||
     skipReview !== (project.skip_review === true)
   ) {
     await call("wb_project_rename", {
       project_id: projectId,
       title: project.title || project.id,
       headless,
+      self_hosted_ui: selfHostedUi,
       skip_review: skipReview,
     });
     project.headless = headless;
+    project.self_hosted_ui = selfHostedUi;
     project.skip_review = skipReview;
   }
   await call("wb_project_auto_approval_set", {
@@ -338,10 +352,10 @@ async function openReleaseModal() {
 }
 
 function syncPrototypeTabForProject(project) {
-  const { headless } = prototypeProjectMode(project);
+  const { skipsPrototype } = prototypeProjectMode(project);
   const prototypeTab = $("wb-project-tabs")?.querySelector('[data-wb-tab="prototype"]');
-  if (prototypeTab) prototypeTab.hidden = headless;
-  if (headless && activeTab === "prototype") setActiveTab("requirement");
+  if (prototypeTab) prototypeTab.hidden = skipsPrototype;
+  if (skipsPrototype && activeTab === "prototype") setActiveTab("requirement");
 }
 
 function setActiveTab(tab) {
@@ -1170,7 +1184,7 @@ function openPrototypeInWebxuiEditor(page) {
 function renderPrototypePageList() {
   const requirementSelect = $("wb-prototype-requirement");
   const project = selectedProject();
-  const { simple, headless, hasUnowned, noTargets, hidePrototypeTools } =
+  const { simple, headless, selfHostedUi, hasUnowned, noTargets, hidePrototypeTools } =
     prototypeEntryPolicy(project, state.requirements, state.prototypePages);
   const isRequirement = (id) => state.requirements.some((row) => row.id === id);
   let selectedId = state.prototypeRequirementId;
@@ -1254,6 +1268,8 @@ function renderPrototypePageList() {
   const confirmed = pages.filter((page) => page.confirmed).length;
   $("wb-prototype-pages-meta").textContent = headless
     ? "无页面应用，无需页面"
+    : selfHostedUi
+      ? "自带 UI，跳过 Svelte 原型/G2"
     : simple
       ? "简单项目不进入原型阶段"
       : noTargets
@@ -1450,7 +1466,11 @@ async function loadSelected() {
   }
   $("wb-project-title").textContent = project.title || project.id;
   $("wb-project-meta").textContent = `${project.id} · ${project.kind}${
-    project.headless ? " · 无页面（跳过原型/G2）" : ""
+    project.headless
+      ? " · 无页面（跳过原型/G2）"
+      : project.self_hosted_ui
+        ? " · 自带 UI（跳过原型/G2）"
+        : ""
   }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
   const { complex, simple } = prototypeProjectMode(project);
   $("wb-upgrade").hidden = !simple;
@@ -1542,7 +1562,7 @@ async function loadSelected() {
   hideWorkItemForm();
   renderWorkItemList();
   renderRequirementUi();
-  if (project.headless) {
+  if (project.headless || project.self_hosted_ui) {
     state.prototypePages = [];
     state.prototypeEditingName = null;
     $("wb-prototype-page-new").disabled = true;
@@ -1776,7 +1796,8 @@ $("wb-project-settings").addEventListener("click", () =>
     await openProjectSettingsDialog();
   }),
 );
-$("wb-settings-headless")?.addEventListener("change", syncProjectSettingsHeadless);
+$("wb-settings-headless")?.addEventListener("change", syncProjectSettingsShape);
+$("wb-settings-self-hosted-ui")?.addEventListener("change", syncProjectSettingsShape);
 $("wb-cancel-project-settings").addEventListener("click", () => {
   state.projectSettingsProject = null;
   closeDialog($("wb-project-settings-dialog"));

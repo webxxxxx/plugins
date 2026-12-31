@@ -1248,7 +1248,7 @@
     {
       "name": "wb_project_create",
       "effect": "write",
-      "desc": "创建/登记工作台项目：simple（现有 WebXUI 用法）或 complex（完整流水线）；frontend 与 backend 独立取模板（缺省为 Svelte + Rust）；complex 会在工作区初始化 .workbench/.scratch 与初始修订，headless 不生成前端",
+      "desc": "创建/登记工作台项目：simple（现有 WebXUI 用法）或 complex（完整流水线）；frontend 与 backend 独立取模板（缺省为 Svelte + Rust）；complex 会在工作区初始化 .workbench/.scratch 与初始修订，headless 不生成前端，self_hosted_ui 表示保留项目自带的 payload/WebASM UI",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1272,6 +1272,9 @@
             "type": "string"
           },
           "headless": {
+            "type": "boolean"
+          },
+          "self_hosted_ui": {
             "type": "boolean"
           },
           "skip_review": {
@@ -3482,7 +3485,7 @@
     {
       "name": "wb_project_rename",
       "effect": "write",
-      "desc": "修改复杂项目标题、无页面应用与快速交付（不改 project_id/工作区）",
+      "desc": "修改复杂项目标题、无页面应用、自带 UI 与快速交付（不改 project_id/工作区）",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3493,6 +3496,9 @@
             "type": "string"
           },
           "headless": {
+            "type": "boolean"
+          },
+          "self_hosted_ui": {
             "type": "boolean"
           },
           "skip_review": {

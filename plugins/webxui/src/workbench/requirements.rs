@@ -1040,7 +1040,7 @@ fn requirement_view(derived: &Derived, project: &Project, row: &Value) -> Value 
         "flow_run": derived.flow_runs.get(id).cloned().unwrap_or(Value::Null),
         "flow_error": derived.flow_errors.get(id).cloned().unwrap_or(Value::Null),
         "pending_failure_decision": derived.pending_failures.get(id).cloned().unwrap_or(Value::Null),
-        "prototype_confirmed": project.headless
+        "prototype_confirmed": project.skips_prototype()
             || super::prototype::has_confirmation_for(project, id),
         "revision": current_revision(&project.workspace),
     })
@@ -1609,10 +1609,10 @@ pub fn implement(
         assign_effort(paths, &project, &id)?;
     }
     // 失败重试不能只看 deck 里有没有 spec：旧失败 run 可能已经建空 spec。
-    // 非 headless 项目只有在真实的 G2 确认快照存在时才允许从 spec/开发续跑；
+    // 需要 Svelte 原型的项目只有在真实的 G2 确认快照存在时才允许从 spec/开发续跑；
     // 否则从需求阶段重来，确保 G1、原型、G2 不会被跳过。
     let g2_confirmed =
-        project.headless || super::prototype::has_confirmation_for(&project, &id);
+        project.skips_prototype() || super::prototype::has_confirmation_for(&project, &id);
     let start_stage = if existing_effort.is_none() || !g2_confirmed {
         "requirement"
     } else if matches!(status.as_str(), "prototype" | "g2") {
@@ -1714,7 +1714,7 @@ pub fn deck_detail(
     }))
 }
 
-/// G1 之后的路由：有页面项目进入原型；无页面（headless）项目直接进入规格复核。
+/// G1 之后的路由：有页面项目进入原型；无页面（headless）/自带 UI 项目直接进入规格复核。
 pub fn route(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     let object = arguments
         .as_object()
@@ -1724,7 +1724,8 @@ pub fn route(paths: &Paths, arguments: &Value) -> Result<Value, String> {
     Ok(json!({
         "project_id": project.id,
         "headless": project.headless,
-        "next": if project.headless { "spec" } else { "prototype" },
+        "self_hosted_ui": project.self_hosted_ui,
+        "next": if project.skips_prototype() { "spec" } else { "prototype" },
     }))
 }
 

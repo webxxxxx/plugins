@@ -80,6 +80,7 @@ pub(super) fn dev_prompt(
             "next_ticket_rule": worktree_variables["next_ticket_rule"],
         }),
         project.headless,
+        project.self_hosted_ui,
     )
 }
 
@@ -2137,7 +2138,7 @@ pub fn stage_check(
                 .map(|id| super::prototype::has_confirmation_for(&project, id))
                 .unwrap_or_else(|| super::prototype::has_confirmation(&project));
             let mut auto_confirm = Value::Null;
-            if !confirmed && !project.headless {
+            if !confirmed && !project.skips_prototype() {
                 if let Some(requirement_id) = requirement_id.as_deref() {
                     let policy = super::store::auto_approval_for(paths, &project.id);
                     if policy.pointer("/gates/G2").and_then(Value::as_bool) == Some(true) {

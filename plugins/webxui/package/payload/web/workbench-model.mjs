@@ -110,13 +110,17 @@ export function projectCreateArgs(form) {
   return args;
 }
 
-/** 项目维度上的原型入口模式：只有复杂项目可能进入原型，headless 复杂项目隐藏原型入口。 */
+/** 项目维度上的原型入口模式：headless 与自带 UI 都跳过 WebXUI 管理的 Svelte 原型。 */
 export function prototypeProjectMode(project) {
   const complex = project?.kind === 'complex';
+  const headless = complex && project.headless === true;
+  const selfHostedUi = complex && project.self_hosted_ui === true;
   return {
     complex,
     simple: project?.kind === 'simple',
-    headless: complex && project.headless === true,
+    headless,
+    selfHostedUi,
+    skipsPrototype: headless || selfHostedUi,
   };
 }
 
@@ -128,15 +132,15 @@ export function prototypeEntryPolicy(project, requirements, pages) {
   const hasUnowned = pageRows.some((page) => !page.requirement_id);
   const noTargets =
     mode.complex &&
-    !mode.headless &&
+    !mode.skipsPrototype &&
     requirementRows.length === 0 &&
     !hasUnowned;
   return {
     ...mode,
     hasUnowned,
     noTargets,
-    hidePrototypeTab: mode.headless,
-    hidePrototypeTools: mode.headless || mode.simple || noTargets,
+    hidePrototypeTab: mode.skipsPrototype,
+    hidePrototypeTools: mode.skipsPrototype || mode.simple || noTargets,
   };
 }
 
@@ -458,11 +462,12 @@ export function autoApprovalSettings(input) {
   const gates = input?.gates || {};
   const selected = new Set(Array.isArray(input?.stages) ? input.stages : []);
   const headless = input?.headless === true;
+  const selfHostedUi = input?.self_hosted_ui === true;
   return {
     version: 1,
     gates: {
       G1: gates.G1 === true,
-      G2: !headless && gates.G2 === true,
+      G2: !headless && !selfHostedUi && gates.G2 === true,
       G4: gates.G4 === true,
     },
     questions: {

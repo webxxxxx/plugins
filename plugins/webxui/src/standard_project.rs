@@ -330,7 +330,10 @@ fn ensure_scaffold_with_templates(
     let written = crate::project_templates::apply_project(root, &frontend.id, &backend.id, &context)?;
     let created = !written.is_empty();
     let svelte_editor = crate::project_templates::is_svelte_editor(frontend);
-    if svelte_editor && !headless {
+    if svelte_editor
+        && !headless
+        && !crate::project_templates::self_hosted_ui(root)
+    {
         let pages = root.join("webxui").join("pages");
         fs::create_dir_all(&pages)
             .map_err(|error| format!("创建 {} 失败：{error}", pages.display()))?;
@@ -358,6 +361,9 @@ fn ensure_scaffold_with_templates(
 
 /// Svelte 前端创建/首次补脚手架时，按是否真的有页面同步 manifest 的 `ui`。
 fn sync_manifest_ui(root: &Path, headless: bool) -> Result<bool, String> {
+    if crate::project_templates::self_hosted_ui(root) {
+        return Ok(false);
+    }
     let path = root.join("package").join("manifest.json");
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -395,7 +401,10 @@ pub fn ensure_project_components(
     paths: &crate::components::Paths,
 ) -> Result<usize, String> {
     let frontend = project_frontend(root)?;
-    if !frontend.builtin_components || crate::project_templates::headless(root) {
+    if !frontend.builtin_components
+        || crate::project_templates::headless(root)
+        || crate::project_templates::self_hosted_ui(root)
+    {
         return Ok(0);
     }
     install_builtin_components(root, paths)
@@ -1231,8 +1240,9 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     let frontend = crate::project_templates::frontend_info(&selection.frontend)?;
     let backend = crate::project_templates::backend_info(&selection.backend)?;
     let headless = crate::project_templates::headless(root);
+    let self_hosted_ui = crate::project_templates::self_hosted_ui(root);
     let svelte_editor = crate::project_templates::is_svelte_editor(&frontend);
-    if svelte_editor && !headless {
+    if svelte_editor && !headless && !self_hosted_ui {
         ensure_entry_page_support(root)?;
         write_entry_page(root, app)?;
     }
@@ -1270,6 +1280,8 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
         if let Some(object) = manifest.as_object_mut() {
             object.remove("ui");
         }
+    } else if self_hosted_ui {
+        // 自带 UI 项目自行维护 package/manifest.json 的 ui 声明与 payload/web。
     } else if svelte_editor {
         if project_exposes_web_ui(root) && has_index {
             manifest["ui"] = json!({ "type": "web", "entry": "index.html" });
@@ -1334,7 +1346,9 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
         let process_path = std::env::var_os("PATH");
         let mut changed =
             merge_build_toolchain_env(&mut recipe, &toolchain, process_path.as_deref())?;
-        if headless || (svelte_editor && !project_exposes_web_ui(root)) {
+        if headless
+            || (!self_hosted_ui && svelte_editor && !project_exposes_web_ui(root))
+        {
             inject_no_ui_build_recipe(root, &mut recipe, &mut guard)?;
             changed = true;
         }
@@ -1622,6 +1636,63 @@ mod tests {
                 serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
             assert!(prepared.get("ui").is_none(), "{prepared}");
         }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn self_hosted_ui_prepare_build_keeps_manifest_ui_and_does_not_inject_no_ui_wrapper() {
+        let root = temp_root("self-ui-build");
+        let app = json!({"id": "self-ui", "name": "自带 UI", "version": "0.1.0"});
+        ensure_scaffold_for_kind(&root, &app, "complex").unwrap();
+        fs::create_dir_all(root.join(".workbench")).unwrap();
+        fs::write(
+            root.join(".workbench/project.json"),
+            serde_json::to_vec_pretty(&json!({
+                "kind": "complex",
+                "headless": false,
+                "self_hosted_ui": true
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let manifest_path = root.join("package/manifest.json");
+        let mut manifest: Value =
+            serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        manifest["ui"] = json!({"type": "web", "entry": "index.html"});
+        fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        fs::create_dir_all(root.join("package/payload/web")).unwrap();
+        fs::write(
+            root.join("package/payload/web/index.html"),
+            "<!doctype html><title>WebASM</title>",
+        )
+        .unwrap();
+        let build_json = serde_json::to_vec_pretty(&json!({
+            "build": {"command": ["sh", "-c", "printf built > built-marker.txt"]}
+        }))
+        .unwrap();
+        fs::write(root.join("build.json"), &build_json).unwrap();
+
+        {
+            let _guard = prepare_build(&root, &app).unwrap();
+            let prepared: Value =
+                serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+            assert_eq!(prepared["ui"]["entry"], json!("index.html"), "{prepared}");
+            let recipe: Value =
+                serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
+            assert_eq!(
+                recipe["build"]["command"],
+                json!(["sh", "-c", "printf built > built-marker.txt"]),
+                "{recipe}"
+            );
+            assert!(root.join("package/payload/web/index.html").is_file());
+        }
+        let restored_recipe: Value =
+            serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
+        assert_eq!(
+            restored_recipe["build"]["command"],
+            json!(["sh", "-c", "printf built > built-marker.txt"])
+        );
+        assert!(root.join("package/payload/web/index.html").is_file());
         let _ = fs::remove_dir_all(&root);
     }
 

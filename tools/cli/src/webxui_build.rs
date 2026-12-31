@@ -182,6 +182,16 @@ fn scaffold_project_headless(root: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// 项目是否保留自带 UI（payload/WebASM）；它与 headless 的“无 UI”互斥。
+pub fn scaffold_project_self_hosted_ui(root: &Path) -> bool {
+    let path = root.join(".workbench").join("project.json");
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|meta| meta.get("self_hosted_ui").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
 pub fn has_svelte_pages(root: &Path) -> bool {
     let pages = root.join("webxui").join("pages");
     fs::read_dir(pages)

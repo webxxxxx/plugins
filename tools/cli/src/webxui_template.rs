@@ -157,14 +157,19 @@ fn validate_catalog(raw: EmbeddedCatalog) -> Result<Catalog, String> {
     for required in [
         "dev-ticket",
         "dev-ticket-headless",
+        "dev-ticket-self-ui",
         "requirement-added",
         "requirement-added-headless",
+        "requirement-added-self-ui",
         "requirement-initial",
         "requirement-initial-headless",
+        "requirement-initial-self-ui",
         "spec-complete",
         "spec-complete-headless",
+        "spec-complete-self-ui",
         "spec-review",
         "spec-review-headless",
+        "spec-review-self-ui",
     ] {
         match common_prompts.get(required) {
             Some(content) if !content.trim().is_empty() => {}
@@ -385,10 +390,20 @@ fn validate_backend(embedded: EmbeddedTemplate) -> Result<BackendTemplate, Strin
             return Err(format!("WebXUI 后端模板 {id}: 提示词重复：{}", prompt.name));
         }
     }
-    match prompts.get("guidelines") {
-        Some(content) if !content.trim().is_empty() => {}
-        Some(_) => return Err(format!("WebXUI 后端模板 {id}: 提示词 guidelines.md 为空")),
-        None => return Err(format!("WebXUI 后端模板 {id}: 缺少提示词 guidelines.md")),
+    for required in ["guidelines", "guidelines-self-ui"] {
+        match prompts.get(required) {
+            Some(content) if !content.trim().is_empty() => {}
+            Some(_) => {
+                return Err(format!(
+                    "WebXUI 后端模板 {id}: 提示词 {required}.md 为空"
+                ))
+            }
+            None => {
+                return Err(format!(
+                    "WebXUI 后端模板 {id}: 缺少提示词 {required}.md"
+                ))
+            }
+        }
     }
 
     Ok(BackendTemplate {
@@ -569,16 +584,24 @@ pub fn webxui_compose_prompt(
     name: &str,
     frontend_id: Option<&str>,
     backend_id: &str,
+    self_hosted_ui: bool,
 ) -> Result<String, String> {
     validate_prompt_name(name, "common")?;
     if name == "prototype" {
         let Some(frontend_id) = frontend_id else {
-            return Err("无页面应用（headless）不使用原型提示词".to_string());
+            return Err("无页面应用（headless）或自带 UI 项目不使用原型提示词".to_string());
         };
         return webxui_frontend_prompt(frontend_id, "prototype");
     }
     let mut text = webxui_common_prompt(name)?;
-    let backend = webxui_backend_prompt(backend_id, "guidelines")?;
+    let backend = webxui_backend_prompt(
+        backend_id,
+        if self_hosted_ui {
+            "guidelines-self-ui"
+        } else {
+            "guidelines"
+        },
+    )?;
     let frontend = match frontend_id {
         Some(id) => Some(webxui_frontend_prompt(id, "guidelines")?),
         None => None,
@@ -902,18 +925,26 @@ mod tests {
             assert!(backends.iter().any(|template| template.id == id), "missing {id}");
         }
         let names = webxui_common_prompt_names().unwrap();
-        assert_eq!(names.len(), 10);
+        assert_eq!(names.len(), 15);
         assert!(names.iter().any(|name| name == "dev-ticket-headless"));
-        let prompt = webxui_compose_prompt("dev-ticket", Some("svelte"), "c").unwrap();
+        assert!(names.iter().any(|name| name == "dev-ticket-self-ui"));
+        let prompt = webxui_compose_prompt("dev-ticket", Some("svelte"), "c", false).unwrap();
         assert!(prompt.contains("架构约束（C 后端）"));
         assert!(prompt.contains("data-wx-id"));
-        let headless = webxui_compose_prompt("dev-ticket-headless", None, "powershell").unwrap();
+        let headless =
+            webxui_compose_prompt("dev-ticket-headless", None, "powershell", false).unwrap();
         assert!(headless.contains("无页面应用"));
         assert!(headless.contains("PowerShell 后端"));
         assert!(!headless.to_lowercase().contains("svelte"));
-        let prototype = webxui_compose_prompt("prototype", Some("svelte"), "rust").unwrap();
+        let self_ui =
+            webxui_compose_prompt("dev-ticket-self-ui", None, "rust", true).unwrap();
+        assert!(self_ui.contains("自带 UI"));
+        assert!(self_ui.contains("guidelines") || self_ui.contains("可按需修改 `build.sh`"));
+        let prototype =
+            webxui_compose_prompt("prototype", Some("svelte"), "rust", false).unwrap();
         assert!(prototype.contains("data-wx-id"));
-        assert!(webxui_compose_prompt("prototype", None, "rust").is_err());
+        assert!(webxui_compose_prompt("prototype", None, "rust", false).is_err());
+        assert!(webxui_compose_prompt("prototype", None, "rust", true).is_err());
         assert!(webxui_frontend("nope").is_err());
         assert!(webxui_backend("nope").is_err());
         assert!(webxui_backend_prompt("rust", "nope").is_err());

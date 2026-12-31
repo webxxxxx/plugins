@@ -114,7 +114,7 @@ fn file_path(workspace: &Path, kind: Kind, name: &str) -> PathBuf {
         .join(format!("{name}.svelte"))
 }
 
-fn headless_complex_workspace(workspace: &Path) -> bool {
+fn prototype_skipping_complex_workspace(workspace: &Path) -> bool {
     let path = workspace.join(".workbench").join("project.json");
     let Ok(bytes) = fs::read(path) else {
         return false;
@@ -123,7 +123,8 @@ fn headless_complex_workspace(workspace: &Path) -> bool {
         return false;
     };
     meta.get("kind").and_then(Value::as_str) == Some("complex")
-        && meta.get("headless").and_then(Value::as_bool) == Some(true)
+        && (meta.get("headless").and_then(Value::as_bool) == Some(true)
+            || meta.get("self_hosted_ui").and_then(Value::as_bool) == Some(true))
 }
 
 fn relative_path(kind: Kind, name: &str) -> String {
@@ -356,9 +357,9 @@ pub fn write(arguments: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "需要 source 字符串".to_string())?;
     let path = file_path(&workspace, kind, &name);
-    if matches!(kind, Kind::Page) && headless_complex_workspace(&workspace) {
+    if matches!(kind, Kind::Page) && prototype_skipping_complex_workspace(&workspace) {
         return Err(format!(
-            "无页面应用（headless）不创建或修改页面：{}；如项目已改为有页面应用，请刷新项目元数据后重试",
+            "无页面应用（headless）或自带 UI 项目不创建或修改页面：{}；如项目已改为有 Svelte 页面，请刷新项目元数据后重试",
             relative_path(kind, &name)
         ));
     }

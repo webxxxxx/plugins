@@ -383,8 +383,8 @@ pub fn confirm_page(
     let name = require_string(object, "name")?.to_string();
     let project = project(paths, &project_id)?;
     require_complex(&project)?;
-    if project.headless {
-        return Err("无页面应用（headless）不使用原型页面确认".to_string());
+    if project.skips_prototype() {
+        return Err("无页面应用（headless）或自带 UI 项目不使用原型页面确认".to_string());
     }
     let workspace = &project.workspace;
     if super::prototype_pages::sync_ownership(workbench, host, &project)? {
@@ -462,8 +462,8 @@ fn confirm_page_with_screenshot_impl(
 ) -> Result<Value, String> {
     let project = project(paths, project_id)?;
     require_complex(&project)?;
-    if project.headless {
-        return Err("无页面应用（headless）不使用原型页面确认".to_string());
+    if project.skips_prototype() {
+        return Err("无页面应用（headless）或自带 UI 项目不使用原型页面确认".to_string());
     }
     let workspace = &project.workspace;
     if super::prototype_pages::sync_ownership(workbench, host, &project)? {

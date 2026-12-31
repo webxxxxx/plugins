@@ -133,6 +133,7 @@ pub fn export_bundle(project: &store::Project) -> Result<Value, String> {
             "id": project.id,
             "name": project.title,
             "headless": project.headless,
+            "self_hosted_ui": project.self_hosted_ui,
             "app": { "id": project.slug, "name": project.title },
             "files": files,
         },
@@ -160,6 +161,14 @@ fn import_bundle_at(
         Some(Value::Bool(value)) => *value,
         Some(_) => return Err("项目归档的 headless 必须是布尔值".to_string()),
     };
+    let self_hosted_ui = match document.get("self_hosted_ui") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Err("项目归档的 self_hosted_ui 必须是布尔值".to_string()),
+    };
+    if headless && self_hosted_ui {
+        return Err("项目归档不能同时设置 headless 与 self_hosted_ui".to_string());
+    }
     let name = document.get("name").and_then(Value::as_str).filter(|value| !value.trim().is_empty()).unwrap_or("导入项目").trim().to_string();
     let files = document.get("files").and_then(Value::as_object).ok_or_else(|| "项目归档缺少 files 对象".to_string())?;
     if files.is_empty() { return Err("项目归档缺少文件".to_string()); }
@@ -179,17 +188,20 @@ fn import_bundle_at(
         .map(str::to_string);
     let requested_workspace = match workspace_override {
         Some(path) => Some(path.to_path_buf()),
-        None if headless => Some(store::default_project_workspace(&name)?),
+        None if headless || self_hosted_ui => Some(store::default_project_workspace(&name)?),
         None => None,
     };
     let mut request = json!({
         "title": name,
-        "kind": if headless { "complex" } else { "simple" },
+        "kind": if headless || self_hosted_ui { "complex" } else { "simple" },
         "frontend": archived_frontend,
         "backend": archived_backend,
     });
     if headless {
         request["headless"] = json!(true);
+    }
+    if self_hosted_ui {
+        request["self_hosted_ui"] = json!(true);
     }
     if let Some(workspace) = &requested_workspace {
         request["workspace"] = json!(workspace.to_string_lossy());
@@ -212,7 +224,7 @@ fn import_bundle_at(
         count += 1;
     }
     crate::standard_project::ensure_project_components(&workspace, paths)?;
-    if headless {
+    if headless || self_hosted_ui {
         store::commit(&workspace, "import project archive")?;
     }
     let doc = crate::files::get(paths, &id)?;
@@ -341,7 +353,7 @@ fn source_usage(
     needs_scaffold: bool,
 ) -> String {
     let mut requirements = Vec::new();
-    if !project.headless {
+    if !project.headless && !project.self_hosted_ui {
         requirements.push("- Node.js 与 pnpm".to_string());
     }
     let backend_step = match backend.language.as_str() {
@@ -368,16 +380,22 @@ fn source_usage(
     requirements.push("- Windows 可在 Git Bash 中执行 `sh` 脚本".to_string());
     let flavor = if project.headless {
         format!("{} 后端", backend.label)
+    } else if project.self_hosted_ui {
+        format!("自带 UI（payload/WebASM）+ {} 后端", backend.label)
     } else {
         format!("{} 前端 + {} 后端", frontend.label, backend.label)
     };
     let headless_note = if project.headless {
         "\n> 本项目是无页面应用（headless），没有前端工程。\n"
+    } else if project.self_hosted_ui {
+        "\n> 本项目自带 UI（self_hosted_ui），保留 `package/payload/web` 与 manifest `ui` 入口，跳过 Svelte 原型/G2。\n"
     } else {
         ""
     };
     let build_scope = if project.headless {
         "无页面应用（headless）跳过前端构建，只构建后端。".to_string()
+    } else if project.self_hosted_ui {
+        "自带 UI（self_hosted_ui）跳过 Svelte 前端构建，保留 `package/payload/web` 与 manifest `ui` 入口；如需构建期生成 UI，由项目自己的 `build.sh` 负责。".to_string()
     } else {
         format!(
             "页面工程会先由 `{}/build-frontend.sh` 构建前端并写入 `package/payload/web`，再构建后端。",
@@ -393,11 +411,17 @@ fn source_usage(
         )
     };
     let mut directories = Vec::new();
-    if !project.headless {
+    if !project.headless && !project.self_hosted_ui {
         directories.push(format!(
             "- `{}/`：{} 前端与页面源码（`pages/*.svelte`、`components/`）",
             frontend.frontend_root, frontend.label
         ));
+    }
+    if project.self_hosted_ui {
+        directories.push(
+            "- `package/payload/web/`：项目自带的 WebASM/payload UI 入口与静态资源"
+                .to_string(),
+        );
     }
     directories.push("- `package/manifest.json`：标准 spk 清单".to_string());
     match backend.language.as_str() {
@@ -455,6 +479,7 @@ fn export_source_zip_with_temp(
         || !root.join("package").join("manifest.json").is_file()
         || (backend.language == "rust" && !has_cargo)
         || (!project.headless
+            && !project.self_hosted_ui
             && !root
                 .join(&frontend.frontend_root)
                 .join("package.json")
@@ -520,6 +545,7 @@ mod tests {
             frontend: crate::project_templates::LEGACY_FRONTEND_ID.to_string(),
             backend: crate::project_templates::LEGACY_BACKEND_ID.to_string(),
             headless: false,
+            self_hosted_ui: false,
             skip_review: false,
             slug: "demo".to_string(),
             created_at_ms: 0,
@@ -581,6 +607,7 @@ mod tests {
             frontend: crate::project_templates::LEGACY_FRONTEND_ID.to_string(),
             backend: crate::project_templates::LEGACY_BACKEND_ID.to_string(),
             headless: false,
+            self_hosted_ui: false,
             skip_review: false,
             slug: "minimal".to_string(),
             created_at_ms: 0,
@@ -650,6 +677,7 @@ mod tests {
             frontend: crate::project_templates::LEGACY_FRONTEND_ID.to_string(),
             backend: crate::project_templates::LEGACY_BACKEND_ID.to_string(),
             headless: false,
+            self_hosted_ui: false,
             skip_review: false,
             slug: "marker".to_string(),
             created_at_ms: 0,
@@ -798,6 +826,56 @@ mod tests {
         assert_eq!(meta["headless"], json!(true));
         let again = export_bundle(&imported).unwrap();
         assert_eq!(again["content"]["headless"], json!(true));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bundle_self_hosted_ui_roundtrip_preserves_flag_and_payload() {
+        let root = unique_root("bundle-self-ui");
+        let paths = test_paths(&root);
+        let created = store::create_project(
+            &paths,
+            &json!({
+                "project_id": "p-self-ui-bundle",
+                "workspace": root.join("source").to_string_lossy(),
+                "title": "Self UI Bundle",
+                "kind": "complex",
+                "frontend": "svelte",
+                "backend": "rust",
+                "self_hosted_ui": true
+            }),
+        )
+        .unwrap();
+        let project =
+            store::project(&paths, created["project"]["id"].as_str().unwrap()).unwrap();
+        fs::create_dir_all(project.workspace.join("package/payload/web")).unwrap();
+        fs::write(
+            project.workspace.join("package/payload/web/index.html"),
+            "<!doctype html><title>WebASM</title>",
+        )
+        .unwrap();
+        let manifest_path = project.workspace.join("package/manifest.json");
+        let mut manifest: Value =
+            serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        manifest["ui"] = json!({"type": "web", "entry": "index.html"});
+        fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        let exported = export_bundle(&project).unwrap();
+        assert_eq!(exported["content"]["headless"], json!(false));
+        assert_eq!(exported["content"]["self_hosted_ui"], json!(true));
+        let target = root.join("imported");
+        let doc = import_bundle_at(&paths, &exported["content"], Some(&target)).unwrap();
+        let imported = store::project(&paths, doc["id"].as_str().unwrap()).unwrap();
+        assert_eq!(imported.kind, "complex");
+        assert!(!imported.headless);
+        assert!(imported.self_hosted_ui);
+        assert!(imported.workspace.join("package/payload/web/index.html").is_file());
+        let imported_manifest: Value = serde_json::from_slice(
+            &fs::read(imported.workspace.join("package/manifest.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(imported_manifest["ui"]["entry"], json!("index.html"));
+        let again = export_bundle(&imported).unwrap();
+        assert_eq!(again["content"]["self_hosted_ui"], json!(true));
         let _ = fs::remove_dir_all(&root);
     }
 

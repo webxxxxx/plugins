@@ -53,7 +53,7 @@
             <select id="wb-frontend" name="frontend"></select>
             <label for="wb-backend">后端模板</label>
             <select id="wb-backend" name="backend"></select>
-            <label class="wb-check" title="跳过原型/G2"><input id="wb-headless" type="checkbox" /> 无页面应用 <span class="wb-hint-tip" title="跳过原型/G2" aria-label="跳过原型/G2">?</span></label>
+            <label class="wb-check" title="跳过原型/G2，不声明 UI 入口"><input id="wb-headless" type="checkbox" /> 无页面应用 <span class="wb-hint-tip" title="跳过原型/G2，不声明 UI 入口" aria-label="跳过原型/G2，不声明 UI 入口">?</span></label>
             <p class="wb-hint">简单项目可升级为复杂项目，复杂项目不能降级。</p>
             <button class="wb-btn primary" type="submit">创建项目</button>
           </form>
@@ -325,8 +325,10 @@
       <p class="wb-hint" id="wb-project-settings-desc">只对当前项目生效。项目形态与交付修改对之后启动或重启的流程生效；自动审批默认全部关闭，在下次检查生效。G2 会自动构建、截图并确认原型页面；G4 会自动确认发布门，实际发布仍由后续发布步骤执行；Agent 工具自动审批只影响 WebXUI 创建或复用的会话。</p>
       <fieldset class="wb-blockers">
         <legend>项目形态与交付</legend>
-        <label class="wb-check" title="跳过原型/G2"><input id="wb-settings-headless" type="checkbox" /> 无页面应用 <span class="wb-hint-tip" title="跳过原型/G2" aria-label="跳过原型/G2">?</span></label>
-        <p class="wb-hint">适用于自带 payload/WebASM 等 UI 入口、无需 WebXUI Svelte 页面的项目；勾选后隐藏原型入口并跳过原型/G2。修改对之后启动或重启的流程生效。</p>
+        <label class="wb-check" title="跳过原型/G2，不声明 UI 入口"><input id="wb-settings-headless" type="checkbox" /> 无页面应用 <span class="wb-hint-tip" title="跳过原型/G2，不声明 UI 入口" aria-label="跳过原型/G2，不声明 UI 入口">?</span></label>
+        <p class="wb-hint">不生成、不要求 WebXUI 管理的 Svelte 页面，也不声明 ui；打包会移除 package/payload/web。</p>
+        <label class="wb-check" title="跳过 Svelte 原型/G2，保留自带 payload/WebASM UI 入口"><input id="wb-settings-self-hosted-ui" type="checkbox" /> 自带 UI <span class="wb-hint-tip" title="跳过 Svelte 原型/G2，保留自带 payload/WebASM UI 入口" aria-label="跳过 Svelte 原型/G2，保留自带 payload/WebASM UI 入口">?</span></label>
+        <p class="wb-hint">适用于自带 WebASM/payload 等 UI 的项目；跳过 Svelte 原型/G2，打包保留 package/payload/web 与 manifest ui 入口。与无页面应用不能同时勾选，修改对之后启动或重启的流程生效。</p>
         <label class="wb-check" title="跳过完成核对与 code review"><input id="wb-settings-skip-review" type="checkbox" /> 快速交付 <span class="wb-hint-tip" title="跳过完成核对与 code review" aria-label="跳过完成核对与 code review">?</span></label>
         <p class="wb-hint">跳过完成核对与 code review；修改对之后启动或重启的流程生效。</p>
       </fieldset>
@@ -334,7 +336,7 @@
         <legend>自动确认流程门</legend>
         <label class="wb-check"><input id="wb-auto-g1" type="checkbox" /> G1 需求确认：自动通过需求确认门</label>
         <label class="wb-check"><input id="wb-auto-g2" type="checkbox" /> G2 原型页面确认：自动确认需求下的页面</label>
-        <p class="wb-hint" id="wb-auto-g2-note" hidden>无页面（headless）项目不适用 G2，保存时自动关闭。</p>
+        <p class="wb-hint" id="wb-auto-g2-note" hidden>无页面应用或自带 UI 项目不适用 G2，保存时自动关闭。</p>
         <label class="wb-check"><input id="wb-auto-g4" type="checkbox" /> G4 发布确认：自动通过发布门（不自动执行发布）</label>
       </fieldset>
       <fieldset class="wb-blockers">
@@ -478,6 +480,6 @@
     <p class="wb-empty" id="wb-decisions-empty">暂无待办。</p>
   </aside>
   <div class="wb-toast-region" id="wb-toast-region" aria-live="polite" aria-atomic="true"></div>
-  <script type="module" src="workbench.js?v=0.3.211.5"></script>
+  <script type="module" src="workbench.js?v=0.3.211.6"></script>
 </body>
 </html>

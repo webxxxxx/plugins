@@ -102,6 +102,16 @@ pub fn headless(root: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// 工作区是否保留项目自带 UI（payload/WebASM）；headless 仍是“无 UI”原义。
+pub fn self_hosted_ui(root: &Path) -> bool {
+    let meta_path = root.join(".workbench").join("project.json");
+    fs::read(meta_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|meta| meta.get("self_hosted_ui").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
 pub fn context(
     app_id: &str,
     app_name: &str,
