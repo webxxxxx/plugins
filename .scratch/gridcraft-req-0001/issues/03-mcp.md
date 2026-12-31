@@ -1,7 +1,7 @@
 ---
 id: 03-mcp
 title: MCP 常驻会话桥与最小闭环能力
-status: open
+status: claimed
 labels: [ready-for-agent]
 blocked_by: []
 part_of: gridcraft-req-0001/spec
