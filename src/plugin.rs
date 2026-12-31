@@ -1,12 +1,19 @@
 //! 插件本体：包装 `webxui-app-runtime` 的 `Runtime`，加上 GridCraft 的 MCP 能力面。
 //!
 //! 模板自带的 `ping` / `state` / `bootstrap` 原样委托给 Runtime；业务持久化仍走
-//! `state`（不引入全局状态桥）。本票新增两个能力：
+//! `state`（不引入全局状态桥）。能力面分三层：
 //!
 //! * `tools` —— 动态发现上游 MCP 工具面（`tools/list`）；
-//! * `call` —— 通用透传：`{tool, arguments?, timeout_ms?}` → 上游 `tools/call`。
+//! * `call` —— 通用透传：`{tool, arguments?, timeout_ms?}` → 上游 `tools/call`；
+//! * 23 个与上游同名的薄封装 —— 参数直接是那个工具的参数，不用再套一层。
+//!
+//! 薄封装与 `call` 共用同一套转发、文件边界与重试语义（见 `bridge.rs`），
+//! 区别只在参数外形。`agent_folders` 上游 v0.20.0 还没实现，由插件自己回答。
 
-use crate::bridge::{call_payload, tools_payload, Bridge, CliSearch};
+use crate::bridge::{
+    call_payload, folders_payload, is_plugin_answered, is_wrapper, tools_payload, Bridge,
+    BridgeError, CliSearch,
+};
 use crate::config::Settings;
 use serde_json::Value;
 use svcd_plugin::CallCancel;
@@ -47,8 +54,12 @@ impl GridCraft {
         }
     }
 
+    /// `call`：`{tool, arguments?, timeout_ms?}`。
     fn call_capability(&mut self, arguments: &Value, cancel: &CallCancel) -> ToolOutcome {
-        let Some(tool) = arguments.get("tool").and_then(Value::as_str).filter(|name| !name.trim().is_empty())
+        let Some(tool) = arguments
+            .get("tool")
+            .and_then(Value::as_str)
+            .filter(|name| !name.trim().is_empty())
         else {
             return ToolOutcome::error(
                 "call 需要 tool：传上游 MCP 工具名（先用 tools 看清单，例如 read_range / set_cell / save_workbook）",
@@ -78,13 +89,61 @@ impl GridCraft {
             },
         };
 
+        self.forward(&tool, &call_arguments, timeout_override, cancel)
+    }
+
+    /// 薄封装：参数直接就是上游工具的参数。
+    fn wrapper_capability(&mut self, name: &str, arguments: &Value, cancel: &CallCancel) -> ToolOutcome {
+        let arguments = match arguments {
+            Value::Null => Value::Object(Default::default()),
+            Value::Object(_) => arguments.clone(),
+            other => {
+                return ToolOutcome::error(format!(
+                    "{name} 的参数必须是一个 JSON 对象（就是上游同名工具的参数），实际是：{other}"
+                ));
+            }
+        };
+        self.forward(name, &arguments, None, cancel)
+    }
+
+    /// 转发一次上游调用：先查工具名（未知名字给候选），再交给 Bridge。
+    fn forward(
+        &mut self,
+        tool: &str,
+        arguments: &Value,
+        timeout_override: Option<u64>,
+        cancel: &CallCancel,
+    ) -> ToolOutcome {
         let cancelled = || cancel.is_cancelled();
+
+        if is_plugin_answered(tool) {
+            return match self.bridge.settings() {
+                Ok(settings) => ToolOutcome::text(folders_payload(&settings).to_string()),
+                Err(error) => ToolOutcome::error(error.message()),
+            };
+        }
+
+        // 未知工具名不发给上游：回显名字 + 近似候选 + 可用工具清单
+        if !is_wrapper(tool) {
+            match self.bridge.knows_tool(tool, &cancelled) {
+                Ok(true) => {}
+                Ok(false) => {
+                    let error = self.bridge.unknown_tool(tool, &cancelled);
+                    return ToolOutcome::error(error.message());
+                }
+                Err(error @ BridgeError::Unavailable(_)) => {
+                    return ToolOutcome::error(error.message());
+                }
+                Err(error) => return ToolOutcome::error(error.message()),
+            }
+        }
+
         match self
             .bridge
-            .call_tool(&tool, &call_arguments, timeout_override, &cancelled)
+            .call_tool(tool, arguments, timeout_override, &cancelled)
         {
             Ok(reply) => {
-                let payload = call_payload(&tool, &reply);
+                let payload = call_payload(tool, &reply);
                 if reply.is_error {
                     ToolOutcome::error(payload.to_string())
                 } else {
@@ -96,23 +155,53 @@ impl GridCraft {
     }
 }
 
+/// 能力清单：3 个模板能力 + `tools` / `call` + 23 个同名薄封装。
+/// 必须与 `package/manifest.json` 的 capabilities 逐项一致（有 drift 测试盯着）。
+const CAPABILITIES: &[&str] = &[
+    "ping",
+    "state",
+    "bootstrap",
+    "tools",
+    "call",
+    // 23 个上游同名薄封装，顺序与 `WRAPPER_TOOLS` 一致
+    "execute_command",
+    "list_commands",
+    "list_windows",
+    "inspect_workbook",
+    "read_range",
+    "write_range",
+    "set_cell",
+    "get_cell",
+    "evaluate_formula",
+    "select",
+    "format_range",
+    "insert_chart",
+    "create_table",
+    "sort_range",
+    "filter",
+    "open_workbook",
+    "save_workbook",
+    "new_workbook",
+    "undo",
+    "redo",
+    "screenshot",
+    "list_functions",
+    "agent_folders",
+];
+
 impl Plugin for GridCraft {
-    const CAPABILITIES: &'static [&'static str] = &["ping", "state", "bootstrap", "tools", "call"];
+    const CAPABILITIES: &'static [&'static str] = CAPABILITIES;
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
         self.call_cancellable(&CallCancel::never(), name, arguments)
     }
 
-    fn call_cancellable(
-        &mut self,
-        cancel: &CallCancel,
-        name: &str,
-        arguments: &Value,
-    ) -> ToolOutcome {
+    fn call_cancellable(&mut self, cancel: &CallCancel, name: &str, arguments: &Value) -> ToolOutcome {
         match name {
             "ping" | "state" | "bootstrap" => Plugin::call(&mut self.runtime, name, arguments),
             "tools" => self.tools_capability(cancel),
             "call" => self.call_capability(arguments, cancel),
+            other if is_wrapper(other) => self.wrapper_capability(other, arguments, cancel),
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
@@ -121,3 +210,4 @@ impl Plugin for GridCraft {
         Some(self.bridge.describe())
     }
 }
+

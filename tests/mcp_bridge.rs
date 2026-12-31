@@ -1,150 +1,17 @@
 //! 插件的 MCP 能力面：`tools` / `call`，走 `Plugin::call`（宿主真实调用的接缝）。
 //!
-//! 除了最后一个用例用真上游 CLI（包内有就真跑，没有就明说跳过），其余都对着
-//! `tests/fixtures/fake_cli.rs` 这个替身：它能摆出管道断、超时、JSON-RPC 错误、
+//! 除了一个用真上游 CLI 的用例（包内有就真跑，没有就明说跳过），其余都对着
+//! `tests/fixtures/fake_cli.rs` 这个替身：它能摆出旗管断、超时、JSON-RPC 错误、
 //! isError 等情形，不用网络也不会看运气。
 
-use gridcraft::bridge::CliSearch;
-use gridcraft::config::Settings;
-use gridcraft::GridCraft;
+mod common;
+
+use common::{call, error_of, text_of, Fixture, ALL_TOOLS};
 use serde_json::{json, Value};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use svcd_plugin::CallCancel;
-use webxui_app_runtime::{Context, Plugin, ToolOutcome};
-
-const ALL_TOOLS: &str = "read_range,get_cell,set_cell,save_workbook,open_workbook,inspect_workbook";
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "gridcraft-mcp-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|value| value.as_nanos())
-            .unwrap_or(0)
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn fake_cli() -> PathBuf {
-    let exe = std::env::current_exe().expect("test exe path");
-    let dir = exe.parent().and_then(Path::parent).expect("target dir");
-    for name in ["gridcraft-fake-cli.exe", "gridcraft-fake-cli"] {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-    panic!("找不到测试替身 gridcraft-fake-cli（cargo test 应当已经编好它）：{}", Path::new(&dir).display());
-}
-
-struct Fixture {
-    root: PathBuf,
-    read: PathBuf,
-    write: PathBuf,
-    spawn_log: PathBuf,
-    call_log: PathBuf,
-    env: Vec<(String, String)>,
-}
-
-impl Fixture {
-    fn new(tag: &str) -> Fixture {
-        let root = temp_dir(tag);
-        let read = root.join("read");
-        let write = root.join("write");
-        fs::create_dir_all(&read).unwrap();
-        fs::create_dir_all(&write).unwrap();
-        let spawn_log = root.join("spawns.log");
-        let call_log = root.join("calls.log");
-        let env = vec![
-            ("FAKE_CLI_TOOLS".to_string(), ALL_TOOLS.to_string()),
-            ("FAKE_CLI_SPAWN_LOG".to_string(), spawn_log.display().to_string()),
-            ("FAKE_CLI_CALL_LOG".to_string(), call_log.display().to_string()),
-            ("FAKE_CLI_MARKER".to_string(), root.join("marker").display().to_string()),
-        ];
-        // 让 Settings 里的根先建好，后面按需改
-        Fixture { root, read, write, spawn_log, call_log, env }
-    }
-
-    fn settings(&self) -> Settings {
-        Settings {
-            cli_path: fake_cli().display().to_string(),
-            read_roots: vec![self.read.clone()],
-            write_root: self.write.clone(),
-            timeout_ms: 20_000,
-            extra_args: Vec::new(),
-            env: self.env.clone(),
-        }
-    }
-
-    fn with_env(mut self, key: &str, value: &str) -> Fixture {
-        self.env.retain(|(existing, _)| existing != key);
-        self.env.push((key.to_string(), value.to_string()));
-        self
-    }
-
-    fn spawns(&self) -> Vec<String> {
-        fs::read_to_string(&self.spawn_log)
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect()
-    }
-
-    fn upstream_calls(&self) -> Vec<String> {
-        fs::read_to_string(&self.call_log)
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect()
-    }
-
-    fn plugin(&self) -> GridCraft {
-        self.plugin_with(self.settings())
-    }
-
-    fn plugin_with(&self, settings: Settings) -> GridCraft {
-        let context = Context::from_env();
-        let empty = self.root.join("no-cli-here");
-        fs::create_dir_all(&empty).unwrap();
-        GridCraft::with_settings(
-            &context,
-            settings,
-            CliSearch {
-                exe_dir: empty.clone(),
-                path_env: Some(empty.into_os_string()),
-            },
-        )
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
-fn text_of(outcome: ToolOutcome) -> String {
-    match outcome {
-        ToolOutcome::Text(text) => text,
-        ToolOutcome::Error(text) => panic!("期望成功，拿到错误：{text}"),
-        ToolOutcome::Blob { path, .. } => panic!("本票不产出 blob，却拿到 {}", path.display()),
-    }
-}
-
-fn error_of(outcome: ToolOutcome) -> String {
-    match outcome {
-        ToolOutcome::Error(text) => text,
-        ToolOutcome::Text(text) => panic!("期望错误，拿到成功：{text}"),
-        ToolOutcome::Blob { path, .. } => panic!("本票不产出 blob，却拿到 {}", path.display()),
-    }
-}
-
-fn call(app: &mut GridCraft, tool: &str, arguments: Value) -> ToolOutcome {
-    app.call("call", &json!({ "tool": tool, "arguments": arguments }))
-}
+use webxui_app_runtime::{Plugin, ToolOutcome};
 
 #[test]
 fn tools_returns_the_upstream_tool_face_dynamically() {
@@ -410,7 +277,7 @@ fn status_describes_the_cli_and_roots_without_touching_the_session() {
 
     let status = app.status().expect("status 要有一行摘要");
 
-    assert!(status.contains(fake_cli().to_string_lossy().as_ref()), "{status}");
+    assert!(status.contains(common::fake_cli().to_string_lossy().as_ref()), "{status}");
     assert!(status.contains(fx.write.to_string_lossy().as_ref()), "{status}");
     assert!(fx.spawns().is_empty(), "status 不能顺手起子进程");
 }
@@ -465,9 +332,7 @@ fn a_cancelled_call_gives_up_promptly() {
     let mut app = fx.plugin();
 
     let cancel = CallCancel::never();
-    // 直接走 call_cancellable 的路径，用一个已取消的 token 模拟宿主停止
-    let context = Context::from_env();
-    let _ = context;
+    // 走 call_cancellable 的路径（宿主真实调用的入口）
     let outcome = app.call_cancellable(&cancel, "call", &json!({ "tool": "read_range", "arguments": {} }));
     // 没有取消时就是正常超时/成功路径；这里只要求不 panic 且返回结果
     match outcome {
@@ -478,7 +343,7 @@ fn a_cancelled_call_gives_up_promptly() {
 
 #[test]
 fn the_real_bundled_cli_walks_the_whole_workbook_flow() {
-    let Some(cli) = bundled_real_cli() else {
+    let Some(cli) = common::bundled_real_cli() else {
         eprintln!(
             "跳过：包内 gridcraft-cli 不在（先跑 python scripts/prepare_payload.py 再 cargo test）"
         );
@@ -524,10 +389,4 @@ fn the_real_bundled_cli_walks_the_whole_workbook_flow() {
 
     // 读根内（这里用写根里刚存的书）可以打开
     text_of(call(&mut app, "open_workbook", json!({ "path": saved.display().to_string() })));
-}
-
-fn bundled_real_cli() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "gridcraft-cli.exe" } else { "gridcraft-cli" };
-    let candidate = Path::new(env!("CARGO_MANIFEST_DIR")).join("package").join("payload").join("bin").join(name);
-    candidate.is_file().then_some(candidate)
 }

@@ -36,6 +36,45 @@ pub fn is_read_only(tool: &str) -> bool {
     READ_ONLY_TOOLS.contains(&tool)
 }
 
+/// 上游同名薄封装（票面 23 个，顺序固定）。它们共用 `tools/call` 的同一套转发、
+/// 边界与重试语义，只是参数不用套一层 `{tool, arguments}`。
+pub const WRAPPER_TOOLS: &[&str] = &[
+    "execute_command",
+    "list_commands",
+    "list_windows",
+    "inspect_workbook",
+    "read_range",
+    "write_range",
+    "set_cell",
+    "get_cell",
+    "evaluate_formula",
+    "select",
+    "format_range",
+    "insert_chart",
+    "create_table",
+    "sort_range",
+    "filter",
+    "open_workbook",
+    "save_workbook",
+    "new_workbook",
+    "undo",
+    "redo",
+    "screenshot",
+    "list_functions",
+    "agent_folders",
+];
+
+/// 上游 v0.20.0 还没有的工具（上游 AGENTS.md 里“应有”但从没实现），由插件自己回答。
+pub const PLUGIN_ANSWERED_TOOLS: &[&str] = &["agent_folders"];
+
+pub fn is_wrapper(name: &str) -> bool {
+    WRAPPER_TOOLS.contains(&name)
+}
+
+pub fn is_plugin_answered(name: &str) -> bool {
+    PLUGIN_ANSWERED_TOOLS.contains(&name)
+}
+
 /// 去哪里找包内 CLI：插件二进制所在目录与 PATH。
 #[derive(Clone, Debug)]
 pub struct CliSearch {
@@ -63,6 +102,12 @@ pub enum BridgeError {
     Unavailable(String),
     /// 参数越界：没发给上游。
     Denied(String),
+    /// 上游工具面里没有这个名字：没发给上游。
+    UnknownTool {
+        tool: String,
+        candidates: Vec<String>,
+        all: Vec<String>,
+    },
     Timeout(String),
     Broken(String),
     Upstream(String),
@@ -78,6 +123,22 @@ impl BridgeError {
             | BridgeError::Broken(text)
             | BridgeError::Upstream(text)
             | BridgeError::Cancelled(text) => text.clone(),
+            BridgeError::UnknownTool {
+                tool,
+                candidates,
+                all,
+            } => {
+                let hint = if candidates.is_empty() {
+                    String::from("没有名字相近的工具")
+                } else {
+                    format!("名字相近的候选：{}", candidates.join("、"))
+                };
+                format!(
+                    "上游没有名为 `{tool}` 的 MCP 工具（请求没有发给上游）。{hint}。\n可用工具（{} 个）：{}。\n先用 tools 能力看每个工具的参数，再调用。",
+                    all.len(),
+                    all.join("、")
+                )
+            }
         }
     }
 }
@@ -88,6 +149,8 @@ pub struct Bridge {
     cli: Option<Result<ResolvedCli, String>>,
     root_flags: Option<bool>,
     session: Option<Session>,
+    /// 会话报出的工具名（一个会话一份）；会话丢了就作废。
+    known_tools: Option<Vec<String>>,
 }
 
 impl Bridge {
@@ -98,7 +161,15 @@ impl Bridge {
             cli: None,
             root_flags: None,
             session: None,
+            known_tools: None,
         }
+    }
+
+    /// 丢掉当前会话（管道断 / 超时 / 取消 / 放弃）：下次调用重新起子进程，
+    /// 工具名缓存跟着作废（上游可能换了一份工具面）。
+    fn drop_session(&mut self) {
+        self.session = None;
+        self.known_tools = None;
     }
 
     /// `svc status` 的一行摘要：便宜，不解析 CLI、不起进程、不碰会话。
@@ -121,9 +192,45 @@ impl Bridge {
 
     pub fn list_tools(&mut self, cancel: &dyn Fn() -> bool) -> Result<Value, BridgeError> {
         let timeout = self.timeout_ms()?;
-        self.with_session_retry(true, timeout, |session, timeout| {
+        let listing = self.with_session_retry(true, timeout, |session, timeout| {
             session.list_tools(timeout, cancel).map_err(FailureKind::from)
-        })
+        })?;
+        let names = tool_names(&listing);
+        self.known_tools = Some(names);
+        Ok(listing)
+    }
+
+    /// 上游当前报出的工具名（带缓存）。
+    pub fn known_tools(&mut self, cancel: &dyn Fn() -> bool) -> Result<Vec<String>, BridgeError> {
+        if let Some(names) = &self.known_tools {
+            return Ok(names.clone());
+        }
+        let listing = self.list_tools(cancel)?;
+        let _ = listing;
+        Ok(self.known_tools.clone().unwrap_or_default())
+    }
+
+    /// 上游工具面里有没有这个名字（插件自己回答的几个也算）。
+    pub fn knows_tool(&mut self, tool: &str, cancel: &dyn Fn() -> bool) -> Result<bool, BridgeError> {
+        if is_plugin_answered(tool) {
+            return Ok(true);
+        }
+        Ok(self.known_tools(cancel)?.iter().any(|name| name == tool))
+    }
+
+    /// 未知工具名的报错：回显名字 + 近似候选 + 指路。
+    pub fn unknown_tool(&mut self, tool: &str, cancel: &dyn Fn() -> bool) -> BridgeError {
+        let mut candidates = self.known_tools(cancel).unwrap_or_default();
+        for name in PLUGIN_ANSWERED_TOOLS {
+            if !candidates.iter().any(|item| item == name) {
+                candidates.push((*name).to_string());
+            }
+        }
+        BridgeError::UnknownTool {
+            tool: tool.to_string(),
+            candidates: suggest_names(tool, &candidates),
+            all: candidates,
+        }
     }
 
     pub fn call_tool(
@@ -155,7 +262,8 @@ impl Bridge {
         Ok(Duration::from_millis(self.settings()?.timeout_ms))
     }
 
-    fn settings(&self) -> Result<Settings, BridgeError> {
+    /// 当前配置（已校验）；配置本身有错时给出可读错误。
+    pub fn settings(&self) -> Result<Settings, BridgeError> {
         self.settings.clone().map_err(BridgeError::Unavailable)
     }
 
@@ -170,7 +278,7 @@ impl Bridge {
             Ok(value) => Ok(value),
             Err(FailureKind::Unavailable(message)) => Err(BridgeError::Unavailable(message)),
             Err(FailureKind::Cancelled(message)) => {
-                self.session = None;
+                self.drop_session();
                 Err(BridgeError::Cancelled(message))
             }
             Err(FailureKind::Upstream(message)) => Err(BridgeError::Upstream(format!(
@@ -178,13 +286,13 @@ impl Bridge {
             ))),
             Err(FailureKind::Timeout(message)) => {
                 // 超时一律不重试；顺手把会话丢掉，免得迟到的回复污染下一次调用。
-                self.session = None;
+                self.drop_session();
                 Err(BridgeError::Timeout(format!(
                     "gridcraft-cli {message}。超时不会自动重试：先看看工作簿状态，再按需调大配置项 timeout_ms（或本次调用的 timeout_ms）。"
                 )))
             }
             Err(FailureKind::Broken(message)) => {
-                self.session = None; // 会话坏了就重启：下一次调用用新子进程
+                self.drop_session(); // 会话坏了就重启：下一次调用用新子进程
                 if !read_only {
                     return Err(BridgeError::Broken(format!(
                         "MCP 会话中断（{message}）。这是写类调用，未自动重试——它可能已执行；先查一遍当前状态再决定要不要重发。会话会在下一次调用时重启。"
@@ -195,20 +303,20 @@ impl Bridge {
                     Ok(value) => Ok(value),
                     Err(FailureKind::Unavailable(message)) => Err(BridgeError::Unavailable(message)),
                     Err(FailureKind::Cancelled(message)) => {
-                        self.session = None;
+                        self.drop_session();
                         Err(BridgeError::Cancelled(message))
                     }
                     Err(FailureKind::Upstream(message)) => Err(BridgeError::Upstream(format!(
                         "重试时上游返回 JSON-RPC 错误 {message}"
                     ))),
                     Err(FailureKind::Timeout(message)) => {
-                        self.session = None;
+                        self.drop_session();
                         Err(BridgeError::Timeout(format!(
                             "重试之后 gridcraft-cli 仍然{message}。超时不会再次重试。"
                         )))
                     }
                     Err(FailureKind::Broken(message)) => {
-                        self.session = None;
+                        self.drop_session();
                         Err(BridgeError::Broken(format!(
                             "只读调用已在新子进程重试一次，MCP 会话仍然中断（{message}）。不再重试；插件会在下一次调用时重启会话。"
                         )))
@@ -338,6 +446,76 @@ pub fn tools_payload(result: &Value) -> Value {
     let tools = result.get("tools").cloned().unwrap_or_else(|| json!([]));
     let count = tools.as_array().map(|items| items.len()).unwrap_or(0);
     json!({ "ok": true, "count": count, "tools": tools })
+}
+
+/// 从 `tools/list` 的结果里取工具名。
+pub fn tool_names(listing: &Value) -> Vec<String> {
+    listing
+        .get("tools")
+        .and_then(Value::as_array)
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `agent_folders` 的返回体：本插件允许读写操作的目录。
+/// 上游 v0.20.0 还没实现这个工具（它跟 automation 根是同一个未实现特性），
+/// 但答案本来就是插件配置里的根，自己回答比转发更准。
+pub fn folders_payload(settings: &Settings) -> Value {
+    json!({
+        "ok": true,
+        "source": "plugin",
+        "read_roots": settings
+            .read_roots
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>(),
+        "write_root": settings.write_root.display().to_string(),
+        "note": "上游 v0.20.0 的 gridcraft-cli mcp 还没有 agent_folders；这里是插件配置里的读写根，插件也在把请求交给上游之前按它们守住边界。",
+    })
+}
+
+/// 给写错工具名的人几个候选：前缀/包含优先，其次编辑距离不超过 3。
+pub fn suggest_names(typed: &str, candidates: &[String]) -> Vec<String> {
+    let needle = typed.to_ascii_lowercase();
+    let mut scored: Vec<(usize, &String)> = candidates
+        .iter()
+        .filter_map(|name| {
+            let lower = name.to_ascii_lowercase();
+            let distance = edit_distance(&needle, &lower);
+            let close = lower.contains(&needle)
+                || needle.contains(&lower)
+                || lower.starts_with(&needle[..needle.len().min(4)])
+                || distance <= 3;
+            close.then_some((distance, name))
+        })
+        .collect();
+    scored.sort_by_key(|(distance, name)| (*distance, (*name).clone()));
+    scored.into_iter().take(3).map(|(_, name)| name.clone()).collect()
+}
+
+/// Levenshtein 距离：短名工具上的 3 个字符内误差足够找人名了。
+fn edit_distance(left: &str, right: &str) -> usize {
+    let a: Vec<char> = left.chars().collect();
+    let b: Vec<char> = right.chars().collect();
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    let mut current = vec![0usize; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        current[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            current[j + 1] = (previous[j + 1] + 1)
+                .min(current[j] + 1)
+                .min(previous[j] + cost);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[b.len()]
 }
 
 /// `call` 能力的返回体：上游 `result` 原样带着 `content` 与 `isError`。

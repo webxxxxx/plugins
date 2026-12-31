@@ -14,7 +14,8 @@
 //!                          hang:<tool>（那个工具永不回复）
 //!                          jsonrpc-error:<tool>（那个工具回 JSON-RPC 错误）
 //!   FAKE_CLI_MARKER        crash-once 用的标记文件
-//!   FAKE_CLI_TOOLS         tools/list 报的工具名（逗号分隔）
+//!   FAKE_CLI_TOOLS         tools/list 报的工具名（逗号分隔）；列表外的工具名回 -32602
+//!                          （照真 CLI 的行为）
 
 use std::fs::OpenOptions;
 use std::io::{BufRead, Write};
@@ -66,6 +67,14 @@ fn parse_mcp_args(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn known_tool_names() -> Vec<String> {
+    env("FAKE_CLI_TOOLS")
+        .unwrap_or_else(|| DEFAULT_TOOLS.to_string())
+        .split(',')
+        .map(str::to_string)
+        .collect()
+}
+
 fn serve() {
     // 只有真能起会话（命令行能被接受）才记一行：被拒的探测/错误旗标不算会话。
     if let Some(log) = env("FAKE_CLI_SPAWN_LOG") {
@@ -99,11 +108,7 @@ fn serve() {
             }
             "notifications/initialized" => {}
             "tools/list" => {
-                let names: Vec<String> = env("FAKE_CLI_TOOLS")
-                    .unwrap_or_else(|| DEFAULT_TOOLS.to_string())
-                    .split(',')
-                    .map(str::to_string)
-                    .collect();
+                let names = known_tool_names();
                 let tools: Vec<serde_json::Value> = names
                     .iter()
                     .map(|name| {
@@ -146,6 +151,17 @@ fn serve() {
                     }
                 }
                 if mode == format!("jsonrpc-error:{tool}") {
+                    let error = serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32602, "message": format!("unknown tool `{tool}`") },
+                    });
+                    let _ = writeln!(stdout, "{error}");
+                    let _ = stdout.flush();
+                    continue;
+                }
+                // 真 CLI 对未知工具名回 -32602；替身照做
+                if !known_tool_names().iter().any(|known| known == &tool) {
                     let error = serde_json::json!({
                         "jsonrpc": "2.0",
                         "id": id,
