@@ -49,6 +49,7 @@
      3. 未显式给 id 时，允许通过 worktree 的 `.workbench/project.json` 中项目 id（或同仓库 git common-dir）反查已登记 complex 项目。
      校验 linked worktree 必须确有 `.git` 且与项目主工作区同属一个 git common-dir，避免把主工作区内的普通子目录误认成 worktree。
    - `publish_workspace` 的 standard 分支以调用方传入的 workspace 作为**源码构建目录**（worktree 快照），但发布元数据、pending 记录、上一版本和完成后票据列表写到**已登记项目主工作区**；这样从串行 worktree 发布会在 `wb_releases_list` 的项目发布历史中留痕，不会只在 worktree 下落一份孤立记录。显式 `pending_id` 仍从项目主工作区记录解析并物化提交源码。
+   - 发布结果保留兼容语义：`workspace` 仍是调用方传入的源码路径；新增 `releaseWorkspace` 指向项目主工作区（主工作区发布时两者相同），避免改变既有 `workspace` 字段消费者。
    - `publish_plan` 的 workspace 分支先解析已登记 complex 项目（含 linked worktree）；命中后使用标准项目的元数据计划（无 Svelte 页面检查），仅未登记工作区继续旧 `workspace_publish::assemble` 兼容路径。`self_hosted_ui` 与普通标准项目同样只要求 manifest/自带 UI 产物，不要求 `webxui/pages/*.svelte`。
    - `publish_workspace`/`publish`/`publish_plan` 的 manifest schema 显式声明 `project_id`、`pending_id`、`packaging`、`frontend`、`platform` 等实际接受的参数；标准分支调用 `publish_app` 时传递 `frontend`，避免声明参数被宿主工具路径丢弃或忽略。旧 composite 装配对未登记工作区仍保留页面检查，避免把真正无页面的旧工程误发。
 
@@ -72,3 +73,13 @@
 - 不修改 `publish::plan` 对旧未登记工作区的页面检查；不为自带 UI 生成占位 Svelte 页面。未登记且没有 `.workbench/project.json` 的任意工作区仍不能伪装成自带 UI 标准项目。
 - AI 恢复仍通过现有 dev-run/票据机制，不绕过票据状态、验证、提交与 flow；`ai` 不等于自动修改用户代码，只是明确发送带有失败上下文的新的 Agent 回合。
 - 不要求重建 template core（除非验证发现嵌入提示词/打包帮助变化）；Agent 与 WebXUI 需要分别构建安装。
+
+## 验证结果（2027-01-01，分支与 main）
+
+- 自动检查：WebXUI 完整 Rust 单测 `--test-threads=1` **282 passed**（新增数值排序与混合 id 回退、linked worktree 解析、0 页 `self_hosted_ui` 标准发布计划/workspace 路由、AI recovery 强制新 chat、`retry_turn` 无可重试输入回退 chat、需求 id 进入 recovery prompt 等）；Agent 完整单测 **227 passed**（新增协议级 `ordinary_chat_pushes_turn_started_transcript_before_turn_done`，通过 `serve_on` 的真实 `notifications/message` 流断言普通 chat 在 `turn_done` 前推送含新 user 消息的 running transcript；新增空显示 prompt 仍可 `retry_turn` 回归）；工作台 UI **64 passed**；`node --check` 通过；`git diff --check` 通过；`size-lint` 仍仅既有 5 条违例、无新增。
+- 双轴审查（Standards + Spec）首轮发现的问题已全部处理：混合数字/文本 id 改为原串字典序回退；recovery 字段清理集中为 `clear_recovery_fields`，Agent user 消息查询抽为 `session_has_user_messages`；新增真实协议级 transcript 测试和注册自带 UI 项目发布计划路由测试；recovery prompt 增加 `requirement_id`；AI 恢复找不到可写 execution 时返回错误而不是静默降级为 retry；发布结果保留 `workspace` 并新增 `releaseWorkspace`。复核无剩余硬性/规格问题；`execution_dispatch_choice` 的 `(bool, String, &str)` 仍是已记录的非阻塞判断性代码味道（行为有测试覆盖）。
+- 真实宿主（分支，Agent/PID 15568、WebXUI/PID 1468；最终分支产物 Agent SPK **12,331,008 B** sha256 `e1e97636…738a5db0`，WebXUI SPK **13,301,760 B** sha256 `2a088cbc…8c809a44`，安装二进制哈希分别与分支构建一致）：
+  - GridCraft 只读检查：`wb_tickets_list` 返回 `1,2,3,4,5,6,7,8,9,10`；`publish_plan` 在主工作区（带/不带 `project_id`）与串行 worktree（带/不带 id）均 `ok=true, errors=[]`；worktree 的 `publish_workspace` 与 `publish` 别名均进入标准分支（以 `packaging=composite` 探测返回标准分支的拒绝文案，不再返回 0 页错误），未改动用户项目登记、工作区或发布历史。
+  - 自带 UI 临时项目：隔离 `.scratch` 新建 0 个 Svelte 页面、自带 `package/payload/web/index.html` 的 `self_hosted_ui` complex 项目；主工作区发布成功（version 0.1.0，frontend `self-ui`），linked worktree 无 `project_id` 的 `publish_plan`/`publish_workspace` 也成功（version 0.1.1）；两次 release 元数据均写到项目主工作区，worktree 发布结果的 `workspace` 是 worktree、`releaseWorkspace` 是主工作区，`gitHead` 与 worktree HEAD 一致；最终发布 SPK **696,320 B** 经 `plugin verify` 为 signature valid/trusted、files 4、warnings 0，归档内保留 `payload/web/index.html` 与 worktree marker，`wb_releases_list` total 2。临时项目登记、工作区、catalog、抽取目录与 Agent 会话已清理。
+  - Agent UI：Edge/Playwright 打开临时后台会话；第二次外部 `agent.chat` 后 **23ms** 即出现用户消息，同时 `session_running=true`、`messages_total=3`，早于回合结束；取消后回到 idle，浏览器无 page/console error 或非 favicon 请求失败；测试会话删除，活动会话恢复为 `session-1798731318571463203`，全局 `auto_approve=false`。
+  - AI 失败恢复：临时 headless complex 项目（票据 1）在失败待办创建前 Agent 会话 0 条 user 消息；`wb_decisions_resolve(answer=ai)` 返回 `recovery_set=true`，随后真实 Agent 会话收到包含项目、需求 `req-0001`、票据和“发布验证失败：模拟失败原因”的 recovery 用户提示，且 `running=true`（实际新回合启动）。测试后取消回合与 flow run、删除临时会话/项目/工作区，活动会话与 `auto_approve=false` 保持不变。
