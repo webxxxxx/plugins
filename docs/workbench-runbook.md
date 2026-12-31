@@ -1309,21 +1309,23 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 验证结果（合并后 main，`5760af5`）：main 上 WebXUI Rust 全量 `--test-threads=1` **303 passed / 0 failed**、工作台 UI **65 passed**、`node --check`、manifest JSON、`git diff --check` 通过，`size-lint` 仍仅既有 5 条。Agent Rust 全量首跑 **228 passed / 1 failed**：`interaction_questions_are_pending_by_session_and_answer_via_chat` 在 mock SSE/后台回合时序下 `pending_interactions` 偶尔未及时出现；单独重跑通过，且同一最终 Agent 代码（Agent 自 `22baa52` 起未再变）在分支全量 **229 passed**。最终 main 真实宿主 smoke（临时项目 `verify269main`）：受控 question 执行 `exec-c3308dacc6a2`（会话 `session-1798746758561003700`，`tool_profile=webxui`）直接调用顶层 `webxui_wb_project_get` 读回 `Verify269Main / complex`；自动推荐问题产生 `interaction_audit.applied=true, selected=["local"]`，Decision `dec-b7e4b62765fb` 为 `resolved/ai`，`watch:exec-c3308dacc6a2` 任务完成后 Agent transcript 收到自动回答。临时缺陷 #1（`needs-triage,bug`）直接实施被拒绝；`wb_work_item_triage` 创建 `exec-607d2738607e`（`stage=triage`、项目主工作区、`worktree_path=null`、无 `serial_session`、`tool_profile=webxui`），在项目 `tools.auto_approve=true` 下真实 Agent 完成分诊，标签变为 `ready-for-agent,bug`，`triage-followup` 任务 `outcome=implemented`，triage execution 为 `completed/implemented`，自动创建开发执行 `exec-c3bf0f167852`（`serial_session=true`、共享串行 worktree `.worktrees/verify269main-unassigned-serial-session`、新会话 `session-1798746777808623502`），票据进入 doing。验证后删除临时项目、3 条 execution 与 3 个 Agent 会话、临时工作区；用户 GridCraft/WordCraft 等 5 个原有项目、配置与会话未修改。用户当前已打开的旧工作台页面仍需刷新一次才能加载新的“分诊”按钮；已安装资源确认是新版（旧页面提交实施时后端返回需先分诊的明确错误）。
 - 关闭 issue #269 并完成分支/worktree/临时产物清理。
 
+- 双轴 code-review（固定点 docs `9b59217`，实现 `4f453bd`，修复 `40bd941`/`22baa52`）：Standards 首轮硬项已修复（`session_profile.rs` 补入 Agent README 模块地图与 ADR 关联代码；GLOSSARY 缺陷票可直接实施的说法改为分诊门禁并新增“缺陷分诊”词条）；Spec 首轮问题已修复（移除 triage 提示中 ADR 外的第三种标签分支；follow-up 在 Idle/会话缺失/超时/取消等所有未 ready 结束路径恢复 `needs-triage`；`session_fork` 使用源会话 profile Core；清理旧 §144 的 preset 矛盾；补 fast_mode 串行车道断言）。复核确认无剩余硬性/规格问题；保留非阻塞判断项：多处 resume Core 选择与门禁校验重复、任务字段以四元组传递、前端 triage 处理重复、内置预设知识仍分散在 presets/state 两处。最终分支全量：Agent **229 passed**、WebXUI **303 passed**；tools/cli **98 passed**、工作台 UI **65 passed**、`node --check`、manifest JSON、`git diff --check` 通过，`size-lint` 仍仅既有 5 条。
+
 ## 150. 分诊中状态与按钮反馈（#271，ADR-0184 修订）
 
 - 背景：点击“分诊”后票据仍为 `todo`，`wb_tickets_list` 未返回后台 `triage-followup` 运行态，列表继续显示“分诊”按钮，看起来点击无效；后端重复请求实际已被拒绝。
 - 实现：票据行新增 `triage_running`（按运行中的 `workbench.triage-followup` 任务判断）；列表在分诊中显示“分诊中”并隐藏分诊/实施按钮，详情页显示禁用的“分诊中…”及说明；任务结束且仍需分诊时恢复按钮。票据状态不提前改为 doing。
-- 验证：待实现完成后回填。
-
-## 152. 分诊续跑恢复与结束后会话收口（#273，ADR-0184 修订）
-
-- 背景：真实宿主恢复后，旧 `workbench.triage-followup` 被 WebXUI 重启标记为 `interrupted`，自动续跑丢失；分诊会话仍是 Agent active 会话，且分诊按设计在主工作区运行、不建 worktree。用户继续在分诊会话实施，改动落在 WordCraft 主工作区。
-- 修复：`recover_watches` 为运行中的 triage execution 重新确保 followup 任务（Completed 用新一代键）；分诊收口时归档分诊会话，自动续跑成功且分诊会话为 active 时先切换到新开发会话再归档；失败只记 warning，不改分诊结果。
-- 验证：待实现完成后回填。
-- 双轴 code-review（固定点 docs `9b59217`，实现 `4f453bd`，修复 `40bd941`/`22baa52`）：Standards 首轮硬项已修复（`session_profile.rs` 补入 Agent README 模块地图与 ADR 关联代码；GLOSSARY 缺陷票可直接实施的说法改为分诊门禁并新增“缺陷分诊”词条）；Spec 首轮问题已修复（移除 triage 提示中 ADR 外的第三种标签分支；follow-up 在 Idle/会话缺失/超时/取消等所有未 ready 结束路径恢复 `needs-triage`；`session_fork` 使用源会话 profile Core；清理旧 §144 的 preset 矛盾；补 fast_mode 串行车道断言）。复核确认无剩余硬性/规格问题；保留非阻塞判断项：多处 resume Core 选择与门禁校验重复、任务字段以四元组传递、前端 triage 处理重复、内置预设知识仍分散在 presets/state 两处。最终分支全量：Agent **229 passed**、WebXUI **303 passed**；tools/cli **98 passed**、工作台 UI **65 passed**、`node --check`、manifest JSON、`git diff --check` 通过，`size-lint` 仍仅既有 5 条。
+- 验证：分支 WebXUI Rust 全量 `--test-threads=1` **303 passed / 0 failed**、工作台 UI **65 passed**；main 重建并安装 WebXUI 0.3.211 后，宿主 `wb_tickets_list` / `wb_work_item_get` 返回 `triage_running`，分诊结束后为 `false`；运行中 `true` 与列表隐藏按钮、详情禁用由 Rust/UI 回归覆盖。
 
 ## 151. watcher 完成后新事件重启与运行中 execution 恢复（#272，ADR-0184 修订）
 
 - 背景：WordCraft 缺陷 #2 的分诊会话先由用户 Agent 面板回答第一问，随后在 WebXUI 待办提交第二问。第二条 Decision `dec-5566744bf106` 已 `resolved/human`，但 Agent 仍 `pending_interactions=1`；`exec-e2138c959ad9` 的 `watch:exec-e2138c959ad9` 已在第一问后 `completed`，第二个提问事件复用了 Completed 幂等键，没有新 watcher。
 - 修复：watcher 只复用运行中的任务；基础键被 Completed 占用时后续 watcher 使用 `watch:{execution_id}:{now_ms}`。回写 `agent.question` Decision 前先检查 Agent 是否仍有对应待回答交互，已无交互则本轮跳过；`recover_watches` 同时恢复 `open` 与 `running` execution。
-- 验证：待实现完成后回填。
+- 验证：分支 WebXUI Rust 全量 **308 passed / 0 failed**、工作台 UI **65 passed**；main 安装 0.3.211 后真实宿主启动日志 `workbench watch recovery` 为 `exec-e2138c959ad9` 创建新一代 watcher `watch:exec-e2138c959ad9:1798748220677`，watcher 完成（rounds=11），Agent `pending_interactions` 从 1 降到 0、会话最终空闲；原 watcher 已完成的任务仍保留。该次 WebXUI 重启同时把旧 `triage-followup` 标为 `interrupted`，暴露出 #273。
+
+## 152. 分诊续跑恢复与结束后会话收口（#273，ADR-0184 修订）
+
+- 背景：真实宿主恢复后，旧 `workbench.triage-followup` 被 WebXUI 重启标记为 `interrupted`，自动续跑丢失；分诊会话仍是 Agent active 会话，且分诊按设计在主工作区运行、不建 worktree。用户继续在分诊会话实施，改动落在 WordCraft 主工作区；随后用户手动点实施，开发 execution 已完成、票据 `done`，分诊 execution 仍 `running`。
+- 修复：`recover_watches` 为运行中的 triage execution 重新确保 followup 任务（Completed 用新一代键）；分诊收口时归档分诊会话，自动续跑成功且分诊会话为 active 时先切换到新开发会话再归档；失败只记 warning，不改分诊结果。续跑恢复遇到票据已非 `todo` 时复用已有开发 execution 并收口为 `completed/implemented`，无开发 execution 时收口为 `completed/already_handled`，不重复实施、不误报 `implement_failed`。
+- 验证：分支 WebXUI Rust 全量 `--test-threads=1` **311 passed / 0 failed**、工作台 UI **65 passed**；main 安装 0.3.211（PID **15140**）后真实宿主恢复日志为 `exec-e2138c959ad9` 启动 `followup_task_id=bg-1798749275943-1`；followup 完成 `outcome=implemented`、`implementation.reused=true`，分诊 execution 为 `completed/implemented`，开发 execution 仍为已有 `exec-7eaceb4d31ef`（未重复创建），票据 2 保持 `done`；Agent 当前会话从分诊 `session-1798746864489590203` 切到开发 `session-1798748623344676304`，分诊会话已归档（`archived=true`、`active=false`）。用户主工作区既有提交 `4be3a06` 与未跟踪产物保留。
+- 附带修复 WordCraft 发布构建：首次发布失败于 `template.build`——`prepare_payload.py` 未拿到 `WORDCRAFT_PREBUILD_BASE`，回退 GitHub release 被本机拒绝。WordCraft 仓提交 `4be3a06` 在未设置该环境变量时经宿主回环 API 从 `secret` 核心组 `qiniu` 只读取 `domain`（ak/sk 不落盘、不打印、不写日志），68 项 Python 脚本测试通过；真实构建日志显示从七牛镜像取回并校验 `wordcraft-web-0.22.0.zip` 与 Windows CLI，回退未再发生。重试发布任务 `bg-1798749303388-2` 完成，发布 `0.1.0`：catalog 包 `wordcraft-0.1.0-x86_64-pc-windows-msvc.spk` **258,460,160 B**（sha256 `569d5026d487e4b35e935b742be1d09e60590b341b02d8e325db17fda7c1ac07`），`releases/0.1.0.json` 已写入。
