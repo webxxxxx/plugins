@@ -69,8 +69,16 @@
   },
   "id": "gridcraft",
   "minSvcd": "0.2.13",
+  "modes": [
+    "service",
+    "tool"
+  ],
   "name": "GridCraft",
   "protocol": 1,
   "schema": 1,
+  "ui": {
+    "entry": "payload/web/index.html",
+    "type": "static"
+  },
   "version": "0.1.0"
 }
