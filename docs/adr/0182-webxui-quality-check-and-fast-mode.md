@@ -90,3 +90,10 @@
 - 真实宿主极速实施 **15/15**：直接创建一张开发票并从 development 启动，票标题/正文取需求，`serial_session=true` 与共享 `serial-session` worktree，全局 `serial_development=false`，进度投影进入 development，真实 Agent 收到 `/implement` 提示。
 - 真实宿主重启自愈 **12/12**：`doing + failed` 孤儿票据（陈旧 session 标志但 Agent 实时空闲）被重排队并保留恢复会话，不重复建票；新流程从 development 启动，execution 以 `chat_recovery` 运行并清除 recovery prompt，真实 Agent transcript 收到含原失败原因的恢复提示；无 pending failure Decision。
 - 真实宿主验证后临时项目、流程、Agent 会话与 workspace 已清理；用户 GridCraft 仅只读检查，未自动修改；其现有数据仍需部署后由用户再次点击“重新启动流程”触发修复。
+
+### 合并后 main（9b190da）
+
+- main 全量 Rust `--test-threads=1` **288 passed / 0 failed**；工作台 UI **64 passed**；`node --check`、manifest JSON、`git diff --check` 通过；`size-lint` 仍仅既有 5 条，无新增。
+- main 重建安装 WebXUI 0.3.211 SPK **13,284,864 B**、sha256 `e8357da8…d7ae382b`；安装二进制 `f8630f21…7e354f6f` 与 main `out/webxui.exe` 一致，WebXUI PID **16240**；Agent 保持 0.41.153 PID **19472**。
+- main 安装后真实宿主复跑：项目设置 UI **28/28**、极速实施 **15/15**、重启自愈 **12/12**，覆盖质量检查保存/回显、G2 禁用清空、原型页签隐藏、自动建票、`serial_session=true` 共享 worktree/会话、进度投影、真实 `/implement` 提示与 `chat_recovery` 原失败提示。
+- 临时项目、流程、Agent 会话、workspace 与浏览器 profile 已清理；活动运行与运行任务均为 0；项目登记仅余用户原有 GridCraft/todo/zword/test。GridCraft 的 `req-0001` 仍 `stopped_failed`、票据 10 仍 `doing`、`exec-8914d5f240ec` 仍 failed 且无 pending Decision；本轮未自动修改，部署后由用户再次点击“重新启动流程”触发。Agent 活动会话保持 `session-1798731318571463203`、`auto_approve=false`。
