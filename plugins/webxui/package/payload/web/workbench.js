@@ -93,7 +93,7 @@ const state = {
   requirementRemovedAttachments: [],
   workItemPendingFiles: [],
   attachmentPreviewUrl: null,
-  autoApprovalProject: null,
+  projectSettingsProject: null,
 };
 
 async function call(name, args = {}) {
@@ -230,7 +230,18 @@ function selectedProject() {
   return state.projects.find((project) => project.id === state.selected) || null;
 }
 
-function fillAutoApprovalDialog(project, settings) {
+function syncProjectSettingsHeadless() {
+  const headless = $("wb-settings-headless")?.checked === true;
+  const g2 = $("wb-auto-g2");
+  if (!g2) return;
+  g2.disabled = headless;
+  if (headless) g2.checked = false;
+  $("wb-auto-g2-note").hidden = !headless;
+}
+
+function fillProjectSettingsDialog(project, settings) {
+  $("wb-settings-headless").checked = project.headless === true;
+  $("wb-settings-skip-review").checked = project.skip_review === true;
   const gates = settings?.gates || {};
   $("wb-auto-g1").checked = gates.G1 === true;
   $("wb-auto-g2").checked = gates.G2 === true;
@@ -243,33 +254,32 @@ function fillAutoApprovalDialog(project, settings) {
     if (input) input.checked = stages.has(id);
   }
   $("wb-auto-tools").checked = settings?.tools?.auto_approve === true;
-  const headless = project.headless === true;
-  $("wb-auto-g2").disabled = headless;
-  if (headless) $("wb-auto-g2").checked = false;
-  $("wb-auto-g2-note").hidden = !headless;
-  $("wb-auto-approval-meta").textContent = `${project.id} · 默认全部关闭`;
+  syncProjectSettingsHeadless();
+  $("wb-project-settings-meta").textContent = `${project.id} · 自动审批默认全部关闭`;
 }
 
-async function openAutoApprovalDialog() {
+async function openProjectSettingsDialog() {
   const project = selectedProject();
   if (!project || project.kind !== "complex") return;
   const result = await call("wb_project_auto_approval_get", { project_id: project.id });
-  state.autoApprovalProject = project.id;
-  fillAutoApprovalDialog(project, result?.auto_approval || {});
-  openDialog($("wb-auto-approval-dialog"));
+  state.projectSettingsProject = project.id;
+  fillProjectSettingsDialog(project, result?.auto_approval || {});
+  openDialog($("wb-project-settings-dialog"));
 }
 
-async function saveAutoApprovalDialog() {
-  const projectId = state.autoApprovalProject;
+async function saveProjectSettingsDialog() {
+  const projectId = state.projectSettingsProject;
   const project = state.projects.find((row) => row.id === projectId);
   if (!project) {
-    throw new Error("项目已变化，请重新打开自动审批设置");
+    throw new Error("项目已变化，请重新打开项目设置");
   }
+  const headless = $("wb-settings-headless").checked;
+  const skipReview = $("wb-settings-skip-review").checked;
   const auto_approval = autoApprovalSettings({
-    headless: project.headless === true,
+    headless,
     gates: {
       G1: $("wb-auto-g1").checked,
-      G2: $("wb-auto-g2").checked,
+      G2: headless ? false : $("wb-auto-g2").checked,
       G4: $("wb-auto-g4").checked,
     },
     stages: AUTO_APPROVAL_STAGES.filter(
@@ -279,13 +289,27 @@ async function saveAutoApprovalDialog() {
       auto_approve: $("wb-auto-tools")?.checked === true,
     },
   });
+  if (
+    headless !== (project.headless === true) ||
+    skipReview !== (project.skip_review === true)
+  ) {
+    await call("wb_project_rename", {
+      project_id: projectId,
+      title: project.title || project.id,
+      headless,
+      skip_review: skipReview,
+    });
+    project.headless = headless;
+    project.skip_review = skipReview;
+  }
   await call("wb_project_auto_approval_set", {
     project_id: projectId,
     auto_approval,
   });
-  closeDialog($("wb-auto-approval-dialog"));
-  state.autoApprovalProject = null;
-  showToast("自动审批设置已保存");
+  closeDialog($("wb-project-settings-dialog"));
+  state.projectSettingsProject = null;
+  await refreshNow();
+  showToast("项目设置已保存");
 }
 
 function readHashProject() {
@@ -296,7 +320,10 @@ function readHashProject() {
 function writeHashProject(id) {
   if (embedded) return;
   const next = buildWorkbenchPath("project", { id });
-  if (location.hash !== next) history.replaceState(null, "", next || location.pathname + location.search);
+  const target = next
+    ? new URL(next, location.href).href
+    : location.pathname + location.search;
+  if (location.href !== target) history.replaceState(null, "", target);
 }
 
 let activeTab = requestedTab;
@@ -306,6 +333,13 @@ async function openReleaseModal() {
   if (!state.selected) return;
   const prepare = await call("wb_release_prepare", { project_id: state.selected });
   renderReleasePrepare(prepare);
+}
+
+function syncPrototypeTabForProject(project) {
+  const hidePrototype = project?.kind === "complex" && project.headless === true;
+  const prototypeTab = $("wb-project-tabs")?.querySelector('[data-wb-tab="prototype"]');
+  if (prototypeTab) prototypeTab.hidden = hidePrototype;
+  if (hidePrototype && activeTab === "prototype") setActiveTab("requirement");
 }
 
 function setActiveTab(tab) {
@@ -543,6 +577,23 @@ function editRequirement(requirement) {
     editingId: requirement.id,
     requirements: state.requirements,
     requirement,
+  });
+  renderRequirementExistingAttachments();
+}
+
+function startNewRequirement() {
+  if (!state.selected) return;
+  state.requirementEditingId = null;
+  hideRequirementDeckDetail();
+  resetPendingFiles("requirement");
+  state.requirementExistingAttachments = [];
+  state.requirementRemovedAttachments = [];
+  renderRequirementEditor({
+    editingId: null,
+    requirements: state.requirements,
+    title: "",
+    body: "",
+    blockers: [],
   });
   renderRequirementExistingAttachments();
 }
@@ -1116,7 +1167,13 @@ function openPrototypeInWebxuiEditor(page) {
 
 function renderPrototypePageList() {
   const requirementSelect = $("wb-prototype-requirement");
+  const project = selectedProject();
+  const complex = project?.kind === "complex";
+  const simple = project?.kind === "simple";
+  const headless = complex && project.headless === true;
   const hasUnowned = state.prototypePages.some((page) => !page.requirement_id);
+  const hasTargets = state.requirements.length > 0 || hasUnowned;
+  const noTargets = complex && !headless && !hasTargets;
   const isRequirement = (id) => state.requirements.some((row) => row.id === id);
   let selectedId = state.prototypeRequirementId;
   if (!isRequirement(selectedId) && selectedId !== "__unassigned__") {
@@ -1144,15 +1201,10 @@ function renderPrototypePageList() {
       }`;
       options.push(option);
     }
-    if (!options.length) {
-      const option = document.createElement("option");
-      option.value = "";
-      option.textContent = "请先创建需求";
-      options.push(option);
-    }
     requirementSelect.replaceChildren(...options);
     requirementSelect.value = selectedId;
     requirementSelect.disabled = !state.requirements.length && !hasUnowned;
+    requirementSelect.hidden = headless || noTargets;
   }
   const requirement = isRequirement(selectedId)
     ? state.requirements.find((row) => row.id === selectedId) || null
@@ -1165,7 +1217,12 @@ function renderPrototypePageList() {
         : [];
   const stageClosed = prototypeReviewClosed(requirement);
   const newButton = $("wb-prototype-page-new");
-  if (newButton) newButton.disabled = !requirement || stageClosed;
+  if (newButton) {
+    newButton.hidden = headless || noTargets;
+    newButton.disabled = !requirement || stageClosed;
+  }
+  const goButton = $("wb-prototype-go-requirement");
+  if (goButton) goButton.hidden = !noTargets;
   renderPrototypePages(pages, {
     onOpenEditor: openPrototypeInWebxuiEditor,
     onConfirm(page) {
@@ -1197,15 +1254,24 @@ function renderPrototypePageList() {
     },
   }, { stageClosed });
   const confirmed = pages.filter((page) => page.confirmed).length;
-  $("wb-prototype-pages-meta").textContent = selectedId === "__unassigned__"
-    ? `共 ${pages.length} 个未归属原型 · 请在编辑页选择所属需求`
-    : !requirement
-    ? "请先创建需求"
-    : !pages.length
-      ? `需求「${requirement.title || requirement.id}」还没有原型页面`
-      : stageClosed
-        ? `共 ${pages.length} 个原型 · 已确认 ${pages.length} · G2 已确认`
-        : `共 ${pages.length} 个原型 · 已确认 ${confirmed} · 待确认 ${pages.length - confirmed}`;
+  $("wb-prototype-pages-meta").textContent = headless
+    ? "无页面应用，无需页面"
+    : simple
+      ? "简单项目不进入原型阶段"
+      : noTargets
+        ? "还没有需求 · 请先创建需求"
+        : selectedId === "__unassigned__"
+          ? `共 ${pages.length} 个未归属原型 · 请在编辑页选择所属需求`
+          : !requirement
+            ? "请先创建需求"
+            : !pages.length
+              ? `需求「${requirement.title || requirement.id}」还没有原型页面`
+              : stageClosed
+                ? `共 ${pages.length} 个原型 · 已确认 ${pages.length} · G2 已确认`
+                : `共 ${pages.length} 个原型 · 已确认 ${confirmed} · 待确认 ${pages.length - confirmed}`;
+  $("wb-prototype-pages-empty").textContent = noTargets
+    ? "还没有需求。请先在“需求”页创建需求，再回来添加原型页面。"
+    : "还没有原型页面。";
 }
 
 async function deletePrototypePage(page) {
@@ -1390,10 +1456,11 @@ async function loadSelected() {
   }${project.skip_review ? " · 跳过完成核对与 code review" : ""} · ${project.workspace}`;
   $("wb-upgrade").hidden = project.kind !== "simple";
   const complex = project.kind === "complex";
-  $("wb-auto-approval").hidden = !complex;
+  syncPrototypeTabForProject(project);
+  $("wb-project-settings").hidden = !complex;
   if (!complex) {
-    closeDialog($("wb-auto-approval-dialog"));
-    state.autoApprovalProject = null;
+    closeDialog($("wb-project-settings-dialog"));
+    state.projectSettingsProject = null;
     state.progress = null;
     state.pendingDecisions = [];
     state.historyDecisions = [];
@@ -1483,7 +1550,6 @@ async function loadSelected() {
     $("wb-prototype-page-new").disabled = true;
     hidePrototypePageEditor();
     renderPrototypePageList();
-    $("wb-prototype-pages-meta").textContent = "无页面应用，无需页面";
   } else {
     state.prototypePages = prototypePageList?.pages || [];
     state.prototypeEditingName = null;
@@ -1651,7 +1717,6 @@ $("wb-create-form").addEventListener("submit", (event) => {
       frontend: $("wb-frontend").value,
       backend: $("wb-backend").value,
       headless: $("wb-headless").checked,
-      skip_review: $("wb-skip-review").checked,
     });
     const created = await call("wb_project_create", args);
     $("wb-create-form").reset();
@@ -1708,36 +1773,30 @@ $("wb-upgrade").addEventListener("click", () =>
     await refreshNow();
   }),
 );
-$("wb-auto-approval").addEventListener("click", () =>
+$("wb-project-settings").addEventListener("click", () =>
   run(async () => {
-    await openAutoApprovalDialog();
+    await openProjectSettingsDialog();
   }),
 );
-$("wb-cancel-auto-approval").addEventListener("click", () => {
-  state.autoApprovalProject = null;
-  closeDialog($("wb-auto-approval-dialog"));
+$("wb-settings-headless")?.addEventListener("change", syncProjectSettingsHeadless);
+$("wb-cancel-project-settings").addEventListener("click", () => {
+  state.projectSettingsProject = null;
+  closeDialog($("wb-project-settings-dialog"));
 });
-$("wb-save-auto-approval").addEventListener("click", () =>
+$("wb-save-project-settings").addEventListener("click", () =>
   run(async () => {
-    await saveAutoApprovalDialog();
+    await saveProjectSettingsDialog();
   }),
 );
+$("wb-prototype-go-requirement").addEventListener("click", () => {
+  setActiveTab("requirement");
+  run(async () => {
+    startNewRequirement();
+  });
+});
 $("wb-requirement-new").addEventListener("click", () =>
   run(async () => {
-    if (!state.selected) return;
-    state.requirementEditingId = null;
-    hideRequirementDeckDetail();
-    resetPendingFiles("requirement");
-    state.requirementExistingAttachments = [];
-    state.requirementRemovedAttachments = [];
-    renderRequirementEditor({
-      editingId: null,
-      requirements: state.requirements,
-      title: "",
-      body: "",
-      blockers: [],
-    });
-    renderRequirementExistingAttachments();
+    startNewRequirement();
   }),
 );
 $("wb-cancel-requirement").addEventListener("click", () => {

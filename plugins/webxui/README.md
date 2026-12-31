@@ -41,9 +41,13 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 `workbench.serial_development` 在每次新派发时读取：串行模式下第一条票据创建共享 worktree（项目级 effort 为 `.worktrees/serial-session`，其他需求为 `.worktrees/<effort>-serial-session`）与 Agent 会话，后续票据各自保留 execution 记录但复用同一 `session_id` 和 worktree；已有 execution 的重试沿用记录里的模式和会话。前一张票完成后共享 worktree 继续保留供后续票使用，直到该 effort 全部票据完成才删除分支和 worktree；当前票失败会暂停后续派发并进入原有失败恢复 Decision。配置在实施需求前设置最清晰；中途切换只影响之后的新派发，不迁移旧会话。工作台配置读取失败时回退 `serial_development=false` 并记录 warning。
 开发票据在 worktree 内运行；项目级宿主工具按项目根前缀继承；只有开发票据仍在 doing 时的阻塞性提问进入工作台待办并回写 deck 诊断（收尾后的“下一张票”提问不进入待办）。需要用户选择时直接输出 `question` 围栏，不要先调用 `wb_dev_ticket_fail`；只有确实无法继续时才调用 `wb_dev_ticket_fail` 写回原因，调用后不再输出 `question` 围栏。
 
-## 项目级自动审批（ADR-0176、ADR-0177）
+## 项目设置与项目级自动审批（ADR-0176、ADR-0177、ADR-0179）
 
-复杂项目工作台头部有“自动审批”入口（简单项目不显示）。设置按项目保存在 WebXUI 宿主插件数据的 `workbench/projects.json` 注册记录中，不写入工作区 `.workbench/project.json`，也不随 `.wxui` 导出；同一项目在其他机器上默认关闭。设置默认为：
+复杂项目工作台头部有“项目设置”入口（简单项目不显示），统一管理项目形态、交付方式和项目级自动审批：
+
+- **无页面应用（headless）**：不生成、也不要求 WebXUI 管理的 Svelte 页面，工作台隐藏“原型设计”页签并跳过原型/G2；插件包自带 payload、WebASM 等 UI 入口不受影响。创建复杂项目时可勾选，之后可在项目设置中修改。
+- **快速交付（skip_review）**：跳过完成核对与 code review。创建表单不再提供该选项，新复杂项目默认关闭，创建后在工作台“项目设置”中开启。
+- **项目级自动审批**：G1/G2/G4 流程门、question 阶段与 Agent 工具调用自动审批。设置按项目保存在 WebXUI 宿主插件数据的 `workbench/projects.json` 注册记录中，不写入工作区 `.workbench/project.json`，也不随 `.wxui` 导出；同一项目在其他机器上默认关闭。设置默认为：
 
 ```json
 {
@@ -58,6 +62,10 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - **G2**：开启后，在原型阶段检查时，如果项目非 headless、需求尚无 G2 快照，且该项目/需求最近的 prototype execution 对应 Agent 会话空闲、无待审批和待回答交互，才对该需求名下未确认页面执行现有的构建 → 截图 → PNG/hash 校验 → 逐页确认 → 需求级快照路径。自动路径不额外投递 `prototype.confirmed` 信号；任一构建/截图/校验失败则保持未确认，交人工处理。
 - **question**：只对勾选的执行阶段自动回答。Agent 提问可选带 `recommendation: { selected: [optionId...] }`；WebXUI 校验所有题目的推荐都合法且完整后，按推荐构造 `ai_recommendation` 自动定案，并复用现有 `agent.chat interaction_responses` 回写。推荐缺失、非法或只能回答部分题目时整组转人工；不调用模型或新增 API 配置。
 - **Agent 工具调用**：独立开关，默认关闭；只影响 WebXUI 创建或复用的 Agent 会话。开启后，`wb_agent_execution_open` 在确定或创建会话后调用 Agent `session_set_options`，把该会话的 `auto_approve` 设为 `true`；之后该执行对应的 flow `agent.chat` 与开发调度沿用同一会话策略。显式传入 `session_id` 时只接受该项目已有 WebXUI 执行记录引用的会话，外部 Agent 手工会话会被拒绝，不会被项目策略修改。关闭时不下发 `auto_approve: false`，沿用 Agent 自身策略；因此此前已开启的会话不会因关闭项目开关而自动恢复人工审批，需要 Agent 侧修改会话或全局设置。该开关不修改 Agent 全局 `auto_approve`，也不改变工具安全规则与 `read_only` 等权限模式。
+
+`headless` 与 `skip_review` 保存在项目注册记录和 `.workbench/project.json`，修改对之后启动或重启的流程生效；已经运行的 flow 使用启动时的输入快照，不会追溯改写。切换到 headless 不会删除已有 `webxui/pages` 文件，G2 会在项目设置中禁用并强制保存为 `false`。项目设置保存时先通过 `wb_project_rename` 更新项目形态，再调用 `wb_project_auto_approval_set` 保存自动审批；两步不是跨文件事务，后一步失败时已保存的项目形态仍保留，可重新保存自动审批。复杂项目在非 headless 且没有任何需求（也没有未归属原型页）时，工作台原型页隐藏需求选择器并显示“去创建需求”入口，不再把“请先创建需求”渲染成 `<option>`。
+
+复杂项目不会自动切换 Agent 预设：“编程模式”仍需在 Agent UI 中手动切换全局预设。当前 `agent.chat`、`session_new`、`session_set_options` 都不接受 preset 参数，WebXUI 也不调用全局 `preset_activate`，因此不能只对复杂项目会话生效。
 
 ## AI refine 后端
 

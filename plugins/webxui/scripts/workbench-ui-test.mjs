@@ -80,11 +80,15 @@ test("project create validates workspace and defaults kind/title", () => {
   assert.equal(projectCreateArgs({ workspace: "/tmp/x", kind: "complex" }).kind, "complex");
   assert.equal(
     projectCreateArgs({ workspace: "/tmp/x", kind: "complex", skip_review: true }).skip_review,
-    true,
+    undefined,
   );
   assert.equal(
     projectCreateArgs({ workspace: "/tmp/x", kind: "simple", skip_review: true }).skip_review,
     undefined,
+  );
+  assert.equal(
+    projectCreateArgs({ workspace: "/tmp/x", kind: "complex", headless: true }).headless,
+    true,
   );
   assert.throws(() => projectCreateArgs({ workspace: "" }), /不能为空/);
   assert.throws(() => projectCreateArgs({ workspace: "relative/path" }), /绝对路径/);
@@ -109,7 +113,7 @@ test("project create passes selected frontend and backend and keeps old calls co
   );
 });
 
-test("auto approval settings serialize gates, stages, tools, and disable G2 for headless", () => {
+test("project settings serialize auto approval gates, stages, tools, and disable G2 for headless", () => {
   const settings = autoApprovalSettings({
     gates: { G1: true, G2: true, G4: true },
     stages: ["complete", "requirement", "unknown", "requirement"],
@@ -144,8 +148,10 @@ test("auto approval settings serialize gates, stages, tools, and disable G2 for 
     "utf8",
   );
   for (const id of [
-    "wb-auto-approval",
-    "wb-auto-approval-dialog",
+    "wb-project-settings",
+    "wb-project-settings-dialog",
+    "wb-settings-headless",
+    "wb-settings-skip-review",
     "wb-auto-g1",
     "wb-auto-g2",
     "wb-auto-g4",
@@ -155,7 +161,7 @@ test("auto approval settings serialize gates, stages, tools, and disable G2 for 
     "wb-auto-q-development",
     "wb-auto-q-complete",
     "wb-auto-tools",
-    "wb-save-auto-approval",
+    "wb-save-project-settings",
   ]) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
@@ -175,13 +181,79 @@ test("auto approval settings serialize gates, stages, tools, and disable G2 for 
   );
   assert.match(
     app,
-    /const auto_approval = autoApprovalSettings\(\{\s*headless: project\.headless === true,/,
+    /const auto_approval = autoApprovalSettings\(\{\s*headless,\s*gates: \{/,
+  );
+  assert.match(
+    app,
+    /G2: headless \? false : \$\("wb-auto-g2"\)\.checked,/,
   );
   assert.match(
     app,
     /call\("wb_project_auto_approval_set", \{\s*project_id: projectId,\s*auto_approval,/,
   );
-  assert.match(app, /wb-auto-approval-dialog/);
+  assert.match(app, /wb-project-settings-dialog/);
+  assert.doesNotMatch(app, /wb-auto-approval/);
+  assert.doesNotMatch(html, /id="wb-auto-approval/);
+  assert.match(app, /syncProjectSettingsHeadless/);
+  assert.match(app, /\$\("wb-settings-headless"\)\?\.addEventListener\("change", syncProjectSettingsHeadless\)/);
+});
+
+test("project settings save updates project shape before auto approval", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  const fill = app.match(/function fillProjectSettingsDialog\(project, settings\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(fill, /\$\("wb-settings-headless"\)\.checked = project\.headless === true/);
+  assert.match(fill, /\$\("wb-settings-skip-review"\)\.checked = project\.skip_review === true/);
+  assert.match(fill, /syncProjectSettingsHeadless\(\)/);
+  const save = app.match(/async function saveProjectSettingsDialog\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(
+    save,
+    /headless !== \(project\.headless === true\) \|\|\s*skipReview !== \(project\.skip_review === true\)/,
+  );
+  assert.match(save, /title: project\.title \|\| project\.id/);
+  assert.match(save, /headless,\s*skip_review: skipReview/);
+  const renameIndex = save.indexOf('"wb_project_rename"');
+  const autoIndex = save.indexOf('"wb_project_auto_approval_set"');
+  assert.ok(renameIndex > 0, "settings save must call wb_project_rename for shape changes");
+  assert.ok(autoIndex > renameIndex, "auto approval must be saved after project shape");
+  assert.match(save, /closeDialog\(\$\("wb-project-settings-dialog"\)\)/);
+  assert.match(save, /await refreshNow\(\)/);
+});
+
+test("prototype entry hides for headless and guides empty requirements to creation", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(app, /function syncPrototypeTabForProject\(project\)/);
+  assert.match(
+    app,
+    /const hidePrototype = project\?\.kind === "complex" && project\.headless === true;/,
+  );
+  assert.match(app, /if \(prototypeTab\) prototypeTab\.hidden = hidePrototype;/);
+  assert.match(
+    app,
+    /if \(hidePrototype && activeTab === "prototype"\) setActiveTab\("requirement"\);/,
+  );
+  assert.match(app, /syncPrototypeTabForProject\(project\);/);
+  assert.match(app, /const noTargets = complex && !headless && !hasTargets;/);
+  assert.match(app, /requirementSelect\.hidden = headless \|\| noTargets;/);
+  assert.match(app, /newButton\.hidden = headless \|\| noTargets;/);
+  assert.match(app, /if \(goButton\) goButton\.hidden = !noTargets;/);
+  assert.doesNotMatch(app, /option\.textContent = "请先创建需求"/);
+  assert.match(app, /"还没有需求。请先在“需求”页创建需求，再回来添加原型页面。"/);
+  assert.match(app, /\$\("wb-prototype-go-requirement"\)\.addEventListener\("click"/);
+  assert.match(
+    app,
+    /setActiveTab\("requirement"\);\s*run\(async \(\) => \{\s*startNewRequirement\(\);/,
+  );
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/workbench.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /id="wb-prototype-go-requirement"[^>]*hidden>去创建需求/);
 });
 
 test("imported headless archives select the complex project view", () => {
@@ -457,6 +529,15 @@ test("route build clears params and rejects unknown routes", () => {
   assert.equal(buildWorkbenchPath("project", { id: "" }), "");
   assert.equal(buildWorkbenchPath("project"), "");
   assert.throws(() => buildWorkbenchPath("missing", { id: "x" }), /未知工作台路由/);
+});
+
+test("workbench hash updates keep the document path under an injected base URL", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(app, /new URL\(next, location\.href\)\.href/);
+  assert.doesNotMatch(app, /history\.replaceState\(null, "", next \|\|/);
 });
 
 
@@ -894,24 +975,42 @@ test("release detail commit history is collapsed by default", () => {
   );
 });
 
-test("project checkboxes use short labels with tooltip hints", () => {
+test("project creation keeps headless while quick delivery moves to project settings", () => {
   const app = fs.readFileSync(
     new URL("../package/payload/web/projects/app.js", import.meta.url),
     "utf8",
   );
-  assert.match(app, /label: "无页面应用"/);
-  assert.match(app, /label: "快速交付"/);
-  assert.match(app, /hint: "跳过原型\/G2"/);
-  assert.match(app, /hint: "跳过完成核对与 code review"/);
-  assert.doesNotMatch(app, /hint: "跳过原型\/G2（无页面应用）"/);
-  assert.doesNotMatch(app, /hint: "跳过完成核对与 code review（快速交付）"/);
+  const newProject = app.match(/async function newProject\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(newProject, /name: "headless"/);
+  assert.match(newProject, /label: "无页面应用"/);
+  assert.match(newProject, /hint: "跳过原型\/G2"/);
+  assert.doesNotMatch(newProject, /name: "skip_review"/);
+  assert.doesNotMatch(newProject, /label: "快速交付"/);
+  assert.doesNotMatch(newProject, /跳过完成核对与 code review/);
+  assert.doesNotMatch(newProject, /skip_review: values\.skip_review/);
+  const rename = app.match(/async function renameComplexProject\(project\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(rename, /name: "title"/);
+  assert.doesNotMatch(rename, /name: "headless"/);
+  assert.doesNotMatch(rename, /name: "skip_review"/);
+  assert.doesNotMatch(rename, /快速交付/);
+  assert.match(
+    rename,
+    /await invoke\("wb_project_rename", \{\s*project_id: project\.id,\s*title: nextTitle,\s*\}\);/,
+  );
   assert.match(app, /class="field-hint"/);
   const html = fs.readFileSync(
     new URL("../package/payload/web/workbench.html", import.meta.url),
     "utf8",
   );
-  assert.match(html, /id="wb-headless"[^>]*\/> 无页面应用 <span class="wb-hint-tip"/);
-  assert.match(html, /id="wb-skip-review"[^>]*\/> 快速交付 <span class="wb-hint-tip"/);
+  const createForm = html.match(/<form id="wb-create-form"[\s\S]*?<\/form>/)?.[0] ?? "";
+  assert.match(createForm, /id="wb-headless"[^>]*\/> 无页面应用 <span class="wb-hint-tip"/);
+  assert.doesNotMatch(createForm, /wb-skip-review|快速交付/);
+  const settingsDialog =
+    html.match(/<dialog[^>]*id="wb-project-settings-dialog"[\s\S]*?<\/dialog>/)?.[0] ?? "";
+  assert.match(settingsDialog, /id="wb-settings-headless"[^>]*\/> 无页面应用 <span class="wb-hint-tip"/);
+  assert.match(settingsDialog, /id="wb-settings-skip-review"[^>]*\/> 快速交付 <span class="wb-hint-tip"/);
+  assert.match(settingsDialog, /title="跳过原型\/G2"/);
+  assert.match(settingsDialog, /title="跳过完成核对与 code review"/);
 });
 
 test("complex headless projects do not render the pages group", () => {

@@ -89,7 +89,10 @@ function asText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-/** 创建项目表单 → wb_project_create 参数；校验失败抛 Error。 */
+/**
+ * 创建项目表单 → wb_project_create 参数；校验失败抛 Error。
+ * 快速交付（skip_review）统一在创建后的“项目设置”中修改，不随创建请求发送。
+ */
 export function projectCreateArgs(form) {
   const workspace = asText(form?.workspace);
   if (!workspace) throw new Error('工作区路径不能为空');
@@ -104,7 +107,6 @@ export function projectCreateArgs(form) {
   if (frontend) args.frontend = frontend;
   if (backend) args.backend = backend;
   if (kind === 'complex' && form?.headless === true) args.headless = true;
-  if (kind === 'complex' && form?.skip_review === true) args.skip_review = true;
   return args;
 }
 

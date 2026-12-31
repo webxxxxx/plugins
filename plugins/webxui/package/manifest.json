@@ -3482,7 +3482,7 @@
     {
       "name": "wb_project_rename",
       "effect": "write",
-      "desc": "修改复杂项目标题（不改 project_id/工作区）",
+      "desc": "修改复杂项目标题、无页面应用与快速交付（不改 project_id/工作区）",
       "inputSchema": {
         "type": "object",
         "properties": {

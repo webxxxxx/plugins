@@ -54,7 +54,6 @@
             <label for="wb-backend">后端模板</label>
             <select id="wb-backend" name="backend"></select>
             <label class="wb-check" title="跳过原型/G2"><input id="wb-headless" type="checkbox" /> 无页面应用 <span class="wb-hint-tip" title="跳过原型/G2" aria-label="跳过原型/G2">?</span></label>
-            <label class="wb-check" title="跳过完成核对与 code review"><input id="wb-skip-review" type="checkbox" /> 快速交付 <span class="wb-hint-tip" title="跳过完成核对与 code review" aria-label="跳过完成核对与 code review">?</span></label>
             <p class="wb-hint">简单项目可升级为复杂项目，复杂项目不能降级。</p>
             <button class="wb-btn primary" type="submit">创建项目</button>
           </form>
@@ -73,7 +72,7 @@
               <p class="wb-meta" id="wb-project-meta"></p>
             </div>
             <div class="wb-head-actions">
-              <button class="wb-btn" id="wb-auto-approval" type="button" hidden>自动审批</button>
+              <button class="wb-btn" id="wb-project-settings" type="button" hidden>项目设置</button>
               <button class="wb-btn" id="wb-upgrade" type="button" hidden>升级为复杂项目</button>
             </div>
           </header>
@@ -109,6 +108,7 @@
               <div class="wb-toolbar">
                 <p class="wb-meta wb-toolbar-meta" id="wb-prototype-pages-meta"></p>
                 <div class="wb-table-tools">
+                  <button class="wb-btn" id="wb-prototype-go-requirement" type="button" hidden>去创建需求</button>
                   <select id="wb-prototype-requirement" aria-label="选择原型所属需求"></select>
                   <button class="wb-icon-btn primary" id="wb-prototype-page-new" type="button" title="新增页面" aria-label="新增页面"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
                 </div>
@@ -313,21 +313,28 @@
     </div>
   </dialog>
 
-  <dialog class="wb-dialog" id="wb-auto-approval-dialog" aria-labelledby="wb-auto-approval-title" aria-describedby="wb-auto-approval-desc">
+  <dialog class="wb-dialog" id="wb-project-settings-dialog" aria-labelledby="wb-project-settings-title" aria-describedby="wb-project-settings-desc">
     <div class="wb-progress" data-wb-progress role="progressbar" aria-label="操作处理中" aria-valuetext="正在处理，请稍候" hidden><span aria-hidden="true"></span></div>
     <div class="dialog-head">
-      <h2 id="wb-auto-approval-title">项目自动审批</h2>
+      <h2 id="wb-project-settings-title">项目设置</h2>
       <button type="button" class="dialog-close" data-dialog-close aria-label="关闭" title="关闭">
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
       </button>
     </div>
     <div class="dialog-body">
-      <p class="wb-hint" id="wb-auto-approval-desc">只对当前项目生效，默认全部关闭。G2 会自动构建、截图并确认原型页面；G4 会自动确认发布门，实际发布仍由后续发布步骤执行；Agent 工具自动审批只影响 WebXUI 创建或复用的会话。</p>
+      <p class="wb-hint" id="wb-project-settings-desc">只对当前项目生效。项目形态与交付修改对之后启动或重启的流程生效；自动审批默认全部关闭，在下次检查生效。G2 会自动构建、截图并确认原型页面；G4 会自动确认发布门，实际发布仍由后续发布步骤执行；Agent 工具自动审批只影响 WebXUI 创建或复用的会话。</p>
+      <fieldset class="wb-blockers">
+        <legend>项目形态与交付</legend>
+        <label class="wb-check" title="跳过原型/G2"><input id="wb-settings-headless" type="checkbox" /> 无页面应用 <span class="wb-hint-tip" title="跳过原型/G2" aria-label="跳过原型/G2">?</span></label>
+        <p class="wb-hint">适用于自带 payload/WebASM 等 UI 入口、无需 WebXUI Svelte 页面的项目；勾选后隐藏原型入口并跳过原型/G2。修改对之后启动或重启的流程生效。</p>
+        <label class="wb-check" title="跳过完成核对与 code review"><input id="wb-settings-skip-review" type="checkbox" /> 快速交付 <span class="wb-hint-tip" title="跳过完成核对与 code review" aria-label="跳过完成核对与 code review">?</span></label>
+        <p class="wb-hint">跳过完成核对与 code review；修改对之后启动或重启的流程生效。</p>
+      </fieldset>
       <fieldset class="wb-blockers">
         <legend>自动确认流程门</legend>
         <label class="wb-check"><input id="wb-auto-g1" type="checkbox" /> G1 需求确认：自动通过需求确认门</label>
         <label class="wb-check"><input id="wb-auto-g2" type="checkbox" /> G2 原型页面确认：自动确认需求下的页面</label>
-        <p class="wb-hint" id="wb-auto-g2-note" hidden>无页面（headless）项目不适用 G2。</p>
+        <p class="wb-hint" id="wb-auto-g2-note" hidden>无页面（headless）项目不适用 G2，保存时自动关闭。</p>
         <label class="wb-check"><input id="wb-auto-g4" type="checkbox" /> G4 发布确认：自动通过发布门（不自动执行发布）</label>
       </fieldset>
       <fieldset class="wb-blockers">
@@ -349,9 +356,9 @@
       <p class="wb-hint">question 只按 Agent 推荐答案自动回答；本功能不调用决策模型。</p>
     </div>
     <div class="dialog-actions">
-      <span class="wb-meta" id="wb-auto-approval-meta"></span>
-      <button class="wb-btn" id="wb-cancel-auto-approval" type="button">取消</button>
-      <button class="wb-btn primary" id="wb-save-auto-approval" type="button">保存</button>
+      <span class="wb-meta" id="wb-project-settings-meta"></span>
+      <button class="wb-btn" id="wb-cancel-project-settings" type="button">取消</button>
+      <button class="wb-btn primary" id="wb-save-project-settings" type="button">保存</button>
     </div>
   </dialog>
 
@@ -471,6 +478,6 @@
     <p class="wb-empty" id="wb-decisions-empty">暂无待办。</p>
   </aside>
   <div class="wb-toast-region" id="wb-toast-region" aria-live="polite" aria-atomic="true"></div>
-  <script type="module" src="workbench.js?v=0.3.211.4"></script>
+  <script type="module" src="workbench.js?v=0.3.211.5"></script>
 </body>
 </html>
