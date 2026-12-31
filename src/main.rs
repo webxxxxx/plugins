@@ -1,12 +1,13 @@
-//! 标准 spk 工程的 Rust 后端入口。
+//! WordCraft 插件的 Rust 后端入口。
 //!
-//! 通用能力（ping/state/bootstrap）由 webxui-app-runtime 提供；
-//! 自定义能力可在这里包装 Runtime 实现自己的 Plugin 扩展。
+//! 标准工程形态不变：`serve(context, app)`。`WordCraft` 包装 `webxui-app-runtime`
+//! 的 `Runtime`（保留 `ping`/`state`/`bootstrap`），再加上 WordCraft 的 MCP 能力面。
 
-use webxui_app_runtime::{serve, Context, Exit, Runtime};
+use wordcraft::WordCraft;
+use webxui_app_runtime::{serve, Context, Exit};
 
 fn main() -> Exit {
     let context = Context::from_env();
-    let app = Runtime::new(&context);
+    let app = WordCraft::new(&context);
     serve(context, app)
 }

@@ -1,10 +1,14 @@
-.workbench/revision.json
-.workbench/index.json
-releases/pending.json
 target/
 out/
 dist/
 .vite/
 node_modules/
 sdk/
+.cache/
+__pycache__/
 package/payload/bin/
+package/payload/web/
+package/payload/icons/
+.workbench/revision.json
+.workbench/index.json
+releases/pending.json

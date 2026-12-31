@@ -15,7 +15,7 @@
       "name": "ping"
     },
     {
-      "desc": "标准项目状态持久化：load/save/delete/get/set/patch，写插件 data/state/state.json",
+      "desc": "标准项目状态持久化：load/save/delete/get/set/patch，写插件 data/state/state.json；WordCraft 另外在 /recent 记最近文档（最多 20 条，只存 path/opened_at/root，按时间倒序）",
       "effect": "write",
       "inputSchema": {
         "additionalProperties": false,
@@ -59,10 +59,236 @@
         "type": "object"
       },
       "name": "bootstrap"
+    },
+    {
+      "desc": "发现上游 WordCraft MCP 工具面（tools/list 动态返回，含名称、描述与 inputSchema）",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "tools"
+    },
+    {
+      "desc": "透传调用任意上游 WordCraft MCP 工具：tool 是 tools 返回的名字（例如 get_text / type_text / save_document，上游自己的 batch 也走这里），arguments 原样转发；path 类参数限制在读/写根内，未知工具名会报错并给出近似候选",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "desc": "该工具的参数对象；无参数时传 {}",
+            "type": "object"
+          },
+          "timeout_ms": {
+            "desc": "本次调用的超时；缺省用配置里的 timeout_ms",
+            "maximum": 300000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "tool": {
+            "desc": "上游 MCP 工具名，例如 get_text、type_text、save_document",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "type": "object"
+      },
+      "name": "call"
+    },
+    {
+      "desc": "一次 MCP 会话里按顺序串行转发最多 256 个上游 MCP 工具调用，逐项返回结果；continueOnError 默认 true（单项失败不中断），false 时首个失败项短路并给出失败序号/能力名/错误。非原子：已成功的项不会回滚。",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "desc": "按顺序执行的步骤，最多 256 项（超过直接报错，不截断）；每项给 tool（上游 MCP 工具名）或 capability（别名）与 arguments",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "arguments": {
+                  "desc": "该工具的 arguments 对象；无参数可省",
+                  "type": "object"
+                },
+                "capability": {
+                  "desc": "tool 的别名（与 call 一致）",
+                  "type": "string"
+                },
+                "tool": {
+                  "desc": "上游 MCP 工具名，例如 type_text；先用 tools 看清单",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "continueOnError": {
+            "desc": "单项失败后是否继续后面的项；默认 true。false 时首个失败项短路并回填 stoppedAt",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "calls"
+        ],
+        "type": "object"
+      },
+      "name": "batch"
+    },
+    {
+      "desc": "上游同名薄封装（list_commands）：列出 WordCraft 的命令 id（上游的 ribbon/menu 动作都是命令）。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "list_commands"
+    },
+    {
+      "desc": "上游同名薄封装（execute）：按命令 id 执行任意 WordCraft 命令并传 JSON 参数（file.open / file.save / file.saveAs / file.exportPdf 等）；碰文件的 file.* 命令按 params.path 受读/写根限制。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "write",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "execute"
+    },
+    {
+      "desc": "上游同名薄封装（insert_table）：一次调用填一张表。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "write",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "insert_table"
+    },
+    {
+      "desc": "上游同名薄封装（new_document）：新建空白文档（可选模板）。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "write",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "new_document"
+    },
+    {
+      "desc": "上游同名薄封装（open_document）：打开读根（或写根）里的文档；相对路径按第一个读根解成绝对路径再交给上游。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "write",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "open_document"
+    },
+    {
+      "desc": "上游同名薄封装（save_document）：把文档存进写根；越界路径在发给上游之前就被拦下。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "write",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "save_document"
+    },
+    {
+      "desc": "上游同名薄封装（type_text）：在光标处打字/替换选区。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "write",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "type_text"
+    },
+    {
+      "desc": "上游同名薄封装（select_text）：选中一段文字。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "write",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "select_text"
+    },
+    {
+      "desc": "上游同名薄封装（get_text）：读文档文本。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "get_text"
+    },
+    {
+      "desc": "上游同名薄封装（inspect_document）：读文档结构（段落/样式/表格/页数等）。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "inspect_document"
+    },
+    {
+      "desc": "上游同名薄封装（render_page）：把某一页渲染成图片（超过内联上限时改走 $blobPath）。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "render_page"
+    },
+    {
+      "desc": "上游同名薄封装（list_documents）：列出当前会话里的文档（多文档可用 doc 参数指定）。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "list_documents"
+    },
+    {
+      "desc": "上游同名薄封装（parity）：命令目录覆盖与 headless 可达性报告。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "parity"
+    },
+    {
+      "desc": "本插件允许读写操作的目录（read_roots / write_root）：由插件直接回答（与上游 agent_folders 同一个答案，少起一次进程）",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "agent_folders"
+    },
+    {
+      "desc": "上游同名薄封装（screenshot）：窗口截图，图像内容块解码后写成 PNG 走 $blobPath 交回；路径限写根。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "screenshot"
+    },
+    {
+      "desc": "上游同名薄封装（click）：在窗口里点击（需要会话连着开着窗口的 WordCraft）。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "write",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "click"
+    },
+    {
+      "desc": "上游同名薄封装（key）：给窗口发按键。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "write",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "key"
+    },
+    {
+      "desc": "上游同名薄封装（ui_inspect）：读窗口/对话框/文档状态与 agentLink 信息。参数就是上游同名工具的参数，先用 tools 看 inputSchema。",
+      "effect": "read",
+      "inputSchema": {
+        "type": "object"
+      },
+      "name": "ui_inspect"
     }
   ],
   "dependencies": [],
-  "desc": "WordCraft · 标准 spk 应用",
+  "desc": "WordCraft · 文档编辑器（自带 WebASM UI + 上游 MCP 能力面）",
   "exec": {
     "path": "payload/bin/wordcraft",
     "ready": "notify"
@@ -72,5 +298,9 @@
   "name": "WordCraft",
   "protocol": 3,
   "schema": 1,
+  "ui": {
+    "entry": "index.html",
+    "type": "web"
+  },
   "version": "0.1.0"
 }
