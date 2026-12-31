@@ -12,3 +12,9 @@ serde_json = "1"
 [[bin]]
 name = "gridcraft"
 path = "src/main.rs"
+
+# 测试替身：cargo test 会把它编出来，集成测试把它当 cli_path 指给插件。
+# 打包只取 out/{name} 与 package/，它不会进 .spk。
+[[bin]]
+name = "gridcraft-fake-cli"
+path = "tests/fixtures/fake_cli.rs"
