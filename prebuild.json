@@ -1,0 +1,34 @@
+{
+  "cli": [
+    {
+      "name": "wordcraft-0.22.0-windows-x64-portable.zip",
+      "platforms": [
+        "x86_64-pc-windows-msvc"
+      ],
+      "sha256": "a1776c0ae0f90b652f9a9d2c1a8c25badd793ba0bc1ca4f2f2d63b35755451c6"
+    },
+    {
+      "name": "wordcraft-0.22.0-linux-x86_64.tar.gz",
+      "platforms": [
+        "x86_64-unknown-linux-gnu"
+      ],
+      "sha256": "44e619c10939af38dc94b10a5092f3d427899b1dafad6119a5b82aea800d6293"
+    },
+    {
+      "name": "wordcraft-cli-0.22.0-macos-universal.zip",
+      "platforms": [
+        "x86_64-apple-darwin",
+        "aarch64-apple-darwin"
+      ],
+      "sha256": "931a40ef3999a34d699b1cc0c8aa84b5458c7a0d11c08d15d9273febdda62d46"
+    }
+  ],
+  "release_base": "https://github.com/storytold/wordcraft/releases/download/v0.22.0",
+  "sums_asset": "SHA256SUMS.txt",
+  "sums_sha256": "fa4219ecb4ed84ec41913c9f0fa3c83410b7fb030afcafe18980808fc1e8ca25",
+  "version": "v0.22.0",
+  "web": {
+    "name": "wordcraft-web-0.22.0.zip",
+    "sha256": "ea3eeb3b4239964de05b27264e46fe0b2722f68b3bcffb3a2e7425ce5f416b40"
+  }
+}

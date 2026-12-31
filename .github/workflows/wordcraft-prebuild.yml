@@ -1,0 +1,73 @@
+name: wordcraft-prebuild
+# 把 prebuild.json 钉住的 WordCraft 上游产物镜像到七牛 prebuild/wordcraft/<version>/。
+# 两个任务：
+#   dry-run  —— 取回资产、核对 sha256/size、打印上传计划；不需要任何凭据。
+#   mirror   —— 真上传（需要 QINIU_* secrets）；版本目录已存在就拒绝覆盖。
+# 域名与凭据不进仓库：只从 secrets / 环境变量来。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - prebuild.json
+      - scripts/prepare_payload.py
+      - scripts/qiniu_prebuild.py
+      - scripts/prebuild_mirror.py
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 只取上游 release（不配 WORDCRAFT_PREBUILD_BASE），核对摘要并打印计划；
+      # 这一步不需要七牛凭据，也不需要 qiniu SDK。
+      - name: Validate assets and print the upload plan (no credentials)
+        run: python3 scripts/prebuild_mirror.py plan
+
+      # 直接用通用工具再干跑一次：证明从 prebuild.json 推出来的上传清单能被 qiniu_prebuild.py 接受
+      - name: Dry-run the upload with the generic tool
+        run: |
+          VERSION=$(python3 -c "import json;print(json.load(open('prebuild.json'))['version'])")
+          python3 scripts/prebuild_mirror.py manifest --out "$RUNNER_TEMP/upload-manifest.json"
+          python3 scripts/qiniu_prebuild.py \
+            --manifest "$RUNNER_TEMP/upload-manifest.json" \
+            --dir ".cache/prebuild/$VERSION" \
+            --dry-run
+
+      - name: Write the mirror layout locally and check it
+        run: |
+          python3 scripts/prebuild_mirror.py local --out-dir "$RUNNER_TEMP/mirror"
+          ls -l "$RUNNER_TEMP/mirror/prebuild/wordcraft"
+
+  mirror:
+    needs: dry-run
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Qiniu SDK
+        run: python3 -m pip install --disable-pip-version-check --quiet 'qiniu==7.18.0'
+
+      # 上传前会先查公网基址上是否已有这个版本目录；有就非零退出、一个对象都不写。
+      # 上传后会逐个回读校验 size/sha256（对 manifest.json / SHA256SUMS / prebuild.json）。
+      - name: Upload prebuild mirror and read it back
+        env:
+          QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
+          QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
+          QINIU_BUCKET: ${{ secrets.QINIU_BUCKET }}
+          QINIU_DOMAIN: ${{ secrets.QINIU_DOMAIN }}
+        run: python3 scripts/prebuild_mirror.py upload
