@@ -437,6 +437,9 @@ export function autoApprovalSettings(input) {
       stages: AUTO_APPROVAL_STAGES.filter(({ id }) => selected.has(id)).map(({ id }) => id),
       mode: "recommended",
     },
+    tools: {
+      auto_approve: input?.tools?.auto_approve === true,
+    },
   };
 }
 

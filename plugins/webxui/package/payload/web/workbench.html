@@ -322,7 +322,7 @@
       </button>
     </div>
     <div class="dialog-body">
-      <p class="wb-hint" id="wb-auto-approval-desc">只对当前项目生效，默认全部关闭。G2 会自动构建、截图并确认原型页面；G4 会自动确认发布门，实际发布仍由后续发布步骤执行。</p>
+      <p class="wb-hint" id="wb-auto-approval-desc">只对当前项目生效，默认全部关闭。G2 会自动构建、截图并确认原型页面；G4 会自动确认发布门，实际发布仍由后续发布步骤执行；Agent 工具自动审批只影响 WebXUI 创建或复用的会话。</p>
       <fieldset class="wb-blockers">
         <legend>自动确认流程门</legend>
         <label class="wb-check"><input id="wb-auto-g1" type="checkbox" /> G1 需求确认：自动通过需求确认门</label>
@@ -341,7 +341,12 @@
           <label class="wb-check"><input id="wb-auto-q-complete" type="checkbox" /> 完成阶段</label>
         </div>
       </fieldset>
-      <p class="wb-hint">工具审批不受项目设置影响，仍使用 Agent 的审批开关和安全规则。本功能不调用决策模型。</p>
+      <fieldset class="wb-blockers">
+        <legend>Agent 工具调用自动审批</legend>
+        <label class="wb-check"><input id="wb-auto-tools" type="checkbox" /> 自动批准 WebXUI 发起的 Agent 会话中的工具调用</label>
+        <p class="wb-hint">只影响 WebXUI 创建或复用的 Agent 会话，不修改 Agent 全局设置，也不影响用户手工会话。开启后工具调用仍受 Agent 的权限模式和工具规则约束。</p>
+      </fieldset>
+      <p class="wb-hint">question 只按 Agent 推荐答案自动回答；本功能不调用决策模型。</p>
     </div>
     <div class="dialog-actions">
       <span class="wb-meta" id="wb-auto-approval-meta"></span>

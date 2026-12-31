@@ -424,6 +424,31 @@ pub(super) fn cleanup_project(workbench: &Workbench, project_id: &str) -> Result
     }))
 }
 
+/// 项目显式开启 Agent 工具自动批准时，把会话级 auto_approve 设为 true。
+/// 关闭时不下发 false，沿用 Agent 自身的全局/会话策略。
+fn apply_project_tool_auto_approval(
+    workbench: &Workbench,
+    project: &Project,
+    session_id: &str,
+) -> Result<(), String> {
+    let policy = super::store::auto_approval_for(workbench.paths(), &project.id);
+    if policy
+        .pointer("/tools/auto_approve")
+        .and_then(Value::as_bool)
+        != Some(true)
+    {
+        return Ok(());
+    }
+    workbench
+        .agent
+        .call(
+            "session_set_options",
+            json!({ "session_id": session_id, "auto_approve": true }),
+        )
+        .map(|_| ())
+        .map_err(|error| format!("设置 Agent 工具自动审批失败：{error}"))
+}
+
 pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let paths = workbench.paths();
     let object = arguments
@@ -454,6 +479,9 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
     let existing_path = execution_path(paths, &id);
     if existing_path.is_file() {
         let record = load_execution(paths, &id)?;
+        if let Some(session_id) = record.get("session_id").and_then(Value::as_str) {
+            apply_project_tool_auto_approval(workbench, &project, session_id)?;
+        }
         return Ok(json!({ "execution": record, "created": false }));
     }
     let stage = object.get("stage").and_then(Value::as_str).unwrap_or("");
@@ -554,6 +582,7 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
                 .to_string()
         }
     };
+    apply_project_tool_auto_approval(workbench, &project, &session_id)?;
     let now = now_ms();
     let workspace_value = object
         .get("workspace")

@@ -125,6 +125,7 @@ fn default_auto_approval() -> Value {
         "version": AUTO_APPROVAL_VERSION,
         "gates": { "G1": false, "G2": false, "G4": false },
         "questions": { "stages": [], "mode": "recommended" },
+        "tools": { "auto_approve": false },
     })
 }
 
@@ -136,7 +137,7 @@ fn normalize_auto_approval(value: Option<&Value>) -> Result<Value, String> {
         .as_object()
         .ok_or_else(|| "auto_approval 必须是对象".to_string())?;
     for key in object.keys() {
-        if !matches!(key.as_str(), "version" | "gates" | "questions") {
+        if !matches!(key.as_str(), "version" | "gates" | "questions" | "tools") {
             return Err(format!("auto_approval 不支持的字段：{key}"));
         }
     }
@@ -163,6 +164,23 @@ fn normalize_auto_approval(value: Option<&Value>) -> Result<Value, String> {
             Some(Value::Bool(value)) => Ok(*value),
             Some(_) => Err(format!("auto_approval.gates.{key} 必须是布尔值")),
         }
+    };
+    let tools = match object.get("tools") {
+        None => None,
+        Some(Value::Object(map)) => Some(map),
+        Some(_) => return Err("auto_approval.tools 必须是对象".to_string()),
+    };
+    if let Some(tools) = tools {
+        for key in tools.keys() {
+            if key.as_str() != "auto_approve" {
+                return Err(format!("auto_approval.tools 不支持的字段：{key}"));
+            }
+        }
+    }
+    let tool_auto_approve = match tools.and_then(|map| map.get("auto_approve")) {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Err("auto_approval.tools.auto_approve 必须是布尔值".to_string()),
     };
     let mut stages = Vec::new();
     let questions = match object.get("questions") {
@@ -208,6 +226,7 @@ fn normalize_auto_approval(value: Option<&Value>) -> Result<Value, String> {
             "G4": gate_bool("G4")?,
         },
         "questions": { "stages": stages, "mode": "recommended" },
+        "tools": { "auto_approve": tool_auto_approve },
     }))
 }
 

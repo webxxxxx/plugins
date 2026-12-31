@@ -2,6 +2,7 @@
 
 - 状态：Accepted（2026-12-31）
 - 关联 issue：#261
+- 修订：ADR-0177（2026-12-31）新增可选项目级 `tools.auto_approve`，在保留“不改 Agent 全局设置与工具安全规则”的前提下，把“项目设置不影响工具审批”的边界扩展为“仅 WebXUI 创建/复用的 Agent 会话可由项目显式开启会话级自动审批，默认关闭”。本 ADR 其余决策继续有效。
 - 关联代码：`plugins/webxui/src/workbench/{store.rs,mod.rs,dev.rs,source_baseline.rs,agent.rs,decisions.rs}`、`plugins/webxui/package/manifest.json`、`plugins/webxui/package/payload/web/{workbench.html,workbench.js,workbench-model.mjs}`、`plugins/agent/src/interactions/question.rs`、`plugins/agent/src/plugin/session_index.rs`、`plugins/agent/package/payload/web/extensions/question/index.js`、`plugins/agent/package/payload/web/agent-extensions.json`、`plugins/agent/package/payload/skills/matt-pocock-skills/productivity/grilling/SKILL.md`
 - 相关：ADR-0174（会话滚动位置保持，已由 ADR-0175 撤回）；本 ADR 不依赖它。
 
@@ -34,8 +35,8 @@
 3. **G2 自动确认**：在原型阶段 `wb_stage_check` 执行时，若策略开启、项目非 headless、需求尚无 G2 快照，并且该项目/需求最近的 prototype execution 当前 Agent 会话空闲且没有 pending approval/question，才对该需求名下页面自动执行现有“构建 → 截图 → 校验 → 逐页确认 → 需求级 G2 快照”路径；自动路径不额外投递 `prototype.confirmed` 信号，`stage_check` 直接返回 `confirmed=true` 让 flow 走向规格阶段。任一页面构建或截图失败则保持未确认，由人工处理；页面保存时不触发自动确认。
 4. **question 推荐协议**：Agent question 可选增加 `recommendation: {selected: [option_id, ...]}`（单选恰好一个，多选可多个，必须都是当前题目选项 id）。畸形推荐只被忽略，不让整道题消失。该字段写入会话索引和 `pending_interactions`，并更新 Agent 扩展语法与 grilling 技能提示，要求模型在生成 question 时给出推荐选项。
 5. **question 自动回答**：WebXUI `interaction_check` 将推荐字段复制到 Decision 的 `questions`。若项目策略允许当前执行阶段、且**所有**问题都有合法推荐，则构造 `ai_recommendation.answer.answers`（每题 key + selected），使用现有 `resolver.kind=ai/auto=true` 自动定案并走 `agent.chat interaction_responses` 回写；缺推荐、推荐非法或不能完整回答整组问题时保持 `human/auto=false` 的人工待办，不调用任何模型。自动定案后唤醒 watcher 以便及时回写。
-6. **工具审批不变**：不改 `agent_rules.rs`、Agent 全局/会话 `auto_approve` 开关或审批事件链路。项目级自动审批只处理流程门和 question。
-7. **UI 与文档**：工作台项目头部新增“自动审批”按钮和对话框，包含 G1/G2/G4 勾选、question 阶段勾选和固定说明“按推荐答案，推荐缺失/非法转人工；工具审批不受影响”。项目元信息和弹框保留设置值；G4 明确标注会自动通过发布门（不会自动执行发布），G2 明确标注会自动确认页面。更新 WebXUI/Agent README、runbook、ADR，并补充 Rust/Node/Agent UI 测试。
+6. **工具审批不变**：不改 `agent_rules.rs`、Agent 全局/会话 `auto_approve` 开关或审批事件链路。项目级自动审批只处理流程门和 question。（由 ADR-0177 修订：新增默认关闭的 `tools.auto_approve`；开启时仅对 WebXUI 创建/复用的会话下发会话级 `auto_approve=true`，不改全局设置和安全规则。）
+7. **UI 与文档**：工作台项目头部新增“自动审批”按钮和对话框，包含 G1/G2/G4 勾选、question 阶段勾选和固定说明“按推荐答案，推荐缺失/非法转人工；工具审批不受影响”。项目元信息和弹框保留设置值；G4 明确标注会自动通过发布门（不会自动执行发布），G2 明确标注会自动确认页面。更新 WebXUI/Agent README、runbook、ADR，并补充 Rust/Node/Agent UI 测试。（由 ADR-0177 修订：对话框新增 Agent 工具调用自动审批开关及“只影响 WebXUI 会话、不修改 Agent 全局设置”的说明。）
 
 ## 取舍与边界
 

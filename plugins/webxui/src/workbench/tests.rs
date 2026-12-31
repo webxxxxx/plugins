@@ -3555,6 +3555,19 @@ impl super::agent::AgentHost for FakeAgent {
                 );
                 Ok(json!({ "ok": true, "session_id": id }))
             }
+            "session_set_options" => {
+                let session_id = arguments["session_id"].as_str().unwrap_or("");
+                if let Some(session) = state.sessions.get_mut(session_id) {
+                    if let Some(auto_approve) = arguments.get("auto_approve") {
+                        session["auto_approve"] = auto_approve.clone();
+                    }
+                }
+                Ok(json!({
+                    "ok": true,
+                    "session_id": session_id,
+                    "auto_approve": arguments.get("auto_approve").cloned().unwrap_or(Value::Null),
+                }))
+            }
             "state" => {
                 let session_id = arguments["session_id"].as_str().unwrap_or("");
                 let messages = state
@@ -8980,6 +8993,7 @@ fn project_auto_approval_settings_are_host_side_normalized_and_persisted() {
             "version": 1,
             "gates": { "G1": false, "G2": false, "G4": false },
             "questions": { "stages": [], "mode": "recommended" },
+            "tools": { "auto_approve": false },
         }),
         "{initial}"
     );
@@ -8995,13 +9009,18 @@ fn project_auto_approval_settings_are_host_side_normalized_and_persisted() {
                 "questions": {
                     "stages": ["development", "requirement", "development"],
                     "mode": "recommended"
-                }
+                },
+                "tools": { "auto_approve": true }
             }
         }),
     );
     assert_eq!(
         saved["auto_approval"]["questions"]["stages"],
         json!(["development", "requirement"])
+    );
+    assert_eq!(
+        saved["auto_approval"]["tools"]["auto_approve"],
+        json!(true)
     );
     let project = call_ok(
         &wb,
@@ -9055,6 +9074,31 @@ fn project_auto_approval_settings_are_host_side_normalized_and_persisted() {
         }),
     );
     assert!(invalid_mode.contains("mode"), "{invalid_mode}");
+    let invalid_tool = call_err(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "tools": { "auto_approve": "yes" } }
+        }),
+    );
+    assert!(invalid_tool.contains("auto_approve"), "{invalid_tool}");
+
+    let without_tools = call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "gates": { "G1": true } }
+        }),
+    );
+    assert_eq!(
+        without_tools["auto_approval"]["tools"]["auto_approve"],
+        json!(false),
+        "{without_tools}"
+    );
 
     let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
@@ -9844,6 +9888,76 @@ fn auto_flow_submit_retries_until_the_flow_engine_accepts_the_answer() {
     assert_eq!(submitted[0]["values"]["ok"], json!(true));
     assert_eq!(submitted[0]["values"]["answer"], json!("approve"));
 
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn execution_open_applies_project_agent_tool_auto_approval() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+
+    let first = open_execution(&wb, &host, "tool-auto-off-before");
+    let first_session = first["execution"]["session_id"]
+        .as_str()
+        .expect("first session")
+        .to_string();
+    assert!(!agent.calls().iter().any(|(capability, arguments)| {
+        capability == "session_set_options"
+            && arguments["session_id"] == json!(first_session)
+    }));
+
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "tools": { "auto_approve": true } }
+        }),
+    );
+    let reopened = open_execution(&wb, &host, "tool-auto-off-before");
+    assert_eq!(reopened["created"], json!(false));
+    assert_eq!(reopened["execution"]["session_id"], json!(first_session));
+    assert!(agent.calls().iter().any(|(capability, arguments)| {
+        capability == "session_set_options"
+            && arguments["session_id"] == json!(first_session)
+            && arguments["auto_approve"] == json!(true)
+    }));
+
+    let second = open_execution(&wb, &host, "tool-auto-on");
+    let second_session = second["execution"]["session_id"]
+        .as_str()
+        .expect("second session")
+        .to_string();
+    assert!(agent.calls().iter().any(|(capability, arguments)| {
+        capability == "session_set_options"
+            && arguments["session_id"] == json!(second_session)
+            && arguments["auto_approve"] == json!(true)
+    }));
+
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "tools": { "auto_approve": false } }
+        }),
+    );
+    let third = open_execution(&wb, &host, "tool-auto-off-after");
+    let third_session = third["execution"]["session_id"]
+        .as_str()
+        .expect("third session")
+        .to_string();
+    assert!(!agent.calls().iter().any(|(capability, arguments)| {
+        capability == "session_set_options"
+            && arguments["session_id"] == json!(third_session)
+    }));
+
+    let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
 }
 

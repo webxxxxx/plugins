@@ -242,6 +242,7 @@ function fillAutoApprovalDialog(project, settings) {
     const input = $(`wb-auto-q-${id}`);
     if (input) input.checked = stages.has(id);
   }
+  $("wb-auto-tools").checked = settings?.tools?.auto_approve === true;
   const headless = project.headless === true;
   $("wb-auto-g2").disabled = headless;
   if (headless) $("wb-auto-g2").checked = false;
@@ -274,6 +275,9 @@ async function saveAutoApprovalDialog() {
     stages: AUTO_APPROVAL_STAGES.filter(
       ({ id }) => $(`wb-auto-q-${id}`)?.checked,
     ).map(({ id }) => id),
+    tools: {
+      auto_approve: $("wb-auto-tools")?.checked === true,
+    },
   });
   await call("wb_project_auto_approval_set", {
     project_id: projectId,

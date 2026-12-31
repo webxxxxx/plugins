@@ -41,7 +41,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 `workbench.serial_development` 在每次新派发时读取：串行模式下第一条票据创建共享 worktree（项目级 effort 为 `.worktrees/serial-session`，其他需求为 `.worktrees/<effort>-serial-session`）与 Agent 会话，后续票据各自保留 execution 记录但复用同一 `session_id` 和 worktree；已有 execution 的重试沿用记录里的模式和会话。前一张票完成后共享 worktree 继续保留供后续票使用，直到该 effort 全部票据完成才删除分支和 worktree；当前票失败会暂停后续派发并进入原有失败恢复 Decision。配置在实施需求前设置最清晰；中途切换只影响之后的新派发，不迁移旧会话。工作台配置读取失败时回退 `serial_development=false` 并记录 warning。
 开发票据在 worktree 内运行；项目级宿主工具按项目根前缀继承；只有开发票据仍在 doing 时的阻塞性提问进入工作台待办并回写 deck 诊断（收尾后的“下一张票”提问不进入待办）。需要用户选择时直接输出 `question` 围栏，不要先调用 `wb_dev_ticket_fail`；只有确实无法继续时才调用 `wb_dev_ticket_fail` 写回原因，调用后不再输出 `question` 围栏。
 
-## 项目级自动审批（ADR-0176）
+## 项目级自动审批（ADR-0176、ADR-0177）
 
 复杂项目工作台头部有“自动审批”入口（简单项目不显示）。设置按项目保存在 WebXUI 宿主插件数据的 `workbench/projects.json` 注册记录中，不写入工作区 `.workbench/project.json`，也不随 `.wxui` 导出；同一项目在其他机器上默认关闭。设置默认为：
 
@@ -49,14 +49,15 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 {
   "version": 1,
   "gates": { "G1": false, "G2": false, "G4": false },
-  "questions": { "stages": [], "mode": "recommended" }
+  "questions": { "stages": [], "mode": "recommended" },
+  "tools": { "auto_approve": false }
 }
 ```
 
 - **G1 / G4**：开启后只接管真实的 `flow.on_pause` 流程门，分别自动定案 `approve` / `publish`，仍写 Decision 审计；定案后由后台任务延迟把答案提交给 flow（避免在 `on_pause` 回调里同步提交与 flow 引擎互锁），自动门会短间隔重试直到 flow 接受答案。G4 自动确认会真实触发发布确认动作，单独开关且默认关闭。普通手工 Decision 或缺少 `run_id`/`wait_id` 的不自动处理。
 - **G2**：开启后，在原型阶段检查时，如果项目非 headless、需求尚无 G2 快照，且该项目/需求最近的 prototype execution 对应 Agent 会话空闲、无待审批和待回答交互，才对该需求名下未确认页面执行现有的构建 → 截图 → PNG/hash 校验 → 逐页确认 → 需求级快照路径。自动路径不额外投递 `prototype.confirmed` 信号；任一构建/截图/校验失败则保持未确认，交人工处理。
 - **question**：只对勾选的执行阶段自动回答。Agent 提问可选带 `recommendation: { selected: [optionId...] }`；WebXUI 校验所有题目的推荐都合法且完整后，按推荐构造 `ai_recommendation` 自动定案，并复用现有 `agent.chat interaction_responses` 回写。推荐缺失、非法或只能回答部分题目时整组转人工；不调用模型或新增 API 配置。
-- **不改变工具审批**：Agent 的全局/会话 `auto_approve`、安全规则和工具审批 Decision 链路均不受项目设置影响。自动审批只处理流程门与 question。
+- **Agent 工具调用**：独立开关，默认关闭；只影响 WebXUI 创建或复用的 Agent 会话。开启后，`wb_agent_execution_open` 在确定或创建会话后调用 Agent `session_set_options`，把该会话的 `auto_approve` 设为 `true`；之后该执行对应的 flow `agent.chat` 与开发调度沿用同一会话策略。关闭时不下发 `auto_approve: false`，沿用 Agent 自身策略；因此此前已开启的会话不会因关闭项目开关而自动恢复人工审批，需要 Agent 侧修改会话或全局设置。该开关不修改 Agent 全局 `auto_approve` 和用户手工会话，也不改变工具安全规则与 `read_only` 等权限模式。
 
 ## AI refine 后端
 
@@ -314,7 +315,7 @@ http://127.0.0.1:7788/p/<name>
 | `get_refine_config` | 读取活动配置里的 refine 参数：format / maxRounds / maxDurationMs / roundIntervalMs（工作台步数上限与串行开发由 WebXUI 内部读取同一配置的 `workbench.max_model_steps` / `workbench.serial_development`） |
 | `get_refine_asset` | 读取会话图片：保存时 data URL 抽成 `refine-sessions/assets/<session>/` 文件，这里还原成 data URL |
 | `cleanup_refine_sessions` | 删除超过保留期（默认 30 天，可传 `retentionDays`）的 refine 会话，返回删除数量 |
-| `wb_project_auto_approval_get` / `wb_project_auto_approval_set` | 读取/保存复杂项目的 G1/G2/G4 与 question 阶段自动审批设置；设置存宿主侧项目注册记录，默认全关 |
+| `wb_project_auto_approval_get` / `wb_project_auto_approval_set` | 读取/保存复杂项目的 G1/G2/G4、question 阶段与 Agent 工具调用自动审批设置；设置存宿主侧项目注册记录，默认全关 |
 
 `save_file` 的乐观锁失败时返回机器可读的 `CONFLICT actual=<n> expected=<m>`：编辑器据此
 区分「版本冲突」与普通错误，不靠中文文案匹配。

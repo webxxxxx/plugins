@@ -109,10 +109,11 @@ test("project create passes selected frontend and backend and keeps old calls co
   );
 });
 
-test("auto approval settings serialize gates, stages, and disable G2 for headless", () => {
+test("auto approval settings serialize gates, stages, tools, and disable G2 for headless", () => {
   const settings = autoApprovalSettings({
     gates: { G1: true, G2: true, G4: true },
     stages: ["complete", "requirement", "unknown", "requirement"],
+    tools: { auto_approve: true },
   });
   assert.deepEqual(settings, {
     version: 1,
@@ -121,6 +122,7 @@ test("auto approval settings serialize gates, stages, and disable G2 for headles
       stages: ["requirement", "complete"],
       mode: "recommended",
     },
+    tools: { auto_approve: true },
   });
   assert.equal(
     autoApprovalSettings({
@@ -129,6 +131,10 @@ test("auto approval settings serialize gates, stages, and disable G2 for headles
     }).gates.G2,
     false,
   );
+  assert.deepEqual(autoApprovalSettings({}).tools, { auto_approve: false });
+  assert.deepEqual(autoApprovalSettings({ tools: { auto_approve: "yes" } }).tools, {
+    auto_approve: false,
+  });
   assert.deepEqual(
     AUTO_APPROVAL_STAGES.map(({ id }) => id),
     ["requirement", "prototype", "spec", "development", "complete"],
@@ -148,6 +154,7 @@ test("auto approval settings serialize gates, stages, and disable G2 for headles
     "wb-auto-q-spec",
     "wb-auto-q-development",
     "wb-auto-q-complete",
+    "wb-auto-tools",
     "wb-save-auto-approval",
   ]) {
     assert.match(html, new RegExp(`id="${id}"`), id);
@@ -158,6 +165,14 @@ test("auto approval settings serialize gates, stages, and disable G2 for headles
   );
   assert.match(app, /wb_project_auto_approval_get/);
   assert.match(app, /wb_project_auto_approval_set/);
+  assert.match(
+    app,
+    /\$\("wb-auto-tools"\)\.checked = settings\?\.tools\?\.auto_approve === true;/,
+  );
+  assert.match(
+    app,
+    /tools: \{\s*auto_approve: \$\("wb-auto-tools"\)\?\.checked === true,/,
+  );
   assert.match(
     app,
     /const auto_approval = autoApprovalSettings\(\{\s*headless: project\.headless === true,/,
