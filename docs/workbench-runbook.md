@@ -1314,6 +1314,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 背景：点击“分诊”后票据仍为 `todo`，`wb_tickets_list` 未返回后台 `triage-followup` 运行态，列表继续显示“分诊”按钮，看起来点击无效；后端重复请求实际已被拒绝。
 - 实现：票据行新增 `triage_running`（按运行中的 `workbench.triage-followup` 任务判断）；列表在分诊中显示“分诊中”并隐藏分诊/实施按钮，详情页显示禁用的“分诊中…”及说明；任务结束且仍需分诊时恢复按钮。票据状态不提前改为 doing。
 - 验证：待实现完成后回填。
+
+## 152. 分诊续跑恢复与结束后会话收口（#273，ADR-0184 修订）
+
+- 背景：真实宿主恢复后，旧 `workbench.triage-followup` 被 WebXUI 重启标记为 `interrupted`，自动续跑丢失；分诊会话仍是 Agent active 会话，且分诊按设计在主工作区运行、不建 worktree。用户继续在分诊会话实施，改动落在 WordCraft 主工作区。
+- 修复：`recover_watches` 为运行中的 triage execution 重新确保 followup 任务（Completed 用新一代键）；分诊收口时归档分诊会话，自动续跑成功且分诊会话为 active 时先切换到新开发会话再归档；失败只记 warning，不改分诊结果。
+- 验证：待实现完成后回填。
 - 双轴 code-review（固定点 docs `9b59217`，实现 `4f453bd`，修复 `40bd941`/`22baa52`）：Standards 首轮硬项已修复（`session_profile.rs` 补入 Agent README 模块地图与 ADR 关联代码；GLOSSARY 缺陷票可直接实施的说法改为分诊门禁并新增“缺陷分诊”词条）；Spec 首轮问题已修复（移除 triage 提示中 ADR 外的第三种标签分支；follow-up 在 Idle/会话缺失/超时/取消等所有未 ready 结束路径恢复 `needs-triage`；`session_fork` 使用源会话 profile Core；清理旧 §144 的 preset 矛盾；补 fast_mode 串行车道断言）。复核确认无剩余硬性/规格问题；保留非阻塞判断项：多处 resume Core 选择与门禁校验重复、任务字段以四元组传递、前端 triage 处理重复、内置预设知识仍分散在 presets/state 两处。最终分支全量：Agent **229 passed**、WebXUI **303 passed**；tools/cli **98 passed**、工作台 UI **65 passed**、`node --check`、manifest JSON、`git diff --check` 通过，`size-lint` 仍仅既有 5 条。
 
 ## 151. watcher 完成后新事件重启与运行中 execution 恢复（#272，ADR-0184 修订）

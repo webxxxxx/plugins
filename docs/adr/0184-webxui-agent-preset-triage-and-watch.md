@@ -76,3 +76,13 @@
   3. `recover_watches` 对 `open` 与 `running` execution 都执行启动恢复；重启 WebXUI 后会为运行中的 triage 及开发 execution 重新确保 watcher，已 resolved 但尚未回写的 Decision 会得到应用。
   4. `stop_execution_by_id` 按 `watch:{execution_id}` 前缀取消该 execution 的全部运行中 watcher（含带时间后缀的新一代），避免停止后 timestamped watcher 继续回写。
 - 边界：修复不改变 Decision 的 source/history，不重新执行已消耗的交互；旧 execution 的 `running` 状态仍按原流程在 watcher 收到停止/完成信号时收口。
+
+## 修订（2027-01-01）：分诊续跑恢复与结束后会话收口
+
+- 现场：按上一修订部署并重启 WebXUI 后，`watch:exec-e2138c959ad9:1798748220677` 已恢复，但原 `workbench.triage-followup` 任务被后台运行时的重启收口标成 `interrupted`（`plugin restarted before the task finished`），不再有人等待分诊会话空闲并继续实施；所以票据虽已 `ready`，分诊任务却已丢失。另核实分诊本身按设计在主工作区运行、不建 worktree；用户继续在分诊会话中实施后，改动落在 WordCraft 主工作区未提交，分诊会话仍是 Agent 的 active 会话（`active=true, running=true`），并非“worktree 未清空”。
+- 原因：`recover_watches` 只恢复 watcher，没有恢复 `workbench.triage-followup`；分诊结束 `finish_triage_execution` 只改 execution 记录，没有收口 Agent 会话；`session_archive` 按 Agent 契约拒绝归档 active 或运行中的会话。
+- 修订：
+  1. 抽出 `ensure_triage_followup`：同一票据已有运行中的 followup 时复用；基础键为 `triage-followup:{project}:{effort}:{ticket}:{execution}`，若基础键已是 Completed 则使用 `:{now_ms}` 新一代键。`recover_watches` 对 `stage=triage` 且 `status=running` 的 execution 调用该 helper，重启后重新确保续跑任务；`interrupted`/`cancelled` 按 `BackgroundRuntime` 规则用基础键重试。
+  2. 分诊收口 `finish_triage_execution` 在保存终态后尝试归档分诊会话。自动续跑成功拿到新开发会话时，若分诊会话是 Agent 当前 active 会话，先 `session_switch` 到新开发会话，再 `session_archive` 分诊会话；分诊会话非 active 时直接归档。会话不存在、仍在运行、无开发会话可交接或归档失败时只记录 warning，不改变分诊/续跑结果；归档保留历史，不删除会话。
+  3. 分诊仍不建 worktree，自动续跑通过既有开发入口在串行 worktree 中启动新会话；不自动提交、重置或迁移用户在分诊主工作区留下的未提交改动。
+- 验证：Rust 回归覆盖重启恢复运行中的 triage execution 会自动启动 followup 并完成其未 ready 收口；分诊 ready 后继续实施并在分诊会话为 active 时切换到开发会话、归档分诊会话；原有 watcher 生命周期测试保持不变。部署后核对运行的 followup 恢复、最终开发 worktree 与新会话，以及分诊 execution 终态。

@@ -79,6 +79,7 @@ WebXUI 创建的 Agent 会话统一带 Agent 内置 `webxui`（「WebXUI 开发�
 - `agent.question.resolved` 后对账 transcript：若 Decision 由 `ai` 自动解决，而 Agent 面板里已有手工 `interaction_responses` 且与自动答案不同，则重开该 Decision，以 `human` source 写入真实手工答案、保留历史并记录“在 agent 界面直接回答（覆盖自动审批）”；自动答案与手工答案一致时不重复改写。
 - 分诊阶段（`stage=triage`）不在项目自动审批 `questions.stages` 的合法值中，分诊问题不会被推荐答案自动解决，会进入工作台待办等待人工回答。
 - watcher 生命周期：运行中的 `approval-watch` 按 execution 复用；上一代 watcher 已完成后，同一 execution 的新审批/问题事件会用 `watch:{execution_id}:{now_ms}` 启动新一代任务，不再被 Completed 幂等键阻塞。回写提问 Decision 前若 Agent 已无该待回答交互（例如已在 Agent 面板回答），本轮直接跳过；组合提问只投递仍待回答的成员，待回答查询失败时本轮不发送，避免重复投递旧答案。停止 execution 按 `watch:{execution_id}` 前缀取消所有代 watcher。WebXUI 重启恢复同时扫描 `status=open` 与 `running` 的 execution，运行中的分诊/开发会话会重新确保 watcher。
+- 分诊收口：WebXUI 重启恢复同时为运行中的 `stage=triage` execution 重新确保 `workbench.triage-followup` 任务（运行中复用，Completed 用带时间后缀的新一代键，interrupted/cancelled 用基础键重试）。分诊结束并自动进入开发时，若分诊会话是 Agent active 会话，先切换到新开发会话，再归档分诊会话；非 active 时直接归档。归档失败（会话不存在/运行中/无交接会话）只记 warning；分诊仍在主工作区运行、不建 worktree，自动续跑在串行 worktree 中创建新开发会话，且不移动用户在分诊主工作区留下的未提交改动。
 
 ### 缺陷分诊门禁与自动续跑（ADR-0184）
 
