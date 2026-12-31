@@ -18,9 +18,12 @@ use crate::bridge::{
     CliSearch, BATCH_MAX_ITEMS, LOCAL_CAPABILITIES,
 };
 use crate::config::Settings;
+use crate::roots;
 use crate::session::ToolReply;
+use crate::state;
+use crate::state::RecentEntry;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use svcd_plugin::CallCancel;
 use webxui_app_runtime::{Context, Plugin, Runtime, ToolOutcome};
 
@@ -333,16 +336,118 @@ impl GridCraft {
 
         match self.bridge.call_tool(tool, arguments, timeout_override, &cancelled) {
             Ok(reply) => {
-                let payload = call_payload(tool, &reply);
+                let mut payload = call_payload(tool, &reply);
                 if reply.is_error {
                     return Err(payload.to_string());
                 }
                 if tool == "screenshot" {
                     return self.screenshot_blob(tool, &reply);
                 }
+                self.note_workbook(tool, arguments, &mut payload);
                 Ok(ToolOutput::Json(payload))
             }
             Err(error) => Err(error.message()),
+        }
+    }
+
+    /// 工作簿被打开 / 保存 / 新建之后，把“最近工作簿”记进后端 `state`（`/recent`）。
+    ///
+    /// 写不进去也**不让主能力失败**：只打日志，并在返回体里带 `stateWarning`。
+    fn note_workbook(&mut self, tool: &str, arguments: &Value, payload: &mut Value) {
+        if !RECENT_TOOLS.contains(&tool) {
+            return;
+        }
+        let Some(entry) = self.workbook_entry(tool, arguments, payload) else {
+            return;
+        };
+        if let Err(warning) = self.record_recent(&entry) {
+            eprintln!("[gridcraft] {warning}");
+            if let Some(object) = payload.as_object_mut() {
+                object.insert("stateWarning".to_string(), Value::String(warning));
+            }
+        }
+    }
+
+    /// 从参数 / 上游结果里拿出一条可以记的最近工作簿。
+    ///
+    /// 路径取「参数里的 path」优先，没给就看上游回的结果里的 `path`；两者都没有时，
+    /// `new_workbook` 记一条 `path` 为空的未命名条目（不记就没有可记的路径）。
+    fn workbook_entry(&self, tool: &str, arguments: &Value, payload: &Value) -> Option<RecentEntry> {
+        let settings = self.bridge.settings().ok()?;
+        let from_arguments = arguments
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty());
+        let raw = match from_arguments {
+            Some(raw) => raw.to_string(),
+            None => upstream_result_path(payload).unwrap_or_default(),
+        };
+        if raw.is_empty() && tool != "new_workbook" {
+            return None;
+        }
+        let path = if raw.is_empty() {
+            String::new()
+        } else {
+            roots::absolutize(&settings, tool, &raw)
+                .to_string_lossy()
+                .to_string()
+        };
+        let root = if path.is_empty() {
+            settings.write_root.clone()
+        } else {
+            roots::root_of(&settings, Path::new(&path))
+        };
+        Some(RecentEntry::new(
+            path,
+            now_secs(),
+            root.to_string_lossy().to_string(),
+        ))
+    }
+
+    /// 读一次后端 state → upsert → 写回去；失败时交回一句可读的警告。
+    fn record_recent(&mut self, entry: &RecentEntry) -> Result<Vec<RecentEntry>, String> {
+        let state_hint = self
+            .runtime
+            .data_dir()
+            .map(|dir| state::state_path(dir).display().to_string())
+            .unwrap_or_else(|| "<插件 data>/state/state.json".to_string());
+
+        let current = match Plugin::call(&mut self.runtime, "state", &json!({ "op": "load" })) {
+            ToolOutcome::Text(text) => serde_json::from_str::<Value>(&text)
+                .map(|value| value["state"].clone())
+                .unwrap_or(Value::Null),
+            ToolOutcome::Error(message) => {
+                return Err(state_warning(&state_hint, &format!("读不出当前 state：{message}")))
+            }
+            ToolOutcome::Blob { path, .. } => {
+                return Err(state_warning(
+                    &state_hint,
+                    &format!("state load 回了意料之外的 blob：{}", path.display()),
+                ))
+            }
+        };
+
+        let entries = state::upsert_recent(state::recent_from_state(&current), entry.clone());
+        let patch = state::recent_patch(&entries);
+        match Plugin::call(
+            &mut self.runtime,
+            "state",
+            &json!({ "op": "patch", "patch": patch }),
+        ) {
+            ToolOutcome::Text(text) => {
+                let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+                if value["persisted"] == json!(true) {
+                    Ok(entries)
+                } else {
+                    Err(state_warning(&state_hint, "state 写没落盘（persisted:false）"))
+                }
+            }
+            ToolOutcome::Error(message) => Err(state_warning(&state_hint, &message)),
+            ToolOutcome::Blob { path, .. } => Err(state_warning(
+                &state_hint,
+                &format!("state patch 回了意料之外的 blob：{}", path.display()),
+            )),
         }
     }
 
@@ -419,6 +524,36 @@ impl GridCraft {
             ToolOutcome::text(text)
         }
     }
+}
+
+/// 会让「最近工作簿」变动的上游工具。
+const RECENT_TOOLS: &[&str] = &["open_workbook", "save_workbook", "new_workbook"];
+
+/// 当前时间的秒数（`opened_at`）。
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .unwrap_or(0)
+}
+
+/// 上游结果里的 `path`（`save_workbook` / `new_workbook` 会把真正落盘的位置回在结果里）。
+fn upstream_result_path(payload: &Value) -> Option<String> {
+    let text = payload.get("content")?.get(0)?.get("text")?.as_str()?;
+    let inner: Value = serde_json::from_str(text).ok()?;
+    inner
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+}
+
+/// state 写失败时的警告：讲清是哪个文件、什么原因、主能力仍然成功。
+fn state_warning(state_hint: &str, reason: &str) -> String {
+    format!(
+        "最近工作簿没能写进后端 state（{state_hint}）：{reason}。本次调用仍然成功，recent 列表没有更新；检查插件 data 目录是否可写。"
+    )
 }
 
 /// 能力清单：3 个模板能力 + `tools` / `call` / `batch` + 23 个同名薄封装。

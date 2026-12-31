@@ -39,6 +39,39 @@ pub fn access_for(tool: &str, arguments: &Value) -> Option<Access> {
     }
 }
 
+/// 把一条工作簿路径规整成绝对路径（相对路径按对应的根解析），不校验存在性。
+/// 记录「最近工作簿」时用：要存的是解析后的绝对路径，不是用户输入的相对串。
+pub fn absolutize(settings: &Settings, tool: &str, raw: &str) -> PathBuf {
+    let write_side = matches!(tool, "save_workbook" | "screenshot");
+    let base = if write_side {
+        settings.write_root.clone()
+    } else {
+        settings
+            .read_roots
+            .first()
+            .cloned()
+            .unwrap_or_else(|| settings.write_root.clone())
+    };
+    normalize(&if Path::new(raw).is_absolute() {
+        PathBuf::from(raw)
+    } else {
+        base.join(raw)
+    })
+}
+
+/// 这条路径属于哪个根：先看写根，再看各个读根；都不沾就归到写根。
+pub fn root_of(settings: &Settings, path: &Path) -> PathBuf {
+    if is_inside(path, &settings.write_root) {
+        return settings.write_root.clone();
+    }
+    for root in &settings.read_roots {
+        if is_inside(path, root) {
+            return root.clone();
+        }
+    }
+    settings.write_root.clone()
+}
+
 /// 把参数里的路径按根校验，并在合法时改写成解析后的绝对路径。
 /// 越界就是错误：绝不把越界请求发给上游。
 pub fn enforce(settings: &Settings, tool: &str, arguments: &mut Value) -> Result<(), String> {
