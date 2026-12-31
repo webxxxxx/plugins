@@ -143,7 +143,10 @@ pub(super) enum ExecutionSessionState {
 }
 
 fn session_missing_error(error: &str, session_id: &str) -> bool {
-    let error = error.trim();
+    let error = error
+        .trim()
+        .strip_prefix("agent.session_status 失败：")
+        .unwrap_or(error.trim());
     (error.starts_with("会话不存在") || error.starts_with("no session "))
         && error.contains(session_id)
 }

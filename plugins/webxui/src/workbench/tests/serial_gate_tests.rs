@@ -71,6 +71,19 @@ fn serial_gate_allows_next_ticket_when_completed_record_session_is_missing() {
 }
 
 #[test]
+fn serial_gate_allows_production_wrapped_missing_session_error() {
+    let agent = Arc::new(FakeAgent::default());
+    agent.add_manual_session("session-wrapped-missing");
+    agent.fail_session_status("agent.session_status 失败：会话不存在：session-wrapped-missing");
+    let mut execution = completed_execution("session-wrapped-missing");
+    execution["session_running"] = json!(false);
+    execution["session_pending"] = json!(false);
+    let started = start_second_ticket(&agent, execution)
+        .expect("PeerAgentHost 包装后的会话不存在错误仍应按 Missing 放行");
+    assert_eq!(started["dispatched"], json!(true), "{started}");
+}
+
+#[test]
 fn serial_gate_allows_next_ticket_when_completed_record_has_no_session_id() {
     let agent = Arc::new(FakeAgent::default());
     let mut execution = completed_execution("unused");
@@ -141,7 +154,7 @@ fn serial_gate_blocks_when_live_session_has_pending_approval() {
 fn serial_gate_blocks_generic_agent_not_found_error_as_unknown() {
     let agent = Arc::new(FakeAgent::default());
     agent.add_manual_session("session-generic-error");
-    agent.fail_session_status("capability not found");
+    agent.fail_session_status("agent.session_status 失败：capability not found");
     let mut execution = completed_execution("session-generic-error");
     execution["session_running"] = json!(false);
     execution["session_pending"] = json!(false);
