@@ -1,0 +1,15 @@
+{
+  "backend": "rust",
+  "created_at_ms": 1798743952864,
+  "default_page_migrated": true,
+  "fast_mode": false,
+  "frontend": "svelte",
+  "headless": false,
+  "id": "proj-5badfddfc9fd",
+  "kind": "complex",
+  "self_hosted_ui": false,
+  "skip_review": false,
+  "slug": "wordcraft",
+  "title": "WordCraft",
+  "version": 1
+}

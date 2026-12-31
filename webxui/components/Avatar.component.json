@@ -1,0 +1,77 @@
+{
+  "format": "webxui.component/1",
+  "name": "Avatar",
+  "title": "Avatar",
+  "description": "头像：图片失败/无 src 时回退（fallback 首字母原样显示，否则取 alt 首字母），circle/square + sm/md/lg",
+  "entry": "Avatar.svelte",
+  "props": {
+    "src": {
+      "type": "string"
+    },
+    "alt": {
+      "type": "string",
+      "description": "读屏名；也用于生成回退首字母"
+    },
+    "fallback": {
+      "type": "string",
+      "description": "回退首字母（原样显示）；优先于 alt"
+    },
+    "size": {
+      "type": "\"sm\" | \"md\" | \"lg\"",
+      "default": "md"
+    },
+    "shape": {
+      "type": "\"circle\" | \"square\"",
+      "default": "circle"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {},
+  "events": {}
+}
