@@ -1,0 +1,38 @@
+{
+  "cli": [
+    {
+      "name": "gridcraft-0.20.0-windows-x64-portable.zip",
+      "platforms": [
+        "x86_64-pc-windows-msvc"
+      ],
+      "sha256": "947fc02b71b3b9a7ee69fa4e3f3c769427349f2e2da588a2c06bf471021563ca",
+      "size": 63113797
+    },
+    {
+      "name": "gridcraft-0.20.0-linux-x86_64.tar.gz",
+      "platforms": [
+        "x86_64-unknown-linux-gnu"
+      ],
+      "sha256": "c990bb81168d50382ac5194b09cb93db4cd37a21ccd517c190f5557f57233165",
+      "size": 63805153
+    },
+    {
+      "name": "gridcraft-cli-0.20.0-macos-universal.zip",
+      "platforms": [
+        "x86_64-apple-darwin",
+        "aarch64-apple-darwin"
+      ],
+      "sha256": "bc35bdc767ee4e058688d4c96b70946163bfb2ed5aea009af6d9521d2b14f9cd",
+      "size": 21049868
+    }
+  ],
+  "release_base": "https://github.com/storytold/gridcraft/releases/download/v0.20.0",
+  "sums_asset": "SHA256SUMS.txt",
+  "sums_sha256": "017833650115185c1327b174651a4d1e706a2b73287b3259fe9c366d993423c0",
+  "version": "v0.20.0",
+  "web": {
+    "name": "gridcraft-web-0.20.0.zip",
+    "sha256": "0ae1cc078775c692fcdb1f034367024d56f41cd143d9e47086f1b63796f07e4e",
+    "size": 14452431
+  }
+}
