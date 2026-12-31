@@ -71,13 +71,14 @@ icons/...              可选：包图标
 
 | 路径 | 作用 |
 | --- | --- |
-| `sdk/rust` | Rust 协议壳 crate `svcd-plugin`：协议循环、线程池、取消令牌、MCP 返回形状、blob/file |
+| `sdk/rust` | Rust SDK：协议壳 crate `svcd-plugin`（协议循环、线程池、取消令牌、MCP 返回形状、blob/file）与 WebXUI 运行时子 crate `webxui-app-runtime` |
 | `sdk/llm` | 共享模型 provider 协议层 crate `svcd-llm`：消息/工具/事件类型、provider 配置与生成选项、模型元数据及 Chat Completions 等 API 适配 |
-| `sdk/c` | 单头文件 C 协议壳 `svcd_plugin.h` |
+| `sdk/c` | C SDK：单头文件协议壳 `svcd_plugin.h` 与 WebXUI 运行时 `webxui_app_runtime.h` |
 | `sdk/shell` | POSIX sh 协议壳 `svcd-plugin.sh` |
-| `sdk/powershell` | PowerShell 协议壳 `SvcdPlugin.ps1` |
+| `sdk/powershell` | PowerShell SDK：协议壳 `SvcdPlugin.ps1` 与 WebXUI 运行时 `WebXuiAppRuntime.ps1` |
 | `sdk/web` | 浏览器 ESM toolkit `plugin-ui.mjs`：invoke / SSE / WS / 上传下载 / 宿主请求 / 调用作业（`runJob` 等） |
 | `templates/{rust,c,shell,powershell,script,app}` | 五种语言模板加复合应用工程模板（`app`）；`plugin-tools template` 从这些目录生成项目 |
+| `templates/webxui/{common,frontends,backends}` | WebXUI 项目模板（ADR-0165）：公共阶段提示词；前端模板（默认 `svelte`：`frontend.json`、`project/`、提示词）；后端模板（默认 `rust`，另有 `c`、`powershell`：`backend.json`、`project/`、提示词，可声明 `vendor` SDK 文件）。由 `plugin-tools` 编译期嵌入，WebXUI 创建项目时前端/后端独立选择，默认 Svelte + Rust；不是 `plugin-tools template --lang` 的语言模板 |
 | `samples/hello-*` | 四份等价的手写参考实现（Rust / C / Shell / PowerShell），同一组五能力 |
 | `plugins/<id>` | 真实插件；每个插件的 `package/` 是唯一打包根 |
 | `flows/` | 跨插件的 `flow/2.0` 工作流（目前有 `poster-from-brief`：openai + mcp + photocraft 出海报） |
@@ -90,7 +91,7 @@ icons/...              可选：包图标
 | `skills/webxui/SKILL.md` | 给 AI 的 WebXUI 页面创建手册：项目/页面/草稿、语义 ops、预览导出与失败处理 |
 | `skills/qiniu-prebuild/SKILL.md` | 把预构建包镜像到七牛 `prebuild/<project>/<version>/` 的通用 Skill：自包含工具、manifest、dry-run、凭据/CI 与回读验证 |
 
-模板是唯一真源。`samples/hello-*` 是手写参考实现，不要为了迁就样例去改模板；由模板生成的项目也不要在模板目录里手改。复合应用工程（`--lang app`）是静态 UI + flow 定义 + 依赖 `.spk` 的工程，见 §9.2 的构建过程说明和 ADR-0008。
+模板是唯一真源。`samples/hello-*` 是手写参考实现，不要为了迁就样例去改模板；由模板生成的项目也不要在模板目录里手改。复合应用工程（`--lang app`）是静态 UI + flow 定义 + 依赖 `.spk` 的工程，见 §9.2 的构建过程说明和 ADR-0008。WebXUI 项目模板独立放在 `templates/webxui/`，不由 `plugin-tools template` 消费，见 ADR-0165；新增前端/后端模板只需增加 `frontends/<id>/` 或 `backends/<id>/` 并按需重建 plugin-tools/template core/WebXUI。
 
 ---
 

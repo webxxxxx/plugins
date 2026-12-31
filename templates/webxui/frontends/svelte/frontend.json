@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "svelte",
+  "label": "Svelte",
+  "description": "Vite + Svelte 5 前端",
+  "default": true,
+  "frontend": "svelte",
+  "editor": "svelte",
+  "builtin_components": true,
+  "frontend_root": "webxui",
+  "default_page": "webxui/pages/home.svelte",
+  "entry_page": "home"
+}

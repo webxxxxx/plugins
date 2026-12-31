@@ -55,6 +55,10 @@
 /* svcd_serve 接管后的私有协议流。 */
 static FILE *svcd_protocol_in = NULL;
 static FILE *svcd_protocol_out = NULL;
+/* 宿主只在启动时给插件一次票据；WebXUI bootstrap 需要排队 svcd.call。
+ * 票据留在进程内存，handler 与子进程的环境里看不到。 */
+static char svcd_peer_token[1024];
+static unsigned long svcd_peer_seq = 0;
 
 typedef struct {
     char id[64];
@@ -92,6 +96,9 @@ static void svcd_log(const char *level, const char *fmt, ...);
 
 /* Push a notification to the host (it mirrors it to UI subscribers). */
 static int svcd_notify(const char *method, const char *params_json);
+/* 向宿主服务排队一次 svcd.call；返回 1 表示已写出请求。 */
+static int svcd_peer_queue(const char *service, const char *capability,
+                           const char *arguments_json);
 
 /* Serve the protocol until stdin closes or the host asks us to stop.
  * `capabilities` is a NULL-terminated list of capability names. */
@@ -175,7 +182,8 @@ static void svcd_context_init(svcd_context *context) {
     }
     svcd_copy_env(context->log_dir, sizeof context->log_dir, "SVCD_LOG_DIR", "");
     svcd_copy_env(context->temp_dir, sizeof context->temp_dir, "SVCD_TEMP_DIR", "");
-    /* C 协议壳没有 Peer，票据不要在 handler 或子进程中继续存在。 */
+    svcd_copy_env(svcd_peer_token, sizeof svcd_peer_token, "SVCD_PLUGIN_TOKEN", "");
+    /* 票据只保留在进程内存，不在 handler 或子进程的环境里。 */
 #ifdef _WIN32
     _putenv_s("SVCD_PLUGIN_TOKEN", "");
 #else
@@ -650,7 +658,7 @@ static int svcd_serve(svcd_context *context, svcd_handler handler, void *user,
         char *id = svcd_raw(line, "id");
 
         if (method == NULL) {
-            svcd_reply_error(NULL, -32600, "invalid request");
+            /* svcd.call 的 response frame 没有 method，忽略。 */
         } else if (strcmp(method, "svcd.ping") == 0) {
             svcd_reply_result(id, "{\"ok\":true}");
         } else if (strcmp(method, "svcd.status") == 0) {
@@ -690,6 +698,25 @@ static int svcd_notify(const char *method, const char *params_json) {
     fprintf(out, ",\"params\":%s}\n", params_json == NULL ? "null" : params_json);
     fflush(out);
     return 0;
+}
+
+static int svcd_peer_queue(const char *service, const char *capability,
+                           const char *arguments_json) {
+    if (svcd_peer_token[0] == '\0') {
+        return 0;
+    }
+    FILE *out = svcd_protocol_writer();
+    svcd_peer_seq += 1;
+    fprintf(out, "{\"jsonrpc\":\"2.0\",\"id\":%lu,\"method\":\"svcd.call\",\"params\":{\"token\":",
+            900000000UL + svcd_peer_seq);
+    svcd_write_string(out, svcd_peer_token);
+    fprintf(out, ",\"service\":");
+    svcd_write_string(out, service == NULL ? "" : service);
+    fprintf(out, ",\"capability\":");
+    svcd_write_string(out, capability == NULL ? "" : capability);
+    fprintf(out, ",\"arguments\":%s}}\n", arguments_json == NULL ? "{}" : arguments_json);
+    fflush(out);
+    return 1;
 }
 
 /* --- helpers a capability usually wants ------------------------------ */

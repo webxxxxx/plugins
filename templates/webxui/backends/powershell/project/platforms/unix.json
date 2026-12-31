@@ -1,0 +1,4 @@
+{
+  "interpreter": { "name": "pwsh", "args": ["-NoProfile", "-File"] },
+  "exec": { "path": "payload/bin/__APP_ID__.ps1", "ready": "notify" }
+}

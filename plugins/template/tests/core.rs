@@ -141,6 +141,11 @@ fn templates_lists_all_six_and_create_builds_each_layout() {
     for language in ["rust", "c", "shell", "powershell", "script", "app"] {
         assert!(languages.contains(&language), "missing {language}");
     }
+    assert!(
+        !languages.contains(&"webxui"),
+        "templates/webxui 是 WebXUI 项目模板分组，不是语言"
+    );
+    assert_eq!(languages.len(), 6, "templates 只应列出六个语言");
 
     let cases = [
         ("rust", vec!["x86_64-pc-windows-msvc"], "headerless"),

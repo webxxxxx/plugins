@@ -112,6 +112,13 @@ pub fn export_bundle(project: &store::Project) -> Result<Value, String> {
         total += bytes.len();
         files.insert(".webxui/project.json".to_string(), base64_encode(&bytes));
     }
+    let template_marker = root.join(".webxui").join("template.json");
+    if template_marker.is_file() {
+        let bytes = fs::read(&template_marker)
+            .map_err(|error| format!("读取 {} 失败：{error}", template_marker.display()))?;
+        total += bytes.len();
+        files.insert(".webxui/template.json".to_string(), base64_encode(&bytes));
+    }
     if total > 64 * 1024 * 1024 { return Err("项目归档超过 64 MiB".to_string()); }
     let safe_name: String = project.title.chars().map(|ch| {
         if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else if ch.is_whitespace() { '-' } else { ch }
@@ -139,7 +146,29 @@ pub fn import_bundle(paths: &Paths, document: &Value) -> Result<Value, String> {
     let name = document.get("name").and_then(Value::as_str).filter(|value| !value.trim().is_empty()).unwrap_or("导入项目").trim().to_string();
     let files = document.get("files").and_then(Value::as_object).ok_or_else(|| "项目归档缺少 files 对象".to_string())?;
     if files.is_empty() { return Err("项目归档缺少文件".to_string()); }
-    let created = store::create_project(paths, &json!({ "title": name, "kind": "simple" }))?;
+    let archived_marker = files
+        .get(".webxui/template.json")
+        .and_then(Value::as_str)
+        .and_then(|encoded| base64_decode(encoded).ok())
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .unwrap_or(Value::Null);
+    let archived_frontend = archived_marker
+        .get("frontend")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let archived_backend = archived_marker
+        .get("backend")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let created = store::create_project(
+        paths,
+        &json!({
+            "title": name,
+            "kind": "simple",
+            "frontend": archived_frontend,
+            "backend": archived_backend
+        }),
+    )?;
     let project = created.get("project").ok_or_else(|| "创建导入项目没有返回 project".to_string())?;
     let id = project.get("id").and_then(Value::as_str).ok_or_else(|| "创建导入项目没有返回 id".to_string())?.to_string();
     let workspace = PathBuf::from(project.get("workspace").and_then(Value::as_str).ok_or_else(|| "创建导入项目没有返回 workspace".to_string())?);
@@ -156,7 +185,7 @@ pub fn import_bundle(paths: &Paths, document: &Value) -> Result<Value, String> {
         fs::write(&target, bytes).map_err(|error| format!("写入 {} 失败：{error}", target.display()))?;
         count += 1;
     }
-    crate::standard_project::install_builtin_components(&workspace, paths)?;
+    crate::standard_project::ensure_project_components(&workspace, paths)?;
     let doc = crate::files::get(paths, &id)?;
     let _ = count;
     Ok(doc)
@@ -259,7 +288,7 @@ fn collect_scaffolded_source(
                 .map_err(|error| format!("写入 {} 失败：{error}", target.display()))?;
         }
         crate::standard_project::ensure_scaffold(&staging, &scaffold_app(project))?;
-        crate::standard_project::ensure_source_backend(&staging)?;
+        crate::standard_project::ensure_template_source_backend(&staging)?;
         let mut files = Vec::new();
         let mut total = 0usize;
         collect_source(&staging, &staging, &mut files, &mut total)?;
@@ -282,7 +311,7 @@ fn export_source_zip_with_temp(
     let root = &project.workspace;
     let has_cargo = root.join("Cargo.toml").is_file();
     let mut files = if has_cargo {
-        crate::standard_project::ensure_source_backend(root)?;
+        crate::standard_project::ensure_template_source_backend(root)?;
         let mut files = Vec::new();
         let mut total = 0usize;
         collect_source(root, root, &mut files, &mut total)?;
@@ -345,6 +374,8 @@ mod tests {
             workspace: root.clone(),
             title: "Demo".to_string(),
             kind: "simple".to_string(),
+            frontend: crate::project_templates::LEGACY_FRONTEND_ID.to_string(),
+            backend: crate::project_templates::LEGACY_BACKEND_ID.to_string(),
             headless: false,
             skip_review: false,
             slug: "demo".to_string(),
@@ -404,6 +435,8 @@ mod tests {
             workspace: root.clone(),
             title: "Minimal".to_string(),
             kind: "simple".to_string(),
+            frontend: crate::project_templates::LEGACY_FRONTEND_ID.to_string(),
+            backend: crate::project_templates::LEGACY_BACKEND_ID.to_string(),
             headless: false,
             skip_review: false,
             slug: "minimal".to_string(),
@@ -420,6 +453,7 @@ mod tests {
         }
         assert!(names.contains(&"webxui/pages/home.svelte".to_string()));
         assert!(names.contains(&".webxui/project.json".to_string()));
+        assert!(names.contains(&".webxui/template.json".to_string()));
         assert!(names.contains(&"Cargo.toml".to_string()));
         assert!(names.contains(&"build.sh".to_string()));
         assert!(names.contains(&"build.json".to_string()));
@@ -443,6 +477,41 @@ mod tests {
         };
         assert_eq!(home, "<Column data-wx-id=\"root\" />");
         assert!(!root.join("Cargo.toml").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn project_bundle_export_keeps_template_marker() {
+        let root = std::env::temp_dir().join(format!(
+            "webxui-bundle-marker-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(root.join(".webxui")).unwrap();
+        fs::write(root.join(".webxui/project.json"), "{}").unwrap();
+        let marker = r#"{"schema":1,"frontend":"svelte","backend":"c"}"#;
+        fs::write(root.join(".webxui/template.json"), marker).unwrap();
+        let project = store::Project {
+            id: "proj-marker".to_string(),
+            workspace: root.clone(),
+            title: "Marker".to_string(),
+            kind: "simple".to_string(),
+            frontend: crate::project_templates::LEGACY_FRONTEND_ID.to_string(),
+            backend: crate::project_templates::LEGACY_BACKEND_ID.to_string(),
+            headless: false,
+            skip_review: false,
+            slug: "marker".to_string(),
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        };
+        let bundle = export_bundle(&project).unwrap();
+        let files = bundle["content"]["files"].as_object().unwrap();
+        let encoded = files[".webxui/template.json"].as_str().unwrap();
+        let bytes = base64_decode(encoded).unwrap();
+        assert_eq!(String::from_utf8(bytes).unwrap(), marker);
         let _ = fs::remove_dir_all(&root);
     }
 }

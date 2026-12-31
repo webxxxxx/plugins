@@ -670,7 +670,7 @@ pub fn build(arguments: &Value, paths: &Paths) -> Result<Value, String> {
         Some(_) => return Err("svelte_build 的 island 必须是布尔值".to_string()),
     };
     let workspace = target.workspace.clone();
-    crate::standard_project::install_builtin_components(&workspace, paths)?;
+    crate::standard_project::ensure_project_components(&workspace, paths)?;
     let root = workspace.join("webxui");
     if !root.join("package.json").is_file() {
         return Err(format!(

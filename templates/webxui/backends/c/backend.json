@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "c",
+  "label": "C",
+  "description": "C 后端（SDK 自带 webxui-app-runtime）",
+  "default": false,
+  "language": "c",
+  "runtime": "webxui-app-runtime",
+  "bootstrap": true,
+  "vendor": [
+    { "source": "sdk/c/svcd_plugin.h", "target": "src/svcd_plugin.h" },
+    { "source": "sdk/c/webxui_app_runtime.h", "target": "src/webxui_app_runtime.h" }
+  ]
+}

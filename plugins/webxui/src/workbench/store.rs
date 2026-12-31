@@ -23,6 +23,8 @@ pub struct Project {
     pub workspace: PathBuf,
     pub title: String,
     pub kind: String,
+    pub frontend: String,
+    pub backend: String,
     pub headless: bool,
     pub skip_review: bool,
     pub slug: String,
@@ -37,6 +39,8 @@ impl Project {
             "workspace": self.workspace.to_string_lossy(),
             "title": self.title,
             "kind": self.kind,
+            "frontend": self.frontend,
+            "backend": self.backend,
             "headless": self.headless,
             "skip_review": self.skip_review,
             "slug": self.slug,
@@ -154,6 +158,20 @@ fn parse_project(id: &str, value: &Value) -> Result<Project, String> {
             .and_then(Value::as_str)
             .unwrap_or("simple")
             .to_string(),
+        frontend: object
+            .get("frontend")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::project_templates::LEGACY_FRONTEND_ID.to_string()),
+        backend: object
+            .get("backend")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::project_templates::LEGACY_BACKEND_ID.to_string()),
         headless: object
             .get("headless")
             .and_then(Value::as_bool)
@@ -276,6 +294,8 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     let id = require_string(object, "project_id")?;
     let title = require_string(object, "title")?.trim().to_string();
     let existing = project(paths, id)?;
+    let previous_headless = existing.headless;
+    let next_headless = object.get("headless").and_then(Value::as_bool);
     let mut registry = load_registry(paths)?;
     let row = registry
         .get_mut(id)
@@ -294,6 +314,8 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         if let Ok(mut meta) = serde_json::from_slice::<Value>(&bytes) {
             if meta.is_object() {
                 meta["title"] = json!(title);
+                meta["frontend"] = json!(existing.frontend);
+                meta["backend"] = json!(existing.backend);
                 if let Some(headless) = object.get("headless").and_then(Value::as_bool) {
                     meta["headless"] = json!(headless);
                 }
@@ -306,6 +328,28 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
                 }
             }
         }
+    }
+    // 从无页面切回有页面：按原模板补回前端/脚手架文件，已有文件不覆盖。
+    if existing.kind == "complex" && previous_headless && next_headless == Some(false) {
+        let frontend = crate::project_templates::frontend_info(&existing.frontend)?;
+        let app = json!({
+            "id": existing.slug,
+            "name": title,
+            "version": "0.1.0",
+            "desc": format!("{title} · 标准 spk 应用"),
+        });
+        crate::standard_project::ensure_scaffold_for_templates(
+            &existing.workspace,
+            &app,
+            "complex",
+            &existing.frontend,
+            &existing.backend,
+            false,
+        )?;
+        if crate::project_templates::is_svelte_editor(&frontend) {
+            write_webxui_skeleton(&existing.workspace, &existing.id, &title, &existing.slug)?;
+        }
+        crate::standard_project::ensure_project_components(&existing.workspace, paths)?;
     }
     let _ = commit(&existing.workspace, &format!("chore: rename project {id}"));
     let updated = project(paths, id)?;
@@ -774,6 +818,25 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     if !PROJECT_KINDS.contains(&kind.as_str()) {
         return Err(format!("kind 必须是 simple 或 complex，收到 {kind}"));
     }
+    let requested_frontend = match object.get("frontend") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => {
+            let value = value.trim();
+            (!value.is_empty()).then(|| value.to_string())
+        }
+        Some(_) => return Err("frontend 必须是字符串".to_string()),
+    };
+    let requested_backend = match object.get("backend") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => {
+            let value = value.trim();
+            (!value.is_empty()).then(|| value.to_string())
+        }
+        Some(_) => return Err("backend 必须是字符串".to_string()),
+    };
+    let frontend_id = crate::project_templates::resolve_frontend(requested_frontend.as_deref())?;
+    let backend_id = crate::project_templates::resolve_backend(requested_backend.as_deref())?;
+    let frontend = crate::project_templates::frontend_info(&frontend_id)?;
     let requested_workspace = object
         .get("workspace")
         .and_then(Value::as_str)
@@ -839,6 +902,14 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     };
     if let Some(existing) = projects.get(&id) {
         if existing.workspace == canonical {
+            if (requested_frontend.is_some() && existing.frontend != frontend_id)
+                || (requested_backend.is_some() && existing.backend != backend_id)
+            {
+                return Err(format!(
+                    "工作区已登记为项目 {}（前端 {} / 后端 {}），不能改用前端 {} / 后端 {}",
+                    existing.id, existing.frontend, existing.backend, frontend_id, backend_id
+                ));
+            }
             return Ok(json!({ "project": existing.to_json(), "created": false }));
         }
         return Err(format!("project_id 已被另一个工作区占用：{id}"));
@@ -861,21 +932,32 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         "desc": format!("{title} · 标准 spk 应用")
     });
     if kind == "complex" {
-        // 旧工作台 agent/editor 流程仍读取 current.json；标准工程页面/表/发布已独立走 Svelte 核心。
-        write_webxui_skeleton(&workspace, &id, &title, &slug)?;
         fs::create_dir_all(workspace.join(".workbench"))
             .map_err(|error| format!("创建 .workbench 失败：{error}"))?;
         fs::create_dir_all(workspace.join(".scratch").join(&slug).join("artifacts"))
             .map_err(|error| format!("创建 .scratch 失败：{error}"))?;
         fs::create_dir_all(workspace.join(".scratch").join(&slug).join("decisions"))
             .map_err(|error| format!("创建 decks 失败：{error}"))?;
-        crate::standard_project::ensure_scaffold_for_kind(&workspace, &app, "complex")?;
-        crate::standard_project::install_builtin_components(&workspace, paths)?;
+        crate::standard_project::ensure_scaffold_for_templates(
+            &workspace,
+            &app,
+            "complex",
+            &frontend_id,
+            &backend_id,
+            headless,
+        )?;
+        // 旧工作台 agent/editor 流程仍读取 current.json；标准工程页面/表/发布已独立走 Svelte 核心。
+        // headless 项目不生成 webxui/ 前端，因此也不写这个兼容文件。
+        if crate::project_templates::is_svelte_editor(&frontend) && !headless {
+            write_webxui_skeleton(&workspace, &id, &title, &slug)?;
+        }
         let meta = json!({
             "version": 1,
             "id": id,
             "title": title,
             "kind": kind,
+            "frontend": frontend_id.clone(),
+            "backend": backend_id.clone(),
             "headless": headless,
             "skip_review": skip_review,
             "slug": slug,
@@ -884,12 +966,20 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         });
         let bytes = serde_json::to_vec_pretty(&meta).map_err(|error| error.to_string())?;
         atomic_write(&workspace.join(".workbench").join("project.json"), &bytes)?;
+        crate::standard_project::ensure_project_components(&workspace, paths)?;
         ensure_gitignore(&workspace)?;
         let _ = commit(&workspace, "chore: initialize complex workbench project");
     } else {
         // simple：标准 Vite/Svelte 工程 + 内置组件，无 .workbench/需求/git 流程。
-        crate::standard_project::ensure_scaffold_for_kind(&workspace, &app, "simple")?;
-        crate::standard_project::install_builtin_components(&workspace, paths)?;
+        crate::standard_project::ensure_scaffold_for_templates(
+            &workspace,
+            &app,
+            "simple",
+            &frontend_id,
+            &backend_id,
+            headless,
+        )?;
+        crate::standard_project::ensure_project_components(&workspace, paths)?;
     }
     let now = now_ms();
     let project = Project {
@@ -897,6 +987,8 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         workspace,
         title,
         kind,
+        frontend: frontend_id,
+        backend: backend_id,
         headless,
         skip_review,
         slug,
@@ -942,6 +1034,8 @@ pub fn upgrade_project(paths: &Paths, arguments: &Value) -> Result<Value, String
         "id": id,
         "title": project.title,
         "kind": "complex",
+        "frontend": project.frontend.clone(),
+        "backend": project.backend.clone(),
         "headless": project.headless,
         "skip_review": project.skip_review,
         "slug": slug,

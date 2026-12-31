@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "rust",
+  "label": "Rust",
+  "description": "Rust 后端（webxui-app-runtime crate）",
+  "default": true,
+  "language": "rust",
+  "runtime": "webxui-app-runtime",
+  "bootstrap": true
+}

@@ -1,0 +1,4 @@
+{
+  "interpreter": { "name": "powershell", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"] },
+  "exec": { "path": "payload/bin/__APP_ID__.ps1", "ready": "notify" }
+}

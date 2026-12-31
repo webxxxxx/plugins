@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "id": "__APP_ID__",
+  "name": "__APP_NAME__",
+  "version": "__APP_VERSION__",
+  "minSvcd": "0.2.13",
+  "desc": "__APP_DESC__",
+  "dependencies": [],
+  "protocol": 1,
+  "exec": { "path": "payload/bin/__APP_ID__", "ready": "notify" },
+  "ui": { "type": "web", "entry": "index.html" },
+  "capabilities": [
+    {
+      "name": "ping",
+      "effect": "read",
+      "desc": "示例能力：回显 message，用于验证插件协议",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "message": { "type": "string" } },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "state",
+      "effect": "write",
+      "desc": "标准项目状态持久化：load/save/delete/get/set/patch，写插件 data/state/state.json",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "op": { "type": "string" },
+          "state": {},
+          "path": { "type": "string" },
+          "value": {},
+          "patch": { "type": "object" }
+        },
+        "required": ["op"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "bootstrap",
+      "effect": "write",
+      "desc": "安装时执行项目表迁移（经宿主 Turso 插件执行幂等 migrate）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database": { "type": "string" },
+          "migrations": { "type": "array" }
+        },
+        "required": ["database", "migrations"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

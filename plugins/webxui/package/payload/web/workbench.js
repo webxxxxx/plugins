@@ -1582,6 +1582,8 @@ $("wb-create-form").addEventListener("submit", (event) => {
       workspace: $("wb-workspace").value,
       title: $("wb-title").value,
       kind: $("wb-kind").value,
+      frontend: $("wb-frontend").value,
+      backend: $("wb-backend").value,
       headless: $("wb-headless").checked,
       skip_review: $("wb-skip-review").checked,
     });
@@ -1592,6 +1594,39 @@ $("wb-create-form").addEventListener("submit", (event) => {
     await refreshNow();
   });
 });
+
+async function loadProjectTemplates() {
+  const frontendSelect = $("wb-frontend");
+  const backendSelect = $("wb-backend");
+  if (!frontendSelect || !backendSelect) return;
+  try {
+    const catalog = await call("wb_project_templates");
+    const defaults = catalog?.defaults || {};
+    for (const [key, select] of [
+      ["frontend", frontendSelect],
+      ["backend", backendSelect],
+    ]) {
+      const templates = Array.isArray(catalog?.[`${key}s`]) ? catalog[`${key}s`] : [];
+      if (templates.length === 0) throw new Error("没有可用的 WebXUI 前端或后端模板");
+      const defaultId =
+        defaults[key] || templates.find((template) => template.default)?.id || templates[0].id;
+      select.replaceChildren();
+      for (const template of templates) {
+        const option = document.createElement("option");
+        option.value = template.id;
+        option.textContent = template.label || template.id;
+        if (template.id === defaultId) {
+          option.selected = true;
+          option.defaultSelected = true;
+        }
+        select.append(option);
+      }
+      select.value = defaultId;
+    }
+  } catch (error) {
+    showError(error);
+  }
+}
 $("wb-upgrade").addEventListener("click", () =>
   run(async () => {
     if (!state.selected) return;
@@ -2002,5 +2037,6 @@ document.addEventListener("paste", (event) => {
 });
 setActiveTab(activeTab);
 syncSystemTheme();
+loadProjectTemplates();
 refresh();
 document.documentElement.dataset.workbenchReady = "1";

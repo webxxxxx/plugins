@@ -1,28 +1,22 @@
-//! WebXUI 标准 spk 工程脚手架（ADR-0075）。
+//! WebXUI 标准 spk 工程脚手架（ADR-0075 / ADR-0165）。
 //!
 //! 项目根目录就是标准插件工程：`package/` 是唯一打包根（manifest + 前端代码），
 //! `src/main.rs` 是 Rust 后端，`webxui/` 是 Vite + Svelte 5 前端工程根（样式使用项目现有 CSS/内置组件），
 //! `build.json`/`build.sh` 是标准构建脚本。有页面的项目先执行 Vite 构建写入
 //! `package/payload/web`，再 cargo 构建后端；无页面/headless 项目跳过前端，不要求 Node/pnpm。
-//! 打包交给 `plugin bundle`；运行时都不依赖 Node。
+//! 创建模板来自 plugin-tools 的 `templates/webxui/<id>/`；本模块保留旧项目升级、
+//! Svelte entry-page / manifest 与发布准备等 WebXUI 自身语义。打包交给 `plugin bundle`；
+//! 运行时都不依赖 Node。
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use plugin_tools::webxui_build::{
-    is_legacy_standard_build_script, project_exposes_web_ui, STANDARD_BUILD_SH as BUILD_SH,
+    has_svelte_pages, is_legacy_standard_build_script, project_exposes_web_ui,
+    STANDARD_BUILD_SH as BUILD_SH,
 };
+use plugin_tools::webxui_template::{WebxuiBackendInfo, WebxuiFrontendInfo, WebxuiTemplateSelection};
 use serde_json::{json, Value};
-
-const PLATFORMS: &[&str] = &[
-    "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
-    "aarch64-unknown-linux-musl",
-    "armv7-unknown-linux-musleabihf",
-    "x86_64-unknown-linux-gnu",
-    "x86_64-unknown-linux-musl",
-    "x86_64-pc-windows-msvc",
-];
 
 const BACKEND_MAIN: &str = r#"//! 标准 spk 工程的 Rust 后端入口。
 //!
@@ -41,37 +35,6 @@ fn main() -> Exit {
 const SDK_GIT_URL: &str = "https://github.com/webxxxxx/plugins";
 const SDK_GIT_REV: &str = "ab9b07e4efa04ed3ce40acef851b29ef9c9c879d";
 
-const VITE_CONFIG_TS: &str = r#"import { defineConfig } from "vite";
-import { svelte } from "@sveltejs/vite-plugin-svelte";
-
-export default defineConfig({
-  base: "./",
-  plugins: [svelte()],
-});
-"#;
-
-const TSCONFIG_JSON: &str = r#"{
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "strict": true,
-    "skipLibCheck": true,
-    "isolatedModules": true,
-    "noEmit": true,
-    "types": ["vite/client"]
-  },
-  "include": ["main.ts", "lib/**/*.ts", "lib/**/*.svelte", "pages/**/*.svelte", "components/**/*.svelte"]
-}
-"#;
-
-const MAIN_TS: &str = r#"import { mount } from "svelte";
-import App from "./lib/App.svelte";
-import "./app.css";
-
-mount(App, { target: document.getElementById("app")! });
-"#;
-
 const APP_CSS: &str = r#"@import "./styles/tokens.css";
 @import "./styles/responsive.css";
 @import "./styles/interactions.css";
@@ -81,6 +44,7 @@ const ENTRY_PAGE_TS: &str = r#"// 由 WebXUI 发布构建写入的默认入口�
 export const ENTRY_PAGE = "home";
 "#;
 
+#[cfg(test)]
 const EMPTY_ENTRY_PAGE_TS: &str = r#"// 由 WebXUI 发布构建写入的默认入口页（无 hash 时打开）。
 export const ENTRY_PAGE = "";
 "#;
@@ -161,21 +125,6 @@ class Router {
 export const router = new Router();
 "#;
 
-const PAGES_TS: &str = r#"import type { Component } from "svelte";
-
-const modules = import.meta.glob("../pages/*.svelte", { eager: true }) as Record<
-  string,
-  { default: Component }
->;
-
-export const pages: Record<string, Component> = Object.fromEntries(
-  Object.entries(modules).map(([path, module]) => [
-    path.replace(/^.*\/pages\//, "").replace(/\.svelte$/, ""),
-    module.default,
-  ]),
-);
-"#;
-
 const HOME_FALLBACK_APP_SVELTE: &str = r#"<script lang="ts">
   import { pages } from "./pages";
   import { router } from "./router.svelte";
@@ -220,20 +169,6 @@ const HOME_SVELTE: &str = r#"<script lang="ts">
   <Text data-wx-id="home-title" text="WebXUI" variant="body" />
   <TextField data-wx-id="home-name" label="名称" bind:value={data.name} />
 </Column>
-"#;
-
-const INDEX_HTML: &str = r#"<!doctype html>
-<html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>WebXUI</title>
-  </head>
-  <body>
-    <div id="app"></div>
-    <script type="module" src="/main.ts"></script>
-  </body>
-</html>
 "#;
 
 fn write_if_missing(path: &Path, bytes: &[u8]) -> Result<bool, String> {
@@ -322,21 +257,24 @@ fn ensure_gitignore(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn project_selection(root: &Path) -> Result<WebxuiTemplateSelection, String> {
+    crate::project_templates::project_selection(root)
+}
+
+fn project_frontend(root: &Path) -> Result<WebxuiFrontendInfo, String> {
+    crate::project_templates::frontend_info(&project_selection(root)?.frontend)
+}
+
+fn project_backend(root: &Path) -> Result<WebxuiBackendInfo, String> {
+    crate::project_templates::backend_info(&project_selection(root)?.backend)
+}
+
 /// 在项目根目录补齐标准 spk 工程文件；已有文件不覆盖（保留用户代码与声明）。
-/// 标准项目的插件依赖写在 `package/manifest.json` 的 `dependencies`（插件 id 数组），
-/// 发布时不再区分“精简/完整”包形态：标准 spk 本身已包含完整前端。
+/// 前端与后端分别来自 plugin-tools 的 `templates/webxui/{frontends,backends}/<id>/`，
+/// 旧项目没有模板标记/字段时按 Svelte + Rust 补齐。
 pub fn ensure_scaffold(root: &Path, app: &Value) -> Result<bool, String> {
     let kind = scaffold_project_kind(root).unwrap_or_else(|| "simple".to_string());
     ensure_scaffold_for_kind(root, app, &kind)
-}
-
-/// 按项目类型补齐脚手架：复杂项目不生成默认首页，简单项目保留默认首页。
-pub fn ensure_scaffold_for_kind(
-    root: &Path,
-    app: &Value,
-    kind: &str,
-) -> Result<bool, String> {
-    ensure_scaffold_inner(root, app, kind != "complex")
 }
 
 fn scaffold_project_kind(root: &Path) -> Option<String> {
@@ -346,197 +284,134 @@ fn scaffold_project_kind(root: &Path) -> Option<String> {
     meta.get("kind").and_then(Value::as_str).map(str::to_string)
 }
 
-fn ensure_scaffold_inner(
+/// 按项目类型补齐脚手架：复杂项目不生成默认首页，简单项目保留默认首页。
+pub fn ensure_scaffold_for_kind(root: &Path, app: &Value, kind: &str) -> Result<bool, String> {
+    let selection = project_selection(root)?;
+    let frontend = crate::project_templates::frontend_info(&selection.frontend)?;
+    let backend = crate::project_templates::backend_info(&selection.backend)?;
+    let headless = crate::project_templates::headless(root);
+    ensure_scaffold_with_templates(root, app, kind, &frontend, &backend, headless)
+}
+
+/// 新项目创建：显式传入前端/后端模板与 headless；此时 `.workbench/project.json` 还未写入。
+pub fn ensure_scaffold_for_templates(
     root: &Path,
     app: &Value,
-    include_default_page: bool,
+    kind: &str,
+    frontend_id: &str,
+    backend_id: &str,
+    headless: bool,
+) -> Result<bool, String> {
+    let frontend = crate::project_templates::frontend_info(frontend_id)?;
+    let backend = crate::project_templates::backend_info(backend_id)?;
+    ensure_scaffold_with_templates(root, app, kind, &frontend, &backend, headless)
+}
+
+fn ensure_scaffold_with_templates(
+    root: &Path,
+    app: &Value,
+    kind: &str,
+    frontend: &WebxuiFrontendInfo,
+    backend: &WebxuiBackendInfo,
+    headless: bool,
 ) -> Result<bool, String> {
     let id = app_id(app);
     let name = app_name(app, &id);
     let version = app_version(app);
     let desc = app_desc(app, &name);
-
-    let mut created = false;
-    created |= write_if_missing(
-        &root.join(".plugin.json"),
-        &pretty(&json!({
-            "name": id,
-            "language": "rust",
-            "platforms": PLATFORMS,
-            "variants": []
-        })),
-    )?;
-    created |= write_if_missing(
-        &root.join("build.json"),
-        &pretty(&json!({
-            "build": {
-                "command": ["sh", "build.sh", "{name}", "{version}", "{platform}"],
-                "artifact": "out/{name}"
+    let context = crate::project_templates::context(
+        &id,
+        &name,
+        &version,
+        &desc,
+        headless,
+        kind != "complex",
+    );
+    let written = crate::project_templates::apply_project(root, &frontend.id, &backend.id, &context)?;
+    let created = !written.is_empty();
+    let svelte_editor = crate::project_templates::is_svelte_editor(frontend);
+    if svelte_editor && !headless {
+        let pages = root.join("webxui").join("pages");
+        fs::create_dir_all(&pages)
+            .map_err(|error| format!("创建 {} 失败：{error}", pages.display()))?;
+    }
+    if backend.language == "rust" {
+        let build_script_path = root.join("build.sh");
+        if let Ok(current) = fs::read_to_string(&build_script_path) {
+            if is_legacy_standard_build_script(&current) {
+                fs::write(&build_script_path, BUILD_SH.as_bytes()).map_err(|error| {
+                    format!("写入 {} 失败：{error}", build_script_path.display())
+                })?;
             }
-        })),
-    )?;
-    let build_script_path = root.join("build.sh");
-    match fs::read_to_string(&build_script_path) {
-        Ok(current) if is_legacy_standard_build_script(&current) => {
-            fs::write(&build_script_path, BUILD_SH.as_bytes())
-                .map_err(|error| format!("写入 {} 失败：{error}", build_script_path.display()))?;
-        }
-        Ok(_) => {}
-        Err(_) => {
-            created |= write_if_missing(&build_script_path, BUILD_SH.as_bytes())?;
         }
     }
-    created |= write_if_missing(
-        &root.join("webxui").join("package.json"),
-        &pretty(&json!({
-            "name": "webxui-app",
-            "private": true,
-            "type": "module",
-            "scripts": {
-                "dev": "vite",
-                "build": "vite build",
-                "preview": "vite preview"
-            },
-            "dependencies": { "svelte": "^5.60.2" },
-            "devDependencies": {
-                "@sveltejs/vite-plugin-svelte": "^7.3.3",
-                "typescript": "^7.0.2",
-                "vite": "^8.4.2"
-            }
-        })),
-    )?;
-    created |= write_if_missing(
-        &root.join("webxui").join("vite.config.ts"),
-        VITE_CONFIG_TS.as_bytes(),
-    )?;
-    created |= write_if_missing(
-        &root.join("webxui").join("tsconfig.json"),
-        TSCONFIG_JSON.as_bytes(),
-    )?;
-    created |= write_if_missing(
-        &root.join("webxui").join("index.html"),
-        INDEX_HTML.as_bytes(),
-    )?;
-    created |= write_if_missing(
-        &root.join("webxui").join("main.ts"),
-        MAIN_TS.as_bytes(),
-    )?;
-    created |= write_if_missing(
-        &root.join("webxui").join("app.css"),
-        APP_CSS.as_bytes(),
-    )?;
-    let lib = root.join("webxui").join("lib");
-    fs::create_dir_all(&lib).map_err(|error| format!("创建 {} 失败：{error}", lib.display()))?;
-    created |= write_if_missing(&lib.join("App.svelte"), APP_SVELTE.as_bytes())?;
-    let entry_template = if include_default_page {
-        ENTRY_PAGE_TS
-    } else {
-        EMPTY_ENTRY_PAGE_TS
-    };
-    created |= write_if_missing(&lib.join("entry-page.ts"), entry_template.as_bytes())?;
-    created |= write_if_missing(
-        &lib.join("router.svelte.ts"),
-        ROUTER_SVELTE_TS.as_bytes(),
-    )?;
-    created |= write_if_missing(&lib.join("pages.ts"), PAGES_TS.as_bytes())?;
-    let pages = root.join("webxui").join("pages");
-    fs::create_dir_all(&pages).map_err(|error| format!("创建 {} 失败：{error}", pages.display()))?;
-    if include_default_page {
-        created |= write_if_missing(&pages.join("home.svelte"), HOME_SVELTE.as_bytes())?;
-    }
-    let sdk_git = SDK_GIT_URL;
-    let sdk_rev = SDK_GIT_REV;
-    created |= write_if_missing(
-        &root.join("Cargo.toml"),
-        format!(
-            "[package]\nname = \"{id}\"\nversion = \"{version}\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\nsvcd-plugin = {{ git = \"{sdk_git}\", rev = \"{sdk_rev}\", package = \"svcd-plugin\" }}\nwebxui-app-runtime = {{ git = \"{sdk_git}\", rev = \"{sdk_rev}\", package = \"webxui-app-runtime\" }}\nserde_json = \"1\"\n\n[[bin]]\nname = \"{id}\"\npath = \"src/main.rs\"\n"
-        )
-        .as_bytes(),
-    )?;
-    created |= write_if_missing(&root.join("src").join("main.rs"), BACKEND_MAIN.as_bytes())?;
-    created |= write_if_missing(
-        &root.join("README.md"),
-        format!(
-            "# {name}\n\n标准 spk 工程（ADR-0075）。\n\n- `package/manifest.json`：插件声明（能力/入口）\n- `webxui/`：Vite + Svelte 5 前端工程根（`pages/*.svelte` 页面源、`components/*.svelte` 项目组件、`lib/`、`tests/`）；样式使用项目现有 CSS、`styles/` 令牌与内置组件样式\n- `src/main.rs`：Rust 后端；标准工程 `src/` 只放后端\n- `build.json` / `build.sh`：有页面的项目先执行 Vite 构建到 `package/payload/web`，再构建 Rust 后端；无页面/headless 项目跳过前端，不要求 Node/pnpm；运行时不依赖 Node\n\n页面交互使用标准 Svelte 事件与宿主模块 SDK；业务持久化走项目后端 `state` 能力，临时 UI 状态用 Svelte runes + sessionStorage；不使用旧声明式动作协议、旧 UI 状态桥或 window 全局状态桥。\n"
-        )
-        .as_bytes(),
-    )?;
-    if !root.join("changelog.json").exists() {
-        created |= write_if_missing(
-            &root.join("changelog.json"),
-            &pretty(&json!({"schema": 1, "id": id, "releases": []})),
-        )?;
+    if svelte_editor
+        && written
+            .iter()
+            .any(|relative| relative == "package/manifest.json")
+    {
+        sync_manifest_ui(root, headless)?;
     }
     ensure_gitignore(root)?;
-    let components = root.join("webxui").join("components");
-    fs::create_dir_all(&components)
-        .map_err(|error| format!("创建 {} 失败：{error}", components.display()))?;
-    created |= write_if_missing(&components.join(".gitkeep"), b"")?;
-    let tests = root.join("webxui").join("tests");
-    fs::create_dir_all(&tests)
-        .map_err(|error| format!("创建 {} 失败：{error}", tests.display()))?;
-    created |= write_if_missing(&tests.join(".gitkeep"), b"")?;
-    let manifest_path = root.join("package").join("manifest.json");
-    if !manifest_path.exists() {
-        let mut manifest = json!({
-            "schema": 1,
-            "id": id,
-            "name": name,
-            "version": version,
-            "minSvcd": "0.2.13",
-            "desc": desc,
-            "dependencies": [],
-            "protocol": 1,
-            "exec": { "path": format!("payload/bin/{id}"), "ready": "notify" },
-            "capabilities": [{
-                "name": "ping",
-                "effect": "read",
-                "desc": "示例能力：回显 message，用于验证插件协议",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "message": { "type": "string" } },
-                    "additionalProperties": false
-                }
-            }, {
-                "name": "state",
-                "effect": "write",
-                "desc": "标准项目状态持久化：load/save/delete/get/set/patch，写插件 data/state/state.json",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "op": { "type": "string" },
-                        "state": {},
-                        "path": { "type": "string" },
-                        "value": {},
-                        "patch": { "type": "object" }
-                    },
-                    "required": ["op"],
-                    "additionalProperties": false
-                }
-            }, {
-                "name": "bootstrap",
-                "effect": "write",
-                "desc": "安装时执行项目表迁移（经宿主 Turso 插件执行幂等 migrate）",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "database": { "type": "string" },
-                        "migrations": { "type": "array" }
-                    },
-                    "required": ["database", "migrations"],
-                    "additionalProperties": false
-                }
-            }]
-        });
-        if project_exposes_web_ui(root) && root.join("webxui").join("index.html").is_file() {
-            manifest["ui"] = json!({ "type": "web", "entry": "index.html" });
-        }
-        created |= write_if_missing(&manifest_path, &pretty(&manifest))?;
-    }
     Ok(created)
 }
 
+/// Svelte 前端创建/首次补脚手架时，按是否真的有页面同步 manifest 的 `ui`。
+fn sync_manifest_ui(root: &Path, headless: bool) -> Result<bool, String> {
+    let path = root.join("package").join("manifest.json");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("读取 {} 失败：{error}", path.display())),
+    };
+    let mut manifest: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("{} 不是 JSON：{error}", path.display()))?;
+    let Some(object) = manifest.as_object_mut() else {
+        return Ok(false);
+    };
+    let ui = json!({ "type": "web", "entry": "index.html" });
+    let has_index = root.join("webxui").join("index.html").is_file();
+    let expose = !headless && has_svelte_pages(root) && has_index;
+    let changed = if expose {
+        if object.get("ui") == Some(&ui) {
+            false
+        } else {
+            object.insert("ui".to_string(), ui);
+            true
+        }
+    } else {
+        object.remove("ui").is_some()
+    };
+    if changed {
+        fs::write(&path, pretty(&manifest))
+            .map_err(|error| format!("写入 {} 失败：{error}", path.display()))?;
+    }
+    Ok(changed)
+}
+
+/// 只有前端模板声明 `builtin_components` 且项目非 headless 时才安装内置组件库。
+pub fn ensure_project_components(
+    root: &Path,
+    paths: &crate::components::Paths,
+) -> Result<usize, String> {
+    let frontend = project_frontend(root)?;
+    if !frontend.builtin_components || crate::project_templates::headless(root) {
+        return Ok(0);
+    }
+    install_builtin_components(root, paths)
+}
+
+/// 后端模板声明为 Rust 时才执行源码导出/发布前的 Rust 后端迁移。
+pub fn ensure_template_source_backend(root: &Path) -> Result<(), String> {
+    if project_backend(root)?.language == "rust" {
+        ensure_source_backend(root)
+    } else {
+        Ok(())
+    }
+}
+
 /// 脚手架默认首页的源码，仅供迁移识别与测试使用。
+#[cfg(test)]
 pub(crate) fn default_home_page_source() -> &'static str {
     HOME_SVELTE
 }
@@ -1352,8 +1227,15 @@ fn inject_no_ui_build_recipe(
 /// 准备标准工程构建：补齐脚手架，把发布计划里的版本/身份写进 package manifest。
 pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     ensure_scaffold(root, app)?;
-    ensure_entry_page_support(root)?;
-    write_entry_page(root, app)?;
+    let selection = project_selection(root)?;
+    let frontend = crate::project_templates::frontend_info(&selection.frontend)?;
+    let backend = crate::project_templates::backend_info(&selection.backend)?;
+    let headless = crate::project_templates::headless(root);
+    let svelte_editor = crate::project_templates::is_svelte_editor(&frontend);
+    if svelte_editor && !headless {
+        ensure_entry_page_support(root)?;
+        write_entry_page(root, app)?;
+    }
     let manifest_path = root.join("package").join("manifest.json");
     let cargo_path = root.join("Cargo.toml");
     let main_path = root.join("src").join("main.rs");
@@ -1367,9 +1249,11 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
             (main_path, main_backup),
         ],
     };
-    // 所有标准项目（含无数据表迁移的旧项目）都切到 git 依赖，确保 template.build
+    // Rust 模板（含无数据表迁移的旧项目）都切到 git 依赖，确保 template.build
     // 不再把 sdk/ 复制进项目；BuildGuard 在发布结束后恢复工作区原文件。
-    ensure_source_backend(root)?;
+    if backend.language == "rust" {
+        ensure_source_backend(root)?;
+    }
     let mut manifest: Value = serde_json::from_slice(
         &fs::read(&manifest_path).map_err(|error| format!("读取 {} 失败：{error}", manifest_path.display()))?,
     )
@@ -1382,10 +1266,16 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
     manifest["desc"] = json!(app_desc(app, &name));
     let has_index = root.join("webxui").join("index.html").is_file()
         || root.join("package").join("payload").join("web").join("index.html").is_file();
-    if project_exposes_web_ui(root) && has_index {
-        manifest["ui"] = json!({ "type": "web", "entry": "index.html" });
-    } else if let Some(object) = manifest.as_object_mut() {
-        object.remove("ui");
+    if headless {
+        if let Some(object) = manifest.as_object_mut() {
+            object.remove("ui");
+        }
+    } else if svelte_editor {
+        if project_exposes_web_ui(root) && has_index {
+            manifest["ui"] = json!({ "type": "web", "entry": "index.html" });
+        } else if let Some(object) = manifest.as_object_mut() {
+            object.remove("ui");
+        }
     }
     let meta_path = root.join(".webxui").join("project.json");
     let meta: Value = fs::read_to_string(&meta_path)
@@ -1416,7 +1306,15 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
         &published_database,
     )?;
     if !migrations.is_empty() {
-        ensure_bootstrap_backend(root)?;
+        if !backend.bootstrap {
+            return Err(format!(
+                "后端模板 {} 未声明 bootstrap，不能发布包含数据表迁移的项目",
+                backend.id
+            ));
+        }
+        if backend.language == "rust" {
+            ensure_bootstrap_backend(root)?;
+        }
         ensure_manifest_bootstrap_capability(&mut manifest)?;
         apply_post_install_bootstrap(
             &mut manifest,
@@ -1436,7 +1334,7 @@ pub fn prepare_build(root: &Path, app: &Value) -> Result<BuildGuard, String> {
         let process_path = std::env::var_os("PATH");
         let mut changed =
             merge_build_toolchain_env(&mut recipe, &toolchain, process_path.as_deref())?;
-        if !project_exposes_web_ui(root) {
+        if headless || (svelte_editor && !project_exposes_web_ui(root)) {
             inject_no_ui_build_recipe(root, &mut recipe, &mut guard)?;
             changed = true;
         }
@@ -1500,6 +1398,7 @@ mod tests {
         }
         assert!(!root.join("webxui/current.json").exists());
         assert!(!root.join("front").exists());
+        assert!(root.join(".webxui/template.json").is_file());
         let manifest: Value =
             serde_json::from_slice(&fs::read(root.join("package/manifest.json")).unwrap()).unwrap();
         assert_eq!(manifest["id"], json!("todo"));
@@ -1528,13 +1427,15 @@ mod tests {
         let build: Value = serde_json::from_slice(&fs::read(root.join("build.json")).unwrap()).unwrap();
         assert_eq!(build["build"]["command"][0], json!("sh"));
         let script = fs::read_to_string(root.join("build.sh")).unwrap();
-        assert!(script.contains("pnpm install"));
-        assert!(script.contains("pnpm run build"));
+        assert!(script.contains("webxui/build-frontend.sh"));
         assert!(script.contains("WEBXUI_NO_WEB_UI"));
         assert!(script.contains("\"headless\""));
         assert!(script.contains("webxui/pages/*.svelte"));
         assert!(!script.contains("front/"));
-        assert!(script.find("pnpm run build").unwrap() < script.find("cargo build").unwrap());
+        assert!(script.find("build-frontend.sh").unwrap() < script.find("cargo build").unwrap());
+        let frontend = fs::read_to_string(root.join("webxui/build-frontend.sh")).unwrap();
+        assert!(frontend.contains("pnpm install"));
+        assert!(frontend.contains("pnpm run build"));
         let readme = fs::read_to_string(root.join("README.md")).unwrap();
         assert!(readme.contains("无页面/headless 项目跳过前端"));
         let router = fs::read_to_string(root.join("webxui/lib/router.svelte.ts")).unwrap();
@@ -1555,6 +1456,40 @@ mod tests {
         fs::write(root.join("src/main.rs"), preserved).unwrap();
         assert!(!ensure_scaffold(&root, &app).unwrap());
         assert_eq!(fs::read_to_string(root.join("src/main.rs")).unwrap(), preserved);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn headless_scaffold_omits_webxui_and_prepare_build_does_not_restore_it() {
+        let root = temp_root("headless-scaffold");
+        let app = json!({"id": "todo", "name": "任务", "version": "0.1.0", "desc": "无页面应用"});
+        assert!(ensure_scaffold_for_templates(&root, &app, "complex", "svelte", "rust", true)
+            .unwrap());
+        assert!(!root.join("webxui").exists());
+        assert!(!root.join("webxui/current.json").exists());
+        assert!(!root.join("package/payload/web").exists());
+        assert!(root.join("src/main.rs").is_file());
+        assert!(root.join("Cargo.toml").is_file());
+        assert!(root.join(".webxui/template.json").is_file());
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(root.join("package/manifest.json")).unwrap()).unwrap();
+        assert!(manifest.get("ui").is_none(), "{manifest}");
+
+        fs::create_dir_all(root.join(".workbench")).unwrap();
+        fs::write(
+            root.join(".workbench/project.json"),
+            serde_json::to_vec_pretty(&json!({"kind": "complex", "headless": true})).unwrap(),
+        )
+        .unwrap();
+        {
+            let _guard = prepare_build(&root, &app).unwrap();
+            assert!(!root.join("webxui").exists(), "prepare_build 不能给 headless 补回前端");
+            let prepared: Value =
+                serde_json::from_slice(&fs::read(root.join("package/manifest.json")).unwrap())
+                    .unwrap();
+            assert!(prepared.get("ui").is_none(), "{prepared}");
+        }
+        assert!(!root.join("webxui").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

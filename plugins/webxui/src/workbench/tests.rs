@@ -2675,6 +2675,11 @@ fn headless_project_skips_prototype_and_allows_empty_release() {
         }),
     );
     assert_eq!(created["project"]["headless"], json!(true));
+    assert!(!workspace.join("webxui").exists());
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(workspace.join("package/manifest.json")).unwrap())
+            .unwrap();
+    assert!(manifest.get("ui").is_none(), "{manifest}");
     assert!(!workspace.join("webxui").join("pages").join("home.svelte").exists());
     let rejected_save = call_err(
         &wb,
@@ -2728,6 +2733,267 @@ fn headless_project_skips_prototype_and_allows_empty_release() {
         json!({"project_id": "p-headless"}),
     );
     assert_eq!(route_web["next"], json!("prototype"));
+}
+
+#[test]
+fn project_templates_catalog_lists_frontends_backends_and_defaults() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let catalog = call_ok(&wb, &host, "wb_project_templates", json!({}));
+    assert_eq!(catalog["defaults"]["frontend"], json!("svelte"));
+    assert_eq!(catalog["defaults"]["backend"], json!("rust"));
+    let frontends = catalog["frontends"].as_array().expect("frontends");
+    let svelte = frontends
+        .iter()
+        .find(|row| row["id"] == json!("svelte"))
+        .expect("svelte frontend");
+    assert_eq!(svelte["label"], json!("Svelte"));
+    assert_eq!(svelte["default"], json!(true));
+    assert_eq!(svelte["editor"], json!("svelte"));
+    assert_eq!(svelte["builtin_components"], json!(true));
+    let backends = catalog["backends"].as_array().expect("backends");
+    for id in ["rust", "c", "powershell"] {
+        assert!(
+            backends.iter().any(|row| row["id"] == json!(id)),
+            "missing backend {id}"
+        );
+    }
+    let rust = backends
+        .iter()
+        .find(|row| row["id"] == json!("rust"))
+        .expect("rust backend");
+    assert_eq!(rust["label"], json!("Rust"));
+    assert_eq!(rust["default"], json!(true));
+    assert_eq!(rust["bootstrap"], json!(true));
+    let c = backends
+        .iter()
+        .find(|row| row["id"] == json!("c"))
+        .expect("c backend");
+    assert_eq!(c["default"], json!(false));
+    assert_eq!(c["language"], json!("c"));
+}
+
+#[test]
+fn create_project_records_selected_frontend_and_backend_and_marker() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let workspace = temp_dir("selected-template");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p-template",
+            "workspace": workspace.to_string_lossy(),
+            "title": "Template App",
+            "kind": "complex",
+            "frontend": "svelte",
+            "backend": "rust"
+        }),
+    );
+    assert_eq!(created["project"]["frontend"], json!("svelte"));
+    assert_eq!(created["project"]["backend"], json!("rust"));
+    assert!(!workspace.join("webxui/pages/home.svelte").exists());
+    assert!(workspace.join("webxui/lib/App.svelte").is_file());
+    assert!(workspace.join("src/main.rs").is_file());
+    let meta: Value =
+        serde_json::from_slice(&fs::read(workspace.join(".workbench/project.json")).unwrap())
+            .unwrap();
+    assert_eq!(meta["frontend"], json!("svelte"));
+    assert_eq!(meta["backend"], json!("rust"));
+    let marker: Value = serde_json::from_slice(
+        &fs::read(workspace.join(".webxui/template.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(marker["schema"], json!(1));
+    assert_eq!(marker["frontend"], json!("svelte"));
+    assert_eq!(marker["backend"], json!("rust"));
+    let got = call_ok(
+        &wb,
+        &host,
+        "wb_project_get",
+        json!({"project_id": "p-template"}),
+    );
+    assert_eq!(got["project"]["frontend"], json!("svelte"));
+    assert_eq!(got["project"]["backend"], json!("rust"));
+}
+
+#[test]
+fn create_project_uses_c_and_powershell_backends_with_svelte_frontend() {
+    for backend in ["c", "powershell"] {
+        let paths = paths();
+        let wb = workbench(&paths);
+        let host = FakeHost::default();
+        let workspace = temp_dir(&format!("backend-{backend}"));
+        let created = call_ok(
+            &wb,
+            &host,
+            "wb_project_create",
+            json!({
+                "project_id": format!("p-{backend}"),
+                "workspace": workspace.to_string_lossy(),
+                "title": format!("Backend {backend}"),
+                "kind": "simple",
+                "frontend": "svelte",
+                "backend": backend
+            }),
+        );
+        assert_eq!(created["project"]["frontend"], json!("svelte"));
+        assert_eq!(created["project"]["backend"], json!(backend));
+        assert!(workspace.join("webxui/lib/App.svelte").is_file());
+        assert!(workspace.join("webxui/pages/home.svelte").is_file());
+        assert!(!workspace.join("Cargo.toml").exists());
+        if backend == "c" {
+            assert!(workspace.join("src/main.c").is_file());
+            assert!(workspace.join("src/svcd_plugin.h").is_file());
+            assert!(workspace.join("src/webxui_app_runtime.h").is_file());
+        } else {
+            assert!(workspace.join("src/main.ps1").is_file());
+            assert!(workspace.join("package/payload/lib/SvcdPlugin.ps1").is_file());
+            assert!(workspace.join("package/payload/lib/WebXuiAppRuntime.ps1").is_file());
+            assert!(workspace.join("platforms/unix.json").is_file());
+            assert!(workspace.join("platforms/windows.json").is_file());
+        }
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(workspace.join("package/manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["id"], json!(format!("backend-{backend}")));
+        assert!(manifest["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap["name"] == json!("state")));
+        let marker: Value = serde_json::from_slice(
+            &fs::read(workspace.join(".webxui/template.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(marker["frontend"], json!("svelte"));
+        assert_eq!(marker["backend"], json!(backend));
+    }
+}
+
+#[test]
+fn create_project_rejects_unknown_frontend_or_backend() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let workspace = temp_dir("unknown-template");
+    let frontend_error = call_err(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p-unknown-frontend",
+            "workspace": workspace.to_string_lossy(),
+            "title": "Unknown Frontend",
+            "kind": "simple",
+            "frontend": "does-not-exist"
+        }),
+    );
+    assert!(frontend_error.contains("未知的 WebXUI 前端模板"), "{frontend_error}");
+    assert!(frontend_error.contains("svelte"), "{frontend_error}");
+    let backend_error = call_err(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p-unknown-backend",
+            "workspace": workspace.to_string_lossy(),
+            "title": "Unknown Backend",
+            "kind": "simple",
+            "backend": "does-not-exist"
+        }),
+    );
+    assert!(backend_error.contains("未知的 WebXUI 后端模板"), "{backend_error}");
+    assert!(backend_error.contains("rust"), "{backend_error}");
+    assert!(backend_error.contains("powershell"), "{backend_error}");
+    assert!(!workspace.join(".webxui/template.json").exists());
+}
+
+#[test]
+fn headless_project_has_no_webxui_or_components_and_prepare_build_keeps_it_absent() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    for backend in ["rust", "c", "powershell"] {
+        let workspace = temp_dir(&format!("headless-no-webxui-{backend}"));
+        let created = call_ok(
+            &wb,
+            &host,
+            "wb_project_create",
+            json!({
+                "project_id": format!("p-headless-{backend}"),
+                "workspace": workspace.to_string_lossy(),
+                "title": "Headless Clean",
+                "kind": "complex",
+                "headless": true,
+                "frontend": "svelte",
+                "backend": backend
+            }),
+        );
+        assert_eq!(created["project"]["frontend"], json!("svelte"));
+        assert_eq!(created["project"]["backend"], json!(backend));
+        assert_eq!(created["project"]["headless"], json!(true));
+        assert!(!workspace.join("webxui").exists(), "{backend}: headless 不应生成 webxui/");
+        assert!(!workspace.join("webxui/current.json").exists());
+        assert!(workspace.join(".webxui/template.json").is_file());
+        let meta: Value =
+            serde_json::from_slice(&fs::read(workspace.join(".workbench/project.json")).unwrap())
+                .unwrap();
+        assert_eq!(meta["frontend"], json!("svelte"));
+        assert_eq!(meta["backend"], json!(backend));
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(workspace.join("package/manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["id"], json!("headless-clean"));
+        assert!(manifest.get("ui").is_none(), "{backend}: {manifest}");
+        assert_eq!(
+            crate::standard_project::ensure_project_components(&workspace, &paths).unwrap(),
+            0,
+            "{backend}: headless 不安装内置组件库"
+        );
+        assert!(!workspace.join("webxui").exists());
+
+        let app = json!({
+            "id": "headless-clean",
+            "name": "Headless Clean",
+            "version": "0.1.1",
+            "desc": "无页面应用"
+        });
+        {
+            let _guard = crate::standard_project::prepare_build(&workspace, &app).unwrap();
+            assert!(!workspace.join("webxui").exists(), "{backend}: prepare_build 不能补回前端");
+        }
+        assert!(!workspace.join("webxui").exists());
+        let build: Value =
+            serde_json::from_slice(&fs::read(workspace.join("build.json")).unwrap()).unwrap();
+        assert_eq!(build["build"]["command"][1], json!("build.sh"));
+    }
+}
+
+#[test]
+fn legacy_registry_record_defaults_to_svelte_and_rust() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "simple");
+    let registry_path = paths.data.join("workbench").join("projects.json");
+    let mut registry: Value =
+        serde_json::from_slice(&fs::read(&registry_path).unwrap()).unwrap();
+    let row = registry["projects"]["p1"].as_object_mut().unwrap();
+    row.remove("frontend");
+    row.remove("backend");
+    fs::write(&registry_path, serde_json::to_vec_pretty(&registry).unwrap()).unwrap();
+    let loaded = call_ok(
+        &wb,
+        &host,
+        "wb_project_get",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(loaded["project"]["frontend"], json!("svelte"));
+    assert_eq!(loaded["project"]["backend"], json!("rust"));
 }
 
 #[test]

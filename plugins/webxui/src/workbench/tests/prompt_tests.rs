@@ -1,20 +1,23 @@
 use super::*;
 
+const FRONTEND_ID: &str = "svelte";
+const BACKEND_ID: &str = "rust";
+
+fn prompt_text(name: &str) -> String {
+    let frontend = if name.ends_with("-headless") {
+        None
+    } else {
+        Some(FRONTEND_ID)
+    };
+    plugin_tools::webxui_template::webxui_compose_prompt(name, frontend, BACKEND_ID)
+        .unwrap_or_else(|error| panic!("读取提示词 {name} 失败：{error}"))
+}
+
 #[test]
 fn workbench_stage_prompts_do_not_require_tailwind() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("package")
-        .join("prompts");
-    let mut names: Vec<String> = fs::read_dir(&dir)
-        .expect("prompts dir")
-        .filter_map(|entry| entry.ok())
-        .filter_map(|entry| {
-            let path = entry.path();
-            (path.extension().and_then(|value| value.to_str()) == Some("md"))
-                .then(|| path.file_stem()?.to_str().map(str::to_string))
-                .flatten()
-        })
-        .collect();
+    let mut names =
+        plugin_tools::webxui_template::webxui_common_prompt_names().expect("公共提示词列表");
+    names.push("prototype".to_string());
     names.sort();
     assert_eq!(
         names,
@@ -33,7 +36,7 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
         ]
     );
     for name in names {
-        let text = fs::read_to_string(dir.join(format!("{name}.md"))).expect("prompt file");
+        let text = prompt_text(&name);
         assert!(
             !text.to_lowercase().contains("tailwind"),
             "{name}.md 仍要求 Tailwind，但标准工程脚手架已移除 Tailwind"
@@ -43,9 +46,11 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
                 text.contains("无页面应用"),
                 "{name}.md 缺少无页面应用约束"
             );
+            assert!(!text.contains("webxui/"), "{name}.md 仍提到前端目录");
+            assert!(!text.contains("webxui/pages"), "{name}.md 仍提到前端页面目录");
             assert!(
-                text.contains("webxui/pages/*.svelte"),
-                "{name}.md 缺少禁止页面写入的说明"
+                !text.to_lowercase().contains("svelte"),
+                "{name}.md 仍把 Svelte 前端写进 headless 提示词"
             );
             assert!(
                 !text.contains("data-wx-id") && !text.contains("PageCodec"),
@@ -68,8 +73,7 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
             );
         }
     }
-    let prototype =
-        fs::read_to_string(dir.join("prototype.md")).expect("prototype prompt");
+    let prototype = prompt_text("prototype");
     assert!(prototype.contains("data-wx-id=\"root\""));
     assert!(prototype.contains("不要 import 项目自定义组件"));
     assert!(prototype.contains("不要生成单独 JSON 数据文件"));
@@ -92,8 +96,7 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     assert!(!prototype.contains("新增节点可省略"));
     assert!(!prototype.contains("read_image"));
     assert!(prototype.contains("不要用 PowerShell/Python/System.Drawing"));
-    let dev_ticket =
-        fs::read_to_string(dir.join("dev-ticket.md")).expect("dev-ticket prompt");
+    let dev_ticket = prompt_text("dev-ticket");
     assert!(dev_ticket.contains("直接输出 `question` 围栏并结束本回合，不要先调用"));
     assert!(dev_ticket.contains("调用 `wb_dev_ticket_fail` 后不要在同一回复再输出 `question` 围栏"));
     assert!(dev_ticket.contains("svelte_build({ project_id, workspace })"));
@@ -110,10 +113,10 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
             "dev-ticket.md 缺少串行模式变量 {placeholder}"
         );
     }
-    let dev_headless =
-        fs::read_to_string(dir.join("dev-ticket-headless.md")).expect("headless dev prompt");
+    let dev_headless = prompt_text("dev-ticket-headless");
     assert!(dev_headless.contains("无页面应用"));
-    assert!(dev_headless.contains("不要创建或修改 `webxui/pages/*.svelte`"));
+    assert!(!dev_headless.contains("webxui/"));
+    assert!(!dev_headless.contains("webxui/pages"));
     assert!(!dev_headless.contains("data-wx-id"));
     for placeholder in [
         "{{worktree_kind}}",
@@ -126,8 +129,7 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
             "dev-ticket-headless.md 缺少串行模式变量 {placeholder}"
         );
     }
-    let spec_review_headless = fs::read_to_string(dir.join("spec-review-headless.md"))
-        .expect("headless spec review prompt");
+    let spec_review_headless = prompt_text("spec-review-headless");
     assert!(spec_review_headless.contains("跳过原型/G2"));
     assert!(!spec_review_headless.contains("wb_prototype_pages_list"));
 

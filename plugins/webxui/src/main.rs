@@ -28,6 +28,7 @@ mod export_zip;
 mod files;
 mod preview;
 mod project_bundle;
+mod project_templates;
 mod publish;
 mod svelte_components;
 mod svelte_islands;
@@ -101,6 +102,7 @@ const CAPABILITIES: &[&str] = &[
     "publish_app",
     "publish_workspace",
     "publish",
+    "wb_project_templates",
     "wb_project_create",
     "wb_project_list",
     "wb_project_get",
@@ -2063,7 +2065,7 @@ impl Webui {
                 .unwrap_or("local");
             if packaging == "standard" && target_kind == "local" {
                 crate::standard_project::ensure_scaffold(&root, &assembly.app)?;
-                crate::standard_project::install_builtin_components(&root, &self.paths)?;
+                crate::standard_project::ensure_project_components(&root, &self.paths)?;
                 if let Some(object) = publish_args.as_object_mut() {
                     object.insert("projectDir".to_string(), json!(root.to_string_lossy()));
                     object.insert("platform".to_string(), json!(platform));

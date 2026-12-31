@@ -55,10 +55,10 @@ esac
 "#;
 
 pub const STANDARD_BUILD_SH: &str = r#"#!/bin/sh
-# WebXUI 标准 spk 构建脚本（ADR-0075）。
+# WebXUI 标准 spk 构建脚本（ADR-0075 / ADR-0165）。
 # 用法：sh build.sh <name> <version> <platform>
-# 有页面的项目由 Vite 构建到 package/payload/web；无页面/headless 项目跳过前端，
-# 不要求 Node/pnpm；运行时不依赖 Node。
+# 有页面的项目由前端模板的 webxui/build-frontend.sh 构建到 package/payload/web；
+# 无页面/headless 项目跳过前端，不要求 Node/pnpm；运行时不依赖 Node。
 set -eu
 NAME=$1
 VERSION=$2
@@ -90,24 +90,11 @@ if [ "$WEB_UI" = "0" ]; then
   echo "WebXUI headless/no-page project: skipping frontend build (Node/pnpm not required)" >&2
   rm -rf "$HERE/package/payload/web"
 else
-  if ! command -v pnpm >/dev/null 2>&1; then
-    echo "WebXUI frontend build requires pnpm (Node.js); install Node/pnpm before building" >&2
+  if [ ! -f "$HERE/webxui/build-frontend.sh" ]; then
+    echo "WebXUI frontend template has no webxui/build-frontend.sh" >&2
     exit 1
   fi
-
-  (
-    cd "$HERE/webxui"
-    if [ -f pnpm-lock.yaml ]; then
-      pnpm install --frozen-lockfile
-    else
-      pnpm install
-    fi
-    pnpm run build
-  )
-
-  rm -rf "$HERE/package/payload/web"
-  mkdir -p "$HERE/package/payload/web"
-  cp -R "$HERE/webxui/dist/." "$HERE/package/payload/web/"
+  sh "$HERE/webxui/build-frontend.sh" "$HERE"
 fi
 
 command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"

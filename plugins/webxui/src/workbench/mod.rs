@@ -77,6 +77,7 @@ pub fn call(
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let paths = workbench.paths();
     match name {
+        "wb_project_templates" => crate::project_templates::catalog(),
         "wb_project_create" => store::create_project(paths, arguments),
         "wb_project_list" => store::list_projects(paths),
         "wb_project_get" => {
@@ -791,6 +792,7 @@ fn tickets_list(workbench: &Workbench, arguments: &Value) -> Result<Value, Strin
 }
 
 pub const CAPABILITIES: &[&str] = &[
+    "wb_project_templates",
     "wb_project_create",
     "wb_project_list",
     "wb_project_get",

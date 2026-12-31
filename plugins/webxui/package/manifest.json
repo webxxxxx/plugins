@@ -1236,9 +1236,19 @@
       }
     },
     {
+      "name": "wb_project_templates",
+      "effect": "read",
+      "desc": "列出可选的 WebXUI 前端/后端模板（来自 plugin-tools templates/webxui）与默认项",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "wb_project_create",
       "effect": "write",
-      "desc": "创建/登记工作台项目：simple（现有 WebXUI 用法）或 complex（完整流水线）；complex 会在工作区初始化 .workbench/.scratch 与初始修订",
+      "desc": "创建/登记工作台项目：simple（现有 WebXUI 用法）或 complex（完整流水线）；frontend 与 backend 独立取模板（缺省为 Svelte + Rust）；complex 会在工作区初始化 .workbench/.scratch 与初始修订，headless 不生成前端",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1266,6 +1276,14 @@
           },
           "skip_review": {
             "type": "boolean"
+          },
+          "frontend": {
+            "type": "string",
+            "description": "WebXUI 前端模板 id；省略时使用默认前端模板（Svelte）"
+          },
+          "backend": {
+            "type": "string",
+            "description": "WebXUI 后端模板 id；省略时使用默认后端模板（Rust）"
           }
         },
         "additionalProperties": false,
@@ -1998,7 +2016,7 @@
     {
       "name": "wb_prompt_render",
       "effect": "read",
-      "desc": "渲染随包 package/prompts/<name>.md 阶段提示词模板（{{变量}} 占位，缺失变量报错）",
+      "desc": "渲染当前项目模板的阶段提示词（plugin-tools templates/webxui；{{变量}} 占位，缺失变量报错）",
       "inputSchema": {
         "type": "object",
         "properties": {

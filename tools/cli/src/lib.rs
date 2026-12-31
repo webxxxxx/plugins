@@ -23,6 +23,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub mod frontend_build;
 pub mod frontend_pack;
 pub mod webxui_build;
+pub mod webxui_template;
 
 pub use frontend_pack::{prepare_frontend, FrontendMode, PreparedFrontend};
 

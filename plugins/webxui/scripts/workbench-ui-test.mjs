@@ -87,6 +87,25 @@ test("project create validates workspace and defaults kind/title", () => {
   assert.throws(() => projectCreateArgs({ workspace: "relative/path" }), /绝对路径/);
 });
 
+test("project create passes selected frontend and backend and keeps old calls compatible", () => {
+  assert.equal(
+    projectCreateArgs({ workspace: "/tmp/x", frontend: "svelte", backend: "c" }).frontend,
+    "svelte",
+  );
+  assert.equal(
+    projectCreateArgs({ workspace: "/tmp/x", frontend: "svelte", backend: "c" }).backend,
+    "c",
+  );
+  assert.equal(
+    projectCreateArgs({ workspace: "/tmp/x", frontend: "  ", backend: "" }).frontend,
+    undefined,
+  );
+  assert.equal(
+    projectCreateArgs({ workspace: "/tmp/x", frontend: " ", backend: " " }).backend,
+    undefined,
+  );
+});
+
 test("decision open parses option lines and free text guard", () => {
   const args = decisionOpenArgs("p1", {
     question: "选一个",

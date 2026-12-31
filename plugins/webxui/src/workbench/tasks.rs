@@ -20,6 +20,22 @@ use super::store::{now_ms, project, require_string};
 use super::wake::{WakeResult, WorkbenchWake};
 use crate::components::Paths;
 
+/// 插件安装目录下的随包子目录（flows 等；兼容版本目录与 package/ 布局）。
+fn resolve_package_subdir(plugin_dir: &Path, name: &str) -> Option<PathBuf> {
+    let direct = plugin_dir.join(name);
+    if direct.is_dir() {
+        return Some(direct);
+    }
+    if let Ok(version) = std::fs::read_to_string(plugin_dir.join("current")) {
+        let versioned = plugin_dir.join(version.trim()).join(name);
+        if versioned.is_dir() {
+            return Some(versioned);
+        }
+    }
+    let packaged = plugin_dir.join("package").join(name);
+    packaged.is_dir().then_some(packaged)
+}
+
 #[derive(Clone)]
 pub struct Workbench {
     pub(super) paths: Paths,
@@ -27,8 +43,8 @@ pub struct Workbench {
     pub(super) agent: Arc<dyn AgentHost>,
     /// 后台任务结束时向 flow 发信号用；测试替身为 None。
     peer: Option<Peer>,
-    /// 随包 `package/prompts/` 目录；构造时探测一次。
-    prompts_dir: Option<PathBuf>,
+    /// 随包 `package/workbench-flows/` 目录；构造时探测一次。
+    flows_dir: Option<PathBuf>,
     /// deck tracker 适配；生产走宿主桥，测试用替身。
     pub(super) tracker: Arc<dyn super::tracker::TrackerHost>,
     /// 进程内唤醒：后台 watch/dev_run 等待事件或低频兜底时被叫醒。
@@ -43,15 +59,15 @@ impl Workbench {
     }
 
     pub fn new(paths: &Paths, context: &Context) -> Self {
-        let prompts_dir = context
+        let flows_dir = context
             .plugin_dir()
-            .and_then(|dir| super::prompts::resolve_package_subdir(dir, "prompts"));
+            .and_then(|dir| resolve_package_subdir(dir, "workbench-flows"));
         Workbench {
             paths: paths.clone(),
             tasks: BackgroundRuntime::new(context),
             agent: Arc::new(PeerAgentHost::new(context.peer())),
             peer: Some(context.peer()),
-            prompts_dir,
+            flows_dir,
             tracker: Arc::new(super::tracker::PeerTrackerHost::new(context.peer())),
             wake: WorkbenchWake::default(),
             config_path: crate::workbench_config::active_config_path(context),
@@ -86,14 +102,12 @@ impl Workbench {
         self.config_path = path;
     }
 
-    pub(super) fn prompts_dir(&self) -> Option<&Path> {
-        self.prompts_dir.as_deref()
-    }
-
-    /// 随包 flow 目录（与 prompts 同级）；启动同步失败时，实施需求前还能再同步一次。
+    /// 随包 flow 目录；启动同步失败时，实施需求前还能再同步一次。
     pub(super) fn flows_dir(&self) -> Option<PathBuf> {
-        let dir = self.prompts_dir.as_ref()?.parent()?.join("workbench-flows");
-        dir.is_dir().then_some(dir)
+        self.flows_dir
+            .as_ref()
+            .filter(|dir| dir.is_dir())
+            .cloned()
     }
 
     #[cfg(test)]
@@ -123,10 +137,10 @@ impl Workbench {
             tasks: BackgroundRuntime::with_dir(Some(tasks_dir), svcd_plugin::Cancel::default(), 4),
             agent,
             peer: None,
-            prompts_dir: Some(
+            flows_dir: Some(
                 PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                     .join("package")
-                    .join("prompts"),
+                    .join("workbench-flows"),
             ),
             tracker,
             wake: WorkbenchWake::default(),

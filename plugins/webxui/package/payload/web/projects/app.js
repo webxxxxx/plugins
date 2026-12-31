@@ -2060,6 +2060,24 @@ function openEditor(fileId, page) {
 }
 
 async function newProject() {
+  let catalog;
+  try {
+    catalog = await invoke("wb_project_templates", {});
+  } catch (error) {
+    fail(error);
+    return;
+  }
+  const frontends = Array.isArray(catalog?.frontends) ? catalog.frontends : [];
+  const backends = Array.isArray(catalog?.backends) ? catalog.backends : [];
+  if (frontends.length === 0 || backends.length === 0) {
+    fail(new Error("没有可用的 WebXUI 前端或后端模板"));
+    return;
+  }
+  const defaults = catalog?.defaults || {};
+  const defaultFrontend =
+    defaults.frontend || frontends.find((template) => template.default)?.id || frontends[0].id;
+  const defaultBackend =
+    defaults.backend || backends.find((template) => template.default)?.id || backends[0].id;
   const values = await formDialog({
     title: "新建项目",
     submit: "创建",
@@ -2073,6 +2091,27 @@ async function newProject() {
           { value: "simple", label: "简单项目（页面 + 数据表）" },
           { value: "complex", label: "复杂项目（需求 → 原型 → 开发 → 发布）" },
         ],
+      },
+      {
+        name: "frontend",
+        label: "前端模板",
+        type: "select",
+        value: defaultFrontend,
+        options: frontends.map((template) => ({
+          value: template.id,
+          label: template.label || template.id,
+        })),
+        showIf: (values) => !(values.kind === "complex" && values.headless === true),
+      },
+      {
+        name: "backend",
+        label: "后端模板",
+        type: "select",
+        value: defaultBackend,
+        options: backends.map((template) => ({
+          value: template.id,
+          label: template.label || template.id,
+        })),
       },
       { name: "name", label: "项目名称", value: "", placeholder: "例如 待办清单" },
       {
@@ -2120,6 +2159,8 @@ async function newProject() {
         workspace,
         title: values.name,
         kind: "complex",
+        frontend: values.frontend,
+        backend: values.backend,
         headless: values.headless === true,
         skip_review: values.skip_review === true,
       });
@@ -2130,6 +2171,8 @@ async function newProject() {
     const created = await invoke("wb_project_create", {
       title: values.name,
       kind: "simple",
+      frontend: values.frontend,
+      backend: values.backend,
     });
     await loadFiles();
     await selectProject(created.project.id);

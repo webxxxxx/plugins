@@ -154,6 +154,12 @@ impl Template {
         let mut languages: Vec<String> = entries
             .flatten()
             .filter(|entry| entry.path().is_dir())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| LANGUAGES.contains(&name))
+            })
             .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
             .collect();
         languages.sort();

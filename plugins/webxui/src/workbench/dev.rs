@@ -39,7 +39,7 @@ fn requirement_id_of(object: &serde_json::Map<String, Value>) -> Option<String> 
 
 
 pub(super) fn dev_prompt(
-    workbench: &Workbench,
+    _workbench: &Workbench,
     project: &Project,
     ticket: &Value,
     execution_id: &str,
@@ -61,7 +61,8 @@ pub(super) fn dev_prompt(
     };
     let worktree_variables = dev_worktree_prompt_variables(serial);
     super::prompts::render_text_for_project(
-        workbench,
+        Some(project.frontend.as_str()),
+        &project.backend,
         "dev-ticket",
         &json!({
             "project_id": project.id,

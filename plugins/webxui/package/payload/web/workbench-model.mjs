@@ -99,6 +99,10 @@ export function projectCreateArgs(form) {
   const kind = form?.kind === 'complex' ? 'complex' : 'simple';
   const title = asText(form?.title) || '未命名项目';
   const args = { workspace, title, kind };
+  const frontend = asText(form?.frontend);
+  const backend = asText(form?.backend);
+  if (frontend) args.frontend = frontend;
+  if (backend) args.backend = backend;
   if (kind === 'complex' && form?.headless === true) args.headless = true;
   if (kind === 'complex' && form?.skip_review === true) args.skip_review = true;
   return args;

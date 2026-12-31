@@ -21,11 +21,15 @@ $script:SvcdProtocolIn = $null
 $script:SvcdProtocolOut = $null
 $script:SvcdProtocolClaimed = $false
 $script:SvcdNullIn = $null
+$script:SvcdPeerToken = $null
+$script:SvcdPeerSeq = 0
 
 function Initialize-SvcdProtocol {
     if ($script:SvcdProtocolClaimed) { return }
 
-    # 协议壳没有 Peer，票据不留给 handler 或子进程。
+    # WebXUI bootstrap 需要排队向宿主发 svcd.call；票据只在脚本作用域保留，
+    # 从环境移除，handler 与其子进程看不到。
+    $script:SvcdPeerToken = $env:SVCD_PLUGIN_TOKEN
     Remove-Item Env:SVCD_PLUGIN_TOKEN -ErrorAction SilentlyContinue
 
     $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -197,6 +201,30 @@ function Send-SvcdNotification {
     Send-SvcdMessage @{ jsonrpc = '2.0'; method = $Method; params = $Params }
 }
 
+# 向宿主服务排队一次 svcd.call。WebXUI bootstrap 在 postInstall hook 中调用；
+# 宿主在 hook 返回后才处理请求，因此这里不等待回复，主循环会忽略 response frame。
+function Send-SvcdPeerCall {
+    param(
+        [Parameter(Mandatory = $true)][string]$Service,
+        [Parameter(Mandatory = $true)][string]$Capability,
+        $Arguments = @{}
+    )
+    if ([string]::IsNullOrEmpty($script:SvcdPeerToken)) { return $false }
+    $script:SvcdPeerSeq += 1
+    Send-SvcdMessage @{
+        jsonrpc = '2.0'
+        id      = 900000000 + $script:SvcdPeerSeq
+        method  = 'svcd.call'
+        params  = @{
+            token      = $script:SvcdPeerToken
+            service    = $Service
+            capability = $Capability
+            arguments  = $Arguments
+        }
+    }
+    return $true
+}
+
 # Serve the protocol until stdin closes or the host asks us to stop.
 function Invoke-SvcdPlugin {
     param(
@@ -222,6 +250,8 @@ function Invoke-SvcdPlugin {
             continue
         }
         if ($null -eq $request) { continue }
+        # svcd.call 的 response frame 没有 method，忽略。
+        if ($null -eq $request.PSObject.Properties['method']) { continue }
 
         $hasId = $null -ne $request.PSObject.Properties['id']
         $id = if ($hasId) { $request.id } else { $null }

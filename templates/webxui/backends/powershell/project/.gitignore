@@ -1,0 +1,10 @@
+.workbench/revision.json
+.workbench/index.json
+releases/pending.json
+target/
+out/
+dist/
+.vite/
+node_modules/
+sdk/
+package/payload/bin/

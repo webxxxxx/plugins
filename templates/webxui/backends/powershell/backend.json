@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "powershell",
+  "label": "PowerShell",
+  "description": "PowerShell 后端（SDK 自带 webxui-app-runtime）",
+  "default": false,
+  "language": "powershell",
+  "runtime": "webxui-app-runtime",
+  "bootstrap": true,
+  "vendor": [
+    { "source": "sdk/powershell/SvcdPlugin.ps1", "target": "package/payload/lib/SvcdPlugin.ps1" },
+    { "source": "sdk/powershell/WebXuiAppRuntime.ps1", "target": "package/payload/lib/WebXuiAppRuntime.ps1" }
+  ]
+}

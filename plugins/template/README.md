@@ -23,8 +23,12 @@ JSON 结果。组件包自带 `templates/` 与 `sdk/`（构建时从仓库根复
 WebXUI `build.sh` 契约与打包/校验逻辑都在 `plugin-tools` crate（本组件直接依赖它），
 最终仍由宿主 `plugin bundle` 打包。标准 WebXUI 工程在 `frontend:auto`（默认）下先用
 QuickJS 构建前端，再只跑 cargo，不需要 Node/pnpm；QuickJS 失败且环境有 pnpm 时才回退
-项目原 `build.json`（Vite），`quickjs` 禁止回退，自定义 `build.sh` 保持原流程。创建工程时 Rust 模板会把 SDK 复制到工程
-内的 `sdk/rust/` 并把 `Cargo.toml` 指向它，因此工程不在 plugins 仓库里也能独立构建。
+项目原 `build.json`（Vite），`quickjs` 禁止回退，自定义 `build.sh` 保持原流程（C/PowerShell
+后端的页面工程因此走项目自己的 Vite helper，需要 Node/pnpm）。标准 Rust 工程的 `Cargo.toml` 以 git
+依赖引用 `svcd-plugin` 与 `webxui-app-runtime`；C/PowerShell 后端模板在创建项目时把 SDK 协议壳与
+WebXUI runtime 写入工程（由模板的 `backend.json` 声明）。
+
+`templates/webxui/` 是 WebXUI 项目模板分组（ADR-0165），不是 `template` 的语言模板：`templates` 只列出 `LANGUAGES` 中的六个语言，`create` 也不接受 `webxui`。该目录由 `plugin-tools` 的 `webxui_template` 模块编译期嵌入，供 WebXUI 创建项目时**独立选择前端与后端模板**并读取组合提示词：公共阶段提示词在 `common/prompts/`，前端模板在 `frontends/<id>/`（`frontend.json`、`project/`、`prompts/`），后端模板在 `backends/<id>/`（`backend.json`、`project/`、`prompts/`，可用 `vendor` 声明 SDK 源文件与目标路径）。默认前端 `svelte`、默认后端 `rust`，另有 `c` 与 `powershell` 后端。新增前端/后端模板只需增加对应目录并重建 plugin-tools 及使用它的 template core/WebXUI。
 
 ## 配置
 
