@@ -3287,6 +3287,19 @@ mod tests {
     }
 
     #[test]
+    fn workbench_declares_project_auto_approval_capabilities() {
+        for name in [
+            "wb_project_auto_approval_get",
+            "wb_project_auto_approval_set",
+        ] {
+            assert!(
+                workbench::CAPABILITIES.contains(&name),
+                "main.rs must route {name} into the workbench dispatcher"
+            );
+        }
+    }
+
+    #[test]
     fn refine_screenshot_is_injected_into_last_user_message() {
         let mut args = serde_json::Map::new();
         args.insert(

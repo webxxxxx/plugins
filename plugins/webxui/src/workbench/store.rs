@@ -12,6 +12,7 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
+use svcd_plugin::log_warn;
 
 use crate::components::Paths;
 
@@ -175,12 +176,10 @@ fn normalize_auto_approval(value: Option<&Value>) -> Result<Value, String> {
                 return Err(format!("auto_approval.questions 不支持的字段：{key}"));
             }
         }
-        let mode = questions
-            .get("mode")
-            .and_then(Value::as_str)
-            .unwrap_or("recommended");
-        if mode != "recommended" {
-            return Err("auto_approval.questions.mode 目前只支持 recommended".to_string());
+        if let Some(mode) = questions.get("mode") {
+            if mode.as_str() != Some("recommended") {
+                return Err("auto_approval.questions.mode 目前只支持 recommended".to_string());
+            }
         }
         if let Some(value) = questions.get("stages") {
             let rows = value
@@ -213,14 +212,23 @@ fn normalize_auto_approval(value: Option<&Value>) -> Result<Value, String> {
 }
 
 pub(super) fn auto_approval_for(paths: &Paths, project_id: &str) -> Value {
-    load_registry(paths)
-        .ok()
-        .and_then(|registry| {
-            registry
-                .get(project_id)
-                .and_then(|row| normalize_auto_approval(row.get("auto_approval")).ok())
-        })
-        .unwrap_or_else(default_auto_approval)
+    let registry = match load_registry(paths) {
+        Ok(registry) => registry,
+        Err(error) => {
+            log_warn!("读取项目自动审批设置失败，回退全部关闭：{error}");
+            return default_auto_approval();
+        }
+    };
+    let Some(row) = registry.get(project_id) else {
+        return default_auto_approval();
+    };
+    match normalize_auto_approval(row.get("auto_approval")) {
+        Ok(value) => value,
+        Err(error) => {
+            log_warn!("项目 {project_id} 的自动审批设置非法，回退全部关闭：{error}");
+            default_auto_approval()
+        }
+    }
 }
 
 pub fn auto_approval_get(paths: &Paths, arguments: &Value) -> Result<Value, String> {

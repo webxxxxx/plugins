@@ -30,12 +30,12 @@
    - `gates`: `G1`、`G2`、`G4` 三个布尔值；
    - `questions`: `stages`（`requirement` / `prototype` / `spec` / `development` / `complete`）和固定 `mode: "recommended"`。
    新增 `wb_project_auto_approval_get` / `wb_project_auto_approval_set`；`wb_project_get` 返回该设置。设置入口放在复杂项目工作台头部的“自动审批”对话框，只由人操作。
-2. **G1/G4 自动确认**：`wb_decisions_open` 包装层识别 `source=flow.on_pause`、有效 `run_id`/`wait_id` 以及 G1/G4。对应 gate 的策略开启时，把本次 Decision 的 resolver 改为 `rule/auto=true`，G1 默认答案 `approve`，G4 默认答案 `publish`，并复用现有 `sync_flow_decision` 提交 flow；策略关闭或 gate 未知时保持人工。G4 单独开关且默认关闭。
+2. **G1/G4 自动确认**：`wb_decisions_open` 包装层识别 `source=flow.on_pause`、有效 `run_id`/`wait_id` 以及 G1/G4。对应 gate 的策略开启时，把本次 Decision 的 resolver 改为 `rule/auto=true`，G1 默认答案 `approve`，G4 默认答案 `publish`。生产宿主不能在 on_pause 回调内同步 `flow_run_submit`（flow 引擎在等待回调返回，会与提交互等），因此自动门先落盘 resolved，再由后台任务用 `flow_run_submit` 短间隔重试，直到 flow 接受答案；测试替身没有宿主 peer 时仍同步走 `sync_flow_decision`。策略关闭或 gate 未知时保持人工。G4 单独开关且默认关闭。
 3. **G2 自动确认**：在原型阶段 `wb_stage_check` 执行时，若策略开启、项目非 headless、需求尚无 G2 快照，并且该项目/需求最近的 prototype execution 当前 Agent 会话空闲且没有 pending approval/question，才对该需求名下页面自动执行现有“构建 → 截图 → 校验 → 逐页确认 → 需求级 G2 快照”路径；自动路径不额外投递 `prototype.confirmed` 信号，`stage_check` 直接返回 `confirmed=true` 让 flow 走向规格阶段。任一页面构建或截图失败则保持未确认，由人工处理；页面保存时不触发自动确认。
 4. **question 推荐协议**：Agent question 可选增加 `recommendation: {selected: [option_id, ...]}`（单选恰好一个，多选可多个，必须都是当前题目选项 id）。畸形推荐只被忽略，不让整道题消失。该字段写入会话索引和 `pending_interactions`，并更新 Agent 扩展语法与 grilling 技能提示，要求模型在生成 question 时给出推荐选项。
 5. **question 自动回答**：WebXUI `interaction_check` 将推荐字段复制到 Decision 的 `questions`。若项目策略允许当前执行阶段、且**所有**问题都有合法推荐，则构造 `ai_recommendation.answer.answers`（每题 key + selected），使用现有 `resolver.kind=ai/auto=true` 自动定案并走 `agent.chat interaction_responses` 回写；缺推荐、推荐非法或不能完整回答整组问题时保持 `human/auto=false` 的人工待办，不调用任何模型。自动定案后唤醒 watcher 以便及时回写。
 6. **工具审批不变**：不改 `agent_rules.rs`、Agent 全局/会话 `auto_approve` 开关或审批事件链路。项目级自动审批只处理流程门和 question。
-7. **UI 与文档**：工作台项目头部新增“自动审批”按钮和对话框，包含 G1/G2/G4 勾选、question 阶段勾选和固定说明“按推荐答案，推荐缺失/非法转人工；工具审批不受影响”。项目元信息和弹框保留设置值；G4 明确标注会自动发布，G2 明确标注会自动确认页面。更新 WebXUI/Agent README、runbook、ADR，并补充 Rust/Node/Agent UI 测试。
+7. **UI 与文档**：工作台项目头部新增“自动审批”按钮和对话框，包含 G1/G2/G4 勾选、question 阶段勾选和固定说明“按推荐答案，推荐缺失/非法转人工；工具审批不受影响”。项目元信息和弹框保留设置值；G4 明确标注会自动通过发布门（不会自动执行发布），G2 明确标注会自动确认页面。更新 WebXUI/Agent README、runbook、ADR，并补充 Rust/Node/Agent UI 测试。
 
 ## 取舍与边界
 
@@ -48,7 +48,7 @@
 
 ## 验证方式
 
-- Rust：项目 auto_approval 默认值/合法性/持久化、不在 `.workbench/project.json`、能力读写；G1/G4 自动定案与 flow 提交、关闭时保持人工；question 全部有合法推荐时自动定案并回写、缺推荐/非法推荐保持人工；G2 自动确认在策略关闭、Agent 非空闲、构建/截图失败时保持人工，成功时生成 G2 快照；pipeline/flow 断言不回归。
+- Rust：项目 auto_approval 默认值/合法性/持久化、不在 `.workbench/project.json`、能力读写；G1/G4 自动定案与延迟 flow 提交、关闭时保持人工；question 全部有合法推荐时自动定案并由 watcher 回写、缺推荐/非法推荐保持人工；G2 自动确认在策略关闭、Agent 非空闲（含 pending question）、headless、构建/截图失败时保持人工，成功时生成 G2 快照；pipeline/flow 断言不回归。
 - Agent：question 解析/索引透传推荐、畸形推荐不丢题、扩展语法 prompt 与 grilling 提示断言；现有扩展问句 UI 不因 `recommendation` 字段失效。
 - JS：Agent question 扩展解析/展示推荐（或忽略非法推荐）测试；WebXUI 工作台 UI 自动审批对话框字段/保存请求断言；相关 `node --check`、`git diff --check`。
 - 安装与生产测试：分别在分支和合并后的 main 构建安装 Agent 与 WebXUI，核对安装二进制与源构建哈希；启动真实宿主后用临时 WebXUI 复杂项目验证项目设置持久化、G1/G4 自动定案、G2 自动确认（真实构建/预览/截图路径）、带推荐的 Agent question 自动回答与无推荐时人工待办；全部临时项目/会话/文件清理，恢复用户原活动会话，记录版本/哈希/PID 和结果。

@@ -1214,3 +1214,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 真实宿主（分支）：Agent 0.41.153 PID **11816**；Edge 检查 5 项全部通过。长会话 A 定位 `scrollTop=60`、`scrollHeight=2434`，切到 B 再回 A 后回到 `scrollTop=1603` / `maxScroll=1603`、`scrollHeight=2169`、位于底部且按钮隐藏；资源中没有 `agent-scroll-state.js`，无页面脚本异常，活动会话恢复为 `session-1798562620331270203`。分支 SPK **12,328,960 B**（sha256 `05b4c17e…6cc5646a3`），安装二进制 `95572d9f…800a5da2` 与分支 target release 一致；安装后的 `agent.js` 与基线哈希一致，`agent-scroll-state.js` 不存在。
 - 边界：恢复切换会话后回到消息底部的旧行为，不再保留之前的查看位置；历史 ADR/runbook 记录和原活动会话保留。
 - 合并后 main（`23015d1`）：重建并安装 Agent 0.41.153 SPK **12,319,744 B**（sha256 `851fb28b…75f6b10f`，与改动前基线包一致），安装二进制 `326a40e7…5af5f64d` 与 main target release 一致，Agent PID **15660**；安装后的 `agent.js` 与 main 源文件哈希一致，`agent-scroll-state.js` 不存在。main 安装后再次运行同一 Edge 5 项检查全部通过，活动会话恢复为原值。
+
+## 141. WebXUI 项目级自动审批（#261，ADR-0176）
+
+- 需求：复杂项目可按项目开启 G1/G2/G4 流程门自动确认与 question 按 Agent 推荐答案自动回答；推荐缺失、非法或不完整转人工；工具审批沿用 Agent 现有开关和规则，不调用决策模型。设置存宿主侧项目注册记录，默认全关；简单项目不显示入口。
+- 实现：`wb_project_auto_approval_get/set` 读写宿主 `workbench/projects.json` 中的项目设置；G1/G4 在 `wb_decisions_open` 包装层改 `rule/auto` 定案；G2 在 `wb_stage_check` 中经 Agent 空闲且无待办守卫后走现有构建、截图、PNG/hash、逐页确认与需求级快照；Agent question 新增可选 `recommendation: {selected:[...]}` 并透传会话索引与 pending；WebXUI 仅在当前阶段开启且全部题目推荐合法时自动定案，由 watcher 回写 Agent；工作台项目头部新增自动审批弹框。
+- 生产发现并修复：一是 `main.rs` 漏把两个新能力加入 `workbench::CAPABILITIES` 路由表，导致宿主 manifest 有声明但插件拒绝调用；已补路由并加回归断言。二是 flow.on_pause 回调内同步调用 `flow_run_submit` 会与 flow 引擎互等，出现 Decision 已 resolved 但 run 仍暂停；自动门改为先落盘 resolved、再由后台任务短间隔重试提交，增加流提交重试单测，并在真实 WebXUI-owned flow 上验证 G1/G4 连续推进到 succeeded。
+- 自动验证（分支）：WebXUI **268 passed**；Agent **221 passed**；`workbench-ui-test.mjs` **60 passed**；Agent question recommendation Node 测试通过；`size-lint` 无新增违例（`plugins/agent/src/plugin/tests.rs` 3934 行，仍低于 3936 基线；既有 5 条与 stale whitelist 不计入本次）；`git diff --check` 通过。
+- 真实宿主（分支）：Agent 0.41.153 PID **12720**、WebXUI 0.3.211 PID **6744**；SPK：Agent **12,327,424 B**（sha256 `97d0eb23…a561a3f2`），WebXUI **13,228,032 B**（sha256 `db2e924e…880d9736`）；安装二进制与分支 target release 一致（Agent `55112e60…3a210c68`、WebXUI `7b869f82…0ba194f4`）。API 生产验证 **24/24**：设置默认全关与宿主持久化、工作区元数据不含设置、WebXUI-owned 合成 flow 的 G1/G4 自动定案并连续推进到 succeeded、真实 prototype execution 的 G2 自动构建/截图/快照、真实 Agent 推荐问题自动定案并由 watcher 回写、无推荐问题保持 pending 人工。浏览器生产验证 **9/9**：工作台弹框默认值、保存/重开、普通项目 G2 启用、headless 项目 G2 禁用并强制保存 false、无控制台异常。Agent UI **7/7**：真实待答问题只在推荐选项显示“推荐”徽标且不自动选中、无控制台异常。临时项目、Agent session、工作区与 flow 均清理；Agent 活动会话恢复为 `session-1798562620331270203`，`auto_approve` 保持 false。
+- 合并后 main：待重建、安装与生产复验后补记。

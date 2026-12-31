@@ -158,6 +158,14 @@ test("auto approval settings serialize gates, stages, and disable G2 for headles
   );
   assert.match(app, /wb_project_auto_approval_get/);
   assert.match(app, /wb_project_auto_approval_set/);
+  assert.match(
+    app,
+    /const auto_approval = autoApprovalSettings\(\{\s*headless: project\.headless === true,/,
+  );
+  assert.match(
+    app,
+    /call\("wb_project_auto_approval_set", \{\s*project_id: projectId,\s*auto_approval,/,
+  );
   assert.match(app, /wb-auto-approval-dialog/);
 });
 

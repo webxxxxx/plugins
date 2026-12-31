@@ -201,6 +201,28 @@ impl Workbench {
         })
     }
 
+    /// 生产宿主允许后台任务提交人工节点答案；测试替身没有 peer 时由调用方回退到同步提交。
+    pub(super) fn flow_peer_available(&self) -> bool {
+        self.peer.is_some()
+    }
+
+    /// 向 flow run 的等待中人工节点提交答案。自动门的 on_pause 回调期间同步回调
+    /// 宿主的 flow_run_submit 会与 flow 引擎互相等待，因此由后台任务延迟重试。
+    pub(super) fn submit_flow_run(&self, arguments: Value) -> Result<Value, String> {
+        let Some(peer) = self.peer.as_ref() else {
+            return Err("当前 flow 宿主未接线".to_string());
+        };
+        let raw = peer
+            .call("svcd", "flow_run_submit", arguments)
+            .map_err(|error| format!("提交 flow 节点答案失败：{error}"))?;
+        Ok(match raw {
+            Value::String(text) => {
+                serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))
+            }
+            other => other,
+        })
+    }
+
     /// 读取权威 flow run（停止协调用）；测试替身无 peer 时返回未接线错误。
     pub(super) fn host_flow_run(&self, run_id: &str) -> Result<Value, String> {
         let Some(peer) = self.peer.as_ref() else {

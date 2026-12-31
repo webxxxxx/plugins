@@ -9045,6 +9045,16 @@ fn project_auto_approval_settings_are_host_side_normalized_and_persisted() {
         }),
     );
     assert!(invalid_stage.contains("release"), "{invalid_stage}");
+    let invalid_mode = call_err(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "questions": { "mode": 1 } }
+        }),
+    );
+    assert!(invalid_mode.contains("mode"), "{invalid_mode}");
 
     let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
@@ -9279,13 +9289,46 @@ fn question_recommendation_auto_resolves_all_questions_and_writes_back() {
         "auto resolve must not call a model"
     );
 
-    let decision_id = decision["id"].as_str().expect("decision id");
-    call_ok(
+    let watch = call_ok(
         &wb,
         &host,
-        "wb_agent_apply_decision",
-        json!({ "project_id": "p1", "decision_id": decision_id }),
+        "wb_agent_execution_watch",
+        json!({
+            "project_id": "p1",
+            "execution_id": execution_id,
+            "interval_ms": 20,
+            "max_rounds": 100
+        }),
     );
+    let watch_task = watch["task_id"].as_str().expect("watch task id").to_string();
+    let mut applied = false;
+    for _ in 0..200 {
+        let got = call_ok(
+            &wb,
+            &host,
+            "wb_agent_execution_get",
+            json!({ "project_id": "p1", "execution_id": execution_id }),
+        );
+        if (got["execution"]["interaction_audit"].as_array())
+            .into_iter()
+            .flatten()
+            .any(|entry| entry["applied"] == json!(true))
+        {
+            applied = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(applied, "watcher must auto-apply the resolved question without a manual apply call");
+    let mut task = Value::Null;
+    for _ in 0..200 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({ "id": watch_task }))["task"].clone();
+        if matches!(task["state"].as_str(), Some("completed" | "failed" | "cancelled")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
     let chat = agent
         .calls()
         .into_iter()
@@ -9611,7 +9654,196 @@ fn g2_auto_confirmation_waits_for_idle_agent_and_enabled_policy() {
     );
     assert_eq!(pending["confirmed"], json!(false));
 
+    agent.state.lock().unwrap().pending.clear();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "auto-guard-question",
+            "sourceMessageIndex": 1,
+            "ordinal": 1,
+            "title": "Agent 仍在等待回答",
+            "multiple": false,
+            "options": [{ "id": "a", "label": "A" }]
+        }),
+    );
+    let question_pending = check();
+    assert_eq!(
+        question_pending["auto_confirm"]["reason"],
+        json!("agent_session_not_idle"),
+        "{question_pending}"
+    );
+    assert_eq!(question_pending["confirmed"], json!(false));
+
     let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn g2_auto_confirmation_keeps_manual_fallback_on_build_and_screenshot_failure() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let requirement = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({ "project_id": "p1", "body": "G2 失败路径" }),
+    );
+    let requirement_id = requirement["requirement"]["id"]
+        .as_str()
+        .expect("requirement id")
+        .to_string();
+    call_ok(
+        &wb,
+        &host,
+        "wb_prototype_page_save",
+        json!({
+            "project_id": "p1",
+            "requirement_id": requirement_id,
+            "page": {
+                "name": "failure-home",
+                "title": "failure-home",
+                "source": "<main data-wx-id=\"root\">failure-home</main>"
+            }
+        }),
+    );
+    let project = store::project(&paths, "p1").expect("project");
+    let build_error = super::source_baseline::auto_confirm_requirement_with(
+        &wb,
+        &host,
+        &paths,
+        &project,
+        &requirement_id,
+        |_, _| Ok(json!({ "ok": false, "stage": "build", "error": "synthetic build failure" })),
+    )
+    .expect_err("build failure should stay manual");
+    assert!(build_error.contains("G2 自动确认前构建失败"), "{build_error}");
+    assert!(!super::prototype::has_confirmation_for(&project, &requirement_id));
+
+    *host.preview_base.lock().unwrap() = Some("http://127.0.0.1:4321".to_string());
+    let screenshot_error = super::source_baseline::auto_confirm_requirement_with(
+        &wb,
+        &host,
+        &paths,
+        &project,
+        &requirement_id,
+        |_, _| Ok(json!({ "ok": true })),
+    )
+    .expect_err("missing screenshot should stay manual");
+    assert!(screenshot_error.contains("截图"), "{screenshot_error}");
+    assert!(!super::prototype::has_confirmation_for(&project, &requirement_id));
+    assert!(!workspace
+        .join(".workbench/prototype-confirmations")
+        .join(format!("{requirement_id}.json"))
+        .exists());
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn g2_auto_confirmation_is_skipped_for_headless_projects() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let workspace = temp_dir("headless-workspace");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p1",
+            "workspace": workspace.to_string_lossy(),
+            "title": "Headless",
+            "kind": "complex",
+            "headless": true
+        }),
+    );
+    fs::create_dir_all(workspace.join("webxui/pages")).unwrap();
+    fs::write(
+        workspace.join("webxui/pages/headless-home.svelte"),
+        "<main data-wx-id=\"root\">headless</main>",
+    )
+    .unwrap();
+    let requirement = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({ "project_id": "p1", "body": "headless G2" }),
+    );
+    let requirement_id = requirement["requirement"]["id"]
+        .as_str()
+        .expect("requirement id");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "gates": { "G2": true } }
+        }),
+    );
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_stage_check",
+        json!({
+            "project_id": "p1",
+            "stage": "prototype",
+            "requirement_id": requirement_id
+        }),
+    );
+    assert_eq!(checked["confirmed"], json!(false), "{checked}");
+    assert!(checked["auto_confirm"].is_null(), "{checked}");
+    assert!(host.screenshot_urls.lock().unwrap().is_empty());
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn auto_flow_submit_retries_until_the_flow_engine_accepts_the_answer() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = Arc::new(FakeHost::default());
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let submit_host = Arc::clone(&host);
+    let submit_attempts = Arc::clone(&attempts);
+    let decision = json!({
+        "source": "flow.on_pause",
+        "resolver": { "kind": "rule", "auto": true },
+        "answer": { "value": "approve" },
+        "links": { "run_id": "run-deferred", "wait_id": "gate1#1" }
+    });
+    let task = super::schedule_auto_flow_submit(&wb, &decision, move |arguments| {
+        let attempt = submit_attempts.fetch_add(1, Ordering::SeqCst) + 1;
+        if attempt < 3 {
+            return Err("flow is still inside on_pause".to_string());
+        }
+        super::FlowHost::submit_run(submit_host.as_ref(), arguments)
+    })
+    .expect("schedule deferred submit");
+    let task_id = task["id"].as_str().expect("task id").to_string();
+    let mut finished = Value::Null;
+    for _ in 0..200 {
+        finished = call_ok(&wb, &FakeHost::default(), "wb_tasks_get", json!({ "id": task_id }))["task"].clone();
+        if matches!(finished["state"].as_str(), Some("completed" | "failed" | "cancelled")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(finished["state"], json!("completed"), "{finished}");
+    assert_eq!(finished["result"]["ok"], json!(true), "{finished}");
+    assert_eq!(finished["result"]["attempts"], json!(3), "{finished}");
+    let submitted = host.submits.lock().unwrap().clone();
+    assert_eq!(submitted.len(), 1, "{submitted:?}");
+    assert_eq!(submitted[0]["id"], json!("run-deferred"));
+    assert_eq!(submitted[0]["wait_id"], json!("gate1#1"));
+    assert_eq!(submitted[0]["values"]["ok"], json!(true));
+    assert_eq!(submitted[0]["values"]["answer"], json!("approve"));
+
     let _ = fs::remove_dir_all(&paths.data);
 }
 

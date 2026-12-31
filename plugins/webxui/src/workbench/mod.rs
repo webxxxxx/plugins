@@ -223,7 +223,29 @@ fn open_decision(
     let mut opened = decisions::open(paths, &arguments)?;
     let decision = opened["decision"].clone();
     if decision.get("status").and_then(Value::as_str) == Some("resolved") {
-        if let Some(flow_submit) = sync_flow_decision(host, &decision) {
+        let defer = workbench.flow_peer_available() && auto_flow_gate_resolved(&decision);
+        if defer {
+            let submit_workbench = workbench.clone();
+            match schedule_auto_flow_submit(workbench, &decision, move |submit| {
+                submit_workbench.submit_flow_run(submit)
+            }) {
+                Ok(task) => {
+                    opened["flow_submit"] = json!({
+                        "attempted": true,
+                        "deferred": true,
+                        "task": task,
+                    });
+                }
+                Err(error) => {
+                    opened["flow_submit"] = json!({
+                        "attempted": true,
+                        "deferred": true,
+                        "ok": false,
+                        "error": error,
+                    });
+                }
+            }
+        } else if let Some(flow_submit) = sync_flow_decision(host, &decision) {
             opened["flow_submit"] = flow_submit;
         }
         workbench.notify_wake();
@@ -295,6 +317,102 @@ fn auto_gate_decision_arguments(
         );
     }
     next
+}
+
+/// 自动门是否已经以肯定答案 resolved。只有这种 Decision 才由后台任务延迟提交，
+/// 避免在 flow.on_pause 回调内同步调用 flow_run_submit 与 flow 引擎互锁。
+fn auto_flow_gate_resolved(decision: &Value) -> bool {
+    decision.get("source").and_then(Value::as_str) == Some("flow.on_pause")
+        && decision
+            .get("resolver")
+            .and_then(|resolver| resolver.get("auto"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        && matches!(
+            decision.pointer("/answer/value").and_then(Value::as_str),
+            Some("approve" | "publish" | "confirm" | "ok" | "yes")
+        )
+}
+
+/// 后台延迟提交已定案的自动门。on_pause 回调返回后 flow 引擎才能处理提交，
+/// 因此这里允许短间隔重试；成功或明确取消后任务结束。
+pub(super) fn schedule_auto_flow_submit<F>(
+    workbench: &Workbench,
+    decision: &Value,
+    submit: F,
+) -> Result<Value, String>
+where
+    F: Fn(Value) -> Result<Value, String> + Send + 'static,
+{
+    let links = decision.get("links").cloned().unwrap_or(json!({}));
+    let run_id = links
+        .get("run_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "自动门缺少 run_id".to_string())?
+        .to_string();
+    let wait_id = links
+        .get("wait_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "自动门缺少 wait_id".to_string())?
+        .to_string();
+    let value = decision
+        .pointer("/answer/value")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let feedback = decision
+        .pointer("/answer/free_text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let key = format!("auto-flow-submit:{run_id}:{wait_id}");
+    let values = json!({
+        "ok": true,
+        "answer": value,
+        "feedback": feedback,
+    });
+    let task = workbench.spawn_task(
+        "workbench.auto-flow-submit",
+        Some(&key),
+        move |context| {
+            let mut last_error = String::new();
+            for attempt in 1..=100 {
+                if context.cancel.is_cancelled() {
+                    return Ok(json!({
+                        "ok": false,
+                        "cancelled": true,
+                        "attempts": attempt - 1,
+                    }));
+                }
+                match submit(json!({
+                    "id": run_id.clone(),
+                    "wait_id": wait_id.clone(),
+                    "values": values.clone(),
+                })) {
+                    Ok(result)
+                        if result.get("ok").and_then(Value::as_bool) != Some(false) =>
+                    {
+                        return Ok(json!({
+                            "ok": true,
+                            "attempts": attempt,
+                            "result": result,
+                        }));
+                    }
+                    Ok(result) => last_error = format!("宿主返回 ok=false：{result}"),
+                    Err(error) => last_error = error,
+                }
+                if attempt < 100 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+            Err(format!(
+                "自动提交 flow {run_id}/{wait_id} 失败：{last_error}"
+            ))
+        },
+    )?;
+    Ok(task_to_json(&task))
 }
 
 /// 解决 Decision；若它来自 flow.on_pause（links 带 run_id/wait_id），把答案对齐提交给
@@ -870,6 +988,8 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_project_create",
     "wb_project_list",
     "wb_project_get",
+    "wb_project_auto_approval_get",
+    "wb_project_auto_approval_set",
     "wb_project_resources",
     "wb_project_upgrade",
     "wb_project_rename",

@@ -2171,6 +2171,7 @@ pub fn stage_check(
                                         });
                                     }
                                     Err(error) => {
+                                        log_warn!("G2 自动确认失败，保持人工处理：{error}");
                                         auto_confirm = json!({
                                             "attempted": true,
                                             "ok": false,

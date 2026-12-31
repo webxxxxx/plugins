@@ -322,13 +322,13 @@
       </button>
     </div>
     <div class="dialog-body">
-      <p class="wb-hint" id="wb-auto-approval-desc">只对当前项目生效，默认全部关闭。G2 会自动构建、截图并确认原型页面；G4 会自动确认发布并真正触发发布确认动作。</p>
+      <p class="wb-hint" id="wb-auto-approval-desc">只对当前项目生效，默认全部关闭。G2 会自动构建、截图并确认原型页面；G4 会自动确认发布门，实际发布仍由后续发布步骤执行。</p>
       <fieldset class="wb-blockers">
         <legend>自动确认流程门</legend>
         <label class="wb-check"><input id="wb-auto-g1" type="checkbox" /> G1 需求确认：自动通过需求确认门</label>
         <label class="wb-check"><input id="wb-auto-g2" type="checkbox" /> G2 原型页面确认：自动确认需求下的页面</label>
         <p class="wb-hint" id="wb-auto-g2-note" hidden>无页面（headless）项目不适用 G2。</p>
-        <label class="wb-check"><input id="wb-auto-g4" type="checkbox" /> G4 发布确认：自动确认发布（会真实发布）</label>
+        <label class="wb-check"><input id="wb-auto-g4" type="checkbox" /> G4 发布确认：自动通过发布门（不自动执行发布）</label>
       </fieldset>
       <fieldset class="wb-blockers">
         <legend>question：按 Agent 推荐答案自动回答</legend>
