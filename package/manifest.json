@@ -293,10 +293,13 @@
     "path": "payload/bin/wordcraft",
     "ready": "notify"
   },
+  "icons": {
+    "svg": "payload/icons/wordcraft.svg"
+  },
   "id": "wordcraft",
   "minSvcd": "0.2.13",
   "name": "WordCraft",
-  "protocol": 3,
+  "protocol": 1,
   "schema": 1,
   "ui": {
     "entry": "index.html",

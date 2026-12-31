@@ -8,7 +8,6 @@ sdk/
 __pycache__/
 package/payload/bin/
 package/payload/web/
-package/payload/icons/
 .workbench/revision.json
 .workbench/index.json
 releases/pending.json

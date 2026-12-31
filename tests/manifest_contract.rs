@@ -140,9 +140,32 @@ fn the_document_wrappers_declare_the_effect_they_really_have() {
 }
 
 #[test]
-fn the_manifest_declares_the_multiplex_protocol_the_runtime_serves() {
+fn the_manifest_declares_an_icon_the_console_can_serve() {
+    // 控制台列表的图标只认 manifest.icons（优先 svg，其次 png/ico）；
+    // 声明缺失或路径不在 payload/ 下，插件列表里就只剩默认图标。
+    let icons = manifest()
+        .get("icons")
+        .cloned()
+        .expect("manifest 缺 icons：控制台列表会显示不出图标");
+    let svg = icons["svg"]
+        .as_str()
+        .expect("icons.svg 必须是 payload 相对路径（svg 是控制台首选格式）");
+    assert_eq!(svg, "payload/icons/wordcraft.svg");
+    assert!(svg.starts_with("payload/"), "图标要落在 payload/ 下，实际是 {svg}");
+    let body = include_str!("../package/payload/icons/wordcraft.svg");
+    assert!(
+        body.trim_start().starts_with("<svg"),
+        "package/payload/icons/wordcraft.svg 要是 svg 文本"
+    );
+}
+
+#[test]
+fn the_manifest_declares_the_protocol_the_runtime_serves() {
     let manifest = manifest();
     assert_eq!(manifest["id"], json!("wordcraft"));
-    assert_eq!(manifest["protocol"], json!(3), "webxui-app-runtime 的 serve 走协议 3（分帧）");
+    // `webxui-app-runtime` 的 `serve` 是协议 1 循环（换行分隔的 JSON-RPC）：
+    // 清单写 3 会让宿主按分帧（multiplex）发 `svcd.ping`，插件读不懂，
+    // 启动就一直等不到 ready，界面报 `/api/v1/services/wordcraft/start` 超时。
+    assert_eq!(manifest["protocol"], json!(1), "serve 走协议 1（换行 JSON-RPC）");
     assert_eq!(manifest["schema"], json!(1));
 }

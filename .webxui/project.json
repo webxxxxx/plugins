@@ -1,0 +1,20 @@
+{
+  "app": {
+    "desc": "WordCraft · 文档编辑器（自带 WebASM UI + 上游 MCP 能力面）",
+    "entryPage": "",
+    "icon": "",
+    "id": "wordcraft",
+    "name": "WordCraft",
+    "platforms": [],
+    "version": "0.1.0"
+  },
+  "format": "webxui-project/1",
+  "id": "proj-5badfddfc9fd",
+  "migrations": [],
+  "name": "WordCraft",
+  "revision": 1798744099145,
+  "tables": [],
+  "tokens": null,
+  "updatedAt": 1798744099145,
+  "visibility": "private"
+}
