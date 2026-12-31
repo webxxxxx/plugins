@@ -1,0 +1,328 @@
+{
+  "ai_recommendation": {
+    "answer": {
+      "answers": [
+        {
+          "interaction_id": "prebuild-env-naming",
+          "key": "149:1:prebuild-env-naming",
+          "kind": "question",
+          "ordinal": 1,
+          "selected": [
+            "gc-naming"
+          ],
+          "source_message_index": 149
+        },
+        {
+          "interaction_id": "state-shape",
+          "key": "149:2:state-shape",
+          "kind": "question",
+          "ordinal": 2,
+          "selected": [
+            "recent-list"
+          ],
+          "source_message_index": 149
+        },
+        {
+          "interaction_id": "first-run-dirs",
+          "key": "149:3:first-run-dirs",
+          "kind": "question",
+          "ordinal": 3,
+          "selected": [
+            "create-on-start"
+          ],
+          "source_message_index": 149
+        },
+        {
+          "interaction_id": "batch-semantics",
+          "key": "149:4:batch-semantics",
+          "kind": "question",
+          "ordinal": 4,
+          "selected": [
+            "plugin-side"
+          ],
+          "source_message_index": 149
+        }
+      ]
+    },
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question"
+  },
+  "allow_free_text": false,
+  "answer": {
+    "answers": [
+      {
+        "interaction_id": "prebuild-env-naming",
+        "key": "149:1:prebuild-env-naming",
+        "kind": "question",
+        "labels": [
+          "A（推荐）桶内 prefix=prebuild/gridcraft，环境变量 GRIDCRAFT_PREBUILD_BASE（下载基址）与 GRIDCRAFT_SKIP_PREBUILD=1（跳过），域名不写进仓库"
+        ],
+        "ordinal": 1,
+        "selected": [
+          "gc-naming"
+        ],
+        "source_message_index": 149
+      },
+      {
+        "interaction_id": "state-shape",
+        "key": "149:2:state-shape",
+        "kind": "question",
+        "labels": [
+          "A（推荐）{\"recent\": [{\"path\":\"工作簿相对/绝对路径\",\"opened_at\":时间,\"root\":\"read|write\"}]}，最多保留 20 条，按时间倒序；只记录路径与时间，不存单元格数据"
+        ],
+        "ordinal": 2,
+        "selected": [
+          "recent-list"
+        ],
+        "source_message_index": 149
+      },
+      {
+        "interaction_id": "first-run-dirs",
+        "key": "149:3:first-run-dirs",
+        "kind": "question",
+        "labels": [
+          "A（推荐）read_roots/write_root 留空时，插件首次启动创建 <插件>/data/read 与 <插件>/data/write；配置里给了不存在的绝对路径则报错（照 photocraft）"
+        ],
+        "ordinal": 3,
+        "selected": [
+          "create-on-start"
+        ],
+        "source_message_index": 149
+      },
+      {
+        "interaction_id": "batch-semantics",
+        "key": "149:4:batch-semantics",
+        "kind": "question",
+        "labels": [
+          "A（推荐）batch 是插件侧能力：一次 gridcraft-cli mcp 会话内按顺序把 calls 逐个转发为 MCP 工具调用，最多 256 项，逐项返回结果，continueOnError 默认 true；不是原子事务"
+        ],
+        "ordinal": 4,
+        "selected": [
+          "plugin-side"
+        ],
+        "source_message_index": 149
+      }
+    ]
+  },
+  "created_at_ms": 1798724330275,
+  "deadline_ms": null,
+  "history": [
+    {
+      "at_ms": 1798724330275,
+      "revision": 1,
+      "source": "created",
+      "status": "pending"
+    },
+    {
+      "at_ms": 1798724330275,
+      "revision": 2,
+      "source": "ai",
+      "status": "resolved"
+    }
+  ],
+  "id": "dec-83a5d31fcccf",
+  "links": {
+    "effort": "gridcraft-req-0001",
+    "gate": null,
+    "interaction_group_key": "5e57de9c70c7",
+    "interaction_id": null,
+    "interaction_kind": null,
+    "interactions": [
+      {
+        "interaction_id": "prebuild-env-naming",
+        "key": "149:1:prebuild-env-naming",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 1,
+        "source_message_index": 149
+      },
+      {
+        "interaction_id": "state-shape",
+        "key": "149:2:state-shape",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 2,
+        "source_message_index": 149
+      },
+      {
+        "interaction_id": "first-run-dirs",
+        "key": "149:3:first-run-dirs",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 3,
+        "source_message_index": 149
+      },
+      {
+        "interaction_id": "batch-semantics",
+        "key": "149:4:batch-semantics",
+        "kind": "question",
+        "multiple": false,
+        "ordinal": 4,
+        "source_message_index": 149
+      }
+    ],
+    "multiple": null,
+    "node": "interaction-group:5e57de9c70c7",
+    "requirement_id": "req-0001",
+    "revision": "r11-98aa575a55401dbd",
+    "run_id": null,
+    "session_id": "session-1798723715138704602",
+    "source_message_index": null,
+    "stage": "requirement",
+    "ticket_id": null,
+    "tool_call_id": null,
+    "wait_id": null,
+    "work_item": null
+  },
+  "options": [],
+  "project_id": "proj-07f1dfd86473",
+  "question": "请一次回答本轮 4 个问题",
+  "question_reason": "第 4 轮已确认：页面和能力的 schema 都按静态方式镜像；screenshot 与大结果通过 blob 返回；文档需要更新 README、changelog，并新增 GLOSSARY 与一条 ADR。\n\n`effect-declaration`（effect 声明）已连续三轮没有收到回答，本轮再确认一次，同时询问最后 4 个实施细节：",
+  "questions": [
+    {
+      "description": null,
+      "interaction_id": "prebuild-env-naming",
+      "key": "149:1:prebuild-env-naming",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "gc-naming",
+          "label": "A（推荐）桶内 prefix=prebuild/gridcraft，环境变量 GRIDCRAFT_PREBUILD_BASE（下载基址）与 GRIDCRAFT_SKIP_PREBUILD=1（跳过），域名不写进仓库"
+        },
+        {
+          "description": null,
+          "id": "generic-names",
+          "label": "B 用通用名 PREBUILD_BASE / PREBUILD_DOMAIN，前缀 prebuild/gridcraft"
+        },
+        {
+          "description": null,
+          "id": "both-names",
+          "label": "C 以 A 为主，同时接受 skill 里的 QINIU_DOMAIN 作为兜底域名来源"
+        }
+      ],
+      "ordinal": 1,
+      "recommendation": {
+        "selected": [
+          "gc-naming"
+        ]
+      },
+      "source_message_index": 149,
+      "title": "七牛镜像的桶内前缀与环境变量命名"
+    },
+    {
+      "description": null,
+      "interaction_id": "state-shape",
+      "key": "149:2:state-shape",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "recent-list",
+          "label": "A（推荐）{\"recent\": [{\"path\":\"工作簿相对/绝对路径\",\"opened_at\":时间,\"root\":\"read|write\"}]}，最多保留 20 条，按时间倒序；只记录路径与时间，不存单元格数据"
+        },
+        {
+          "description": null,
+          "id": "recent-plus-session",
+          "label": "B 在 A 之上再加 {\"last_session\": {...}}：最近一次会话参数（timeout_ms、读写根）"
+        },
+        {
+          "description": null,
+          "id": "free-form",
+          "label": "C 形状不固定，由 agent 自己用 state 的 set/patch 写入，插件不定义键"
+        }
+      ],
+      "ordinal": 2,
+      "recommendation": {
+        "selected": [
+          "recent-list"
+        ]
+      },
+      "source_message_index": 149,
+      "title": "state/state.json 里“最近工作簿”的数据形状"
+    },
+    {
+      "description": null,
+      "interaction_id": "first-run-dirs",
+      "key": "149:3:first-run-dirs",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "create-on-start",
+          "label": "A（推荐）read_roots/write_root 留空时，插件首次启动创建 <插件>/data/read 与 <插件>/data/write；配置里给了不存在的绝对路径则报错（照 photocraft）"
+        },
+        {
+          "description": null,
+          "id": "require-config",
+          "label": "B 不自动创建：必须由用户在配置里显式填写已存在的绝对目录，否则 configCheck 失败"
+        },
+        {
+          "description": null,
+          "id": "create-always",
+          "label": "C 只要路径不存在就自动创建（包括配置里给的外部绝对路径）"
+        }
+      ],
+      "ordinal": 3,
+      "recommendation": {
+        "selected": [
+          "create-on-start"
+        ]
+      },
+      "source_message_index": 149,
+      "title": "读写根默认目录的创建时机"
+    },
+    {
+      "description": null,
+      "interaction_id": "batch-semantics",
+      "key": "149:4:batch-semantics",
+      "kind": "question",
+      "multiple": false,
+      "options": [
+        {
+          "description": null,
+          "id": "plugin-side",
+          "label": "A（推荐）batch 是插件侧能力：一次 gridcraft-cli mcp 会话内按顺序把 calls 逐个转发为 MCP 工具调用，最多 256 项，逐项返回结果，continueOnError 默认 true；不是原子事务"
+        },
+        {
+          "description": null,
+          "id": "script-line",
+          "label": "B batch 除了 calls 数组，还接受“一行一条命令”的文本（如 set_cell {...}）自动解析（photocraft command_batch 的写法）"
+        },
+        {
+          "description": null,
+          "id": "no-batch",
+          "label": "C 去掉 batch，多步由 agent 连续调用（与上游工具面完全一致，不自造能力）"
+        }
+      ],
+      "ordinal": 4,
+      "recommendation": {
+        "selected": [
+          "plugin-side"
+        ]
+      },
+      "source_message_index": 149,
+      "title": "batch 能力的语义（与上游没有 batch 工具相关）"
+    }
+  ],
+  "resolution": {
+    "at_ms": 1798724330275,
+    "confidence": 1.0,
+    "rationale": "项目自动审批：按 Agent 推荐答案回答本轮全部 question",
+    "source": "ai"
+  },
+  "resolver": {
+    "auto": true,
+    "kind": "ai"
+  },
+  "revision": 2,
+  "source": "agent.question",
+  "status": "resolved",
+  "tool_arguments_summary": null,
+  "tool_name": null,
+  "tool_target": null,
+  "updated_at_ms": 1798724330275
+}
