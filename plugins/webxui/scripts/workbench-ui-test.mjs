@@ -1306,4 +1306,62 @@ test("workbench table save and delete go through development reconciliation", ()
   assert.match(remove, /applyDevelopmentMigrations/);
 });
 
+test("mobile project workbench switches between list and stage", () => {
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/index.html", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(html, /id="tree-collapse"/);
+  assert.match(
+    html,
+    /id="tree-expand"[^>]*title="返回项目列表"[^>]*aria-label="返回项目列表"/,
+  );
+  assert.match(html, /id="tree-expand"[\s\S]*?M11\.3 5\.9 9\.2 8l2\.1 2\.1/);
+  assert.match(html, /从项目列表选择项目或页面/);
+
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.css", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(css, /\.workspace\s*\{[^}]*flex-direction:\s*column;/);
+  assert.match(css, /\.workspace\s*\{\s*flex-direction:\s*row;\s*min-height:\s*0;\s*\}/);
+  assert.match(
+    css,
+    /\.sidebar\s*\{[^}]*flex:\s*1 1 auto;[^}]*width:\s*100%;[^}]*max-height:\s*none;[^}]*height:\s*100%;/,
+  );
+  assert.match(css, /\.stage\s*\{\s*display:\s*none;[^}]*width:\s*100%;/);
+  assert.match(css, /\.app\.is-tree-collapsed \.sidebar\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(css, /\.app\.is-tree-collapsed \.stage\s*\{\s*display:\s*flex;\s*\}/);
+
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.js", import.meta.url),
+    "utf8",
+  );
+  for (const name of [
+    "selectProject",
+    "selectSimpleGroup",
+    "selectComplex",
+    "selectPage",
+    "selectTable",
+    "newTable",
+  ]) {
+    const source = app.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n\\}`))?.[0] ?? "";
+    assert.match(source, /if \(treeFold\.isMobile\(\)\) treeFold\.set\(true\);/, name);
+  }
+  const boot = app.match(/async function boot\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(boot, /if \(treeFold\.isMobile\(\)\) treeFold\.set\(false\);/);
+  assert.match(
+    boot,
+    /renderTree\(\);\s*await renderStage\(\);\s*if \(treeFold\.isMobile\(\)\) treeFold\.set\(true\);\s*remember\(\);\s*return;/,
+  );
+
+  const fold = fs.readFileSync(
+    new URL("../package/payload/web/projects/tree-fold.js", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(fold, /getElementById\("tree-collapse"\)/);
+  assert.match(fold, /back\?\.addEventListener\("click"/);
+  assert.match(fold, /app\?\.classList\.toggle\("is-tree-collapsed", collapsed\)/);
+});
+
 console.log(`workbench-ui: ${passed} tests passed`);

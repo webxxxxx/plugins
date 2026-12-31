@@ -1668,6 +1668,7 @@ async function newTable(fileId) {
   renderTree();
   await renderStage();
   remember();
+  if (treeFold.isMobile()) treeFold.set(true);
 }
 
 async function selectTable(fileId, tableId) {
@@ -1684,6 +1685,7 @@ async function selectTable(fileId, tableId) {
   renderTree();
   await renderStage();
   remember();
+  if (treeFold.isMobile()) treeFold.set(true);
 }
 
 async function previewTableSave() {
@@ -2001,6 +2003,7 @@ async function selectProject(id, { expand = true } = {}) {
   renderTree();
   await renderStage();
   remember();
+  if (treeFold.isMobile()) treeFold.set(true);
 }
 
 async function selectSimpleGroup(fileId, group) {
@@ -2048,7 +2051,7 @@ async function selectPage(fileId, page) {
   renderTree();
   await renderStage();
   remember();
-  // 手机上选中页面后默认收起项目列表，把主窗口留给预览；展开图标在顶栏左侧。
+  // 手机上选中页面后进入主窗口；顶栏左侧的返回按钮可回到项目列表。
   if (treeFold.isMobile()) treeFold.set(true);
 }
 
@@ -2972,12 +2975,14 @@ async function boot() {
       }
       renderTree();
       await renderStage();
+      if (treeFold.isMobile()) treeFold.set(true);
       remember();
       return;
     }
     renderTree();
     await renderStage();
-    if (treeFold.isMobile() && state.selected?.kind === "page") treeFold.set(true);
+    // 手机端普通打开先显示项目列表；上次的选择保留给主窗口内容。
+    if (treeFold.isMobile()) treeFold.set(false);
   } catch (error) {
     fail(error);
   }

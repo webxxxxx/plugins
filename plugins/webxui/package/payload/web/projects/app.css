@@ -1078,7 +1078,7 @@ dialog.copy-dialog .field select { width: 100%; }
 
 /* 表头的新建/复制图标与行内删除图标右对齐到同一竖列（行内 padding 8 + border 1）。 */
 .overview-section .section-head { padding-right: 9px; }
-/* 手机竖屏：项目树在上、预览在下；行内操作常驻并放大到触控尺寸。 */
+/* 手机竖屏：单屏主从视图，先项目列表，选中后显示主窗口；桌面端仍左右布局。 */
 @media (max-width: 760px) {
   html,
   body {
@@ -1093,16 +1093,18 @@ dialog.copy-dialog .field select { width: 100%; }
   }
 
   .workspace {
-    flex-direction: column;
+    flex-direction: row;
     min-height: 0;
   }
 
   .sidebar {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     width: 100%;
-    max-height: 44dvh;
+    max-width: none;
+    max-height: none;
+    height: 100%;
     border-right: 0;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 0;
   }
 
   .sidebar-head {
@@ -1199,7 +1201,9 @@ dialog.copy-dialog .field select { width: 100%; }
   }
 
   .stage {
-    flex: 1 1 0;
+    display: none;
+    flex: 1 1 auto;
+    width: 100%;
     min-height: 0;
   }
 
@@ -1266,13 +1270,13 @@ dialog.copy-dialog .field select { width: 100%; }
 
 }
 
-/* 项目树折叠：桌面不显示折叠入口；手机端折叠后只在主窗口顶栏左侧保留展开图标。 */
+/* 项目树折叠：桌面不显示返回入口；手机端默认显示项目列表，进入主窗口后隐藏列表并显示顶栏返回按钮。 */
 .tree-toggle {
   display: none;
 }
 
 @media (max-width: 760px) {
-  .tree-collapse {
+  .tree-expand {
     display: inline-grid;
   }
 
@@ -1280,8 +1284,7 @@ dialog.copy-dialog .field select { width: 100%; }
     display: none;
   }
 
-  .app.is-tree-collapsed .tree-expand {
-    display: inline-grid;
+  .app.is-tree-collapsed .stage {
+    display: flex;
   }
 }
-

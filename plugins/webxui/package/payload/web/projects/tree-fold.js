@@ -1,15 +1,15 @@
 /**
- * 手机窄屏上的项目树折叠。
+ * 手机窄屏上的项目列表/主窗口切换。
  *
- * 展开时树占满页面上方；选中页面后自动收起，把主窗口让给预览。折叠后只在
- * 主窗口顶栏左侧保留展开图标，点击展开。桌面端由 CSS 忽略折叠状态。
+ * 默认只显示项目列表；选中项目、分组、页面或数据表后收起列表，只显示主窗口。
+ * 主窗口顶栏左侧的返回按钮把界面切回项目列表。桌面端由 CSS 忽略该状态，
+ * 始终同时显示左右两栏。
  */
 const MOBILE_QUERY = "(max-width: 760px)";
 
 export function createTreeFold() {
   const app = document.querySelector(".app");
-  const collapse = document.getElementById("tree-collapse");
-  const expand = document.getElementById("tree-expand");
+  const back = document.getElementById("tree-expand");
 
   function isMobile() {
     return typeof window.matchMedia === "function" && window.matchMedia(MOBILE_QUERY).matches;
@@ -17,17 +17,13 @@ export function createTreeFold() {
 
   function set(collapsed) {
     app?.classList.toggle("is-tree-collapsed", collapsed);
-    collapse?.setAttribute("aria-expanded", String(!collapsed));
-    expand?.setAttribute("aria-expanded", String(!collapsed));
+    back?.setAttribute("aria-expanded", String(!collapsed));
   }
 
-  collapse?.addEventListener("click", () => {
-    set(true);
-    expand?.focus({ preventScroll: true });
-  });
-  expand?.addEventListener("click", () => {
+  back?.addEventListener("click", () => {
     set(false);
-    collapse?.focus({ preventScroll: true });
+    const firstRow = app?.querySelector("#tree .row");
+    (firstRow ?? document.getElementById("new-project"))?.focus({ preventScroll: true });
   });
 
   return { set, isMobile };

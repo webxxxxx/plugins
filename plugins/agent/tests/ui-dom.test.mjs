@@ -16,6 +16,7 @@ const homeSources = {
   'index.html': homeHtml,
   'agent.css': fs.readFileSync(path.join(webDir, 'agent.css'), 'utf8'),
   'agent.js': fs.readFileSync(path.join(webDir, 'agent.js'), 'utf8'),
+  'agent-icons.js': fs.readFileSync(path.join(webDir, 'agent-icons.js'), 'utf8'),
   'agent-preset-tools.js': fs.readFileSync(path.join(webDir, 'agent-preset-tools.js'), 'utf8'),
 };
 for (const id of [
@@ -4207,12 +4208,34 @@ await runCheck(
     const composer = document.querySelector('[data-agent-id="composer"]');
     const toggle = document.querySelector('.agent-mobile-sidebar-toggle');
     const start = document.querySelector('.agent-mobile-composer-trigger');
+    const header = document.querySelector('[data-agent-id="header"]');
+    const brandRow = document.querySelector('[data-agent-id="brand_row"]');
     const style = (node) => (node ? getComputedStyle(node) : null);
+    const togglePath = () => toggle?.querySelector('svg path')?.getAttribute('d') ?? '';
+    const closePath = 'M6 6l12 12M18 6L6 18';
+    const dshPanelPath = 'M20.25 2.25H3.75C2.92158 2.25 2.25 2.92158 2.25 3.75V20.25C2.25 21.07845 2.92158 21.75 3.75 21.75H20.25C21.07845 21.75 21.75 21.07845 21.75 20.25V3.75C21.75 2.92158 21.07845 2.25 20.25 2.25ZM8.25 2.25V21.75';
+    const inside = (parent, node) => {
+      const parentRect = parent?.getBoundingClientRect();
+      const nodeRect = node?.getBoundingClientRect();
+      return Boolean(parentRect && nodeRect) &&
+        nodeRect.left >= parentRect.left - 0.5 &&
+        nodeRect.right <= parentRect.right + 0.5 &&
+        nodeRect.top >= parentRect.top - 0.5 &&
+        nodeRect.bottom <= parentRect.bottom + 0.5;
+    };
+    const initialTogglePath = togglePath();
     body.dataset.mobileinit = String(
       style(sidebar)?.display === 'none' &&
         style(main)?.display !== 'none' &&
         style(composer)?.display === 'none' &&
         style(toggle)?.display !== 'none' &&
+        style(toggle)?.position !== 'fixed' &&
+        header?.contains(toggle) &&
+        inside(header, toggle) &&
+        style(header)?.flexShrink === '0' &&
+        style(header)?.paddingLeft === '12px' &&
+        togglePath() !== closePath &&
+        togglePath() === dshPanelPath &&
         Boolean(start) &&
         style(start)?.display !== 'none' &&
         !body.classList.contains('agent-mobile-sidebar-open') &&
@@ -4223,14 +4246,24 @@ await runCheck(
     body.dataset.mobilesidebar = String(
       body.classList.contains('agent-mobile-sidebar-open') &&
         style(sidebar)?.display === 'flex' &&
-        style(main)?.display === 'none',
+        style(main)?.display === 'none' &&
+        brandRow?.contains(toggle) &&
+        style(toggle)?.display !== 'none' &&
+        style(toggle)?.position !== 'fixed' &&
+        inside(brandRow, toggle) &&
+        togglePath() === initialTogglePath &&
+        togglePath() !== closePath &&
+        togglePath() === dshPanelPath,
     );
     toggle?.click();
     await new Promise((r) => setTimeout(r, 50));
     body.dataset.mobileback = String(
       !body.classList.contains('agent-mobile-sidebar-open') &&
         style(sidebar)?.display === 'none' &&
-        style(main)?.display !== 'none',
+        style(main)?.display !== 'none' &&
+        header?.contains(toggle) &&
+        inside(header, toggle) &&
+        togglePath() === initialTogglePath,
     );
     start?.click();
     await new Promise((r) => setTimeout(r, 150));
@@ -4291,13 +4324,12 @@ await runCheck(
     const dialogRect = dialog?.getBoundingClientRect();
     const settingsBody = document.querySelector('.agent-settings-body');
     const settingsNav = document.querySelector('.agent-settings-nav');
-    const overlay = document.querySelector('.agent-settings-overlay');
     body.dataset.mobilesettings = String(
       style(settingsBody)?.flexDirection === 'column' &&
         style(settingsNav)?.flexDirection === 'row' &&
         Boolean(dialogRect) &&
         dialogRect.width <= window.innerWidth &&
-        Number(style(toggle)?.zIndex) < Number(style(overlay)?.zIndex),
+        style(toggle)?.position !== 'fixed',
     );
     document.querySelector('.agent-settings-close')?.click();
   }, 1200);`,
@@ -4316,6 +4348,27 @@ await runCheck(
   '390,844',
 );
 console.log('ui-dom mobile layout test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateMarkdown }),
+  `setTimeout(() => {
+    const body = document.body;
+    const toggle = document.querySelector('.agent-mobile-sidebar-toggle');
+    const sidebar = document.querySelector('[data-agent-id="sidebar"]');
+    const main = document.querySelector('[data-agent-id="main"]');
+    const style = (node) => (node ? getComputedStyle(node) : null);
+    body.dataset.desktopmobiletoggle = String(
+      style(toggle)?.display === 'none' &&
+        style(sidebar)?.display !== 'none' &&
+        style(main)?.display !== 'none',
+    );
+  }, 1000);`,
+  { desktopmobiletoggle: 'true' },
+  3000,
+  '1280,800',
+);
+console.log('ui-dom desktop hides mobile sidebar toggle test passed');
 
 await runCheck(
   browser,
