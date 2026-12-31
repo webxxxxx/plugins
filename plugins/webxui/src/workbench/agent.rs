@@ -2584,6 +2584,40 @@ pub(super) fn derived_watch_signal(record: &Value) -> Option<(String, String, St
     ))
 }
 
+fn question_decision_still_pending(
+    decision: &Value,
+    pending: &std::collections::BTreeSet<(u64, String)>,
+) -> bool {
+    let mut checked = false;
+    if let Some(rows) = decision.get("questions").and_then(Value::as_array) {
+        for row in rows {
+            let Some(interaction_id) = row.get("interaction_id").and_then(Value::as_str) else {
+                continue;
+            };
+            checked = true;
+            let source = row
+                .get("source_message_index")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            if pending.contains(&(source, interaction_id.to_string())) {
+                return true;
+            }
+        }
+    }
+    if checked {
+        return false;
+    }
+    let links = decision.get("links").cloned().unwrap_or(json!({}));
+    let Some(interaction_id) = links.get("interaction_id").and_then(Value::as_str) else {
+        return false;
+    };
+    let source = links
+        .get("source_message_index")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    pending.contains(&(source, interaction_id.to_string()))
+}
+
 pub fn recover_watches(workbench: &Workbench) -> Result<Value, String> {
     workbench
         .agent
@@ -2592,7 +2626,10 @@ pub fn recover_watches(workbench: &Workbench) -> Result<Value, String> {
     let mut recovered = Vec::new();
     let mut skipped = Vec::new();
     for record in list_executions(workbench.paths()) {
-        if record.get("status").and_then(Value::as_str) != Some("open") {
+        if !matches!(
+            record.get("status").and_then(Value::as_str),
+            Some("open" | "running")
+        ) {
             continue;
         }
         let Some(project_id) = record.get("project_id").and_then(Value::as_str) else {
@@ -2713,12 +2750,30 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    const WATCH_KIND: &str = "workbench.approval-watch";
+    let base_key = format!("watch:{execution_id}");
+    if let Some(existing) = workbench.running_task_with_prefix(WATCH_KIND, &base_key) {
+        return Ok(json!({
+            "accepted": true,
+            "task_id": existing.id,
+            "state": existing.state,
+            "execution_id": execution_id,
+            "reused": true,
+        }));
+    }
+    // BackgroundRuntime 会复用 Completed 任务；基础键已完成后，新问题/审批
+    // 必须开启下一代 watcher，否则同一 execution 的后续交互永远不会被回写。
+    let task_key = if workbench.has_task_with_key(WATCH_KIND, &base_key) {
+        format!("{base_key}:{}", now_ms())
+    } else {
+        base_key
+    };
     let wb = workbench.clone();
     let project_for_task = project_id.clone();
     let execution_for_task = execution_id.clone();
     let task = workbench.spawn_task(
-        "workbench.approval-watch",
-        Some(&format!("watch:{execution_id}")),
+        WATCH_KIND,
+        Some(&task_key),
         move |context| {
             let mut applied_decisions: std::collections::BTreeSet<String> =
                 std::collections::BTreeSet::new();
@@ -2733,6 +2788,54 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                     wb.paths(),
                     &json!({ "project_id": project_for_task }),
                 ) {
+                    let pending_interactions: Option<std::collections::BTreeSet<(u64, String)>> = wb
+                        .agent
+                        .call(
+                            "pending_interactions",
+                            json!({ "session_id": session_for_task }),
+                        )
+                        .ok()
+                        .and_then(|value| {
+                            value
+                                .get("pending_interactions")
+                                .and_then(Value::as_array)
+                                .map(|rows| {
+                                    rows.iter()
+                                        .filter_map(|row| {
+                                            let interaction_id = row
+                                                .get("interactionId")
+                                                .and_then(Value::as_str)?
+                                                .to_string();
+                                            let source = row
+                                                .get("sourceMessageIndex")
+                                                .and_then(Value::as_u64)
+                                                .unwrap_or(0);
+                                            Some((source, interaction_id))
+                                        })
+                                        .collect()
+                                })
+                        });
+                    let pending_approvals: Option<std::collections::BTreeSet<String>> = wb
+                        .agent
+                        .call(
+                            "pending_approvals",
+                            json!({ "session_id": session_for_task }),
+                        )
+                        .ok()
+                        .and_then(|value| {
+                            value
+                                .get("pending_approvals")
+                                .and_then(Value::as_array)
+                                .map(|rows| {
+                                    rows.iter()
+                                        .filter_map(|row| {
+                                            row.get("tool_call_id")
+                                                .and_then(Value::as_str)
+                                                .map(str::to_string)
+                                        })
+                                        .collect()
+                                })
+                        });
                     for decision in listed["decisions"].as_array().into_iter().flatten() {
                         if !matches!(
                             decision.get("source").and_then(Value::as_str),
@@ -2749,6 +2852,31 @@ pub fn execution_watch(workbench: &Workbench, arguments: &Value) -> Result<Value
                         };
                         if applied_decisions.contains(decision_id) {
                             continue;
+                        }
+                        let source = decision
+                            .get("source")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        if source == "agent.question" {
+                            if let Some(pending) = &pending_interactions {
+                                if !question_decision_still_pending(decision, pending) {
+                                    // 已在 Agent 面板回答（或已由另一条路径消费）的旧提问，
+                                    // 不再重复投递 interaction_responses。
+                                    applied_decisions.insert(decision_id.to_string());
+                                    continue;
+                                }
+                            }
+                        } else if source == "agent.approval" {
+                            if let Some(pending) = &pending_approvals {
+                                if let Some(tool_call_id) =
+                                    decision["links"]["tool_call_id"].as_str()
+                                {
+                                    if !pending.contains(tool_call_id) {
+                                        applied_decisions.insert(decision_id.to_string());
+                                        continue;
+                                    }
+                                }
+                            }
                         }
                         // agent.chat 可能因为会话正在运行而暂时失败；成功才记已回写，
                         // 失败留到下一轮重试，避免 Decision 已 resolve 但 agent 永远收不到答案。

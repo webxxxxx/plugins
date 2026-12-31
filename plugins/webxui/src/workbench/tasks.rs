@@ -294,13 +294,27 @@ impl Workbench {
 
     /// 某个幂等键前缀下是否还有运行中的任务（用于拒绝重复点击自动续跑）。
     pub(super) fn has_running_task_with_prefix(&self, kind: &str, prefix: &str) -> bool {
-        self.tasks.list().iter().any(|task| {
+        self.running_task_with_prefix(kind, prefix).is_some()
+    }
+
+    /// 按 kind + 幂等键前缀找到运行中的任务，供事件 watcher 复用而不是重复创建。
+    pub(super) fn running_task_with_prefix(&self, kind: &str, prefix: &str) -> Option<TaskInfo> {
+        self.tasks.list().into_iter().find(|task| {
             task.state == TaskState::Running
                 && task.kind == kind
                 && task
                     .idempotency_key
                     .as_deref()
                     .is_some_and(|key| key.starts_with(prefix))
+        })
+    }
+
+    /// 某个幂等键是否已有 Running/Completed 任务（用于判断是否要开启下一代 watcher）。
+    pub(super) fn has_task_with_key(&self, kind: &str, key: &str) -> bool {
+        self.tasks.list().iter().any(|task| {
+            task.kind == kind
+                && task.idempotency_key.as_deref() == Some(key)
+                && matches!(task.state, TaskState::Running | TaskState::Completed)
         })
     }
 
