@@ -45,3 +45,10 @@
 - WebXUI Rust 全量 `--test-threads=1`：**298 passed / 0 failed**（新增 10 项覆盖陈旧 busy 字段+实时空闲放行、缺 `session_id`/会话缺失（含真实 AgentHost 包装错误）放行、实时运行/待审批/待回答交互阻塞、通用 `not found` 与字段异常保守阻塞、运行中 execution 仍阻塞）；工作台 UI **64 passed**；`node --check`、`git diff --check`、manifest JSON 通过，`size-lint` 仍仅既有 5 条。
 - 分支构建安装 WebXUI 0.3.211：SPK **13,304,320 B**、sha256 `078438fb…59e3cf8f`；安装二进制 `995322b1…628a15a3` 与分支 `out/webxui.exe` 一致，WebXUI PID **19684**，Agent 保持 0.41.153 PID **19472**。
 - 真实宿主验证 **11/11**：读取活动配置 `D:\svcd\data\plugins\webxui\config` 确认 `serial_development=true`；临时项目创建两张缺陷票，前一张关闭且 execution 记录为 completed+`session_running=true`，其 Agent 会话真实空闲；点击实施后一张通过并进入串行共享车道（`serial_session=true`、新 Agent 会话），未切换用户活动会话。验证后临时项目、execution、会话、workspace 清理；用户 GridCraft 数据未自动修改。
+
+### 合并后 main（9f90c51）
+
+- main 上 WebXUI Rust 全量 `--test-threads=1` **298 passed / 0 failed**；工作台 UI **64 passed**；`node --check`、manifest JSON、`git diff --check` 通过，`size-lint` 仍仅既有 5 条，无新增。
+- main 重建安装 WebXUI 0.3.211：SPK **13,283,840 B**、sha256 `7972ab6e…098e9d55`；安装二进制 `f3ef2746…f38e2cf2` 与 main `out/webxui.exe` 一致，WebXUI PID **15248**；Agent 保持 0.41.153 PID **19472**。
+- main 安装后真实宿主复跑串行门禁 **11/11**：全局 `serial_development=true`、临时项目两张缺陷票、前一张 completed 且 JSON 残留 `session_running=true`、实时 Agent 空闲，后一张实施成功进入串行共享车道并启动新会话；用户活动会话未切换。
+- 临时项目、execution、Agent 会话、workspace 已清理；活动运行/任务均为 0；GridCraft 仍为票据 11 `todo`、票据 10 execution `completed`+陈旧 `session_running=true`，未自动修改；配置未改动。部署后用户刷新工作台再次点击“实施”即可触发修复。
