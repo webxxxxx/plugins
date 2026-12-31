@@ -1,7 +1,7 @@
 ---
 id: 02-qiniu-prebuild-qiniu-prebuild-skills-github-ci
 title: 上传qiniu prebuild,完善qiniu_prebuild skills,若本地无法上传可使用github ci上传
-status: claimed
+status: closed
 type: bug
 labels: [bug, ready-for-agent]
 blocked_by: []
@@ -56,6 +56,18 @@ workbench diagnosis:
 <!-- deck:at_ms=1798748337822 -->
 
 **实施完成（bug 2）**：七牛镜像已真上传并回读通过，`prebuild.json` 钉了 size，CI 加了缺凭据跳过守卫，宿主 skill 同步补齐。提交 `bf01bcb`（master）。
+
+### comment 5
+<!-- deck:at_ms=1798748629186 -->
+
+verified
+
+### comment 6
+<!-- deck:at_ms=1798748629186 -->
+
+workbench verification: build_ok=true, tests_ok=true; 把 prebuild/wordcraft/v0.22.0/ 真上传 7 个对象并回读通过（回读校验通过：7 个对象的 size 与 sha256 与 manifest.json / SHA256SUMS 一致）；prebuild.json 用 --pin 钉住 4 个资产 size（sha256 未变）；wordcraft-prebuild.yml 缺 QINIU_* secrets 时明确跳过并打印缺哪个；宿主 skills/qiniu-prebuild/SKILL.md 补凭据来路、http 基址、DNS 黑洞、回读脚本化与 CI 守卫；sh build.sh wordcraft 0.1.0 x86_64-pc-windows-msvc 缓存命中完成装箱（26 个 web 成员 + wordcraft-cli.exe + out/wordcraft.exe）；python scripts/tests 64 项全过、cargo test 66 项全过
+
+
 
 ## 做了什么
 1. **取回 + pin**：按 fake-IP 解析覆盖取回上游 v0.22.0 的 4 个资产与 `SHA256SUMS.txt`，跑 `python scripts/prepare_payload.py --root . --pin` → 逐个按上游 `SHA256SUMS.txt` 复核通过；`sha256` 逐字未变，补上 `size`（web 45 911 168 / windows 178 734 727 / linux 178 280 672 / macos 123 283 102）。
