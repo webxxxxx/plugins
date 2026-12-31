@@ -42,3 +42,4 @@
 - 真实宿主（分支安装）：Deck 0.2.45 PID **18500**；Edge CDP **4 项全部通过**、无运行时错误：`D:\test` 的已完成 ticket `01-state.md` 正文 9 个 checkbox 全部 `checked` 且 `disabled`；临时 open fixture 正文 2 个 checkbox 保持原文（1 勾选、1 未勾选）；临时 closed fixture 正文 3 个 checkbox 全部勾选且 `disabled`，同票评论中的任务项仍为未勾选。临时 fixture 已删除，不影响用户项目。
 - 分支包：Deck SPK **4,506,624 B**（sha256 `00d9fd57…ea0f803a`），安装二进制 `a461c299…ecc2afa7` 与分支 `target/x86_64-pc-windows-msvc/release/deck.exe` 一致。
 - 边界：仅展示层按 `isOpen=false` 强制勾选，票面 Markdown 仍保留原始 `- [ ]`，其他直接读取 Markdown 的工具/DSH deck 面板仍会看到原文；开发中途（票仍 open）不会因进度字段、评论或状态变化自动改 checkbox，需要逐项进度时由 Agent/开发者改正文 `- [x]`；评论清单不受影响。
+- 合并后 main（`8bbeaba`）：重建并安装 Deck 0.2.45 SPK **4,506,624 B**（sha256 `0bc7d73b…f315f060`），安装二进制 `7ca9ff4e…d76c024e` 与 main `target/x86_64-pc-windows-msvc/release/deck.exe` 一致，Deck PID **19448**；安装后的 `deck-markdown.js`（SHA-256 `0192586d…d71e9fac`）与 `deck-panel.js`（SHA-256 `abfd117e…937ec301`）与已做真实 Edge 面板验证的分支文件完全一致。

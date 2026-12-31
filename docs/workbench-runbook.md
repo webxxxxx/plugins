@@ -1184,3 +1184,4 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 自动验证：`markdown.test.mjs`、`model.test.mjs` 通过；Deck Rust **84 + 4 passed**；相关 JS `node --check`、`git diff --check` 通过；既有 deck UI DOM harness 的「tracker worktree root」失败仍是基线。
 - 真实宿主（分支）：Deck 0.2.45 PID **18500**；Edge CDP **4 项全部通过**、无运行时错误：真实已完成 ticket `01-state.md` 正文 9 个 checkbox 全部 `checked` 且 `disabled`；临时 open fixture 正文 2 个 checkbox 保持原文 1 勾 1 不勾；临时 closed fixture 正文 3 个 checkbox 全勾、同票评论中的任务项仍不勾。临时 fixture 已删除。分支 SPK **4,506,624 B**（sha256 `00d9fd57…ea0f803a`），安装二进制 `a461c299…ecc2afa7` 与分支 target release 一致。
 - 边界：只做展示层；票面 Markdown 仍为 `- [ ]`，其他直接读取 Markdown 的工具/DSH deck 面板仍看到原文；票重开后恢复原文显示；开发中途（票仍 open）不因进度字段、评论或状态变化自动改勾选，逐项进度需 Agent/开发者写 `- [x]`；评论清单不受影响。
+- 合并后 main（`8bbeaba`）：重建并安装 Deck 0.2.45 SPK **4,506,624 B**（sha256 `0bc7d73b…f315f060`），安装二进制 `7ca9ff4e…d76c024e` 与 main target release 一致，Deck PID **19448**；安装后的 `deck-markdown.js`/`deck-panel.js` 与分支真实 Edge 验证版本哈希一致。
