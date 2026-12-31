@@ -155,6 +155,33 @@ class ChangelogTest(unittest.TestCase):
             self.assertIn(needle, notes, "0.1.0 条目要提到 %s：%s" % (needle, entry["notes"]))
 
 
+class SelfHostedUiDeclarationTest(unittest.TestCase):
+    """宿主 ui 契约：`ui.type` 得是宿主认的可打开页面类型，`ui.entry` 相对 payload/web/。
+
+    0.1.0 写的是 `{"type": "static", "entry": "payload/web/index.html"}`：能过打包器校验，
+    但宿主不把 `static` 当可打开页面、又把 entry 再拼一次 `payload/web/`，装好的插件就
+    没有 UI 入口。这两条断言连同 README 的文字一起钉住修好后的形状。
+    """
+
+    def test_manifest_uses_the_host_openable_ui_kind_and_relative_entry(self):
+        ui = manifest()["ui"]
+        self.assertEqual(ui["type"], "web", "ui.type 必须是宿主可打开的页面类型（web / gui）")
+        self.assertEqual(
+            ui["entry"],
+            "index.html",
+            "ui.entry 是相对 payload/web/ 的入口文件名，不要带 payload/web/ 前缀",
+        )
+
+    def test_readme_documents_the_ui_declaration(self):
+        text = readme()
+        self.assertIn("ui.type = web", text, "README 要写清 ui.type = web")
+        self.assertIn(
+            "ui.entry = index.html",
+            text,
+            "README 要写清 ui.entry 是相对 payload/web/ 的入口名",
+        )
+
+
 class GlossaryAndAdrTest(unittest.TestCase):
     def test_glossary_exists_and_defines_the_project_vocabulary(self):
         self.assertTrue(GLOSSARY.is_file(), "仓库根缺 GLOSSARY.md")

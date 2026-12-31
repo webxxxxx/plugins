@@ -76,7 +76,11 @@ python scripts/qiniu_prebuild.py --out-dir .cache/qp-out \
 
 ## 验收 5：UI 入口
 
-- `ui.entry = payload/web/index.html`，在 `.spk` 里就在 `payload/web/` 根。
+- 清单的 ui 声明是 `{"type": "web", "entry": "index.html"}`：`ui.entry` 相对
+  `payload/web/`，宿主拼成 `payload/web/index.html`——在 `.spk` 里就在 `payload/web/` 根。
+  （订正：0.1.0 发的是 `{"type": "static", "entry": "payload/web/index.html"}`，能过
+  打包校验，但宿主只把 `web`/`gui` 当可打开页面、又把 entry 再拼一次 `payload/web/`；就是
+  bug 11 报的“安装后没有 ui 入口”。0.1.1 改成上面那组宿主约定值。）
 - 按宿主方式在 `index.html` 注入 `<base href="/plugin-ui/gridcraft/tok-accept/">` 后逐个请求：
   `index.html`(1822 B, text/html) / `gridcraft-45f84b7721cb79a9.ico`(26895, image/x-icon) /
   `gridcraft-web-1e8d4f6cb124dea7.js`(177846, text/javascript) /
@@ -101,7 +105,7 @@ python scripts/qiniu_prebuild.py --out-dir .cache/qp-out \
 | `src/lib.rs` 单测 | 11 | `roots.rs` 边界与相对路径解析；`state.rs` upsert/去重/上限/坏条目/排序 |
 | `tests/config_contract.rs` | 7 | 配置键解析、默认根创建、相对/不存在根拒绝、`timeout_ms` 区间、类型错误 |
 | `tests/cli_lookup.rs` | 8 | CLI 查找顺序、无效 `cli_path` 不回落、`--version` 下限、缺 CLI 的候选清单 |
-| `tests/manifest_contract.rs` | 7 | `ui.entry`、`ui.type`、`modes`、能力清单与 `Plugin::CAPABILITIES` 一致、Capabilities 表 |
+| `tests/manifest_contract.rs` | 7 | `ui.type`（宿主可打开的 web）、`ui.entry`（相对 payload/web/）、`modes`、能力清单与 `Plugin::CAPABILITIES` 一致、Capabilities 表 |
 | `tests/mcp_bridge.rs` | 19 | 会话桥、重试语义、超时、取消、未知工具名候选、越界拒绝、子进程回收、真 CLI 闭环 |
 | `tests/wrappers_contract.rs` | 10 | 29 项能力集、effect、静态 inputSchema 与上游 `tools/list` 镜像、封装转发、agent_folders |
 | `tests/batch_contract.rs` | 15 | 串行/逐项/非原子、`continueOnError`、256 上限、请求校验、真 CLI 多步 |
@@ -146,7 +150,7 @@ python scripts/qiniu_prebuild.py --out-dir .cache/qp-out \
   `gridcraft-45f84b7721cb79a9.ico`、`gridcraft-web-1e8d4f6cb124dea7.js`、
   `gridcraft-web-1e8d4f6cb124dea7_bg.wasm`、`snippets/eframe-d31a8450ea12dfc1/inline0.js`）。
 - **无** `src/`、`target/`、`out/`、`.cache/`、`webxui/`、`node_modules/`、`.gitkeep`。
-- 打包后的 `manifest.json` 保留 `ui.entry = payload/web/index.html`、
+- 打包后的 `manifest.json` 保留 `ui = {"type":"web","entry":"index.html"}`、
   `modes = ["service","tool"]`、29 项 capabilities 与 `icons`。
 
 ## 验收 9：未确认摘要不写入
@@ -181,7 +185,8 @@ python scripts/qiniu_prebuild.py --out-dir .cache/qp-out \
 "验收 8"核对过的那份）多 1024 字节，差额就是发布链路追加的签名；两者内容清单相同。
 
 发布链接不跑 Svelte 前端构建：`build.sh` 在无 `webxui/pages/*.svelte` 时跳过 Vite，
-包里没有任何 Svelte 页面产物；`ui.entry = payload/web/index.html` 与整棵 WebASM 资源保留。
+包里没有任何 Svelte 页面产物；`ui = {"type":"web","entry":"index.html"}`（即
+`payload/web/index.html`）与整棵 WebASM 资源保留。
 
 ### 早先 5 次失败（已解决，留作记录）
 
@@ -210,3 +215,78 @@ python scripts/qiniu_prebuild.py --out-dir .cache/qp-out \
 其它平台（`x86_64-unknown-linux-gnu`、`x86_64-apple-darwin`、`aarch64-apple-darwin`）的
 CLI 资产同样钉在 `prebuild.json` 并进了镜像清单；本次只真装箱了 Windows 一个平台。
 上游版本钉死 `v0.20.0`；镜像版本目录 `prebuild/gridcraft/v0.20.0/` 不可变。
+
+## 0.1.1 修订（bug 11：安装后没有 UI 入口 / 七牛镜像还没上传）
+
+### 1. 安装后没有 UI 入口 —— 已修
+
+根因两处都在 `package/manifest.json` 的 `ui` 声明里（0.1.0 发布时写的值）：
+
+| 0.1.0（错） | 0.1.1（宿主约定） | 后果 |
+|---|---|---|
+| `"type": "static"` | `"type": "web"` | 宿主只把 `web` / `gui` 当可打开的页面类型；`static` 能过打包器 schema 校验，但设备上不会出现可点的界面 |
+| `"entry": "payload/web/index.html"` | `"entry": "index.html"` | `ui.entry` 相对 `payload/web/` 解析；带前缀会被宿主再拼一次成 `payload/web/payload/web/index.html` |
+
+宿主约定出处：`plugin-tools template --ui web` 生成的标准清单就是
+`"ui": {"entry": "index.html", "type": "web"}`（页面文件在 `package/payload/web/index.html`，
+“验收 5”里注入 `<base href>` 后逐条请求无 404 的证据依然成立，因为 `payload/web` 树没动）。
+
+改动与验证：
+
+- `package/manifest.json`：`ui = {"type":"web","entry":"index.html"}`；版本 0.1.1（`Cargo.toml` 同步）
+- `tests/manifest_contract.rs`：钉住宿主约定（`ui.type` 必须是 `web`/`gui` 且为 `web`；`ui.entry`
+  不能带目录前缀，拼到 `payload/web/` 下就是 `payload/web/index.html`）
+- `scripts/tests/test_docs_contract.py`：`SelfHostedUiDeclarationTest` 同步钉 manifest 与 README 文字
+- 文档同步：README、GLOSSARY、`docs/adr/0001-webasm-site-at-payload-web-root.md`
+- `payload/web` 树、`modes`、29 项 capabilities、`icons` 都没改
+
+### 2. 七牛 prebuild 镜像 —— 已真上传并通过回读校验
+
+0.1.0 只跑了不需要凭据的自检（`plan` / `local` / `--dry-run` / `--out-dir`），镜像桶里当时
+没有对象。本轮从本机 **Secret 组件**（core `secret`，组 `qiniu`）取凭据，真传了一次：
+
+- 凭据来源：`secret.list` → 组 `qiniu`（`ak` / `sk` / `bucket=svcd-packages` / `domain`）；
+  凭据只交给进程环境，未写入仓库（临时 runner 脚本用完即删）。
+- 上传：`python scripts/prebuild_mirror.py upload --domain http://spk.webx.xin`（SDK `qiniu==7.18.0`，
+  版本目录 `prebuild/gridcraft/v0.20.0/` 之前不存在，所以不可变检查放行；一次写 7 个对象）。
+- 回读校验：`python scripts/prebuild_mirror.py verify --domain http://spk.webx.xin` →
+  **“回读校验通过：7 个对象的 size 与 sha256 与 manifest.json / SHA256SUMS 一致”**。
+- 真装箱前最后一次 `sh build.sh gridcraft 0.1.1 x86_64-pc-windows-msvc` 走的是本地
+  `.cache/prebuild/v0.20.0/` 缓存命中；镜像命中路径在上面“构建端到端验证”里单独跑过。
+- 桶里实测（HEAD 每个 key）：
+
+  | key（`prebuild/gridcraft/v0.20.0/` 下） | 字节 |
+  |---|---|
+  | `gridcraft-web-0.20.0.zip` | 14 452 431 |
+  | `gridcraft-0.20.0-windows-x64-portable.zip` | 63 113 797 |
+  | `gridcraft-0.20.0-linux-x86_64.tar.gz` | 63 805 153 |
+  | `gridcraft-cli-0.20.0-macos-universal.zip` | 21 049 868 |
+  | `SHA256SUMS.txt` | 5 076 |
+  | `SHA256SUMS`（生成） | 490 |
+  | `manifest.json`（生成） | 1 428 |
+
+- 构建端到端验证（镜像优先路径真命中）：把 `.cache/prebuild/` 移走后，带
+  `GRIDCRAFT_PREBUILD_BASE=http://spk.webx.xin` 跑 `python scripts/prepare_payload.py --root . --platform x86_64-pc-windows-msvc`，
+  日志逐字：
+
+  ```
+  [prepare_payload] prebuild fetched from qiniu mirror: http://spk.webx.xin/prebuild/gridcraft/v0.20.0/gridcraft-web-0.20.0.zip
+  [prepare_payload] prebuild verified gridcraft-web-0.20.0.zip (14452431 bytes, sha256 0ae1cc078775…)
+  [prepare_payload] prebuild fetched from qiniu mirror: http://spk.webx.xin/prebuild/gridcraft/v0.20.0/gridcraft-0.20.0-windows-x64-portable.zip
+  [prepare_payload] prebuild verified gridcraft-0.20.0-windows-x64-portable.zip (63113797 bytes, sha256 947fc02b71b3…)
+  … prebuild ready for x86_64-pc-windows-msvc: package/payload/web/index.html + package/payload/bin/gridcraft-cli.exe
+  ```
+
+  即构建不再回退 GitHub release，且 sha256/size 对 `prebuild.json` 核对通过。
+
+#### 搭建时踩到的事实：CDN 域名的 https 证书过不了严格校验，用 http 基址
+
+`https://spk.webx.xin/...` 在 Python `urllib` 严格校验下报
+`CERTIFICATE_VERIFY_FAILED: EE certificate key too weak`（自签/弱密钥证书），
+`http://spk.webx.xin/...` 正常 200。因此：
+
+- 上传/回读与构建请用 `GRIDCRAFT_PREBUILD_BASE=http://spk.webx.xin`（或 `--domain http://spk.webx.xin`）；
+- 要改用 https，需要在七牛 CDN 侧绑一张能被校验的证书（项目侧不用改代码）。
+
+域名与凭据仍然不进仓库：`GRIDCRAFT_PREBUILD_BASE` / `QINIU_*` 只从环境变量或 CI secrets 来
+（`scripts/tests/test_prebuild_mirror.py` 的 `RepoHygieneTest` 盯着）。

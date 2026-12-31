@@ -1,9 +1,15 @@
 //! `package/manifest.json` 与打包产物之间的契约（drift 测试）。
 //!
-//! 这些断言钉住宿主真正读取的那几个字段：`ui.entry` 指向的必须是与
-//! `exec.path` 同一套 `payload/...` 约定下的自带 UI 入口，`modes` 必须让
-//! 插件既作为常驻服务又暴露能力面。自带 UI 的路径写错会让宿主注入的
-//! `<base href>` 下所有静态资源 404，所以路径与目录深度的断言不放宽。
+//! 这些断言钉住宿主真正读取的那几个字段：`ui.type` 必须是宿主认识的、
+//! 可打开的页面类型（`web` / `gui`），`ui.entry` 是相对 `payload/web/`
+//! 的入口文件名；`modes` 必须让插件既作为常驻服务又暴露能力面。
+//! 自带 UI 的声明写错会让安装后的插件没有可打开的 UI 入口，或者把入口
+//! 拼成 `payload/web/payload/web/index.html` 让宿主注入的 `<base href>`
+//! 下所有静态资源 404，所以类型与路径的断言不放宽。
+//!
+//! 宿主约定出处：`plugin-tools template --ui web` 生成的标准清单就是
+//! `"ui": {"entry": "index.html", "type": "web"}`（文件在
+//! `package/payload/web/index.html`）。
 
 use serde_json::{json, Value};
 
@@ -23,13 +29,15 @@ fn manifest_declares_a_self_hosted_ui_entry() {
         .and_then(Value::as_str)
         .expect("ui.entry 必须是字符串路径");
     assert_eq!(
-        entry, "payload/web/index.html",
-        "自带 UI 入口必须是摊平后的 WebASM 站 index.html（放子目录会被宿主 <base href> 打成 404）"
+        entry, "index.html",
+        "ui.entry 是相对 payload/web/ 的入口文件名（宿主拼成 payload/web/<entry>）；\
+         写成 payload/web/index.html 会被拼成 payload/web/payload/web/index.html，\
+         装好的插件就没有能打开的 UI 入口"
     );
 }
 
 #[test]
-fn ui_entry_and_exec_path_share_the_payload_prefix_convention() {
+fn ui_entry_is_relative_to_payload_web_and_exec_path_keeps_the_payload_prefix() {
     let manifest = manifest();
     let exec_path = manifest["exec"]["path"]
         .as_str()
@@ -40,8 +48,8 @@ fn ui_entry_and_exec_path_share_the_payload_prefix_convention() {
         "exec.path 必须用 payload/ 前缀约定，实际是 {exec_path}"
     );
     assert!(
-        ui_entry.starts_with("payload/"),
-        "ui.entry 必须用 payload/ 前缀约定，实际是 {ui_entry}"
+        !ui_entry.contains('/') && !ui_entry.contains('\\'),
+        "ui.entry 是 payload/web/ 下的入口文件名，不应带目录前缀，实际是 {ui_entry}"
     );
     assert_eq!(
         exec_path, "payload/bin/gridcraft",
@@ -63,17 +71,23 @@ fn manifest_modes_are_service_and_tool() {
 }
 
 #[test]
-fn ui_declaration_carries_the_type_field_the_packager_requires() {
-    // 宿主打包器对 `ui` 做 schema 校验：缺 `type` 会直接让 `plugin bundle` 失败
-    // （报错只有 `missing field type`，没有字段名上下文，踩过一次就得钉住）。
+fn ui_type_is_a_host_openable_page_kind() {
+    // 安装后有没有 UI 入口取决于 `ui.type`：宿主只把 `web` / `gui` 当成可打开的
+    // 页面类型（`plugin-tools template --ui web` 写 `{"entry": "index.html", "type": "web"}`）。
+    // 0.1.0 写过 `"type": "static"`：它能过打包器校验，但宿主不认，装好的插件
+    // 清单里没有可打开的界面——就是这张票据报的“安装后没有 ui 入口”。
     let ui = manifest().get("ui").cloned().expect("manifest 缺少 ui 声明");
     let ui_type = ui
         .get("type")
         .and_then(Value::as_str)
         .expect("ui.type 必须存在：宿主打包器要校验它，缺了 plugin bundle 直接失败");
+    assert!(
+        matches!(ui_type, "web" | "gui"),
+        "ui.type 必须是宿主可打开的页面类型（web / gui），实际是 {ui_type}"
+    );
     assert_eq!(
-        ui_type, "static",
-        "自带 UI 是上游静态站（WebASM），ui.type 固定为 static"
+        ui_type, "web",
+        "自带 UI 是上游静态站（WebASM），用宿主认识的可打开类型 web"
     );
 }
 
@@ -141,8 +155,9 @@ fn ui_entry_is_not_the_runtime_plugin_binary_and_sits_in_the_web_tree() {
     let ui_entry = manifest["ui"]["entry"].as_str().expect("ui.entry 必须是字符串");
     let exec_path = manifest["exec"]["path"].as_str().expect("exec.path 必须是字符串");
     assert_ne!(ui_entry, exec_path, "ui.entry 不能指向后端二进制");
-    assert!(
-        ui_entry.starts_with("payload/web/"),
-        "自带 UI 资产必须落在 payload/web 下，实际是 {ui_entry}"
+    let web_path = format!("payload/web/{ui_entry}");
+    assert_eq!(
+        web_path, "payload/web/index.html",
+        "ui.entry 解析到 payload/web/ 后必须就是摊平后的 WebASM 站入口，实际是 {web_path}"
     );
 }
