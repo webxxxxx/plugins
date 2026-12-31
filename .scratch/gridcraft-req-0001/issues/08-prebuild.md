@@ -1,7 +1,7 @@
 ---
 id: 08-prebuild
 title: 七牛 prebuild 上传与镜像发布流程
-status: open
+status: claimed
 labels: [ready-for-agent]
 blocked_by: [1]
 part_of: gridcraft-req-0001/spec
