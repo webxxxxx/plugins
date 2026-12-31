@@ -1681,6 +1681,53 @@ fn triage_followup_task(
                         "rounds": round,
                     }));
                 };
+                let ticket_status = ticket.get("status").and_then(Value::as_str).unwrap_or("");
+                if ticket_status != "todo" {
+                    if let Some(existing) = dev_execution_for_ticket(
+                        workbench,
+                        project_id,
+                        effort,
+                        requirement_id,
+                        ticket_id,
+                    ) {
+                        let handoff = existing["session_id"].as_str();
+                        finish_triage_execution(
+                            workbench,
+                            triage_execution,
+                            "completed",
+                            "implemented",
+                            None,
+                            handoff,
+                        )?;
+                        return Ok(json!({
+                            "outcome": "implemented",
+                            "ticket": ticket_id,
+                            "triage_execution": triage_execution,
+                            "implementation": {
+                                "project_id": project_id,
+                                "ticket": ticket_id,
+                                "effort": effort,
+                                "execution": existing,
+                                "reused": true,
+                            },
+                            "rounds": round,
+                        }));
+                    }
+                    finish_triage_execution(
+                        workbench,
+                        triage_execution,
+                        "completed",
+                        "already_handled",
+                        Some("票据已不在待实施状态，无需继续实施"),
+                        None,
+                    )?;
+                    return Ok(json!({
+                        "outcome": "already_handled",
+                        "ticket": ticket_id,
+                        "triage_execution": triage_execution,
+                        "rounds": round,
+                    }));
+                }
                 let ready = ticket.get("kind").and_then(Value::as_str) == Some("bug")
                     && ticket_has_label(ticket, "ready-for-agent")
                     && !ticket_has_label(ticket, "needs-triage");
@@ -1793,6 +1840,24 @@ fn dev_executions_for(
                     == requirement_id
         })
         .collect()
+}
+
+fn dev_execution_for_ticket(
+    workbench: &Workbench,
+    project_id: &str,
+    effort: &str,
+    requirement_id: Option<&str>,
+    ticket_id: &str,
+) -> Option<Value> {
+    dev_executions_for(workbench, project_id, effort, requirement_id)
+        .into_iter()
+        .filter(|record| record.get("ticket_id").and_then(Value::as_str) == Some(ticket_id))
+        .max_by_key(|record| {
+            record
+                .get("created_at_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+        })
 }
 
 fn ticket_lookup(tickets: &[Value]) -> BTreeMap<String, Value> {

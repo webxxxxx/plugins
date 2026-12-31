@@ -8860,6 +8860,123 @@ fn recover_watches_restarts_running_triage_followup_and_marks_needs_human() {
 }
 
 #[test]
+fn recover_triage_followup_reuses_manual_development_and_closes_triage() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(needs_triage_bug_snapshot("demo-app"));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_rename",
+        json!({"project_id": "p1", "title": "Demo App", "fast_mode": true}),
+    );
+    let triaged = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_triage",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    let triage_execution = triaged["execution"]["id"]
+        .as_str()
+        .expect("triage execution")
+        .to_string();
+    let triage_session = triaged["execution"]["session_id"]
+        .as_str()
+        .expect("triage session")
+        .to_string();
+    let followup_task = triaged["task_id"].as_str().expect("task id").to_string();
+    agent.set_active_session(&triage_session);
+    call_ok(&wb, &host, "wb_tasks_cancel", json!({"id": followup_task}));
+    let mut cancelled = Value::Null;
+    for _ in 0..200 {
+        cancelled = call_ok(&wb, &host, "wb_tasks_get", json!({"id": followup_task}))["task"].clone();
+        if cancelled["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(cancelled["state"], json!("cancelled"), "{cancelled}");
+
+    tracker
+        .issue_patch(json!({
+            "key": "1",
+            "removeLabels": ["needs-triage"],
+            "addLabels": ["ready-for-agent"],
+            "comment": "分诊已通过。"
+        }))
+        .expect("mark triaged");
+    agent.set_running(&triage_session, false);
+    let implemented = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    let development_id = implemented["execution"]["id"]
+        .as_str()
+        .expect("development execution")
+        .to_string();
+    let development_session = implemented["execution"]["session_id"]
+        .as_str()
+        .expect("development session")
+        .to_string();
+
+    let recovered = super::recover_watches(&wb).expect("recover");
+    let recovered_followup = recovered["recovered"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["execution_id"] == json!(triage_execution) && row["followup_task_id"].is_string()
+        })
+        .and_then(|row| row["followup_task_id"].as_str())
+        .expect("recovered triage followup task")
+        .to_string();
+    let mut task = Value::Null;
+    for _ in 0..1500 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": recovered_followup}))["task"]
+            .clone();
+        if task["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+    assert_eq!(task["result"]["outcome"], json!("implemented"), "{task}");
+    assert_eq!(
+        task["result"]["implementation"]["reused"],
+        json!(true),
+        "{task}"
+    );
+    let triage = super::agent::load_execution(&paths, &triage_execution).expect("triage");
+    assert_eq!(triage["status"], json!("completed"), "{triage}");
+    assert_eq!(triage["triage_outcome"], json!("implemented"), "{triage}");
+    let development: Vec<Value> = super::agent::list_executions(&paths)
+        .into_iter()
+        .filter(|record| {
+            record["stage"] == json!("development")
+                && record["ticket_id"] == json!("1")
+                && record["effort"] == json!("demo-app")
+        })
+        .collect();
+    assert_eq!(development.len(), 1, "{development:?}");
+    assert_eq!(development[0]["id"], json!(development_id), "{development:?}");
+    let calls = agent.calls();
+    assert!(calls.iter().any(|(capability, arguments)| {
+        capability == "session_switch" && arguments["session_id"] == json!(development_session)
+    }), "{calls:?}");
+    assert!(calls.iter().any(|(capability, arguments)| {
+        capability == "session_archive" && arguments["session_id"] == json!(triage_session)
+    }), "{calls:?}");
+    let state = agent.state.lock().unwrap();
+    assert_eq!(state.active.as_deref(), Some(development_session.as_str()));
+    assert_eq!(state.sessions[&triage_session]["archived"], json!(true));
+}
+
+#[test]
 fn dev_tick_has_no_workbench_fixed_concurrency_cap() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());

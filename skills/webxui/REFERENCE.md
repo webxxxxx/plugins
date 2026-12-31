@@ -21,6 +21,7 @@
 - 缺陷分诊（ADR-0184）：`kind=bug` 且带 `needs-triage` 的票不能直接实施，工作台显示“分诊”；`wb_work_item_triage` 创建 `stage=triage` 的只读分析会话（主工作区，不建开发 worktree、不占开发车道），通过 Deck 标签从 `needs-triage` 改为 `ready-for-agent` 后由后台 follow-up 自动继续实施；分诊信息不足时输出 `question` 进入待办。分诊问题不参与项目自动审批。分诊任务运行期间 `wb_tickets_list` / `wb_work_item_get` 行带 `triage_running=true`，UI 显示“分诊中”并隐藏/禁用再次分诊；票据状态仍是 `todo`，任务结束后按标签状态恢复按钮。
 - 问题事件闭环（ADR-0184）：审批/问题 requested 事件会为 execution 确保 approval-watch（只复用运行中的任务；旧 watcher 已完成时为新事件启动带时间后缀的新一代键），自动答案可回写 Agent；回写提问前若 Agent 已无对应待回答交互则跳过，组合提问只投递仍待回答成员，pending 查询失败本轮不投递；停止 execution 会取消该 execution 全部代 watcher；插件重启恢复同时覆盖 `open`/`running` execution；Agent 面板手动回答覆盖 AI 自动 Decision 时，对账会以 human source 重写 Decision 与历史。
 - 分诊收口（ADR-0184）：插件重启还会为 `stage=triage` 且 `status=running` 的 execution 重新确保 `workbench.triage-followup`；分诊自动进入开发时若分诊会话仍 active，切换到新开发会话并归档分诊会话（保留历史），非 active 直接归档；归档失败只记 warning；不建立分诊 worktree，也不自动迁移主工作区未提交改动。
+- 分诊续跑恢复发现票据已非 `todo` 时，复用已有开发 execution 并收口为 `completed/implemented`；没有已有开发 execution 则收口为 `completed/already_handled`，不重复实施。
 
 ## Svelte 页面/组件文件
 

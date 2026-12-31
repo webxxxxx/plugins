@@ -85,4 +85,5 @@
   1. 抽出 `ensure_triage_followup`：同一票据已有运行中的 followup 时复用；基础键为 `triage-followup:{project}:{effort}:{ticket}:{execution}`，若基础键已是 Completed 则使用 `:{now_ms}` 新一代键。`recover_watches` 对 `stage=triage` 且 `status=running` 的 execution 调用该 helper，重启后重新确保续跑任务；`interrupted`/`cancelled` 按 `BackgroundRuntime` 规则用基础键重试。
   2. 分诊收口 `finish_triage_execution` 在保存终态后尝试归档分诊会话。自动续跑成功拿到新开发会话时，若分诊会话是 Agent 当前 active 会话，先 `session_switch` 到新开发会话，再 `session_archive` 分诊会话；分诊会话非 active 时直接归档。会话不存在、仍在运行、无开发会话可交接或归档失败时只记录 warning，不改变分诊/续跑结果；归档保留历史，不删除会话。
   3. 分诊仍不建 worktree，自动续跑通过既有开发入口在串行 worktree 中启动新会话；不自动提交、重置或迁移用户在分诊主工作区留下的未提交改动。
+  4. 续跑恢复时若票据已不在 `todo`（例如分诊续跑任务丢失期间用户已手动点实施），不重复调用开发入口：存在同票开发 execution 时复用它，将分诊 execution 收口为 `completed/implemented` 并执行同样的会话交接与归档；票据非 `todo` 且找不到开发 execution 时收口为 `completed/already_handled`，不报 `implement_failed`、不恢复 `needs-triage`。
 - 验证：Rust 回归覆盖重启恢复运行中的 triage execution 会自动启动 followup 并完成其未 ready 收口；分诊 ready 后继续实施并在分诊会话为 active 时切换到开发会话、归档分诊会话；原有 watcher 生命周期测试保持不变。部署后核对运行的 followup 恢复、最终开发 worktree 与新会话，以及分诊 execution 终态。
