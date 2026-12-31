@@ -625,6 +625,7 @@ pub fn execution_open(workbench: &Workbench, arguments: &Value) -> Result<Value,
                 "project": name,
                 "active": false,
                 "title": title,
+                "preset": "webxui",
             });
             if let Some(workspace) = object
                 .get("workspace")
@@ -949,14 +950,18 @@ pub fn approval_event(workbench: &Workbench, arguments: &Value) -> Result<Value,
     let project = project(paths, &project_id)?;
     require_complex(&project)?;
     if event == "requested" {
-        return approval_check(
+        let checked = approval_check(
             workbench,
             &json!({
                 "project_id": project_id,
                 "execution_id": execution_id,
                 "apply": true,
             }),
-        );
+        )?;
+        if let Err(error) = ensure_event_watch(workbench, &project_id, &execution_id) {
+            log_warn!("为审批事件启动 watcher 失败：{error}");
+        }
+        return Ok(checked);
     }
     if event != "resolved" {
         return Ok(json!({ "ignored": "unknown_event" }));
@@ -1063,6 +1068,7 @@ pub fn question_event(workbench: &Workbench, arguments: &Value) -> Result<Value,
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let session_id = require_string(object, "session_id")?;
+    let requested = object.get("event").and_then(Value::as_str) == Some("requested");
     let Some(record) = find_by_session(paths, session_id)? else {
         return Ok(json!({ "ignored": "unknown_session" }));
     };
@@ -1074,12 +1080,44 @@ pub fn question_event(workbench: &Workbench, arguments: &Value) -> Result<Value,
         .get("project_id")
         .and_then(Value::as_str)
         .ok_or_else(|| "执行记录缺少 project_id".to_string())?;
-    interaction_check(
+    let checked = interaction_check(
         workbench,
         &json!({
             "project_id": project_id,
             "execution_id": execution_id,
             "apply": true,
+        }),
+    )?;
+    if requested {
+        if let Err(error) = ensure_event_watch(workbench, project_id, execution_id) {
+            log_warn!("为提问事件启动 watcher 失败：{error}");
+        }
+    }
+    Ok(checked)
+}
+
+/// 审批/问题事件到达时确保对应 execution 有幂等 watcher。事件线程只负责创建
+/// 后台任务，不能同步等待整个 execution 结束。
+fn ensure_event_watch(
+    workbench: &Workbench,
+    project_id: &str,
+    execution_id: &str,
+) -> Result<Value, String> {
+    let record = load_execution(workbench.paths(), execution_id)?;
+    let status = record
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if is_terminal_execution_status(status) {
+        return Ok(json!({ "ignored": "terminal_execution" }));
+    }
+    execution_watch(
+        workbench,
+        &json!({
+            "project_id": project_id,
+            "execution_id": execution_id,
+            "interval_ms": 500,
+            "max_rounds": 172800,
         }),
     )
 }
@@ -1601,6 +1639,31 @@ fn agent_interaction_responses(
 
 /// agent 界面直接回答了 question 时，优先把 transcript 里的答案写回 Decision
 /// （历史可显示勾选态）；transcript 没有完整答案时才取消旧 Decision。
+fn question_answers_match(existing: &Value, actual: &[Value]) -> bool {
+    let Some(rows) = existing.get("answers").and_then(Value::as_array) else {
+        return false;
+    };
+    if rows.len() != actual.len() {
+        return false;
+    }
+    rows.iter().zip(actual).all(|(old, new)| {
+        let old_selected = old.get("selected").and_then(Value::as_array);
+        let new_selected = new.get("selected").and_then(Value::as_array);
+        let selected_same = old_selected
+            .zip(new_selected)
+            .is_some_and(|(old, new)| old == new);
+        let old_free = old
+            .get("free_text")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let new_free = new
+            .get("free_text")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        selected_same && old_free == new_free
+    })
+}
+
 fn cancel_stale_question_decisions(
     workbench: &Workbench,
     paths: &Paths,
@@ -1622,7 +1685,13 @@ fn cancel_stale_question_decisions(
             .unwrap_or("");
         let cancelled_without_answer =
             status == "cancelled" && decision.get("answer").is_none_or(Value::is_null);
-        if status != "pending" && !cancelled_without_answer {
+        let resolved_auto = status == "resolved"
+            && decision
+                .get("resolution")
+                .and_then(|value| value.get("source"))
+                .and_then(Value::as_str)
+                == Some("ai");
+        if status != "pending" && !cancelled_without_answer && !resolved_auto {
             continue;
         }
         let links = decision.get("links").cloned().unwrap_or(json!({}));
@@ -1673,6 +1742,39 @@ fn cancel_stale_question_decisions(
             })
             .collect();
         if let Some(answers) = answers {
+            if resolved_auto {
+                // 自动审批已经写入推荐答案，但用户随后在 Agent 面板直接回答：
+                // 以 transcript 为准重开并回填 human 答案，避免 Decision 永久停留在错答案。
+                if question_answers_match(
+                    decision.get("answer").unwrap_or(&Value::Null),
+                    &answers,
+                ) {
+                    continue;
+                }
+                if decisions::reopen(
+                    paths,
+                    &json!({ "project_id": project.id, "id": id }),
+                )
+                .is_err()
+                {
+                    continue;
+                }
+                if decisions::resolve(
+                    paths,
+                    &json!({
+                        "project_id": project.id,
+                        "id": id,
+                        "source": "human",
+                        "rationale": "在 agent 界面直接回答（覆盖自动审批）",
+                        "answer": { "answers": answers },
+                    }),
+                )
+                .is_ok()
+                {
+                    changed = true;
+                }
+                continue;
+            }
             // 旧版本直接 cancel 的历史 Decision 没有 answer；agent transcript 现已
             // 有完整答案时重开并回填，保证 WebXUI 历史能看到勾选项。
             if status == "cancelled" {
@@ -1701,6 +1803,9 @@ fn cancel_stale_question_decisions(
             if status == "cancelled" {
                 continue;
             }
+        }
+        if resolved_auto {
+            continue;
         }
         if status == "cancelled" {
             continue;

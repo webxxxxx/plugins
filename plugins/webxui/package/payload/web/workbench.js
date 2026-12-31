@@ -479,6 +479,17 @@ function requirementDetailHandlers(requirement) {
 
 function ticketDetailHandlers() {
   return {
+    Triage(item) {
+      run(async () => {
+        await call("wb_work_item_triage", {
+          project_id: state.selected,
+          ticket_id: item.id,
+          effort: item.effort || "",
+          ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
+        });
+        await loadSelected();
+      });
+    },
     Implement(item) {
       run(async () => {
         await call("wb_work_item_implement", {
@@ -989,6 +1000,17 @@ async function viewAttachment(attachment) {
 
 function renderWorkItemList() {
   renderWorkItems(state.tickets, $("wb-work-item-filter").value, {
+    onTriage(item) {
+      run(async () => {
+        await call("wb_work_item_triage", {
+          project_id: state.selected,
+          ticket_id: item.id,
+          effort: item.effort || "",
+          ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
+        });
+        await loadSelected();
+      });
+    },
     onImplement(item) {
       run(async () => {
         await call("wb_work_item_implement", {

@@ -151,17 +151,25 @@ export function renderTicketDetail(item, handlers) {
   attachments.append(attachmentList(item.attachments, handlers));
   const actions = document.createElement("div");
   actions.className = "wb-detail-actions";
+  const needsTriage =
+    item.kind === "bug" &&
+    Array.isArray(item.labels) &&
+    item.labels.includes("needs-triage");
   const implement = document.createElement("button");
   implement.type = "button";
   implement.className = "wb-btn primary";
-  implement.textContent = "实施";
+  implement.textContent = needsTriage ? "分诊" : "实施";
   implement.disabled = !(item.status === "todo" && item.ready === true);
   implement.title = implement.disabled
     ? item.status !== "todo"
       ? `当前状态：${TICKET_STATUS_LABELS[item.status] || item.status}`
       : "被阻塞项未完成"
-    : "";
-  implement.addEventListener("click", () => handlers.Implement(item));
+    : needsTriage
+      ? "先分诊：只读确认信息是否足够，可实施时自动继续"
+      : "";
+  implement.addEventListener("click", () =>
+    needsTriage ? handlers.Triage(item) : handlers.Implement(item),
+  );
   actions.append(implement);
   attachments.append(actions);
   root.append(attachments);

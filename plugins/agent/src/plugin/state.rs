@@ -366,6 +366,7 @@ pub(super) fn standard_preset() -> Preset {
 }
 
 pub(super) const CODING_PRESET_ID: &str = "coding";
+pub(super) const WEBXUI_PRESET_ID: &str = "webxui";
 
 /// 内置编程模式：注册 Deck 任务面板工具为顶层宿主工具，固定启用全部工具组。
 pub(super) fn coding_preset() -> Preset {
@@ -408,6 +409,52 @@ pub(super) fn coding_preset() -> Preset {
     }
 }
 
+/// WebXUI 专用预设：固定 16 个顶层宿主工具（4 个 Deck + 12 个 WebXUI 热路径），
+/// 复用编程模式的内置工具；其余 WebXUI 能力继续通过 tools_search 发现。
+pub(super) fn webxui_preset() -> Preset {
+    Preset {
+        id: WEBXUI_PRESET_ID.to_string(),
+        name: "WebXUI 开发".to_string(),
+        description: "WebXUI 工作台会话专用预设：顶层注册 4 个 Deck 工具与 12 个 WebXUI 热路径工具，其余能力走 tools_search".to_string(),
+        system_prompt: None,
+        skills_root: None,
+        auto_approve: None,
+        approval_timeout_secs: None,
+        tool_groups: Some(Vec::new()),
+        host_tools: None,
+        resident_host_tools: Some(vec![
+            "deck_context".to_string(),
+            "deck_issue_list".to_string(),
+            "deck_issue_create".to_string(),
+            "deck_issue_patch".to_string(),
+            "webxui.publish_workspace".to_string(),
+            "webxui.svelte_build".to_string(),
+            "webxui.svelte_file_read".to_string(),
+            "webxui.svelte_file_write".to_string(),
+            "webxui.svelte_files_list".to_string(),
+            "webxui.wb_dev_ticket_fail".to_string(),
+            "webxui.wb_dev_ticket_finish".to_string(),
+            "webxui.wb_project_get".to_string(),
+            "webxui.wb_prototype_pages_list".to_string(),
+            "webxui.wb_prototype_source_status".to_string(),
+            "webxui.wb_requirements_get".to_string(),
+            "webxui.wb_tickets_list".to_string(),
+        ]),
+        resident_builtin_tools: Some(vec![
+            "read_file".to_string(),
+            "write_file".to_string(),
+            "edit_file".to_string(),
+            "grep".to_string(),
+            "glob".to_string(),
+            "exec".to_string(),
+            "batch".to_string(),
+            "session_note".to_string(),
+            "subagent".to_string(),
+            "jobs".to_string(),
+        ]),
+    }
+}
+
 pub(super) fn find_preset(state: &PresetState, id: &str) -> Option<Preset> {
     if let Some(preset) = state.presets.iter().find(|preset| preset.id == id) {
         return Some(preset.clone());
@@ -417,6 +464,9 @@ pub(super) fn find_preset(state: &PresetState, id: &str) -> Option<Preset> {
     }
     if id == CODING_PRESET_ID {
         return Some(coding_preset());
+    }
+    if id == WEBXUI_PRESET_ID {
+        return Some(webxui_preset());
     }
     None
 }

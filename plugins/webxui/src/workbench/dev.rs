@@ -8,10 +8,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex as StdMutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use svcd_plugin::log_warn;
+use svcd_plugin::{log_warn, TaskContext};
 
 use super::agent;
 use super::artifacts;
@@ -34,6 +34,36 @@ fn requirement_id_of(object: &serde_json::Map<String, Value>) -> Option<String> 
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
+}
+
+fn ticket_has_label(ticket: &Value, label: &str) -> bool {
+    ticket
+        .get("labels")
+        .and_then(Value::as_array)
+        .is_some_and(|labels| labels.iter().any(|item| item.as_str() == Some(label)))
+}
+
+fn ticket_is_untriaged_bug(ticket: &Value) -> bool {
+    ticket.get("kind").and_then(Value::as_str) == Some("bug")
+        && ticket_has_label(ticket, "needs-triage")
+}
+
+const TRIAGE_FOLLOWUP_TASK: &str = "workbench.triage-followup";
+
+fn triage_followup_prefix(project_id: &str, effort: &str, ticket_id: &str) -> String {
+    format!("triage-followup:{project_id}:{effort}:{ticket_id}:")
+}
+
+fn triage_followup_running(
+    workbench: &Workbench,
+    project_id: &str,
+    effort: &str,
+    ticket_id: &str,
+) -> bool {
+    workbench.has_running_task_with_prefix(
+        TRIAGE_FOLLOWUP_TASK,
+        &triage_followup_prefix(project_id, effort, ticket_id),
+    )
 }
 
 
@@ -1118,6 +1148,11 @@ pub fn work_item_implement(workbench: &Workbench, arguments: &Value) -> Result<V
     let ticket_id = require_string(object, "ticket_id")?.to_string();
     let effort = super::requirements::scope_effort(&project, object)?;
     let requirement_id = requirement_id_of(object);
+    if triage_followup_running(workbench, &project.id, &effort, &ticket_id) {
+        return Err(format!(
+            "票据 {ticket_id} 正在自动分诊或等待自动继续实施，请等待当前任务结束"
+        ));
+    }
     let tickets = tracker::ticket_rows_for_effort(workbench, &project, &effort)?;
     let ticket = ticket_of(&tickets, &ticket_id)
         .cloned()
@@ -1128,6 +1163,48 @@ pub fn work_item_implement(workbench: &Workbench, arguments: &Value) -> Result<V
     }
     if ticket.get("ready").and_then(Value::as_bool) != Some(true) {
         return Err(format!("票据 {ticket_id} 还有未完成阻塞项，不能实施"));
+    }
+    if ticket_is_untriaged_bug(&ticket) {
+        return Err(format!(
+            "缺陷票 {ticket_id} 需要先分诊，不能直接实施；请先调用 wb_work_item_triage"
+        ));
+    }
+    implement_ticket(
+        workbench,
+        &project,
+        &ticket_id,
+        &effort,
+        requirement_id.as_deref(),
+    )
+}
+
+/// 内部实施入口：调用方已完成分诊门禁/重复任务检查。自动续跑必须走这里，
+/// 否则会被仍在运行的 triage-followup 自己拦住。
+fn implement_ticket(
+    workbench: &Workbench,
+    project: &Project,
+    ticket_id: &str,
+    effort: &str,
+    requirement_id: Option<&str>,
+) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let tickets = tracker::ticket_rows_for_effort(workbench, project, effort)?;
+    let ticket = ticket_of(&tickets, ticket_id)
+        .cloned()
+        .ok_or_else(|| format!("deck tracker 里找不到票据：{ticket_id}"))?;
+    let status = ticket.get("status").and_then(Value::as_str).unwrap_or("");
+    if status != "todo" {
+        return Err(format!(
+            "票据 {ticket_id} 当前状态是 {status}，不能手动实施（已认领或非待实施）"
+        ));
+    }
+    if ticket.get("ready").and_then(Value::as_bool) != Some(true) {
+        return Err(format!("票据 {ticket_id} 还有未完成阻塞项，不能实施"));
+    }
+    if ticket_is_untriaged_bug(&ticket) {
+        return Err(format!(
+            "缺陷票 {ticket_id} 需要先分诊，不能直接实施；请先调用 wb_work_item_triage"
+        ));
     }
     let started = ticket_start(
         workbench,
@@ -1185,6 +1262,341 @@ pub fn work_item_implement(workbench: &Workbench, arguments: &Value) -> Result<V
             Err(format!("启动票据 {ticket_id} 会话失败：{error}"))
         }
     }
+}
+
+fn triage_prompt(
+    project: &Project,
+    ticket: &Value,
+    execution_id: &str,
+    effort: &str,
+    requirement_id: Option<&str>,
+) -> Result<String, String> {
+    let mut text =
+        plugin_tools::webxui_template::webxui_common_prompt("triage-ticket")?;
+    let variables = [
+        ("project_title", project.title.clone()),
+        ("project_id", project.id.clone()),
+        ("workspace", project.workspace.to_string_lossy().to_string()),
+        ("effort", effort.to_string()),
+        (
+            "requirement_id",
+            requirement_id
+                .unwrap_or("（未关联需求）")
+                .to_string(),
+        ),
+        (
+            "ticket_id",
+            ticket
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        ),
+        (
+            "ticket_title",
+            ticket
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        ),
+        (
+            "ticket_description",
+            ticket
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("（无额外描述）")
+                .to_string(),
+        ),
+        ("execution_id", execution_id.to_string()),
+    ];
+    for (name, value) in variables {
+        text = text.replace(&format!("{{{{{name}}}}}"), &value);
+    }
+    Ok(text)
+}
+
+fn finish_triage_execution(
+    workbench: &Workbench,
+    execution_id: &str,
+    status: &str,
+    outcome: &str,
+    error: Option<&str>,
+) -> Result<(), String> {
+    let mut record = agent::load_execution(workbench.paths(), execution_id)?;
+    record["status"] = json!(status);
+    record["triage_outcome"] = json!(outcome);
+    record["session_running"] = json!(false);
+    record["session_pending"] = json!(false);
+    if let Some(error) = error {
+        record["last_dispatch_error"] = json!(error);
+    }
+    record["updated_at_ms"] = json!(now_ms());
+    agent::save_execution(workbench.paths(), execution_id, &record)
+}
+
+pub fn work_item_triage(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project = project(paths, require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let ticket_id = require_string(object, "ticket_id")?.to_string();
+    let effort = super::requirements::scope_effort(&project, object)?;
+    let requirement_id = requirement_id_of(object);
+    if triage_followup_running(workbench, &project.id, &effort, &ticket_id) {
+        return Err(format!(
+            "票据 {ticket_id} 正在自动分诊或等待自动继续实施，请等待当前任务结束"
+        ));
+    }
+    let tickets = tracker::ticket_rows_for_effort(workbench, &project, &effort)?;
+    let mut ticket = ticket_of(&tickets, &ticket_id)
+        .cloned()
+        .ok_or_else(|| format!("deck tracker 里找不到票据：{ticket_id}"))?;
+    if ticket.get("kind").and_then(Value::as_str) != Some("bug") {
+        return Err(format!("票据 {ticket_id} 不是缺陷票，不需要分诊"));
+    }
+    if !ticket_has_label(&ticket, "needs-triage") {
+        return Err(format!("缺陷票 {ticket_id} 不在待分诊状态（缺少 needs-triage）"));
+    }
+    let status = ticket.get("status").and_then(Value::as_str).unwrap_or("");
+    if status != "todo" {
+        return Err(format!(
+            "票据 {ticket_id} 当前状态是 {status}，不能分诊（已认领或非待实施）"
+        ));
+    }
+    if ticket.get("ready").and_then(Value::as_bool) != Some(true) {
+        return Err(format!("票据 {ticket_id} 还有未完成阻塞项，不能分诊"));
+    }
+    if let Some(body) = tracker::ticket_body_for_effort(workbench, &project, &effort, &ticket_id)? {
+        ticket["description"] = json!(body);
+    }
+    let now = now_ms();
+    let title = ticket.get("title").and_then(Value::as_str).unwrap_or("");
+    let execution = agent::execution_open(
+        workbench,
+        &json!({
+            "project_id": project.id,
+            "stage": "triage",
+            "ticket_id": ticket_id,
+            "requirement_id": requirement_id,
+            "effort": effort,
+            "purpose": format!("缺陷分诊 {ticket_id} {title}"),
+            "idempotency_key": format!("triage:{effort}:{ticket_id}:{now}"),
+            "workspace": project.workspace.to_string_lossy(),
+        }),
+    )?;
+    let execution_id = execution["execution"]["id"]
+        .as_str()
+        .ok_or_else(|| "分诊 execution 缺少 id".to_string())?
+        .to_string();
+    let session_id = execution["execution"]["session_id"]
+        .as_str()
+        .ok_or_else(|| "分诊 execution 缺少 session_id".to_string())?
+        .to_string();
+    let prompt = triage_prompt(
+        &project,
+        &ticket,
+        &execution_id,
+        &effort,
+        requirement_id.as_deref(),
+    )?;
+    let mut record = agent::load_execution(paths, &execution_id)?;
+    match dispatch_agent_turn(workbench, &record, &session_id, &prompt) {
+        Ok((_, dispatch_mode)) => {
+            record["status"] = json!("running");
+            record["dispatched"] = json!(true);
+            record["session_running"] = json!(true);
+            record["session_pending"] = json!(false);
+            record["started_at_ms"] = json!(now);
+            record["last_dispatch_mode"] = json!(dispatch_mode);
+            record["last_dispatch_error"] = Value::Null;
+            record["triage_outcome"] = Value::Null;
+            record["updated_at_ms"] = json!(now);
+            agent::save_execution(paths, &execution_id, &record)?;
+        }
+        Err(error) => {
+            record["status"] = json!("failed");
+            record["session_running"] = json!(false);
+            record["session_pending"] = json!(false);
+            record["last_dispatch_error"] = json!(error);
+            record["triage_outcome"] = json!("dispatch_failed");
+            record["updated_at_ms"] = json!(now);
+            let _ = agent::save_execution(paths, &execution_id, &record);
+            return Err(format!("启动缺陷 {ticket_id} 分诊会话失败：{error}"));
+        }
+    }
+    let task_key = format!(
+        "{}{}",
+        triage_followup_prefix(&project.id, &effort, &ticket_id),
+        execution_id
+    );
+    let task_wb = workbench.clone();
+    let task_project = project.id.clone();
+    let task_effort = effort.clone();
+    let task_ticket = ticket_id.clone();
+    let task_requirement = requirement_id.clone();
+    let task_execution = execution_id.clone();
+    let task = workbench.spawn_task(
+        TRIAGE_FOLLOWUP_TASK,
+        Some(&task_key),
+        move |context| {
+            triage_followup_task(
+                &task_wb,
+                &task_project,
+                &task_effort,
+                &task_ticket,
+                task_requirement.as_deref(),
+                &task_execution,
+                &context,
+            )
+        },
+    )?;
+    workbench.notify_wake();
+    Ok(json!({
+        "project_id": project.id,
+        "ticket": ticket_id,
+        "effort": effort,
+        "execution": record,
+        "task_id": task.id,
+        "task": super::tasks::task_to_json(&task),
+        "dispatched": true,
+    }))
+}
+
+fn triage_followup_task(
+    workbench: &Workbench,
+    project_id: &str,
+    effort: &str,
+    ticket_id: &str,
+    requirement_id: Option<&str>,
+    triage_execution: &str,
+    context: &TaskContext,
+) -> Result<Value, String> {
+    let started = Instant::now();
+    let mut saw_busy = false;
+    let mut wake_seen = workbench.wake_generation();
+    for round in 1..=28800_u64 {
+        if context.cancel.is_cancelled() {
+            return Ok(json!({
+                "outcome": "cancelled",
+                "ticket": ticket_id,
+                "triage_execution": triage_execution,
+                "rounds": round,
+            }));
+        }
+        let record = agent::load_execution(workbench.paths(), triage_execution)?;
+        match agent::execution_session_state(workbench, &record) {
+            agent::ExecutionSessionState::Busy => {
+                saw_busy = true;
+            }
+            agent::ExecutionSessionState::Missing => {
+                finish_triage_execution(
+                    workbench,
+                    triage_execution,
+                    "failed",
+                    "session_missing",
+                    Some("分诊会话已不存在，无法继续等待"),
+                )?;
+                return Ok(json!({
+                    "outcome": "session_missing",
+                    "ticket": ticket_id,
+                    "triage_execution": triage_execution,
+                    "rounds": round,
+                }));
+            }
+            agent::ExecutionSessionState::Idle
+                if saw_busy || started.elapsed() >= Duration::from_secs(2) =>
+            {
+                let project = project(workbench.paths(), project_id)?;
+                let tickets = tracker::ticket_rows_for_effort(workbench, &project, effort)?;
+                let Some(ticket) = ticket_of(&tickets, ticket_id) else {
+                    finish_triage_execution(
+                        workbench,
+                        triage_execution,
+                        "failed",
+                        "missing_ticket",
+                        Some("分诊结束后票据已不存在"),
+                    )?;
+                    return Ok(json!({
+                        "outcome": "missing_ticket",
+                        "ticket": ticket_id,
+                        "triage_execution": triage_execution,
+                        "rounds": round,
+                    }));
+                };
+                let ready = ticket.get("kind").and_then(Value::as_str) == Some("bug")
+                    && ticket_has_label(ticket, "ready-for-agent")
+                    && !ticket_has_label(ticket, "needs-triage");
+                if !ready {
+                    finish_triage_execution(
+                        workbench,
+                        triage_execution,
+                        "completed",
+                        "needs-human",
+                        None,
+                    )?;
+                    return Ok(json!({
+                        "outcome": "needs-human",
+                        "ticket": ticket_id,
+                        "triage_execution": triage_execution,
+                        "labels": ticket.get("labels").cloned().unwrap_or(json!([])),
+                        "rounds": round,
+                    }));
+                }
+                let implemented =
+                    implement_ticket(workbench, &project, ticket_id, effort, requirement_id);
+                match implemented {
+                    Ok(value) => {
+                        finish_triage_execution(
+                            workbench,
+                            triage_execution,
+                            "completed",
+                            "implemented",
+                            None,
+                        )?;
+                        return Ok(json!({
+                            "outcome": "implemented",
+                            "ticket": ticket_id,
+                            "triage_execution": triage_execution,
+                            "implementation": value,
+                            "rounds": round,
+                        }));
+                    }
+                    Err(error) => {
+                        finish_triage_execution(
+                            workbench,
+                            triage_execution,
+                            "completed",
+                            "implement_failed",
+                            Some(&error),
+                        )?;
+                        return Err(format!("分诊已通过但自动继续实施失败：{error}"));
+                    }
+                }
+            }
+            agent::ExecutionSessionState::Idle
+            | agent::ExecutionSessionState::Unknown => {}
+        }
+        workbench.wait_for_wake(
+            &mut wake_seen,
+            &context.cancel,
+            Duration::from_secs(10),
+        );
+    }
+    finish_triage_execution(
+        workbench,
+        triage_execution,
+        "completed",
+        "timeout",
+        Some("分诊等待超过最大轮次"),
+    )?;
+    Ok(json!({
+        "outcome": "timeout",
+        "ticket": ticket_id,
+        "triage_execution": triage_execution,
+    }))
 }
 
 fn dev_executions_for(

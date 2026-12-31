@@ -1745,4 +1745,21 @@ test("todo drawer expands to the full viewport and keeps its existing controls",
   assert.match(js, /event\.key === "Escape" && !\$\("wb-todo-drawer"\)\?\.hidden/);
 });
 
+test("needs-triage bugs expose the triage action in list and detail views", () => {
+  const read = (name) =>
+    fs.readFileSync(new URL(`../package/payload/web/${name}`, import.meta.url), "utf8");
+  const workitems = read("workbench-workitems.mjs");
+  assert.match(workitems, /item\.labels\.includes\("needs-triage"\)/);
+  assert.match(workitems, /const actionLabel = needsTriage \? "分诊" : "实施"/);
+  assert.match(workitems, /needsTriage \? handlers\.onTriage\(item\) : handlers\.onImplement\(item\)/);
+  const details = read("workbench-details.mjs");
+  assert.match(details, /implement\.textContent = needsTriage \? "分诊" : "实施"/);
+  assert.match(details, /needsTriage \? handlers\.Triage\(item\) : handlers\.Implement\(item\)/);
+  const icons = read("workbench-icons.mjs");
+  assert.match(icons, /triage:/);
+  const app = read("workbench.js");
+  assert.match(app, /await call\("wb_work_item_triage"/);
+  assert.match(app, /onTriage\(item\)/);
+});
+
 console.log(`workbench-ui: ${passed} tests passed`);

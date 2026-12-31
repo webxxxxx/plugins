@@ -292,6 +292,18 @@ impl Workbench {
         count
     }
 
+    /// 某个幂等键前缀下是否还有运行中的任务（用于拒绝重复点击自动续跑）。
+    pub(super) fn has_running_task_with_prefix(&self, kind: &str, prefix: &str) -> bool {
+        self.tasks.list().iter().any(|task| {
+            task.state == TaskState::Running
+                && task.kind == kind
+                && task
+                    .idempotency_key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with(prefix))
+        })
+    }
+
     pub(crate) fn spawn_task<F>(
         &self,
         kind: &str,

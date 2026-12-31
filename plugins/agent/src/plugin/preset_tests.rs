@@ -211,6 +211,68 @@ fn coding_preset_is_builtin_and_exposes_deck_tools() {
         assert!(builtins.iter().any(|item| item == name), "missing {name}");
     }
     assert_eq!(coding["customized"], false);
+    let webxui = listed["presets"]
+        .as_array()
+        .expect("presets")
+        .iter()
+        .find(|preset| preset["id"] == "webxui")
+        .expect("builtin webxui preset");
+    assert_eq!(webxui["name"], "WebXUI 开发");
+    assert_eq!(webxui["builtin"], true);
+    assert_eq!(webxui["active"], false);
+    assert_eq!(webxui["tool_groups"], json!([]));
+    let tools = webxui["resident_host_tools"]
+        .as_array()
+        .expect("webxui resident tools");
+    assert_eq!(tools.len(), HOST_RESIDENT_TOOL_LIMIT, "{tools:?}");
+    assert!(tools.len() <= HOST_RESIDENT_TOOL_LIMIT);
+    let mut unique: Vec<&str> = tools.iter().filter_map(Value::as_str).collect();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), HOST_RESIDENT_TOOL_LIMIT, "webxui tools must be unique");
+    for name in [
+        "deck_context",
+        "deck_issue_list",
+        "deck_issue_create",
+        "deck_issue_patch",
+        "webxui.publish_workspace",
+        "webxui.svelte_build",
+        "webxui.svelte_file_read",
+        "webxui.svelte_file_write",
+        "webxui.svelte_files_list",
+        "webxui.wb_dev_ticket_fail",
+        "webxui.wb_dev_ticket_finish",
+        "webxui.wb_project_get",
+        "webxui.wb_prototype_pages_list",
+        "webxui.wb_prototype_source_status",
+        "webxui.wb_requirements_get",
+        "webxui.wb_tickets_list",
+    ] {
+        assert!(unique.contains(&name), "missing webxui resident tool {name}");
+    }
+    assert!(!unique.contains(&"svcd.services"));
+    assert!(!unique.contains(&"deck_probe"));
+    assert!(!unique.contains(&"webxui.wb_work_item_triage"));
+    let builtins = webxui["resident_builtin_tools"]
+        .as_array()
+        .expect("webxui resident builtin tools");
+    assert_eq!(builtins.len(), 10, "{builtins:?}");
+    for name in [
+        "read_file",
+        "write_file",
+        "edit_file",
+        "grep",
+        "glob",
+        "exec",
+        "batch",
+        "session_note",
+        "subagent",
+        "jobs",
+    ] {
+        assert!(builtins.iter().any(|item| item == name), "missing {name}");
+    }
+    assert_eq!(webxui["customized"], false);
+    assert_eq!(listed["active"], "standard");
 
     call_json(
         &mut plugin,
@@ -321,6 +383,55 @@ fn custom_preset_can_override_resident_host_tools() {
         panic!("non-array resident_host_tools must fail");
     };
     assert!(message.contains("resident_host_tools"), "{message}");
+}
+
+#[test]
+fn customized_webxui_preset_is_used_by_background_session() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = Config {
+        host_tools: false,
+        web_tools: false,
+        ..Config::default()
+    };
+    let mut plugin = AgentPlugin::new(config, temp.path(), None).expect("plugin");
+    call_json(
+        &mut plugin,
+        "preset_save",
+        &json!({
+            "id": "webxui",
+            "name": "我的 WebXUI",
+            "description": "自定义 WebXUI 会话工具",
+            "auto_approve": true,
+            "resident_host_tools": ["deck_context", "webxui.wb_project_get"]
+        }),
+    );
+    let listed = call_json(&mut plugin, "presets_list", &json!({}));
+    let webxui = listed["presets"]
+        .as_array()
+        .expect("presets")
+        .iter()
+        .find(|preset| preset["id"] == "webxui")
+        .expect("webxui preset");
+    assert_eq!(webxui["name"], "我的 WebXUI");
+    assert_eq!(webxui["customized"], true);
+    assert_eq!(
+        webxui["resident_host_tools"],
+        json!(["deck_context", "webxui.wb_project_get"])
+    );
+    assert_eq!(listed["active"], "standard");
+    let created = call_json(
+        &mut plugin,
+        "session_new",
+        &json!({"active": false, "preset": "webxui"}),
+    );
+    let session_id = parse_session_id(created["session_id"].as_str().expect("session id"))
+        .expect("session id");
+    assert_eq!(
+        plugin.session_tool_profile(session_id).as_deref(),
+        Some("webxui")
+    );
+    let status = call_json(&mut plugin, "status", &json!({}));
+    assert_eq!(status["active_preset"], "standard");
 }
 
 #[test]

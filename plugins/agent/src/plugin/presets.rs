@@ -27,7 +27,7 @@ impl AgentPlugin {
             })
         };
         let mut presets = Vec::new();
-        for default in [standard_preset(), coding_preset()] {
+        for default in [standard_preset(), coding_preset(), webxui_preset()] {
             let override_preset = state
                 .presets
                 .iter()
@@ -36,7 +36,10 @@ impl AgentPlugin {
             presets.push(preset_json(effective, true, override_preset.is_some()));
         }
         for preset in &state.presets {
-            if matches!(preset.id.as_str(), "standard" | CODING_PRESET_ID) {
+            if matches!(
+                preset.id.as_str(),
+                "standard" | CODING_PRESET_ID | WEBXUI_PRESET_ID
+            ) {
                 continue;
             }
             presets.push(preset_json(preset, false, false));
@@ -464,6 +467,7 @@ impl AgentPlugin {
         let default = match id {
             "standard" => standard_preset(),
             CODING_PRESET_ID => coding_preset(),
+            WEBXUI_PRESET_ID => webxui_preset(),
             _ => return Err("只有内置预设可以恢复初始值".to_string()),
         };
         let mut state = self.presets.lock().expect("preset lock poisoned").clone();
@@ -523,7 +527,7 @@ impl AgentPlugin {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| "id must be a non-empty string".to_string())?;
-        if matches!(id, "standard" | CODING_PRESET_ID) {
+        if matches!(id, "standard" | CODING_PRESET_ID | WEBXUI_PRESET_ID) {
             return Err("内置预设不能删除".to_string());
         }
         let mut state = self.presets.lock().expect("preset lock poisoned").clone();

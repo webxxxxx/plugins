@@ -10,6 +10,8 @@ const PATHS = {
   check: '<path d="M3 8.4 6.4 11.8 13 4.6"/>',
   submit: '<path d="M2.5 8 13 3l-2.8 10L7.7 9.3zM7.7 9.3 13 3"/>',
   play: '<path d="M5 3.2 12.5 8 5 12.8z"/>',
+  triage:
+    '<circle cx="7" cy="7" r="4"/><path d="m10 10 3.5 3.5M5.5 7h3M7 5.5v3"/>',
   paperclip:
     '<path d="M10.5 5 5.8 9.7a2 2 0 0 0 2.8 2.8L13.5 7.6a3.5 3.5 0 0 0-5-5L3.6 7.5a5 5 0 0 0 7.1 7.1l4.1-4.1"/>',
   info: '<circle cx="8" cy="8" r="6"/><path d="M8 7v4M8 5h.01"/>',

@@ -56,18 +56,6 @@ impl AgentPlugin {
             .unwrap_or_default()
     }
 
-    pub(super) fn session_context_profile(&self, session_id: SessionId) -> ContextProfile {
-        let overrides = self
-            .session_overrides
-            .lock()
-            .expect("session override lock poisoned");
-        overrides
-            .sessions
-            .get(&session_id.to_string())
-            .and_then(|entry| entry.context_profile)
-            .unwrap_or(self.config.context_profile)
-    }
-
     pub(super) fn apply_model_selection(
         &self,
         session: &Session,
@@ -354,6 +342,7 @@ impl AgentPlugin {
         &self,
         id: SessionId,
     ) -> Result<Option<String>, String> {
+        let profile_core = self.core_for_session_profile(id)?;
         let mut state = self.state.lock().await;
         if let Some(active) = &state.active {
             if active.id == id {
@@ -386,8 +375,10 @@ impl AgentPlugin {
             }
         } else {
             let closed = retire_active(&mut state);
-            let session = state
-                .core
+            let resume_core = profile_core
+                .clone()
+                .unwrap_or_else(|| state.core.clone());
+            let session = resume_core
                 .resume_session(id)
                 .await
                 .map_err(|error| format!("切换会话失败：{error}"))?;
@@ -404,7 +395,7 @@ impl AgentPlugin {
                 running: false,
                 turn_started_at_ms: None,
                 generation,
-                _core_guard: state.core.clone(),
+                _core_guard: resume_core,
             });
             drop(state);
             if let Some(closed_id) = closed {
@@ -523,6 +514,17 @@ impl AgentPlugin {
                 return Ok(session);
             }
         }
+        let persisted_active = self.read_active_session();
+        let persisted_core = match persisted_active {
+            Some(id) => match self.core_for_session_profile(id) {
+                Ok(core) => core,
+                Err(error) => {
+                    log_warn!("恢复会话工具预设失败，改用活动预设：{error}");
+                    None
+                }
+            },
+            None => None,
+        };
         let mut state = self.state.lock().await;
         if let Some(active) = &state.active {
             let session = Arc::clone(&active.session);
@@ -532,8 +534,11 @@ impl AgentPlugin {
             self.sync_session_policy(id);
             return Ok(session);
         }
-        if let Some(id) = self.read_active_session() {
-            match state.core.resume_session(id).await {
+        if let Some(id) = persisted_active {
+            let resume_core = persisted_core
+                .clone()
+                .unwrap_or_else(|| state.core.clone());
+            match resume_core.resume_session(id).await {
                 Ok(session) => {
                     let session = Arc::new(session);
                     let generation = state.next_generation;
@@ -544,7 +549,7 @@ impl AgentPlugin {
                         running: false,
                         turn_started_at_ms: None,
                         generation,
-                        _core_guard: state.core.clone(),
+                        _core_guard: resume_core,
                     });
                     drop(state);
                     self.apply_session_model(&session, id);
@@ -605,6 +610,18 @@ impl AgentPlugin {
         core: Core,
         error_prefix: &str,
     ) -> Result<Option<SessionId>, String> {
+        let active_id = self.runtime.block_on(async {
+            self.state
+                .lock()
+                .await
+                .active
+                .as_ref()
+                .map(|active| active.id)
+        });
+        let profile_core = match active_id {
+            Some(id) => self.core_for_session_profile(id)?,
+            None => None,
+        };
         self.runtime.block_on(async {
             let mut inner = self.state.lock().await;
             if inner
@@ -618,7 +635,8 @@ impl AgentPlugin {
             let active_id = inner.active.as_ref().map(|active| active.id);
             if let Some(session_id) = active_id {
                 // 先在旧会话仍然存活时恢复新核心中的会话，失败时保持原核心与原会话不变。
-                let session = core
+                let resume_core = profile_core.clone().unwrap_or_else(|| core.clone());
+                let session = resume_core
                     .resume_session(session_id)
                     .await
                     .map_err(|error| format!("{error_prefix}{error}"))?;
@@ -637,7 +655,7 @@ impl AgentPlugin {
                     running: false,
                     turn_started_at_ms: None,
                     generation,
-                    _core_guard: inner.core.clone(),
+                    _core_guard: resume_core.clone(),
                 });
             } else {
                 inner.core = core;
@@ -648,28 +666,7 @@ impl AgentPlugin {
 
     pub(super) fn rebuild_core_for_new_sessions(&self) -> Result<(), String> {
         let preset = self.current_preset();
-        let mcp_state = self.mcp.lock().expect("mcp lock poisoned").clone();
-        let extension_prompt = self.extension_prompt();
-        let projects = self.project_snapshot();
-        let core = build_core(
-            &self.config,
-            &self.data_dir,
-            &self.skills_root,
-            &preset,
-            &self.providers,
-            &CoreBuildContext {
-                store: Arc::clone(&self.store),
-                bridge: Arc::clone(&self.bridge),
-                jobs: Arc::clone(&self.jobs),
-                runtime: &self.runtime,
-                mcp: &mcp_state,
-                mcp_provider: &self.mcp_provider,
-                workspace: &self.workspace,
-                projects: &projects,
-                host_client: Arc::clone(&self.host_client),
-                extension_prompt: &extension_prompt,
-            },
-        )?;
+        let core = self.build_core_for_preset(&preset)?;
         // 活动会话空闲时立即挂到新核心上，让启用/停用扩展后的语法提示在下一轮就生效；
         // 运行中的会话不打断，只替换新会话使用的核心。
         let active_running = self.runtime.block_on(async {

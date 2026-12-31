@@ -397,19 +397,21 @@ impl AgentPlugin {
         if !self.catalog.contains(id) {
             return Err(format!("会话不存在：{id}"));
         }
+        let profile_core = self.core_for_session_profile(id)?;
         let mut state = self.state.lock().await;
         if let Some(session) = session_arc(&state, id) {
             return Ok(session);
         }
-        let session = state
-            .core
+        let core_guard = profile_core
+            .clone()
+            .unwrap_or_else(|| state.core.clone());
+        let session = core_guard
             .resume_session(id)
             .await
             .map_err(|error| format!("恢复会话失败：{error}"))?;
         let session = Arc::new(session);
         let generation = state.next_generation;
         state.next_generation = state.next_generation.wrapping_add(1);
-        let core_guard = state.core.clone();
         state.background.insert(
             id,
             ActiveSession {
@@ -434,6 +436,7 @@ impl AgentPlugin {
         explicit_project: Option<&str>,
         active_project: Option<&str>,
         workspace: Option<&str>,
+        preset: Option<&str>,
     ) -> Result<(SessionId, String, PathBuf), String> {
         let project = self.resolve_project_name(explicit_project, active_project)?;
         let path = self
@@ -441,9 +444,29 @@ impl AgentPlugin {
             .filter(|path| path.is_dir())
             .ok_or_else(|| format!("项目不存在或缺少 .scratch 目录：{project}"))?;
         let session_workspace = resolve_session_workspace(&path, workspace)?;
+        let profile = match preset {
+            Some(raw) => {
+                let id = raw.trim();
+                if id.is_empty() {
+                    return Err("preset must be a non-empty string".to_string());
+                }
+                let preset = {
+                    let state = self.presets.lock().expect("preset lock poisoned");
+                    find_preset(&state, id)
+                }
+                .ok_or_else(|| format!("预设不存在：{id}"))?;
+                Some((id.to_string(), preset))
+            }
+            None => None,
+        };
+        let profile_core = profile
+            .as_ref()
+            .map(|(_, preset)| self.build_core_for_preset(preset))
+            .transpose()?;
+        let profile_id = profile.map(|(id, _)| id);
         let mut state = self.state.lock().await;
-        let session = state
-            .core
+        let open_core = profile_core.unwrap_or_else(|| state.core.clone());
+        let session = open_core
             .open_session(SessionOptions::new(
                 &session_workspace,
                 SessionAccess::ReadWrite,
@@ -454,7 +477,6 @@ impl AgentPlugin {
         let session = Arc::new(session);
         let generation = state.next_generation;
         state.next_generation = state.next_generation.wrapping_add(1);
-        let core_guard = state.core.clone();
         state.background.insert(
             id,
             ActiveSession {
@@ -463,10 +485,24 @@ impl AgentPlugin {
                 running: false,
                 turn_started_at_ms: None,
                 generation,
-                _core_guard: core_guard,
+                _core_guard: open_core,
             },
         );
         drop(state);
+        if let Some(profile_id) = profile_id {
+            {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                overrides
+                    .sessions
+                    .entry(id.to_string())
+                    .or_default()
+                    .tool_profile = Some(profile_id);
+            }
+            self.save_session_overrides()?;
+        }
         self.apply_session_model(&session, id);
         self.sync_session_policy(id);
         self.refresh_session_index(id).await;
@@ -480,10 +516,11 @@ impl AgentPlugin {
         explicit_project: Option<&str>,
         active_project: Option<&str>,
         workspace: Option<&str>,
+        preset: Option<&str>,
     ) -> Result<String, String> {
         let project = self.resolve_project_name(explicit_project, active_project)?;
         let (id, project, session_workspace) = self
-            .open_background_session(Some(&project), None, workspace)
+            .open_background_session(Some(&project), None, workspace, preset)
             .await?;
         self.emit_transcript(id, Usage::default()).await;
         Ok(json!({

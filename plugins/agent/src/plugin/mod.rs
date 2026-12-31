@@ -73,6 +73,7 @@ use prompt::*;
 mod reveal;
 use reveal::*;
 mod runtime;
+mod session_profile;
 use runtime::*;
 mod session_ops;
 use session_ops::*;
@@ -303,6 +304,10 @@ struct SessionOverride {
     /// 本会话的 provider / 模型 / 推理等级选择；None 跟随 provider 默认。
     #[serde(default)]
     model: Option<ModelSelection>,
+    /// 会话级工具 profile（预设 id）。仅带显式 profile 的会话用独立 Core，
+    /// 不切换全局 active preset；缺省继续跟随 active preset。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tool_profile: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -673,6 +678,7 @@ mod provider_tests;
 mod tests;
 #[cfg(test)]
 mod session_addressing_tests;
+mod session_preset_tests;
 
 #[cfg(test)]
 mod pump_tests;

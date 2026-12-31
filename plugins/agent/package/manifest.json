@@ -1151,6 +1151,12 @@
           "workspace": {
             "type": "string",
             "description": "可选：后台会话的工作区覆盖（必须是项目根内已存在目录，如每票 worktree）；仅 active=false 支持"
+          },
+          "preset": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "可选：后台会话使用的 Agent 预设 id（如 webxui）；仅 active=false 支持，不切换全局 active preset"
           }
         },
         "additionalProperties": false

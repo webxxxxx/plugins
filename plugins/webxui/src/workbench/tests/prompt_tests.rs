@@ -43,6 +43,7 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
             "spec-review",
             "spec-review-headless",
             "spec-review-self-ui",
+            "triage-ticket",
         ]
     );
     for name in names {
@@ -79,6 +80,12 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
                 text.contains("self_hosted_ui") || text.contains("package/payload/web"),
                 "{name}.md 缺少自带 UI 入口说明"
             );
+            assert!(
+                !text.contains("data-wx-id"),
+                "{name}.md 不应要求页面编辑器约束"
+            );
+        } else if name == "triage-ticket" {
+            assert!(text.contains("只读"), "{name}.md 缺少只读分诊约束");
             assert!(
                 !text.contains("data-wx-id"),
                 "{name}.md 不应要求页面编辑器约束"

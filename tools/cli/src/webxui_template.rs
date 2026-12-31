@@ -925,9 +925,10 @@ mod tests {
             assert!(backends.iter().any(|template| template.id == id), "missing {id}");
         }
         let names = webxui_common_prompt_names().unwrap();
-        assert_eq!(names.len(), 15);
+        assert_eq!(names.len(), 16);
         assert!(names.iter().any(|name| name == "dev-ticket-headless"));
         assert!(names.iter().any(|name| name == "dev-ticket-self-ui"));
+        assert!(names.iter().any(|name| name == "triage-ticket"));
         let prompt = webxui_compose_prompt("dev-ticket", Some("svelte"), "c", false).unwrap();
         assert!(prompt.contains("架构约束（C 后端）"));
         assert!(prompt.contains("data-wx-id"));

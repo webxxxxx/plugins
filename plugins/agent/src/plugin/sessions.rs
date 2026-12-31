@@ -133,7 +133,10 @@ impl AgentPlugin {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_string())?;
         for key in object.keys() {
-            if !matches!(key.as_str(), "project" | "title" | "active" | "workspace") {
+            if !matches!(
+                key.as_str(),
+                "project" | "title" | "active" | "workspace" | "preset"
+            ) {
                 return Err(format!("unknown argument: {key}"));
             }
         }
@@ -151,6 +154,20 @@ impl AgentPlugin {
         };
         if requested_workspace.is_some() && active {
             return Err("workspace 仅支持 active=false 的后台会话".to_string());
+        }
+        let requested_preset = match object.get("preset") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) => {
+                let value = value.trim();
+                if value.is_empty() || value.chars().count() > 80 {
+                    return Err("preset must be a non-empty string of at most 80 characters".to_string());
+                }
+                Some(value.to_string())
+            }
+            Some(_) => return Err("preset must be a string".to_string()),
+        };
+        if requested_preset.is_some() && active {
+            return Err("preset 仅支持 active=false 的后台会话".to_string());
         }
         let explicit_title = match object.get("title") {
             None => None,
@@ -188,6 +205,7 @@ impl AgentPlugin {
                         explicit_project.as_deref(),
                         active_project.as_deref(),
                         requested_workspace.as_deref(),
+                        requested_preset.as_deref(),
                     )
                     .await;
             }
@@ -299,6 +317,7 @@ impl AgentPlugin {
         if !self.catalog.contains(id) {
             return Err(format!("会话不存在：{id}"));
         }
+        let profile_core = self.core_for_session_profile(id)?;
         self.runtime.block_on(async {
             let mut state = self.state.lock().await;
             if state.active.as_ref().is_some_and(|active| active.id == id) {
@@ -329,8 +348,10 @@ impl AgentPlugin {
                 }
             } else {
                 let closed = retire_active(&mut state);
-                let session = state
-                    .core
+                let resume_core = profile_core
+                    .clone()
+                    .unwrap_or_else(|| state.core.clone());
+                let session = resume_core
                     .resume_session(id)
                     .await
                     .map_err(|error| format!("切换会话失败：{error}"))?;
@@ -347,7 +368,7 @@ impl AgentPlugin {
                     running: false,
                     turn_started_at_ms: None,
                     generation,
-                    _core_guard: state.core.clone(),
+                    _core_guard: resume_core,
                 });
                 drop(state);
                 if let Some(closed_id) = closed {

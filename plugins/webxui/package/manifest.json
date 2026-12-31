@@ -3326,7 +3326,34 @@
     {
       "name": "wb_work_item_implement",
       "effect": "write",
-      "desc": "手动实施单张 ready 票据：启动该票的单个 agent 会话；已认领/未解锁拒绝",
+      "desc": "手动实施单张 ready 票据：启动该票的单个 agent 会话；已认领/未解锁拒绝，带 needs-triage 的缺陷票必须先走 wb_work_item_triage",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "wb_work_item_triage",
+      "effect": "write",
+      "desc": "分诊带 needs-triage 的 ready 缺陷票：启动 stage=triage 的只读分析会话（项目主工作区、不建 worktree、不占开发车道）并启动自动续跑任务；分诊 Agent 标记 ready-for-agent 后自动继续实施，信息不足时提问进入待办",
       "inputSchema": {
         "type": "object",
         "properties": {

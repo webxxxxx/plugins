@@ -71,16 +71,23 @@ export function renderWorkItems(items, filter, handlers) {
       actions.className = "wb-col-actions";
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
+      const needsTriage =
+        item.kind === "bug" &&
+        Array.isArray(item.labels) &&
+        item.labels.includes("needs-triage");
+      const runnable = item.status === "todo" && item.ready === true;
+      const actionLabel = needsTriage ? "分诊" : "实施";
       const implement = iconButton({
-        icon: "play",
-        label: `实施票据 #${item.id}`,
-        title: !(item.status === "todo" && item.ready === true)
+        icon: needsTriage ? "triage" : "play",
+        label: `${actionLabel}票据 #${item.id}`,
+        title: !runnable
           ? item.status !== "todo"
             ? `当前状态：${statusLabel(item.status)}`
             : "被阻塞项未完成"
-          : "实施",
-        disabled: !(item.status === "todo" && item.ready === true),
-        onClick: () => handlers.onImplement(item),
+          : actionLabel,
+        disabled: !runnable,
+        onClick: () =>
+          needsTriage ? handlers.onTriage(item) : handlers.onImplement(item),
       });
       const detail = iconButton({
         icon: "info",

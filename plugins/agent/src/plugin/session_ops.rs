@@ -215,12 +215,15 @@ impl AgentPlugin {
             }
             self.save_session_overrides()?;
             if active_id == Some(session_id) {
+                let profile_core = self.core_for_session_profile(session_id)?;
                 let mut state = self.state.lock().await;
                 if let Some(old) = state.active.take() {
                     old.session.close();
                 }
-                let session = state
-                    .core
+                let resume_core = profile_core
+                    .clone()
+                    .unwrap_or_else(|| state.core.clone());
+                let session = resume_core
                     .resume_session(session_id)
                     .await
                     .map_err(|error| format!("回退后恢复会话失败：{error}"))?;
@@ -235,7 +238,7 @@ impl AgentPlugin {
                     running: false,
                     turn_started_at_ms: None,
                     generation,
-                    _core_guard: state.core.clone(),
+                    _core_guard: resume_core,
                 });
                 drop(state);
                 self.persist_active(session_id);

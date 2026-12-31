@@ -470,6 +470,25 @@ impl TrackerHost for FakeTracker {
                         issue["status"] = json!("resolved");
                         issue["isOpen"] = json!(false);
                     }
+                    if let Some(remove) = arguments.get("removeLabels").and_then(Value::as_array) {
+                        if let Some(labels) = issue.get_mut("labels").and_then(Value::as_array_mut) {
+                            labels.retain(|label| {
+                                !remove.iter().any(|item| item.as_str() == label.as_str())
+                            });
+                        }
+                    }
+                    if let Some(add) = arguments.get("addLabels").and_then(Value::as_array) {
+                        if !issue.get("labels").is_some_and(Value::is_array) {
+                            issue["labels"] = json!([]);
+                        }
+                        if let Some(labels) = issue.get_mut("labels").and_then(Value::as_array_mut) {
+                            for label in add {
+                                if !labels.iter().any(|item| item == label) {
+                                    labels.push(label.clone());
+                                }
+                            }
+                        }
+                    }
                     if let Some(comments) = issue.get("commentsCount").and_then(Value::as_u64) {
                         issue["commentsCount"] = json!(comments + 1);
                     }
@@ -4065,7 +4084,8 @@ fn agent_execution_open_creates_background_session_and_is_idempotent() {
         && args["path"] == json!(workspace.to_string_lossy())));
     assert!(calls.iter().any(|(cap, args)| cap == "session_new"
         && args["project"] == json!("fake-project")
-        && args["active"] == json!(false)));
+        && args["active"] == json!(false)
+        && args["preset"] == json!("webxui")));
     let again = open_execution(&wb, &host, "dev-1");
     assert_eq!(again["created"], json!(false));
     assert_eq!(again["execution"]["session_id"], json!(session_id));
@@ -5178,6 +5198,14 @@ fn agent_execution_watch_runs_in_background_and_auto_approves() {
         &json!({"session_id": session_id, "event": "requested"}),
     )
     .expect("approval event");
+    let tasks = wb.tasks_list().expect("tasks");
+    assert!(
+        tasks["tasks"].as_array().into_iter().flatten().any(|task| {
+            task["kind"] == json!("workbench.approval-watch")
+                && task["idempotency_key"] == json!(format!("watch:{execution_id}"))
+        }),
+        "approval requested event must ensure an idempotent watcher: {tasks}"
+    );
     let watch = call_ok(
         &wb,
         &host,
@@ -7443,6 +7471,586 @@ fn question_event_backfills_cancelled_decision_answered_in_agent() {
         .expect("decision");
     assert_eq!(row["status"], json!("resolved"), "{row}");
     assert_eq!(row["answer"]["answers"][0]["selected"], json!(["remote"]), "{row}");
+}
+
+#[test]
+fn question_event_requested_ensures_watch_and_auto_answer_writes_back() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": {
+                "questions": { "stages": ["development"], "mode": "recommended" }
+            }
+        }),
+    );
+    let opened = open_execution(&wb, &host, "question-event-watch");
+    let execution_id = opened["execution"]["id"]
+        .as_str()
+        .expect("execution id")
+        .to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "deploy",
+            "sourceMessageIndex": 1,
+            "ordinal": 1,
+            "title": "怎么部署",
+            "multiple": false,
+            "options": [{ "id": "local", "label": "本地" }, { "id": "remote", "label": "远端" }],
+            "recommendation": { "selected": ["local"] }
+        }),
+    );
+    super::agent::question_event(
+        &wb,
+        &json!({"session_id": session_id, "event": "requested"}),
+    )
+    .expect("question requested");
+    let listed = super::decisions::list(&paths, &json!({"project_id": "p1"}))
+        .expect("decisions");
+    let decision = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == json!("agent.question"))
+        .expect("question decision");
+    let decision_id = decision["id"].as_str().expect("decision id").to_string();
+    assert_eq!(decision["status"], json!("resolved"), "{decision}");
+    assert_eq!(decision["resolution"]["source"], json!("ai"), "{decision}");
+
+    let tasks = wb.tasks_list().expect("tasks");
+    let watch_task = tasks["tasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|task| {
+            task["kind"] == json!("workbench.approval-watch")
+                && task["idempotency_key"] == json!(format!("watch:{execution_id}"))
+        })
+        .cloned()
+        .expect("question requested event must ensure a watcher");
+    let task_id = watch_task["id"].as_str().expect("task id").to_string();
+
+    let mut applied = false;
+    for _ in 0..400 {
+        let got = call_ok(
+            &wb,
+            &host,
+            "wb_agent_execution_get",
+            json!({"project_id": "p1", "execution_id": execution_id}),
+        );
+        if got["execution"]["interaction_audit"]
+            .as_array()
+            .is_some_and(|audit| {
+                audit.iter().any(|entry| {
+                    entry["decision_id"] == json!(decision_id)
+                        && entry["applied"] == json!(true)
+                })
+            })
+        {
+            applied = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(applied, "event watcher did not write the auto answer back to the agent");
+    assert!(
+        agent.calls().iter().any(|(capability, arguments)| {
+            capability == "chat" && arguments.get("interaction_responses").is_some()
+        }),
+        "auto answer must be delivered through agent.chat interaction_responses"
+    );
+    let mut task = Value::Null;
+    for _ in 0..400 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}))["task"].clone();
+        if task["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+}
+
+#[test]
+fn question_resolved_replaces_ai_decision_with_manual_agent_answer() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": {
+                "questions": { "stages": ["development"], "mode": "recommended" }
+            }
+        }),
+    );
+    let opened = open_execution(&wb, &host, "question-auto-override");
+    let execution_id = opened["execution"]["id"]
+        .as_str()
+        .expect("execution id")
+        .to_string();
+    let session_id = opened["execution"]["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    agent.push_interaction(
+        &session_id,
+        json!({
+            "kind": "question",
+            "interactionId": "deploy",
+            "sourceMessageIndex": 3,
+            "ordinal": 1,
+            "title": "怎么部署",
+            "multiple": false,
+            "options": [{ "id": "local", "label": "本地" }, { "id": "remote", "label": "远端" }],
+            "recommendation": { "selected": ["local"] }
+        }),
+    );
+    let checked = call_ok(
+        &wb,
+        &host,
+        "wb_agent_interaction_check",
+        json!({"project_id": "p1", "execution_id": execution_id, "apply": true}),
+    );
+    let decision_id = checked["results"][0]["decision_id"]
+        .as_str()
+        .expect("decision id")
+        .to_string();
+    {
+        let mut state = agent.state.lock().unwrap();
+        state
+            .interactions
+            .retain(|row| row["session_id"].as_str() != Some(session_id.as_str()));
+    }
+    // Agent UI 的手工回答与自动推荐不同，且已写入 transcript。
+    agent.push_interaction_response_details(
+        &session_id,
+        3,
+        "deploy",
+        &["remote"],
+        Some("我在面板里改成远端"),
+    );
+    super::agent::question_event(
+        &wb,
+        &json!({"session_id": session_id, "event": "resolved"}),
+    )
+    .expect("question resolved");
+    let row = super::decisions::list(&paths, &json!({"project_id": "p1"}))
+        .expect("decisions")["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(decision_id))
+        .cloned()
+        .expect("decision");
+    assert_eq!(row["status"], json!("resolved"), "{row}");
+    assert_eq!(row["resolution"]["source"], json!("human"), "{row}");
+    assert!(
+        row["resolution"]["rationale"]
+            .as_str()
+            .unwrap_or("")
+            .contains("覆盖自动审批"),
+        "{row}"
+    );
+    assert_eq!(
+        row["answer"]["answers"][0]["selected"],
+        json!(["remote"]),
+        "{row}"
+    );
+    assert_eq!(
+        row["answer"]["answers"][0]["free_text"],
+        json!("我在面板里改成远端"),
+        "{row}"
+    );
+    assert!(
+        row["history"]
+            .as_array()
+            .is_some_and(|history| history.iter().any(|entry| {
+                entry["status"] == json!("pending")
+                    && entry["previous_status"] == json!("resolved")
+            }) && history.iter().any(|entry| entry["source"] == json!("human"))),
+        "manual override must be auditable in history: {row}"
+    );
+
+    let revision = row["revision"].clone();
+    super::agent::question_event(
+        &wb,
+        &json!({"session_id": session_id, "event": "resolved"}),
+    )
+    .expect("second reconciliation");
+    let again = super::decisions::list(&paths, &json!({"project_id": "p1"}))
+        .expect("decisions")["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(decision_id))
+        .cloned()
+        .expect("decision");
+    assert_eq!(again["resolution"]["source"], json!("human"), "{again}");
+    assert_eq!(again["revision"], revision, "same manual answer must be idempotent: {again}");
+}
+
+fn needs_triage_bug_snapshot(effort: &str) -> Value {
+    let mut snapshot = deck_snapshot(
+        effort,
+        Some("# spec"),
+        &[(1, "上传失败且没有 UI 入口", "todo", &[], None)],
+    );
+    let issue = &mut snapshot["efforts"][0]["issues"][0];
+    issue["type"] = json!("bug");
+    issue["labels"] = json!(["bug", "needs-triage"]);
+    snapshot
+}
+
+fn wait_for_agent_call(agent: &FakeAgent, capability: &str, previous: usize) {
+    for _ in 0..300 {
+        let count = agent
+            .calls()
+            .iter()
+            .filter(|(name, _)| name == capability)
+            .count();
+        if count > previous {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for agent call {capability}");
+}
+
+#[test]
+fn needs_triage_bug_rejects_implement_and_triage_starts_main_workspace_session() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker =
+        FakeTracker::seeded(needs_triage_bug_snapshot("demo-app"));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    assert!(error.contains("需要先分诊"), "{error}");
+
+    let triaged = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_triage",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    assert_eq!(triaged["dispatched"], json!(true), "{triaged}");
+    let execution = &triaged["execution"];
+    let execution_id = execution["id"].as_str().expect("execution id").to_string();
+    let session_id = execution["session_id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    assert_eq!(execution["stage"], json!("triage"), "{execution}");
+    assert_eq!(execution["workspace"], json!(workspace.to_string_lossy()), "{execution}");
+    assert!(execution["worktree_path"].is_null(), "{execution}");
+    assert!(execution["worktree_key"].is_null(), "{execution}");
+    assert_eq!(execution["status"], json!("running"), "{execution}");
+
+    let calls = agent.calls();
+    assert!(
+        calls.iter().any(|(capability, arguments)| {
+            capability == "session_new"
+                && arguments["active"] == json!(false)
+                && arguments["preset"] == json!("webxui")
+                && arguments["workspace"] == json!(workspace.to_string_lossy())
+        }),
+        "triage session must use main workspace and webxui preset: {calls:?}"
+    );
+    assert!(
+        calls.iter().any(|(capability, arguments)| {
+            capability == "chat" && arguments["session_id"] == json!(session_id)
+        }),
+        "triage prompt must be dispatched to the created session: {calls:?}"
+    );
+    let triage_prompt = calls
+        .iter()
+        .rev()
+        .find_map(|(capability, arguments)| {
+            (capability == "chat")
+                .then(|| arguments["prompt"].as_str())
+                .flatten()
+        })
+        .expect("triage prompt");
+    assert!(triage_prompt.contains("缺陷分诊（只读预检）"), "{triage_prompt}");
+    assert!(triage_prompt.contains("needs-triage"), "{triage_prompt}");
+    assert!(triage_prompt.contains("ready-for-agent"), "{triage_prompt}");
+    assert!(triage_prompt.contains("deck_issue_patch"), "{triage_prompt}");
+    assert!(triage_prompt.contains(&execution_id), "{triage_prompt}");
+
+    let ticket = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_get",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    )["ticket"]
+        .clone();
+    assert_eq!(ticket["status"], json!("todo"), "{ticket}");
+    assert!(ticket["labels"]
+        .as_array()
+        .is_some_and(|labels| labels.contains(&json!("needs-triage"))));
+
+    let tasks = wb.tasks_list().expect("tasks");
+    let followup = tasks["tasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|task| {
+            task["kind"] == json!("workbench.triage-followup")
+                && task["idempotency_key"]
+                    .as_str()
+                    .is_some_and(|key| key.starts_with("triage-followup:p1:demo-app:1:"))
+        })
+        .cloned()
+        .expect("triage follow-up task");
+    assert_eq!(followup["state"], json!("running"), "{followup}");
+    let task_id = followup["id"].as_str().expect("task id").to_string();
+
+    let again_implement = call_err(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    assert!(again_implement.contains("正在自动分诊"), "{again_implement}");
+    let again_triage = call_err(
+        &wb,
+        &host,
+        "wb_work_item_triage",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    assert!(again_triage.contains("正在自动分诊"), "{again_triage}");
+    let cancelled = call_ok(
+        &wb,
+        &host,
+        "wb_tasks_cancel",
+        json!({"id": task_id}),
+    );
+    assert_eq!(cancelled["cancelled"], json!(true), "{cancelled}");
+    let record = super::agent::load_execution(&paths, &execution_id).expect("execution");
+    assert_eq!(record["stage"], json!("triage"));
+}
+
+#[test]
+fn triage_followup_auto_implements_after_agent_marks_ready() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker =
+        FakeTracker::seeded(needs_triage_bug_snapshot("demo-app"));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let triaged = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_triage",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    let triage_execution = triaged["execution"]["id"]
+        .as_str()
+        .expect("triage execution")
+        .to_string();
+    let triage_session = triaged["execution"]["session_id"]
+        .as_str()
+        .expect("triage session")
+        .to_string();
+    let task_id = triaged["task_id"]
+        .as_str()
+        .expect("task id")
+        .to_string();
+    let before = agent
+        .calls()
+        .iter()
+        .filter(|(name, _)| name == "session_status")
+        .count();
+    wait_for_agent_call(&agent, "session_status", before);
+    std::thread::sleep(Duration::from_millis(100));
+
+    // 模拟分诊 Agent 用顶层 deck_issue_patch 更新标签并写分诊记录。
+    tracker
+        .issue_patch(json!({
+            "key": "1",
+            "removeLabels": ["needs-triage"],
+            "addLabels": ["ready-for-agent"],
+            "comment": "复现明确，验收与依赖已补齐。"
+        }))
+        .expect("mark triaged");
+    agent.set_running(&triage_session, false);
+    wb.notify_wake();
+
+    let mut task = Value::Null;
+    for _ in 0..1000 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}))["task"].clone();
+        if task["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+    assert_eq!(task["result"]["outcome"], json!("implemented"), "{task}");
+    assert_eq!(
+        task["result"]["triage_execution"],
+        json!(triage_execution),
+        "{task}"
+    );
+
+    let triage = super::agent::load_execution(&paths, &triage_execution).expect("triage");
+    assert_eq!(triage["status"], json!("completed"), "{triage}");
+    assert_eq!(triage["triage_outcome"], json!("implemented"), "{triage}");
+    let dev_executions: Vec<Value> = super::agent::list_executions(&paths)
+        .into_iter()
+        .filter(|record| {
+            record["stage"] == json!("development")
+                && record["ticket_id"] == json!("1")
+                && record["effort"] == json!("demo-app")
+        })
+        .collect();
+    assert_eq!(dev_executions.len(), 1, "{dev_executions:?}");
+    let dev = &dev_executions[0];
+    assert_eq!(dev["status"], json!("running"), "{dev}");
+    let worktree = dev["worktree_path"].as_str().expect("worktree");
+    assert!(worktree.contains(".worktrees"), "{worktree}");
+    assert_ne!(worktree, workspace.to_string_lossy(), "{dev}");
+    assert_ne!(dev["session_id"], json!(triage_session), "{dev}");
+    let ticket = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_get",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    )["ticket"]
+        .clone();
+    assert_eq!(ticket["status"], json!("doing"), "{ticket}");
+    assert!(ticket["labels"]
+        .as_array()
+        .is_some_and(|labels| labels.contains(&json!("ready-for-agent"))
+            && !labels.contains(&json!("needs-triage"))));
+}
+
+#[test]
+fn triage_followup_waits_for_pending_question_and_keeps_needs_triage_without_ready() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker =
+        FakeTracker::seeded(needs_triage_bug_snapshot("demo-app"));
+    let wb = agent_workbench_with_tracker(&paths, Arc::clone(&agent), Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let triaged = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_triage",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    let triage_execution = triaged["execution"]["id"]
+        .as_str()
+        .expect("triage execution")
+        .to_string();
+    let triage_session = triaged["execution"]["session_id"]
+        .as_str()
+        .expect("triage session")
+        .to_string();
+    let task_id = triaged["task_id"]
+        .as_str()
+        .expect("task id")
+        .to_string();
+    let before = agent
+        .calls()
+        .iter()
+        .filter(|(name, _)| name == "session_status")
+        .count();
+    wait_for_agent_call(&agent, "session_status", before);
+    std::thread::sleep(Duration::from_millis(100));
+
+    agent.push_interaction(
+        &triage_session,
+        json!({
+            "kind": "question",
+            "interactionId": "triage-needs-info",
+            "sourceMessageIndex": 2,
+            "ordinal": 1,
+            "title": "上传目标与验收凭据由谁提供？",
+            "multiple": false,
+            "options": []
+        }),
+    );
+    std::thread::sleep(Duration::from_millis(150));
+    let pending_task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}))["task"].clone();
+    assert_eq!(pending_task["state"], json!("running"), "{pending_task}");
+    assert!(
+        super::agent::list_executions(&paths).iter().all(|record| {
+            !(record["stage"] == json!("development") && record["ticket_id"] == json!("1"))
+        }),
+        "pending triage question must block automatic implementation"
+    );
+
+    // 问题回答后 Agent 仍未标 ready：任务结束但保留 needs-triage，不自动实施。
+    {
+        let mut state = agent.state.lock().unwrap();
+        state
+            .interactions
+            .retain(|row| row["session_id"].as_str() != Some(triage_session.as_str()));
+    }
+    agent.set_running(&triage_session, false);
+    wb.notify_wake();
+    let mut task = Value::Null;
+    for _ in 0..1000 {
+        task = call_ok(&wb, &host, "wb_tasks_get", json!({"id": task_id}))["task"].clone();
+        if task["state"] != json!("running") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(task["state"], json!("completed"), "{task}");
+    assert_eq!(task["result"]["outcome"], json!("needs-human"), "{task}");
+    let triage = super::agent::load_execution(&paths, &triage_execution).expect("triage");
+    assert_eq!(triage["status"], json!("completed"), "{triage}");
+    assert_eq!(triage["triage_outcome"], json!("needs-human"), "{triage}");
+    let ticket = call_ok(
+        &wb,
+        &host,
+        "wb_work_item_get",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    )["ticket"]
+        .clone();
+    assert_eq!(ticket["status"], json!("todo"), "{ticket}");
+    assert!(ticket["labels"]
+        .as_array()
+        .is_some_and(|labels| labels.contains(&json!("needs-triage"))
+            && !labels.contains(&json!("ready-for-agent"))));
+    assert!(super::agent::list_executions(&paths)
+        .iter()
+        .all(|record| record["stage"] != json!("development")));
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_work_item_implement",
+        json!({"project_id": "p1", "ticket_id": "1", "effort": "demo-app"}),
+    );
+    assert!(error.contains("需要先分诊"), "{error}");
 }
 
 #[test]

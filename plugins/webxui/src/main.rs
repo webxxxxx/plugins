@@ -148,6 +148,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_tickets_list",
     "wb_work_item_create",
     "wb_work_item_implement",
+    "wb_work_item_triage",
     "wb_tracker_snapshot",
     "wb_progress_get",
     "wb_prompt_render",
@@ -3361,6 +3362,7 @@ mod tests {
         for name in [
             "wb_project_auto_approval_get",
             "wb_project_auto_approval_set",
+            "wb_work_item_triage",
         ] {
             assert!(
                 workbench::CAPABILITIES.contains(&name),
