@@ -1,6 +1,6 @@
 # ADR-0186：flow 为任务唯一事实源，WebXUI 与 Agent 解耦
 
-- 状态：Accepted（2027-01-01；需求经逐轮确认，尚未进入实现）。flow 引擎侧只做向后兼容的增量能力；WebXUI 可以重构；术语采用单一标准，不保留旧别名。flow 引擎侧的接口契约须在 plugin-manager 另落 companion ADR。
+- 状态：Accepted（2027-01-01；需求经逐轮确认，尚未进入实现）。flow 引擎侧只做向后兼容的增量能力；WebXUI 可以重构；术语采用最小扩展，现有 IR/引擎术语沿用原定义，只补充缺失的新概念。flow 引擎侧的接口契约须在 plugin-manager 另落 companion ADR。
 - 关联：`plugins/webxui`、`plugins/agent`、plugin-manager 的 flow 引擎（ADR-0055/0057/0065/0070/0077）以及既有工作台 ADR-0017/0030/0037/0184/0181。
 
 ## 范围边界（2027-01-01 复核）
@@ -8,7 +8,7 @@
 - **flow 只增强，不重写**：不替换 journal、run/node/wait/human/on_pause/子流/SSE/控制面等现有语义，不迁移或改写已有用户 flow。新增 durable worker activity、动态 Request/RequestGroup、worker 协议/队列作为可选能力，由新 flow 定义或新节点/API 使用；现有同步 task/run 线程继续按原行为运行。
 - **WebXUI 允许重构**：可以删除 watcher、dev-run、triage-followup、Decision、flow 定义自注册和旧恢复逻辑，并按阶段迁移到 flow 的新能力；这是 WebXUI 侧改造，不是 flow 引擎重写。
 - **Agent 只加接口**：新增 managed-turn worker API、prompt 解析/版本固定和问题/审批上抛；直接 Agent 聊天、旧 pending 交互和 active session 行为保持不变。
-- **术语采用单一标准**：flow、WebXUI、Agent 的文档与新增 API 统一使用 Task / Activity / Attempt / Request / RequestGroup / Worker / Flow host 等标准词汇；不再为旧名保留别名或兼容说明。flow 引擎行为按上一条保持增量兼容。
+- **术语采用最小扩展**：flow 现有 IR 与引擎术语（`flow/2.0`、`Node`、节点 `kind`、`Run`、`Revision`、`wait_id`、`worker 释放` 等）沿用原定义，不改名、不重定义；只补充新任务模型缺少的 Task / Attempt / Request / RequestGroup / Worker 等标准词。flow 引擎行为按上一条保持增量兼容。
 
 ## 背景与当前事实
 
@@ -29,16 +29,12 @@
 
 ### 2. 标准词汇
 
-标准词汇只有一套，按以下定义使用：
+flow 现有 IR 与引擎术语沿用原定义：`flow/2.0`、`Node`、节点 `kind`（含 `task`）、`Run`、`Revision`、`wait_id`、`worker 释放` 等不重定义、不改名。以下只补充新任务模型此前没有的定义：
 
-- **Flow / Revision**：Flow 是注册表中带版本的流程定义；发布产生不可变 Revision。Task 创建时固定 Revision，定义变化只影响新 Task。
-- **Node**：Flow 定义图中的位置，声明一个 Activity、输入/输出、依赖与策略；运行期展开为子 Task。节点是定义期结构，不是 Task，也没有 `task` 节点类型。
-- **Task**：flow 中唯一持久化的逻辑工作单元，构成 Task 树：根 Task 是一次完整流程执行，子 Task 是一个阶段、步骤或子流程。每个 Task 固定一个 Revision 和一个 Activity；状态只由 flow 修改。
-- **Activity**：Task 执行的工作种类与契约（如 `call`、`agent.turn`、`verify.run`、`human.gate`、`signal.wait`、`subflow`），定义所需 Worker 类型、输入/输出、effect/idempotency、取消与恢复策略。Activity 是类型；Worker 对它的每次执行是 Attempt。
-- **Attempt**：Worker 对 Task 的一次有界执行，结束为 `completed` / `needs_input` / `failed` / `cancelled`。等待 Request 时 Attempt 已结束并释放 Worker；Agent 的一次 turn 是一次 Attempt。
-- **Worker**：从 flow 领取 Attempt、执行其 Activity 并上报结构化结果的执行者；Agent worker 执行 Agent turn，WebXUI 提供领域动作 worker。Worker 不拥有 Task 状态。
-- **Flow host**：承载 flow 引擎、调度器和 journal 的部署进程，不是 Worker。
-- **Request / RequestGroup**：Request 是 Task 为等待外部输入或事件而创建的持久请求项，kind 包括 `question`、`approval`、`gate`、`recovery`、`signal`；RequestGroup 是同一提交单元内的一组 Request，一次校验、一次提交、一起解决。pending Request 是流程待办的唯一事实源。
+- **Task**：flow 中持久化的逻辑工作单元；一次 flow run 是根 Task，run 的节点或子流程对应子 Task。Task 创建时固定 Revision，状态只由 flow 修改。`kind: task` 仍是 IR 的节点类型，与这里的 Task 概念不同。
+- **Attempt**：Worker 对 Task 的一次有界执行，可结束为 `completed` / `needs_input` / `failed` / `cancelled`。等待 Request 时 Attempt 已结束并释放 Worker；Agent 的一次 turn 是一次 Attempt；回答后由新的 Attempt 继续同一 Task。
+- **Request / RequestGroup**：工作流中等待人工输入的持久请求；一次原子提交对应一个 RequestGroup，一次校验、一次提交、一起解决。pending Request 是流程待办的唯一事实源。
+- **Worker**：从 flow 领取 Attempt、执行 Task 的工作并上报结构化结果的执行者；Agent worker 执行 Agent turn，WebXUI 提供领域动作 worker。Worker 不拥有 Task 状态。`worker 释放` 沿用原定义，指 run 进程的释放/唤起，不是这里的 Worker。
 - **托管 Agent 会话**：由某个 Agent Task 独占的后台 Agent 会话，跨该 Task 的多个 Attempt 复用，不切换用户的 active 会话，终态后保留 transcript。
 - **Prompt 资源**：插件 SPK 内 `payload/prompts/<name>.md` 的只读 prompt 文件，按插件 id + 文件名引用；内容随插件版本发布，Task 创建时固定插件版本与 prompt hash。
 

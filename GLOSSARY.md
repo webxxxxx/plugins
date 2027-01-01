@@ -124,27 +124,23 @@ deck 的普通 issue（kind=bug），不是 map/spec 容器，也不是 spec-tic
 _Avoid_: 故障需求、需求 bug、workbench bug 表
 
 **缺陷分诊（Bug triage）**:
-flow 中实施带 `needs-triage` 的缺陷票前的只读预检：flow 为该 Task 建立项目主工作区的 background Agent 会话，Agent 只读确认复现、影响、验收判据与依赖，不改代码、不建开发 worktree、不占开发车道。信息不足时问题以 flow RequestGroup 进入待办，回答后同一 Task 继续；确认可实施后由 flow 进入实施，不由 WebXUI 标签变化或后台 follow-up 任务推进。分诊问题按既有策略不参与自动审批。
+实施带 `needs-triage` 的缺陷票前的只读预检：工作台创建 `stage=triage` 的后台 Agent 会话（项目主工作区，不建开发 worktree、不把票据置为 doing、不占开发车道），确认复现、影响、验收判据与依赖。信息不足时 Agent 用 `question` 进入工作台待办；信息足够时通过 Deck 标签移除 `needs-triage`、添加 `ready-for-agent` 并写分诊评论，后台 follow-up 任务再自动转入实施。分诊阶段不参与项目问题自动审批。
 _Avoid_: 缺陷修复、直接实施 bug
 
 **Task（任务）**:
-flow 中唯一持久化的逻辑工作单元，构成 Task 树：根 Task 是一次完整流程执行，子 Task 是其中一个阶段、步骤或子流程。每个 Task 固定一个 Revision 和一个 Activity；状态只由 flow 修改。
-_Avoid_: run、execution、job、node、任务节点
-
-**Activity（活动）**:
-Task 要执行的工作种类及其契约：稳定名称（如 `call`、`agent.turn`、`verify.run`、`human.gate`、`signal.wait`、`subflow`）、所需 Worker 类型、输入/输出、effect/idempotency、取消和恢复策略。Activity 是类型定义，不是一次执行；Worker 对它的每次执行是一次 Attempt。
-_Avoid_: node kind、task type、job type
+flow 中持久化的逻辑工作单元，构成 Task 树：一次 flow run 是根 Task，run 的节点或子流程对应子 Task。Task 创建时固定 Revision，状态只由 flow 修改。
+_Avoid_: execution、job、把 `kind: task` 节点直接当成本词条所指的 Task
 
 **Attempt（尝试）**:
 Worker 对 Task 的一次有界执行：领取后持租约与 fencing，结束为 `completed` / `needs_input` / `failed` / `cancelled`。等待 Request 时 Attempt 已结束并释放 Worker；用户回答后由新的 Attempt 继续同一 Task。Agent 的一次 turn 是一次 Attempt。
 _Avoid_: 重试次数、执行记录、把 Agent session 当 Attempt
 
-**Worker（执行者）**:
-从 flow 领取 Attempt、执行其 Activity、上报结构化结果的执行者；Agent worker 执行 Agent turn，WebXUI 提供领域动作 worker。Worker 不拥有 Task 状态。
-_Avoid_: 流程宿主、后台任务、进程释放/唤起钩子
+**Worker（执行 worker）**:
+从 flow 领取 Attempt、执行 Task 的工作、上报结构化结果的执行者；Agent worker 执行 Agent turn，WebXUI 提供领域动作 worker。Worker 不拥有 Task 状态。
+_Avoid_: worker 释放、后台任务、进程释放/唤起钩子
 
 **Request（等待请求）**:
-flow 中持久化的单个等待项。Task 等待外部输入或事件时创建 RequestGroup，组内包含一个或多个 Request；kind 包括 `question`、`approval`、`gate`、`recovery`、`signal`。Request 带稳定 id、schema、状态与回答；pending Request 是流程待办的唯一事实源。
+flow 中持久化的单个等待项；Task 等待人工输入时创建 RequestGroup，组内包含一个或多个 Request，kind 包括 `question`、`approval`、`gate`、`recovery`。Request 带稳定 id、schema、状态与回答；pending Request 是流程待办的唯一事实源。
 _Avoid_: wait_id、WebXUI Decision、Agent pending interaction、待办记录
 
 **RequestGroup（请求组）**:
