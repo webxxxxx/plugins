@@ -111,7 +111,7 @@ Agent 受管会话在 Agent 页面显示「Flow 托管 · 只读」：输入区�
 
 `headless`、`self_hosted_ui`、`fast_mode` 保存在项目注册记录与 `.workbench/project.json`；`headless` 与 `self_hosted_ui` 互斥，切换只影响之后启动的流程。项目设置保存时先通过 `wb_project_rename` 更新项目形态，再调用 `wb_project_auto_approval_set` 保存自动审批；两步不是跨文件事务，后一步失败时已保存的项目形态仍保留。未跳过原型的复杂项目在没有任何需求时，工作台原型页隐藏需求选择器并显示“去创建需求”入口；简单项目只保留说明与空态。
 
-WebXUI 发起的 Agent 托管会话使用 Agent 内置 `webxui`（「WebXUI 开发」）会话 profile；顶层固定 16 个热路径宿主工具：Deck `deck_context`、`deck_issue_list`、`deck_issue_create`、`deck_issue_patch`；WebXUI `publish_workspace`、`svelte_build`、`svelte_file_read`/`svelte_file_write`/`svelte_file_delete`/`svelte_files_list`、`svelte_page_rename`、`svelte_page_screenshot`、`wb_project_get`、`wb_prototype_pages_list`、`wb_requirements_get`、`wb_tickets_list`。其余能力走 `tools_search`/`tools_call`。
+WebXUI 发起的 Agent 托管会话使用 Agent 内置 `webxui`（「WebXUI 开发」）会话 profile；顶层固定 16 个热路径宿主工具：Deck `deck_context`、`deck_issue_list`、`deck_issue_get`、`deck_issue_create`、`deck_issue_patch`；WebXUI `svelte_build`、`svelte_file_read`/`svelte_file_write`/`svelte_file_delete`/`svelte_files_list`、`svelte_page_rename`、`svelte_page_screenshot`、`wb_project_get`、`wb_prototype_pages_list`、`wb_requirements_get`、`wb_tickets_list`。其余能力走 `tools_search`/`tools_call`；`publish_workspace` 仅在 `tools_search` 目录，阶段提示词与 flow 责任边界禁止托管会话自行发布（#288/ADR-0193）。
 
 ## AI refine 后端
 
