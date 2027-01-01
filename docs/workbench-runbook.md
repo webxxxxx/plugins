@@ -1337,3 +1337,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 验证（分支 `feat/276`，2027-01-02）：Agent 插件 `cargo test --offline --bin agent -- --test-threads=1` **240 passed / 0 failed**（新增 `managed::tests` 11 项，覆盖 prompt 固定/升级/失败、question/approval RequestGroup、回答幂等与同 session 下一 turn、自动审批/推荐策略、重启/租约过期/transcript 恢复、finish 重试/cancel、≥4 并发槽位/租约/心跳、active 会话回归与直接 chat 拒绝）；`cargo check --offline` 通过；`node tools/size-lint.mjs` 仅剩 main 既有 5 条超限（本票新增/修改文件均在预算内）。未做真实宿主端到端与 WebXUI 接入/UI（#277–#279）。
 - 本机 worktree 运行 cargo 需临时在 `plugins/agent/Cargo.toml` 加空 `[workspace]`（嵌套 git worktree 的 workspace 识别问题，验证后已还原，不进提交）；core 未改动，全量 core 测试中 2 项本机环境失败（exec `cmd /C ping` 退出 1、context notes 路径断言）不计入本票通过项。
 - 产物/提交：见票 #276 与分支 `feat/276`；不合并、不推送。
+
+## 154. WebXUI Flow Request 待办与 Agent 受管会话只读（#278，ADR-0189）
+
+- 背景：plugin-manager operator Request HTTP 面已在 `333e18f0` 落地；WebXUI 工作台仍只从 `wb_decisions_list` 展示旧 Decision，flow 托管的待办没有 UI；Agent 受管会话虽然 API 拒绝直接 `chat`/`cancel`，前端仍渲染可点击的 question 卡片和输入区。
+- 实现：工作台待办抽屉上方新增「Flow 请求」，以 operator HTTP 面全局查询/回答 `flow.requests.list/get/answer`，按 `run + group` 合并，打开组时拉全成员并逐个 GET，组状态 `open` 且所有成员 `pending` 才允许整组提交；`submission_id` 在同表单重试时复用；迟到/关闭/冲突刷新后提示。支持 question（含 Agent selected/freeText 与根 string schema）、approval、gate/通用 schema、recovery 四种命令与 `mark_success` 显式 `output`（`null` 合法）。旧 Decision 保留为「旧流程决策」区，供未迁移阶段使用。
+- 同步：工作台顶栏新增全局「待办」入口与 `?todo=1` 自动打开；Agent 页面识别 `managed` 会话后只读输入/question 卡片，并提供打开 WebXUI 待办的按钮（`POST /api/v1/plugins/webxui/ui-token` 后拼 `workbench.html?todo=1`）。直接 Agent 聊天与编辑器 refine 不变。
+- 验证：见票 #278 与 ADR-0189 文末回填；真实宿主需要包含 operator Request HTTP 面的 svcd（本机旧 0.2.18 只验证错误提示，真实链路由 #279 验收）。
