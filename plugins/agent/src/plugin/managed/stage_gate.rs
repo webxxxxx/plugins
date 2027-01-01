@@ -1,26 +1,11 @@
 //! managed_turn 的强制 stage gate：配置校验、gate RequestGroup 与回答解析（ADR-0190 §3）。
 
 use super::gate::truncate_chars;
+use super::prompt::valid_id;
 use super::state::{ManagedWorkUnit, PendingRequest, PendingRequests, StageGate};
 use serde_json::{json, Value};
 
-const MAX_OPTIONS: usize = 20;
 const MAX_FEEDBACK_CHARS: usize = 4_000;
-
-fn valid_gate_id(value: &str) -> bool {
-    let mut chars = value.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    value.len() <= 64
-        && (first.is_ascii_lowercase() || first.is_ascii_digit())
-        && chars.all(|character| {
-            character.is_ascii_lowercase()
-                || character.is_ascii_digit()
-                || character == '_'
-                || character == '-'
-        })
-}
 
 fn valid_option_id(value: &str) -> bool {
     let mut chars = value.chars();
@@ -47,7 +32,7 @@ fn clean_text(value: &str, max: usize, allow_newlines: bool) -> bool {
 }
 
 fn validate_stage_gate(gate: &StageGate) -> Result<(), String> {
-    if !valid_gate_id(&gate.id) {
+    if !valid_id(&gate.id) {
         return Err("gate.id 不合法".to_string());
     }
     if !clean_text(&gate.title, 300, false) {
@@ -56,8 +41,14 @@ fn validate_stage_gate(gate: &StageGate) -> Result<(), String> {
     if !gate.description.trim().is_empty() && !clean_text(&gate.description, 4_000, true) {
         return Err("gate.description 最多 4000 字符".to_string());
     }
-    if gate.options.len() < 2 || gate.options.len() > MAX_OPTIONS {
-        return Err(format!("gate.options 必须为 2..={MAX_OPTIONS} 项"));
+    if gate.approve != "approve" {
+        return Err("gate.approve 必须是 approve".to_string());
+    }
+    if gate.options.len() != 2
+        || !gate.options.iter().any(|option| option.id == "approve")
+        || !gate.options.iter().any(|option| option.id == "rework")
+    {
+        return Err("gate.options 必须恰有 approve 与 rework 两项".to_string());
     }
     let mut seen = std::collections::BTreeSet::new();
     for option in &gate.options {
@@ -70,9 +61,6 @@ fn validate_stage_gate(gate: &StageGate) -> Result<(), String> {
         if !seen.insert(option.id.as_str()) {
             return Err(format!("gate 选项 id 重复：{}", option.id));
         }
-    }
-    if !gate.options.iter().any(|option| option.id == gate.approve) {
-        return Err(format!("gate.approve 必须指向一个选项：{}", gate.approve));
     }
     Ok(())
 }
@@ -132,20 +120,30 @@ pub(crate) fn build_gate_group(attempt_id: &str, gate: &StageGate) -> (Value, Pe
             },
         },
     });
-    let mut description = String::new();
-    if !gate.description.trim().is_empty() {
-        description.push_str(gate.description.trim());
-        description.push_str("\n\n");
-    }
-    description.push_str("选项：\n");
-    for option in &gate.options {
-        description.push_str(&format!("- {}: {}\n", option.id, option.label));
-    }
+    let options_text = format!(
+        "选项：\n{}",
+        gate.options
+            .iter()
+            .map(|option| format!("- {}: {}", option.id, option.label))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let available = 4_000usize.saturating_sub(options_text.chars().count() + 2);
+    let description = if gate.description.trim().is_empty() {
+        options_text
+    } else {
+        let head = truncate_chars(gate.description.trim(), available);
+        if head.is_empty() {
+            options_text
+        } else {
+            format!("{head}\n\n{options_text}")
+        }
+    };
     let request = json!({
         "id": request_id,
         "kind": "gate",
         "title": truncate_chars(&gate.title, 300),
-        "description": truncate_chars(description.trim_end(), 4_000),
+        "description": description,
         "schema": schema,
     });
     let group = json!({
@@ -236,6 +234,7 @@ pub(crate) fn gate_result_prompt(gate: &StageGate, answer: &GateAnswer) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugin::managed::state::ManagedSnapshot;
 
     fn gate(options: Value, approve: &str) -> Value {
         json!({
@@ -268,6 +267,14 @@ mod tests {
             "approve",
         );
         assert!(parse_stage_gate(Some(&missing_approve)).is_err());
+        let custom_ids = gate(
+            json!([
+                {"id": "ok", "label": "确认"},
+                {"id": "rework", "label": "要求修改"}
+            ]),
+            "ok",
+        );
+        assert!(parse_stage_gate(Some(&custom_ids)).is_err());
         assert!(parse_stage_gate(Some(&json!({"id": "g1", "extra": true}))).is_err());
 
         let (group, pending) = build_gate_group("att-1", &parsed);
@@ -290,5 +297,79 @@ mod tests {
         );
         assert!(parse_gate_answer(&json!({"decision": "nope"}), &parsed).is_err());
         assert!(parse_gate_answer(&json!({"decision": "approve", "extra": 1}), &parsed).is_err());
+
+        let mut long_gate = gate(
+            json!([
+                {"id": "approve", "label": "确认"},
+                {"id": "rework", "label": "要求修改"}
+            ]),
+            "approve",
+        );
+        long_gate["description"] = json!("x".repeat(4_000));
+        let parsed = parse_stage_gate(Some(&long_gate))
+            .expect("long gate")
+            .expect("gate");
+        let (group, _) = build_gate_group("att-2", &parsed);
+        let description = group["requests"][0]["description"]
+            .as_str()
+            .expect("description");
+        assert!(description.contains("- approve: 确认"), "{description}");
+        assert!(description.contains("- rework: 要求修改"), "{description}");
+        assert!(description.chars().count() <= 4_000);
+    }
+
+    #[test]
+    fn gate_input_and_snapshot_conflicts_fail_explicitly() {
+        let first = gate(
+            json!([
+                {"id": "approve", "label": "确认"},
+                {"id": "rework", "label": "要求修改"}
+            ]),
+            "approve",
+        );
+        let mut second = first.clone();
+        second["title"] = json!("另一个门");
+        let mut unit = ManagedWorkUnit::default();
+        apply_input_gate(&mut unit, Some(&first)).expect("gate pinned");
+        assert!(apply_input_gate(&mut unit, Some(&second)).is_err());
+        let snapshot = ManagedSnapshot {
+            gate: Some(parse_stage_gate(Some(&second)).expect("gate").expect("Some")),
+            ..Default::default()
+        };
+        assert!(unit.apply_snapshot(&snapshot).is_err());
+    }
+
+    #[test]
+    fn missing_gate_state_and_missing_answers_fail_explicitly() {
+        let parsed = parse_stage_gate(Some(&gate(
+            json!([
+                {"id": "approve", "label": "确认"},
+                {"id": "rework", "label": "要求修改"}
+            ]),
+            "approve",
+        )))
+        .expect("valid gate")
+        .expect("gate");
+        let (_, pending) = build_gate_group("att-missing", &parsed);
+        let answer = json!({"att-missing-gate": {"decision": "approve"}});
+        let mut without_gate = ManagedWorkUnit::default();
+        assert!(
+            crate::plugin::managed::requests::plan_answers(&pending, &answer, &mut without_gate)
+                .is_err()
+        );
+        let mut unit = ManagedWorkUnit {
+            gate: Some(parsed),
+            ..Default::default()
+        };
+        assert!(
+            crate::plugin::managed::requests::plan_answers(&pending, &json!({}), &mut unit)
+                .is_err()
+        );
+        assert!(crate::plugin::managed::requests::plan_answers(
+            &pending,
+            &json!({"att-missing-gate": {}}),
+            &mut unit
+        )
+        .is_err());
     }
 }

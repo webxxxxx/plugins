@@ -2,9 +2,11 @@
 
 use super::policy::parse_managed_policy;
 use super::prompt::{parse_prompt_ref, render_prompt, resolve_pinned_prompt};
-use super::protocol::{truncate_output_text, Grant};
-use super::recovery::{inspect_interrupted_turn, RecoveredTurn, RECOVERY_CONTINUATION_PROMPT};
-use super::requests::{build_request_group, parse_pending_questions, plan_answers, AnswerPlan};
+use super::protocol::Grant;
+use super::recovery::{
+    inspect_interrupted_turn, recovered_final_outcome, RecoveredTurn, RECOVERY_CONTINUATION_PROMPT,
+};
+use super::requests::{plan_answers, AnswerPlan};
 use super::runner::{run_turns_for_attempt, TurnStart};
 use super::stage_gate::apply_input_gate;
 use super::state::*;
@@ -95,61 +97,6 @@ fn question_answers_present(
     has_question
 }
 
-fn recovered_final_outcome(
-    plugin: &AgentPlugin,
-    attempt_id: &str,
-    session_id: SessionId,
-    previous_turn_id: Option<String>,
-    text: String,
-    grants: Vec<ApprovalGrant>,
-    remembered: Vec<String>,
-) -> PreparedFinish {
-    let questions = plugin.runtime.block_on(async {
-        plugin.refresh_session_index(session_id).await;
-        let entry = plugin.load_session_index_entry_any(session_id).unwrap_or_default();
-        parse_pending_questions(&pending_questions_json(&entry))
-    });
-    if questions.is_empty() {
-        let (text, truncated) = truncate_output_text(&text);
-        return PreparedFinish {
-            status: "completed",
-            output: Some(json!({
-                "session_id": session_id.to_string(),
-                "text": text,
-                "text_truncated": truncated,
-                "turn_id": previous_turn_id.clone(),
-                "turns": 0,
-                "recovered_from_transcript": true,
-            })),
-            error: None,
-            request_group: None,
-            pending: None,
-            grants,
-            remembered,
-            unit_status: "completed".to_string(),
-            outcome: "completed".to_string(),
-            error_text: None,
-            session_id: Some(session_id),
-            turn_id: previous_turn_id,
-        };
-    }
-    let (group, pending) = build_request_group(attempt_id, &[], &questions);
-    PreparedFinish {
-        status: "needs_input",
-        output: None,
-        error: None,
-        request_group: Some(group),
-        pending: Some(pending),
-        grants,
-        remembered,
-        unit_status: "waiting".to_string(),
-        outcome: "needs_input".to_string(),
-        error_text: None,
-        session_id: Some(session_id),
-        turn_id: previous_turn_id,
-    }
-}
-
 fn plan_answer_turn(
     unit: &ManagedWorkUnit,
     pending: &PendingRequests,
@@ -181,13 +128,20 @@ pub(crate) fn execute_attempt(
         .as_ref()
         .and_then(|context| context.get("managed"))
         .and_then(|value| serde_json::from_value::<ManagedSnapshot>(value.clone()).ok());
-    if let Some(snapshot) = &snapshot {
-        unit.apply_snapshot(snapshot);
-    }
     let retained_pending = unit
         .pending
         .clone()
         .or_else(|| snapshot.as_ref().and_then(|item| item.pending.clone()));
+    if let Some(snapshot) = &snapshot {
+        if let Err(error) = unit.apply_snapshot(snapshot) {
+            return Some(setup_failure(
+                &unit,
+                Failure::new("gate_ref_conflict", error),
+                retained_pending,
+                None,
+            ));
+        }
+    }
     let input_value = match &grant.input {
         Some(value) => value.clone(),
         None if grant.input_blob.is_some() => {
@@ -415,6 +369,8 @@ pub(crate) fn execute_attempt(
                         text,
                         unit.approval_grants.clone(),
                         unit.remembered_tools.clone(),
+                        unit.gate.as_ref(),
+                        unit.gate_approved,
                     ));
                 }
                 mark_attempt_running(
@@ -612,6 +568,8 @@ pub(crate) fn execute_attempt(
                     text,
                     unit.approval_grants.clone(),
                     unit.remembered_tools.clone(),
+                    unit.gate.as_ref(),
+                    unit.gate_approved,
                 ));
             }
             RecoveredTurn::NotStarted => {}

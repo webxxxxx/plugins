@@ -267,7 +267,15 @@ impl ManagedWorkUnit {
     }
 
     /// 用 flow 快照补齐会话/prompt/策略字段；不覆盖本地 approval grant 与 attempt 记录。
-    pub(crate) fn apply_snapshot(&mut self, snapshot: &ManagedSnapshot) {
+    pub(crate) fn apply_snapshot(&mut self, snapshot: &ManagedSnapshot) -> Result<(), String> {
+        if let (Some(local), Some(remote)) = (&self.gate, &snapshot.gate) {
+            if local != remote {
+                return Err(format!(
+                    "本地 gate {} 与 worker_context gate {} 配置冲突",
+                    local.id, remote.id
+                ));
+            }
+        }
         if !snapshot.session_id.is_empty() {
             self.session_id = snapshot.session_id.clone();
         }
@@ -290,6 +298,7 @@ impl ManagedWorkUnit {
             self.gate = snapshot.gate.clone();
         }
         self.gate_approved = self.gate_approved || snapshot.gate_approved;
+        Ok(())
     }
 }
 

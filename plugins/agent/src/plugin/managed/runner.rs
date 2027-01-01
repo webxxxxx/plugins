@@ -59,6 +59,29 @@ fn wait_for_turn(
     }
 }
 
+fn needs_input_finish(
+    approval_gate: &ManagedApprovalGate,
+    session_id: SessionId,
+    group: Value,
+    pending: PendingRequests,
+    turn_id: Option<String>,
+) -> PreparedFinish {
+    PreparedFinish {
+        status: "needs_input",
+        output: None,
+        error: None,
+        request_group: Some(group),
+        pending: Some(pending),
+        grants: approval_gate.grants(),
+        remembered: approval_gate.remembered(),
+        unit_status: "waiting".to_string(),
+        outcome: "needs_input".to_string(),
+        error_text: None,
+        session_id: Some(session_id),
+        turn_id,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_turns_for_attempt(
     plugin: &AgentPlugin,
@@ -204,61 +227,40 @@ pub(crate) fn run_turns_for_attempt(
             }
             let (group, pending) = build_request_group(attempt_id, &approvals, &questions);
             plugin.bridge.remove_managed_gate(session_id);
-            return Some(PreparedFinish {
-                status: "needs_input",
-                output: None,
-                error: None,
-                request_group: Some(group),
-                pending: Some(pending),
-                grants: gate.grants(),
-                remembered: gate.remembered(),
-                unit_status: "waiting".to_string(),
-                outcome: "needs_input".to_string(),
-                error_text: None,
-                session_id: Some(session_id),
-                turn_id: last_turn_id,
-            });
+            return Some(needs_input_finish(
+                &gate,
+                session_id,
+                group,
+                pending,
+                last_turn_id,
+            ));
         }
         if done.status == "completed" && !unit.gate_approved {
             if let Some(stage_gate) = unit.gate.as_ref() {
                 let (group, pending) = build_gate_group(attempt_id, stage_gate);
                 plugin.bridge.remove_managed_gate(session_id);
-                return Some(PreparedFinish {
-                    status: "needs_input",
-                    output: None,
-                    error: None,
-                    request_group: Some(group),
-                    pending: Some(pending),
-                    grants: gate.grants(),
-                    remembered: gate.remembered(),
-                    unit_status: "waiting".to_string(),
-                    outcome: "needs_input".to_string(),
-                    error_text: None,
-                    session_id: Some(session_id),
-                    turn_id: last_turn_id,
-                });
+                return Some(needs_input_finish(
+                    &gate,
+                    session_id,
+                    group,
+                    pending,
+                    last_turn_id,
+                ));
             }
         }
         match done.status {
             "completed" => {
                 let (text, truncated) = truncate_output_text(&done.final_text);
-                let mut output = json!({
-                    "session_id": session_id.to_string(),
-                    "text": text,
-                    "text_truncated": truncated,
-                    "turn_id": last_turn_id.clone(),
-                    "turns": turns,
-                });
-                if let Some(stage_gate) = unit.gate.as_ref() {
-                    output["gate"] = json!({
-                        "id": stage_gate.id,
-                        "approved": unit.gate_approved,
-                    });
-                }
                 plugin.bridge.remove_managed_gate(session_id);
                 return Some(PreparedFinish {
                     status: "completed",
-                    output: Some(output),
+                    output: Some(json!({
+                        "session_id": session_id.to_string(),
+                        "text": text,
+                        "text_truncated": truncated,
+                        "turn_id": last_turn_id.clone(),
+                        "turns": turns,
+                    })),
                     error: None,
                     request_group: None,
                     pending: None,

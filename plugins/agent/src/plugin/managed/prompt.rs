@@ -57,7 +57,7 @@ fn valid_name_char(character: char) -> bool {
     character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
 }
 
-fn valid_id(raw: &str) -> bool {
+pub(crate) fn valid_id(raw: &str) -> bool {
     let mut chars = raw.chars();
     let Some(first) = chars.next() else {
         return false;

@@ -77,12 +77,12 @@
      "additionalProperties": false,
      "required": ["decision"],
      "properties": {
-       "decision": {"type": "string", "enum": ["<gate.options 的 id>"]},
+       "decision": {"type": "string", "enum": ["approve", "rework"]},
        "feedback": {"type": "string", "maxLength": 4000}
      }
    }
    ```
-   `decision.enum` 是 gate 配置的选项 id；`decision` 等于 `gate.approve` 时批准，其余为返工；选项 label 写入 Request description。`feedback` 随答案保留。RequestGroup 不设 deadline，不参与 Agent 的推荐答案自动回答，不被工具自动审批绕过。
+   `approve` 必须是 `approve`，`options` 必须恰有 `approve` 与 `rework` 两个 id（label 可自定义并写入 Request description）；`decision=approve` 表示批准，`decision=rework` 表示返工。`feedback` 随答案保留。RequestGroup 不设 deadline，不参与 Agent 的推荐答案自动回答，不被工具自动审批绕过。
 3. 操作员回答后 flow 创建一个新 Attempt，`input` 只有 `{answers: {request_id: ...}}`。Worker 从 `worker_context`/本地映射解析答案：
    - approve：记录该 gate 已批准，给同一会话发一条“已批准，若无需修改请结束并给出摘要”的续跑输入；模型结束回合后 Worker 才允许完成。
    - rework：不修改已提交成果，把 `feedback` 作为新用户消息送入同一 session，要求修改后重新结束回合；Worker 清除批准状态，模型再次结束后重新产生 gate Request。

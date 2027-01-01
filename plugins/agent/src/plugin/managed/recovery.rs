@@ -1,5 +1,10 @@
 //! 中断 Attempt 的 transcript 恢复判定（ADR-0187 §7）。
 
+use super::attempt::PreparedFinish;
+use super::protocol::truncate_output_text;
+use super::requests::{build_request_group, parse_pending_questions};
+use super::stage_gate::build_gate_group;
+use super::state::{ApprovalGrant, StageGate};
 use crate::plugin::*;
 use agent_core::StoredContent;
 
@@ -69,4 +74,79 @@ pub(crate) async fn inspect_interrupted_turn(
         };
     }
     recovered
+}
+
+/// 从已完成的 transcript 恢复时仍必须先满足强制 gate，再允许 activity 完成。
+pub(crate) fn recovered_final_outcome(
+    plugin: &AgentPlugin,
+    attempt_id: &str,
+    session_id: SessionId,
+    previous_turn_id: Option<String>,
+    text: String,
+    grants: Vec<ApprovalGrant>,
+    remembered: Vec<String>,
+    gate: Option<&StageGate>,
+    gate_approved: bool,
+) -> PreparedFinish {
+    let questions = plugin.runtime.block_on(async {
+        plugin.refresh_session_index(session_id).await;
+        let entry = plugin.load_session_index_entry_any(session_id).unwrap_or_default();
+        parse_pending_questions(&pending_questions_json(&entry))
+    });
+    if questions.is_empty() {
+        if let Some(gate) = gate.filter(|_| !gate_approved) {
+            let (group, pending) = build_gate_group(attempt_id, gate);
+            return PreparedFinish {
+                status: "needs_input",
+                output: None,
+                error: None,
+                request_group: Some(group),
+                pending: Some(pending),
+                grants,
+                remembered,
+                unit_status: "waiting".to_string(),
+                outcome: "needs_input".to_string(),
+                error_text: None,
+                session_id: Some(session_id),
+                turn_id: previous_turn_id,
+            };
+        }
+        let (text, truncated) = truncate_output_text(&text);
+        return PreparedFinish {
+            status: "completed",
+            output: Some(json!({
+                "session_id": session_id.to_string(),
+                "text": text,
+                "text_truncated": truncated,
+                "turn_id": previous_turn_id.clone(),
+                "turns": 0,
+                "recovered_from_transcript": true,
+            })),
+            error: None,
+            request_group: None,
+            pending: None,
+            grants,
+            remembered,
+            unit_status: "completed".to_string(),
+            outcome: "completed".to_string(),
+            error_text: None,
+            session_id: Some(session_id),
+            turn_id: previous_turn_id,
+        };
+    }
+    let (group, pending) = build_request_group(attempt_id, &[], &questions);
+    PreparedFinish {
+        status: "needs_input",
+        output: None,
+        error: None,
+        request_group: Some(group),
+        pending: Some(pending),
+        grants,
+        remembered,
+        unit_status: "waiting".to_string(),
+        outcome: "needs_input".to_string(),
+        error_text: None,
+        session_id: Some(session_id),
+        turn_id: previous_turn_id,
+    }
 }
