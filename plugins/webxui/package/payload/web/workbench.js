@@ -667,7 +667,6 @@ async function implementRequirement(requirement) {
   const result = await call("wb_delivery_start", {
     project_id: state.selected,
     requirement_id: requirement.id,
-    reason: "workbench_retry",
   });
   await loadSelected();
   const meta = $("wb-requirement-detail-meta");

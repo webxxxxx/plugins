@@ -1200,7 +1200,6 @@ pub fn create(
             &json!({
                 "project_id": project.id,
                 "requirement_id": id,
-                "reason": "requirement_create",
             }),
         ) {
             Ok(delivery) => {

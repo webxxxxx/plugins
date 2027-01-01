@@ -1,7 +1,7 @@
 # ADR-0190：WebXUI 全链路交付 flow（创建需求 → 发布）
 
 - 状态：Accepted（2027-01-02）。取代 [ADR-0186](0186-flow-task-source-and-webxui-agent-decoupling.md) 中“首期只迁移分诊→实施→验证、其余阶段继续走旧编排”的范围；ADR-0187 的 Agent Worker 协议继续有效，本 ADR 在此基础上增加可强制的人工门和完整阶段。plugin-manager 侧配套见 ADR-0084。
-- 关联事实：`plugins/webxui/package/workbench-flows/workbench.pipeline.json`、`workbench.complete.json`、`plugins/webxui/src/workbench/{flows,requirements,dev,decisions,agent,prototype,release}.rs`、`plugins/webxui/src/flow_domain.rs`、`plugins/agent/src/plugin/managed/**`。实现票由本 ADR 对应的 tracking issue 统一跟踪。
+- 关联事实：新实现位于 `plugins/webxui/package/workbench-flows/workbench.delivery.json`、`plugins/webxui/src/workbench/{delivery,flow_actions,requirements,flows,prompts,host_events,diagnostics}.rs`、`plugins/webxui/src/flow_domain.rs`、`templates/webxui/common/prompts/delivery-*.md`、`plugins/webxui/package/payload/web/workbench.js`；Agent/plugin-manager 侧见 `plugins/agent/src/plugin/managed/**` 与 ADR-0084。待清理的旧编排事实位于 `workbench.pipeline.json`、`workbench.complete.json` 与 `workbench/{dev,decisions,agent,prototype,release}.rs`。实现票由本 ADR 对应的 tracking issue 统一跟踪。
 
 ## 背景与事实
 
@@ -35,7 +35,8 @@
 | `proto_check` | task | 校验原型页面与组件清单 |
 | `tickets_prompt` / `tickets` | task / activity | Agent 复核 spec 并创建实施票，不写业务代码 |
 | `tickets_check` | task | 要求至少一张未完成的实施票 |
-| `dev_worktree_prompt` / `dev_worktree` | task / activity | 渲染开发提示词；准备本需求共享的交付 worktree |
+| `commit` | activity | 提交主工作区中需求/原型/拆票阶段产生的全部改动，保证后续 worktree 从包含这些证据的 HEAD 创建 |
+| `dev_worktree` / `dev_prompt` | activity / task | 准备本需求共享的交付 worktree；渲染开发提示词 |
 | `dev` | activity | 一个 Agent 托管会话在同一 worktree 内逐票实施、验证并把票据状态/证据写回 deck |
 | `integrate` | activity | 提交并合并共享 worktree，发布到主分支（有 remote 时推送） |
 | `dev_check` | task | 合并后要求本需求所有实施票均完成 |
@@ -92,13 +93,13 @@
 
 ### 4. 开发 worktree 与票级证据
 
-1. 扩展 `wb_flow_worktree_prepare` / `wb_flow_worktree_integrate` 的可选 `scope`：
+1. 开发 worktree 之前由 `wb_flow_main_commit` 提交主工作区全部改动，避免 spec/ticket/原型只存在于未提交工作树而从 worktree 消失。扩展 `wb_flow_worktree_prepare` / `wb_flow_worktree_integrate` 的可选 `scope`：
    - 缺省 `scope: "tickets"` 保持现有按票语义；
    - `scope: "effort"` 使用本需求共享的 `serial-session` worktree（不再读取项目/工作台串行开关），`ticket_id` 可省略，输出统一的 `worktree_key`/`branch`/`path`。
    该扩展只服务全链路 flow；旧的每票调度删除后，ticket scope 仍留给显式调用方/后续 flow。
 2. `dev` 的 Agent 输入 workspace 固定为共享 worktree 的绝对路径。提示词要求所有修改、测试、提交、deck 票据状态更新都只在该 worktree 中进行；`deck_issue_patch` 是票据状态写回的唯一路径，不再经过 `wb_dev_ticket_finish` 的 execution/Decision 路径。
 3. `integrate` 提交剩余改动、合并到当前主分支、在有 remote 时推送并清理 worktree。合并后的 `dev_check` 必须看到本需求实施票全部完成；不满足时 run 进入失败，由操作员修复/重试或 flow recovery 处理，不把未完成票当作发布候选。
-4. 发布前质量阶段在主工作区进行；任何修复必须在主工作区提交（Agent 自己用 git），G4 批准后直接使用当前 HEAD 构建和发布。全链路不依赖旧的待发布 `pending.json`、G3 自动门或旧发布任务。
+4. 发布前质量阶段在主工作区进行；任何修复必须在主工作区提交（Agent 自己用 git），`wb_flow_delivery_check stage=quality` 会拒绝仍有未提交文件的工作区，G4 批准后直接使用当前 HEAD 构建和发布。全链路不依赖旧的待发布 `pending.json`、G3 自动门或旧发布任务。
 
 ### 5. 入口与 UI
 
@@ -141,3 +142,13 @@
 - 模型正常结束且无待答 question/approval 时，未批准 gate 会打开 kind=gate 的 RequestGroup；rework 把 `feedback` 送回同一 session，approve 后仍要等模型结束回合。来自完整 transcript 的中断恢复同样不能越过未批准 gate；本地与 flow 快照 gate 配置不一致时显式 `gate_ref_conflict`。
 - 验证：`cargo test --offline --bin agent -- --test-threads=1` 为 **250 passed / 0 failed**；`plugin::managed::` 针对性测试 21 passed，覆盖问题+gate、两轮返工、审批+gate 优先级、无效/缺失答案、gate 冲突、中断恢复后仍等待批准与既有 question/approval 回归。
 - `node tools/size-lint.mjs` 仍有 5 项既有失败（`mcp_provider.rs`、`files.rs`、`agent-panel-host.js`、`agent.js` ×2 与 stale whitelist）；`attempt.rs` 生产行从 794 降到 687，不再是超限项，新文件均在预算内。
+
+## 实现事实（#282 WebXUI 全链路 flow）
+
+- 新 flow 定义在 `plugins/webxui/package/workbench-flows/workbench.delivery.json`：25 个节点、25 条边，无环；`flow validate` 通过。阶段为 Agent managed-turn activity（G1/G2/G4 由活动内的强制 gate 请求）加 WebXUI durable activity（worktree、主工作区 checkpoint、集成、构建、发布）。
+- 新入口为 `wb_delivery_start`（显式、幂等），`wb_requirements_create start_flow:true` 在工作台保存入口完成同一调用内的启动；内部用 active/parked run 检查避免重复。工作台 UI 的启动/重试按钮改用 `wb_delivery_start`，不再用旧 `wb_requirements_implement`。
+- `wb_flow_delivery_check` 已接入：requirement 校验需求存在、deck map 与 spec；prototype 校验页面与组件清单；tickets 校验 spec 与未完成实施票；development 校验票全部完成；quality 另外要求主工作区没有未提交改动。
+- 在开发 worktree 之前新增 durable activity `wb_flow_main_commit`，提交需求/原型/拆票阶段在主工作区的全部改动，确保 created worktree 看到 spec 与票据；质量阶段 Agent 修复提交后才能通过 quality check。`wb_flow_worktree_prepare`/`integrate` 支持 `scope=effort`（共享 `<effort>-serial-session` worktree，ticket_id 可省略，复用现有锁/取消）。构建、发布与 `releasePath` 输出使用现有 `wb_flow_build`/`wb_flow_publish` 与发布记录写入。
+- 阶段提示词为 `templates/webxui/common/prompts/delivery-{requirement,prototype,tickets,development,quality}.md`；`wb_prompt_render` 能渲染并拒绝残留变量。manifest 与 main/workbench CAPABILITIES 的 155 项能力一致，旧 `wb_requirements_implement` 仍在代码中但新 UI 不调用，按 #283 的删除票清理。
+- 验证（worktree `feat/282`）：`cargo test --offline -- --test-threads=1` 全量 **343 passed / 0 failed**；`delivery_*` 新用例 5 passed，`flow_worktree_effort_scope`、`declared_capabilities_match_the_manifest`、`pipeline_start_starts_requirement_once` 通过；`node scripts/workbench-ui-test.mjs` **65 passed**、`workbench-editor-test.mjs` **4 passed**、`workbench-requests-ui-test.mjs` **20 passed**；`node --check workbench.js` 与 manifest/flow JSON 解析通过。编译使用项目内 `target/test-tmp` 作为 TEMP/TMP（系统 TEMP 在本机对测试文件创建拒绝访问）。
+- 尚未在 #282 完成：旧 flow/pipeline 定义与旧 UI 控制面/旧 handler 的删除、真实宿主端到端；分别由 #283/#284 跟踪。`wb_requirements_implement` 的持久旧 run 不会被新 flow 接管。

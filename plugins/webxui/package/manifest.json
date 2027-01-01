@@ -1534,7 +1534,7 @@
     {
       "name": "wb_requirements_create",
       "effect": "write",
-      "desc": "新增原始需求记录（不自动实施、不创建 deck effort）",
+      "desc": "新增原始需求记录；start_flow=true 时同一调用分配 effort 并启动全链路 delivery flow，默认只保存",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1553,11 +1553,8 @@
               "type": "string"
             }
           },
-          "requirement_id": {
-            "type": "string"
-          },
-          "effort": {
-            "type": "string"
+          "start_flow": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -2924,7 +2921,7 @@
     {
       "name": "wb_diagnostics",
       "effect": "read",
-      "desc": "检查可自动验证的前置（git/项目工作区布局/agent 可达/webxui.workbench.pipeline 已注册），并返回 template/store/turso/openai/Rust/安装权限/技能目录等手动前置清单；不自动改配置",
+      "desc": "检查可自动验证的前置（git/项目工作区布局/agent 可达/webxui.workbench.delivery 已注册），并返回 template/store/turso/openai/Rust/安装权限/技能目录等手动前置清单；不自动改配置",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3809,6 +3806,26 @@
       }
     },
     {
+      "name": "wb_flow_main_commit",
+      "effect": "write",
+      "desc": "flow 领域动作：提交项目主工作区当前全部改动（git add -A + commit），返回是否产生提交与提交号；无改动时幂等返回 null，不推送、不创建 execution/Decision",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "wb_flow_ticket_project",
       "effect": "write",
       "desc": "flow 领域动作：把状态（todo/doing/blocked/done）、标签增删与评论投影回 deck 票据并提交工作区 revision；不创建 Decision 或 execution",
@@ -4019,9 +4036,6 @@
             "type": "string"
           },
           "requirement_id": {
-            "type": "string"
-          },
-          "reason": {
             "type": "string"
           }
         },

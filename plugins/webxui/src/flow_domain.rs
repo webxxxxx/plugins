@@ -22,6 +22,7 @@ use crate::workbench::Workbench;
 pub const FLOW_CAPABILITIES: &[&str] = &[
     "wb_flow_worktree_prepare",
     "wb_flow_worktree_integrate",
+    "wb_flow_main_commit",
     "wb_flow_ticket_project",
     "wb_flow_verify",
     "wb_flow_build",
@@ -491,6 +492,14 @@ impl<O: FlowOps> WebxuiFlowActions<O> {
             ),
             "wb_flow_worktree_integrate" => map_result(
                 crate::workbench::flow_actions::worktree_integrate(
+                    &self.workbench,
+                    arguments,
+                    cancel,
+                ),
+                cancel,
+            ),
+            "wb_flow_main_commit" => map_result(
+                crate::workbench::flow_actions::main_commit(
                     &self.workbench,
                     arguments,
                     cancel,

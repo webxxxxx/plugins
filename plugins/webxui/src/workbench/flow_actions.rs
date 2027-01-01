@@ -178,6 +178,48 @@ fn optional_ticket(object: &serde_json::Map<String, Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+fn scoped_ticket_id(
+    scope: &str,
+    object: &serde_json::Map<String, Value>,
+    capability: &str,
+) -> Result<String, String> {
+    match (scope, optional_ticket(object)) {
+        ("effort", ticket_id) => Ok(ticket_id.unwrap_or_default()),
+        (_, Some(ticket_id)) => Ok(ticket_id),
+        _ => Err(format!(
+            "{capability} 需要 ticket_id（scope=tickets 时必填）"
+        )),
+    }
+}
+
+/// 提交项目主工作区当前全部改动，供需求/原型/拆票阶段在创建开发 worktree 前落盘。
+pub(crate) fn main_commit(
+    workbench: &Workbench,
+    arguments: &Value,
+    cancel: &Cancel,
+) -> Result<Value, String> {
+    let object = object(arguments, "wb_flow_main_commit")?;
+    let project = project(workbench.paths(), require_string(object, "project_id")?)?;
+    require_complex(&project)?;
+    let message = object
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("chore: flow checkpoint");
+    let _resources = lock_project_resources(workbench.paths(), &project, arguments, cancel)?;
+    if cancel.is_cancelled() {
+        return Err("wb_flow_main_commit 已取消".to_string());
+    }
+    let commit = worktree::commit_worktree(&project.workspace, message)?;
+    Ok(json!({
+        "project_id": project.id,
+        "workspace": project.workspace.to_string_lossy(),
+        "committed": commit.is_some(),
+        "commit": commit,
+    }))
+}
+
 /// 准备该票据的 git worktree（或串行车道共享 worktree）。幂等；不创建执行的
 /// Agent session/execution，不改票据状态；不读取 deck 的 doing/done 顺序。
 pub(crate) fn worktree_prepare(
@@ -189,16 +231,7 @@ pub(crate) fn worktree_prepare(
     let project = project(workbench.paths(), require_string(object, "project_id")?)?;
     require_complex(&project)?;
     let scope = worktree_scope(object)?;
-    let requested_ticket = optional_ticket(object);
-    let ticket_id = match (scope, requested_ticket) {
-        ("effort", ticket_id) => ticket_id.unwrap_or_default(),
-        (_, Some(ticket_id)) => ticket_id,
-        _ => {
-            return Err(
-                "wb_flow_worktree_prepare 需要 ticket_id（scope=tickets 时必填）".to_string(),
-            )
-        }
-    };
+    let ticket_id = scoped_ticket_id(scope, object, "wb_flow_worktree_prepare")?;
     let effort = requirements::scope_effort(&project, object)?;
     let serial = scope == "effort" || workbench.serial_development() || project.fast_mode;
     let key = if serial {
@@ -235,15 +268,7 @@ pub(crate) fn worktree_integrate(
     let project = project(workbench.paths(), require_string(object, "project_id")?)?;
     require_complex(&project)?;
     let scope = worktree_scope(object)?;
-    let ticket_id = match (scope, optional_ticket(object)) {
-        ("effort", ticket_id) => ticket_id.unwrap_or_default(),
-        (_, Some(ticket_id)) => ticket_id,
-        _ => {
-            return Err(
-                "wb_flow_worktree_integrate 需要 ticket_id（scope=tickets 时必填）".to_string(),
-            )
-        }
-    };
+    let ticket_id = scoped_ticket_id(scope, object, "wb_flow_worktree_integrate")?;
     let effort = requirements::scope_effort(&project, object)?;
     let ticket_label = if ticket_id.is_empty() {
         effort.clone()
@@ -332,8 +357,7 @@ pub(crate) fn worktree_integrate(
         }
         None
     };
-    let merge =
-        worktree::merge_branch(&project.workspace, &branch, &base_branch, &ticket_label)?;
+    let merge = worktree::merge_branch(&project.workspace, &branch, &base_branch, &ticket_label)?;
     let pushed_remote = worktree::push_main(&project.workspace, &base_branch).map_err(|error| {
         format!(
             "票据分支已合并到主分支（{}），但推送失败：{error}；worktree 与分支保留，修复远端后可重试 wb_flow_worktree_integrate",

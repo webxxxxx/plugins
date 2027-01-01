@@ -47,6 +47,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 创建需求到发布的完整链路使用随包 flow `webxui.workbench.delivery`（flow/2.0）：需求/规格与 G1 → 原型与 G2（`project.skips_prototype()` 项目跳过）→ 拆实施票 → 需求级共享 worktree 开发 → 集成/验证 → 质量检查与 G4 → 完整构建 → 发布并写 `releases/<version>.json`。每个阶段是一个根级 durable activity（Agent 用 `managed_turn`，WebXUI 用 flow 领域动作），不再创建旧 execution、Decision 或 watcher。阶段完成后由 `wb_flow_delivery_check` 只读检查 spec、原型页面/组件、实施票完成情况。
 
 - G1/G2/G4 是 Agent Worker 在模型回合结束且无待答问题时打开的 `gate` RequestGroup（`managed_turn.gate`，固定 approve/rework 选项）；返工反馈在同一 Agent session 继续，批准前 activity 不完成。Flow Request 待办是唯一人工待办 UI；项目级 `gates` 旧开关不控制这条 flow。
+- 开发 worktree 创建前由 durable activity `wb_flow_main_commit` 提交主工作区中需求/原型/拆票阶段产生的全部改动，避免 worktree 看不到未提交的 spec/票据；质量阶段 `wb_flow_delivery_check stage=quality` 要求主工作区干净后才会进入 G4 后的构建/发布。
 - 工作台保存新需求时给 `wb_requirements_create` 传 `start_flow: true`，用同一次调用分配 effort 并启动新 flow；`wb_delivery_start` 是显式启动/重试入口，已有 active/parked run 时返回该 run。旧的 `wb_requirements_implement` 与旧 pipeline 在清理票 #283 前仍存在，但工作台新入口不再调用它。
 - `wb_flow_worktree_prepare` / `wb_flow_worktree_integrate` 的 `scope: "effort"` 使用本需求共享的 `<effort>-serial-session` worktree，不依赖 `workbench.serial_development`；开发 Agent 在该 worktree 内逐票实现并用 deck 工具关票，集成后检查所有票完成。质量阶段在主工作区修复并提交，随后由 `wb_flow_build` 与 `wb_flow_publish` 构建/发布。
 - 阶段提示词由 `templates/webxui/common/prompts/delivery-*.md` 渲染后经 `wb_prompt_render` 作为 `vars.task` 传给 Agent 的通用 `managed-turn` 提示词；Agent 仍只解析自己的 SPK prompt 引用，不开放跨插件 prompt 读取。

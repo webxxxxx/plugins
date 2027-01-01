@@ -12824,7 +12824,6 @@ fn delivery_start_assigns_effort_and_reuses_an_active_run() {
     let effort = started["effort"].as_str().expect("effort").to_string();
     assert_eq!(started["started"], json!(true));
     assert_eq!(effort, format!("demo-app-{requirement_id}"));
-    assert_eq!(started["retry"], json!(false));
     let start = host.starts.lock().unwrap().last().cloned().expect("start");
     assert_eq!(start["flow"], json!("webxui.workbench.delivery"));
     assert_eq!(start["input"]["project_id"], json!("p1"));
@@ -12942,8 +12941,15 @@ fn delivery_check_requires_spec_pages_tickets_and_all_tickets_done() {
         "wb_flow_delivery_check",
         check_args("requirement"),
     );
-    assert!(missing.contains("spec"), "{missing}");
-    tracker.set_snapshot(deck_snapshot(&effort, Some("# spec"), &[]));
+    assert!(missing.contains("map"), "{missing}");
+    let mut snapshot = deck_snapshot(&effort, Some("# spec"), &[]);
+    snapshot["efforts"][0]["map"] = json!({
+        "path": format!(".scratch/{effort}/map.md"),
+        "title": "地图",
+        "status": "open",
+        "body": "# map",
+    });
+    tracker.set_snapshot(snapshot);
     let requirement = call_ok(
         &wb,
         &host,
@@ -12951,7 +12957,7 @@ fn delivery_check_requires_spec_pages_tickets_and_all_tickets_done() {
         check_args("requirement"),
     );
     assert_eq!(requirement["ok"], json!(true));
-    assert_eq!(requirement["map_present"], json!(false));
+    assert_eq!(requirement["map_present"], json!(true));
     let missing_pages = call_err(
         &wb,
         &host,
@@ -12965,6 +12971,20 @@ fn delivery_check_requires_spec_pages_tickets_and_all_tickets_done() {
         "<script>let data = $state({ ok: true });</script><div data-wx-id=\"root\">hello</div>\n",
     )
     .unwrap();
+    let committed = call_ok(
+        &wb,
+        &host,
+        "wb_flow_main_commit",
+        json!({"project_id": "p1", "message": "chore: test checkpoint"}),
+    );
+    assert_eq!(committed["committed"], json!(true));
+    let repeated = call_ok(
+        &wb,
+        &host,
+        "wb_flow_main_commit",
+        json!({"project_id": "p1", "message": "chore: test checkpoint"}),
+    );
+    assert_eq!(repeated["committed"], json!(false));
     let prototype = call_ok(
         &wb,
         &host,
@@ -12978,12 +12998,7 @@ fn delivery_check_requires_spec_pages_tickets_and_all_tickets_done() {
         Some("# spec"),
         &[(1, "实现", "todo", &[], None)],
     ));
-    let tickets = call_ok(
-        &wb,
-        &host,
-        "wb_flow_delivery_check",
-        check_args("tickets"),
-    );
+    let tickets = call_ok(&wb, &host, "wb_flow_delivery_check", check_args("tickets"));
     assert_eq!(tickets["tickets"]["open"], json!(1));
     let dev_open = call_err(
         &wb,
@@ -12997,11 +13012,26 @@ fn delivery_check_requires_spec_pages_tickets_and_all_tickets_done() {
         Some("# spec"),
         &[(1, "实现", "done", &[], None)],
     ));
-    for stage in ["development", "quality"] {
-        let checked = call_ok(&wb, &host, "wb_flow_delivery_check", check_args(stage));
-        assert_eq!(checked["ok"], json!(true));
-        assert_eq!(checked["tickets"]["done"], json!(1));
-    }
+    let development = call_ok(
+        &wb,
+        &host,
+        "wb_flow_delivery_check",
+        check_args("development"),
+    );
+    assert_eq!(development["ok"], json!(true));
+    assert_eq!(development["tickets"]["done"], json!(1));
+    fs::write(workspace.join("quality-dirty.txt"), "dirty\n").unwrap();
+    let dirty = call_err(&wb, &host, "wb_flow_delivery_check", check_args("quality"));
+    assert!(dirty.contains("未提交"), "{dirty}");
+    call_ok(
+        &wb,
+        &host,
+        "wb_flow_main_commit",
+        json!({"project_id": "p1", "message": "chore: quality fixes"}),
+    );
+    let quality = call_ok(&wb, &host, "wb_flow_delivery_check", check_args("quality"));
+    assert_eq!(quality["ok"], json!(true));
+    assert_eq!(quality["workspace_clean"], json!(true));
     let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
 }
@@ -13033,6 +13063,14 @@ fn flow_worktree_effort_scope_shares_serial_worktree_without_ticket() {
         prepared["worktree_key"],
         json!(format!("{effort}-serial-session"))
     );
+    let repeated = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "effort": effort, "scope": "effort"}),
+    );
+    assert_eq!(repeated["worktree_key"], prepared["worktree_key"]);
+    assert_eq!(repeated["worktree_path"], prepared["worktree_path"]);
     let worktree_path = PathBuf::from(prepared["worktree_path"].as_str().expect("path"));
     fs::write(worktree_path.join("delivery.txt"), "delivery\n").unwrap();
     let integrated = call_ok(
@@ -13086,8 +13124,7 @@ fn delivery_flow_definition_is_acyclic_bound_and_has_stage_gates() {
         bindings.keys().cloned().collect::<BTreeSet<_>>(),
         "bindings must exactly cover uses"
     );
-    let mut indegree: BTreeMap<&str, usize> =
-        ids.iter().map(|id| (id.as_str(), 0_usize)).collect();
+    let mut indegree: BTreeMap<&str, usize> = ids.iter().map(|id| (id.as_str(), 0_usize)).collect();
     for edge in edges {
         let from = edge["from"].as_str().expect("edge from");
         let to = edge["to"].as_str().expect("edge to");
@@ -13163,7 +13200,13 @@ fn delivery_stage_prompts_render_without_old_decisions_or_leftover_variables() {
         );
         let prompt = rendered["prompt"].as_str().expect("prompt");
         assert!(prompt.contains(marker), "{name} missing {marker}: {prompt}");
-        assert!(!prompt.contains("{{"), "{name} has unresolved variables: {prompt}");
-        assert!(!prompt.contains("wb_decisions_"), "{name} should not use old Decisions");
+        assert!(
+            !prompt.contains("{{"),
+            "{name} has unresolved variables: {prompt}"
+        );
+        assert!(
+            !prompt.contains("wb_decisions_"),
+            "{name} should not use old Decisions"
+        );
     }
 }

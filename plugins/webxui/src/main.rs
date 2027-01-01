@@ -187,6 +187,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_dev_run",
     "wb_flow_worktree_prepare",
     "wb_flow_worktree_integrate",
+    "wb_flow_main_commit",
     "wb_flow_ticket_project",
     "wb_flow_verify",
     "wb_flow_build",
@@ -3439,7 +3440,7 @@ mod tests {
             .iter()
             .filter_map(|row| row["name"].as_str())
             .collect();
-        assert_eq!(flow_domain::FLOW_CAPABILITIES.len(), 6);
+        assert_eq!(flow_domain::FLOW_CAPABILITIES.len(), 7);
         for name in flow_domain::FLOW_CAPABILITIES {
             assert!(names.contains(name), "manifest missing {name}");
             assert!(CAPABILITIES.contains(name), "main CAPABILITIES missing {name}");
@@ -3452,6 +3453,7 @@ mod tests {
         for name in [
             "wb_flow_worktree_prepare",
             "wb_flow_worktree_integrate",
+            "wb_flow_main_commit",
             "wb_flow_ticket_project",
             "wb_flow_verify",
         ] {

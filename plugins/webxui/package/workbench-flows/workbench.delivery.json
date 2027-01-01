@@ -33,6 +33,9 @@
     "webxui.wb_flow_worktree_integrate@0": {
       "provider": "webxui"
     },
+    "webxui.wb_flow_main_commit@0": {
+      "provider": "webxui"
+    },
     "webxui.wb_flow_build@0": {
       "provider": "webxui"
     },
@@ -323,6 +326,25 @@
             "$from": "/input/effort"
           },
           "stage": "tickets"
+        }
+      },
+      {
+        "id": "commit",
+        "kind": "activity",
+        "uses": "webxui.wb_flow_main_commit@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "message": {
+            "$concat": [
+              "chore: checkpoint requirement ",
+              {
+                "$from": "/input/requirement_id"
+              },
+              " before development"
+            ]
+          }
         }
       },
       {
@@ -661,6 +683,10 @@
       },
       {
         "from": "tickets_check",
+        "to": "commit"
+      },
+      {
+        "from": "commit",
         "to": "dev_worktree"
       },
       {

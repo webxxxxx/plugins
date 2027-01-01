@@ -179,6 +179,11 @@ pub fn call(
             arguments,
             &svcd_plugin::Cancel::default(),
         ),
+        "wb_flow_main_commit" => flow_actions::main_commit(
+            workbench,
+            arguments,
+            &svcd_plugin::Cancel::default(),
+        ),
         "wb_flow_ticket_project" => flow_actions::ticket_project(workbench, arguments),
         "wb_flow_verify" => flow_actions::verify(
             workbench,
@@ -1167,6 +1172,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_dev_run",
     "wb_flow_worktree_prepare",
     "wb_flow_worktree_integrate",
+    "wb_flow_main_commit",
     "wb_flow_ticket_project",
     "wb_flow_verify",
     "wb_dev_ticket_start",

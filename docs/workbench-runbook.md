@@ -34,7 +34,7 @@
 - 人工确认、Agent 问题、工具审批与 recovery 都在 `workbench.html` 顶栏「待办」的 Flow 请求区回答；`gate` 的批准选项为 `approve`，返工为 `rework` 加 `feedback`。旧的 flow Decision 不是新链路的待办。
 - `wb_delivery_start` 的返回包含 `started`、`effort`、`run` 和更新后的 `requirement`；若返回 `flow_start_error`，需求已保存，可修复后重试该能力。
 - 阶段产物检查能力为 `wb_flow_delivery_check`（`project_id` + `requirement_id`/`effort` + stage），stage 可为 `requirement`、`prototype`、`tickets`、`development`、`quality`。它只读 deck/spec/页面与票据，不读取旧 execution/Decision/watcher。
-- 开发阶段使用 `scope: "effort"` 的共享 worktree；质量阶段在主工作区修复并提交，G4 批准后由 flow 的 `wb_flow_build`/`wb_flow_publish` 写入发布记录。真实宿主端到端证据由 `#284` 回填。
+- 开发阶段使用 `scope: "effort"` 的共享 worktree；此前由 `wb_flow_main_commit` activity 提交主工作区中的需求/原型/拆票改动。质量阶段在主工作区修复并提交，`wb_flow_delivery_check stage=quality` 要求工作区干净，G4 批准后由 flow 的 `wb_flow_build`/`wb_flow_publish` 写入发布记录。真实宿主端到端证据由 `#284` 回填。
 
 ## 3. 静态/纯逻辑测试（本仓库可离线执行）
 
