@@ -76,7 +76,7 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 
 - 首页项目树头部「Flow 待办」按钮（`#flow-todo`）新窗口打开 `workbench.html?todo=1`；有当前 complex 项目时携带其 `workspace`，待办专用视图点 X/Escape 回首页并打开对应项目。`workbench.html` 仅保留首页内嵌（`embed=1&project=<id>`）和待办专用（`todo=1`）两种视图，独立打开会重定向到首页。
 - 折叠的 Flow 请求卡片只显示标题、类型与处理按钮（待处理时仅在设置了期限时显示期限，历史模式显示状态）；`flow/run/node/provider/工作单元/Attempt`、模板、负责人/角色与提交标识收进展开详情内默认折叠的「技术信息」区，卡片不再显示模板徽标与“无期限”。
-- 工具审批（kind=approval）的展开详情与只读历史只显示标题（已含工具名）、类型和批准/拒绝/remember/备注控件；`request.description` 里的工具参数 JSON 不再直接铺开，移入默认折叠的「技术信息」区（ADR-0192）。
+- 工具审批（kind=approval）的展开详情只显示标题（Agent 的标题约定为“批准工具调用：<工具名>”）、类型和批准/拒绝/remember/备注控件；只读历史显示同样的标题与答案摘要，不显示控件。`request.description` 里的工具参数 JSON 不再直接铺开，移入默认折叠的「技术信息」区（ADR-0192）。
 - 上方「Flow 请求」通过同源 `hostRequest` 调用宿主 operator HTTP 面：`GET /api/v1/flow/requests`（pending 按游标翻页拉全；历史按页加载，底部「加载更多历史」继续取下一页）、`GET /api/v1/flow/requests/{id}?run=`（打开组时刷新每个成员）、`POST /api/v1/flow/requests/answer`（整组一次提交）。不按 provider 过滤，也不经插件保留服务 `flow`；Worker 仍只访问自己的 provider，recovery 只能 operator 回答。
 - 每个组按 `run_id + group_id` 合并；展开详情展示可编辑/只读答案摘要与默认折叠的「技术信息」（flow、run、node、provider、work_unit、attempt、模板、状态/期限、负责人/角色、submission_id 等）。打开组时按 `run + work_unit_id` 拉全该组全部成员并逐个 GET 刷新；只有组 `open` 且全体 `pending` 才允许提交。
 - 回答字段按 request schema 渲染：question 的 `selected` 单选/多选与 `freeText`、approval 的 `decision`/`remember`/`note`、gate/通用对象字段、根标量或 JSON 兜底。recovery 只提供 `retry`、`fail`、`mark_success`、`cancel`；`mark_success` 必须有显式 `output`（JSON 文本，`null` 合法），其它命令不发送 `output`。
