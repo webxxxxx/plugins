@@ -6,6 +6,7 @@ use super::protocol::{truncate_output_text, Grant};
 use super::recovery::{inspect_interrupted_turn, RecoveredTurn, RECOVERY_CONTINUATION_PROMPT};
 use super::requests::{build_request_group, parse_pending_questions, plan_answers, AnswerPlan};
 use super::runner::{run_turns_for_attempt, TurnStart};
+use super::stage_gate::apply_input_gate;
 use super::state::*;
 use crate::plugin::*;
 
@@ -55,17 +56,6 @@ fn parse_max_steps(input: &serde_json::Map<String, Value>) -> Result<usize, Fail
             .map(|steps| steps.min(1024) as usize)
             .ok_or_else(|| Failure::new("invalid_input", "max_model_steps 必须是正整数")),
     }
-}
-
-fn previous_attempt(
-    unit: &ManagedWorkUnit,
-    current_attempt: &str,
-) -> Option<(String, AttemptRecord)> {
-    unit.attempts
-        .iter()
-        .filter(|(id, _)| id.as_str() != current_attempt)
-        .max_by_key(|(_, record)| record.started_at_ms)
-        .map(|(id, record)| (id.clone(), record.clone()))
 }
 
 /// 当前 pending 里所有 question 的 interaction_responses 是否已写进会话 transcript。
@@ -238,6 +228,14 @@ pub(crate) fn execute_attempt(
             }
         },
     };
+    if let Err((class, detail)) = apply_input_gate(&mut unit, input.get("gate")) {
+        return Some(setup_failure(
+            &unit,
+            Failure::new(class, detail),
+            retained_pending,
+            None,
+        ));
+    }
     let input_prompt = match input.get("prompt") {
         None | Some(Value::Null) => None,
         Some(value) => match parse_prompt_ref(value) {
@@ -338,7 +336,7 @@ pub(crate) fn execute_attempt(
                 Some(session_id),
             ));
         };
-        let previous = previous_attempt(&unit, attempt_id);
+        let previous = unit.previous_attempt(attempt_id);
         let previous_record = previous.as_ref().map(|(_, record)| record.clone());
         let responses_present = question_answers_present(plugin, session_id, &pending);
         let answers_consumed = responses_present
@@ -575,7 +573,7 @@ pub(crate) fn execute_attempt(
             max_steps,
         );
     }
-    let previous = previous_attempt(&unit, attempt_id);
+    let previous = unit.previous_attempt(attempt_id);
     let interrupted = previous
         .as_ref()
         .is_some_and(|(_, record)| record.state == "interrupted");

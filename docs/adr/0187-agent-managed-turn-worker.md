@@ -54,13 +54,15 @@
      "max_model_steps": 64,
      "title": "可选：托管会话标题",
      "stage": "可选：阶段名（如 triage/development）",
-     "policy": {"version": 1, "gates": {}, "questions": {"stages": ["development"], "mode": "recommended"}, "tools": {"auto_approve": false}}
+     "policy": {"version": 1, "gates": {}, "questions": {"stages": ["development"], "mode": "recommended"}, "tools": {"auto_approve": false}},
+     "gate": {"id": "g1", "title": "G1 确认", "description": "...", "approve": "approve", "options": [{"id": "approve", "label": "确认"}, {"id": "rework", "label": "要求修改"}]}
    }
    ```
    `policy` 直接采用 WebXUI 领域数据 `auto_approval_for` 的形状（多余字段忽略）；`version`/`gates` 不参与 Agent 判定，门禁仍由 flow/WebXUI 管理。缺省：`preset` 用当前 active 预设；`workspace` 用项目根；`mode` 不写覆盖（等同 workspace_write 语义）；`max_model_steps` 默认 64（防止托管回合长循环，输入可覆盖）。
 2. `worker_context` 由 Agent worker 维护为 `{"managed": {...}}` 快照：`session_id`、`prompt`、`workspace`、`project`、`preset`、规范化后的 `policy`、`pending`（等待中的 Request 映射，仅 id/哈希/索引，不含大参数）与 `last_attempt`。每次 finish 带上完整快照；`worker.claim` 的 `worker_context.managed` 与本地 `data/managed-worker.json` 合并，快照优先提供 session/prompt/policy/pending（flow 是恢复事实源），本地状态优先提供 approval grant/remembered tools/attempt 记录。
 3. 回答 Attempt 的 `input` 是 flow 固定的 `{"answers": {request_id: value}}`；Agent 只从 `worker_context.managed.pending` / 本地状态取请求映射，不从正文猜答案归属。
 4. `input` 为 `None` 且带 `input_blob`（flow 内联上限默认 8 KiB 时大输入走 blob）时，Agent 无法读取 run blob（flow 未向 Worker 开放 blob 读接口），本票明确 `finish(failed, class="input_blob_unavailable")`，不回退、不截断猜测。WorkUnit 输入应保持小（prompt 引用 + vars）。
+5. ADR-0190 扩展：可选 `gate` 是强制 stage gate。模型回合结束且没有待答 question/approval 时，Worker 若尚未看到操作员批准，就上报 kind=gate 的 needs_input RequestGroup；批准/返工回答跨 Attempt、跨重启持久化在同一托管 session。无 `gate` 的 WorkUnit 行为与首期一致。
 5. 成功输出（`output`）为结构化对象：`{session_id, text, text_truncated, turn_id, turns}`。`text` 取本 Attempt 最后一个回合的最终 assistant 文本，超过 8,000 字符截断并置 `text_truncated=true`（完整 transcript 留在 Agent 会话），避免超过 flow 单事件 64 KiB 上限。失败 `error` 为 flow `RunError {class, detail}`；Agent 错误类别见 §5/§6。`needs_input` 不带 `output`。
 
 ### 3. 托管会话与“一个 Attempt = 一个 turn”

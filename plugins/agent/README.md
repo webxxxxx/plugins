@@ -96,6 +96,7 @@
 - `chat` 权限模式：可选 `mode`（`read_only` / `workspace_write` / `full_access` / `null`）在回合启动前写入会话覆盖并同步审批策略，当前回合立即生效；未传保持原模式，运行中的会话（含 `steer=true` 插话）拒绝修改，非法值报错且不启动回合；它不切换 Agent 预设，编程模式仍由 `preset_activate({"id":"coding"})` 切换。
 - `chat` 模型选择：可选 `provider`、`model`、`reasoning_effort`（字符串或 `null`）与 `mode` 一样在回合启动前写入会话覆盖并应用到当前回合，校验/合并/清除语义与 `session_set_options` 相同；未传保持原选择，运行中会话拒绝修改。
 - flow 托管回合 worker（#276，ADR-0187）：插件启动后在后台线程经 `svcd.call` 保留服务 `flow` 调用 `worker.register/claim/heartbeat/finish`（provider 固定 `agent`），只上报结构化结果，不维护第二套流程状态；`managed_turn` 能力（effect `write`，非幂等）作为 flow activity 绑定契约（`uses: managed_turn@<版本主版本>`），`prompt_resolve` 解析插件 SPK 只读 `payload/prompts/<name>.md` 并写 pin 快照，`managed_status` 查看注册/租约/受管会话摘要。一个 Agent WorkUnit 独占一个后台会话（跨 Attempt 复用、不切换用户 active 会话、终态保留 transcript；受管会话在 `sessions_list` 标记 `managed=true`，公开 `chat`/`retry_turn`/`approve`/`cancel` 对受管会话拒绝，只能经 flow 回答）。每个 Attempt 是一个 turn；问题经既有 question 交互解析成结构化 `needs_input` question RequestGroup，人工审批经 Agent worker 的审批 gate 变成 approval RequestGroup（不进入 Agent UI 待审批）；flow 回答后在同一 session 起下一 turn（question 用 `interaction_responses`，approval 写一次性 grant/remember 并提示模型继续）。自动审批策略在 Agent worker：项目 `auto_approval.tools.auto_approve`、工作区内安全写文件、操作员 grant/remember 自动批准，其余转人工；question 仅当 `questions.mode=recommended` 且 `stage` 在 `questions.stages`（不含 triage）且全部题目有合法推荐时自动回答，否则整组转人工。prompt 引用固定 `{plugin,name,version,sha256}`，WorkUnit 创建时由 `prompt_resolve` 固定并写内容寻址快照，升级插件不影响旧 WorkUnit；缺失/版本不符/哈希不符/模板变量缺失明确 `finish(failed)`，不静默回退。租约丢失/重启不自动重跑：本地 Attempt 记 interrupted，后续 flow Attempt 优先从 transcript 安全恢复已完成 turn，否则在原 session 以“恢复续跑”指令继续，绝不盲目重发原始 prompt；受管并发由 flow `flow_worker_slots` 槽位控制（测试覆盖 ≥4 并发、队列、租约、心跳）。
+- 强制 stage gate（#281，ADR-0190）：`managed_turn` 可选输入 `gate {id,title,description,approve,options}`。模型回合正常结束且没有待答问题/审批时，Worker 若尚未看到操作员批准，返回 kind=gate 的 `needs_input` RequestGroup；`decision` 等于 `approve` 才批准，其余选项作为返工。批准记录与 gate 配置写入 `worker_context`，回答后在同一 session 续跑；未批准前绝不标 completed，gate 不参与推荐答案自动回答。返工把 `feedback` 作为同 session 的用户输入，修改完成后再次打开 gate。
 
 - 受管会话前端只读（#278，ADR-0189）：Agent 页面从当前会话行读取 `managed`，受管会话显示「Flow 托管 · 只读」，禁用输入区并把 question 卡片渲染为只读；header 的「打开 Flow 待办」调用 `POST /api/v1/plugins/webxui/ui-token` 后打开 `workbench.html?todo=1`。直接 Agent 会话没有该标记，仍使用原有聊天/交互路径。
 
@@ -145,7 +146,7 @@
 | `retry_turn` | 原地重试上一回合失败/中断的模型步骤，不新增 user 消息；可选 `session_id`（active 或后台会话）与 `max_model_steps`；带 `session_id` 时后台/非 active 会话也可重试，UI `/retry` 不传参数仍作用于当前会话 |
 | `cancel` | 取消当前活动会话的运行中回合 |
 | `approve` | 批准/拒绝等待中的工具调用（`tool_call_id` + `approve`/`deny`） |
-| `managed_turn` | flow activity 绑定契约能力（effect `write`，非幂等）；直接调用只预检输入并解析/固定 prompt，不创建会话或启动回合 |
+| `managed_turn` | flow activity 绑定契约能力（effect `write`，非幂等）；直接调用只预检输入（含 gate 配置）并解析/固定 prompt，不创建会话或启动回合 |
 | `prompt_resolve` | `{name, plugin?}` 解析 Agent SPK `payload/prompts/<name>.md`，返回 `{plugin, name, version, sha256}` 并写 prompt pin 快照 |
 | `managed_status` | 读取 flow worker 注册状态、provider session/capacity、活跃 Attempt 租约与受管会话摘要（只读） |
 
@@ -218,7 +219,7 @@
 | 会话持久化索引/活动状态与会话级工具 profile | `src/plugin/state.rs`、`src/plugin/runtime.rs`、`src/plugin/session_profile.rs`、`src/plugin/catalog.rs`、`src/plugin/turn_leases.rs` |
 | 提示词与共享辅助 | `src/plugin/prompt.rs`、`src/plugin/helpers.rs`、`src/plugin/util.rs` |
 | 插件测试 | `src/plugin/tests.rs`、`src/plugin/tests/` 子模块、`src/plugin/provider_tests.rs`（外置测试，生产行按 0 计） |
-| flow 托管回合 worker（协议/托管会话/审批 gate/问题上抛/prompt 固定，ADR-0187） | `src/plugin/managed/**`（`worker.rs`、`turn.rs`、`attempt.rs`、`runner.rs`、`recovery.rs`、`session.rs`、`requests.rs`、`gate.rs`、`policy.rs`、`prompt.rs`、`protocol.rs`、`state.rs`、`mod.rs`；测试在 `src/plugin/managed/tests/**`） |
+| flow 托管回合 worker（协议/托管会话/审批 gate/问题上抛/stage gate/prompt 固定，ADR-0187、ADR-0190） | `src/plugin/managed/**`（`worker.rs`、`turn.rs`、`attempt.rs`、`runner.rs`、`recovery.rs`、`session.rs`、`requests.rs`、`stage_gate.rs`、`gate.rs`、`policy.rs`、`prompt.rs`、`protocol.rs`、`state.rs`、`mod.rs`；测试在 `src/plugin/managed/tests/**`） |
 | Core 会话状态与生命周期 | `core/src/session/mod.rs`、`core/src/session/handle.rs` |
 | Core 模型流与工具循环 | `core/src/session/run.rs`、`core/src/session/tools.rs`、`core/src/session/batch.rs` |
 | Core 压缩、摘要与维护 | `core/src/session/context.rs`、`core/src/session/summary.rs`、`core/src/session/maintenance.rs`、`core/src/session/recovery.rs` |

@@ -2,6 +2,7 @@
 
 use super::gate::{truncate_chars, PendingHumanApproval};
 use super::policy::valid_recommendation;
+use super::stage_gate::{gate_result_prompt, parse_gate_answer};
 use super::state::*;
 use crate::interactions::InteractionResponse;
 use crate::plugin::*;
@@ -291,7 +292,8 @@ pub(crate) struct AnswerPlan {
     pub responses: Vec<InteractionResponse>,
 }
 
-/// 解析 `input.answers`：必须恰好覆盖 pending 映射、无未知键；批准写 grant/remember。
+/// 解析 `input.answers`：必须恰好覆盖 pending 映射、无未知键；批准写 grant/remember，
+/// gate 写批准状态并生成同 session 的下一条输入。
 pub(crate) fn plan_answers(
     pending: &PendingRequests,
     answers: &Value,
@@ -311,6 +313,7 @@ pub(crate) fn plan_answers(
     }
     let mut responses = Vec::new();
     let mut approval_lines = Vec::new();
+    let mut gate_prompts = Vec::new();
     for request in &pending.requests {
         let value = map
             .get(request.request_id())
@@ -370,6 +373,19 @@ pub(crate) fn plan_answers(
                     ));
                 }
             }
+            PendingRequest::Gate { gate_id, .. } => {
+                let (prompt, approved) = {
+                    let gate = unit
+                        .gate
+                        .as_ref()
+                        .filter(|gate| gate.id == *gate_id)
+                        .ok_or_else(|| format!("gate 配置不存在：{gate_id}"))?;
+                    let answer = parse_gate_answer(value, gate)?;
+                    (gate_result_prompt(gate, &answer), answer.approve)
+                };
+                unit.gate_approved = approved;
+                gate_prompts.push(prompt);
+            }
         }
     }
     let mut prompt = String::new();
@@ -379,6 +395,10 @@ pub(crate) fn plan_answers(
             prompt.push_str(&line);
             prompt.push('\n');
         }
+    }
+    for gate_prompt in gate_prompts {
+        prompt.push_str(&gate_prompt);
+        prompt.push('\n');
     }
     Ok(AnswerPlan { prompt, responses })
 }

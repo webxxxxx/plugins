@@ -7,6 +7,7 @@ use super::gate::ManagedApprovalGate;
 use super::policy::question_auto_allowed;
 use super::protocol::{finish_arguments, truncate_output_text, Grant};
 use super::requests::{build_request_group, parse_pending_questions};
+use super::stage_gate::build_gate_group;
 use super::state::*;
 use super::turn::{ManagedTurnCompleted, ManagedTurnRequest};
 use super::worker::{send_finish, FinishOutcome};
@@ -218,19 +219,46 @@ pub(crate) fn run_turns_for_attempt(
                 turn_id: last_turn_id,
             });
         }
+        if done.status == "completed" && !unit.gate_approved {
+            if let Some(stage_gate) = unit.gate.as_ref() {
+                let (group, pending) = build_gate_group(attempt_id, stage_gate);
+                plugin.bridge.remove_managed_gate(session_id);
+                return Some(PreparedFinish {
+                    status: "needs_input",
+                    output: None,
+                    error: None,
+                    request_group: Some(group),
+                    pending: Some(pending),
+                    grants: gate.grants(),
+                    remembered: gate.remembered(),
+                    unit_status: "waiting".to_string(),
+                    outcome: "needs_input".to_string(),
+                    error_text: None,
+                    session_id: Some(session_id),
+                    turn_id: last_turn_id,
+                });
+            }
+        }
         match done.status {
             "completed" => {
                 let (text, truncated) = truncate_output_text(&done.final_text);
+                let mut output = json!({
+                    "session_id": session_id.to_string(),
+                    "text": text,
+                    "text_truncated": truncated,
+                    "turn_id": last_turn_id.clone(),
+                    "turns": turns,
+                });
+                if let Some(stage_gate) = unit.gate.as_ref() {
+                    output["gate"] = json!({
+                        "id": stage_gate.id,
+                        "approved": unit.gate_approved,
+                    });
+                }
                 plugin.bridge.remove_managed_gate(session_id);
                 return Some(PreparedFinish {
                     status: "completed",
-                    output: Some(json!({
-                        "session_id": session_id.to_string(),
-                        "text": text,
-                        "text_truncated": truncated,
-                        "turn_id": last_turn_id.clone(),
-                        "turns": turns,
-                    })),
+                    output: Some(output),
                     error: None,
                     request_group: None,
                     pending: None,
