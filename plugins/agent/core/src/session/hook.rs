@@ -204,7 +204,7 @@ impl SessionInner {
         {
             return Err(error.into());
         }
-        if decision == ApprovalDecision::Deny {
+        if decision != ApprovalDecision::Approve {
             return Err(CoreError::ApprovalDenied {
                 tool_name,
                 tool_call_id,

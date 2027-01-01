@@ -10,6 +10,7 @@ impl SessionInner {
         tx: mpsc::Sender<AgentEvent>,
         persist_user: bool,
         max_model_steps: Option<usize>,
+        replay_calls: Vec<ToolCall>,
     ) {
         let _turn_guard = tokio::select! {
             _ = cancel.cancelled() => {
@@ -18,25 +19,53 @@ impl SessionInner {
             }
             guard = self.turn_lock.lock() => guard,
         };
-        if persist_user {
-            for hidden in &hidden_context {
-                if let Err(error) = self.persist_message(turn_id, hidden).await {
-                    send_store_error(&tx, turn_id, error).await;
-                    return;
-                }
+        for hidden in &hidden_context {
+            if let Err(error) = self.persist_message(turn_id, hidden).await {
+                send_store_error(&tx, turn_id, error).await;
+                return;
             }
+        }
+        if persist_user {
             if let Err(error) = self.persist_message(turn_id, &user_message).await {
                 send_store_error(&tx, turn_id, error).await;
                 return;
             }
-            {
-                let mut history = self.history.lock().await;
-                history.extend(hidden_context);
+        }
+        if !hidden_context.is_empty() || persist_user {
+            let mut history = self.history.lock().await;
+            history.extend(hidden_context);
+            if persist_user {
                 history.push(user_message);
             }
         }
         if tx.send(AgentEvent::TurnStarted { turn_id }).await.is_err() {
             return;
+        }
+        if !replay_calls.is_empty() {
+            let calls: Vec<ToolCall> = replay_calls
+                .into_iter()
+                .enumerate()
+                .map(|(index, call)| {
+                    ToolCall::new(
+                        format!("call_replay_{}_{}", turn_id.get(), index + 1),
+                        call.name,
+                        call.arguments,
+                    )
+                })
+                .collect();
+            let message = Message::assistant_tool_calls(calls.clone());
+            if let Err(error) = self.persist_message(turn_id, &message).await {
+                send_store_error(&tx, turn_id, error).await;
+                return;
+            }
+            self.history.lock().await.push(message);
+            if let ToolLoopControl::Stop = self
+                .run_tool_calls(turn_id, &calls, &cancel, &tx)
+                .await
+            {
+                self.record_missing_tool_results(turn_id, &calls).await;
+                return;
+            }
         }
         let mut total_usage = None;
         let mut overflow_retries = 0_usize;

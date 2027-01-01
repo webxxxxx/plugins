@@ -34,6 +34,7 @@
 工作台创建需求时保存入口传 `start_flow: true`，服务端启动 `webxui.workbench.delivery`；也可以显式调用 `wb_delivery_start`（`project_id`、`requirement_id`）。响应会返回 run 或 `active_run`，不会重复启动同一需求的活跃 run。阶段依次为：需求/规格（G1）→ 原型（G2，可跳过）→ 拆实施票 → 共享 worktree 开发 → 集成 → 质量检查（G4）→ 构建 → 发布。
 
 - 人工确认、Agent 问题、工具审批与 recovery 都在 Flow 请求待办回答（首页「Flow 待办」或 Agent 受管会话跳转；入口与关闭落点见 ADR-0191）；`gate` 的批准选项为 `approve`，返工为 `rework` 加 `feedback`。旧 Decision 已删除，不是待办来源。
+- 托管工具审批的等待不是失败：门禁暂停时 Agent 记录 `awaiting_approval`（不显示红色拒绝错误）；操作员批准后 worker 按批准时的原参数直接执行原工具调用，不再让模型重写参数，模型随后继续同一会话（#289/ADR-0194）。审批/拒绝结果只作为内部 system 上下文，不显示为用户输入，也不回显长参数；拒绝或回退路径仍把结果交给模型调整方案。
 - `wb_delivery_start` 的返回包含 `started`、`effort`、`run` 和更新后的 `requirement`；若返回 `flow_start_error`，需求已保存，可修复后重试该能力。
 - 新 delivery run 启动前会自动调用 `agent.project_open {path: <项目主工作区>}` 登记 Agent 项目（新工作台项目不必手工在 Agent 添加）；失败则不启动 flow 并返回错误。旧 run 若停在 `Recovery decision for activity require` 且原因是 `managed_project_required`，取消该 run 后用 `wb_delivery_start` 重新启动（新版本会在启动前自动登记）；不要用 `mark_success` 跳过。
 - 入口与待办（#286/ADR-0191）：首页 `index.html` 是唯一项目入口，项目树头部「Flow 待办」打开 `workbench.html?todo=1`；Agent 受管会话跳转带当前 `workspace`，待办专用视图关闭（X/Escape）回首页并打开对应复杂项目；独立打开 `workbench.html`（无 `embed=1` 且非 `todo=1`）重定向到首页。Flow 请求卡片只显示标题、类型/期限或历史状态与处理按钮，运行内标识在展开详情的「技术信息」区。工具审批详情只显示工具名/决定控件，参数 JSON 收在技术信息（#287/ADR-0192）。待办/历史 tab 的选中态与 `aria-selected` 随模式同步，切换刷新不占用全局忙碌态；提交成功提示为简短文案并自动消失，不显示内部 group id，错误提示保留（#290/ADR-0195）。

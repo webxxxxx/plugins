@@ -344,6 +344,64 @@ async fn batch_reports_denied_write_subcall_and_still_runs_other_subcalls() {
 }
 
 #[tokio::test]
+async fn batch_deferred_approval_pauses_without_error() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let state = Arc::new(ToolState {
+        barrier: None,
+        active: AtomicUsize::new(0),
+        max_active: AtomicUsize::new(0),
+    });
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let approval = Arc::new(RecordingApproval {
+        decision: ApprovalDecision::Defer,
+        requests: Arc::clone(&requests),
+    });
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        Step::Tool(vec![batch_call(
+            "b1",
+            json!([
+                {"name": "write_probe", "arguments": {}},
+                {"name": "probe", "arguments": {"delay_ms": 0}}
+            ]),
+        )]),
+        Step::Text("done".to_string()),
+    ]));
+    let core = Core::new(
+        CoreConfig::new(provider.clone())
+            .with_data_dir(temp.path().join("data"))
+            .with_approval_handler(approval)
+            .with_tool(Arc::new(ProbeTool::write("write_probe")))
+            .with_tool(Arc::new(ProbeTool::read("probe", true, state))),
+    );
+    let session = core
+        .open_session(SessionOptions::new(&workspace, SessionAccess::ReadWrite))
+        .await
+        .expect("open");
+    let events: Vec<AgentEvent> = session
+        .run("batch defer")
+        .await
+        .expect("run")
+        .collect()
+        .await;
+    assert!(!events.iter().any(|event| matches!(event, AgentEvent::Error { .. })));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolCallCompleted {
+            tool_call_id,
+            tool_name,
+            success: false,
+            kind,
+            ..
+        } if tool_call_id == "b1" && tool_name == "batch" && kind == "awaiting_approval"
+    )));
+    assert_eq!(requests.lock().expect("approval").len(), 1);
+    assert_eq!(provider.requests.lock().expect("requests").len(), 1);
+    session.close();
+}
+
+#[tokio::test]
 async fn batch_reports_invalid_nested_and_readonly_denied_subcalls_without_stopping_turn() {
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace = temp.path().join("workspace");

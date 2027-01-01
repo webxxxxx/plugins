@@ -1,13 +1,13 @@
 //! Attempt 执行准备：解析输入/prompt/策略、会话复用、恢复分支与阶段状态（ADR-0187 §2/§7）。
 
 use super::attempt_state::mark_attempt_running;
+use super::approval_replay::{plan_answer_turn, turn_start_for_plan};
 use super::policy::parse_managed_policy;
 use super::prompt::{parse_prompt_ref, render_prompt, resolve_pinned_prompt};
 use super::protocol::Grant;
 use super::recovery::{
     inspect_interrupted_turn, recovered_final_outcome, RecoveredTurn, RECOVERY_CONTINUATION_PROMPT,
 };
-use super::requests::{plan_answers, AnswerPlan};
 use super::runner::{run_turns_for_attempt, TurnStart};
 use super::stage_gate::apply_input_gate;
 use super::state::*;
@@ -97,24 +97,6 @@ fn question_answers_present(
     }
     has_question
 }
-
-fn plan_answer_turn(
-    unit: &ManagedWorkUnit,
-    pending: &PendingRequests,
-    answers: &Value,
-    reference: &PromptRef,
-    policy: &ManagedPolicy,
-    session_id: SessionId,
-) -> Result<(ManagedWorkUnit, AnswerPlan), Failure> {
-    let mut planned = unit.clone();
-    let plan = plan_answers(pending, answers, &mut planned)
-        .map_err(|error| Failure::new("invalid_answers", error))?;
-    planned.session_id = session_id.to_string();
-    planned.prompt = Some(reference.clone());
-    planned.policy = Some(policy.clone());
-    Ok((planned, plan))
-}
-
 
 pub(crate) fn execute_attempt(
     plugin: &AgentPlugin,
@@ -318,6 +300,7 @@ pub(crate) fn execute_attempt(
                 &planned,
                 Some(pending.group_id.as_str()),
             );
+            let start = turn_start_for_plan(plugin, session_id, plan);
             return run_turns_for_attempt(
                 plugin,
                 lease,
@@ -326,10 +309,7 @@ pub(crate) fn execute_attempt(
                 policy,
                 retained_pending,
                 session_id,
-                TurnStart::Prompt {
-                    prompt: plan.prompt,
-                    responses: plan.responses,
-                },
+                start,
                 max_steps,
             );
         }
@@ -392,6 +372,8 @@ pub(crate) fn execute_attempt(
                     TurnStart::Prompt {
                         prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                         responses: Vec::new(),
+                        hidden_context: Vec::new(),
+                        replay_calls: Vec::new(),
                     },
                     max_steps,
                 );
@@ -415,6 +397,8 @@ pub(crate) fn execute_attempt(
                     TurnStart::Prompt {
                         prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                         responses: Vec::new(),
+                        hidden_context: Vec::new(),
+                        replay_calls: Vec::new(),
                     },
                     max_steps,
                 );
@@ -434,6 +418,8 @@ pub(crate) fn execute_attempt(
                     TurnStart::Prompt {
                         prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                         responses: Vec::new(),
+                        hidden_context: Vec::new(),
+                        replay_calls: Vec::new(),
                     }
                 };
                 return run_turns_for_attempt(
@@ -467,6 +453,8 @@ pub(crate) fn execute_attempt(
                     TurnStart::Prompt {
                         prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                         responses: Vec::new(),
+                        hidden_context: Vec::new(),
+                        replay_calls: Vec::new(),
                     },
                     max_steps,
                 );
@@ -490,6 +478,8 @@ pub(crate) fn execute_attempt(
                 TurnStart::Prompt {
                     prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                     responses: Vec::new(),
+                    hidden_context: Vec::new(),
+                    replay_calls: Vec::new(),
                 },
                 max_steps,
             );
@@ -515,6 +505,7 @@ pub(crate) fn execute_attempt(
             &planned,
             Some(pending.group_id.as_str()),
         );
+        let start = turn_start_for_plan(plugin, session_id, plan);
         return run_turns_for_attempt(
             plugin,
             lease,
@@ -523,10 +514,7 @@ pub(crate) fn execute_attempt(
             policy,
             retained_pending,
             session_id,
-            TurnStart::Prompt {
-                prompt: plan.prompt,
-                responses: plan.responses,
-            },
+            start,
             max_steps,
         );
     }
@@ -590,6 +578,8 @@ pub(crate) fn execute_attempt(
                     TurnStart::Prompt {
                         prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                         responses: Vec::new(),
+                        hidden_context: Vec::new(),
+                        replay_calls: Vec::new(),
                     },
                     max_steps,
                 );
@@ -689,6 +679,8 @@ pub(crate) fn execute_attempt(
         TurnStart::Prompt {
             prompt: rendered,
             responses: Vec::new(),
+            hidden_context: Vec::new(),
+            replay_calls: Vec::new(),
         },
         max_steps,
     )

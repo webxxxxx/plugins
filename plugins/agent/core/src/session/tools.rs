@@ -1,6 +1,52 @@
 use super::*;
 use serde_json::json;
 
+impl ToolRunOutcome {
+    pub(super) fn immediate(
+        call: ToolCall,
+        success: bool,
+        kind: &'static str,
+        content: String,
+    ) -> Self {
+        Self {
+            call,
+            success,
+            is_error: !success,
+            kind,
+            content,
+            tool_references: Vec::new(),
+            duration_ms: 0,
+            cancelled: false,
+        }
+    }
+
+    pub(super) fn cancelled(call: ToolCall, duration_ms: u64) -> Self {
+        Self {
+            call,
+            success: false,
+            is_error: true,
+            kind: "cancelled",
+            content: String::new(),
+            tool_references: Vec::new(),
+            duration_ms,
+            cancelled: true,
+        }
+    }
+
+    pub(super) fn deferred(call: ToolCall) -> Self {
+        Self {
+            call,
+            success: false,
+            is_error: false,
+            kind: "awaiting_approval",
+            content: "等待操作员在待办中审批该工具调用；批准后系统会按原参数继续执行。".to_string(),
+            tool_references: Vec::new(),
+            duration_ms: 0,
+            cancelled: false,
+        }
+    }
+}
+
 impl SessionInner {
     pub(super) fn resolve_tool_call(&self, call: &ToolCall) -> ResolvedToolCall {
         let arguments: Value = match serde_json::from_str(&call.arguments) {
@@ -173,10 +219,11 @@ impl SessionInner {
         {
             return PolicyOutcome::StoreError(error);
         }
-        if decision == ApprovalDecision::Deny {
-            return PolicyOutcome::ApprovalDenied;
+        match decision {
+            ApprovalDecision::Approve => PolicyOutcome::Allowed,
+            ApprovalDecision::Deny => PolicyOutcome::ApprovalDenied,
+            ApprovalDecision::Defer => PolicyOutcome::ApprovalDeferred,
         }
-        PolicyOutcome::Allowed
     }
 
 
@@ -262,7 +309,7 @@ impl SessionInner {
                 Some(&outcome.call.name),
                 &outcome.call.id,
                 content,
-                !outcome.success || outcome.is_error,
+                outcome.is_error || (!outcome.success && outcome.kind != "awaiting_approval"),
                 outcome.tool_references,
                 Some(tx),
             )
@@ -328,11 +375,15 @@ impl SessionInner {
                 let outcome = self
                     .run_batch_tool_call(index, call.clone(), turn_id, cancel, tx)
                     .await;
+                let deferred = outcome.kind == "awaiting_approval";
                 batch.ready.insert(index, outcome);
                 if let ToolLoopControl::Stop = self
                     .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
                     .await
                 {
+                    return ToolLoopControl::Stop;
+                }
+                if deferred {
                     return ToolLoopControl::Stop;
                 }
                 continue;
@@ -439,6 +490,19 @@ impl SessionInner {
                             .await;
                         return ToolLoopControl::Stop;
                     }
+                    PolicyOutcome::ApprovalDeferred => {
+                        batch.ready.insert(
+                            index,
+                            ToolRunOutcome::deferred(effective_call.clone()),
+                        );
+                        if let ToolLoopControl::Stop = self
+                            .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
+                            .await
+                        {
+                            return ToolLoopControl::Stop;
+                        }
+                        return ToolLoopControl::Stop;
+                    }
                     PolicyOutcome::ApprovalHandlerMissing => {
                         let _ = tx
                             .send(AgentEvent::Error {
@@ -531,6 +595,19 @@ impl SessionInner {
                                 tool_call_id: effective_call.id.clone(),
                             },
                         })
+                        .await;
+                    return ToolLoopControl::Stop;
+                }
+                PolicyOutcome::ApprovalDeferred => {
+                    let _ = self
+                        .drain_tool_batch(&mut batch, tool_calls, turn_id, tx)
+                        .await;
+                    batch.ready.insert(
+                        index,
+                        ToolRunOutcome::deferred(effective_call.clone()),
+                    );
+                    let _ = self
+                        .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
                         .await;
                     return ToolLoopControl::Stop;
                 }

@@ -287,9 +287,20 @@ fn parse_approval_answer(value: &Value) -> Result<ApprovalAnswer, String> {
     })
 }
 
+pub(crate) struct ApprovalResult {
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub arguments_sha256: String,
+    pub approved: bool,
+    pub remember: bool,
+    pub note: Option<String>,
+}
+
 pub(crate) struct AnswerPlan {
+    /// 仅 gate 的续跑提示；审批结果走内部 system 上下文，不作为用户消息。
     pub prompt: String,
     pub responses: Vec<InteractionResponse>,
+    pub approvals: Vec<ApprovalResult>,
 }
 
 /// 解析 `input.answers`：必须恰好覆盖 pending 映射、无未知键；批准写 grant/remember，
@@ -312,7 +323,7 @@ pub(crate) fn plan_answers(
         }
     }
     let mut responses = Vec::new();
-    let mut approval_lines = Vec::new();
+    let mut approvals = Vec::new();
     let mut gate_prompts = Vec::new();
     for request in &pending.requests {
         let value = map
@@ -337,7 +348,6 @@ pub(crate) fn plan_answers(
                 tool_call_id,
                 tool_name,
                 arguments_sha256,
-                arguments_preview,
                 ..
             } => {
                 let answer = parse_approval_answer(value)?;
@@ -358,19 +368,24 @@ pub(crate) fn plan_answers(
                             unit.approval_grants.push(grant);
                         }
                     }
-                    approval_lines.push(format!(
-                        "- 工具调用 {tool_call_id}（{tool_name}，参数：{arguments_preview}）已获批准。{}",
-                        if answer.remember {
-                            "本工作单元后续同类工具调用将自动批准。"
-                        } else {
-                            "如仍需要执行该操作，请重新调用同一工具并保持参数一致；该批准只对这一个工具调用生效。"
-                        }
-                    ));
+                    approvals.push(ApprovalResult {
+                        tool_call_id: tool_call_id.clone(),
+                        tool_name: tool_name.clone(),
+                        arguments_sha256: arguments_sha256.clone(),
+                        approved: true,
+                        remember: answer.remember,
+                        note: None,
+                    });
                 } else {
                     let reason = answer.note.unwrap_or_else(|| "操作员未批准".to_string());
-                    approval_lines.push(format!(
-                        "- 工具调用 {tool_call_id}（{tool_name}）被拒绝；原因：{reason}。不要再次调用该工具，请调整方案继续或在必要时向用户说明。"
-                    ));
+                    approvals.push(ApprovalResult {
+                        tool_call_id: tool_call_id.clone(),
+                        tool_name: tool_name.clone(),
+                        arguments_sha256: arguments_sha256.clone(),
+                        approved: false,
+                        remember: false,
+                        note: Some(reason),
+                    });
                 }
             }
             PendingRequest::Gate { gate_id, .. } => {
@@ -389,16 +404,13 @@ pub(crate) fn plan_answers(
         }
     }
     let mut prompt = String::new();
-    if !approval_lines.is_empty() {
-        prompt.push_str("[审批结果]\n");
-        for line in approval_lines {
-            prompt.push_str(&line);
-            prompt.push('\n');
-        }
-    }
     for gate_prompt in gate_prompts {
         prompt.push_str(&gate_prompt);
         prompt.push('\n');
     }
-    Ok(AnswerPlan { prompt, responses })
+    Ok(AnswerPlan {
+        prompt,
+        responses,
+        approvals,
+    })
 }

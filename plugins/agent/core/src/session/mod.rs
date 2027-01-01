@@ -224,34 +224,6 @@ struct ToolRunOutcome {
     cancelled: bool,
 }
 
-impl ToolRunOutcome {
-    fn immediate(call: ToolCall, success: bool, kind: &'static str, content: String) -> Self {
-        Self {
-            call,
-            success,
-            is_error: !success,
-            kind,
-            content,
-            tool_references: Vec::new(),
-            duration_ms: 0,
-            cancelled: false,
-        }
-    }
-
-    fn cancelled(call: ToolCall, duration_ms: u64) -> Self {
-        Self {
-            call,
-            success: false,
-            is_error: true,
-            kind: "cancelled",
-            content: String::new(),
-            tool_references: Vec::new(),
-            duration_ms,
-            cancelled: true,
-        }
-    }
-}
-
 enum ResolvedToolCall {
     Ready {
         call: ToolCall,
@@ -271,6 +243,7 @@ enum PolicyOutcome {
     Allowed,
     Early { kind: &'static str, content: String },
     ApprovalDenied,
+    ApprovalDeferred,
     ApprovalHandlerMissing,
     StoreError(SessionStoreError),
     Cancelled,

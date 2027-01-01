@@ -4,14 +4,14 @@ use std::time::{Duration, Instant};
 
 use agent_core::{
     AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, CancelToken, Core, CoreConfig,
-    CoreError, EditFileTool, ExecTool, FinishReason, GlobTool, GrepTool, Message, ModelError,
-    ModelEvent, ModelProvider, ModelRequest, ModelStream, ReadFileTool, Role, SessionAccess,
-    SessionNoteTool, SessionOptions, SpillStore, SubagentTool, Tool, ToolCall, ToolContext,
-    ToolError, ToolPermission, ToolRegistry, ToolSpec, Usage, WriteFileTool,
+    CoreError, EditFileTool, ExecTool, FinishReason, GlobTool, GrepTool, JsonlSessionStore, Message,
+    ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream, ReadFileTool, Role,
+    SessionAccess, SessionNoteTool, SessionOptions, SessionStore, SpillStore, SubagentTool, Tool,
+    ToolCall, ToolContext, ToolError, ToolPermission, ToolRegistry, ToolSpec, Usage, WriteFileTool,
 };
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
-use serde_json::json;
+use serde_json::{json, Value};
 
 fn test_context(workspace: &Path) -> ToolContext {
     ToolContext {
@@ -693,6 +693,15 @@ impl ApprovalHandler for DenyAll {
     }
 }
 
+struct DeferAll;
+
+#[async_trait]
+impl ApprovalHandler for DeferAll {
+    async fn decide(&self, _request: ApprovalRequest) -> ApprovalDecision {
+        ApprovalDecision::Defer
+    }
+}
+
 struct HangingApproval {
     entered: Arc<tokio::sync::Notify>,
 }
@@ -877,6 +886,73 @@ async fn denied_approval_stops_without_executing() {
         } if *usage == Usage::new(1, 1) && *session_usage == Usage::new(1, 1)
     )));
     assert_eq!(session.usage(), Usage::new(1, 1));
+    session.close();
+}
+
+#[tokio::test]
+async fn deferred_approval_waits_without_error_event() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ToolCallingProvider {
+        requests: Arc::clone(&requests),
+        tool_calls: vec![write_call()],
+        final_text: "不会到达".to_string(),
+    });
+    let data_dir = temp.path().join("data");
+    let core = Core::new(
+        CoreConfig::new(provider)
+            .with_data_dir(&data_dir)
+            .with_approval_handler(Arc::new(DeferAll)),
+    );
+    let session = core
+        .open_session(SessionOptions::new(temp.path(), SessionAccess::ReadWrite))
+        .await
+        .expect("open session");
+    let events: Vec<AgentEvent> = session
+        .run("写文件")
+        .await
+        .expect("run turn")
+        .collect()
+        .await;
+
+    assert!(!temp.path().join("hello.txt").exists());
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolCallCompleted {
+            tool_call_id,
+            tool_name,
+            success: false,
+            kind,
+            ..
+        } if tool_call_id == "call_1" && tool_name == "write_file" && kind == "awaiting_approval"
+    )));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Error { .. })),
+        "等待审批不是错误：{events:?}"
+    );
+    assert_eq!(requests.lock().expect("requests lock").len(), 1);
+    let loaded = JsonlSessionStore::new(&data_dir)
+        .load_session(session.id())
+        .await
+        .expect("load session")
+        .expect("session");
+    let waiting = loaded
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.tool_call_id.as_deref() == Some("call_1"))
+        .expect("waiting tool result");
+    assert!(waiting.content.contains("等待操作员在待办中审批"));
+    assert_ne!(
+        waiting
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("tool_error"))
+            .and_then(Value::as_bool),
+        Some(true)
+    );
     session.close();
 }
 

@@ -80,7 +80,7 @@
 2. 工具审批判定顺序（在 `ApprovalBridge::decide` 内）：
    - 既有会话策略先行：`read_only` 拒绝写工具、`full_access` 批准、已记住工具、会话级/全局 `auto_approve` 批准；这些旧行为不变。
    - 受管会话接着进入 `ManagedApprovalGate`：`policy.tools.auto_approve == true` → 批准；已知写文件工具（`write_file` / `edit_file` / `create_file` / `save_file` / `patch_file` / `apply_patch` / `append_file` / `str_replace`）且参数路径在会话工作区内 → 批准；命中操作员回答产生的 grant（`tool_name` + 规范化参数 JSON 的 SHA-256）→ 消耗该一次性 grant 并批准；命中 `remembered_tools` → 批准；否则记录待人工审批、取消当前 turn、返回 Deny（核心会落一条拒绝审计），Attempt 以 `needs_input` + `approval` RequestGroup 结束。
-   - 人工审批不进入 `ApprovalBridge.pending` / `pending_approvals` / UI 审批卡片，流程待办只有 flow Request；回答后下一 turn 的 prompt 包含审批结果，批准写入 grant（`remember=true` 则记住工具名），模型重新发起同一调用时自动批准。
+   - 人工审批不进入 `ApprovalBridge.pending` / `pending_approvals` / UI 审批卡片，流程待办只有 flow Request；回答后下一 turn 的 prompt 包含审批结果，批准写入 grant（`remember=true` 则记住工具名），模型重新发起同一调用时自动批准。（#289/ADR-0194 修订：托管 gate 等待时返回 `Defer` 而非拒绝错误；批准后 worker 按审批时的原参数直接重放原顶层工具调用，模型不再重新生成参数；无法重放的场景保留本条的精确 grant 回退路径。）
 3. 问题判定：
    - 回合正常完成且索引里有未回答 question 时：若 `questions.mode == "recommended"`、`stage` 非空且在该策略 `stages` 列表内、且**本轮全部** question 都有合法推荐（selected 非空、都是当前选项 id、单选恰好 1、多选 ≥1）→ 自动构造 `interaction_responses` 并在同一 Attempt 起下一 turn；否则全部 question 进入一个 `question` RequestGroup（含 `recommendation` 作为 schema 的 `default` 注解与 description 提示，等待人工）。
    - 任一 question 缺推荐/推荐非法/阶段不允许/没有 stage → 整个问题组转人工，不部分自动回答。

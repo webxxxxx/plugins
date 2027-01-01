@@ -1236,6 +1236,37 @@ pub(crate) fn last_message(request: &str) -> (String, String) {
     (role, content)
 }
 
+/// 返回请求里的全部消息 (role, content)；用于断言内部上下文不冒充用户消息。
+pub(crate) fn request_messages(request: &str) -> Vec<(String, String)> {
+    let body = request_body(request);
+    let Ok(value) = serde_json::from_str::<Value>(&body) else {
+        return Vec::new();
+    };
+    let Some(messages) = value.get("messages").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    messages
+        .iter()
+        .map(|message| {
+            let role = message
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let content = match message.get("content") {
+                Some(Value::String(text)) => text.clone(),
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .filter_map(|item| item.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => String::new(),
+            };
+            (role, content)
+        })
+        .collect()
+}
+
 pub(crate) struct MockModel {
     pub base_url: String,
     pub requests: Arc<Mutex<Vec<String>>>,

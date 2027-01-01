@@ -139,7 +139,7 @@ impl ManagedApprovalGate {
             .any(|remembered| remembered == tool_name)
     }
 
-    /// 在 ApprovalBridge 既有会话策略判定之后调用；需要人工时取消当前 turn 并返回 Deny。
+    /// 在 ApprovalBridge 既有会话策略判定之后调用；需要人工时入队、取消当前 turn 并返回 Defer。
     pub(crate) fn decide(&self, request: &ApprovalRequest) -> ApprovalDecision {
         if self.policy.tools.auto_approve {
             return ApprovalDecision::Approve;
@@ -174,6 +174,6 @@ impl ManagedApprovalGate {
         {
             cancel();
         }
-        ApprovalDecision::Deny
+        ApprovalDecision::Defer
     }
 }
