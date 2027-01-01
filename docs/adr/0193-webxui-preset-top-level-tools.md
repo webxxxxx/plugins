@@ -7,7 +7,7 @@
 
 - 内置 `webxui`（「WebXUI 开发」）预设当前固定 16 个顶层宿主工具（`HOST_RESIDENT_TOOL_LIMIT = 16`）：Deck `deck_context`/`deck_issue_list`/`deck_issue_create`/`deck_issue_patch` 4 个，WebXUI `publish_workspace`、`svelte_build`、`svelte_file_read`/`svelte_file_write`/`svelte_file_delete`/`svelte_files_list`、`svelte_page_rename`、`svelte_page_screenshot`、`wb_project_get`、`wb_prototype_pages_list`、`wb_requirements_get`、`wb_tickets_list` 12 个。
 - 全链路提示词 `delivery-requirement.md` 与 `delivery-development.md` 明确要求 `deck_issue_get` 读取票据正文；它当前只能经 `tools_search`/`tools_call` 获取，不在顶层。
-- 五个 delivery 阶段提示词都明确禁止自行发布：构建与发布由 flow 的 `wb_flow_build`/`wb_flow_publish` durable activity 完成；`publish_workspace` 仍留在顶层，是旧工作台预设遗留。Agent 预设编辑器的默认描述也因此仍写着“4 个 Deck + 12 个 WebXUI”。
+- requirement / prototype / development / quality 四个阶段提示词明确禁止调用发布能力，tickets 阶段禁止创建发布记录或自行启动其他 flow；构建与发布统一由 flow 的 `wb_flow_build`/`wb_flow_publish` durable activity 完成。`publish_workspace` 仍留在顶层，是旧工作台预设遗留。Agent 预设编辑器的默认描述也因此仍写着“4 个 Deck + 12 个 WebXUI”。
 - 2027-01-02 本机 `agent.presets_list` 显示线上 webxui 预设为内置未定制（`customized=false`），与源码一致。
 
 ## 决策
@@ -24,12 +24,12 @@
 
 ## 验证方式
 
-- Agent Rust：`cargo test --offline --bin agent -- --test-threads=1`（相关 `preset_tests` 覆盖 16 个唯一顶层工具、含 `deck_issue_get`、不含 `publish_workspace`、内置 description 与恢复初始值）。
+- Agent Rust：`cargo test --offline --bin agent -- --test-threads=1`（相关 `preset_tests` 覆盖 16 个唯一顶层工具、含 `deck_issue_get`、不含 `publish_workspace`、内置 description）。
 - 真实宿主：部署 Agent SPK 后 `agent.presets_list` 线上 `webxui` 预设应为 5 个 Deck + 11 个 WebXUI、`customized=false`，`deck_issue_get` 在列、`webxui.publish_workspace` 不在列。
 
 ## 实现事实（#288）
 
 - `plugins/agent/src/plugin/state.rs`：`webxui_preset` 顶层改为 5 Deck（加入 `deck_issue_get`）+ 11 WebXUI（移除 `publish_workspace`），注释与默认 description 同步为 5/11；`resident_builtin_tools` 不变（10 个）。
-- `plugins/agent/src/plugin/preset_tests.rs`：16 个唯一顶层工具名单含 `deck_issue_get`，负断言 `webxui.publish_workspace` 不在顶层；数量仍等于 `HOST_RESIDENT_TOOL_LIMIT=16`。
+- `plugins/agent/src/plugin/preset_tests.rs`：16 个唯一顶层工具名单含 `deck_issue_get`，负断言 `webxui.publish_workspace` 不在顶层，断言内置 description 为 5/11；数量仍等于 `HOST_RESIDENT_TOOL_LIMIT=16`。
 - 文档同步：Agent README、WebXUI README、skills/webxui/REFERENCE、workbench-runbook 当前预设事实，ADR-0190 #283 历史条目附 ADR-0193 修订指针。
 - 测试：Agent `cargo test --offline --bin agent -- --test-threads=1` **250 passed / 0 failed**；`git diff --check` 通过。真实宿主部署后 `agent.presets_list` 验证结果待回填。

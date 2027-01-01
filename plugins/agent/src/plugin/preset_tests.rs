@@ -218,6 +218,10 @@ fn coding_preset_is_builtin_and_exposes_deck_tools() {
         .find(|preset| preset["id"] == "webxui")
         .expect("builtin webxui preset");
     assert_eq!(webxui["name"], "WebXUI 开发");
+    assert_eq!(
+        webxui["description"],
+        "WebXUI 工作台会话专用预设：顶层注册 5 个 Deck 工具与 11 个 WebXUI 热路径工具，其余能力走 tools_search"
+    );
     assert_eq!(webxui["builtin"], true);
     assert_eq!(webxui["active"], false);
     assert_eq!(webxui["tool_groups"], json!([]));
