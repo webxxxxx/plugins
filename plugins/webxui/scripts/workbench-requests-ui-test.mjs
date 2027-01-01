@@ -561,7 +561,27 @@ await testAsync("submit posts exact answers and refreshes pending after success"
     },
   });
   assert.equal(controller.state.pendingGroups.length, 0);
-  assert.match(controller.state.notice, /已提交/);
+  assert.equal(controller.state.notice, "已提交，等待 workflow 继续。");
+  assert.doesNotMatch(controller.state.notice, /group-/);
+  controller.setMode("history");
+  assert.equal(controller.state.notice, "");
+});
+
+await testAsync("opening a request group clears stale notice", async () => {
+  const host = new FakeHost([
+    question({ id: "q-a", group_id: "g-1" }),
+    question({ id: "q-b", group_id: "g-2" }),
+  ]);
+  const controller = await makeController(host);
+  await controller.refreshPending();
+  const first = controller.state.pendingGroups.find((group) => group.groupId === "g-1").key;
+  const second = controller.state.pendingGroups.find((group) => group.groupId === "g-2").key;
+  await controller.openGroup(first);
+  controller.setField("q-a", "selected", ["a"]);
+  await controller.submitGroup(first);
+  assert.equal(controller.state.notice, "已提交，等待 workflow 继续。");
+  await controller.openGroup(second);
+  assert.equal(controller.state.notice, "");
 });
 
 await testAsync("network failure keeps the form and reuses submission_id on retry", async () => {

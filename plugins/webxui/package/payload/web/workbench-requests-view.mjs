@@ -288,6 +288,11 @@ export function renderFlowRequests(controller) {
   if (!root) return;
   const state = controller.state;
   const mode = state.mode;
+  for (const button of document.querySelectorAll("[data-request-filter]")) {
+    const active = button.dataset.requestFilter === mode;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  }
   const groups = controller.groupsForMode(mode);
   const counts = controller.counts();
   const countNode = byId("wb-flow-requests-count");
