@@ -199,15 +199,10 @@ pub fn check(workbench: &Workbench, arguments: &Value) -> Result<Value, String> 
             require_spec(&snapshot, &effort, stage)?;
             let (total, done) = require_tickets(workbench, &project, &effort, stage)?;
             if done != total {
-                return Err(format!(
-                    "{stage} 阶段仍有 {} 张实施票未完成",
-                    total - done
-                ));
+                return Err(format!("{stage} 阶段仍有 {} 张实施票未完成", total - done));
             }
             if !super::worktree::worktree_clean(&project.workspace)? {
-                return Err(
-                    "质量阶段结束前需要提交全部改动：主工作区仍有未提交文件".to_string(),
-                );
+                return Err("质量阶段结束前需要提交全部改动：主工作区仍有未提交文件".to_string());
             }
             Ok(json!({
                 "ok": true,

@@ -63,6 +63,7 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 | 能力 | 语义 |
 | --- | --- |
 | `wb_flow_worktree_prepare` | 按 `scope`（tickets/effort）与 `workbench.serial_development`/`fast_mode` 创建或复用 worktree，返回 key/path/branch/base_branch/serial_session；effort 作用域共享串行 worktree 且 ticket_id 可省略；不读取 deck 票据顺序/doing/done 做门禁、不创建 Agent execution/session、不改票据状态 |
+| `wb_flow_main_commit` | 持项目资源键提交主工作区当前全部改动（git add -A + commit），返回是否产生提交与提交号；无改动时幂等，不推送、不创建 execution/Decision |
 | `wb_flow_ticket_project` | 把列出的状态（todo/doing/blocked/done）、标签增删与评论投影到 deck；状态/标签无变化时跳过，不创建 Decision 或 execution |
 | `wb_flow_verify` | 在项目主工作区或受管 worktree 内按显式 `commands` 执行验证，限制相对 cwd、超时与取消，返回有界 stdout/stderr 与退出码 |
 | `wb_flow_build` | 标准复杂项目 `prepare_build` + `template.build`（临时 stage、`verify: true`），返回平台/前端模式/包摘要，不写 store 版本 |

@@ -499,11 +499,7 @@ impl<O: FlowOps> WebxuiFlowActions<O> {
                 cancel,
             ),
             "wb_flow_main_commit" => map_result(
-                crate::workbench::flow_actions::main_commit(
-                    &self.workbench,
-                    arguments,
-                    cancel,
-                ),
+                crate::workbench::flow_actions::main_commit(&self.workbench, arguments, cancel),
                 cancel,
             ),
             "wb_flow_ticket_project" => map_result(
