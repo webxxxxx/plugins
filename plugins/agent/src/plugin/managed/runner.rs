@@ -2,6 +2,7 @@
 
 use super::attempt::{execute_attempt, PreparedFinish};
 use super::attempt_state::{mark_attempt_interrupted, record_turn_started};
+use super::finish::{completed_finish, needs_input_finish};
 use super::gate::ManagedApprovalGate;
 use super::policy::question_auto_allowed;
 use super::protocol::{finish_arguments, truncate_output_text, Grant};
@@ -55,29 +56,6 @@ fn wait_for_turn(
                 return WaitOutcome::Broken("pump 完成回调丢失".to_string())
             }
         }
-    }
-}
-
-fn needs_input_finish(
-    approval_gate: &ManagedApprovalGate,
-    session_id: SessionId,
-    group: Value,
-    pending: PendingRequests,
-    turn_id: Option<String>,
-) -> PreparedFinish {
-    PreparedFinish {
-        status: "needs_input",
-        output: None,
-        error: None,
-        request_group: Some(group),
-        pending: Some(pending),
-        grants: approval_gate.grants(),
-        remembered: approval_gate.remembered(),
-        unit_status: "waiting".to_string(),
-        outcome: "needs_input".to_string(),
-        error_text: None,
-        session_id: Some(session_id),
-        turn_id,
     }
 }
 
@@ -227,7 +205,8 @@ pub(crate) fn run_turns_for_attempt(
             let (group, pending) = build_request_group(attempt_id, &approvals, &questions);
             plugin.bridge.remove_managed_gate(session_id);
             return Some(needs_input_finish(
-                &gate,
+                gate.grants(),
+                gate.remembered(),
                 session_id,
                 group,
                 pending,
@@ -239,7 +218,8 @@ pub(crate) fn run_turns_for_attempt(
                 let (group, pending) = build_gate_group(attempt_id, stage_gate);
                 plugin.bridge.remove_managed_gate(session_id);
                 return Some(needs_input_finish(
-                    &gate,
+                    gate.grants(),
+                    gate.remembered(),
                     session_id,
                     group,
                     pending,
@@ -251,26 +231,19 @@ pub(crate) fn run_turns_for_attempt(
             "completed" => {
                 let (text, truncated) = truncate_output_text(&done.final_text);
                 plugin.bridge.remove_managed_gate(session_id);
-                return Some(PreparedFinish {
-                    status: "completed",
-                    output: Some(json!({
+                return Some(completed_finish(
+                    gate.grants(),
+                    gate.remembered(),
+                    session_id,
+                    json!({
                         "session_id": session_id.to_string(),
                         "text": text,
                         "text_truncated": truncated,
                         "turn_id": last_turn_id.clone(),
                         "turns": turns,
-                    })),
-                    error: None,
-                    request_group: None,
-                    pending: None,
-                    grants: gate.grants(),
-                    remembered: gate.remembered(),
-                    unit_status: "completed".to_string(),
-                    outcome: "completed".to_string(),
-                    error_text: None,
-                    session_id: Some(session_id),
-                    turn_id: last_turn_id,
-                });
+                    }),
+                    last_turn_id,
+                ));
             }
             "cancelled" => {
                 plugin.bridge.remove_managed_gate(session_id);

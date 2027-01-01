@@ -1,6 +1,7 @@
 //! 中断 Attempt 的 transcript 恢复判定（ADR-0187 §7）。
 
 use super::attempt::PreparedFinish;
+use super::finish::{completed_finish, needs_input_finish};
 use super::protocol::truncate_output_text;
 use super::requests::{build_request_group, parse_pending_questions};
 use super::stage_gate::build_gate_group;
@@ -96,57 +97,38 @@ pub(crate) fn recovered_final_outcome(
     if questions.is_empty() {
         if let Some(gate) = gate.filter(|_| !gate_approved) {
             let (group, pending) = build_gate_group(attempt_id, gate);
-            return PreparedFinish {
-                status: "needs_input",
-                output: None,
-                error: None,
-                request_group: Some(group),
-                pending: Some(pending),
+            return needs_input_finish(
                 grants,
                 remembered,
-                unit_status: "waiting".to_string(),
-                outcome: "needs_input".to_string(),
-                error_text: None,
-                session_id: Some(session_id),
-                turn_id: previous_turn_id,
-            };
+                session_id,
+                group,
+                pending,
+                previous_turn_id,
+            );
         }
         let (text, truncated) = truncate_output_text(&text);
-        return PreparedFinish {
-            status: "completed",
-            output: Some(json!({
+        return completed_finish(
+            grants,
+            remembered,
+            session_id,
+            json!({
                 "session_id": session_id.to_string(),
                 "text": text,
                 "text_truncated": truncated,
                 "turn_id": previous_turn_id.clone(),
                 "turns": 0,
                 "recovered_from_transcript": true,
-            })),
-            error: None,
-            request_group: None,
-            pending: None,
-            grants,
-            remembered,
-            unit_status: "completed".to_string(),
-            outcome: "completed".to_string(),
-            error_text: None,
-            session_id: Some(session_id),
-            turn_id: previous_turn_id,
-        };
+            }),
+            previous_turn_id,
+        );
     }
     let (group, pending) = build_request_group(attempt_id, &[], &questions);
-    PreparedFinish {
-        status: "needs_input",
-        output: None,
-        error: None,
-        request_group: Some(group),
-        pending: Some(pending),
+    needs_input_finish(
         grants,
         remembered,
-        unit_status: "waiting".to_string(),
-        outcome: "needs_input".to_string(),
-        error_text: None,
-        session_id: Some(session_id),
-        turn_id: previous_turn_id,
-    }
+        session_id,
+        group,
+        pending,
+        previous_turn_id,
+    )
 }

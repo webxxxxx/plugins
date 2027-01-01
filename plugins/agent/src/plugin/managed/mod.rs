@@ -13,6 +13,7 @@
 
 mod attempt;
 mod attempt_state;
+mod finish;
 mod gate;
 mod policy;
 mod prompt;
