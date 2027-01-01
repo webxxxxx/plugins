@@ -1,0 +1,331 @@
+// Flow Request 待办 DOM 渲染（ADR-0189）：只读 controller 状态与回调，不直接请求。
+
+import { describeRequestSchema, templateForRequest } from "./workbench-request-schema.mjs";
+import {
+  deadlineInfo,
+  formatAnswer,
+  requestKindLabel,
+  requestStatusLabel,
+  templateLabel,
+} from "./workbench-requests-model.mjs";
+import { renderField } from "./workbench-request-fields.mjs";
+
+const byId = (id) => document.getElementById(id);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function badge(text, variant = "") {
+  return el("span", variant ? `wb-badge ${variant}` : "wb-badge", text);
+}
+
+function encodeGroupKey(key) {
+  return encodeURIComponent(key);
+}
+
+function decodeGroupKey(value) {
+  try {
+    return decodeURIComponent(value || "");
+  } catch {
+    return value || "";
+  }
+}
+
+function renderRequestItem(detail, request) {
+  const item = document.createElement("fieldset");
+  item.className = "wb-request-item";
+  item.dataset.requestItem = request.id;
+  const legend = document.createElement("legend");
+  legend.append(el("span", "wb-request-item-title", request.title || request.id));
+  if (request.kind) legend.append(badge(requestKindLabel(request)));
+  item.append(legend);
+  if (request.description) {
+    item.append(el("p", "wb-meta wb-request-description", request.description));
+  }
+  const draft = detail.drafts.get(request.id);
+  const form = describeRequestSchema(request);
+  for (const field of form.fields) {
+    item.append(renderField(request.id, field, draft?.fields?.[field.name], detail.submitting));
+  }
+  const errors = detail.fieldErrors?.[request.id];
+  if (Array.isArray(errors) && errors.length > 0) {
+    const box = el("p", "wb-request-error");
+    box.setAttribute("role", "alert");
+    box.textContent = errors.join("；");
+    item.append(box);
+  }
+  return item;
+}
+
+function renderReadOnlyItem(request) {
+  const item = el("section", "wb-request-readonly");
+  item.append(el("h5", "wb-request-item-title", request.title || request.id));
+  item.append(el("p", "wb-meta", `状态：${requestStatusLabel(request)}${request.kind ? ` · ${requestKindLabel(request)}` : ""}`));
+  if (request.description) item.append(el("p", "wb-meta wb-request-description", request.description));
+  const answer = el("pre", "wb-request-answer");
+  answer.textContent = request.answer === undefined || request.answer === null
+    ? "（无答案）"
+    : formatAnswer(request.answer);
+  item.append(answer);
+  return item;
+}
+
+function renderGroupMeta(group) {
+  const meta = el("div", "wb-request-meta");
+  const first = [group.flow || "未命名 flow", `run ${group.runId}`, group.node ? `node ${group.node}` : ""]
+    .filter(Boolean)
+    .join(" · ");
+  meta.append(el("p", "wb-meta", first));
+  const second = [
+    group.provider ? `provider ${group.provider}` : "",
+    group.workUnitId ? `工作单元 ${group.workUnitId}` : "",
+    group.attemptId ? `Attempt ${group.attemptId}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (second) meta.append(el("p", "wb-meta", second));
+  const deadline = deadlineInfo(group.deadlineMs);
+  const line = el("p", "wb-meta wb-request-state-line");
+  line.append(
+    el("span", `wb-request-state tone-${group.state}`, group.stateLabel || group.state),
+    document.createTextNode(` · ${deadline.label}`),
+  );
+  if (group.owner) line.append(document.createTextNode(` · 负责人 ${group.owner}`));
+  if (group.role) line.append(document.createTextNode(` · 角色 ${group.role}`));
+  if (group.submissionId) line.append(document.createTextNode(` · 提交标识 ${group.submissionId}`));
+  if (deadline.tone === "overdue") line.classList.add("is-overdue");
+  meta.append(line);
+  return meta;
+}
+
+function renderGroupActions(detail, group) {
+  const actions = el("div", "wb-request-actions");
+  if (detail?.loaded && group.answerable) {
+    const refresh = el("button", "wb-btn", detail.submitting ? "刷新中…" : "刷新请求组");
+    refresh.type = "button";
+    refresh.dataset.requestAction = "refresh-group";
+    refresh.disabled = Boolean(detail.submitting);
+    const submit = el("button", "wb-btn primary", detail.submitting ? "提交中…" : "提交答案");
+    submit.type = "button";
+    submit.dataset.requestAction = "submit";
+    submit.disabled = Boolean(detail.submitting);
+    actions.append(refresh, submit);
+  } else {
+    const refresh = el("button", "wb-btn", detail?.loading ? "刷新中…" : "刷新请求组");
+    refresh.type = "button";
+    refresh.dataset.requestAction = "refresh-group";
+    refresh.disabled = Boolean(detail?.loading);
+    const close = el("button", "wb-btn", "收起");
+    close.type = "button";
+    close.dataset.requestAction = "close";
+    actions.append(refresh, close);
+  }
+  return actions;
+}
+
+function renderDetail(detail, group) {
+  const wrap = el("div", "wb-request-detail");
+  if (detail.loading) {
+    wrap.append(el("p", "wb-meta", "正在加载请求组并刷新每个 Request…"));
+    return wrap;
+  }
+  if (!detail.loaded) {
+    const error = el("p", "wb-request-error");
+    error.setAttribute("role", "alert");
+    error.textContent = detail.error || "请求组加载失败";
+    wrap.append(error, renderGroupActions(detail, group));
+    return wrap;
+  }
+  if (group.answerable) {
+    wrap.append(el("p", "wb-meta", "整组一次提交。确认后 flow 会原子写入答案，并在同一 WorkUnit 排队下一次 Attempt。"));
+    for (const request of group.requests) wrap.append(renderRequestItem(detail, request));
+    if (detail.submitError) {
+      const error = el("p", "wb-request-error");
+      error.setAttribute("role", "alert");
+      error.textContent = detail.submitError;
+      wrap.append(error);
+    }
+    const actions = renderGroupActions(detail, group);
+    wrap.append(actions);
+  } else {
+    wrap.append(el("p", "wb-request-readonly-hint", "该请求组已处理或已关闭，以下为 flow 投影的答案，只读。"));
+    for (const request of group.requests) wrap.append(renderReadOnlyItem(request));
+    if (detail.submitError) {
+      const error = el("p", "wb-request-error");
+      error.setAttribute("role", "alert");
+      error.textContent = detail.submitError;
+      wrap.append(error);
+    }
+    wrap.append(renderGroupActions(detail, group));
+  }
+  return wrap;
+}
+
+function renderGroupCard(controller, group) {
+  const detail = controller.detailFor(group.key);
+  const selected = controller.state.selectedKey === group.key;
+  const card = el("article", "wb-flow-request");
+  card.dataset.flowGroup = encodeGroupKey(group.key);
+  card.dataset.groupId = group.groupId;
+  card.dataset.runId = group.runId;
+  const head = el("header", "wb-flow-request-head");
+  const main = el("div", "wb-flow-request-main");
+  const titleRow = el("div", "wb-request-title-row");
+  titleRow.append(el("h4", "wb-request-title", group.title));
+  titleRow.append(badge(requestKindLabel({ kind: group.kind })));
+  if (templateForRequest(group.first) !== "generic") {
+    titleRow.append(badge(templateLabel(group.template)));
+  }
+  main.append(titleRow, renderGroupMeta(group));
+  head.append(main);
+  const button = el(
+    "button",
+    "wb-btn wb-request-open",
+    detail?.loading ? "加载中…" : selected ? "收起" : group.answerable ? "处理" : "查看",
+  );
+  button.type = "button";
+  button.dataset.requestAction = selected ? "close" : "open";
+  button.disabled = Boolean(detail?.loading);
+  head.append(button);
+  card.append(head);
+  if (selected && detail) card.append(renderDetail(detail, group));
+  return card;
+}
+
+function setStatusLine(id, text, kind = "") {
+  const node = byId(id);
+  if (!node) return;
+  node.hidden = !text;
+  node.textContent = text || "";
+  node.className = `wb-flow-requests-status${kind ? ` ${kind}` : ""}`;
+}
+
+function captureFieldFocus(root) {
+  const active = document.activeElement;
+  if (!active || !root.contains(active)) return null;
+  const requestId = active.dataset?.requestId;
+  const field = active.dataset?.requestField;
+  if (!requestId || !field) return null;
+  const focus = {
+    requestId,
+    field,
+    kind: active.dataset.requestFieldKind || "",
+    value: active.value,
+  };
+  if (typeof active.selectionStart === "number") {
+    focus.selectionStart = active.selectionStart;
+    focus.selectionEnd = active.selectionEnd;
+  }
+  return focus;
+}
+
+function restoreFieldFocus(root, focus) {
+  if (!focus) return;
+  const item = [...root.querySelectorAll("[data-request-item]")].find(
+    (node) => node.dataset.requestItem === focus.requestId,
+  );
+  if (!item) return;
+  const candidates = [...item.querySelectorAll("[data-request-field]")].filter(
+    (node) => node.dataset.requestField === focus.field,
+  );
+  if (candidates.length === 0) return;
+  const control =
+    focus.kind === "enum" || focus.kind === "enum-array" || focus.kind === "boolean"
+      ? candidates.find((node) => node.value === focus.value) || candidates[0]
+      : candidates[0];
+  control.focus();
+  if (
+    typeof control.setSelectionRange === "function" &&
+    Number.isInteger(focus.selectionStart)
+  ) {
+    try {
+      control.setSelectionRange(focus.selectionStart, focus.selectionEnd ?? focus.selectionStart);
+    } catch {
+      // number/select 等控件没有文本选区。
+    }
+  }
+}
+
+/** 重新渲染整个 Flow Request 列表；controller 状态变化由 workbench.js 调用本函数。 */
+export function renderFlowRequests(controller) {
+  const root = byId("wb-flow-requests");
+  if (!root) return;
+  const state = controller.state;
+  const mode = state.mode;
+  const groups = controller.groupsForMode(mode);
+  const counts = controller.counts();
+  const countNode = byId("wb-flow-requests-count");
+  if (countNode) {
+    countNode.textContent =
+      mode === "history"
+        ? `已加载 ${counts.historyGroups} 组`
+        : `待处理 ${counts.pendingGroups} 组 · ${counts.pendingRequests} 个请求`;
+  }
+  const loading = mode === "history" ? state.historyLoading : state.loading;
+  const error = mode === "history" ? state.historyError : state.pendingError;
+  setStatusLine("wb-flow-requests-status", loading ? "正在刷新 Flow 请求…" : error, error ? "is-error" : "");
+  const notice = state.notice;
+  const noticeNode = byId("wb-flow-requests-notice");
+  if (noticeNode) {
+    noticeNode.hidden = !notice;
+    noticeNode.textContent = notice || "";
+    noticeNode.className = `wb-flow-requests-notice ${state.noticeKind || "info"}`;
+  }
+  const empty = byId("wb-flow-requests-empty");
+  if (empty) {
+    empty.hidden = groups.length > 0;
+    empty.textContent =
+      mode === "history" ? "还没有已处理的 Flow 请求。" : "当前没有待处理的 Flow 请求。";
+  }
+  const focused = captureFieldFocus(root);
+  root.replaceChildren(...groups.map((group) => renderGroupCard(controller, group)));
+  restoreFieldFocus(root, focused);
+}
+
+/** 只绑定一次事件；通过 controller 的方法读写状态。 */
+export function bindFlowRequestEvents(root, controller, { onToast } = {}) {
+  if (!root) return;
+  root.addEventListener("click", async (event) => {
+    const button = event.target.closest?.("[data-request-action]");
+    if (!button) return;
+    const card = button.closest(".wb-flow-request");
+    const key = decodeGroupKey(card?.dataset.flowGroup);
+    if (!key) return;
+    const action = button.dataset.requestAction;
+    if (action === "open") {
+      await controller.openGroup(key);
+    } else if (action === "close") {
+      if (controller.state.selectedKey === key) controller.closeGroup();
+    } else if (action === "refresh-group") {
+      await controller.openGroup(key, { force: true });
+    } else if (action === "submit") {
+      const result = await controller.submitGroup(key);
+      if (result?.ok) onToast?.("已提交 Flow 请求");
+    }
+  });
+  const updateField = (event) => {
+    const input = event.target.closest?.("[data-request-field]");
+    if (!input) return;
+    const requestId = input.dataset.requestId;
+    const field = input.dataset.requestField;
+    const kind = input.dataset.requestFieldKind;
+    if (!requestId || !field) return;
+    if (kind === "enum-array") {
+      const options = input.closest(".wb-request-options");
+      const values = [...(options?.querySelectorAll("input:checked") ?? [])]
+        .map((item) => item.value)
+        .filter(Boolean);
+      controller.setField(requestId, field, values);
+    } else if (kind === "boolean") {
+      controller.setField(requestId, field, Boolean(input.checked));
+    } else {
+      controller.setField(requestId, field, input.value);
+    }
+  };
+  root.addEventListener("input", updateField);
+  root.addEventListener("change", updateField);
+}

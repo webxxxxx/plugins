@@ -12,7 +12,7 @@
   <style>html, body { background: #f5f6f8; }</style>
   <link rel="icon" type="image/svg+xml" href="webxui.svg" />
   <link rel="stylesheet" href="workbench-tokens.css?v=0.3.167.1" />
-  <link rel="stylesheet" href="workbench.css?v=0.3.211.6" />
+  <link rel="stylesheet" href="workbench.css?v=0.3.211.7" />
   <link rel="stylesheet" href="dialogs.css?v=0.3.167.1" />
 </head>
 <body>
@@ -21,9 +21,10 @@
     <header class="wb-head">
       <div>
         <h1>交付工作台</h1>
-        <p class="wb-sub">需求 → 原型 → 开发 → 发布；待办与进度来自工作区文件，不在页面里保存第二份状态。</p>
+        <p class="wb-sub">需求 → 原型 → 开发 → 发布；Flow 待办来自 flow Request，进度来自工作区文件，不在页面里保存第二份状态。</p>
       </div>
       <div class="wb-head-actions">
+        <button class="wb-btn" id="wb-flow-todo-open" type="button" aria-controls="wb-todo-drawer" aria-expanded="false">待办 <span class="wb-todo-badge" id="wb-flow-todo-badge" hidden></span></button>
         <a class="wb-btn" href="index.html">返回 WebXUI 项目页</a>
         <button class="wb-btn" id="wb-refresh" type="button">刷新</button>
       </div>
@@ -464,24 +465,44 @@
     </div>
   </div>
 
-  <aside class="wb-todo-drawer" id="wb-todo-drawer" hidden aria-label="决策待办">
+  <aside class="wb-todo-drawer" id="wb-todo-drawer" hidden aria-label="待办">
     <div class="wb-todo-head">
       <div>
-        <h3>决策待办</h3>
+        <h3>待办</h3>
         <p class="wb-meta" id="wb-decisions-count"></p>
       </div>
-      <button class="wb-icon-btn" id="wb-todo-close" type="button" title="关闭待办" aria-label="关闭待办">
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
-      </button>
+      <div class="wb-todo-head-actions">
+        <button class="wb-btn" id="wb-flow-requests-refresh" type="button">刷新</button>
+        <button class="wb-icon-btn" id="wb-todo-close" type="button" title="关闭待办" aria-label="关闭待办">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
     </div>
     <div class="wb-segment" role="tablist" aria-label="待办筛选">
       <button class="wb-segment-btn active" id="wb-decision-filter-pending" type="button" role="tab" aria-selected="true" data-decision-filter="pending">待处理</button>
       <button class="wb-segment-btn" id="wb-decision-filter-history" type="button" role="tab" aria-selected="false" data-decision-filter="history">历史</button>
     </div>
-    <ul class="wb-list" id="wb-decisions" aria-live="polite"></ul>
-    <p class="wb-empty" id="wb-decisions-empty">暂无待办。</p>
+    <section class="wb-request-section" aria-labelledby="wb-flow-requests-title">
+      <div class="wb-request-section-head">
+        <h4 id="wb-flow-requests-title">Flow 请求</h4>
+        <span class="wb-meta" id="wb-flow-requests-count"></span>
+      </div>
+      <p class="wb-flow-requests-status" id="wb-flow-requests-status" role="status" hidden></p>
+      <p class="wb-flow-requests-notice" id="wb-flow-requests-notice" role="status" hidden></p>
+      <div id="wb-flow-requests" aria-live="polite"></div>
+      <p class="wb-empty" id="wb-flow-requests-empty">当前没有待处理的 Flow 请求。</p>
+    </section>
+    <section class="wb-legacy-decisions" aria-labelledby="wb-legacy-decisions-title">
+      <div class="wb-request-section-head">
+        <h4 id="wb-legacy-decisions-title">旧流程决策</h4>
+        <span class="wb-meta">仅未迁移阶段</span>
+      </div>
+      <p class="wb-hint">新流程的人工等待只在 Flow 请求里；这里保留旧流程 Decision 供未迁移阶段处理。</p>
+      <ul class="wb-list" id="wb-decisions" aria-live="polite"></ul>
+      <p class="wb-empty" id="wb-decisions-empty">当前没有待处理的待办。</p>
+    </section>
   </aside>
   <div class="wb-toast-region" id="wb-toast-region" aria-live="polite" aria-atomic="true"></div>
-  <script type="module" src="workbench.js?v=0.3.211.6"></script>
+  <script type="module" src="workbench.js?v=0.3.211.7"></script>
 </body>
 </html>

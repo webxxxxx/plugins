@@ -74,9 +74,9 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 - 下方「旧流程决策」保留原有 Decision 列表与处理逻辑，供尚未迁移的旧阶段使用；已迁移的 flow 阶段不再创建 Decision。Flow Request 是 flow 托管等待的唯一待办事实源。
 - 刷新来自抽屉打开、手动刷新、窗口 focus/可见性恢复、既有工作台 SSE 事件与可见时的轻量轮询；轮询/事件只触发重新读取，不作为事实源。
 
-实现分为纯逻辑/控制器/视图：`package/payload/web/workbench-requests-model.mjs`（分组、模板、schema 字段、校验、答案构造、错误文案）、`workbench-requests-controller.mjs`（HTTP 编排、分页、幂等提交、刷新）、`workbench-requests-view.mjs`（DOM 渲染）；`workbench.js` 只接线。宿主需包含 operator Request HTTP 面（plugin-manager `333e18f0` 之后）；不含该接口的旧宿主在工作台显示明确错误，旧 Decision/项目功能仍可用。
+实现分为纯逻辑/schema/控件/控制器/视图：`package/payload/web/workbench-requests-model.mjs`（分组、模板、答案/错误文案）、`workbench-request-schema.mjs`（schema 子集、初值、校验与单条答案）、`workbench-request-fields.mjs`（控件渲染）、`workbench-requests-controller.mjs`（HTTP 编排、分页、幂等提交、刷新）、`workbench-requests-view.mjs`（DOM 渲染与事件）；`workbench.js` 只接线。宿主需包含 operator Request HTTP 面（plugin-manager `333e18f0` 之后）；不含该接口的旧宿主在工作台显示明确错误，旧 Decision/项目功能仍可用。
 
-Agent 受管会话在 Agent 页面显示「Flow 托管 · 只读」：输入区与 question 卡片不可直接回答；header 的「打开 WebXUI 待办」通过 `POST /api/v1/plugins/webxui/ui-token` 取得插件 URL 并打开 `workbench.html?todo=1`。非受管会话、直接 Agent 聊天与编辑器 refine 不受影响（ADR-0189）。
+Agent 受管会话在 Agent 页面显示「Flow 托管 · 只读」：输入区与 question 卡片不可直接回答；header 的「打开 Flow 待办」通过 `POST /api/v1/plugins/webxui/ui-token` 取得插件 URL 并打开 `workbench.html?todo=1`。非受管会话、直接 Agent 聊天与编辑器 refine 不受影响（ADR-0189）。
 
 ## 项目设置与项目级自动审批（ADR-0176、ADR-0177、ADR-0179、ADR-0180、ADR-0182）
 

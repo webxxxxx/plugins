@@ -1,0 +1,400 @@
+// Flow Request operator HTTP 控制器（ADR-0189）：分页、组成员刷新、幂等提交与错误态。
+// 只依赖注入的 request(path, init) 与回调，不碰 DOM。
+
+import {
+  buildGroupAnswers,
+  groupRequests,
+  initialGroupDrafts,
+  isPendingRequest,
+  normalizeRequestError,
+  pendingGroupCount,
+  requestGroupKey,
+  requestGroupPayload,
+} from "./workbench-requests-model.mjs";
+
+function defaultSubmissionId() {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  if (uuid) return `webxui-${uuid}`;
+  return `webxui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function queryString(params) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === "") continue;
+    query.set(key, String(value));
+  }
+  const text = query.toString();
+  return text ? `?${text}` : "";
+}
+
+export function createFlowRequestsController({
+  request,
+  now = () => Date.now(),
+  newSubmissionId = () => defaultSubmissionId(),
+  pageSize = 100,
+  maxPages = 50,
+  onChange = () => {},
+} = {}) {
+  if (typeof request !== "function") throw new Error("Flow Requests controller 需要 request 函数");
+  const limit = Math.min(1000, Math.max(1, Number(pageSize) || 100));
+  const state = {
+    mode: "pending",
+    loading: false,
+    historyLoading: false,
+    loaded: false,
+    historyLoaded: false,
+    pendingError: "",
+    historyError: "",
+    pendingGroups: [],
+    historyGroups: [],
+    selectedKey: null,
+    details: new Map(),
+    notice: "",
+    noticeKind: "info",
+    lastLoadedAt: 0,
+  };
+  let pendingInFlight = null;
+  let historyInFlight = null;
+  const groupInFlight = new Map();
+
+  function notify() {
+    try {
+      onChange();
+    } catch (error) {
+      console.error("Flow Requests UI 更新失败", error);
+    }
+  }
+
+  async function fetchAllRows(filters) {
+    const rows = [];
+    let cursor = null;
+    let pages = 0;
+    for (;;) {
+      if (pages >= maxPages) throw new Error("Flow Request 分页超过上限，请缩小过滤范围");
+      const page = await request(
+        `flow/requests${queryString({ ...filters, limit, cursor })}`,
+      );
+      if (!page || !Array.isArray(page.requests)) {
+        throw new Error("Flow Request 列表响应无效");
+      }
+      rows.push(...page.requests);
+      const next = typeof page.next === "string" && page.next ? page.next : null;
+      if (!next) break;
+      cursor = next;
+      pages += 1;
+    }
+    return rows;
+  }
+
+  async function doRefreshPending({ silent }) {
+    const showLoading = !silent;
+    const previousGroups = JSON.stringify(state.pendingGroups);
+    const previousError = state.pendingError;
+    const wasLoaded = state.loaded;
+    if (showLoading) {
+      state.loading = true;
+      state.pendingError = "";
+      notify();
+    }
+    let changed = showLoading;
+    try {
+      const rows = (await fetchAllRows({ status: "pending" })).filter(isPendingRequest);
+      const nextGroups = groupRequests(rows);
+      state.pendingGroups = nextGroups;
+      state.loaded = true;
+      state.lastLoadedAt = now();
+      state.pendingError = "";
+      if (
+        state.selectedKey &&
+        state.mode === "pending" &&
+        !state.pendingGroups.some((group) => group.key === state.selectedKey)
+      ) {
+        state.selectedKey = null;
+      }
+      changed =
+        changed ||
+        !wasLoaded ||
+        JSON.stringify(nextGroups) !== previousGroups ||
+        previousError !== "";
+    } catch (error) {
+      state.pendingError = normalizeRequestError(error, { operation: "list" }).message;
+      changed = changed || state.pendingError !== previousError;
+    } finally {
+      state.loading = false;
+      if (changed) notify();
+    }
+    return state.pendingGroups;
+  }
+
+  async function refreshPending({ silent = false, force = false } = {}) {
+    if (pendingInFlight) {
+      if (!force) return pendingInFlight;
+      await pendingInFlight;
+    }
+    pendingInFlight = doRefreshPending({ silent }).finally(() => {
+      pendingInFlight = null;
+    });
+    return pendingInFlight;
+  }
+
+  async function doRefreshHistory({ silent }) {
+    const showLoading = !silent;
+    const previousGroups = JSON.stringify(state.historyGroups);
+    const previousError = state.historyError;
+    const wasLoaded = state.historyLoaded;
+    if (showLoading) {
+      state.historyLoading = true;
+      state.historyError = "";
+      notify();
+    }
+    let changed = showLoading;
+    try {
+      const rows = (await fetchAllRows({ status: "all" })).filter((row) => !isPendingRequest(row));
+      const nextGroups = groupRequests(rows);
+      state.historyGroups = nextGroups;
+      state.historyLoaded = true;
+      state.historyError = "";
+      changed =
+        changed ||
+        !wasLoaded ||
+        JSON.stringify(nextGroups) !== previousGroups ||
+        previousError !== "";
+    } catch (error) {
+      state.historyError = normalizeRequestError(error, { operation: "list" }).message;
+      changed = changed || state.historyError !== previousError;
+    } finally {
+      state.historyLoading = false;
+      if (changed) notify();
+    }
+    return state.historyGroups;
+  }
+
+  async function refreshHistory({ silent = false, force = false } = {}) {
+    if (historyInFlight) {
+      if (!force) return historyInFlight;
+      await historyInFlight;
+    }
+    historyInFlight = doRefreshHistory({ silent }).finally(() => {
+      historyInFlight = null;
+    });
+    return historyInFlight;
+  }
+
+  async function refreshAll(options = {}) {
+    await refreshPending(options);
+    if (state.mode === "history" || state.historyLoaded) await refreshHistory(options);
+  }
+
+  function setMode(mode) {
+    const next = mode === "history" ? "history" : "pending";
+    if (state.mode === next) return;
+    state.mode = next;
+    notify();
+  }
+
+  function summaryFor(key) {
+    return (
+      state.pendingGroups.find((group) => group.key === key) ||
+      state.historyGroups.find((group) => group.key === key) ||
+      state.details.get(key)?.group ||
+      null
+    );
+  }
+
+  async function doOpenGroup(key) {
+    const detail = state.details.get(key) || {
+      key,
+      group: summaryFor(key),
+      loaded: false,
+      loading: false,
+      error: "",
+      submitError: "",
+      fieldErrors: {},
+      submitting: false,
+      drafts: new Map(),
+      submissionId: "",
+      lastResult: null,
+    };
+    state.details.set(key, detail);
+    state.selectedKey = key;
+    state.notice = "";
+    state.noticeKind = "info";
+    detail.loading = true;
+    detail.error = "";
+    notify();
+    try {
+      const summary = detail.group || summaryFor(key);
+      if (!summary) throw new Error("请求组摘要不存在，请刷新待办");
+      const candidates =
+        summary.runId && summary.workUnitId
+          ? await fetchAllRows({
+              run: summary.runId,
+              work_unit_id: summary.workUnitId,
+              status: "all",
+            })
+          : state.pendingGroups
+              .concat(state.historyGroups)
+              .find((group) => group.key === key)?.requests ?? [];
+      const members = candidates.filter((row) => requestGroupKey(row) === key);
+      if (members.length === 0) throw new Error("该请求组已不存在，可能已被清理");
+      const refreshed = await Promise.all(
+        members.map((row) =>
+          request(
+            `flow/requests/${encodeURIComponent(row.id)}?run=${encodeURIComponent(
+              row.run_id ?? row.run ?? summary.runId,
+            )}`,
+          ),
+        ),
+      );
+      const group = groupRequests(refreshed).find((item) => item.key === key);
+      if (!group) throw new Error("请求组详情与列表不一致，请刷新待办");
+      detail.group = group;
+      detail.drafts = initialGroupDrafts(group, detail.drafts);
+      detail.loaded = true;
+      detail.fieldErrors = {};
+      detail.error = "";
+      if (!group.answerable) {
+        detail.submissionId = "";
+        detail.submitError = "";
+      }
+      if (group.state !== "open" && state.pendingGroups.some((item) => item.key === key)) {
+        await refreshPending({ silent: true });
+      }
+      return true;
+    } catch (error) {
+      detail.loaded = false;
+      detail.error = normalizeRequestError(error, { operation: "detail" }).message;
+      return false;
+    } finally {
+      detail.loading = false;
+      notify();
+    }
+  }
+
+  async function openGroup(key, { force = false } = {}) {
+    if (!key) return false;
+    if (groupInFlight.has(key)) {
+      if (!force) return groupInFlight.get(key);
+      await groupInFlight.get(key);
+    }
+    const task = doOpenGroup(key).finally(() => {
+      groupInFlight.delete(key);
+    });
+    groupInFlight.set(key, task);
+    return task;
+  }
+
+  function setField(requestId, field, value) {
+    const detail = state.selectedKey ? state.details.get(state.selectedKey) : null;
+    if (!detail?.loaded || !detail.group?.answerable) return;
+    const request = detail.group.requests.find((item) => item.id === requestId);
+    if (!request) return;
+    const draft = detail.drafts.get(requestId) || initialGroupDrafts(detail.group).get(requestId);
+    draft.fields[field] = value;
+    detail.drafts.set(requestId, draft);
+    detail.submitError = "";
+  }
+
+  async function submitGroup(key = state.selectedKey) {
+    const detail = key ? state.details.get(key) : null;
+    if (!detail) return { ok: false, error: "请先打开请求组" };
+    if (detail.loading) return { ok: false, error: "正在加载请求组，请稍候" };
+    if (detail.submitting) return { ok: false, error: "提交进行中，请稍候" };
+    if (!detail.loaded) {
+      return { ok: false, error: detail.error || "请求组尚未加载，请先打开并刷新" };
+    }
+    const group = detail.group;
+    const checked = buildGroupAnswers(group, detail.drafts);
+    detail.fieldErrors = checked.errors ?? {};
+    if (!checked.ok) {
+      detail.submitError = checked.error || "请修正表单中的问题后再提交";
+      notify();
+      return { ok: false, error: detail.submitError, errors: detail.fieldErrors };
+    }
+    if (!detail.submissionId) detail.submissionId = newSubmissionId(group);
+    detail.submitting = true;
+    detail.submitError = "";
+    notify();
+    try {
+      const result = await request("flow/requests/answer", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          requestGroupPayload(group, checked.answers, detail.submissionId),
+        ),
+      });
+      detail.lastResult = result ?? null;
+      detail.submissionId = "";
+      detail.drafts = new Map();
+      state.notice = `已提交请求组 ${group.groupId}，等待 workflow 继续。`;
+      state.noticeKind = "success";
+      if (state.selectedKey === key) state.selectedKey = null;
+      await refreshPending({ silent: true, force: true });
+      if (state.historyLoaded || state.mode === "history") {
+        await refreshHistory({ silent: true, force: true });
+      }
+      return { ok: true, result };
+    } catch (error) {
+      const normalized = normalizeRequestError(error, { operation: "answer" });
+      detail.submitError = normalized.message;
+      if (normalized.refresh) {
+        state.notice = normalized.message;
+        state.noticeKind = "error";
+        await refreshPending({ silent: true, force: true });
+        if (state.historyLoaded || state.mode === "history") {
+          await refreshHistory({ silent: true, force: true });
+        }
+      }
+      return { ok: false, error: normalized.message, code: normalized.code };
+    } finally {
+      detail.submitting = false;
+      notify();
+    }
+  }
+
+  async function refreshSelected() {
+    return state.selectedKey ? openGroup(state.selectedKey, { force: true }) : false;
+  }
+
+  function closeGroup() {
+    if (!state.selectedKey) return;
+    state.selectedKey = null;
+    notify();
+  }
+
+  function groupsForMode(mode = state.mode) {
+    return mode === "history" ? state.historyGroups : state.pendingGroups;
+  }
+
+  function counts() {
+    return {
+      pendingGroups: pendingGroupCount(state.pendingGroups),
+      pendingRequests: state.pendingGroups.reduce((sum, group) => sum + group.pendingCount, 0),
+      historyGroups: state.historyGroups.length,
+      legacyPending: 0,
+    };
+  }
+
+  return {
+    state,
+    refreshPending,
+    refreshHistory,
+    refreshAll,
+    setMode,
+    openGroup,
+    setField,
+    submitGroup,
+    refreshSelected,
+    closeGroup,
+    groupsForMode,
+    detailFor: (key) => state.details.get(key) || null,
+    clearNotice: () => {
+      state.notice = "";
+      state.noticeKind = "info";
+      notify();
+    },
+    counts,
+    hasPending: () => pendingGroupCount(state.pendingGroups) > 0,
+  };
+}

@@ -2036,6 +2036,44 @@ html[data-theme="dark"] .agent-approval-title { color: #e0b552; }
 html[data-theme="dark"] .agent-approval-meta { color: #b9a888; }
 html[data-theme="dark"] .agent-approval pre { background: rgba(255,255,255,.08); }
 html[data-theme="dark"] .agent-approval-actions button { border: 1px solid #2f3b4d; background: #111827; }
+
+/* Flow 受管会话只读提示（ADR-0189）。 */
+.agent-managed-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 24px;
+  border-bottom: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 13px;
+}
+.agent-managed-banner[hidden] { display: none; }
+.agent-managed-banner-text { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.agent-managed-banner-text span { color: #3b5b92; }
+.agent-managed-banner button {
+  flex: 0 0 auto;
+  border: 1px solid #93c5fd;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1d4ed8;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.agent-managed-banner button:hover { background: #dbeafe; }
+html[data-theme="dark"] .agent-managed-banner {
+  border-bottom-color: #1e40af;
+  background: #172554;
+  color: #bfdbfe;
+}
+html[data-theme="dark"] .agent-managed-banner-text span { color: #93c5fd; }
+html[data-theme="dark"] .agent-managed-banner button {
+  border-color: #3b82f6;
+  background: #111827;
+  color: #93c5fd;
+}
+html[data-theme="dark"] .agent-managed-banner button:hover { background: #1e3a8a; }
 html[data-theme="dark"] .agent-approval-actions button.deny { color: #f87171; }
 html[data-theme="dark"] .agent-session-row.active { background: #1c2c4a; }
 html[data-theme="dark"] .agent-session-title { color: #e2e8f0; }

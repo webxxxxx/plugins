@@ -1667,7 +1667,7 @@ test("mobile workbench lists become cards, comments expand and phase tabs split 
     new URL("../package/payload/web/workbench.html", import.meta.url),
     "utf8",
   );
-  assert.match(html, /workbench\.css\?v=0\.3\.211\.6/);
+  assert.match(html, /workbench\.css\?v=0\.3\.211\.7/);
   const css = fs.readFileSync(
     new URL("../package/payload/web/workbench.css", import.meta.url),
     "utf8",
@@ -1726,8 +1726,11 @@ test("todo drawer expands to the full viewport and keeps its existing controls",
 
   assert.match(
     html,
-    /<aside class="wb-todo-drawer" id="wb-todo-drawer" hidden aria-label="决策待办">/,
+    /<aside class="wb-todo-drawer" id="wb-todo-drawer" hidden aria-label="待办">/,
   );
+  assert.match(html, /id="wb-flow-requests"/);
+  assert.match(html, /id="wb-flow-requests-empty"/);
+  assert.match(html, /id="wb-flow-todo-open"/);
   assert.match(html, /id="wb-todo-toggle"[^>]*aria-controls="wb-todo-drawer"/);
   assert.match(html, /id="wb-decision-filter-pending"/);
   assert.match(html, /id="wb-decision-filter-history"/);

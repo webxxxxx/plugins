@@ -1,6 +1,6 @@
 # ADR-0189：WebXUI Flow Request 待办与 Agent 受管会话只读跳转
 
-- 状态：Accepted（2027-01-02；#278 实现中，验证结果见文末）
+- 状态：Accepted（2027-01-02；已实现，验证结果见文末）
 - 关联：ADR-0186 §4/§6/§8、ADR-0187、ADR-0188、plugin-manager ADR-0083、ticket #278、WebXUI workbench ADR-0015/0129
 - 上游事实：plugin-manager main `75974487` 的 operator Request HTTP/CLI/MCP 入口（#1191，实现 `ceaf974a` 合入 `333e18f0`）
 
@@ -59,14 +59,16 @@
 3. 刷新来源：抽屉打开、手动刷新、窗口 focus/可见性恢复、现有工作台 SSE 事件触发，以及页面可见时的轻量轮询（有 pending 时较短，失败退避）。轮询失败不覆盖最后一次成功数据，只显示刷新错误；事件/轮询不是事实源。
 4. 界面展示 `kind` 模板标签、`flow`、`run`、`node`、`provider`、`work_unit`、`status`、`group_state`、`deadline`、`owner`、`role`、`submission_id`（有则显示）与答案摘要；不展示/不推断 ACL 权限。
 5. 新增模块：
-   - `workbench-requests-model.mjs`：分组、模板、schema 字段、客户端校验、答案构造、deadline/错误文本，纯函数，Node 可测；
+   - `workbench-requests-model.mjs`：分组、模板、deadline/答案/错误文本与组答案构造，纯函数，Node 可测；
+   - `workbench-request-schema.mjs`：schema 子集字段描述、初值、客户端校验与单条答案构造；
+   - `workbench-request-fields.mjs`：按字段描述渲染文本、数字、布尔、枚举、多选和 JSON 控件；
    - `workbench-requests-controller.mjs`：operator HTTP transport 编排、分页、打开组、提交幂等、刷新与错误态，不碰 DOM；
    - `workbench-requests-view.mjs`：只渲染 DOM 与绑定额外控件，不直接请求。
    - `workbench.js` 只做接线与全局入口；新增样式放 `workbench.css`，使用 `--wx-*` token。
 
 ### 4. Agent 受管会话
 
-1. Agent UI 从当前会话行读取 `managed`（`sessions_list`/`state` 既有投影）；受管会话在 header 显示「Flow 托管 · 只读」状态条和「打开 WebXUI 待办」按钮，输入区禁用，消息中的交互卡片以 `readOnly` 渲染。
+1. Agent UI 从当前会话行读取 `managed`（`sessions_list`/`state` 既有投影）；受管会话在 header 显示「Flow 托管 · 只读」状态条和「打开 Flow 待办」按钮，输入区禁用，消息中的交互卡片以 `readOnly` 渲染。
 2. 跳转通过 `POST /api/v1/plugins/webxui/ui-token` 取得同源插件 URL，拼 `workbench.html?todo=1`，打开新窗口；token 获取失败只显示错误，不伪造可用链接。
 3. 非受管会话、直接 Agent 聊天与编辑器 refine 不使用该分支，交互/输入保持原行为。受管会话的真实回答入口是 flow Request 待办。
 
@@ -78,6 +80,24 @@
 - `cargo test --offline -- --test-threads=1`（plugins/webxui 全量）与 `cargo test --offline --bin agent -- --test-threads=1`；Node 语法检查。
 - 真实宿主需要包含 operator Request HTTP 面（plugin-manager `333e18f0` 之后）的 svcd；本机 0.2.18 只能验证旧 UI 和报错提示，真实宿主端到端由 #279 记录。
 
-## 实现回填
+## 实现回填（2027-01-02）
 
-（实现后回填文件、命令、测试计数与未解决项。）
+- 实现文件：
+  - WebXUI：`plugins/webxui/package/payload/web/workbench-requests-model.mjs`、`workbench-request-schema.mjs`、`workbench-request-fields.mjs`、`workbench-requests-controller.mjs`、`workbench-requests-view.mjs`、`workbench.js`、`workbench.html`、`workbench.css`、`workbench-view.mjs`；测试/冒烟 `scripts/workbench-requests-ui-test.mjs`、`scripts/flow-requests-smoke.mjs`、`scripts/workbench-ui-test.mjs`。
+  - Agent：`plugins/agent/package/payload/web/agent-managed-session.js`、`agent.js`、`index.html`、`agent.css`；测试 `tests/managed-session.test.mjs`、`tests/ui-dom.test.mjs`。
+  - 文档：本 ADR、`plugins/webxui/README.md`、`plugins/agent/README.md`、`docs/workbench-runbook.md`、ADR-0186 状态行。
+- 验证结果（worktree `feat/278`，基于 plugins main `23439ee`）：
+  - `node scripts/workbench-requests-ui-test.mjs`：**17 passed**（分组/模板/schema/校验/答案覆盖/幂等重试/迟到关闭/刷新与静默重绘）。
+  - `node scripts/workbench-ui-test.mjs`：**65 tests passed**（旧工作台回归 + 待办抽屉/新入口断言）。
+  - `node scripts/flow-requests-smoke.mjs`：**18/18 passed**（headless Edge，本地假宿主，真实 DOM；待办列表、根字符串/对象问题、审批、recovery mark_success 校验与 null output、迟到拒绝、历史只读）。
+  - Agent：`node tests/managed-session.test.mjs` 通过；`node tests/ui-dom.test.mjs` 的 managed-session 只读/跳转用例通过，后续在既有 `running state sync` 基线失败（与本票无关，未宣称完整套件全绿）。
+  - WebXUI Rust 全量 `cargo test --offline -- --test-threads=1`：**337 passed / 0 failed**（234.07s）。
+  - Agent Rust 全量 `cargo test --offline --bin agent -- --test-threads=1`：**243 passed / 0 failed**（21.78s）。
+  - WebXUI SPK：`plugin-tools build` 成功（288 files，13,829,632 bytes，sha256 `b58f1bc9c6f11a18db3b7fe018bb63765446e1df1353e124cf37bbd418b45494`），`plugin-tools check` 退出 0（unsigned）；安装到 release svcd 0.2.20（plugin-manager main `75974487`）临时实例，**真实浏览器临时项目 operator 查询/回答冒烟 10/10 passed**（fixture request journal，临时项目 `Flow UI Smoke`；data/Edge/项目临时产物已清理）。本机 debug svcd 在同一插件页静态资源路径出现 `svcd-server-loop` stack overflow，release 构建运行正常；真实宿主证据以 release 为准。
+  - Agent SPK：`plugin-tools build` 成功（227 files，12,569,088 bytes，sha256 `7e1d57ac…b9d17caa8c50`），`plugin-tools check` 退出 0；未安装到真实宿主。
+  - `node tools/size-lint.mjs`：6 条既有超限（含既有超限的 `agent.js`，本票增加 UI 逻辑后 9856 行）；新增文件在预算内；未调整白名单。
+- 未解决项/边界：
+  1. #279 真实宿主全链路仍未做：需要 Agent 插件、真实模型、真实 flow worker 服务与真实宿主升级；本票只验证 operator Request HTTP 面 + WebXUI UI + fixture journal。
+  2. 本次临时宿主 `auth required: false`，未验证带密码宿主的 console session cookie/CSRF 登录态；真实部署中 operator 页面仍需 console 登录。
+  3. 通用 schema 中超出 flow 共享表单子集或需要动态 `additionalProperties` 的字段用 JSON 输入兜底，不提供任意 JSON Schema 编辑器；最终校验仍由宿主完成。
+  4. 旧 Decision 区保留给未迁移阶段；flow 阶段不创建 Decision。轮询在投影变化时会重绘当前表单（draft 保留，已加焦点/选区恢复）；未做虚拟列表。
