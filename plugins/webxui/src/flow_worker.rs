@@ -19,6 +19,9 @@ use serde_json::{json, Value};
 use svcd_plugin::{log_warn, BackgroundRuntime, CallError, Cancel, Context, Peer, TaskInfo};
 
 const DEFAULT_POLL_MS: u64 = 200;
+/// 插件 manifest id；provider 必须等于插件 principal（Context::id 在缺少环境变量时
+/// 会回退成 "plugin"，不能拿来回退 provider）。
+pub const WEBXUI_PROVIDER: &str = "webxui";
 const DEFAULT_LEASE_MS: u64 = 60_000;
 const DEFAULT_HEARTBEAT_MS: u64 = 20_000;
 const MAX_LOCAL_CAPACITY: usize = 1024;
@@ -159,7 +162,6 @@ pub struct FinishRequest {
     pub output: Option<Value>,
     pub error: Option<Value>,
     pub request_group: Option<Value>,
-    pub worker_context: Option<Value>,
 }
 
 impl FinishRequest {
@@ -180,9 +182,6 @@ impl FinishRequest {
         if let Some(group) = &self.request_group {
             value["request_group"] = group.clone();
         }
-        if let Some(context) = &self.worker_context {
-            value["worker_context"] = context.clone();
-        }
         value
     }
 }
@@ -199,7 +198,6 @@ pub struct Grant {
     pub uses: String,
     pub input: Option<Value>,
     pub input_blob: Option<Value>,
-    pub worker_context: Option<Value>,
 }
 
 impl Grant {
@@ -230,10 +228,6 @@ impl Grant {
             input: value.get("input").cloned().filter(|value| !value.is_null()),
             input_blob: value
                 .get("input_blob")
-                .cloned()
-                .filter(|value| !value.is_null()),
-            worker_context: value
-                .get("worker_context")
                 .cloned()
                 .filter(|value| !value.is_null()),
         })
@@ -347,7 +341,7 @@ impl Default for WorkerConfig {
 /// 启动 WebXUI 常驻 flow worker 后台任务。返回任务视图；宿主不支持保留服务 `flow`
 /// 时循环会退避重试并只记低频 warning，不阻塞插件启动。
 pub fn spawn(context: &Context, actions: Arc<dyn DomainActions>) -> Result<TaskInfo, String> {
-    let provider = context.id().to_string();
+    let provider = WEBXUI_PROVIDER.to_string();
     let client: Arc<dyn FlowClient> = Arc::new(PeerFlowClient::new(context.peer()));
     let stop = context.cancel();
     let runtime = BackgroundRuntime::with_limit(context, 1);
@@ -441,6 +435,9 @@ fn run_session(
             active.remove(&done.attempt_id);
         }
         if stop.is_cancelled() {
+            for signals in active.values() {
+                signals.local_cancel.cancel();
+            }
             return Err("flow worker stopped".to_string());
         }
         if active.len() >= registration.capacity {
@@ -536,6 +533,9 @@ fn run_session(
                 // session 失效/被宿主拒绝：换取新 session，旧租约由 flow 过期恢复。
                 log_warn!("flow worker session 失效：{detail}");
                 session_stop.cancel();
+                for signals in active.values() {
+                    signals.local_cancel.cancel();
+                }
                 return Ok(json!({ "session_lost": true }));
             }
             Err(FlowClientError::Invalid(detail)) => {
@@ -572,6 +572,7 @@ fn parse_grants(value: &Value) -> Result<Vec<Grant>, String> {
 struct AttemptSignals {
     flow_cancel: AtomicBool,
     lease_lost: AtomicBool,
+    local_cancel: Cancel,
 }
 
 fn execute_grant(
@@ -586,7 +587,7 @@ fn execute_grant(
     stop: Cancel,
     session_stop: Cancel,
 ) {
-    let local_cancel = Cancel::default();
+    let local_cancel = signals.local_cancel.clone();
     let capability = capability_name(&provider, &grant.uses).to_string();
     let unsupported = !actions.capabilities().contains(&capability.as_str());
     if unsupported {
@@ -626,38 +627,56 @@ fn execute_grant(
         now_ms().saturating_add(lease_ms)
     }));
     let heartbeat_handle = {
-        let client = client.clone();
-        let session_id = session_id.clone();
+        let client_hb = client.clone();
+        let session_id_hb = session_id.clone();
         let lease = grant.lease();
-        let signals = signals.clone();
-        let stop = stop.clone();
-        let session_stop = session_stop.clone();
+        let signals_hb = signals.clone();
+        let stop_hb = stop.clone();
+        let session_stop_hb = session_stop.clone();
         let local_cancel = local_cancel.clone();
         let hb_stop = hb_stop.clone();
         let expiry = expiry.clone();
-        thread::Builder::new()
+        let spawned = thread::Builder::new()
             .name(format!("flow-heartbeat-{}", grant.attempt_id))
             .spawn(move || {
                 heartbeat_loop(
-                    client,
-                    session_id,
+                    client_hb,
+                    session_id_hb,
                     lease,
                     heartbeat_ms,
-                    signals,
-                    stop,
-                    session_stop,
+                    signals_hb,
+                    stop_hb,
+                    session_stop_hb,
                     local_cancel,
                     hb_stop,
                     expiry,
                 );
-            })
-            .ok()
+            });
+        match spawned {
+            Ok(handle) => handle,
+            Err(error) => {
+                log_warn!(
+                    "flow worker 无法启动 heartbeat 线程（attempt {}）：{error}",
+                    grant.attempt_id
+                );
+                if !stop.is_cancelled() && !session_stop.is_cancelled() {
+                    finish_once(
+                        client.as_ref(),
+                        &session_id,
+                        &grant,
+                        FinishPayload::failed(
+                            "heartbeat_unavailable",
+                            format!("无法启动 heartbeat 线程：{error}"),
+                        ),
+                    );
+                }
+                return;
+            }
+        }
     };
     let outcome = actions.execute(&capability, &input, &local_cancel);
     hb_stop.store(true, Ordering::SeqCst);
-    if let Some(handle) = heartbeat_handle {
-        let _ = handle.join();
-    }
+    let _ = heartbeat_handle.join();
     if stop.is_cancelled() || session_stop.is_cancelled() {
         return;
     }
@@ -742,7 +761,6 @@ fn finish_once(client: &dyn FlowClient, session_id: &str, grant: &Grant, payload
         output,
         error,
         request_group,
-        worker_context: None,
     };
     if let Err(error) = client.finish(&request) {
         // finish 被拒绝（stale lease / run 已结束 / 内容冲突）不再重试，也不重复副作用。
@@ -769,6 +787,9 @@ fn heartbeat_loop(
     let interval = Duration::from_millis(heartbeat_ms.max(1));
     loop {
         if wait_until_stopped(&hb_stop, &stop, &session_stop, interval) {
+            // hb_stop 由动作正常结束时设置；stop/session_stop 表示服务停止或会话/
+            // 租约失效，必须同时取消仍在运行的本地动作。
+            local_cancel.cancel();
             return;
         }
         if expiry_due(&expiry) {

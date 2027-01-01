@@ -168,8 +168,16 @@ pub fn call(
         "wb_prompt_render" => prompts::render(workbench, arguments),
         "wb_requirement_mode" => dev::requirement_mode(workbench, arguments),
         "wb_dev_run" => dev::run(workbench, arguments),
-        "wb_flow_worktree_prepare" => flow_actions::worktree_prepare(workbench, arguments),
-        "wb_flow_worktree_integrate" => flow_actions::worktree_integrate(workbench, arguments),
+        "wb_flow_worktree_prepare" => flow_actions::worktree_prepare(
+            workbench,
+            arguments,
+            &svcd_plugin::Cancel::default(),
+        ),
+        "wb_flow_worktree_integrate" => flow_actions::worktree_integrate(
+            workbench,
+            arguments,
+            &svcd_plugin::Cancel::default(),
+        ),
         "wb_flow_ticket_project" => flow_actions::ticket_project(workbench, arguments),
         "wb_flow_verify" => flow_actions::verify(
             workbench,

@@ -16,6 +16,7 @@ use super::store;
 use super::tracker::TrackerHost;
 use super::{call, Workbench};
 use crate::components::Paths;
+use crate::flow_worker::DomainActions;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -12340,7 +12341,27 @@ fn flow_worktree_prepare_is_idempotent_and_does_not_touch_old_execution_path() {
 }
 
 #[test]
-fn flow_worktree_prepare_serial_lane_shares_worktree_and_waits_for_first_ticket() {
+fn flow_worktree_prepare_does_not_read_deck_projection_or_order() {
+    let paths = paths();
+    // FakeTracker 默认快照为空：旧实现会在这里因为找不到 deck 票据/顺序而失败。
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let prepared = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "ticket_id": "not-in-deck-yet"}),
+    );
+    assert_eq!(prepared["worktree_key"], json!("not-in-deck-yet"));
+    assert_eq!(prepared["serial_session"], json!(false));
+    assert!(workspace.join(".worktrees").join("not-in-deck-yet").is_dir());
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn flow_worktree_prepare_serial_lane_shares_worktree_without_deck_gating() {
     let paths = paths();
     let tracker = FakeTracker::seeded(deck_snapshot(
         "demo-app",
@@ -12358,13 +12379,15 @@ fn flow_worktree_prepare_serial_lane_shares_worktree_and_waits_for_first_ticket(
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
 
-    let error = call_err(
+    // 串行车道也只决定共享 worktree key；票据顺序/状态由 flow 调度，不由 deck 投影驱动。
+    let two = call_ok(
         &wb,
         &host,
         "wb_flow_worktree_prepare",
         json!({"project_id": "p1", "ticket_id": "2"}),
     );
-    assert!(error.contains("当前票据是 1"), "{error}");
+    assert_eq!(two["serial_session"], json!(true));
+    assert_eq!(two["worktree_key"], json!("serial-session"));
     let one = call_ok(
         &wb,
         &host,
@@ -12375,13 +12398,13 @@ fn flow_worktree_prepare_serial_lane_shares_worktree_and_waits_for_first_ticket(
     assert_eq!(one["worktree_key"], json!("serial-session"));
     assert_eq!(one["worktree_branch"], json!("ticket/serial-session"));
     assert!(workspace.join(".worktrees").join("serial-session").is_dir());
-    let error = call_err(
+    let one_again = call_ok(
         &wb,
         &host,
         "wb_flow_worktree_prepare",
-        json!({"project_id": "p1", "ticket_id": "2"}),
+        json!({"project_id": "p1", "ticket_id": "1"}),
     );
-    assert!(error.contains("当前票据是 1"), "{error}");
+    assert_eq!(one_again["worktree_path"], two["worktree_path"]);
 
     // 串行车道集成默认保留共享 worktree（flow 传 keep_worktree=false 才清理）。
     let worktree_path = one["worktree_path"].as_str().unwrap().to_string();
@@ -12613,6 +12636,165 @@ fn flow_verify_runs_explicit_commands_and_limits_cwd() {
         }),
     );
     assert!(escape.contains("cwd"), "{escape}");
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn flow_verify_cancellation_kills_running_command() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let (command, args) = if cfg!(windows) {
+        (
+            "powershell",
+            json!(["-NoProfile", "-Command", "Start-Sleep -Seconds 10"]),
+        )
+    } else {
+        ("sleep", json!(["10"]))
+    };
+    let cancel = svcd_plugin::Cancel::default();
+    let cancel_thread = cancel.clone();
+    let trigger = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        cancel_thread.cancel();
+    });
+    let started = std::time::Instant::now();
+    let result = super::flow_actions::verify(
+        &wb,
+        &json!({
+            "project_id": "p1",
+            "commands": [{"name": "sleep", "command": command, "args": args}]
+        }),
+        &cancel,
+    )
+    .expect("verify result");
+    trigger.join().unwrap();
+    assert_eq!(result["cancelled"], json!(true), "{result}");
+    assert_eq!(result["checks"][0]["cancelled"], json!(true), "{result}");
+    assert!(
+        started.elapsed() < Duration::from_secs(6),
+        "验证取消应立即结束子进程，实际耗时 {:?}",
+        started.elapsed()
+    );
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn flow_worktree_and_publish_serialize_on_shared_project_resources() {
+    struct BlockingPublishOps {
+        entered: Arc<(Mutex<usize>, std::sync::Condvar)>,
+        release: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    }
+
+    impl crate::flow_domain::FlowOps for BlockingPublishOps {
+        fn template_build(
+            &self,
+            _arguments: Value,
+            _cancel: &svcd_plugin::Cancel,
+        ) -> Result<Value, String> {
+            Ok(json!({"ok": true}))
+        }
+
+        fn publish_sync(
+            &self,
+            _arguments: Value,
+            _cancel: &svcd_plugin::Cancel,
+        ) -> Result<Value, String> {
+            {
+                let (state, condvar) = &*self.entered;
+                let mut count = state.lock().unwrap();
+                *count += 1;
+                condvar.notify_all();
+            }
+            {
+                let (state, condvar) = &*self.release;
+                let mut release = state.lock().unwrap();
+                while !*release {
+                    release = condvar.wait(release).unwrap();
+                }
+            }
+            Ok(json!({"ok": true, "fake_publish": true}))
+        }
+    }
+
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let entered = Arc::new((Mutex::new(0usize), std::sync::Condvar::new()));
+    let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let actions = Arc::new(crate::flow_domain::WebxuiFlowActions::with_ops(
+        paths.inner.clone(),
+        wb.clone(),
+        BlockingPublishOps {
+            entered: entered.clone(),
+            release: release.clone(),
+        },
+    ));
+    // 测试线程持有 worktree 锁，让 worktree_prepare 在持有共享资源键后停在
+    // worktree 锁等待上；同项目 publish 必须等它释放后才能进入领域发布。
+    let held_worktree = super::worktree::lock();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let prepare_actions = actions.clone();
+    let prepare = std::thread::spawn(move || {
+        let _ = started_tx.send(());
+        prepare_actions.execute(
+            "wb_flow_worktree_prepare",
+            &json!({"project_id": "p1", "ticket_id": "1"}),
+            &svcd_plugin::Cancel::default(),
+        )
+    });
+    started_rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    let publish_actions = actions.clone();
+    let publish_workspace = workspace.to_string_lossy().to_string();
+    let publish = std::thread::spawn(move || {
+        publish_actions.execute(
+            "wb_flow_publish",
+            &json!({
+                "id": "serial-app",
+                "project_id": "p1",
+                "workspace": publish_workspace,
+                "target": {}
+            }),
+            &svcd_plugin::Cancel::default(),
+        )
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        *entered.0.lock().unwrap(),
+        0,
+        "worktree 准备持有共享资源键时，publish 不得进入"
+    );
+    drop(held_worktree);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    {
+        let (state, condvar) = &*entered;
+        let mut count = state.lock().unwrap();
+        while *count == 0 && std::time::Instant::now() < deadline {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let (next, _) = condvar.wait_timeout(count, left).unwrap();
+            count = next;
+        }
+        assert_eq!(*count, 1, "worktree 准备结束后 publish 应进入");
+    }
+    {
+        let (state, condvar) = &*release;
+        *state.lock().unwrap() = true;
+        condvar.notify_all();
+    }
+    match prepare.join().unwrap() {
+        crate::flow_worker::DomainOutcome::Completed(_) => {}
+        other => panic!("worktree prepare should complete: {other:?}"),
+    }
+    match publish.join().unwrap() {
+        crate::flow_worker::DomainOutcome::Completed(_) => {}
+        other => panic!("publish should complete: {other:?}"),
+    }
+    assert!(workspace.join(".worktrees").join("1").is_dir());
     let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
 }

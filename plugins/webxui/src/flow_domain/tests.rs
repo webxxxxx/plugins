@@ -113,7 +113,7 @@ impl FakeOps {
 }
 
 impl FlowOps for FakeOps {
-    fn template_build(&self, arguments: Value) -> Result<Value, String> {
+    fn template_build(&self, arguments: Value, _cancel: &Cancel) -> Result<Value, String> {
         self.record("build", &arguments);
         if let Some(fail) = &self.fail {
             return Err(fail.clone());
@@ -121,7 +121,7 @@ impl FlowOps for FakeOps {
         Ok(json!({"ok": true, "task": "fake-build", "arguments": arguments}))
     }
 
-    fn publish_sync(&self, arguments: Value) -> Result<Value, String> {
+    fn publish_sync(&self, arguments: Value, _cancel: &Cancel) -> Result<Value, String> {
         self.record("publish", &arguments);
         if let Some(fail) = &self.fail {
             return Err(fail.clone());

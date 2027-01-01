@@ -19,6 +19,14 @@ pub fn lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// 非阻塞尝试获取 worktree 锁；新 flow 领域动作用它做可取消等待（旧路径仍用 [`lock`]）。
+pub fn try_lock() -> Option<MutexGuard<'static, ()>> {
+    WORKTREE_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .try_lock()
+        .ok()
+}
+
 #[derive(Debug, Clone)]
 pub struct WorktreeInfo {
     pub key: String,

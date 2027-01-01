@@ -27,6 +27,7 @@ struct Attempt {
     id: String,
     uses: String,
     input: Value,
+    input_blob: Option<Value>,
     state: String,
     fence: u64,
     lease_id: String,
@@ -102,6 +103,7 @@ impl FakeFlow {
             id: id.to_string(),
             uses: uses.to_string(),
             input,
+            input_blob: None,
             state: "queued".to_string(),
             fence: 0,
             lease_id: String::new(),
@@ -115,6 +117,24 @@ impl FakeFlow {
 
     fn cancel(&self, id: &str) {
         self.state().cancel_ids.insert(id.to_string());
+    }
+
+    fn enqueue_blob(&self, id: &str, uses: &str) {
+        let mut state = self.state();
+        state.attempts.push(Attempt {
+            id: id.to_string(),
+            uses: uses.to_string(),
+            input: Value::Null,
+            input_blob: Some(json!({"id": "blob-1", "bytes": 3})),
+            state: "queued".to_string(),
+            fence: 0,
+            lease_id: String::new(),
+            idempotent: false,
+            output: None,
+            error: None,
+            request_group: None,
+            recovery_open: false,
+        });
     }
 
     fn set_finish_conflict(&self, value: bool) {
@@ -237,6 +257,7 @@ impl FlowClient for FakeFlow {
             let attempt_id = attempt.id.clone();
             let uses = attempt.uses.clone();
             let input = attempt.input.clone();
+            let input_blob = attempt.input_blob.clone();
             let idempotent = attempt.idempotent;
             let grant = json!({
                 "attempt_id": attempt_id,
@@ -248,6 +269,7 @@ impl FlowClient for FakeFlow {
                 "node": "node",
                 "uses": uses,
                 "input": input,
+                "input_blob": input_blob,
                 "binding": {
                     "provider": "webxui",
                     "version": "0.3.211",
@@ -366,6 +388,7 @@ impl FlowClient for FakeFlow {
                 id,
                 uses: retry.uses,
                 input: retry.input,
+                input_blob: retry.input_blob,
                 state: "queued".to_string(),
                 fence: 0,
                 lease_id: String::new(),
@@ -647,6 +670,30 @@ fn unknown_capability_fails_without_running_legacy_work() {
 }
 
 #[test]
+fn input_blob_grant_is_rejected_explicitly() {
+    let flow = FakeFlow::new(1, 500);
+    flow.enqueue_blob("a1", "webxui.wb_flow_verify@0");
+    let actions = TestActions::new(CAPS, |_cap, _arguments, _cancel| {
+        DomainOutcome::Completed(json!({"should_not_run": true}))
+    });
+    let (stop, handle) = start_worker(flow.clone(), actions.clone());
+    assert!(wait_until(Duration::from_secs(5), || {
+        !flow.finishes().is_empty()
+    }));
+    let finishes = flow.finishes();
+    assert_eq!(finishes[0].status, "failed");
+    assert_eq!(
+        finishes[0]
+            .error
+            .as_ref()
+            .and_then(|error| error["class"].as_str()),
+        Some("input_blob_unsupported")
+    );
+    assert_eq!(actions.call_count(), 0);
+    stop_worker(stop, handle);
+}
+
+#[test]
 fn four_concurrent_attempts_queue_and_release_slots() {
     let flow = FakeFlow::new(4, 200);
     for index in 0..8 {
@@ -798,5 +845,68 @@ fn idempotent_failure_is_retried_as_a_new_attempt_only_by_flow() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(!flow.recovery_open("a1"));
     assert_eq!(flow.state().answer_calls, 0);
+    stop_worker(stop, handle);
+}
+
+#[test]
+fn live_session_invalidation_cancels_inflight_action_and_reregisters() {
+    // heartbeat_ms 设大：确保取消来自 claim Conflict（session 失效）而不是心跳。
+    let flow = FakeFlow::new(2, 5_000);
+    flow.enqueue(
+        "a1",
+        "webxui.wb_flow_verify@0",
+        json!({"block": true}),
+        false,
+    );
+    let observed_cancel = Arc::new(AtomicUsize::new(0));
+    let observed_in = observed_cancel.clone();
+    let actions = TestActions::new(CAPS, move |_cap, arguments, cancel| {
+        if arguments["block"] == true {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(2) {
+                if cancel.is_cancelled() {
+                    observed_in.fetch_add(1, Ordering::SeqCst);
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            DomainOutcome::Completed(json!({"a1": true}))
+        } else {
+            DomainOutcome::Completed(json!({"a2": true}))
+        }
+    });
+    let (stop, handle) = start_worker(flow.clone(), actions.clone());
+    assert!(wait_until(Duration::from_secs(5), || {
+        actions.call_count() == 1
+    }));
+    flow.simulate_restart();
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            observed_cancel.load(Ordering::SeqCst) == 1
+        }),
+        "session 失效后必须取消仍在运行的本地动作"
+    );
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            flow.state().register_count >= 2
+        }),
+        "同一个 Worker 循环必须在 session 失效后重新注册"
+    );
+    assert_eq!(
+        flow.finish_calls(),
+        0,
+        "旧 session 的 Attempt 不得上报 finish"
+    );
+    flow.enqueue("a2", "webxui.wb_flow_verify@0", json!({}), false);
+    assert!(wait_until(Duration::from_secs(5), || {
+        flow.finishes().len() == 1
+    }));
+    let finishes = flow.finishes();
+    assert_eq!(finishes[0].attempt_id, "a2");
+    assert_eq!(finishes[0].status, "completed");
+    assert!(
+        finishes[0].session_id != "session-1",
+        "新 Attempt 应使用重注册后的 session"
+    );
     stop_worker(stop, handle);
 }

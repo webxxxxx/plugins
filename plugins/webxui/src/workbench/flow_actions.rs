@@ -17,6 +17,7 @@ use svcd_plugin::Cancel;
 use super::store::{commit, project, require_complex, require_string, Project};
 use super::tasks::Workbench;
 use super::{requirements, tracker, worktree};
+use crate::components::Paths;
 
 const OUTPUT_LIMIT_BYTES: usize = 64 * 1024;
 const DEFAULT_VERIFY_TIMEOUT_SECS: u64 = 300;
@@ -125,50 +126,61 @@ fn label_rows(ticket: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// 所有共享写动作先取进程内资源键（项目主工作区 + 传入 workspace），再按需取
+/// worktree 锁。等待可被取消；返回 `Err` 时调用方按 cancel 状态映射为 Cancelled。
+fn lock_project_resources(
+    paths: &Paths,
+    project: &Project,
+    arguments: &Value,
+    cancel: &Cancel,
+) -> Result<crate::flow_domain::ResourceGuard<'static>, String> {
+    let mut keys = crate::flow_domain::workspace_resource_keys(paths, arguments);
+    keys.push(format!(
+        "workspace:{}",
+        crate::flow_domain::path_key(&project.workspace)
+    ));
+    keys.sort();
+    keys.dedup();
+    crate::flow_domain::process_resources()
+        .lock_many_cancellable(&keys, cancel)
+        .ok_or_else(|| "等待共享资源时已取消".to_string())
+}
+
+fn lock_worktree_cancellable(
+    cancel: &Cancel,
+) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    loop {
+        if let Some(guard) = worktree::try_lock() {
+            return Ok(guard);
+        }
+        if cancel.is_cancelled() {
+            return Err("等待 worktree 锁时已取消".to_string());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// 准备该票据的 git worktree（或串行车道共享 worktree）。幂等；不创建执行的
-/// Agent session/execution，不改票据状态。
-pub(crate) fn worktree_prepare(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+/// Agent session/execution，不改票据状态；不读取 deck 的 doing/done 顺序。
+pub(crate) fn worktree_prepare(
+    workbench: &Workbench,
+    arguments: &Value,
+    cancel: &Cancel,
+) -> Result<Value, String> {
     let object = object(arguments, "wb_flow_worktree_prepare")?;
     let project = project(workbench.paths(), require_string(object, "project_id")?)?;
     require_complex(&project)?;
     let ticket_id = require_string(object, "ticket_id")?.to_string();
     let effort = requirements::scope_effort(&project, object)?;
-    let ticket = ticket_row(workbench, &project, &effort, &ticket_id)?;
-    let status = ticket.get("status").and_then(Value::as_str).unwrap_or("");
-    if !matches!(status, "todo" | "doing") {
-        return Err(format!(
-            "票据 {ticket_id} 当前状态是 {status}，不能准备开发 worktree"
-        ));
-    }
-    if status == "todo" && ticket.get("ready").and_then(Value::as_bool) != Some(true) {
-        return Err(format!(
-            "票据 {ticket_id} 还有未完成阻塞项，不能准备开发 worktree"
-        ));
-    }
     let serial = workbench.serial_development() || project.fast_mode;
-    if serial {
-        let tickets = tracker::ticket_rows_for_effort(workbench, &project, &effort)?;
-        if let Some(first_open) = tickets
-            .iter()
-            .find(|row| row.get("status").and_then(Value::as_str) != Some("done"))
-        {
-            if first_open.get("id").and_then(Value::as_str) != Some(ticket_id.as_str()) {
-                return Err(format!(
-                    "串行开发当前票据是 {}，完成它之前不能准备 {ticket_id} 的 worktree",
-                    first_open.get("id").and_then(Value::as_str).unwrap_or("?")
-                ));
-            }
-        }
-    }
     let key = if serial {
         worktree::worktree_key(&project.slug, &effort, "serial-session")?
     } else {
         worktree::worktree_key(&project.slug, &effort, &ticket_id)?
     };
-    let info = {
-        let _guard = worktree::lock();
-        worktree::prepare_key(&project.workspace, &key)?
-    };
+    let _resources = lock_project_resources(workbench.paths(), &project, arguments, cancel)?;
+    let _worktree = lock_worktree_cancellable(cancel)?;
+    let info = worktree::prepare_key(&project.workspace, &key)?;
     Ok(json!({
         "project_id": project.id,
         "ticket_id": ticket_id,
@@ -188,6 +200,7 @@ pub(crate) fn worktree_prepare(workbench: &Workbench, arguments: &Value) -> Resu
 pub(crate) fn worktree_integrate(
     workbench: &Workbench,
     arguments: &Value,
+    cancel: &Cancel,
 ) -> Result<Value, String> {
     let object = object(arguments, "wb_flow_worktree_integrate")?;
     let project = project(workbench.paths(), require_string(object, "project_id")?)?;
@@ -226,6 +239,8 @@ pub(crate) fn worktree_integrate(
     if !branch.starts_with("ticket/") {
         return Err(format!("拒绝集成非票据分支：{branch}"));
     }
+    let _resources = lock_project_resources(workbench.paths(), &project, arguments, cancel)?;
+    let _worktree_guard = lock_worktree_cancellable(cancel)?;
     let path_exists = path.exists();
     if path_exists {
         managed_worktree_path(&project, &path)?;
@@ -258,7 +273,6 @@ pub(crate) fn worktree_integrate(
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| format!("chore: finish ticket {ticket_id}"));
-    let _guard = worktree::lock();
     let worktree_commit = if path_exists && auto_commit {
         worktree::commit_worktree(&path, &commit_message)?
     } else {
@@ -654,6 +668,7 @@ pub(crate) fn verify(
     let project = project(workbench.paths(), require_string(object, "project_id")?)?;
     require_complex(&project)?;
     let workspace = resolve_workspace(&project, arguments)?;
+    let _resources = lock_project_resources(workbench.paths(), &project, arguments, cancel)?;
     let checks = parse_checks(arguments, object)?;
     let mut results = Vec::with_capacity(checks.len());
     for spec in &checks {
