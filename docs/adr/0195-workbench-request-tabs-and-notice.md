@@ -31,4 +31,5 @@
 ## 实现事实（#290）
 
 - `workbench-requests-view.mjs::renderFlowRequests` 同步 `[data-request-filter]` 的 `.active`/`aria-selected`；`workbench-requests-controller.mjs` 新增 `clearNotice`/`showNotice`（成功文案固定为「已提交，等待 workflow 继续。」、4 秒自动消失且仅清除同文案、`setMode`/`openGroup` 清空）；`workbench.js` tab 刷新改为背景任务。
-- 测试：`workbench-requests-ui-test.mjs` **21 passed**（成功文案/无 group id/setMode 清空/openGroup 清空）；`workbench-ui-test.mjs` **52 passed**；`node --check` 通过；`flow-requests-smoke.mjs` 真实浏览器 + 假宿主 **27/27 passed**（新增 tab 选中态与历史→待办立即切换、成功提示简短且自动消失；迟到答案错误提示仍可见）。真实宿主部署复核待回填。
+- 测试：`workbench-requests-ui-test.mjs` **21 passed**（成功文案/无 group id/setMode 清空/openGroup 清空）；`workbench-ui-test.mjs` **52 passed**；`node --check` 通过；`flow-requests-smoke.mjs` 真实浏览器 + 假宿主 **27/27 passed**（新增 tab 选中态与历史→待办立即切换、成功提示简短且自动消失；迟到答案错误提示仍可见）。
+- 真实宿主（2027-01-02，部署 WebXUI 0.3.211，安装的 `workbench.js`/`workbench-requests-view.mjs`/`workbench-requests-controller.mjs` 与 main 哈希一致）：headless Edge 打开真实 `workbench.html?todo=1` **4/4 passed**——初始「待处理」选中且成功提示不残留，切「历史」后 `.active`/`aria-selected` 同步且计数进入「已加载」，立即切回「待处理」仍生效（未被全局忙碌态拦截）。
