@@ -37,7 +37,7 @@ function renderRequestItem(detail, request) {
   legend.append(el("span", "wb-request-item-title", request.title || request.id));
   if (request.kind) legend.append(badge(requestKindLabel(request)));
   item.append(legend);
-  if (request.description) {
+  if (request.description && request.kind !== "approval") {
     item.append(el("p", "wb-meta wb-request-description", request.description));
   }
   const draft = detail.drafts.get(request.id);
@@ -68,7 +68,9 @@ function renderReadOnlyItem(request) {
   const item = el("section", "wb-request-readonly");
   item.append(el("h5", "wb-request-item-title", request.title || request.id));
   item.append(el("p", "wb-meta", `状态：${requestStatusLabel(request)}${request.kind ? ` · ${requestKindLabel(request)}` : ""}`));
-  if (request.description) item.append(el("p", "wb-meta wb-request-description", request.description));
+  if (request.description && request.kind !== "approval") {
+    item.append(el("p", "wb-meta wb-request-description", request.description));
+  }
   const answer = el("pre", "wb-request-answer");
   answer.textContent = request.answer === undefined || request.answer === null
     ? "（无答案）"
@@ -110,6 +112,11 @@ function renderTechnicalInfo(group) {
   if (group.submissionId) line.append(document.createTextNode(` · 提交标识 ${group.submissionId}`));
   if (deadline.tone === "overdue") line.classList.add("is-overdue");
   meta.append(line);
+  for (const request of Array.isArray(group.requests) ? group.requests : []) {
+    if (request.kind !== "approval" || !request.description) continue;
+    meta.append(el("p", "wb-meta", `工具审批参数：${request.title || request.id}`));
+    meta.append(el("pre", "wb-request-answer", request.description));
+  }
   details.append(meta);
   return details;
 }
@@ -153,7 +160,7 @@ function renderDetail(detail, group) {
     return wrap;
   }
   if (group.answerable) {
-    wrap.append(el("p", "wb-meta", "整组一次提交。确认后 flow 会原子写入答案，并在同一 WorkUnit 排队下一次 Attempt。"));
+    wrap.append(el("p", "wb-meta", "确认后整组一次提交。"));
     for (const request of group.requests) wrap.append(renderRequestItem(detail, request));
     if (detail.submitError) {
       const error = el("p", "wb-request-error");
@@ -164,7 +171,7 @@ function renderDetail(detail, group) {
     const actions = renderGroupActions(detail, group);
     wrap.append(actions);
   } else {
-    wrap.append(el("p", "wb-request-readonly-hint", "该请求组已处理或已关闭，以下为 flow 投影的答案，只读。"));
+    wrap.append(el("p", "wb-request-readonly-hint", "以下为只读答案。"));
     for (const request of group.requests) wrap.append(renderReadOnlyItem(request));
     if (detail.submitError) {
       const error = el("p", "wb-request-error");
