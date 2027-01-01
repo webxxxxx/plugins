@@ -1,15 +1,8 @@
 //! 托管会话、Attempt 回合执行、恢复与 finish 结果准备（ADR-0187 §2/§3/§7）。
 
-use super::gate::ManagedApprovalGate;
-use super::policy::{parse_managed_policy, question_auto_allowed};
-use super::prompt::{parse_prompt_ref, render_prompt, resolve_pinned_prompt};
-use super::protocol::{finish_arguments, truncate_output_text, Grant};
-use super::requests::{build_request_group, parse_pending_questions, plan_answers};
 use super::state::*;
-use super::worker::{send_finish, FinishOutcome};
 use crate::interactions::InteractionResponse;
 use crate::plugin::*;
-use agent_core::StoredContent;
 
 /// pump_run 回合结束后回传给管理线程的结构化结果。
 #[derive(Clone, Debug)]

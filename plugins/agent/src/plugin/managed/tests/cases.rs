@@ -987,3 +987,144 @@ fn managed_session_stays_background_and_blocks_direct_chat() {
         model_requests(&model).len() >= 2
     });
 }
+
+#[test]
+fn claim_response_loss_reuses_the_request_id_and_recovers_the_grant() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_model(|_index, _request| text_sse("done"));
+    let flow = FakeFlow::new(1);
+    flow.fail_next_claim_response();
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let (unit, _) = env.flow.add_unit(base_input(&prompt, "CLAIM-RETRY"));
+    env.plugin.start_managed_worker();
+    wait_until("unit completed after claim retry", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let claims = env.flow.claims();
+    assert!(claims.len() >= 2, "{claims:?}");
+    assert_eq!(
+        claims[0]["request_id"], claims[1]["request_id"],
+        "claim 响应丢失后的重试必须复用同一 request_id"
+    );
+    assert_eq!(env.flow.attempt_count(&unit), 1);
+    assert!(
+        env.flow.open_group(&unit).is_none(),
+        "已提交的 grant 不能因为响应丢失而变成 recovery"
+    );
+}
+
+#[test]
+fn interrupted_answer_attempt_does_not_resubmit_answers() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let gate_thread = Arc::clone(&gate);
+    let question = question_text(
+        "deploy-mode",
+        "选择部署方式",
+        &[("a", "Docker 部署"), ("b", "原生二进制")],
+        None,
+    );
+    let model = start_model(move |_index, request| {
+        let (_role, content) = last_message(request);
+        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+            return text_sse("recovered-after-answer");
+        }
+        if content.contains("[交互选择]") {
+            let (lock, cv) = &*gate_thread;
+            let mut state = lock.lock().expect("gate lock");
+            state.0 = true;
+            cv.notify_all();
+            while !state.1 {
+                state = cv.wait(state).expect("gate wait");
+            }
+            return text_sse("late-answer-response");
+        }
+        text_sse(&question)
+    });
+    let flow = FakeFlow::new(2);
+    flow.set_timing(3000, 60);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let policy = json!({
+        "stage": "development",
+        "policy": {
+            "questions": {"stages": ["development"], "mode": "recommended"},
+            "tools": {"auto_approve": false}
+        }
+    });
+    let (unit, _) = env
+        .flow
+        .add_unit(with(policy, base_input(&prompt, "ANSWER-INTR")));
+    env.plugin.start_managed_worker();
+    wait_until("unit waiting for question", || {
+        env.flow.unit_state(&unit) == "waiting"
+    });
+    let group = env.flow.open_group(&unit).expect("open group");
+    let request_id = group.requests[0].clone();
+    env.flow
+        .answer_group(
+            &group.id,
+            "sub-1",
+            json!({request_id: {"selected": ["b"]}}),
+        )
+        .expect("answer accepted");
+    wait_until("answer turn blocked in model", || {
+        let (lock, _) = &*gate;
+        lock.lock().expect("gate").0
+    });
+    let session_before = managed_session_id(&env, &unit).expect("session before restart");
+    env.flow.restart();
+    wait_until("worker marks active attempt lost", || {
+        status_json(&env)["active_attempts"]
+            .as_array()
+            .is_some_and(|rows| rows.is_empty())
+    });
+    {
+        let (lock, cv) = &*gate;
+        let mut state = lock.lock().expect("gate");
+        state.1 = true;
+        cv.notify_all();
+    }
+    let recovery = wait_open_group(&env, &unit);
+    assert_eq!(recovery.kind, "recovery");
+    sleep_ms(300);
+    assert_eq!(
+        model_requests(&model).len(),
+        2,
+        "回答 Attempt 中断后不能自动重跑 turn"
+    );
+    let recovery_request = recovery.requests[0].clone();
+    env.flow
+        .answer_group(
+            &recovery.id,
+            "retry-answer",
+            json!({recovery_request: {"command": "retry"}}),
+        )
+        .expect("recovery retry");
+    wait_until("unit completed after answer recovery retry", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let output = env.flow.unit(&unit).output.expect("output");
+    assert_eq!(output["text"], json!("recovered-after-answer"));
+    let requests = model_requests(&model);
+    assert!(
+        requests.len() <= 3,
+        "只能新增一次恢复续跑 turn: {}",
+        requests.len()
+    );
+    if let Some(last_request) = requests.last() {
+        let (_role, content) = last_message(last_request);
+        assert!(
+            !content.contains("[交互选择]"),
+            "恢复 Attempt 不能再次提交已持久化的回答：{content}"
+        );
+    }
+    assert_eq!(
+        managed_session_id(&env, &unit).as_deref(),
+        Some(session_before.as_str()),
+        "回答 Attempt 的恢复必须复用同一托管 session"
+    );
+}

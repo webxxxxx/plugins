@@ -143,6 +143,10 @@ pub(crate) struct AttemptRecord {
     pub outcome: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// 该 Attempt 回答的 RequestGroup id；flow recovery retry 继承 `{answers}` 时用它判断
+    /// 回答是否已在本 WorkUnit 的这一次回答中被消费（避免重复提交已持久化的交互 metadata）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_group: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -316,6 +320,8 @@ pub(crate) struct ManagedRuntime {
     pub(crate) status: StdMutex<ManagedWorkerStatus>,
     pub(crate) active: StdMutex<HashMap<String, Arc<ActiveLease>>>,
     pub(crate) started: AtomicBool,
+    pub(crate) stop: AtomicBool,
+    pub(crate) worker: StdMutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl ManagedRuntime {
@@ -338,6 +344,8 @@ impl ManagedRuntime {
             status: StdMutex::new(ManagedWorkerStatus::default()),
             active: StdMutex::new(HashMap::new()),
             started: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            worker: StdMutex::new(None),
         }
     }
 

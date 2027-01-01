@@ -103,6 +103,8 @@ pub(crate) struct FakeState {
     pub finish_memos: HashMap<String, (Value, Value)>,
     pub fail_finish_transport_remaining: usize,
     pub fail_next_finish_lease_lost: bool,
+    pub fail_next_claim_response: bool,
+    pub claim_memos: HashMap<String, Value>,
     pub finish_applied: usize,
 }
 
@@ -129,6 +131,8 @@ impl FakeFlow {
             finish_memos: HashMap::new(),
             fail_finish_transport_remaining: 0,
             fail_next_finish_lease_lost: false,
+            fail_next_claim_response: false,
+            claim_memos: HashMap::new(),
             finish_applied: 0,
         })))
     }
@@ -421,17 +425,10 @@ fn claim_locked(
         "max": max,
     }));
     // 同一 request_id 仍有效的 grant 幂等返回（与真实 flow claim 一致）。
-    let previous: Vec<String> = state
-        .claims
-        .iter()
-        .rev()
-        .find(|call| {
-            call.get("request_id").and_then(Value::as_str) == Some(request_id.as_str())
-                && call.get("session_id").and_then(Value::as_str) == Some(session_id.as_str())
-        })
-        .map(|_| Vec::new())
-        .unwrap_or_default();
-    let _ = previous;
+    let memo_key = format!("{session_id}\0{request_id}");
+    if let Some(previous) = state.claim_memos.get(&memo_key) {
+        return Ok(previous.clone());
+    }
     let provider_free = state
         .slots
         .saturating_sub(active_leases_for_provider(state, &session.provider));
@@ -477,11 +474,19 @@ fn claim_locked(
         let grant = grant_json(state, &state.units[ui], &state.units[ui].attempts[ai])?;
         grants.push(grant);
     }
-    if grants.is_empty() {
-        Ok(json!({"grants": [], "retry_after_ms": 30}))
+    let response = if grants.is_empty() {
+        json!({"grants": [], "retry_after_ms": 30})
     } else {
-        Ok(json!({"grants": grants}))
+        json!({"grants": grants})
+    };
+    state.claim_memos.insert(memo_key, response.clone());
+    if state.fail_next_claim_response {
+        state.fail_next_claim_response = false;
+        return Err(PluginError::Failed(
+            "temporary claim transport failure".to_string(),
+        ));
     }
+    Ok(response)
 }
 
 fn heartbeat_locked(
@@ -838,6 +843,10 @@ impl FakeFlow {
         lock_state(self).finish_calls.clone()
     }
 
+    pub(crate) fn claims(&self) -> Vec<Value> {
+        lock_state(self).claims.clone()
+    }
+
     pub(crate) fn finish_applied(&self) -> usize {
         lock_state(self).finish_applied
     }
@@ -869,6 +878,12 @@ impl FakeFlow {
 
     pub(crate) fn fail_finish_transport(&self, times: usize) {
         lock_state(self).fail_finish_transport_remaining = times;
+    }
+
+    /// 下一次 claim 已经在 flow 提交 grant 后丢掉响应，验证 worker 用同一
+    /// request_id 重试拿回同一组 lease/fence。
+    pub(crate) fn fail_next_claim_response(&self) {
+        lock_state(self).fail_next_claim_response = true;
     }
 
     pub(crate) fn fail_next_finish_as_lease_lost(&self) {
@@ -1274,6 +1289,12 @@ pub(crate) struct TestEnv {
     pub data: PathBuf,
     pub project: PathBuf,
     pub prompts: PathBuf,
+}
+
+impl Drop for TestEnv {
+    fn drop(&mut self) {
+        self.plugin.stop_managed_worker();
+    }
 }
 
 pub(crate) fn make_env(temp: &Path, flow: FakeFlow, base_url: String) -> TestEnv {

@@ -36,6 +36,7 @@ impl AgentPlugin {
     }
 
     /// 测试/本地运行覆盖 prompt 根目录；生产默认从 `<version>/payload/bin/agent` 推导。
+    #[cfg(test)]
     pub(crate) fn set_prompts_root(&self, root: PathBuf) {
         *self
             .prompts_root

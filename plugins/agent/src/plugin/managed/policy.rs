@@ -107,6 +107,27 @@ fn argument_path(arguments: &Value) -> Option<String> {
     None
 }
 
+/// 目标不存在时解析最深的既有祖先（可捕获父目录的符号链接/挂接点越界），
+/// 再把剩余字面量拼回去。
+fn resolve_existing_ancestor(path: &Path) -> Option<PathBuf> {
+    let mut suffix = Vec::new();
+    let mut current = path.to_path_buf();
+    loop {
+        if let Ok(canonical) = std::fs::canonicalize(&current) {
+            let mut resolved = canonical;
+            for part in suffix.iter().rev() {
+                resolved.push(part);
+            }
+            return Some(resolved);
+        }
+        let name = current.file_name()?.to_os_string();
+        suffix.push(name);
+        if !current.pop() {
+            return None;
+        }
+    }
+}
+
 /// 已知写文件工具且目标路径在会话工作区内：可由 Agent worker 自动批准。
 pub(crate) fn is_safe_workspace_write(tool_name: &str, arguments: &Value, workspace: &Path) -> bool {
     if !WORKSPACE_WRITE_TOOLS.contains(&tool_name) {
@@ -124,6 +145,42 @@ pub(crate) fn is_safe_workspace_write(tool_name: &str, arguments: &Value, worksp
     let Some(normalized) = normalize_lexical(&joined) else {
         return false;
     };
-    let root = normalize_lexical(workspace).unwrap_or_else(|| workspace.to_path_buf());
-    normalized.starts_with(root)
+    let Ok(root) = std::fs::canonicalize(workspace) else {
+        return false;
+    };
+    let Some(resolved) = resolve_existing_ancestor(&normalized) else {
+        return false;
+    };
+    resolved.starts_with(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_workspace_write_rejects_symlink_escape() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let workspace = temp.path().join("workspace");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&workspace).expect("workspace");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let link = workspace.join("escape");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).expect("symlink");
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_dir(&outside, &link).is_err() {
+            return;
+        }
+        assert!(!is_safe_workspace_write(
+            "write_file",
+            &json!({"path": "escape/secret.txt"}),
+            &workspace
+        ));
+        assert!(is_safe_workspace_write(
+            "write_file",
+            &json!({"path": "inside.txt"}),
+            &workspace
+        ));
+    }
 }

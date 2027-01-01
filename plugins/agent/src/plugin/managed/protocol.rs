@@ -56,6 +56,7 @@ pub(crate) fn classify_flow_error(error: &PluginError) -> FlowErrorKind {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub(crate) struct Grant {
     pub attempt_id: String,
     pub work_unit_id: String,

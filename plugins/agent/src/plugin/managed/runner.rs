@@ -63,7 +63,7 @@ pub(crate) fn run_turns_for_attempt(
     plugin: &AgentPlugin,
     lease: &ActiveLease,
     grant: &Grant,
-    mut unit: ManagedWorkUnit,
+    unit: ManagedWorkUnit,
     policy: ManagedPolicy,
     retained_pending: Option<PendingRequests>,
     session_id: SessionId,

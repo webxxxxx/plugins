@@ -6,7 +6,6 @@ use super::protocol::{classify_flow_error, flow_call, parse_grant, FlowErrorKind
 use super::state::*;
 use super::runner::run_attempt;
 use crate::plugin::*;
-use agent_core::PluginError;
 
 #[derive(Clone, Debug)]
 pub(crate) struct WorkerRegistration {
@@ -32,14 +31,13 @@ pub(crate) fn send_finish(
 ) -> FinishOutcome {
     let delays = [0_u64, 150, 400, 900];
     let mut last_error = String::new();
-    for (index, delay) in delays.iter().enumerate() {
-        if *delay > 0 {
-            std::thread::sleep(Duration::from_millis(*delay));
+    for delay in delays {
+        if delay > 0 {
+            std::thread::sleep(Duration::from_millis(delay));
         }
         if lease.lost.load(Ordering::Acquire) {
             return FinishOutcome::Lost;
         }
-        let _ = index;
         match plugin
             .runtime
             .block_on(flow_call(plugin, "worker.finish", arguments.clone()))
@@ -94,13 +92,50 @@ impl AgentPlugin {
         if self.managed.started.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.managed.stop.store(false, Ordering::Release);
         let plugin = Arc::clone(self);
         let result = std::thread::Builder::new()
             .name("agent-flow-worker".to_string())
             .spawn(move || plugin.managed_worker_loop());
-        if let Err(error) = result {
-            self.managed.started.store(false, Ordering::Release);
-            log_warn!("启动 flow 托管回合 worker 线程失败：{error}");
+        match result {
+            Ok(handle) => {
+                *self
+                    .managed
+                    .worker
+                    .lock()
+                    .expect("managed worker handle lock poisoned") = Some(handle);
+            }
+            Err(error) => {
+                self.managed.started.store(false, Ordering::Release);
+                log_warn!("启动 flow 托管回合 worker 线程失败：{error}");
+            }
+        }
+    }
+
+    /// 停止后台 worker 协调线程（测试/宿主收尾用；生产进程退出时线程随进程结束）。
+    #[cfg(test)]
+    pub fn stop_managed_worker(&self) {
+        self.managed.stop.store(true, Ordering::Release);
+        let handle = self
+            .managed
+            .worker
+            .lock()
+            .expect("managed worker handle lock poisoned")
+            .take();
+        if let Some(handle) = handle {
+            if handle.thread().id() != std::thread::current().id() {
+                let _ = handle.join();
+            }
+        }
+        self.managed.started.store(false, Ordering::Release);
+    }
+
+    /// 协调线程的可中断睡眠：stop 标志置位后最多 25 ms 返回。
+    fn worker_sleep(&self, duration: Duration) {
+        let deadline = Instant::now() + duration;
+        while !self.managed.stop.load(Ordering::Acquire) && Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            std::thread::sleep(remaining.min(Duration::from_millis(25)));
         }
     }
 
@@ -145,7 +180,11 @@ impl AgentPlugin {
         let mut last_register_log = Instant::now() - Duration::from_secs(60);
         let mut last_heartbeat = Instant::now() - Duration::from_secs(60);
         let mut claim_counter = 0_u64;
+        let mut pending_claim: Option<(String, usize)> = None;
         loop {
+            if self.managed.stop.load(Ordering::Acquire) {
+                break;
+            }
             if registration.is_none() {
                 if Instant::now() >= next_register {
                     let result = self.runtime.block_on(flow_call(
@@ -159,6 +198,7 @@ impl AgentPlugin {
                                 self.managed.mark_running_interrupted();
                                 self.set_registration_status(Some(&worker), None);
                                 registration = Some(worker);
+                                pending_claim = None;
                                 last_heartbeat = Instant::now();
                             }
                             Err(error) => {
@@ -181,7 +221,7 @@ impl AgentPlugin {
                     }
                 }
                 if registration.is_none() {
-                    std::thread::sleep(Duration::from_millis(150));
+                    self.worker_sleep(Duration::from_millis(150));
                     continue;
                 }
             }
@@ -243,8 +283,9 @@ impl AgentPlugin {
                     self.managed.mark_running_interrupted();
                     self.set_registration_status(None, Some("worker session 已失效".to_string()));
                     registration = None;
+                    pending_claim = None;
                     next_register = Instant::now();
-                    std::thread::sleep(Duration::from_millis(150));
+                    self.worker_sleep(Duration::from_millis(150));
                     continue;
                 }
             }
@@ -254,19 +295,28 @@ impl AgentPlugin {
                 .lock()
                 .expect("managed active lock poisoned")
                 .len();
-            if active_count < worker.capacity {
-                claim_counter = claim_counter.wrapping_add(1);
-                let request_id = format!("claim-{}-{}", worker.session_id, claim_counter);
+            if pending_claim.is_some() || active_count < worker.capacity {
+                let (request_id, max) = match pending_claim.clone() {
+                    Some(pending) => pending,
+                    None => {
+                        claim_counter = claim_counter.wrapping_add(1);
+                        (
+                            format!("claim-{}-{}", worker.session_id, claim_counter),
+                            (worker.capacity - active_count).max(1),
+                        )
+                    }
+                };
                 let arguments = json!({
                     "session_id": worker.session_id,
                     "request_id": request_id,
-                    "max": worker.capacity - active_count,
+                    "max": max,
                 });
                 match self
                     .runtime
                     .block_on(flow_call(&self, "worker.claim", arguments))
                 {
                     Ok(value) => {
+                        pending_claim = None;
                         let grants = value
                             .get("grants")
                             .and_then(Value::as_array)
@@ -317,13 +367,14 @@ impl AgentPlugin {
                                 .get("retry_after_ms")
                                 .and_then(Value::as_u64)
                                 .unwrap_or(250);
-                            std::thread::sleep(Duration::from_millis(retry_after.clamp(25, 1000)));
+                            self.worker_sleep(Duration::from_millis(retry_after.clamp(25, 1000)));
                         } else {
-                            std::thread::sleep(Duration::from_millis(10));
+                            self.worker_sleep(Duration::from_millis(10));
                         }
                     }
                     Err(error) => match classify_flow_error(&error) {
                         FlowErrorKind::UnknownSession => {
+                            pending_claim = None;
                             self.managed.mark_all_active_lost();
                             self.managed.mark_running_interrupted();
                             self.set_registration_status(None, Some("worker session 已失效".to_string()));
@@ -331,13 +382,16 @@ impl AgentPlugin {
                             next_register = Instant::now();
                         }
                         _ => {
+                            // 响应可能在 flow 已提交 grant 后丢失：保持同一 request_id 重试，
+                            // flow 对同一 request_id 的仍有效 grant 幂等返回同一组 lease/fence。
+                            pending_claim = Some((request_id, max));
                             self.record_flow_error(|status| &mut status.last_claim_error, error.to_string());
-                            std::thread::sleep(Duration::from_millis(300));
+                            self.worker_sleep(Duration::from_millis(200));
                         }
                     },
                 }
             } else {
-                std::thread::sleep(Duration::from_millis(20));
+                self.worker_sleep(Duration::from_millis(20));
             }
         }
     }

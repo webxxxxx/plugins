@@ -1,11 +1,10 @@
 //! Attempt 执行准备：解析输入/prompt/策略、会话复用、恢复分支与阶段状态（ADR-0187 §2/§7）。
 
-use super::gate::ManagedApprovalGate;
-use super::policy::{parse_managed_policy, question_auto_allowed};
+use super::policy::parse_managed_policy;
 use super::prompt::{parse_prompt_ref, render_prompt, resolve_pinned_prompt};
 use super::protocol::{truncate_output_text, Grant};
 use super::recovery::{inspect_interrupted_turn, RecoveredTurn, RECOVERY_CONTINUATION_PROMPT};
-use super::requests::{build_request_group, parse_pending_questions, plan_answers};
+use super::requests::{build_request_group, parse_pending_questions, plan_answers, AnswerPlan};
 use super::runner::{run_turns_for_attempt, TurnStart};
 use super::state::*;
 use crate::plugin::*;
@@ -67,6 +66,115 @@ fn previous_attempt(
         .filter(|(id, _)| id.as_str() != current_attempt)
         .max_by_key(|(_, record)| record.started_at_ms)
         .map(|(id, record)| (id.clone(), record.clone()))
+}
+
+/// 当前 pending 里所有 question 的 interaction_responses 是否已写进会话 transcript。
+fn question_answers_present(
+    plugin: &AgentPlugin,
+    session_id: SessionId,
+    pending: &PendingRequests,
+) -> bool {
+    let Some(loaded) = plugin
+        .runtime
+        .block_on(plugin.store.load_session(session_id))
+        .ok()
+        .flatten()
+    else {
+        return false;
+    };
+    let existing = InteractionKindRegistry::existing_responses(&loaded.messages);
+    let mut has_question = false;
+    for request in &pending.requests {
+        if let PendingRequest::Question {
+            interaction_id,
+            source_message_index,
+            ..
+        } = request
+        {
+            has_question = true;
+            let found = existing.iter().any(|response| {
+                response.kind == "question"
+                    && response.interaction_id == *interaction_id
+                    && response.source_message_index == *source_message_index
+            });
+            if !found {
+                return false;
+            }
+        }
+    }
+    has_question
+}
+
+fn recovered_final_outcome(
+    plugin: &AgentPlugin,
+    attempt_id: &str,
+    session_id: SessionId,
+    previous_turn_id: Option<String>,
+    text: String,
+    grants: Vec<ApprovalGrant>,
+    remembered: Vec<String>,
+) -> PreparedFinish {
+    let questions = plugin.runtime.block_on(async {
+        plugin.refresh_session_index(session_id).await;
+        let entry = plugin.load_session_index_entry_any(session_id).unwrap_or_default();
+        parse_pending_questions(&pending_questions_json(&entry))
+    });
+    if questions.is_empty() {
+        let (text, truncated) = truncate_output_text(&text);
+        return PreparedFinish {
+            status: "completed",
+            output: Some(json!({
+                "session_id": session_id.to_string(),
+                "text": text,
+                "text_truncated": truncated,
+                "turn_id": previous_turn_id.clone(),
+                "turns": 0,
+                "recovered_from_transcript": true,
+            })),
+            error: None,
+            request_group: None,
+            pending: None,
+            grants,
+            remembered,
+            unit_status: "completed".to_string(),
+            outcome: "completed".to_string(),
+            error_text: None,
+            session_id: Some(session_id),
+            turn_id: previous_turn_id,
+        };
+    }
+    let (group, pending) = build_request_group(attempt_id, &[], &questions);
+    PreparedFinish {
+        status: "needs_input",
+        output: None,
+        error: None,
+        request_group: Some(group),
+        pending: Some(pending),
+        grants,
+        remembered,
+        unit_status: "waiting".to_string(),
+        outcome: "needs_input".to_string(),
+        error_text: None,
+        session_id: Some(session_id),
+        turn_id: previous_turn_id,
+    }
+}
+
+fn plan_answer_turn(
+    unit: &ManagedWorkUnit,
+    pending: &PendingRequests,
+    answers: &Value,
+    reference: &PromptRef,
+    policy: &ManagedPolicy,
+    session_id: SessionId,
+) -> Result<(ManagedWorkUnit, AnswerPlan), Failure> {
+    let mut planned = unit.clone();
+    let plan = plan_answers(pending, answers, &mut planned)
+        .map_err(|error| Failure::new("invalid_answers", error))?;
+    planned.session_id = session_id.to_string();
+    planned.prompt = Some(reference.clone());
+    planned.policy = Some(policy.clone());
+    Ok((planned, plan))
 }
 
 
@@ -230,22 +338,228 @@ pub(crate) fn execute_attempt(
                 Some(session_id),
             ));
         };
-        let mut planned = unit.clone();
-        let plan = match plan_answers(&pending, answers, &mut planned) {
-            Ok(plan) => plan,
-            Err(error) => {
-                return Some(setup_failure(
+        let previous = previous_attempt(&unit, attempt_id);
+        let previous_record = previous.as_ref().map(|(_, record)| record.clone());
+        let responses_present = question_answers_present(plugin, session_id, &pending);
+        let answers_consumed = responses_present
+            || previous_record.as_ref().is_some_and(|record| {
+                record.answer_group.as_deref() == Some(pending.group_id.as_str())
+            });
+        if !answers_consumed {
+            let (planned, plan) =
+                match plan_answer_turn(&unit, &pending, answers, &reference, &policy, session_id) {
+                    Ok(value) => value,
+                    Err(failure) => {
+                        return Some(setup_failure(
+                            &unit,
+                            failure,
+                            retained_pending,
+                            Some(session_id),
+                        ))
+                    }
+                };
+            mark_attempt_running(
+                plugin,
+                work_unit_id,
+                attempt_id,
+                &planned,
+                Some(pending.group_id.as_str()),
+            );
+            return run_turns_for_attempt(
+                plugin,
+                lease,
+                grant,
+                planned,
+                policy,
+                retained_pending,
+                session_id,
+                TurnStart::Prompt {
+                    prompt: plan.prompt,
+                    responses: plan.responses,
+                },
+                max_steps,
+            );
+        }
+        // 回答已在本 WorkUnit 内被消费（transcript 已有 interaction metadata，或上一次回答
+        // Attempt 已记录同一 answer_group）：绝不再次提交已持久化的回答；按中断/失败恢复。
+        let previous_interrupted = previous_record
+            .as_ref()
+            .is_some_and(|record| record.state == "interrupted");
+        let previous_failed = previous_record.as_ref().is_some_and(|record| {
+            record.state == "finished" && record.outcome.as_deref() == Some("failed")
+        });
+        let previous_turn_id = previous_record
+            .as_ref()
+            .and_then(|record| record.turn_id.clone());
+        unit.session_id = session_id.to_string();
+        unit.prompt = Some(reference.clone());
+        unit.policy = Some(policy.clone());
+        if previous_interrupted {
+            if let Some(turn_id) = previous_turn_id.clone() {
+                let recovered = plugin.runtime.block_on(inspect_interrupted_turn(
+                    plugin,
+                    session_id,
+                    Some(turn_id.as_str()),
+                ));
+                if let RecoveredTurn::Final { text } = recovered {
+                    mark_attempt_running(
+                        plugin,
+                        work_unit_id,
+                        attempt_id,
+                        &unit,
+                        Some(pending.group_id.as_str()),
+                    );
+                    return Some(recovered_final_outcome(
+                        plugin,
+                        attempt_id,
+                        session_id,
+                        Some(turn_id),
+                        text,
+                        unit.approval_grants.clone(),
+                        unit.remembered_tools.clone(),
+                    ));
+                }
+                mark_attempt_running(
+                    plugin,
+                    work_unit_id,
+                    attempt_id,
                     &unit,
-                    Failure::new("invalid_answers", error),
+                    Some(pending.group_id.as_str()),
+                );
+                return run_turns_for_attempt(
+                    plugin,
+                    lease,
+                    grant,
+                    unit,
+                    policy,
                     retained_pending,
-                    Some(session_id),
-                ))
+                    session_id,
+                    TurnStart::Prompt {
+                        prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
+                        responses: Vec::new(),
+                    },
+                    max_steps,
+                );
             }
-        };
-        planned.session_id = session_id.to_string();
-        planned.prompt = Some(reference.clone());
-        planned.policy = Some(policy.clone());
-        mark_attempt_running(plugin, work_unit_id, attempt_id, &planned);
+            if responses_present {
+                mark_attempt_running(
+                    plugin,
+                    work_unit_id,
+                    attempt_id,
+                    &unit,
+                    Some(pending.group_id.as_str()),
+                );
+                return run_turns_for_attempt(
+                    plugin,
+                    lease,
+                    grant,
+                    unit,
+                    policy,
+                    retained_pending,
+                    session_id,
+                    TurnStart::Prompt {
+                        prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
+                        responses: Vec::new(),
+                    },
+                    max_steps,
+                );
+            }
+        } else if let Some(record) = &previous_record {
+            if record.turn_id.is_some() {
+                mark_attempt_running(
+                    plugin,
+                    work_unit_id,
+                    attempt_id,
+                    &unit,
+                    Some(pending.group_id.as_str()),
+                );
+                let start = if previous_failed {
+                    TurnStart::RetryLastStep
+                } else {
+                    TurnStart::Prompt {
+                        prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
+                        responses: Vec::new(),
+                    }
+                };
+                return run_turns_for_attempt(
+                    plugin,
+                    lease,
+                    grant,
+                    unit,
+                    policy,
+                    retained_pending,
+                    session_id,
+                    start,
+                    max_steps,
+                );
+            }
+            if responses_present {
+                mark_attempt_running(
+                    plugin,
+                    work_unit_id,
+                    attempt_id,
+                    &unit,
+                    Some(pending.group_id.as_str()),
+                );
+                return run_turns_for_attempt(
+                    plugin,
+                    lease,
+                    grant,
+                    unit,
+                    policy,
+                    retained_pending,
+                    session_id,
+                    TurnStart::Prompt {
+                        prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
+                        responses: Vec::new(),
+                    },
+                    max_steps,
+                );
+            }
+        } else if responses_present {
+            mark_attempt_running(
+                plugin,
+                work_unit_id,
+                attempt_id,
+                &unit,
+                Some(pending.group_id.as_str()),
+            );
+            return run_turns_for_attempt(
+                plugin,
+                lease,
+                grant,
+                unit,
+                policy,
+                retained_pending,
+                session_id,
+                TurnStart::Prompt {
+                    prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
+                    responses: Vec::new(),
+                },
+                max_steps,
+            );
+        }
+        // 回答尚未写入 transcript（例如审批答案已写 grant 但 turn 未启动）：重新规划回答，
+        // plan_answers 会去重 grant/remember，随后正常启动回答 turn。
+        let (planned, plan) =
+            match plan_answer_turn(&unit, &pending, answers, &reference, &policy, session_id) {
+                Ok(value) => value,
+                Err(failure) => {
+                    return Some(setup_failure(
+                        &unit,
+                        failure,
+                        retained_pending,
+                        Some(session_id),
+                    ))
+                }
+            };
+        mark_attempt_running(
+            plugin,
+            work_unit_id,
+            attempt_id,
+            &planned,
+            Some(pending.group_id.as_str()),
+        );
         return run_turns_for_attempt(
             plugin,
             lease,
@@ -291,60 +605,23 @@ pub(crate) fn execute_attempt(
                 unit.session_id = session_id.to_string();
                 unit.prompt = Some(reference.clone());
                 unit.policy = Some(policy.clone());
-                mark_attempt_running(plugin, work_unit_id, attempt_id, &unit);
-                let questions = plugin.runtime.block_on(async {
-                    plugin.refresh_session_index(session_id).await;
-                    let entry = plugin.load_session_index_entry_any(session_id).unwrap_or_default();
-                    parse_pending_questions(&pending_questions_json(&entry))
-                });
-                let grants = unit.approval_grants.clone();
-                let remembered = unit.remembered_tools.clone();
-                if questions.is_empty() {
-                    let (text, truncated) = truncate_output_text(&text);
-                    return Some(PreparedFinish {
-                        status: "completed",
-                        output: Some(json!({
-                            "session_id": session_id.to_string(),
-                            "text": text,
-                            "text_truncated": truncated,
-                            "turn_id": previous_turn_id,
-                            "turns": 0,
-                            "recovered_from_transcript": true,
-                        })),
-                        error: None,
-                        request_group: None,
-                        pending: None,
-                        grants,
-                        remembered,
-                        unit_status: "completed".to_string(),
-                        outcome: "completed".to_string(),
-                        error_text: None,
-                        session_id: Some(session_id),
-                        turn_id: previous_turn_id.clone(),
-                    });
-                }
-                let (group, pending) = build_request_group(attempt_id, &[], &questions);
-                return Some(PreparedFinish {
-                    status: "needs_input",
-                    output: None,
-                    error: None,
-                    request_group: Some(group),
-                    pending: Some(pending),
-                    grants,
-                    remembered,
-                    unit_status: "waiting".to_string(),
-                    outcome: "needs_input".to_string(),
-                    error_text: None,
-                    session_id: Some(session_id),
-                    turn_id: previous_turn_id,
-                });
+                mark_attempt_running(plugin, work_unit_id, attempt_id, &unit, None);
+                return Some(recovered_final_outcome(
+                    plugin,
+                    attempt_id,
+                    session_id,
+                    previous_turn_id,
+                    text,
+                    unit.approval_grants.clone(),
+                    unit.remembered_tools.clone(),
+                ));
             }
             RecoveredTurn::NotStarted => {}
             RecoveredTurn::Partial => {
                 unit.session_id = session_id.to_string();
                 unit.prompt = Some(reference.clone());
                 unit.policy = Some(policy.clone());
-                mark_attempt_running(plugin, work_unit_id, attempt_id, &unit);
+                mark_attempt_running(plugin, work_unit_id, attempt_id, &unit, None);
                 return run_turns_for_attempt(
                     plugin,
                     lease,
@@ -362,8 +639,7 @@ pub(crate) fn execute_attempt(
             }
         }
     }
-    if let Some(previous_turn_id) = &previous_turn_id {
-        if finished_failed {
+    if previous_turn_id.is_some() && finished_failed {
             let Some(session_id) = existing_session else {
                 return Some(setup_failure(
                     &unit,
@@ -378,8 +654,7 @@ pub(crate) fn execute_attempt(
             unit.session_id = session_id.to_string();
             unit.prompt = Some(reference.clone());
             unit.policy = Some(policy.clone());
-            mark_attempt_running(plugin, work_unit_id, attempt_id, &unit);
-            let _ = previous_turn_id;
+            mark_attempt_running(plugin, work_unit_id, attempt_id, &unit, None);
             return run_turns_for_attempt(
                 plugin,
                 lease,
@@ -391,7 +666,6 @@ pub(crate) fn execute_attempt(
                 TurnStart::RetryLastStep,
                 max_steps,
             );
-        }
     }
     let session_id = match existing_session {
         Some(id) => id,
@@ -446,7 +720,7 @@ pub(crate) fn execute_attempt(
     unit.session_id = session_id.to_string();
     unit.prompt = Some(reference.clone());
     unit.policy = Some(policy.clone());
-    mark_attempt_running(plugin, work_unit_id, attempt_id, &unit);
+    mark_attempt_running(plugin, work_unit_id, attempt_id, &unit, None);
     run_turns_for_attempt(
         plugin,
         lease,
@@ -468,6 +742,7 @@ fn mark_attempt_running(
     work_unit_id: &str,
     attempt_id: &str,
     unit: &ManagedWorkUnit,
+    answer_group: Option<&str>,
 ) {
     let now = now_ms();
     plugin.managed.update_unit(work_unit_id, |stored| {
@@ -480,6 +755,7 @@ fn mark_attempt_running(
         record.outcome = None;
         record.error = None;
         record.turn_id = None;
+        record.answer_group = answer_group.map(str::to_string);
     });
 }
 

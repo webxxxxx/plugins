@@ -344,10 +344,16 @@ pub(crate) fn plan_answers(
                             unit.remembered_tools.push(tool_name.clone());
                         }
                     } else {
-                        unit.approval_grants.push(ApprovalGrant {
+                        let grant = ApprovalGrant {
                             tool_name: tool_name.clone(),
                             arguments_sha256: arguments_sha256.clone(),
-                        });
+                        };
+                        if !unit.approval_grants.iter().any(|existing| {
+                            existing.tool_name == grant.tool_name
+                                && existing.arguments_sha256 == grant.arguments_sha256
+                        }) {
+                            unit.approval_grants.push(grant);
+                        }
                     }
                     approval_lines.push(format!(
                         "- 工具调用 {tool_call_id}（{tool_name}，参数：{arguments_preview}）已获批准。{}",

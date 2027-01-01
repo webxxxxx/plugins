@@ -6,6 +6,7 @@ use crate::plugin::*;
 use agent_core::{ApprovalDecision, ApprovalRequest, ToolPermission};
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub(crate) struct PendingHumanApproval {
     pub tool_call_id: String,
     pub tool_name: String,
