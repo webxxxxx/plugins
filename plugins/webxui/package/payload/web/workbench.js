@@ -49,6 +49,8 @@ import {
   renderWorkItemForm,
   renderWorkItems,
 } from "./workbench-workitems.mjs";
+import { createFlowRequestsController } from "./workbench-requests-controller.mjs";
+import { bindFlowRequestEvents, renderFlowRequests } from "./workbench-requests-view.mjs";
 
 bindDialogDismiss(document);
 
@@ -97,6 +99,22 @@ const state = {
   attachmentPreviewUrl: null,
   projectSettingsProject: null,
 };
+
+const flowRequests = createFlowRequestsController({
+  request: (path, init) => ui.hostRequest(path, init),
+  onChange: () => {
+    renderFlowRequestList();
+    updateTodoBadge();
+  },
+});
+
+function renderFlowRequestList() {
+  renderFlowRequests(flowRequests);
+}
+
+bindFlowRequestEvents($("wb-flow-requests"), flowRequests, {
+  onToast: (message) => showToast(message, { type: "success" }),
+});
 
 async function call(name, args = {}) {
   const text = await ui.invoke(name, args);
@@ -383,11 +401,19 @@ function setActiveTab(tab) {
 }
 
 function updateTodoBadge() {
-  const pending = Number(state.decisionCounts?.pending ?? 0);
-  const badge = $("wb-todo-badge");
-  if (!badge) return;
-  badge.textContent = String(pending);
-  badge.hidden = pending === 0;
+  const flow = flowRequests.counts();
+  const legacyPending = Number(state.decisionCounts?.pending ?? 0);
+  const pending = flow.pendingGroups + legacyPending;
+  for (const id of ["wb-todo-badge", "wb-flow-todo-badge"]) {
+    const badge = $(id);
+    if (!badge) continue;
+    badge.textContent = String(pending);
+    badge.hidden = pending === 0;
+  }
+  const summary = $("wb-decisions-count");
+  if (summary) {
+    summary.textContent = `Flow 请求 ${flow.pendingGroups} 组 · 旧流程决策 ${legacyPending} 条`;
+  }
 }
 
 const decisionHandlers = {
@@ -1755,7 +1781,12 @@ async function refreshNow() {
       writeHashProject(state.selected);
     }
   }
-  await loadSelected();
+  await Promise.all([loadSelected(), refreshFlowRequests()]);
+}
+
+async function refreshFlowRequests() {
+  flowRequests.setMode(state.decisionFilter);
+  await flowRequests.refreshAll({ silent: true, force: true });
 }
 
 async function refresh(options = {}) {
@@ -2025,11 +2056,13 @@ $("wb-work-item-form-files").addEventListener("change", (event) => {
 // 继续使用打开编辑器前的旧 snapshot。表单弹框打开期间不刷新，避免打断输入。
 let lastReturnRefresh = 0;
 async function refreshOnReturn() {
-  if (document.hidden || !state.selected) return;
+  if (document.hidden) return;
   if (document.querySelector("dialog[open]")) return;
   const now = Date.now();
   if (now - lastReturnRefresh < 500) return;
   lastReturnRefresh = now;
+  void flowRequests.refreshAll({ silent: true });
+  if (!state.selected) return;
   await run(async () => {
     await loadSelected();
   }, { background: true });
@@ -2063,6 +2096,7 @@ function scheduleWorkbenchRefresh(kind) {
     if (next === "decisions") {
       await run(async () => {
         await refreshDecisions();
+        await flowRequests.refreshAll({ silent: true });
       }, { background: true });
     } else {
       await refresh({ background: true });
@@ -2141,20 +2175,47 @@ $("wb-save-prototype-page").addEventListener("click", () =>
     await loadSelected();
   }),
 );
-$("wb-todo-toggle")?.addEventListener("click", () => {
+$("wb-flow-requests-refresh")?.addEventListener("click", () => {
+  run(async () => {
+    await flowRequests.refreshAll({ silent: true, force: true });
+  }, { background: true });
+});
+$("wb-flow-requests-more")?.addEventListener("click", () => {
+  run(async () => {
+    await flowRequests.loadMoreHistory();
+  });
+});
+function setTodoDrawer(open) {
   const drawer = $("wb-todo-drawer");
   if (!drawer) return;
-  const open = drawer.hidden;
   drawer.hidden = !open;
-  $("wb-todo-toggle").setAttribute("aria-expanded", String(open));
+  for (const id of ["wb-todo-toggle", "wb-flow-todo-open"]) {
+    $(id)?.setAttribute("aria-expanded", String(open));
+  }
+  if (open) {
+    flowRequests.setMode(state.decisionFilter);
+    void flowRequests.refreshAll({ silent: true });
+  }
+}
+$("wb-todo-toggle")?.addEventListener("click", () => {
+  setTodoDrawer($("wb-todo-drawer")?.hidden !== false);
+});
+$("wb-flow-todo-open")?.addEventListener("click", () => {
+  setTodoDrawer($("wb-todo-drawer")?.hidden !== false);
 });
 for (const button of document.querySelectorAll("[data-decision-filter]")) {
   button.addEventListener("click", () => {
     state.decisionFilter = button.dataset.decisionFilter;
     renderDecisionList({ preserve: true });
-    if (state.decisionFilter === "history" && !state.historyLoaded) {
+    flowRequests.setMode(state.decisionFilter);
+    if (state.decisionFilter === "history") {
       run(async () => {
-        await loadHistoryPage(true);
+        if (!state.historyLoaded) await loadHistoryPage(true);
+        await flowRequests.refreshHistory({ silent: true });
+      });
+    } else {
+      run(async () => {
+        await flowRequests.refreshPending({ silent: true });
       });
     }
   });
@@ -2175,13 +2236,11 @@ todoDrawer?.addEventListener("scroll", () => {
   }
 });
 $("wb-todo-close")?.addEventListener("click", () => {
-  $("wb-todo-drawer").hidden = true;
-  $("wb-todo-toggle")?.setAttribute("aria-expanded", "false");
+  setTodoDrawer(false);
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("wb-todo-drawer")?.hidden) {
-    $("wb-todo-drawer").hidden = true;
-    $("wb-todo-toggle")?.setAttribute("aria-expanded", "false");
+    setTodoDrawer(false);
   }
 });
 
@@ -2234,8 +2293,29 @@ document.addEventListener("paste", (event) => {
   if ($("wb-attachment-preview") && !$("wb-attachment-preview").hidden) return;
   // 详情页只读附件；附件在创建/编辑弹框里添加。
 });
+
+let flowPollTimer = null;
+async function pollFlowRequests() {
+  flowPollTimer = null;
+  if (!document.hidden) {
+    await flowRequests.refreshPending({ silent: true });
+    if (state.decisionFilter === "history" && flowRequests.state.historyLoaded) {
+      await flowRequests.refreshHistory({ silent: true });
+    }
+  }
+  scheduleFlowPoll();
+}
+function scheduleFlowPoll() {
+  if (flowPollTimer) return;
+  const failed = Boolean(flowRequests.state.pendingError || flowRequests.state.historyError);
+  const delay = failed ? 30000 : flowRequests.hasPending() ? 5000 : 15000;
+  flowPollTimer = setTimeout(pollFlowRequests, delay);
+}
+
 setActiveTab(activeTab);
 syncSystemTheme();
 loadProjectTemplates();
 refresh();
+if (urlParams.get("todo") === "1") setTodoDrawer(true);
+scheduleFlowPoll();
 document.documentElement.dataset.workbenchReady = "1";

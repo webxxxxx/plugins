@@ -20,6 +20,12 @@ import { createPresetToolPickers } from './agent-preset-tools.js';
 import { createChildSessionLoader } from './agent-child-session.js';
 import { ICON_PATHS, iconSvg } from './agent-icons.js';
 import { summarizeBackgroundTasks } from './agent-task-summary.js';
+import {
+  MANAGED_SEND_ERROR,
+  managedSessionInfo,
+  openFlowRequestsTodo,
+} from './agent-managed-session.js';
+import { showAgentToast } from './agent-toast.js';
 
 const ui = pluginUI();
 const extensionClient = createExtensionClient((name, args, options) =>
@@ -78,6 +84,7 @@ const SESSION_GROUP_LIMIT = 5;
 
 const view = {
   sessionId: null,
+  managed: false,
   running: false,
   turnStartedAt: null,
   runningStatus: null,
@@ -565,36 +572,13 @@ function panelInsertPrompt(text, { send = false } = {}) {
 }
 
 function showToast(message, duration = 4000, { tone = '' } = {}) {
-  if (view.toast?.isConnected) view.toast.remove();
-  if (view.toastTimer) window.clearTimeout(view.toastTimer);
-  const toast = document.createElement('div');
-  toast.className = `agent-toast${tone ? ` agent-toast-${tone}` : ''}`;
-  toast.setAttribute('role', tone === 'error' ? 'alert' : 'status');
-  toast.title = message;
-  const text = document.createElement('span');
-  text.className = 'agent-toast-text';
-  text.textContent = message;
-  const close = setIconButton(document.createElement('button'), 'close', '关闭提示');
-  close.classList.add('agent-toast-close');
-  const dismiss = () => {
-    if (view.toastTimer) {
-      window.clearTimeout(view.toastTimer);
-      view.toastTimer = null;
-    }
-    if (view.toast === toast) view.toast = null;
-    toast.remove();
-  };
-  close.addEventListener('click', dismiss);
-  toast.append(text, close);
-  document.body.append(toast);
-  view.toast = toast;
-  view.toastTimer = window.setTimeout(() => {
-    if (view.toast === toast) {
-      view.toast = null;
-      view.toastTimer = null;
-    }
-    toast.remove();
-  }, duration);
+  showAgentToast(view, setIconButton, message, duration, { tone });
+}
+
+function blockManagedSend() {
+  if (!view.managed) return false;
+  showError(MANAGED_SEND_ERROR);
+  return true;
 }
 
 function showTurnError(message) {
@@ -2740,7 +2724,9 @@ function updateChrome() {
   const active = view.sessions.find((session) => session.id === view.sessionId);
   const fileActive = activeFileTab();
   const childActive = view.activeTab !== 'main' && !fileActive;
-  const readonlyActive = view.activeTab !== 'main';
+  const managed = managedSessionInfo(view.sessions, view.sessionId);
+  view.managed = managed.managed;
+  const readonlyActive = view.activeTab !== 'main' || view.managed;
   const createSessionView = showsCreateSessionView();
   document.body.classList.toggle('agent-file-tab-active', Boolean(fileActive));
   document.body.classList.toggle('agent-create-session-active', createSessionView);
@@ -2783,15 +2769,17 @@ function updateChrome() {
         ? '文件预览'
         : childActive
           ? '子会话 · 只读'
-          : view.running
-            ? view.cancelling
-              ? '停止中…'
-              : view.queuedPrompts?.length
-                ? `运行中… · 已排队 ${view.queuedPrompts.length}`
-                : '运行中…'
-            : view.apiKeySource === 'missing'
-              ? '就绪 · 未配置 API Key'
-              : '就绪',
+          : view.managed
+            ? 'Flow 托管 · 只读'
+            : view.running
+              ? view.cancelling
+                ? '停止中…'
+                : view.queuedPrompts?.length
+                  ? `运行中… · 已排队 ${view.queuedPrompts.length}`
+                  : '运行中…'
+              : view.apiKeySource === 'missing'
+                ? '就绪 · 未配置 API Key'
+                : '就绪',
   );
   const compact = byId('compact_button');
   const newSession = byId('new_session');
@@ -2804,13 +2792,17 @@ function updateChrome() {
         ? '文件预览标签页，切回主会话后可继续输入'
         : childActive
           ? '子会话为只读视图，切回主会话后可继续输入'
-          : view.running
-            ? '运行中：发送会进入待发送队列，可在队列中点击插话'
-            : '输入指令，Enter 发送，Shift+Enter 换行';
+          : view.managed
+            ? '该会话由 flow 托管，请到 Flow 待办处理问题、审批与恢复'
+            : view.running
+              ? '运行中：发送会进入待发送队列，可在队列中点击插话'
+              : '输入指令，Enter 发送，Shift+Enter 换行';
   }
   if (readonlyActive || createSessionView) hideSlashMenu();
   if (compact) compact.disabled = view.running || readonlyActive || createSessionView;
   if (newSession) newSession.disabled = false;
+  const managedBanner = byId('managed_banner');
+  if (managedBanner) managedBanner.hidden = !view.managed || view.activeTab !== 'main';
   updateHeaderControls();
   panelHost.setRegions(ensurePanelRegions());
   updateSidebarUsage();
@@ -5417,7 +5409,7 @@ function paintMessages(messages, childId = null, renderOptions = {}) {
     userAttachments: childId ? [] : view.userAttachments ?? [],
     messageOffset: childId ? 0 : view.mainMessagesOffset ?? 0,
     turnStats: childId ? [] : view.turnStats ?? [],
-    readOnly: Boolean(childId),
+    readOnly: Boolean(childId) || Boolean(view.managed),
     ...renderOptions,
   });
 }
@@ -7661,7 +7653,7 @@ function composerHasInput() {
 function updateSendButton() {
   const send = byId('send_button');
   if (!send) return;
-  const readonly = view.activeTab !== 'main';
+  const readonly = view.activeTab !== 'main' || view.managed;
   const hasInput = composerHasInput();
   const hasSelection = interactionSystem.hasPendingSelections(view.sessionId);
   const hasContent = hasInput || hasSelection;
@@ -7698,7 +7690,7 @@ function renderComposerToolbar() {
   const presetTitle = `Agent 预设：${presetLabel}`;
   ui.preset.title = presetTitle;
   ui.preset.setAttribute('aria-label', presetTitle);
-  const readonly = view.activeTab !== 'main';
+  const readonly = view.activeTab !== 'main' || view.managed;
   ui.attach.disabled = readonly;
   if (ui.at) ui.at.disabled = readonly;
   ui.preset.disabled = readonly || view.running;
@@ -8737,6 +8729,7 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
     showError('请先创建或选择会话');
     return;
   }
+  if (blockManagedSend()) return;
   const text = String(prompt ?? '').trim();
   const attachments = visible
     ? [...(queuedAttachments ?? view.pendingAttachments)]
@@ -9579,6 +9572,9 @@ function handleMessage(method, params) {
   }
 }
 function bindEvents() {
+  byId('managed_open_todo')?.addEventListener('click', () => {
+    void openFlowRequestsTodo({ ui, showToast, location, window });
+  });
   document.addEventListener('mouseup', () => {
     window.setTimeout(handleTextSelection, 0);
   });
@@ -9600,6 +9596,7 @@ function bindEvents() {
   const refreshButton = byId('refresh_button');
 
   const submit = async () => {
+    if (blockManagedSend()) return;
     const value = input?.value ?? '';
     const hasSelection = interactionSystem.hasPendingSelections(view.sessionId);
     if (!value.trim() && view.pendingAttachments.length === 0 && !hasSelection) return;

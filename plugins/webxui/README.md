@@ -62,6 +62,22 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 - **资源串行边界**：worktree 准备/集成、验证、构建、发布在 WebXUI 进程内收敛到同一把按键 `ResourceLocker`（按项目主工作区 + 传入 workspace 串行），worktree 动作在其内再取 `worktree::lock` 与旧路径互斥；旧异步发布任务也取同一资源键。等待可取消，验证子进程可被取消杀死，构建在 `template.build` 前后检查取消；`template.build`/`store.publish` 的 peer 调用本身不可中断，发布开始后不伪造取消结果。plugin-manager `333e18f0` 还没有 flow 资源租约原语（`flow-semantics.md` §10 列为后续票），所以该串行不跨插件进程/重启/多个 worker 实例，也不是 flow lease。Ticket 的 `recovery` 与待办 UI 属 #278，真实宿主端到端属 #279。
 - 插件 manifest 目前不能声明能力幂等（只投影 `effect`，插件能力 `idempotent=false`），因此新增写动作在失败/租约丢失后由 flow 生成 recovery Request 等 operator 裁决，而不是自动重跑；`wb_flow_verify` 的真实命令应在 flow 定义内用 `policy.retry`/人工恢复策略决定是否重跑。
 
+## Flow Request 待办与恢复 UI（ADR-0189）
+
+工作台（`workbench.html`）的待办抽屉是 flow Request 的 operator 作用域视图：
+
+- 顶栏全局「待办」按钮和复杂项目原待办按钮打开同一全屏抽屉；`workbench.html?todo=1` 自动打开，供 Agent 受管会话跳转。未选项目时也能查看全局待办。
+- 上方「Flow 请求」通过同源 `hostRequest` 调用宿主 operator HTTP 面：`GET /api/v1/flow/requests`（pending 按游标翻页拉全；历史按页加载，底部「加载更多历史」继续取下一页）、`GET /api/v1/flow/requests/{id}?run=`（打开组时刷新每个成员）、`POST /api/v1/flow/requests/answer`（整组一次提交）。不按 provider 过滤，也不经插件保留服务 `flow`；Worker 仍只访问自己的 provider，recovery 只能 operator 回答。
+- 每个组按 `run_id + group_id` 合并，展示 kind/模板、title/description、flow、run、node、provider、work_unit、status、group_state、deadline、owner、role、submission_id 与答案摘要。打开组时按 `run + work_unit_id` 拉全该组全部成员并逐个 GET 刷新；只有组 `open` 且全体 `pending` 才允许提交。
+- 回答字段按 request schema 渲染：question 的 `selected` 单选/多选与 `freeText`、approval 的 `decision`/`remember`/`note`、gate/通用对象字段、根标量或 JSON 兜底。recovery 只提供 `retry`、`fail`、`mark_success`、`cancel`；`mark_success` 必须有显式 `output`（JSON 文本，`null` 合法），其它命令不发送 `output`。
+- 提交使用整组 `answers` 和 `submission_id`；失败重试复用同一 submission_id。`request_closed`（迟到/已关闭）、`stale_request`、`submission_conflict`、`request_not_pending` 等冲突在刷新待办后显示可读提示，不伪造本地成功。网络错误提示结果未知并用同一提交标识重试。
+- 下方「旧流程决策」保留原有 Decision 列表与处理逻辑，供尚未迁移的旧阶段使用；已迁移的 flow 阶段不再创建 Decision。Flow Request 是 flow 托管等待的唯一待办事实源。
+- 刷新来自抽屉打开、手动刷新、窗口 focus/可见性恢复、既有工作台 SSE 事件与可见时的轻量轮询；轮询/事件只触发重新读取，不作为事实源。
+
+实现分为纯逻辑/schema/控件/控制器/视图：`package/payload/web/workbench-requests-model.mjs`（分组、模板、答案/错误文案）、`workbench-request-schema.mjs`（schema 子集、初值、校验与单条答案）、`workbench-request-fields.mjs`（控件渲染）、`workbench-dom.mjs`（DOM 构造助手）、`workbench-requests-controller.mjs`（HTTP 编排、分页、幂等提交、刷新）、`workbench-requests-view.mjs`（DOM 渲染与事件）；`workbench.js` 只接线。宿主需包含 operator Request HTTP 面（plugin-manager `333e18f0` 之后）；不含该接口的旧宿主在工作台显示明确错误，旧 Decision/项目功能仍可用。
+
+Agent 受管会话在 Agent 页面显示「Flow 托管 · 只读」：输入区与 question 卡片不可直接回答；header 的「打开 Flow 待办」通过 `POST /api/v1/plugins/webxui/ui-token` 取得插件 URL 并打开 `workbench.html?todo=1`。非受管会话、直接 Agent 聊天与编辑器 refine 不受影响（ADR-0189）。
+
 ## 项目设置与项目级自动审批（ADR-0176、ADR-0177、ADR-0179、ADR-0180、ADR-0182）
 
 复杂项目工作台头部有“项目设置”入口（简单项目不显示），统一管理项目形态、交付方式和项目级自动审批：

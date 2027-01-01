@@ -523,12 +523,9 @@ function renderFailureReason(reason) {
 
 export function renderDecisions(decisions, handlers, filter = "pending", counts = null) {
   const rows = Array.isArray(decisions) ? decisions : [];
-  const pending = counts?.pending ?? rows.filter((row) => row.status === "pending").length;
   const visible = rows.filter((row) =>
     filter === "history" ? row.status !== "pending" : row.status === "pending",
   );
-  const history = counts?.history ?? rows.length - pending;
-  byId("wb-decisions-count").textContent = `待处理 ${pending} · 历史 ${history}`;
   const empty = byId("wb-decisions-empty");
   empty.hidden = visible.length > 0;
   empty.textContent = filter === "history" ? "暂无历史待办。" : "当前没有待处理的待办。";

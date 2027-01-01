@@ -97,6 +97,8 @@
 - `chat` 模型选择：可选 `provider`、`model`、`reasoning_effort`（字符串或 `null`）与 `mode` 一样在回合启动前写入会话覆盖并应用到当前回合，校验/合并/清除语义与 `session_set_options` 相同；未传保持原选择，运行中会话拒绝修改。
 - flow 托管回合 worker（#276，ADR-0187）：插件启动后在后台线程经 `svcd.call` 保留服务 `flow` 调用 `worker.register/claim/heartbeat/finish`（provider 固定 `agent`），只上报结构化结果，不维护第二套流程状态；`managed_turn` 能力（effect `write`，非幂等）作为 flow activity 绑定契约（`uses: managed_turn@<版本主版本>`），`prompt_resolve` 解析插件 SPK 只读 `payload/prompts/<name>.md` 并写 pin 快照，`managed_status` 查看注册/租约/受管会话摘要。一个 Agent WorkUnit 独占一个后台会话（跨 Attempt 复用、不切换用户 active 会话、终态保留 transcript；受管会话在 `sessions_list` 标记 `managed=true`，公开 `chat`/`retry_turn`/`approve`/`cancel` 对受管会话拒绝，只能经 flow 回答）。每个 Attempt 是一个 turn；问题经既有 question 交互解析成结构化 `needs_input` question RequestGroup，人工审批经 Agent worker 的审批 gate 变成 approval RequestGroup（不进入 Agent UI 待审批）；flow 回答后在同一 session 起下一 turn（question 用 `interaction_responses`，approval 写一次性 grant/remember 并提示模型继续）。自动审批策略在 Agent worker：项目 `auto_approval.tools.auto_approve`、工作区内安全写文件、操作员 grant/remember 自动批准，其余转人工；question 仅当 `questions.mode=recommended` 且 `stage` 在 `questions.stages`（不含 triage）且全部题目有合法推荐时自动回答，否则整组转人工。prompt 引用固定 `{plugin,name,version,sha256}`，WorkUnit 创建时由 `prompt_resolve` 固定并写内容寻址快照，升级插件不影响旧 WorkUnit；缺失/版本不符/哈希不符/模板变量缺失明确 `finish(failed)`，不静默回退。租约丢失/重启不自动重跑：本地 Attempt 记 interrupted，后续 flow Attempt 优先从 transcript 安全恢复已完成 turn，否则在原 session 以“恢复续跑”指令继续，绝不盲目重发原始 prompt；受管并发由 flow `flow_worker_slots` 槽位控制（测试覆盖 ≥4 并发、队列、租约、心跳）。
 
+- 受管会话前端只读（#278，ADR-0189）：Agent 页面从当前会话行读取 `managed`，受管会话显示「Flow 托管 · 只读」，禁用输入区并把 question 卡片渲染为只读；header 的「打开 Flow 待办」调用 `POST /api/v1/plugins/webxui/ui-token` 后打开 `workbench.html?todo=1`。直接 Agent 会话没有该标记，仍使用原有聊天/交互路径。
+
 ## 能力
 
 | 能力 | 作用 |

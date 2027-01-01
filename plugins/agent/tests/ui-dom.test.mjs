@@ -19,13 +19,15 @@ const homeSources = {
   'agent-icons.js': fs.readFileSync(path.join(webDir, 'agent-icons.js'), 'utf8'),
   'agent-task-summary.js': fs.readFileSync(path.join(webDir, 'agent-task-summary.js'), 'utf8'),
   'agent-preset-tools.js': fs.readFileSync(path.join(webDir, 'agent-preset-tools.js'), 'utf8'),
+  'agent-managed-session.js': fs.readFileSync(path.join(webDir, 'agent-managed-session.js'), 'utf8'),
+  'agent-toast.js': fs.readFileSync(path.join(webDir, 'agent-toast.js'), 'utf8'),
 };
 for (const id of [
   'root', 'shell', 'sidebar', 'brand_row', 'brand_icon', 'brand_text', 'new_session',
   'session_list', 'sidebar_footer', 'sidebar_divider', 'main', 'header', 'title_col',
   'session_title', 'status_text', 'header_actions', 'compact_button', 'refresh_button',
   'header_divider', 'messages_scroll', 'messages', 'composer', 'input_row', 'prompt_input',
-  'send_button',
+  'send_button', 'managed_banner', 'managed_open_todo',
 ]) {
   assert.ok(homeHtml.includes(`data-agent-id="${id}"`), `index.html 缺少首页钩子 ${id}`);
 }
@@ -467,6 +469,9 @@ export function pluginUI() {
         if (panelTokenError) throw new Error(panelTokenError);
         return panelToken;
       }
+      if (path === '/api/v1/plugins/webxui/ui-token' && init.method === 'POST') {
+        return { token: 'flow-token', url: '/plugin-ui/webxui/flow-token/', expiresIn: 3600 };
+      }
       throw new Error('unexpected hostRequest: ' + path);
     },
     subscribe(handlers) { globalThis.__agentHandlers = [...(globalThis.__agentHandlers ?? []), handlers]; return { close() {} }; },
@@ -806,6 +811,72 @@ if (!browser) {
   console.log('ui-dom tests skipped: no Chromium/Edge browser found');
   process.exit(0);
 }
+
+const managedQuestionContent =
+  '请选择：\n\n```question\n{"id":"managed-mode","title":"选择部署方式","description":"由 flow 托管","multiple":false,"options":[{"id":"docker","label":"Docker 部署"},{"id":"native","label":"原生二进制"}]}\n```';
+const stateManaged = {
+  ...stateBase,
+  running: false,
+  user_prompts: ['选部署'],
+  sessions: [
+    {
+      ...stateBase.sessions[0],
+      running: false,
+      running_subagents: 0,
+      managed: true,
+      managed_work_unit_id: 'wu-flow-1',
+    },
+  ],
+  messages: [
+    { role: 'user', content: '选部署', tool_calls: [], tool_call_id: null, image_count: 0 },
+    {
+      role: 'assistant',
+      content: managedQuestionContent,
+      tool_calls: [],
+      tool_call_id: null,
+      image_count: 0,
+    },
+  ],
+};
+await runCheck(
+  browser,
+  makeStub({ state: stateManaged }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const banner = document.querySelector('[data-agent-id="managed_banner"]');
+    const input = document.querySelector('[data-agent-id="prompt_input"] textarea');
+    const send = document.querySelector('[data-agent-id="send_button"]');
+    if (input) {
+      input.value = '绕过 flow';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    const question = document.querySelector('.agent-question');
+    const option = question?.querySelector('input[type="radio"]');
+    let opened = null;
+    window.open = () => {
+      opened = { opener: window, location: { href: '' }, close() {} };
+      return opened;
+    };
+    document.querySelector('[data-agent-id="managed_open_todo"]')?.click();
+    await new Promise((r) => setTimeout(r, 300));
+    body.dataset.managed = String(
+      Boolean(banner) &&
+        !banner.hidden &&
+        input?.disabled === true &&
+        send?.disabled === true &&
+        question?.classList.contains('is-readonly') &&
+        option?.disabled === true &&
+        document.querySelector('[data-agent-id="status_text"]')?.textContent.includes('Flow 托管 · 只读'),
+    );
+    body.dataset.flowlink = String(
+      opened?.location?.href ===
+        location.origin + '/plugin-ui/webxui/flow-token/workbench.html?todo=1',
+    );
+  }, 1600);`,
+  { managed: 'true', flowlink: 'true' },
+  5000,
+);
+console.log('ui-dom managed session read-only test passed');
 
 await runCheck(
   browser,
