@@ -9,15 +9,9 @@ import {
   templateLabel,
 } from "./workbench-requests-model.mjs";
 import { renderField } from "./workbench-request-fields.mjs";
+import { el } from "./workbench-dom.mjs";
 
 const byId = (id) => document.getElementById(id);
-
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 function badge(text, variant = "") {
   return el("span", variant ? `wb-badge ${variant}` : "wb-badge", text);
@@ -48,8 +42,17 @@ function renderRequestItem(detail, request) {
   }
   const draft = detail.drafts.get(request.id);
   const form = describeRequestSchema(request);
+  const recovery = templateForRequest(request) === "recovery";
   for (const field of form.fields) {
-    item.append(renderField(request.id, field, draft?.fields?.[field.name], detail.submitting));
+    const control = renderField(request.id, field, draft?.fields?.[field.name], detail.submitting);
+    if (
+      recovery &&
+      field.name === "output" &&
+      draft?.fields?.command !== "mark_success"
+    ) {
+      control.hidden = true;
+    }
+    item.append(control);
   }
   const errors = detail.fieldErrors?.[request.id];
   if (Array.isArray(errors) && errors.length > 0) {
@@ -324,6 +327,11 @@ export function bindFlowRequestEvents(root, controller, { onToast } = {}) {
       controller.setField(requestId, field, Boolean(input.checked));
     } else {
       controller.setField(requestId, field, input.value);
+    }
+    if (field === "command") {
+      const item = input.closest("[data-request-item]");
+      const output = item?.querySelector('[data-request-field-wrapper="output"]');
+      if (output) output.hidden = input.value !== "mark_success";
     }
   };
   root.addEventListener("input", updateField);

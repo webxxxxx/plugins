@@ -246,6 +246,7 @@ export function normalizeRequestError(error, { operation = "" } = {}) {
   const detail = payload?.error && typeof payload.error === "object" ? payload.error : payload;
   const code = String(detail?.code ?? error?.code ?? "");
   const serverMessage = String(detail?.message ?? payload?.message ?? raw).trim();
+  const local = Boolean(error?.local);
   let message = serverMessage;
   if (operation === "list" && status === 404) {
     message = "当前宿主不支持 Flow Request 接口，请升级 svcd（需要 operator Request HTTP 面）。";
@@ -264,7 +265,12 @@ export function normalizeRequestError(error, { operation = "" } = {}) {
   } else if (code === "invalid_input") {
     message = serverMessage || "回答内容未通过 flow 校验，请检查后重试。";
   } else if (!status && !code) {
-    message = "网络错误，提交结果未知；重试会复用同一提交标识。";
+    if (local) message = raw || "Flow Request 操作失败，请重试。";
+    else if (operation === "answer") {
+      message = "网络错误，提交结果未知；重试会复用同一提交标识。";
+    } else {
+      message = "网络错误，无法读取 Flow 请求，请稍后重试。";
+    }
   } else if (!message) {
     message = "Flow Request 操作失败，请重试。";
   }

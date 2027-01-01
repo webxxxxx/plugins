@@ -2061,7 +2061,7 @@ async function refreshOnReturn() {
   const now = Date.now();
   if (now - lastReturnRefresh < 500) return;
   lastReturnRefresh = now;
-  void flowRequests.refreshPending({ silent: true });
+  void flowRequests.refreshAll({ silent: true });
   if (!state.selected) return;
   await run(async () => {
     await loadSelected();
@@ -2096,6 +2096,7 @@ function scheduleWorkbenchRefresh(kind) {
     if (next === "decisions") {
       await run(async () => {
         await refreshDecisions();
+        await flowRequests.refreshAll({ silent: true });
       }, { background: true });
     } else {
       await refresh({ background: true });

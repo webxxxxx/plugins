@@ -32,7 +32,7 @@ export function createFlowRequestsController({
   request,
   now = () => Date.now(),
   newSubmissionId = () => defaultSubmissionId(),
-  pageSize = 100,
+  pageSize = 1000,
   maxPages = 50,
   onChange = () => {},
 } = {}) {
@@ -71,12 +71,18 @@ export function createFlowRequestsController({
     let cursor = null;
     let pages = 0;
     for (;;) {
-      if (pages >= maxPages) throw new Error("Flow Request 分页超过上限，请缩小过滤范围");
+      if (pages >= maxPages) {
+        const error = new Error("Flow Request 分页超过上限，请缩小过滤范围");
+        error.local = true;
+        throw error;
+      }
       const page = await request(
         `flow/requests${queryString({ ...filters, limit, cursor })}`,
       );
       if (!page || !Array.isArray(page.requests)) {
-        throw new Error("Flow Request 列表响应无效");
+        const error = new Error("Flow Request 列表响应无效");
+        error.local = true;
+        throw error;
       }
       rows.push(...page.requests);
       const next = typeof page.next === "string" && page.next ? page.next : null;
@@ -225,7 +231,11 @@ export function createFlowRequestsController({
     notify();
     try {
       const summary = detail.group || summaryFor(key);
-      if (!summary) throw new Error("请求组摘要不存在，请刷新待办");
+      if (!summary) {
+        const error = new Error("请求组摘要不存在，请刷新待办");
+        error.local = true;
+        throw error;
+      }
       const candidates =
         summary.runId && summary.workUnitId
           ? await fetchAllRows({
@@ -237,7 +247,11 @@ export function createFlowRequestsController({
               .concat(state.historyGroups)
               .find((group) => group.key === key)?.requests ?? [];
       const members = candidates.filter((row) => requestGroupKey(row) === key);
-      if (members.length === 0) throw new Error("该请求组已不存在，可能已被清理");
+      if (members.length === 0) {
+        const error = new Error("该请求组已不存在，可能已被清理");
+        error.local = true;
+        throw error;
+      }
       const refreshed = await Promise.all(
         members.map((row) =>
           request(
@@ -248,7 +262,11 @@ export function createFlowRequestsController({
         ),
       );
       const group = groupRequests(refreshed).find((item) => item.key === key);
-      if (!group) throw new Error("请求组详情与列表不一致，请刷新待办");
+      if (!group) {
+        const error = new Error("请求组详情与列表不一致，请刷新待办");
+        error.local = true;
+        throw error;
+      }
       detail.group = group;
       detail.drafts = initialGroupDrafts(group, detail.drafts);
       detail.loaded = true;
@@ -353,10 +371,6 @@ export function createFlowRequestsController({
     }
   }
 
-  async function refreshSelected() {
-    return state.selectedKey ? openGroup(state.selectedKey, { force: true }) : false;
-  }
-
   function closeGroup() {
     if (!state.selectedKey) return;
     state.selectedKey = null;
@@ -372,7 +386,6 @@ export function createFlowRequestsController({
       pendingGroups: pendingGroupCount(state.pendingGroups),
       pendingRequests: state.pendingGroups.reduce((sum, group) => sum + group.pendingCount, 0),
       historyGroups: state.historyGroups.length,
-      legacyPending: 0,
     };
   }
 
@@ -385,15 +398,9 @@ export function createFlowRequestsController({
     openGroup,
     setField,
     submitGroup,
-    refreshSelected,
     closeGroup,
     groupsForMode,
     detailFor: (key) => state.details.get(key) || null,
-    clearNotice: () => {
-      state.notice = "";
-      state.noticeKind = "info";
-      notify();
-    },
     counts,
     hasPending: () => pendingGroupCount(state.pendingGroups) > 0,
   };

@@ -280,6 +280,19 @@ test("root scalar and unsupported schemas fall back to scalar/JSON fields", () =
   });
   assert.equal(key.mode, "object");
   assert.equal(key.fields[0].kind, "json");
+  const dynamicObject = describeRequestSchema({
+    schema: {
+      type: "object",
+      properties: { known: { type: "string" } },
+      additionalProperties: { type: "string" },
+    },
+  });
+  assert.equal(dynamicObject.mode, "json", "additionalProperties schema 必须用 JSON 兜底");
+  assert.equal(dynamicObject.fields[0].kind, "json");
+  const openObject = describeRequestSchema({
+    schema: { type: "object", properties: { known: { type: "string" } }, additionalProperties: true },
+  });
+  assert.equal(openObject.mode, "json");
   const noSchema = describeRequestSchema({ schema: null });
   assert.equal(noSchema.mode, "json");
   assert.equal(noSchema.fields[0].kind, "json");
@@ -391,7 +404,20 @@ test("deadline, answer formatting and operation errors have stable UI text", () 
   assert.equal(deadlineInfo(1000, 2000).tone, "overdue");
   assert.equal(deadlineInfo(5000, 1000).tone, "soon");
   assert.equal(formatAnswer({ b: 1, a: 2 }), '{\n  "b": 1,\n  "a": 2\n}');
-  assert.equal(normalizeRequestError(new Error("network down")).message.includes("结果未知"), true);
+  assert.equal(
+    normalizeRequestError(new Error("network down"), { operation: "answer" }).message.includes("结果未知"),
+    true,
+  );
+  assert.equal(
+    normalizeRequestError(new Error("network down"), { operation: "list" }).message.includes("无法读取 Flow 请求"),
+    true,
+  );
+  const pageCap = new Error("Flow Request 分页超过上限，请缩小过滤范围");
+  pageCap.local = true;
+  assert.equal(
+    normalizeRequestError(pageCap, { operation: "list" }).message,
+    "Flow Request 分页超过上限，请缩小过滤范围",
+  );
   assert.equal(
     normalizeRequestError({
       message: 'HTTP 409: {"error":{"code":"request_closed","message":"closed"}}',
@@ -438,6 +464,15 @@ await testAsync("controller paginates pending list, refreshes state and groups r
   assert.equal(controller.hasPending(), false);
 });
 
+await testAsync("default page size uses the operator API maximum", async () => {
+  const host = new FakeHost([question({ id: "q-a", group_id: "g-1" })]);
+  const controller = createFlowRequestsController({
+    request: (path, init) => host.request(path, init),
+  });
+  await controller.refreshPending({ silent: true });
+  assert.equal(host.calls[0].url.searchParams.get("limit"), "1000");
+});
+
 await testAsync("silent refresh only rerenders when the pending projection changes", async () => {
   const host = new FakeHost([question({ id: "q-a", group_id: "g-1" })]);
   let renders = 0;
@@ -455,6 +490,29 @@ await testAsync("silent refresh only rerenders when the pending projection chang
   await controller.refreshPending({ silent: true });
   assert.ok(renders > afterLoad, "投影变化时需要刷新 UI");
   assert.equal(controller.state.pendingGroups.length, 2);
+});
+
+await testAsync("list/detail network and page-cap errors are not labeled as submit failures", async () => {
+  const host = new FakeHost([
+    question({ id: "q-a", group_id: "g-1" }),
+    question({ id: "q-b", group_id: "g-2" }),
+  ]);
+  const controller = createFlowRequestsController({
+    request: (path, init) => host.request(path, init),
+    pageSize: 1,
+    maxPages: 1,
+  });
+  await controller.refreshPending({ silent: true });
+  assert.match(controller.state.pendingError, /分页超过上限/);
+  assert.doesNotMatch(controller.state.pendingError, /结果未知/);
+  const offline = createFlowRequestsController({
+    request: async () => {
+      throw new Error("network down");
+    },
+  });
+  await offline.refreshPending({ silent: true });
+  assert.match(offline.state.pendingError, /无法读取 Flow 请求/);
+  assert.doesNotMatch(offline.state.pendingError, /结果未知/);
 });
 
 await testAsync("opening a group discovers by run/work_unit and GETs every member", async () => {

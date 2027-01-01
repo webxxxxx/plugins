@@ -1,5 +1,7 @@
 // Agent 受管会话的只读判定与 WebXUI Flow 待办跳转（ADR-0189）。
 
+export const MANAGED_SEND_ERROR = "该会话由 flow 托管，请到 Flow 待办处理问题、审批与恢复";
+
 /** 当前会话是否由 flow 托管；只读 sessions_list 已有投影。 */
 export function managedSessionInfo(sessions, sessionId) {
   const id = sessionId === null || sessionId === undefined ? "" : String(sessionId);
@@ -36,4 +38,29 @@ export function flowRequestsTodoUrl(tokenResponse, origin) {
   target.search = "todo=1";
   target.hash = "";
   return target.toString();
+}
+
+/**
+ * 打开 WebXUI 工作台的 Flow 待办；依赖由 agent.js 注入，便于独立测试。
+ * 先同步占窗口，避免等待 token 时被浏览器弹窗拦截。
+ */
+export async function openFlowRequestsTodo({ ui, showToast, location, window: browserWindow }) {
+  const popup = browserWindow.open("", "_blank");
+  try {
+    const info = await ui.hostRequest("/api/v1/plugins/webxui/ui-token", { method: "POST" });
+    const url = flowRequestsTodoUrl(info, location.origin);
+    if (popup) {
+      popup.opener = null;
+      popup.location.href = url;
+    } else {
+      browserWindow.open(url, "_blank", "noopener,noreferrer");
+    }
+  } catch (error) {
+    try {
+      popup?.close();
+    } catch {
+      // 弹窗已关闭时忽略。
+    }
+    showToast(`打开 Flow 待办失败：${error.message ?? error}`, 6000, { tone: "error" });
+  }
 }

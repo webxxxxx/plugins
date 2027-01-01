@@ -1,11 +1,6 @@
 // Flow Request 表单控件渲染（ADR-0189）：只接收字段描述与当前值。
 
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
+import { el } from "./workbench-dom.mjs";
 
 function controlId(requestId, fieldName) {
   return `wb-flow-field-${String(requestId).replace(/[^A-Za-z0-9_-]/g, "_")}-${String(
@@ -237,10 +232,13 @@ function renderEnumArrayControl(requestId, field, value, disabled) {
 }
 
 export function renderField(requestId, field, value, disabled) {
-  if (field.kind === "enum-array") return renderEnumArrayControl(requestId, field, value, disabled);
-  if (field.kind === "enum") return renderEnumControl(requestId, field, value, disabled);
-  if (field.kind === "boolean") return renderBooleanControl(requestId, field, value, disabled);
-  if (field.kind === "number") return renderNumberControl(requestId, field, value, disabled);
-  if (field.kind === "json") return renderJsonControl(requestId, field, value, disabled);
-  return renderTextControl(requestId, field, value, disabled);
+  let node;
+  if (field.kind === "enum-array") node = renderEnumArrayControl(requestId, field, value, disabled);
+  else if (field.kind === "enum") node = renderEnumControl(requestId, field, value, disabled);
+  else if (field.kind === "boolean") node = renderBooleanControl(requestId, field, value, disabled);
+  else if (field.kind === "number") node = renderNumberControl(requestId, field, value, disabled);
+  else if (field.kind === "json") node = renderJsonControl(requestId, field, value, disabled);
+  else node = renderTextControl(requestId, field, value, disabled);
+  node.dataset.requestFieldWrapper = field.name;
+  return node;
 }

@@ -508,7 +508,15 @@ try {
     "恢复模板渲染 command",
     await waitFor(`Boolean(${cardExpr("g-recovery")}?.querySelector('input[data-request-field="command"][value="mark_success"]'))`),
   );
+  check(
+    "恢复命令非 mark_success 时隐藏 output",
+    await evaluate(`${cardExpr("g-recovery")}.querySelector('[data-request-field-wrapper="output"]').hidden`),
+  );
   await evaluate(`${cardExpr("g-recovery")}.querySelector('input[data-request-field="command"][value="mark_success"]').click()`);
+  check(
+    "选择 mark_success 后显示 output",
+    await waitFor(`!${cardExpr("g-recovery")}.querySelector('[data-request-field-wrapper="output"]').hidden`),
+  );
   await evaluate(`${cardExpr("g-recovery")}.querySelector('[data-request-action="submit"]').click()`);
   check(
     "mark_success 缺少 output 时拒绝提交",

@@ -20,6 +20,7 @@ const homeSources = {
   'agent-task-summary.js': fs.readFileSync(path.join(webDir, 'agent-task-summary.js'), 'utf8'),
   'agent-preset-tools.js': fs.readFileSync(path.join(webDir, 'agent-preset-tools.js'), 'utf8'),
   'agent-managed-session.js': fs.readFileSync(path.join(webDir, 'agent-managed-session.js'), 'utf8'),
+  'agent-toast.js': fs.readFileSync(path.join(webDir, 'agent-toast.js'), 'utf8'),
 };
 for (const id of [
   'root', 'shell', 'sidebar', 'brand_row', 'brand_icon', 'brand_text', 'new_session',

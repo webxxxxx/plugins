@@ -44,10 +44,6 @@ function isObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function isPlainObject(value) {
-  return isObject(value);
-}
-
 function hasUnsupportedKeywords(schema) {
   return isObject(schema) && Object.keys(schema).some((key) => UNSUPPORTED_KEYS.has(key));
 }
@@ -213,6 +209,9 @@ export function describeRequestSchema(request) {
   }
   const type = rawType(schema);
   if (type === "object" || (!type && isObject(schema.properties))) {
+    if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) {
+      return { mode: "json", fields: [rootJsonField(label, description)], schema };
+    }
     if (schema.properties !== undefined && !isObject(schema.properties)) {
       return { mode: "json", fields: [rootJsonField(label, description)], schema };
     }
@@ -268,7 +267,7 @@ function deepEqual(left, right) {
 function matchesType(type, value) {
   if (type === "null") return value === null;
   if (type === "array") return Array.isArray(value);
-  if (type === "object") return isPlainObject(value);
+  if (type === "object") return isObject(value);
   if (type === "integer") return Number.isInteger(value);
   if (type === "number") return typeof value === "number" && Number.isFinite(value);
   return typeof value === type;
@@ -321,7 +320,7 @@ export function validateSchemaValue(schema, value, path = "$") {
       }
     }
   }
-  if (isPlainObject(value)) {
+  if (isObject(value)) {
     const properties = isObject(schema.properties) ? schema.properties : {};
     if (Array.isArray(schema.required)) {
       for (const key of schema.required) {
