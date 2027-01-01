@@ -3721,12 +3721,19 @@
     {
       "name": "wb_flow_worktree_prepare",
       "effect": "write",
-      "desc": "flow 领域动作：按项目/票据与串行开发配置创建或复用 git worktree（返回 key/path/branch/base_branch/serial_session）；不创建 Agent execution/session、不改票据状态",
+      "desc": "flow 领域动作：按 scope（tickets/effort）与串行开发配置创建或复用 git worktree；effort 作用域共享 serial-session 且 ticket_id 可省略；不创建 Agent execution/session、不改票据状态",
       "inputSchema": {
         "type": "object",
         "properties": {
           "project_id": {
             "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "tickets",
+              "effort"
+            ]
           },
           "ticket_id": {
             "type": "string"
@@ -3739,8 +3746,7 @@
           }
         },
         "required": [
-          "project_id",
-          "ticket_id"
+          "project_id"
         ],
         "additionalProperties": false
       }
@@ -3748,12 +3754,19 @@
     {
       "name": "wb_flow_worktree_integrate",
       "effect": "write",
-      "desc": "flow 领域动作：提交 worktree 未提交改动、合并票据分支、有 remote 时 push，并按 cleanup/keep_worktree 安全清理 worktree 与分支；不改票据状态、不写 execution",
+      "desc": "flow 领域动作：按 scope（tickets/effort）提交 worktree 未提交改动、合并分支、有 remote 时 push，并按 cleanup/keep_worktree 安全清理；effort 作用域可省略 ticket_id；不改票据状态、不写 execution",
       "inputSchema": {
         "type": "object",
         "properties": {
           "project_id": {
             "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "tickets",
+              "effort"
+            ]
           },
           "ticket_id": {
             "type": "string"
@@ -3790,8 +3803,7 @@
           }
         },
         "required": [
-          "project_id",
-          "ticket_id"
+          "project_id"
         ],
         "additionalProperties": false
       }
@@ -3994,6 +4006,64 @@
           "target"
         ],
         "additionalProperties": true
+      }
+    },
+    {
+      "name": "wb_delivery_start",
+      "effect": "write",
+      "desc": "启动或幂等重试需求的全链路 flow（webxui.workbench.delivery）；已有活跃 run 时返回该 run，不重复启动",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "requirement_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_flow_delivery_check",
+      "effect": "read",
+      "desc": "全链路 flow 的阶段硬产物检查：requirement 查 map/spec，prototype 查 Svelte 页面与组件清单，tickets/development/quality 查实施票完成情况；不读取旧 execution/Decision/watcher",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "requirement",
+              "prototype",
+              "tickets",
+              "development",
+              "quality"
+            ]
+          }
+        },
+        "required": [
+          "project_id",
+          "stage"
+        ],
+        "additionalProperties": false
       }
     }
   ]

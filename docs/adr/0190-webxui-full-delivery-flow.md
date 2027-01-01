@@ -102,7 +102,7 @@
 
 ### 5. 入口与 UI
 
-1. `wb_requirements_create` 在保存需求后立即分配 effort、调用 `wb_prompt_render` 所需的阶段上下文无关地启动 `webxui.workbench.delivery`。没有活跃 run 时，`wb_requirements_implement` 保留为显式的“重新运行全链路”入口；存在 active/parked run 时返回已有 run，不重复启动。
+1. 工作台保存新需求的入口给 `wb_requirements_create` 传 `start_flow: true`：同一调用先保存需求，再分配 effort 并启动 `webxui.workbench.delivery`；API 未传该字段时只保存，不隐式产生 flow。显式重试/启动入口是 `wb_delivery_start`，存在 active/parked run 时返回已有 run，不重复启动。旧的 `wb_requirements_implement` 在清理票前仍保留旧行为，但工作台 UI 不再调用它，由清理票删除。
 2. 需求详情展示新的步骤条：需求与 G1、原型与 G2、票据、开发、质量与 G4、构建、发布；状态由最新 delivery RunView 的节点状态投影。旧 `FLOW_STEPS` 节点名、旧完成核对/重开开发按钮、旧 Decision 待办区在清理票中删除。
 3. Flow 请求待办（#278）是人工门、Agent 问题、工具审批、recovery 的唯一 UI；gate 按已有通用 schema/recovery 视图展示。`workbench.html?todo=1` 与 Agent 受管会话只读跳转保持。
 4. 发布页仍可使用现有发布历史/工件查看；全链路成功后的 release 记录通过 `wb_releases_list` 可见。

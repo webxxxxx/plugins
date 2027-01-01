@@ -124,7 +124,10 @@ fn handle_flow_progress(payload: &Value) -> Result<Value, String> {
 }
 
 pub(super) fn flow_progress_message(payload: &Value) -> Option<Value> {
-    if payload.get("flow").and_then(Value::as_str) != Some("webxui.workbench.pipeline") {
+    if !matches!(
+        payload.get("flow").and_then(Value::as_str),
+        Some("webxui.workbench.delivery" | "webxui.workbench.pipeline")
+    ) {
         return None;
     }
     let run_id = payload.get("run_id").and_then(Value::as_str).unwrap_or("");

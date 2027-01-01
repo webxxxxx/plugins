@@ -24,8 +24,17 @@
 {"name": "wb_diagnostics", "arguments": {"project_id": "<项目 id>"}}
 ```
 
-返回 `checks`（git/项目/工作区布局/agent 可达/flow `webxui.workbench.pipeline` 是否注册）与 `manual` 手动前置清单；
+返回 `checks`（git/项目/工作区布局/agent 可达/flow `webxui.workbench.delivery` 是否注册）与 `manual` 手动前置清单；
 `ok=false` 时按 `missing` 与各 check 的 `detail` 修复。诊断不会自动修改宿主配置、签名或权限。
+
+## 2.1 全链路交付 flow（当前主线，ADR-0190）
+
+工作台创建需求时保存入口传 `start_flow: true`，服务端启动 `webxui.workbench.delivery`；也可以显式调用 `wb_delivery_start`（`project_id`、`requirement_id`）。响应会返回 run 或 `active_run`，不会重复启动同一需求的活跃 run。阶段依次为：需求/规格（G1）→ 原型（G2，可跳过）→ 拆实施票 → 共享 worktree 开发 → 集成 → 质量检查（G4）→ 构建 → 发布。
+
+- 人工确认、Agent 问题、工具审批与 recovery 都在 `workbench.html` 顶栏「待办」的 Flow 请求区回答；`gate` 的批准选项为 `approve`，返工为 `rework` 加 `feedback`。旧的 flow Decision 不是新链路的待办。
+- `wb_delivery_start` 的返回包含 `started`、`effort`、`run` 和更新后的 `requirement`；若返回 `flow_start_error`，需求已保存，可修复后重试该能力。
+- 阶段产物检查能力为 `wb_flow_delivery_check`（`project_id` + `requirement_id`/`effort` + stage），stage 可为 `requirement`、`prototype`、`tickets`、`development`、`quality`。它只读 deck/spec/页面与票据，不读取旧 execution/Decision/watcher。
+- 开发阶段使用 `scope: "effort"` 的共享 worktree；质量阶段在主工作区修复并提交，G4 批准后由 flow 的 `wb_flow_build`/`wb_flow_publish` 写入发布记录。真实宿主端到端证据由 `#284` 回填。
 
 ## 3. 静态/纯逻辑测试（本仓库可离线执行）
 

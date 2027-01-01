@@ -1187,12 +1187,32 @@ pub fn create(
     store["next_id"] = json!(next_id + 1);
     save_store(&project, &store, &format!("chore: create requirement {id}"))?;
     let requirement = view_for(workbench, host, &project, &id)?;
-    Ok(json!({
+    let mut response = json!({
         "project_id": project.id,
         "requirement": requirement,
         "revision": current_revision(&project.workspace),
         "tracker": "deck",
-    }))
+    });
+    if object.get("start_flow").and_then(Value::as_bool) == Some(true) {
+        match super::delivery::start(
+            workbench,
+            host,
+            &json!({
+                "project_id": project.id,
+                "requirement_id": id,
+                "reason": "requirement_create",
+            }),
+        ) {
+            Ok(delivery) => {
+                if let Some(view) = delivery.get("requirement") {
+                    response["requirement"] = view.clone();
+                }
+                response["delivery"] = delivery;
+            }
+            Err(error) => response["flow_start_error"] = json!(error),
+        }
+    }
+    Ok(response)
 }
 
 pub fn update(

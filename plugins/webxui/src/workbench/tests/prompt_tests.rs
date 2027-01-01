@@ -27,6 +27,11 @@ fn workbench_stage_prompts_do_not_require_tailwind() {
     assert_eq!(
         names,
         vec![
+            "delivery-development",
+            "delivery-prototype",
+            "delivery-quality",
+            "delivery-requirement",
+            "delivery-tickets",
             "dev-ticket",
             "dev-ticket-headless",
             "dev-ticket-self-ui",

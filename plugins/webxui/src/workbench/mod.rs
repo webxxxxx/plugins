@@ -10,6 +10,7 @@ mod agent_rules;
 mod artifacts;
 mod attachments;
 mod decisions;
+mod delivery;
 mod dev;
 mod diagnostics;
 mod editor;
@@ -187,6 +188,8 @@ pub fn call(
         "wb_flows_register" => flows::register(host, arguments),
         "wb_flows_cleanup" => flows::cleanup(host, arguments),
         "wb_pipeline_start" => flows::start_pipeline(host, paths, arguments),
+        "wb_delivery_start" => delivery::start(workbench, host, arguments),
+        "wb_flow_delivery_check" => delivery::check(workbench, arguments),
         "wb_reindex" => workbench.reindex(arguments),
         "wb_tasks_list" => workbench.tasks_list(),
         "wb_tasks_get" => workbench.task_get(arguments),
@@ -1136,6 +1139,8 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_flows_register",
     "wb_flows_cleanup",
     "wb_pipeline_start",
+    "wb_delivery_start",
+    "wb_flow_delivery_check",
     "wb_reindex",
     "wb_tasks_list",
     "wb_tasks_get",

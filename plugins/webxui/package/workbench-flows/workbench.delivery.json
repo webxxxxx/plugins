@@ -1,0 +1,708 @@
+{
+  "ir": "flow/2.0",
+  "id": "webxui.workbench.delivery",
+  "version": "1.0.0",
+  "meta": {
+    "title": "WebXUI 全链路交付 flow",
+    "desc": "创建需求后的需求/G1 → 原型/G2 → 拆票 → 需求级共享 worktree 开发 → 集成 → 质量/G4 → 构建 → 发布。阶段由 Agent 托管 activity 执行，人工门是 Agent Worker 上报的 gate Request。"
+  },
+  "contract": {},
+  "interface": {},
+  "bindings": {
+    "agent.prompt_resolve@0": {
+      "provider": "agent"
+    },
+    "managed_turn@0": {
+      "provider": "agent"
+    },
+    "webxui.wb_project_auto_approval_get@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_prompt_render@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_flow_delivery_check@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_requirement_route@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_flow_worktree_prepare@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_flow_worktree_integrate@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_flow_build@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_flow_publish@0": {
+      "provider": "webxui"
+    }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "kind": "value",
+        "out": {
+          "ok": true
+        }
+      },
+      {
+        "id": "agent_prompt",
+        "kind": "task",
+        "uses": "agent.prompt_resolve@0",
+        "in": {
+          "name": "managed-turn"
+        }
+      },
+      {
+        "id": "delivery_policy",
+        "kind": "task",
+        "uses": "webxui.wb_project_auto_approval_get@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          }
+        }
+      },
+      {
+        "id": "require_prompt",
+        "kind": "task",
+        "uses": "webxui.wb_prompt_render@0",
+        "in": {
+          "name": "delivery-requirement",
+          "variables": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
+            },
+            "workspace": {
+              "$from": "/input/workspace"
+            }
+          }
+        }
+      },
+      {
+        "id": "require",
+        "kind": "activity",
+        "uses": "managed_turn@0",
+        "in": {
+          "prompt": {
+            "$from": "/nodes/agent_prompt/out/prompt"
+          },
+          "vars": {
+            "task": {
+              "$from": "/nodes/require_prompt/out/prompt"
+            }
+          },
+          "workspace": {
+            "$from": "/input/workspace"
+          },
+          "preset": "webxui",
+          "stage": "requirement",
+          "max_model_steps": 64,
+          "title": {
+            "$concat": [
+              "WebXUI 交付 · ",
+              {
+                "$from": "/input/requirement_id"
+              },
+              " · 需求与 G1"
+            ]
+          },
+          "policy": {
+            "$from": "/nodes/delivery_policy/out/auto_approval"
+          },
+          "gate": {
+            "id": "g1",
+            "title": "G1 需求与规格确认",
+            "description": "确认需求、规格与验收范围；确认后进入原型或拆票",
+            "approve": "approve",
+            "options": [
+              {
+                "id": "approve",
+                "label": "确认，进入下一阶段"
+              },
+              {
+                "id": "rework",
+                "label": "要求修改"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "require_check",
+        "kind": "task",
+        "uses": "webxui.wb_flow_delivery_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "stage": "requirement"
+        }
+      },
+      {
+        "id": "route",
+        "kind": "task",
+        "uses": "webxui.wb_requirement_route@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          }
+        }
+      },
+      {
+        "id": "proto_prompt",
+        "kind": "task",
+        "uses": "webxui.wb_prompt_render@0",
+        "in": {
+          "name": "delivery-prototype",
+          "variables": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
+            },
+            "workspace": {
+              "$from": "/input/workspace"
+            }
+          }
+        }
+      },
+      {
+        "id": "proto",
+        "kind": "activity",
+        "uses": "managed_turn@0",
+        "in": {
+          "prompt": {
+            "$from": "/nodes/agent_prompt/out/prompt"
+          },
+          "vars": {
+            "task": {
+              "$from": "/nodes/proto_prompt/out/prompt"
+            }
+          },
+          "workspace": {
+            "$from": "/input/workspace"
+          },
+          "preset": "webxui",
+          "stage": "prototype",
+          "max_model_steps": 64,
+          "title": {
+            "$concat": [
+              "WebXUI 交付 · ",
+              {
+                "$from": "/input/requirement_id"
+              },
+              " · 原型与 G2"
+            ]
+          },
+          "policy": {
+            "$from": "/nodes/delivery_policy/out/auto_approval"
+          },
+          "gate": {
+            "id": "g2",
+            "title": "G2 原型确认",
+            "description": "确认原型页面与交互符合需求与规格",
+            "approve": "approve",
+            "options": [
+              {
+                "id": "approve",
+                "label": "确认原型"
+              },
+              {
+                "id": "rework",
+                "label": "要求修改"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "proto_check",
+        "kind": "task",
+        "uses": "webxui.wb_flow_delivery_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "stage": "prototype"
+        }
+      },
+      {
+        "id": "tickets_prompt",
+        "kind": "task",
+        "uses": "webxui.wb_prompt_render@0",
+        "in": {
+          "name": "delivery-tickets",
+          "variables": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
+            },
+            "workspace": {
+              "$from": "/input/workspace"
+            }
+          }
+        }
+      },
+      {
+        "id": "tickets",
+        "kind": "activity",
+        "uses": "managed_turn@0",
+        "in": {
+          "prompt": {
+            "$from": "/nodes/agent_prompt/out/prompt"
+          },
+          "vars": {
+            "task": {
+              "$from": "/nodes/tickets_prompt/out/prompt"
+            }
+          },
+          "workspace": {
+            "$from": "/input/workspace"
+          },
+          "preset": "webxui",
+          "stage": "tickets",
+          "max_model_steps": 64,
+          "title": {
+            "$concat": [
+              "WebXUI 交付 · ",
+              {
+                "$from": "/input/requirement_id"
+              },
+              " · 拆票"
+            ]
+          },
+          "policy": {
+            "$from": "/nodes/delivery_policy/out/auto_approval"
+          }
+        }
+      },
+      {
+        "id": "tickets_check",
+        "kind": "task",
+        "uses": "webxui.wb_flow_delivery_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "stage": "tickets"
+        }
+      },
+      {
+        "id": "dev_worktree",
+        "kind": "activity",
+        "uses": "webxui.wb_flow_worktree_prepare@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "scope": "effort"
+        }
+      },
+      {
+        "id": "dev_prompt",
+        "kind": "task",
+        "uses": "webxui.wb_prompt_render@0",
+        "in": {
+          "name": "delivery-development",
+          "variables": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
+            },
+            "workspace": {
+              "$from": "/nodes/dev_worktree/out/workspace"
+            }
+          }
+        }
+      },
+      {
+        "id": "dev",
+        "kind": "activity",
+        "uses": "managed_turn@0",
+        "in": {
+          "prompt": {
+            "$from": "/nodes/agent_prompt/out/prompt"
+          },
+          "vars": {
+            "task": {
+              "$from": "/nodes/dev_prompt/out/prompt"
+            }
+          },
+          "workspace": {
+            "$from": "/nodes/dev_worktree/out/workspace"
+          },
+          "preset": "webxui",
+          "stage": "development",
+          "max_model_steps": 128,
+          "title": {
+            "$concat": [
+              "WebXUI 交付 · ",
+              {
+                "$from": "/input/requirement_id"
+              },
+              " · 开发"
+            ]
+          },
+          "policy": {
+            "$from": "/nodes/delivery_policy/out/auto_approval"
+          }
+        }
+      },
+      {
+        "id": "integrate",
+        "kind": "activity",
+        "uses": "webxui.wb_flow_worktree_integrate@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "scope": "effort",
+          "worktree_key": {
+            "$from": "/nodes/dev_worktree/out/worktree_key"
+          },
+          "worktree_path": {
+            "$from": "/nodes/dev_worktree/out/worktree_path"
+          },
+          "worktree_branch": {
+            "$from": "/nodes/dev_worktree/out/worktree_branch"
+          },
+          "base_branch": {
+            "$from": "/nodes/dev_worktree/out/base_branch"
+          },
+          "auto_commit": true,
+          "cleanup": true,
+          "keep_worktree": false,
+          "commit_message": {
+            "$concat": [
+              "chore: deliver requirement ",
+              {
+                "$from": "/input/requirement_id"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "dev_check",
+        "kind": "task",
+        "uses": "webxui.wb_flow_delivery_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "stage": "development"
+        }
+      },
+      {
+        "id": "quality_prompt",
+        "kind": "task",
+        "uses": "webxui.wb_prompt_render@0",
+        "in": {
+          "name": "delivery-quality",
+          "variables": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
+            },
+            "workspace": {
+              "$from": "/input/workspace"
+            }
+          }
+        }
+      },
+      {
+        "id": "quality",
+        "kind": "activity",
+        "uses": "managed_turn@0",
+        "in": {
+          "prompt": {
+            "$from": "/nodes/agent_prompt/out/prompt"
+          },
+          "vars": {
+            "task": {
+              "$from": "/nodes/quality_prompt/out/prompt"
+            }
+          },
+          "workspace": {
+            "$from": "/input/workspace"
+          },
+          "preset": "webxui",
+          "stage": "quality",
+          "max_model_steps": 128,
+          "title": {
+            "$concat": [
+              "WebXUI 交付 · ",
+              {
+                "$from": "/input/requirement_id"
+              },
+              " · 质量与 G4"
+            ]
+          },
+          "policy": {
+            "$from": "/nodes/delivery_policy/out/auto_approval"
+          },
+          "gate": {
+            "id": "g4",
+            "title": "G4 发布确认",
+            "description": "确认质量检查、测试与变更，允许构建并发布",
+            "approve": "approve",
+            "options": [
+              {
+                "id": "approve",
+                "label": "确认发布"
+              },
+              {
+                "id": "rework",
+                "label": "要求修改"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "quality_check",
+        "kind": "task",
+        "uses": "webxui.wb_flow_delivery_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "stage": "quality"
+        }
+      },
+      {
+        "id": "build",
+        "kind": "activity",
+        "uses": "webxui.wb_flow_build@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "workspace": {
+            "$from": "/input/workspace"
+          }
+        }
+      },
+      {
+        "id": "publish",
+        "kind": "activity",
+        "uses": "webxui.wb_flow_publish@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "workspace": {
+            "$from": "/input/workspace"
+          },
+          "target": {
+            "kind": "local"
+          }
+        }
+      },
+      {
+        "id": "released",
+        "kind": "value",
+        "out": {
+          "releasePath": {
+            "$from": "/nodes/publish/out/releasePath"
+          },
+          "version": {
+            "$from": "/nodes/publish/out/version"
+          },
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "start",
+        "to": "agent_prompt"
+      },
+      {
+        "from": "agent_prompt",
+        "to": "delivery_policy"
+      },
+      {
+        "from": "delivery_policy",
+        "to": "require_prompt"
+      },
+      {
+        "from": "require_prompt",
+        "to": "require"
+      },
+      {
+        "from": "require",
+        "to": "require_check"
+      },
+      {
+        "from": "require_check",
+        "to": "route"
+      },
+      {
+        "from": "route",
+        "to": "proto_prompt",
+        "when": {
+          "$eq": [
+            {
+              "$from": "/nodes/route/out/next"
+            },
+            "prototype"
+          ]
+        }
+      },
+      {
+        "from": "route",
+        "to": "tickets_prompt",
+        "when": {
+          "$eq": [
+            {
+              "$from": "/nodes/route/out/next"
+            },
+            "spec"
+          ]
+        }
+      },
+      {
+        "from": "proto_prompt",
+        "to": "proto"
+      },
+      {
+        "from": "proto",
+        "to": "proto_check"
+      },
+      {
+        "from": "proto_check",
+        "to": "tickets_prompt"
+      },
+      {
+        "from": "tickets_prompt",
+        "to": "tickets"
+      },
+      {
+        "from": "tickets",
+        "to": "tickets_check"
+      },
+      {
+        "from": "tickets_check",
+        "to": "dev_worktree"
+      },
+      {
+        "from": "dev_worktree",
+        "to": "dev_prompt"
+      },
+      {
+        "from": "dev_prompt",
+        "to": "dev"
+      },
+      {
+        "from": "dev",
+        "to": "integrate"
+      },
+      {
+        "from": "integrate",
+        "to": "dev_check"
+      },
+      {
+        "from": "dev_check",
+        "to": "quality_prompt"
+      },
+      {
+        "from": "quality_prompt",
+        "to": "quality"
+      },
+      {
+        "from": "quality",
+        "to": "quality_check"
+      },
+      {
+        "from": "quality_check",
+        "to": "build"
+      },
+      {
+        "from": "build",
+        "to": "publish"
+      },
+      {
+        "from": "publish",
+        "to": "released"
+      }
+    ]
+  }
+}
