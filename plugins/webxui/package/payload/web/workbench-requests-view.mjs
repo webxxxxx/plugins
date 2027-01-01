@@ -21,6 +21,10 @@ function encodeGroupKey(key) {
   return encodeURIComponent(key);
 }
 
+function isApprovalRequest(request) {
+  return request?.kind === "approval";
+}
+
 function decodeGroupKey(value) {
   try {
     return decodeURIComponent(value || "");
@@ -37,7 +41,7 @@ function renderRequestItem(detail, request) {
   legend.append(el("span", "wb-request-item-title", request.title || request.id));
   if (request.kind) legend.append(badge(requestKindLabel(request)));
   item.append(legend);
-  if (request.description) {
+  if (request.description && !isApprovalRequest(request)) {
     item.append(el("p", "wb-meta wb-request-description", request.description));
   }
   const draft = detail.drafts.get(request.id);
@@ -68,7 +72,9 @@ function renderReadOnlyItem(request) {
   const item = el("section", "wb-request-readonly");
   item.append(el("h5", "wb-request-item-title", request.title || request.id));
   item.append(el("p", "wb-meta", `状态：${requestStatusLabel(request)}${request.kind ? ` · ${requestKindLabel(request)}` : ""}`));
-  if (request.description) item.append(el("p", "wb-meta wb-request-description", request.description));
+  if (request.description && !isApprovalRequest(request)) {
+    item.append(el("p", "wb-meta wb-request-description", request.description));
+  }
   const answer = el("pre", "wb-request-answer");
   answer.textContent = request.answer === undefined || request.answer === null
     ? "（无答案）"
@@ -110,6 +116,11 @@ function renderTechnicalInfo(group) {
   if (group.submissionId) line.append(document.createTextNode(` · 提交标识 ${group.submissionId}`));
   if (deadline.tone === "overdue") line.classList.add("is-overdue");
   meta.append(line);
+  for (const request of Array.isArray(group.requests) ? group.requests : []) {
+    if (!isApprovalRequest(request) || !request.description) continue;
+    meta.append(el("p", "wb-meta", `工具审批参数：${request.title || request.id}`));
+    meta.append(el("pre", "wb-request-answer", request.description));
+  }
   details.append(meta);
   return details;
 }

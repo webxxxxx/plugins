@@ -448,13 +448,17 @@ try {
     await waitFor(`document.getElementById('wb-todo-badge').textContent === '5'`),
   );
   check(
-    "投影包含 owner/role 与超时提示",
+    "折叠卡片只显示操作摘要，超时期限可见",
     await evaluate(`(() => {
       const question = ${cardExpr("g-question")};
       const stringGroup = ${cardExpr("g-string")};
-      return question?.textContent.includes('负责人 alice') &&
-        question?.textContent.includes('角色 operator') &&
-        stringGroup?.querySelector('.wb-request-state-line')?.classList.contains('is-overdue');
+      const approval = ${cardExpr("g-approval")};
+      return question &&
+        !question.textContent.includes('负责人') &&
+        !question.textContent.includes('角色') &&
+        !question.textContent.includes('provider') &&
+        stringGroup?.querySelector('.wb-request-deadline')?.classList.contains('is-overdue') &&
+        !approval?.textContent.includes('参数：{}');
     })()`),
   );
   if (process.env.SMOKE_SCREENSHOT) {
@@ -478,6 +482,17 @@ try {
 
   await openGroup("g-question");
   check(
+    "展开详情的技术信息默认折叠并包含 owner/role",
+    await waitFor(`(() => {
+      const card = ${cardExpr("g-question")};
+      const tech = card?.querySelector('.wb-request-tech');
+      return Boolean(tech) &&
+        !tech.open &&
+        tech.textContent.includes('负责人 alice') &&
+        tech.textContent.includes('角色 operator');
+    })()`),
+  );
+  check(
     "问题模板渲染选项与自由文本",
     await waitFor(
       `Boolean(${cardExpr("g-question")}?.querySelector('[data-request-field="freeText"]')) && Boolean(${cardExpr("g-question")}?.querySelector('input[data-request-field="selected"][value="b"]'))`,
@@ -493,6 +508,20 @@ try {
   check("提交问题组", await waitGroupGone("g-question"));
 
   await openGroup("g-approval");
+  check(
+    "审批详情只显示工具名，参数在默认折叠技术信息",
+    await waitFor(`(() => {
+      const card = ${cardExpr("g-approval")};
+      const item = card?.querySelector('.wb-request-item');
+      const tech = card?.querySelector('.wb-request-tech');
+      return Boolean(item) &&
+        !item.textContent.includes('参数：{}') &&
+        Boolean(tech) &&
+        !tech.open &&
+        tech.textContent.includes('工具审批参数') &&
+        tech.querySelector('.wb-request-answer')?.textContent.includes('参数：{}');
+    })()`),
+  );
   check(
     "审批模板渲染 decision/remember",
     await waitFor(`Boolean(${cardExpr("g-approval")}?.querySelector('input[data-request-field="decision"][value="approve"]'))`),
@@ -567,6 +596,20 @@ try {
   check(
     "已处理组没有提交按钮",
     await evaluate(`!${cardExpr("g-string")}.querySelector('[data-request-action="submit"]')`),
+  );
+  await openGroup("g-approval");
+  check(
+    "历史只读审批详情隐藏参数并可展开技术信息",
+    await waitFor(`(() => {
+      const card = ${cardExpr("g-approval")};
+      const readonly = card?.querySelector('.wb-request-readonly');
+      const tech = card?.querySelector('.wb-request-tech');
+      return Boolean(readonly) &&
+        !readonly.textContent.includes('参数：{}') &&
+        Boolean(tech) &&
+        !tech.open &&
+        tech.querySelector('.wb-request-answer')?.textContent.includes('参数：{}');
+    })()`),
   );
   check("无控制台异常", consoleErrors.length === 0, consoleErrors);
 } catch (error) {

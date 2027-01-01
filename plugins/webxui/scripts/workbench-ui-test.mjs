@@ -1264,6 +1264,18 @@ test("flow request cards hide run internals behind collapsed technical details",
   assert.match(view, /function renderTechnicalInfo\(group\)/);
   assert.match(view, /el\("details", "wb-request-tech"\)/);
   assert.match(view, /wrap\.append\(renderTechnicalInfo\(group\)\)/);
+  assert.match(view, /function isApprovalRequest\(request\)/);
+  assert.equal(
+    (view.match(/!isApprovalRequest\(request\)/g) ?? []).length,
+    3,
+    "approval 描述不在详情主体/只读主体直接渲染，技术信息按同一谓词收参数",
+  );
+  assert.match(
+    view,
+    /if \(request\.description && !isApprovalRequest\(request\)\)/,
+  );
+  assert.match(view, /工具审批参数：\$\{request\.title \|\| request\.id\}/);
+  assert.match(view, /el\("pre", "wb-request-answer", request\.description\)/);
   const css = fs.readFileSync(
     new URL("../package/payload/web/workbench.css", import.meta.url),
     "utf8",
