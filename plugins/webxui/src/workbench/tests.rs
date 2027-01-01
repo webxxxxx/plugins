@@ -1828,7 +1828,20 @@ fn workspace_file_hash_is_stable_and_git_is_best_effort() {
 #[derive(Default)]
 struct FakeAgent {
     calls: Mutex<Vec<(String, Value)>>,
-    project_open_error: Option<String>,
+    project_open_error: Mutex<Option<String>>,
+    project_open_response: Option<Value>,
+}
+
+impl FakeAgent {
+    fn calls_named(&self, capability: &str) -> Vec<(String, Value)> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, _)| name == capability)
+            .cloned()
+            .collect()
+    }
 }
 
 impl super::agent_host::AgentHost for FakeAgent {
@@ -1836,13 +1849,17 @@ impl super::agent_host::AgentHost for FakeAgent {
         self.calls.lock().unwrap().push((capability.to_string(), arguments));
         match capability {
             "status" => Ok(json!({ "ok": true, "model": "fake-model" })),
-            "project_open" => match &self.project_open_error {
-                Some(error) => Err(error.clone()),
-                None => Ok(json!({
-                    "ok": true,
-                    "project": { "name": "fake-project" },
-                })),
-            },
+            "project_open" => {
+                if let Some(error) = self.project_open_error.lock().unwrap().as_ref() {
+                    return Err(error.clone());
+                }
+                Ok(self.project_open_response.clone().unwrap_or_else(|| {
+                    json!({
+                        "ok": true,
+                        "project": { "name": "fake-project" },
+                    })
+                }))
+            }
             other => Err(format!("fake agent does not provide {other}")),
         }
     }
@@ -1850,14 +1867,6 @@ impl super::agent_host::AgentHost for FakeAgent {
 
 fn agent_workbench(paths: &Paths, agent: Arc<FakeAgent>) -> Workbench {
     Workbench::with_agent_tracker(paths, agent, Arc::new(FakeTracker::default()))
-}
-
-fn agent_workbench_with_tracker(
-    paths: &Paths,
-    agent: Arc<FakeAgent>,
-    tracker: Arc<FakeTracker>,
-) -> Workbench {
-    Workbench::with_agent_tracker(paths, agent, tracker)
 }
 
 
@@ -3212,15 +3221,9 @@ fn delivery_start_registers_agent_project_assigns_effort_and_reuses_an_active_ru
     let effort = started["effort"].as_str().expect("effort").to_string();
     assert_eq!(started["started"], json!(true));
     assert_eq!(effort, format!("demo-app-{requirement_id}"));
-    let opened = agent
-        .calls
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|(capability, _)| capability == "project_open")
-        .cloned()
-        .expect("project_open");
-    assert_eq!(opened.1["path"], json!(workspace.to_string_lossy()));
+    let opened = agent.calls_named("project_open");
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].1["path"], json!(workspace.to_string_lossy()));
     let start = host.starts.lock().unwrap().last().cloned().expect("start");
     assert_eq!(start["flow"], json!("webxui.workbench.delivery"));
     assert_eq!(start["input"]["project_id"], json!("p1"));
@@ -3263,13 +3266,7 @@ fn delivery_start_registers_agent_project_assigns_effort_and_reuses_an_active_ru
         "活跃 delivery run 存在时不得重复启动"
     );
     assert_eq!(
-        agent
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(capability, _)| capability == "project_open")
-            .count(),
+        agent.calls_named("project_open").len(),
         1,
         "已有活跃 run 时不重复登记 Agent 项目"
     );
@@ -3280,10 +3277,8 @@ fn delivery_start_registers_agent_project_assigns_effort_and_reuses_an_active_ru
 #[test]
 fn delivery_start_does_not_start_flow_when_agent_project_registration_fails() {
     let paths = paths();
-    let agent = Arc::new(FakeAgent {
-        calls: Mutex::new(Vec::new()),
-        project_open_error: Some("agent unavailable".to_string()),
-    });
+    let agent = Arc::new(FakeAgent::default());
+    *agent.project_open_error.lock().unwrap() = Some("agent unavailable".to_string());
     let wb = agent_workbench(&paths, Arc::clone(&agent));
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
@@ -3304,16 +3299,7 @@ fn delivery_start_does_not_start_flow_when_agent_project_registration_fails() {
         json!({"project_id": "p1", "requirement_id": requirement_id}),
     );
     assert!(error.contains("Agent 项目登记失败"), "{error}");
-    assert_eq!(
-        agent
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(capability, _)| capability == "project_open")
-            .count(),
-        1
-    );
+    assert_eq!(agent.calls_named("project_open").len(), 1);
     assert!(
         host.starts.lock().unwrap().is_empty(),
         "Agent 项目登记失败时不得启动 flow"
@@ -3341,6 +3327,56 @@ fn delivery_start_does_not_start_flow_when_agent_project_registration_fails() {
     assert!(
         host.starts.lock().unwrap().is_empty(),
         "保存需求时登记失败也不得启动 flow"
+    );
+
+    *agent.project_open_error.lock().unwrap() = None;
+    let retried = call_ok(
+        &wb,
+        &host,
+        "wb_delivery_start",
+        json!({"project_id": "p1", "requirement_id": requirement_id}),
+    );
+    assert_eq!(retried["started"], json!(true), "{retried}");
+    assert_eq!(agent.calls_named("project_open").len(), 3);
+    assert_eq!(
+        host.starts.lock().unwrap().len(),
+        1,
+        "登记失败后解除故障可重试启动 run"
+    );
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn delivery_start_does_not_start_flow_when_agent_project_response_lacks_name() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent {
+        project_open_response: Some(json!({ "ok": true, "project": {} })),
+        ..FakeAgent::default()
+    });
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "缺少项目名"}),
+    );
+    let requirement_id = created["requirement"]["id"]
+        .as_str()
+        .expect("requirement id")
+        .to_string();
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_delivery_start",
+        json!({"project_id": "p1", "requirement_id": requirement_id}),
+    );
+    assert!(error.contains("没有返回项目名"), "{error}");
+    assert!(
+        host.starts.lock().unwrap().is_empty(),
+        "Agent 登记响应缺少项目名时不得启动 flow"
     );
     let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
@@ -3383,7 +3419,7 @@ fn requirement_create_with_start_flow_enters_delivery_flow() {
 fn delivery_check_requires_spec_pages_tickets_and_all_tickets_done() {
     let paths = paths();
     let tracker = Arc::new(FakeTracker::default());
-    let wb = agent_workbench_with_tracker(&paths, Arc::new(FakeAgent::default()), tracker.clone());
+    let wb = Workbench::with_agent_tracker(&paths, Arc::new(FakeAgent::default()), tracker.clone());
     let host = FakeHost::default();
     let (_created, workspace) = create_project(&wb, &host, "complex");
     let created = call_ok(
