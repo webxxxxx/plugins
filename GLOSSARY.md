@@ -124,8 +124,40 @@ deck 的普通 issue（kind=bug），不是 map/spec 容器，也不是 spec-tic
 _Avoid_: 故障需求、需求 bug、workbench bug 表
 
 **缺陷分诊（Bug triage）**:
-实施带 `needs-triage` 的缺陷票前的只读预检：工作台创建 `stage=triage` 的后台 Agent 会话（项目主工作区，不建开发 worktree、不把票据置为 doing、不占开发车道），确认复现、影响、验收判据与依赖。信息不足时 Agent 用 `question` 进入工作台待办；信息足够时通过 Deck 标签移除 `needs-triage`、添加 `ready-for-agent` 并写分诊评论，后台 follow-up 任务再自动转入实施。分诊阶段不参与项目问题自动审批。
+flow 中实施带 `needs-triage` 的缺陷票前的只读预检：flow 为该 Task 建立项目主工作区的 background Agent 会话，Agent 只读确认复现、影响、验收判据与依赖，不改代码、不建开发 worktree、不占开发车道。信息不足时问题以 flow RequestGroup 进入待办，回答后同一 Task 继续；确认可实施后由 flow 进入实施，不由 WebXUI 标签变化或后台 follow-up 任务推进。分诊问题按既有策略不参与自动审批。
 _Avoid_: 缺陷修复、直接实施 bug
+
+**Task（flow 任务）**:
+flow 中持久化的逻辑工作单元；根 Task 即一次 flow run，子 Task 对应节点或子流程，状态只能由 flow 修改。
+_Avoid_: execution、job、把 flow node 当成逻辑任务
+
+**Attempt（尝试）**:
+Worker 对 Task 的一次有界执行，可以以 completed、needs_input、failed 或 cancelled 结束；Agent 的一次 turn 对应一次 Attempt，问题回答后由新的 Attempt 继续同一 Task。
+_Avoid_: 重试次数、执行记录
+
+**Worker（执行 worker）**:
+从 flow 领取 Attempt、执行一种 activity 并上报结构化结果的执行者；Agent worker 执行 Agent turn，WebXUI 提供领域动作 worker。worker 不拥有 Task 状态。
+_Avoid_: 后台任务、进程释放/唤起钩子
+
+**Request（等待请求）**:
+flow 中一个等待人工输入的持久请求项，例如提问、审批、人工门或恢复裁决；它不是 WebXUI Decision。
+_Avoid_: 待办记录、Agent pending interaction
+
+**RequestGroup（请求组）**:
+一次用户提交对应的一组 Request，组内原子提交并校验必填项；flow 等它被回答后恢复对应 Task。
+_Avoid_: 待办列表、表单副本
+
+**托管 Agent 会话（Managed Agent session）**:
+由某个 Task 独占、只用于该 Task 的 background Agent 会话；跨该 Task 的多个问题回合复用，从不切换用户的 active 会话，终态后保留 transcript 供审计。
+_Avoid_: 当前会话、用户聊天会话
+
+**流程定义版本（Flow revision）**:
+flow 注册表中一套不可变工作流定义的 revision；Task 在建立时固定 revision，之后定义的变化只影响新 Task。
+_Avoid_: flow version（作者版本）、修改运行中的流程
+
+**Prompt 资源（Prompt asset）**:
+插件 SPK 内 `payload/prompts/<name>.md` 形式的只读 prompt 数据，按插件 id 与 prompt 文件名引用；内容随插件版本发布，Task 建立时固定解析到的插件版本与 prompt hash。
+_Avoid_: flow 内联提示词、prompt 管理服务
 
 **手动发布（Manual publish）**:
 不依赖 G4 的发布入口，打包当前工作区快照并写入 releases 记录；未完成 ticket 只警告不阻止，记录当时已完成的 ticket 列表，不做按 ticket 隔离打包。
