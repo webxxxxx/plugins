@@ -159,6 +159,10 @@ _Avoid_: flow version（作者版本）、修改运行中的流程
 插件 SPK 内 `payload/prompts/<name>.md` 形式的只读 prompt 文件，按插件 id 与 prompt 文件名引用；内容随插件版本发布，WorkUnit 创建时固定插件版本与 prompt hash。
 _Avoid_: flow 内联提示词、prompt 管理服务
 
+**Prompt 固定（Prompt pin）**:
+WorkUnit 创建时解析 prompt 得到的 `{plugin, name, version, sha256}` 引用，以及 Agent 插件 data 目录 `prompts/<plugin>/<name>/<version>/<sha256>.md` 的内容寻址快照。后续 Attempt 优先从快照解析，升级插件不改变旧 WorkUnit；快照与当前 SPK 都缺失、版本不符或哈希不符时明确失败，不回退到当前文件。
+_Avoid_: prompt 热更新、静默回退当前 prompt、prompt 缓存
+
 **手动发布（Manual publish）**:
 不依赖 G4 的发布入口，打包当前工作区快照并写入 releases 记录；未完成 ticket 只警告不阻止，记录当时已完成的 ticket 列表，不做按 ticket 隔离打包。
 _Avoid_: 强制发布、G4 发布

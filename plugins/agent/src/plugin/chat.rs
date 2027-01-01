@@ -184,6 +184,9 @@ impl AgentPlugin {
         let started = self.runtime.block_on(async {
             let session = self.resolve_chat_session(requested_session).await?;
             let session_id = session.id();
+            if self.session_is_managed(session_id) {
+                return Err("flow 托管会话只能通过 flow 回答；不能直接 chat".to_string());
+            }
             let workspace_canon = std::fs::canonicalize(session.workspace())
                 .map_err(|error| format!("当前项目工作区不可用：{error}"))?;
             let data_attachments = self.data_dir.join("attachments");
@@ -322,6 +325,18 @@ impl AgentPlugin {
                 model_prompt.push_str(&interaction_prompt);
             }
             self.sync_session_policy(session_id);
+            let managed_ids: HashSet<SessionId> = {
+                let overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                overrides
+                    .sessions
+                    .iter()
+                    .filter(|(_, entry)| entry.managed.is_some())
+                    .filter_map(|(id, _)| parse_session_id(id).ok())
+                    .collect()
+            };
             let mut state = self.state.lock().await;
             let running = session_running(&state, session_id);
             if running {
@@ -345,7 +360,7 @@ impl AgentPlugin {
                 return Ok::<ChatStart, String>(ChatStart::Steered { session_id });
             }
             let max_concurrent = self.config.max_concurrent_sessions.max(1);
-            if running_session_count(&state) >= max_concurrent {
+            if running_session_count_excluding(&state, &managed_ids) >= max_concurrent {
                 return Err(format!(
                     "已达最大并发会话数（{max_concurrent}），请等待其他会话结束或调大 max_concurrent_sessions"
                 ));
@@ -523,6 +538,7 @@ impl AgentPlugin {
                         host_events_enabled,
                         refresh_transcript_on_start,
                         question_events,
+                        None,
                     )
                     .await;
                 });
@@ -566,6 +582,11 @@ impl AgentPlugin {
                 }
             };
             if let Some(session) = session {
+                if let Some(id) = session_id {
+                    if self.session_is_managed(id) {
+                        return Err("flow 托管会话只能由 flow 取消；不能直接 cancel".to_string());
+                    }
+                }
                 session.cancel_runs();
                 if let Some(id) = session_id {
                     self.bridge.clear_pending_for_session(id);
@@ -583,113 +604,5 @@ impl AgentPlugin {
     }
 
 
-    pub(super) fn approve(&self, arguments: &Value) -> Result<String, String> {
-        let object = arguments
-            .as_object()
-            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-        for key in object.keys() {
-            if !matches!(
-                key.as_str(),
-                "tool_call_id" | "session_id" | "decision" | "remember"
-            ) {
-                return Err(format!("unknown argument: {key}"));
-            }
-        }
-        let requested_session = match object.get("session_id") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(raw)) if !raw.trim().is_empty() => {
-                Some(parse_session_id(raw)?)
-            }
-            Some(_) => return Err("session_id must be a session id string".to_string()),
-        };
-        let tool_call_id = object
-            .get("tool_call_id")
-            .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| "tool_call_id must be a non-empty string".to_string())?;
-        let decision = match object.get("decision").and_then(Value::as_str) {
-            Some("approve") => ApprovalDecision::Approve,
-            Some("deny") => ApprovalDecision::Deny,
-            _ => return Err("decision must be approve or deny".to_string()),
-        };
-        let remember = object
-            .get("remember")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if remember && decision != ApprovalDecision::Approve {
-            return Err("只有批准时才能记住本会话授权".to_string());
-        }
-        let key = self.bridge.find_pending_key(requested_session, tool_call_id)?;
-        let remember_target = if remember {
-            let Some(target) = self.bridge.pending_remember_target(&key) else {
-                return Err(format!("没有待处理的审批：{tool_call_id}"));
-            };
-            Some(target)
-        } else {
-            None
-        };
-        let entry = self
-            .bridge
-            .take_pending(&key)
-            .ok_or_else(|| format!("没有待处理的审批：{tool_call_id}"))?;
-        if entry.sender.send(decision).is_err() {
-            return Err(format!("审批已超时或等待方已结束：{tool_call_id}"));
-        }
-        // 外部 UI（WebXUI Decision、approve 能力）批准/拒绝后，agent 面板也要移除
-        // 同一张待审批卡；否则两个审批界面会不同步。
-        let decision_text = match decision {
-            ApprovalDecision::Approve => "approve",
-            ApprovalDecision::Deny => "deny",
-        };
-        emit(
-            "notifications/message",
-            json!({
-                "type": "approval_resolved",
-                "session_id": key.0.to_string(),
-                "tool_call_id": key.1.clone(),
-                "decision": decision_text,
-            }),
-        );
-        self.bridge.notify(
-            "resolved",
-            json!({
-                "session_id": key.0.to_string(),
-                "tool_call_id": key.1.clone(),
-                "decision": decision_text,
-            }),
-        );
-        if let Some(((session_id, _), tool_name)) = remember_target {
-            let added = {
-                let mut overrides = self
-                    .session_overrides
-                    .lock()
-                    .expect("session override lock poisoned");
-                let entry = overrides
-                    .sessions
-                    .entry(session_id.to_string())
-                    .or_default();
-                if entry.approved_tools.iter().any(|item| item == &tool_name) {
-                    false
-                } else {
-                    entry.approved_tools.push(tool_name.clone());
-                    true
-                }
-            };
-            if let Err(error) = self.save_session_overrides() {
-                if added {
-                    let mut overrides = self
-                        .session_overrides
-                        .lock()
-                        .expect("session override lock poisoned");
-                    if let Some(entry) = overrides.sessions.get_mut(&session_id.to_string()) {
-                        entry.approved_tools.retain(|item| item != &tool_name);
-                    }
-                }
-                return Err(error);
-            }
-            self.bridge.remember_tool(session_id, &tool_name);
-        }
-        Ok(json!({"ok": true}).to_string())
-    }
 
 }

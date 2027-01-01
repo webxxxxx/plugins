@@ -15,8 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use config::{Config, ID};
-use plugin::AgentPlugin;
+use plugin::{AgentPlugin, AgentService};
 use svcd_plugin::{serve, Context};
+use std::sync::Arc;
 
 fn active_config_path(context: &Context) -> Option<PathBuf> {
     if let Some(path) = env::var_os("SVCD_CONFIG").filter(|value| !value.is_empty()) {
@@ -70,13 +71,15 @@ fn main() -> ExitCode {
     let peer = context.peer();
     let host_events = context.host_events();
     let plugin = match AgentPlugin::new_with_peer(config, &data_dir, skills_root, peer) {
-        Ok(plugin) => plugin,
+        Ok(plugin) => Arc::new(plugin),
         Err(error) => {
             eprintln!("{ID}: {error}");
             return ExitCode::FAILURE;
         }
     };
     plugin.start_host_event_listener(host_events);
-    serve(context, plugin);
+    plugin.ensure_deferred_host_tools();
+    plugin.start_managed_worker();
+    serve(context, AgentService(plugin));
     ExitCode::SUCCESS
 }

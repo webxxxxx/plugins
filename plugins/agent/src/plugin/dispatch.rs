@@ -4,6 +4,27 @@ impl Plugin for AgentPlugin {
     const CAPABILITIES: &'static [&'static str] = CAPABILITIES;
 
     fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+        self.call_capability(name, arguments)
+    }
+}
+
+/// 共享 `AgentPlugin` 的宿主服务包装；后台 flow worker 持有同一份 `Arc`。
+pub struct AgentService(pub Arc<AgentPlugin>);
+
+impl Plugin for AgentService {
+    const CAPABILITIES: &'static [&'static str] = CAPABILITIES;
+
+    fn call(&mut self, name: &str, arguments: &Value) -> ToolOutcome {
+        self.0.call_capability(name, arguments)
+    }
+
+    fn status(&self) -> Option<String> {
+        self.0.status_text()
+    }
+}
+
+impl AgentPlugin {
+    pub(crate) fn call_capability(&self, name: &str, arguments: &Value) -> ToolOutcome {
         self.ensure_deferred_host_tools();
         if self.host_catalog_dirty.swap(false, Ordering::Relaxed) {
             self.core_rebuild_pending.store(true, Ordering::Relaxed);
@@ -114,6 +135,9 @@ impl Plugin for AgentPlugin {
             "chat" => self.chat(arguments),
             "cancel" => self.cancel(arguments),
             "approve" => self.approve(arguments),
+            "managed_turn" => self.managed_turn_capability(arguments),
+            "prompt_resolve" => self.prompt_resolve_capability(arguments),
+            "managed_status" => self.managed_status_capability(arguments),
             other => Err(format!("unknown tool: {other}")),
         };
         match result {
@@ -144,7 +168,7 @@ impl Plugin for AgentPlugin {
         }
     }
 
-    fn status(&self) -> Option<String> {
+    pub(crate) fn status_text(&self) -> Option<String> {
         let (model, key) = self
             .providers
             .resolve(None)

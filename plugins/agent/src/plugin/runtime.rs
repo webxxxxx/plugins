@@ -418,17 +418,18 @@ impl AgentPlugin {
         project: &str,
     ) -> Result<Option<SessionId>, String> {
         let metas = self.catalog.sessions_in_project(project);
-        let archived_ids: HashSet<String> = {
+        let (archived_ids, managed_ids): (HashSet<String>, HashSet<String>) = {
             let overrides = self
                 .session_overrides
                 .lock()
                 .expect("session override lock poisoned");
-            overrides
-                .sessions
-                .iter()
-                .filter(|(_, entry)| entry.archived)
-                .map(|(id, _)| id.clone())
-                .collect()
+            let mut archived = HashSet::new();
+            let mut managed = HashSet::new();
+            for (id, entry) in &overrides.sessions {
+                if entry.archived { archived.insert(id.clone()); }
+                if entry.managed.is_some() { managed.insert(id.clone()); }
+            }
+            (archived, managed)
         };
         let running_ids: HashSet<SessionId> = {
             let state = self.state.lock().await;
@@ -449,7 +450,10 @@ impl AgentPlugin {
             if meta.root_session_id.is_some() {
                 continue;
             }
-            if archived_ids.contains(&meta.id.to_string()) || running_ids.contains(&meta.id) {
+            if archived_ids.contains(&meta.id.to_string())
+                || managed_ids.contains(&meta.id.to_string())
+                || running_ids.contains(&meta.id)
+            {
                 continue;
             }
             let stats = self

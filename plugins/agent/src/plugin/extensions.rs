@@ -1,28 +1,28 @@
 use super::*;
 
 impl AgentPlugin {
-    pub(super) fn ensure_deferred_host_tools(&mut self) {
-        let host_tools = self.host_tools_pending;
-        let extensions = self.extension_host_pending;
+    pub(crate) fn ensure_deferred_host_tools(&self) {
+        let host_tools = self.host_tools_pending.swap(false, Ordering::AcqRel);
+        let extensions = self.extension_host_pending.swap(false, Ordering::AcqRel);
         if !host_tools && !extensions {
             return;
         }
-        self.host_tools_pending = false;
         let before_prompt = self.extension_prompt();
         if extensions {
-            self.extension_host_pending = false;
             if let Err(error) = self.refresh_extensions_from_host() {
                 log_warn!("刷新 Agent 扩展目录失败：{error}");
-                self.extension_host_pending = true;
+                self.extension_host_pending.store(true, Ordering::Release);
             }
         }
         let needs_rebuild = host_tools || before_prompt != self.extension_prompt();
         if needs_rebuild {
             if let Err(error) = self.rebuild_core_for_new_sessions() {
                 log_warn!("加载宿主工具或扩展语法失败：{error}");
-                self.host_tools_pending = host_tools;
+                if host_tools {
+                    self.host_tools_pending.store(true, Ordering::Release);
+                }
                 if extensions {
-                    self.extension_host_pending = true;
+                    self.extension_host_pending.store(true, Ordering::Release);
                 }
             }
         }

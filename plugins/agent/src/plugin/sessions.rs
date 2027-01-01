@@ -49,6 +49,9 @@ impl AgentPlugin {
             let archived = entry.is_some_and(|entry| entry.archived);
             let pinned = entry.is_some_and(|entry| entry.pinned);
             let forked_from = entry.and_then(|entry| entry.forked_from.clone());
+            let managed_work_unit = entry
+                .and_then(|entry| entry.managed.as_ref())
+                .map(|marker| marker.work_unit_id.clone());
             let index_entry = entries.get(&meta.id);
             let title = match entry
                 .and_then(|entry| entry.title.as_ref())
@@ -87,6 +90,8 @@ impl AgentPlugin {
                 "archived": archived,
                 "pinned": pinned,
                 "forked_from": forked_from,
+                "managed": managed_work_unit.is_some(),
+                "managed_work_unit_id": managed_work_unit,
                 "active": active_id == Some(meta.id),
                 "running": running_ids.contains(&meta.id),
                 "running_subagents": if running_ids.contains(&meta.id) { running_subagents } else { 0 },
