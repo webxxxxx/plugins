@@ -12,6 +12,7 @@ import {
   prototypeEntryPolicy,
   prototypeProjectMode,
   releaseFixedOptions,
+  workbenchHomeUrl,
 } from "./workbench-model.mjs";
 import {
   hideRequirementDeckDetail,
@@ -55,8 +56,9 @@ bindDialogDismiss(document);
 const ui = pluginUI();
 const $ = (id) => document.getElementById(id);
 const urlParams = new URLSearchParams(location.search);
-const embedded = urlParams.get("embed") === "1";
-const todoJump = !embedded && urlParams.get("todo") === "1";
+const mode = document.documentElement.dataset.wbMode || "";
+const embedded = mode === "embed";
+const todoJump = mode === "todo";
 const returnWorkspace = urlParams.get("workspace") || "";
 const requestedProject = urlParams.get("project");
 const requestedTab = ["requirement", "prototype", "development", "release"].includes(
@@ -1830,9 +1832,7 @@ todoDrawer?.addEventListener("scroll", () => {
 });
 function closeTodoDrawer() {
   if (todoJump) {
-    const home = new URL("index.html", location.href);
-    if (returnWorkspace) home.searchParams.set("workspace", returnWorkspace);
-    location.href = home.toString();
+    location.href = workbenchHomeUrl(location.href, returnWorkspace);
     return;
   }
   setTodoDrawer(false);

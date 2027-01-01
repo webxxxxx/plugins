@@ -9573,13 +9573,12 @@ function handleMessage(method, params) {
 }
 function bindEvents() {
   byId('managed_open_todo')?.addEventListener('click', () => {
-    const session = view.sessions.find((row) => row.id === view.sessionId);
     void openFlowRequestsTodo({
       ui,
       showToast,
       location,
       window,
-      workspace: session?.workspace || '',
+      workspace: workspaceFromSessions(view.sessions, view.sessionId),
     });
   });
   document.addEventListener('mouseup', () => {

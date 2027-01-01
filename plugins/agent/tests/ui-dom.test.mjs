@@ -825,6 +825,7 @@ const stateManaged = {
       running_subagents: 0,
       managed: true,
       managed_work_unit_id: 'wu-flow-1',
+      workspace: 'D:\\work\\DeckCraft',
     },
   ],
   messages: [
@@ -870,7 +871,7 @@ await runCheck(
     );
     body.dataset.flowlink = String(
       opened?.location?.href ===
-        location.origin + '/plugin-ui/webxui/flow-token/workbench.html?todo=1',
+        location.origin + '/plugin-ui/webxui/flow-token/workbench.html?todo=1&workspace=D%3A%5Cwork%5CDeckCraft',
     );
   }, 1600);`,
   { managed: 'true', flowlink: 'true' },

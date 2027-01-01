@@ -7,7 +7,7 @@
  */
 import { bindDialogDismiss, closeDialog, openDialog } from "../dialogs.mjs";
 import { pluginUI } from "../plugin-ui.mjs";
-import { importedProjectSelection } from "../workbench-model.mjs";
+import { importedProjectSelection, matchWorkspaceProject } from "../workbench-model.mjs";
 import { createTreeFold } from "./tree-fold.js";
 import {
   applyDevelopmentMigrations,
@@ -26,12 +26,6 @@ const treeFold = createTreeFold();
 
 const STORE_KEY = "webxui.workbench.state";
 const FILE_FORMAT = "webxui-file/1";
-
-function normalizedWorkspace(value) {
-  let text = String(value || "");
-  if (text.startsWith("\\\\?\\")) text = text.slice(4);
-  return text.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-}
 
 /** @type {{files: any[], docs: Map<string, any>, selected: {kind:'project'|'page', fileId:string, page?:string}|null, expanded: Set<string>, busy: boolean}} */
 let stageSeq = 0;
@@ -2907,10 +2901,7 @@ async function boot() {
     await loadFiles();
     const requestedWorkspace = new URLSearchParams(location.search).get("workspace");
     if (requestedWorkspace) {
-      const target = state.complexes.find(
-        (project) =>
-          normalizedWorkspace(project.workspace) === normalizedWorkspace(requestedWorkspace),
-      );
+      const target = matchWorkspaceProject(state.complexes, requestedWorkspace);
       if (target) {
         await selectComplex(target.id);
         return;

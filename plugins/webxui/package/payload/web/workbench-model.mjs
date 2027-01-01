@@ -321,3 +321,38 @@ export function flowRunActions(run) {
   }
   return actions;
 }
+
+/** 归一化工作区路径，用于把 Agent 会话/工作树 workspace 匹配回 complex 项目。 */
+export function normalizeWorkspacePath(value) {
+  let text = String(value ?? "").trim();
+  if (text.startsWith("\\\\?\\")) text = text.slice(4);
+  text = text.replace(/\\+/g, "/").replace(/\/+/g, "/");
+  if (text.length > 1) text = text.replace(/\/+$/, "");
+  return text.toLowerCase();
+}
+
+/** 找到包含 workspace 的最具体 complex 项目（主工作区或 `.worktrees/**` 子目录）。 */
+export function matchWorkspaceProject(projects, workspace) {
+  const target = normalizeWorkspacePath(workspace);
+  if (!target) return null;
+  let best = null;
+  let bestLength = -1;
+  for (const project of Array.isArray(projects) ? projects : []) {
+    const root = normalizeWorkspacePath(project?.workspace);
+    if (!root) continue;
+    if (target !== root && !target.startsWith(`${root}/`)) continue;
+    if (root.length > bestLength) {
+      best = project;
+      bestLength = root.length;
+    }
+  }
+  return best;
+}
+
+/** 待办专用视图关闭时返回的 WebXUI 首页地址（保留 workspace 作为打开项目的上下文）。 */
+export function workbenchHomeUrl(locationHref, workspace = "") {
+  const home = new URL("index.html", locationHref);
+  const value = typeof workspace === "string" ? workspace.trim() : "";
+  if (value) home.searchParams.set("workspace", value);
+  return home.toString();
+}

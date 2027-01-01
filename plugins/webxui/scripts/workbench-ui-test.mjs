@@ -15,6 +15,8 @@ import {
   formatLocalTimestamp,
   importedProjectSelection,
   isCompletionComment,
+  matchWorkspaceProject,
+  normalizeWorkspacePath,
   popDetailStack,
   releaseFixedOptions,
   prototypeEntryPolicy,
@@ -25,6 +27,7 @@ import {
   requirementRetryDisabled,
   sameDetail,
   ticketStatusTone,
+  workbenchHomeUrl,
 } from "../package/payload/web/workbench-model.mjs";
 import {
   WORKBENCH_ROUTES,
@@ -1161,6 +1164,40 @@ test("todo drawer expands to the full viewport and keeps its existing controls",
   assert.match(js, /event\.key === "Escape" && !\$\("wb-todo-drawer"\)\?\.hidden/);
 });
 
+test("workspace matching opens complex projects from main and worktree paths", () => {
+  const projects = [
+    { id: "grid", workspace: "D:\\work\\GridCraft" },
+    { id: "nested", workspace: "D:\\work\\GridCraft\\Nested" },
+  ];
+  assert.equal(
+    normalizeWorkspacePath("\\\\?\\D:\\work\\GridCraft\\"),
+    "d:/work/gridcraft",
+  );
+  assert.equal(
+    matchWorkspaceProject(projects, "\\\\?\\D:\\work\\GridCraft\\.worktrees\\effort-key")?.id,
+    "grid",
+  );
+  assert.equal(
+    matchWorkspaceProject(projects, "d:/work/gridcraft/nested")?.id,
+    "nested",
+  );
+  assert.equal(matchWorkspaceProject(projects, "D:/work/gridcraft2"), null);
+  assert.equal(matchWorkspaceProject(projects, ""), null);
+  assert.equal(
+    workbenchHomeUrl(
+      "http://127.0.0.1:8787/plugin-ui/webxui/token-1/workbench.html?todo=1",
+    ),
+    "http://127.0.0.1:8787/plugin-ui/webxui/token-1/index.html",
+  );
+  assert.equal(
+    workbenchHomeUrl(
+      "http://127.0.0.1:8787/plugin-ui/webxui/token-1/workbench.html?todo=1",
+      "\\\\?\\D:\\work\\GridCraft",
+    ),
+    "http://127.0.0.1:8787/plugin-ui/webxui/token-1/index.html?workspace=%5C%5C%3F%5CD%3A%5Cwork%5CGridCraft",
+  );
+});
+
 test("standalone workbench redirects home and todo-only close returns to the project home", () => {
   const html = fs.readFileSync(
     new URL("../package/payload/web/workbench.html", import.meta.url),
@@ -1169,17 +1206,22 @@ test("standalone workbench redirects home and todo-only close returns to the pro
   assert.match(html, /const todoJump = !embedded && params\.get\("todo"\) === "1";/);
   assert.match(
     html,
-    /if \(!embedded && !todoJump\) location\.replace\(new URL\("index\.html", location\.href\)\.toString\(\)\);/,
+    /const mode = embedded \? "embed" : todoJump \? "todo" : "";/,
+  );
+  assert.match(
+    html,
+    /if \(!mode\) location\.replace\(new URL\("index\.html", location\.href\)\.toString\(\)\);/,
   );
   const js = fs.readFileSync(
     new URL("../package/payload/web/workbench.js", import.meta.url),
     "utf8",
   );
-  assert.match(js, /const todoJump = !embedded && urlParams\.get\("todo"\) === "1";/);
+  assert.match(js, /const mode = document\.documentElement\.dataset\.wbMode \|\| "";/);
+  assert.match(js, /const todoJump = mode === "todo";/);
   assert.match(js, /const returnWorkspace = urlParams\.get\("workspace"\) \|\| "";/);
   assert.match(
     js,
-    /function closeTodoDrawer\(\) \{[\s\S]*?new URL\("index\.html", location\.href\)[\s\S]*?home\.searchParams\.set\("workspace", returnWorkspace\)[\s\S]*?location\.href = home\.toString\(\)/,
+    /function closeTodoDrawer\(\) \{[\s\S]*?if \(todoJump\) \{[\s\S]*?location\.href = workbenchHomeUrl\(location\.href, returnWorkspace\);/,
   );
   assert.match(js, /\$\("wb-todo-close"\)\?\.addEventListener\("click", closeTodoDrawer\);/);
 });
@@ -1196,7 +1238,7 @@ test("homepage opens a complex project from workspace and exposes flow todo", ()
   );
   assert.match(
     app,
-    /normalizedWorkspace\(project\.workspace\) === normalizedWorkspace\(requestedWorkspace\)/,
+    /matchWorkspaceProject\(state\.complexes, requestedWorkspace\)/,
   );
   assert.match(
     app,

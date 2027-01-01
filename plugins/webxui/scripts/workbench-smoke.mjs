@@ -3,9 +3,10 @@
  *
  *   PLUGIN_URL=http://127.0.0.1:8787/plugin-ui/webxui/<token>/ node scripts/workbench-smoke.mjs
  *
- * 覆盖：项目页入口 → 打开工作台 → 创建复杂项目 → 保存需求自动启动全链路流程 →
- * 需求详情 RunView 步骤条与取消入口 → Flow 请求待办（不再有旧 Decision 界面）→
- * simple 项目升级确认。脚本需要本机可用工作区路径，默认在
+ * 覆盖：首页新建复杂项目并打开内嵌工作台 → 独立 workbench 跳回首页 →
+ * 待办专用视图关闭回首页打开项目 → 保存需求自动启动全链路流程 →
+ * 需求详情 RunView 步骤条与取消入口 → Flow 请求待办（不再有旧 Decision 界面）。
+ * 脚本需要本机可用工作区路径，默认在
  * 插件项目的 target/test-tmp 下创建并在结束时清理。
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -125,17 +126,27 @@ try {
 
   await send("Page.navigate", { url: BASE });
   expect(
-    "项目页有工作台入口",
-    await waitFor(`Boolean(document.querySelector('a[href="workbench.html"]'))`),
+    "项目页加载并显示项目入口",
+    await waitFor(
+      `Boolean(document.getElementById('new-project')) && Boolean(document.getElementById('flow-todo'))`,
+    ),
   );
   await send("Page.navigate", { url: `${BASE}workbench.html` });
   expect(
-    "工作台页加载",
+    "独立 workbench 入口重定向到项目首页",
     await waitFor(
-      `Boolean(document.getElementById('wb-create-form')) && document.documentElement.dataset.workbenchReady === '1'`,
+      `location.pathname.endsWith('/index.html') && Boolean(document.getElementById('new-project'))`,
     ),
   );
-
+  await send("Page.navigate", { url: BASE });
+  await waitFor(`Boolean(document.getElementById('new-project'))`);
+  await evaluate(`document.getElementById('new-project').click()`);
+  expect(
+    "新建项目对话框打开",
+    await waitFor(
+      `document.getElementById('form-dialog')?.hasAttribute('open') && Boolean(document.getElementById('field-kind'))`,
+    ),
+  );
   await evaluate(`(() => {
     const set = (id, value) => {
       const input = document.getElementById(id);
@@ -143,14 +154,31 @@ try {
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
     };
-    set('wb-workspace', ${JSON.stringify(workspace)});
-    set('wb-title', '冒烟项目');
-    set('wb-kind', 'complex');
-    document.getElementById('wb-create-form').requestSubmit();
+    set('field-kind', 'complex');
+    set('field-name', '冒烟项目');
+    set('field-workspace', ${JSON.stringify(workspace)});
+    document.querySelector('#form-dialog form').requestSubmit();
   })()`);
   expect(
-    "创建复杂项目并选中",
-    await waitFor(`document.getElementById('wb-project-title')?.textContent === '冒烟项目'`),
+    "首页创建复杂项目并打开内嵌工作台",
+    await waitFor(
+      `document.getElementById('tree')?.textContent.includes('冒烟项目') && Boolean(document.getElementById('complex-frame')?.getAttribute('src')?.includes('workbench.html?embed=1'))`,
+    ),
+  );
+  const frameUrl = await evaluate(`document.getElementById('complex-frame').src`);
+  expect(
+    "内嵌工作台地址包含项目",
+    typeof frameUrl === "string" &&
+      frameUrl.includes("workbench.html?embed=1") &&
+      frameUrl.includes("project="),
+    frameUrl,
+  );
+  await send("Page.navigate", { url: frameUrl });
+  expect(
+    "工作台页加载",
+    await waitFor(
+      `Boolean(document.getElementById('wb-requirement-new')) && document.documentElement.dataset.workbenchReady === '1'`,
+    ),
   );
   expect(
     "旧 Decision 界面已移除",
@@ -210,39 +238,23 @@ try {
     );
   }
 
-  // simple 项目创建 → 升级确认 → 变成复杂项目。
-  const simpleWorkspace = join(RUN_ROOT, "simple-workspace");
-  mkdirSync(simpleWorkspace, { recursive: true });
-  await evaluate(`(() => {
-    const set = (id, value) => {
-      const input = document.getElementById(id);
-      input.value = value;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-    };
-    set('wb-workspace', ${JSON.stringify(simpleWorkspace)});
-    set('wb-title', '简单项目');
-    set('wb-kind', 'simple');
-    document.getElementById('wb-create-form').requestSubmit();
-  })()`);
+  await send("Page.navigate", {
+    url: `${BASE}workbench.html?todo=1&workspace=${encodeURIComponent(workspace)}`,
+  });
   expect(
-    "创建简单项目并显示升级按钮",
-    await waitFor(`document.getElementById('wb-project-title')?.textContent === '简单项目' && !document.getElementById('wb-upgrade').hidden`),
+    "待办专用视图自动打开抽屉",
+    await waitFor(
+      `Boolean(document.getElementById('wb-todo-drawer')) && !document.getElementById('wb-todo-drawer').hidden`,
+    ),
   );
-  await evaluate(`(() => {
-    document.getElementById('wb-upgrade').click();
-  })()`);
+  await evaluate(`document.getElementById('wb-todo-close').click()`);
   expect(
-    "升级确认弹框出现",
-    await waitFor(`document.getElementById('wb-confirm-dialog')?.hasAttribute('open')`),
-  );
-  await evaluate(`document.getElementById('wb-confirm-ok').click()`);
-  expect(
-    "升级为复杂项目后显示需求入口",
-    await waitFor(`document.getElementById('wb-project-title')?.textContent === '简单项目' && document.getElementById('wb-upgrade').hidden && !document.getElementById('wb-requirement-new').disabled`),
+    "关闭待办回首页并打开对应复杂项目",
+    await waitFor(
+      `location.pathname.endsWith('/index.html') && document.getElementById('tree')?.textContent.includes('冒烟项目') && Boolean(document.getElementById('complex-frame')?.getAttribute('src')?.includes('project='))`,
+    ),
   );
   expect("无控制台异常", consoleErrors.length === 0, consoleErrors);
-  rmSync(simpleWorkspace, { recursive: true, force: true });
 } catch (error) {
   record("smoke 执行", false, String(error));
 } finally {
