@@ -13,6 +13,29 @@ use super::tracker;
 
 pub const DELIVERY_FLOW_ID: &str = "webxui.workbench.delivery";
 
+/// Agent 托管的 `managed_turn` 只把 workspace 解析到已登记项目；旧 pipeline 在
+/// 创建会话前登记项目，新链路在真正启动 run 前补上同一幂等登记。
+fn ensure_agent_project(workbench: &Workbench, project: &Project) -> Result<(), String> {
+    let opened = workbench
+        .agent
+        .call(
+            "project_open",
+            json!({ "path": project.workspace.to_string_lossy() }),
+        )
+        .map_err(|error| format!("Agent 项目登记失败，未启动全链路流程：{error}"))?;
+    if opened
+        .get("project")
+        .and_then(|project| project.get("name"))
+        .and_then(Value::as_str)
+        .is_none()
+    {
+        return Err(format!(
+            "agent.project_open 没有返回项目名，未启动全链路流程：{opened}"
+        ));
+    }
+    Ok(())
+}
+
 /// 启动（或幂等重试）一条需求的全链路 flow；已有活跃 run 时返回该 run。
 pub fn start(
     workbench: &Workbench,
@@ -52,6 +75,7 @@ pub fn start(
         }));
     }
     requirements::ensure_startable(workbench, host, &project, &requirement_id)?;
+    ensure_agent_project(workbench, &project)?;
     let effort = requirements::assign_effort(paths, &project, &requirement_id)?;
     let run = host.start_run(json!({
         "flow": DELIVERY_FLOW_ID,

@@ -58,7 +58,7 @@
      "gate": {"id": "g1", "title": "G1 确认", "description": "...", "approve": "approve", "options": [{"id": "approve", "label": "确认"}, {"id": "rework", "label": "要求修改"}]}
    }
    ```
-   `policy` 直接采用 WebXUI 领域数据 `auto_approval_for` 的形状（多余字段忽略）；`version`/`gates` 不参与 Agent 判定，门禁仍由 flow/WebXUI 管理。缺省：`preset` 用当前 active 预设；`workspace` 用项目根；`mode` 不写覆盖（等同 workspace_write 语义）；`max_model_steps` 默认 64（防止托管回合长循环，输入可覆盖）。
+   `policy` 直接采用 WebXUI 领域数据 `auto_approval_for` 的形状（多余字段忽略）；`version`/`gates` 不参与 Agent 判定，门禁仍由 flow/WebXUI 管理。缺省：`preset` 用当前 active 预设；`workspace` 用项目根；`mode` 不写覆盖（等同 workspace_write 语义）；`max_model_steps` 默认 64（防止托管回合长循环，输入可覆盖）。`workspace` 必须位于已登记 Agent 项目根内（已登记的 `<project>/.worktrees/**` 子目录会匹配主项目）；由调用方在启动 flow 前登记，Agent 托管层不自动登记。WebXUI `delivery::start` 在启动新 run 前调用 `agent.project_open {path}`（见 ADR-0190 #285 修复事实）。
 2. `worker_context` 由 Agent worker 维护为 `{"managed": {...}}` 快照：`session_id`、`prompt`、`workspace`、`project`、`preset`、规范化后的 `policy`、`gate`（ADR-0190 的强制 stage gate 配置）、`gate_approved`、`pending`（等待中的 Request 映射，仅 id/哈希/索引，不含大参数）与 `last_attempt`。每次 finish 带上完整快照；`worker.claim` 的 `worker_context.managed` 与本地 `data/managed-worker.json` 合并，快照优先提供 session/prompt/policy/pending（flow 是恢复事实源），本地状态优先提供 approval grant/remembered tools/attempt 记录；本地与快照的 gate 配置冲突时显式失败，不静默覆盖。
 3. 回答 Attempt 的 `input` 是 flow 固定的 `{"answers": {request_id: value}}`；Agent 只从 `worker_context.managed.pending` / 本地状态取请求映射，不从正文猜答案归属。
 4. `input` 为 `None` 且带 `input_blob`（flow 内联上限默认 8 KiB 时大输入走 blob）时，Agent 无法读取 run blob（flow 未向 Worker 开放 blob 读接口），本票明确 `finish(failed, class="input_blob_unavailable")`，不回退、不截断猜测。WorkUnit 输入应保持小（prompt 引用 + vars）。

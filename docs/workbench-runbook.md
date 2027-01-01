@@ -35,6 +35,7 @@
 
 - 人工确认、Agent 问题、工具审批与 recovery 都在 `workbench.html` 顶栏「待办」的 Flow 请求区回答；`gate` 的批准选项为 `approve`，返工为 `rework` 加 `feedback`。旧 Decision 已删除，不是待办来源。
 - `wb_delivery_start` 的返回包含 `started`、`effort`、`run` 和更新后的 `requirement`；若返回 `flow_start_error`，需求已保存，可修复后重试该能力。
+- 新 delivery run 启动前会自动调用 `agent.project_open {path: <项目主工作区>}` 登记 Agent 项目（新工作台项目不必手工在 Agent 添加）；失败则不启动 flow 并返回错误。旧 run 若停在 `Recovery decision for activity require` 且原因是 `managed_project_required`，取消该 run 后用 `wb_delivery_start` 重新启动（新版本会在启动前自动登记）；不要用 `mark_success` 跳过。
 - 阶段产物检查能力为 `wb_flow_delivery_check`（`project_id` + `requirement_id`/`effort` + stage），stage 可为 `requirement`、`prototype`、`tickets`、`development`、`quality`。它只读 deck/spec/页面与票据，不读取旧 execution/Decision/watcher。
 - 开发阶段使用 `scope: "effort"` 的共享 worktree；此前由 `wb_flow_main_commit` activity 提交主工作区中的需求/原型/拆票改动。质量阶段在主工作区修复并提交，`wb_flow_delivery_check stage=quality` 要求工作区干净，G4 批准后由 flow 的 `wb_flow_build`/`wb_flow_publish` 写入发布记录。真实宿主端到端证据由 `#284` 回填。
 - 需求状态由最近一条 delivery run 投影，支持 pending/blocked/queued/running/waiting（parked）/paused/stopped_failed/completed；`wb_requirement_run_action` 可暂停/继续/取消活跃 run（parked 可取消）。手动发布只保留在选择发布页，不创建旧待发布记录。
