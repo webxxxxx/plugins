@@ -242,6 +242,7 @@ impl SessionInner {
                             started.elapsed().as_millis() as u64,
                         );
                     }
+                    BatchAuthorize::Deferred => return ToolRunOutcome::deferred(call),
                 }
                 continue;
             }
@@ -299,6 +300,7 @@ impl SessionInner {
                 BatchAuthorize::Cancelled => {
                     return ToolRunOutcome::cancelled(call, started.elapsed().as_millis() as u64);
                 }
+                BatchAuthorize::Deferred => return ToolRunOutcome::deferred(call),
             }
         }
         if self
@@ -417,6 +419,7 @@ impl SessionInner {
 enum BatchAuthorize {
     Allowed,
     Cancelled,
+    Deferred,
     Failed(Value),
 }
 
@@ -428,7 +431,7 @@ fn batch_authorize_outcome(
     match outcome {
         PolicyOutcome::Allowed => BatchAuthorize::Allowed,
         PolicyOutcome::Cancelled => BatchAuthorize::Cancelled,
-        PolicyOutcome::ApprovalDeferred => BatchAuthorize::Cancelled,
+        PolicyOutcome::ApprovalDeferred => BatchAuthorize::Deferred,
         PolicyOutcome::Early { kind, content } => BatchAuthorize::Failed(batch_sub_item(
             sub_index, name, false, kind, content,
         )),

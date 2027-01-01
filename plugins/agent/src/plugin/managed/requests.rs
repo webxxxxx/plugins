@@ -290,6 +290,7 @@ fn parse_approval_answer(value: &Value) -> Result<ApprovalAnswer, String> {
 pub(crate) struct ApprovalResult {
     pub tool_call_id: String,
     pub tool_name: String,
+    pub arguments_sha256: String,
     pub approved: bool,
     pub remember: bool,
     pub note: Option<String>,
@@ -370,6 +371,7 @@ pub(crate) fn plan_answers(
                     approvals.push(ApprovalResult {
                         tool_call_id: tool_call_id.clone(),
                         tool_name: tool_name.clone(),
+                        arguments_sha256: arguments_sha256.clone(),
                         approved: true,
                         remember: answer.remember,
                         note: None,
@@ -379,6 +381,7 @@ pub(crate) fn plan_answers(
                     approvals.push(ApprovalResult {
                         tool_call_id: tool_call_id.clone(),
                         tool_name: tool_name.clone(),
+                        arguments_sha256: arguments_sha256.clone(),
                         approved: false,
                         remember: false,
                         note: Some(reason),

@@ -1,6 +1,7 @@
 //! Attempt 执行准备：解析输入/prompt/策略、会话复用、恢复分支与阶段状态（ADR-0187 §2/§7）。
 
 use super::attempt_state::mark_attempt_running;
+use super::gate::arguments_digest;
 use super::policy::parse_managed_policy;
 use super::prompt::{parse_prompt_ref, render_prompt, resolve_pinned_prompt};
 use super::protocol::Grant;
@@ -118,6 +119,16 @@ fn plan_answer_turn(
 
 /// 批准的可重放路径：仅当同组没有 question 响应，且每个批准调用都能在 transcript 中
 /// 按 tool_call_id + tool_name 找到顶层 assistant 工具调用时，返回原参数副本。
+fn replay_call_matches_approval(call: &ToolCall, approval: &ApprovalResult) -> bool {
+    // transcript 可能已脱敏 secret 或经压缩重建；只有参数摘要仍等于操作员批准时的
+    // 摘要才允许重放，避免把 `[REDACTED]` 或改写后的参数当成已批准调用执行。
+    serde_json::from_str::<Value>(&call.arguments)
+        .ok()
+        .is_some_and(|arguments| {
+            arguments_digest(&arguments) == approval.arguments_sha256
+        })
+}
+
 fn replay_calls_for_plan(
     plugin: &AgentPlugin,
     session_id: SessionId,
@@ -147,7 +158,9 @@ fn replay_calls_for_plan(
             .rev()
             .flat_map(|message| message.tool_calls.iter())
             .find(|call| {
-                call.id == approved.tool_call_id && call.name == approved.tool_name
+                call.id == approved.tool_call_id
+                    && call.name == approved.tool_name
+                    && replay_call_matches_approval(call, approved)
             })?;
         calls.push(call.clone());
     }
@@ -199,6 +212,37 @@ fn turn_start_for_plan(
         responses: plan.responses,
         hidden_context,
         replay_calls: replayed.unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn approval(digest: String) -> ApprovalResult {
+        ApprovalResult {
+            tool_call_id: "call_1".to_string(),
+            tool_name: "deck_issue_create".to_string(),
+            arguments_sha256: digest,
+            approved: true,
+            remember: false,
+            note: None,
+        }
+    }
+
+    #[test]
+    fn replay_rejects_redacted_or_changed_arguments() {
+        let arguments = json!({"body": "secret"});
+        let approved = approval(arguments_digest(&arguments));
+        let original = ToolCall::new("call_1", "deck_issue_create", arguments.to_string());
+        let redacted = ToolCall::new(
+            "call_1",
+            "deck_issue_create",
+            json!({"body": "[REDACTED]"}).to_string(),
+        );
+        assert!(replay_call_matches_approval(&original, &approved));
+        assert!(!replay_call_matches_approval(&redacted, &approved));
     }
 }
 

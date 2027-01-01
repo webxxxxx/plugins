@@ -329,11 +329,15 @@ impl SessionInner {
                 let outcome = self
                     .run_batch_tool_call(index, call.clone(), turn_id, cancel, tx)
                     .await;
+                let deferred = outcome.kind == "awaiting_approval";
                 batch.ready.insert(index, outcome);
                 if let ToolLoopControl::Stop = self
                     .commit_ready_tool_outcomes(&mut batch, turn_id, tx)
                     .await
                 {
+                    return ToolLoopControl::Stop;
+                }
+                if deferred {
                     return ToolLoopControl::Stop;
                 }
                 continue;
