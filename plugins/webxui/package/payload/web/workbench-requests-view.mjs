@@ -77,9 +77,17 @@ function renderReadOnlyItem(request) {
   return item;
 }
 
-function renderGroupMeta(group) {
+function renderTechnicalInfo(group) {
+  const details = el("details", "wb-request-tech");
+  details.append(el("summary", "wb-request-tech-summary", "技术信息"));
   const meta = el("div", "wb-request-meta");
-  const first = [group.flow || "未命名 flow", `run ${group.runId}`, group.node ? `node ${group.node}` : ""]
+  const first = [
+    group.flow || "未命名 flow",
+    `run ${group.runId}`,
+    group.node ? `node ${group.node}` : "",
+    group.flowVersion ? `v${group.flowVersion}` : "",
+    `模板 ${templateLabel(group.template)}`,
+  ]
     .filter(Boolean)
     .join(" · ");
   meta.append(el("p", "wb-meta", first));
@@ -102,7 +110,8 @@ function renderGroupMeta(group) {
   if (group.submissionId) line.append(document.createTextNode(` · 提交标识 ${group.submissionId}`));
   if (deadline.tone === "overdue") line.classList.add("is-overdue");
   meta.append(line);
-  return meta;
+  details.append(meta);
+  return details;
 }
 
 function renderGroupActions(detail, group) {
@@ -165,6 +174,7 @@ function renderDetail(detail, group) {
     }
     wrap.append(renderGroupActions(detail, group));
   }
+  wrap.append(renderTechnicalInfo(group));
   return wrap;
 }
 
@@ -180,10 +190,18 @@ function renderGroupCard(controller, group) {
   const titleRow = el("div", "wb-request-title-row");
   titleRow.append(el("h4", "wb-request-title", group.title));
   titleRow.append(badge(requestKindLabel({ kind: group.kind })));
-  if (templateForRequest(group.first) !== "generic") {
-    titleRow.append(badge(templateLabel(group.template)));
+  if (controller.state.mode === "history") {
+    titleRow.append(
+      badge(group.stateLabel, group.state === "resolved" ? "done" : "skipped"),
+    );
   }
-  main.append(titleRow, renderGroupMeta(group));
+  main.append(titleRow);
+  const deadline = deadlineInfo(group.deadlineMs);
+  if (controller.state.mode !== "history" && deadline.tone !== "none") {
+    const deadlineLine = el("p", "wb-meta wb-request-deadline", deadline.label);
+    if (deadline.tone === "overdue") deadlineLine.classList.add("is-overdue");
+    main.append(deadlineLine);
+  }
   head.append(main);
   const button = el(
     "button",

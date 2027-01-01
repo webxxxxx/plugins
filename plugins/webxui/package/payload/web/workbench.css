@@ -1063,7 +1063,7 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 #wb-flow-requests { display: grid; gap: var(--wx-space-3); }
 #wb-flow-requests-more { margin-top: var(--wx-space-2); }
 .wb-flow-request {
-  padding: var(--wx-space-4);
+  padding: var(--wx-space-3) var(--wx-space-4);
   border: 1px solid var(--wx-color-border);
   border-radius: var(--wx-radius-3);
   background: var(--wx-color-surface);
@@ -1079,6 +1079,19 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-flow-request-main { flex: 1 1 320px; min-width: 0; }
 .wb-request-title-row { display: flex; align-items: center; gap: var(--wx-space-2); flex-wrap: wrap; }
 .wb-request-title { margin: 0; font-size: var(--wx-font-size-md); }
+.wb-request-deadline { margin: var(--wx-space-1) 0 0; }
+.wb-request-deadline.is-overdue { color: var(--wx-color-danger-text); }
+.wb-request-tech {
+  margin-top: var(--wx-space-3);
+  padding-top: var(--wx-space-2);
+  border-top: 1px dashed var(--wx-color-border);
+}
+.wb-request-tech-summary {
+  cursor: pointer;
+  color: var(--wx-color-muted);
+  font-size: var(--wx-font-size-xs);
+}
+.wb-request-tech[open] > .wb-request-tech-summary { margin-bottom: var(--wx-space-1); }
 .wb-request-meta p { margin-bottom: var(--wx-space-1); }
 .wb-request-state { font-weight: 600; color: var(--wx-color-primary); }
 .wb-request-state.tone-resolved { color: var(--wx-color-success); }

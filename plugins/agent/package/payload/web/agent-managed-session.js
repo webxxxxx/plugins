@@ -20,7 +20,7 @@ export function managedSessionInfo(sessions, sessionId) {
  * 由 `POST /api/v1/plugins/webxui/ui-token` 的响应构造工作台待办地址。
  * 只接受同源 `/plugin-ui/webxui/<token>/`，避免把宿主响应当成任意跳转。
  */
-export function flowRequestsTodoUrl(tokenResponse, origin) {
+export function flowRequestsTodoUrl(tokenResponse, origin, workspace = "") {
   const raw = tokenResponse?.url;
   if (typeof raw !== "string" || !raw.trim()) {
     throw new Error("宿主没有返回 WebXUI 页面地址");
@@ -36,6 +36,9 @@ export function flowRequestsTodoUrl(tokenResponse, origin) {
   }
   target.pathname = `${target.pathname.replace(/\/+$/, "")}/workbench.html`;
   target.search = "todo=1";
+  if (typeof workspace === "string" && workspace.trim()) {
+    target.searchParams.set("workspace", workspace.trim());
+  }
   target.hash = "";
   return target.toString();
 }
@@ -44,11 +47,17 @@ export function flowRequestsTodoUrl(tokenResponse, origin) {
  * 打开 WebXUI 工作台的 Flow 待办；依赖由 agent.js 注入，便于独立测试。
  * 先同步占窗口，避免等待 token 时被浏览器弹窗拦截。
  */
-export async function openFlowRequestsTodo({ ui, showToast, location, window: browserWindow }) {
+export async function openFlowRequestsTodo({
+  ui,
+  showToast,
+  location,
+  window: browserWindow,
+  workspace = "",
+}) {
   const popup = browserWindow.open("", "_blank");
   try {
     const info = await ui.hostRequest("/api/v1/plugins/webxui/ui-token", { method: "POST" });
-    const url = flowRequestsTodoUrl(info, location.origin);
+    const url = flowRequestsTodoUrl(info, location.origin, workspace);
     if (popup) {
       popup.opener = null;
       popup.location.href = url;

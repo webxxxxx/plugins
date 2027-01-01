@@ -54,7 +54,7 @@
 
 ### 3. 工作台 UI
 
-1. 将抽屉改为两块：上方「Flow 请求」（`#wb-flow-requests`、`#wb-flow-requests-empty`），下方「旧流程决策」（保留 `#wb-decisions`、`#wb-decisions-empty`、原有 `#wb-decision-filter-*` 控件和 id）。顶栏新增全局「待办」入口（`#wb-flow-todo-open`），无项目时也能打开 operator 全局待办；`workbench.html?todo=1` 自动打开抽屉，供 Agent 受管会话跳转。
+1. 将抽屉改为两块：上方「Flow 请求」（`#wb-flow-requests`、`#wb-flow-requests-empty`），下方「旧流程决策」（保留 `#wb-decisions`、`#wb-decisions-empty`、原有 `#wb-decision-filter-*` 控件和 id）。顶栏新增全局「待办」入口（`#wb-flow-todo-open`），无项目时也能打开 operator 全局待办；`workbench.html?todo=1` 自动打开抽屉，供 Agent 受管会话跳转（入口与关闭落点已由 ADR-0191 收口：首页 `#flow-todo` 打开待办专用视图，关闭回首页）。
 2. 同一个 `pending`/`history` 过滤器作用于两块内容；flow 部分支持列表刷新、打开组、提交、查看已处理/已取消状态与答案摘要。保留旧 Decision 处理逻辑，旧流程回归不被改造。
 3. 刷新来源：抽屉打开、手动刷新、窗口 focus/可见性恢复、现有工作台 SSE 事件触发，以及页面可见时的轻量轮询（有 pending 时较短，失败退避）。轮询失败不覆盖最后一次成功数据，只显示刷新错误；事件/轮询不是事实源。
 4. 界面展示 `kind` 模板标签、`flow`、`run`、`node`、`provider`、`work_unit`、`status`、`group_state`、`deadline`、`owner`、`role`、`submission_id`（有则显示）与答案摘要；不展示/不推断 ACL 权限。
@@ -69,7 +69,7 @@
 ### 4. Agent 受管会话
 
 1. Agent UI 从当前会话行读取 `managed`（`sessions_list`/`state` 既有投影）；受管会话在 header 显示「Flow 托管 · 只读」状态条和「打开 Flow 待办」按钮，输入区禁用，消息中的交互卡片以 `readOnly` 渲染。
-2. 跳转通过 `POST /api/v1/plugins/webxui/ui-token` 取得同源插件 URL，拼 `workbench.html?todo=1`，打开新窗口；token 获取失败只显示错误，不伪造可用链接。
+2. 跳转通过 `POST /api/v1/plugins/webxui/ui-token` 取得同源插件 URL，拼 `workbench.html?todo=1&workspace=<当前受管会话工作区>`，打开新窗口；token 获取失败只显示错误，不伪造可用链接。待办专用视图点 X/Escape 回 `index.html?workspace=...` 并打开对应复杂项目（ADR-0191）。
 3. 非受管会话、直接 Agent 聊天与编辑器 refine 不使用该分支，交互/输入保持原行为。受管会话的真实回答入口是 flow Request 待办。
 
 ## 验证方式

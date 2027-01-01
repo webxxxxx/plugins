@@ -27,6 +27,12 @@ const treeFold = createTreeFold();
 const STORE_KEY = "webxui.workbench.state";
 const FILE_FORMAT = "webxui-file/1";
 
+function normalizedWorkspace(value) {
+  let text = String(value || "");
+  if (text.startsWith("\\\\?\\")) text = text.slice(4);
+  return text.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
 /** @type {{files: any[], docs: Map<string, any>, selected: {kind:'project'|'page', fileId:string, page?:string}|null, expanded: Set<string>, busy: boolean}} */
 let stageSeq = 0;
 const state = {
@@ -2879,6 +2885,12 @@ $("stage-edit").addEventListener("click", () => {
   const page = selectedPage();
   if (file !== null && page !== null) openEditor(file.id, page.name);
 });
+$("flow-todo")?.addEventListener("click", () => {
+  const url = new URL("workbench.html?todo=1", location.href);
+  const complex = selectedComplex();
+  if (complex?.workspace) url.searchParams.set("workspace", complex.workspace);
+  window.open(url.toString(), "_blank", "noopener");
+});
 $("new-project").addEventListener("click", () => void newProject());
 $("open-project").addEventListener("click", openProjectFile);
 $("file-input").addEventListener("change", (event) => void importProject(event));
@@ -2893,6 +2905,17 @@ async function boot() {
   restore();
   try {
     await loadFiles();
+    const requestedWorkspace = new URLSearchParams(location.search).get("workspace");
+    if (requestedWorkspace) {
+      const target = state.complexes.find(
+        (project) =>
+          normalizedWorkspace(project.workspace) === normalizedWorkspace(requestedWorkspace),
+      );
+      if (target) {
+        await selectComplex(target.id);
+        return;
+      }
+    }
     const selectedComplex =
       state.selected?.kind === "complex" &&
       state.complexes.some((project) => project.id === state.selected.fileId);

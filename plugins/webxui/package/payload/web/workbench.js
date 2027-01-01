@@ -56,13 +56,15 @@ const ui = pluginUI();
 const $ = (id) => document.getElementById(id);
 const urlParams = new URLSearchParams(location.search);
 const embedded = urlParams.get("embed") === "1";
+const todoJump = !embedded && urlParams.get("todo") === "1";
+const returnWorkspace = urlParams.get("workspace") || "";
 const requestedProject = urlParams.get("project");
 const requestedTab = ["requirement", "prototype", "development", "release"].includes(
   urlParams.get("tab") || "",
 )
   ? urlParams.get("tab")
   : "requirement";
-if (embedded) document.getElementById("wb-app")?.classList.add("wb-embed");
+if (embedded || todoJump) document.getElementById("wb-app")?.classList.add("wb-embed");
 const state = {
   projects: [],
   selected: requestedProject || null,
@@ -1826,12 +1828,19 @@ todoDrawer?.addEventListener("scroll", () => {
     });
   }
 });
-$("wb-todo-close")?.addEventListener("click", () => {
+function closeTodoDrawer() {
+  if (todoJump) {
+    const home = new URL("index.html", location.href);
+    if (returnWorkspace) home.searchParams.set("workspace", returnWorkspace);
+    location.href = home.toString();
+    return;
+  }
   setTodoDrawer(false);
-});
+}
+$("wb-todo-close")?.addEventListener("click", closeTodoDrawer);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("wb-todo-drawer")?.hidden) {
-    setTodoDrawer(false);
+    closeTodoDrawer();
   }
 });
 

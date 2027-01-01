@@ -1161,5 +1161,74 @@ test("todo drawer expands to the full viewport and keeps its existing controls",
   assert.match(js, /event\.key === "Escape" && !\$\("wb-todo-drawer"\)\?\.hidden/);
 });
 
+test("standalone workbench redirects home and todo-only close returns to the project home", () => {
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/workbench.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /const todoJump = !embedded && params\.get\("todo"\) === "1";/);
+  assert.match(
+    html,
+    /if \(!embedded && !todoJump\) location\.replace\(new URL\("index\.html", location\.href\)\.toString\(\)\);/,
+  );
+  const js = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(js, /const todoJump = !embedded && urlParams\.get\("todo"\) === "1";/);
+  assert.match(js, /const returnWorkspace = urlParams\.get\("workspace"\) \|\| "";/);
+  assert.match(
+    js,
+    /function closeTodoDrawer\(\) \{[\s\S]*?new URL\("index\.html", location\.href\)[\s\S]*?home\.searchParams\.set\("workspace", returnWorkspace\)[\s\S]*?location\.href = home\.toString\(\)/,
+  );
+  assert.match(js, /\$\("wb-todo-close"\)\?\.addEventListener\("click", closeTodoDrawer\);/);
+});
+
+test("homepage opens a complex project from workspace and exposes flow todo", () => {
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/index.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /id="flow-todo"[^>]*title="Flow 待办"/);
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    app,
+    /normalizedWorkspace\(project\.workspace\) === normalizedWorkspace\(requestedWorkspace\)/,
+  );
+  assert.match(
+    app,
+    /const requestedWorkspace = new URLSearchParams\(location\.search\)\.get\("workspace"\);/,
+  );
+  assert.match(
+    app,
+    /\$\("flow-todo"\)\?\.addEventListener\("click"[\s\S]*?new URL\("workbench\.html\?todo=1", location\.href\)[\s\S]*?url\.searchParams\.set\("workspace", complex\.workspace\)/,
+  );
+});
+
+test("flow request cards hide run internals behind collapsed technical details", () => {
+  const view = fs.readFileSync(
+    new URL("../package/payload/web/workbench-requests-view.mjs", import.meta.url),
+    "utf8",
+  );
+  const card = view.match(/function renderGroupCard[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.ok(card.length > 0);
+  assert.doesNotMatch(card, /renderGroupMeta|templateLabel/);
+  assert.match(card, /controller\.state\.mode === "history"/);
+  assert.match(card, /deadline\.tone !== "none"/);
+  assert.doesNotMatch(view, /renderGroupMeta/);
+  assert.match(view, /function renderTechnicalInfo\(group\)/);
+  assert.match(view, /el\("details", "wb-request-tech"\)/);
+  assert.match(view, /wrap\.append\(renderTechnicalInfo\(group\)\)/);
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/workbench.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(css, /\.wb-request-tech \{/);
+  assert.match(css, /\.wb-flow-request \{\s*padding: var\(--wx-space-3\) var\(--wx-space-4\);/);
+});
+
 
 console.log(`workbench-ui: ${passed} tests passed`);

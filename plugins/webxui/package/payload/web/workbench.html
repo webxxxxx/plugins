@@ -5,9 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>WebxUI · 交付工作台</title>
   <script>
-    if (new URLSearchParams(location.search).get("embed") === "1") {
-      document.documentElement.classList.add("wb-embed");
-    }
+    (() => {
+      const params = new URLSearchParams(location.search);
+      const embedded = params.get("embed") === "1";
+      const todoJump = !embedded && params.get("todo") === "1";
+      if (embedded || todoJump) document.documentElement.classList.add("wb-embed");
+      if (!embedded && !todoJump) location.replace(new URL("index.html", location.href).toString());
+    })();
   </script>
   <style>html, body { background: #f5f6f8; }</style>
   <link rel="icon" type="image/svg+xml" href="webxui.svg" />

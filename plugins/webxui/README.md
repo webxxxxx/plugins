@@ -74,7 +74,8 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 
 工作台（`workbench.html`）的待办抽屉是 flow Request 的 operator 作用域视图：
 
-- 顶栏全局「待办」按钮和复杂项目原待办按钮打开同一全屏抽屉；`workbench.html?todo=1` 自动打开，供 Agent 受管会话跳转。未选项目时也能查看全局待办。
+- 首页项目树头部「Flow 待办」按钮（`#flow-todo`）新窗口打开 `workbench.html?todo=1`；有当前 complex 项目时携带其 `workspace`，待办专用视图点 X/Escape 回首页并打开对应项目。`workbench.html` 仅保留首页内嵌（`embed=1&project=<id>`）和待办专用（`todo=1`）两种视图，独立打开会重定向到首页。
+- 折叠的 Flow 请求卡片只显示标题、类型与处理按钮（待处理时仅在设置了期限时显示期限，历史模式显示状态）；`flow/run/node/provider/工作单元/Attempt`、模板、负责人/角色与提交标识收进展开详情内默认折叠的「技术信息」区，卡片不再显示模板徽标与“无期限”。
 - 上方「Flow 请求」通过同源 `hostRequest` 调用宿主 operator HTTP 面：`GET /api/v1/flow/requests`（pending 按游标翻页拉全；历史按页加载，底部「加载更多历史」继续取下一页）、`GET /api/v1/flow/requests/{id}?run=`（打开组时刷新每个成员）、`POST /api/v1/flow/requests/answer`（整组一次提交）。不按 provider 过滤，也不经插件保留服务 `flow`；Worker 仍只访问自己的 provider，recovery 只能 operator 回答。
 - 每个组按 `run_id + group_id` 合并，展示 kind/模板、title/description、flow、run、node、provider、work_unit、status、group_state、deadline、owner、role、submission_id 与答案摘要。打开组时按 `run + work_unit_id` 拉全该组全部成员并逐个 GET 刷新；只有组 `open` 且全体 `pending` 才允许提交。
 - 回答字段按 request schema 渲染：question 的 `selected` 单选/多选与 `freeText`、approval 的 `decision`/`remember`/`note`、gate/通用对象字段、根标量或 JSON 兜底。recovery 只提供 `retry`、`fail`、`mark_success`、`cancel`；`mark_success` 必须有显式 `output`（JSON 文本，`null` 合法），其它命令不发送 `output`。
@@ -83,7 +84,7 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 
 实现分为纯逻辑/schema/控件/控制器/视图：`package/payload/web/workbench-requests-model.mjs`（分组、模板、答案/错误文案）、`workbench-request-schema.mjs`（schema 子集、初值、校验与单条答案）、`workbench-request-fields.mjs`（控件渲染）、`workbench-dom.mjs`（DOM 构造助手）、`workbench-requests-controller.mjs`（HTTP 编排、分页、幂等提交、刷新）、`workbench-requests-view.mjs`（DOM 渲染与事件）；`workbench.js` 只接线。宿主需包含 operator Request HTTP 面。
 
-Agent 受管会话在 Agent 页面显示「Flow 托管 · 只读」：输入区与 question 卡片不可直接回答；header 的「打开 Flow 待办」通过 `POST /api/v1/plugins/webxui/ui-token` 取得插件 URL 并打开 `workbench.html?todo=1`。非受管会话、直接 Agent 聊天与编辑器 refine 不受影响（ADR-0189）。
+Agent 受管会话在 Agent 页面显示「Flow 托管 · 只读」：输入区与 question 卡片不可直接回答；header 的「打开 Flow 待办」通过 `POST /api/v1/plugins/webxui/ui-token` 取得插件 URL 并打开 `workbench.html?todo=1&workspace=<当前会话工作区>`，关闭待办后回首页并打开对应复杂项目。非受管会话、直接 Agent 聊天与编辑器 refine 不受影响（ADR-0189、ADR-0191）。
 
 ## 项目设置与自动审批
 
