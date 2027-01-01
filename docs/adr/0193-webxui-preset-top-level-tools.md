@@ -32,4 +32,5 @@
 - `plugins/agent/src/plugin/state.rs`：`webxui_preset` 顶层改为 5 Deck（加入 `deck_issue_get`）+ 11 WebXUI（移除 `publish_workspace`），注释与默认 description 同步为 5/11；`resident_builtin_tools` 不变（10 个）。
 - `plugins/agent/src/plugin/preset_tests.rs`：16 个唯一顶层工具名单含 `deck_issue_get`，负断言 `webxui.publish_workspace` 不在顶层，断言内置 description 为 5/11；数量仍等于 `HOST_RESIDENT_TOOL_LIMIT=16`。
 - 文档同步：Agent README、WebXUI README、skills/webxui/REFERENCE、workbench-runbook 当前预设事实，ADR-0190 #283 历史条目附 ADR-0193 修订指针。
-- 测试：Agent `cargo test --offline --bin agent -- --test-threads=1` **250 passed / 0 failed**；`git diff --check` 通过。真实宿主部署后 `agent.presets_list` 验证结果待回填。
+- 测试：Agent `cargo test --offline --bin agent -- --test-threads=1` 首轮（含生产改动）**250 passed / 0 failed**；补 description 断言后 `plugin::preset_tests` **6 passed**，随后全量重跑命中既有不稳定用例 `question_events_are_not_published_without_host_bridge` 的冷启动超时（`249 passed / 1 failed`，与 #288 改动无关，已在 ADR-0190 记录为既有基线不稳定）；`git diff --check` 通过。
+- 真实宿主（2027-01-02，部署 merge `fda7625` 后 Agent 0.41.153，宿主 svcd 0.2.20；安装的 Agent 二进制与 main 构建哈希一致）：`agent.presets_list` 返回内置 `webxui` 预设 `customized=false`、description 为「顶层注册 5 个 Deck 工具与 11 个 WebXUI 热路径工具」、顶层宿主工具 **16** 个（Deck **5** + WebXUI **11**），含 `deck_issue_get`、不含 `webxui.publish_workspace`。
