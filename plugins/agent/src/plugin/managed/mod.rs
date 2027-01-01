@@ -12,6 +12,7 @@
 //! - `state`：`managed-worker.json` 与 worker_context 快照。
 
 mod attempt;
+mod attempt_state;
 mod gate;
 mod policy;
 mod prompt;

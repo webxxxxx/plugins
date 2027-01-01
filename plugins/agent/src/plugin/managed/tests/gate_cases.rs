@@ -291,3 +291,67 @@ fn invalid_gate_answer_fails_and_never_completes() {
     assert_ne!(env.flow.unit_state(&unit), "completed");
     assert!(env.flow.unit(&unit).output.is_none());
 }
+
+#[test]
+fn pending_tool_approval_takes_precedence_over_the_stage_gate() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let exec_args = exec_tool_arguments();
+    let model = start_model(move |_index, request| {
+        let (_, content) = last_message(request);
+        if content.contains("APPROVAL-GATE") {
+            return tool_call_sse("call_exec_gate", "exec", &exec_args);
+        }
+        text_sse("stage-done")
+    });
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let mut input = gate_input(&prompt, "APPROVAL-GATE");
+    input["policy"]["tools"]["auto_approve"] = json!(false);
+    let (unit, _) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    wait_until("approval waits before gate", || {
+        env.flow.unit_state(&unit) == "waiting"
+    });
+    let approval = env.flow.open_group(&unit).expect("approval group");
+    assert_eq!(approval.kind, "approval");
+    assert_eq!(
+        env.flow.request(&unit, &approval.requests[0]).kind,
+        "approval"
+    );
+    assert_eq!(env.flow.attempt_count(&unit), 1);
+    assert_eq!(model_requests(&model).len(), 1);
+    env.flow
+        .answer_group(
+            &approval.id,
+            "approve-tool",
+            json!({approval.requests[0].clone(): {"decision": "approve", "remember": false}}),
+        )
+        .expect("tool approval answer");
+    let gate = wait_gate(&env, &unit, None);
+    assert_eq!(gate.kind, "gate");
+    assert_eq!(env.flow.attempt_count(&unit), 2);
+    assert_eq!(model_requests(&model).len(), 2);
+    assert_eq!(
+        env.flow.unit_state(&unit),
+        "waiting",
+        "approval 已答但 gate 未批准前仍不得完成"
+    );
+    env.flow
+        .answer_group(
+            &gate.id,
+            "approve-gate",
+            json!({gate.requests[0].clone(): {"decision": "approve"}}),
+        )
+        .expect("gate approval");
+    wait_until("completes after both approvals", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    assert_eq!(env.flow.attempt_count(&unit), 3);
+    assert_eq!(model_requests(&model).len(), 3);
+    assert_eq!(
+        env.flow.unit(&unit).output.expect("output")["text"],
+        json!("stage-done")
+    );
+}

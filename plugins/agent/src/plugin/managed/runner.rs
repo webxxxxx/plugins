@@ -1,8 +1,7 @@
 //! 受管 Attempt 的 turn 循环、等待/取消与 finish 收尾（ADR-0187 §3/§7）。
 
-use super::attempt::{
-    execute_attempt, mark_attempt_interrupted, record_turn_started, PreparedFinish,
-};
+use super::attempt::{execute_attempt, PreparedFinish};
+use super::attempt_state::{mark_attempt_interrupted, record_turn_started};
 use super::gate::ManagedApprovalGate;
 use super::policy::question_auto_allowed;
 use super::protocol::{finish_arguments, truncate_output_text, Grant};

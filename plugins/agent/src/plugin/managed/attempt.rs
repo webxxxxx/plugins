@@ -1,5 +1,6 @@
 //! Attempt 执行准备：解析输入/prompt/策略、会话复用、恢复分支与阶段状态（ADR-0187 §2/§7）。
 
+use super::attempt_state::mark_attempt_running;
 use super::policy::parse_managed_policy;
 use super::prompt::{parse_prompt_ref, render_prompt, resolve_pinned_prompt};
 use super::protocol::Grant;
@@ -691,60 +692,4 @@ pub(crate) fn execute_attempt(
         },
         max_steps,
     )
-}
-
-fn mark_attempt_running(
-    plugin: &AgentPlugin,
-    work_unit_id: &str,
-    attempt_id: &str,
-    unit: &ManagedWorkUnit,
-    answer_group: Option<&str>,
-) {
-    let now = now_ms();
-    plugin.managed.update_unit(work_unit_id, |stored| {
-        *stored = unit.clone();
-        stored.status = "active".to_string();
-        let record = stored.attempts.entry(attempt_id.to_string()).or_default();
-        record.state = "running".to_string();
-        record.started_at_ms = now;
-        record.ended_at_ms = None;
-        record.outcome = None;
-        record.error = None;
-        record.turn_id = None;
-        record.answer_group = answer_group.map(str::to_string);
-    });
-}
-
-pub(crate) fn record_turn_started(
-    plugin: &AgentPlugin,
-    work_unit_id: &str,
-    attempt_id: &str,
-    turn_id: &str,
-) {
-    plugin.managed.update_unit(work_unit_id, |stored| {
-        let record = stored.attempts.entry(attempt_id.to_string()).or_default();
-        if record.turn_id.is_none() {
-            record.turn_id = Some(turn_id.to_string());
-        }
-        stored.status = "active".to_string();
-    });
-}
-
-/// 租约丢失/中断：本地 Attempt 记 interrupted，后续 flow 恢复 Attempt 才能按“不盲目重跑”处理。
-pub(crate) fn mark_attempt_interrupted(
-    plugin: &AgentPlugin,
-    work_unit_id: &str,
-    attempt_id: &str,
-    turn_id: Option<&str>,
-    detail: &str,
-) {
-    plugin.managed.update_unit(work_unit_id, |stored| {
-        let record = stored.attempts.entry(attempt_id.to_string()).or_default();
-        record.state = "interrupted".to_string();
-        record.ended_at_ms = Some(now_ms());
-        record.error = Some(detail.to_string());
-        if record.turn_id.is_none() {
-            record.turn_id = turn_id.map(str::to_string);
-        }
-    });
 }

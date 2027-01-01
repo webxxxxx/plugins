@@ -69,7 +69,7 @@
      ]
    }
    ```
-   `id` 在同一 WorkUnit 内稳定，`approve` 是批准选项，`options` 至少包含 approve 与一个返工选项。配置随 WorkUnit 输入固定并写入 Agent 的 `worker_context.managed` 快照。
+   `id` 在同一 WorkUnit 内稳定，`approve` 必须是 `approve`，`options` 恰有 `approve` 与 `rework` 两个 id（label 可自定义）。配置随 WorkUnit 输入固定并写入 Agent 的 `worker_context.managed` 快照。
 2. Agent 的模型回合正常结束且没有待答问题/审批时，若本 WorkUnit 的 gate 尚未批准，Worker 不把 activity 标成 completed；它结束当前 Attempt 并上报 `needs_input`，RequestGroup 的 `kind` 与唯一 Request 的 `kind` 都是 `gate`，schema 只允许：
    ```json
    {
