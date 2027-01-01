@@ -108,6 +108,8 @@ mod title;
 use title::*;
 mod lifecycle;
 use lifecycle::*;
+mod managed;
+pub use dispatch::AgentService;
 
 #[cfg(test)]
 mod jobs_ext_tests;
@@ -182,6 +184,9 @@ pub const CAPABILITIES: &[&str] = &[
     "chat",
     "cancel",
     "approve",
+    "managed_turn",
+    "prompt_resolve",
+    "managed_status",
 ];
 
 /// 等待 UI 审批的桥；key 是一次工具调用的 id。
@@ -216,6 +221,8 @@ struct ApprovalBridge {
     policies: StdMutex<HashMap<SessionId, SessionPolicy>>,
     remembered: StdMutex<HashMap<SessionId, HashSet<String>>>,
     notifier: StdMutex<Option<Arc<dyn Fn(&str, Value) + Send + Sync>>>,
+    /// flow 托管会话的审批 gate（ADR-0187）：不进入 UI pending，人工审批经 flow Request。
+    managed: StdMutex<HashMap<SessionId, Arc<managed::ManagedApprovalGate>>>,
 }
 
 
@@ -308,6 +315,9 @@ struct SessionOverride {
     /// 不切换全局 active preset；缺省继续跟随 active preset。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tool_profile: Option<String>,
+    /// flow 托管会话标记；带此标记的会话只能经 flow 回答（ADR-0187）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    managed: Option<managed::ManagedSessionMarker>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -568,10 +578,10 @@ pub struct AgentPlugin {
     runtime: Runtime,
     host_client: Arc<SvcdPluginClient>,
     /// 宿主内 Peer 只有在 SDK 安装 stdio sink 后才可用；首次能力调用前重建 core 加载宿主工具。
-    host_tools_pending: bool,
+    host_tools_pending: AtomicBool,
     extensions: StdMutex<ExtensionRegistry>,
     /// 首次能力调用时从宿主插件目录刷新外部扩展声明。
-    extension_host_pending: bool,
+    extension_host_pending: AtomicBool,
     /// 运行中的会话结束后需要把当前会话迁移到新核心（扩展/宿主工具重建延迟生效）。
     core_rebuild_pending: AtomicBool,
     /// 宿主插件启停事件到达；下次调用时触发核心重建，刷新宿主工具目录。
@@ -587,35 +597,13 @@ pub struct AgentPlugin {
     question_events: Arc<question_events::QuestionEventTracker>,
     /// 启动时从租约恢复出的中断回合；供启动事件发布与测试读取。
     interrupted_turns: StdMutex<Vec<TurnLease>>,
+    /// 插件 SPK 的只读 prompt 根目录（payload/prompts）；测试/本地可由 setter 覆盖。
+    prompts_root: StdMutex<PathBuf>,
+    /// 解析 prompt 时使用的插件版本；生产等于 CARGO_PKG_VERSION，测试可模拟升级。
+    plugin_version: StdMutex<String>,
+    /// flow 托管回合 worker 的共享状态（ADR-0187）。
+    managed: Arc<managed::ManagedRuntime>,
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 const DEFAULT_TURN_PAGE_SIZE: usize = 20;
 const MAX_TURN_PAGE_SIZE: usize = 100;

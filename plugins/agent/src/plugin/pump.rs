@@ -31,6 +31,7 @@ pub(super) async fn pump_run(
     host_events_enabled: bool,
     refresh_transcript_on_start: bool,
     question_events: Arc<super::question_events::QuestionEventTracker>,
+    managed_completion: Option<std::sync::mpsc::Sender<super::managed::ManagedTurnCompleted>>,
 ) {
     let now_ms = || {
         SystemTime::now()
@@ -49,10 +50,16 @@ pub(super) async fn pump_run(
         turn_started_state_message(&session_id, turn_started_at_ms),
     );
     let mut turn_status: Option<&'static str> = None;
+    let mut turn_error: Option<String> = None;
     let mut overrides_dirty = false;
     let mut overrides_saved_at = Instant::now();
     while let Some(event) = run.next().await {
         turn_status = turn_status_for(&event, turn_status);
+        if let AgentEvent::Error { error, .. } = &event {
+            if !matches!(error, agent_core::CoreError::Cancelled) {
+                turn_error = Some(error.to_string());
+            }
+        }
         // TurnStarted 在 user 消息持久化之后发出；对普通 chat 也发送权威
         // transcript，外部调用（WebXUI 串行后续票、交互回答等）无需乐观消息
         // 即可即时显示。retry_turn 不新增 user 消息，调用方传 false。
@@ -274,6 +281,7 @@ pub(super) async fn pump_run(
         };
     let question_ordinals = question_ordinals_json(&index_entry);
     let pending_questions = pending_questions_json(&index_entry);
+    let final_text = super::managed::final_assistant_text(&messages);
     let turn_status = turn_status.unwrap_or("failed");
     let context = session.context_usage().await;
     emit(
@@ -338,5 +346,14 @@ pub(super) async fn pump_run(
     }
     if !callbacks.is_empty() {
         run_callbacks(&host_client, &callbacks, turn_status, session_id, turn_id).await;
+    }
+    if let Some(completion) = managed_completion {
+        let _ = completion.send(super::managed::ManagedTurnCompleted {
+            status: turn_status,
+            turn_id: turn_id.to_string(),
+            pending_questions,
+            final_text,
+            error: turn_error,
+        });
     }
 }

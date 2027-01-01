@@ -1,0 +1,989 @@
+//! 托管回合 worker 验收用例（ADR-0187）。
+
+use super::support::*;
+use crate::plugin::managed::*;
+use crate::plugin::*;
+use serde_json::{json, Value};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+fn base_input(prompt: &Value, task: &str) -> Value {
+    json!({
+        "prompt": prompt,
+        "vars": {"task": task},
+        "project": "demo",
+    })
+}
+
+fn with(extra: Value, base: Value) -> Value {
+    let mut merged = base;
+    if let (Some(target), Some(extra)) = (merged.as_object_mut(), extra.as_object()) {
+        for (key, value) in extra {
+            if key == "policy" {
+                if let (Some(existing), Some(patch)) =
+                    (target.get_mut("policy").and_then(Value::as_object_mut), value.as_object())
+                {
+                    for (part, part_value) in patch {
+                        existing.insert(part.clone(), part_value.clone());
+                    }
+                    continue;
+                }
+            }
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    merged
+}
+
+fn status_json(env: &TestEnv) -> Value {
+    call_json(&env.plugin, "managed_status", &json!({}))
+}
+
+fn managed_session_id(env: &TestEnv, unit_id: &str) -> Option<String> {
+    status_json(env)["sessions"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["work_unit_id"] == json!(unit_id))
+                .and_then(|row| row["session_id"].as_str())
+                .map(str::to_string)
+        })
+        .filter(|id| !id.is_empty())
+}
+
+#[test]
+fn prompt_resolve_pins_version_hash_and_bundled_asset() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, "http://127.0.0.1:9/v1".to_string());
+    write_prompt(&env, "triage", "# triage\n任务：{{task}}\n");
+    let resolved = resolve_prompt(&env, "triage");
+    assert_eq!(resolved["plugin"], json!("agent"));
+    assert_eq!(resolved["name"], json!("triage"));
+    assert_eq!(resolved["version"], json!("0.41.153"));
+    let sha = resolved["sha256"].as_str().expect("sha");
+    assert_eq!(sha.len(), 64);
+    let expected = agent_core::sha256_hex("# triage\n任务：{{task}}\n".as_bytes());
+    assert_eq!(sha, expected);
+    let snapshot = env
+        .data
+        .join("prompts")
+        .join("agent")
+        .join("triage")
+        .join("0.41.153")
+        .join(format!("{expected}.md"));
+    assert!(snapshot.is_file(), "pin snapshot should exist");
+    assert_eq!(
+        std::fs::read_to_string(&snapshot).expect("snapshot"),
+        "# triage\n任务：{{task}}\n"
+    );
+
+    let missing = call_text(&env.plugin, "prompt_resolve", &json!({"name": "nope"}))
+        .expect_err("missing prompt");
+    assert!(missing.contains("缺少 prompt 资源"), "{missing}");
+    let foreign = call_text(
+        &env.plugin,
+        "prompt_resolve",
+        &json!({"name": "triage", "plugin": "webxui"}),
+    )
+    .expect_err("foreign plugin");
+    assert!(foreign.contains("跨插件"), "{foreign}");
+
+    let bundled_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("package")
+        .join("payload")
+        .join("prompts");
+    env.plugin.set_prompts_root(bundled_root);
+    let bundled = resolve_prompt(&env, "managed-turn");
+    assert_eq!(bundled["name"], json!("managed-turn"));
+    assert_eq!(bundled["version"], json!("0.41.153"));
+    assert_eq!(bundled["sha256"].as_str().map(str::len), Some(64));
+
+    // managed_turn 预检：固定 prompt + 变量渲染；不创建会话/回合。
+    let preflight = call_json(
+        &env.plugin,
+        "managed_turn",
+        &json!({
+            "prompt": bundled.clone(),
+            "vars": {"task": "PREFLIGHT"},
+            "project": "demo",
+        }),
+    );
+    assert_eq!(preflight["ok"], json!(true));
+    assert_eq!(preflight["prompt"]["name"], json!("managed-turn"));
+}
+
+#[test]
+fn managed_turn_pins_prompt_across_upgrade_and_fails_explicitly() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_model(|_index, request| {
+        let (_role, _content) = last_message(request);
+        text_sse("done")
+    });
+    let flow = FakeFlow::new(4);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "base", "OLD-PROMPT-MARK {{task}}");
+    let old_ref = resolve_prompt(&env, "base");
+    let old_hash = old_ref["sha256"].as_str().expect("sha").to_string();
+
+    let (u1, _) = env
+        .flow
+        .add_unit(base_input(&old_ref, "TASK-OLD"));
+    env.plugin.start_managed_worker();
+    wait_until("u1 completed", || env.flow.unit_state(&u1) == "completed");
+    assert!(
+        model_requests(&model)
+            .iter()
+            .any(|request| request.contains("OLD-PROMPT-MARK TASK-OLD")),
+        "首回合应渲染固定 prompt + vars"
+    );
+
+    // 模拟插件升级：版本与 SPK prompt 都变化；旧 WorkUnit 仍从 pin 快照解析旧 prompt。
+    env.plugin.set_plugin_version_for_test("0.41.154");
+    write_prompt(&env, "base", "NEW-PROMPT-MARK {{task}}");
+    let (u2, _) = env
+        .flow
+        .add_unit(base_input(&old_ref, "TASK-UPGRADE-OLD"));
+    wait_until("u2 completed", || env.flow.unit_state(&u2) == "completed");
+    let requests = model_requests(&model);
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("OLD-PROMPT-MARK TASK-UPGRADE-OLD")),
+        "升级后旧 WorkUnit 应继续使用旧 prompt 快照"
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|request| request.contains("NEW-PROMPT-MARK TASK-UPGRADE-OLD")),
+        "旧 WorkUnit 不应静默使用新 prompt"
+    );
+
+    // 新 WorkUnit 用新版本解析得到新引用。
+    let new_ref = resolve_prompt(&env, "base");
+    assert_eq!(new_ref["version"], json!("0.41.154"));
+    assert_ne!(new_ref["sha256"], json!(old_hash));
+
+    let before_failures = model_requests(&model).len();
+    let mut version_mismatch = old_ref.clone();
+    version_mismatch["version"] = json!("9.9.9");
+    let (u3, _) = env.flow.add_unit(base_input(&version_mismatch, "TASK-VERSION"));
+    wait_until("u3 finish failed", || {
+        env.flow
+            .unit(&u3)
+            .attempts
+            .first()
+            .and_then(|attempt| attempt.error.clone())
+            .is_some()
+    });
+    let error = env.flow.unit(&u3).attempts[0]
+        .error
+        .clone()
+        .expect("error");
+    assert_eq!(error["class"], json!("prompt_version_mismatch"), "{error}");
+
+    let mut hash_mismatch = new_ref.clone();
+    hash_mismatch["sha256"] = json!("0".repeat(64));
+    let (u4, _) = env.flow.add_unit(base_input(&hash_mismatch, "TASK-HASH"));
+    wait_until("u4 finish failed", || {
+        env.flow
+            .unit(&u4)
+            .attempts
+            .first()
+            .and_then(|attempt| attempt.error.clone())
+            .is_some()
+    });
+    assert_eq!(
+        env.flow.unit(&u4).attempts[0].error.as_ref().expect("error")["class"],
+        json!("prompt_hash_mismatch")
+    );
+
+    let mut missing_name = new_ref.clone();
+    missing_name["name"] = json!("nope");
+    missing_name["sha256"] = json!("0".repeat(64));
+    let (u5, _) = env.flow.add_unit(base_input(&missing_name, "TASK-MISSING"));
+    wait_until("u5 finish failed", || {
+        env.flow
+            .unit(&u5)
+            .attempts
+            .first()
+            .and_then(|attempt| attempt.error.clone())
+            .is_some()
+    });
+    assert_eq!(
+        env.flow.unit(&u5).attempts[0].error.as_ref().expect("error")["class"],
+        json!("prompt_missing")
+    );
+
+    let input = json!({"vars": {"task": "NO-PROMPT"}, "project": "demo"});
+    let (u6, _) = env.flow.add_unit(input);
+    wait_until("u6 finish failed", || {
+        env.flow
+            .unit(&u6)
+            .attempts
+            .first()
+            .and_then(|attempt| attempt.error.clone())
+            .is_some()
+    });
+    assert_eq!(
+        env.flow.unit(&u6).attempts[0].error.as_ref().expect("error")["class"],
+        json!("prompt_missing")
+    );
+    assert_eq!(
+        model_requests(&model).len(),
+        before_failures,
+        "prompt 解析失败不应运行模型"
+    );
+
+    // 变量缺失也明确失败。
+    write_prompt(&env, "needs-var", "需要变量 {{missing}}");
+    let needs_var = resolve_prompt(&env, "needs-var");
+    let (u7, _) = env
+        .flow
+        .add_unit(json!({"prompt": needs_var, "project": "demo"}));
+    wait_until("u7 finish failed", || {
+        env.flow
+            .unit(&u7)
+            .attempts
+            .first()
+            .and_then(|attempt| attempt.error.clone())
+            .is_some()
+    });
+    assert_eq!(
+        env.flow.unit(&u7).attempts[0].error.as_ref().expect("error")["class"],
+        json!("prompt_variable_missing")
+    );
+}
+
+#[test]
+fn managed_question_becomes_structured_request_and_answer_reuses_session() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let question = question_text(
+        "deploy-mode",
+        "选择部署方式",
+        &[("a", "Docker 部署"), ("b", "原生二进制")],
+        Some(&["a"]),
+    );
+    let model = start_model(move |_index, request| {
+        let (role, content) = last_message(request);
+        if role == "tool" || content.contains("[交互选择]") {
+            return text_sse("done");
+        }
+        text_sse(&question)
+    });
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n任务：{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let input = with(
+        json!({
+            "stage": "triage",
+            "policy": {
+                "version": 1,
+                "gates": {"G1": false},
+                "questions": {"stages": ["development"], "mode": "recommended"},
+                "tools": {"auto_approve": false}
+            }
+        }),
+        base_input(&prompt, "Q-TASK"),
+    );
+    let (unit, _) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    wait_until("unit waiting for question", || {
+        env.flow.unit_state(&unit) == "waiting"
+    });
+    let group = env.flow.open_group(&unit).expect("open group");
+    assert_eq!(group.kind, "question");
+    assert_eq!(group.requests.len(), 1);
+    let request_id = group.requests[0].clone();
+    let request = env.flow.request(&unit, &request_id);
+    assert_eq!(request.kind, "question");
+    assert_eq!(request.title, "选择部署方式");
+    assert_eq!(
+        request.schema["properties"]["selected"]["items"]["enum"],
+        json!(["a", "b"])
+    );
+    assert_eq!(
+        request.schema["properties"]["selected"]["default"],
+        json!(["a"])
+    );
+    assert_eq!(request.schema["additionalProperties"], json!(false));
+    let description = request.description.clone().unwrap_or_default();
+    assert!(description.contains("Docker 部署"), "{description}");
+    assert!(description.contains("推荐"), "{description}");
+    let session_before = managed_session_id(&env, &unit).expect("managed session");
+    assert_eq!(
+        status_json(&env)["sessions"][0]["prompt"]["name"],
+        json!("workflow")
+    );
+    assert_eq!(model_requests(&model).len(), 1, "分诊问题不应自动回答");
+
+    let answers = json!({request_id.clone(): {"selected": ["b"]}});
+    env.flow
+        .answer_group(&group.id, "sub-1", answers.clone())
+        .expect("answer accepted");
+    wait_until("unit completed after answer", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let unit_after = env.flow.unit(&unit);
+    assert_eq!(unit_after.attempts.len(), 2, "回答应创建第二个 Attempt");
+    let output = unit_after.output.clone().expect("output");
+    assert_eq!(output["text"], json!("done"));
+    assert_eq!(output["session_id"], json!(session_before));
+    assert_eq!(output["turns"], json!(1));
+    let requests = model_requests(&model);
+    assert_eq!(requests.len(), 2, "回答后同一 session 只起一个 turn");
+    let (role, content) = last_message(&requests[1]);
+    assert_eq!(role, "user");
+    assert!(
+        content.contains("[交互选择]") && content.contains("\"selected\":[\"b\"]"),
+        "回答应作为下一 turn 的受控输入：{content}"
+    );
+    assert!(
+        requests[1].contains("deploy-mode"),
+        "下一 turn 应复用同一 session 历史"
+    );
+    assert_eq!(managed_session_id(&env, &unit).as_deref(), Some(session_before.as_str()));
+
+    // 重复回答（相同 submission_id + 相同答案）幂等：不创建新 Attempt、不再起 turn。
+    let repeated = env
+        .flow
+        .answer_group(&group.id, "sub-1", answers.clone())
+        .expect("idempotent answer");
+    assert_eq!(repeated["idempotent"], json!(true));
+    sleep_ms(150);
+    assert_eq!(env.flow.attempt_count(&unit), 2);
+    assert_eq!(model_requests(&model).len(), 2);
+    assert!(env
+        .flow
+        .answer_group(&group.id, "sub-2", answers.clone())
+        .is_err());
+    assert!(env
+        .flow
+        .answer_group(&group.id, "sub-1", json!({}))
+        .is_err());
+}
+
+#[test]
+fn recommended_answer_auto_policy_and_missing_recommendation_falls_back() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let with_rec = question_text(
+        "pick",
+        "选一个",
+        &[("a", "A"), ("b", "B")],
+        Some(&["a"]),
+    );
+    let without_rec = question_text("pick", "无推荐", &[("a", "A"), ("b", "B")], None);
+    let model = start_model(move |_index, request| {
+        let (role, content) = last_message(request);
+        if role == "tool" || content.contains("[交互选择]") {
+            return text_sse("done");
+        }
+        if content.contains("NO-REC") {
+            text_sse(&without_rec)
+        } else {
+            text_sse(&with_rec)
+        }
+    });
+    let flow = FakeFlow::new(3);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let policy = json!({
+        "stage": "development",
+        "policy": {
+            "questions": {"stages": ["development"], "mode": "recommended"},
+            "tools": {"auto_approve": false}
+        }
+    });
+    let (auto_unit, _) = env
+        .flow
+        .add_unit(with(policy.clone(), base_input(&prompt, "AUTO-Q")));
+    env.plugin.start_managed_worker();
+    wait_until("auto unit completed", || {
+        env.flow.unit_state(&auto_unit) == "completed"
+    });
+    let auto = env.flow.unit(&auto_unit);
+    assert!(auto.groups.is_empty(), "自动回答不产生 flow RequestGroup");
+    let auto_requests = model_requests(&model);
+    let auto_count = auto_requests.len();
+    assert!(auto_count >= 2, "自动回答应在同一 Attempt 起下一 turn");
+    assert!(
+        auto_requests
+            .iter()
+            .any(|request| last_message(request).1.contains("[交互选择]")),
+        "自动回答应把推荐选项作为受控交互输入"
+    );
+
+    let (human_unit, _) = env
+        .flow
+        .add_unit(with(policy, base_input(&prompt, "NO-REC")));
+    wait_until("no-recommendation unit waits", || {
+        env.flow.unit_state(&human_unit) == "waiting"
+    });
+    let group = env.flow.open_group(&human_unit).expect("group");
+    let request = env.flow.request(&human_unit, &group.requests[0]);
+    assert_eq!(request.kind, "question");
+    assert!(
+        request.schema["properties"]["selected"].get("default").is_none(),
+        "无推荐不写 default"
+    );
+    assert!(
+        model_requests(&model)
+            .iter()
+            .skip(auto_count)
+            .all(|request| !last_message(request).1.contains("[交互选择]")),
+        "缺推荐时不应自动回答"
+    );
+}
+
+#[test]
+fn approval_policy_auto_human_grant_and_safe_write() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let exec_args = exec_tool_arguments();
+    let model = start_model(move |_index, request| {
+        let (role, content) = last_message(request);
+        if role == "tool" {
+            return text_sse("done");
+        }
+        if content.contains("[审批结果]") {
+            if content.contains("已获批准") {
+                return tool_call_sse("call_exec_again", "exec", &exec_args);
+            }
+            return text_sse("done-denied");
+        }
+        if content.contains("APPROVE-AUTO")
+            || content.contains("APPROVE-HUMAN")
+            || content.contains("APPROVE-DENY")
+        {
+            return tool_call_sse("call_exec_init", "exec", &exec_args);
+        }
+        if content.contains("SAFE-WRITE") {
+            return tool_call_sse(
+                "call_write",
+                "write_file",
+                &json!({"path": "safe.txt", "content": "hello"}).to_string(),
+            );
+        }
+        text_sse("done")
+    });
+    let flow = FakeFlow::new(4);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let auto_policy = json!({
+        "stage": "development",
+        "policy": {"tools": {"auto_approve": true}}
+    });
+    let manual_policy = json!({
+        "stage": "development",
+        "policy": {"tools": {"auto_approve": false}}
+    });
+    let (auto_unit, _) = env
+        .flow
+        .add_unit(with(auto_policy, base_input(&prompt, "APPROVE-AUTO")));
+    env.plugin.start_managed_worker();
+    wait_until("auto approved unit completed", || {
+        env.flow.unit_state(&auto_unit) == "completed"
+    });
+    let auto = env.flow.unit(&auto_unit);
+    assert!(auto.groups.is_empty(), "项目自动审批不应创建 flow Request");
+    assert_eq!(auto.output.as_ref().expect("output")["text"], json!("done"));
+    assert!(
+        model_requests(&model).iter().any(|request| last_message(request).0 == "tool"),
+        "自动批准的 exec 应实际执行"
+    );
+
+    let (human_unit, _) = env
+        .flow
+        .add_unit(with(manual_policy.clone(), base_input(&prompt, "APPROVE-HUMAN")));
+    wait_until("human approval waits", || {
+        env.flow.unit_state(&human_unit) == "waiting"
+    });
+    let group = env.flow.open_group(&human_unit).expect("approval group");
+    assert_eq!(group.kind, "approval");
+    let request = env.flow.request(&human_unit, &group.requests[0]);
+    assert_eq!(request.kind, "approval");
+    assert!(request.title.contains("exec"), "{}", request.title);
+    assert_eq!(
+        request.schema["properties"]["decision"]["enum"],
+        json!(["approve", "deny"])
+    );
+    assert_eq!(request.schema["required"], json!(["decision"]));
+    assert!(request.description.unwrap_or_default().contains("exec"));
+    // 人工审批不进入 Agent UI 待审批。
+    let pending = call_json(
+        &env.plugin,
+        "pending_approvals",
+        &json!({"session_id": managed_session_id(&env, &human_unit).expect("session")}),
+    );
+    assert_eq!(pending["pending_approvals"], json!([]));
+
+    env.flow
+        .answer_group(
+            &group.id,
+            "approve-1",
+            json!({group.requests[0].clone(): {"decision": "approve", "remember": false}}),
+        )
+        .expect("approval answer");
+    wait_until("approved unit completed", || {
+        env.flow.unit_state(&human_unit) == "completed"
+    });
+    let requests = model_requests(&model);
+    assert!(
+        requests.iter().any(|request| {
+            let (_role, content) = last_message(request);
+            content.contains("[审批结果]") && content.contains("已获批准")
+        }),
+        "批准后下一 turn 应把审批结果告诉模型"
+    );
+    assert_eq!(
+        env.flow.unit(&human_unit).output.as_ref().expect("output")["text"],
+        json!("done")
+    );
+    assert!(
+        env.flow.open_group(&human_unit).is_none(),
+        "批准后重新发起的同一工具调用应命中 grant 自动批准，不再转人工"
+    );
+
+    let (deny_unit, _) = env
+        .flow
+        .add_unit(with(manual_policy.clone(), base_input(&prompt, "APPROVE-DENY")));
+    wait_until("deny unit waits", || env.flow.unit_state(&deny_unit) == "waiting");
+    let deny_group = env.flow.open_group(&deny_unit).expect("deny group");
+    env.flow
+        .answer_group(
+            &deny_group.id,
+            "deny-1",
+            json!({deny_group.requests[0].clone(): {"decision": "deny", "note": "不要执行"}}),
+        )
+        .expect("deny answer");
+    wait_until("denied unit completed", || {
+        env.flow.unit_state(&deny_unit) == "completed"
+    });
+    assert_eq!(
+        env.flow.unit(&deny_unit).output.as_ref().expect("output")["text"],
+        json!("done-denied")
+    );
+    assert!(model_requests(&model).iter().any(|request| {
+        let (_role, content) = last_message(request);
+        content.contains("[审批结果]") && content.contains("被拒绝") && content.contains("不要执行")
+    }));
+
+    let (safe_unit, _) = env
+        .flow
+        .add_unit(with(manual_policy, base_input(&prompt, "SAFE-WRITE")));
+    wait_until("safe write completed", || {
+        env.flow.unit_state(&safe_unit) == "completed"
+    });
+    assert!(
+        env.flow.unit(&safe_unit).groups.is_empty(),
+        "工作区内写文件应由 Agent worker 自动批准"
+    );
+    assert_eq!(
+        std::fs::read_to_string(env.project.join("safe.txt")).expect("safe write"),
+        "hello"
+    );
+}
+
+#[test]
+fn restart_interrupts_turn_without_rerun_then_recovery_continues_same_session() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let gate_thread = Arc::clone(&gate);
+    let model = start_model(move |_index, request| {
+        let (_role, content) = last_message(request);
+        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+            return text_sse("recovered-done");
+        }
+        if content.contains("CRASH-TASK") {
+            let (lock, cv) = &*gate_thread;
+            let mut state = lock.lock().expect("gate lock");
+            state.0 = true;
+            cv.notify_all();
+            while !state.1 {
+                state = cv.wait(state).expect("gate wait");
+            }
+            return text_sse("late-response");
+        }
+        text_sse("done")
+    });
+    let flow = FakeFlow::new(2);
+    flow.set_timing(3000, 60);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let (unit, attempt_id) = env.flow.add_unit(base_input(&prompt, "CRASH-TASK"));
+    env.plugin.start_managed_worker();
+    wait_until("first model request blocked", || {
+        let (lock, _) = &*gate;
+        lock.lock().expect("gate").0
+    });
+    let session_before = managed_session_id(&env, &unit).expect("session before restart");
+
+    env.flow.restart();
+    wait_until("worker marks active attempt lost", || {
+        status_json(&env)["active_attempts"]
+            .as_array()
+            .is_some_and(|rows| rows.is_empty())
+    });
+    {
+        let (lock, cv) = &*gate;
+        let mut state = lock.lock().expect("gate");
+        state.1 = true;
+        cv.notify_all();
+    }
+    let recovery = wait_open_group(&env, &unit);
+    assert_eq!(recovery.kind, "recovery");
+    assert_eq!(env.flow.unit_state(&unit), "waiting");
+    sleep_ms(350);
+    assert_eq!(
+        model_requests(&model).len(),
+        1,
+        "重启/租约丢失后不能自动重跑 turn"
+    );
+    let attempt = env
+        .flow
+        .unit(&unit)
+        .attempts
+        .iter()
+        .find(|attempt| attempt.id == attempt_id)
+        .cloned()
+        .expect("attempt");
+    assert!(attempt.error.is_some(), "旧 Attempt 应记 lease_lost");
+
+    let recovery_request = recovery.requests[0].clone();
+    env.flow
+        .answer_group(
+            &recovery.id,
+            "retry-1",
+            json!({recovery_request: {"command": "retry"}}),
+        )
+        .expect("recovery retry");
+    wait_until("unit completed after recovery retry", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let output = env.flow.unit(&unit).output.expect("output");
+    assert_eq!(output["text"], json!("recovered-done"));
+    let requests = model_requests(&model);
+    assert_eq!(requests.len(), 2, "恢复续跑只应新增一个 turn");
+    let (_role, content) = last_message(&requests[1]);
+    assert!(
+        content.contains("上一次回合因插件/宿主重启或租约过期被中断"),
+        "恢复 Attempt 不应重发原始 prompt：{content}"
+    );
+    assert_eq!(
+        managed_session_id(&env, &unit).as_deref(),
+        Some(session_before.as_str()),
+        "恢复必须复用同一托管 session"
+    );
+}
+
+fn wait_open_group(env: &TestEnv, unit: &str) -> FakeGroup {
+    for _ in 0..400 {
+        if let Some(group) = env.flow.open_group(unit) {
+            return group;
+        }
+        sleep_ms(25);
+    }
+    panic!("timed out waiting for open group of {unit}");
+}
+
+#[test]
+fn lease_expiry_cancels_turn_without_rerun_and_recovery_continues() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let gate_thread = Arc::clone(&gate);
+    let model = start_model(move |_index, request| {
+        let (_role, content) = last_message(request);
+        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+            return text_sse("expired-recovered");
+        }
+        if content.contains("EXPIRE-TASK") {
+            let (lock, cv) = &*gate_thread;
+            let mut state = lock.lock().expect("gate lock");
+            state.0 = true;
+            cv.notify_all();
+            while !state.1 {
+                state = cv.wait(state).expect("gate wait");
+            }
+            return text_sse("late-response");
+        }
+        text_sse("done")
+    });
+    let flow = FakeFlow::new(2);
+    flow.set_timing(3000, 60);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let (unit, attempt_id) = env.flow.add_unit(base_input(&prompt, "EXPIRE-TASK"));
+    env.plugin.start_managed_worker();
+    wait_until("first model request blocked", || {
+        let (lock, _) = &*gate;
+        lock.lock().expect("gate").0
+    });
+    let session_before = managed_session_id(&env, &unit).expect("session");
+    env.flow.expire_lease(&attempt_id);
+    wait_until("worker drops expired lease", || {
+        status_json(&env)["active_attempts"]
+            .as_array()
+            .is_some_and(|rows| rows.is_empty())
+    });
+    wait_until("cancelled managed turn drains", || {
+        call_json(
+            &env.plugin,
+            "session_status",
+            &json!({"session_id": session_before}),
+        )["running"]
+            == json!(false)
+    });
+    {
+        let (lock, cv) = &*gate;
+        let mut state = lock.lock().expect("gate");
+        state.1 = true;
+        cv.notify_all();
+    }
+    let recovery = wait_open_group(&env, &unit);
+    assert_eq!(recovery.kind, "recovery");
+    sleep_ms(250);
+    assert_eq!(
+        model_requests(&model).len(),
+        1,
+        "租约过期后不能自动重跑 turn"
+    );
+    let recovery_request = recovery.requests[0].clone();
+    env.flow
+        .answer_group(
+            &recovery.id,
+            "retry-expired",
+            json!({recovery_request: {"command": "retry"}}),
+        )
+        .expect("recovery retry");
+    wait_until("unit completed after lease expiry recovery", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    assert_eq!(
+        env.flow.unit(&unit).output.expect("output")["text"],
+        json!("expired-recovered")
+    );
+    let requests = model_requests(&model);
+    assert_eq!(requests.len(), 2);
+    assert!(last_message(&requests[1])
+        .1
+        .contains("上一次回合因插件/宿主重启或租约过期被中断"));
+    assert_eq!(
+        managed_session_id(&env, &unit).as_deref(),
+        Some(session_before.as_str())
+    );
+}
+
+#[test]
+fn completed_turn_transcript_recovers_without_rerunning_model() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_model(move |_index, request| {
+        let (_role, content) = last_message(request);
+        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+            return text_sse("should-not-rerun");
+        }
+        text_sse("finish-lost-done")
+    });
+    let flow = FakeFlow::new(2);
+    flow.set_timing(3000, 60);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    env.flow.fail_next_finish_as_lease_lost();
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let (unit, _) = env.flow.add_unit(base_input(&prompt, "FINISH-LOST"));
+    env.plugin.start_managed_worker();
+    let recovery = wait_open_group(&env, &unit);
+    assert_eq!(recovery.kind, "recovery");
+    assert_eq!(model_requests(&model).len(), 1);
+    let session_before = managed_session_id(&env, &unit).expect("session");
+    let recovery_request = recovery.requests[0].clone();
+    env.flow
+        .answer_group(
+            &recovery.id,
+            "retry-transcript",
+            json!({recovery_request: {"command": "retry"}}),
+        )
+        .expect("recovery retry");
+    wait_until("unit completed from transcript", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    assert_eq!(
+        model_requests(&model).len(),
+        1,
+        "transcript 已有完整最终回复时不得再次调用模型"
+    );
+    let output = env.flow.unit(&unit).output.expect("output");
+    assert_eq!(output["text"], json!("finish-lost-done"));
+    assert_eq!(output["recovered_from_transcript"], json!(true));
+    assert_eq!(output["session_id"], json!(session_before));
+    assert_eq!(output["turns"], json!(0));
+}
+
+#[test]
+fn finish_transport_retry_is_idempotent_and_flow_cancel_finishes_cancelled() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_model(move |_index, request| {
+        let (_role, content) = last_message(request);
+        if content.contains("CANCEL-TASK") {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        text_sse("done")
+    });
+    let flow = FakeFlow::new(2);
+    flow.set_timing(3000, 50);
+    flow.fail_finish_transport(1);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let (unit, _) = env.flow.add_unit(base_input(&prompt, "RETRY-FINISH"));
+    env.plugin.start_managed_worker();
+    wait_until("retry-finish completed", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let calls = env.flow.finish_calls();
+    let finish_calls: Vec<&Value> = calls
+        .iter()
+        .filter(|call| call["attempt_id"] == json!("att-".to_string() + &unit + ":1"))
+        .collect();
+    assert_eq!(finish_calls.len(), 2, "首次传输失败后应以相同 payload 重试");
+    assert_eq!(finish_calls[0], finish_calls[1]);
+    assert_eq!(env.flow.finish_applied(), 1);
+
+    let (cancel_unit, _) = env.flow.add_unit(base_input(&prompt, "CANCEL-TASK"));
+    wait_until("cancel attempt leased", || {
+        env.flow
+            .unit(&cancel_unit)
+            .attempts
+            .iter()
+            .any(|attempt| attempt.lease.is_some())
+    });
+    env.flow.cancel_unit(&cancel_unit);
+    wait_until("cancelled finish", || {
+        env.flow.unit_state(&cancel_unit) == "cancelled"
+    });
+    let calls = env.flow.finish_calls();
+    assert!(
+        calls.iter().any(|call| {
+            call["attempt_id"] == json!(format!("att-{cancel_unit}:1"))
+                && call["status"] == json!("cancelled")
+        }),
+        "flow 取消应让 Agent 以 cancelled finish 收尾"
+    );
+}
+
+#[test]
+fn four_concurrent_managed_attempts_use_flow_slots_leases_and_heartbeats() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_blocking_model();
+    let flow = FakeFlow::new(4);
+    flow.set_timing(3000, 60);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let mut units = Vec::new();
+    for index in 0..6 {
+        let (unit, _) = env
+            .flow
+            .add_unit(base_input(&prompt, &format!("CONCURRENT-{index}")));
+        units.push(unit);
+    }
+    env.plugin.start_managed_worker();
+    wait_until("four attempts leased", || env.flow.active_lease_count() == 4);
+    wait_until("four model requests in flight", || model.arrived() == 4);
+    sleep_ms(200);
+    assert_eq!(env.flow.active_lease_count(), 4);
+    assert_eq!(model.arrived(), 4, "容量 4 时不应有第 5 个模型请求");
+    assert_eq!(model.max_active(), 4);
+    assert!(
+        env.flow.heartbeats().len() >= 4,
+        "活跃 lease 应定期发送心跳"
+    );
+    let queued = env
+        .flow
+        .leased_attempt_ids()
+        .len();
+    assert_eq!(queued, 4);
+    let waiting: Vec<String> = units
+        .iter()
+        .filter(|unit| env.flow.unit_state(unit) == "queued")
+        .cloned()
+        .collect();
+    assert_eq!(waiting.len(), 2, "其余两个 WorkUnit 应排队等待槽位");
+    model.release();
+    wait_until("all six completed", || {
+        units
+            .iter()
+            .all(|unit| env.flow.unit_state(unit) == "completed")
+    });
+    assert_eq!(model.max_active(), 4, "并发不得超过 flow 槽位");
+    assert_eq!(model_requests_len(&model), 6);
+}
+
+fn model_requests_len(model: &BlockingModel) -> usize {
+    model.requests.lock().expect("requests").len()
+}
+
+#[test]
+fn managed_session_stays_background_and_blocks_direct_chat() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_model(move |_index, _request| text_sse("done"));
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let active = call_json(&env.plugin, "session_new", &json!({}));
+    let active_id = active["session_id"].as_str().expect("active").to_string();
+    let (unit, _) = env
+        .flow
+        .add_unit(base_input(&prompt, "BACKGROUND-TASK"));
+    env.plugin.start_managed_worker();
+    wait_until("managed unit completed", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let state = call_json(&env.plugin, "state", &json!({}));
+    assert_eq!(
+        state["session_id"],
+        json!(active_id),
+        "flow worker 不得切换用户 active 会话"
+    );
+    let sessions = call_json(&env.plugin, "sessions_list", &json!({}));
+    let managed_session = managed_session_id(&env, &unit).expect("managed session");
+    let row = sessions["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|row| row["id"] == json!(managed_session))
+        .cloned()
+        .expect("managed session row");
+    assert_eq!(row["managed"], json!(true));
+    assert_eq!(row["managed_work_unit_id"], json!(unit));
+
+    let blocked = call_text(
+        &env.plugin,
+        "chat",
+        &json!({"session_id": managed_session, "prompt": "绕过 flow"}),
+    )
+    .expect_err("direct chat to managed session must be blocked");
+    assert!(blocked.contains("flow 托管会话"), "{blocked}");
+    let cancelled = call_text(
+        &env.plugin,
+        "cancel",
+        &json!({"session_id": managed_session}),
+    )
+    .expect_err("direct cancel to managed session must be blocked");
+    assert!(cancelled.contains("flow 托管会话"), "{cancelled}");
+
+    // 普通会话的直接 chat 保持原行为。
+    let chat = call_json(
+        &env.plugin,
+        "chat",
+        &json!({"session_id": active_id, "prompt": "direct chat"}),
+    );
+    assert_eq!(chat["accepted"], json!(true));
+    wait_until("direct chat accepted by model", || {
+        model_requests(&model).len() >= 2
+    });
+}

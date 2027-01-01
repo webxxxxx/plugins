@@ -494,11 +494,11 @@
             true,
         )
         .expect("plugin");
-        assert!(plugin.host_tools_pending);
+        assert!(plugin.host_tools_pending.load(Ordering::Relaxed));
         assert!(calls.lock().expect("counter lock poisoned").is_empty());
         let status = call_json(&mut plugin, "status", &json!({}));
         assert_eq!(status["ok"], true);
-        assert!(!plugin.host_tools_pending);
+        assert!(!plugin.host_tools_pending.load(Ordering::Relaxed));
         assert_eq!(
             *calls.lock().expect("counter lock poisoned"),
             vec![

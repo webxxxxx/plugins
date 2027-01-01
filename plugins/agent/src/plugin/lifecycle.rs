@@ -183,11 +183,11 @@ impl AgentPlugin {
             }
         });
         let mcp = load_mcp(data_dir);
-        let host_tools_pending = defer_host_tools && config.host_tools;
+        let host_tools_pending = AtomicBool::new(defer_host_tools && config.host_tools);
         let extensions = ExtensionRegistry::load(data_dir)?;
         let extension_prompt = extensions.model_prompt().unwrap_or_default();
-        let extension_host_pending = defer_host_tools;
-        let initial_config = if host_tools_pending {
+        let extension_host_pending = AtomicBool::new(defer_host_tools);
+        let initial_config = if host_tools_pending.load(Ordering::Relaxed) {
             let mut initial = config.clone();
             initial.host_tools = false;
             Some(initial)
@@ -214,6 +214,8 @@ impl AgentPlugin {
                 extension_prompt: &extension_prompt,
             },
         )?;
+        let prompts_root = default_prompts_root();
+        let managed = Arc::new(managed::ManagedRuntime::load(data_dir));
         Ok(Self {
             config,
             data_dir: data_dir.to_path_buf(),
@@ -249,6 +251,17 @@ impl AgentPlugin {
             tool_metrics: Arc::new(StdMutex::new(ToolCallMetrics::default())),
             question_events: Arc::new(super::question_events::QuestionEventTracker::new()),
             interrupted_turns: StdMutex::new(interrupted_turns),
+            prompts_root: StdMutex::new(prompts_root),
+            plugin_version: StdMutex::new(env!("CARGO_PKG_VERSION").to_string()),
+            managed,
         })
     }
+}
+
+/// 插件安装布局：`<version>/payload/bin/agent` → `<version>/payload/prompts`。
+fn default_prompts_root() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent()?.parent().map(|payload| payload.join("prompts")))
+        .unwrap_or_else(|| PathBuf::from("prompts"))
 }

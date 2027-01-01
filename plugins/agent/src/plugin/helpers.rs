@@ -28,13 +28,23 @@ pub(super) fn session_turn_started_at(state: &InnerState, id: SessionId) -> Opti
 }
 
 
-pub(super) fn running_session_count(state: &InnerState) -> usize {
-    usize::from(state.active.as_ref().is_some_and(|active| active.running))
-        + state
-            .background
-            .values()
-            .filter(|active| active.running)
-            .count()
+/// 用户会话并发名额：排除 flow 托管会话（受管并发由 flow worker 槽位控制）。
+pub(super) fn running_session_count_excluding(
+    state: &InnerState,
+    managed: &HashSet<SessionId>,
+) -> usize {
+    let mut count = 0_usize;
+    if let Some(active) = state.active.as_ref() {
+        if active.running && !managed.contains(&active.id) {
+            count += 1;
+        }
+    }
+    for active in state.background.values() {
+        if active.running && !managed.contains(&active.id) {
+            count += 1;
+        }
+    }
+    count
 }
 
 

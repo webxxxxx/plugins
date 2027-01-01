@@ -9,6 +9,7 @@ impl ApprovalBridge {
             policies: StdMutex::new(HashMap::new()),
             remembered: StdMutex::new(HashMap::new()),
             notifier: StdMutex::new(None),
+            managed: StdMutex::new(HashMap::new()),
         }
     }
 
@@ -147,6 +148,39 @@ impl ApprovalBridge {
             });
     }
 
+    /// 注册/移除受管会话的审批 gate；按根会话查找，覆盖子代理的 root_session_id。
+    pub(super) fn set_managed_gate(
+        &self,
+        session_id: SessionId,
+        gate: Arc<managed::ManagedApprovalGate>,
+    ) {
+        self.managed
+            .lock()
+            .expect("approval gate lock poisoned")
+            .insert(session_id, gate);
+    }
+
+    pub(super) fn remove_managed_gate(&self, session_id: SessionId) {
+        self.managed
+            .lock()
+            .expect("approval gate lock poisoned")
+            .remove(&session_id);
+    }
+
+    pub(super) fn managed_gate(
+        &self,
+        session_id: SessionId,
+        root_session_id: Option<SessionId>,
+    ) -> Option<Arc<managed::ManagedApprovalGate>> {
+        let gates = self
+            .managed
+            .lock()
+            .expect("approval gate lock poisoned");
+        gates.get(&session_id).cloned().or_else(|| {
+            root_session_id.and_then(|root| gates.get(&root).cloned())
+        })
+    }
+
     pub(super) fn pending_for_session(&self, session_id: SessionId) -> Vec<Value> {
         let pending = self.pending.lock().expect("approval lock poisoned");
         let mut items: Vec<Value> = pending
@@ -265,6 +299,9 @@ impl ApprovalHandler for ApprovalBridge {
         if auto_approve {
             return ApprovalDecision::Approve;
         }
+        if let Some(gate) = self.managed_gate(request.session_id, request.root_session_id) {
+            return gate.decide(&request);
+        }
         let tool_call_id = request.tool_call_id.clone();
         let display_session_id = request.root_session_id.unwrap_or(request.session_id);
         let session_id = display_session_id.to_string();
@@ -342,5 +379,121 @@ impl ApprovalHandler for ApprovalBridge {
                 ApprovalDecision::Deny
             }
         }
+    }
+}
+
+impl AgentPlugin {
+    pub(super) fn approve(&self, arguments: &Value) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(
+                key.as_str(),
+                "tool_call_id" | "session_id" | "decision" | "remember"
+            ) {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let requested_session = match object.get("session_id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(raw)) if !raw.trim().is_empty() => {
+                Some(parse_session_id(raw)?)
+            }
+            Some(_) => return Err("session_id must be a session id string".to_string()),
+        };
+        if let Some(id) = requested_session {
+            if self.session_is_managed(id) {
+                return Err("flow 托管会话的审批只能通过 flow Request 回答".to_string());
+            }
+        }
+        let tool_call_id = object
+            .get("tool_call_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "tool_call_id must be a non-empty string".to_string())?;
+        let decision = match object.get("decision").and_then(Value::as_str) {
+            Some("approve") => ApprovalDecision::Approve,
+            Some("deny") => ApprovalDecision::Deny,
+            _ => return Err("decision must be approve or deny".to_string()),
+        };
+        let remember = object
+            .get("remember")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if remember && decision != ApprovalDecision::Approve {
+            return Err("只有批准时才能记住本会话授权".to_string());
+        }
+        let key = self.bridge.find_pending_key(requested_session, tool_call_id)?;
+        let remember_target = if remember {
+            let Some(target) = self.bridge.pending_remember_target(&key) else {
+                return Err(format!("没有待处理的审批：{tool_call_id}"));
+            };
+            Some(target)
+        } else {
+            None
+        };
+        let entry = self
+            .bridge
+            .take_pending(&key)
+            .ok_or_else(|| format!("没有待处理的审批：{tool_call_id}"))?;
+        if entry.sender.send(decision).is_err() {
+            return Err(format!("审批已超时或等待方已结束：{tool_call_id}"));
+        }
+        // 外部 UI（WebXUI Decision、approve 能力）批准/拒绝后，agent 面板也要移除
+        // 同一张待审批卡；否则两个审批界面会不同步。
+        let decision_text = match decision {
+            ApprovalDecision::Approve => "approve",
+            ApprovalDecision::Deny => "deny",
+        };
+        emit(
+            "notifications/message",
+            json!({
+                "type": "approval_resolved",
+                "session_id": key.0.to_string(),
+                "tool_call_id": key.1.clone(),
+                "decision": decision_text,
+            }),
+        );
+        self.bridge.notify(
+            "resolved",
+            json!({
+                "session_id": key.0.to_string(),
+                "tool_call_id": key.1.clone(),
+                "decision": decision_text,
+            }),
+        );
+        if let Some(((session_id, _), tool_name)) = remember_target {
+            let added = {
+                let mut overrides = self
+                    .session_overrides
+                    .lock()
+                    .expect("session override lock poisoned");
+                let entry = overrides
+                    .sessions
+                    .entry(session_id.to_string())
+                    .or_default();
+                if entry.approved_tools.iter().any(|item| item == &tool_name) {
+                    false
+                } else {
+                    entry.approved_tools.push(tool_name.clone());
+                    true
+                }
+            };
+            if let Err(error) = self.save_session_overrides() {
+                if added {
+                    let mut overrides = self
+                        .session_overrides
+                        .lock()
+                        .expect("session override lock poisoned");
+                    if let Some(entry) = overrides.sessions.get_mut(&session_id.to_string()) {
+                        entry.approved_tools.retain(|item| item != &tool_name);
+                    }
+                }
+                return Err(error);
+            }
+            self.bridge.remember_tool(session_id, &tool_name);
+        }
+        Ok(json!({"ok": true}).to_string())
     }
 }
