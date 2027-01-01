@@ -41,7 +41,7 @@
 
 ### 2. 数据加载与回答事务
 
-1. 待办列表用 `GET /flow/requests?status=pending&limit=1000`（API 上限），通过 `next` 游标拉全当前 pending 集；默认最多 50 页（5 万条），超过上限显示错误并禁止对不完整组作答。历史用 `status=all` 同样按游标拉全再过滤非 pending；按 `(run_id, group_id)` 分组，响应中的组状态、deadline、owner/role 等投影原样展示。
+1. 待办列表用 `GET /flow/requests?status=pending&limit=100`，通过 `next` 游标拉全当前 pending 集；默认最多 50 页（5,000 条），超过上限显示错误并禁止对不完整组作答。历史用 `status=all` 每次按 `limit=100` 取一页、过滤非 pending 后按 `(run_id, group_id)` 合并；页面底部「加载更多历史」按需取下一页，不自动无限拉取，也不把历史失败伪装成空态。响应中的组状态、deadline、owner/role 等投影原样展示。
 2. 打开一个组时先按 `run` + `work_unit_id` 查询所有状态并翻页，取得该组完整成员；再对每个成员调用 `GET /flow/requests/{id}?run=` 校验/刷新。只有 `group_state=open` 且全体成员 `pending` 时才启用提交，防止凭不完整列表提交。
 3. 一次提交发送整个组的 `answers`，并携带 `run`、`group_id`、`submission_id`；`submission_id` 在首次提交时生成，同一表单的失败重试复用同一个 id。提交成功 202 后刷新 pending 与历史；`request_closed`、`stale_request`、`submission_conflict`、`request_not_pending`、`run_not_parked` 等冲突刷新后显示可读提示。回答失败不伪造本地已解决状态。
 4. 表单按 Request 的 `schema` 渲染，覆盖 flow 共享表单子集及本票实际模板：
@@ -86,15 +86,15 @@
   - WebXUI：`plugins/webxui/package/payload/web/workbench-requests-model.mjs`、`workbench-request-schema.mjs`、`workbench-request-fields.mjs`、`workbench-dom.mjs`、`workbench-requests-controller.mjs`、`workbench-requests-view.mjs`、`workbench.js`、`workbench.html`、`workbench.css`、`workbench-view.mjs`；测试/冒烟 `scripts/workbench-requests-ui-test.mjs`、`scripts/flow-requests-smoke.mjs`、`scripts/workbench-ui-test.mjs`。
   - Agent：`plugins/agent/package/payload/web/agent-managed-session.js`、`agent-toast.js`、`agent.js`、`index.html`、`agent.css`；测试 `tests/managed-session.test.mjs`、`tests/ui-dom.test.mjs`。
   - 文档：本 ADR、`plugins/webxui/README.md`、`plugins/agent/README.md`、`docs/workbench-runbook.md`、ADR-0186 状态行。
-- 两轴 review 后修复（`564aae9` 之后）：Agent `agent.js` 抽取 toast、待办跳转/只读 guard 到模块，文件行数 9809 → 9806（净减，避免继续抬高既有超限）；移除未使用 controller 方法/字段；focus/visibility/decision SSE 刷新改为覆盖 pending+history；默认分页 limit 提升到 API 上限 1000（最多 50 页）；显式 `additionalProperties` 改为 JSON 兜底；recovery 非 mark_success 时隐藏 output；列表/详情网络错误不再使用“提交结果未知”文案；补充对应单测与浏览器断言。
+- 两轴 review 后修复（`564aae9` 之后）：Agent `agent.js` 抽取 toast、待办跳转/只读 guard 到模块，文件行数 9809 → 9806（净减，避免继续抬高既有超限）；移除未使用 controller 方法/字段；focus/visibility/decision SSE 刷新改为覆盖 pending+history；pending 保持 `limit=100`，历史改为一页一 cursor 的「加载更多历史」按需分页；显式 `additionalProperties` 改为 JSON 兜底；recovery 非 mark_success 时隐藏 output；列表/详情网络错误不再使用“提交结果未知”文案；补充对应单测与浏览器断言。
 - 验证结果（worktree `feat/278`，基于 plugins main `23439ee`）：
-  - `node scripts/workbench-requests-ui-test.mjs`：**19 passed**（分组/模板/schema/校验/答案覆盖/幂等重试/迟到关闭/刷新与静默重绘/错误文案归类/默认分页）。
+  - `node scripts/workbench-requests-ui-test.mjs`：**20 passed**（分组/模板/schema/校验/答案覆盖/幂等重试/迟到关闭/刷新与静默重绘/错误文案归类/默认分页/历史按需分页）。
   - `node scripts/workbench-ui-test.mjs`：**65 tests passed**（旧工作台回归 + 待办抽屉/新入口断言）。
   - `node scripts/flow-requests-smoke.mjs`：**20/20 passed**（headless Edge，本地假宿主，真实 DOM；待办列表、根字符串/对象问题、审批、recovery output 条件显示与 mark_success 校验/null output、迟到拒绝、历史只读）。
   - Agent：`node tests/managed-session.test.mjs` 通过；`node tests/ui-dom.test.mjs` 的 managed-session 只读/跳转用例通过，后续在既有 `running state sync` 基线失败（与本票无关，未宣称完整套件全绿）。
   - WebXUI Rust 全量 `cargo test --offline -- --test-threads=1`：**337 passed / 0 failed**（234.07s）。
   - Agent Rust 全量 `cargo test --offline --bin agent -- --test-threads=1`：**243 passed / 0 failed**（21.78s）。
-  - WebXUI SPK：`plugin-tools build` 成功（289 files，13,832,192 bytes，文件 sha256 `e746f6c594b7b5b05ce16a7ab570e87d5322870cb36e79baef46ab34bcab8c03`），`plugin-tools check` 退出 0（unsigned）；安装到 release svcd 0.2.20（plugin-manager main `75974487`）临时实例，**真实浏览器临时项目 operator 查询/回答冒烟 10/10 passed**（fixture request journal，临时项目 `Flow UI Smoke`；data/Edge/项目临时产物已清理）。本机 debug svcd 在同一插件页静态资源路径出现 `svcd-server-loop` stack overflow，release 构建运行正常；真实宿主证据以 release 为准。
+  - WebXUI SPK：`plugin-tools build` 成功（289 files，13,834,240 bytes，文件 sha256 `be8c99fde4f582df9b12bc76f45e1a84dce6e0eeab063a188e11c7d202341419`），`plugin-tools check` 退出 0（unsigned）；安装到 release svcd 0.2.20（plugin-manager main `75974487`）临时实例，**真实浏览器临时项目 operator 查询/回答冒烟 10/10 passed**（fixture request journal，临时项目 `Flow UI Smoke`；data/Edge/项目临时产物已清理）。本机 debug svcd 在同一插件页静态资源路径出现 `svcd-server-loop` stack overflow，release 构建运行正常；真实宿主证据以 release 为准。
   - Agent SPK：`plugin-tools build` 成功（228 files，12,570,624 bytes，文件 sha256 `a7f5d9237b908494a64541cd922242f723b52073ab13e42cfe975ffe4604fab6`），`plugin-tools check` 退出 0；未安装到真实宿主。
   - `node tools/size-lint.mjs`：6 条既有超限；`agent.js` 既有超限但净减到 9806 行（main 为 9809），新增文件在预算内，未调整白名单。
 - 未解决项/边界：

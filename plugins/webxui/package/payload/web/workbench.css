@@ -1413,6 +1413,7 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   color: var(--wx-color-success);
 }
 #wb-flow-requests { display: grid; gap: var(--wx-space-3); }
+#wb-flow-requests-more { margin-top: var(--wx-space-2); }
 .wb-flow-request {
   padding: var(--wx-space-4);
   border: 1px solid var(--wx-color-border);

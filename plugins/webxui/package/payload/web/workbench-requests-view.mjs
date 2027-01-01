@@ -284,6 +284,12 @@ export function renderFlowRequests(controller) {
     empty.textContent =
       mode === "history" ? "还没有已处理的 Flow 请求。" : "当前没有待处理的 Flow 请求。";
   }
+  const more = byId("wb-flow-requests-more");
+  if (more) {
+    more.hidden = !(mode === "history" && state.historyHasMore);
+    more.disabled = state.historyLoading;
+    more.textContent = state.historyLoading ? "加载中…" : "加载更多历史";
+  }
   const focused = captureFieldFocus(root);
   root.replaceChildren(...groups.map((group) => renderGroupCard(controller, group)));
   restoreFieldFocus(root, focused);

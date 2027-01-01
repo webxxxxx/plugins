@@ -67,7 +67,7 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 工作台（`workbench.html`）的待办抽屉是 flow Request 的 operator 作用域视图：
 
 - 顶栏全局「待办」按钮和复杂项目原待办按钮打开同一全屏抽屉；`workbench.html?todo=1` 自动打开，供 Agent 受管会话跳转。未选项目时也能查看全局待办。
-- 上方「Flow 请求」通过同源 `hostRequest` 调用宿主 operator HTTP 面：`GET /api/v1/flow/requests`（按游标翻页拉全 pending）、`GET /api/v1/flow/requests/{id}?run=`（打开组时刷新每个成员）、`POST /api/v1/flow/requests/answer`（整组一次提交）。不按 provider 过滤，也不经插件保留服务 `flow`；Worker 仍只访问自己的 provider，recovery 只能 operator 回答。
+- 上方「Flow 请求」通过同源 `hostRequest` 调用宿主 operator HTTP 面：`GET /api/v1/flow/requests`（pending 按游标翻页拉全；历史按页加载，底部「加载更多历史」继续取下一页）、`GET /api/v1/flow/requests/{id}?run=`（打开组时刷新每个成员）、`POST /api/v1/flow/requests/answer`（整组一次提交）。不按 provider 过滤，也不经插件保留服务 `flow`；Worker 仍只访问自己的 provider，recovery 只能 operator 回答。
 - 每个组按 `run_id + group_id` 合并，展示 kind/模板、title/description、flow、run、node、provider、work_unit、status、group_state、deadline、owner、role、submission_id 与答案摘要。打开组时按 `run + work_unit_id` 拉全该组全部成员并逐个 GET 刷新；只有组 `open` 且全体 `pending` 才允许提交。
 - 回答字段按 request schema 渲染：question 的 `selected` 单选/多选与 `freeText`、approval 的 `decision`/`remember`/`note`、gate/通用对象字段、根标量或 JSON 兜底。recovery 只提供 `retry`、`fail`、`mark_success`、`cancel`；`mark_success` 必须有显式 `output`（JSON 文本，`null` 合法），其它命令不发送 `output`。
 - 提交使用整组 `answers` 和 `submission_id`；失败重试复用同一 submission_id。`request_closed`（迟到/已关闭）、`stale_request`、`submission_conflict`、`request_not_pending` 等冲突在刷新待办后显示可读提示，不伪造本地成功。网络错误提示结果未知并用同一提交标识重试。

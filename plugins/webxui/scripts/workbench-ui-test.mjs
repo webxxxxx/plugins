@@ -1667,7 +1667,7 @@ test("mobile workbench lists become cards, comments expand and phase tabs split 
     new URL("../package/payload/web/workbench.html", import.meta.url),
     "utf8",
   );
-  assert.match(html, /workbench\.css\?v=0\.3\.211\.7/);
+  assert.match(html, /workbench\.css\?v=0\.3\.211\.8/);
   const css = fs.readFileSync(
     new URL("../package/payload/web/workbench.css", import.meta.url),
     "utf8",

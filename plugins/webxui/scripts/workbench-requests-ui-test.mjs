@@ -464,13 +464,13 @@ await testAsync("controller paginates pending list, refreshes state and groups r
   assert.equal(controller.hasPending(), false);
 });
 
-await testAsync("default page size uses the operator API maximum", async () => {
+await testAsync("default page size follows the pending page contract", async () => {
   const host = new FakeHost([question({ id: "q-a", group_id: "g-1" })]);
   const controller = createFlowRequestsController({
     request: (path, init) => host.request(path, init),
   });
   await controller.refreshPending({ silent: true });
-  assert.equal(host.calls[0].url.searchParams.get("limit"), "1000");
+  assert.equal(host.calls[0].url.searchParams.get("limit"), "100");
 });
 
 await testAsync("silent refresh only rerenders when the pending projection changes", async () => {
@@ -629,6 +629,35 @@ await testAsync("history filters pending rows and GET failure disables the form"
   const result = await controller.submitGroup(key);
   assert.equal(result.ok, false);
   assert.match(result.error, /加载|不存在|request missing/);
+});
+
+await testAsync("history loads one cursor page at a time and exposes load-more state", async () => {
+  const host = new FakeHost([
+    question({ id: "q-pending", group_id: "g-pending" }),
+    question({
+      id: "q-resolved",
+      group_id: "g-resolved",
+      status: "resolved",
+      state: "resolved",
+      group_state: "resolved",
+    }),
+    question({
+      id: "q-cancelled",
+      group_id: "g-cancelled",
+      status: "cancelled",
+      state: "cancelled",
+      group_state: "closed",
+    }),
+  ]);
+  const controller = await makeController(host);
+  await controller.refreshHistory({ silent: true });
+  assert.equal(controller.state.historyGroups.length, 1);
+  assert.equal(controller.state.historyHasMore, true);
+  await controller.loadMoreHistory({ silent: true });
+  assert.ok(host.calls.some((call) => call.url.searchParams.get("cursor") === "2"));
+  assert.equal(controller.state.historyGroups.length, 2);
+  assert.equal(controller.state.historyHasMore, false);
+  assert.equal(controller.state.historyCursor, null);
 });
 
 console.log(`\n${passed} passed`);

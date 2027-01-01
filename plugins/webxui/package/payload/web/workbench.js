@@ -2180,6 +2180,11 @@ $("wb-flow-requests-refresh")?.addEventListener("click", () => {
     await flowRequests.refreshAll({ silent: true, force: true });
   }, { background: true });
 });
+$("wb-flow-requests-more")?.addEventListener("click", () => {
+  run(async () => {
+    await flowRequests.loadMoreHistory();
+  });
+});
 function setTodoDrawer(open) {
   const drawer = $("wb-todo-drawer");
   if (!drawer) return;
