@@ -247,31 +247,6 @@ export function renderReleaseDetail(row, handlers = {}) {
   }
   root.append(attachments);
 
-  const commits = Array.isArray(row.commits) ? row.commits : [];
-  if (commits.length > 0) {
-    const commitTitle = row.status === "published" ? "发布提交" : "待发布提交";
-    const commitSection = document.createElement("details");
-    commitSection.className = "wb-detail-section wb-release-commits";
-    const commitSummary = document.createElement("summary");
-    commitSummary.className = "wb-section-head wb-release-commits-toggle";
-    const commitHeading = document.createElement("h3");
-    commitHeading.textContent = `${commitTitle}（${commits.length}）`;
-    commitSummary.append(commitHeading);
-    const list = document.createElement("ul");
-    list.className = "wb-list";
-    list.replaceChildren(
-      ...commits.map((commit) => {
-        const item = document.createElement("li");
-        const sha = String(commit.sha || "").slice(0, 7);
-        item.textContent = `${sha} ${commit.subject || ""}${commit.author ? ` · ${commit.author}` : ""}`;
-        item.title = String(commit.sha || "");
-        return item;
-      }),
-    );
-    commitSection.append(commitSummary, list);
-    root.append(commitSection);
-  }
-
   const completed = section("已完成票");
   const completedRows = Array.isArray(row.completedTickets) ? row.completedTickets : [];
   if (completedRows.length === 0) {

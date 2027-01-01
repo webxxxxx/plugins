@@ -826,28 +826,6 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
 .wb-section-head h3 { margin: 0; font-size: var(--wx-font-size-sm); font-weight: 600; color: var(--wx-color-text); }
 .wb-section-actions { display: flex; align-items: center; gap: var(--wx-space-2); }
 .wb-section-actions .wb-meta { margin: 0; }
-.wb-release-commits-toggle {
-  cursor: pointer;
-  justify-content: flex-start;
-  gap: var(--wx-space-2);
-  margin-bottom: 0;
-  color: var(--wx-color-text);
-  list-style: none;
-  user-select: none;
-}
-.wb-release-commits-toggle::-webkit-details-marker { display: none; }
-.wb-release-commits-toggle::before {
-  content: "";
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(-45deg);
-  transition: transform 0.15s ease;
-}
-.wb-release-commits[open] > .wb-release-commits-toggle { margin-bottom: var(--wx-space-3); }
-.wb-release-commits[open] > .wb-release-commits-toggle::before { transform: rotate(45deg); }
 .wb-detail-fields { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 10px 16px; margin: var(--wx-space-4) 0; }
 .wb-detail-field { display: contents; }
 .wb-detail-field dt { color: var(--wx-color-muted); font-size: var(--wx-font-size-xs); line-height: 1.6; }
@@ -1154,6 +1132,61 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   min-width: 0;
 }
 .wb-request-options legend { padding: 0; margin-bottom: var(--wx-space-1); font-weight: 600; }
+.wb-request-options .wb-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wx-space-3);
+  margin: 0;
+  padding: var(--wx-space-2) var(--wx-space-3);
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-3);
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+  cursor: pointer;
+  transition: border-color var(--wx-motion-fast) var(--wx-motion-ease), background var(--wx-motion-fast) var(--wx-motion-ease), box-shadow var(--wx-motion-fast) var(--wx-motion-ease);
+}
+.wb-request-options .wb-option:hover { border-color: var(--wx-color-primary); background: var(--wx-color-surface-2); }
+.wb-request-options .wb-option:has(input:checked) {
+  border-color: var(--wx-color-primary);
+  background: var(--wx-color-primary-soft);
+  box-shadow: inset 0 0 0 1px var(--wx-color-primary);
+}
+.wb-request-options .wb-option:has(input:checked):hover { background: var(--wx-color-primary-soft); }
+.wb-request-options .wb-option input[type="radio"],
+.wb-request-options .wb-option input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  border: 1.5px solid var(--wx-color-border);
+  border-radius: 50%;
+  background: var(--wx-color-surface);
+  cursor: pointer;
+  transition: border-color var(--wx-motion-fast) var(--wx-motion-ease), background-color var(--wx-motion-fast) var(--wx-motion-ease);
+}
+.wb-request-options .wb-option input[type="checkbox"] { border-radius: 5px; }
+.wb-request-options .wb-option:hover input { border-color: var(--wx-color-primary); }
+.wb-request-options .wb-option input[type="radio"]:checked { border: 5px solid var(--wx-color-primary); background: var(--wx-color-surface); }
+.wb-request-options .wb-option input[type="checkbox"]:checked {
+  border-color: var(--wx-color-primary);
+  background-color: var(--wx-color-primary);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M2.5 6.2l2.3 2.3 4.7-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 12px 12px;
+}
+.wb-request-options .wb-option input:disabled { cursor: default; opacity: 0.7; }
+.wb-request-options .wb-option-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--wx-color-text);
+  font-size: var(--wx-font-size-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
 .wb-request-check { margin: var(--wx-space-2) 0; }
 .wb-request-actions {
   display: flex;

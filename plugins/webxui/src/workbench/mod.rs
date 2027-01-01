@@ -86,7 +86,9 @@ pub fn call(
         "wb_project_rename" => store::rename_project(paths, arguments),
         "wb_project_delete" => {
             let mut deleted = store::delete_project(paths, arguments)?;
-            deleted["note"] = json!("已删除工作台项目登记；工作区文件与既有 deck 历史保留");
+                deleted["note"] = json!(
+                    "已删除工作台项目登记；工作区文件、既有 deck 历史、Agent 会话与 flow run 保留"
+                );
             Ok(deleted)
         }
         "wb_project_export" => store::export_project(paths, arguments),

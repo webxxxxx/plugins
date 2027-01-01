@@ -2404,7 +2404,9 @@ async function deleteProject(file) {
   }
   const ok = await confirmDialog({
     title: "删除项目",
-    text: `删除「${file.name}」及其全部页面和版本？这个操作不能撤销。`,
+    text: file.svelte === true
+      ? `删除项目登记「${file.name}」？工作区文件、页面、版本、deck 历史与 Agent/flow 会话都会保留，不会级联删除。`
+      : `删除「${file.name}」及其全部页面和版本？这个操作不能撤销。`,
   });
   if (!ok) return;
   setBusy(true);
@@ -2620,7 +2622,7 @@ async function renameComplexProject(project) {
 async function deleteComplexProject(project) {
   const ok = await confirmDialog({
     title: "删除项目",
-    text: `删除项目登记「${project.title || project.id}」？会同步清理关联的 agent 执行记录和会话；工作区文件保留，不会级联删除。`,
+    text: `删除项目登记「${project.title || project.id}」？工作区文件、deck 历史、Agent 会话与 flow run 都会保留，不会级联删除。`,
   });
   if (!ok) return;
   setBusy(true);
@@ -2630,7 +2632,7 @@ async function deleteComplexProject(project) {
     state.expanded.delete(project.id);
     state.resources.delete(project.id);
     await refresh();
-    toast("已删除项目登记并清理 agent 会话（工作区文件保留）", "success");
+    toast("已删除项目登记（工作区文件与 Agent/flow 会话保留）", "success");
   } catch (error) {
     fail(error);
   } finally {

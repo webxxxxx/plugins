@@ -1509,12 +1509,17 @@ $("wb-save-requirement").addEventListener("click", () =>
     const editingId = state.requirementEditingId;
     const files = [...state.requirementPendingFiles];
     const removedAttachments = editingId ? [...state.requirementRemovedAttachments] : [];
+    // 附件必须先于全链路 flow 启动落盘，避免需求阶段 Agent 看不到刚选的附件。
+    const deferStart = !editingId && files.length > 0;
     const saved = editingId
       ? await call("wb_requirements_update", {
           ...args,
           requirement_id: editingId,
         })
-      : await call("wb_requirements_create", { ...args, start_flow: true });
+      : await call("wb_requirements_create", {
+          ...args,
+          ...(deferStart ? {} : { start_flow: true }),
+        });
     const requirementId = saved.requirement?.id || editingId || state.selectedRequirementId;
     state.requirementEditingId = null;
     state.selectedRequirementId = requirementId;
@@ -1534,6 +1539,16 @@ $("wb-save-requirement").addEventListener("click", () =>
     }
     if (requirementId && files.length > 0) {
       await attachRequirementFiles(requirementId, files);
+    }
+    if (deferStart && requirementId) {
+      try {
+        await call("wb_delivery_start", {
+          project_id: state.selected,
+          requirement_id: requirementId,
+        });
+      } catch (error) {
+        throw new Error(`需求已保存，但全链路流程启动失败：${errorMessage(error)}`);
+      }
     }
     await loadSelected();
     if (saved.flow_start_error) {

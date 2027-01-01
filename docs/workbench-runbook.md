@@ -52,7 +52,8 @@ cargo test workbench::tests              # 领域能力测试（真实文件系�
 ## 4. 浏览器冒烟（需要真实宿主）
 
 ```bash
-# 工作台 UI：项目页入口 → 创建项目 → 需求 → 待办回答/重开 → simple 升级
+# 工作台 UI：项目页入口 → 创建项目 → 保存需求自动启动 delivery flow 并显示 RunView 步骤条/取消入口 → simple 升级
+# （旧 Decision 界面已删除；Flow 请求只由 delivery flow 产生，完整真实宿主端到端由 #284 跟踪）
 PLUGIN_URL=http://127.0.0.1:8787/plugin-ui/webxui/<token>/ \
   node plugins/webxui/scripts/workbench-smoke.mjs
 

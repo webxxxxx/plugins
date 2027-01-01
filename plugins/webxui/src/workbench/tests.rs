@@ -2520,6 +2520,66 @@ fn project_auto_approval_settings_are_host_side_normalized_and_persisted() {
 }
 
 #[test]
+fn project_auto_approval_reads_v1_settings_without_dropping_questions_or_tools() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let registry_path = paths.data.join("workbench").join("projects.json");
+    let mut registry: Value =
+        serde_json::from_slice(&fs::read(&registry_path).expect("registry")).expect("registry json");
+    registry["projects"]["p1"]["auto_approval"] = json!({
+        "version": 1,
+        "gates": { "G1": true, "G2": true, "G4": true },
+        "questions": {
+            "stages": ["requirement", "spec", "complete", "spec", "development", "prototype"],
+            "mode": "recommended"
+        },
+        "tools": { "auto_approve": true }
+    });
+    fs::write(
+        &registry_path,
+        serde_json::to_vec_pretty(&registry).expect("registry json"),
+    )
+    .expect("write registry");
+
+    let migrated = call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_get",
+        json!({ "project_id": "p1" }),
+    );
+    assert_eq!(
+        migrated["auto_approval"],
+        json!({
+            "version": 2,
+            "questions": {
+                "stages": [
+                    "requirement",
+                    "tickets",
+                    "quality",
+                    "development",
+                    "prototype"
+                ],
+                "mode": "recommended"
+            },
+            "tools": { "auto_approve": true }
+        }),
+        "{migrated}"
+    );
+    let project = call_ok(
+        &wb,
+        &host,
+        "wb_project_get",
+        json!({ "project_id": "p1" }),
+    );
+    assert_eq!(project["auto_approval"], migrated["auto_approval"]);
+
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
 fn requirement_status_and_start_guard_follow_latest_delivery_run() {
     let paths = paths();
     let wb = workbench(&paths);

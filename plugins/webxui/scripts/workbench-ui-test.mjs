@@ -574,37 +574,20 @@ test("release attachment actions use icons instead of text buttons", () => {
   assert.match(css, /\.wb-icon-btn\.ghost \{[^}]*border-color:\s*transparent;[^}]*background:\s*transparent;/s);
   assert.match(css, /\.wb-release-attachment \{[^}]*display:\s*flex;[^}]*gap:\s*12px;/s);
   assert.match(css, /\.wb-release-attachment-actions \{[^}]*gap:\s*4px;[^}]*margin-left:\s*auto;/s);
-  assert.match(details, /row\.status === "published" \? "发布提交" : "待发布提交"/);
+  assert.doesNotMatch(details, /row\.commits|wb-release-commits/);
 });
 
-test("release detail commit history is collapsed by default", () => {
+test("release detail drops retired commit history UI", () => {
   const details = fs.readFileSync(
     new URL("../package/payload/web/workbench-details.mjs", import.meta.url),
     "utf8",
   );
-  assert.match(details, /const commitSection = document\.createElement\("details"\)/);
-  assert.match(details, /commitSection\.className = "wb-detail-section wb-release-commits"/);
-  assert.match(details, /const commitSummary = document\.createElement\("summary"\)/);
-  assert.match(details, /commitSummary\.className = "wb-section-head wb-release-commits-toggle"/);
-  assert.match(details, /commitHeading\.textContent = `\$\{commitTitle\}（\$\{commits\.length\}）`/);
-  assert.match(details, /commitSection\.append\(commitSummary, list\)/);
-  assert.doesNotMatch(details, /commitSection\.open\s*=/);
+  assert.doesNotMatch(details, /commits/);
   const css = fs.readFileSync(
     new URL("../package/payload/web/workbench.css", import.meta.url),
     "utf8",
   );
-  assert.match(
-    css,
-    /\n\.wb-release-commits-toggle \{[^}]*cursor:\s*pointer;[^}]*list-style:\s*none;/s,
-  );
-  assert.match(
-    css,
-    /\n\.wb-release-commits-toggle::before \{[^}]*border-right:[^}]*transform:\s*rotate\(-45deg\);/s,
-  );
-  assert.match(
-    css,
-    /\n\.wb-release-commits\[open\] > \.wb-release-commits-toggle::before \{[^}]*transform:\s*rotate\(45deg\);/s,
-  );
+  assert.doesNotMatch(css, /wb-release-commits/);
 });
 
 test("project creation keeps headless while quality check and fast mode move to project settings", () => {

@@ -3,8 +3,9 @@
  *
  *   PLUGIN_URL=http://127.0.0.1:8787/plugin-ui/webxui/<token>/ node scripts/workbench-smoke.mjs
  *
- * 覆盖：项目页入口 → 打开工作台 → 创建复杂项目 → 保存需求 → 添加/回答/重开待办 →
- * 阶段/门/进度刷新 → simple 项目升级确认。脚本需要本机可用工作区路径，默认在
+ * 覆盖：项目页入口 → 打开工作台 → 创建复杂项目 → 保存需求自动启动全链路流程 →
+ * 需求详情 RunView 步骤条与取消入口 → Flow 请求待办（不再有旧 Decision 界面）→
+ * simple 项目升级确认。脚本需要本机可用工作区路径，默认在
  * 插件项目的 target/test-tmp 下创建并在结束时清理。
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -152,46 +153,62 @@ try {
     await waitFor(`document.getElementById('wb-project-title')?.textContent === '冒烟项目'`),
   );
   expect(
-    "阶段与门显示",
-    await waitFor(`document.querySelectorAll('#wb-stages li').length >= 4 && document.querySelectorAll('#wb-gates li').length === 4`),
+    "旧 Decision 界面已移除",
+    await waitFor(`!document.getElementById('wb-decisions') && !document.getElementById('wb-add-decision')`),
   );
 
+  await evaluate(`document.getElementById('wb-requirement-new').click()`);
+  expect(
+    "需求编辑器打开",
+    await waitFor(`document.getElementById('wb-requirement-editor')?.hasAttribute('open')`),
+  );
   await evaluate(`(() => {
-    const area = document.getElementById('wb-requirement');
-    area.value = '# 冒烟需求';
-    area.dispatchEvent(new Event('input', { bubbles: true }));
+    const set = (id, value) => {
+      const input = document.getElementById(id);
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    set('wb-requirement-title', '冒烟需求');
+    set('wb-requirement-body', '# 冒烟需求\\n\\n验证保存后自动启动全链路流程。');
     document.getElementById('wb-save-requirement').click();
   })()`);
   expect(
-    "保存需求生成修订并回显",
-    await waitFor(`document.getElementById('wb-requirement-meta')?.textContent.includes('已保存修订')`),
+    "保存需求后出现在需求列表",
+    await waitFor(
+      `[...document.querySelectorAll('#wb-requirements button.wb-link')].some((button) => button.textContent === '冒烟需求')`,
+    ),
+  );
+  await evaluate(
+    `[...document.querySelectorAll('#wb-requirements button.wb-link')].find((button) => button.textContent === '冒烟需求')?.click()`,
+  );
+  expect(
+    "需求详情显示自动启动的流程",
+    await waitFor(
+      `document.getElementById('wb-requirement-detail-title')?.textContent === '冒烟需求' && !document.getElementById('wb-requirement-flow-run')?.hidden && Boolean(document.getElementById('wb-flow-run-status')?.textContent)`,
+    ),
+  );
+  expect(
+    "全链路步骤条显示 7 步",
+    await waitFor(`document.querySelectorAll('#wb-flow-run-steps li').length === 7`),
   );
 
-  await evaluate(`(() => {
-    document.getElementById('wb-add-decision').open = true;
-    document.getElementById('wb-decision-question').value = '选择部署方式';
-    document.getElementById('wb-decision-options').value = 'local|本地\\nremote|远端';
-    document.getElementById('wb-decision-form').requestSubmit();
+  const cancelRequested = await evaluate(`(() => {
+    const button = [...document.querySelectorAll('#wb-flow-run-actions button')].find((item) => item.textContent === '取消');
+    if (!button) return false;
+    button.click();
+    return true;
   })()`);
-  expect(
-    "待办出现在决策列表",
-    await waitFor(`document.querySelectorAll('#wb-decisions li').length === 1`),
-  );
-  await evaluate(`(() => {
-    const item = document.querySelector('#wb-decisions li');
-    const radio = item.querySelector('input[type="radio"]');
-    radio.checked = true;
-    item.querySelector('button.primary').click();
-  })()`);
-  expect(
-    "回答后待办变为已决定",
-    await waitFor(`document.querySelector('#wb-decisions li .wb-badge')?.textContent === '已决定'`),
-  );
-  await evaluate(`document.querySelector('#wb-decisions li button')?.click()`);
-  expect(
-    "重开后回到待决定",
-    await waitFor(`document.querySelector('#wb-decisions li .wb-badge')?.textContent === '待决定'`),
-  );
+  if (cancelRequested) {
+    expect(
+      "取消流程需要确认",
+      await waitFor(`document.getElementById('wb-confirm-dialog')?.hasAttribute('open')`),
+    );
+    await evaluate(`document.getElementById('wb-confirm-ok').click()`);
+    expect(
+      "取消后 RunView 显示已取消",
+      await waitFor(`document.getElementById('wb-flow-run-status')?.textContent === '已取消'`),
+    );
+  }
 
   // simple 项目创建 → 升级确认 → 变成复杂项目。
   const simpleWorkspace = join(RUN_ROOT, "simple-workspace");
@@ -213,12 +230,16 @@ try {
     await waitFor(`document.getElementById('wb-project-title')?.textContent === '简单项目' && !document.getElementById('wb-upgrade').hidden`),
   );
   await evaluate(`(() => {
-    window.confirm = () => true;
     document.getElementById('wb-upgrade').click();
   })()`);
   expect(
-    "升级为复杂项目后进入流水线视图",
-    await waitFor(`document.getElementById('wb-project-title')?.textContent === '简单项目' && document.getElementById('wb-upgrade').hidden && !document.getElementById('wb-requirement').disabled`),
+    "升级确认弹框出现",
+    await waitFor(`document.getElementById('wb-confirm-dialog')?.hasAttribute('open')`),
+  );
+  await evaluate(`document.getElementById('wb-confirm-ok').click()`);
+  expect(
+    "升级为复杂项目后显示需求入口",
+    await waitFor(`document.getElementById('wb-project-title')?.textContent === '简单项目' && document.getElementById('wb-upgrade').hidden && !document.getElementById('wb-requirement-new').disabled`),
   );
   expect("无控制台异常", consoleErrors.length === 0, consoleErrors);
   rmSync(simpleWorkspace, { recursive: true, force: true });

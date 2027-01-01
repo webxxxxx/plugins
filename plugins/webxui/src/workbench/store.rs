@@ -125,13 +125,21 @@ fn save_registry(paths: &Paths, projects: &Map<String, Value>) -> Result<(), Str
 }
 
 const AUTO_APPROVAL_VERSION: u64 = 2;
-const QUESTION_AUTO_STAGES: [&str; 5] = [
-    "requirement",
-    "prototype",
-    "tickets",
-    "development",
-    "quality",
-];
+const LEGACY_AUTO_APPROVAL_VERSION: u64 = 1;
+
+/// 旧 v1 的问题阶段使用 `spec`/`complete`；迁移时映射到新阶段名，其余值原样保留。
+fn question_auto_stage(stage: &str, legacy: bool) -> Option<&'static str> {
+    match stage {
+        "requirement" => Some("requirement"),
+        "prototype" => Some("prototype"),
+        "tickets" => Some("tickets"),
+        "development" => Some("development"),
+        "quality" => Some("quality"),
+        "spec" if legacy => Some("tickets"),
+        "complete" if legacy => Some("quality"),
+        _ => None,
+    }
+}
 
 fn default_auto_approval() -> Value {
     json!({
@@ -141,23 +149,33 @@ fn default_auto_approval() -> Value {
     })
 }
 
-fn normalize_auto_approval(value: Option<&Value>) -> Result<Value, String> {
+fn normalize_auto_approval(value: Option<&Value>, allow_legacy: bool) -> Result<Value, String> {
     let Some(value) = value else {
         return Ok(default_auto_approval());
     };
     let object = value
         .as_object()
         .ok_or_else(|| "auto_approval 必须是对象".to_string())?;
+    let version = match object.get("version") {
+        None => AUTO_APPROVAL_VERSION,
+        Some(version) => version
+            .as_u64()
+            .ok_or_else(|| format!("auto_approval.version 必须是 {AUTO_APPROVAL_VERSION}"))?,
+    };
+    let legacy = version == LEGACY_AUTO_APPROVAL_VERSION;
+    if version != AUTO_APPROVAL_VERSION && !(legacy && allow_legacy) {
+        return Err(format!(
+            "auto_approval.version 必须是 {AUTO_APPROVAL_VERSION}"
+        ));
+    }
     for key in object.keys() {
-        if !matches!(key.as_str(), "version" | "questions" | "tools") {
+        let allowed = matches!(key.as_str(), "version" | "questions" | "tools")
+            || (legacy && key.as_str() == "gates");
+        if !allowed {
             return Err(format!("auto_approval 不支持的字段：{key}"));
         }
     }
-    if let Some(version) = object.get("version") {
-        if version.as_u64() != Some(AUTO_APPROVAL_VERSION) {
-            return Err(format!("auto_approval.version 必须是 {AUTO_APPROVAL_VERSION}"));
-        }
-    }
+    // v1 的 gates 只属于已删除的项目级自动审批，读取迁移时丢弃；questions/tools 继续生效。
     let tools = match object.get("tools") {
         None => None,
         Some(Value::Object(map)) => Some(map),
@@ -200,13 +218,13 @@ fn normalize_auto_approval(value: Option<&Value>) -> Result<Value, String> {
                 let stage = row
                     .as_str()
                     .ok_or_else(|| "auto_approval.questions.stages 只能包含阶段字符串".to_string())?;
-                if !QUESTION_AUTO_STAGES.contains(&stage) {
+                let Some(mapped) = question_auto_stage(stage, legacy) else {
                     return Err(format!(
                         "auto_approval.questions.stages 不支持的阶段：{stage}"
                     ));
-                }
-                if !stages.iter().any(|existing| existing == stage) {
-                    stages.push(stage.to_string());
+                };
+                if !stages.iter().any(|existing| existing == mapped) {
+                    stages.push(mapped.to_string());
                 }
             }
         }
@@ -229,7 +247,7 @@ pub(super) fn auto_approval_for(paths: &Paths, project_id: &str) -> Value {
     let Some(row) = registry.get(project_id) else {
         return default_auto_approval();
     };
-    match normalize_auto_approval(row.get("auto_approval")) {
+    match normalize_auto_approval(row.get("auto_approval"), true) {
         Ok(value) => value,
         Err(error) => {
             log_warn!("项目 {project_id} 的自动审批设置非法，回退全部关闭：{error}");
@@ -261,7 +279,7 @@ pub fn auto_approval_set(paths: &Paths, arguments: &Value) -> Result<Value, Stri
     let value = object
         .get("auto_approval")
         .ok_or_else(|| "wb_project_auto_approval_set 需要 auto_approval 对象".to_string())?;
-    let normalized = normalize_auto_approval(Some(value))?;
+    let normalized = normalize_auto_approval(Some(value), false)?;
     let mut registry = load_registry(paths)?;
     let row = registry
         .get_mut(&project_id)

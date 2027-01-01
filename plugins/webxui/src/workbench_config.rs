@@ -69,6 +69,8 @@ impl WorkbenchConfig {
                     };
                     config.serial_development = enabled;
                 }
+                // 旧 agent.chat pipeline 的步数上限已退役；忽略该键，保留其余配置并避免已有配置校验失败。
+                "max_model_steps" => {}
                 _ => return Err(format!("未知 workbench 配置项：{key}")),
             }
         }
@@ -141,11 +143,23 @@ mod tests {
     fn rejects_unknown_keys_and_bad_types() {
         assert!(WorkbenchConfig::parse(r#"{"other":1}"#).is_err());
         assert!(WorkbenchConfig::parse(r#"{"workbench":{"bogus":1}}"#).is_err());
-        assert!(WorkbenchConfig::parse(r#"{"workbench":{"max_model_steps":64}}"#).is_err());
         assert!(WorkbenchConfig::parse(r#"{"workbench":{"serial_development":"true"}}"#).is_err());
         assert!(WorkbenchConfig::parse(r#"{"workbench":{"serial_development":1}}"#).is_err());
         assert!(WorkbenchConfig::parse(r#"{"workbench":[]}"#).is_err());
         assert!(WorkbenchConfig::parse("[]").is_err());
+    }
+
+    #[test]
+    fn retired_max_model_steps_is_ignored_without_dropping_serial_development() {
+        let config = WorkbenchConfig::parse(
+            r#"{"workbench":{"serial_development":true,"max_model_steps":64}}"#,
+        )
+        .expect("legacy key ignored");
+        assert!(config.serial_development);
+        assert_eq!(
+            WorkbenchConfig::parse(r#"{"workbench":{"max_model_steps":64}}"#).expect("legacy only"),
+            WorkbenchConfig::default()
+        );
     }
 
     #[test]

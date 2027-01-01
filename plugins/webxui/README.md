@@ -34,7 +34,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 | `refine.round_interval_ms` | 0–30000 | 1200 | 相邻轮等待（毫秒） |
 | `workbench.serial_development` | `true` / `false` | `false` | 只影响显式调用 `wb_flow_worktree_prepare`/`integrate` 且 `scope=tickets` 的按票流程：开启后同一 effort 的按票调用复用 serial-session worktree。全链路 delivery flow 固定 `scope=effort`，不读取此开关 |
 
-配置通过 `get_refine_config` 能力供编辑器读取；打开聊天时拉取一次，下一次自动运行生效。`workbench.max_model_steps` 配置已随旧 `agent.chat` pipeline 删除；delivery flow 的 `managed_turn` 阶段在 flow JSON 中直接声明步数上限。非法键/类型由 `--check-config` 拒绝，保存配置时宿主会先跑校验；缺失配置文件时使用内置默认值。工作台配置读取失败时记录 warning 并回退默认 `serial_development=false`。
+配置通过 `get_refine_config` 能力供编辑器读取；打开聊天时拉取一次，下一次自动运行生效。`workbench.max_model_steps` 配置已随旧 `agent.chat` pipeline 退役；旧配置中的该键会被忽略以兼容已有配置，不再生效，delivery flow 的 `managed_turn` 阶段在 flow JSON 中直接声明步数上限。其他非法键/类型由 `--check-config` 拒绝，保存配置时宿主会先跑校验；缺失配置文件时使用内置默认值。工作台配置读取失败时记录 warning 并回退默认 `serial_development=false`。
 
 ## 全链路交付 flow（ADR-0190，票 #282）
 
@@ -46,6 +46,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - `wb_flow_worktree_prepare` / `wb_flow_worktree_integrate` 的 `scope: "effort"` 使用本需求共享的 `<effort>-serial-session` worktree，不依赖 `workbench.serial_development`；开发 Agent 在该 worktree 内逐票实现并用 deck 工具关票，集成后检查所有票完成。质量阶段在主工作区修复并提交，随后由 `wb_flow_build` 与 `wb_flow_publish` 构建/发布。
 - 阶段提示词由 `templates/webxui/common/prompts/delivery-*.md` 渲染后经 `wb_prompt_render` 作为 `vars.task` 传给 Agent 的通用 `managed-turn` 提示词；Agent 仍只解析自己的 SPK prompt 引用，不开放跨插件 prompt 读取。
 - 需求状态与详情步骤条由最近一条 delivery RunView 投影（需求与 G1、原型与 G2、拆票、开发与集成、质量与 G4、构建、发布），`parked` 投影为等待中；Flow 请求是唯一人工待办。旧 pipeline/complete flow、Decision、agent execution、dev-run、triage、旧待发布与原型确认代码/UI 已在 #283 删除。真实宿主端到端验收由 #284 完成。
+- `wb_project_delete` 只删除工作台项目登记，不删除工作区文件、既有 deck 历史、Agent 会话或 flow run；需要停止的交付流程先在该需求详情取消。项目删除不再联动清理 Agent 会话或 Agent 项目登记。
 
 ## flow 领域动作 worker（ADR-0188）
 
@@ -102,6 +103,8 @@ Agent 受管会话在 Agent 页面显示「Flow 托管 · 只读」：输入区�
   "tools": { "auto_approve": false }
 }
 ```
+
+读取宿主中已有的 version 1 记录时按 v2 迁移：丢弃已退役的 `gates`，保留 `questions`/`tools`，并把旧阶段名 `spec` 映射为 `tickets`、`complete` 映射为 `quality`（去重）。新保存只接受 version 2，仍拒绝 `gates` 和旧阶段名。
 
 `headless`、`self_hosted_ui`、`fast_mode` 保存在项目注册记录与 `.workbench/project.json`；`headless` 与 `self_hosted_ui` 互斥，切换只影响之后启动的流程。项目设置保存时先通过 `wb_project_rename` 更新项目形态，再调用 `wb_project_auto_approval_set` 保存自动审批；两步不是跨文件事务，后一步失败时已保存的项目形态仍保留。未跳过原型的复杂项目在没有任何需求时，工作台原型页隐藏需求选择器并显示“去创建需求”入口；简单项目只保留说明与空态。
 

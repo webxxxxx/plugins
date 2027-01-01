@@ -2468,7 +2468,7 @@
     {
       "name": "wb_project_delete",
       "effect": "write",
-      "desc": "删除复杂项目登记，并清理关联 agent 执行记录、会话与 agent 项目登记（不删除工作区文件）",
+      "desc": "删除复杂项目登记（不删除工作区文件、deck 历史、Agent 会话或 flow run；需要停止的 flow 请先在需求详情取消）",
       "inputSchema": {
         "type": "object",
         "properties": {
