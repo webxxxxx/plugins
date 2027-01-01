@@ -1,0 +1,76 @@
+{
+  "capabilities": [
+    {
+      "desc": "示例能力：回显 message，用于验证插件协议",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "ping"
+    },
+    {
+      "desc": "标准项目状态持久化：load/save/delete/get/set/patch，写插件 data/state/state.json",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "type": "string"
+          },
+          "patch": {
+            "type": "object"
+          },
+          "path": {
+            "type": "string"
+          },
+          "state": {},
+          "value": {}
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      "name": "state"
+    },
+    {
+      "desc": "安装时执行项目表迁移（经宿主 Turso 插件执行幂等 migrate）",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "database": {
+            "type": "string"
+          },
+          "migrations": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "database",
+          "migrations"
+        ],
+        "type": "object"
+      },
+      "name": "bootstrap"
+    }
+  ],
+  "dependencies": [],
+  "desc": "DeckCraft · 标准 spk 应用",
+  "exec": {
+    "path": "payload/bin/deckcraft",
+    "ready": "notify"
+  },
+  "id": "deckcraft",
+  "minSvcd": "0.2.13",
+  "name": "DeckCraft",
+  "protocol": 3,
+  "schema": 1,
+  "version": "0.1.0"
+}
