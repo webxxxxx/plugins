@@ -1,6 +1,52 @@
 use super::*;
 use serde_json::json;
 
+impl ToolRunOutcome {
+    pub(super) fn immediate(
+        call: ToolCall,
+        success: bool,
+        kind: &'static str,
+        content: String,
+    ) -> Self {
+        Self {
+            call,
+            success,
+            is_error: !success,
+            kind,
+            content,
+            tool_references: Vec::new(),
+            duration_ms: 0,
+            cancelled: false,
+        }
+    }
+
+    pub(super) fn cancelled(call: ToolCall, duration_ms: u64) -> Self {
+        Self {
+            call,
+            success: false,
+            is_error: true,
+            kind: "cancelled",
+            content: String::new(),
+            tool_references: Vec::new(),
+            duration_ms,
+            cancelled: true,
+        }
+    }
+
+    pub(super) fn deferred(call: ToolCall) -> Self {
+        Self {
+            call,
+            success: false,
+            is_error: false,
+            kind: "awaiting_approval",
+            content: "等待操作员在待办中审批该工具调用；批准后系统会按原参数继续执行。".to_string(),
+            tool_references: Vec::new(),
+            duration_ms: 0,
+            cancelled: false,
+        }
+    }
+}
+
 impl SessionInner {
     pub(super) fn resolve_tool_call(&self, call: &ToolCall) -> ResolvedToolCall {
         let arguments: Value = match serde_json::from_str(&call.arguments) {

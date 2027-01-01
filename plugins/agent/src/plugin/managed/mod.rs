@@ -13,6 +13,7 @@
 
 mod attempt;
 mod attempt_state;
+mod approval_replay;
 mod finish;
 mod gate;
 mod policy;
