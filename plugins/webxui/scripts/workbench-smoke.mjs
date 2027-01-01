@@ -128,18 +128,20 @@ try {
   expect(
     "项目页加载并显示项目入口",
     await waitFor(
-      `Boolean(document.getElementById('new-project')) && Boolean(document.getElementById('flow-todo'))`,
+      `Boolean(document.getElementById('new-project')) && Boolean(document.getElementById('flow-todo')) && document.querySelectorAll('#tree li').length > 0`,
     ),
   );
   await send("Page.navigate", { url: `${BASE}workbench.html` });
   expect(
     "独立 workbench 入口重定向到项目首页",
     await waitFor(
-      `location.pathname.endsWith('/index.html') && Boolean(document.getElementById('new-project'))`,
+      `location.pathname.endsWith('/index.html') && Boolean(document.getElementById('new-project')) && document.querySelectorAll('#tree li').length > 0`,
     ),
   );
   await send("Page.navigate", { url: BASE });
-  await waitFor(`Boolean(document.getElementById('new-project'))`);
+  await waitFor(
+    `Boolean(document.getElementById('new-project')) && document.querySelectorAll('#tree li').length > 0`,
+  );
   await evaluate(`document.getElementById('new-project').click()`);
   expect(
     "新建项目对话框打开",
