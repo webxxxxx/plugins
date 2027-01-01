@@ -1,0 +1,135 @@
+# ADR-0190：WebXUI 全链路交付 flow（创建需求 → 发布）
+
+- 状态：Accepted（2027-01-02）。取代 [ADR-0186](0186-flow-task-source-and-webxui-agent-decoupling.md) 中“首期只迁移分诊→实施→验证、其余阶段继续走旧编排”的范围；ADR-0187 的 Agent Worker 协议继续有效，本 ADR 在此基础上增加可强制的人工门和完整阶段。plugin-manager 侧配套见 ADR-0084。
+- 关联事实：`plugins/webxui/package/workbench-flows/workbench.pipeline.json`、`workbench.complete.json`、`plugins/webxui/src/workbench/{flows,requirements,dev,decisions,agent,prototype,release}.rs`、`plugins/webxui/src/flow_domain.rs`、`plugins/agent/src/plugin/managed/**`。实现票由本 ADR 对应的 tracking issue 统一跟踪。
+
+## 背景与事实
+
+### 旧工作台编排
+
+- `webxui.workbench.pipeline` 是一张不使用 durable activity 的平铺 DAG：`req_open(req_watch)` → `req_check` → `gate1(human/on_pause → wb_decisions_open)` → `requirement_route` → 可选 `proto_*` → `spec_*` → `dev_run(wb_dev_run)` → `dev_check` → 可选 `complete_*` → `gate3_rule` → `gate4`。Agent 回合由 `agent.chat` 同步任务驱动，阶段完成靠 watcher、wait 和 Working 记录投影，人工门靠旧 Decision。
+- `webxui.workbench.complete` 另起一张 flow 做完成核对；`dev.rs` 再按票启动旧 `wb_dev_run`/watcher 后台任务。这些路径与 flow 的 WorkUnit/Attempt/Request 不是同一套事实源。
+- 现有 WebXUI flow 领域动作（ADR-0188）已经提供 `wb_flow_worktree_prepare`、`wb_flow_worktree_integrate`、`wb_flow_ticket_project`、`wb_flow_verify`、`wb_flow_build`、`wb_flow_publish`，并有 flow Worker、资源锁、取消与恢复声明。
+- flow/2.0 的根 run 不能成环；durable activity 只能位于根 run 顶层平铺图，同一 run 同时最多一个活跃 activity，region/subflow/recursion 内的 activity 在加载期或运行期明确拒绝。
+
+### 旧路径为什么不够
+
+1. 旧 pipeline 只走到开发/发布确认，不包含新的构建、发布与发布记录闭环；发布仍由工作台旧任务/手动发布完成。
+2. 旧 G1/G2/G4 是 flow `human` 节点 + Decision，不进入 RequestGroup；新工作台待办无法把人工门作为唯一待办源。
+3. 旧阶段 watcher 和 `dev_run` 在重启后需要额外恢复线程，且不满足“一个 WorkUnit 一个可恢复 Attempt”的新恢复契约。
+4. 用户明确要求从创建需求到发布是一整条链路，并明确不考虑旧数据/旧 run 兼容；保留旧编排只会形成第二套事实源。
+
+## 决策
+
+### 1. 一条根 flow 覆盖完整交付
+
+新增随包 flow `webxui.workbench.delivery`（`ir: flow/2.0`），版本 `1.0.0`。根图无环，节点按以下顺序推进；同一时刻只有一个 durable activity：
+
+| 节点 | 类型 | 作用 |
+| --- | --- | --- |
+| `agent_prompt` | task | 调 `agent.prompt_resolve` 固定 Agent 的通用托管回合提示词引用 |
+| `delivery_policy` | task | 读项目 `auto_approval` 设置，作为 Agent 托管策略 |
+| `require_prompt` / `require` | task / activity | 渲染需求提示词；Agent 托管会话分析需求并写 `.scratch/<effort>/map.md`、`spec.md`，完成 G1 |
+| `require_check` / `route` | task | 校验需求/spec 产物；按项目无页面或自带 UI 设置决定是否跳过原型 |
+| `proto_prompt` / `proto` | task / activity | 可选；Agent 托管会话生成/修改原型页面，完成 G2 |
+| `proto_check` | task | 校验原型页面与组件清单 |
+| `tickets_prompt` / `tickets` | task / activity | Agent 复核 spec 并创建实施票，不写业务代码 |
+| `tickets_check` | task | 要求至少一张未完成的实施票 |
+| `dev_worktree_prompt` / `dev_worktree` | task / activity | 渲染开发提示词；准备本需求共享的交付 worktree |
+| `dev` | activity | 一个 Agent 托管会话在同一 worktree 内逐票实施、验证并把票据状态/证据写回 deck |
+| `integrate` | activity | 提交并合并共享 worktree，发布到主分支（有 remote 时推送） |
+| `dev_check` | task | 合并后要求本需求所有实施票均完成 |
+| `quality_prompt` / `quality` | task / activity | Agent 在主工作区做代码/测试/构建质量检查与缺陷修复，完成 G4 |
+| `quality_check` | task | 校验票据与工作区产物仍满足交付条件 |
+| `build` | activity | `wb_flow_build` 做发布前完整构建 |
+| `publish` | activity | `wb_flow_publish` 构建并发布，写入 `releases/<version>.json` |
+
+`publish.success` 的 `releasePath` 作为 flow 终态输出的一部分保留；发布记录本身由既有 WebXUI `main.rs::publish_unified` 写入，不另造一套 release 事实。`route` 仍按 `project.skips_prototype()` 分支；无页面项目跳过 `proto_*`，但不跳过需求、票据、开发、质量、构建和发布。
+
+### 2. 一个阶段一个 durable activity，阶段内不再造 watcher
+
+1. 每个 `agent.managed_turn` activity 对应一个 WorkUnit；首次 Attempt 新建后台受管会话，后续问题/审批/人工门回答都在同一会话续跑。flow 只记录 WorkUnit/Attempt/Request，不再写旧 `execution`、Decision 或 watcher 状态。
+2. 每个阶段由 WebXUI `wb_prompt_render` 先渲染阶段提示词，再作为 `vars.task` 传给 Agent 的通用 `managed-turn` 提示词。阶段提示词属于 WebXUI SPK，变量只包含项目/需求/effort 与小对象；Agent 仍只解析自己的 prompt 引用，不开放跨插件 prompt 读取。因此 prompt 版本随插件包固定，升级不会改变已开始的 Run。
+3. 开发阶段不试图在一个根 run 里循环启动每票 activity。第一版明确为“一个需求一个开发 WorkUnit”：Agent 在同一共享 worktree 中逐票实现和验证。票级并发、每票独立 WorkUnit 不在本 ADR 范围内；若以后需要，必须先解决 flow 引擎的根图/嵌套 activity 约束，不能偷偷退回 watcher。
+4. 阶段完成前由 Agent Worker 等待该阶段的 stage gate 批准（见 §3）。阶段输出后再由只读 `wb_flow_delivery_check` 检查硬产物（spec、原型页面、票据全部完成等），避免“模型自称完成”直接推进。`wb_flow_delivery_check` 不读取旧 execution/Decision/watcher。
+5. 所有写操作（worktree、集成、构建、发布）都走 durable activity；读操作（prompt 渲染、策略读取、route、阶段检查）走 task。flow 暂停在 activity 时由 flow 负责恢复，WebXUI 调度线程不再维护自己的重试表。
+
+### 3. 人工门是可持久的 gate Request，不依赖 Decision
+
+1. Agent 插件新增 managed_turn 输入字段 `gate`：
+   ```json
+   {
+     "id": "g1",
+     "title": "G1 需求与规格确认",
+     "description": "确认需求、spec 与验收范围",
+     "approve": "approve",
+     "options": [
+       {"id": "approve", "label": "确认"},
+       {"id": "rework", "label": "要求修改"}
+     ]
+   }
+   ```
+   `id` 在同一 WorkUnit 内稳定，`approve` 是批准选项，`options` 至少包含 approve 与一个返工选项。配置随 WorkUnit 输入固定并写入 Agent 的 `worker_context.managed` 快照。
+2. Agent 的模型回合正常结束且没有待答问题/审批时，若本 WorkUnit 的 gate 尚未批准，Worker 不把 activity 标成 completed；它结束当前 Attempt 并上报 `needs_input`，RequestGroup 的 `kind` 与唯一 Request 的 `kind` 都是 `gate`，schema 只允许：
+   ```json
+   {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["decision"],
+     "properties": {
+       "decision": {"type": "string", "enum": ["approve", "rework"]},
+       "feedback": {"type": "string", "maxLength": 4000}
+     }
+   }
+   ```
+   批准选项 id 按 gate 配置映射；`feedback` 随答案保留。RequestGroup 不设 deadline，不参与 Agent 的推荐答案自动回答，不被工具自动审批绕过。
+3. 操作员回答后 flow 创建一个新 Attempt，`input` 只有 `{answers: {request_id: ...}}`。Worker 从 `worker_context`/本地映射解析答案：
+   - approve：记录该 gate 已批准，给同一会话发一条“已批准，若无需修改请结束并给出摘要”的续跑输入；模型结束回合后 Worker 才允许完成。
+   - rework：不修改已提交成果，把 `feedback` 作为新用户消息送入同一 session，要求修改后重新结束回合；Worker 清除批准状态，模型再次结束后重新产生 gate Request。
+   - gate 未批准前 Worker 绝不上报 completed；模型跳过任何“询问”也不会绕过人工门。gate 的 pending/approval 状态都随 `worker_context` 跨宿主/插件重启持久化。
+4. 该协议需要 plugin-manager 的 Worker finish 允许 `gate` RequestGroup（配套 ADR-0084）。operator 的列表/查询/回答 HTTP、CLI、MCP 与 WebXUI Request 待办已有，不改其语义。
+5. 人工门与 Agent 的普通问答/工具审批使用同一个 RequestGroup 机制，但语义独立：问题/审批可以在同一回复内一次提交，gate 只在本轮模型结束且没有其他等待项后打开；gate 的批准/返工不消耗 Attempt 重试预算。
+
+### 4. 开发 worktree 与票级证据
+
+1. 扩展 `wb_flow_worktree_prepare` / `wb_flow_worktree_integrate` 的可选 `scope`：
+   - 缺省 `scope: "tickets"` 保持现有按票语义；
+   - `scope: "effort"` 使用本需求共享的 `serial-session` worktree（不再读取项目/工作台串行开关），`ticket_id` 可省略，输出统一的 `worktree_key`/`branch`/`path`。
+   该扩展只服务全链路 flow；旧的每票调度删除后，ticket scope 仍留给显式调用方/后续 flow。
+2. `dev` 的 Agent 输入 workspace 固定为共享 worktree 的绝对路径。提示词要求所有修改、测试、提交、deck 票据状态更新都只在该 worktree 中进行；`deck_issue_patch` 是票据状态写回的唯一路径，不再经过 `wb_dev_ticket_finish` 的 execution/Decision 路径。
+3. `integrate` 提交剩余改动、合并到当前主分支、在有 remote 时推送并清理 worktree。合并后的 `dev_check` 必须看到本需求实施票全部完成；不满足时 run 进入失败，由操作员修复/重试或 flow recovery 处理，不把未完成票当作发布候选。
+4. 发布前质量阶段在主工作区进行；任何修复必须在主工作区提交（Agent 自己用 git），G4 批准后直接使用当前 HEAD 构建和发布。全链路不依赖旧的待发布 `pending.json`、G3 自动门或旧发布任务。
+
+### 5. 入口与 UI
+
+1. `wb_requirements_create` 在保存需求后立即分配 effort、调用 `wb_prompt_render` 所需的阶段上下文无关地启动 `webxui.workbench.delivery`。没有活跃 run 时，`wb_requirements_implement` 保留为显式的“重新运行全链路”入口；存在 active/parked run 时返回已有 run，不重复启动。
+2. 需求详情展示新的步骤条：需求与 G1、原型与 G2、票据、开发、质量与 G4、构建、发布；状态由最新 delivery RunView 的节点状态投影。旧 `FLOW_STEPS` 节点名、旧完成核对/重开开发按钮、旧 Decision 待办区在清理票中删除。
+3. Flow 请求待办（#278）是人工门、Agent 问题、工具审批、recovery 的唯一 UI；gate 按已有通用 schema/recovery 视图展示。`workbench.html?todo=1` 与 Agent 受管会话只读跳转保持。
+4. 发布页仍可使用现有发布历史/工件查看；全链路成功后的 release 记录通过 `wb_releases_list` 可见。
+
+### 6. 删除清单（不考虑旧 run / 旧数据兼容）
+
+清理票在全新链路通过真实宿主验收后/并行执行，删除所有不再可达的旧编排，不以“兼容历史”为由保留：
+
+- 删除 `package/workbench-flows/workbench.pipeline.json`、`workbench.complete.json` 及旧 flow 同步、诊断中对应的注册检查；新 flow 只保留 `workbench.delivery.json`。
+- 删除旧 `wb_pipeline_start`、`wb_requirements_implement` 的旧实现路径、`wb_requirement_completion_start`、`wb_requirement_reopen_dev`、`wb_requirement_skip_complete`、`wb_completion_check`、`wb_stage_check` 及只服务旧 pipeline/complete flow 的 Rust 函数与测试。
+- 删除旧 watcher/Decision/Agent execution 编排：`wb_agent_execution_*`、`wb_decisions_*`、`wb_dev_run`、`wb_dev_ticket_*` 的后台执行路径、`wb_requirement_mode`/`wb_requirement_route` 中仅供旧 pipeline 使用的字段、`workbench/wake.rs`、`workbench/stop.rs` 与旧 `agent.rs` 执行/恢复路径中不再被引用的部分。
+- 删除只在旧 pipeline/complete flow/Decision 中使用的 prompt 模板（`requirement-added*`、`spec-complete*`、`spec-review*`、`dev-ticket*` 等中无调用者者）与旧 UI 分支（Decision 列表、旧流程完成核对、旧启动/暂停按钮、旧 stage 控件）。保留项目、需求、附件、deck/票据投影、原型页面操作、编辑器、发布历史、flow 引擎、flow 编辑器/控制台及用户旧 flow/2.0 应用能力。
+- 删除前用 `git grep` 证明无生产调用；删除后全量 WebXUI/Agent Rust 测试、UI 测试与 size-lint 通过。任何仍被直接 Agent 聊天或编辑器使用的能力不因“看起来旧”而删除。
+
+本清单是对旧 WebXUI 工作台编排的删除，不是删除用户自己的 flow/2.0 定义、flow 引擎或 DSH 其他插件能力。
+
+## 验证方式
+
+- plugin-manager：`cargo test --offline -- --test-threads=1`，新增 Worker gate Request finish/回答/恢复测试；现有 flow 语义回归。
+- Agent：全量 `cargo test --offline --bin agent -- --test-threads=1`；新增 gate 等待、批准、返工、多轮 gate、请求答案校验、重启/中断恢复、未批准不完成、gate 与问题/审批并存测试；prompt pin 与现有 managed worker 测试保持通过。
+- WebXUI：全量 `cargo test --offline -- --test-threads=1`；新增 flow 文档结构/绑定检查、开始入口、scope=effort worktree 幂等、delivery_check 各阶段、发布记录关联测试；工作台 UI 与 Request 待办测试。
+- 真实宿主：release svcd（含最新 flow 能力）+ Agent/WebXUI SPK，真实登录态/CSRF、真实模型配置；临时项目从创建需求开始，经操作员回答 G1/G2/G4，完成实施、合并、质量检查、构建、发布，核对 Release record、flow Requests、Agent transcript；至少覆盖一次 gate 返工、一个问题等待、宿主重启恢复和取消。
+- 旧 flow/2.0 应用流程回归：其他 flow 定义/编辑器/运行能力不受影响。
+
+## 后果与未决
+
+- 第一版只有需求级串行开发 WorkUnit；票级并发、每票独立 worktree/验证与基于 flow 的票级 fan-out 明确后置。
+- gate 复用 Agent managed session 的运行中续跑，不增加根 flow 的环；gate 返工期间活动节点保持 started，Flow UI 通过 gate Request 和 node state 展示等待。
+- 旧数据不迁移；旧的 run 即使仍存在也不会被新 flow 接管。需要人工取消/忽略，不对其做兼容代码。
+- 真实端到端依赖 Agent 模型可用与项目 Node/pnpm/构建工具；基础设施缺口（跨进程资源租约、能力幂等声明、跨插件 prompt 权限）不在本 ADR 中伪装完成。
