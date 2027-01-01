@@ -251,22 +251,6 @@ pub(super) fn ticket_rows_from(snapshot: &Value, project: &Project) -> Vec<Value
     ticket_rows_for_slug(snapshot, &project.slug)
 }
 
-/// 项目级票据汇总：多需求项目的实施票分散在各 `<slug>-req-<n>` effort 下。
-pub(super) fn ticket_rows_all_efforts(snapshot: &Value) -> Vec<Value> {
-    let mut rows = Vec::new();
-    for effort in snapshot
-        .get("efforts")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(slug) = effort.get("slug").and_then(Value::as_str) else {
-            continue;
-        };
-        rows.extend(ticket_rows_for_slug(snapshot, slug));
-    }
-    rows
-}
 
 pub(super) fn ticket_rows_for_slug(snapshot: &Value, effort_slug: &str) -> Vec<Value> {
     let Some(effort) = effort_by_slug(snapshot, effort_slug) else {
@@ -326,9 +310,6 @@ pub(super) fn ticket_rows_for_slug(snapshot: &Value, effort_slug: &str) -> Vec<V
     rows
 }
 
-pub(super) fn ticket_rows(workbench: &Workbench, project: &Project) -> Result<Vec<Value>, String> {
-    ticket_rows_for_effort(workbench, project, &project.slug)
-}
 
 pub(super) fn ticket_rows_for_effort(
     workbench: &Workbench,
@@ -365,10 +346,6 @@ pub(super) fn map_issue_rows(snapshot: &Value, project: &Project) -> Vec<Value> 
         .unwrap_or_default()
 }
 
-fn find_issue<'a>(snapshot: &'a Value, project: &Project, key: &str) -> Option<&'a Value> {
-    find_issue_in_effort(snapshot, &project.slug, key)
-}
-
 fn find_issue_in_effort<'a>(snapshot: &'a Value, effort_slug: &str, key: &str) -> Option<&'a Value> {
     let effort = effort_by_slug(snapshot, effort_slug)?;
     effort
@@ -378,9 +355,6 @@ fn find_issue_in_effort<'a>(snapshot: &'a Value, effort_slug: &str, key: &str) -
         .find(|issue| issue_key(issue) == key || issue.get("id").and_then(Value::as_str) == Some(key))
 }
 
-pub(super) fn issue_id(workbench: &Workbench, project: &Project, key: &str) -> Result<String, String> {
-    issue_id_for_effort(workbench, project, &project.slug, key)
-}
 
 pub(super) fn issue_id_for_effort(
     workbench: &Workbench,
@@ -395,13 +369,6 @@ pub(super) fn issue_id_for_effort(
         .ok_or_else(|| format!("deck tracker 里找不到票据：{key}"))
 }
 
-pub(super) fn ticket_body(
-    workbench: &Workbench,
-    project: &Project,
-    key: &str,
-) -> Result<Option<String>, String> {
-    ticket_body_for_effort(workbench, project, &project.slug, key)
-}
 
 pub(super) fn ticket_detail_for_effort(
     workbench: &Workbench,
@@ -414,28 +381,7 @@ pub(super) fn ticket_detail_for_effort(
         .issue_get(&project.workspace, effort_slug, key)
 }
 
-pub(super) fn ticket_body_for_effort(
-    workbench: &Workbench,
-    project: &Project,
-    effort_slug: &str,
-    key: &str,
-) -> Result<Option<String>, String> {
-    let detail = ticket_detail_for_effort(workbench, project, effort_slug, key)?;
-    Ok(detail
-        .get("body")
-        .and_then(Value::as_str)
-        .filter(|body| !body.trim().is_empty())
-        .map(str::to_string))
-}
 
-pub(super) fn mark_ticket_status(
-    workbench: &Workbench,
-    project: &Project,
-    key: &str,
-    status: &str,
-) -> Result<Value, String> {
-    mark_ticket_status_for_effort(workbench, project, &project.slug, key, status)
-}
 
 pub(super) fn mark_ticket_status_for_effort(
     workbench: &Workbench,
@@ -459,14 +405,6 @@ pub(super) fn mark_ticket_status_for_effort(
     }))
 }
 
-pub(super) fn close_ticket(
-    workbench: &Workbench,
-    project: &Project,
-    key: &str,
-    comment: &str,
-) -> Result<Value, String> {
-    close_ticket_for_effort(workbench, project, &project.slug, key, comment)
-}
 
 pub(super) fn close_ticket_for_effort(
     workbench: &Workbench,
@@ -486,14 +424,6 @@ pub(super) fn close_ticket_for_effort(
     }))
 }
 
-pub(super) fn comment_ticket(
-    workbench: &Workbench,
-    project: &Project,
-    key: &str,
-    comment: &str,
-) -> Result<Value, String> {
-    comment_ticket_for_effort(workbench, project, &project.slug, key, comment)
-}
 
 pub(super) fn comment_ticket_for_effort(
     workbench: &Workbench,

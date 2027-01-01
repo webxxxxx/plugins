@@ -6,18 +6,16 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde_json::{json, Value};
 use svcd_plugin::{
-    log_warn, BackgroundRuntime, Context, Peer, TaskCancel, TaskContext, TaskInfo, TaskState,
+    log_warn, BackgroundRuntime, Context, TaskContext, TaskInfo, TaskState,
 };
 
-use super::agent::{AgentHost, PeerAgentHost};
+use super::agent_host::{AgentHost, PeerAgentHost};
 #[cfg(test)]
-use super::agent::NoopAgentHost;
+use super::agent_host::NoopAgentHost;
 use super::store::{now_ms, project, require_string};
-use super::wake::{WakeResult, WorkbenchWake};
 use crate::components::Paths;
 
 /// 插件安装目录下的随包子目录（flows 等；兼容版本目录与 package/ 布局）。
@@ -41,15 +39,11 @@ pub struct Workbench {
     pub(super) paths: Paths,
     tasks: BackgroundRuntime,
     pub(super) agent: Arc<dyn AgentHost>,
-    /// 后台任务结束时向 flow 发信号用；测试替身为 None。
-    peer: Option<Peer>,
     /// 随包 `package/workbench-flows/` 目录；构造时探测一次。
     flows_dir: Option<PathBuf>,
     /// deck tracker 适配；生产走宿主桥，测试用替身。
     pub(super) tracker: Arc<dyn super::tracker::TrackerHost>,
-    /// 进程内唤醒：后台 watch/dev_run 等待事件或低频兜底时被叫醒。
-    wake: WorkbenchWake,
-    /// 宿主活动配置路径；工作台每次派发/重试前读取 max_model_steps。
+    /// 宿主活动配置路径；读取 workbench.serial_development 等开关。
     config_path: Option<PathBuf>,
 }
 
@@ -66,25 +60,10 @@ impl Workbench {
             paths: paths.clone(),
             tasks: BackgroundRuntime::new(context),
             agent: Arc::new(PeerAgentHost::new(context.peer())),
-            peer: Some(context.peer()),
             flows_dir,
             tracker: Arc::new(super::tracker::PeerTrackerHost::new(context.peer())),
-            wake: WorkbenchWake::default(),
             config_path: crate::workbench_config::active_config_path(context),
         }
-    }
-
-    /// 读取 `workbench.max_model_steps`；配置损坏时记 warning 并回退默认 64。
-    pub(crate) fn max_model_steps(&self) -> Option<usize> {
-        crate::workbench_config::WorkbenchConfig::load(self.config_path.as_deref())
-            .unwrap_or_else(|error| {
-                log_warn!(
-                    "读取工作台配置失败，回退 max_model_steps={}：{error}",
-                    crate::workbench_config::DEFAULT_MAX_MODEL_STEPS
-                );
-                crate::workbench_config::WorkbenchConfig::default()
-            })
-            .max_model_steps
     }
 
     /// 读取 `workbench.serial_development`；配置损坏时记 warning 并回退 false（一票一会话）。
@@ -136,14 +115,12 @@ impl Workbench {
             paths: paths.clone(),
             tasks: BackgroundRuntime::with_dir(Some(tasks_dir), svcd_plugin::Cancel::default(), 4),
             agent,
-            peer: None,
             flows_dir: Some(
                 PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                     .join("package")
                     .join("workbench-flows"),
             ),
             tracker,
-            wake: WorkbenchWake::default(),
             config_path: None,
         }
     }
@@ -151,153 +128,6 @@ impl Workbench {
     #[cfg(test)]
     pub fn with_tracker(paths: &Paths, tracker: Arc<dyn super::tracker::TrackerHost>) -> Self {
         Self::with_agent_tracker(paths, Arc::new(NoopAgentHost), tracker)
-    }
-
-    pub(super) fn wake_generation(&self) -> u64 {
-        self.wake.generation()
-    }
-
-    pub(super) fn notify_wake(&self) {
-        self.wake.notify();
-    }
-
-    pub(super) fn wait_for_wake(
-        &self,
-        seen: &mut u64,
-        cancel: &TaskCancel,
-        timeout: Duration,
-    ) -> WakeResult {
-        self.wake.wait(seen, cancel, timeout)
-    }
-
-    /// 向 flow run 投递信号（开发后台调度结束时唤醒 dev_wait）。测试替身没有 peer 时为空操作。
-    pub(super) fn signal_run(
-        &self,
-        run_id: &str,
-        signal: &str,
-        key: &str,
-        payload: Value,
-    ) -> Result<Value, String> {
-        let Some(peer) = self.peer.as_ref() else {
-            return Ok(json!({ "ok": false, "skipped": "test-host" }));
-        };
-        let raw = peer
-            .call(
-                "svcd",
-                "flow_run_signal",
-                json!({
-                    "id": run_id,
-                    "name": signal,
-                    "key": key,
-                    "payload": payload,
-                }),
-            )
-            .map_err(|error| format!("投递 flow 信号失败：{error}"))?;
-        Ok(match raw {
-            Value::String(text) => {
-                serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))
-            }
-            other => other,
-        })
-    }
-
-    /// 生产宿主允许后台任务提交人工节点答案；测试替身没有 peer 时由调用方回退到同步提交。
-    pub(super) fn flow_peer_available(&self) -> bool {
-        self.peer.is_some()
-    }
-
-    /// 向 flow run 的等待中人工节点提交答案。自动门的 on_pause 回调期间同步回调
-    /// 宿主的 flow_run_submit 会与 flow 引擎互相等待，因此由后台任务延迟重试。
-    pub(super) fn submit_flow_run(&self, arguments: Value) -> Result<Value, String> {
-        let Some(peer) = self.peer.as_ref() else {
-            return Err("当前 flow 宿主未接线".to_string());
-        };
-        let raw = peer
-            .call("svcd", "flow_run_submit", arguments)
-            .map_err(|error| format!("提交 flow 节点答案失败：{error}"))?;
-        Ok(match raw {
-            Value::String(text) => {
-                serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))
-            }
-            other => other,
-        })
-    }
-
-    /// 读取权威 flow run（停止协调用）；测试替身无 peer 时返回未接线错误。
-    pub(super) fn host_flow_run(&self, run_id: &str) -> Result<Value, String> {
-        let Some(peer) = self.peer.as_ref() else {
-            return Err("当前 flow 宿主未接线".to_string());
-        };
-        let raw = peer
-            .call("svcd", "flow_run", json!({ "id": run_id }))
-            .map_err(|error| format!("读取 flow run {run_id} 失败：{error}"))?;
-        Ok(match raw {
-            Value::String(text) => {
-                serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))
-            }
-            other => other,
-        })
-    }
-
-    /// 取消关联 flow run（agent 回合中断时停止阶段 run）。
-    pub(super) fn cancel_flow_run(&self, run_id: &str, reason: &str) -> Result<Value, String> {
-        let Some(peer) = self.peer.as_ref() else {
-            return Err("当前 flow 宿主未接线".to_string());
-        };
-        peer.call(
-            "svcd",
-            "flow_cancel",
-            json!({ "id": run_id, "reason": reason }),
-        )
-        .map_err(|error| format!("取消 flow run {run_id} 失败：{error}"))
-    }
-
-    pub(super) fn cancel_tasks_with_prefix(&self, kind: &str, prefix: &str) -> usize {
-        let ids: Vec<String> = self
-            .tasks
-            .list()
-            .into_iter()
-            .filter(|task| {
-                task.state == TaskState::Running
-                    && task.kind == kind
-                    && task
-                        .idempotency_key
-                        .as_deref()
-                        .is_some_and(|key| key.starts_with(prefix))
-            })
-            .map(|task| task.id)
-            .collect();
-        let count = ids.len();
-        for id in ids {
-            self.tasks.cancel(&id);
-        }
-        count
-    }
-
-    /// 某个幂等键前缀下是否还有运行中的任务（用于拒绝重复点击自动续跑）。
-    pub(super) fn has_running_task_with_prefix(&self, kind: &str, prefix: &str) -> bool {
-        self.running_task_with_prefix(kind, prefix).is_some()
-    }
-
-    /// 按 kind + 幂等键前缀找到运行中的任务，供事件 watcher 复用而不是重复创建。
-    pub(super) fn running_task_with_prefix(&self, kind: &str, prefix: &str) -> Option<TaskInfo> {
-        self.tasks.list().into_iter().find(|task| {
-            task.state == TaskState::Running
-                && task.kind == kind
-                && task
-                    .idempotency_key
-                    .as_deref()
-                    .is_some_and(|key| key.starts_with(prefix))
-        })
-    }
-
-    /// 某个幂等键是否已有 Running/Completed 任务（用于判断是否要开启下一代 watcher）。
-    pub(super) fn has_task_with_key(&self, kind: &str, key: &str) -> bool {
-        self.tasks.list().iter().any(|task| {
-            task.kind == kind
-                && task.idempotency_key.as_deref() == Some(key)
-                && matches!(task.state, TaskState::Running | TaskState::Completed)
-        })
     }
 
     pub(crate) fn spawn_task<F>(

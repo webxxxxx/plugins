@@ -155,21 +155,11 @@ fn validate_catalog(raw: EmbeddedCatalog) -> Result<Catalog, String> {
         }
     }
     for required in [
-        "dev-ticket",
-        "dev-ticket-headless",
-        "dev-ticket-self-ui",
-        "requirement-added",
-        "requirement-added-headless",
-        "requirement-added-self-ui",
-        "requirement-initial",
-        "requirement-initial-headless",
-        "requirement-initial-self-ui",
-        "spec-complete",
-        "spec-complete-headless",
-        "spec-complete-self-ui",
-        "spec-review",
-        "spec-review-headless",
-        "spec-review-self-ui",
+        "delivery-development",
+        "delivery-prototype",
+        "delivery-quality",
+        "delivery-requirement",
+        "delivery-tickets",
     ] {
         match common_prompts.get(required) {
             Some(content) if !content.trim().is_empty() => {}
@@ -925,22 +915,27 @@ mod tests {
             assert!(backends.iter().any(|template| template.id == id), "missing {id}");
         }
         let names = webxui_common_prompt_names().unwrap();
-        assert_eq!(names.len(), 16);
-        assert!(names.iter().any(|name| name == "dev-ticket-headless"));
-        assert!(names.iter().any(|name| name == "dev-ticket-self-ui"));
-        assert!(names.iter().any(|name| name == "triage-ticket"));
-        let prompt = webxui_compose_prompt("dev-ticket", Some("svelte"), "c", false).unwrap();
+        assert_eq!(names.len(), 5);
+        for required in [
+            "delivery-development",
+            "delivery-prototype",
+            "delivery-quality",
+            "delivery-requirement",
+            "delivery-tickets",
+        ] {
+            assert!(names.iter().any(|name| name == required), "missing {required}");
+        }
+        let prompt =
+            webxui_compose_prompt("delivery-requirement", Some("svelte"), "c", false).unwrap();
         assert!(prompt.contains("架构约束（C 后端）"));
         assert!(prompt.contains("data-wx-id"));
-        let headless =
-            webxui_compose_prompt("dev-ticket-headless", None, "powershell", false).unwrap();
-        assert!(headless.contains("无页面应用"));
-        assert!(headless.contains("PowerShell 后端"));
-        assert!(!headless.to_lowercase().contains("svelte"));
-        let self_ui =
-            webxui_compose_prompt("dev-ticket-self-ui", None, "rust", true).unwrap();
+        let no_frontend =
+            webxui_compose_prompt("delivery-requirement", None, "powershell", false).unwrap();
+        assert!(no_frontend.contains("PowerShell 后端"));
+        assert!(!no_frontend.contains("{{frontend_guidelines}}"));
+        let self_ui = webxui_compose_prompt("delivery-development", None, "rust", true).unwrap();
         assert!(self_ui.contains("自带 UI"));
-        assert!(self_ui.contains("guidelines") || self_ui.contains("可按需修改 `build.sh`"));
+        assert!(!self_ui.contains("{{backend_guidelines}}"));
         let prototype =
             webxui_compose_prompt("prototype", Some("svelte"), "rust", false).unwrap();
         assert!(prototype.contains("data-wx-id"));

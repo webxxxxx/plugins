@@ -7,12 +7,10 @@ import { createOperationRunner } from "./workbench-operation.mjs";
 import {
   AUTO_APPROVAL_STAGES,
   autoApprovalSettings,
-  decisionAnswer,
   errorMessage,
   projectCreateArgs,
   prototypeEntryPolicy,
   prototypeProjectMode,
-  prototypeReviewClosed,
   releaseFixedOptions,
 } from "./workbench-model.mjs";
 import {
@@ -33,7 +31,7 @@ import {
 import { buildWorkbenchPath, matchWorkbenchPath } from "./workbench-routes.mjs";
 import { popDetailStack, pushDetailStack } from "./workbench-model.mjs";
 import { syncSystemTheme } from "./workbench-theme.mjs";
-import { renderDecisions, renderProjects } from "./workbench-view.mjs";
+import { renderProjects } from "./workbench-view.mjs";
 import { iconButton } from "./workbench-icons.mjs";
 import { bindDialogDismiss, closeDialog, openDialog } from "./dialogs.mjs";
 import { isImageAttachment, renderAttachmentList } from "./workbench-attachments.mjs";
@@ -68,16 +66,6 @@ if (embedded) document.getElementById("wb-app")?.classList.add("wb-embed");
 const state = {
   projects: [],
   selected: requestedProject || null,
-  progress: null,
-  pendingDecisions: [],
-  historyDecisions: [],
-  decisionCounts: { pending: 0, history: 0 },
-  historyOffset: 0,
-  historyHasMore: false,
-  historyLoaded: false,
-  historyLoading: false,
-  historyProject: null,
-  decisionsJson: null,
   tickets: [],
   requirements: [],
   selectedRequirementId: null,
@@ -91,7 +79,7 @@ const state = {
   detail: null,
   detailStack: [],
   ticketDetail: null,
-  decisionFilter: "pending",
+  requestFilter: "pending",
   requirementPendingFiles: [],
   requirementExistingAttachments: [],
   requirementRemovedAttachments: [],
@@ -253,34 +241,17 @@ function selectedProject() {
 function syncProjectSettingsShape(event) {
   const headlessInput = $("wb-settings-headless");
   const selfHostedInput = $("wb-settings-self-hosted-ui");
-  const fastModeInput = $("wb-settings-fast-mode");
   if (event?.target === headlessInput && headlessInput?.checked) {
     if (selfHostedInput) selfHostedInput.checked = false;
   } else if (event?.target === selfHostedInput && selfHostedInput?.checked) {
     if (headlessInput) headlessInput.checked = false;
   }
-  const skipsPrototype = prototypeProjectMode({
-    kind: "complex",
-    headless: headlessInput?.checked === true,
-    self_hosted_ui: selfHostedInput?.checked === true,
-    fast_mode: fastModeInput?.checked === true,
-  }).skipsPrototype;
-  const g2 = $("wb-auto-g2");
-  if (!g2) return;
-  g2.disabled = skipsPrototype;
-  if (skipsPrototype) g2.checked = false;
-  $("wb-auto-g2-note").hidden = !skipsPrototype;
 }
 
 function fillProjectSettingsDialog(project, settings) {
   $("wb-settings-headless").checked = project.headless === true;
   $("wb-settings-self-hosted-ui").checked = project.self_hosted_ui === true;
   $("wb-settings-fast-mode").checked = project.fast_mode === true;
-  $("wb-settings-quality-check").checked = project.skip_review !== true;
-  const gates = settings?.gates || {};
-  $("wb-auto-g1").checked = gates.G1 === true;
-  $("wb-auto-g2").checked = gates.G2 === true;
-  $("wb-auto-g4").checked = gates.G4 === true;
   const stages = new Set(
     Array.isArray(settings?.questions?.stages) ? settings.questions.stages : [],
   );
@@ -311,17 +282,7 @@ async function saveProjectSettingsDialog() {
   const headless = $("wb-settings-headless").checked;
   const selfHostedUi = $("wb-settings-self-hosted-ui").checked;
   const fastMode = $("wb-settings-fast-mode").checked;
-  const qualityCheck = $("wb-settings-quality-check").checked;
-  const skipReview = !qualityCheck;
   const auto_approval = autoApprovalSettings({
-    headless,
-    self_hosted_ui: selfHostedUi,
-    fast_mode: fastMode,
-    gates: {
-      G1: $("wb-auto-g1").checked,
-      G2: $("wb-auto-g2").checked,
-      G4: $("wb-auto-g4").checked,
-    },
     stages: AUTO_APPROVAL_STAGES.filter(
       ({ id }) => $(`wb-auto-q-${id}`)?.checked,
     ).map(({ id }) => id),
@@ -332,20 +293,17 @@ async function saveProjectSettingsDialog() {
   if (
     headless !== (project.headless === true) ||
     selfHostedUi !== (project.self_hosted_ui === true) ||
-    fastMode !== (project.fast_mode === true) ||
-    skipReview !== (project.skip_review === true)
+    fastMode !== (project.fast_mode === true)
   ) {
     await call("wb_project_rename", {
       project_id: projectId,
       title: project.title || project.id,
       headless,
       self_hosted_ui: selfHostedUi,
-      skip_review: skipReview,
       fast_mode: fastMode,
     });
     project.headless = headless;
     project.self_hosted_ui = selfHostedUi;
-    project.skip_review = skipReview;
     project.fast_mode = fastMode;
   }
   await call("wb_project_auto_approval_set", {
@@ -402,47 +360,18 @@ function setActiveTab(tab) {
 
 function updateTodoBadge() {
   const flow = flowRequests.counts();
-  const legacyPending = Number(state.decisionCounts?.pending ?? 0);
-  const pending = flow.pendingGroups + legacyPending;
+  const pending = flow.pendingGroups;
   for (const id of ["wb-todo-badge", "wb-flow-todo-badge"]) {
     const badge = $(id);
     if (!badge) continue;
     badge.textContent = String(pending);
     badge.hidden = pending === 0;
   }
-  const summary = $("wb-decisions-count");
+  const summary = $("wb-requests-summary");
   if (summary) {
-    summary.textContent = `Flow 请求 ${flow.pendingGroups} 组 · 旧流程决策 ${legacyPending} 条`;
+    summary.textContent = `Flow 请求 ${flow.pendingGroups} 组`;
   }
 }
-
-const decisionHandlers = {
-  onSkip(decision) {
-    run(async () => {
-      await call("wb_decisions_skip", {
-        project_id: state.selected,
-        id: decision.id,
-        source: "human",
-        reason: "用户跳过",
-      });
-      decisionDraftCache.delete(decision.id);
-      await loadSelected();
-    });
-  },
-  onResolve(decision, input) {
-    run(async () => {
-      const answer = decisionAnswer(decision, input);
-      await call("wb_decisions_resolve", {
-        project_id: state.selected,
-        id: decision.id,
-        answer,
-        source: "human",
-      });
-      decisionDraftCache.delete(decision.id);
-      await loadSelected();
-    });
-  },
-};
 
 function renderProjectList() {
   renderProjects(state.projects, state.selected, { onSelectProject: selectProject });
@@ -485,10 +414,10 @@ function requirementDetailHandlers(requirement) {
         await runRequirementAction(requirement, action);
       });
     },
-    onImplement(requirement) {
+    onStart(requirement) {
       run(async () => {
         selectRequirement(requirement.id);
-        await implementRequirement(requirement);
+        await startRequirementFlow(requirement);
       });
     },
     onOpenTicket(ticket) {
@@ -505,28 +434,6 @@ function requirementDetailHandlers(requirement) {
 
 function ticketDetailHandlers() {
   return {
-    Triage(item) {
-      run(async () => {
-        await call("wb_work_item_triage", {
-          project_id: state.selected,
-          ticket_id: item.id,
-          effort: item.effort || "",
-          ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
-        });
-        await loadSelected();
-      });
-    },
-    Implement(item) {
-      run(async () => {
-        await call("wb_work_item_implement", {
-          project_id: state.selected,
-          ticket_id: item.id,
-          effort: item.effort || "",
-          ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
-        });
-        await loadSelected();
-      });
-    },
     ViewAttachment(attachment) {
       run(async () => {
         await viewAttachment(attachment);
@@ -663,7 +570,7 @@ function startNewRequirement() {
   renderRequirementExistingAttachments();
 }
 
-async function implementRequirement(requirement) {
+async function startRequirementFlow(requirement) {
   const result = await call("wb_delivery_start", {
     project_id: state.selected,
     requirement_id: requirement.id,
@@ -728,7 +635,7 @@ async function runRequirementAction(requirement, action) {
   if (action === "cancel") {
     const ok = await confirmAction({
       title: "取消流程",
-      message: `取消需求“${requirement.title || requirement.id}”当前的流程？工作区半成品会保留，关联 agent 任务会停止。`,
+      message: `取消需求“${requirement.title || requirement.id}”当前的全链路流程？工作区半成品会保留，活动中的 Agent 回合会由 flow 取消。`,
       confirmText: "取消流程",
     });
     if (!ok) return;
@@ -747,10 +654,10 @@ function renderRequirementUi() {
     onSelect(id) {
       openRequirementDetail(id);
     },
-    onImplement(requirement) {
+    onStart(requirement) {
       run(async () => {
         selectRequirement(requirement.id);
-        await implementRequirement(requirement);
+        await startRequirementFlow(requirement);
       });
     },
     onEdit(requirement) {
@@ -1018,28 +925,6 @@ async function viewAttachment(attachment) {
 
 function renderWorkItemList() {
   renderWorkItems(state.tickets, $("wb-work-item-filter").value, {
-    onTriage(item) {
-      run(async () => {
-        await call("wb_work_item_triage", {
-          project_id: state.selected,
-          ticket_id: item.id,
-          effort: item.effort || "",
-          ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
-        });
-        await loadSelected();
-      });
-    },
-    onImplement(item) {
-      run(async () => {
-        await call("wb_work_item_implement", {
-          project_id: state.selected,
-          ticket_id: item.id,
-          effort: item.effort || "",
-          ...(item.requirement_id ? { requirement_id: item.requirement_id } : {}),
-        });
-        await loadSelected();
-      });
-    },
     onOpenDetail(item) {
       openTicketDetail({ type: "ticket", id: item.id, effort: item.effort || "" });
     },
@@ -1104,38 +989,9 @@ function releaseDetailHandlers(row) {
   };
 }
 
-async function publishPendingRelease(row, button) {
-  if (!state.selected || !state.projectWorkspace) return;
-  if (button) {
-    button.disabled = true;
-    button.textContent = "发布中…";
-  }
-  try {
-    const accepted = await call("publish_workspace", {
-      workspace: state.projectWorkspace,
-      platform: row.platform,
-      mode: row.mode || "fat",
-      packaging: row.packaging || "standard",
-      target: row.target || { kind: "local" },
-      project_id: state.selected,
-      pending_id: row.id,
-    });
-    if (!accepted?.task_id) throw new Error("发布任务没有返回 task_id");
-    await waitForWorkbenchTask(accepted.task_id, () => {});
-    await loadSelected();
-    showToast("发布完成，spk 已加入发布记录", { type: "success" });
-  } catch (error) {
-    await loadSelected().catch(() => {});
-    throw error;
-  }
-}
-
 function releaseStatusBadge(row) {
   const status = row.status || "published";
   const labels = {
-    pending: ["待发布", "pending"],
-    publishing: ["发布中", "pending"],
-    failed: ["发布失败", "danger"],
     published: ["已发布", "done"],
   };
   const [label, tone] = labels[status] || labels.published;
@@ -1252,9 +1108,7 @@ function renderPrototypePageList() {
     const options = state.requirements.map((requirement) => {
       const option = document.createElement("option");
       option.value = requirement.id;
-      option.textContent = `${requirement.title || requirement.id} · ${
-        requirement.prototype_confirmed ? "原型已确认" : "原型未确认"
-      }`;
+      option.textContent = requirement.title || requirement.id;
       return option;
     });
     if (hasUnowned) {
@@ -1279,31 +1133,15 @@ function renderPrototypePageList() {
       : requirement
         ? state.prototypePages.filter((page) => page.requirement_id === requirement.id)
         : [];
-  const stageClosed = prototypeReviewClosed(requirement);
   const newButton = $("wb-prototype-page-new");
   if (newButton) {
     newButton.hidden = hidePrototypeTools;
-    newButton.disabled = !requirement || stageClosed;
+    newButton.disabled = !requirement;
   }
   const goButton = $("wb-prototype-go-requirement");
   if (goButton) goButton.hidden = !noTargets;
   renderPrototypePages(pages, {
     onOpenEditor: openPrototypeInWebxuiEditor,
-    onConfirm(page) {
-      run(async () => {
-        const confirmed = await call("wb_prototype_page_confirm", {
-          project_id: state.selected,
-          name: page.name,
-        });
-        await loadSelected();
-        showToast(
-          confirmed?.g2_confirmed
-            ? `页面「${page.title || page.name}」已确认；需求原型已全部确认，G2 自动通过`
-            : `页面「${page.title || page.name}」已确认`,
-          { type: "success" },
-        );
-      });
-    },
     onEdit(page) {
       state.prototypeEditingName = page.name;
       renderPrototypePageEditor(page, false, {
@@ -1316,8 +1154,7 @@ function renderPrototypePageList() {
         await deletePrototypePage(page);
       });
     },
-  }, { stageClosed });
-  const confirmed = pages.filter((page) => page.confirmed).length;
+  });
   $("wb-prototype-pages-meta").textContent = headless
     ? "无页面应用，无需页面"
     : selfHostedUi
@@ -1332,9 +1169,7 @@ function renderPrototypePageList() {
             ? "请先创建需求"
             : !pages.length
               ? `需求「${requirement.title || requirement.id}」还没有原型页面`
-              : stageClosed
-                ? `共 ${pages.length} 个原型 · 已确认 ${pages.length} · G2 已确认`
-                : `共 ${pages.length} 个原型 · 已确认 ${confirmed} · 待确认 ${pages.length - confirmed}`;
+              : `共 ${pages.length} 个原型页面`;
   $("wb-prototype-pages-empty").textContent = noTargets
     ? "还没有需求。请先在“需求”页创建需求，再回来添加原型页面。"
     : "还没有原型页面。";
@@ -1342,165 +1177,17 @@ function renderPrototypePageList() {
 
 async function deletePrototypePage(page) {
   if (!state.selected) return;
-  const confirmed = page.confirmed === true;
   const ok = await confirmAction({
-    title: confirmed ? "删除已确认页面" : "删除页面",
-    message: confirmed
-      ? `页面“${page.name}”已确认且项目可能有关联票据/开发，删除后不可恢复。确定删除？`
-      : `确定删除页面“${page.title || page.name}”（${page.name}）？删除后不可恢复。`,
+    title: "删除页面",
+    message: `确定删除页面“${page.title || page.name}”（${page.name}）？删除后不可恢复。`,
     confirmText: "删除",
   });
   if (!ok) return;
   await call("wb_prototype_page_delete", {
     project_id: state.selected,
     name: page.name,
-    confirm: confirmed,
   });
   await loadSelected();
-}
-
-function captureDecisionDrafts() {
-  const drafts = new Map();
-  const root = $("wb-decisions");
-  if (!root) return drafts;
-  for (const item of root.querySelectorAll("li[data-decision-id]")) {
-    const id = item.dataset.decisionId;
-    const checks = [
-      ...item.querySelectorAll('input[type="radio"]:checked, input[type="checkbox"]:checked'),
-    ].map((input) => `${input.name}\u0000${input.value}`);
-    const free = item.querySelector('[data-role="free-text"]')?.value || "";
-    const questionTexts = [...item.querySelectorAll(".wb-question")]
-      .map((card) => ({
-        index: card.dataset.questionIndex,
-        value:
-          card.querySelector('[data-role="question-free-text"]')?.value || "",
-      }))
-      .filter((entry) => entry.value);
-    drafts.set(id, { checks, free, questionTexts });
-  }
-  return drafts;
-}
-
-const decisionDraftCache = new Map();
-
-function rememberDecisionDrafts() {
-  for (const [id, draft] of captureDecisionDrafts()) {
-    if (draft.checks.length > 0 || draft.free || draft.questionTexts.length > 0) {
-      decisionDraftCache.set(id, draft);
-    }
-    else decisionDraftCache.delete(id);
-  }
-  const pendingIds = new Set((state.pendingDecisions || []).map((row) => row.id));
-  for (const id of [...decisionDraftCache.keys()]) {
-    if (!pendingIds.has(id)) decisionDraftCache.delete(id);
-  }
-}
-
-function restoreDecisionDrafts() {
-  for (const item of $("wb-decisions").querySelectorAll("li[data-decision-id]")) {
-    const draft = decisionDraftCache.get(item.dataset.decisionId);
-    if (!draft) continue;
-    for (const input of item.querySelectorAll('input[type="radio"], input[type="checkbox"]')) {
-      if (draft.checks.includes(`${input.name}\u0000${input.value}`)) input.checked = true;
-    }
-    const free = item.querySelector('[data-role="free-text"]');
-    if (free && draft.free) free.value = draft.free;
-    for (const card of item.querySelectorAll(".wb-question")) {
-      const entry = draft.questionTexts?.find(
-        (row) => row.index === card.dataset.questionIndex,
-      );
-      const input = card.querySelector('[data-role="question-free-text"]');
-      if (input && entry?.value) input.value = entry.value;
-    }
-    item.dispatchEvent(new Event("change", { bubbles: true }));
-  }
-}
-
-function renderDecisionList({ preserve = false } = {}) {
-  if (preserve) rememberDecisionDrafts();
-  const rows =
-    state.decisionFilter === "history" ? state.historyDecisions : state.pendingDecisions;
-  renderDecisions(rows, decisionHandlers, state.decisionFilter, state.decisionCounts);
-  for (const button of document.querySelectorAll("[data-decision-filter]")) {
-    const active = button.dataset.decisionFilter === state.decisionFilter;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-selected", String(active));
-  }
-  restoreDecisionDrafts();
-  updateTodoBadge();
-}
-
-function resetDecisionPages() {
-  state.historyDecisions = [];
-  state.historyOffset = 0;
-  state.historyHasMore = false;
-  state.historyLoaded = false;
-  state.historyLoading = false;
-}
-
-async function loadPendingDecisions(project) {
-  const listed = await call("wb_decisions_list", {
-    project_id: project.id,
-    status: "pending",
-    order: "asc",
-    limit: 200,
-  });
-  const next = listed.decisions || [];
-  state.pendingDecisions = next;
-  state.decisionsJson = JSON.stringify(next);
-  state.decisionCounts = {
-    pending: Number(listed.pending ?? next.length),
-    history: Number(listed.history ?? state.decisionCounts.history ?? 0),
-  };
-  return listed;
-}
-
-async function loadHistoryPage(reset = false) {
-  const project = selectedProject();
-  if (!project || project.kind !== "complex" || state.historyLoading) return;
-  if (!reset && !state.historyHasMore) return;
-  state.historyLoading = true;
-  try {
-    const offset = reset ? 0 : state.historyOffset;
-    const listed = await call("wb_decisions_list", {
-      project_id: project.id,
-      history: true,
-      order: "desc",
-      limit: 20,
-      offset,
-    });
-    const rows = listed.decisions || [];
-    state.historyDecisions = reset ? rows : [...state.historyDecisions, ...rows];
-    state.historyOffset = offset + rows.length;
-    state.historyHasMore = Boolean(listed.has_more);
-    state.historyLoaded = true;
-    state.decisionCounts = {
-      pending: Number(listed.pending ?? state.decisionCounts.pending ?? 0),
-      history: Number(listed.history ?? state.decisionCounts.history ?? 0),
-    };
-    renderDecisionList({ preserve: !reset });
-    updateTodoBadge();
-  } finally {
-    state.historyLoading = false;
-  }
-}
-
-async function refreshDecisions() {
-  const project = selectedProject();
-  if (!project || project.kind !== "complex") return;
-  const previousHistory = Number(state.decisionCounts?.history ?? 0);
-  const listed = await loadPendingDecisions(project);
-  const historyChanged = Number(listed.history ?? 0) !== previousHistory;
-  if (historyChanged) {
-    resetDecisionPages();
-    if (state.decisionFilter === "history") {
-      await loadHistoryPage(true);
-    }
-  }
-  renderDecisionList({ preserve: true });
-  updateTodoBadge();
-  const progress = await call("wb_progress_get", { project_id: project.id }).catch(() => null);
-  if (progress) state.progress = progress;
 }
 
 async function loadSelected() {
@@ -1522,13 +1209,9 @@ async function loadSelected() {
       ? " · 无页面（跳过原型/G2）"
       : project.self_hosted_ui
         ? " · 自带 UI（跳过原型/G2）"
-        : ""
-  }${project.fast_mode ? " · 极速模式（串行·直接开发）" : ""}${
-    project.kind === "complex" && project.skip_review
-      ? " · 跳过质量检查"
-      : project.kind === "complex"
-        ? " · 质量检查"
-        : ""
+        : project.fast_mode
+          ? " · 极速模式（跳过原型/G2）"
+          : ""
   } · ${project.workspace}`;
   const { complex, simple, skipsPrototype } = prototypeProjectMode(project);
   $("wb-upgrade").hidden = !simple;
@@ -1537,15 +1220,7 @@ async function loadSelected() {
   if (!complex) {
     closeDialog($("wb-project-settings-dialog"));
     state.projectSettingsProject = null;
-    state.progress = null;
-    state.pendingDecisions = [];
-    state.historyDecisions = [];
-    state.decisionCounts = { pending: 0, history: 0 };
-    resetDecisionPages();
-    state.historyProject = project.id;
-    state.decisionsJson = "";
     state.tickets = [];
-    renderDecisionList();
     updateTodoBadge();
     renderWorkItemList();
     $("wb-work-item-new").disabled = true;
@@ -1573,49 +1248,18 @@ async function loadSelected() {
     renderProjectList();
     return;
   }
-  const previousHistoryCount = Number(state.decisionCounts?.history ?? 0);
-  const [progress, decisions, tickets, requirements, prototypePageList, releases] =
-    await Promise.all([
-      call("wb_progress_get", { project_id: project.id }),
-      call("wb_decisions_list", {
-        project_id: project.id,
-        status: "pending",
-        order: "asc",
-        limit: 200,
-      }),
-      call("wb_tickets_list", { project_id: project.id }),
-      call("wb_requirements_list", { project_id: project.id }).catch(() => ({ requirements: [] })),
-      call("wb_prototype_pages_list", { project_id: project.id }).catch(() => ({ pages: [] })),
-      call("wb_releases_list", { project_id: project.id }).catch(() => null),
-    ]);
-  state.progress = progress;
-  const nextDecisions = decisions.decisions || [];
-  const decisionsJson = JSON.stringify(nextDecisions);
-  const decisionsChanged = decisionsJson !== state.decisionsJson;
-  const projectChanged = state.historyProject !== project.id;
-  const historyCountChanged = Number(decisions.history ?? 0) !== previousHistoryCount;
-  state.pendingDecisions = nextDecisions;
-  state.decisionsJson = decisionsJson;
-  state.decisionCounts = {
-    pending: Number(decisions.pending ?? nextDecisions.length),
-    history: Number(decisions.history ?? previousHistoryCount),
-  };
-  if (projectChanged || historyCountChanged) resetDecisionPages();
-  state.historyProject = project.id;
+  const [tickets, requirements, prototypePageList, releases] = await Promise.all([
+    call("wb_tickets_list", { project_id: project.id }),
+    call("wb_requirements_list", { project_id: project.id }).catch(() => ({ requirements: [] })),
+    call("wb_prototype_pages_list", { project_id: project.id }).catch(() => ({ pages: [] })),
+    call("wb_releases_list", { project_id: project.id }).catch(() => null),
+  ]);
   state.tickets = tickets.tickets || [];
   state.requirements = requirements?.requirements || [];
   if (state.selectedRequirementId && !state.requirements.some((row) => row.id === state.selectedRequirementId)) {
     state.selectedRequirementId = null;
   }
   $("wb-requirement-new").disabled = false;
-  if (
-    state.decisionFilter === "history" &&
-    (projectChanged || historyCountChanged || !state.historyLoaded)
-  ) {
-    await loadHistoryPage(true);
-  } else if (decisionsChanged || projectChanged || historyCountChanged) {
-    renderDecisionList({ preserve: true });
-  }
   $("wb-work-item-new").disabled = false;
   hideWorkItemForm();
   renderWorkItemList();
@@ -1636,23 +1280,17 @@ async function loadSelected() {
   const releaseRows = Array.isArray(releases?.releases) ? releases.releases : [];
   state.releases = releaseRows;
   state.projectWorkspace = project.workspace;
-  const isPendingRow = (row) =>
-    row?.pending === true || ["pending", "publishing", "failed"].includes(row?.status);
-  const pendingReleaseRows = releaseRows.filter(isPendingRow);
-  const publishedReleaseRows = releaseRows.filter((row) => !isPendingRow(row));
-  $("wb-release-meta").textContent = publishedReleaseRows.length || pendingReleaseRows.length
-    ? `共 ${publishedReleaseRows.length} 个版本${pendingReleaseRows.length ? " · 1 条待发布" : ""}`
+  $("wb-release-meta").textContent = releaseRows.length
+    ? `共 ${releaseRows.length} 个版本`
     : "";
   $("wb-release-open").disabled = false;
   closeDialog($("wb-release-modal"));
   $("wb-releases-empty").hidden = releaseRows.length > 0;
-  const orderedReleaseRows = [...pendingReleaseRows, ...publishedReleaseRows.slice().reverse()];
   $("wb-releases").replaceChildren(
-    ...orderedReleaseRows.map((row) => {
-      const pending = isPendingRow(row);
+    ...releaseRows.slice().reverse().map((row) => {
       const rowKey = row.version || row.id;
       const item = document.createElement("tr");
-      item.className = `wb-table-row${pending ? " wb-release-pending" : ""}`;
+      item.className = "wb-table-row";
       const openDetail = () => {
         beginDetail({ type: "release", id: rowKey });
         showDetailPage();
@@ -1665,20 +1303,10 @@ async function loadSelected() {
       const versionTitle = document.createElement("button");
       versionTitle.type = "button";
       versionTitle.className = "wb-link";
-      versionTitle.textContent = pending
-        ? row.version || "待发布"
-        : row.version || "?";
-      versionTitle.title = pending
-        ? `${(row.headCommit || "").slice(0, 12)} · ${(row.commits || []).length} 个提交`
-        : row.version || "";
+      versionTitle.textContent = row.version || "?";
+      versionTitle.title = row.version || "";
       versionTitle.addEventListener("click", openDetail);
       version.append(versionTitle);
-      if (pending && (row.headCommit || row.commits?.length)) {
-        const sha = document.createElement("div");
-        sha.className = "wb-cell-sub";
-        sha.textContent = `${(row.headCommit || "").slice(0, 7)} · ${(row.commits || []).length} 个提交`;
-        version.append(sha);
-      }
       const published = document.createElement("td");
       published.dataset.label = "发布时间";
       published.textContent = row.publishedAtMs
@@ -1691,36 +1319,14 @@ async function loadSelected() {
       actions.className = "wb-col-actions";
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
-      if (pending) {
-        const publish = document.createElement("button");
-        publish.type = "button";
-        publish.className = "wb-btn primary";
-        publish.textContent = row.status === "failed" ? "重试发布" : "发布";
-        publish.disabled = row.status === "publishing";
-        publish.title =
-          row.status === "failed" && row.error
-            ? `上次发布失败：${row.error}`
-            : "按这条待发布记录里的提交构建并发布";
-        publish.addEventListener("click", () => {
-          run(async () => {
-            try {
-              await publishPendingRelease(row, publish);
-            } catch (error) {
-              showToast(errorMessage(error), { type: "error", duration: 3600 });
-            }
-          });
-        });
-        bar.append(publish);
-      } else {
-        bar.append(
-          iconButton({
-            icon: "info",
-            label: `查看发布 ${row.version || ""} 详情`,
-            title: "查看发布详情",
-            onClick: openDetail,
-          }),
-        );
-      }
+      bar.append(
+        iconButton({
+          icon: "info",
+          label: `查看发布 ${row.version || ""} 详情`,
+          title: "查看发布详情",
+          onClick: openDetail,
+        }),
+      );
       actions.append(bar);
       item.append(version, published, status, actions);
       return item;
@@ -1777,7 +1383,7 @@ async function refreshNow() {
 }
 
 async function refreshFlowRequests() {
-  flowRequests.setMode(state.decisionFilter);
+  flowRequests.setMode(state.requestFilter);
   await flowRequests.refreshAll({ silent: true, force: true });
 }
 
@@ -1861,7 +1467,6 @@ $("wb-project-settings").addEventListener("click", () =>
 );
 $("wb-settings-headless")?.addEventListener("change", syncProjectSettingsShape);
 $("wb-settings-self-hosted-ui")?.addEventListener("change", syncProjectSettingsShape);
-$("wb-settings-fast-mode")?.addEventListener("change", syncProjectSettingsShape);
 $("wb-cancel-project-settings").addEventListener("click", () => {
   state.projectSettingsProject = null;
   closeDialog($("wb-project-settings-dialog"));
@@ -1904,12 +1509,17 @@ $("wb-save-requirement").addEventListener("click", () =>
     const editingId = state.requirementEditingId;
     const files = [...state.requirementPendingFiles];
     const removedAttachments = editingId ? [...state.requirementRemovedAttachments] : [];
+    // 附件必须先于全链路 flow 启动落盘，避免需求阶段 Agent 看不到刚选的附件。
+    const deferStart = !editingId && files.length > 0;
     const saved = editingId
       ? await call("wb_requirements_update", {
           ...args,
           requirement_id: editingId,
         })
-      : await call("wb_requirements_create", { ...args, start_flow: true });
+      : await call("wb_requirements_create", {
+          ...args,
+          ...(deferStart ? {} : { start_flow: true }),
+        });
     const requirementId = saved.requirement?.id || editingId || state.selectedRequirementId;
     state.requirementEditingId = null;
     state.selectedRequirementId = requirementId;
@@ -1929,6 +1539,16 @@ $("wb-save-requirement").addEventListener("click", () =>
     }
     if (requirementId && files.length > 0) {
       await attachRequirementFiles(requirementId, files);
+    }
+    if (deferStart && requirementId) {
+      try {
+        await call("wb_delivery_start", {
+          project_id: state.selected,
+          requirement_id: requirementId,
+        });
+      } catch (error) {
+        throw new Error(`需求已保存，但全链路流程启动失败：${errorMessage(error)}`);
+      }
     }
     await loadSelected();
     if (saved.flow_start_error) {
@@ -2077,25 +1697,16 @@ window.addEventListener("hashchange", () => {
   }
 });
 
-// 工作台事件只触发必要的刷新（节流），不把事件当事实源。
+// 工作台事件只触发刷新（节流），不把事件当事实源。
 let refreshTimer = null;
 let pendingRefresh = null;
-function scheduleWorkbenchRefresh(kind) {
-  if (kind === "full") pendingRefresh = "full";
-  else if (!pendingRefresh) pendingRefresh = kind;
+function scheduleWorkbenchRefresh() {
+  pendingRefresh = "full";
   if (refreshTimer) return;
   refreshTimer = setTimeout(async () => {
-    const next = pendingRefresh;
     pendingRefresh = null;
     refreshTimer = null;
-    if (next === "decisions") {
-      await run(async () => {
-        await refreshDecisions();
-        await flowRequests.refreshAll({ silent: true });
-      }, { background: true });
-    } else {
-      await refresh({ background: true });
-    }
+    await refresh({ background: true });
   }, 300);
 }
 try {
@@ -2106,14 +1717,7 @@ try {
         params?.type === "workbench/event" &&
         (!state.selected || !params.project_id || params.project_id === state.selected);
       if (!isWorkbench) return;
-      if (
-        params.event === "agent.approval.checked" ||
-        params.event === "agent.interaction.checked"
-      ) {
-        scheduleWorkbenchRefresh("decisions");
-      } else {
-        scheduleWorkbenchRefresh("full");
-      }
+      scheduleWorkbenchRefresh();
     },
   });
 } catch {
@@ -2188,7 +1792,7 @@ function setTodoDrawer(open) {
     $(id)?.setAttribute("aria-expanded", String(open));
   }
   if (open) {
-    flowRequests.setMode(state.decisionFilter);
+    flowRequests.setMode(state.requestFilter);
     void flowRequests.refreshAll({ silent: true });
   }
 }
@@ -2198,35 +1802,27 @@ $("wb-todo-toggle")?.addEventListener("click", () => {
 $("wb-flow-todo-open")?.addEventListener("click", () => {
   setTodoDrawer($("wb-todo-drawer")?.hidden !== false);
 });
-for (const button of document.querySelectorAll("[data-decision-filter]")) {
+for (const button of document.querySelectorAll("[data-request-filter]")) {
   button.addEventListener("click", () => {
-    state.decisionFilter = button.dataset.decisionFilter;
-    renderDecisionList({ preserve: true });
-    flowRequests.setMode(state.decisionFilter);
-    if (state.decisionFilter === "history") {
-      run(async () => {
-        if (!state.historyLoaded) await loadHistoryPage(true);
-        await flowRequests.refreshHistory({ silent: true });
-      });
-    } else {
-      run(async () => {
-        await flowRequests.refreshPending({ silent: true });
-      });
-    }
+    state.requestFilter = button.dataset.requestFilter;
+    flowRequests.setMode(state.requestFilter);
+    run(async () => {
+      await flowRequests.refreshAll({ silent: true });
+    });
   });
 }
 const todoDrawer = $("wb-todo-drawer");
 todoDrawer?.addEventListener("scroll", () => {
   if (
-    state.decisionFilter !== "history" ||
-    state.historyLoading ||
-    !state.historyHasMore
+    state.requestFilter !== "history" ||
+    flowRequests.state.historyLoading ||
+    !flowRequests.state.historyHasMore
   ) {
     return;
   }
   if (todoDrawer.scrollTop + todoDrawer.clientHeight >= todoDrawer.scrollHeight - 96) {
     run(async () => {
-      await loadHistoryPage(false);
+      await flowRequests.loadMoreHistory();
     });
   }
 });
@@ -2294,7 +1890,7 @@ async function pollFlowRequests() {
   flowPollTimer = null;
   if (!document.hidden) {
     await flowRequests.refreshPending({ silent: true });
-    if (state.decisionFilter === "history" && flowRequests.state.historyLoaded) {
+    if (state.requestFilter === "history" && flowRequests.state.historyLoaded) {
       await flowRequests.refreshHistory({ silent: true });
     }
   }

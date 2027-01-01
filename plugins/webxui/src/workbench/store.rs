@@ -29,7 +29,6 @@ pub struct Project {
     pub headless: bool,
     pub self_hosted_ui: bool,
     pub fast_mode: bool,
-    pub skip_review: bool,
     pub slug: String,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
@@ -47,7 +46,6 @@ impl Project {
             "headless": self.headless,
             "self_hosted_ui": self.self_hosted_ui,
             "fast_mode": self.fast_mode,
-            "skip_review": self.skip_review,
             "slug": self.slug,
             "created_at_ms": self.created_at_ms,
             "updated_at_ms": self.updated_at_ms,
@@ -126,60 +124,58 @@ fn save_registry(paths: &Paths, projects: &Map<String, Value>) -> Result<(), Str
     atomic_write(&path, &bytes)
 }
 
-const AUTO_APPROVAL_VERSION: u64 = 1;
-const QUESTION_AUTO_STAGES: [&str; 5] = [
-    "requirement",
-    "prototype",
-    "spec",
-    "development",
-    "complete",
-];
+const AUTO_APPROVAL_VERSION: u64 = 2;
+const LEGACY_AUTO_APPROVAL_VERSION: u64 = 1;
+
+/// 旧 v1 的问题阶段使用 `spec`/`complete`；迁移时映射到新阶段名，其余值原样保留。
+fn question_auto_stage(stage: &str, legacy: bool) -> Option<&'static str> {
+    match stage {
+        "requirement" => Some("requirement"),
+        "prototype" => Some("prototype"),
+        "tickets" => Some("tickets"),
+        "development" => Some("development"),
+        "quality" => Some("quality"),
+        "spec" if legacy => Some("tickets"),
+        "complete" if legacy => Some("quality"),
+        _ => None,
+    }
+}
 
 fn default_auto_approval() -> Value {
     json!({
         "version": AUTO_APPROVAL_VERSION,
-        "gates": { "G1": false, "G2": false, "G4": false },
         "questions": { "stages": [], "mode": "recommended" },
         "tools": { "auto_approve": false },
     })
 }
 
-fn normalize_auto_approval(value: Option<&Value>) -> Result<Value, String> {
+fn normalize_auto_approval(value: Option<&Value>, allow_legacy: bool) -> Result<Value, String> {
     let Some(value) = value else {
         return Ok(default_auto_approval());
     };
     let object = value
         .as_object()
         .ok_or_else(|| "auto_approval 必须是对象".to_string())?;
+    let version = match object.get("version") {
+        None => AUTO_APPROVAL_VERSION,
+        Some(version) => version
+            .as_u64()
+            .ok_or_else(|| format!("auto_approval.version 必须是 {AUTO_APPROVAL_VERSION}"))?,
+    };
+    let legacy = version == LEGACY_AUTO_APPROVAL_VERSION;
+    if version != AUTO_APPROVAL_VERSION && !(legacy && allow_legacy) {
+        return Err(format!(
+            "auto_approval.version 必须是 {AUTO_APPROVAL_VERSION}"
+        ));
+    }
     for key in object.keys() {
-        if !matches!(key.as_str(), "version" | "gates" | "questions" | "tools") {
+        let allowed = matches!(key.as_str(), "version" | "questions" | "tools")
+            || (legacy && key.as_str() == "gates");
+        if !allowed {
             return Err(format!("auto_approval 不支持的字段：{key}"));
         }
     }
-    if let Some(version) = object.get("version") {
-        if version.as_u64() != Some(AUTO_APPROVAL_VERSION) {
-            return Err(format!("auto_approval.version 必须是 {AUTO_APPROVAL_VERSION}"));
-        }
-    }
-    let gates = match object.get("gates") {
-        None => None,
-        Some(Value::Object(map)) => Some(map),
-        Some(_) => return Err("auto_approval.gates 必须是对象".to_string()),
-    };
-    if let Some(gates) = gates {
-        for key in gates.keys() {
-            if !matches!(key.as_str(), "G1" | "G2" | "G4") {
-                return Err(format!("auto_approval.gates 不支持的闸门：{key}"));
-            }
-        }
-    }
-    let gate_bool = |key: &str| -> Result<bool, String> {
-        match gates.and_then(|map| map.get(key)) {
-            None => Ok(false),
-            Some(Value::Bool(value)) => Ok(*value),
-            Some(_) => Err(format!("auto_approval.gates.{key} 必须是布尔值")),
-        }
-    };
+    // v1 的 gates 只属于已删除的项目级自动审批，读取迁移时丢弃；questions/tools 继续生效。
     let tools = match object.get("tools") {
         None => None,
         Some(Value::Object(map)) => Some(map),
@@ -222,24 +218,19 @@ fn normalize_auto_approval(value: Option<&Value>) -> Result<Value, String> {
                 let stage = row
                     .as_str()
                     .ok_or_else(|| "auto_approval.questions.stages 只能包含阶段字符串".to_string())?;
-                if !QUESTION_AUTO_STAGES.contains(&stage) {
+                let Some(mapped) = question_auto_stage(stage, legacy) else {
                     return Err(format!(
                         "auto_approval.questions.stages 不支持的阶段：{stage}"
                     ));
-                }
-                if !stages.iter().any(|existing| existing == stage) {
-                    stages.push(stage.to_string());
+                };
+                if !stages.iter().any(|existing| existing == mapped) {
+                    stages.push(mapped.to_string());
                 }
             }
         }
     }
     Ok(json!({
         "version": AUTO_APPROVAL_VERSION,
-        "gates": {
-            "G1": gate_bool("G1")?,
-            "G2": gate_bool("G2")?,
-            "G4": gate_bool("G4")?,
-        },
         "questions": { "stages": stages, "mode": "recommended" },
         "tools": { "auto_approve": tool_auto_approve },
     }))
@@ -256,7 +247,7 @@ pub(super) fn auto_approval_for(paths: &Paths, project_id: &str) -> Value {
     let Some(row) = registry.get(project_id) else {
         return default_auto_approval();
     };
-    match normalize_auto_approval(row.get("auto_approval")) {
+    match normalize_auto_approval(row.get("auto_approval"), true) {
         Ok(value) => value,
         Err(error) => {
             log_warn!("项目 {project_id} 的自动审批设置非法，回退全部关闭：{error}");
@@ -288,7 +279,7 @@ pub fn auto_approval_set(paths: &Paths, arguments: &Value) -> Result<Value, Stri
     let value = object
         .get("auto_approval")
         .ok_or_else(|| "wb_project_auto_approval_set 需要 auto_approval 对象".to_string())?;
-    let normalized = normalize_auto_approval(Some(value))?;
+    let normalized = normalize_auto_approval(Some(value), false)?;
     let mut registry = load_registry(paths)?;
     let row = registry
         .get_mut(&project_id)
@@ -375,10 +366,6 @@ fn parse_project(id: &str, value: &Value) -> Result<Project, String> {
             .unwrap_or(false),
         fast_mode: object
             .get("fast_mode")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        skip_review: object
-            .get("skip_review")
             .and_then(Value::as_bool)
             .unwrap_or(false),
         slug: object
@@ -521,9 +508,6 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     if let Some(self_hosted_ui) = object.get("self_hosted_ui").and_then(Value::as_bool) {
         row["self_hosted_ui"] = json!(self_hosted_ui);
     }
-    if let Some(skip_review) = object.get("skip_review").and_then(Value::as_bool) {
-        row["skip_review"] = json!(skip_review);
-    }
     if let Some(fast_mode) = next_fast_mode {
         row["fast_mode"] = json!(fast_mode);
     }
@@ -543,9 +527,6 @@ pub fn rename_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
                     object.get("self_hosted_ui").and_then(Value::as_bool)
                 {
                     meta["self_hosted_ui"] = json!(self_hosted_ui);
-                }
-                if let Some(skip_review) = object.get("skip_review").and_then(Value::as_bool) {
-                    meta["skip_review"] = json!(skip_review);
                 }
                 if let Some(fast_mode) = next_fast_mode {
                     meta["fast_mode"] = json!(fast_mode);
@@ -718,44 +699,13 @@ fn ensure_gitignore(root: &Path) -> Result<(), String> {
     if path.exists() {
         return Ok(());
     }
-    let body = ".workbench/revision.json\n.workbench/index.json\n.workbench/editor-draft.json\nreleases/pending.json\ntarget/\n";
+    let body = ".workbench/revision.json\n.workbench/index.json\n.workbench/editor-draft.json\ntarget/\n";
     atomic_write(&path, body.as_bytes())
 }
 
 /// 工作台自己生成的临时文件必须留在工作区但不污染 Git 跟踪状态。旧项目首次
 /// 调用时补 `.gitignore`，必要时 `git rm --cached`（保留磁盘文件）并提交这次
 /// 元数据迁移；之后所有写入都不会出现在 `git status` 中。
-pub fn ensure_ignored_workbench_path(root: &Path, entry: &str) -> Result<bool, String> {
-    ensure_project_directory(root)?;
-    let path = root.join(".gitignore");
-    let mut body = fs::read_to_string(&path).unwrap_or_default();
-    let has_entry = body.lines().any(|line| line.trim() == entry);
-    if has_entry {
-        return Ok(false);
-    }
-    let tracked = git_command(root, &["ls-files", "--error-unmatch", "--", entry])
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !body.is_empty() && !body.ends_with('\n') {
-        body.push('\n');
-    }
-    body.push_str(entry);
-    body.push('\n');
-    atomic_write(&path, body.as_bytes())?;
-    if tracked {
-        let removed = git_command(
-            root,
-            &["rm", "--cached", "-f", "--ignore-unmatch", "--", entry],
-        )
-        .output();
-        if !removed.is_ok_and(|output| output.status.success()) {
-            return Err(format!("无法取消 Git 跟踪：{entry}"));
-        }
-    }
-    commit(root, &format!("chore: ignore workbench path {entry}"))?;
-    Ok(true)
-}
-
 /// 插件进程的 stdin/stdout 是 JSON-RPC 管道：子进程必须断开标准流并避免在
 /// Windows 上创建 console，否则 git config 之类的子命令会挂在继承的管道上。
 fn git_command(root: &Path, args: &[&str]) -> Command {
@@ -1123,11 +1073,6 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
     if headless && self_hosted_ui {
         return Err("无页面应用（headless）与自带 UI（self_hosted_ui）不能同时开启".to_string());
     }
-    let skip_review = kind == "complex"
-        && object
-            .get("skip_review")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
     let slug = object
         .get("slug")
         .and_then(Value::as_str)
@@ -1208,7 +1153,6 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
             "headless": headless,
             "self_hosted_ui": self_hosted_ui,
             "fast_mode": fast_mode,
-            "skip_review": skip_review,
             "slug": slug,
             "created_at_ms": now_ms(),
             "default_page_migrated": true,
@@ -1241,7 +1185,6 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         headless,
         self_hosted_ui,
         fast_mode,
-        skip_review,
         slug,
         created_at_ms: now,
         updated_at_ms: now,
@@ -1290,7 +1233,6 @@ pub fn upgrade_project(paths: &Paths, arguments: &Value) -> Result<Value, String
         "headless": project.headless,
         "self_hosted_ui": project.self_hosted_ui,
         "fast_mode": project.fast_mode,
-        "skip_review": project.skip_review,
         "slug": slug,
         "created_at_ms": project.created_at_ms,
         "upgraded_at_ms": now_ms(),

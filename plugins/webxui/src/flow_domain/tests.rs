@@ -287,7 +287,7 @@ fn unsupported_capability_is_rejected_without_calling_ops() {
     let paths = temp_paths();
     let workbench = Workbench::for_tests(&paths);
     let actions = WebxuiFlowActions::with_ops(paths.inner.clone(), workbench, FakeOps::recording());
-    match actions.execute("wb_dev_run", &json!({}), &Cancel::default()) {
+    match actions.execute("wb_capability_removed", &json!({}), &Cancel::default()) {
         DomainOutcome::Failed { class, .. } => assert_eq!(class, "unsupported_capability"),
         other => panic!("expected failed, got {other:?}"),
     }

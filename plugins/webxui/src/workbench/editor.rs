@@ -14,7 +14,6 @@ use std::path::PathBuf;
 
 use serde_json::{json, Map, Value};
 
-use super::artifacts;
 use super::flows::FlowHost;
 use super::store::{
     atomic_write, check_base, commit, current_revision, now_ms, now_secs, project,

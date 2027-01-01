@@ -34,7 +34,7 @@ pub fn start(
         return Err(format!("需求不存在：{requirement_id}"));
     }
     if let Some(dir) = workbench.flows_dir() {
-        super::flows::sync_directory_with_limit(host, &dir, workbench.max_model_steps())
+        super::flows::sync_directory(host, &dir)
             .map_err(|error| format!("工作台 flow 同步失败，未启动全链路流程：{error}"))?;
     }
     if let Some(run) = super::flows::find_active_run(
@@ -51,6 +51,7 @@ pub fn start(
             "run": run,
         }));
     }
+    requirements::ensure_startable(workbench, host, &project, &requirement_id)?;
     let effort = requirements::assign_effort(paths, &project, &requirement_id)?;
     let run = host.start_run(json!({
         "flow": DELIVERY_FLOW_ID,
@@ -59,7 +60,6 @@ pub fn start(
             "requirement_id": requirement_id,
             "effort": effort,
             "workspace": project.workspace.to_string_lossy(),
-            "skip_review": project.skip_review,
         },
     }))?;
     let requirement = requirements::get(

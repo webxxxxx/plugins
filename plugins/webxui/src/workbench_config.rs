@@ -1,17 +1,13 @@
-//! WebXUI workbench plugin config: per-turn model step budget and serial development.
+//! WebXUI workbench plugin config: serial development for ticket-scope worktree calls.
 //!
 //! Active file is the host's plugin config (`Context::config_path()`); the package
-//! template lives at `package/config/config.json`. `max_model_steps = 0` means no
-//! explicit limit (the agent omits `max_model_steps`), default 64 keeps the guard.
+//! template lives at `package/config/config.json`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use svcd_plugin::Context;
-
-pub const DEFAULT_MAX_MODEL_STEPS: usize = 64;
-pub const MAX_MODEL_STEPS_LIMIT: usize = 100_000;
 
 /// 插件服务的活动配置文件：优先宿主显式 `SVCD_CONFIG`，否则解析插件安装目录下的 `config`
 /// （运行中的插件服务不继承 `SVCD_CONFIG`；安装目录可能是插件根或其版本目录）。
@@ -40,21 +36,10 @@ pub(crate) fn resolve_config_path(
     Some(direct)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WorkbenchConfig {
-    /// `None` = unlimited (config 0); some value = max model requests per turn.
-    pub max_model_steps: Option<usize>,
-    /// Share one worktree and Agent session for all tickets of an effort, one at a time.
+    /// 显式按票调用 `wb_flow_worktree_prepare scope=tickets` 时共享 worktree；delivery flow 固定 scope=effort。
     pub serial_development: bool,
-}
-
-impl Default for WorkbenchConfig {
-    fn default() -> Self {
-        WorkbenchConfig {
-            max_model_steps: Some(DEFAULT_MAX_MODEL_STEPS),
-            serial_development: false,
-        }
-    }
 }
 
 impl WorkbenchConfig {
@@ -78,27 +63,14 @@ impl WorkbenchConfig {
         let mut config = WorkbenchConfig::default();
         for (key, value) in fields {
             match key.as_str() {
-                "max_model_steps" => {
-                    let Some(number) = value.as_u64() else {
-                        return Err("workbench.max_model_steps 必须是非负整数".to_string());
-                    };
-                    if number > MAX_MODEL_STEPS_LIMIT as u64 {
-                        return Err(format!(
-                            "workbench.max_model_steps 必须在 0..={MAX_MODEL_STEPS_LIMIT} 之间，当前 {number}"
-                        ));
-                    }
-                    config.max_model_steps = if number == 0 {
-                        None
-                    } else {
-                        Some(number as usize)
-                    };
-                }
                 "serial_development" => {
                     let Some(enabled) = value.as_bool() else {
                         return Err("workbench.serial_development 必须是布尔值".to_string());
                     };
                     config.serial_development = enabled;
                 }
+                // 旧 agent.chat pipeline 的步数上限已退役；忽略该键，保留其余配置并避免已有配置校验失败。
+                "max_model_steps" => {}
                 _ => return Err(format!("未知 workbench 配置项：{key}")),
             }
         }
@@ -122,14 +94,10 @@ impl WorkbenchConfig {
     }
 
     pub fn summary(&self) -> String {
-        let mut summary = match self.max_model_steps {
-            Some(limit) => format!("workbench.max_model_steps={limit}"),
-            None => "workbench.max_model_steps=unlimited".to_string(),
-        };
-        if self.serial_development {
-            summary.push_str(" workbench.serial_development=true");
-        }
-        summary
+        format!(
+            "workbench.serial_development={}",
+            if self.serial_development { "true" } else { "false" }
+        )
     }
 }
 
@@ -139,16 +107,13 @@ mod tests {
     use std::env;
 
     #[test]
-    fn template_and_partial_config_default_to_64() {
+    fn template_and_partial_config_default_serial_off() {
         let template = include_str!("../package/config/config.json");
         let config = WorkbenchConfig::parse(template).expect("template");
-        assert_eq!(config.max_model_steps, Some(64));
         assert!(!config.serial_development);
         assert_eq!(
-            WorkbenchConfig::parse(r#"{"refine":{"max_rounds":3}}"#)
-                .expect("refine only")
-                .max_model_steps,
-            Some(64)
+            WorkbenchConfig::parse(r#"{"refine":{"max_rounds":3}}"#).expect("refine only"),
+            WorkbenchConfig::default()
         );
         assert_eq!(
             WorkbenchConfig::parse("{}").expect("empty"),
@@ -157,50 +122,44 @@ mod tests {
     }
 
     #[test]
-    fn accepts_values_and_zero_means_unlimited() {
-        let ten = WorkbenchConfig::parse(r#"{"workbench":{"max_model_steps":10}}"#)
-            .expect("ten");
-        assert_eq!(ten.max_model_steps, Some(10));
-        assert_eq!(ten.summary(), "workbench.max_model_steps=10");
-        let unlimited = WorkbenchConfig::parse(r#"{"workbench":{"max_model_steps":0}}"#)
-            .expect("unlimited");
-        assert_eq!(unlimited.max_model_steps, None);
-        assert_eq!(unlimited.summary(), "workbench.max_model_steps=unlimited");
-        let max = WorkbenchConfig::parse(r#"{"workbench":{"max_model_steps":100000}}"#)
-            .expect("max");
-        assert_eq!(max.max_model_steps, Some(100_000));
-    }
-
-    #[test]
-    fn accepts_serial_development_flag_and_defaults_false() {
+    fn accepts_serial_development_flag_and_summary() {
         assert!(!WorkbenchConfig::default().serial_development);
-        let enabled = WorkbenchConfig::parse(
-            r#"{"workbench":{"max_model_steps":10,"serial_development":true}}"#,
-        )
-        .expect("serial enabled");
-        assert_eq!(enabled.max_model_steps, Some(10));
+        let enabled =
+            WorkbenchConfig::parse(r#"{"workbench":{"serial_development":true}}"#)
+                .expect("serial enabled");
         assert!(enabled.serial_development);
         assert_eq!(
             enabled.summary(),
-            "workbench.max_model_steps=10 workbench.serial_development=true"
+            "workbench.serial_development=true"
         );
-        let disabled = WorkbenchConfig::parse(r#"{"workbench":{"serial_development":false}}"#)
-            .expect("serial disabled");
+        let disabled =
+            WorkbenchConfig::parse(r#"{"workbench":{"serial_development":false}}"#)
+                .expect("serial disabled");
         assert!(!disabled.serial_development);
-        assert_eq!(disabled.summary(), "workbench.max_model_steps=64");
+        assert_eq!(disabled.summary(), "workbench.serial_development=false");
     }
 
     #[test]
-    fn rejects_bad_keys_types_and_ranges() {
+    fn rejects_unknown_keys_and_bad_types() {
         assert!(WorkbenchConfig::parse(r#"{"other":1}"#).is_err());
         assert!(WorkbenchConfig::parse(r#"{"workbench":{"bogus":1}}"#).is_err());
-        assert!(WorkbenchConfig::parse(r#"{"workbench":{"max_model_steps":"64"}}"#).is_err());
-        assert!(WorkbenchConfig::parse(r#"{"workbench":{"max_model_steps":-1}}"#).is_err());
-        assert!(WorkbenchConfig::parse(r#"{"workbench":{"max_model_steps":100001}}"#).is_err());
         assert!(WorkbenchConfig::parse(r#"{"workbench":{"serial_development":"true"}}"#).is_err());
         assert!(WorkbenchConfig::parse(r#"{"workbench":{"serial_development":1}}"#).is_err());
         assert!(WorkbenchConfig::parse(r#"{"workbench":[]}"#).is_err());
         assert!(WorkbenchConfig::parse("[]").is_err());
+    }
+
+    #[test]
+    fn retired_max_model_steps_is_ignored_without_dropping_serial_development() {
+        let config = WorkbenchConfig::parse(
+            r#"{"workbench":{"serial_development":true,"max_model_steps":64}}"#,
+        )
+        .expect("legacy key ignored");
+        assert!(config.serial_development);
+        assert_eq!(
+            WorkbenchConfig::parse(r#"{"workbench":{"max_model_steps":64}}"#).expect("legacy only"),
+            WorkbenchConfig::default()
+        );
     }
 
     #[test]
@@ -245,14 +204,14 @@ mod tests {
         );
         let path =
             env::temp_dir().join(format!("webxui-workbench-config-{}.json", std::process::id()));
-        fs::write(&path, r#"{"workbench":{"max_model_steps":12}}"#).expect("write");
-        assert_eq!(
-            WorkbenchConfig::load(Some(&path)).expect("load").max_model_steps,
-            Some(12)
+        fs::write(&path, r#"{"workbench":{"serial_development":true}}"#).expect("write");
+        assert!(
+            WorkbenchConfig::load(Some(&path))
+                .expect("load")
+                .serial_development
         );
         fs::write(&path, "not json").expect("write bad");
         assert!(WorkbenchConfig::load(Some(&path)).is_err());
         let _ = fs::remove_file(path);
     }
-
 }

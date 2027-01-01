@@ -21,7 +21,6 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
     "round_interval_ms": 1200
   },
   "workbench": {
-    "max_model_steps": 64,
     "serial_development": false
   }
 }
@@ -33,45 +32,41 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 | `refine.max_rounds` | 1–50 | 8 | 自动模式单次最多执行轮次 |
 | `refine.max_duration_ms` | 1000–3600000 | 90000 | 单次自动运行超时（毫秒） |
 | `refine.round_interval_ms` | 0–30000 | 1200 | 相邻轮等待（毫秒） |
-| `workbench.serial_development` | `true` / `false` | `false` | 开启后同一需求的全部实施票共用同一个 worktree 和同一个 Agent 会话，按票据顺序一次只派发一张；当前票失败/阻塞/未就绪时暂停，全部票据完成后才清理共享 worktree。关闭时保持一票一会话、可并发 |
-| `workbench.max_model_steps` | 0–100000 | 64 | 工作台 Agent 单回合最多模型请求次数；每次工具调用后的模型请求都计数，每个回合从 0 开始（不是用户消息数、不按票据/项目累计）；`0` 表示不限制 |
+| `workbench.serial_development` | `true` / `false` | `false` | 只影响显式调用 `wb_flow_worktree_prepare`/`integrate` 且 `scope=tickets` 的按票流程：开启后同一 effort 的按票调用复用 serial-session worktree。全链路 delivery flow 固定 `scope=effort`，不读取此开关 |
 
-配置通过 `get_refine_config` 能力供编辑器读取；打开聊天时拉取一次，下一次自动运行生效。工作台在每次开发票据派发/重试、交互响应回写时读取 `workbench.max_model_steps`；需求/原型/规格阶段的 `agent.chat` flow 节点在启动及下一次“实施需求”同步 flow 时按该配置写入或省略 `max_model_steps`（改配置后新实施/重启生效）。非法键/类型/范围由 `--check-config` 拒绝，保存配置时宿主会先跑校验。缺失配置文件时使用内置默认值；修改后重开聊天或刷新页面即可生效。工作台配置读取失败时记录 warning 并回退默认 64。
-
-`workbench.serial_development` 在每次新派发时读取：串行模式下第一条票据创建共享 worktree（项目级 effort 为 `.worktrees/serial-session`，其他需求为 `.worktrees/<effort>-serial-session`）与 Agent 会话，后续票据各自保留 execution 记录但复用同一 `session_id` 和 worktree；已有 execution 的重试沿用记录里的模式和会话。前一张票完成后共享 worktree 继续保留供后续票使用，直到该 effort 全部票据完成才删除分支和 worktree；当前票失败会暂停后续派发并进入原有失败恢复 Decision。配置在实施需求前设置最清晰；中途切换只影响之后的新派发，不迁移旧会话。工作台配置读取失败时回退 `serial_development=false` 并记录 warning。串行门禁在放行下一票前读取 Agent 实时会话状态，不信任 execution 文件里可能残留的 `session_running`/`session_pending`：完成票据的旧会话已清理（Missing）或实时空闲（Idle）不阻塞，实时运行/待审批或 Agent 状态不可确认（Busy/Unknown）仍阻塞。
-开发票据在 worktree 内运行；项目级宿主工具按项目根前缀继承；只有开发票据仍在 doing 时的阻塞性提问进入工作台待办并回写 deck 诊断（收尾后的“下一张票”提问不进入待办）。需要用户选择时直接输出 `question` 围栏，不要先调用 `wb_dev_ticket_fail`；只有确实无法继续时才调用 `wb_dev_ticket_fail` 写回原因，调用后不再输出 `question` 围栏。
-串行后续票首次派发走 `agent.chat` 追加新票提示；Agent 会在普通 chat 的 TurnStarted 后立即推送权威 transcript，因此 Agent 页面无需刷新或等回合结束即可显示新 user 消息。`wb_tickets_list` 按 effort 分组后按票据编号数值升序返回（`1, 2, ..., 10`），非数字 id 走稳定字典序回退。
+配置通过 `get_refine_config` 能力供编辑器读取；打开聊天时拉取一次，下一次自动运行生效。`workbench.max_model_steps` 配置已随旧 `agent.chat` pipeline 退役；旧配置中的该键会被忽略以兼容已有配置，不再生效，delivery flow 的 `managed_turn` 阶段在 flow JSON 中直接声明步数上限。其他非法键/类型由 `--check-config` 拒绝，保存配置时宿主会先跑校验；缺失配置文件时使用内置默认值。工作台配置读取失败时记录 warning 并回退默认 `serial_development=false`。
 
 ## 全链路交付 flow（ADR-0190，票 #282）
 
 创建需求到发布的完整链路使用随包 flow `webxui.workbench.delivery`（flow/2.0）：需求/规格与 G1 → 原型与 G2（`project.skips_prototype()` 项目跳过）→ 拆实施票 → 需求级共享 worktree 开发 → 集成/验证 → 质量检查与 G4 → 完整构建 → 发布并写 `releases/<version>.json`。每个阶段是一个根级 durable activity（Agent 用 `managed_turn`，WebXUI 用 flow 领域动作），不再创建旧 execution、Decision 或 watcher。阶段完成后由 `wb_flow_delivery_check` 只读检查 spec、原型页面/组件、实施票完成情况。
 
-- G1/G2/G4 是 Agent Worker 在模型回合结束且无待答问题时打开的 `gate` RequestGroup（`managed_turn.gate`，固定 approve/rework 选项）；返工反馈在同一 Agent session 继续，批准前 activity 不完成。Flow Request 待办是唯一人工待办 UI；项目级 `gates` 旧开关不控制这条 flow。
+- G1/G2/G4 是 Agent Worker 在模型回合结束且无待答问题时打开的 `gate` RequestGroup（`managed_turn.gate`，固定 approve/rework 选项）；返工反馈在同一 Agent session 继续，批准前 activity 不完成。Flow Request 待办是唯一人工待办 UI，人工门不参与自动审批。
 - 开发 worktree 创建前由 durable activity `wb_flow_main_commit` 提交主工作区中需求/原型/拆票阶段产生的全部改动，避免 worktree 看不到未提交的 spec/票据；质量阶段 `wb_flow_delivery_check stage=quality` 要求主工作区干净后才会进入 G4 后的构建/发布。
-- 工作台保存新需求时给 `wb_requirements_create` 传 `start_flow: true`，用同一次调用分配 effort 并启动新 flow；`wb_delivery_start` 是显式启动/重试入口，已有 active/parked run 时返回该 run。旧的 `wb_requirements_implement` 与旧 pipeline 在清理票 #283 前仍存在，但工作台新入口不再调用它。
+- 工作台保存新需求时给 `wb_requirements_create` 传 `start_flow: true`，用同一次调用分配 effort 并启动新 flow；`wb_delivery_start` 是显式启动/重试入口，已有 active/parked run 时返回该 run。被未完成前置需求阻塞或已完成的需求不能重新启动。
 - `wb_flow_worktree_prepare` / `wb_flow_worktree_integrate` 的 `scope: "effort"` 使用本需求共享的 `<effort>-serial-session` worktree，不依赖 `workbench.serial_development`；开发 Agent 在该 worktree 内逐票实现并用 deck 工具关票，集成后检查所有票完成。质量阶段在主工作区修复并提交，随后由 `wb_flow_build` 与 `wb_flow_publish` 构建/发布。
 - 阶段提示词由 `templates/webxui/common/prompts/delivery-*.md` 渲染后经 `wb_prompt_render` 作为 `vars.task` 传给 Agent 的通用 `managed-turn` 提示词；Agent 仍只解析自己的 SPK prompt 引用，不开放跨插件 prompt 读取。
-- 新 flow 需要包含 gate RequestGroup 协议的 plugin-manager 与 Agent 插件版本；本票的真实宿主端到端验收由 #284 完成。工作台步骤条/旧 Decision 清理在 #283 完成。
+- 需求状态与详情步骤条由最近一条 delivery RunView 投影（需求与 G1、原型与 G2、拆票、开发与集成、质量与 G4、构建、发布），`parked` 投影为等待中；Flow 请求是唯一人工待办。旧 pipeline/complete flow、Decision、agent execution、dev-run、triage、旧待发布与原型确认代码/UI 已在 #283 删除。真实宿主端到端验收由 #284 完成。
+- `wb_project_delete` 只删除工作台项目登记，不删除工作区文件、既有 deck 历史、Agent 会话或 flow run；需要停止的交付流程先在该需求详情取消。项目删除不再联动清理 Agent 会话或 Agent 项目登记。
 
 ## flow 领域动作 worker（ADR-0188）
 
-WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动作 Attempt；flow 拥有 WorkUnit/Attempt/Request/租约状态，WebXUI 只拥有项目、票据、工件和发布记录等**领域数据**。旧 `wb_dev_run`、watcher、triage-followup、Decision 与旧 flow 定义仍按 ADR-0186 §8 共存，新路径不创建它们。
+WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动作 Attempt；flow 拥有 WorkUnit/Attempt/Request/租约状态，WebXUI 只拥有项目、票据和发布记录等**领域数据**。
 
 - 启动后 WebXUI 在后台注册 provider `webxui`（`flow.worker.register`，不指定 capacity，使用宿主 `flow_worker_slots` 按 provider 配置的容量；响应里的 `capacity` 决定本地并发，`lease_ms`/`heartbeat_ms` 来自响应）。每个 Attempt 独享租约；重复 grant 不重复执行；迟到 finish 被 flow 拒绝时不产生新的本地副作用；取消经 heartbeat 的 `cancel_requested` 传递，租约丢失/session 失效/插件停止会取消 in-flight 本地动作且不伪造 finish；session 失效的同一个 Worker 循环会重新注册。Worker 不回答 `recovery` Request（只有 operator 能裁决 retry/fail/mark_success/cancel）。首期不支持 `input_blob` 形式输入：显式失败为 `input_blob_unsupported`。
 - 首期领域动作（均为 `wb_flow_*` 能力，manifest 声明 `effect: write`；非迁移阶段调度，不驱动流程状态）：
 
 | 能力 | 语义 |
 | --- | --- |
-| `wb_flow_worktree_prepare` | 按 `scope`（tickets/effort）与 `workbench.serial_development`/`fast_mode` 创建或复用 worktree，返回 key/path/branch/base_branch/serial_session；effort 作用域共享串行 worktree 且 ticket_id 可省略；不读取 deck 票据顺序/doing/done 做门禁、不创建 Agent execution/session、不改票据状态 |
-| `wb_flow_main_commit` | 持项目资源键提交主工作区当前全部改动（git add -A + commit），返回是否产生提交与提交号；无改动时幂等，不推送、不创建 execution/Decision |
-| `wb_flow_ticket_project` | 把列出的状态（todo/doing/blocked/done）、标签增删与评论投影到 deck；状态/标签无变化时跳过，不创建 Decision 或 execution |
+| `wb_flow_worktree_prepare` | 按 `scope`（tickets/effort）创建或复用 worktree；effort 作用域共享 `<effort>-serial-session` worktree 且 `ticket_id` 可省略；`scope=tickets` 才读取 `workbench.serial_development`/`fast_mode`。不读取 deck 票据顺序做门禁、不创建 Agent session、不改票据状态 |
+| `wb_flow_main_commit` | 持项目资源键提交主工作区当前全部改动（git add -A + commit），返回是否产生提交与提交号；无改动时幂等，不推送 |
+| `wb_flow_ticket_project` | 把列出的状态（todo/doing/blocked/done）、标签增删与评论投影到 deck；状态/标签无变化时跳过 |
 | `wb_flow_verify` | 在项目主工作区或受管 worktree 内按显式 `commands` 执行验证，限制相对 cwd、超时与取消，返回有界 stdout/stderr 与退出码 |
 | `wb_flow_build` | 标准复杂项目 `prepare_build` + `template.build`（临时 stage、`verify: true`），返回平台/前端模式/包摘要，不写 store 版本 |
-| `wb_flow_publish` | 同步执行现有发布闭环（`publish` 语义，按 `pending_id` 维护待发布记录），不额外创建 `workbench.publish` 后台任务 |
-| `wb_flow_worktree_integrate` | 持共享资源键与 worktree 锁提交/合并/推送并安全清理 worktree 与分支；effort 作用域可省略 ticket_id；不改票据状态、不写 execution |
+| `wb_flow_publish` | 同步执行现有发布闭环（`publish` 语义），写入 `releases/<version>.json`，不额外创建 `workbench.publish` 后台任务 |
+| `wb_flow_worktree_integrate` | 持共享资源键与 worktree 锁提交/合并/推送并安全清理 worktree 与分支；effort 作用域可省略 ticket_id；不改票据状态 |
 
 - Worker 只执行上述白名单 `uses`；其他 `webxui.*` 能力作为 activity 被领取时会上报失败，不会代跑旧编排。契约版本使用插件 manifest 版本，主版本匹配才能被 flow claim。
-- **资源串行边界**：worktree 准备/集成、验证、构建、发布在 WebXUI 进程内收敛到同一把按键 `ResourceLocker`（按项目主工作区 + 传入 workspace 串行），worktree 动作在其内再取 `worktree::lock` 与旧路径互斥；旧异步发布任务也取同一资源键。等待可取消，验证子进程可被取消杀死，构建在 `template.build` 前后检查取消；`template.build`/`store.publish` 的 peer 调用本身不可中断，发布开始后不伪造取消结果。plugin-manager `333e18f0` 还没有 flow 资源租约原语（`flow-semantics.md` §10 列为后续票），所以该串行不跨插件进程/重启/多个 worker 实例，也不是 flow lease。Ticket 的 `recovery` 与待办 UI 属 #278，真实宿主端到端属 #279。
+- **资源串行边界**：worktree 准备/集成、验证、构建、发布在 WebXUI 进程内收敛到同一把按键 `ResourceLocker`（按项目主工作区 + 传入 workspace 串行），worktree 动作在其内再取 `worktree::lock`；手动发布任务也取同一资源键。等待可取消，验证子进程可被取消杀死，构建在 `template.build` 前后检查取消；`template.build`/`store.publish` 的 peer 调用本身不可中断，发布开始后不伪造取消结果。当前串行不跨插件进程/重启/多个 worker 实例，也不是 flow lease。真实宿主端到端属 #284。
 - 插件 manifest 目前不能声明能力幂等（只投影 `effect`，插件能力 `idempotent=false`），因此新增写动作在失败/租约丢失后由 flow 生成 recovery Request 等 operator 裁决，而不是自动重跑；`wb_flow_verify` 的真实命令应在 flow 定义内用 `policy.retry`/人工恢复策略决定是否重跑。
 
 ## Flow Request 待办与恢复 UI（ADR-0189）
@@ -83,59 +78,37 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 - 每个组按 `run_id + group_id` 合并，展示 kind/模板、title/description、flow、run、node、provider、work_unit、status、group_state、deadline、owner、role、submission_id 与答案摘要。打开组时按 `run + work_unit_id` 拉全该组全部成员并逐个 GET 刷新；只有组 `open` 且全体 `pending` 才允许提交。
 - 回答字段按 request schema 渲染：question 的 `selected` 单选/多选与 `freeText`、approval 的 `decision`/`remember`/`note`、gate/通用对象字段、根标量或 JSON 兜底。recovery 只提供 `retry`、`fail`、`mark_success`、`cancel`；`mark_success` 必须有显式 `output`（JSON 文本，`null` 合法），其它命令不发送 `output`。
 - 提交使用整组 `answers` 和 `submission_id`；失败重试复用同一 submission_id。`request_closed`（迟到/已关闭）、`stale_request`、`submission_conflict`、`request_not_pending` 等冲突在刷新待办后显示可读提示，不伪造本地成功。网络错误提示结果未知并用同一提交标识重试。
-- 下方「旧流程决策」保留原有 Decision 列表与处理逻辑，供尚未迁移的旧阶段使用；已迁移的 flow 阶段不再创建 Decision。Flow Request 是 flow 托管等待的唯一待办事实源。
-- 刷新来自抽屉打开、手动刷新、窗口 focus/可见性恢复、既有工作台 SSE 事件与可见时的轻量轮询；轮询/事件只触发重新读取，不作为事实源。
+- 刷新来自抽屉打开、手动刷新、窗口 focus/可见性恢复、flow run SSE 事件与可见时的轻量轮询；轮询/事件只触发重新读取，不作为事实源。
 
-实现分为纯逻辑/schema/控件/控制器/视图：`package/payload/web/workbench-requests-model.mjs`（分组、模板、答案/错误文案）、`workbench-request-schema.mjs`（schema 子集、初值、校验与单条答案）、`workbench-request-fields.mjs`（控件渲染）、`workbench-dom.mjs`（DOM 构造助手）、`workbench-requests-controller.mjs`（HTTP 编排、分页、幂等提交、刷新）、`workbench-requests-view.mjs`（DOM 渲染与事件）；`workbench.js` 只接线。宿主需包含 operator Request HTTP 面（plugin-manager `333e18f0` 之后）；不含该接口的旧宿主在工作台显示明确错误，旧 Decision/项目功能仍可用。
+实现分为纯逻辑/schema/控件/控制器/视图：`package/payload/web/workbench-requests-model.mjs`（分组、模板、答案/错误文案）、`workbench-request-schema.mjs`（schema 子集、初值、校验与单条答案）、`workbench-request-fields.mjs`（控件渲染）、`workbench-dom.mjs`（DOM 构造助手）、`workbench-requests-controller.mjs`（HTTP 编排、分页、幂等提交、刷新）、`workbench-requests-view.mjs`（DOM 渲染与事件）；`workbench.js` 只接线。宿主需包含 operator Request HTTP 面。
 
 Agent 受管会话在 Agent 页面显示「Flow 托管 · 只读」：输入区与 question 卡片不可直接回答；header 的「打开 Flow 待办」通过 `POST /api/v1/plugins/webxui/ui-token` 取得插件 URL 并打开 `workbench.html?todo=1`。非受管会话、直接 Agent 聊天与编辑器 refine 不受影响（ADR-0189）。
 
-## 项目设置与项目级自动审批（ADR-0176、ADR-0177、ADR-0179、ADR-0180、ADR-0182）
+## 项目设置与自动审批
 
-复杂项目工作台头部有“项目设置”入口（简单项目不显示），统一管理项目形态、交付方式和项目级自动审批：
+复杂项目工作台头部有“项目设置”入口（简单项目不显示），统一管理项目形态、极速模式与自动审批：
 
 - **无页面应用（headless）**：不生成、也不要求 WebXUI 管理的 Svelte 页面；不声明 manifest `ui`，打包会移除 `package/payload/web`。创建复杂项目时可勾选，之后可在项目设置中修改。
-- **自带 UI（self_hosted_ui）**：项目自带 WebASM/payload 等 UI 入口，跳过 Svelte 原型/G2；打包保留项目自带的 `package/payload/web` 与 manifest `ui.entry`，WebXUI 不运行 Svelte 前端构建。与无页面应用互斥。默认不在创建表单中暴露，创建复杂项目后在工作台“项目设置”中开启。通过 WebXUI / plugin-tools 打包时，标准构建脚本会暂存并在构建后恢复构建前已存在的 `package/payload/web`；直接执行 `sh build.sh` 时标准脚本仍会按无页面分支清理 web payload，需要在构建期生成或直接构建保留 UI 时使用自定义 `build.sh` 并自行产出该目录。
-- **质量检查（内部字段 `skip_review`，界面取反）**：勾选时执行 code review 与完成核对确认（`skip_review=false`，新复杂项目默认）；取消勾选则跳过（`skip_review=true`）。创建表单不再提供该选项，统一在工作台“项目设置”修改；修改影响之后的新票提示，以及之后启动或重启流程的完成核对分支，不追溯已完成步骤。
-- **极速模式（fast_mode）**：复杂项目项目设置中的开关。开启后该项目的开发按串行车道执行（共享 worktree/会话，即使全局 `workbench.serial_development=false`）；实施需求时直接创建一张开发票（尚无票时）并从 development 启动，跳过需求拆解、G1、原型/G2 与规格复核；开发票仍使用现有 `/implement` 提示，后续质量检查、完成核对与发布流程保持现状。极速模式与质量检查开关相互独立；主要对之后启动或重启的需求流程生效。创建表单不下发该字段，统一在工作台项目设置中修改。
-- **失败流程重启自愈**：工作台再次实施/重新启动需求且确定 `start_stage=development` 时，对当前 effort 中 `doing` 且最新 execution 为 `failed`/`interrupted`/`cancelled`、Agent 能读取该会话且实时空闲、无待审批/待交互的孤儿票据，写入带原失败原因的 recovery prompt 并重排队为 `todo`；随后 `dev_run` 用新 `chat` 回合恢复。不会在每轮 `dev_tick` 自动重排；存在 pending failure Decision 时仍先处理待办，不绕过用户决定。会话记录已被外部删除时不自动重建 session，以免在缺失会话/worktree 上盲重试。
-- **项目级自动审批**：G1/G2/G4 流程门、question 阶段与 Agent 工具调用自动审批。设置按项目保存在 WebXUI 宿主插件数据的 `workbench/projects.json` 注册记录中，不写入工作区 `.workbench/project.json`，也不随 `.wxui` 导出；同一项目在其他机器上默认关闭。设置默认为：
+- **自带 UI（self_hosted_ui）**：项目自带 WebASM/payload 等 UI 入口，跳过 Svelte 原型/G2；打包保留项目自带的 `package/payload/web` 与 manifest `ui.entry`，WebXUI 不运行 Svelte 前端构建。与无页面应用互斥。通过 WebXUI / plugin-tools 打包时，标准构建脚本会暂存并在构建后恢复构建前已存在的 `package/payload/web`。
+- **极速模式（fast_mode）**：复杂项目项目设置中的开关。开启后跳过原型/G2，需求确认后直接拆票并进入开发；需求、拆票、开发、质量、构建、发布仍走完整 delivery flow。修改对之后启动的流程生效。
+- **强制人工门**：G1/G2/G4 始终是 delivery flow 的 Agent stage gate Request，由操作员在 Flow 请求中 approve/rework；项目设置不再提供自动确认流程门开关，gate 不参与 question 自动回答或工具自动审批。
+- **question 自动回答**：只对项目 `auto_approval.questions.stages` 勾选的阶段生效（`requirement`、`prototype`、`tickets`、`development`、`quality`），`mode` 固定 `recommended`。Agent 提问的推荐缺失、非法或不完整时整组转人工；不调用决策模型。
+- **Agent 工具自动审批**：独立 `tools.auto_approve` 开关，默认关闭；只影响 WebXUI 发起的托管会话，不修改 Agent 全局设置、工具安全规则或用户手工会话。
+- 设置按项目保存在 WebXUI 宿主插件数据的 `workbench/projects.json` 注册记录中，不写入工作区 `.workbench/project.json`，不随 `.wxui` 导出。当前 shape：
 
 ```json
 {
-  "version": 1,
-  "gates": { "G1": false, "G2": false, "G4": false },
+  "version": 2,
   "questions": { "stages": [], "mode": "recommended" },
   "tools": { "auto_approve": false }
 }
 ```
 
-- **G1 / G4**：开启后只接管真实的 `flow.on_pause` 流程门，分别自动定案 `approve` / `publish`，仍写 Decision 审计；定案后由后台任务延迟把答案提交给 flow（避免在 `on_pause` 回调里同步提交与 flow 引擎互锁），自动门会短间隔重试直到 flow 接受答案。G4 自动确认会真实触发发布确认动作，单独开关且默认关闭。普通手工 Decision 或缺少 `run_id`/`wait_id` 的不自动处理。
-- **G2**：开启后，在原型阶段检查时，如果项目既非 headless、非自带 UI、也非极速模式，需求尚无 G2 快照，且该项目/需求最近的 prototype execution 对应 Agent 会话空闲、无待审批和待回答交互，才对该需求名下未确认页面执行现有的构建 → 截图 → PNG/hash 校验 → 逐页确认 → 需求级快照路径。自动路径不额外投递 `prototype.confirmed` 信号；任一构建/截图/校验失败则保持未确认，交人工处理。
-- **question**：只对勾选的执行阶段自动回答。Agent 提问可选带 `recommendation: { selected: [optionId...] }`；WebXUI 校验所有题目的推荐都合法且完整后，按推荐构造 `ai_recommendation` 自动定案，并复用现有 `agent.chat interaction_responses` 回写。推荐缺失、非法或只能回答部分题目时整组转人工；不调用模型或新增 API 配置。
-- **Agent 工具调用**：独立开关，默认关闭；只影响 WebXUI 创建或复用的 Agent 会话。开启后，`wb_agent_execution_open` 在确定或创建会话后调用 Agent `session_set_options`，把该会话的 `auto_approve` 设为 `true`；之后该执行对应的 flow `agent.chat` 与开发调度沿用同一会话策略。显式传入 `session_id` 时只接受该项目已有 WebXUI 执行记录引用的会话，外部 Agent 手工会话会被拒绝，不会被项目策略修改。关闭时不下发 `auto_approve: false`，沿用 Agent 自身策略；因此此前已开启的会话不会因关闭项目开关而自动恢复人工审批，需要 Agent 侧修改会话或全局设置。该开关不修改 Agent 全局 `auto_approve`，也不改变工具安全规则与 `read_only` 等权限模式。
+读取宿主中已有的 version 1 记录时按 v2 迁移：丢弃已退役的 `gates`，保留 `questions`/`tools`，并把旧阶段名 `spec` 映射为 `tickets`、`complete` 映射为 `quality`（去重）。新保存只接受 version 2，仍拒绝 `gates` 和旧阶段名。
 
-`headless`、`self_hosted_ui`、`fast_mode` 与 `skip_review` 保存在项目注册记录和 `.workbench/project.json`。已经启动的 flow 不重排既有阶段；之后的新票派发读取当前极速模式，已有 execution 保留记录的串行/独立模式，不迁移其 worktree 与会话。项目形态的“跳过原型/G2”守卫也按当前值判断，切换只影响后续检查与新派发。`headless` 与 `self_hosted_ui` 互斥，工作台勾选一个会自动取消另一个；两者与极速模式都跳过原型/G2，G2 在项目设置中禁用并强制保存为 `false`。极速模式仍保留标准 Svelte 前端工程，切换开关不会删除已有 `webxui/pages`、`package/payload/web` 文件。项目设置保存时先通过 `wb_project_rename` 更新项目形态，再调用 `wb_project_auto_approval_set` 保存自动审批；两步不是跨文件事务，后一步失败时已保存的项目形态仍保留，可重新保存自动审批。未跳过原型的复杂项目在没有任何需求（也没有未归属原型页）时，工作台原型页隐藏需求选择器并显示“去创建需求”入口，不再把“请先创建需求”渲染成 `<option>`；简单项目的原型面板只保留说明与空态，也隐藏空需求选择器与新增按钮。
+`headless`、`self_hosted_ui`、`fast_mode` 保存在项目注册记录与 `.workbench/project.json`；`headless` 与 `self_hosted_ui` 互斥，切换只影响之后启动的流程。项目设置保存时先通过 `wb_project_rename` 更新项目形态，再调用 `wb_project_auto_approval_set` 保存自动审批；两步不是跨文件事务，后一步失败时已保存的项目形态仍保留。未跳过原型的复杂项目在没有任何需求时，工作台原型页隐藏需求选择器并显示“去创建需求”入口；简单项目只保留说明与空态。
 
-自带 UI 项目的提示词使用 `*-self-ui.md` 变体：不要求 `webxui/pages/*.svelte` 或 G2，但保留 WebASM/payload 入口、manifest `ui`、构建与打包验收。它不会把“自带 UI”归到 headless；旧 ADR-0179 中“headless 不影响自带 payload/WebASM”的结论已由 ADR-0180 纠正。
-
-WebXUI 创建的 Agent 会话统一带 Agent 内置 `webxui`（「WebXUI 开发」）会话 profile：`wb_agent_execution_open` 的 `session_new` 传 `preset: "webxui"`，Agent 用该预设构建独立 Core，不切换用户全局 active preset。该预设顶层固定 16 个热路径宿主工具：Deck `deck_context`、`deck_issue_list`、`deck_issue_create`、`deck_issue_patch`；WebXUI `publish_workspace`、`svelte_build`、`svelte_file_read`/`svelte_file_write`/`svelte_files_list`、`wb_dev_ticket_fail`/`wb_dev_ticket_finish`、`wb_project_get`、`wb_prototype_pages_list`/`wb_prototype_source_status`、`wb_requirements_get`、`wb_tickets_list`。其余能力（`wb_project_resources`、`wb_work_item_*`、地图类 Deck 工具等）仍走 `tools_search`/`tools_call`。既有手工创建的 Agent 会话不会自动换 preset；用户在 Agent 设置中修改 `webxui` 预设后，之后新创建的 WebXUI 会话使用其新定义。
-
-### 问题自动审批、approval-watch 与手动回答对账（ADR-0184）
-
-- Workbench 订阅 `agent.approval.requested` / `agent.question.requested`；收到后按 session 找到对应 execution，并幂等确保 `workbench.approval-watch`（键 `watch:{execution_id}`）。因此手动点击票据“实施”启动的会话也会在真正提问/审批时自动挂上 watcher，不再依赖启动扫描；审批/问题 Decision 的自动答案经 watcher 回写 Agent。
-- `agent.question.resolved` 后对账 transcript：若 Decision 由 `ai` 自动解决，而 Agent 面板里已有手工 `interaction_responses` 且与自动答案不同，则重开该 Decision，以 `human` source 写入真实手工答案、保留历史并记录“在 agent 界面直接回答（覆盖自动审批）”；自动答案与手工答案一致时不重复改写。
-- 分诊阶段（`stage=triage`）不在项目自动审批 `questions.stages` 的合法值中，分诊问题不会被推荐答案自动解决，会进入工作台待办等待人工回答。
-- watcher 生命周期：运行中的 `approval-watch` 按 execution 复用；上一代 watcher 已完成后，同一 execution 的新审批/问题事件会用 `watch:{execution_id}:{now_ms}` 启动新一代任务，不再被 Completed 幂等键阻塞。回写提问 Decision 前若 Agent 已无该待回答交互（例如已在 Agent 面板回答），本轮直接跳过；组合提问只投递仍待回答的成员，待回答查询失败时本轮不发送，避免重复投递旧答案。停止 execution 按 `watch:{execution_id}` 前缀取消所有代 watcher。WebXUI 重启恢复同时扫描 `status=open` 与 `running` 的 execution，运行中的分诊/开发会话会重新确保 watcher。
-- 分诊收口：WebXUI 重启恢复同时为运行中的 `stage=triage` execution 重新确保 `workbench.triage-followup` 任务（运行中复用，Completed 用带时间后缀的新一代键，interrupted/cancelled 用基础键重试）。分诊结束并自动进入开发时，若分诊会话是 Agent active 会话，先切换到新开发会话，再归档分诊会话；非 active 时直接归档。归档失败（会话不存在/运行中/无交接会话）只记 warning；分诊仍在主工作区运行、不建 worktree，自动续跑在串行 worktree 中创建新开发会话，且不移动用户在分诊主工作区留下的未提交改动。
-- 续跑恢复遇到票据已非 `todo`：若已有同票开发 execution，复用该 execution 并把分诊 execution 收口为 `completed/implemented`（同样做会话交接/归档）；没有开发 execution 时收口为 `completed/already_handled`，不再重复实施或误报 `implement_failed`。
-
-### 缺陷分诊门禁与自动续跑（ADR-0184）
-
-- `kind=bug` 且带 `needs-triage` 的票据不能直接实施：`wb_work_item_implement` 返回需先分诊，工作台列表对这类 bug 显示“分诊”而不是“实施”。
-- 新增 `wb_work_item_triage`：只接受 complex 项目 `todo+ready` 且带 `needs-triage` 的 bug；创建 `stage=triage` 的后台 Agent 会话直接使用项目主工作区，不建开发 worktree、不改票据为 doing、不占开发串行车道。分诊提示只读分析复现、影响、验收与依赖，信息不足时用 `question` 进入待办；确认可独立实施后通过 Deck `deck_issue_patch` 移除 `needs-triage`、加 `ready-for-agent` 并写 comment。
-- 分诊启动 `workbench.triage-followup` 幂等任务；等分诊会话 Idle 且无未回答交互后检查标签，ready 则自动调用内部实施入口进入开发，未 ready 则保留 `needs-triage` 并结束等待人工重新分诊。续跑期间对该票再次点击实施会被拒绝。
-- 分诊运行态可见性：`wb_tickets_list` 与 `wb_work_item_get` 的票据行带 `triage_running`（由该票运行中的 `triage-followup` 任务判断）。分诊进行中列表状态显示“分诊中”并隐藏分诊/实施按钮，详情页显示禁用的“分诊中…”；任务结束且仍需分诊后按钮恢复。票据状态在分诊期间继续保持 `todo`，不会误报 doing 或占用开发车道。
+WebXUI 发起的 Agent 托管会话使用 Agent 内置 `webxui`（「WebXUI 开发」）会话 profile；顶层固定 16 个热路径宿主工具：Deck `deck_context`、`deck_issue_list`、`deck_issue_create`、`deck_issue_patch`；WebXUI `publish_workspace`、`svelte_build`、`svelte_file_read`/`svelte_file_write`/`svelte_file_delete`/`svelte_files_list`、`svelte_page_rename`、`svelte_page_screenshot`、`wb_project_get`、`wb_prototype_pages_list`、`wb_requirements_get`、`wb_tickets_list`。其余能力走 `tools_search`/`tools_call`。
 
 ## AI refine 后端
 
@@ -164,7 +137,7 @@ WebXUI 创建的 Agent 会话统一带 Agent 内置 `webxui`（「WebXUI 开发�
 - headless 项目创建时不生成 `webxui/`、`webxui/current.json`、默认首页与内置组件库，`package/manifest.json` 不声明 `ui`；`standard_project::prepare_build`、源码导出/导入和编辑器组件安装也按前端模板与 headless 门禁，不会补回前端。headless 公共提示词不注入前端片段并拒绝 `prototype`。
 - `.wxui` 归档包含 `headless` 字段：导出 headless 项目后导入会创建 complex headless 项目，不写回前端；不带该字段的旧归档仍按 simple 项目导入。源码 ZIP 在临时 staging 中按项目自身的 frontend/backend/headless 补脚手架，导出 headless 项目同样不含 `webxui/`。
 - 构建：前端模板拥有 `webxui/build-frontend.sh`（`pnpm install` + `pnpm run build`，再复制到 `package/payload/web`）；各后端 `build.sh` 在页面工程中调用它，headless/无页面时跳过前端并删除 web payload，不要求 Node/pnpm。所有标准后端脚本（Rust/C/PowerShell）在 plugin-tools 的 `frontend:auto` 下都先用 QuickJS 预构建前端，再执行各自 `build.sh` 的后端步骤，不需要 Node/pnpm；QuickJS 不支持的页面（例如第三方 npm 依赖）失败且环境有 pnpm 时回退项目 `build.sh` 的 Vite helper（需要 Node/pnpm），`frontend:vite` 强制原路径。C 后端仍需要 C 编译器（`$CC`/gcc，可通过项目 `build.json` 的 `build.env.*` 提供 PATH/CC）。发布由 template core 的 `template.build` 构建，WebXUI 的 `prepare_build` 自动把发现的 node/pnpm 与 cargo 工具目录写入临时 build env，并在发布后恢复。
-- 工作台阶段提示词由公共阶段模板 + 前端/后端片段组合：公共阶段在 `templates/webxui/common/prompts/*.md`（10 个，5 阶段 × 正常/headless），前端片段为 `frontends/<id>/prompts/{guidelines,prototype}.md`，后端片段为 `backends/<id>/prompts/guidelines.md`。`plugin-tools::webxui_compose_prompt` 按项目的 frontend/backend/headless 组合；headless 使用 `*-headless.md` 变体、不注入前端片段并拒绝 `prototype`；`wb_prompt_render` 与 `dev.rs` 的票据提示词使用同一个组合入口，`package/prompts/` 已移除。
+- 工作台阶段提示词由公共阶段模板 + 前端/后端片段组合：公共阶段在 `templates/webxui/common/prompts/delivery-{requirement,prototype,tickets,development,quality}.md`（5 个），前端片段为 `frontends/<id>/prompts/{guidelines,prototype}.md`，后端片段为 `backends/<id>/prompts/guidelines.md`。`plugin-tools::webxui_compose_prompt` 按项目的 frontend/backend/headless/self_hosted_ui 组合；headless 与自带 UI 不注入前端片段，`prototype` 仅对无页面/自带 UI 拒绝；`wb_prompt_render` 是唯一阶段提示词入口，`package/prompts/` 已移除。
 
 ## 能做什么
 
@@ -183,7 +156,7 @@ WebXUI 创建的 Agent 会话统一带 Agent 内置 `webxui`（「WebXUI 开发�
 - 选择与展开状态记在 `localStorage`，刷新回到上次的项目与页面；
 - 手机竖屏（≤760px）采用单屏主从视图：先只显示项目列表，点击项目/页面/简单分组/数据表后只显示主窗口，主窗口顶栏左侧「返回项目列表」图标可切回列表；桌面端始终是左侧项目树 + 右侧主窗口的左右布局。项目/页面的行内操作常驻并放大到触控尺寸。
 - 复杂项目交付工作台在 ≤720px 移动端把需求、原型页面、开发票据、发布记录四个列表改成卡片（不再横向滚动），ticket 详情评论完整展开不内部滚动，阶段页签四个等宽；桌面端仍使用原表格和页签布局。
-- 复杂项目工作台的「待办」决策面板改为全屏打开：打开时覆盖工作台整个内容视口（不再限制 440px 侧边宽度，无左边框与阴影），保留待处理/历史筛选、数量与关闭按钮、Escape 关闭、历史滚动分页和 pending 角标；移动端保持全视口。
+- 复杂项目工作台的「待办」Flow 请求面板全屏打开：覆盖工作台整个内容视口（无左侧边框与阴影），保留待处理/历史筛选、数量与关闭按钮、Escape 关闭、历史滚动分页和 pending 角标；移动端保持全视口。
 
 **编辑器**（`editor/index.html`）是 `spikes/editor-prototype` 的完整构建产物：
 
@@ -241,7 +214,7 @@ WebXUI 创建的 Agent 会话统一带 Agent 内置 `webxui`（「WebXUI 开发�
 - 依赖跟踪（`publish_plan`）：扫描所有页面快照里的 `capability.invoke` / `flow.start` / `runActions` 动作，以及 `PluginView` 的 `plugin` 属性；结合宿主 `GET /api/v1/editor/descriptors` 的描述符算闭包——插件能力、flow、子 flow、provider 插件与 PluginView 引用的插件；core/builtin/management 组件只列宿主依赖、不打包。平台取目标平台与所有依赖平台的交集；缺能力、缺 flow、缺唯一 provider、依赖插件不可用、平台不相交都会在发布前列入缺项。带 `target` 时还会把 store 的目标/版本计划并入结果。
 - 导出（`publish_project`）：先保存元数据并重跑检查，再取依赖组件 `.spk`（工作台经宿主 `/api/v1/export/<id>/spk` 导出本机已安装且 id/version/platform 匹配的版本并作为 blob 传入；缺失或版本不匹配的平台由插件后端通过 `store.download` 按精确版本下载到宿主临时目录），缺任一项都会中止并列出；flow 定义从宿主 `/api/v1/flows/<id>/definition` 读取后固定 `bindings`。依赖组件不是必需的：只有应用 flow 或单个插件能力的应用同样可以发布。产物是符合 plugins 仓布局的工程目录：`.plugin.json`（`language: "app"`、`bundle: "thin"|"fat"`）、`build.json`（`{"build": null}`）、`package/manifest.json` 骨架（无外层 `exec`）、`package/flows/*.json`、`package/payload/web/`（AOT 静态产物与图标，选中的入口页面落在 `index.html`）、`platforms/<triple>/components/*.spk` 与 `platforms/<triple>.json` 引用锁。`publish_project` 仍保留“写绝对目录 / 返回 zip blob”的导出能力；对话框的「导出」按钮下载工程 zip，「发布」按钮走下面的新闭环。
 - 发布闭环（`publish_app`）：store 解析目标与下一版本（默认 patch+1，允许手动更高版本）→ 导出应用工程（带新版本）→ 模板工具链 core `template.build` 构建未签名包（本地发布逐平台产出 stage，远程只构建一个平台做校验）→ `store.publish`：本地私有发布由 store 签名并更新 catalog/详情/日志，官方远程提交工程源码，非官方 fork + PR → 成功后保存项目元数据版本；任一步失败都会清理临时导出目录且不提前写入新版本。工作台用宿主调用作业（`jobs.start` / `jobs.wait` / `jobs.get` / `jobs.cancel`，要求宿主支持 ADR-0072 且 `max_timeout` ≥ 600000）执行这条闭环，执行预算 600 秒；页面刷新/关闭不会取消作业，宿主重启把运行中的作业标为 `interrupted` 后按失败重试处理。插件能力 `publish` 现在立即返回 `accepted + task_id`，实际发布在 BackgroundRuntime 的隔离快照上执行（独立导出目录/缓存；共享 Engine worker 池），不占用 `Plugin` 单锁；页面经 `wb_tasks_get` 轮询结果。宿主调用作业仍包在调用外层用于交付/超时，两者相加不再阻塞同插件其他能力。内部 `store.publish_plan` / `template.build` / `store.publish` 的 `svcd.call` 帧带显式 `timeout_ms`。不依赖开发机的 `plugin-tools` CLI，也不把打包/签名逻辑复制到 webxui。
-- 复杂项目发布路由：`publish_plan` / `publish_workspace` / `publish` 按工作区或显式 `project_id` 解析已登记 complex 项目；项目主工作区和其带 `.git` 的 linked worktree（串行开发共享 worktree）都可进入标准 spk 分支/标准元数据计划，不因 `self_hosted_ui` 没有 Svelte 页面而报“项目没有可导出的页面”。从 worktree 发布时源码取该 worktree，发布元数据、pending、上一版本和完成票据写回项目主工作区；发布结果 `workspace` 保持传入源码路径，`releaseWorkspace` 指向项目主工作区。旧未登记工作区继续走 `workspace_publish::assemble` 兼容路径。发布前检查与发布能力均显式接受 `project_id`/`pending_id`/`packaging`/`frontend`/`platform`。
+- 复杂项目发布路由：`publish_plan` / `publish_workspace` / `publish` 按工作区或显式 `project_id` 解析已登记 complex 项目；项目主工作区和其带 `.git` 的 linked worktree 都可进入标准 spk 分支/标准元数据计划，不因 `self_hosted_ui` 没有 Svelte 页面而报“项目没有可导出的页面”。从 worktree 发布时源码取该 worktree，发布元数据、上一版本和完成票据写回项目主工作区；发布结果 `workspace` 保持传入源码路径，`releaseWorkspace` 指向项目主工作区。旧未登记工作区继续走 `workspace_publish::assemble` 兼容路径。发布前检查与发布能力均显式接受 `project_id`/`packaging`/`frontend`/`platform`。
 - 发布构建工具链：`standard_project::prepare_build` 在 template.build 期间临时把发现的 node/pnpm 与 cargo 目录写入项目 `build.json` 的 `build.env["*"].PATH`，并在项目未显式配置时写入由 cargo 路径推断的 `CARGO_HOME` / `RUSTUP_HOME`；构建成功或失败后由 `BuildGuard` 恢复 `build.json` 原字节。这样 `svcd` 以 LocalSystem 服务运行、hook 只继承系统 PATH 时，也能找到用户级 pnpm/cargo。Rust 后端的 Rust 工具链、C 后端的 C 编译器仍是各自构建前置（C 模板默认 `gcc`，可在项目 `build.json` 的 `build.env.*` 配置 `CC`/`PATH`，或让宿主进程 PATH 包含编译器）；PowerShell 后端不编译。有页面项目的 Vite/Node 回退需要 pnpm，headless/无页面项目的 `build.sh` 会跳过前端，不要求 Node/pnpm（编辑器浏览器预览也不依赖 Node）。
 - 复杂项目根目录是标准 spk 工程（ADR-0068 / ADR-0165 / ADR-0166）：`package/` 是打包根，有页面项目的 `package/payload/web/` 是构建后的最终前端代码；前端由所选前端模板提供（默认 Svelte：`webxui/` 是 Vite + Svelte 5 前端工程根，页面源 `webxui/pages/*.svelte`，项目组件 `webxui/components/*.svelte`，不使用 Tailwind）；后端由所选后端模板提供（Rust `src/main.rs`、C `src/main.c`、PowerShell `src/main.ps1`，通用 `ping`/`state`/`bootstrap` 由对应 SDK runtime 提供，C/PowerShell SDK 文件在创建时 vendor 到工程，`build.sh`/`build.json` 按模板构建）。标准包本地发布直接执行该项目根 `template.build` → `plugin bundle`，不再走临时 AOT 导出。所有标准后端（Rust/C/PowerShell）页面工程均可由 plugin-tools 用 QuickJS 预构建前端，QuickJS 不支持的页面或显式 `frontend:vite` 走前端 helper 的 pnpm/Vite（支持 Node 依赖）；headless/无页面项目跳过前端构建且不要求 Node。页面交互使用标准 Svelte（runes/事件）与宿主模块 SDK，业务持久化走后端 `state`，临时 UI 状态用 runes + sessionStorage。
 - 打包逻辑不在本插件：模板创建/构建由 core 组件 `template`（`plugin-tools` 打包）负责，最终 `plugin bundle` 和签名由宿主 CLI 负责。标准 Svelte 项目按标准 spk 发布，对话框不再询问“精简包/完整包”：标准 spk 已带完整前端，依赖插件直接写在项目 `package/manifest.json` 的 `dependencies`（插件 id 数组，例如 `["turso"]`）；新脚手架的 `dependencies` 默认为空数组。
@@ -391,10 +364,10 @@ http://127.0.0.1:7788/p/<name>
 | `status` | 引擎状态、组件数、上次耗时 |
 | `refine` | 把 AI refine 的 messages 透传给宿主 `openai.chat`（非流式）；API key/模型在系统组件 openai 配置里，WebXUI 不持有 |
 | `save_refine_session` / `get_refine_session` / `list_refine_sessions` / `delete_refine_session` | AI refine 会话历史：插件数据目录 `refine-sessions/<id>.json`，原子写；列表按 project/page 过滤并清理超过保留期的会话；删除会级联删除图片目录 |
-| `get_refine_config` | 读取活动配置里的 refine 参数：format / maxRounds / maxDurationMs / roundIntervalMs（工作台步数上限与串行开发由 WebXUI 内部读取同一配置的 `workbench.max_model_steps` / `workbench.serial_development`） |
+| `get_refine_config` | 读取活动配置里的 refine 参数：format / maxRounds / maxDurationMs / roundIntervalMs（工作台只从同一配置读取 `workbench.serial_development`，仅作用于显式 ticket-scope worktree 调用） |
 | `get_refine_asset` | 读取会话图片：保存时 data URL 抽成 `refine-sessions/assets/<session>/` 文件，这里还原成 data URL |
 | `cleanup_refine_sessions` | 删除超过保留期（默认 30 天，可传 `retentionDays`）的 refine 会话，返回删除数量 |
-| `wb_project_auto_approval_get` / `wb_project_auto_approval_set` | 读取/保存复杂项目的 G1/G2/G4、question 阶段与 Agent 工具调用自动审批设置；设置存宿主侧项目注册记录，默认全关 |
+| `wb_project_auto_approval_get` / `wb_project_auto_approval_set` | 读取/保存复杂项目的 question 阶段与 Agent 工具调用自动审批设置（version 2）；设置存宿主侧项目注册记录，默认全关；G1/G2/G4 保持强制 gate |
 
 `save_file` 的乐观锁失败时返回机器可读的 `CONFLICT actual=<n> expected=<m>`：编辑器据此
 区分「版本冲突」与普通错误，不靠中文文案匹配。

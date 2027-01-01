@@ -111,21 +111,21 @@ _Avoid_: 自动完成、G3、需求验收（验收是核对动作的一部分）
 项目级 deck effort，用于没有关联需求/规格的手动 ticket 或 bug；进入开发 tab 的聚合列表，但不阻塞任何需求完成。
 _Avoid_: 公共需求、垃圾桶
 
+**交付需求状态（Delivery requirement status）**:
+由该需求最近一条 `webxui.workbench.delivery` run 投影：pending（未启动）、blocked（前置需求未完成）、queued、running、waiting（run parked，等待 Agent 或 Flow 请求）、paused、stopped_failed（run failed/cancelled）、completed（run succeeded）。需求详情步骤条按 RunView 节点状态投影 7 步：需求与 G1、原型与 G2、拆票、开发与集成、质量与 G4、构建、发布；不再由 deck spec 关闭或旧 execution 派生。
+_Avoid_: 旧 pipeline 阶段、由 spec 关闭推断完成、由 Decision 状态推断需求状态
+
 **票据 worktree（Ticket worktree）**:
-每张开发实施票独占的 git 工作树与分支，承载该票的代码改动；与主工作区分开，完成后的集成由工作台负责；worktree 只承载代码与项目文件，不承载 deck 票据状态。
+按票作用域（`scope: "tickets"`）创建或复用的 git 工作树与分支；全链路 delivery flow 固定使用需求级共享 worktree（`scope: "effort"`，key 为 `<effort>-serial-session`），多张实施票在同一 worktree 内由同一个托管 Agent 会话逐票实现。worktree 只承载代码与项目文件，不承载 deck 票据状态。
 _Avoid_: 并行目录、每票 clone
 
 **集成（Integration）**:
-把一张票 worktree 的提交合入主分支、在配置了远端时推送、并清理该 worktree 与本地分支的动作；只推送票据分支不算集成。关票（deck 状态）发生在集成流程中，但关票本身不是集成。
+把工作树提交合入主分支、在配置了远端时推送、并清理该 worktree 与本地分支的动作；只推送分支不算集成。实施票在开发阶段由 Agent 验证后通过 `deck_issue_patch` 关闭，关票本身不是集成。
 _Avoid_: 合并分支、关票
 
 **缺陷票（Bug）**:
-deck 的普通 issue（kind=bug），不是 map/spec 容器，也不是 spec-ticket；在开发 tab 与实施票合并展示、筛选用类型区分，可手动新增。带 `needs-triage` 的缺陷票不能直接实施，必须先经缺陷分诊；不带该标签的缺陷票按普通 ready 票实施。新增走 deck 的 issue_create(kind=bug)，deck 面板与开发 tab 读同一份 deck snapshot，是同一张票的两个入口，不存独立副本也不做同步任务。缺陷放在某个需求 effort 时会阻塞该需求 spec 关闭；放在未归属 effort 时不阻塞需求。
+deck 的普通 issue（kind=bug），不是 map/spec 容器，也不是 spec-ticket；在开发 tab 与实施票合并展示、筛选用类型区分，可手动新增。拆票阶段创建的缺陷票与其他实施票一样由 delivery flow 的开发 Agent 逐票处理；工作台不再有独立分诊/逐票实施入口。新增走 deck 的 issue_create(kind=bug)，deck 面板与开发 tab 读同一份 deck snapshot，是同一张票的两个入口，不存独立副本也不做同步任务。
 _Avoid_: 故障需求、需求 bug、workbench bug 表
-
-**缺陷分诊（Bug triage）**:
-实施带 `needs-triage` 的缺陷票前的只读预检：工作台创建 `stage=triage` 的后台 Agent 会话（项目主工作区，不建开发 worktree、不把票据置为 doing、不占开发车道），确认复现、影响、验收判据与依赖。信息不足时 Agent 用 `question` 进入工作台待办；信息足够时通过 Deck 标签移除 `needs-triage`、添加 `ready-for-agent` 并写分诊评论，后台 follow-up 任务再自动转入实施。分诊阶段不参与项目问题自动审批。
-_Avoid_: 缺陷修复、直接实施 bug
 
 **WorkUnit（工作单元）**:
 flow 中持久化的逻辑工作单元，构成 WorkUnit 树：一次 flow run 是根 WorkUnit，run 的节点或子流程对应子 WorkUnit。WorkUnit 创建时固定 Revision，状态只由 flow 修改。
@@ -198,10 +198,6 @@ _Avoid_: 页面 JSON、current.json（旧 A2UI 页面源）
 **编辑器锚点（Editor anchor）**:
 页面/组件节点上的稳定 `data-wx-id`，用于编辑器选中、边框、拖拽和测试定位；由编辑器分配，可在编辑器内显式重命名，但已有值不能被 AI/代码直接修改或删除（校验报错）。
 _Avoid_: 节点 id（未限定来源）、页面 JSON 里的组件 id
-
-**原型确认页（Confirmed prototype page）**:
-G2 时写入 `.workbench/prototype-confirmation.json` 的页面源码 hash 与截图基线；是开发基线且只读保留。开发票修改页面后源码 hash 不再匹配就显示为 draft，不覆盖确认快照、不强制重走 G2。
-_Avoid_: 原型草稿、已确认快照（指工件）
 
 **项目内自定义组件（Project-local component）**:
 放在 `<workspace>/webxui/components/*.svelte` 的标准 Svelte 5 组件，带 `component.json` 元数据（props/slots/events/默认值）供编辑器和 AI 使用；不需要先安装到全局，不作为 A2UI 组件包。

@@ -21,7 +21,7 @@
     <header class="wb-head">
       <div>
         <h1>交付工作台</h1>
-        <p class="wb-sub">需求 → 原型 → 开发 → 发布；Flow 待办来自 flow Request，进度来自工作区文件，不在页面里保存第二份状态。</p>
+        <p class="wb-sub">需求与 G1 → 原型与 G2 → 拆票 → 开发与集成 → 质量与 G4 → 构建 → 发布；Flow 请求是唯一人工待办，状态来自 flow run。</p>
       </div>
       <div class="wb-head-actions">
         <button class="wb-btn" id="wb-flow-todo-open" type="button" aria-controls="wb-todo-drawer" aria-expanded="false">待办 <span class="wb-todo-badge" id="wb-flow-todo-badge" hidden></span></button>
@@ -64,7 +64,7 @@
       <section class="wb-main" aria-label="项目工作台">
         <div class="wb-empty" id="wb-no-project">
           <strong>选择或创建一个工作台项目</strong>
-          <span>复杂项目会显示阶段、门、票据与决策待办；简单项目只显示 WebXUI 页面/发布入口。</span>
+          <span>复杂项目会显示需求步骤条、票据与 Flow 请求待办；简单项目只显示 WebXUI 页面/发布入口。</span>
         </div>
         <div id="wb-project-view" hidden>
           <header class="wb-project-head">
@@ -116,8 +116,8 @@
               </div>
               <div class="wb-table-wrap">
                 <table class="wb-table">
-                  <colgroup><col style="width:36%" /><col style="width:32%" /><col style="width:16%" /><col style="width:16%" /></colgroup>
-                  <thead><tr><th>标题</th><th>页面名</th><th>状态</th><th class="wb-col-actions">操作</th></tr></thead>
+                  <colgroup><col style="width:50%" /><col style="width:30%" /><col style="width:20%" /></colgroup>
+                  <thead><tr><th>标题</th><th>页面名</th><th class="wb-col-actions">操作</th></tr></thead>
                   <tbody id="wb-prototype-pages" aria-live="polite"></tbody>
                 </table>
               </div>
@@ -323,24 +323,15 @@
       </button>
     </div>
     <div class="dialog-body">
-      <p class="wb-hint" id="wb-project-settings-desc">只对当前项目生效。项目形态与交付修改保存后影响之后启动/重启的流程与新票派发；已有执行保持原模式。自动审批默认全部关闭，在下次检查生效。G2 会自动构建、截图并确认原型页面；G4 会自动确认发布门，实际发布仍由后续发布步骤执行；Agent 工具自动审批只影响 WebXUI 创建或复用的会话。</p>
+      <p class="wb-hint" id="wb-project-settings-desc">只对当前项目生效。项目形态修改保存后影响之后启动的流程；G1/G2/G4 始终是 delivery flow 的强制 gate 请求，需在 Flow 请求中由操作员确认或返工。question 自动回答与 Agent 工具自动审批按下方设置生效。</p>
       <fieldset class="wb-blockers">
         <legend>项目形态与交付</legend>
         <label class="wb-check" title="跳过原型/G2，不声明 UI 入口"><input id="wb-settings-headless" type="checkbox" /> 无页面应用 <span class="wb-hint-tip" title="跳过原型/G2，不声明 UI 入口" aria-label="跳过原型/G2，不声明 UI 入口">?</span></label>
         <p class="wb-hint">不生成、不要求 WebXUI 管理的 Svelte 页面，也不声明 ui；打包会移除 package/payload/web。</p>
         <label class="wb-check" title="跳过 Svelte 原型/G2，保留自带 payload/WebASM UI 入口"><input id="wb-settings-self-hosted-ui" type="checkbox" /> 自带 UI <span class="wb-hint-tip" title="跳过 Svelte 原型/G2，保留自带 payload/WebASM UI 入口" aria-label="跳过 Svelte 原型/G2，保留自带 payload/WebASM UI 入口">?</span></label>
         <p class="wb-hint">适用于自带 WebASM/payload 等 UI 的项目；跳过 Svelte 原型/G2，打包保留 package/payload/web 与 manifest ui 入口。与无页面应用不能同时勾选，修改对之后启动或重启的流程生效。</p>
-        <label class="wb-check" title="强制串行、直接使用 /implement；实施需求时直接建一张开发票进入开发"><input id="wb-settings-fast-mode" type="checkbox" /> 极速模式 <span class="wb-hint-tip" title="强制串行、直接使用 /implement；实施需求时直接建一张开发票进入开发" aria-label="强制串行、直接使用 /implement；实施需求时直接建一张开发票进入开发">?</span></label>
-        <p class="wb-hint">实施需求时跳过需求拆解、G1、原型/G2 与规格复核，直接创建一张开发票并进入开发；开发按串行执行并使用 /implement，后续质量检查与发布流程保持现状。修改保存后影响之后启动/重启的流程与新票派发；已有执行不迁移。</p>
-        <label class="wb-check" title="开启后执行 code review 与完成核对确认，关闭则跳过"><input id="wb-settings-quality-check" type="checkbox" /> 质量检查 <span class="wb-hint-tip" title="开启后执行 code review 与完成核对确认，关闭则跳过" aria-label="开启后执行 code review 与完成核对确认，关闭则跳过">?</span></label>
-        <p class="wb-hint">开启后开发票执行 code review 并走完成核对确认；关闭则跳过。修改保存后影响之后的新票提示与启动/重启流程的完成核对；已完成步骤不变。</p>
-      </fieldset>
-      <fieldset class="wb-blockers">
-        <legend>自动确认流程门</legend>
-        <label class="wb-check"><input id="wb-auto-g1" type="checkbox" /> G1 需求确认：自动通过需求确认门</label>
-        <label class="wb-check"><input id="wb-auto-g2" type="checkbox" /> G2 原型页面确认：自动确认需求下的页面</label>
-        <p class="wb-hint" id="wb-auto-g2-note" hidden>无页面应用、自带 UI 或极速模式项目不适用 G2，保存时自动关闭。</p>
-        <label class="wb-check"><input id="wb-auto-g4" type="checkbox" /> G4 发布确认：自动通过发布门（不自动执行发布）</label>
+        <label class="wb-check" title="跳过原型/G2；需求确认后直接拆票并进入开发"><input id="wb-settings-fast-mode" type="checkbox" /> 极速模式 <span class="wb-hint-tip" title="跳过原型/G2；需求确认后直接拆票并进入开发" aria-label="跳过原型/G2；需求确认后直接拆票并进入开发">?</span></label>
+        <p class="wb-hint">跳过原型/G2；需求确认后直接拆票并进入开发，仍走需求、拆票、开发、质量、构建与发布全链路。修改保存后影响之后启动的流程。</p>
       </fieldset>
       <fieldset class="wb-blockers">
         <legend>question：按 Agent 推荐答案自动回答</legend>
@@ -348,9 +339,9 @@
         <div class="wb-auto-approval-options">
           <label class="wb-check"><input id="wb-auto-q-requirement" type="checkbox" /> 需求阶段</label>
           <label class="wb-check"><input id="wb-auto-q-prototype" type="checkbox" /> 原型阶段</label>
-          <label class="wb-check"><input id="wb-auto-q-spec" type="checkbox" /> 规格阶段</label>
+          <label class="wb-check"><input id="wb-auto-q-tickets" type="checkbox" /> 拆票阶段</label>
           <label class="wb-check"><input id="wb-auto-q-development" type="checkbox" /> 开发阶段</label>
-          <label class="wb-check"><input id="wb-auto-q-complete" type="checkbox" /> 完成阶段</label>
+          <label class="wb-check"><input id="wb-auto-q-quality" type="checkbox" /> 质量阶段</label>
         </div>
       </fieldset>
       <fieldset class="wb-blockers">
@@ -469,7 +460,7 @@
     <div class="wb-todo-head">
       <div>
         <h3>待办</h3>
-        <p class="wb-meta" id="wb-decisions-count"></p>
+        <p class="wb-meta" id="wb-requests-summary"></p>
       </div>
       <div class="wb-todo-head-actions">
         <button class="wb-btn" id="wb-flow-requests-refresh" type="button">刷新</button>
@@ -479,8 +470,8 @@
       </div>
     </div>
     <div class="wb-segment" role="tablist" aria-label="待办筛选">
-      <button class="wb-segment-btn active" id="wb-decision-filter-pending" type="button" role="tab" aria-selected="true" data-decision-filter="pending">待处理</button>
-      <button class="wb-segment-btn" id="wb-decision-filter-history" type="button" role="tab" aria-selected="false" data-decision-filter="history">历史</button>
+      <button class="wb-segment-btn active" id="wb-request-filter-pending" type="button" role="tab" aria-selected="true" data-request-filter="pending">待处理</button>
+      <button class="wb-segment-btn" id="wb-request-filter-history" type="button" role="tab" aria-selected="false" data-request-filter="history">历史</button>
     </div>
     <section class="wb-request-section" aria-labelledby="wb-flow-requests-title">
       <div class="wb-request-section-head">
@@ -492,15 +483,6 @@
       <div id="wb-flow-requests" aria-live="polite"></div>
       <p class="wb-empty" id="wb-flow-requests-empty">当前没有待处理的 Flow 请求。</p>
       <button class="wb-btn" id="wb-flow-requests-more" type="button" hidden>加载更多历史</button>
-    </section>
-    <section class="wb-legacy-decisions" aria-labelledby="wb-legacy-decisions-title">
-      <div class="wb-request-section-head">
-        <h4 id="wb-legacy-decisions-title">旧流程决策</h4>
-        <span class="wb-meta">仅未迁移阶段</span>
-      </div>
-      <p class="wb-hint">新流程的人工等待只在 Flow 请求里；这里保留旧流程 Decision 供未迁移阶段处理。</p>
-      <ul class="wb-list" id="wb-decisions" aria-live="polite"></ul>
-      <p class="wb-empty" id="wb-decisions-empty">当前没有待处理的待办。</p>
     </section>
   </aside>
   <div class="wb-toast-region" id="wb-toast-region" aria-live="polite" aria-atomic="true"></div>

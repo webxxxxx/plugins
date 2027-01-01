@@ -6,13 +6,6 @@ import {
   AUTO_APPROVAL_STAGES,
   autoApprovalSettings,
   commentTimestamp,
-  decisionAnswer,
-  decisionAnswerSummary,
-  decisionFailureReason,
-  decisionOpenArgs,
-  decisionQuestionTitle,
-  decisionStatusLabel,
-  decisionTimes,
   errorMessage,
   flowRunActions,
   flowRunPauseHint,
@@ -20,30 +13,18 @@ import {
   flowRunStepText,
   flowStepStateLabel,
   formatLocalTimestamp,
-  gateRows,
   importedProjectSelection,
   isCompletionComment,
-  nextStageLabel,
-  parseRequirementContent,
   popDetailStack,
   releaseFixedOptions,
-  progressRows,
   prototypeEntryPolicy,
   prototypeProjectMode,
   pushDetailStack,
   projectCreateArgs,
-  prototypeReviewClosed,
-  requirementContentForSave,
-  requirementPendingFailureNote,
   requirementRetryControl,
   requirementRetryDisabled,
   sameDetail,
-  selectedQuestionFreeText,
-  selectedQuestionOptions,
-  STATUS_LABELS,
-  ticketRows,
   ticketStatusTone,
-  validateRequirementFiles,
 } from "../package/payload/web/workbench-model.mjs";
 import {
   WORKBENCH_ROUTES,
@@ -81,14 +62,6 @@ test("project create validates workspace and defaults kind/title", () => {
   assert.deepEqual(args, { workspace: "D:\\work\\app", title: "未命名项目", kind: "simple" });
   assert.equal(projectCreateArgs({ workspace: "/tmp/x", kind: "complex" }).kind, "complex");
   assert.equal(
-    projectCreateArgs({ workspace: "/tmp/x", kind: "complex", skip_review: true }).skip_review,
-    undefined,
-  );
-  assert.equal(
-    projectCreateArgs({ workspace: "/tmp/x", kind: "simple", skip_review: true }).skip_review,
-    undefined,
-  );
-  assert.equal(
     projectCreateArgs({ workspace: "/tmp/x", kind: "complex", fast_mode: true }).fast_mode,
     undefined,
   );
@@ -119,110 +92,6 @@ test("project create passes selected frontend and backend and keeps old calls co
   );
 });
 
-test("project settings serialize auto approval gates, stages, tools, and disable G2 when prototype is skipped", () => {
-  const settings = autoApprovalSettings({
-    gates: { G1: true, G2: true, G4: true },
-    stages: ["complete", "requirement", "unknown", "requirement"],
-    tools: { auto_approve: true },
-  });
-  assert.deepEqual(settings, {
-    version: 1,
-    gates: { G1: true, G2: true, G4: true },
-    questions: {
-      stages: ["requirement", "complete"],
-      mode: "recommended",
-    },
-    tools: { auto_approve: true },
-  });
-  assert.equal(
-    autoApprovalSettings({
-      headless: true,
-      gates: { G1: true, G2: true, G4: false },
-    }).gates.G2,
-    false,
-  );
-  assert.equal(
-    autoApprovalSettings({
-      self_hosted_ui: true,
-      gates: { G1: true, G2: true, G4: false },
-    }).gates.G2,
-    false,
-  );
-  assert.equal(
-    autoApprovalSettings({
-      fast_mode: true,
-      gates: { G1: true, G2: true, G4: false },
-    }).gates.G2,
-    false,
-  );
-  assert.deepEqual(autoApprovalSettings({}).tools, { auto_approve: false });
-  assert.deepEqual(autoApprovalSettings({ tools: { auto_approve: "yes" } }).tools, {
-    auto_approve: false,
-  });
-  assert.deepEqual(
-    AUTO_APPROVAL_STAGES.map(({ id }) => id),
-    ["requirement", "prototype", "spec", "development", "complete"],
-  );
-  const html = fs.readFileSync(
-    new URL("../package/payload/web/workbench.html", import.meta.url),
-    "utf8",
-  );
-  for (const id of [
-    "wb-project-settings",
-    "wb-project-settings-dialog",
-    "wb-settings-headless",
-    "wb-settings-self-hosted-ui",
-    "wb-settings-fast-mode",
-    "wb-settings-quality-check",
-    "wb-auto-g1",
-    "wb-auto-g2",
-    "wb-auto-g4",
-    "wb-auto-q-requirement",
-    "wb-auto-q-prototype",
-    "wb-auto-q-spec",
-    "wb-auto-q-development",
-    "wb-auto-q-complete",
-    "wb-auto-tools",
-    "wb-save-project-settings",
-  ]) {
-    assert.match(html, new RegExp(`id="${id}"`), id);
-  }
-  const app = fs.readFileSync(
-    new URL("../package/payload/web/workbench.js", import.meta.url),
-    "utf8",
-  );
-  assert.match(app, /wb_project_auto_approval_get/);
-  assert.match(app, /wb_project_auto_approval_set/);
-  assert.match(
-    app,
-    /\$\("wb-auto-tools"\)\.checked = settings\?\.tools\?\.auto_approve === true;/,
-  );
-  assert.match(
-    app,
-    /tools: \{\s*auto_approve: \$\("wb-auto-tools"\)\?\.checked === true,/,
-  );
-  assert.match(
-    app,
-    /const auto_approval = autoApprovalSettings\(\{\s*headless,\s*self_hosted_ui: selfHostedUi,\s*fast_mode: fastMode,\s*gates: \{/,
-  );
-  assert.match(
-    app,
-    /G2: \$\("wb-auto-g2"\)\.checked,/,
-  );
-  assert.doesNotMatch(app, /G2: headless \? false/);
-  assert.match(
-    app,
-    /call\("wb_project_auto_approval_set", \{\s*project_id: projectId,\s*auto_approval,/,
-  );
-  assert.match(app, /wb-project-settings-dialog/);
-  assert.doesNotMatch(app, /wb-auto-approval/);
-  assert.doesNotMatch(html, /id="wb-auto-approval/);
-  assert.match(app, /syncProjectSettingsShape/);
-  assert.match(app, /\$\("wb-settings-headless"\)\?\.addEventListener\("change", syncProjectSettingsShape\)/);
-  assert.match(app, /\$\("wb-settings-self-hosted-ui"\)\?\.addEventListener\("change", syncProjectSettingsShape\)/);
-  assert.match(app, /\$\("wb-settings-fast-mode"\)\?\.addEventListener\("change", syncProjectSettingsShape\)/);
-  assert.doesNotMatch(html, /wb-settings-skip-review/);
-});
 
 test("project settings save updates project shape before auto approval", () => {
   const app = fs.readFileSync(
@@ -233,21 +102,19 @@ test("project settings save updates project shape before auto approval", () => {
   assert.match(fill, /\$\("wb-settings-headless"\)\.checked = project\.headless === true/);
   assert.match(fill, /\$\("wb-settings-self-hosted-ui"\)\.checked = project\.self_hosted_ui === true/);
   assert.match(fill, /\$\("wb-settings-fast-mode"\)\.checked = project\.fast_mode === true/);
-  assert.match(fill, /\$\("wb-settings-quality-check"\)\.checked = project\.skip_review !== true/);
   assert.match(fill, /syncProjectSettingsShape\(\)/);
-  assert.match(app, /const qualityCheck = \$\("wb-settings-quality-check"\)\.checked;/);
-  assert.match(app, /const skipReview = !qualityCheck;/);
+  assert.doesNotMatch(app, /wb-settings-quality-check/);
+  assert.doesNotMatch(app, /skip_review/);
   const save = app.match(/async function saveProjectSettingsDialog\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(
     save,
-    /headless !== \(project\.headless === true\) \|\|\s*selfHostedUi !== \(project\.self_hosted_ui === true\) \|\|\s*fastMode !== \(project\.fast_mode === true\) \|\|\s*skipReview !== \(project\.skip_review === true\)/,
+    /headless !== \(project\.headless === true\) \|\|\s*selfHostedUi !== \(project\.self_hosted_ui === true\) \|\|\s*fastMode !== \(project\.fast_mode === true\)/,
   );
   assert.match(save, /title: project\.title \|\| project\.id/);
   assert.match(
     save,
-    /headless,\s*self_hosted_ui: selfHostedUi,\s*skip_review: skipReview,\s*fast_mode: fastMode/,
+    /headless,\s*self_hosted_ui: selfHostedUi,\s*fast_mode: fastMode/,
   );
-  assert.match(save, /project\.skip_review = skipReview;/);
   assert.match(save, /project\.fast_mode = fastMode;/);
   const renameIndex = save.indexOf('"wb_project_rename"');
   const autoIndex = save.indexOf('"wb_project_auto_approval_set"');
@@ -255,6 +122,32 @@ test("project settings save updates project shape before auto approval", () => {
   assert.ok(autoIndex > renameIndex, "auto approval must be saved after project shape");
   assert.match(save, /closeDialog\(\$\("wb-project-settings-dialog"\)\)/);
   assert.match(save, /await refreshNow\(\)/);
+});
+
+test("project auto approval keeps only question stages and tool approvals", () => {
+  assert.deepEqual(
+    AUTO_APPROVAL_STAGES.map((stage) => stage.id),
+    ["requirement", "prototype", "tickets", "development", "quality"],
+  );
+  assert.deepEqual(
+    autoApprovalSettings({
+      stages: ["requirement", "tickets", "tickets", "unknown", "quality"],
+      tools: { auto_approve: true },
+    }),
+    {
+      version: 2,
+      questions: {
+        stages: ["requirement", "tickets", "quality"],
+        mode: "recommended",
+      },
+      tools: { auto_approve: true },
+    },
+  );
+  assert.deepEqual(autoApprovalSettings({}).questions, {
+    stages: [],
+    mode: "recommended",
+  });
+  assert.equal(autoApprovalSettings({}).gates, undefined);
 });
 
 test("prototype entry hides for headless and guides empty requirements to creation", () => {
@@ -371,240 +264,13 @@ test("imported headless archives select the complex project view", () => {
   assert.match(app, /importedProjectSelection\(imported\.id, state\.complexes\)/);
 });
 
-test("decision open parses option lines and free text guard", () => {
-  const args = decisionOpenArgs("p1", {
-    question: "选一个",
-    options: "local|本地\ndocker|Docker",
-    allowFreeText: true,
-  });
-  assert.equal(args.options.length, 2);
-  assert.equal(args.options[1].id, "docker");
-  assert.equal(args.options[1].label, "Docker");
-  assert.equal(args.allow_free_text, true);
-  assert.throws(
-    () => decisionOpenArgs("p1", { question: "空", options: "", allowFreeText: false }),
-    /至少需要一个选项/,
-  );
-  assert.throws(() => decisionOpenArgs("p1", { question: " ", options: "a" }), /问题不能为空/);
-});
 
-test("decision answer enforces options and free text", () => {
-  const decision = {
-    status: "pending",
-    allow_free_text: true,
-    options: [{ id: "local", label: "本地" }],
-  };
-  assert.deepEqual(decisionAnswer(decision, { optionId: "local" }), {
-    value: "local",
-    label: "本地",
-  });
-  assert.deepEqual(decisionAnswer(decision, { freeText: "自定义" }), {
-    value: "自定义",
-    free_text: "自定义",
-  });
-  assert.throws(() => decisionAnswer(decision, { optionId: "ghost" }), /选项不存在/);
-  assert.throws(
-    () => decisionAnswer({ ...decision, allow_free_text: false }, { freeText: "x" }),
-    /不允许自由文本/,
-  );
-  assert.throws(() => decisionAnswer({ ...decision, status: "resolved" }, { optionId: "local" }), /不是待决定/);
-});
 
-test("resolved question history keeps selected options", () => {
-  const decision = {
-    status: "resolved",
-    questions: [
-      { key: "30:1:deploy", interaction_id: "deploy", options: [{ id: "local" }] },
-      { key: "30:2:features", interaction_id: "features", options: [{ id: "logs" }] },
-    ],
-    answer: {
-      answers: [
-        { key: "30:1:deploy", interaction_id: "deploy", selected: ["local"] },
-        { key: "30:2:features", interaction_id: "features", selected: ["logs"] },
-      ],
-    },
-  };
-  assert.deepEqual(selectedQuestionOptions(decision, decision.questions[0]), ["local"]);
-  assert.deepEqual(selectedQuestionOptions(decision, decision.questions[1]), ["logs"]);
-});
 
-test("decision answer groups all questions into one submission", () => {
-  const decision = {
-    status: "pending",
-    questions: [
-      {
-        key: "1:1:deploy",
-        title: "怎么部署",
-        multiple: false,
-        options: [{ id: "local", label: "本地" }, { id: "remote", label: "远端" }],
-      },
-      {
-        key: "1:2:features",
-        title: "启用功能",
-        multiple: true,
-        options: [{ id: "logs", label: "日志" }, { id: "metrics", label: "指标" }],
-      },
-    ],
-  };
-  assert.deepEqual(
-    decisionAnswer(decision, {
-      answers: [
-        { key: "1:1:deploy", selected: ["remote"] },
-        { key: "1:2:features", selected: ["logs", "metrics"] },
-      ],
-    }),
-    {
-      answers: [
-        { key: "1:1:deploy", selected: ["remote"] },
-        { key: "1:2:features", selected: ["logs", "metrics"] },
-      ],
-    },
-  );
-  assert.throws(
-    () => decisionAnswer(decision, { answers: [{ key: "1:1:deploy", selected: ["local"] }] }),
-    /全部问题/,
-  );
-  assert.throws(
-    () =>
-      decisionAnswer(decision, {
-        answers: [
-          { key: "1:1:deploy", selected: ["local", "remote"] },
-          { key: "1:2:features", selected: ["logs"] },
-        ],
-      }),
-    /单选题/,
-  );
-});
 
-test("question answers accept free text without selecting options", () => {
-  const decision = {
-    status: "pending",
-    questions: [
-      {
-        key: "1:1:deploy",
-        title: "怎么部署",
-        multiple: false,
-        options: [{ id: "local", label: "本地" }, { id: "remote", label: "远端" }],
-      },
-      {
-        key: "1:2:features",
-        title: "启用功能",
-        multiple: true,
-        options: [{ id: "logs", label: "日志" }, { id: "metrics", label: "指标" }],
-      },
-    ],
-  };
-  assert.deepEqual(
-    decisionAnswer(decision, {
-      answers: [
-        { key: "1:1:deploy", selected: [], freeText: "先做本地验证" },
-        { key: "1:2:features", selected: ["logs"], freeText: "只要日志" },
-      ],
-    }),
-    {
-      answers: [
-        { key: "1:1:deploy", selected: [], free_text: "先做本地验证" },
-        { key: "1:2:features", selected: ["logs"], free_text: "只要日志" },
-      ],
-    },
-  );
-  assert.throws(
-    () =>
-      decisionAnswer(decision, {
-        answers: [
-          { key: "1:1:deploy", selected: ["local", "remote"], freeText: "都行" },
-          { key: "1:2:features", selected: [] },
-        ],
-      }),
-    /单选题/,
-  );
-  assert.throws(
-    () =>
-      decisionAnswer(decision, {
-        answers: [
-          { key: "1:1:deploy", selected: [] },
-          { key: "1:2:features", selected: [] },
-        ],
-      }),
-    /请回答/,
-  );
-  assert.equal(
-    selectedQuestionFreeText(decision, {
-      key: "1:1:deploy",
-      options: [],
-    }),
-    "",
-  );
-  assert.equal(
-    selectedQuestionFreeText(
-      {
-        questions: decision.questions,
-        answer: {
-          answers: [
-            { key: "1:1:deploy", selected: [], free_text: "先做本地验证" },
-          ],
-        },
-      },
-      decision.questions[0],
-    ),
-    "先做本地验证",
-  );
-});
 
-test("progress/gates/tickets projections and errors", () => {
-  const progress = {
-    current_stage: "prototype",
-    stages: [
-      { id: "requirement", done: true },
-      { id: "prototype", done: false },
-    ],
-    gates: { G1: true, G2: false, G3: false, G4: false },
-  };
-  assert.deepEqual(progressRows(progress), [
-    { id: "requirement", label: "需求与规格", done: true },
-    { id: "prototype", label: "原型设计", done: false },
-  ]);
-  assert.deepEqual(gateRows(progress).map((row) => row.done), [true, false, false, false]);
-  assert.equal(nextStageLabel(progress), "原型设计");
-  const rows = ticketRows([
-    { id: "a", title: "A", status: "done", blocked_by: [] },
-    { id: "b", title: "B", status: "todo", blocked_by: ["a"], ready: false },
-  ]);
-  assert.equal(rows[0].statusLabel, "完成");
-  assert.equal(rows[1].ready, false);
-  assert.equal(errorMessage(new Error("stale_revision: 期望基于 r1")), "stale_revision: 期望基于 r1");
-  assert.equal(errorMessage(null), "未知错误");
-});
 
-test("requirement content maps text and attachments both ways", () => {
-  const old = parseRequirementContent("纯文本需求");
-  assert.deepEqual(old, { text: "纯文本需求", attachments: [] });
-  const attachment = { name: "shot.png", path: ".scratch/demo/attachments/requirement/a.png" };
-  const parsed = parseRequirementContent({ text: "看图", attachments: [attachment] });
-  assert.deepEqual(parsed, { text: "看图", attachments: [attachment] });
-  assert.equal(requirementContentForSave("纯文本", []), "纯文本");
-  assert.deepEqual(requirementContentForSave("看图", [attachment]), {
-    text: "看图",
-    attachments: [attachment],
-  });
-});
 
-test("requirement attachment validation enforces count and size limits", () => {
-  assert.deepEqual(validateRequirementFiles(0, []), { ok: true });
-  assert.equal(
-    validateRequirementFiles(8, [{ name: "a.png", type: "image/png", size: 1 }]).ok,
-    false,
-  );
-  assert.equal(
-    validateRequirementFiles(0, [{ name: "a.png", type: "image/png", size: 8 * 1024 * 1024 + 1 }]).ok,
-    false,
-  );
-  assert.equal(
-    validateRequirementFiles(0, [{ name: "a.pdf", type: "application/pdf", size: 20 * 1024 * 1024 }]).ok,
-    true,
-  );
-  assert.equal(validateRequirementFiles(0, [{ name: "empty.txt", type: "text/plain", size: 0 }]).ok, false);
-});
 
 test("route table builds and matches project path", () => {
   assert.equal(WORKBENCH_ROUTES.project.name, "project");
@@ -664,48 +330,26 @@ test("deck markdown parses headings, lists, code and inline spans", () => {
 });
 
 
-test("approval history status distinguishes approve and deny", () => {
-  assert.deepEqual(
-    decisionStatusLabel({ source: "agent.approval", status: "resolved", answer: { value: "approve", label: "批准" } }),
-    { text: "已批准", variant: "done" },
-  );
-  assert.deepEqual(
-    decisionStatusLabel({ source: "agent.approval", status: "resolved", answer: { value: "deny", label: "拒绝" } }),
-    { text: "已拒绝", variant: "danger" },
-  );
-  assert.equal(
-    decisionStatusLabel({ source: "agent.question", status: "resolved", answer: { value: "deny" } }),
-    null,
-  );
-});
 
 
-test("prototype review follows the requirement-level auto G2", () => {
-  assert.equal(prototypeReviewClosed({ prototype_confirmed: true }), true);
-  assert.equal(prototypeReviewClosed({ prototype_confirmed: false, status: "prototype" }), false);
-  assert.equal(prototypeReviewClosed({ status: "prototype" }), false);
-  assert.equal(prototypeReviewClosed(null), false);
-});
 
-test("prototype tab scopes pages by requirement and has no standalone G2 action", () => {
+test("prototype tab scopes pages by requirement without browser-side G2 confirmation", () => {
   const view = fs.readFileSync(
     new URL("../package/payload/web/workbench-prototype.mjs", import.meta.url),
     "utf8",
   );
-  assert.match(view, /export function renderPrototypePages\(pages, handlers, \{ stageClosed = false \} = \{\}\)/);
-  assert.match(view, /const confirmed = stageClosed \|\| page\.confirmed === true/);
-  assert.match(view, /if \(!confirmed && page\.requirement_id\) \{/);
-  assert.match(view, /开发阶段源码变化不会回退为待确认/);
+  assert.match(view, /export function renderPrototypePages\(pages, handlers\)/);
+  assert.doesNotMatch(view, /stageClosed|confirmed|待确认|已确认/);
   assert.doesNotMatch(view, /提交原型/);
   const app = fs.readFileSync(
     new URL("../package/payload/web/workbench.js", import.meta.url),
     "utf8",
   );
-  assert.match(app, /prototypeReviewClosed\(requirement\)/);
-  assert.match(app, /\{ stageClosed \}/);
-  assert.match(app, /G2 已确认/);
+  assert.doesNotMatch(app, /prototypeReviewClosed\(requirement\)/);
+  assert.doesNotMatch(app, /\{ stageClosed \}/);
+  assert.doesNotMatch(app, /G2 已确认/);
   assert.match(app, /wb-prototype-requirement/);
-  assert.match(app, /wb_prototype_page_confirm/);
+  assert.doesNotMatch(app, /wb_prototype_page_confirm/);
   assert.doesNotMatch(app, /wb_prototype_submit/);
   assert.doesNotMatch(app, /wb-prototype-submit/);
   const html = fs.readFileSync(
@@ -716,31 +360,10 @@ test("prototype tab scopes pages by requirement and has no standalone G2 action"
   assert.doesNotMatch(html, /id="wb-prototype-submit"/);
 });
 
-test("pending failure decision disables requirement retry and explains why", () => {
-  const pending = {
-    id: "dec-fail",
-    ticket_id: "7",
-    reason: "agent 回合中断",
-  };
-  const requirement = { status: "stopped_failed", pending_failure_decision: pending };
-  assert.equal(
-    requirementPendingFailureNote(requirement),
-    "有失败票据 #7 待处理，请先在待办中处理恢复方式",
-  );
-  assert.equal(requirementPendingFailureNote({ status: "stopped_failed" }), "");
-  assert.equal(requirementRetryDisabled(requirement, false), true);
-  assert.equal(
-    requirementRetryDisabled({ status: "stopped_failed", pending_failure_decision: null }, false),
-    false,
-  );
-  assert.equal(
-    requirementRetryDisabled({ status: "stopped_failed", pending_failure_decision: null }, true),
-    true,
-  );
-});
 
 test("flow run status and actions follow run state without polling", () => {
   assert.equal(flowRunStatusLabel({ status: "running" }), "运行中");
+  assert.equal(flowRunStatusLabel({ status: "parked" }), "等待中");
   assert.equal(
     flowRunStatusLabel({ status: "paused", pause_reason: "gate" }),
     "已暂停（等待人工确认）",
@@ -755,6 +378,10 @@ test("flow run status and actions follow run state without polling", () => {
   );
   assert.deepEqual(
     flowRunActions({ status: "queued" }).map((action) => action.id),
+    ["cancel"],
+  );
+  assert.deepEqual(
+    flowRunActions({ status: "parked" }).map((action) => action.id),
     ["cancel"],
   );
   assert.deepEqual(
@@ -784,14 +411,18 @@ test("flow run status and actions follow run state without polling", () => {
     "执行中断，需要人工恢复；当前可取消",
   );
   assert.equal(flowRunPauseHint({ status: "running" }), "");
+  assert.match(
+    flowRunPauseHint({ status: "parked" }),
+    /活动节点等待 Agent 回合或到待办处理 Flow 请求/,
+  );
   assert.equal(
     flowRunStepText(
-      { id: "development", label: "开发执行" },
+      { id: "development", label: "开发与集成" },
       { related_tickets: [{ open: false }, { open: true }] },
     ),
-    "开发执行（1/2）",
+    "开发与集成（1/2）",
   );
-  assert.equal(flowRunStepText({ id: "g1", label: "G1 确认" }, {}), "G1 确认");
+  assert.equal(flowRunStepText({ id: "quality", label: "质量与 G4" }, {}), "质量与 G4");
 });
 
 test("ticket status tones distinguish todo, doing, blocked and done", () => {
@@ -802,70 +433,6 @@ test("ticket status tones distinguish todo, doing, blocked and done", () => {
   assert.equal(ticketStatusTone("unknown"), "pending");
 });
 
-test("decision history times and answer summary are formatted", () => {
-  const created = new Date(2026, 11, 27, 18, 1, 20).getTime();
-  const resolved = new Date(2026, 11, 27, 18, 1, 28).getTime();
-  assert.equal(formatLocalTimestamp(created), "2026-12-27 18:01:20");
-  assert.equal(formatLocalTimestamp(0), "");
-  assert.deepEqual(decisionTimes({
-    status: "pending",
-    created_at_ms: created,
-    updated_at_ms: resolved,
-  }), { created, processed: 0 });
-  assert.deepEqual(decisionTimes({
-    status: "resolved",
-    created_at_ms: created,
-    resolution: { at_ms: resolved },
-    history: [{ at_ms: created + 5000 }],
-  }), { created, processed: resolved });
-  assert.deepEqual(decisionTimes({
-    status: "cancelled",
-    created_at_ms: created,
-    updated_at_ms: created + 1000,
-    history: [{ status: "cancelled", at_ms: created + 2000 }],
-  }), { created, processed: created + 2000 });
-  assert.deepEqual(decisionTimes({
-    status: "resolved",
-    created_at_ms: created,
-    updated_at_ms: created + 3000,
-    history: [],
-  }), { created, processed: created + 3000 });
-  assert.equal(
-    decisionAnswerSummary({
-      questions: [{ key: "q1", title: "选一个", options: [{ id: "a", label: "方案 A" }, { id: "b", label: "方案 B" }] }],
-      answer: { answers: [{ key: "q1", selected: ["b"] }] },
-    }),
-    "选一个：方案 B",
-  );
-  assert.equal(
-    decisionAnswerSummary({
-      questions: [{ key: "q1", title: "选一个", options: [{ id: "a", label: "方案 A" }] }],
-      answer: { answers: [{ key: "q1", selected: [], free_text: "我的想法" }] },
-    }),
-    "选一个：（未选择）（自由填写：我的想法）",
-  );
-  assert.equal(
-    decisionAnswerSummary({
-      questions: [{ key: "q1", title: "选一个", options: [{ id: "a", label: "方案 A" }] }],
-      answer: {
-        answers: [{ key: "q1", selected: [], free_text: "我的想法" }],
-        free_text: "我的想法",
-      },
-    }),
-    "选一个：（未选择）（自由填写：我的想法）",
-  );
-  assert.equal(
-    decisionAnswerSummary({
-      options: [{ id: "approve", label: "批准" }, { id: "deny", label: "拒绝" }],
-      answer: { value: "approve" },
-    }),
-    "批准",
-  );
-  assert.equal(
-    decisionAnswerSummary({ answer: { free_text: "手写理由" } }),
-    "自由文本：手写理由",
-  );
-});
 
 test("ticket comment timestamp and completion detection", () => {
   const at = new Date(2026, 11, 27, 18, 1, 28).getTime();
@@ -878,33 +445,25 @@ test("ticket comment timestamp and completion detection", () => {
   assert.equal(isCompletionComment({ body: "普通评论" }), false);
 });
 
-test("requirement detail retry control exposes failed and blocked states", () => {
+test("requirement detail start control exposes pending, failed, active and blocked states", () => {
   const failed = requirementRetryControl({
     status: "stopped_failed",
     flow_active: false,
     blocked: false,
-    pending_failure_decision: null,
   });
   assert.equal(failed.visible, true);
   assert.equal(failed.disabled, false);
-  assert.equal(failed.label, "重新启动流程");
-  assert.match(failed.title, /从开发阶段续跑/);
+  assert.equal(failed.label, "重新启动全链路流程");
+  assert.match(failed.title, /重新从需求开始全链路流程/);
   const pending = requirementRetryControl({ status: "pending", flow_active: false });
   assert.equal(pending.visible, true);
-  assert.equal(pending.label, "继续/重新启动流程");
-  const completion = requirementRetryControl({
-    status: "completion_check",
-    flow_active: false,
-    blocked: false,
-    pending_failure_decision: null,
-  });
-  assert.equal(completion.visible, true);
-  assert.equal(completion.disabled, false);
-  assert.equal(completion.label, "完成核对");
-  assert.match(completion.title, /启动完成核对/);
-  const active = requirementRetryControl({ status: "development", flow_active: true });
+  assert.equal(pending.label, "启动全链路流程");
+  assert.match(pending.title, /从需求确认到发布/);
+  const active = requirementRetryControl({ status: "running", flow_active: true });
   assert.equal(active.visible, false);
   assert.equal(active.disabled, true);
+  const parked = requirementRetryControl({ status: "waiting", flow_active: true });
+  assert.equal(parked.visible, false);
   const blocked = requirementRetryControl({
     status: "pending",
     flow_active: false,
@@ -912,15 +471,11 @@ test("requirement detail retry control exposes failed and blocked states", () =>
   });
   assert.equal(blocked.disabled, true);
   assert.match(blocked.title, /阻塞/);
-  const failureDecision = requirementRetryControl({
-    status: "stopped_failed",
-    flow_active: false,
-    pending_failure_decision: { ticket_id: "7" },
-  });
-  assert.equal(failureDecision.disabled, true);
-  assert.match(failureDecision.title, /失败票据/);
   const completed = requirementRetryControl({ status: "completed", flow_active: false });
   assert.equal(completed.visible, false);
+  assert.equal(requirementRetryDisabled({ status: "stopped_failed" }, false), false);
+  assert.equal(requirementRetryDisabled({ status: "blocked", blocked: true }, false), true);
+  assert.equal(requirementRetryDisabled({ status: "completed" }, false), true);
 });
 
 test("detail stack returns to the originating detail", () => {
@@ -985,43 +540,16 @@ test("switching to the release tab refreshes selected project data", () => {
   );
 });
 
-test("workbench-view imports every model helper it calls", () => {
+test("workbench-view renders projects without legacy Decision helpers", () => {
   const source = fs.readFileSync(
     new URL("../package/payload/web/workbench-view.mjs", import.meta.url),
     "utf8",
   );
-  const importMatch = source.match(/import\s*\{([^}]+)\}\s*from\s*"\.\/workbench-model\.mjs"/);
-  assert.ok(importMatch, "workbench-view must import workbench-model");
-  const imported = new Set(
-    importMatch[1]
-      .split(",")
-      .map((name) => name.trim())
-      .filter(Boolean),
-  );
-  if (/\bselectedQuestionOptions\s*\(/.test(source)) {
-    assert.ok(imported.has("selectedQuestionOptions"), "selectedQuestionOptions import missing");
-  }
-  if (/\bselectedQuestionFreeText\s*\(/.test(source)) {
-    assert.ok(imported.has("selectedQuestionFreeText"), "selectedQuestionFreeText import missing");
-  }
+  assert.match(source, /export function renderProjects\(/);
+  assert.doesNotMatch(source, /renderDecisions|decisionAnswer|selectedQuestion|ticketRows/);
+  assert.doesNotMatch(source, /wb_decisions_/);
 });
 
-test("question cards always include an optional free-text input", () => {
-  const view = fs.readFileSync(
-    new URL("../package/payload/web/workbench-view.mjs", import.meta.url),
-    "utf8",
-  );
-  assert.match(view, /data-role="question-free-text"/);
-  assert.match(view, /input\.maxLength = 4000/);
-  assert.match(view, /selectedQuestionFreeText\(decision, question\)/);
-  assert.match(view, /item\.addEventListener\("input", \(\) => syncAnswerProgress\(item\)\)/);
-  const app = fs.readFileSync(
-    new URL("../package/payload/web/workbench.js", import.meta.url),
-    "utf8",
-  );
-  assert.match(app, /questionTexts/);
-  assert.match(app, /data-role="question-free-text"/);
-});
 
 test("release attachment actions use icons instead of text buttons", () => {
   const icons = fs.readFileSync(
@@ -1046,37 +574,20 @@ test("release attachment actions use icons instead of text buttons", () => {
   assert.match(css, /\.wb-icon-btn\.ghost \{[^}]*border-color:\s*transparent;[^}]*background:\s*transparent;/s);
   assert.match(css, /\.wb-release-attachment \{[^}]*display:\s*flex;[^}]*gap:\s*12px;/s);
   assert.match(css, /\.wb-release-attachment-actions \{[^}]*gap:\s*4px;[^}]*margin-left:\s*auto;/s);
-  assert.match(details, /row\.status === "published" \? "发布提交" : "待发布提交"/);
+  assert.doesNotMatch(details, /row\.commits|wb-release-commits/);
 });
 
-test("release detail commit history is collapsed by default", () => {
+test("release detail drops retired commit history UI", () => {
   const details = fs.readFileSync(
     new URL("../package/payload/web/workbench-details.mjs", import.meta.url),
     "utf8",
   );
-  assert.match(details, /const commitSection = document\.createElement\("details"\)/);
-  assert.match(details, /commitSection\.className = "wb-detail-section wb-release-commits"/);
-  assert.match(details, /const commitSummary = document\.createElement\("summary"\)/);
-  assert.match(details, /commitSummary\.className = "wb-section-head wb-release-commits-toggle"/);
-  assert.match(details, /commitHeading\.textContent = `\$\{commitTitle\}（\$\{commits\.length\}）`/);
-  assert.match(details, /commitSection\.append\(commitSummary, list\)/);
-  assert.doesNotMatch(details, /commitSection\.open\s*=/);
+  assert.doesNotMatch(details, /commits/);
   const css = fs.readFileSync(
     new URL("../package/payload/web/workbench.css", import.meta.url),
     "utf8",
   );
-  assert.match(
-    css,
-    /\n\.wb-release-commits-toggle \{[^}]*cursor:\s*pointer;[^}]*list-style:\s*none;/s,
-  );
-  assert.match(
-    css,
-    /\n\.wb-release-commits-toggle::before \{[^}]*border-right:[^}]*transform:\s*rotate\(-45deg\);/s,
-  );
-  assert.match(
-    css,
-    /\n\.wb-release-commits\[open\] > \.wb-release-commits-toggle::before \{[^}]*transform:\s*rotate\(45deg\);/s,
-  );
+  assert.doesNotMatch(css, /wb-release-commits/);
 });
 
 test("project creation keeps headless while quality check and fast mode move to project settings", () => {
@@ -1123,13 +634,11 @@ test("project creation keeps headless while quality check and fast mode move to 
   assert.match(settingsDialog, /id="wb-settings-headless"[^>]*\/> 无页面应用 <span class="wb-hint-tip"/);
   assert.match(settingsDialog, /id="wb-settings-self-hosted-ui"[^>]*\/> 自带 UI <span class="wb-hint-tip"/);
   assert.match(settingsDialog, /id="wb-settings-fast-mode"[^>]*\/> 极速模式 <span class="wb-hint-tip"/);
-  assert.match(settingsDialog, /id="wb-settings-quality-check"[^>]*\/> 质量检查 <span class="wb-hint-tip"/);
+  assert.doesNotMatch(settingsDialog, /wb-settings-quality-check|质量检查/);
   assert.doesNotMatch(settingsDialog, /wb-settings-skip-review|快速交付/);
   assert.match(settingsDialog, /title="跳过原型\/G2，不声明 UI 入口"/);
   assert.match(settingsDialog, /title="跳过 Svelte 原型\/G2，保留自带 payload\/WebASM UI 入口"/);
-  assert.match(settingsDialog, /title="开启后执行 code review 与完成核对确认，关闭则跳过"/);
-  assert.match(settingsDialog, /title="跳过原型\/G2，不声明 UI 入口"/);
-  assert.match(settingsDialog, /title="强制串行、直接使用 \/implement；实施需求时直接建一张开发票进入开发"/);
+  assert.match(settingsDialog, /title="跳过原型\/G2；需求确认后直接拆票并进入开发"/);
 });
 
 test("complex headless projects do not render the pages group", () => {
@@ -1180,27 +689,6 @@ test("project dialog uses neutral placeholder and centered action buttons", () =
   assert.match(css, /\.btn \{[^}]*justify-content:\s*center;/s);
 });
 
-test("pending decisions can be skipped into history", () => {
-  assert.equal(STATUS_LABELS.skipped, "已跳过");
-  const js = fs.readFileSync(
-    new URL("../package/payload/web/workbench.js", import.meta.url),
-    "utf8",
-  );
-  assert.match(js, /onSkip\(decision\)/);
-  assert.match(js, /call\("wb_decisions_skip"/);
-  const view = fs.readFileSync(
-    new URL("../package/payload/web/workbench-view.mjs", import.meta.url),
-    "utf8",
-  );
-  assert.match(view, /skip\.textContent = "跳过"/);
-  assert.match(view, /decision\.status === "skipped"/);
-  assert.match(view, /STATUS_LABELS\[row\.status\]/);
-  const css = fs.readFileSync(
-    new URL("../package/payload/web/workbench.css", import.meta.url),
-    "utf8",
-  );
-  assert.match(css, /\.wb-badge\.skipped \{/);
-});
 
 
 test("workbench comments render markdown including quoted blocks", () => {
@@ -1225,81 +713,7 @@ test("workbench comments render markdown including quoted blocks", () => {
   assert.match(css, /\.wb-comment-body \{[^}]*white-space:\s*normal;/s);
 });
 
-test("failure decision titles separate the question from the long reason", () => {
-  const reason = "实现已完成并提交在票据 worktree。\n\n待用户决定：1) 提交或丢弃 releases/pending.json；2) 重跑 finish。";
-  const legacy = {
-    source: "agent.failure",
-    question: `票据 1 失败：如何处理？原因：${reason}`,
-    question_reason: reason,
-  };
-  assert.equal(decisionQuestionTitle(legacy), "票据 1 失败：如何处理？");
-  assert.equal(decisionFailureReason(legacy), reason);
-  assert.equal(
-    decisionQuestionTitle({
-      source: "agent.failure",
-      question: "票据 1 失败：如何处理？",
-      question_reason: reason,
-    }),
-    "票据 1 失败：如何处理？",
-  );
-  const agentTitle = "主工作区 releases/pending.json 未提交导致 finish 被拦，如何处理？";
-  assert.equal(
-    decisionQuestionTitle({
-      source: "agent.failure",
-      question: agentTitle,
-      question_reason: reason,
-      links: { ticket_id: "1" },
-    }),
-    "票据 1 失败：如何处理？",
-  );
-  assert.equal(
-    decisionQuestionTitle({
-      source: "agent.failure",
-      question: agentTitle,
-      question_reason: reason,
-    }),
-    "失败恢复：如何处理？",
-  );
-  assert.equal(
-    decisionQuestionTitle({
-      source: "agent.question",
-      question: "为什么失败原因：需要保留？",
-    }),
-    "为什么失败原因：需要保留？",
-  );
-  assert.equal(
-    decisionFailureReason({
-      source: "agent.question",
-      question_reason: "诊断信息",
-    }),
-    "",
-  );
-  assert.equal(
-    decisionFailureReason({
-      source: "agent.failure",
-      question: "票据 1 失败：如何处理？原因：旧数据没有 question_reason",
-    }),
-    "旧数据没有 question_reason",
-  );
-});
 
-test("pending failure cards fold the reason separately from the title", () => {
-  const view = fs.readFileSync(
-    new URL("../package/payload/web/workbench-view.mjs", import.meta.url),
-    "utf8",
-  );
-  assert.match(view, /decisionQuestionTitle\(decision\)/);
-  assert.match(view, /decisionFailureReason\(decision\)/);
-  assert.match(view, /item\.append\(renderFailureReason\(failureReason\)\)/);
-  assert.match(view, /summary\.textContent = "查看失败原因"/);
-  assert.match(view, /renderMarkdown\(body, reason\)/);
-  const css = fs.readFileSync(
-    new URL("../package/payload/web/workbench.css", import.meta.url),
-    "utf8",
-  );
-  assert.match(css, /\.wb-decision-reason > summary/);
-  assert.match(css, /\.wb-decision-reason-body/);
-});
 
 await testAsync("operation runner rejects duplicate foreground work until first finishes", async () => {
   const busyChanges = [];
@@ -1438,15 +852,14 @@ test("workbench shows indeterminate progress and disables actions while busy", (
   assert.match(app, /refresh\(\{ background: true \}\)/);
 });
 
-test("workbench confirms prototype pages and attachment removals before deleting", () => {
+test("workbench confirms page/requirement deletes and attachment removals", () => {
   const app = fs.readFileSync(
     new URL("../package/payload/web/workbench.js", import.meta.url),
     "utf8",
   );
   const prototypeDelete = app.match(/async function deletePrototypePage\(page\) \{[\s\S]*?\n\}/)?.[0] || "";
   assert.match(prototypeDelete, /const ok = await confirmAction\(/);
-  assert.match(prototypeDelete, /confirm: confirmed/);
-  assert.doesNotMatch(prototypeDelete, /if \(confirmed\) \{\s*const ok/);
+  assert.doesNotMatch(prototypeDelete, /confirmed|confirm: true/);
   const requirementDelete = app.match(/async function deleteRequirement\(requirement\) \{[\s\S]*?\n\}/)?.[0] || "";
   assert.match(requirementDelete, /confirmAction\(/);
   const existingAttachments = app.match(/function renderRequirementExistingAttachments\(\) \{[\s\S]*?\n\}/)?.[0] || "";
@@ -1697,7 +1110,7 @@ test("mobile workbench lists become cards, comments expand and phase tabs split 
   assert.match(workitems, /statusCell\.dataset\.label = "状态"/);
   const prototype = read("workbench-prototype.mjs");
   assert.match(prototype, /nameCell\.dataset\.label = "页面名"/);
-  assert.match(prototype, /statusCell\.dataset\.label = "状态"/);
+  assert.doesNotMatch(prototype, /statusCell\.dataset\.label = "状态"/);
   const app = read("workbench.js");
   assert.match(app, /published\.dataset\.label = "发布时间"/);
   assert.match(app, /status\.dataset\.label = "状态"/);
@@ -1732,11 +1145,11 @@ test("todo drawer expands to the full viewport and keeps its existing controls",
   assert.match(html, /id="wb-flow-requests-empty"/);
   assert.match(html, /id="wb-flow-todo-open"/);
   assert.match(html, /id="wb-todo-toggle"[^>]*aria-controls="wb-todo-drawer"/);
-  assert.match(html, /id="wb-decision-filter-pending"/);
-  assert.match(html, /id="wb-decision-filter-history"/);
+  assert.match(html, /id="wb-request-filter-pending"/);
+  assert.match(html, /id="wb-request-filter-history"/);
+  assert.match(html, /id="wb-requests-summary"/);
   assert.match(html, /id="wb-todo-close"/);
-  assert.match(html, /id="wb-decisions"/);
-  assert.match(html, /id="wb-decisions-empty"/);
+  assert.doesNotMatch(html, /id="wb-decisions"|id="wb-decisions-empty"|wb-legacy-decisions/);
 
   const js = fs.readFileSync(
     new URL("../package/payload/web/workbench.js", import.meta.url),
@@ -1748,26 +1161,5 @@ test("todo drawer expands to the full viewport and keeps its existing controls",
   assert.match(js, /event\.key === "Escape" && !\$\("wb-todo-drawer"\)\?\.hidden/);
 });
 
-test("needs-triage bugs expose the triage action in list and detail views", () => {
-  const read = (name) =>
-    fs.readFileSync(new URL(`../package/payload/web/${name}`, import.meta.url), "utf8");
-  const workitems = read("workbench-workitems.mjs");
-  assert.match(workitems, /item\.labels\.includes\("needs-triage"\)/);
-  assert.match(workitems, /const actionLabel = needsTriage \? "分诊" : "实施"/);
-  assert.match(workitems, /needsTriage \? handlers\.onTriage\(item\) : handlers\.onImplement\(item\)/);
-  assert.match(workitems, /item\.triage_running === true/);
-  assert.match(workitems, /triageRunning \? "分诊中" : statusLabel\(item\.status\)/);
-  assert.match(workitems, /if \(!triageRunning\) bar\.append\(implement\)/);
-  const details = read("workbench-details.mjs");
-  assert.match(details, /item\.triage_running === true/);
-  assert.match(details, /implement\.textContent = triageRunning \? "分诊中…" : needsTriage \? "分诊" : "实施"/);
-  assert.match(details, /implement\.disabled = triageRunning \|\|/);
-  assert.match(details, /needsTriage \? handlers\.Triage\(item\) : handlers\.Implement\(item\)/);
-  const icons = read("workbench-icons.mjs");
-  assert.match(icons, /triage:/);
-  const app = read("workbench.js");
-  assert.match(app, /await call\("wb_work_item_triage"/);
-  assert.match(app, /onTriage\(item\)/);
-});
 
 console.log(`workbench-ui: ${passed} tests passed`);

@@ -1,5 +1,5 @@
-//! 开发票据 worktree：默认每票独立 git worktree；串行开发共用一个 session worktree。
-//! 提交、带锁集成、推送与清理共用本模块。只有 workbench 写主工作区；agent 会话的
+//! 交付 flow 的 worktree：effort 作用域共享一个 worktree，ticket 作用域保留给显式调用。
+//! 提交、带锁集成、推送与清理共用本模块；只有 workbench 写主工作区，Agent 会话的
 //! workspace 绑定到具体 worktree。
 
 use std::path::{Path, PathBuf};
@@ -11,15 +11,7 @@ use serde_json::{json, Value};
 
 static WORKTREE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-/// worktree 创建/集成/清理共用一把进程内锁，保证主工作区 git index/merge 串行。
-pub fn lock() -> MutexGuard<'static, ()> {
-    WORKTREE_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// 非阻塞尝试获取 worktree 锁；新 flow 领域动作用它做可取消等待（旧路径仍用 [`lock`]）。
+/// 非阻塞尝试获取 worktree 锁；flow 领域动作用它做可取消等待。
 pub fn try_lock() -> Option<MutexGuard<'static, ()>> {
     WORKTREE_LOCK
         .get_or_init(|| Mutex::new(()))
@@ -33,17 +25,6 @@ pub struct WorktreeInfo {
     pub path: PathBuf,
     pub branch: String,
     pub base_branch: String,
-}
-
-impl WorktreeInfo {
-    pub fn to_json(&self) -> Value {
-        json!({
-            "worktree_key": self.key,
-            "worktree_path": self.path.to_string_lossy(),
-            "worktree_branch": self.branch,
-            "base_branch": self.base_branch,
-        })
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -190,8 +171,10 @@ fn branch_exists(workspace: &Path, branch: &str) -> Result<bool, String> {
     }
 }
 
-/// 创建或复用 worktree。已存在且是同一分支的 worktree 时直接复用，保留未提交改动。
-pub fn prepare(
+/// 按已有 key 创建或复用 worktree：共享车道后续调用与重试沿用同一 key，
+/// 避免中途切换模式或手工指定 key 后另建一份工作区。
+#[cfg(test)]
+fn prepare(
     workspace: &Path,
     project_slug: &str,
     effort: &str,
@@ -201,8 +184,6 @@ pub fn prepare(
     prepare_key(workspace, &key)
 }
 
-/// 按已有 key 创建或复用 worktree：串行会话后续票据和重试沿用第一条 execution
-/// 记录里的 key，避免中途切换模式或手工指定会话后另建一份工作区。
 pub fn prepare_key(workspace: &Path, key: &str) -> Result<WorktreeInfo, String> {
     ensure_repo(workspace)?;
     ensure_ignored(workspace)?;
@@ -464,16 +445,6 @@ pub fn cleanup_if_safe(
         reason: None,
         branch_removed,
     })
-}
-
-/// 清理记录里的 worktree 路径；用于取消/删除票据等显式清理路径。
-pub fn cleanup_for_record(
-    workspace: &Path,
-    path: &str,
-    branch: &str,
-) -> Result<CleanupResult, String> {
-    let base_branch = current_branch(workspace)?;
-    cleanup_if_safe(workspace, Path::new(path), branch, &base_branch)
 }
 
 pub fn cleanup_result_json(cleanup: &Result<CleanupResult, String>) -> Value {

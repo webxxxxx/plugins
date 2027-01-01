@@ -12,7 +12,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
-use svcd_plugin::{log_warn, Cancel, Peer};
+use svcd_plugin::{Cancel, Peer};
 
 use crate::components::Paths;
 use crate::flow_worker::{DomainActions, DomainOutcome};
@@ -280,7 +280,7 @@ impl FlowOps for WebxuiOps {
     }
 }
 
-/// 统一同步发布路径的待发布记录维护（旧异步发布任务与 flow 领域动作共用）。
+/// 统一同步发布路径（旧异步发布任务与 flow 领域动作共用）。
 /// `cancel` 只在进入发布前检查；template/store 的 peer 调用本身不支持中途取消，
 /// 发布开始后不会伪造“取消成功”。
 pub(crate) fn publish_sync_with(
@@ -306,36 +306,11 @@ pub(crate) fn publish_sync_with(
             }
         }
     }
-    let pending = effective
-        .get("pending_id")
-        .and_then(Value::as_str)
-        .is_some_and(|value| !value.trim().is_empty());
-    if pending {
-        crate::workbench::begin_pending_publish(&webui.workbench, &effective)?;
-    }
     let result = match capability {
         "publish_app" => webui.publish_app(&effective),
         "publish_workspace" => webui.publish_workspace(&effective),
         _ => webui.publish_unified(&effective),
     };
-    if pending {
-        match &result {
-            Ok(value) => {
-                if let Err(error) =
-                    crate::workbench::finish_pending_publish(&webui.workbench, &effective, value)
-                {
-                    log_warn!("finish pending release: {error}");
-                }
-            }
-            Err(error) => {
-                if let Err(mark_error) =
-                    crate::workbench::fail_pending_publish(&webui.workbench, &effective, error)
-                {
-                    log_warn!("mark pending release failed: {mark_error}");
-                }
-            }
-        }
-    }
     result
 }
 

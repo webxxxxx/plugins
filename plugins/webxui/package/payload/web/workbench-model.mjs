@@ -1,34 +1,5 @@
-// 交付工作台 UI 的纯逻辑（票 09）：只做表单/投影/校验，不碰 DOM 与网络。
+// 交付工作台 UI 的纯逻辑：只做表单/投影/校验，不碰 DOM 与网络。
 // Node 可直接 import 做单测；浏览器里由 workbench.js 引用。
-
-export const STAGE_LABELS = {
-  requirement: '需求与规格',
-  prototype: '原型设计',
-  development: '开发',
-  release: '发布',
-  released: '已发布',
-};
-
-export const GATE_LABELS = {
-  G1: '拆解确认',
-  G2: '原型确认',
-  G3: '开发完成',
-  G4: '发布确认',
-};
-
-export const STATUS_LABELS = {
-  pending: '待决定',
-  resolved: '已决定',
-  cancelled: '已取消',
-  skipped: '已跳过',
-};
-
-export const TICKET_STATUS_LABELS = {
-  todo: '待办',
-  doing: '进行中',
-  blocked: '阻塞',
-  done: '完成',
-};
 
 /** 票据状态徽标色调：待实施 warning（琥珀）、实施中蓝色、阻塞红、完成绿。 */
 export function ticketStatusTone(status) {
@@ -38,60 +9,13 @@ export function ticketStatusTone(status) {
   return 'pending';
 }
 
-export const REQUIREMENT_ATTACHMENT_MAX_FILES = 8;
-export const REQUIREMENT_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
-export const REQUIREMENT_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
-
-/** requirement 工件 content 兼容旧文本与新 `{text, attachments}` 对象。 */
-export function parseRequirementContent(content) {
-  if (typeof content === 'string') return { text: content, attachments: [] };
-  if (content && typeof content === 'object' && !Array.isArray(content)) {
-    return {
-      text: typeof content.text === 'string' ? content.text : '',
-      attachments: Array.isArray(content.attachments) ? content.attachments : [],
-    };
-  }
-  return { text: '', attachments: [] };
-}
-
-/** 保存时没有附件就保持纯文本，有附件才写 `{text, attachments}`。 */
-export function requirementContentForSave(text, attachments) {
-  const rows = Array.isArray(attachments) ? attachments : [];
-  return rows.length > 0 ? { text: String(text ?? ''), attachments: rows } : String(text ?? '');
-}
-
-/** 前端先校验附件数量/大小；服务端仍会再校验一次。 */
-export function validateRequirementFiles(existingCount, files) {
-  const incoming = Array.from(files ?? []);
-  const existing = Number.isFinite(Number(existingCount)) ? Math.max(0, Number(existingCount)) : 0;
-  if (existing + incoming.length > REQUIREMENT_ATTACHMENT_MAX_FILES) {
-    return { ok: false, error: `最多添加 ${REQUIREMENT_ATTACHMENT_MAX_FILES} 个附件` };
-  }
-  for (const file of incoming) {
-    const name = String(file?.name || '附件');
-    const size = Number(file?.size || 0);
-    if (!Number.isFinite(size) || size <= 0) {
-      return { ok: false, error: `附件为空或大小无效：${name}` };
-    }
-    const image = String(file?.type || '').toLowerCase().startsWith('image/');
-    const limit = image ? REQUIREMENT_IMAGE_MAX_BYTES : REQUIREMENT_ATTACHMENT_MAX_BYTES;
-    if (size > limit) {
-      return {
-        ok: false,
-        error: `${image ? '图片' : '附件'}过大（最大 ${limit / 1024 / 1024}MB）：${name}`,
-      };
-    }
-  }
-  return { ok: true };
-}
-
 function asText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
 /**
  * 创建项目表单 → wb_project_create 参数；校验失败抛 Error。
- * 质量检查（内部字段 skip_review，界面取反）与极速模式（fast_mode）统一在创建后的项目设置中修改，不随创建请求发送。
+ * 极速模式（fast_mode）统一在创建后的项目设置中修改，不随创建请求发送。
  */
 export function projectCreateArgs(form) {
   const workspace = asText(form?.workspace);
@@ -161,171 +85,11 @@ export function importedProjectSelection(id, complexes) {
     : 'project';
 }
 
-/** 手动添加 Decision 表单 → wb_decisions_open 参数。 */
-export function decisionOpenArgs(projectId, form) {
-  const question = asText(form?.question);
-  if (!question) throw new Error('问题不能为空');
-  const rawOptions = asText(form?.options)
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const options = rawOptions.map((line, index) => {
-    const [id, ...rest] = line.split('|');
-    if (rest.length > 0 && asText(id)) {
-      return { id: asText(id), label: asText(rest.join('|')) };
-    }
-    return { id: `opt${index + 1}`, label: line };
-  });
-  const args = {
-    project_id: projectId,
-    question,
-    options,
-    allow_free_text: Boolean(form?.allowFreeText),
-    resolver: { kind: 'human', auto: false },
-    source: 'manual',
-  };
-  if (options.length === 0 && !args.allow_free_text) {
-    throw new Error('至少需要一个选项，或允许自由文本');
-  }
-  return args;
-}
-
-/** 待办回答控件 → wb_decisions_resolve 的 answer（与后端同样校验）。 */
-export function decisionAnswer(decision, input) {
-  if (!decision || decision.status !== 'pending') {
-    throw new Error('这个待办不是待决定状态');
-  }
-  const questions = Array.isArray(decision.questions) ? decision.questions : [];
-  if (questions.length > 0) {
-    const submitted = Array.isArray(input?.answers) ? input.answers : [];
-    if (submitted.length !== questions.length) {
-      throw new Error('请一次回答全部问题');
-    }
-    const answers = questions.map((question, index) => {
-      const item =
-        submitted.find((answer) => answer?.key === question.key) || submitted[index];
-      const selected = Array.isArray(item?.selected)
-        ? [...new Set(item.selected.map((value) => String(value)).filter(Boolean))]
-        : [];
-      const freeText = asText(item?.freeText ?? item?.free_text);
-      const optionIds = new Set((question.options || []).map((option) => option.id));
-      if (!selected.length && !freeText) {
-        throw new Error(`请回答：${question.title || question.key}`);
-      }
-      if (!question.multiple && selected.length > 1) {
-        throw new Error(`单选题只能选择一个答案：${question.title || question.key}`);
-      }
-      if (freeText.length > 4000) throw new Error("自由填写最多 4000 个字符");
-      if (selected.some((value) => !optionIds.has(value))) {
-        throw new Error('选项不存在');
-      }
-      const answer = { key: question.key, selected };
-      if (freeText) answer.free_text = freeText;
-      return answer;
-    });
-    return { answers };
-  }
-  const optionId = asText(input?.optionId);
-  const freeText = asText(input?.freeText);
-  if (optionId) {
-    const option = (decision.options || []).find(
-      (row) => row.id === optionId || row.label === optionId,
-    );
-    if (!option) throw new Error('选项不存在');
-    if (freeText && !decision.allow_free_text) {
-      throw new Error('该待办不允许自由文本');
-    }
-    const answer = { value: option.id, label: option.label };
-    if (freeText) answer.free_text = freeText;
-    return answer;
-  }
-  if (!freeText) throw new Error('请选择一个选项或填写自由文本');
-  if (!decision.allow_free_text) throw new Error('该待办不允许自由文本');
-  return { value: freeText, free_text: freeText };
-}
-
-/** 把进度投影成 UI 行（阶段顺序固定，缺字段时降级为空）。 */
-export function progressRows(progress) {
-  const stages = progress?.stages || [];
-  return stages.map((stage) => ({
-    id: stage.id,
-    label: STAGE_LABELS[stage.id] || stage.id,
-    done: Boolean(stage.done),
-  }));
-}
-
-export function gateRows(progress) {
-  const gates = progress?.gates || {};
-  return ['G1', 'G2', 'G3', 'G4'].map((id) => ({
-    id,
-    label: GATE_LABELS[id],
-    done: Boolean(gates[id]),
-  }));
-}
-
-/** 票据列表行：未完成阻塞项展示出来，UI 不自行发明 ready 规则。 */
-export function ticketRows(tickets) {
-  return (tickets || []).map((ticket) => {
-    const blockers = Array.isArray(ticket.blocked_by) ? ticket.blocked_by : [];
-    return {
-      id: ticket.id,
-      title: ticket.title || ticket.id,
-      status: ticket.status || 'todo',
-      statusLabel: TICKET_STATUS_LABELS[ticket.status] || ticket.status || 'todo',
-      blockers,
-      ready: Boolean(ticket.ready),
-    };
-  });
-}
-
 /** 服务端错误 → 一行可读文本（含 stale_revision/阻塞等业务提示）。 */
 export function errorMessage(error) {
   if (!error) return '未知错误';
   const text = typeof error === 'string' ? error : error.message || String(error);
   return text.replace(/^Error:\s*/, '') || '未知错误';
-}
-
-export function nextStageLabel(progress) {
-  return STAGE_LABELS[progress?.current_stage] || progress?.current_stage || '未知';
-}
-
-/** 已解决 question 的勾选态：优先 answer.answers，兼容旧单题 answer.value/values。 */
-export function selectedQuestionOptions(decision, question) {
-  const answers = decision?.answer?.answers;
-  if (Array.isArray(answers)) {
-    const row = answers.find(
-      (answer) =>
-        answer &&
-        (answer.key === question?.key ||
-          (question?.interaction_id && answer.interaction_id === question.interaction_id)),
-    );
-    return Array.isArray(row?.selected) ? row.selected.map((value) => String(value)) : [];
-  }
-  const questions = Array.isArray(decision?.questions) ? decision.questions : [];
-  if (questions.length !== 1) return [];
-  if (Array.isArray(decision?.answer?.values)) {
-    return decision.answer.values.map((value) => String(value));
-  }
-  return typeof decision?.answer?.value === 'string' ? [decision.answer.value] : [];
-}
-
-/** 已解决 question 的自由填写：优先 answer.answers 对应题，兼容旧单题顶层字段。 */
-export function selectedQuestionFreeText(decision, question) {
-  const answers = decision?.answer?.answers;
-  if (Array.isArray(answers)) {
-    const row = answers.find(
-      (answer) =>
-        answer &&
-        (answer.key === question?.key ||
-          (question?.interaction_id && answer.interaction_id === question.interaction_id)),
-    );
-    const text = row?.free_text ?? row?.freeText;
-    return typeof text === 'string' ? text : "";
-  }
-  const questions = Array.isArray(decision?.questions) ? decision.questions : [];
-  if (questions.length !== 1) return "";
-  const text = decision?.answer?.free_text ?? decision?.answer?.freeText;
-  return typeof text === 'string' ? text : "";
 }
 
 /** 本地时间统一显示到秒；悬停 title 用同一完整本地时间。 */
@@ -335,52 +99,6 @@ export function formatLocalTimestamp(ms) {
   const date = new Date(value);
   const pad = (part) => String(part).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
-/** 待办历史时间：创建时间固定；处理时间取 resolution.at_ms，其次最后一条 history/updated_at_ms。 */
-export function decisionTimes(decision) {
-  const created = Number(decision?.created_at_ms) || 0;
-  if (!created) return { created: 0, processed: 0 };
-  if (decision?.status === 'pending') return { created, processed: 0 };
-  const history = Array.isArray(decision?.history) ? decision.history : [];
-  const processed =
-    Number(decision?.resolution?.at_ms) ||
-    Number(history[history.length - 1]?.at_ms) ||
-    Number(decision?.updated_at_ms) ||
-    0;
-  return { created, processed };
-}
-
-/** 历史答案摘要：多题/自由文本/选项标签，用于展开面板的“答案”字段。 */
-export function decisionAnswerSummary(decision) {
-  const answer = decision?.answer || {};
-  const free = answer.free_text ?? answer.freeText;
-  if (Array.isArray(answer.answers)) {
-    const questions = Array.isArray(decision?.questions) ? decision.questions : [];
-    const rows = answer.answers.map((item, index) => {
-      const question = questions.find((row) => row?.key === item?.key) || questions[index];
-      const selected = Array.isArray(item?.selected)
-        ? item.selected.map((value) => String(value))
-        : [];
-      const labels = selected.map(
-        (id) => (question?.options || []).find((option) => option.id === id)?.label || id,
-      );
-      const title = question?.title || question?.key || `Q${index + 1}`;
-      const freeText = asText(item?.free_text ?? item?.freeText);
-      return `${title}：${labels.join('、') || '（未选择）'}${freeText ? `（自由填写：${freeText}）` : ''}`;
-    });
-    const hasQuestionFreeText = answer.answers.some((item) =>
-      Boolean(asText(item?.free_text ?? item?.freeText)),
-    );
-    if (free && !hasQuestionFreeText) rows.push(`自由文本：${free}`);
-    return rows.join('；');
-  }
-  const value = answer.value ?? answer.optionId ?? answer.label;
-  const options = Array.isArray(decision.options) ? decision.options : [];
-  const label = options.find((option) => option?.id === value)?.label || value;
-  return [typeof label === 'string' ? label : '', free ? `自由文本：${free}` : '']
-    .filter(Boolean)
-    .join('；');
 }
 
 /** 评论时间：有 atMs/at_ms 显示本地到秒，否则空（UI 显示时间未知）。 */
@@ -400,56 +118,6 @@ export function isCompletionComment(comment) {
   );
 }
 
-/** 审批类历史 Decision 的状态文案：resolved + approve/deny 明确显示批准/拒绝。 */
-export function decisionStatusLabel(decision) {
-  if (decision?.source !== "agent.approval" || decision?.status !== "resolved") return null;
-  const raw = String(decision?.answer?.value ?? decision?.answer?.label ?? "").trim().toLowerCase();
-  if (["approve", "approved", "批准", "允许"].includes(raw)) return { text: "已批准", variant: "done" };
-  if (["deny", "denied", "reject", "拒绝"].includes(raw)) return { text: "已拒绝", variant: "danger" };
-  return null;
-}
-
-const LEGACY_FAILURE_QUESTION =
-  /^票据\s+.+?\s*失败\s*[：:]\s*如何处理\s*[？?]\s*原因\s*[：:]([\s\S]*)$/;
-const FAILURE_QUESTION_PREFIX = /^票据\s+.+?\s*失败\s*[：:]/;
-
-/** 失败恢复 Decision 的展示标题：旧数据把原因拼在 question 里，这里只取问题部分。 */
-export function decisionQuestionTitle(decision) {
-  const question = typeof decision?.question === "string" ? decision.question.trim() : "";
-  if (!question || decision?.source !== "agent.failure") return question;
-  if (LEGACY_FAILURE_QUESTION.test(question)) {
-    const marker = question.search(/\s*原因\s*[：:]/);
-    return marker > 0 ? question.slice(0, marker).trim() : question;
-  }
-  if (FAILURE_QUESTION_PREFIX.test(question)) return question;
-  const ticket = String(decision?.links?.ticket_id ?? "").trim();
-  return ticket ? `票据 ${ticket} 失败：如何处理？` : "失败恢复：如何处理？";
-}
-
-/** 失败恢复 Decision 的详情原因：优先 question_reason，旧数据回退到 question 后缀。 */
-export function decisionFailureReason(decision) {
-  if (decision?.source !== "agent.failure") return "";
-  const explicit =
-    typeof decision?.question_reason === "string" ? decision.question_reason.trim() : "";
-  if (explicit) return explicit;
-  const question = typeof decision?.question === "string" ? decision.question.trim() : "";
-  const match = question.match(LEGACY_FAILURE_QUESTION);
-  return match?.[1]?.trim() || "";
-}
-
-/** 需求最后一面确认后自动形成需求级 G2；保留 G2 状态供开发阶段展示。 */
-export function prototypeReviewClosed(requirement) {
-  return requirement?.prototype_confirmed === true;
-}
-
-/** 需求仍有失败票据待处理时的提示文案；无 pending failure Decision 时为空。 */
-export function requirementPendingFailureNote(requirement) {
-  const pending = requirement?.pending_failure_decision;
-  if (!pending || typeof pending !== "object") return "";
-  const ticket = pending.ticket_id ? ` #${pending.ticket_id} ` : "";
-  return `有失败票据${ticket}待处理，请先在待办中处理恢复方式`;
-}
-
 /** 复杂项目发布弹框固定选项：模式固定 fat；打包形态按检测结果（无依赖=标准 spk）。 */
 export function releaseFixedOptions(prepare) {
   return {
@@ -458,34 +126,20 @@ export function releaseFixedOptions(prepare) {
   };
 }
 
-/** 项目自动审批 question 阶段；对话框与保存载荷共用这一顺序。 */
+/** 项目自动审批 question 阶段；与 delivery flow 的 managed_turn stage 同名。 */
 export const AUTO_APPROVAL_STAGES = [
   { id: "requirement", label: "需求阶段" },
   { id: "prototype", label: "原型阶段" },
-  { id: "spec", label: "规格阶段" },
+  { id: "tickets", label: "拆票阶段" },
   { id: "development", label: "开发阶段" },
-  { id: "complete", label: "完成阶段" },
+  { id: "quality", label: "质量阶段" },
 ];
 
 /** 自动审批表单 → wb_project_auto_approval_set 的 auto_approval 载荷。 */
 export function autoApprovalSettings(input) {
-  const gates = input?.gates || {};
   const selected = new Set(Array.isArray(input?.stages) ? input.stages : []);
-  const headless = input?.headless === true;
-  const selfHostedUi = input?.self_hosted_ui === true;
-  const fastMode = input?.fast_mode === true;
   return {
-    version: 1,
-    gates: {
-      G1: gates.G1 === true,
-      G2:
-        !skipsPrototypeFlags({
-          headless,
-          self_hosted_ui: selfHostedUi,
-          fast_mode: fastMode,
-        }) && gates.G2 === true,
-      G4: gates.G4 === true,
-    },
+    version: 2,
     questions: {
       stages: AUTO_APPROVAL_STAGES.filter(({ id }) => selected.has(id)).map(({ id }) => id),
       mode: "recommended",
@@ -521,39 +175,35 @@ export function popDetailStack(stack) {
   return { parent, stack: rows };
 }
 
-/** 重试按钮在 pending failure Decision 存在时必须禁用，避免绕过 Decision 另起 run。 */
-export function requirementRetryDisabled(requirement, active) {
+/** 启动/重试按钮门槛：被阻塞、运行中或已完成时禁用。 */
+export function requirementRetryDisabled(requirement, active = requirement?.flow_active === true) {
   return (
     requirement?.blocked === true ||
     active === true ||
-    requirement?.status === "completed" ||
-    Boolean(requirement?.pending_failure_decision)
+    requirement?.status === "completed"
   );
 }
 
-/** 需求详情“继续/重新启动流程”按钮状态：失败/停止后给出明显入口，复用 implement 从合适阶段续跑。 */
+/** 需求详情“启动/重新启动全链路流程”按钮状态。 */
 export function requirementRetryControl(requirement) {
   const active = requirement?.flow_active === true;
   const visible = requirement?.status !== "completed" && !active;
   const disabled = requirementRetryDisabled(requirement, active);
-  const completion = requirement?.status === "completion_check";
   const label =
-    completion
-      ? "完成核对"
-      : requirement?.status === "stopped_failed"
-        ? "重新启动流程"
-        : "继续/重新启动流程";
+    requirement?.status === "stopped_failed"
+      ? "重新启动全链路流程"
+      : requirement?.status === "pending"
+        ? "启动全链路流程"
+        : "继续全链路流程";
   let title = label;
   if (requirement?.blocked === true) {
-    title = "被前置需求阻塞，暂无实施";
-  } else if (requirement?.pending_failure_decision) {
-    title = requirementPendingFailureNote(requirement);
-  } else if (completion) {
-    title = "启动完成核对：核对 spec 与实现证据；通过关闭 spec，发现缺口/缺陷则建票并回到开发";
+    title = "被前置需求阻塞，暂无启动";
   } else if (requirement?.status === "stopped_failed") {
-    title = "流程失败，重新启动（已有规格/票据时从开发阶段续跑）";
+    title = "流程失败或取消，重新从需求开始全链路流程";
+  } else if (requirement?.status === "pending") {
+    title = "启动从需求确认到发布的全链路流程";
   } else if (!disabled) {
-    title = "继续/重新启动流程（已有规格/票据时从开发阶段续跑）";
+    title = "继续运行全链路流程";
   }
   return { visible, disabled, label, title };
 }
@@ -562,6 +212,7 @@ const FLOW_RUN_STATUS_LABELS = {
   queued: "排队中",
   running: "运行中",
   paused: "已暂停",
+  parked: "等待中",
   succeeded: "已完成",
   failed: "已失败",
   cancelled: "已取消",
@@ -599,9 +250,13 @@ export function flowStepStateLabel(state) {
   return FLOW_STEP_STATE_LABELS[state] || state || "";
 }
 
-/** 暂停/等待时给用户的操作提示；gate/wait 明确去待办或等待区，不提供继续。 */
+/** 暂停/等待时给用户的操作提示；活动等待去待办处理 Flow 请求。 */
 export function flowRunPauseHint(run) {
-  if (!run || run.status !== "paused") return "";
+  if (!run) return "";
+  if (run.status === "parked") {
+    return "流程在活动节点等待 Agent 回合或到待办处理 Flow 请求";
+  }
+  if (run.status !== "paused") return "";
   switch (run.pause_reason) {
     case "gate":
       return "等待人工确认，请到待办处理";
@@ -635,7 +290,7 @@ export function flowRunStepText(step, requirement) {
   return text;
 }
 
-/** 按 run 状态给出可执行操作；gate/wait 不提供继续，terminal 无操作。 */
+/** 按 run 状态给出可执行操作；人工门/等待通过 Flow 请求处理，不提供继续。 */
 export function flowRunActions(run) {
   if (!run) return [];
   const actions = [];
@@ -656,11 +311,11 @@ export function flowRunActions(run) {
       title: run.pause_reason === "journal_limit" ? "压缩日志并继续运行" : "继续运行流程",
     });
   }
-  if (["queued", "running", "paused"].includes(run.status)) {
+  if (["queued", "running", "paused", "parked"].includes(run.status)) {
     actions.push({
       id: "cancel",
       label: "取消",
-      title: "取消流程；工作区半成品保留，关联 agent 任务停止",
+      title: "取消流程；工作区半成品保留，活动中的 Agent 回合由 flow 取消",
       danger: true,
     });
   }

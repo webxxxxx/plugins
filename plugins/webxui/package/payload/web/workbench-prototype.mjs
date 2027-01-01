@@ -1,4 +1,4 @@
-// 原型页面 CRUD 的 DOM 渲染：页面列表（含 G2 确认状态）与页面编辑表单。
+// 原型页面 CRUD 的 DOM 渲染：页面列表与页面编辑表单。
 
 import { iconButton } from "./workbench-icons.mjs";
 import { closeDialog, openDialog } from "./dialogs.mjs";
@@ -7,7 +7,7 @@ function byId(id) {
   return document.getElementById(id);
 }
 
-export function renderPrototypePages(pages, handlers, { stageClosed = false } = {}) {
+export function renderPrototypePages(pages, handlers) {
   const list = byId("wb-prototype-pages");
   const empty = byId("wb-prototype-pages-empty");
   const rows = Array.isArray(pages) ? pages : [];
@@ -28,31 +28,10 @@ export function renderPrototypePages(pages, handlers, { stageClosed = false } = 
       nameCell.dataset.label = "页面名";
       nameCell.textContent = page.name;
 
-      const statusCell = document.createElement("td");
-      statusCell.dataset.label = "状态";
-      const badge = document.createElement("span");
-      const confirmed = stageClosed || page.confirmed === true;
-      badge.className = `wb-badge ${confirmed ? "done" : "pending"}`;
-      badge.textContent = confirmed ? "已确认" : "待确认";
-      if (stageClosed) {
-        badge.title = "原型已在 G2 确认；开发阶段源码变化不会回退为待确认";
-      }
-      statusCell.append(badge);
-
       const actions = document.createElement("td");
       actions.className = "wb-col-actions";
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
-      if (!confirmed && page.requirement_id) {
-        bar.append(
-          iconButton({
-            icon: "check",
-            label: `确认页面 ${page.title || page.name}`,
-            title: "确认这个原型页面（该需求最后一面确认后自动完成 G2）",
-            onClick: () => handlers.onConfirm(page),
-          }),
-        );
-      }
       bar.append(
         iconButton({
           icon: "openEditor",
@@ -75,7 +54,7 @@ export function renderPrototypePages(pages, handlers, { stageClosed = false } = 
         }),
       );
       actions.append(bar);
-      item.append(main, nameCell, statusCell, actions);
+      item.append(main, nameCell, actions);
       return item;
     }),
   );

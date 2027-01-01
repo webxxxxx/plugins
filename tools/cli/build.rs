@@ -14,21 +14,11 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 const REQUIRED_COMMON_PROMPTS: &[&str] = &[
-    "dev-ticket",
-    "dev-ticket-headless",
-    "dev-ticket-self-ui",
-    "requirement-added",
-    "requirement-added-headless",
-    "requirement-added-self-ui",
-    "requirement-initial",
-    "requirement-initial-headless",
-    "requirement-initial-self-ui",
-    "spec-complete",
-    "spec-complete-headless",
-    "spec-complete-self-ui",
-    "spec-review",
-    "spec-review-headless",
-    "spec-review-self-ui",
+    "delivery-development",
+    "delivery-prototype",
+    "delivery-quality",
+    "delivery-requirement",
+    "delivery-tickets",
 ];
 const REQUIRED_FRONTEND_PROMPTS: &[&str] = &["guidelines", "prototype"];
 const REQUIRED_BACKEND_PROMPTS: &[&str] = &["guidelines", "guidelines-self-ui"];

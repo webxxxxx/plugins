@@ -239,12 +239,12 @@ fn coding_preset_is_builtin_and_exposes_deck_tools() {
         "webxui.svelte_build",
         "webxui.svelte_file_read",
         "webxui.svelte_file_write",
+        "webxui.svelte_file_delete",
         "webxui.svelte_files_list",
-        "webxui.wb_dev_ticket_fail",
-        "webxui.wb_dev_ticket_finish",
+        "webxui.svelte_page_rename",
+        "webxui.svelte_page_screenshot",
         "webxui.wb_project_get",
         "webxui.wb_prototype_pages_list",
-        "webxui.wb_prototype_source_status",
         "webxui.wb_requirements_get",
         "webxui.wb_tickets_list",
     ] {
@@ -252,7 +252,7 @@ fn coding_preset_is_builtin_and_exposes_deck_tools() {
     }
     assert!(!unique.contains(&"svcd.services"));
     assert!(!unique.contains(&"deck_probe"));
-    assert!(!unique.contains(&"webxui.wb_work_item_triage"));
+    assert!(!unique.contains(&"webxui.wb_delivery_start"));
     let builtins = webxui["resident_builtin_tools"]
         .as_array()
         .expect("webxui resident builtin tools");

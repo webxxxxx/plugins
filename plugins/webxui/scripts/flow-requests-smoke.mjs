@@ -265,8 +265,7 @@ function rpcCall(res, message) {
       backends: [{ id: "rust", label: "Rust", default: true }],
       defaults: { frontend: "svelte", backend: "rust" },
     };
-  } else if (name === "wb_decisions_list") data = { decisions: [], pending: 0, history: 0 };
-  else data = {};
+  } else data = {};
   res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
   res.end(
     JSON.stringify({
@@ -553,7 +552,7 @@ try {
     ),
   );
 
-  await evaluate(`document.getElementById('wb-decision-filter-history').click()`);
+  await evaluate(`document.getElementById('wb-request-filter-history').click()`);
   check(
     "历史页加载已处理/已关闭组",
     await waitFor(`document.querySelectorAll('#wb-flow-requests .wb-flow-request').length === 5`, 20000),
