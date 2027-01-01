@@ -409,13 +409,13 @@ pub(super) fn coding_preset() -> Preset {
     }
 }
 
-/// WebXUI 专用预设：固定 16 个顶层宿主工具（4 个 Deck + 12 个 WebXUI 热路径），
+/// WebXUI 专用预设：固定 16 个顶层宿主工具（5 个 Deck + 11 个 WebXUI 热路径），
 /// 复用编程模式的内置工具；其余 WebXUI 能力继续通过 tools_search 发现。
 pub(super) fn webxui_preset() -> Preset {
     Preset {
         id: WEBXUI_PRESET_ID.to_string(),
         name: "WebXUI 开发".to_string(),
-        description: "WebXUI 工作台会话专用预设：顶层注册 4 个 Deck 工具与 12 个 WebXUI 热路径工具，其余能力走 tools_search".to_string(),
+        description: "WebXUI 工作台会话专用预设：顶层注册 5 个 Deck 工具与 11 个 WebXUI 热路径工具，其余能力走 tools_search".to_string(),
         system_prompt: None,
         skills_root: None,
         auto_approve: None,
@@ -425,9 +425,9 @@ pub(super) fn webxui_preset() -> Preset {
         resident_host_tools: Some(vec![
             "deck_context".to_string(),
             "deck_issue_list".to_string(),
+            "deck_issue_get".to_string(),
             "deck_issue_create".to_string(),
             "deck_issue_patch".to_string(),
-            "webxui.publish_workspace".to_string(),
             "webxui.svelte_build".to_string(),
             "webxui.svelte_file_read".to_string(),
             "webxui.svelte_file_write".to_string(),
