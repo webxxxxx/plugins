@@ -26,6 +26,8 @@ mod assets;
 mod components;
 mod export_zip;
 mod files;
+mod flow_domain;
+mod flow_worker;
 mod preview;
 mod project_bundle;
 mod project_templates;
@@ -183,6 +185,12 @@ const CAPABILITIES: &[&str] = &[
     "wb_prototype_source_status",
     "wb_dev_next_ticket",
     "wb_dev_run",
+    "wb_flow_worktree_prepare",
+    "wb_flow_worktree_integrate",
+    "wb_flow_ticket_project",
+    "wb_flow_verify",
+    "wb_flow_build",
+    "wb_flow_publish",
     "wb_dev_ticket_start",
     "wb_dev_ticket_finish",
     "wb_dev_ticket_complete",
@@ -499,6 +507,18 @@ impl Plugin for Webui {
                     Err(error) => ToolOutcome::error(error),
                 }
             }
+            "wb_flow_verify" => match flow_domain::direct_verify(self, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "wb_flow_build" => match flow_domain::direct_build(self, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "wb_flow_publish" => match flow_domain::direct_publish(self, arguments) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
             name if workbench::CAPABILITIES.contains(&name) => {
                 if name == "wb_bind_workspace" {
                     if let Some(id) = arguments.get("project_id").and_then(Value::as_str) {
@@ -706,8 +726,12 @@ impl Webui {
         let capability = name.to_string();
         let cleanup = base.clone();
         let gate_key = key.clone();
+        // 与 flow 领域动作 `wb_flow_publish` 共用进程内资源键：旧异步发布与新
+        // flow 发布同一 app/workspace 时串行，避免并发写同一发布记录（ADR-0187）。
+        let resource_keys = flow_domain::publish_resource_keys(&self.paths, &arguments);
         let task = match self.workbench.spawn_task("workbench.publish", None, move |_context| {
             let _gate = PublishGateGuard(gate_key);
+            let _resource_guard = flow_domain::process_resources().lock_many(&resource_keys);
             let pending_publish = arguments
                 .get("pending_id")
                 .and_then(Value::as_str)
@@ -2772,6 +2796,18 @@ fn main() -> Exit {
         }
         log_error!("workbench dev-run recovery: {last}");
     });
+    // ADR-0187：注册 flow provider `webxui`，只执行 wb_flow_* 领域动作；不创建
+    // watcher/triage-followup/dev-run/Decision。旧路径的后台恢复保持原样。
+    let flow_actions = std::sync::Arc::new(flow_domain::WebxuiFlowActions::new(
+        paths.clone(),
+        peer.clone(),
+        workbench.clone(),
+        config_path.clone(),
+        temp_dir.clone(),
+    ));
+    if let Err(error) = flow_worker::spawn(&context, flow_actions) {
+        log_warn!("flow worker 启动失败：{error}");
+    }
     svcd_plugin::serve(
         context,
         Webui {

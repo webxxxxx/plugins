@@ -12290,3 +12290,329 @@ mod prompt_tests;
 mod skip_tests;
 mod quality_fast_tests;
 mod serial_gate_tests;
+
+#[test]
+fn flow_worktree_prepare_is_idempotent_and_does_not_touch_old_execution_path() {
+    let paths = paths();
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "一", "todo", &[], None), (2, "二", "todo", &[], None)],
+    ));
+    let wb = workbench_with_tracker(&paths, tracker.clone());
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+
+    let one = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "ticket_id": "1"}),
+    );
+    assert_eq!(one["worktree_key"], json!("1"));
+    assert_eq!(one["worktree_branch"], json!("ticket/1"));
+    assert_eq!(one["serial_session"], json!(false));
+    assert!(workspace.join(".worktrees").join("1").is_dir());
+    let two = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "ticket_id": "2"}),
+    );
+    assert_eq!(two["worktree_key"], json!("2"));
+    assert_ne!(one["worktree_path"], two["worktree_path"]);
+    let again = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "ticket_id": "1"}),
+    );
+    assert_eq!(again["worktree_path"], one["worktree_path"]);
+    assert_eq!(again["worktree_branch"], one["worktree_branch"]);
+    assert_eq!(tracker.ticket_status("demo-app", 1), "todo");
+    assert_eq!(tracker.ticket_status("demo-app", 2), "todo");
+    assert!(
+        super::agent::list_executions(&paths).is_empty(),
+        "worktree 准备不得写旧 execution"
+    );
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn flow_worktree_prepare_serial_lane_shares_worktree_and_waits_for_first_ticket() {
+    let paths = paths();
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "一", "todo", &[], None), (2, "二", "todo", &[], None)],
+    ));
+    let mut wb = workbench_with_tracker(&paths, tracker);
+    let config = temp_dir("serial-config");
+    fs::write(
+        config.join("config.json"),
+        r#"{"workbench":{"serial_development":true}}"#,
+    )
+    .unwrap();
+    wb.set_config_path(Some(config.join("config.json")));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "ticket_id": "2"}),
+    );
+    assert!(error.contains("当前票据是 1"), "{error}");
+    let one = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "ticket_id": "1"}),
+    );
+    assert_eq!(one["serial_session"], json!(true));
+    assert_eq!(one["worktree_key"], json!("serial-session"));
+    assert_eq!(one["worktree_branch"], json!("ticket/serial-session"));
+    assert!(workspace.join(".worktrees").join("serial-session").is_dir());
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "ticket_id": "2"}),
+    );
+    assert!(error.contains("当前票据是 1"), "{error}");
+
+    // 串行车道集成默认保留共享 worktree（flow 传 keep_worktree=false 才清理）。
+    let worktree_path = one["worktree_path"].as_str().unwrap().to_string();
+    fs::write(Path::new(&worktree_path).join("serial.txt"), "serial\n").unwrap();
+    let integrated = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_integrate",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "worktree_key": one["worktree_key"],
+            "worktree_path": one["worktree_path"],
+            "worktree_branch": one["worktree_branch"],
+            "base_branch": one["base_branch"]
+        }),
+    );
+    assert_eq!(integrated["integration"]["merged"], json!(true));
+    assert_eq!(
+        integrated["worktree_cleanup"]["reason"],
+        json!("serial_session_waiting")
+    );
+    assert!(Path::new(&worktree_path).is_dir());
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn flow_ticket_project_updates_deck_status_labels_and_comments_idempotently() {
+    let paths = paths();
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "一", "todo", &[], None)],
+    ));
+    let wb = workbench_with_tracker(&paths, tracker.clone());
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let doing = call_ok(
+        &wb,
+        &host,
+        "wb_flow_ticket_project",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "status": "doing",
+            "comment": "开始实施",
+            "add_labels": ["doing"],
+            "remove_labels": ["ready-for-agent"]
+        }),
+    );
+    assert_eq!(doing["changed"], json!(true));
+    assert_eq!(tracker.ticket_status("demo-app", 1), "claimed");
+    assert!(tracker.comments().iter().any(|(key, comment)| {
+        key == "1" && comment == "开始实施"
+    }));
+    let listed = call_ok(
+        &wb,
+        &host,
+        "wb_tickets_list",
+        json!({"project_id": "p1"}),
+    );
+    let labels = listed["tickets"][0]["labels"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(labels.iter().any(|label| label == &json!("doing")));
+    assert!(!labels.iter().any(|label| label == &json!("ready-for-agent")));
+    let again = call_ok(
+        &wb,
+        &host,
+        "wb_flow_ticket_project",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "status": "doing",
+            "add_labels": ["doing"],
+            "remove_labels": ["ready-for-agent"]
+        }),
+    );
+    assert_eq!(again["changed"], json!(false));
+    assert_eq!(again["revision"], Value::Null);
+    let done = call_ok(
+        &wb,
+        &host,
+        "wb_flow_ticket_project",
+        json!({"project_id": "p1", "ticket_id": "1", "status": "done", "comment": "验证通过"}),
+    );
+    assert_eq!(done["ticket"]["status"], json!("done"));
+    assert_eq!(tracker.ticket_status("demo-app", 1), "resolved");
+    assert!(tracker.comments().iter().any(|(key, comment)| {
+        key == "1" && comment == "验证通过"
+    }));
+    let decisions = call_ok(
+        &wb,
+        &host,
+        "wb_decisions_list",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(
+        decisions
+            .get("decisions")
+            .and_then(Value::as_array)
+            .map(|rows| rows.len())
+            .unwrap_or(0),
+        0,
+        "票据投影不得创建 Decision"
+    );
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn flow_worktree_integrate_merges_commits_and_cleans_independent_worktree() {
+    let paths = paths();
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "一", "todo", &[], None)],
+    ));
+    let wb = workbench_with_tracker(&paths, tracker);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let prepared = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "ticket_id": "1"}),
+    );
+    let worktree_path = PathBuf::from(prepared["worktree_path"].as_str().unwrap());
+    fs::write(worktree_path.join("flow-ticket.txt"), "flow ticket\n").unwrap();
+    let integrated = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_integrate",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "worktree_key": prepared["worktree_key"],
+            "worktree_path": prepared["worktree_path"],
+            "worktree_branch": prepared["worktree_branch"],
+            "base_branch": prepared["base_branch"]
+        }),
+    );
+    assert_eq!(integrated["integration"]["merged"], json!(true));
+    assert_eq!(integrated["worktree_cleanup"]["removed"], json!(true));
+    assert_eq!(integrated["worktree_cleanup"]["branch_removed"], json!(true));
+    assert!(workspace.join("flow-ticket.txt").is_file());
+    assert!(!worktree_path.exists());
+    assert!(
+        super::agent::list_executions(&paths).is_empty(),
+        "worktree 集成不得写旧 execution"
+    );
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn flow_verify_runs_explicit_commands_and_limits_cwd() {
+    let paths = paths();
+    let tracker = FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[(1, "一", "todo", &[], None)],
+    ));
+    let wb = workbench_with_tracker(&paths, tracker);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let args = if cfg!(windows) {
+        json!(["/C", "echo flow-ok"])
+    } else {
+        json!(["-c", "echo flow-ok"])
+    };
+    let command = if cfg!(windows) { "cmd" } else { "sh" };
+    let result = call_ok(
+        &wb,
+        &host,
+        "wb_flow_verify",
+        json!({
+            "project_id": "p1",
+            "commands": [{"name": "echo", "command": command, "args": args}]
+        }),
+    );
+    assert_eq!(result["ok"], json!(true));
+    assert_eq!(result["checks"][0]["success"], json!(true));
+    assert!(
+        result["checks"][0]["stdout"]
+            .as_str()
+            .unwrap_or("")
+            .contains("flow-ok"),
+        "{result}"
+    );
+    let fail_args = if cfg!(windows) {
+        json!(["/C", "exit 1"])
+    } else {
+        json!(["-c", "exit 1"])
+    };
+    let failed = call_ok(
+        &wb,
+        &host,
+        "wb_flow_verify",
+        json!({
+            "project_id": "p1",
+            "commands": [{"name": "fail", "command": command, "args": fail_args}]
+        }),
+    );
+    assert_eq!(failed["ok"], json!(false));
+    assert_eq!(failed["checks"][0]["success"], json!(false));
+    assert_eq!(failed["checks"][0]["exit_code"], json!(1));
+    let outside = temp_dir("outside");
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_flow_verify",
+        json!({
+            "project_id": "p1",
+            "workspace": outside.to_string_lossy(),
+            "commands": [{"command": command, "args": args}]
+        }),
+    );
+    assert!(error.contains("不在项目主工作区"), "{error}");
+    let escape = call_err(
+        &wb,
+        &host,
+        "wb_flow_verify",
+        json!({
+            "project_id": "p1",
+            "commands": [{"command": command, "args": args, "cwd": ".."}]
+        }),
+    );
+    assert!(escape.contains("cwd"), "{escape}");
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}

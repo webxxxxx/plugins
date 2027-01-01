@@ -13,6 +13,7 @@ mod decisions;
 mod dev;
 mod diagnostics;
 mod editor;
+pub(crate) mod flow_actions;
 mod flows;
 mod host_events;
 mod progress;
@@ -167,6 +168,14 @@ pub fn call(
         "wb_prompt_render" => prompts::render(workbench, arguments),
         "wb_requirement_mode" => dev::requirement_mode(workbench, arguments),
         "wb_dev_run" => dev::run(workbench, arguments),
+        "wb_flow_worktree_prepare" => flow_actions::worktree_prepare(workbench, arguments),
+        "wb_flow_worktree_integrate" => flow_actions::worktree_integrate(workbench, arguments),
+        "wb_flow_ticket_project" => flow_actions::ticket_project(workbench, arguments),
+        "wb_flow_verify" => flow_actions::verify(
+            workbench,
+            arguments,
+            &svcd_plugin::Cancel::default(),
+        ),
         "wb_flows_register" => flows::register(host, arguments),
         "wb_flows_cleanup" => flows::cleanup(host, arguments),
         "wb_pipeline_start" => flows::start_pipeline(host, paths, arguments),
@@ -1143,6 +1152,10 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_prototype_source_status",
     "wb_dev_next_ticket",
     "wb_dev_run",
+    "wb_flow_worktree_prepare",
+    "wb_flow_worktree_integrate",
+    "wb_flow_ticket_project",
+    "wb_flow_verify",
     "wb_dev_ticket_start",
     "wb_dev_ticket_finish",
     "wb_dev_ticket_complete",
