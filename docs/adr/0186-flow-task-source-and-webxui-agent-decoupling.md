@@ -1,7 +1,14 @@
 # ADR-0186：flow 为任务唯一事实源，WebXUI 与 Agent 解耦
 
-- 状态：Accepted（2027-01-01；需求经逐轮确认，尚未进入实现）。flow 引擎侧的接口契约须在 plugin-manager 另落 companion ADR。
+- 状态：Accepted（2027-01-01；需求经逐轮确认，尚未进入实现）。flow 引擎侧只做向后兼容的增量能力；WebXUI 可以重构；外部术语替换已确认。flow 引擎侧的接口契约须在 plugin-manager 另落 companion ADR。
 - 关联：`plugins/webxui`、`plugins/agent`、plugin-manager 的 flow 引擎（ADR-0055/0057/0065/0070/0077）以及既有工作台 ADR-0017/0030/0037/0184/0181。
+
+## 范围边界（2027-01-01 复核）
+
+- **flow 只增强，不重写**：不替换 journal、run/node/wait/human/on_pause/子流/SSE/控制面等现有语义，不迁移或改写已有用户 flow。新增 durable worker activity、动态 Request/RequestGroup、worker 协议/队列作为可选能力，由新 flow 定义或新节点/API 使用；现有同步 task/run 线程继续按原行为运行。
+- **WebXUI 允许重构**：可以删除 watcher、dev-run、triage-followup、Decision、flow 定义自注册和旧恢复逻辑，并按阶段迁移到 flow 的新能力；这是 WebXUI 侧改造，不是 flow 引擎重写。
+- **Agent 只加接口**：新增 managed-turn worker API、prompt 解析/版本固定和问题/审批上抛；直接 Agent 聊天、旧 pending 交互和 active session 行为保持不变。
+- **术语替换已接受**：新的 WebXUI/Agent API 与文档使用 Task/Attempt/Request/RequestGroup/Worker；flow 旧控制面字段和接口保留兼容，不因改词删除旧 API。
 
 ## 背景与当前事实
 
@@ -18,7 +25,7 @@
 2. **WebXUI 拥有领域事实**：项目、页面、需求、票据正文、工件、附件、发布记录和编辑器；它提供领域动作 worker 与 UI，不再拥有执行状态、流程待办、后台调度、flow 信号或恢复逻辑。
 3. **Agent 拥有对话事实**：turn、transcript、工具调用、token、会话；它通过 Agent worker 执行 flow 的 Attempt，不能决定 workflow 状态。
 4. 用户直接与 Agent 聊天、编辑器 AI refine 不属于工作台 workflow，保持现有交互机制；WebXUI 不再切换 Agent 的 active session。
-5. 不复用或另造第二套 Job/流程引擎；在现有 flow 上增量补齐任务能力。现有 flow/2.0 同步 task、wait/human、事件信箱等语义和已起 run 保持兼容，新的 durable activity/worker/动态 Request/全局查询作为增量能力引入。
+5. 不复用或另造第二套 Job/流程引擎；在现有 flow 上增量补齐任务能力。现有 flow/2.0 同步 task、wait/human、on_pause、事件信箱、子流、SSE 等语义和已起 run 保持兼容，新的 durable activity/worker/动态 Request/全局查询作为增量能力引入；不重写现有执行核心，两条执行路径并存。
 
 ### 2. 统一词汇
 
@@ -26,7 +33,7 @@
 - **Attempt**：worker 对 Task 的一次有界执行；可以以 `completed` / `needs_input` / `failed` / `cancelled` 结束。Agent 的一次 turn 对应一次 Attempt；问题后下一 turn 是新 Attempt。
 - **Request / RequestGroup**：工作流中等待人工输入的持久请求；一次用户提交对应一个 RequestGroup，组内原子提交并校验必填项。flow 等待 RequestGroup，而非 WebXUI Decision 或 Agent pending 列表。
 - **Worker**：从 flow 领取 Attempt、执行一种 activity type 并上报结构化结果的执行者；worker 不拥有 Task 状态。现有 `flow::worker` 进程释放/唤起 seam 与此无关。
-- `run` / `node` / `step` 只保留为 flow 引擎内部或兼容字段，不作为新 WebXUI/Agent API 和领域文档的主词；`activity type` 只是 Task 的执行种类，不是第二个状态对象。
+- `run` / `node` / `step` 只保留为 flow 引擎内部或兼容字段，不作为新 WebXUI/Agent API 和领域文档的主词；`activity type` 只是 Task 的执行种类，不是第二个状态对象。flow 现有控制面 API（如 `flow.runs.*`、`RunView` 字段）保留兼容，不因术语替换而删除；必要时以兼容别名并存。
 
 ### 3. 流程定义与版本
 
@@ -46,8 +53,8 @@
 
 ### 5. Worker 协议、并发与资源隔离
 
-1. flow 的 Task/Attempt 状态是唯一执行事实；flow 线程不得阻塞等待 Agent/构建/发布长任务。worker 认领 Attempt，带租约、心跳、取消和结构化结果上报；复用现有 `svcd.job_*` 只能作为底层执行句柄或传输，不能成为第二套流程状态。
-2. Agent worker 在 Agent 插件执行 Agent turn；WebXUI 提供领域动作 handler（worktree/workspace、验证、构建、发布、票据投影等）。WebXUI/Agent 不再创建 watcher、followup、dev-run 或独立恢复循环。
+1. flow 的 Task/Attempt 状态是唯一执行事实；新的 durable worker activity 不得让 flow 线程阻塞等待 Agent/构建/发布长任务，现有同步 task 节点和 run 线程行为保持不变。worker 认领 Attempt，带租约、心跳、取消和结构化结果上报；复用现有 `svcd.job_*` 只能作为底层执行句柄或传输，不能成为第二套流程状态。
+2. Agent worker 在 Agent 插件执行 Agent turn；WebXUI 提供领域动作 handler（worktree/workspace、验证、构建、发布、票据投影等）。作为 WebXUI 侧的重构，WebXUI/Agent 的新流程路径不再创建 watcher、followup、dev-run 或独立恢复循环；未迁移的旧路径按第 8 节继续运行，不改变 flow 引擎旧语义。
 3. 首期要求单宿主多 worker 可靠并发；worker 槽按类型配置，不使用 `flow_max_runs` 代替任务并发控制。等待 Request 的 Task 释放 worker 槽；flow 提供队列/背压、Attempt 认领与 fencing，避免同一 Attempt 被重复执行。
 4. 多票可并行；同一项目保留可配置的串行开发车道，并行票必须独立 worktree；合并、发布、推送等共享资源用 flow 资源租约串行；LLM provider/模型限制属于 worker/配额层。首期自动化至少覆盖 4 个并发 Agent Attempt、排队、等待释放槽和共享资源锁串行；真实宿主冒烟至少 2 个并发任务（含待回答问题与恢复）。
 5. 默认恢复策略：只读或声明幂等的 activity 自动重试；写入、发布、推送等有副作用但结果未知的 activity 默认暂停等操作员裁决，除非活动声明安全可验证的恢复方式。Agent turn 中断时先查 session/租约和已产生输出，能安全恢复则恢复，否则先验证工作区/git/产物再决定；绝不盲目重跑。所有 Attempt/Request 有稳定身份，重试、重复事件和重复回答幂等。
