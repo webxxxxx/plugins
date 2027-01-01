@@ -8,11 +8,11 @@
 | --- | --- | --- | --- |
 | `wb_project_create` | 创建并登记 simple/complex 标准工程（workspace 绝对路径） | workspace, title | kind, project_id, headless, self_hosted_ui, fast_mode, slug |
 | `wb_project_get` | 读取项目登记（含 workspace 与宿主侧 auto_approval 设置） | project_id | - |
-| `wb_project_auto_approval_get` / `wb_project_auto_approval_set` | 读取/保存复杂项目的 question 阶段与 Agent 工具调用自动审批设置（version 2）；宿主侧保存、默认全关，不随项目导出。G1/G2/G4 是 delivery flow 的强制 gate Request，不参与自动审批 | project_id；set 另需 auto_approval | questions.stages（requirement/prototype/tickets/development/quality），questions.mode 固定 recommended，tools.auto_approve（只对 WebXUI 创建/复用的 Agent 会话下发会话级 auto_approve=true，不改全局设置） |
+| `wb_project_auto_approval_get` / `wb_project_auto_approval_set` | 读取/保存复杂项目的 question 阶段与 Agent 工具调用自动审批设置（version 2）；宿主侧保存、默认全关，不随项目导出。读取旧 version 1 记录时丢弃 gates、映射旧阶段名（spec→tickets、complete→quality）并保留 questions/tools。G1/G2/G4 是 delivery flow 的强制 gate Request，不参与自动审批 | project_id；set 另需 auto_approval | questions.stages（requirement/prototype/tickets/development/quality），questions.mode 固定 recommended，tools.auto_approve（只对 WebXUI 创建/复用的 Agent 会话下发会话级 auto_approve=true，不改全局设置） |
 | `wb_project_rename` | 修改复杂项目标题、无页面应用（headless）、自带 UI（self_hosted_ui）与极速模式（fast_mode）；不改 project_id/工作区 | project_id, title | headless, self_hosted_ui, fast_mode |
 | `wb_bind_workspace` | 绑定项目工作区（新编辑器入口） | project_id | workspace（仅 complex） |
 | `wb_project_list` | 列出登记项目 | - | - |
-| `wb_project_delete` | 删除项目登记（保留工作区文件） | project_id | - |
+| `wb_project_delete` | 删除项目登记（保留工作区文件、deck 历史、Agent 会话与 flow run；需要停止的 flow 先取消） | project_id | - |
 
 工作台的项目设置入口集中管理 headless、self_hosted_ui、fast_mode 与自动审批；创建表单不暴露这些项目形态/交付设置，新复杂项目默认关闭，之后在项目设置修改。`headless` 表示无 UI：不声明 manifest `ui`，打包会移除 `package/payload/web`；`self_hosted_ui` 表示项目自带 WebASM/payload UI：跳过 Svelte 原型/G2，打包保留 `package/payload/web` 与 manifest `ui.entry`，标准构建脚本按构建前已有 UI 树暂存恢复，构建期生成 UI 时使用自定义 `build.sh`。`headless` 与 `self_hosted_ui` 互斥。`fast_mode`（极速模式，仅复杂项目）跳过原型/G2，需求确认后直接拆票并进入开发；需求、拆票、开发、质量、构建、发布仍走完整 delivery flow。WebXUI 创建的 Agent 会话显式使用内置 `webxui` 会话 profile（不切换用户全局 active preset），顶层带 16 个热路径 Deck/WebXUI 工具；其余能力仍走 `tools_search`。
 
