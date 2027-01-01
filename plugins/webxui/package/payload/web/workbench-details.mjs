@@ -132,13 +132,11 @@ export function renderTicketDetail(item, handlers) {
   const title = document.createElement("h2");
   title.className = "wb-detail-title";
   title.textContent = `#${item.id} ${item.title || ""}`;
-  const triageRunning = item.triage_running === true;
   const statusLine = document.createElement("div");
   statusLine.className = "wb-detail-status-line";
   statusLine.append(
     badge(TICKET_STATUS_LABELS[item.status] || item.status || "待实施", ticketStatusTone(item.status)),
     badge(item.kind === "bug" ? "缺陷" : "实施票", item.kind === "bug" ? "danger" : "pending"),
-    ...(triageRunning ? [badge("分诊中", ticketStatusTone("doing"))] : []),
   );
   const meta = document.createElement("dl");
   meta.className = "wb-detail-fields";
@@ -151,31 +149,6 @@ export function renderTicketDetail(item, handlers) {
   root.append(commentsSection(item));
   const attachments = section("附件");
   attachments.append(attachmentList(item.attachments, handlers));
-  const actions = document.createElement("div");
-  actions.className = "wb-detail-actions";
-  const needsTriage =
-    item.kind === "bug" &&
-    Array.isArray(item.labels) &&
-    item.labels.includes("needs-triage");
-  const implement = document.createElement("button");
-  implement.type = "button";
-  implement.className = "wb-btn primary";
-  implement.textContent = triageRunning ? "分诊中…" : needsTriage ? "分诊" : "实施";
-  implement.disabled = triageRunning || !(item.status === "todo" && item.ready === true);
-  implement.title = triageRunning
-    ? "分诊进行中，完成后会自动继续实施"
-    : implement.disabled
-      ? item.status !== "todo"
-        ? `当前状态：${TICKET_STATUS_LABELS[item.status] || item.status}`
-        : "被阻塞项未完成"
-      : needsTriage
-        ? "先分诊：只读确认信息是否足够，可实施时自动继续"
-        : "";
-  implement.addEventListener("click", () =>
-    needsTriage ? handlers.Triage(item) : handlers.Implement(item),
-  );
-  actions.append(implement);
-  attachments.append(actions);
   root.append(attachments);
 }
 
@@ -188,9 +161,6 @@ export function renderTicketDetailEmpty() {
 function releaseStatusMeta(row) {
   const status = row.status || "published";
   const table = {
-    pending: ["待发布", "pending"],
-    publishing: ["发布中", "pending"],
-    failed: ["发布失败", "danger"],
     published: ["已发布", "done"],
   };
   return table[status] || table.published;
@@ -210,7 +180,7 @@ export function renderReleaseDetail(row, handlers = {}) {
   root.replaceChildren();
   const title = document.createElement("h2");
   title.className = "wb-detail-title";
-  title.textContent = row.version || "待发布";
+  title.textContent = row.version || "—";
   const statusLine = document.createElement("div");
   statusLine.className = "wb-detail-status-line";
   const [statusLabel, statusTone] = releaseStatusMeta(row);
@@ -223,7 +193,6 @@ export function renderReleaseDetail(row, handlers = {}) {
     field("发布路径", row.releasePath || "—"),
     field("git", row.gitHead || row.headCommit || "—"),
   );
-  if (row.error) meta.append(field("错误", row.error));
   root.append(title, statusLine, meta);
 
   const attachments = section("附件");
@@ -231,9 +200,7 @@ export function renderReleaseDetail(row, handlers = {}) {
   if (attachmentRows.length === 0) {
     const empty = document.createElement("p");
     empty.className = "wb-empty";
-    empty.textContent = row.status === "published"
-      ? "该发布记录没有附件。"
-      : "发布完成后在这里显示 spk 附件。";
+    empty.textContent = "该发布记录没有附件。";
     attachments.append(empty);
   } else {
     const list = document.createElement("ul");

@@ -46,7 +46,7 @@ const calls = [
   },
   {
     name: 'tools_call',
-    arguments: { name: 'webxui.wb_requirement_mode', arguments: { project_id: 'p1' } },
+    arguments: { name: 'webxui.wb_requirements_get', arguments: { project_id: 'p1' } },
   },
 ];
 

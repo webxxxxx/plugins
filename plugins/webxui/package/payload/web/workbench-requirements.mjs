@@ -10,27 +10,23 @@ import {
   flowRunStatusLabel,
   flowRunStepText,
   flowStepStateLabel,
-  requirementPendingFailureNote,
   requirementRetryControl,
   requirementRetryDisabled,
 } from "./workbench-model.mjs";
 
 const STATUS_LABELS = {
-  pending: "待实施",
+  pending: "待启动",
   blocked: "已阻塞",
-  requirement_breaking: "需求拆解中",
-  g1: "待确认需求 (G1)",
-  prototype: "原型设计中",
-  g2: "待确认原型 (G2)",
-  spec_review: "规格复核/拆票中",
-  development: "开发中",
-  completion_check: "完成核对中",
+  queued: "排队中",
+  running: "运行中",
+  waiting: "等待中",
+  paused: "已暂停",
   completed: "已完成",
   stopped_failed: "已停止/失败",
 };
 
 export function requirementStatusLabel(status) {
-  return STATUS_LABELS[status] || status || "待实施";
+  return STATUS_LABELS[status] || status || "待启动";
 }
 
 function statusTone(status) {
@@ -99,15 +95,6 @@ export function renderRequirementList(requirements, selectedId, handlers) {
         error.title = error.textContent;
         description.append(error);
       }
-      const pendingNote = requirementPendingFailureNote(requirement);
-      if (pendingNote) {
-        const pending = document.createElement("div");
-        pending.className = "wb-cell-sub wb-cell-warning";
-        pending.textContent = pendingNote;
-        pending.title = pendingNote;
-        description.append(pending);
-      }
-
       const statusCell = document.createElement("td");
       statusCell.dataset.label = "状态";
       statusCell.append(textBadge(requirementStatusLabel(requirement.status), statusTone(requirement.status)));
@@ -117,44 +104,34 @@ export function renderRequirementList(requirements, selectedId, handlers) {
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
       const active = requirement.flow_active === true;
-      const retry = requirement.status === "stopped_failed" || (!active && requirement.status !== "pending");
+      const control = requirementRetryControl(requirement);
+      const completed = requirement.status === "completed";
+      const startLabel = completed ? "已完成" : active ? "流程进行中" : control.label;
       bar.append(
         iconButton({
           icon: "play",
-          label: `${
-            requirement.status === "completion_check"
-              ? "完成核对"
-              : retry
-                ? "重新启动流程"
-                : "实施需求"
-          } ${requirement.title || requirement.id}`,
-          title: requirement.blocked
+          label: `${startLabel} ${requirement.title || requirement.id}`,
+          title: completed
+            ? "需求已完成全链路流程"
+            : requirement.blocked
             ? "被前置需求阻塞，暂无实施"
-            : pendingNote
-              ? pendingNote
-              : active
-                ? "流程正在运行"
-                : requirement.status === "completion_check"
-                  ? "启动完成核对"
-                  : retry
-                    ? requirement.status === "stopped_failed"
-                      ? "流程失败，重新启动"
-                      : "继续/重新启动流程"
-                    : "实施需求",
-          disabled: requirementRetryDisabled(requirement, active),
+            : active
+              ? "流程正在运行"
+              : control.title,
+          disabled: active || completed || requirementRetryDisabled(requirement, active),
           onClick: () => handlers.onImplement(requirement),
         }),
         iconButton({
           icon: "edit",
           label: `编辑需求 ${requirement.title || requirement.id}`,
           title: "编辑需求",
-          disabled: requirement.status === "development" || requirement.status === "completed",
+          disabled: active || completed,
           onClick: () => handlers.onEdit(requirement),
         }),
         iconButton({
           icon: "map",
           label: `打开 deck 地图详情 ${requirement.title || requirement.id}`,
-          title: requirement.effort ? "打开 deck 地图详情" : "尚未实施，暂无 deck 地图",
+          title: requirement.effort ? "打开 deck 地图详情" : "尚未启动，暂无 deck 地图",
           disabled: !requirement.effort,
           onClick: () => handlers.onDeck(requirement),
         }),
@@ -232,18 +209,12 @@ export function renderRequirementDetail(requirement, handlers = {}) {
   blocked.hidden = !blocked.textContent;
   byId("wb-requirement-detail-meta").textContent = requirement.effort
     ? `effort：${requirement.effort}`
-    : "尚未实施，暂无 deck effort";
+    : "尚未启动，暂无 deck effort";
   const flowError = byId("wb-requirement-detail-flow-error");
   if (flowError) {
     const message = requirement.flow_error?.message || "";
-    const pendingNote = requirementPendingFailureNote(requirement);
-    flowError.hidden = !message && !pendingNote;
-    flowError.textContent = [
-      message ? `流程失败：${message}` : "",
-      pendingNote,
-    ]
-      .filter(Boolean)
-      .join("；");
+    flowError.hidden = !message;
+    flowError.textContent = message ? `流程失败：${message}` : "";
     flowError.title = flowError.textContent;
   }
   const retry = byId("wb-requirement-detail-retry");
@@ -309,6 +280,7 @@ function renderFlowRun(requirement, handlers = {}) {
     const parts = [];
     if (currentStep) parts.push(`当前步骤：${currentStep.label}`);
     if (run.pause_node) parts.push(`节点 ${run.pause_node}`);
+    if (run.parked_node) parts.push(`节点 ${run.parked_node}`);
     current.textContent = parts.join(" · ");
   }
   if (hint) {

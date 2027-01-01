@@ -1,7 +1,7 @@
 //! 原型页面 CRUD 与需求归属。
 //!
-//! 页面源仍是 `webxui/pages/<name>.svelte`；需求归属与逐页确认元数据保存在
-//! `.workbench/prototype-pages.json`。一个页面就是一个原型，归属一个需求。
+//! 页面源仍是 `webxui/pages/<name>.svelte`；需求归属保存在
+//! `.workbench/prototype-pages.json`。G2 由 delivery flow 的 gate Request 负责。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -14,7 +14,6 @@ use super::tasks::Workbench;
 use crate::components::Paths;
 
 const PAGE_INDEX_RELATIVE: &str = ".workbench/prototype-pages.json";
-const SCREENSHOT_DIR: &str = ".workbench/prototype-screenshots";
 
 fn require_string<'a>(object: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
     object
@@ -80,11 +79,11 @@ pub(super) fn all_records(project: &Project) -> Result<BTreeMap<String, Value>, 
         .collect::<BTreeMap<_, _>>())
 }
 
-pub(super) fn page_record(project: &Project, name: &str) -> Result<Option<Value>, String> {
+fn page_record(project: &Project, name: &str) -> Result<Option<Value>, String> {
     Ok(page_records(&load_index(project)?).get(name).cloned())
 }
 
-fn owner_from_record(record: &Value) -> Option<(String, String)> {
+pub(super) fn owner_of(record: &Value) -> Option<(String, String)> {
     let requirement_id = record
         .get("requirement_id")
         .and_then(Value::as_str)
@@ -97,16 +96,8 @@ fn owner_from_record(record: &Value) -> Option<(String, String)> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
-        .unwrap_or_else(|| {
-            // 旧元数据可能没有 effort；由调用方补全，这里保留空串。
-            String::new()
-        });
+        .unwrap_or_default();
     Some((requirement_id, effort))
-}
-
-pub(super) fn page_owner(project: &Project, name: &str) -> Result<Option<(String, String)>, String> {
-    Ok(page_record(project, name)?
-        .and_then(|record| owner_from_record(&record)))
 }
 
 fn find_requirement(project: &Project, requirement_id: &str) -> Result<(String, String), String> {
@@ -132,7 +123,7 @@ fn choose_requirement(
     if let Some(requirement_id) = explicit {
         return find_requirement(project, requirement_id);
     }
-    if let Some((requirement_id, effort)) = existing.and_then(owner_from_record) {
+    if let Some((requirement_id, effort)) = existing.and_then(owner_of) {
         if !effort.is_empty() {
             return Ok((requirement_id, effort));
         }
@@ -153,33 +144,44 @@ fn choose_requirement(
     }
 }
 
-pub(super) fn set_page_confirmation(
+fn active_prototype_requirement(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
     project: &Project,
-    name: &str,
-    hash: &str,
-    screenshot: &str,
-    confirmed_at_ms: u64,
-) -> Result<(), String> {
-    let mut index = load_index(project)?;
-    let pages = index
-        .get_mut("pages")
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| "原型页面元数据缺少 pages 对象".to_string())?;
-    let record = pages
-        .get_mut(name)
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| format!("页面 {name} 尚未归属需求"))?;
-    record.insert("confirmedHash".to_string(), json!(hash));
-    record.insert("confirmedAtMs".to_string(), json!(confirmed_at_ms));
-    record.insert("screenshot".to_string(), json!(screenshot));
-    write_index(project, &index)
+) -> Option<(String, String)> {
+    let listed = super::requirements::list(
+        workbench,
+        host,
+        &json!({ "project_id": project.id }),
+    )
+    .ok()?;
+    let rows = listed.get("requirements").and_then(Value::as_array)?;
+    rows.iter().find_map(|row| {
+        let steps = row
+            .pointer("/flow_run/steps")
+            .and_then(Value::as_array)?;
+        let in_prototype = steps.iter().any(|step| {
+            step.get("id").and_then(Value::as_str) == Some("prototype")
+                && matches!(
+                    step.get("state").and_then(Value::as_str),
+                    Some("active" | "waiting")
+                )
+        });
+        if !in_prototype {
+            return None;
+        }
+        let id = row.get("id").and_then(Value::as_str)?;
+        let effort = row
+            .get("effort")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| super::requirements::effort_id(project, id));
+        Some((id.to_string(), effort))
+    })
 }
 
-/// 同步页面归属：
-/// - 唯一需求项目把无归属页面归给它；
-/// - 多需求项目只有在存在活跃原型需求、且没有“历史项目级确认 + 无归属”的歧义时，
-///   才把原型代理新写的无归属页面归给当前活跃需求；
-/// - 同步清理已删除页面的旧元数据，并迁移单需求旧项目级确认。
+/// 同步页面归属：唯一需求项目把无归属页面归给它；多需求项目只归给正在
+/// delivery flow 原型阶段的那个需求；同时清理已删除页面的旧元数据。
 pub(super) fn sync_ownership(
     workbench: &Workbench,
     host: &dyn FlowHost,
@@ -206,42 +208,6 @@ pub(super) fn sync_ownership(
         pages.remove(&name);
         changed = true;
     }
-    let legacy = super::prototype::legacy_confirmation(project);
-    let legacy_pages: BTreeSet<String> = legacy
-        .as_ref()
-        .and_then(|record| record.get("pages").and_then(Value::as_array))
-        .into_iter()
-        .flatten()
-        .filter_map(|page| page.get("name").and_then(Value::as_str).map(str::to_string))
-        .collect();
-    let active = if requirements.len() > 1 {
-        super::requirements::list(workbench, host, &json!({ "project_id": project.id }))
-            .ok()
-            .and_then(|listed| {
-                listed
-                    .get("requirements")
-                    .and_then(Value::as_array)
-                    .and_then(|rows| {
-                        rows.iter().find(|row| {
-                            matches!(
-                                row.get("status").and_then(Value::as_str),
-                                Some("prototype" | "g2")
-                            )
-                        })
-                    })
-                    .and_then(|row| {
-                        let id = row.get("id").and_then(Value::as_str)?;
-                        let effort = row
-                            .get("effort")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                            .unwrap_or_else(|| super::requirements::effort_id(project, id));
-                        Some((id.to_string(), effort))
-                    })
-            })
-    } else {
-        None
-    };
     let fallback = if requirements.len() == 1 {
         requirements[0]
             .get("id")
@@ -255,14 +221,11 @@ pub(super) fn sync_ownership(
                 (id.to_string(), effort)
             })
     } else {
-        active
+        active_prototype_requirement(workbench, host, project)
     };
     if let Some((requirement_id, effort)) = fallback {
         for name in &page_names {
             if !pages.contains_key(name) {
-                if requirements.len() > 1 && legacy_pages.contains(name) {
-                    continue;
-                }
                 pages.insert(
                     name.clone(),
                     json!({
@@ -273,9 +236,6 @@ pub(super) fn sync_ownership(
                 changed = true;
             }
         }
-    }
-    if super::prototype::migrate_legacy_confirmation(project, &requirements)? {
-        changed = true;
     }
     if changed {
         write_index(project, &index)?;
@@ -288,27 +248,19 @@ fn save_record(
     name: &str,
     requirement_id: &str,
     effort: &str,
-    existing: Option<&Value>,
 ) -> Result<(), String> {
     let mut index = load_index(project)?;
     let pages = index
         .get_mut("pages")
         .and_then(Value::as_object_mut)
         .ok_or_else(|| "原型页面元数据缺少 pages 对象".to_string())?;
-    let owner_changed = owner_from_record(existing.unwrap_or(&Value::Null))
-        .is_none_or(|(old_id, _)| old_id != requirement_id);
-    let mut record = existing
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    record.insert("requirement_id".to_string(), json!(requirement_id));
-    record.insert("effort".to_string(), json!(effort));
-    if owner_changed {
-        record.remove("confirmedHash");
-        record.remove("confirmedAtMs");
-        record.remove("screenshot");
-    }
-    pages.insert(name.to_string(), Value::Object(record));
+    pages.insert(
+        name.to_string(),
+        json!({
+            "requirement_id": requirement_id,
+            "effort": effort,
+        }),
+    );
     write_index(project, &index)
 }
 
@@ -368,9 +320,6 @@ pub fn save(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         explicit_requirement,
         existing_record.as_ref(),
     )?;
-    if !existed && original.is_none() && super::prototype::has_confirmation_for(&project, &requirement_id) {
-        return Err("需求已通过原型确认，不能直接新增原型；请重新进入原型阶段".to_string());
-    }
     if let Some(original) = original.as_deref() {
         if original != name {
             let from = pages_dir.join(format!("{original}.svelte"));
@@ -392,24 +341,11 @@ pub fn save(paths: &Paths, arguments: &Value) -> Result<Value, String> {
                 .get_mut("pages")
                 .and_then(Value::as_object_mut)
                 .ok_or_else(|| "原型页面元数据缺少 pages 对象".to_string())?;
-            if let Some(Value::Object(mut record)) = pages.remove(original) {
-                // 重命名改变路由；旧截图/确认 hash 不再适用，只保留归属。
-                record.remove("confirmedHash");
-                record.remove("confirmedAtMs");
-                record.remove("screenshot");
-                record.insert("requirement_id".to_string(), json!(requirement_id));
-                record.insert("effort".to_string(), json!(effort));
-                pages.insert(name.clone(), Value::Object(record));
-                write_index(&project, &index)?;
-            } else {
-                save_record(&project, &name, &requirement_id, &effort, None)?;
-            }
-        } else {
-            save_record(&project, &name, &requirement_id, &effort, existing_record.as_ref())?;
+            pages.remove(original);
+            write_index(&project, &index)?;
         }
-    } else {
-        save_record(&project, &name, &requirement_id, &effort, existing_record.as_ref())?;
     }
+    save_record(&project, &name, &requirement_id, &effort)?;
     Ok(json!({
         "ok": true,
         "name": name,
@@ -446,10 +382,5 @@ pub fn delete(paths: &Paths, arguments: &Value) -> Result<Value, String> {
         pages.remove(name);
     }
     write_index(&project, &index)?;
-    let shot = project
-        .workspace
-        .join(SCREENSHOT_DIR)
-        .join(format!("{name}-1280x900.png"));
-    let _ = fs::remove_file(shot);
     Ok(json!({ "ok": true, "deleted": name, "project_id": project_id }))
 }

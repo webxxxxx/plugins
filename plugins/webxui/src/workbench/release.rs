@@ -11,8 +11,7 @@ use std::process::Command;
 use serde_json::{json, Value};
 
 use super::store::{
-    atomic_write, ensure_ignored_workbench_path, now_ms, project, require_complex, require_string,
-    Project,
+    atomic_write, project, require_complex, require_string, Project,
 };
 use super::tasks::Workbench;
 use super::tracker;
@@ -241,7 +240,6 @@ pub fn prepare(workbench: &Workbench, arguments: &Value) -> Result<Value, String
         "flow_dependencies": [],
         "reason": "标准 Svelte 工程按标准 spk 发布"
     });
-    let pending = ensure_pending_record(workbench, &project)?;
     Ok(json!({
         "project_id": project.id,
         "workspace": project.workspace.to_string_lossy(),
@@ -258,68 +256,8 @@ pub fn prepare(workbench: &Workbench, arguments: &Value) -> Result<Value, String
         "completed_tickets": tickets["completed"],
         "open_count": tickets["open_count"],
         "completed_count": tickets["completed_count"],
-        "pending_release": pending,
         "note": "手动发布打包当前工作区快照；不会等待未完成票据，也不做按票隔离。",
     }))
-}
-
-fn git_output(root: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).to_string())
-}
-
-fn git_head(root: &Path) -> Option<String> {
-    git_output(root, &["rev-parse", "HEAD"])
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
-}
-
-fn git_commit_exists(root: &Path, commit: &str) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["cat-file", "-e", &format!("{commit}^{{commit}}")])
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
-fn git_commits(root: &Path, base: Option<&str>, head: &str) -> Vec<Value> {
-    let range = match base {
-        Some(base) if base != head && git_commit_exists(root, base) => {
-            format!("{base}..{head}")
-        }
-        _ => head.to_string(),
-    };
-    let Some(output) = git_output(
-        root,
-        &["log", "--reverse", "--format=%H%x1f%s%x1f%an%x1f%aI", &range],
-    ) else {
-        return Vec::new();
-    };
-    output
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.splitn(4, '\x1f');
-            let sha = parts.next()?.trim().to_string();
-            if sha.is_empty() {
-                return None;
-            }
-            Some(json!({
-                "sha": sha,
-                "subject": parts.next().unwrap_or("").trim(),
-                "author": parts.next().unwrap_or("").trim(),
-                "time": parts.next().unwrap_or("").trim(),
-            }))
-        })
-        .collect()
 }
 
 pub fn release_attachments(value: &Value) -> Vec<Value> {
@@ -409,325 +347,6 @@ fn release_attachment_rows(record: &Value) -> Vec<Value> {
     release_attachments(record)
 }
 
-fn pending_path(project: &Project) -> PathBuf {
-    releases_dir(project).join("pending.json")
-}
-
-fn read_pending_record(project: &Project) -> Result<Option<Value>, String> {
-    let path = pending_path(project);
-    let Ok(bytes) = fs::read(&path) else {
-        return Ok(None);
-    };
-    let value: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    Ok(Some(value))
-}
-
-fn write_pending_record(project: &Project, record: &Value) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(record).map_err(|error| error.to_string())?;
-    atomic_write(&pending_path(project), &bytes)
-}
-
-/// 按待发布记录的 commit 检出的临时工作区；析构时移除 worktree 并 prune。
-pub struct PendingSource {
-    project_root: PathBuf,
-    workspace: PathBuf,
-    commit: String,
-}
-
-impl PendingSource {
-    pub fn workspace(&self) -> &Path {
-        &self.workspace
-    }
-
-    pub fn commit(&self) -> &str {
-        &self.commit
-    }
-}
-
-impl Drop for PendingSource {
-    fn drop(&mut self) {
-        let _ = Command::new("git")
-            .arg("-C")
-            .arg(&self.project_root)
-            .args(["worktree", "remove", "--force"])
-            .arg(&self.workspace)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        if self.workspace.exists() {
-            let _ = fs::remove_dir_all(&self.workspace);
-        }
-        let _ = Command::new("git")
-            .arg("-C")
-            .arg(&self.project_root)
-            .args(["worktree", "prune"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-}
-
-/// 把待发布记录 `headCommit` 的 tracked 源码检出到临时目录。
-///
-/// 构建只读取该快照，不读取当前工作区的未提交/untracked 文件；调用方负责在
-/// 发布结束后让返回值析构清理。
-pub fn materialize_pending_source(
-    project: &Project,
-    pending_id: &str,
-    target: &Path,
-) -> Result<PendingSource, String> {
-    let record = read_pending_record(project)?
-        .ok_or_else(|| "没有待发布记录，无法按提交构建".to_string())?;
-    if record.get("id").and_then(Value::as_str) != Some(pending_id) {
-        return Err("待发布记录已更新，请刷新发布列表后再发布".to_string());
-    }
-    let commit = record
-        .get("headCommit")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "待发布记录缺少 headCommit，无法按提交构建".to_string())?
-        .to_string();
-    if !git_commit_exists(&project.workspace, &commit) {
-        return Err(format!(
-            "待发布记录的提交 {commit} 不在工作区 git 历史中"
-        ));
-    }
-    if target.exists() {
-        return Err(format!(
-            "待发布源码临时目录已存在：{}",
-            target.display()
-        ));
-    }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
-    }
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(&project.workspace)
-        .args(["worktree", "add", "--detach", "--quiet"])
-        .arg(target)
-        .arg(&commit)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|error| format!("检出待发布提交 {commit} 失败：{error}"))?;
-    if !output.status.success() {
-        let _ = fs::remove_dir_all(target);
-        let _ = Command::new("git")
-            .arg("-C")
-            .arg(&project.workspace)
-            .args(["worktree", "prune"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        return Err(format!(
-            "检出待发布提交 {commit} 失败：{}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(PendingSource {
-        project_root: project.workspace.clone(),
-        workspace: target.to_path_buf(),
-        commit,
-    })
-}
-
-fn preview_platform(project: &Project) -> String {
-    host_platform()
-        .map(str::to_string)
-        .unwrap_or_else(|| SUPPORTED_PLATFORMS[4].to_string())
-}
-
-/// 自动待发布只在开发完成（G3）后出现；原型/规格阶段的管理提交不冒充可发布成果。
-fn development_complete(workbench: &Workbench, project: &Project) -> bool {
-    super::progress::progress_get(workbench, &json!({ "project_id": project.id }))
-        .ok()
-        .and_then(|progress| {
-            progress
-                .get("gates")
-                .and_then(|gates| gates.get("G3"))
-                .and_then(Value::as_bool)
-        })
-        .unwrap_or(false)
-}
-
-/// 自动维护 `<workspace>/releases/pending.json`：记录最新已发布 gitHead..HEAD 的提交。
-pub fn ensure_pending_record(
-    workbench: &Workbench,
-    project: &Project,
-) -> Result<Option<Value>, String> {
-    let existing = read_pending_record(project)?;
-    if existing
-        .as_ref()
-        .is_some_and(|record| record.get("status").and_then(Value::as_str) == Some("publishing"))
-    {
-        return Ok(existing);
-    }
-    if !development_complete(workbench, project) {
-        return Ok(None);
-    }
-    ensure_ignored_workbench_path(&project.workspace, "releases/pending.json")?;
-    let Some(head) = git_head(&project.workspace) else {
-        return Ok(existing);
-    };
-    let published = release_rows(project)?;
-    let last_published_head = published
-        .last()
-        .and_then(|row| row.get("gitHead").and_then(Value::as_str))
-        .map(str::to_string);
-    if last_published_head.as_deref() == Some(head.as_str()) {
-        if existing.is_some() {
-            let _ = fs::remove_file(pending_path(project));
-        }
-        return Ok(None);
-    }
-    if let Some(record) = &existing {
-        if record.get("headCommit").and_then(Value::as_str) == Some(head.as_str()) {
-            // 同 HEAD 保留 pending；failed 也保留失败状态供用户重试/查看错误。
-            return Ok(existing);
-        }
-    }
-    let base = last_published_head
-        .as_deref()
-        .filter(|base| git_commit_exists(&project.workspace, base))
-        .map(str::to_string);
-    let commits = git_commits(&project.workspace, base.as_deref(), &head);
-    if commits.is_empty() {
-        return Ok(existing);
-    }
-    let tickets = ticket_summary(workbench, project);
-    let packaging = json!({ "packaging": "standard" });
-    let record = json!({
-        "id": format!("pending-{}", now_ms()),
-        "status": "pending",
-        "createdAtMs": now_ms(),
-        "baseCommit": base,
-        "headCommit": head,
-        "commits": commits,
-        "platform": preview_platform(project),
-        "mode": "fat",
-        "packaging": packaging.get("packaging").cloned().unwrap_or(json!("standard")),
-        "target": { "kind": "local" },
-        "completedTickets": tickets["completed"],
-        "openTickets": tickets["open"],
-        "completedTicketCount": tickets["completed_count"],
-        "openTicketCount": tickets["open_count"],
-        "attachments": [],
-        "note": "待发布：记录当前已完成提交；点发布只构建这些提交（要求 HEAD 与工作区 tracked 文件一致）。",
-    });
-    write_pending_record(project, &record)?;
-    Ok(Some(record))
-}
-
-fn pending_for_args(workbench: &Workbench, arguments: &Value) -> Result<(Project, Value), String> {
-    let paths = workbench.paths();
-    let object = arguments
-        .as_object()
-        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let project = project(paths, require_string(object, "project_id")?)?;
-    require_complex(&project)?;
-    let pending_id = object
-        .get("pending_id")
-        .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty());
-    let record = read_pending_record(&project)?
-        .ok_or_else(|| "没有待发布记录，请刷新发布列表".to_string())?;
-    if let Some(pending_id) = pending_id {
-        if record.get("id").and_then(Value::as_str) != Some(pending_id) {
-            return Err("待发布记录已更新，请刷新发布列表后再发布".to_string());
-        }
-    }
-    Ok((project, record))
-}
-
-/// 发布任务启动前：校验 HEAD 与记录的提交一致，标记 publishing。
-/// 源码由 `materialize_pending_source` 从该 commit 检出，不看工作区脏文件。
-pub fn begin_pending_publish(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
-    let (project, mut record) = pending_for_args(workbench, arguments)?;
-    if record.get("status").and_then(Value::as_str) == Some("publishing") {
-        return Err("待发布记录已在发布中".to_string());
-    }
-    let head = git_head(&project.workspace).ok_or_else(|| "工作区不是 git 仓库或没有提交".to_string())?;
-    if record.get("headCommit").and_then(Value::as_str) != Some(head.as_str()) {
-        return Err("工作区 HEAD 已变化，请刷新发布列表后再发布".to_string());
-    }
-    record["status"] = json!("publishing");
-    record["publishingStartedAtMs"] = json!(now_ms());
-    write_pending_record(&project, &record)?;
-    Ok(record)
-}
-
-/// 发布任务失败：记录失败状态与错误，供列表显示并重试。
-pub fn fail_pending_publish(
-    workbench: &Workbench,
-    arguments: &Value,
-    error: &str,
-) -> Result<Value, String> {
-    let Ok((project, mut record)) = pending_for_args(workbench, arguments) else {
-        return Ok(Value::Null);
-    };
-    record["status"] = json!("failed");
-    record["error"] = json!(error);
-    record["failedAtMs"] = json!(now_ms());
-    write_pending_record(&project, &record)?;
-    Ok(record)
-}
-
-/// 发布成功：把发布元数据合并到原待发布记录（保留 id/commits），写到版本文件并删除 pending。
-pub fn finish_pending_publish(
-    workbench: &Workbench,
-    arguments: &Value,
-    value: &Value,
-) -> Result<Value, String> {
-    let paths = workbench.paths();
-    let object = arguments
-        .as_object()
-        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
-    let Some(project_id) = object.get("project_id").and_then(Value::as_str) else {
-        return Ok(Value::Null);
-    };
-    let Ok(project) = project(paths, project_id) else {
-        return Ok(Value::Null);
-    };
-    let Some(pending) = read_pending_record(&project)? else {
-        return Ok(Value::Null);
-    };
-    if let Some(pending_id) = object.get("pending_id").and_then(Value::as_str) {
-        if pending.get("id").and_then(Value::as_str) != Some(pending_id) {
-            return Ok(Value::Null);
-        }
-    }
-    let Some(release_path) = value.get("releasePath").and_then(Value::as_str) else {
-        return Ok(Value::Null);
-    };
-    let release_path = PathBuf::from(release_path);
-    let bytes = fs::read(&release_path).map_err(|error| error.to_string())?;
-    let mut release: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    if let Some(object) = release.as_object_mut() {
-        for key in ["id", "createdAtMs", "baseCommit", "headCommit", "commits"] {
-            if let Some(field) = pending.get(key) {
-                object.insert(key.to_string(), field.clone());
-            }
-        }
-        object.insert("status".to_string(), json!("published"));
-        if object
-            .get("attachments")
-            .and_then(Value::as_array)
-            .is_none_or(|rows| rows.is_empty())
-        {
-            object.insert("attachments".to_string(), json!(release_attachments(value)));
-        }
-    }
-    let bytes = serde_json::to_vec_pretty(&release).map_err(|error| error.to_string())?;
-    atomic_write(&release_path, &bytes)?;
-    let _ = fs::remove_file(pending_path(&project));
-    Ok(release)
-}
 
 pub fn release_attachment_file(
     paths: &Paths,
@@ -872,23 +491,16 @@ pub fn list(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
     let project = project(paths, require_string(object, "project_id")?)?;
     require_complex(&project)?;
     let published = release_rows(&project)?;
-    let pending = ensure_pending_record(workbench, &project)?;
     let latest = published.last().cloned().unwrap_or(Value::Null);
     let previous = if published.len() >= 2 {
         published[published.len() - 2].clone()
     } else {
         Value::Null
     };
-    let mut rows = published.clone();
-    if let Some(mut row) = pending.clone() {
-        row["releasePath"] = json!(pending_path(&project).to_string_lossy());
-        row["pending"] = json!(true);
-        rows.push(row);
-    }
+    let rows = published.clone();
     Ok(json!({
         "project_id": project.id,
         "releases": rows,
-        "pending": pending,
         "total": published.len(),
         "latest": latest,
         "previous": previous,

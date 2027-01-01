@@ -60,20 +60,11 @@
       "type": "object",
       "fields": [
         {
-          "key": "max_model_steps",
-          "label": "单回合最大模型请求数",
-          "type": "integer",
-          "min": 0,
-          "max": 100000,
-          "default": 64,
-          "description": "工作台 Agent 单个回合最多调用模型多少次；每次工具调用后的模型请求都计数，每个回合从 0 开始（不是用户消息数，不按票据/项目累计）。0 表示不限制；开发票据重试、需求/原型/规格阶段对话与交互响应续跑都适用；阶段 flow 节点在下次实施/重启同步生效。"
-        },
-        {
           "key": "serial_development",
           "label": "串行开发（同一会话处理全部票据）",
           "type": "bool",
           "default": false,
-          "description": "开启后，同一需求的全部实施票共用同一个 worktree 和同一个 Agent 会话，按票据顺序一次只派发一张；当前票失败、阻塞或尚未就绪时暂停，不派发后续票据；全部票据完成后才清理共享 worktree。关闭时保持一票一会话，可并发。从下一次新派发开始生效，已有 execution 重试沿用原会话；建议在实施需求前设置。"
+          "description": "仅影响显式调用 wb_flow_worktree_prepare/integrate 且 scope=tickets 的按票流程：开启后同一 effort 的按票调用复用 serial-session worktree。全链路 delivery flow 固定使用 scope=effort 的共享 worktree，不读取此开关。"
         }
       ]
     }

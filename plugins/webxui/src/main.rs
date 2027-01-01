@@ -120,7 +120,6 @@ const CAPABILITIES: &[&str] = &[
     "wb_requirements_create",
     "wb_requirements_update",
     "wb_requirements_delete",
-    "wb_requirements_implement",
     "wb_requirement_run_action",
     "wb_requirement_route",
     "wb_requirements_deck_detail",
@@ -130,48 +129,18 @@ const CAPABILITIES: &[&str] = &[
     "wb_work_item_attachment_remove",
     "wb_work_item_get",
     "wb_attachment_get",
-    "wb_completion_check",
     "wb_revision_get",
     "wb_revision_check",
-    "wb_artifact_put",
-    "wb_artifact_get",
-    "wb_artifact_attach",
-    "wb_artifact_list",
-    "wb_artifacts_graph",
-    "wb_artifacts_reconcile",
-    "wb_decisions_open",
-    "wb_decisions_list",
-    "wb_decisions_get",
-    "wb_decisions_suggest",
-    "wb_decisions_resolve",
-    "wb_decisions_reopen",
-    "wb_decisions_cancel",
-    "wb_decisions_skip",
     "wb_tickets_list",
     "wb_work_item_create",
-    "wb_work_item_implement",
-    "wb_work_item_triage",
     "wb_tracker_snapshot",
-    "wb_progress_get",
     "wb_prompt_render",
-    "wb_requirement_mode",
     "wb_flows_register",
     "wb_flows_cleanup",
-    "wb_pipeline_start",
     "wb_reindex",
     "wb_tasks_list",
     "wb_tasks_get",
     "wb_tasks_cancel",
-    "wb_agent_execution_open",
-    "wb_agent_execution_get",
-    "wb_agent_approval_check",
-    "wb_agent_approve",
-    "wb_agent_apply_decision",
-    "wb_agent_interaction_check",
-    "wb_agent_execution_watch",
-    "wb_requirement_completion_start",
-    "wb_requirement_skip_complete",
-    "wb_requirement_reopen_dev",
     "wb_bind_workspace",
     "wb_editor_draft_open",
     "wb_editor_draft_save",
@@ -181,10 +150,6 @@ const CAPABILITIES: &[&str] = &[
     "wb_prototype_pages_list",
     "wb_prototype_page_save",
     "wb_prototype_page_delete",
-    "wb_prototype_page_confirm",
-    "wb_prototype_source_status",
-    "wb_dev_next_ticket",
-    "wb_dev_run",
     "wb_flow_worktree_prepare",
     "wb_flow_worktree_integrate",
     "wb_flow_main_commit",
@@ -194,11 +159,6 @@ const CAPABILITIES: &[&str] = &[
     "wb_flow_publish",
     "wb_delivery_start",
     "wb_flow_delivery_check",
-    "wb_dev_ticket_start",
-    "wb_dev_ticket_finish",
-    "wb_dev_ticket_complete",
-    "wb_dev_ticket_fail",
-    "wb_stage_check",
     "wb_releases_list",
     "wb_release_prepare",
     "wb_release_rollback_plan",
@@ -544,7 +504,6 @@ impl Plugin for Webui {
                 }
                 let host = PeerFlowHost {
                     peer: &self.peer,
-                    preview_base: self.preview.as_ref().map(|preview| preview.base.clone()),
                     temp_dir: self.temp_dir.clone(),
                 };
                 match workbench::call(&self.workbench, &host, name, arguments) {
@@ -974,7 +933,6 @@ impl Webui {
             );
             let host = PeerFlowHost {
                 peer: &self.peer,
-                preview_base: Some(preview_base),
                 temp_dir: self.temp_dir.clone(),
             };
             let bytes = workbench::FlowHost::capture_url_screenshot(&host, &url, width, height)
@@ -1052,7 +1010,6 @@ impl Webui {
         );
         let host = PeerFlowHost {
             peer: &self.peer,
-            preview_base: Some(preview_base.clone()),
             temp_dir: self.temp_dir.clone(),
         };
         let bytes = workbench::FlowHost::capture_url_screenshot(&host, &url, width, height)
@@ -1932,9 +1889,7 @@ impl Webui {
             &root,
         ) {
                 let project_id = project.id.as_str();
-                    // 项目主工作区是发布历史/pending 的事实源；串行开发传入的
-                    // shared worktree 只作为本次构建的源码快照，不能把 release
-                    // 写到 worktree 里导致 wb_releases_list 看不到。
+                    // 项目主工作区是发布历史的事实源；传入的 worktree 只作为源码快照。
                     let release_root = project.workspace.clone();
                     let file = files::get(&self.paths, project_id)?;
                     let app = arguments
@@ -1955,28 +1910,7 @@ impl Webui {
                     if packaging == "composite" {
                         return Err("复杂项目当前使用标准 Svelte 工程打包，不能切回旧 composite 装配".to_string());
                     }
-                    let pending_source = if let Some(pending_id) = arguments
-                        .get("pending_id")
-                        .and_then(Value::as_str)
-                        .filter(|value| !value.trim().is_empty())
-                    {
-                        let source_dir = temp_dir()?.join(format!(
-                            "pending-source-{}-{}",
-                            std::process::id(),
-                            workspace_publish::now_ms()
-                        ));
-                        Some(workbench::materialize_pending_source(
-                            &project,
-                            pending_id,
-                            &source_dir,
-                        )?)
-                    } else {
-                        None
-                    };
-                    let project_dir = pending_source
-                        .as_ref()
-                        .map(|source| source.workspace().to_path_buf())
-                        .unwrap_or_else(|| root.clone());
+                    let project_dir = root.clone();
                     let mut publish_arguments = json!({
                         "id": project_id,
                         "mode": mode,
@@ -1998,10 +1932,7 @@ impl Webui {
                         workspace_publish::previous_release(&release_root, version)?
                         .and_then(|release| release.get("version").cloned())
                         .unwrap_or(Value::Null);
-                    let git_head = pending_source
-                        .as_ref()
-                        .map(|source| source.commit().to_string())
-                        .or_else(|| git_head(&root));
+                    let git_head = git_head(&root);
                     let released_at = workspace_publish::now_ms();
                     let metadata = json!({
                         "appId": value.get("appId"),
@@ -2044,11 +1975,6 @@ impl Webui {
                         object.insert("completedTickets".to_string(), completed_tickets);
                     }
                     return Ok(output);
-        }
-        if arguments.get("pending_id").and_then(Value::as_str).is_some() {
-            return Err(
-                "待发布记录所属的已登记复杂项目与 workspace 不匹配，不能按提交构建".to_string(),
-            );
         }
         let ws = workspace_publish::read_workspace(&root)?;
         let decision = workspace_publish::packaging_decision(&ws);
@@ -2541,7 +2467,6 @@ fn round1(value: f64) -> f64 {
 /// 工作台 flow 注册/清理走插件桥的 `svcd.*` 管理工具（S1 已给 webxui 权限）。
 struct PeerFlowHost<'a> {
     peer: &'a Peer,
-    preview_base: Option<String>,
     temp_dir: Option<std::path::PathBuf>,
 }
 
@@ -2584,14 +2509,6 @@ impl workbench::FlowHost for PeerFlowHost<'_> {
         self.peer
             .call("svcd", "flow_run_signal", arguments)
             .map_err(|error| format!("投递 flow 信号失败：{error}"))
-    }
-
-    fn submit_run(&self, arguments: Value) -> Result<Value, String> {
-        let raw = self
-            .peer
-            .call("svcd", "flow_run_submit", arguments)
-            .map_err(|error| format!("提交 flow 人工答案失败：{error}"))?;
-        peer_json(raw)
     }
 
     fn list_runs(&self, arguments: Value) -> Result<Value, String> {
@@ -2640,10 +2557,6 @@ impl workbench::FlowHost for PeerFlowHost<'_> {
             .call("svcd", "flow_runs_start", arguments)
             .map_err(|error| format!("启动 flow run 失败：{error}"))?;
         peer_json(raw)
-    }
-
-    fn preview_base(&self) -> Option<String> {
-        self.preview_base.clone()
     }
 
     fn capture_url_screenshot(
@@ -2735,7 +2648,7 @@ fn main() -> Exit {
     let temp_dir = context.temp_dir().map(PathBuf::from);
     let workbench = workbench::Workbench::new(&paths, &context);
     if let Some(receiver) = context.host_events() {
-        workbench::spawn_host_event_listener(peer.clone(), receiver, workbench.clone());
+        workbench::spawn_host_event_listener(peer.clone(), receiver);
     }
     // 启动时幂等同步随包 flow（目录不存在为空操作；失败记日志不阻止启动）。
     // Peer 通道要等 serve 启动后才可用，所以放在后台线程重试同步，不阻塞启动。
@@ -2754,17 +2667,15 @@ fn main() -> Exit {
         packaged.is_dir().then_some(packaged)
     }) {
         let sync_peer = peer.clone();
-        let max_model_steps = workbench.max_model_steps();
         std::thread::spawn(move || {
             let host = PeerFlowHost {
                 peer: &sync_peer,
-                preview_base: None,
                 temp_dir: None,
             };
             let mut last = String::new();
             for _ in 0..20 {
                 std::thread::sleep(std::time::Duration::from_millis(250));
-                match workbench::sync_directory_with_limit(&host, &dir, max_model_steps) {
+                match workbench::sync_directory(&host, &dir) {
                     Ok(_) => return,
                     Err(error) => last = error,
                 }
@@ -2772,54 +2683,7 @@ fn main() -> Exit {
             log_error!("workbench flow sync: {last}");
         });
     }
-    let recover_workbench = workbench.clone();
-    std::thread::spawn(move || {
-        let mut last = String::new();
-        for _ in 0..20 {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            match workbench::recover_watches(&recover_workbench) {
-                Ok(result) => {
-                    if result["recovered"]
-                        .as_array()
-                        .is_some_and(|rows| !rows.is_empty())
-                    {
-                        log_info!("workbench watch recovery: {result}");
-                    }
-                    return;
-                }
-                Err(error) => last = error,
-            }
-        }
-        log_error!("workbench watch recovery: {last}");
-    });
-    let recover_dev_workbench = workbench.clone();
-    let recover_dev_peer = peer.clone();
-    std::thread::spawn(move || {
-        let host = PeerFlowHost {
-            peer: &recover_dev_peer,
-            preview_base: None,
-            temp_dir: None,
-        };
-        let mut last = String::new();
-        for _ in 0..20 {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            match workbench::recover_dev_runs(&recover_dev_workbench, &host) {
-                Ok(result) => {
-                    if result["recovered"]
-                        .as_array()
-                        .is_some_and(|rows| !rows.is_empty())
-                    {
-                        log_info!("workbench dev-run recovery: {result}");
-                    }
-                    return;
-                }
-                Err(error) => last = error,
-            }
-        }
-        log_error!("workbench dev-run recovery: {last}");
-    });
-                // ADR-0188：注册 flow provider `webxui`，只执行 wb_flow_* 领域动作；不创建
-    // watcher/triage-followup/dev-run/Decision。旧路径的后台恢复保持原样。
+    // ADR-0188：注册 flow provider `webxui`，只执行 wb_flow_* 领域动作。
     let flow_actions = std::sync::Arc::new(flow_domain::WebxuiFlowActions::new(
         paths.clone(),
         peer.clone(),
@@ -3420,7 +3284,6 @@ mod tests {
         for name in [
             "wb_project_auto_approval_get",
             "wb_project_auto_approval_set",
-            "wb_work_item_triage",
         ] {
             assert!(
                 workbench::CAPABILITIES.contains(&name),
@@ -3570,8 +3433,7 @@ mod tests {
                 "frontend": "svelte",
                 "backend": "rust",
                 "headless": false,
-                "self_hosted_ui": true,
-                "skip_review": true
+                "self_hosted_ui": true
             }),
         )
         .expect("create registered complex project");
@@ -3618,9 +3480,10 @@ mod tests {
         };
         for name in ["publish", "publish_workspace"] {
             let props = properties(name);
-            for field in ["project_id", "pending_id", "packaging", "frontend", "platform"] {
+            for field in ["project_id", "packaging", "frontend", "platform"] {
                 assert!(props.contains_key(field), "{name} must declare {field}");
             }
+            assert!(!props.contains_key("pending_id"), "{name} must not declare pending_id");
         }
         let plan = properties("publish_plan");
         for field in ["project_id", "platform"] {

@@ -648,7 +648,7 @@ fn restart_opens_recovery_and_worker_never_self_answers() {
 #[test]
 fn unknown_capability_fails_without_running_legacy_work() {
     let flow = FakeFlow::new(1, 500);
-    flow.enqueue("a1", "webxui.wb_dev_run@0", json!({}), false);
+    flow.enqueue("a1", "webxui.wb_removed@0", json!({}), false);
     let actions = TestActions::new(CAPS, |_cap, _arguments, _cancel| {
         DomainOutcome::Completed(json!({"legacy": true}))
     });

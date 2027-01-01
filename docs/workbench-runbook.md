@@ -1,10 +1,12 @@
 # 交付工作台 v1 宿主前置与端到端运行手册
 
-本手册对应票 14 的宿主引导/验收部分。初始版本编写时本机尚无真实 svcd 宿主安装；**当前状态见 §8–§19 的真实宿主验证记录（含发布/安装/回滚与 dogfood-10 全链路 22 节点 succeeded）**。以下前置与命令仍是新环境复现步骤；正文按时间追加，早期段落里的“未完成/未验证”以后续记录和 ADR 0024 为准。
+本手册对应票 14 的宿主引导/验收与新链路运行说明；当前流程与操作以 §1–§7 和 ADR-0190 为准。
+
+> 2027-01-02 起，复杂项目交付以 [ADR-0190](adr/0190-webxui-full-delivery-flow.md) 的 `webxui.workbench.delivery` 为唯一链路；§8 起保留的是旧 pipeline/Decision/execution 时期的历史验证记录，其中提到的旧 flow、Decision、dev-run、triage、待发布与原型确认能力均已删除，当前操作以 §1–§7 和 ADR-0190 为准。
 
 ## 1. 宿主前置
 
-- 顶层插件：`webxui`（包含 workbench 模块与 UI）、`agent`（S4 会话寻址/审批/交互）。
+- 顶层插件：`webxui`（包含 workbench 模块与 UI）、`agent`（托管会话与工具审批）、plugin-manager（flow Request/WorkUnit 协议）。
 - 系统组件：`template`（构建工作区 Rust 组件）、`store`（签名发布/下载）、`turso`（表数据）、
   `openai`（complex 项目硬依赖；未配置时可降级，见规格）。
 - 本机工具：`git`、Rust 工具链（组件构建）。
@@ -31,18 +33,20 @@
 
 工作台创建需求时保存入口传 `start_flow: true`，服务端启动 `webxui.workbench.delivery`；也可以显式调用 `wb_delivery_start`（`project_id`、`requirement_id`）。响应会返回 run 或 `active_run`，不会重复启动同一需求的活跃 run。阶段依次为：需求/规格（G1）→ 原型（G2，可跳过）→ 拆实施票 → 共享 worktree 开发 → 集成 → 质量检查（G4）→ 构建 → 发布。
 
-- 人工确认、Agent 问题、工具审批与 recovery 都在 `workbench.html` 顶栏「待办」的 Flow 请求区回答；`gate` 的批准选项为 `approve`，返工为 `rework` 加 `feedback`。旧的 flow Decision 不是新链路的待办。
+- 人工确认、Agent 问题、工具审批与 recovery 都在 `workbench.html` 顶栏「待办」的 Flow 请求区回答；`gate` 的批准选项为 `approve`，返工为 `rework` 加 `feedback`。旧 Decision 已删除，不是待办来源。
 - `wb_delivery_start` 的返回包含 `started`、`effort`、`run` 和更新后的 `requirement`；若返回 `flow_start_error`，需求已保存，可修复后重试该能力。
 - 阶段产物检查能力为 `wb_flow_delivery_check`（`project_id` + `requirement_id`/`effort` + stage），stage 可为 `requirement`、`prototype`、`tickets`、`development`、`quality`。它只读 deck/spec/页面与票据，不读取旧 execution/Decision/watcher。
 - 开发阶段使用 `scope: "effort"` 的共享 worktree；此前由 `wb_flow_main_commit` activity 提交主工作区中的需求/原型/拆票改动。质量阶段在主工作区修复并提交，`wb_flow_delivery_check stage=quality` 要求工作区干净，G4 批准后由 flow 的 `wb_flow_build`/`wb_flow_publish` 写入发布记录。真实宿主端到端证据由 `#284` 回填。
+- 需求状态由最近一条 delivery run 投影，支持 pending/blocked/queued/running/waiting（parked）/paused/stopped_failed/completed；`wb_requirement_run_action` 可暂停/继续/取消活跃 run（parked 可取消）。手动发布只保留在选择发布页，不创建旧待发布记录。
 
 ## 3. 静态/纯逻辑测试（本仓库可离线执行）
 
 ```bash
 cd plugins/webxui
-node scripts/workbench-ui-test.mjs       # 8 组 UI 纯逻辑
+node scripts/workbench-ui-test.mjs       # 工作台 UI 纯逻辑
 node scripts/workbench-editor-test.mjs   # 4 组 postMessage 协议
-cargo test workbench::tests              # 25 组领域能力测试（真实文件系统+假宿主+真实后台任务）
+node scripts/workbench-requests-ui-test.mjs # 20 组 Flow Request 待办 UI
+cargo test workbench::tests              # 领域能力测试（真实文件系统+假宿主+真实后台任务）
 ```
 
 ## 4. 浏览器冒烟（需要真实宿主）
@@ -70,14 +74,10 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 
 1. `wb_project_create kind=complex`（或在工作台 UI 创建并确认）→ 工作区生成 `webxui/`、
    `.workbench/`、`.scratch/<slug>/` 与初始修订。
-2. `wb_diagnostics` 通过 → 注册 `webxui.workbench.pipeline`（启动后后台自动同步随包 workbench-flows）。
-3. 起 flow run（固定 bindings 指向 webxui/agent；需真实 flow 目标解析与 on_pause 回调）：
-   需求拆解 → G1 Decision → 原型生成 → 编辑器提交信号 `prototype.submitted` →
-   `wb_editor_refine_check` → G2 → 开发（`wb_dev_*` 票据循环）→ G3 rule → G4 Decision。
-4. 通过 G4 后执行 `publish_workspace`（需真实 template/store/签名），检查 `releases/<version>.json`、
-   本地安装与 `wb_release_rollback_plan` 重装上一版本。
-5. 固定输入/断言脚本化；当前仓库尚未提供完整 host+store+template 的 dogfood 自动化脚本，
-   这是票 14 的剩余工作。
+2. `wb_diagnostics` 通过 → 注册 `webxui.workbench.delivery`（启动后后台自动同步随包 workbench-flows）。
+3. 在工作台保存需求（传 `start_flow: true`）或显式调用 `wb_delivery_start`；阶段依次为需求/G1 → 可选原型/G2 → 拆票 → 开发与集成 → 质量/G4 → 构建 → 发布。G1/G2/G4 在 Flow 请求中 approve/rework。
+4. 核对 run 终态 `succeeded` 与 `releases/<version>.json`；发布历史可用 `wb_releases_list` 查看，回滚计划用 `wb_release_rollback_plan`。
+5. 真实宿主全链路（真实登录/CSRF、模型、gate 返工、问题等待、重启恢复、取消、发布记录）由 #284 跟踪验收。
 
 ## 7. 初始未完成项（历史记录；最新完成情况见 §8–§19 与 ADR 0024）
 

@@ -1,4 +1,4 @@
-// 开发 tab 的工作项渲染：实施票与 bug 聚合列表、类型筛选、实施按钮与新增表单。
+// 开发 tab 的工作项渲染：实施票与 bug 聚合列表、类型筛选与新增表单。
 
 import { iconButton } from "./workbench-icons.mjs";
 import { closeDialog, openDialog } from "./dialogs.mjs";
@@ -60,43 +60,23 @@ export function renderWorkItems(items, filter, handlers) {
       kind.textContent = item.kind === "bug" ? "缺陷" : "实施票";
       kindCell.append(kind);
 
-      const triageRunning = item.triage_running === true;
       const statusCell = document.createElement("td");
       statusCell.dataset.label = "状态";
       const status = document.createElement("span");
-      status.className = `wb-badge ${ticketStatusTone(triageRunning ? "doing" : item.status)}`;
-      status.textContent = triageRunning ? "分诊中" : statusLabel(item.status);
+      status.className = `wb-badge ${ticketStatusTone(item.status)}`;
+      status.textContent = statusLabel(item.status);
       statusCell.append(status);
 
       const actions = document.createElement("td");
       actions.className = "wb-col-actions";
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
-      const needsTriage =
-        item.kind === "bug" &&
-        Array.isArray(item.labels) &&
-        item.labels.includes("needs-triage");
-      const runnable = item.status === "todo" && item.ready === true;
-      const actionLabel = needsTriage ? "分诊" : "实施";
-      const implement = iconButton({
-        icon: needsTriage ? "triage" : "play",
-        label: `${actionLabel}票据 #${item.id}`,
-        title: !runnable
-          ? item.status !== "todo"
-            ? `当前状态：${statusLabel(item.status)}`
-            : "被阻塞项未完成"
-          : actionLabel,
-        disabled: !runnable,
-        onClick: () =>
-          needsTriage ? handlers.onTriage(item) : handlers.onImplement(item),
-      });
       const detail = iconButton({
         icon: "info",
         label: `查看票据 #${item.id} 详情`,
         title: "查看详情",
         onClick: openDetail,
       });
-      if (!triageRunning) bar.append(implement);
       bar.append(detail);
       actions.append(bar);
       row.append(idCell, titleCell, kindCell, statusCell, actions);

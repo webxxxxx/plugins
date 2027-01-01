@@ -103,14 +103,14 @@
 
 ### 5. 入口与 UI
 
-1. 工作台保存新需求的入口给 `wb_requirements_create` 传 `start_flow: true`：同一调用先保存需求，再分配 effort 并启动 `webxui.workbench.delivery`；API 未传该字段时只保存，不隐式产生 flow。显式重试/启动入口是 `wb_delivery_start`，存在 active/parked run 时返回已有 run，不重复启动。旧的 `wb_requirements_implement` 在清理票前仍保留旧行为，但工作台 UI 不再调用它，由清理票删除。
-2. 需求详情展示新的步骤条：需求与 G1、原型与 G2、票据、开发、质量与 G4、构建、发布；状态由最新 delivery RunView 的节点状态投影。旧 `FLOW_STEPS` 节点名、旧完成核对/重开开发按钮、旧 Decision 待办区在清理票中删除。
+1. 工作台保存新需求的入口给 `wb_requirements_create` 传 `start_flow: true`：同一调用先保存需求，再分配 effort 并启动 `webxui.workbench.delivery`；API 未传该字段时只保存，不隐式产生 flow。显式重试/启动入口是 `wb_delivery_start`，存在 active/parked run 时返回已有 run，不重复启动；被未完成前置需求阻塞或已完成的需求拒绝重新启动。旧的 `wb_requirements_implement` 已在 #283 删除。
+2. 需求详情展示新的步骤条：需求与 G1、原型与 G2、拆票、开发与集成、质量与 G4、构建、发布；状态由最新 delivery RunView 的节点状态投影（parked 投影为等待中，route 跳过原型时原型步骤标 skipped）。旧 `FLOW_STEPS` 节点名、旧完成核对/重开开发按钮、旧 Decision 待办区已在 #283 删除。
 3. Flow 请求待办（#278）是人工门、Agent 问题、工具审批、recovery 的唯一 UI；gate 按已有通用 schema/recovery 视图展示。`workbench.html?todo=1` 与 Agent 受管会话只读跳转保持。
 4. 发布页仍可使用现有发布历史/工件查看；全链路成功后的 release 记录通过 `wb_releases_list` 可见。
 
 ### 6. 删除清单（不考虑旧 run / 旧数据兼容）
 
-清理票在全新链路通过真实宿主验收后/并行执行，删除所有不再可达的旧编排，不以“兼容历史”为由保留：
+清理票 #283 已按“全新链路真实宿主验收并行执行”的方式完成以下删除（真实宿主验收继续由 #284 跟踪），不以“兼容历史”为由保留。实际删除范围还包含与新链路无消费者的旧待发布 `pending.json`、原型逐页确认/需求级确认、项目级 G1/G2/G4 自动审批开关与 `skip_review`，详见文末 #283 实现事实：
 
 - 删除 `package/workbench-flows/workbench.pipeline.json`、`workbench.complete.json` 及旧 flow 同步、诊断中对应的注册检查；新 flow 只保留 `workbench.delivery.json`。
 - 删除旧 `wb_pipeline_start`、`wb_requirements_implement` 的旧实现路径、`wb_requirement_completion_start`、`wb_requirement_reopen_dev`、`wb_requirement_skip_complete`、`wb_completion_check`、`wb_stage_check` 及只服务旧 pipeline/complete flow 的 Rust 函数与测试。
@@ -152,3 +152,12 @@
 - 阶段提示词为 `templates/webxui/common/prompts/delivery-{requirement,prototype,tickets,development,quality}.md`；`wb_prompt_render` 能渲染并拒绝残留变量。manifest 与 main CAPABILITIES 的 155 项能力一致；`workbench::CAPABILITIES` 是其经测试的子集（构建/发布等由 main 直接分派）。旧 `wb_requirements_implement` 仍在代码中但新 UI 不调用，按 #283 的删除票清理。
 - 验证（worktree `feat/282`）：`cargo test --offline -- --test-threads=1` 全量 **343 passed / 0 failed**；`delivery_*` 新用例 5 passed，`flow_worktree_effort_scope`、`declared_capabilities_match_the_manifest`、`pipeline_start_starts_requirement_once` 通过；`node scripts/workbench-ui-test.mjs` **65 passed**、`workbench-editor-test.mjs` **4 passed**、`workbench-requests-ui-test.mjs` **20 passed**；`node --check workbench.js` 与 manifest/flow JSON 解析通过。编译使用项目内 `target/test-tmp` 作为 TEMP/TMP（系统 TEMP 在本机对测试文件创建拒绝访问）。
 - 尚未在 #282 完成：旧 flow/pipeline 定义与旧 UI 控制面/旧 handler 的删除、真实宿主端到端；分别由 #283/#284 跟踪。`wb_requirements_implement` 的持久旧 run 不会被新 flow 接管。
+
+## 实现事实（#283 工作台全链路 UI 与旧编排删除）
+
+- 工作台需求状态不再由 deck spec 关闭或旧 execution 派生，而是以该需求最近一条 `webxui.workbench.delivery` run 为唯一事实源：`pending`（未启动）、`blocked`、`queued`、`running`、`waiting`（run parked）、`paused`、`stopped_failed`（run failed/cancelled 并带 `flow_error`）、`completed`（run succeeded）。详情步骤条按节点状态投影 7 步（需求与 G1、原型与 G2、拆票、开发与集成、质量与 G4、构建、发布）；`parked` 是等待中，`route.out.next=spec` 时原型步骤为 skipped。
+- 工作台 UI 移除旧 Decision 列表/旧完成核对/旧启动暂停按钮/旧 stage 控件与 triage/逐票实施入口；待办抽屉只剩 Flow 请求（`data-request-filter`），新步骤条、状态文案和 `wb_delivery_start`/`wb_requirement_run_action` 已接到新语义。需求详情/列表的启动按钮与 `wb_requirements_create start_flow:true` 一致；运行中、阻塞、已完成不可重复启动。
+- 旧编排删除：`package/workbench-flows/workbench.pipeline.json`、`workbench.complete.json`；旧 `requirement-*`/`spec-*`/`dev-ticket*`/`triage-ticket` 提示词；`workbench/{agent,artifacts,decisions,dev,progress,stop,wake,prototype}.rs` 的旧执行/watcher/Decision/待发布/原型确认逻辑；旧能力 `wb_requirements_implement`、`wb_completion_check`、`wb_decisions_*`、`wb_progress_get`、`wb_requirement_mode`、`wb_pipeline_start`、`wb_agent_execution_*`/`wb_agent_approval_check`/`wb_agent_approve`/`wb_agent_apply_decision`/`wb_agent_interaction_check`、`wb_requirement_completion_start`、`wb_requirement_skip_complete`、`wb_requirement_reopen_dev`、`wb_dev_*`、`wb_work_item_implement`、`wb_work_item_triage`、`wb_artifact*`、`wb_prototype_page_confirm`、`wb_prototype_source_status` 及其 manifest/main/CAPABILITIES/UI 引用。
+- 旧待发布（`releases/pending.json`、`wb_release_prepare` 的 `pending_release` 自动记录、`pending_id` 物化源码与失败/重试状态）删除；手动发布仍走 `publish_workspace` 异步任务并写发布历史，flow 发布走 `wb_flow_publish` 同步闭环。原型逐页确认/需求 G2 快照与 `.workbench/prototype-confirmations` 不再生成；原型页面保留 `wb_prototype_pages_list`/`wb_prototype_page_save`/`wb_prototype_page_delete` 与页面归属同步。
+- 项目设置只保留 `headless`/`self_hosted_ui`/`fast_mode`；`skip_review` 与新链路无消费者，已移除。项目级 `auto_approval` 升到 version 2：只保留 `questions.stages`（值改为 `requirement`/`prototype`/`tickets`/`development`/`quality`）与 `tools.auto_approve`，G1/G2/G4 作为强制 gate 不再提供自动审批开关；WebXUI Agent 预设的 16 个热路径工具改为 Deck 四件套 + `publish_workspace`、`svelte_build`、`svelte_file_read/write/delete/files_list`、`svelte_page_rename`、`svelte_page_screenshot`、`wb_project_get`、`wb_prototype_pages_list`、`wb_requirements_get`、`wb_tickets_list`。
+- 测试：WebXUI Rust `cargo test --offline -- --test-threads=1` **197 passed / 0 failed**；`node scripts/workbench-ui-test.mjs` **48 passed**、`workbench-editor-test.mjs` **4 passed**、`workbench-requests-ui-test.mjs` **20 passed**；manifest/main 能力集一致（115 项），旧测试模块与旧用例随旧实现删除，保留并补充项目/需求状态派生、附件、编辑器、发布、flow 领域动作、票据投影、Flow Request UI 与 delivery 提示词测试。Agent 测试与 plugin-tools/flow 校验见各票验证记录。

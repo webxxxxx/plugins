@@ -1,8 +1,7 @@
 //! 工作台提示词统一入口（ADR-0165）：公共阶段提示词与前端/后端模板片段由
 //! plugin-tools 的 `templates/webxui/{common,frontends,backends}` 提供。
 //!
-//! 变量用 `{{name}}` 占位。flow 通过 `wb_prompt_render` 取渲染结果；
-//! ticket_start 在 Rust 内用同一个 renderer。
+//! 变量用 `{{name}}` 占位。delivery flow 通过 `wb_prompt_render` 取阶段提示词。
 
 use serde_json::{json, Value};
 
@@ -28,42 +27,6 @@ fn value_text(value: &Value) -> String {
     }
 }
 
-const SHAPE_PROMPTS: [&str; 5] = [
-    "requirement-initial",
-    "requirement-added",
-    "spec-review",
-    "spec-complete",
-    "dev-ticket",
-];
-
-fn resolve_prompt_name(
-    name: &str,
-    project_headless: bool,
-    project_self_hosted_ui: bool,
-) -> Result<String, String> {
-    let suffix = if project_headless {
-        Some("headless")
-    } else if project_self_hosted_ui {
-        Some("self-ui")
-    } else {
-        None
-    };
-    let Some(suffix) = suffix else {
-        return Ok(name.to_string());
-    };
-    if name == "prototype" {
-        return Err(if project_headless {
-            "无页面应用（headless）不使用原型提示词".to_string()
-        } else {
-            "自带 UI 项目不使用原型提示词".to_string()
-        });
-    }
-    if !SHAPE_PROMPTS.contains(&name) {
-        return Ok(name.to_string());
-    }
-    Ok(format!("{name}-{suffix}"))
-}
-
 /// 按前端/后端模板与项目类型组合并渲染提示词；没有任何 `{{...}}` 残留。
 pub(super) fn render_text_for_project(
     frontend_id: Option<&str>,
@@ -74,9 +37,8 @@ pub(super) fn render_text_for_project(
     project_self_hosted_ui: bool,
 ) -> Result<String, String> {
     validate_name(name)?;
-    let resolved = resolve_prompt_name(name, project_headless, project_self_hosted_ui)?;
     let mut text = plugin_tools::webxui_template::webxui_compose_prompt(
-        &resolved,
+        name,
         if project_headless || project_self_hosted_ui {
             None
         } else {
@@ -85,20 +47,6 @@ pub(super) fn render_text_for_project(
         backend_id,
         project_self_hosted_ui,
     )?;
-    let mut variables = variables.clone();
-    if matches!(
-        name,
-        "dev-ticket" | "dev-ticket-headless" | "dev-ticket-self-ui"
-    ) {
-        let defaults = super::dev::dev_worktree_prompt_variables(false);
-        if let (Some(target), Some(defaults)) =
-            (variables.as_object_mut(), defaults.as_object())
-        {
-            for (key, value) in defaults {
-                target.entry(key.clone()).or_insert_with(|| value.clone());
-            }
-        }
-    }
     if let Some(object) = variables.as_object() {
         for (key, value) in object {
             text = text.replace(&format!("{{{{{key}}}}}"), &value_text(value));
