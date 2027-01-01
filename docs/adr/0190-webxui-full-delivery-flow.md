@@ -69,7 +69,7 @@
      ]
    }
    ```
-   `id` 在同一 WorkUnit 内稳定，`approve` 是批准选项，`options` 至少包含 approve 与一个返工选项。配置随 WorkUnit 输入固定并写入 Agent 的 `worker_context.managed` 快照。
+   `id` 在同一 WorkUnit 内稳定，`approve` 必须是 `approve`，`options` 恰有 `approve` 与 `rework` 两个 id（label 可自定义）。配置随 WorkUnit 输入固定并写入 Agent 的 `worker_context.managed` 快照。
 2. Agent 的模型回合正常结束且没有待答问题/审批时，若本 WorkUnit 的 gate 尚未批准，Worker 不把 activity 标成 completed；它结束当前 Attempt 并上报 `needs_input`，RequestGroup 的 `kind` 与唯一 Request 的 `kind` 都是 `gate`，schema 只允许：
    ```json
    {
@@ -82,7 +82,7 @@
      }
    }
    ```
-   批准选项 id 按 gate 配置映射；`feedback` 随答案保留。RequestGroup 不设 deadline，不参与 Agent 的推荐答案自动回答，不被工具自动审批绕过。
+   `approve` 必须是 `approve`，`options` 必须恰有 `approve` 与 `rework` 两个 id（label 可自定义并写入 Request description）；`decision=approve` 表示批准，`decision=rework` 表示返工。`feedback` 随答案保留。RequestGroup 不设 deadline，不参与 Agent 的推荐答案自动回答，不被工具自动审批绕过。
 3. 操作员回答后 flow 创建一个新 Attempt，`input` 只有 `{answers: {request_id: ...}}`。Worker 从 `worker_context`/本地映射解析答案：
    - approve：记录该 gate 已批准，给同一会话发一条“已批准，若无需修改请结束并给出摘要”的续跑输入；模型结束回合后 Worker 才允许完成。
    - rework：不修改已提交成果，把 `feedback` 作为新用户消息送入同一 session，要求修改后重新结束回合；Worker 清除批准状态，模型再次结束后重新产生 gate Request。
@@ -133,3 +133,11 @@
 - gate 复用 Agent managed session 的运行中续跑，不增加根 flow 的环；gate 返工期间活动节点保持 started，Flow UI 通过 gate Request 和 node state 展示等待。
 - 旧数据不迁移；旧的 run 即使仍存在也不会被新 flow 接管。需要人工取消/忽略，不对其做兼容代码。
 - 真实端到端依赖 Agent 模型可用与项目 Node/pnpm/构建工具；基础设施缺口（跨进程资源租约、能力幂等声明、跨插件 prompt 权限）不在本 ADR 中伪装完成。
+
+## 实现事实（#281 Agent stage gate）
+
+- plugin-manager #1194 已把 Worker `needs_input` 的 gate RequestGroup/Request 协议开放并合入 main（`1326e83b`）；flow 侧回答、幂等、重启恢复和过期答案规则继续复用。
+- Agent `managed_turn` 新增强制 `gate` 输入，固定 `approve`/`rework` 选项（label 可自定义），配置与 `gate_approved` 写入 `worker_context`；`stage_gate.rs` 负责校验与 Request，`attempt_state.rs` 负责 Attempt 运行状态落盘，`finish.rs` 共享 needs_input/completed 结果构造。
+- 模型正常结束且无待答 question/approval 时，未批准 gate 会打开 kind=gate 的 RequestGroup；rework 把 `feedback` 送回同一 session，approve 后仍要等模型结束回合。来自完整 transcript 的中断恢复同样不能越过未批准 gate；本地与 flow 快照 gate 配置不一致时显式 `gate_ref_conflict`。
+- 验证：`cargo test --offline --bin agent -- --test-threads=1` 为 **250 passed / 0 failed**；`plugin::managed::` 针对性测试 21 passed，覆盖问题+gate、两轮返工、审批+gate 优先级、无效/缺失答案、gate 冲突、中断恢复后仍等待批准与既有 question/approval 回归。
+- `node tools/size-lint.mjs` 仍有 5 项既有失败（`mcp_provider.rs`、`files.rs`、`agent-panel-host.js`、`agent.js` ×2 与 stale whitelist）；`attempt.rs` 生产行从 794 降到 687，不再是超限项，新文件均在预算内。

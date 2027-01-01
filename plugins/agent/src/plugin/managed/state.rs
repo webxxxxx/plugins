@@ -102,15 +102,40 @@ pub(crate) enum PendingRequest {
         #[serde(default)]
         arguments_preview: String,
     },
+    Gate {
+        request_id: String,
+        gate_id: String,
+    },
 }
 
 impl PendingRequest {
     pub(crate) fn request_id(&self) -> &str {
         match self {
             PendingRequest::Question { request_id, .. }
-            | PendingRequest::Approval { request_id, .. } => request_id,
+            | PendingRequest::Approval { request_id, .. }
+            | PendingRequest::Gate { request_id, .. } => request_id,
         }
     }
+}
+
+/// 一个阶段的可强制人工门。配置来自 managed_turn 输入，首次 Attempt 固定后
+/// 随 WorkUnit 与 worker_context 持久化，回答 Attempt 不再从输入重取。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StageGateOption {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StageGate {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub approve: String,
+    pub options: Vec<StageGateOption>,
 }
 
 /// 等待中的 RequestGroup 与回答映射（只存 id/索引/哈希，不存大参数）。
@@ -163,6 +188,10 @@ pub(crate) struct ManagedWorkUnit {
     pub prompt: Option<PromptRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<ManagedPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<StageGate>,
+    #[serde(default)]
+    pub gate_approved: bool,
     #[serde(default)]
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,6 +223,10 @@ pub(crate) struct ManagedSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<ManagedPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<StageGate>,
+    #[serde(default)]
+    pub gate_approved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<PendingRequests>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_attempt_id: Option<String>,
@@ -202,6 +235,17 @@ pub(crate) struct ManagedSnapshot {
 }
 
 impl ManagedWorkUnit {
+    pub(crate) fn previous_attempt(
+        &self,
+        current_attempt: &str,
+    ) -> Option<(String, AttemptRecord)> {
+        self.attempts
+            .iter()
+            .filter(|(id, _)| id.as_str() != current_attempt)
+            .max_by_key(|(_, record)| record.started_at_ms)
+            .map(|(id, record)| (id.clone(), record.clone()))
+    }
+
     pub(crate) fn snapshot(&self) -> ManagedSnapshot {
         ManagedSnapshot {
             session_id: self.session_id.clone(),
@@ -210,6 +254,8 @@ impl ManagedWorkUnit {
             project: self.project.clone(),
             preset: self.preset.clone(),
             policy: self.policy.clone(),
+            gate: self.gate.clone(),
+            gate_approved: self.gate_approved,
             pending: self.pending.clone(),
             last_attempt_id: self
                 .attempts
@@ -221,7 +267,15 @@ impl ManagedWorkUnit {
     }
 
     /// 用 flow 快照补齐会话/prompt/策略字段；不覆盖本地 approval grant 与 attempt 记录。
-    pub(crate) fn apply_snapshot(&mut self, snapshot: &ManagedSnapshot) {
+    pub(crate) fn apply_snapshot(&mut self, snapshot: &ManagedSnapshot) -> Result<(), String> {
+        if let (Some(local), Some(remote)) = (&self.gate, &snapshot.gate) {
+            if local != remote {
+                return Err(format!(
+                    "本地 gate {} 与 worker_context gate {} 配置冲突",
+                    local.id, remote.id
+                ));
+            }
+        }
         if !snapshot.session_id.is_empty() {
             self.session_id = snapshot.session_id.clone();
         }
@@ -240,6 +294,11 @@ impl ManagedWorkUnit {
         if snapshot.policy.is_some() {
             self.policy = snapshot.policy.clone();
         }
+        if snapshot.gate.is_some() {
+            self.gate = snapshot.gate.clone();
+        }
+        self.gate_approved = self.gate_approved || snapshot.gate_approved;
+        Ok(())
     }
 }
 

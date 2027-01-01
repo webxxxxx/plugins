@@ -3,6 +3,7 @@
 use super::policy::parse_managed_policy;
 use super::prompt::{parse_prompt_ref, render_prompt, resolve_pinned_prompt};
 use super::protocol::{classify_flow_error, flow_call, parse_grant, FlowErrorKind};
+use super::stage_gate::parse_stage_gate;
 use super::state::*;
 use super::runner::run_attempt;
 use crate::plugin::*;
@@ -462,6 +463,7 @@ impl AgentPlugin {
                     | "title"
                     | "stage"
                     | "policy"
+                    | "gate"
             ) {
                 return Err(format!("unknown argument: {key}"));
             }
@@ -475,6 +477,7 @@ impl AgentPlugin {
             object.get("policy"),
             object.get("stage").and_then(Value::as_str),
         )?;
+        let gate = parse_stage_gate(object.get("gate"))?;
         let vars = match object.get("vars") {
             None | Some(Value::Null) => json!({}),
             Some(value) if value.is_object() => value.clone(),
@@ -487,6 +490,7 @@ impl AgentPlugin {
             "prompt": reference,
             "stage": policy.stage,
             "policy": policy,
+            "gate": gate,
             "rendered_chars": rendered.chars().count(),
             "note": "managed_turn 只经 flow worker 协议执行；直接调用只预检输入与固定 prompt",
         })

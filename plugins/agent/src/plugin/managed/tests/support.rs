@@ -606,9 +606,10 @@ fn finish_locked(
     match (status.as_str(), request_group.as_ref()) {
         ("needs_input", Some(group)) => {
             let kind = group.get("kind").and_then(Value::as_str).unwrap_or("");
-            if !matches!(kind, "question" | "approval") {
+            if !matches!(kind, "question" | "approval" | "gate") {
                 return Err(PluginError::Failed(
-                    "worker needs_input only supports question/approval request groups".to_string(),
+                    "worker needs_input only supports question/approval/gate request groups"
+                        .to_string(),
                 ));
             }
             if group.get("requests").and_then(Value::as_array).is_none_or(|rows| rows.is_empty()) {

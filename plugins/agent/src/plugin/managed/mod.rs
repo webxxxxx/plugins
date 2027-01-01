@@ -4,6 +4,7 @@
 //! - `worker`：flow worker 协调循环、心跳/finish 重试与 `managed_*` 能力；
 //! - `turn`：托管会话创建/复用、Attempt 执行、恢复与回合编排；
 //! - `requests`：结构化 question/approval → RequestGroup 与回答解析；
+//! - `stage_gate`：强制 stage gate 配置、gate RequestGroup 与返工回答解析；
 //! - `gate`：托管会话的审批 gate（自动批准或转 flow 人工 Request）；
 //! - `policy`：项目策略解析与安全写/推荐答案判定；
 //! - `prompt`：SPK prompt 解析、pin 快照与模板渲染；
@@ -11,6 +12,8 @@
 //! - `state`：`managed-worker.json` 与 worker_context 快照。
 
 mod attempt;
+mod attempt_state;
+mod finish;
 mod gate;
 mod policy;
 mod prompt;
@@ -19,6 +22,7 @@ mod recovery;
 mod requests;
 mod runner;
 mod session;
+mod stage_gate;
 mod state;
 mod turn;
 mod worker;

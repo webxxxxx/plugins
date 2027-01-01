@@ -1,11 +1,15 @@
 //! Attempt 执行准备：解析输入/prompt/策略、会话复用、恢复分支与阶段状态（ADR-0187 §2/§7）。
 
+use super::attempt_state::mark_attempt_running;
 use super::policy::parse_managed_policy;
 use super::prompt::{parse_prompt_ref, render_prompt, resolve_pinned_prompt};
-use super::protocol::{truncate_output_text, Grant};
-use super::recovery::{inspect_interrupted_turn, RecoveredTurn, RECOVERY_CONTINUATION_PROMPT};
-use super::requests::{build_request_group, parse_pending_questions, plan_answers, AnswerPlan};
+use super::protocol::Grant;
+use super::recovery::{
+    inspect_interrupted_turn, recovered_final_outcome, RecoveredTurn, RECOVERY_CONTINUATION_PROMPT,
+};
+use super::requests::{plan_answers, AnswerPlan};
 use super::runner::{run_turns_for_attempt, TurnStart};
+use super::stage_gate::apply_input_gate;
 use super::state::*;
 use crate::plugin::*;
 
@@ -57,17 +61,6 @@ fn parse_max_steps(input: &serde_json::Map<String, Value>) -> Result<usize, Fail
     }
 }
 
-fn previous_attempt(
-    unit: &ManagedWorkUnit,
-    current_attempt: &str,
-) -> Option<(String, AttemptRecord)> {
-    unit.attempts
-        .iter()
-        .filter(|(id, _)| id.as_str() != current_attempt)
-        .max_by_key(|(_, record)| record.started_at_ms)
-        .map(|(id, record)| (id.clone(), record.clone()))
-}
-
 /// 当前 pending 里所有 question 的 interaction_responses 是否已写进会话 transcript。
 fn question_answers_present(
     plugin: &AgentPlugin,
@@ -105,61 +98,6 @@ fn question_answers_present(
     has_question
 }
 
-fn recovered_final_outcome(
-    plugin: &AgentPlugin,
-    attempt_id: &str,
-    session_id: SessionId,
-    previous_turn_id: Option<String>,
-    text: String,
-    grants: Vec<ApprovalGrant>,
-    remembered: Vec<String>,
-) -> PreparedFinish {
-    let questions = plugin.runtime.block_on(async {
-        plugin.refresh_session_index(session_id).await;
-        let entry = plugin.load_session_index_entry_any(session_id).unwrap_or_default();
-        parse_pending_questions(&pending_questions_json(&entry))
-    });
-    if questions.is_empty() {
-        let (text, truncated) = truncate_output_text(&text);
-        return PreparedFinish {
-            status: "completed",
-            output: Some(json!({
-                "session_id": session_id.to_string(),
-                "text": text,
-                "text_truncated": truncated,
-                "turn_id": previous_turn_id.clone(),
-                "turns": 0,
-                "recovered_from_transcript": true,
-            })),
-            error: None,
-            request_group: None,
-            pending: None,
-            grants,
-            remembered,
-            unit_status: "completed".to_string(),
-            outcome: "completed".to_string(),
-            error_text: None,
-            session_id: Some(session_id),
-            turn_id: previous_turn_id,
-        };
-    }
-    let (group, pending) = build_request_group(attempt_id, &[], &questions);
-    PreparedFinish {
-        status: "needs_input",
-        output: None,
-        error: None,
-        request_group: Some(group),
-        pending: Some(pending),
-        grants,
-        remembered,
-        unit_status: "waiting".to_string(),
-        outcome: "needs_input".to_string(),
-        error_text: None,
-        session_id: Some(session_id),
-        turn_id: previous_turn_id,
-    }
-}
-
 fn plan_answer_turn(
     unit: &ManagedWorkUnit,
     pending: &PendingRequests,
@@ -191,13 +129,20 @@ pub(crate) fn execute_attempt(
         .as_ref()
         .and_then(|context| context.get("managed"))
         .and_then(|value| serde_json::from_value::<ManagedSnapshot>(value.clone()).ok());
-    if let Some(snapshot) = &snapshot {
-        unit.apply_snapshot(snapshot);
-    }
     let retained_pending = unit
         .pending
         .clone()
         .or_else(|| snapshot.as_ref().and_then(|item| item.pending.clone()));
+    if let Some(snapshot) = &snapshot {
+        if let Err(error) = unit.apply_snapshot(snapshot) {
+            return Some(setup_failure(
+                &unit,
+                Failure::new("gate_ref_conflict", error),
+                retained_pending,
+                None,
+            ));
+        }
+    }
     let input_value = match &grant.input {
         Some(value) => value.clone(),
         None if grant.input_blob.is_some() => {
@@ -238,6 +183,14 @@ pub(crate) fn execute_attempt(
             }
         },
     };
+    if let Err((class, detail)) = apply_input_gate(&mut unit, input.get("gate")) {
+        return Some(setup_failure(
+            &unit,
+            Failure::new(class, detail),
+            retained_pending,
+            None,
+        ));
+    }
     let input_prompt = match input.get("prompt") {
         None | Some(Value::Null) => None,
         Some(value) => match parse_prompt_ref(value) {
@@ -338,7 +291,7 @@ pub(crate) fn execute_attempt(
                 Some(session_id),
             ));
         };
-        let previous = previous_attempt(&unit, attempt_id);
+        let previous = unit.previous_attempt(attempt_id);
         let previous_record = previous.as_ref().map(|(_, record)| record.clone());
         let responses_present = question_answers_present(plugin, session_id, &pending);
         let answers_consumed = responses_present
@@ -417,6 +370,8 @@ pub(crate) fn execute_attempt(
                         text,
                         unit.approval_grants.clone(),
                         unit.remembered_tools.clone(),
+                        unit.gate.as_ref(),
+                        unit.gate_approved,
                     ));
                 }
                 mark_attempt_running(
@@ -575,7 +530,7 @@ pub(crate) fn execute_attempt(
             max_steps,
         );
     }
-    let previous = previous_attempt(&unit, attempt_id);
+    let previous = unit.previous_attempt(attempt_id);
     let interrupted = previous
         .as_ref()
         .is_some_and(|(_, record)| record.state == "interrupted");
@@ -614,6 +569,8 @@ pub(crate) fn execute_attempt(
                     text,
                     unit.approval_grants.clone(),
                     unit.remembered_tools.clone(),
+                    unit.gate.as_ref(),
+                    unit.gate_approved,
                 ));
             }
             RecoveredTurn::NotStarted => {}
@@ -735,60 +692,4 @@ pub(crate) fn execute_attempt(
         },
         max_steps,
     )
-}
-
-fn mark_attempt_running(
-    plugin: &AgentPlugin,
-    work_unit_id: &str,
-    attempt_id: &str,
-    unit: &ManagedWorkUnit,
-    answer_group: Option<&str>,
-) {
-    let now = now_ms();
-    plugin.managed.update_unit(work_unit_id, |stored| {
-        *stored = unit.clone();
-        stored.status = "active".to_string();
-        let record = stored.attempts.entry(attempt_id.to_string()).or_default();
-        record.state = "running".to_string();
-        record.started_at_ms = now;
-        record.ended_at_ms = None;
-        record.outcome = None;
-        record.error = None;
-        record.turn_id = None;
-        record.answer_group = answer_group.map(str::to_string);
-    });
-}
-
-pub(crate) fn record_turn_started(
-    plugin: &AgentPlugin,
-    work_unit_id: &str,
-    attempt_id: &str,
-    turn_id: &str,
-) {
-    plugin.managed.update_unit(work_unit_id, |stored| {
-        let record = stored.attempts.entry(attempt_id.to_string()).or_default();
-        if record.turn_id.is_none() {
-            record.turn_id = Some(turn_id.to_string());
-        }
-        stored.status = "active".to_string();
-    });
-}
-
-/// 租约丢失/中断：本地 Attempt 记 interrupted，后续 flow 恢复 Attempt 才能按“不盲目重跑”处理。
-pub(crate) fn mark_attempt_interrupted(
-    plugin: &AgentPlugin,
-    work_unit_id: &str,
-    attempt_id: &str,
-    turn_id: Option<&str>,
-    detail: &str,
-) {
-    plugin.managed.update_unit(work_unit_id, |stored| {
-        let record = stored.attempts.entry(attempt_id.to_string()).or_default();
-        record.state = "interrupted".to_string();
-        record.ended_at_ms = Some(now_ms());
-        record.error = Some(detail.to_string());
-        if record.turn_id.is_none() {
-            record.turn_id = turn_id.map(str::to_string);
-        }
-    });
 }
