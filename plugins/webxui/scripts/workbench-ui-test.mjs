@@ -15,6 +15,8 @@ import {
   formatLocalTimestamp,
   importedProjectSelection,
   isCompletionComment,
+  matchWorkspaceProject,
+  normalizeWorkspacePath,
   popDetailStack,
   releaseFixedOptions,
   prototypeEntryPolicy,
@@ -25,6 +27,7 @@ import {
   requirementRetryDisabled,
   sameDetail,
   ticketStatusTone,
+  workbenchHomeUrl,
 } from "../package/payload/web/workbench-model.mjs";
 import {
   WORKBENCH_ROUTES,
@@ -1159,6 +1162,114 @@ test("todo drawer expands to the full viewport and keeps its existing controls",
   assert.match(js, /todoDrawer\?\.addEventListener\("scroll"/);
   assert.match(js, /\$\("wb-todo-close"\)\?\.addEventListener\("click"/);
   assert.match(js, /event\.key === "Escape" && !\$\("wb-todo-drawer"\)\?\.hidden/);
+});
+
+test("workspace matching opens complex projects from main and worktree paths", () => {
+  const projects = [
+    { id: "grid", workspace: "D:\\work\\GridCraft" },
+    { id: "nested", workspace: "D:\\work\\GridCraft\\Nested" },
+  ];
+  assert.equal(
+    normalizeWorkspacePath("\\\\?\\D:\\work\\GridCraft\\"),
+    "d:/work/gridcraft",
+  );
+  assert.equal(
+    matchWorkspaceProject(projects, "\\\\?\\D:\\work\\GridCraft\\.worktrees\\effort-key")?.id,
+    "grid",
+  );
+  assert.equal(
+    matchWorkspaceProject(projects, "d:/work/gridcraft/nested")?.id,
+    "nested",
+  );
+  assert.equal(matchWorkspaceProject(projects, "D:/work/gridcraft2"), null);
+  assert.equal(matchWorkspaceProject(projects, ""), null);
+  assert.equal(
+    workbenchHomeUrl(
+      "http://127.0.0.1:8787/plugin-ui/webxui/token-1/workbench.html?todo=1",
+    ),
+    "http://127.0.0.1:8787/plugin-ui/webxui/token-1/index.html",
+  );
+  assert.equal(
+    workbenchHomeUrl(
+      "http://127.0.0.1:8787/plugin-ui/webxui/token-1/workbench.html?todo=1",
+      "\\\\?\\D:\\work\\GridCraft",
+    ),
+    "http://127.0.0.1:8787/plugin-ui/webxui/token-1/index.html?workspace=%5C%5C%3F%5CD%3A%5Cwork%5CGridCraft",
+  );
+});
+
+test("standalone workbench redirects home and todo-only close returns to the project home", () => {
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/workbench.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /const todoJump = !embedded && params\.get\("todo"\) === "1";/);
+  assert.match(
+    html,
+    /const mode = embedded \? "embed" : todoJump \? "todo" : "";/,
+  );
+  assert.match(
+    html,
+    /if \(!mode\) location\.replace\(new URL\("index\.html", location\.href\)\.toString\(\)\);/,
+  );
+  const js = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(js, /const mode = document\.documentElement\.dataset\.wbMode \|\| "";/);
+  assert.match(js, /const todoJump = mode === "todo";/);
+  assert.match(js, /const returnWorkspace = urlParams\.get\("workspace"\) \|\| "";/);
+  assert.match(
+    js,
+    /function closeTodoDrawer\(\) \{[\s\S]*?if \(todoJump\) \{[\s\S]*?location\.href = workbenchHomeUrl\(location\.href, returnWorkspace\);/,
+  );
+  assert.match(js, /\$\("wb-todo-close"\)\?\.addEventListener\("click", closeTodoDrawer\);/);
+});
+
+test("homepage opens a complex project from workspace and exposes flow todo", () => {
+  const html = fs.readFileSync(
+    new URL("../package/payload/web/index.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /id="flow-todo"[^>]*title="Flow 待办"/);
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/projects/app.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    app,
+    /matchWorkspaceProject\(state\.complexes, requestedWorkspace\)/,
+  );
+  assert.match(
+    app,
+    /const requestedWorkspace = new URLSearchParams\(location\.search\)\.get\("workspace"\);/,
+  );
+  assert.match(
+    app,
+    /\$\("flow-todo"\)\?\.addEventListener\("click"[\s\S]*?new URL\("workbench\.html\?todo=1", location\.href\)[\s\S]*?url\.searchParams\.set\("workspace", complex\.workspace\)/,
+  );
+});
+
+test("flow request cards hide run internals behind collapsed technical details", () => {
+  const view = fs.readFileSync(
+    new URL("../package/payload/web/workbench-requests-view.mjs", import.meta.url),
+    "utf8",
+  );
+  const card = view.match(/function renderGroupCard[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.ok(card.length > 0);
+  assert.doesNotMatch(card, /renderGroupMeta|templateLabel/);
+  assert.match(card, /controller\.state\.mode === "history"/);
+  assert.match(card, /deadline\.tone !== "none"/);
+  assert.doesNotMatch(view, /renderGroupMeta/);
+  assert.match(view, /function renderTechnicalInfo\(group\)/);
+  assert.match(view, /el\("details", "wb-request-tech"\)/);
+  assert.match(view, /wrap\.append\(renderTechnicalInfo\(group\)\)/);
+  const css = fs.readFileSync(
+    new URL("../package/payload/web/workbench.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(css, /\.wb-request-tech \{/);
+  assert.match(css, /\.wb-flow-request \{\s*padding: var\(--wx-space-3\) var\(--wx-space-4\);/);
 });
 
 

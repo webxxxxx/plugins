@@ -28,6 +28,14 @@ assert.equal(
   ),
   "http://127.0.0.1:8787/plugin-ui/webxui/token-1/workbench.html?todo=1",
 );
+assert.equal(
+  flowRequestsTodoUrl(
+    { url: "/plugin-ui/webxui/token-1/" },
+    "http://127.0.0.1:8787",
+    "\\\\?\\D:\\learn\\DeckCraft",
+  ),
+  "http://127.0.0.1:8787/plugin-ui/webxui/token-1/workbench.html?todo=1&workspace=%5C%5C%3F%5CD%3A%5Clearn%5CDeckCraft",
+);
 assert.throws(
   () => flowRequestsTodoUrl({ url: "https://evil.example/plugin-ui/webxui/x/" }, "http://127.0.0.1:8787"),
   /无效/,
@@ -56,6 +64,23 @@ assert.equal(popup.opener, null);
 assert.equal(
   popup.location.href,
   "http://127.0.0.1:8787/plugin-ui/webxui/token-1/workbench.html?todo=1",
+);
+
+const workspacePopup = { opener: {}, location: { href: "" }, close() {} };
+await openFlowRequestsTodo({
+  ui: {
+    async hostRequest() {
+      return { url: "/plugin-ui/webxui/token-1/" };
+    },
+  },
+  showToast: () => assert.fail("成功跳转不应弹错误提示"),
+  location: { origin: "http://127.0.0.1:8787" },
+  window: { open: () => workspacePopup },
+  workspace: "\\\\?\\D:\\workspace\\DeckCraft",
+});
+assert.equal(
+  workspacePopup.location.href,
+  "http://127.0.0.1:8787/plugin-ui/webxui/token-1/workbench.html?todo=1&workspace=%5C%5C%3F%5CD%3A%5Cworkspace%5CDeckCraft",
 );
 
 let closed = false;

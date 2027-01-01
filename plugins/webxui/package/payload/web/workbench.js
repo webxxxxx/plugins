@@ -12,6 +12,7 @@ import {
   prototypeEntryPolicy,
   prototypeProjectMode,
   releaseFixedOptions,
+  workbenchHomeUrl,
 } from "./workbench-model.mjs";
 import {
   hideRequirementDeckDetail,
@@ -55,14 +56,17 @@ bindDialogDismiss(document);
 const ui = pluginUI();
 const $ = (id) => document.getElementById(id);
 const urlParams = new URLSearchParams(location.search);
-const embedded = urlParams.get("embed") === "1";
+const mode = document.documentElement.dataset.wbMode || "";
+const embedded = mode === "embed";
+const todoJump = mode === "todo";
+const returnWorkspace = urlParams.get("workspace") || "";
 const requestedProject = urlParams.get("project");
 const requestedTab = ["requirement", "prototype", "development", "release"].includes(
   urlParams.get("tab") || "",
 )
   ? urlParams.get("tab")
   : "requirement";
-if (embedded) document.getElementById("wb-app")?.classList.add("wb-embed");
+if (embedded || todoJump) document.getElementById("wb-app")?.classList.add("wb-embed");
 const state = {
   projects: [],
   selected: requestedProject || null,
@@ -1826,12 +1830,17 @@ todoDrawer?.addEventListener("scroll", () => {
     });
   }
 });
-$("wb-todo-close")?.addEventListener("click", () => {
+function closeTodoDrawer() {
+  if (todoJump) {
+    location.href = workbenchHomeUrl(location.href, returnWorkspace);
+    return;
+  }
   setTodoDrawer(false);
-});
+}
+$("wb-todo-close")?.addEventListener("click", closeTodoDrawer);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("wb-todo-drawer")?.hidden) {
-    setTodoDrawer(false);
+    closeTodoDrawer();
   }
 });
 
