@@ -139,6 +139,10 @@ _Avoid_: 重试次数、执行记录、把 Agent session 当 Attempt
 从 flow 领取 Attempt、执行 WorkUnit 的工作、上报结构化结果的执行者；Agent worker 执行 Agent turn，WebXUI 提供领域动作 worker。Worker 不拥有 WorkUnit 状态。
 _Avoid_: worker 释放、后台任务、进程释放/唤起钩子
 
+**领域动作（Domain action）**:
+WebXUI worker 通过 `flow.worker.*` 执行并上报的领域能力单元（首期为 worktree 准备/集成、验证、构建、发布、票据投影等）。领域动作只读写 WebXUI 领域数据并返回结构化结果；Attempt、租约、取消与恢复仍由 flow 拥有。
+_Avoid_: 工作流任务、后台 job（那是 flow/旧路径的概念）
+
 **Request（等待请求）**:
 flow 中持久化的单个等待项；WorkUnit 等待人工输入时创建 RequestGroup，组内包含一个或多个 Request，kind 包括 `question`、`approval`、`gate`、`recovery`。Request 带稳定 id、schema、状态与回答；pending Request 是流程待办的唯一事实源。
 _Avoid_: wait_id、WebXUI Decision、Agent pending interaction、待办记录

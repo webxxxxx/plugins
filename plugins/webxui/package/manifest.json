@@ -3717,6 +3717,284 @@
         },
         "additionalProperties": false
       }
+    },
+    {
+      "name": "wb_flow_worktree_prepare",
+      "effect": "write",
+      "desc": "flow 领域动作：按项目/票据与串行开发配置创建或复用 git worktree（返回 key/path/branch/base_branch/serial_session）；不创建 Agent execution/session、不改票据状态",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "ticket_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_flow_worktree_integrate",
+      "effect": "write",
+      "desc": "flow 领域动作：提交 worktree 未提交改动、合并票据分支、有 remote 时 push，并按 cleanup/keep_worktree 安全清理 worktree 与分支；不改票据状态、不写 execution",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "worktree_key": {
+            "type": "string"
+          },
+          "worktree_path": {
+            "type": "string"
+          },
+          "worktree_branch": {
+            "type": "string"
+          },
+          "base_branch": {
+            "type": "string"
+          },
+          "auto_commit": {
+            "type": "boolean"
+          },
+          "cleanup": {
+            "type": "boolean"
+          },
+          "keep_worktree": {
+            "type": "boolean"
+          },
+          "commit_message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "ticket_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_flow_ticket_project",
+      "effect": "write",
+      "desc": "flow 领域动作：把状态（todo/doing/blocked/done）、标签增删与评论投影回 deck 票据并提交工作区 revision；不创建 Decision 或 execution",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "todo",
+              "doing",
+              "blocked",
+              "done"
+            ]
+          },
+          "comment": {
+            "type": "string"
+          },
+          "add_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "remove_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "project_id",
+          "ticket_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_flow_verify",
+      "effect": "write",
+      "desc": "flow 领域动作：在项目主工作区或受管 worktree 内执行显式验证命令，限制 cwd/超时/取消并返回有界 stdout/stderr 与退出码",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "timeout_secs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "command": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                },
+                "timeout_secs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600
+                }
+              },
+              "required": [
+                "command"
+              ]
+            }
+          }
+        },
+        "required": [
+          "project_id",
+          "commands"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_flow_build",
+      "effect": "write",
+      "desc": "flow 领域动作：对已登记复杂项目的 workspace 执行 standard_project::prepare_build + template.build（临时 stage、verify:true），返回平台/前端模式/包摘要；不写 store 版本",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "frontend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "quickjs",
+              "vite"
+            ]
+          },
+          "app": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_flow_publish",
+      "effect": "write",
+      "desc": "flow 领域动作：同步执行现有发布闭环（workspace/id + target；按 pending_id 维护待发布记录），不额外创建 workbench.publish 后台任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "pending_id": {
+            "type": "string"
+          },
+          "target": {
+            "type": "object"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "thin",
+              "fat"
+            ]
+          },
+          "platform": {
+            "type": "string"
+          },
+          "packaging": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "standard",
+              "composite"
+            ]
+          },
+          "frontend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "quickjs",
+              "vite"
+            ]
+          },
+          "app": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "additionalProperties": true
+      }
     }
   ]
 }

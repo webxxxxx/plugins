@@ -26,6 +26,8 @@ mod assets;
 mod components;
 mod export_zip;
 mod files;
+mod flow_domain;
+mod flow_worker;
 mod preview;
 mod project_bundle;
 mod project_templates;
@@ -183,6 +185,12 @@ const CAPABILITIES: &[&str] = &[
     "wb_prototype_source_status",
     "wb_dev_next_ticket",
     "wb_dev_run",
+    "wb_flow_worktree_prepare",
+    "wb_flow_worktree_integrate",
+    "wb_flow_ticket_project",
+    "wb_flow_verify",
+    "wb_flow_build",
+    "wb_flow_publish",
     "wb_dev_ticket_start",
     "wb_dev_ticket_finish",
     "wb_dev_ticket_complete",
@@ -499,6 +507,30 @@ impl Plugin for Webui {
                     Err(error) => ToolOutcome::error(error),
                 }
             }
+            "wb_flow_verify" => match flow_domain::direct_verify(
+                self,
+                arguments,
+                &svcd_plugin::Cancel::default(),
+            ) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "wb_flow_build" => match flow_domain::direct_build(
+                self,
+                arguments,
+                &svcd_plugin::Cancel::default(),
+            ) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
+            "wb_flow_publish" => match flow_domain::direct_publish(
+                self,
+                arguments,
+                &svcd_plugin::Cancel::default(),
+            ) {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            },
             name if workbench::CAPABILITIES.contains(&name) => {
                 if name == "wb_bind_workspace" {
                     if let Some(id) = arguments.get("project_id").and_then(Value::as_str) {
@@ -519,6 +551,49 @@ impl Plugin for Webui {
             }
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
+    }
+
+    fn call_cancellable(
+        &mut self,
+        cancel: &svcd_plugin::CallCancel,
+        name: &str,
+        arguments: &Value,
+    ) -> ToolOutcome {
+        if !matches!(
+            name,
+            "wb_flow_verify" | "wb_flow_build" | "wb_flow_publish"
+        ) {
+            return self.call(name, arguments);
+        }
+        // 把宿主 CallCancel 镜像进领域动作的取消令牌；等待共享资源、验证子进程
+        // 和构建/发布的边界检查会观察它。template.build / store.publish 的 peer
+        // 调用本身不可中断，发布开始后不伪造取消结果（见 ADR-0188）。
+        let token = svcd_plugin::Cancel::default();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        std::thread::scope(|scope| {
+            let watcher_token = token.clone();
+            let watcher_stop = stop.clone();
+            let watcher = scope.spawn(move || {
+                while !watcher_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    if cancel.is_cancelled() {
+                        watcher_token.cancel();
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            });
+            let outcome = match name {
+                "wb_flow_verify" => flow_domain::direct_verify(self, arguments, &token),
+                "wb_flow_build" => flow_domain::direct_build(self, arguments, &token),
+                _ => flow_domain::direct_publish(self, arguments, &token),
+            };
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = watcher.join();
+            match outcome {
+                Ok(output) => ToolOutcome::text(output.to_string()),
+                Err(error) => ToolOutcome::error(error),
+            }
+        })
     }
 
     fn status(&self) -> Option<String> {
@@ -706,50 +781,18 @@ impl Webui {
         let capability = name.to_string();
         let cleanup = base.clone();
         let gate_key = key.clone();
+        // 与 flow 领域动作 `wb_flow_publish` 共用进程内资源键：旧异步发布与新
+    // flow 发布同一 app/workspace 时串行，避免并发写同一发布记录（ADR-0188）。
+        let resource_keys = flow_domain::publish_resource_keys(&self.paths, &arguments);
         let task = match self.workbench.spawn_task("workbench.publish", None, move |_context| {
             let _gate = PublishGateGuard(gate_key);
-            let pending_publish = arguments
-                .get("pending_id")
-                .and_then(Value::as_str)
-                .is_some();
-            let result = if pending_publish {
-                match workbench::begin_pending_publish(&snapshot.workbench, &arguments) {
-                    Ok(_) => match capability.as_str() {
-                        "publish_app" => snapshot.publish_app(&arguments),
-                        "publish_workspace" => snapshot.publish_workspace(&arguments),
-                        _ => snapshot.publish_unified(&arguments),
-                    },
-                    Err(error) => Err(error),
-                }
-            } else {
-                match capability.as_str() {
-                    "publish_app" => snapshot.publish_app(&arguments),
-                    "publish_workspace" => snapshot.publish_workspace(&arguments),
-                    _ => snapshot.publish_unified(&arguments),
-                }
-            };
-            if pending_publish {
-                match &result {
-                    Ok(value) => {
-                        if let Err(error) = workbench::finish_pending_publish(
-                            &snapshot.workbench,
-                            &arguments,
-                            value,
-                        ) {
-                            log_error!("finish pending release: {error}");
-                        }
-                    }
-                    Err(error) => {
-                        if let Err(mark_error) = workbench::fail_pending_publish(
-                            &snapshot.workbench,
-                            &arguments,
-                            error,
-                        ) {
-                            log_error!("mark pending release failed: {mark_error}");
-                        }
-                    }
-                }
-            }
+            let _resource_guard = flow_domain::process_resources().lock_many(&resource_keys);
+            let result = flow_domain::publish_sync_with(
+                &mut snapshot,
+                &arguments,
+                &capability,
+                None,
+            );
             if let Err(error) = std::fs::remove_dir_all(&cleanup) {
                 log_error!(
                     "publish cleanup {}: {error}",
@@ -2772,6 +2815,18 @@ fn main() -> Exit {
         }
         log_error!("workbench dev-run recovery: {last}");
     });
+                // ADR-0188：注册 flow provider `webxui`，只执行 wb_flow_* 领域动作；不创建
+    // watcher/triage-followup/dev-run/Decision。旧路径的后台恢复保持原样。
+    let flow_actions = std::sync::Arc::new(flow_domain::WebxuiFlowActions::new(
+        paths.clone(),
+        peer.clone(),
+        workbench.clone(),
+        config_path.clone(),
+        temp_dir.clone(),
+    ));
+    if let Err(error) = flow_worker::spawn(&context, flow_actions) {
+        log_warn!("flow worker 启动失败：{error}");
+    }
     svcd_plugin::serve(
         context,
         Webui {
@@ -3367,6 +3422,49 @@ mod tests {
             assert!(
                 workbench::CAPABILITIES.contains(&name),
                 "main.rs must route {name} into the workbench dispatcher"
+            );
+        }
+    }
+
+    #[test]
+    fn flow_capability_lists_stay_in_parity() {
+        let manifest: Value = serde_json::from_str(include_str!(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/package/manifest.json")
+        ))
+        .expect("manifest json");
+        let capabilities = manifest["capabilities"].as_array().expect("capabilities");
+        let names: Vec<&str> = capabilities
+            .iter()
+            .filter_map(|row| row["name"].as_str())
+            .collect();
+        assert_eq!(flow_domain::FLOW_CAPABILITIES.len(), 6);
+        for name in flow_domain::FLOW_CAPABILITIES {
+            assert!(names.contains(name), "manifest missing {name}");
+            assert!(CAPABILITIES.contains(name), "main CAPABILITIES missing {name}");
+            let row = capabilities
+                .iter()
+                .find(|row| row["name"] == json!(name))
+                .unwrap_or_else(|| panic!("manifest row {name}"));
+            assert_eq!(row["effect"], json!("write"), "{name} effect");
+        }
+        for name in [
+            "wb_flow_worktree_prepare",
+            "wb_flow_worktree_integrate",
+            "wb_flow_ticket_project",
+            "wb_flow_verify",
+        ] {
+            assert!(
+                workbench::CAPABILITIES.contains(&name),
+                "workbench dispatch missing {name}"
+            );
+        }
+        for name in ["wb_flow_build", "wb_flow_publish"] {
+            assert!(!workbench::CAPABILITIES.contains(&name), "{name} not in workbench::CAPABILITIES");
+        }
+        for name in workbench::CAPABILITIES {
+            assert!(
+                CAPABILITIES.contains(&name),
+                "main CAPABILITIES missing workbench capability {name}"
             );
         }
     }

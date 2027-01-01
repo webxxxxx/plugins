@@ -1,8 +1,9 @@
 # ADR-0186：flow 为工作单元唯一事实源，WebXUI 与 Agent 解耦
 
-- 状态：Accepted（2027-01-01；需求经逐轮确认，进入实现）。flow 引擎侧只做向后兼容的增量能力；WebXUI 可以重构；术语采用最小扩展，现有 IR/引擎术语沿用原定义，只补充缺失的新概念。flow 引擎侧的接口契约须在 plugin-manager 另落 companion ADR。
-- 实现切片（2027-01-02）：flow 引擎侧见 plugin-manager ADR-0083（`flow.worker.*` / `flow.requests.*` 已落地）；Agent 侧 managed-turn worker、托管会话、问题/审批上抛与 prompt 版本固定见 [ADR-0187](0187-agent-managed-turn-worker.md)（票 #276，已实现 Agent 侧）；WebXUI 接入/待办 UI/真实宿主端到端仍见 #277–#279，未在本 ADR 状态里宣称完成。
+- 状态：Accepted（2027-01-01；需求经逐轮确认并进入首期实现）。flow 引擎侧只做向后兼容的增量能力；WebXUI 可以重构；术语采用最小扩展，现有 IR/引擎术语沿用原定义，只补充缺失的新概念。flow 引擎侧的接口契约须在 plugin-manager 另落 companion ADR。
+- 实现切片（2027-01-02）：flow 引擎侧见 plugin-manager ADR-0083（`flow.worker.*` / `flow.requests.*` 已落地）；Agent 侧 managed-turn worker、托管会话、问题/审批上抛与 prompt 版本固定见 [ADR-0187](0187-agent-managed-turn-worker.md)（票 #276，已实现 Agent 侧）；WebXUI 领域动作 worker 见 [ADR-0188](0188-webxui-domain-action-worker.md)（票 #277）；WebXUI Request/恢复待办 UI、真实宿主端到端与旧路径退场仍见 #278–#279，未在本 ADR 状态里宣称完成。
 - 关联：`plugins/webxui`、`plugins/agent`、plugin-manager 的 flow 引擎（ADR-0055/0057/0065/0070/0077）以及既有工作台 ADR-0017/0030/0037/0184/0181。
+- 首期 WebXUI 领域动作实现事实见 ADR-0188（`docs/adr/0188-webxui-domain-action-worker.md`）。
 
 ## 范围边界（2027-01-01 复核）
 

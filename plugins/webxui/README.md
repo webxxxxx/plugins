@@ -42,6 +42,26 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 开发票据在 worktree 内运行；项目级宿主工具按项目根前缀继承；只有开发票据仍在 doing 时的阻塞性提问进入工作台待办并回写 deck 诊断（收尾后的“下一张票”提问不进入待办）。需要用户选择时直接输出 `question` 围栏，不要先调用 `wb_dev_ticket_fail`；只有确实无法继续时才调用 `wb_dev_ticket_fail` 写回原因，调用后不再输出 `question` 围栏。
 串行后续票首次派发走 `agent.chat` 追加新票提示；Agent 会在普通 chat 的 TurnStarted 后立即推送权威 transcript，因此 Agent 页面无需刷新或等回合结束即可显示新 user 消息。`wb_tickets_list` 按 effort 分组后按票据编号数值升序返回（`1, 2, ..., 10`），非数字 id 走稳定字典序回退。
 
+## flow 领域动作 worker（ADR-0188）
+
+WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动作 Attempt；flow 拥有 WorkUnit/Attempt/Request/租约状态，WebXUI 只拥有项目、票据、工件和发布记录等**领域数据**。旧 `wb_dev_run`、watcher、triage-followup、Decision 与旧 flow 定义仍按 ADR-0186 §8 共存，新路径不创建它们。
+
+- 启动后 WebXUI 在后台注册 provider `webxui`（`flow.worker.register`，不指定 capacity，使用宿主 `flow_worker_slots` 按 provider 配置的容量；响应里的 `capacity` 决定本地并发，`lease_ms`/`heartbeat_ms` 来自响应）。每个 Attempt 独享租约；重复 grant 不重复执行；迟到 finish 被 flow 拒绝时不产生新的本地副作用；取消经 heartbeat 的 `cancel_requested` 传递，租约丢失/session 失效/插件停止会取消 in-flight 本地动作且不伪造 finish；session 失效的同一个 Worker 循环会重新注册。Worker 不回答 `recovery` Request（只有 operator 能裁决 retry/fail/mark_success/cancel）。首期不支持 `input_blob` 形式输入：显式失败为 `input_blob_unsupported`。
+- 首期领域动作（均为 `wb_flow_*` 能力，manifest 声明 `effect: write`；非迁移阶段调度，不驱动流程状态）：
+
+| 能力 | 语义 |
+| --- | --- |
+| `wb_flow_worktree_prepare` | 按项目/票据与 `workbench.serial_development`/`fast_mode` 创建或复用 worktree，返回 key/path/branch/base_branch/serial_session；不读取 deck 票据顺序/doing/done 做门禁、不创建 Agent execution/session、不改票据状态 |
+| `wb_flow_ticket_project` | 把列出的状态（todo/doing/blocked/done）、标签增删与评论投影到 deck；状态/标签无变化时跳过，不创建 Decision 或 execution |
+| `wb_flow_verify` | 在项目主工作区或受管 worktree 内按显式 `commands` 执行验证，限制相对 cwd、超时与取消，返回有界 stdout/stderr 与退出码 |
+| `wb_flow_build` | 标准复杂项目 `prepare_build` + `template.build`（临时 stage、`verify: true`），返回平台/前端模式/包摘要，不写 store 版本 |
+| `wb_flow_publish` | 同步执行现有发布闭环（`publish` 语义，按 `pending_id` 维护待发布记录），不额外创建 `workbench.publish` 后台任务 |
+| `wb_flow_worktree_integrate` | 持共享资源键与 worktree 锁提交/合并/推送并安全清理 worktree 与分支，不改票据状态、不写 execution |
+
+- Worker 只执行上述白名单 `uses`；其他 `webxui.*` 能力作为 activity 被领取时会上报失败，不会代跑旧编排。契约版本使用插件 manifest 版本，主版本匹配才能被 flow claim。
+- **资源串行边界**：worktree 准备/集成、验证、构建、发布在 WebXUI 进程内收敛到同一把按键 `ResourceLocker`（按项目主工作区 + 传入 workspace 串行），worktree 动作在其内再取 `worktree::lock` 与旧路径互斥；旧异步发布任务也取同一资源键。等待可取消，验证子进程可被取消杀死，构建在 `template.build` 前后检查取消；`template.build`/`store.publish` 的 peer 调用本身不可中断，发布开始后不伪造取消结果。plugin-manager `333e18f0` 还没有 flow 资源租约原语（`flow-semantics.md` §10 列为后续票），所以该串行不跨插件进程/重启/多个 worker 实例，也不是 flow lease。Ticket 的 `recovery` 与待办 UI 属 #278，真实宿主端到端属 #279。
+- 插件 manifest 目前不能声明能力幂等（只投影 `effect`，插件能力 `idempotent=false`），因此新增写动作在失败/租约丢失后由 flow 生成 recovery Request 等 operator 裁决，而不是自动重跑；`wb_flow_verify` 的真实命令应在 flow 定义内用 `policy.retry`/人工恢复策略决定是否重跑。
+
 ## 项目设置与项目级自动审批（ADR-0176、ADR-0177、ADR-0179、ADR-0180、ADR-0182）
 
 复杂项目工作台头部有“项目设置”入口（简单项目不显示），统一管理项目形态、交付方式和项目级自动审批：
