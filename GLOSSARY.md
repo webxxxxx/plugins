@@ -127,36 +127,36 @@ _Avoid_: 故障需求、需求 bug、workbench bug 表
 实施带 `needs-triage` 的缺陷票前的只读预检：工作台创建 `stage=triage` 的后台 Agent 会话（项目主工作区，不建开发 worktree、不把票据置为 doing、不占开发车道），确认复现、影响、验收判据与依赖。信息不足时 Agent 用 `question` 进入工作台待办；信息足够时通过 Deck 标签移除 `needs-triage`、添加 `ready-for-agent` 并写分诊评论，后台 follow-up 任务再自动转入实施。分诊阶段不参与项目问题自动审批。
 _Avoid_: 缺陷修复、直接实施 bug
 
-**Task（任务）**:
-flow 中持久化的逻辑工作单元，构成 Task 树：一次 flow run 是根 Task，run 的节点或子流程对应子 Task。Task 创建时固定 Revision，状态只由 flow 修改。
-_Avoid_: execution、job、把 `kind: task` 节点直接当成本词条所指的 Task
+**WorkUnit（工作单元）**:
+flow 中持久化的逻辑工作单元，构成 WorkUnit 树：一次 flow run 是根 WorkUnit，run 的节点或子流程对应子 WorkUnit。WorkUnit 创建时固定 Revision，状态只由 flow 修改。
+_Avoid_: execution、job、把 `kind: task` 节点直接当成本词条所指的 WorkUnit
 
 **Attempt（尝试）**:
-Worker 对 Task 的一次有界执行：领取后持租约与 fencing，结束为 `completed` / `needs_input` / `failed` / `cancelled`。等待 Request 时 Attempt 已结束并释放 Worker；用户回答后由新的 Attempt 继续同一 Task。Agent 的一次 turn 是一次 Attempt。
+Worker 对 WorkUnit 的一次有界执行：领取后持租约与 fencing，结束为 `completed` / `needs_input` / `failed` / `cancelled`。等待 Request 时 Attempt 已结束并释放 Worker；用户回答后由新的 Attempt 继续同一 WorkUnit。Agent 的一次 turn 是一次 Attempt。
 _Avoid_: 重试次数、执行记录、把 Agent session 当 Attempt
 
 **Worker（执行 worker）**:
-从 flow 领取 Attempt、执行 Task 的工作、上报结构化结果的执行者；Agent worker 执行 Agent turn，WebXUI 提供领域动作 worker。Worker 不拥有 Task 状态。
+从 flow 领取 Attempt、执行 WorkUnit 的工作、上报结构化结果的执行者；Agent worker 执行 Agent turn，WebXUI 提供领域动作 worker。Worker 不拥有 WorkUnit 状态。
 _Avoid_: worker 释放、后台任务、进程释放/唤起钩子
 
 **Request（等待请求）**:
-flow 中持久化的单个等待项；Task 等待人工输入时创建 RequestGroup，组内包含一个或多个 Request，kind 包括 `question`、`approval`、`gate`、`recovery`。Request 带稳定 id、schema、状态与回答；pending Request 是流程待办的唯一事实源。
+flow 中持久化的单个等待项；WorkUnit 等待人工输入时创建 RequestGroup，组内包含一个或多个 Request，kind 包括 `question`、`approval`、`gate`、`recovery`。Request 带稳定 id、schema、状态与回答；pending Request 是流程待办的唯一事实源。
 _Avoid_: wait_id、WebXUI Decision、Agent pending interaction、待办记录
 
 **RequestGroup（请求组）**:
-一次原子提交对应的一组 Request；组内一次校验、一次提交、一起解决。Task 等待整组完成，提交后 flow 恢复其执行。
+一次原子提交对应的一组 Request；组内一次校验、一次提交、一起解决。WorkUnit 等待整组完成，提交后 flow 恢复其执行。
 _Avoid_: 待办列表、表单副本
 
 **托管 Agent 会话（Managed Agent session）**:
-由某个 Agent Task 独占、只用于该 Task 的后台 Agent 会话；跨该 Task 的多个 Attempt 复用，从不切换用户的 active 会话，终态后保留 transcript 供审计。
+由某个 Agent WorkUnit 独占、只用于该 WorkUnit 的后台 Agent 会话；跨该 WorkUnit 的多个 Attempt 复用，从不切换用户的 active 会话，终态后保留 transcript 供审计。
 _Avoid_: 当前会话、用户聊天会话
 
 **流程定义版本（Flow revision）**:
-flow 注册表中一套不可变工作流定义的 revision；Task 在建立时固定 revision，之后定义的变化只影响新 Task。
+flow 注册表中一套不可变工作流定义的 revision；WorkUnit 在建立时固定 revision，之后定义的变化只影响新 WorkUnit。
 _Avoid_: flow version（作者版本）、修改运行中的流程
 
 **Prompt 资源（Prompt asset）**:
-插件 SPK 内 `payload/prompts/<name>.md` 形式的只读 prompt 文件，按插件 id 与 prompt 文件名引用；内容随插件版本发布，Task 创建时固定插件版本与 prompt hash。
+插件 SPK 内 `payload/prompts/<name>.md` 形式的只读 prompt 文件，按插件 id 与 prompt 文件名引用；内容随插件版本发布，WorkUnit 创建时固定插件版本与 prompt hash。
 _Avoid_: flow 内联提示词、prompt 管理服务
 
 **手动发布（Manual publish）**:
