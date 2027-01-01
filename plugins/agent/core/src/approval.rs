@@ -28,6 +28,8 @@ pub struct ApprovalRequest {
 pub enum ApprovalDecision {
     Approve,
     Deny,
+    /// 已转交外部审批流（托管会话的 flow 待办），尚未批准或拒绝。
+    Defer,
 }
 
 /// 工具调用审批接口。

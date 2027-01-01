@@ -250,6 +250,19 @@ impl ToolRunOutcome {
             cancelled: true,
         }
     }
+
+    fn deferred(call: ToolCall) -> Self {
+        Self {
+            call,
+            success: false,
+            is_error: false,
+            kind: "awaiting_approval",
+            content: "等待操作员在待办中审批该工具调用；批准后系统会按原参数继续执行。".to_string(),
+            tool_references: Vec::new(),
+            duration_ms: 0,
+            cancelled: false,
+        }
+    }
 }
 
 enum ResolvedToolCall {
@@ -271,6 +284,7 @@ enum PolicyOutcome {
     Allowed,
     Early { kind: &'static str, content: String },
     ApprovalDenied,
+    ApprovalDeferred,
     ApprovalHandlerMissing,
     StoreError(SessionStoreError),
     Cancelled,

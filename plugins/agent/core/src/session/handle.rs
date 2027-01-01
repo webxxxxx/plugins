@@ -353,6 +353,7 @@ impl Session {
                             None,
                             true,
                             max_model_steps,
+                            Vec::new(),
                         )
                         .await;
                 }
@@ -367,6 +368,7 @@ impl Session {
             None,
             true,
             max_model_steps,
+            Vec::new(),
         )
         .await
     }
@@ -381,6 +383,36 @@ impl Session {
             None,
             false,
             max_model_steps,
+            Vec::new(),
+        )
+        .await
+    }
+
+    /// 托管回合注入内部上下文并可选重放已批准工具调用。
+    ///
+    /// `hidden_context` 以 system 消息持久化在 transcript 中，不冒充用户输入；`calls`
+    /// 来自同一会话历史中的顶层工具调用，核心为它们分配新的 `tool_call_id` 后按原参数
+    /// 执行，再继续模型循环。无用户可见 prompt 时 `persist_user=false`，只持久化隐藏
+    /// 上下文与重放调用。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_with_hidden_context(
+        &self,
+        prompt: impl Into<String>,
+        hidden_context: Vec<Message>,
+        metadata: Option<Value>,
+        persist_user: bool,
+        replay_calls: Vec<ToolCall>,
+        max_model_steps: Option<usize>,
+    ) -> Result<Run, CoreError> {
+        self.run_with_context(
+            prompt,
+            hidden_context,
+            CancelToken::new(),
+            Vec::new(),
+            metadata,
+            persist_user,
+            max_model_steps,
+            replay_calls,
         )
         .await
     }
@@ -421,6 +453,7 @@ impl Session {
             metadata,
             true,
             max_model_steps,
+            Vec::new(),
         )
         .await
     }
@@ -481,7 +514,16 @@ impl Session {
         prompt: impl Into<String>,
         cancel: CancelToken,
     ) -> Result<Run, CoreError> {
-        self.run_with_context(prompt, Vec::new(), cancel, Vec::new(), None, true, None)
+        self.run_with_context(
+            prompt,
+            Vec::new(),
+            cancel,
+            Vec::new(),
+            None,
+            true,
+            None,
+            Vec::new(),
+        )
             .await
     }
 
@@ -494,6 +536,7 @@ impl Session {
         metadata: Option<Value>,
         persist_user: bool,
         max_model_steps: Option<usize>,
+        replay_calls: Vec<ToolCall>,
     ) -> Result<Run, CoreError> {
         let (turn_id, tx, rx) = {
             let mut state = self
@@ -525,6 +568,7 @@ impl Session {
                     tx,
                     persist_user,
                     max_model_steps,
+                    replay_calls,
                 )
                 .await;
             inner

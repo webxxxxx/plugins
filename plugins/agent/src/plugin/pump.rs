@@ -51,9 +51,15 @@ pub(super) async fn pump_run(
     );
     let mut turn_status: Option<&'static str> = None;
     let mut turn_error: Option<String> = None;
+    let mut deferred_approval = false;
     let mut overrides_dirty = false;
     let mut overrides_saved_at = Instant::now();
     while let Some(event) = run.next().await {
+        if let AgentEvent::ToolCallCompleted { kind, .. } = &event {
+            if kind == "awaiting_approval" {
+                deferred_approval = true;
+            }
+        }
         turn_status = turn_status_for(&event, turn_status);
         if let AgentEvent::Error { error, .. } = &event {
             if !matches!(error, agent_core::CoreError::Cancelled) {
@@ -282,7 +288,7 @@ pub(super) async fn pump_run(
     let question_ordinals = question_ordinals_json(&index_entry);
     let pending_questions = pending_questions_json(&index_entry);
     let final_text = super::managed::final_assistant_text(&messages);
-    let turn_status = turn_status.unwrap_or("failed");
+    let turn_status = turn_status.unwrap_or(if deferred_approval { "paused" } else { "failed" });
     let context = session.context_usage().await;
     emit(
         "notifications/message",

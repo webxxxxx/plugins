@@ -7,11 +7,12 @@ use super::protocol::Grant;
 use super::recovery::{
     inspect_interrupted_turn, recovered_final_outcome, RecoveredTurn, RECOVERY_CONTINUATION_PROMPT,
 };
-use super::requests::{plan_answers, AnswerPlan};
+use super::requests::{plan_answers, AnswerPlan, ApprovalResult};
 use super::runner::{run_turns_for_attempt, TurnStart};
 use super::stage_gate::apply_input_gate;
 use super::state::*;
 use crate::plugin::*;
+use agent_core::{Message, ToolCall};
 
 pub(crate) struct PreparedFinish {
     pub status: &'static str,
@@ -113,6 +114,92 @@ fn plan_answer_turn(
     planned.prompt = Some(reference.clone());
     planned.policy = Some(policy.clone());
     Ok((planned, plan))
+}
+
+/// 批准的可重放路径：仅当同组没有 question 响应，且每个批准调用都能在 transcript 中
+/// 按 tool_call_id + tool_name 找到顶层 assistant 工具调用时，返回原参数副本。
+fn replay_calls_for_plan(
+    plugin: &AgentPlugin,
+    session_id: SessionId,
+    plan: &AnswerPlan,
+) -> Option<Vec<ToolCall>> {
+    if !plan.responses.is_empty() {
+        return None;
+    }
+    let approved: Vec<&ApprovalResult> = plan
+        .approvals
+        .iter()
+        .filter(|approval| approval.approved)
+        .collect();
+    if approved.is_empty() {
+        return None;
+    }
+    let loaded = plugin
+        .runtime
+        .block_on(plugin.store.load_session(session_id))
+        .ok()
+        .flatten()?;
+    let mut calls = Vec::with_capacity(approved.len());
+    for approved in approved {
+        let call = loaded
+            .messages
+            .iter()
+            .rev()
+            .flat_map(|message| message.tool_calls.iter())
+            .find(|call| {
+                call.id == approved.tool_call_id && call.name == approved.tool_name
+            })?;
+        calls.push(call.clone());
+    }
+    Some(calls)
+}
+
+fn approval_hidden_context(approvals: &[ApprovalResult], replayed: bool) -> Vec<Message> {
+    if approvals.is_empty() {
+        return Vec::new();
+    }
+    let mut notice = String::from("[审批结果]\n");
+    for approval in approvals {
+        if approval.approved {
+            if replayed {
+                notice.push_str(&format!(
+                    "- 工具调用 {}（{}）已获批准；系统已按批准时的原始参数自动执行，结果见随后的工具结果，请勿再次调用该工具。",
+                    approval.tool_call_id, approval.tool_name
+                ));
+            } else {
+                notice.push_str(&format!(
+                    "- 工具调用 {}（{}）已获批准；如仍需要执行该操作，请重新发起同一工具调用并保持参数与原来一致。",
+                    approval.tool_call_id, approval.tool_name
+                ));
+            }
+            if approval.remember {
+                notice.push_str("本工作单元后续同类工具调用将自动批准。");
+            }
+        } else {
+            let reason = approval.note.as_deref().unwrap_or("操作员未批准");
+            notice.push_str(&format!(
+                "- 工具调用 {}（{}）被拒绝；原因：{}。不要再次调用该工具，请调整方案继续或在必要时向用户说明。",
+                approval.tool_call_id, approval.tool_name, reason
+            ));
+        }
+        notice.push('\n');
+    }
+    vec![Message::system(notice)]
+}
+
+fn turn_start_for_plan(
+    plugin: &AgentPlugin,
+    session_id: SessionId,
+    plan: AnswerPlan,
+) -> TurnStart {
+    let replayed = replay_calls_for_plan(plugin, session_id, &plan);
+    let hidden_context = approval_hidden_context(&plan.approvals, replayed.is_some());
+    TurnStart::Prompt {
+        prompt: plan.prompt,
+        responses: plan.responses,
+        hidden_context,
+        replay_calls: replayed.unwrap_or_default(),
+    }
 }
 
 
@@ -318,6 +405,7 @@ pub(crate) fn execute_attempt(
                 &planned,
                 Some(pending.group_id.as_str()),
             );
+            let start = turn_start_for_plan(plugin, session_id, plan);
             return run_turns_for_attempt(
                 plugin,
                 lease,
@@ -326,10 +414,7 @@ pub(crate) fn execute_attempt(
                 policy,
                 retained_pending,
                 session_id,
-                TurnStart::Prompt {
-                    prompt: plan.prompt,
-                    responses: plan.responses,
-                },
+                start,
                 max_steps,
             );
         }
@@ -392,6 +477,8 @@ pub(crate) fn execute_attempt(
                     TurnStart::Prompt {
                         prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                         responses: Vec::new(),
+                        hidden_context: Vec::new(),
+                        replay_calls: Vec::new(),
                     },
                     max_steps,
                 );
@@ -415,6 +502,8 @@ pub(crate) fn execute_attempt(
                     TurnStart::Prompt {
                         prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                         responses: Vec::new(),
+                        hidden_context: Vec::new(),
+                        replay_calls: Vec::new(),
                     },
                     max_steps,
                 );
@@ -434,6 +523,8 @@ pub(crate) fn execute_attempt(
                     TurnStart::Prompt {
                         prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                         responses: Vec::new(),
+                        hidden_context: Vec::new(),
+                        replay_calls: Vec::new(),
                     }
                 };
                 return run_turns_for_attempt(
@@ -467,6 +558,8 @@ pub(crate) fn execute_attempt(
                     TurnStart::Prompt {
                         prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                         responses: Vec::new(),
+                        hidden_context: Vec::new(),
+                        replay_calls: Vec::new(),
                     },
                     max_steps,
                 );
@@ -490,6 +583,8 @@ pub(crate) fn execute_attempt(
                 TurnStart::Prompt {
                     prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                     responses: Vec::new(),
+                    hidden_context: Vec::new(),
+                    replay_calls: Vec::new(),
                 },
                 max_steps,
             );
@@ -515,6 +610,7 @@ pub(crate) fn execute_attempt(
             &planned,
             Some(pending.group_id.as_str()),
         );
+        let start = turn_start_for_plan(plugin, session_id, plan);
         return run_turns_for_attempt(
             plugin,
             lease,
@@ -523,10 +619,7 @@ pub(crate) fn execute_attempt(
             policy,
             retained_pending,
             session_id,
-            TurnStart::Prompt {
-                prompt: plan.prompt,
-                responses: plan.responses,
-            },
+            start,
             max_steps,
         );
     }
@@ -590,6 +683,8 @@ pub(crate) fn execute_attempt(
                     TurnStart::Prompt {
                         prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
                         responses: Vec::new(),
+                        hidden_context: Vec::new(),
+                        replay_calls: Vec::new(),
                     },
                     max_steps,
                 );
@@ -689,6 +784,8 @@ pub(crate) fn execute_attempt(
         TurnStart::Prompt {
             prompt: rendered,
             responses: Vec::new(),
+            hidden_context: Vec::new(),
+            replay_calls: Vec::new(),
         },
         max_steps,
     )

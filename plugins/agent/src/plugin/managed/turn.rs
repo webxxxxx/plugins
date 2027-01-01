@@ -3,6 +3,7 @@
 use super::state::*;
 use crate::interactions::InteractionResponse;
 use crate::plugin::*;
+use agent_core::{Message, ToolCall};
 
 /// pump_run 回合结束后回传给管理线程的结构化结果。
 #[derive(Clone, Debug)]
@@ -20,6 +21,10 @@ pub(crate) struct ManagedTurnRequest {
     pub interaction_responses: Vec<InteractionResponse>,
     pub retry_last_step: bool,
     pub max_model_steps: Option<usize>,
+    /// 内部上下文（审批结果等），以 system 消息持久化，不显示为用户输入。
+    pub hidden_context: Vec<Message>,
+    /// 操作员批准后按原参数重放的工具调用；与 interaction_responses 互斥。
+    pub replay_calls: Vec<ToolCall>,
 }
 
 pub(crate) struct ManagedTurnStarted {
@@ -52,6 +57,8 @@ impl AgentPlugin {
         let session_id = session.id();
         let record_prompt = request.prompt.clone();
         let mut model_prompt = request.prompt;
+        let has_hidden_context = !request.hidden_context.is_empty();
+        let has_replay_calls = !request.replay_calls.is_empty();
         let metadata = if request.interaction_responses.is_empty() {
             None
         } else {
@@ -76,9 +83,16 @@ impl AgentPlugin {
                 &request.interaction_responses,
             ))
         };
-        if !request.retry_last_step && model_prompt.trim().is_empty() && metadata.is_none() {
+        if !request.retry_last_step
+            && model_prompt.trim().is_empty()
+            && metadata.is_none()
+            && !has_hidden_context
+            && !has_replay_calls
+        {
             return Err(Failure::new("invalid_input", "托管回合输入为空"));
         }
+        let record_user_turn = !record_prompt.trim().is_empty() || metadata.is_some();
+        let has_visible_prompt = !model_prompt.trim().is_empty();
         self.sync_session_policy(session_id);
         let (completion_tx, completion_rx) = std::sync::mpsc::channel();
         let (generation, turn_id) = {
@@ -99,6 +113,17 @@ impl AgentPlugin {
             };
             let run_result = if request.retry_last_step {
                 session.retry_last_step(request.max_model_steps).await
+            } else if has_hidden_context || has_replay_calls {
+                session
+                    .run_with_hidden_context(
+                        model_prompt,
+                        request.hidden_context,
+                        metadata,
+                        has_visible_prompt,
+                        request.replay_calls,
+                        request.max_model_steps,
+                    )
+                    .await
             } else {
                 session
                     .run_with_images_and_metadata_limit(
@@ -126,7 +151,7 @@ impl AgentPlugin {
             };
             let turn_id = run.turn_id();
             drop(state);
-            if turn_id.get() > 0 && !request.retry_last_step {
+            if turn_id.get() > 0 && !request.retry_last_step && record_user_turn {
                 {
                     let mut overrides = self
                         .session_overrides

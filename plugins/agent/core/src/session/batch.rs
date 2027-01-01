@@ -428,6 +428,7 @@ fn batch_authorize_outcome(
     match outcome {
         PolicyOutcome::Allowed => BatchAuthorize::Allowed,
         PolicyOutcome::Cancelled => BatchAuthorize::Cancelled,
+        PolicyOutcome::ApprovalDeferred => BatchAuthorize::Cancelled,
         PolicyOutcome::Early { kind, content } => BatchAuthorize::Failed(batch_sub_item(
             sub_index, name, false, kind, content,
         )),

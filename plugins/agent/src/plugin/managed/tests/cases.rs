@@ -441,6 +441,11 @@ fn recommended_answer_auto_policy_and_missing_recommendation_falls_back() {
 fn approval_policy_auto_human_grant_and_safe_write() {
     let temp = tempfile::tempdir().expect("tempdir");
     let exec_args = exec_tool_arguments();
+    let regenerated_args = {
+        let mut value: Value = serde_json::from_str(&exec_args).expect("exec args");
+        value["description"] = json!("approval test regenerated");
+        value.to_string()
+    };
     let model = start_model(move |_index, request| {
         let (role, content) = last_message(request);
         if role == "tool" {
@@ -448,7 +453,8 @@ fn approval_policy_auto_human_grant_and_safe_write() {
         }
         if content.contains("[审批结果]") {
             if content.contains("已获批准") {
-                return tool_call_sse("call_exec_again", "exec", &exec_args);
+                // 若旧路径仍要求模型重发，这里会生成不同参数并触发新审批。
+                return tool_call_sse("call_exec_regenerated", "exec", &regenerated_args);
             }
             return text_sse("done-denied");
         }
@@ -493,6 +499,7 @@ fn approval_policy_auto_human_grant_and_safe_write() {
         model_requests(&model).iter().any(|request| last_message(request).0 == "tool"),
         "自动批准的 exec 应实际执行"
     );
+    let auto_count = model_requests(&model).len();
 
     let (human_unit, _) = env
         .flow
@@ -511,6 +518,35 @@ fn approval_policy_auto_human_grant_and_safe_write() {
     );
     assert_eq!(request.schema["required"], json!(["decision"]));
     assert!(request.description.unwrap_or_default().contains("exec"));
+    let human_session = managed_session_id(&env, &human_unit).expect("session");
+    let session_id = agent_core::SessionId::from(
+        human_session
+            .strip_prefix("session-")
+            .expect("session prefix")
+            .parse::<u64>()
+            .expect("session number"),
+    );
+    let waiting = env
+        .plugin
+        .runtime
+        .block_on(env.plugin.store.load_session(session_id))
+        .expect("load session")
+        .expect("session")
+        .messages
+        .into_iter()
+        .rev()
+        .find(|message| message.tool_call_id.as_deref() == Some("call_exec_init"))
+        .expect("waiting tool result");
+    assert!(waiting.content.contains("等待操作员在待办中审批"));
+    assert_ne!(
+        waiting
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("tool_error"))
+            .and_then(Value::as_bool),
+        Some(true),
+        "等待审批不应记录为工具错误"
+    );
     // 人工审批不进入 Agent UI 待审批。
     let pending = call_json(
         &env.plugin,
@@ -530,13 +566,31 @@ fn approval_policy_auto_human_grant_and_safe_write() {
         env.flow.unit_state(&human_unit) == "completed"
     });
     let requests = model_requests(&model);
+    let human_requests = &requests[auto_count..];
     assert!(
-        requests.iter().any(|request| {
-            let (_role, content) = last_message(request);
-            content.contains("[审批结果]") && content.contains("已获批准")
-        }),
-        "批准后下一 turn 应把审批结果告诉模型"
+        human_requests
+            .iter()
+            .any(|request| last_message(request).0 == "tool"),
+        "批准后系统应直接重放原工具调用，并在工具结果后继续模型循环"
     );
+    assert!(
+        human_requests.iter().all(|request| {
+            let (role, content) = last_message(request);
+            !(role == "user" && content.contains("[审批结果]"))
+        }),
+        "审批结果不能作为用户消息交给模型"
+    );
+    let approval_notices: Vec<_> = human_requests
+        .iter()
+        .flat_map(|request| request_messages(request))
+        .filter(|(_, content)| content.contains("[审批结果]"))
+        .collect();
+    assert!(!approval_notices.is_empty(), "模型应收到审批结果内部上下文");
+    for (role, content) in approval_notices {
+        assert_eq!(role, "system", "审批结果必须是内部 system 上下文");
+        assert!(content.contains("已获批准"));
+        assert!(!content.contains("参数："), "审批结果不应回显长参数：{content}");
+    }
     assert_eq!(
         env.flow.unit(&human_unit).output.as_ref().expect("output")["text"],
         json!("done")
@@ -566,8 +620,8 @@ fn approval_policy_auto_human_grant_and_safe_write() {
         json!("done-denied")
     );
     assert!(model_requests(&model).iter().any(|request| {
-        let (_role, content) = last_message(request);
-        content.contains("[审批结果]") && content.contains("被拒绝") && content.contains("不要执行")
+        let (role, content) = last_message(request);
+        role == "system" && content.contains("[审批结果]") && content.contains("被拒绝")
     }));
 
     let (safe_unit, _) = env

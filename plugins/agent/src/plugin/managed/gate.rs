@@ -174,6 +174,6 @@ impl ManagedApprovalGate {
         {
             cancel();
         }
-        ApprovalDecision::Deny
+        ApprovalDecision::Defer
     }
 }

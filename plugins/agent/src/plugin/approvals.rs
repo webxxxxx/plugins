@@ -445,6 +445,7 @@ impl AgentPlugin {
         let decision_text = match decision {
             ApprovalDecision::Approve => "approve",
             ApprovalDecision::Deny => "deny",
+            ApprovalDecision::Defer => "defer",
         };
         emit(
             "notifications/message",

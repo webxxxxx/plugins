@@ -13,11 +13,14 @@ use super::turn::{ManagedTurnCompleted, ManagedTurnRequest};
 use super::worker::{send_finish, FinishOutcome};
 use crate::interactions::InteractionResponse;
 use crate::plugin::*;
+use agent_core::{Message, ToolCall};
 
 pub(crate) enum TurnStart {
     Prompt {
         prompt: String,
         responses: Vec<InteractionResponse>,
+        hidden_context: Vec<Message>,
+        replay_calls: Vec<ToolCall>,
     },
     RetryLastStep,
 }
@@ -80,12 +83,19 @@ pub(crate) fn run_turns_for_attempt(
     ));
     plugin.bridge.set_managed_gate(session_id, Arc::clone(&gate));
     let mut request = match first {
-        TurnStart::Prompt { prompt, responses } => ManagedTurnRequest {
+        TurnStart::Prompt {
+            prompt,
+            responses,
+            hidden_context,
+            replay_calls,
+        } => ManagedTurnRequest {
             session_id,
             prompt,
             interaction_responses: responses,
             retry_last_step: false,
             max_model_steps: Some(max_model_steps),
+            hidden_context,
+            replay_calls,
         },
         TurnStart::RetryLastStep => ManagedTurnRequest {
             session_id,
@@ -93,6 +103,8 @@ pub(crate) fn run_turns_for_attempt(
             interaction_responses: Vec::new(),
             retry_last_step: true,
             max_model_steps: Some(max_model_steps),
+            hidden_context: Vec::new(),
+            replay_calls: Vec::new(),
         },
     };
     let mut auto_rounds = 0u32;
@@ -199,6 +211,8 @@ pub(crate) fn run_turns_for_attempt(
                     interaction_responses: responses,
                     retry_last_step: false,
                     max_model_steps: Some(max_model_steps),
+                    hidden_context: Vec::new(),
+                    replay_calls: Vec::new(),
                 };
                 continue;
             }
