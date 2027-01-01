@@ -1812,7 +1812,7 @@ for (const button of document.querySelectorAll("[data-request-filter]")) {
     flowRequests.setMode(state.requestFilter);
     run(async () => {
       await flowRequests.refreshAll({ silent: true });
-    });
+    }, { background: true });
   });
 }
 const todoDrawer = $("wb-todo-drawer");

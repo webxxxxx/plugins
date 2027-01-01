@@ -447,6 +447,30 @@ try {
     "待办徽标统计 5 组",
     await waitFor(`document.getElementById('wb-todo-badge').textContent === '5'`),
   );
+  await evaluate(`document.getElementById('wb-request-filter-history').click()`);
+  check(
+    "切到历史后 tab 选中态与 aria 同步",
+    await waitFor(`(() => {
+      const history = document.getElementById('wb-request-filter-history');
+      const pending = document.getElementById('wb-request-filter-pending');
+      return history.classList.contains('active') &&
+        history.getAttribute('aria-selected') === 'true' &&
+        !pending.classList.contains('active') &&
+        pending.getAttribute('aria-selected') === 'false';
+    })()`),
+  );
+  await evaluate(`document.getElementById('wb-request-filter-pending').click()`);
+  check(
+    "切回待办后 tab 选中态与列表恢复",
+    await waitFor(`(() => {
+      const pending = document.getElementById('wb-request-filter-pending');
+      const history = document.getElementById('wb-request-filter-history');
+      return pending.classList.contains('active') &&
+        pending.getAttribute('aria-selected') === 'true' &&
+        !history.classList.contains('active') &&
+        document.querySelectorAll('.wb-flow-request').length === 5;
+    })()`),
+  );
   check(
     "折叠卡片只显示操作摘要，超时期限可见",
     await evaluate(`(() => {
@@ -479,6 +503,20 @@ try {
   })()`);
   await evaluate(`${cardExpr("g-string")}.querySelector('[data-request-action="submit"]').click()`);
   check("回答问题后待办刷新", await waitGroupGone("g-string"));
+  check(
+    "提交成功提示简短且不显示内部组 id",
+    await waitFor(`(() => {
+      const notice = document.getElementById('wb-flow-requests-notice');
+      return Boolean(notice) &&
+        !notice.hidden &&
+        notice.textContent === '已提交，等待 workflow 继续。' &&
+        !notice.textContent.includes('group-');
+    })()`),
+  );
+  check(
+    "提交成功提示自动消失",
+    await waitFor(`document.getElementById('wb-flow-requests-notice').hidden`, 8000),
+  );
 
   await openGroup("g-question");
   check(

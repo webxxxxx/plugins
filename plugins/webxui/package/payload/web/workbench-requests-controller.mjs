@@ -60,12 +60,40 @@ export function createFlowRequestsController({
   let pendingInFlight = null;
   let historyInFlight = null;
   const groupInFlight = new Map();
+  let noticeTimer = null;
 
   function notify() {
     try {
       onChange();
     } catch (error) {
       console.error("Flow Requests UI 更新失败", error);
+    }
+  }
+
+  function clearNotice() {
+    if (noticeTimer !== null) {
+      clearTimeout(noticeTimer);
+      noticeTimer = null;
+    }
+    state.notice = "";
+    state.noticeKind = "info";
+  }
+
+  function showNotice(text, kind = "info") {
+    clearNotice();
+    state.notice = text;
+    state.noticeKind = kind;
+    if (kind === "success") {
+      const timer = setTimeout(() => {
+        noticeTimer = null;
+        if (state.notice === text) {
+          state.notice = "";
+          state.noticeKind = "info";
+          notify();
+        }
+      }, 4000);
+      timer?.unref?.();
+      noticeTimer = timer;
     }
   }
 
@@ -238,6 +266,7 @@ export function createFlowRequestsController({
     const next = mode === "history" ? "history" : "pending";
     if (state.mode === next) return;
     state.mode = next;
+    clearNotice();
     notify();
   }
 
@@ -266,8 +295,7 @@ export function createFlowRequestsController({
     };
     state.details.set(key, detail);
     state.selectedKey = key;
-    state.notice = "";
-    state.noticeKind = "info";
+    clearNotice();
     detail.loading = true;
     detail.error = "";
     notify();
@@ -387,8 +415,7 @@ export function createFlowRequestsController({
       detail.lastResult = result ?? null;
       detail.submissionId = "";
       detail.drafts = new Map();
-      state.notice = `已提交请求组 ${group.groupId}，等待 workflow 继续。`;
-      state.noticeKind = "success";
+      showNotice("已提交，等待 workflow 继续。", "success");
       if (state.selectedKey === key) state.selectedKey = null;
       await refreshPending({ silent: true, force: true });
       if (state.historyLoaded || state.mode === "history") {
@@ -399,8 +426,7 @@ export function createFlowRequestsController({
       const normalized = normalizeRequestError(error, { operation: "answer" });
       detail.submitError = normalized.message;
       if (normalized.refresh) {
-        state.notice = normalized.message;
-        state.noticeKind = "error";
+        showNotice(normalized.message, "error");
         await refreshPending({ silent: true, force: true });
         if (state.historyLoaded || state.mode === "history") {
           await refreshHistory({ silent: true, force: true });
