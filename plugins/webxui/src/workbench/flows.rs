@@ -66,6 +66,45 @@ pub trait FlowHost {
     }
 }
 
+/// 查找同 flow 的活跃 run；可按项目与需求过滤，返回完整 RunView。
+pub(super) fn find_active_run(
+    host: &dyn FlowHost,
+    flow: &str,
+    project_id: &str,
+    requirement_id: Option<&str>,
+) -> Result<Option<Value>, String> {
+    let listed = host.list_runs(json!({ "flow": flow, "limit": 1000 }))?;
+    let runs = listed
+        .as_array()
+        .cloned()
+        .or_else(|| listed.get("runs").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+    for run in runs {
+        let status = run.get("status").and_then(Value::as_str).unwrap_or("");
+        if !matches!(status, "queued" | "running" | "paused" | "parked") {
+            continue;
+        }
+        let Some(run_id) = run
+            .get("run_id")
+            .or_else(|| run.get("id"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let full = host.get_run(json!({ "id": run_id }))?;
+        let input = full.get("input").cloned().unwrap_or(Value::Null);
+        if input.get("project_id").and_then(Value::as_str) == Some(project_id)
+            && requirement_id.is_none_or(|requirement_id| {
+                input.get("requirement_id").and_then(Value::as_str) == Some(requirement_id)
+            })
+        {
+            return Ok(Some(full));
+        }
+    }
+    Ok(None)
+}
+
 /// 启动工作台 pipeline；若该项目已有 queued/running/paused 的 run 则不重复启动。
 pub fn start_pipeline(
     host: &dyn FlowHost,
@@ -90,43 +129,14 @@ pub fn start_pipeline(
             ))
         }
     };
-    let listed = host.list_runs(json!({
-        "flow": "webxui.workbench.pipeline",
-        "limit": 1000,
-    }))?;
-    let runs = listed
-        .as_array()
-        .cloned()
-        .or_else(|| listed.get("runs").and_then(Value::as_array).cloned())
-        .unwrap_or_default();
-    for run in runs {
-        let status = run.get("status").and_then(Value::as_str).unwrap_or("");
-        if !matches!(status, "queued" | "running" | "paused") {
-            continue;
-        }
-        let Some(run_id) = run
-            .get("run_id")
-            .or_else(|| run.get("id"))
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        else {
-            continue;
-        };
-        let full = host.get_run(json!({ "id": run_id }))?;
-        if full
-            .get("input")
-            .and_then(|input| input.get("project_id"))
-            .and_then(Value::as_str)
-            == Some(project.id.as_str())
-        {
-            return Ok(json!({
-                "project_id": project.id,
-                "started": false,
-                "reason": "active_run",
-                "start_stage": start_stage,
-                "run": full,
-            }));
-        }
+    if let Some(full) = find_active_run(host, "webxui.workbench.pipeline", &project.id, None)? {
+        return Ok(json!({
+            "project_id": project.id,
+            "started": false,
+            "reason": "active_run",
+            "start_stage": start_stage,
+            "run": full,
+        }));
     }
     let mut input = json!({
         "project_id": project.id,

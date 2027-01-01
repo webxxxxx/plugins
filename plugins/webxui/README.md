@@ -42,6 +42,17 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 开发票据在 worktree 内运行；项目级宿主工具按项目根前缀继承；只有开发票据仍在 doing 时的阻塞性提问进入工作台待办并回写 deck 诊断（收尾后的“下一张票”提问不进入待办）。需要用户选择时直接输出 `question` 围栏，不要先调用 `wb_dev_ticket_fail`；只有确实无法继续时才调用 `wb_dev_ticket_fail` 写回原因，调用后不再输出 `question` 围栏。
 串行后续票首次派发走 `agent.chat` 追加新票提示；Agent 会在普通 chat 的 TurnStarted 后立即推送权威 transcript，因此 Agent 页面无需刷新或等回合结束即可显示新 user 消息。`wb_tickets_list` 按 effort 分组后按票据编号数值升序返回（`1, 2, ..., 10`），非数字 id 走稳定字典序回退。
 
+## 全链路交付 flow（ADR-0190，票 #282）
+
+创建需求到发布的完整链路使用随包 flow `webxui.workbench.delivery`（flow/2.0）：需求/规格与 G1 → 原型与 G2（`project.skips_prototype()` 项目跳过）→ 拆实施票 → 需求级共享 worktree 开发 → 集成/验证 → 质量检查与 G4 → 完整构建 → 发布并写 `releases/<version>.json`。每个阶段是一个根级 durable activity（Agent 用 `managed_turn`，WebXUI 用 flow 领域动作），不再创建旧 execution、Decision 或 watcher。阶段完成后由 `wb_flow_delivery_check` 只读检查 spec、原型页面/组件、实施票完成情况。
+
+- G1/G2/G4 是 Agent Worker 在模型回合结束且无待答问题时打开的 `gate` RequestGroup（`managed_turn.gate`，固定 approve/rework 选项）；返工反馈在同一 Agent session 继续，批准前 activity 不完成。Flow Request 待办是唯一人工待办 UI；项目级 `gates` 旧开关不控制这条 flow。
+- 开发 worktree 创建前由 durable activity `wb_flow_main_commit` 提交主工作区中需求/原型/拆票阶段产生的全部改动，避免 worktree 看不到未提交的 spec/票据；质量阶段 `wb_flow_delivery_check stage=quality` 要求主工作区干净后才会进入 G4 后的构建/发布。
+- 工作台保存新需求时给 `wb_requirements_create` 传 `start_flow: true`，用同一次调用分配 effort 并启动新 flow；`wb_delivery_start` 是显式启动/重试入口，已有 active/parked run 时返回该 run。旧的 `wb_requirements_implement` 与旧 pipeline 在清理票 #283 前仍存在，但工作台新入口不再调用它。
+- `wb_flow_worktree_prepare` / `wb_flow_worktree_integrate` 的 `scope: "effort"` 使用本需求共享的 `<effort>-serial-session` worktree，不依赖 `workbench.serial_development`；开发 Agent 在该 worktree 内逐票实现并用 deck 工具关票，集成后检查所有票完成。质量阶段在主工作区修复并提交，随后由 `wb_flow_build` 与 `wb_flow_publish` 构建/发布。
+- 阶段提示词由 `templates/webxui/common/prompts/delivery-*.md` 渲染后经 `wb_prompt_render` 作为 `vars.task` 传给 Agent 的通用 `managed-turn` 提示词；Agent 仍只解析自己的 SPK prompt 引用，不开放跨插件 prompt 读取。
+- 新 flow 需要包含 gate RequestGroup 协议的 plugin-manager 与 Agent 插件版本；本票的真实宿主端到端验收由 #284 完成。工作台步骤条/旧 Decision 清理在 #283 完成。
+
 ## flow 领域动作 worker（ADR-0188）
 
 WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动作 Attempt；flow 拥有 WorkUnit/Attempt/Request/租约状态，WebXUI 只拥有项目、票据、工件和发布记录等**领域数据**。旧 `wb_dev_run`、watcher、triage-followup、Decision 与旧 flow 定义仍按 ADR-0186 §8 共存，新路径不创建它们。
@@ -51,12 +62,13 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 
 | 能力 | 语义 |
 | --- | --- |
-| `wb_flow_worktree_prepare` | 按项目/票据与 `workbench.serial_development`/`fast_mode` 创建或复用 worktree，返回 key/path/branch/base_branch/serial_session；不读取 deck 票据顺序/doing/done 做门禁、不创建 Agent execution/session、不改票据状态 |
+| `wb_flow_worktree_prepare` | 按 `scope`（tickets/effort）与 `workbench.serial_development`/`fast_mode` 创建或复用 worktree，返回 key/path/branch/base_branch/serial_session；effort 作用域共享串行 worktree 且 ticket_id 可省略；不读取 deck 票据顺序/doing/done 做门禁、不创建 Agent execution/session、不改票据状态 |
+| `wb_flow_main_commit` | 持项目资源键提交主工作区当前全部改动（git add -A + commit），返回是否产生提交与提交号；无改动时幂等，不推送、不创建 execution/Decision |
 | `wb_flow_ticket_project` | 把列出的状态（todo/doing/blocked/done）、标签增删与评论投影到 deck；状态/标签无变化时跳过，不创建 Decision 或 execution |
 | `wb_flow_verify` | 在项目主工作区或受管 worktree 内按显式 `commands` 执行验证，限制相对 cwd、超时与取消，返回有界 stdout/stderr 与退出码 |
 | `wb_flow_build` | 标准复杂项目 `prepare_build` + `template.build`（临时 stage、`verify: true`），返回平台/前端模式/包摘要，不写 store 版本 |
 | `wb_flow_publish` | 同步执行现有发布闭环（`publish` 语义，按 `pending_id` 维护待发布记录），不额外创建 `workbench.publish` 后台任务 |
-| `wb_flow_worktree_integrate` | 持共享资源键与 worktree 锁提交/合并/推送并安全清理 worktree 与分支，不改票据状态、不写 execution |
+| `wb_flow_worktree_integrate` | 持共享资源键与 worktree 锁提交/合并/推送并安全清理 worktree 与分支；effort 作用域可省略 ticket_id；不改票据状态、不写 execution |
 
 - Worker 只执行上述白名单 `uses`；其他 `webxui.*` 能力作为 activity 被领取时会上报失败，不会代跑旧编排。契约版本使用插件 manifest 版本，主版本匹配才能被 flow claim。
 - **资源串行边界**：worktree 准备/集成、验证、构建、发布在 WebXUI 进程内收敛到同一把按键 `ResourceLocker`（按项目主工作区 + 传入 workspace 串行），worktree 动作在其内再取 `worktree::lock` 与旧路径互斥；旧异步发布任务也取同一资源键。等待可取消，验证子进程可被取消杀死，构建在 `template.build` 前后检查取消；`template.build`/`store.publish` 的 peer 调用本身不可中断，发布开始后不伪造取消结果。plugin-manager `333e18f0` 还没有 flow 资源租约原语（`flow-semantics.md` §10 列为后续票），所以该串行不跨插件进程/重启/多个 worker 实例，也不是 flow lease。Ticket 的 `recovery` 与待办 UI 属 #278，真实宿主端到端属 #279。

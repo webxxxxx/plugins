@@ -6131,12 +6131,12 @@ fn diagnostics_reports_prerequisites_and_manual_checklist() {
     let host = FakeHost::default();
     let (_created, _workspace) = create_project(&wb, &host, "complex");
     let definition = json!({
-        "ir": "flow/2.0", "id": "webxui.workbench.pipeline", "version": "1.0.0",
+        "ir": "flow/2.0", "id": "webxui.workbench.delivery", "version": "1.0.0",
         "contract": {}, "interface": {},
         "graph": {"nodes": [{"id": "v", "kind": "value", "out": {"ok": true}}], "edges": []}
     });
-    flows::register(&host, &json!({"definitions": [{"id": "webxui.workbench.pipeline", "definition": definition}]}))
-        .expect("register pipeline");
+    flows::register(&host, &json!({"definitions": [{"id": "webxui.workbench.delivery", "definition": definition}]}))
+        .expect("register delivery flow");
     let report = call_ok(
         &wb,
         &host,
@@ -12797,4 +12797,416 @@ fn flow_worktree_and_publish_serialize_on_shared_project_resources() {
     assert!(workspace.join(".worktrees").join("1").is_dir());
     let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn delivery_start_assigns_effort_and_reuses_an_active_run() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "从创建需求到发布"}),
+    );
+    let requirement_id = created["requirement"]["id"]
+        .as_str()
+        .expect("requirement id")
+        .to_string();
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_delivery_start",
+        json!({"project_id": "p1", "requirement_id": requirement_id}),
+    );
+    let effort = started["effort"].as_str().expect("effort").to_string();
+    assert_eq!(started["started"], json!(true));
+    assert_eq!(effort, format!("demo-app-{requirement_id}"));
+    let start = host.starts.lock().unwrap().last().cloned().expect("start");
+    assert_eq!(start["flow"], json!("webxui.workbench.delivery"));
+    assert_eq!(start["input"]["project_id"], json!("p1"));
+    assert_eq!(start["input"]["requirement_id"], json!(requirement_id));
+    assert_eq!(start["input"]["effort"], json!(effort));
+    assert_eq!(
+        start["input"]["workspace"],
+        json!(workspace.to_string_lossy())
+    );
+
+    let active_input = json!({
+        "project_id": "p1",
+        "requirement_id": requirement_id,
+    });
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-active",
+        "status": "parked",
+        "input": active_input,
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-active".to_string(),
+        json!({
+            "run_id": "run-active",
+            "status": "parked",
+            "input": active_input,
+        }),
+    );
+    let active = call_ok(
+        &wb,
+        &host,
+        "wb_delivery_start",
+        json!({"project_id": "p1", "requirement_id": requirement_id}),
+    );
+    assert_eq!(active["started"], json!(false));
+    assert_eq!(active["reason"], json!("active_run"));
+    assert_eq!(active["run"]["run_id"], json!("run-active"));
+    assert_eq!(
+        host.starts.lock().unwrap().len(),
+        1,
+        "活跃 delivery run 存在时不得重复启动"
+    );
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn requirement_create_with_start_flow_enters_delivery_flow() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({
+            "project_id": "p1",
+            "title": "自动启动",
+            "body": "创建后立即进入全链路",
+            "start_flow": true
+        }),
+    );
+    let requirement_id = created["requirement"]["id"]
+        .as_str()
+        .expect("requirement id");
+    assert_eq!(created["delivery"]["started"], json!(true));
+    assert!(created.get("flow_start_error").is_none());
+    assert_eq!(
+        created["requirement"]["effort"],
+        json!(format!("demo-app-{requirement_id}"))
+    );
+    let start = host.starts.lock().unwrap().last().cloned().expect("start");
+    assert_eq!(start["flow"], json!("webxui.workbench.delivery"));
+    assert_eq!(start["input"]["requirement_id"], json!(requirement_id));
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn delivery_check_requires_spec_pages_tickets_and_all_tickets_done() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    let wb = workbench_with_tracker(&paths, tracker.clone());
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({
+            "project_id": "p1",
+            "body": "阶段检查",
+            "start_flow": true
+        }),
+    );
+    let requirement_id = created["requirement"]["id"]
+        .as_str()
+        .expect("requirement id")
+        .to_string();
+    let effort = created["delivery"]["effort"]
+        .as_str()
+        .expect("effort")
+        .to_string();
+    let check_args = |stage: &str| {
+        json!({
+            "project_id": "p1",
+            "requirement_id": requirement_id,
+            "effort": effort,
+            "stage": stage
+        })
+    };
+    let missing = call_err(
+        &wb,
+        &host,
+        "wb_flow_delivery_check",
+        check_args("requirement"),
+    );
+    assert!(missing.contains("map"), "{missing}");
+    let mut snapshot = deck_snapshot(&effort, Some("# spec"), &[]);
+    snapshot["efforts"][0]["map"] = json!({
+        "path": format!(".scratch/{effort}/map.md"),
+        "title": "地图",
+        "status": "open",
+        "body": "# map",
+    });
+    tracker.set_snapshot(snapshot);
+    let requirement = call_ok(
+        &wb,
+        &host,
+        "wb_flow_delivery_check",
+        check_args("requirement"),
+    );
+    assert_eq!(requirement["ok"], json!(true));
+    assert_eq!(requirement["map_present"], json!(true));
+    let missing_pages = call_err(
+        &wb,
+        &host,
+        "wb_flow_delivery_check",
+        check_args("prototype"),
+    );
+    assert!(missing_pages.contains("Svelte"), "{missing_pages}");
+    fs::create_dir_all(workspace.join("webxui").join("pages")).unwrap();
+    fs::write(
+        workspace.join("webxui").join("pages").join("home.svelte"),
+        "<script>let data = $state({ ok: true });</script><div data-wx-id=\"root\">hello</div>\n",
+    )
+    .unwrap();
+    let committed = call_ok(
+        &wb,
+        &host,
+        "wb_flow_main_commit",
+        json!({"project_id": "p1", "message": "chore: test checkpoint"}),
+    );
+    assert_eq!(committed["committed"], json!(true));
+    let repeated = call_ok(
+        &wb,
+        &host,
+        "wb_flow_main_commit",
+        json!({"project_id": "p1", "message": "chore: test checkpoint"}),
+    );
+    assert_eq!(repeated["committed"], json!(false));
+    let prototype = call_ok(
+        &wb,
+        &host,
+        "wb_flow_delivery_check",
+        check_args("prototype"),
+    );
+    assert_eq!(prototype["pages"], json!(1));
+
+    tracker.set_snapshot(deck_snapshot(
+        &effort,
+        Some("# spec"),
+        &[(1, "实现", "todo", &[], None)],
+    ));
+    let tickets = call_ok(&wb, &host, "wb_flow_delivery_check", check_args("tickets"));
+    assert_eq!(tickets["tickets"]["open"], json!(1));
+    let dev_open = call_err(
+        &wb,
+        &host,
+        "wb_flow_delivery_check",
+        check_args("development"),
+    );
+    assert!(dev_open.contains("未完成"), "{dev_open}");
+    tracker.set_snapshot(deck_snapshot(
+        &effort,
+        Some("# spec"),
+        &[(1, "实现", "done", &[], None)],
+    ));
+    let development = call_ok(
+        &wb,
+        &host,
+        "wb_flow_delivery_check",
+        check_args("development"),
+    );
+    assert_eq!(development["ok"], json!(true));
+    assert_eq!(development["tickets"]["done"], json!(1));
+    fs::write(workspace.join("quality-dirty.txt"), "dirty\n").unwrap();
+    let dirty = call_err(&wb, &host, "wb_flow_delivery_check", check_args("quality"));
+    assert!(dirty.contains("未提交"), "{dirty}");
+    call_ok(
+        &wb,
+        &host,
+        "wb_flow_main_commit",
+        json!({"project_id": "p1", "message": "chore: quality fixes"}),
+    );
+    let quality = call_ok(&wb, &host, "wb_flow_delivery_check", check_args("quality"));
+    assert_eq!(quality["ok"], json!(true));
+    assert_eq!(quality["workspace_clean"], json!(true));
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn flow_worktree_effort_scope_shares_serial_worktree_without_ticket() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let effort = "demo-app-req-demo";
+    let missing = call_err(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "effort": effort}),
+    );
+    assert!(missing.contains("ticket_id"), "{missing}");
+    let prepared = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "effort": effort, "scope": "effort"}),
+    );
+    assert_eq!(prepared["scope"], json!("effort"));
+    assert_eq!(prepared["ticket_id"], Value::Null);
+    assert_eq!(prepared["serial_session"], json!(true));
+    assert_eq!(
+        prepared["worktree_key"],
+        json!(format!("{effort}-serial-session"))
+    );
+    let repeated = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_prepare",
+        json!({"project_id": "p1", "effort": effort, "scope": "effort"}),
+    );
+    assert_eq!(repeated["worktree_key"], prepared["worktree_key"]);
+    assert_eq!(repeated["worktree_path"], prepared["worktree_path"]);
+    let worktree_path = PathBuf::from(prepared["worktree_path"].as_str().expect("path"));
+    fs::write(worktree_path.join("delivery.txt"), "delivery\n").unwrap();
+    let integrated = call_ok(
+        &wb,
+        &host,
+        "wb_flow_worktree_integrate",
+        json!({
+            "project_id": "p1",
+            "effort": effort,
+            "scope": "effort",
+            "worktree_key": prepared["worktree_key"],
+            "worktree_path": prepared["worktree_path"],
+            "worktree_branch": prepared["worktree_branch"],
+            "base_branch": prepared["base_branch"],
+            "auto_commit": true,
+            "cleanup": true,
+            "keep_worktree": false,
+            "commit_message": "chore: deliver requirement"
+        }),
+    );
+    assert_eq!(integrated["integration"]["merged"], json!(true));
+    assert_eq!(integrated["ticket_id"], Value::Null);
+    assert!(workspace.join("delivery.txt").is_file());
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn delivery_flow_definition_is_acyclic_bound_and_has_stage_gates() {
+    let text = include_str!("../../package/workbench-flows/workbench.delivery.json");
+    let doc: Value = serde_json::from_str(text).expect("delivery flow json");
+    assert_eq!(doc["id"], json!("webxui.workbench.delivery"));
+    let nodes = doc["graph"]["nodes"].as_array().expect("nodes");
+    let edges = doc["graph"]["edges"].as_array().expect("edges");
+    let bindings = doc["bindings"].as_object().expect("bindings");
+    let mut ids = BTreeSet::new();
+    let mut uses = BTreeSet::new();
+    for node in nodes {
+        let id = node["id"].as_str().expect("node id");
+        assert!(ids.insert(id.to_string()), "duplicate node {id}");
+        if let Some(usage) = node.get("uses").and_then(Value::as_str) {
+            assert!(
+                bindings.contains_key(usage),
+                "node {id} uses {usage} without binding"
+            );
+            uses.insert(usage.to_string());
+        }
+    }
+    assert_eq!(
+        uses,
+        bindings.keys().cloned().collect::<BTreeSet<_>>(),
+        "bindings must exactly cover uses"
+    );
+    let mut indegree: BTreeMap<&str, usize> = ids.iter().map(|id| (id.as_str(), 0_usize)).collect();
+    for edge in edges {
+        let from = edge["from"].as_str().expect("edge from");
+        let to = edge["to"].as_str().expect("edge to");
+        assert!(ids.contains(from), "unknown edge from {from}");
+        assert!(ids.contains(to), "unknown edge to {to}");
+        *indegree.get_mut(to).expect("indegree to") += 1;
+    }
+    let mut ready: Vec<&str> = indegree
+        .iter()
+        .filter(|(_, count)| **count == 0)
+        .map(|(id, _)| *id)
+        .collect();
+    let mut visited = 0_usize;
+    while let Some(id) = ready.pop() {
+        visited += 1;
+        for edge in edges {
+            if edge["from"].as_str() == Some(id) {
+                let to = edge["to"].as_str().expect("edge to");
+                let count = indegree.get_mut(to).expect("indegree");
+                *count -= 1;
+                if *count == 0 {
+                    ready.push(to);
+                }
+            }
+        }
+    }
+    assert_eq!(visited, nodes.len(), "delivery flow graph must be acyclic");
+    for gate in ["g1", "g2", "g4"] {
+        let found = nodes.iter().any(|node| {
+            node["kind"] == json!("activity")
+                && node["uses"] == json!("managed_turn@0")
+                && node["in"]["gate"]["id"] == json!(gate)
+                && node["in"]["gate"]["approve"] == json!("approve")
+        });
+        assert!(found, "missing stage gate {gate}");
+    }
+    let released = nodes
+        .iter()
+        .find(|node| node["id"] == json!("released"))
+        .expect("released sink");
+    assert_eq!(released["kind"], json!("value"));
+    assert_eq!(
+        released["out"]["releasePath"],
+        json!({"$from": "/nodes/publish/out/releasePath"})
+    );
+}
+
+#[test]
+fn delivery_stage_prompts_render_without_old_decisions_or_leftover_variables() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let variables = |workspace: &str| {
+        json!({
+            "project_id": "p1",
+            "requirement_id": "req-0001",
+            "effort": "demo-app-req-0001",
+            "workspace": workspace
+        })
+    };
+    for (name, marker) in [
+        ("delivery-requirement", "G1"),
+        ("delivery-prototype", "G2"),
+        ("delivery-tickets", "spec-ticket"),
+        ("delivery-development", "worktree"),
+        ("delivery-quality", "G4"),
+    ] {
+        let rendered = call_ok(
+            &wb,
+            &host,
+            "wb_prompt_render",
+            json!({"name": name, "variables": variables("D:/demo")}),
+        );
+        let prompt = rendered["prompt"].as_str().expect("prompt");
+        assert!(prompt.contains(marker), "{name} missing {marker}: {prompt}");
+        assert!(
+            !prompt.contains("{{"),
+            "{name} has unresolved variables: {prompt}"
+        );
+        assert!(
+            !prompt.contains("wb_decisions_"),
+            "{name} should not use old Decisions"
+        );
+    }
 }

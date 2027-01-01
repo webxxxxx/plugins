@@ -664,24 +664,16 @@ function startNewRequirement() {
 }
 
 async function implementRequirement(requirement) {
-  const completion = requirement.status === "completion_check";
-  const result = await call(
-    completion ? "wb_requirement_completion_start" : "wb_requirements_implement",
-    {
-      project_id: state.selected,
-      requirement_id: requirement.id,
-    },
-  );
+  const result = await call("wb_delivery_start", {
+    project_id: state.selected,
+    requirement_id: requirement.id,
+  });
   await loadSelected();
   const meta = $("wb-requirement-detail-meta");
   if (meta) {
-    meta.textContent = completion
-      ? result.skipped
-        ? "已跳过完成核对并关闭 spec"
-        : result.started
-          ? "已启动完成核对"
-          : "完成核对已在运行"
-      : `已启动流程 · effort ${result.effort || ""}`;
+    meta.textContent = result.started
+      ? `已启动全链路流程 · effort ${result.effort || ""}`
+      : "全链路流程已在运行";
   }
 }
 
@@ -1917,7 +1909,7 @@ $("wb-save-requirement").addEventListener("click", () =>
           ...args,
           requirement_id: editingId,
         })
-      : await call("wb_requirements_create", args);
+      : await call("wb_requirements_create", { ...args, start_flow: true });
     const requirementId = saved.requirement?.id || editingId || state.selectedRequirementId;
     state.requirementEditingId = null;
     state.selectedRequirementId = requirementId;
@@ -1939,6 +1931,9 @@ $("wb-save-requirement").addEventListener("click", () =>
       await attachRequirementFiles(requirementId, files);
     }
     await loadSelected();
+    if (saved.flow_start_error) {
+      throw new Error(`需求已保存，但全链路流程启动失败：${saved.flow_start_error}`);
+    }
   }),
 );
 $("wb-requirement-form-attach").addEventListener("click", () =>

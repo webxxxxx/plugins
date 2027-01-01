@@ -10,6 +10,7 @@ mod agent_rules;
 mod artifacts;
 mod attachments;
 mod decisions;
+mod delivery;
 mod dev;
 mod diagnostics;
 mod editor;
@@ -178,6 +179,11 @@ pub fn call(
             arguments,
             &svcd_plugin::Cancel::default(),
         ),
+        "wb_flow_main_commit" => flow_actions::main_commit(
+            workbench,
+            arguments,
+            &svcd_plugin::Cancel::default(),
+        ),
         "wb_flow_ticket_project" => flow_actions::ticket_project(workbench, arguments),
         "wb_flow_verify" => flow_actions::verify(
             workbench,
@@ -187,6 +193,8 @@ pub fn call(
         "wb_flows_register" => flows::register(host, arguments),
         "wb_flows_cleanup" => flows::cleanup(host, arguments),
         "wb_pipeline_start" => flows::start_pipeline(host, paths, arguments),
+        "wb_delivery_start" => delivery::start(workbench, host, arguments),
+        "wb_flow_delivery_check" => delivery::check(workbench, arguments),
         "wb_reindex" => workbench.reindex(arguments),
         "wb_tasks_list" => workbench.tasks_list(),
         "wb_tasks_get" => workbench.task_get(arguments),
@@ -1136,6 +1144,8 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_flows_register",
     "wb_flows_cleanup",
     "wb_pipeline_start",
+    "wb_delivery_start",
+    "wb_flow_delivery_check",
     "wb_reindex",
     "wb_tasks_list",
     "wb_tasks_get",
@@ -1162,6 +1172,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_dev_run",
     "wb_flow_worktree_prepare",
     "wb_flow_worktree_integrate",
+    "wb_flow_main_commit",
     "wb_flow_ticket_project",
     "wb_flow_verify",
     "wb_dev_ticket_start",
