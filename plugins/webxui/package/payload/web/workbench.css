@@ -1165,6 +1165,12 @@ summary { cursor: pointer; color: var(--wx-color-primary); margin-bottom: var(--
   background: var(--wx-color-primary-soft);
   box-shadow: inset 0 0 0 1px var(--wx-color-primary);
 }
+.wb-request-options .wb-option.is-selected {
+  border-color: var(--wx-color-primary);
+  background: var(--wx-color-primary-soft);
+  box-shadow: inset 0 0 0 1px var(--wx-color-primary);
+}
+.wb-request-options .wb-option-readonly { cursor: default; }
 .wb-request-options .wb-option:has(input:checked):hover { background: var(--wx-color-primary-soft); }
 .wb-request-options .wb-option input[type="radio"],
 .wb-request-options .wb-option input[type="checkbox"] {

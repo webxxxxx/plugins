@@ -41,6 +41,8 @@
 - 待办 question 展示（#291/ADR-0196）：多问题组折叠卡片显示「待回答 N 个问题」，展开后只显示题目标题与自定义题干；Agent 生成的选项/推荐块不再重复渲染，选项列表只出现一次并排在自由填写之前，`schema.default` 对应选项显示“推荐”徽标，多题显示 `1/N` 序号；不改 Agent question 协议与答案字段。
 - WebXUI 托管会话预设固定 16 个顶层宿主工具：Deck 5 个（`deck_context`/`deck_issue_list`/`deck_issue_get`/`deck_issue_create`/`deck_issue_patch`）+ WebXUI 11 个（`svelte_build`、`svelte_file_read/write/delete/files_list`、`svelte_page_rename`、`svelte_page_screenshot`、`wb_project_get`、`wb_prototype_pages_list`、`wb_requirements_get`、`wb_tickets_list`）；`publish_workspace` 仅在 `tools_search` 目录，阶段提示词禁止 Agent 自行发布（#288/ADR-0193）。
 - 自动审批运行中同步（#292/ADR-0197）：项目设置保存或读取时 WebXUI 调用 Agent `managed_policy_update {workspace, auto_approval}`，更新匹配项目根（含 worktree）的未终态托管 WorkUnit policy（保留 stage）和活动受管 gate 的 `tools.auto_approve`；本地 policy 优先于旧 flow 快照。已 pending 的审批不被自动回答，question 自动回答设置从下一 Attempt 生效。
+- G1 后路由（#293/ADR-0198）：delivery flow 的 `tickets_prompt` 是原型分支与 spec 直达分支的汇合点，必须是 `join: "any"`；2027-01-02 的 DeckCraft run 因默认 `all` 在 G1 批准后把后续全部阶段误跳过并 succeeded，修复后 spec 分支应进入拆票/开发。
+- 待办历史（#293/ADR-0198）：只读审批显示已通过/已拒绝/部分通过与可读决定文案；只读 question 显示完整题目、自定义题干、全部选项（已选/推荐）和自由填写答案。
 - 阶段产物检查能力为 `wb_flow_delivery_check`（`project_id` + `requirement_id`/`effort` + stage），stage 可为 `requirement`、`prototype`、`tickets`、`development`、`quality`。它只读 deck/spec/页面与票据，不读取旧 execution/Decision/watcher。
 - 开发阶段使用 `scope: "effort"` 的共享 worktree；此前由 `wb_flow_main_commit` activity 提交主工作区中的需求/原型/拆票改动。质量阶段在主工作区修复并提交，`wb_flow_delivery_check stage=quality` 要求工作区干净，G4 批准后由 flow 的 `wb_flow_build`/`wb_flow_publish` 写入发布记录。真实宿主端到端证据由 `#284` 回填。
 - 需求状态由最近一条 delivery run 投影，支持 pending/blocked/queued/running/waiting（parked）/paused/stopped_failed/completed；`wb_requirement_run_action` 可暂停/继续/取消活跃 run（parked 可取消）。手动发布只保留在选择发布页，不创建旧待发布记录。

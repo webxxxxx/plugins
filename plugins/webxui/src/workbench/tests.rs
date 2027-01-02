@@ -3750,4 +3750,13 @@ fn delivery_flow_definition_is_acyclic_bound_and_has_stage_gates() {
         released["out"]["releasePath"],
         json!({"$from": "/nodes/publish/out/releasePath"})
     );
+    let tickets_prompt = nodes
+        .iter()
+        .find(|node| node["id"] == json!("tickets_prompt"))
+        .expect("tickets prompt");
+    assert_eq!(
+        tickets_prompt["join"],
+        json!("any"),
+        "prototype and G1-skip branches converge at tickets_prompt"
+    );
 }

@@ -259,6 +259,7 @@
       {
         "id": "tickets_prompt",
         "kind": "task",
+        "join": "any",
         "uses": "webxui.wb_prompt_render@0",
         "in": {
           "name": "delivery-tickets",

@@ -40,6 +40,29 @@ export function requestStatusLabel(row) {
   return REQUEST_STATUS_LABELS[requestStatus(row)] || requestStatus(row);
 }
 
+export function requestOutcomeLabel(request) {
+  if (
+    request?.kind === "approval" &&
+    request.answer &&
+    typeof request.answer === "object" &&
+    !Array.isArray(request.answer)
+  ) {
+    if (request.answer.decision === "approve") return "已通过";
+    if (request.answer.decision === "deny") return "已拒绝";
+  }
+  return requestStatusLabel(request);
+}
+
+export function groupOutcomeLabel(requests) {
+  const rows = Array.isArray(requests) ? requests : [];
+  if (rows.length === 0 || rows.some((row) => row?.kind !== "approval")) return "";
+  const decisions = rows.map((row) => row?.answer?.decision);
+  if (decisions.some((decision) => decision !== "approve" && decision !== "deny")) return "";
+  if (decisions.every((decision) => decision === "approve")) return "已通过";
+  if (decisions.every((decision) => decision === "deny")) return "已拒绝";
+  return "部分通过";
+}
+
 function groupIdOf(row) {
   return String(row?.group_id ?? row?.id ?? "");
 }
@@ -119,6 +142,7 @@ export function groupRequests(rows) {
       submissionId: String(first.submission_id ?? ""),
       deadlineMs: first.deadline_ms ?? first.deadline ?? null,
       pendingCount: group.requests.filter(isPendingRequest).length,
+      outcomeLabel: groupOutcomeLabel(group.requests),
     });
   }
   result.sort(
@@ -163,6 +187,18 @@ export function formatAnswer(value) {
   } catch {
     return String(value);
   }
+}
+
+export function formatApprovalAnswer(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return formatAnswer(value);
+  const lines = [];
+  if (value.decision === "approve") lines.push("决定：通过");
+  else if (value.decision === "deny") lines.push("决定：拒绝");
+  if (value.remember === true) lines.push("记住本工作单元授权：是");
+  if (typeof value.note === "string" && value.note.trim()) {
+    lines.push(`备注：${value.note.trim()}`);
+  }
+  return lines.length > 0 ? lines.join("\n") : formatAnswer(value);
 }
 
 export function initialGroupDrafts(group, previousDrafts = new Map()) {

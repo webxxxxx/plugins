@@ -8,7 +8,9 @@ import {
 import {
   deadlineInfo,
   formatAnswer,
+  formatApprovalAnswer,
   requestKindLabel,
+  requestOutcomeLabel,
   requestStatusLabel,
   templateLabel,
 } from "./workbench-requests-model.mjs";
@@ -37,6 +39,42 @@ function visibleRequestDescription(request) {
   if (isApprovalRequest(request)) return "";
   if (isQuestionRequest(request)) return questionDescriptionIntro(request.description);
   return request.description || "";
+}
+
+function renderReadOnlyQuestion(request) {
+  const wrap = el("div", "wb-request-readonly-question");
+  const answer = request.answer;
+  const answers = answer && typeof answer === "object" && !Array.isArray(answer) ? answer : {};
+  const form = describeRequestSchema(request);
+  const selectedField = form.fields.find((field) => field.name === "selected");
+  const selected = new Set(Array.isArray(answers.selected) ? answers.selected : []);
+  if (selectedField?.options?.length) {
+    const fieldset = el("fieldset", "wb-request-options wb-request-options-readonly");
+    fieldset.append(el("legend", "", selectedField.label));
+    for (const option of selectedField.options) {
+      const chosen = selected.has(option.value);
+      const row = el(
+        "div",
+        `wb-option wb-option-readonly${chosen ? " is-selected" : ""}`,
+      );
+      row.dataset.optionValue = option.value;
+      row.append(el("span", "wb-option-text", option.label));
+      if (option.recommended) {
+        row.append(el("span", "wb-badge wb-option-recommended", "推荐"));
+      }
+      if (chosen) row.append(el("span", "wb-badge done", "已选"));
+      fieldset.append(row);
+    }
+    wrap.append(fieldset);
+  }
+  const freeText = typeof answers.freeText === "string" ? answers.freeText.trim() : "";
+  if (freeText) {
+    wrap.append(el("p", "wb-meta wb-request-readonly-text", `自由填写：${freeText}`));
+  }
+  if (selected.size === 0 && !freeText) {
+    wrap.append(el("p", "wb-meta", "（无答案）"));
+  }
+  return wrap;
 }
 
 function decodeGroupKey(value) {
@@ -91,16 +129,28 @@ function renderRequestItem(detail, request, position = null) {
 function renderReadOnlyItem(request) {
   const item = el("section", "wb-request-readonly");
   item.append(el("h5", "wb-request-item-title", request.title || request.id));
-  item.append(el("p", "wb-meta", `状态：${requestStatusLabel(request)}${request.kind ? ` · ${requestKindLabel(request)}` : ""}`));
+  item.append(el("p", "wb-meta", `状态：${requestOutcomeLabel(request)}${request.kind ? ` · ${requestKindLabel(request)}` : ""}`));
   const description = visibleRequestDescription(request);
   if (description) {
     item.append(el("p", "wb-meta wb-request-description", description));
   }
-  const answer = el("pre", "wb-request-answer");
-  answer.textContent = request.answer === undefined || request.answer === null
-    ? "（无答案）"
-    : formatAnswer(request.answer);
-  item.append(answer);
+  const questionForm = isQuestionRequest(request) ? describeRequestSchema(request) : null;
+  const richQuestion =
+    questionForm?.fields?.some(
+      (field) => field.name === "selected" || field.name === "freeText",
+    ) ?? false;
+  if (richQuestion) {
+    item.append(renderReadOnlyQuestion(request));
+  } else {
+    const answer = el("pre", "wb-request-answer");
+    answer.textContent =
+      request.answer === undefined || request.answer === null
+        ? "（无答案）"
+        : isApprovalRequest(request)
+          ? formatApprovalAnswer(request.answer)
+          : formatAnswer(request.answer);
+    item.append(answer);
+  }
   return item;
 }
 
@@ -231,8 +281,19 @@ function renderGroupCard(controller, group) {
   titleRow.append(el("h4", "wb-request-title", group.title));
   titleRow.append(badge(requestKindLabel({ kind: group.kind })));
   if (controller.state.mode === "history") {
+    const outcome = group.outcomeLabel;
+    const variant =
+      outcome === "已通过"
+        ? "done"
+        : outcome === "已拒绝"
+          ? "danger"
+          : outcome === "部分通过"
+            ? "warning"
+            : group.state === "resolved"
+              ? "done"
+              : "skipped";
     titleRow.append(
-      badge(group.stateLabel, group.state === "resolved" ? "done" : "skipped"),
+      badge(outcome || group.stateLabel, variant),
     );
   }
   main.append(titleRow);
