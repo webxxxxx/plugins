@@ -23,6 +23,7 @@ mod protocol;
 mod recovery;
 mod requests;
 mod runner;
+mod segment;
 mod session;
 mod stage_gate;
 mod state;

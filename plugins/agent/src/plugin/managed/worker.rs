@@ -2,6 +2,7 @@
 
 use super::policy::parse_managed_policy;
 use super::attempt::{parse_segments, render_segment_prompts};
+use super::segment::parse_segment_starts;
 use super::prompt::{parse_prompt_ref, resolve_pinned_prompt};
 use super::protocol::{classify_flow_error, flow_call, parse_grant, FlowErrorKind};
 use super::stage_gate::parse_stage_gate;
@@ -569,6 +570,7 @@ impl AgentPlugin {
             Some(_) => return Err("vars 必须是对象".to_string()),
         };
         let segments = parse_segments(object).map_err(|error| error.detail)?;
+        let _ = parse_segment_starts(segments.as_deref()).map_err(|error| error.detail)?;
         let rendered = render_segment_prompts(&content, &vars, segments.as_deref())
             .map_err(|error| error.detail)?;
         let rendered = rendered.first().cloned().unwrap_or_default();

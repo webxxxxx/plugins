@@ -65,8 +65,8 @@ fn delivery_stage_prompts_are_the_only_common_prompts() {
     assert!(prototype.contains("data-wx-id"));
     let development = prompt_text("delivery-development");
     assert!(development.contains("deck_issue_patch"));
-    assert!(development.contains("wb_flow_ticket_project"));
-    assert!(development.contains("status=doing"));
+    assert!(development.contains("自动投影"));
+    assert!(!development.contains("status=doing"));
     assert!(development.contains("worktree"));
     let quality = prompt_text("delivery-quality");
     assert!(quality.contains("G4"));

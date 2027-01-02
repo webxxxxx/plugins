@@ -447,7 +447,9 @@ pub(crate) fn ticket_project(workbench: &Workbench, arguments: &Value) -> Result
     let mut changed = false;
     let mut comment_consumed = false;
     if let Some(status) = status.as_deref() {
-        if status != current_status {
+        // 已完成的票是终态：开工投影等非 done 状态不得把它重新打开。
+        let reopen_guard = current_status == "done" && status != "done";
+        if status != current_status && !reopen_guard {
             if status == "done" {
                 let close_comment = comment
                     .clone()

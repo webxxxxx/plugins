@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T15:57:31Z",
+  "generated_at": "2027-01-02T16:12:34Z",
   "releases": [
+    {
+      "version": "0.3.223",
+      "released": "2027-01-02T16:12:34Z",
+      "notes": "- feat(webxui): 开发 segments 附带 on_start 开工动作，Agent 确定性投影票据 doing；已 done 票不接受非 done 状态降级；移除提示词里的 doing 工具指令"
+    },
     {
       "version": "0.3.222",
       "released": "2027-01-02T15:57:31Z",

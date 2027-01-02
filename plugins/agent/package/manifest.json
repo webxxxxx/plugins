@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "agent",
   "name": "Agent",
-  "version": "0.41.153",
+  "version": "0.41.154",
   "minSvcd": "0.2.14",
   "desc": "编程 agent：整合 agent-core，提供项目/会话/子会话管理、Agent 预设与 MCP/工具组项目分配、宿主工具目录（search/describe/call）与常驻白名单、Web 搜索抓取工具、输入框附件与模式选择、右侧历史导航、文件预览、工具审批、长工具调用自动转后台、统一后台 Jobs（进程/调用作业）与 Skills；前端工作台参考 DSH",
   "category": "tools",
@@ -1465,7 +1465,7 @@
     },
     {
       "name": "managed_turn",
-      "desc": "flow managed-turn activity 的绑定契约能力（effect write，非幂等），由 flow.worker.* 协议执行；可选 segments 在同一会话内按票/分段逐项渲染并启独立模型回合；支持强制 stage gate；直接调用只预检固定 prompt 引用/输入并写 prompt pin 快照，不创建会话或启动回合",
+      "desc": "flow managed-turn activity 的绑定契约能力（effect write，非幂等），由 flow.worker.* 协议执行；可选 segments 在同一会话内按票/分段逐项渲染并启独立模型回合，segment 可带 on_start {tool, arguments} 由系统在模型回合前确定性执行（失败以 segment_start_failed 中止）；支持强制 stage gate；直接调用只预检固定 prompt 引用/输入并写 prompt pin 快照，不创建会话或启动回合",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1478,7 +1478,7 @@
           },
           "segments": {
             "type": "array",
-            "description": "可选变量覆盖数组；每项启动一个独立模型回合，按顺序执行并共享同一 session/worktree",
+            "description": "可选变量覆盖数组；每项启动一个独立模型回合，按顺序执行并共享同一 session/worktree；每项可带 on_start {tool, arguments} 开工动作，由 Agent 在对应模型回合前确定性执行",
             "items": {
               "type": "object"
             }

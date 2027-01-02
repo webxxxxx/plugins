@@ -9,6 +9,7 @@ use super::recovery::{
     inspect_interrupted_turn, recovered_final_outcome, RecoveredTurn, RECOVERY_CONTINUATION_PROMPT,
 };
 use super::runner::{run_turns_for_attempt, TurnStart};
+use super::segment::parse_segment_starts;
 use super::stage_gate::apply_input_gate;
 use super::state::*;
 use crate::plugin::*;
@@ -107,6 +108,9 @@ pub(super) fn render_segment_prompts(
         };
         let mut merged = base.clone();
         for (key, value) in overrides {
+            if key == "on_start" {
+                continue;
+            }
             merged.insert(key.clone(), value.clone());
         }
         let prompt = render_prompt(prompt_content, &Value::Object(merged))
@@ -300,7 +304,7 @@ pub(crate) fn execute_attempt(
         }
     };
     let prompts_from_input = input.contains_key("vars") || input.contains_key("segments");
-    let segment_prompts = if prompts_from_input {
+    let (segment_prompts, segment_starts) = if prompts_from_input {
         let vars = match input.get("vars") {
             None | Some(Value::Null) => json!({}),
             Some(Value::Object(fields)) => Value::Object(fields.clone()),
@@ -324,6 +328,17 @@ pub(crate) fn execute_attempt(
                 ))
             }
         };
+        let starts = match parse_segment_starts(segments.as_deref()) {
+            Ok(starts) => starts,
+            Err(failure) => {
+                return Some(setup_failure(
+                    &unit,
+                    failure,
+                    retained_pending,
+                    existing_session.clone(),
+                ))
+            }
+        };
         let prompts = match render_segment_prompts(&prompt_content, &vars, segments.as_deref()) {
             Ok(prompts) => prompts,
             Err(failure) => {
@@ -335,11 +350,11 @@ pub(crate) fn execute_attempt(
                 ))
             }
         };
-        prompts
+        (prompts, starts)
     } else if unit.segment_prompts.is_empty() {
         if input.get("answers").is_some() {
             // 旧版本创建的分段/单回合 WorkUnit 没有持久化 prompt；回答 Attempt 只补充答案。
-            vec![String::new()]
+            (vec![String::new()], Vec::new())
         } else {
             let prompts = match render_segment_prompts(&prompt_content, &json!({}), None) {
                 Ok(prompts) => prompts,
@@ -352,12 +367,13 @@ pub(crate) fn execute_attempt(
                     ))
                 }
             };
-            prompts
+            (prompts, Vec::new())
         }
     } else {
-        unit.segment_prompts.clone()
+        (unit.segment_prompts.clone(), unit.segment_starts.clone())
     };
     unit.segment_prompts = segment_prompts.clone();
+    unit.segment_starts = segment_starts;
     let max_steps = match parse_max_steps(input) {
         Ok(steps) => steps,
         Err(failure) => {
