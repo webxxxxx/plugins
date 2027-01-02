@@ -33,14 +33,16 @@
 ## 验证方式
 
 - 用临时 generic 项目跑 `--mode local --dry-run` 与 `--mode githubci --dry-run`（无凭据、无网络、qiniu SDK 不导入）；临时 manifest 清理。
-- 用项目 wrapper 路径对 DeckCraft 跑 dry-run/资产检查；真实 Qiniu 上传在 #300 部署后验证。
+- 用项目 wrapper 路径对 DeckCraft 跑 dry-run/资产检查，并真实上传、回读验证。
 - `workflow_call` 输入/凭据传递通过 YAML 静态检查；不把任何 secret 写进日志。
+- GitHub Actions 上镜像发布 workflow 与通用上传 workflow 的容器 dry-run 由实际运行验证。
 
 ## 实现事实（#300）
 
 - 已实现：`tools/docker/prebuild-upload.Dockerfile`、`skills/qiniu-prebuild/scripts/prebuild_upload.py`、`.github/workflows/prebuild-upload.yml`、`.github/workflows/prebuild-upload-image.yml`；PhotoCraft caller 与 `skills/qiniu-prebuild/SKILL.md` 已同步。
 - 已验证：`python -m py_compile skills/qiniu-prebuild/scripts/prebuild_upload.py` 通过；三个 workflow YAML 用 PyYAML `safe_load` 通过；新增 `test_prebuild_upload.py` 8 个离线测试通过；generic fixture 的 `--mode local --dry-run` 与 `--mode githubci --dry-run` 均通过（计划上传 `prebuild/fixture/v1.0.0/data.bin`、`SHA256SUMS`、`manifest.json` 共 3 个对象，未发送网络请求）；`--manifest-command` dry-run 通过且临时清单已清理；`--upload-command` 与 `--dry-run` 同用按设计非零失败。
 - 真实宿主验证：通过 `/api/v1/call` 的 `secret.get`（组 `qiniu`）成功取到 `QINIU_ACCESS_KEY`/`QINIU_SECRET_KEY`/`QINIU_BUCKET`/`QINIU_DOMAIN`，只输出了变量名和域名存在性，未输出明文；`test_prebuild_upload.py` 覆盖真实顶层 `items` 形状与旧版 envelope 两种用例。
-- 容器验证限制：本机 Docker CLI 存在，但 Docker Desktop/daemon 未运行（wsl context 的 `tcp://localhost:2375` 与 default npipe 均连不上），因此未在本机执行 `docker build`/`docker run`；镜像构建由 main 上的 `prebuild-upload-image.yml` 在 GitHub 执行。
+- 容器验证：本机 Docker CLI 存在，但 Docker Desktop/daemon 未运行（wsl context 的 `tcp://localhost:2375` 与 default npipe 均连不上），因此未在本机执行 `docker build`/`docker run`；改由 GitHub Actions 验证。main 上 `prebuild-upload-image` run 53274813221 成功构建并推送 `linux/amd64,linux/arm64` 镜像（`latest` 与 `sha-b6a1c28...`，约 2m15s）；通用 `prebuild-upload` workflow_dispatch run 53275066054 成功（约 13s），runner 上执行 prepare fixture、GHCR 登录、`docker run`，容器内 `--mode githubci --dry-run` 输出 `prebuild/fixture/v1.0.0` 的 3 个计划对象且 `nothing sent`。
+- 真实 GitHub CI 上传尚未执行：本次真实七牛上传由 `--mode local` 完成；CI 侧已验证镜像构建、GHCR 拉取、容器入口、环境变量传递和 generic dry-run，未用 GitHubCI 模式向生产桶写入。PhotoCraft caller 也未在本次触发。
 - 真实七牛上传：四平台资产（Linux 137773799、Windows 137621570、macOS 98293888、web 26288979 字节）与 `SHA256SUMS.txt` 先按 `prebuild.json` 校验 size/sha256 全部通过；随后用本 worktree 的新入口执行 `prebuild_upload.py --mode local --project plugins/DeckCraft`，由宿主 `qiniu` secret 组注入凭据，wrapper 上传 **7 个对象**到 `prebuild/deckcraft/v0.21.0/`，并以 `size` + `sha256` 回读校验全部通过。额外独立检查远端 `manifest.json` 的 prefix/version/5 个文件集合与本地派生清单一致，7 个唯一对象均返回 HTTP 200。
 - 上传过程中发现并修复：svcd 0.2.20 的 `secret.get` 顶层直接返回组对象，`prebuild_upload.py` 原先只认 `result.content[0].text`；现已兼容两种形状并补测试。首次失败发生在取凭据阶段，未写入任何对象。
