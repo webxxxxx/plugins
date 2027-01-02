@@ -37,3 +37,4 @@
 - 移除 `index.html` 的 `managed_open_todo` 按钮；`agent.js` 删除 inbox 配置、可见性设置、点击处理与 `openFlowRequestsTodo` 导入；`agent-managed-session.js` 只保留 `managedSessionInfo`；`agent-icons.js` 删除 `inbox` 图标；`agent-flow-requests.js` 提示改为去 WebXUI 工作台处理 G1–G4/恢复。
 - 测试：`managed-session.test.mjs` 仅验证托管判定；`ui-dom.test.mjs` 静态断言无 `managed_open_todo`/`openFlowRequestsTodo`/`plugin-ui/webxui`，保留托管会话直接交互与 Flow 审批面板 DOM 用例。JS 语法检查通过；`ui-dom.test.mjs` 的托管相关用例通过，后续既有 `runstate` 用例仍为已知基线失败。
 - Agent Rust 全量 **269 passed / 0 failed**；版本 **0.41.161**，changelog/README 同步。
+- 部署：Agent 0.41.161 SPK 12,660,736 B，sha256 `ab19da2f…`；安装 `agent.exe` 与构建产物 hash 一致，PID 19736 running；安装目录的 `index.html` 无 `managed_open_todo`，`agent.js` 无 `openFlowRequestsTodo` 且与源码 hash 一致。
