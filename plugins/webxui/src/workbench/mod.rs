@@ -79,8 +79,14 @@ pub fn call(
                 "auto_approval": store::auto_approval_for(paths, &project.id),
             }))
         }
-        "wb_project_auto_approval_get" => store::auto_approval_get(paths, arguments),
-        "wb_project_auto_approval_set" => store::auto_approval_set(paths, arguments),
+        "wb_project_auto_approval_get" => {
+            let result = store::auto_approval_get(paths, arguments)?;
+            Ok(attach_managed_policy_sync(workbench, paths, result))
+        }
+        "wb_project_auto_approval_set" => {
+            let result = store::auto_approval_set(paths, arguments)?;
+            Ok(attach_managed_policy_sync(workbench, paths, result))
+        }
         "wb_project_resources" => store::resources(paths, arguments),
         "wb_project_upgrade" => store::upgrade_project(paths, arguments),
         "wb_project_rename" => store::rename_project(paths, arguments),
@@ -267,6 +273,35 @@ pub(super) fn active_run_for(
             .and_then(Value::as_str)
             .map(str::to_string)
     }))
+}
+
+fn attach_managed_policy_sync(
+    workbench: &Workbench,
+    paths: &crate::components::Paths,
+    mut result: Value,
+) -> Value {
+    let Some(project_id) = result.get("project_id").and_then(Value::as_str) else {
+        return result;
+    };
+    let workspace = match project(paths, project_id) {
+        Ok(project) => project.workspace,
+        Err(error) => {
+            result["managed_policy_sync_error"] = json!(error);
+            return result;
+        }
+    };
+    let auto_approval = result.get("auto_approval").cloned().unwrap_or(Value::Null);
+    match workbench.agent.call(
+        "managed_policy_update",
+        json!({
+            "workspace": workspace.to_string_lossy(),
+            "auto_approval": auto_approval,
+        }),
+    ) {
+        Ok(synced) => result["managed_policy_sync"] = synced,
+        Err(error) => result["managed_policy_sync_error"] = json!(error),
+    }
+    result
 }
 
 pub const CAPABILITIES: &[&str] = &[

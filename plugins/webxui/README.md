@@ -98,7 +98,7 @@ Agent 受管会话在 Agent 页面显示「Flow 托管 · 只读」：输入区�
 - **极速模式（fast_mode）**：复杂项目项目设置中的开关。开启后跳过原型/G2，需求确认后直接拆票并进入开发；需求、拆票、开发、质量、构建、发布仍走完整 delivery flow。修改对之后启动的流程生效。
 - **强制人工门**：G1/G2/G4 始终是 delivery flow 的 Agent stage gate Request，由操作员在 Flow 请求中 approve/rework；项目设置不再提供自动确认流程门开关，gate 不参与 question 自动回答或工具自动审批。
 - **question 自动回答**：只对项目 `auto_approval.questions.stages` 勾选的阶段生效（`requirement`、`prototype`、`tickets`、`development`、`quality`），`mode` 固定 `recommended`。Agent 提问的推荐缺失、非法或不完整时整组转人工；不调用决策模型。
-- **Agent 工具自动审批**：独立 `tools.auto_approve` 开关，默认关闭；只影响 WebXUI 发起的托管会话，不修改 Agent 全局设置、工具安全规则或用户手工会话。
+- **Agent 工具自动审批**：独立 `tools.auto_approve` 开关，默认关闭；只影响 WebXUI 发起的托管会话，不修改 Agent 全局设置、工具安全规则或用户手工会话。保存设置以及读取设置时，WebXUI 会 best-effort 调用 Agent `managed_policy_update`，按项目 workspace 同步到运行中的托管 WorkUnit（保留 stage，更新受管 gate）；Agent 不可用时设置仍保存，响应带 `managed_policy_sync_error`。已 pending 的审批不改写，等待操作员处理；后续 Attempt/新工具审批按新策略（ADR-0197）。
 - 设置按项目保存在 WebXUI 宿主插件数据的 `workbench/projects.json` 注册记录中，不写入工作区 `.workbench/project.json`，不随 `.wxui` 导出。当前 shape：
 
 ```json
@@ -372,7 +372,7 @@ http://127.0.0.1:7788/p/<name>
 | `get_refine_config` | 读取活动配置里的 refine 参数：format / maxRounds / maxDurationMs / roundIntervalMs（工作台只从同一配置读取 `workbench.serial_development`，仅作用于显式 ticket-scope worktree 调用） |
 | `get_refine_asset` | 读取会话图片：保存时 data URL 抽成 `refine-sessions/assets/<session>/` 文件，这里还原成 data URL |
 | `cleanup_refine_sessions` | 删除超过保留期（默认 30 天，可传 `retentionDays`）的 refine 会话，返回删除数量 |
-| `wb_project_auto_approval_get` / `wb_project_auto_approval_set` | 读取/保存复杂项目的 question 阶段与 Agent 工具调用自动审批设置（version 2）；设置存宿主侧项目注册记录，默认全关；G1/G2/G4 保持强制 gate |
+| `wb_project_auto_approval_get` / `wb_project_auto_approval_set` | 读取/保存复杂项目的 question 阶段与 Agent 工具调用自动审批设置（version 2）；设置存宿主侧项目注册记录，默认全关；G1/G2/G4 保持强制 gate；get/set 均 best-effort 同步 Agent `managed_policy_update`，失败写入 `managed_policy_sync_error` |
 
 `save_file` 的乐观锁失败时返回机器可读的 `CONFLICT actual=<n> expected=<m>`：编辑器据此
 区分「版本冲突」与普通错误，不靠中文文案匹配。

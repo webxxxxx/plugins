@@ -291,7 +291,7 @@ impl ManagedWorkUnit {
         if snapshot.preset.is_some() {
             self.preset = snapshot.preset.clone();
         }
-        if snapshot.policy.is_some() {
+        if self.policy.is_none() {
             self.policy = snapshot.policy.clone();
         }
         if snapshot.gate.is_some() {

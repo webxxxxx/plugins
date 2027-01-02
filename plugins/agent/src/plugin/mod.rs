@@ -187,6 +187,7 @@ pub const CAPABILITIES: &[&str] = &[
     "managed_turn",
     "prompt_resolve",
     "managed_status",
+    "managed_policy_update",
 ];
 
 /// 等待 UI 审批的桥；key 是一次工具调用的 id。

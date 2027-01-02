@@ -1563,6 +1563,28 @@
       "effect": "read"
     },
     {
+      "name": "managed_policy_update",
+      "desc": "把项目最新自动审批设置（auto_approval）同步到运行中的托管 WorkUnit：按 workspace 匹配项目根及其 worktree，保留 stage、更新本地 policy 并立即持久化，同时更新活动托管 gate 的工具自动审批开关；仅供受信宿主/插件调用",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "minLength": 1
+          },
+          "auto_approval": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "workspace",
+          "auto_approval"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write"
+    },
+    {
       "name": "jobs_list",
       "desc": "列出后台进程任务与调用作业（状态/退出码/工具标签/输出截断信息）",
       "inputSchema": {

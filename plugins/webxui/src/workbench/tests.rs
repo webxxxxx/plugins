@@ -1829,6 +1829,7 @@ fn workspace_file_hash_is_stable_and_git_is_best_effort() {
 struct FakeAgent {
     calls: Mutex<Vec<(String, Value)>>,
     project_open_error: Mutex<Option<String>>,
+    managed_policy_error: Mutex<Option<String>>,
     project_open_response: Option<Value>,
 }
 
@@ -1859,6 +1860,12 @@ impl super::agent_host::AgentHost for FakeAgent {
                         "project": { "name": "fake-project" },
                     })
                 }))
+            }
+            "managed_policy_update" => {
+                if let Some(error) = self.managed_policy_error.lock().unwrap().as_ref() {
+                    return Err(error.clone());
+                }
+                Ok(json!({"ok": true, "updated_units": 1, "updated_gates": 0}))
             }
             other => Err(format!("fake agent does not provide {other}")),
         }
@@ -2540,6 +2547,66 @@ fn project_auto_approval_settings_are_host_side_normalized_and_persisted() {
         "{without_tools}"
     );
 
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn project_auto_approval_syncs_running_managed_policies_to_agent() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, Arc::clone(&agent));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let saved = call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": {
+                "questions": { "stages": ["requirement"], "mode": "recommended" },
+                "tools": { "auto_approve": true }
+            }
+        }),
+    );
+    assert_eq!(saved["managed_policy_sync"]["ok"], json!(true), "{saved}");
+    let calls = agent.calls_named("managed_policy_update");
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(
+        calls[0].1["workspace"],
+        json!(workspace.to_string_lossy().to_string())
+    );
+    assert_eq!(
+        calls[0].1["auto_approval"]["tools"]["auto_approve"],
+        json!(true)
+    );
+    let _ = call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_get",
+        json!({ "project_id": "p1" }),
+    );
+    assert_eq!(agent.calls_named("managed_policy_update").len(), 2);
+
+    *agent.managed_policy_error.lock().unwrap() = Some("agent busy".to_string());
+    let failed_sync = call_ok(
+        &wb,
+        &host,
+        "wb_project_auto_approval_set",
+        json!({
+            "project_id": "p1",
+            "auto_approval": { "tools": { "auto_approve": false } }
+        }),
+    );
+    assert_eq!(failed_sync["ok"], json!(true));
+    assert_eq!(
+        failed_sync["auto_approval"]["tools"]["auto_approve"],
+        json!(false)
+    );
+    assert!(failed_sync["managed_policy_sync_error"]
+        .as_str()
+        .is_some_and(|text| text.contains("agent busy")));
     let _ = fs::remove_dir_all(&workspace);
     let _ = fs::remove_dir_all(&paths.data);
 }

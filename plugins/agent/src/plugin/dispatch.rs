@@ -138,6 +138,7 @@ impl AgentPlugin {
             "managed_turn" => self.managed_turn_capability(arguments),
             "prompt_resolve" => self.prompt_resolve_capability(arguments),
             "managed_status" => self.managed_status_capability(arguments),
+            "managed_policy_update" => self.managed_policy_update_capability(arguments),
             other => Err(format!("unknown tool: {other}")),
         };
         match result {
