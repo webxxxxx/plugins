@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ICON_PATHS } from "../package/payload/web/agent-icons.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const webDir = path.join(root, 'package/payload/web');
@@ -43,6 +44,18 @@ for (const [name, source] of Object.entries(homeSources)) {
 }
 assert.doesNotMatch(homeSources['agent.js'], /window\.setInterval\(/);
 assert.doesNotMatch(homeHtml, /WebXUI|class="[^"]*\bwx-/, 'index.html 仍依赖 WebXUI');
+assert.match(
+  homeSources['agent.js'],
+  /configure\('managed_open_todo', 'inbox'/,
+  'Flow 待办按钮必须使用独立 inbox 图标',
+);
+assert.doesNotMatch(
+  homeSources['agent.js'],
+  /configure\('managed_open_todo', 'taskList'/,
+  'Flow 待办按钮不能再复用 Deck 的 taskList 图标',
+);
+assert.notEqual(ICON_PATHS.inbox, ICON_PATHS.taskList);
+assert.notEqual(ICON_PATHS.inbox, ICON_PATHS['icons/deck.svg']);
 
 function findBrowser() {
   const candidates = [
@@ -876,12 +889,22 @@ await runCheck(
     const statusText =
       document.querySelector('[data-agent-id="status_text"]')?.textContent ?? '';
     const flowPanel = document.querySelector('[data-agent-id="flow_requests"]');
+    const todoIconPath = todo?.querySelector('svg path')?.getAttribute('d') ?? '';
+    const otherHeaderIconPaths = [
+      ...document.querySelectorAll('[data-agent-id="header_actions"] button'),
+    ]
+      .filter((button) => button !== todo)
+      .map((button) => button.querySelector('svg path')?.getAttribute('d') ?? '')
+      .filter(Boolean);
+    const iconUnique =
+      Boolean(todoIconPath) && !otherHeaderIconPaths.includes(todoIconPath);
     const managed = !banner &&
         Boolean(todo) &&
         !todo.hidden &&
         Boolean(todo.closest('[data-agent-id="header_actions"]')) &&
         Boolean(todo.querySelector('svg')) &&
         todo.textContent.trim() === '' &&
+        iconUnique &&
         input?.disabled === false &&
         send?.disabled === false &&
         question &&

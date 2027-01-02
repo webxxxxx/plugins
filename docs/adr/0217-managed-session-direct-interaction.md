@@ -19,7 +19,7 @@
 ## 决策
 
 1. **托管会话开放直接交互**：
-   - 去掉 `view.managed` 造成的输入、发送、工具栏、消息交互只读；#313 初版保留非只读横幅，**#315 根据用户反馈移除常驻横幅**，把“打开 Flow 待办”降为顶栏仅托管主会话显示的按钮；**#317 改为 `taskList` 图标按钮**（G1–G4 gate 与 recovery 仍去 WebXUI）。
+   - 去掉 `view.managed` 造成的输入、发送、工具栏、消息交互只读；#313 初版保留非只读横幅，**#315 根据用户反馈移除常驻横幅**，把“打开 Flow 待办”降为顶栏仅托管主会话显示的按钮；**#317 改为图标按钮，#318 改用独立 `inbox` 图标**（G1–G4 gate 与 recovery 仍去 WebXUI）。
    - 公开 `chat` 不再拒绝 managed 会话；UI 的 chat/steer 请求显式携带 `session_id`。空闲时可启动普通用户回合；运行中可 `steer` 插话，普通用户回合的审批继续走现有 `approve`（托管审批不在普通审批桥中，互不影响）。
    - `cancel` 仍对 managed 会话禁用（避免把 flow Attempt 直接取消成 recovery）；Agent UI 对 managed 会话不显示停止按钮，只允许输入/插话。托管 Worker 若要启动模型回合而会话正被用户回合占用，等待会话空闲后继续；等待期间尊重 lease lost/cancel。
 
@@ -59,7 +59,8 @@
 - 后续修订（#315，2027-01-03）：用户要求去掉顶部常驻状态条；移除 `managed_banner` 的 DOM/CSS/status 显隐逻辑，`managed_open_todo` 移入 `header_actions`，仅在托管主会话显示，文案为“Flow 待办”。顶栏 `status_text` 的“Flow 托管/运行中”状态保留。ui-dom 新增断言：横幅节点不存在、按钮位于 header_actions、直接会话隐藏、托管会话可点击并打开 `workbench.html?todo=1&workspace=...`。
 - 版本：Agent 0.41.155；changelog 0.41.155；README/runbook/WebXUI README 同步。`plugins/webxui` 代码未改；同一 flow RequestGroup 在 WebXUI 侧自动变 resolved。
 - 后续修订（#317，2027-01-03）：用户反馈文字按钮在固定 30x30 的 `header_actions` 按钮中被挤成竖排；`managed_open_todo` 改为 icon-only，`setupToolbarIcons()` 用现有 `configure` 配置 `taskList` 图标与 title/aria-label，HTML 清空文本。ui-dom 断言按钮含 SVG、无文本、位于 header_actions、托管主会话可见、直接会话隐藏、点击跳转不变。
-- 后续修订版本：Agent **0.41.157**（#317 与 #316 WebXUI 修复同分支发布；Agent 0.41.156 为 #314/#315 发布）。
+- 后续修订（#318，2027-01-03）：用户反馈顶栏出现两个相同的清单图标；`taskList` 与 Deck 面板入口 `icons/deck.svg` path 相同。`ICON_PATHS` 新增独立 `inbox` path，`managed_open_todo` 改用 `inbox`；ui-dom 静态断言 `inbox` 与 `taskList`/`icons/deck.svg` 不同、`agent.js` 使用 `inbox`，并在浏览器中检查 header_actions 内 Flow 待办图标 path 不与其他按钮重复。部署：Agent 0.41.158 SPK 12,654,080 B（sha256 `1a44b24394f48f52067da8410b9eec87ba3952a9c39a5dadd54377c2ad1b65ee`），安装为 PID **5600** running；安装的 `agent.js`/`agent-icons.js`/`index.html` 与源码哈希一致，`configure('managed_open_todo', 'inbox', ...)` 与 `inbox` path 均在安装文件中。安装时 PdfCraft 新 run `run-1798910549146-0` 停在 `require` G1（等待人工确认），托管运行中 Attempt 为 0，重启未打断 agent 回合。
+- 后续修订版本：Agent **0.41.158**（#318 图标去重；Agent 0.41.157 为 #316/#317 发布；0.41.156 为 #314/#315 发布）。
 
 ## 验证记录
 
