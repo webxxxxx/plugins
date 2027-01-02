@@ -581,7 +581,8 @@ function startNewRequirement() {
 
 async function startRequirementFlow(requirement) {
   const failedNode = String(requirement?.flow_run?.failed_node || "");
-  if (requirement?.flow_run?.status === "failed" && failedNode) {
+  const retryNode = String(requirement?.flow_run?.retry_node || failedNode);
+  if (requirement?.flow_run?.status === "failed" && retryNode) {
     const result = await call("wb_requirement_run_action", {
       project_id: state.selected,
       requirement_id: requirement.id,
@@ -590,7 +591,7 @@ async function startRequirementFlow(requirement) {
     await loadSelected();
     const meta = $("wb-requirement-detail-meta");
     if (meta) {
-      meta.textContent = `已从失败节点 ${result.node || failedNode} 继续流程`;
+      meta.textContent = `已从 ${result.node || retryNode} 阶段继续流程`;
     }
     return;
   }

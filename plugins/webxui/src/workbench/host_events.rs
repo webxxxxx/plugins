@@ -12,7 +12,8 @@ use super::store::now_ms;
 
 const FLOW_RUN_CHANGED: &str = "service.flow_run_changed";
 const FLOW_RUN_PROGRESS: &str = "service.flow_run_progress";
-const TOPICS: [&str; 2] = [FLOW_RUN_CHANGED, FLOW_RUN_PROGRESS];
+const AGENT_SESSION_STATE: &str = "agent.session.state_changed";
+const TOPICS: [&str; 3] = [FLOW_RUN_CHANGED, FLOW_RUN_PROGRESS, AGENT_SESSION_STATE];
 
 /// 启动后台订阅线程；订阅失败不阻止插件启动，页面仍可轮询刷新。
 pub fn spawn(peer: Peer, receiver: HostEventReceiver) {
@@ -60,14 +61,31 @@ fn run(peer: Peer, receiver: HostEventReceiver) {
 
 pub(super) fn handle_event(topic: &str, payload: Value) -> Result<Value, String> {
     log_info!("收到宿主事件 {topic}");
-    if !matches!(topic, FLOW_RUN_CHANGED | FLOW_RUN_PROGRESS) {
+    let Some(event) = message_for(topic, &payload) else {
         return Ok(json!({ "ignored": "other_topic" }));
-    }
-    let Some(event) = flow_progress_message(&payload) else {
-        return Ok(json!({ "ignored": "other_flow" }));
     };
+    if event.is_null() {
+        return Ok(json!({ "ignored": "other_flow" }));
+    }
     emit("notifications/message", event);
     Ok(json!({ "emitted": true }))
+}
+
+/// 把宿主事件转成前端失效提示；只保留刷新所需的标识，不转发会话内容。
+fn message_for(topic: &str, payload: &Value) -> Option<Value> {
+    match topic {
+        AGENT_SESSION_STATE => Some(json!({
+            "type": "workbench/event",
+            "event": "agent.session.state_changed",
+            "at_ms": now_ms(),
+            "payload": {
+                "session_id": payload.get("session_id").cloned().unwrap_or(Value::Null),
+                "running": payload.get("running").cloned().unwrap_or(Value::Null),
+            },
+        })),
+        FLOW_RUN_CHANGED | FLOW_RUN_PROGRESS => flow_progress_message(payload).or(Some(Value::Null)),
+        _ => None,
+    }
 }
 
 /// 只转发 delivery run 的事件；payload 不带项目信息，页面回源当前选中项目。
@@ -92,4 +110,34 @@ pub(super) fn flow_progress_message(payload: &Value) -> Option<Value> {
             "wait_id": payload.get("wait_id").cloned().unwrap_or(Value::Null),
         },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::message_for;
+    use serde_json::json;
+
+    #[test]
+    fn agent_session_state_event_only_projects_session_and_running() {
+        let event = message_for(
+            "agent.session.state_changed",
+            &json!({
+                "session_id": "session-7",
+                "turn_id": "turn-2",
+                "running": true,
+                "state": "running",
+                "secret": "must-not-forward"
+            }),
+        )
+        .expect("event");
+        assert_eq!(event["type"], json!("workbench/event"));
+        assert_eq!(event["event"], json!("agent.session.state_changed"));
+        assert_eq!(event["payload"], json!({"session_id": "session-7", "running": true}));
+        assert!(event["payload"].get("secret").is_none());
+    }
+
+    #[test]
+    fn unknown_topic_is_ignored() {
+        assert!(message_for("service.config_changed", &json!({})).is_none());
+    }
 }

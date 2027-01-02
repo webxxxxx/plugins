@@ -191,7 +191,8 @@ export function requirementRetryControl(requirement) {
   const disabled = requirementRetryDisabled(requirement, active);
   const failed = requirement?.flow_error?.status === "failed";
   const failedNode = String(requirement?.flow_run?.failed_node || "");
-  const retry = failed && failedNode.length > 0;
+  const retryNode = String(requirement?.flow_run?.retry_node || failedNode);
+  const retry = failed && retryNode.length > 0;
   const label =
     requirement?.status === "stopped_failed"
       ? retry
@@ -204,7 +205,7 @@ export function requirementRetryControl(requirement) {
   if (requirement?.blocked === true) {
     title = "被前置需求阻塞，暂无启动";
   } else if (retry) {
-    title = `从失败节点 ${failedNode} 继续当前流程；已完成阶段不重跑`;
+    title = `从 ${retryNode} 阶段继续当前流程；已完成阶段不重跑`;
   } else if (requirement?.status === "stopped_failed") {
     title =
       requirement?.flow_error?.status === "cancelled"
@@ -215,7 +216,7 @@ export function requirementRetryControl(requirement) {
   } else if (!disabled) {
     title = "继续运行全链路流程";
   }
-  return { visible, disabled, label, title, retry };
+  return { visible, disabled, label, title, retry, retryNode };
 }
 
 const FLOW_RUN_STATUS_LABELS = {
@@ -249,6 +250,7 @@ const FLOW_STEP_STATE_LABELS = {
 
 export function flowRunStatusLabel(run) {
   if (!run) return "";
+  if (run.recovering === true) return "恢复执行中";
   const base = FLOW_RUN_STATUS_LABELS[run.status] || run.status || "";
   if (run.status === "paused" && run.pause_reason) {
     return `${base}（${FLOW_PAUSE_REASON_LABELS[run.pause_reason] || run.pause_reason}）`;
@@ -263,6 +265,9 @@ export function flowStepStateLabel(state) {
 /** 暂停/等待时给用户的操作提示；活动等待去待办处理 Flow 请求。 */
 export function flowRunPauseHint(run) {
   if (!run) return "";
+  if (run.recovering === true) {
+    return "任务未完成，正在按当前进度重试未完成步骤；恢复不会追加新的用户输入";
+  }
   if (run.status === "parked") {
     return "流程在活动节点等待 Agent 回合或到待办处理 Flow 请求";
   }
@@ -303,12 +308,19 @@ export function flowRunStepText(step, requirement) {
 /** 按 run 状态给出可执行操作；人工门/等待通过 Flow 请求处理，不提供继续。 */
 export function flowRunActions(run) {
   if (!run) return [];
+  // 恢复态来自 failed/cancelled run 的托管会话在跑；真实 run 不是 active，
+  // 不能对它调用 pause/cancel/retry。
+  if (run.recovering === true) return [];
   const actions = [];
-  if (run.status === "failed" && run.failed_node) {
+  const retryNode = String(run.retry_node || run.failed_node || "");
+  if (run.status === "failed" && retryNode) {
     actions.push({
       id: "retry",
-      label: "重试失败节点",
-      title: `从失败节点 ${run.failed_node} 继续当前流程；已完成阶段不重跑`,
+      label:
+        run.retry_node && run.retry_node !== run.failed_node
+          ? "继续未完成阶段"
+          : "重试失败节点",
+      title: `从 ${retryNode} 阶段继续当前流程；已完成阶段不重跑`,
     });
   }
   if (run.status === "running") {

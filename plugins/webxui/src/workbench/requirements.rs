@@ -244,6 +244,13 @@ struct Derived {
     active: BTreeSet<String>,
     flow_errors: BTreeMap<String, Value>,
     flow_runs: BTreeMap<String, Value>,
+    recoveries: BTreeMap<String, RecoveryOverlay>,
+}
+
+#[derive(Clone)]
+pub(super) struct RecoveryOverlay {
+    pub(super) stage: String,
+    pub(super) session_id: String,
 }
 
 struct FlowStepDef {
@@ -473,7 +480,7 @@ fn run_cancel_message(run: &Value) -> String {
 }
 
 /// 每个需求最近一条 flow run（不论状态），用于把 flow 失败原因同步到需求。 
-fn latest_runs_for_project(
+pub(super) fn latest_runs_for_project(
     host: &dyn FlowHost,
     project_id: &str,
 ) -> Result<BTreeMap<String, Value>, String> {
@@ -524,6 +531,160 @@ fn latest_runs_for_project(
         .collect())
 }
 
+/// 最新 run 已失败/取消，但属于该 run 的托管会话仍在运行：这是一次正在进行的
+/// 恢复执行，不能继续把需求投影成“已停止/失败”。这里只读会话标识，不把会话
+/// 内容带入工作台。
+pub(super) fn active_recoveries(
+    workbench: &Workbench,
+    latest_runs: &BTreeMap<String, Value>,
+) -> BTreeMap<String, RecoveryOverlay> {
+    let failed_runs: Vec<(String, String)> = latest_runs
+        .iter()
+        .filter(|(_, run)| {
+            matches!(
+                run.get("status").and_then(Value::as_str),
+                Some("failed" | "cancelled")
+            )
+        })
+        .filter_map(|(requirement_id, run)| {
+            let run_id = run
+                .get("run_id")
+                .or_else(|| run.get("id"))
+                .and_then(Value::as_str)?
+                .to_string();
+            Some((requirement_id.clone(), run_id))
+        })
+        .collect();
+    let mut overlays = BTreeMap::new();
+    if failed_runs.is_empty() {
+        return overlays;
+    }
+    let Ok(listed) = workbench.agent.call("sessions_list", json!({})) else {
+        return overlays;
+    };
+    let sessions = listed
+        .get("sessions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for session in sessions {
+        if session.get("running").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        let Some(unit) = session
+            .get("managed_work_unit_id")
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let Some(session_id) = session.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        for (requirement_id, run_id) in &failed_runs {
+            let prefix = format!("wu-{run_id}:");
+            let Some(rest) = unit.strip_prefix(&prefix) else {
+                continue;
+            };
+            let stage = rest.split(':').next().unwrap_or("").to_string();
+            if stage.is_empty() {
+                continue;
+            }
+            overlays
+                .entry(requirement_id.clone())
+                .or_insert_with(|| RecoveryOverlay {
+                    stage,
+                    session_id: session_id.to_string(),
+                });
+        }
+    }
+    overlays
+}
+
+fn step_for_node(node: &str) -> Option<&'static str> {
+    FLOW_STEPS
+        .iter()
+        .find(|step| step.nodes.contains(&node))
+        .map(|step| step.id)
+}
+
+/// 把 failed run 的步骤条改写成“恢复执行中”：真实 run 仍是 failed，恢复会话
+/// 的 stage 对应步骤显示为进行中，后续步骤不显示为失败。操作入口由 recovering
+/// 标记关闭，避免把 failed run 当成 active run 调用 pause/cancel。
+fn flow_run_recovery_view(run: &Value, overlay: &RecoveryOverlay) -> Value {
+    let mut view = flow_run_view(run);
+    let target_step = step_for_node(&overlay.stage);
+    view["status"] = json!("running");
+    view["recovering"] = json!(true);
+    view["recovery_stage"] = json!(overlay.stage);
+    view["recovery_session_id"] = json!(overlay.session_id);
+    view["error"] = Value::Null;
+    view["retry_node"] = Value::Null;
+    if let Some(target_step) = target_step {
+        if let Some(steps) = view.get_mut("steps").and_then(Value::as_array_mut) {
+            if let Some(target) = steps.iter().position(|step| {
+                step.get("id").and_then(Value::as_str) == Some(target_step)
+            }) {
+                for (index, step) in steps.iter_mut().enumerate() {
+                    let state = step.get("state").and_then(Value::as_str).unwrap_or("");
+                    if index < target {
+                        if matches!(state, "failed" | "active" | "waiting") {
+                            step["state"] = json!("done");
+                        }
+                    } else if index == target {
+                        step["state"] = json!("active");
+                    } else if state != "skipped" {
+                        step["state"] = json!("pending");
+                    }
+                }
+                view["current_step"] = json!(target_step);
+            }
+        }
+    }
+    view
+}
+
+fn retry_target_node(snapshot: &Value, effort: &str, run: &Value) -> Option<&'static str> {
+    let failed = failed_top_level_node(run)?;
+    if failed == "dev_check"
+        && node_state(
+            run.get("nodes").and_then(Value::as_object),
+            "dev",
+        ) == Some("succeeded")
+    {
+        let has_open = tracker::ticket_rows_for_slug(snapshot, effort)
+            .iter()
+            .any(|ticket| {
+                ticket.get("status").and_then(Value::as_str) != Some("done")
+            });
+        if has_open {
+            // dev_check 只检查票据是否完成；票没完成说明真正缺失的是上游 dev 工作。
+            return Some("dev");
+        }
+    }
+    Some(failed)
+}
+
+/// 恢复会话正在 dev 阶段时，当前实际在做的票：已有 doing 保持；否则取第一张
+/// ready 的未完成票，再不行取第一张未完成票。顺序与 tracker 的票序一致。
+pub(super) fn active_dev_ticket_id(snapshot: &Value, effort: &str) -> Option<String> {
+    let rows = tracker::ticket_rows_for_slug(snapshot, effort);
+    if let Some(doing) = rows.iter().find(|row| {
+        row.get("status").and_then(Value::as_str) == Some("doing")
+    }) {
+        return doing.get("id").and_then(Value::as_str).map(str::to_string);
+    }
+    rows.iter()
+        .find(|row| {
+            row.get("status").and_then(Value::as_str) != Some("done")
+                && row.get("ready").and_then(Value::as_bool) == Some(true)
+        })
+        .or_else(|| {
+            rows.iter()
+                .find(|row| row.get("status").and_then(Value::as_str) != Some("done"))
+        })
+        .and_then(|row| row.get("id").and_then(Value::as_str).map(str::to_string))
+}
+
 fn derive(
     workbench: &Workbench,
     host: &dyn FlowHost,
@@ -540,6 +701,7 @@ fn derive(
     }
     // 最新 delivery run 是流程状态与完成度的唯一事实源。
     let latest_runs = latest_runs_for_project(host, &project.id).unwrap_or_default();
+    let recoveries = active_recoveries(workbench, &latest_runs);
     let completed: BTreeSet<String> = by_id
         .keys()
         .filter(|id| {
@@ -578,12 +740,15 @@ fn derive(
             .and_then(|run| run.get("status"))
             .and_then(Value::as_str)
             .unwrap_or("");
+        let recovery = recoveries.get(id);
         let running = matches!(run_status, "queued" | "running" | "paused" | "parked");
-        if running {
+        if running || recovery.is_some() {
             active.insert(id.clone());
         }
         let status = if completed.contains(id) {
             "completed".to_string()
+        } else if recovery.is_some() {
+            "running".to_string()
         } else if running {
             if run_status == "parked" {
                 "waiting".to_string()
@@ -601,7 +766,7 @@ fn derive(
         let Some(run) = run else {
             continue;
         };
-        if matches!(run_status, "failed" | "cancelled") {
+        if recovery.is_none() && matches!(run_status, "failed" | "cancelled") {
             let message = if run_status == "failed" {
                 run_error_message(run)
             } else {
@@ -618,12 +783,20 @@ fn derive(
                 }),
             );
         }
-        if row
+        if let Some(effort) = row
             .get("effort")
             .and_then(Value::as_str)
-            .is_some_and(|value| !value.trim().is_empty())
+            .filter(|value| !value.trim().is_empty())
         {
-            flow_runs.insert(id.clone(), flow_run_view(run));
+            let view = if let Some(overlay) = recovery {
+                flow_run_recovery_view(run, overlay)
+            } else {
+                let mut view = flow_run_view(run);
+                view["retry_node"] =
+                    json!(retry_target_node(&snapshot, effort, run));
+                view
+            };
+            flow_runs.insert(id.clone(), view);
         }
     }
     Ok(Derived {
@@ -633,6 +806,7 @@ fn derive(
         active,
         flow_errors,
         flow_runs,
+        recoveries,
     })
 }
 
@@ -644,10 +818,22 @@ fn requirement_view(derived: &Derived, project: &Project, row: &Value) -> Value 
         .cloned()
         .unwrap_or_else(|| ("pending".to_string(), false, Vec::new()));
     let effort = row.get("effort").and_then(Value::as_str).map(str::to_string);
-    let related = effort
+    let mut related = effort
         .as_deref()
         .map(|slug| related_tickets(&derived.snapshot, slug))
         .unwrap_or_default();
+    if let (Some(slug), Some(overlay)) = (effort.as_deref(), derived.recoveries.get(id)) {
+        if overlay.stage == "dev" {
+            if let Some(active_id) = active_dev_ticket_id(&derived.snapshot, slug) {
+                if let Some(ticket) = related.iter_mut().find(|ticket| {
+                    ticket.get("id").and_then(Value::as_str) == Some(active_id.as_str())
+                }) {
+                    ticket["status"] = json!("doing");
+                    ticket["open"] = json!(true);
+                }
+            }
+        }
+    }
     json!({
         "id": id,
         "title": row.get("title").cloned().unwrap_or(Value::Null),
@@ -1143,8 +1329,15 @@ pub fn run_action(
         if status != "failed" {
             return Err(format!("只有失败的流程可以重试（当前 {status}）"));
         }
-        let node = failed_top_level_node(&run)
+        let failed = failed_top_level_node(&run)
             .ok_or_else(|| format!("流程 {run_id} 没有可重试的失败节点"))?;
+        let node = if failed == "dev_check" {
+            let effort = scope_effort(&project, object)?;
+            let snapshot = tracker::snapshot(workbench, &project)?;
+            retry_target_node(&snapshot, &effort, &run).unwrap_or(failed)
+        } else {
+            failed
+        };
         host.retry_run(json!({ "id": run_id, "node": node }))?;
         return Ok(json!({
             "accepted": true,
