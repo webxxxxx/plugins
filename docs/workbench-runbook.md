@@ -1496,3 +1496,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 测试：`ui-dom.test.mjs` 增加静态断言（`agent.js` 使用 `inbox`、不使用 `taskList`；`ICON_PATHS.inbox !== ICON_PATHS.taskList` 且不等于 `icons/deck.svg`），并在浏览器托管用例中检查 header_actions 内 Flow 待办图标 path 不与同栏按钮重复。托管直接交互、直接会话隐藏、Flow 审批面板用例通过；全量仍停在既有 `running state sync` 基线。
 - 版本/部署：Agent **0.41.158**；SPK 12,654,080 B（sha256 `1a44b24394f48f52067da8410b9eec87ba3952a9c39a5dadd54377c2ad1b65ee`），安装为 PID **5600** running；安装的 `agent.exe`/`agent.js`/`agent-icons.js`/`index.html` 与源码哈希一致。安装时新 PdfCraft run `run-1798910549146-0` 已停在 `require` G1（等待人工确认）、托管运行中 Attempt 为 0，重启未打断 agent 回合。
 - 会话事实（#318 同期确认）：当前活动配置 `workbench.serial_development=true`，但 WebXUI README 明确该开关只影响 `wb_flow_worktree_prepare/integrate` 的 `scope=tickets` 按票调用；全链路 delivery flow 固定 `scope=effort` 且不读取此开关。Agent 每个 managed WorkUnit（require/proto/tickets/dev/quality 等）仍由 `ensure_managed_session` 创建新的后台 session；新 run 的 require session 为 `session-1798910550252611800`，旧失败 run 的 require session 为 `session-1798903375128363800`。串行开发只在同一 dev Attempt 的多个 segments 内复用同一 worktree/session，不跨 WorkUnit 或跨 run 复用。
+
+## 168. 失败需求的继续改为同一条 run 重试失败节点（#319，ADR-0220）
+
+- 背景：用户从失败需求点「重新启动全链路流程」后，WebXUI 调 `wb_delivery_start` 新建 run `run-1798910549146-0`，从 require/G1 重新开始并新建 require 会话 `session-1798910550252611800`，而用户期望继续旧 run 的 dev/#06；实际需求状态是 `stopped_failed`，failed 节点是 `dev_check`（旧 run 的 dev 因 #314 恢复缺陷提前 completed）。
+- 根因：`startRequirementFlow` 不区分 failed/cancelled，一律 `wb_delivery_start`；WebXUI `FlowHost` 未暴露宿主的 `flow.runs.retry`；`flow_run_view` 缺 failed_node；`wb_requirement_run_action` 只有 pause/continue/cancel 且要求 active run。
+- 修复：`FlowHost::retry_run` 调 `svcd.flow_run_retry`；`flow_run_view` 增加 `failed_node`；`wb_requirement_run_action {action:"retry"}` 取最新 failed run 并调用同 run 失败节点重试，cancelled/无失败节点明确拒绝；前端 failed 且可重试时 label「继续全链路流程」，不新建 run，RunView 增加「重试失败节点」。`wb_delivery_start` 只保留给 pending/cancelled 或无法定位失败节点的情况。
+- 版本：WebXUI **0.3.225**；ADR-0220、WebXUI README、runbook、changelog 同步。
+- 验证：WebXUI Rust `cargo test --offline requirement_run_action` 2 passed；全量 `--test-threads=1` 在 git `core.longpaths=true` 下 **235 passed / 0 failed**（未设置时 Windows 测试临时路径过长会让 worktree 用例 Filename too long）；`workbench-ui-test.mjs` 54 passed；`node --check` 通过。
+- 边界：本条只修通用恢复逻辑，不改变旧 run 的 corrupted dev 数据；PdfCraft 旧 run `run-1798903374007-0` 的 dev 已提前 completed，需后续数据修复从 #06 继续；新 run `run-1798910549146-0` 仍停在 require G1。

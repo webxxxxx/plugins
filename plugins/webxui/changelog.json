@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T17:20:00Z",
+  "generated_at": "2027-01-02T17:40:00Z",
   "releases": [
+    {
+      "version": "0.3.225",
+      "released": "2027-01-02T17:40:00Z",
+      "notes": "- fix(webxui): 失败需求的继续改走宿主 flow.runs.retry 从失败节点续跑同一条 run，不再新建 run；cancelled 仍重新启动；RunView 暴露 failed_node 与重试失败节点动作（#319）"
+    },
     {
       "version": "0.3.224",
       "released": "2027-01-02T17:20:00Z",

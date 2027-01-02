@@ -2546,6 +2546,14 @@ impl workbench::FlowHost for PeerFlowHost<'_> {
         peer_json(raw)
     }
 
+    fn retry_run(&self, arguments: Value) -> Result<Value, String> {
+        let raw = self
+            .peer
+            .call("svcd", "flow_run_retry", arguments)
+            .map_err(|error| format!("重试 flow run 失败：{error}"))?;
+        peer_json(raw)
+    }
+
     fn cancel_run(&self, arguments: Value) -> Result<Value, String> {
         let raw = self
             .peer
