@@ -1402,3 +1402,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 版本与文档：WebXUI 0.3.214；README 配置表、ADR-0208、changelog 同步。
 - 验证（分支 `feat/304`，2027-01-02）：WebXUI Rust 全量 **221 passed / 0 failed**；工作台 UI **52 passed**；`node --check`、JSON、flow validate、`git diff --check` 通过。
 - 部署与真实宿主：构建安装 WebXUI 0.3.214（PID 2388，running）；安装的二进制、`workbench.html`、`workbench-model.mjs`、`config.schema.json` 与分支源码哈希一致；临时将活动配置的 `workbench.default_workspace` 指向 `target\verify-304\workspace-root` 后，真实 `wb_project_create` 不写 workspace 的 complex/simple 项目分别落到 `verify-304-default-e1e0d32b` / `verify-304-simple-47970289`，显式 workspace 仍落到指定目录；验证后临时项目删除、目录清理、活动配置按备份原字节恢复（哈希一致）。
+
+## 158. 删除 WebXUI 项目时移除 Agent 项目登记（#305，ADR-0209）
+
+- 背景：activity 化后 `wb_project_delete` 只删除工作台登记，Agent 面板仍残留 WebXUI 启动 flow 前 `project_open` 登记的项目；#283 前的旧实现曾级联删除会话与项目登记。
+- 实现：新增 `workbench/agent_cleanup.rs`；删除 complex 项目登记后调用 `agent.projects_list`，按规范化工作区路径精确匹配 Agent 项目并调用 `agent.project_delete {name, delete_scratch:false}`；响应新增 `agent_cleanup {matched, removed, errors, sessions_kept:true}`，失败不阻塞删除，`note` 标明清理未完全成功。简单项目不触发 Agent 清理。
+- 保留：Agent 会话、`.scratch`、工作区文件、deck 历史与 flow run 均不删除；需要停止的 flow 仍由操作员先取消。Agent 项目重新启动 flow 时会由 `agent.project_open` 幂等重建登记。
+- UI：复杂项目删除确认与成功提示说明会移除 Agent 对应项目登记、保留会话与 `.scratch`；`agent_cleanup.errors` 非空时错误 toast。README、REFERENCE、ADR-0190 后续修订、ADR-0209、changelog 同步。
+- 版本：WebXUI 0.3.215。
+- 验证（分支 `feat/305`，2027-01-02）：WebXUI Rust 全量 **225 passed / 0 failed**；工作台 UI **52 passed**；`node --check`、JSON、flow validate、`git diff --check` 通过。
+- 部署与真实宿主：构建安装 WebXUI 0.3.215（PID 20076，running）；安装的 `webxui.exe`、`projects/app.js` 与分支源码哈希一致；临时 complex 项目 `verify305proj` 经 `agent.project_open` 登记为 Agent 项目 `workspace` 后调用 `wb_project_delete`，响应 `agent_cleanup={matched:1, removed:["workspace"], errors:[], sessions_kept:true}`；WebXUI/Agent 列表均不再含该项目登记，工作区、`.scratch`、`.workbench/project.json` 保留；临时目录已清理。未在该临时项目创建 Agent 会话。

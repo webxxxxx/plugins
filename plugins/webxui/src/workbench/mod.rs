@@ -5,6 +5,7 @@
 //! 流程状态、人工门和恢复全部属于 `webxui.workbench.delivery` 的 run 与
 //! WorkUnit/Request；本模块不维护 execution、Decision、watcher 或后台调度。
 
+mod agent_cleanup;
 mod agent_host;
 mod attachments;
 mod bugfix;
@@ -94,10 +95,31 @@ pub fn call(
         "wb_project_upgrade" => store::upgrade_project(paths, arguments),
         "wb_project_rename" => store::rename_project(paths, arguments),
         "wb_project_delete" => {
+            let project_id = require_string(object, "project_id")?;
+            let project = store::project(paths, project_id)?;
             let mut deleted = store::delete_project(paths, arguments)?;
-            deleted["note"] = json!(
-                "已删除工作台项目登记；工作区文件、既有 deck 历史、Agent 会话与 flow run 保留"
-            );
+            if project.kind == "complex" {
+                let workspace = deleted
+                    .get("workspace")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let cleanup = agent_cleanup::cleanup_agent_project(workbench, &workspace);
+                let failed = cleanup
+                    .get("errors")
+                    .and_then(Value::as_array)
+                    .is_some_and(|errors| !errors.is_empty());
+                deleted["agent_cleanup"] = cleanup;
+                deleted["note"] = if failed {
+                    json!("已删除工作台项目登记；Agent 项目登记清理未完全成功，详见 agent_cleanup；工作区文件、Agent 会话、deck 历史与 flow run 保留")
+                } else {
+                    json!("已删除工作台项目登记并移除 Agent 中对应的项目登记；工作区文件、Agent 会话、deck 历史与 flow run 保留")
+                };
+            } else {
+                deleted["note"] = json!(
+                    "已删除工作台项目登记；工作区文件、既有 deck 历史、Agent 会话与 flow run 保留"
+                );
+            }
             Ok(deleted)
         }
         "wb_project_export" => store::export_project(paths, arguments),

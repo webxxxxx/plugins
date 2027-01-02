@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.214",
+  "version": "0.3.215",
   "minSvcd": "0.2.18",
   "desc": "WebXUI 标准 Svelte 工程、编辑器、全链路交付工作台、数据表与平台组件；组件可导入",
   "category": "tools",

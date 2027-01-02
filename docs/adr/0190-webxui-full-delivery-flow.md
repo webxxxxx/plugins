@@ -173,3 +173,7 @@
 - 决策：`delivery::start` 在确认没有活跃 run 后、分配 effort 与 `start_run` 之前，用项目主工作区幂等调用 `agent.project_open {path}`；响应必须包含 `project.name`。登记失败则返回可读错误且不启动 flow，`wb_requirements_create start_flow=true` 将错误落在 `flow_start_error`，已保存的需求保持可重试。Agent `managed_project_required` 契约与 flow JSON 节点顺序不变。
 - 测试：WebXUI Rust `cargo test --offline -- --test-threads=1` **201 passed / 0 failed**；用例覆盖 `delivery::start` 启动前用主工作区调用 `agent.project_open`、已有活跃 run 时只返回且不重复登记、project_open 失败或响应缺少 `project.name` 时不启动 flow（直接启动返回错误；保存需求时落 `flow_start_error` 且需求保留），以及解除登记故障后重试可启动 run。既有需求状态/自动启动/阶段检查测试使用支持 `project_open` 的假 Agent 通过。真实宿主恢复验证见 #285。
 - 真实宿主恢复（2027-01-02，部署 merge `eaf99e2` 的 WebXUI 0.3.211；宿主 svcd 0.2.20 / Agent 0.41.153）：调用 `agent.project_open` 登记 DeckCraft（返回 `existing=false, name=DeckCraft`）后，对原 recovery Request 提交 `retry`（submission `fix285-retry-1`）；run `run-1798831779492-0` 的 `require` 启动 Attempt 2 `att-wu-run-1798831779492-0:require:1:2`，创建受管会话 `session-1798832404321888700` 并实际开始模型回合，原 `managed_project_required` recovery 已 resolved。随后该回合因模型请求 `exec` 打开正常的工具审批 Request（`att-wu-run-1798831779492-0:require:1:2-a1`），由操作员审批，不属于本次登记缺陷。
+
+## 后续修订（#305：删除项目时移除 Agent 项目登记）
+
+- ADR-0209 调整上文“wb_project_delete 不再联动清理 Agent 项目登记”的表述：删除复杂项目登记后，按规范化工作区路径匹配 Agent 已登记项目并调用 `agent.project_delete {name, delete_scratch:false}`，响应 `agent_cleanup`；不删除 Agent 会话、`.scratch`、工作区文件、deck 历史与 flow run。Agent 不可用或清理失败不阻塞 WebXUI 项目登记删除并写入 `errors`。简单项目仍不触发 Agent 清理。

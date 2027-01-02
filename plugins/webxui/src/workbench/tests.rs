@@ -846,6 +846,131 @@ fn create_project_reports_bad_default_workspace_config_but_explicit_workspace_st
 }
 
 #[test]
+fn delete_complex_project_removes_matching_agent_project_registration() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, agent.clone());
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let other = temp_dir("other-agent-project");
+    *agent.agent_projects.lock().unwrap() = vec![
+        json!({
+            "name": "demo-project",
+            "path": workspace.to_string_lossy(),
+            "session_count": 2,
+        }),
+        json!({
+            "name": "other-project",
+            "path": other.to_string_lossy(),
+            "session_count": 0,
+        }),
+    ];
+
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({ "project_id": "p1" }),
+    );
+    assert_eq!(deleted["deleted"], json!(true));
+    assert_eq!(deleted["workspace_kept"], json!(true));
+    assert_eq!(deleted["agent_cleanup"]["matched"], json!(1));
+    assert_eq!(deleted["agent_cleanup"]["removed"], json!(["demo-project"]));
+    assert_eq!(deleted["agent_cleanup"]["errors"], json!([]));
+    assert_eq!(deleted["agent_cleanup"]["sessions_kept"], json!(true));
+    let calls = agent.calls_named("project_delete");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].1["name"], json!("demo-project"));
+    assert_eq!(calls[0].1["delete_scratch"], json!(false));
+    assert!(workspace.is_dir(), "workspace files are kept");
+    assert!(workspace.join(".workbench").join("project.json").is_file());
+    let listed = call_ok(&wb, &host, "wb_project_list", json!({}));
+    assert_eq!(listed["total"], json!(0));
+}
+
+#[test]
+fn delete_complex_project_reports_agent_cleanup_failure_without_blocking() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, agent.clone());
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    *agent.agent_projects.lock().unwrap() = vec![json!({
+        "name": "demo-project",
+        "path": workspace.to_string_lossy(),
+        "session_count": 0,
+    })];
+    *agent.project_delete_error.lock().unwrap() = Some("agent busy".to_string());
+
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({ "project_id": "p1" }),
+    );
+    assert_eq!(deleted["deleted"], json!(true));
+    assert_eq!(deleted["agent_cleanup"]["matched"], json!(1));
+    assert_eq!(deleted["agent_cleanup"]["removed"], json!([]));
+    assert_eq!(
+        deleted["agent_cleanup"]["errors"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert!(deleted["agent_cleanup"]["errors"][0]
+        .as_str()
+        .unwrap()
+        .contains("agent busy"));
+    assert!(deleted["note"].as_str().unwrap().contains("未完全成功"));
+    let listed = call_ok(&wb, &host, "wb_project_list", json!({}));
+    assert_eq!(listed["total"], json!(0));
+}
+
+#[test]
+fn delete_complex_project_succeeds_when_agent_is_unavailable() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({ "project_id": "p1" }),
+    );
+    assert_eq!(deleted["deleted"], json!(true));
+    assert_eq!(deleted["agent_cleanup"]["matched"], json!(0));
+    let errors = deleted["agent_cleanup"]["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].as_str().unwrap().contains("读取 Agent 项目失败"));
+    assert!(workspace.is_dir());
+}
+
+#[test]
+fn delete_simple_project_does_not_clean_agent_projects() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, agent.clone());
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "simple");
+    *agent.agent_projects.lock().unwrap() = vec![json!({
+        "name": "simple-agent-project",
+        "path": workspace.to_string_lossy(),
+        "session_count": 0,
+    })];
+
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({ "project_id": "p1" }),
+    );
+    assert_eq!(deleted["deleted"], json!(true));
+    assert!(deleted.get("agent_cleanup").is_none());
+    assert!(agent.calls_named("projects_list").is_empty());
+    assert!(agent.calls_named("project_delete").is_empty());
+}
+
+#[test]
 fn startup_migration_removes_untouched_default_page_from_complex_project() {
     let paths = paths();
     let wb = workbench(&paths);
@@ -1994,6 +2119,9 @@ struct FakeAgent {
     project_open_error: Mutex<Option<String>>,
     managed_policy_error: Mutex<Option<String>>,
     project_open_response: Option<Value>,
+    agent_projects: Mutex<Vec<Value>>,
+    projects_list_error: Mutex<Option<String>>,
+    project_delete_error: Mutex<Option<String>>,
 }
 
 impl FakeAgent {
@@ -2029,6 +2157,21 @@ impl super::agent_host::AgentHost for FakeAgent {
                     return Err(error.clone());
                 }
                 Ok(json!({"ok": true, "updated_units": 1, "updated_gates": 0}))
+            }
+            "projects_list" => {
+                if let Some(error) = self.projects_list_error.lock().unwrap().as_ref() {
+                    return Err(error.clone());
+                }
+                Ok(json!({
+                    "ok": true,
+                    "projects": self.agent_projects.lock().unwrap().clone(),
+                }))
+            }
+            "project_delete" => {
+                if let Some(error) = self.project_delete_error.lock().unwrap().as_ref() {
+                    return Err(error.clone());
+                }
+                Ok(json!({"ok": true, "deleted": true}))
             }
             other => Err(format!("fake agent does not provide {other}")),
         }

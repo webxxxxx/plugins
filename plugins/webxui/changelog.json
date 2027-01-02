@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T13:15:52Z",
+  "generated_at": "2027-01-02T13:23:20Z",
   "releases": [
+    {
+      "version": "0.3.215",
+      "released": "2027-01-02T13:23:20Z",
+      "notes": "- feat(webxui): 删除复杂项目时按工作区路径移除 Agent 中对应的项目登记（保留会话、.scratch 与工作区文件）\n- feat(workbench): 删除项目确认与结果提示区分 Agent 项目登记清理成功/失败"
+    },
     {
       "version": "0.3.214",
       "released": "2027-01-02T13:15:52Z",
