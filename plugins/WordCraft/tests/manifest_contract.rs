@@ -163,9 +163,9 @@ fn the_manifest_declares_an_icon_the_console_can_serve() {
 fn the_manifest_declares_the_protocol_the_runtime_serves() {
     let manifest = manifest();
     assert_eq!(manifest["id"], json!("wordcraft"));
-    // `webxui-app-runtime` 的 `serve` 是协议 1 循环（换行分隔的 JSON-RPC）：
-    // 清单写 3 会让宿主按分帧（multiplex）发 `svcd.ping`，插件读不懂，
-    // 启动就一直等不到 ready，界面报 `/api/v1/services/wordcraft/start` 超时。
-    assert_eq!(manifest["protocol"], json!(1), "serve 走协议 1（换行 JSON-RPC）");
+    // 入口是 `svcd_plugin::multiplex::serve`（协议 3，分帧传输）：
+    // 清单写 1 会让宿主按换行 JSON-RPC 发 `svcd.ping`，协议 3 入口读不懂，
+    // 启动会一直等不到 ready。这里与 src/main.rs 的实现绑死。
+    assert_eq!(manifest["protocol"], json!(3), "multiplex::serve 走协议 3（分帧）");
     assert_eq!(manifest["schema"], json!(1));
 }

@@ -299,7 +299,7 @@
   "id": "wordcraft",
   "minSvcd": "0.2.13",
   "name": "WordCraft",
-  "protocol": 1,
+  "protocol": 3,
   "schema": 1,
   "ui": {
     "entry": "index.html",

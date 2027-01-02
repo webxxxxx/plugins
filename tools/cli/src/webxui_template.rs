@@ -990,6 +990,16 @@ mod tests {
         let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
         assert!(cargo.contains("name = \"todo\""));
         assert!(cargo.contains("rev = \"ab9b07e4efa04ed3ce40acef851b29ef9c9c879d\""));
+        assert_eq!(manifest["protocol"], json!(3), "Rust 后端模板声明协议 3");
+        let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
+        assert!(
+            main.contains("multiplex::serve"),
+            "Rust 后端入口必须用协议 3 的 multiplex::serve：{main}"
+        );
+        assert!(
+            !main.contains("webxui_app_runtime::{serve,"),
+            "不能退回协议 1 的 serve：{main}"
+        );
         let selection = project_template_selection(&root).unwrap().unwrap();
         assert_eq!(selection.frontend, "svelte");
         assert_eq!(selection.backend, "rust");
