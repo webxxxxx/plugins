@@ -34,4 +34,4 @@
 - `workbench-requests-controller.mjs`：历史去重后先按原 desc 分组，再用 `sortHistoryGroups` 按可推导时间线重排；pending 按 deadline 升序不变。
 - `workbench-requests-view.mjs`：多请求项标题使用本地化标题；单请求组仍不在详情内重复标题。
 - 测试：`workbench-requests-ui-test.mjs` **27 passed**（新增恢复标题中文映射、当前真实六组 build/quality/integrate/dev2/dev1/require 顺序、跨 run 时间顺序）；`workbench-ui-test.mjs` **52 passed**；`flow-requests-smoke.mjs` 真实浏览器+假宿主 **45/45 passed**（新增历史恢复标题中文化）；`node --check` 通过。
-- 真实宿主页面验证：待部署后回填。
+- 真实宿主页面验证（2027-01-02，部署 WebXUI 0.3.211，安装后的 model/controller/view/html 哈希与 main 源一致）：headless Edge 打开真实 `workbench.html?todo=1` 历史页 **5/5 passed**。实际 6 条依次为：构建阶段恢复裁决、G4 发布确认、集成阶段恢复裁决、开发阶段恢复裁决、开发阶段恢复裁决、G1 需求与规格确认（对应 build recovery1 → quality/G4 → integrate recovery → dev recovery2 → dev1 → G1）；所有 recovery 标题为中文，无 `Recovery decision for activity ` 英文前缀；无控制台异常。当前 pending 的 build recovery2 不在历史中。
