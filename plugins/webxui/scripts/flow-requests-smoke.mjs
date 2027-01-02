@@ -172,6 +172,7 @@ const rows = [
     work_unit_id: "wu-recovery",
     kind: "recovery",
     group_kind: "recovery",
+    node: "build",
     provider: "webxui",
     title: "Recovery decision for activity build",
     description: "活动 build 失败，结果未知",
@@ -185,6 +186,7 @@ const rows = [
     work_unit_id: "wu-recovery-history",
     kind: "recovery",
     group_kind: "recovery",
+    node: "dev",
     title: "Recovery decision for activity dev",
     description: "attempt att-wu-run-1:dev:1:2 failed: lease_lost — worker lease expired",
     schema: RECOVERY_SCHEMA,
@@ -885,7 +887,7 @@ try {
       const readonly = card?.querySelector('.wb-request-readonly');
       const options = [...(readonly?.querySelectorAll('.wb-option-readonly') ?? [])];
       const selected = options.filter((option) => option.classList.contains('is-selected'));
-      return card?.querySelector('.wb-request-title')?.textContent === 'Recovery decision for activity dev' &&
+      return card?.querySelector('.wb-request-title')?.textContent === '开发阶段恢复裁决' &&
         !readonly?.querySelector('.wb-request-item-title') &&
         !readonly?.textContent.includes('状态：') &&
         readonly?.textContent.includes('worker lease expired') &&
@@ -897,6 +899,16 @@ try {
         selected[0].textContent.includes('重试 Attempt') &&
         selected[0].textContent.includes('已选') &&
         !readonly?.textContent.includes('"command"');
+    })()`),
+  );
+  check(
+    "历史恢复标题中文化",
+    await evaluate(`(() => {
+      const titles = [...document.querySelectorAll('#wb-flow-requests .wb-request-title')]
+        .map((node) => node.textContent);
+      return titles.length > 0 &&
+        titles.some((title) => title === '开发阶段恢复裁决') &&
+        titles.every((title) => !title.startsWith('Recovery decision for activity '));
     })()`),
   );
   await openGroup("g-recovery");

@@ -12,6 +12,7 @@ import {
   requestKindLabel,
   requestOutcomeLabel,
   requestStatusLabel,
+  requestTitleLabel,
   templateLabel,
 } from "./workbench-requests-model.mjs";
 import { renderField } from "./workbench-request-fields.mjs";
@@ -134,7 +135,9 @@ function renderRequestItem(detail, request, position = null) {
       el("span", "wb-request-question-index", `${position.index}/${position.total}`),
     );
   }
-  if (showTitle) legend.append(el("span", "wb-request-item-title", request.title || request.id));
+  if (showTitle) {
+    legend.append(el("span", "wb-request-item-title", requestTitleLabel(request)));
+  }
   if (legend.childNodes.length > 0) item.append(legend);
   else item.setAttribute("aria-label", request.title || request.id);
   const description = visibleRequestDescription(request);
@@ -178,7 +181,7 @@ function readOnlyAnswerText(request) {
 
 function renderReadOnlyItem(request, { showTitle = true, showStatus = true } = {}) {
   const item = el("section", "wb-request-readonly");
-  if (showTitle) item.append(el("h5", "wb-request-item-title", request.title || request.id));
+  if (showTitle) item.append(el("h5", "wb-request-item-title", requestTitleLabel(request)));
   if (showStatus) item.append(el("p", "wb-meta", `状态：${requestOutcomeLabel(request)}`));
   const description = visibleRequestDescription(request);
   if (description) {
