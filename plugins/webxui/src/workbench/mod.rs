@@ -59,6 +59,24 @@ pub(crate) fn project_workspace(paths: &crate::components::Paths, project_id: &s
     Ok(store::project(paths, project_id)?.workspace)
 }
 
+/// 删除项目前确认 delivery/bugfix 没有活跃 run；有则要求先取消，避免删除会话破坏流程。
+fn ensure_no_active_project_runs(host: &dyn FlowHost, project_id: &str) -> Result<(), String> {
+    for flow in [delivery::DELIVERY_FLOW_ID, bugfix::BUGFIX_FLOW_ID] {
+        let runs = flows::active_runs_for_project(host, flow, project_id)
+            .map_err(|error| format!("检查活跃 flow 失败：{error}"))?;
+        if let Some(run) = runs.first() {
+            let run_id = run
+                .get("run_id")
+                .and_then(Value::as_str)
+                .unwrap_or("?");
+            return Err(format!(
+                "项目还有未结束的流程（{flow} / {run_id}），请先在对应需求或缺陷中取消流程后再删除项目"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// `wb_*` 能力入口：所有能力参数必须是对象；返回 JSON 值或可读错误。
 pub fn call(
     workbench: &Workbench,
@@ -108,6 +126,13 @@ pub fn call(
         "wb_project_delete" => {
             let project_id = require_string(object, "project_id")?;
             let project = store::project(paths, project_id)?;
+            if project.kind == "complex" {
+                ensure_no_active_project_runs(host, &project.id)?;
+                agent_cleanup::preflight_agent_sessions(
+                    workbench,
+                    &project.workspace.to_string_lossy(),
+                )?;
+            }
             let mut deleted = store::delete_project(paths, arguments)?;
             if project.kind == "complex" {
                 let workspace = deleted
@@ -122,9 +147,9 @@ pub fn call(
                     .is_some_and(|errors| !errors.is_empty());
                 deleted["agent_cleanup"] = cleanup;
                 deleted["note"] = if failed {
-                    json!("已删除工作台项目登记；Agent 项目登记清理未完全成功，详见 agent_cleanup；工作区文件、Agent 会话、deck 历史与 flow run 保留")
+                    json!("已删除工作台项目登记；Agent 会话/项目登记清理未完全成功，详见 agent_cleanup；工作区文件、deck 历史与 flow run 保留")
                 } else {
-                    json!("已删除工作台项目登记并移除 Agent 中对应的项目登记；工作区文件、Agent 会话、deck 历史与 flow run 保留")
+                    json!("已删除工作台项目登记并移除 Agent 中对应的项目登记与会话；工作区文件、deck 历史与 flow run 保留")
                 };
             } else {
                 deleted["note"] = json!(

@@ -52,7 +52,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - `wb_flow_worktree_prepare` / `wb_flow_worktree_integrate` 的 `scope: "effort"` 使用本需求共享的 `<effort>-serial-session` worktree，不依赖 `workbench.serial_development`；开发 Agent 在该 worktree 内逐票实现并用 deck 工具关票，集成后检查所有票完成。质量阶段在主工作区修复并提交，随后由 `wb_flow_build` 与 `wb_flow_publish` 构建/发布。
 - 阶段提示词由 `templates/webxui/common/prompts/delivery-*.md` 渲染后经 `wb_prompt_render` 作为 `vars.task` 传给 Agent 的通用 `managed-turn` 提示词；Agent 仍只解析自己的 SPK prompt 引用，不开放跨插件 prompt 读取。
 - 需求状态与详情步骤条由最近一条 delivery RunView 投影（需求与 G1、原型与 G2、拆票、开发与集成、质量与 G4、构建、发布），`parked` 投影为等待中；Flow 请求是唯一人工待办。旧 pipeline/complete flow、Decision、agent execution、dev-run、triage、旧待发布与原型确认代码/UI 已在 #283 删除。真实宿主端到端验收由 #284 完成。
-- `wb_project_delete` 删除工作台项目登记；复杂项目会按工作区路径移除 Agent 中对应的项目登记（`delete_scratch:false`，不删除 Agent 会话、`.scratch` 或工作区文件）；deck 历史与 flow run 保留，需要停止的交付流程先在该需求详情取消。简单项目不触发 Agent 清理。Agent 不可用或清理失败时项目登记仍会删除，响应 `agent_cleanup.errors` 给出原因。
+- `wb_project_delete` 删除工作台项目登记；复杂项目会按工作区路径（项目根或 `.worktrees` 子树）删除 Agent 中对应的会话，再移除 Agent 项目登记（`delete_scratch:false`，不删除 `.scratch` 或工作区文件）。存在运行中会话或有活跃 delivery/bugfix flow 时删除会被拒绝，需要先停止会话/取消流程；deck 历史与已结束的 flow run 保留。简单项目不触发 Agent 清理；Agent 不可用或清理失败时项目登记仍会删除，响应 `agent_cleanup.errors` 给出原因。
 
 ## 缺陷直接实施 flow（#301，ADR-0206）
 

@@ -877,7 +877,14 @@ fn delete_complex_project_removes_matching_agent_project_registration() {
     assert_eq!(deleted["agent_cleanup"]["matched"], json!(1));
     assert_eq!(deleted["agent_cleanup"]["removed"], json!(["demo-project"]));
     assert_eq!(deleted["agent_cleanup"]["errors"], json!([]));
-    assert_eq!(deleted["agent_cleanup"]["sessions_kept"], json!(true));
+    assert_eq!(deleted["agent_cleanup"]["sessions_matched"], json!(0));
+    assert_eq!(deleted["agent_cleanup"]["sessions_deleted"], json!([]));
+    assert_eq!(deleted["agent_cleanup"]["sessions_failed"], json!([]));
+    assert_eq!(
+        deleted["agent_cleanup"]["sessions_skipped_running"],
+        json!([])
+    );
+    assert!(deleted["agent_cleanup"].get("sessions_kept").is_none());
     let calls = agent.calls_named("project_delete");
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].1["name"], json!("demo-project"));
@@ -940,9 +947,246 @@ fn delete_complex_project_succeeds_when_agent_is_unavailable() {
     assert_eq!(deleted["deleted"], json!(true));
     assert_eq!(deleted["agent_cleanup"]["matched"], json!(0));
     let errors = deleted["agent_cleanup"]["errors"].as_array().unwrap();
-    assert_eq!(errors.len(), 1);
-    assert!(errors[0].as_str().unwrap().contains("读取 Agent 项目失败"));
+    assert_eq!(errors.len(), 2);
+    assert!(errors
+        .iter()
+        .any(|error| error.as_str().unwrap().contains("读取 Agent 会话失败")));
+    assert!(errors
+        .iter()
+        .any(|error| error.as_str().unwrap().contains("读取 Agent 项目失败")));
     assert!(workspace.is_dir());
+}
+
+#[test]
+fn delete_complex_project_deletes_matching_agent_sessions_in_order() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, agent.clone());
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let worktree = workspace.join(".worktrees").join("ticket-1");
+    let nested = workspace.join("nested");
+    fs::create_dir_all(&worktree).unwrap();
+    fs::create_dir_all(&nested).unwrap();
+    let other = temp_dir("other-agent-workspace");
+    *agent.agent_projects.lock().unwrap() = vec![json!({
+        "name": "demo-project",
+        "path": workspace.to_string_lossy(),
+        "session_count": 3,
+    })];
+    *agent.agent_sessions.lock().unwrap() = vec![
+        json!({
+            "id": "s-active",
+            "title": "Active",
+            "workspace": format!("\\\\?\\{}", workspace.to_string_lossy()),
+            "active": true,
+            "running": false,
+            "running_subagents": 0,
+        }),
+        json!({
+            "id": "s-root",
+            "title": "Root",
+            "workspace": workspace.to_string_lossy(),
+            "active": false,
+            "running": false,
+            "running_subagents": 0,
+        }),
+        json!({
+            "id": "s-worktree",
+            "title": "Worktree",
+            "workspace": worktree.to_string_lossy(),
+            "active": false,
+            "running": false,
+            "running_subagents": 0,
+        }),
+        json!({
+            "id": "s-other",
+            "title": "Other",
+            "workspace": other.to_string_lossy(),
+            "active": false,
+            "running": false,
+            "running_subagents": 0,
+        }),
+        json!({
+            "id": "s-nested",
+            "title": "Nested",
+            "workspace": nested.to_string_lossy(),
+            "active": false,
+            "running": false,
+            "running_subagents": 0,
+        }),
+    ];
+
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({ "project_id": "p1" }),
+    );
+    let cleanup = &deleted["agent_cleanup"];
+    assert_eq!(cleanup["sessions_matched"], json!(3));
+    assert_eq!(
+        cleanup["sessions_deleted"],
+        json!(["s-root", "s-worktree", "s-active"])
+    );
+    assert_eq!(cleanup["sessions_failed"], json!([]));
+    assert_eq!(cleanup["sessions_skipped_running"], json!([]));
+    assert_eq!(cleanup["errors"], json!([]));
+    assert_eq!(cleanup["removed"], json!(["demo-project"]));
+    assert_eq!(cleanup["matched"], json!(1));
+    let mutations: Vec<(String, String)> = agent
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(name, arguments)| match name.as_str() {
+            "session_delete" => Some((
+                "session".to_string(),
+                arguments["session_id"].as_str().unwrap_or("").to_string(),
+            )),
+            "project_delete" => Some((
+                "project".to_string(),
+                arguments["name"].as_str().unwrap_or("").to_string(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        mutations,
+        vec![
+            ("session".to_string(), "s-root".to_string()),
+            ("session".to_string(), "s-worktree".to_string()),
+            ("project".to_string(), "demo-project".to_string()),
+            ("session".to_string(), "s-active".to_string()),
+        ]
+    );
+    assert!(workspace.is_dir(), "workspace files are kept");
+    assert!(workspace.join(".workbench").join("project.json").is_file());
+}
+
+#[test]
+fn delete_complex_project_reports_agent_session_cleanup_failure() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, agent.clone());
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    *agent.agent_sessions.lock().unwrap() = vec![json!({
+        "id": "s-fail",
+        "title": "Fail",
+        "workspace": workspace.to_string_lossy(),
+        "active": false,
+        "running": false,
+        "running_subagents": 0,
+    })];
+    *agent.session_delete_error.lock().unwrap() = Some("session busy".to_string());
+
+    let deleted = call_ok(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({ "project_id": "p1" }),
+    );
+    let cleanup = &deleted["agent_cleanup"];
+    assert_eq!(deleted["deleted"], json!(true));
+    assert_eq!(cleanup["sessions_matched"], json!(1));
+    assert_eq!(cleanup["sessions_deleted"], json!([]));
+    assert_eq!(cleanup["sessions_failed"], json!(["s-fail"]));
+    assert_eq!(cleanup["sessions_skipped_running"], json!([]));
+    assert_eq!(
+        cleanup["errors"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert!(cleanup["errors"][0]
+        .as_str()
+        .unwrap()
+        .contains("session busy"));
+    assert!(deleted["note"].as_str().unwrap().contains("未完全成功"));
+}
+
+#[test]
+fn delete_complex_project_blocked_by_running_agent_session() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, agent.clone());
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let worktree = workspace.join(".worktrees").join("ticket-1");
+    fs::create_dir_all(&worktree).unwrap();
+    *agent.agent_sessions.lock().unwrap() = vec![json!({
+        "id": "s-running",
+        "title": "Running",
+        "workspace": workspace.to_string_lossy(),
+        "active": false,
+        "running": true,
+        "running_subagents": 0,
+    })];
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({ "project_id": "p1" }),
+    );
+    assert!(error.contains("Agent 会话仍在运行"), "{error}");
+    assert!(error.contains("s-running"), "{error}");
+
+    *agent.agent_sessions.lock().unwrap() = vec![json!({
+        "id": "s-subagent",
+        "title": "Subagent",
+        "workspace": worktree.to_string_lossy(),
+        "active": false,
+        "running": false,
+        "running_subagents": 2,
+    })];
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({ "project_id": "p1" }),
+    );
+    assert!(error.contains("Agent 会话仍在运行"), "{error}");
+    assert!(error.contains("s-subagent"), "{error}");
+
+    let listed = call_ok(&wb, &host, "wb_project_list", json!({}));
+    assert_eq!(listed["total"], json!(1));
+    assert!(agent.calls_named("session_delete").is_empty());
+    assert!(agent.calls_named("project_delete").is_empty());
+}
+
+#[test]
+fn delete_complex_project_blocked_by_active_flow_run() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let wb = agent_workbench(&paths, agent.clone());
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-active",
+        "flow": "webxui.workbench.delivery",
+        "status": "parked",
+    }));
+    host.run_views.lock().unwrap().insert(
+        "run-active".to_string(),
+        json!({
+            "run_id": "run-active",
+            "flow": "webxui.workbench.delivery",
+            "status": "parked",
+            "input": { "project_id": "p1" },
+        }),
+    );
+
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({ "project_id": "p1" }),
+    );
+    assert!(error.contains("未结束的流程"), "{error}");
+    assert!(error.contains("run-active"), "{error}");
+    let listed = call_ok(&wb, &host, "wb_project_list", json!({}));
+    assert_eq!(listed["total"], json!(1));
+    assert!(agent.calls_named("session_delete").is_empty());
+    assert!(agent.calls_named("project_delete").is_empty());
 }
 
 #[test]
@@ -2240,6 +2484,9 @@ struct FakeAgent {
     agent_projects: Mutex<Vec<Value>>,
     projects_list_error: Mutex<Option<String>>,
     project_delete_error: Mutex<Option<String>>,
+    agent_sessions: Mutex<Vec<Value>>,
+    sessions_list_error: Mutex<Option<String>>,
+    session_delete_error: Mutex<Option<String>>,
 }
 
 impl FakeAgent {
@@ -2256,7 +2503,10 @@ impl FakeAgent {
 
 impl super::agent_host::AgentHost for FakeAgent {
     fn call(&self, capability: &str, arguments: Value) -> Result<Value, String> {
-        self.calls.lock().unwrap().push((capability.to_string(), arguments));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((capability.to_string(), arguments.clone()));
         match capability {
             "status" => Ok(json!({ "ok": true, "model": "fake-model" })),
             "project_open" => {
@@ -2290,6 +2540,25 @@ impl super::agent_host::AgentHost for FakeAgent {
                     return Err(error.clone());
                 }
                 Ok(json!({"ok": true, "deleted": true}))
+            }
+            "sessions_list" => {
+                if let Some(error) = self.sessions_list_error.lock().unwrap().as_ref() {
+                    return Err(error.clone());
+                }
+                Ok(json!({
+                    "ok": true,
+                    "sessions": self.agent_sessions.lock().unwrap().clone(),
+                }))
+            }
+            "session_delete" => {
+                if let Some(error) = self.session_delete_error.lock().unwrap().as_ref() {
+                    return Err(error.clone());
+                }
+                Ok(json!({
+                    "ok": true,
+                    "deleted": true,
+                    "session_id": arguments["session_id"],
+                }))
             }
             other => Err(format!("fake agent does not provide {other}")),
         }

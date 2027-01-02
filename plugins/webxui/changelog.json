@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T14:15:16Z",
+  "generated_at": "2027-01-02T14:23:56Z",
   "releases": [
+    {
+      "version": "0.3.218",
+      "released": "2027-01-02T14:23:56Z",
+      "notes": "- feat(webxui): 删除复杂项目时同步删除 Agent 中对应工作区与 worktree 的会话，不再遗留为未分组\n- feat(workbench): 运行中会话或活跃 delivery/bugfix flow 存在时拒绝删除项目，避免破坏流程"
+    },
     {
       "version": "0.3.217",
       "released": "2027-01-02T14:15:16Z",
