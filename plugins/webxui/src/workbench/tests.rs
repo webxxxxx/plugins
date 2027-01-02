@@ -4418,6 +4418,8 @@ fn dev_segments_order_open_tickets_by_dependencies_and_render_one_prompt_per_tic
     let task = rows[0]["task"].as_str().expect("rendered task");
     assert!(task.contains("依赖已完成票"), "{task}");
     assert!(task.contains("deck_issue_patch"), "{task}");
+    assert!(task.contains("wb_flow_ticket_project"), "{task}");
+    assert!(task.contains("status=doing"), "{task}");
     assert!(!task.contains("{{"), "{task}");
     assert!(rows.iter().all(|row| row["ticket_id"] != json!("1")));
 

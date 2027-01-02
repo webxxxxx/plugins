@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T14:55:24Z",
+  "generated_at": "2027-01-02T15:57:31Z",
   "releases": [
+    {
+      "version": "0.3.222",
+      "released": "2027-01-02T15:57:31Z",
+      "notes": "- feat(webxui): 交付开发票开工时通过 wb_flow_ticket_project 投影为 doing，工作台在 Agent 开发期间显示“实施中”"
+    },
     {
       "version": "0.3.221",
       "released": "2027-01-02T14:55:24Z",
