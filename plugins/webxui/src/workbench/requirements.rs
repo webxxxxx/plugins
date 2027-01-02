@@ -287,6 +287,7 @@ const FLOW_STEPS: [FlowStepDef; 7] = [
             "dev_worktree",
             "dev_segments",
             "dev",
+            "dev_commit",
             "integrate",
             "dev_check",
         ],

@@ -3845,4 +3845,25 @@ fn delivery_flow_definition_is_acyclic_bound_and_has_stage_gates() {
         !nodes.iter().any(|node| node["id"] == json!("dev_prompt")),
         "the old single all-tickets dev prompt must be retired"
     );
+    let dev_commit = nodes
+        .iter()
+        .find(|node| node["id"] == json!("dev_commit"))
+        .expect("post-dev metadata commit");
+    assert_eq!(dev_commit["uses"], json!("webxui.wb_flow_main_commit@0"));
+    assert!(
+        edges.iter().any(|edge| {
+            edge["from"] == json!("dev")
+                && edge["to"] == json!("dev_commit")
+                && edge.get("when").is_none()
+        }),
+        "dev must commit ticket metadata before integration"
+    );
+    assert!(
+        edges.iter().any(|edge| {
+            edge["from"] == json!("dev_commit")
+                && edge["to"] == json!("integrate")
+                && edge.get("when").is_none()
+        }),
+        "dev_commit must continue to integrate"
+    );
 }
