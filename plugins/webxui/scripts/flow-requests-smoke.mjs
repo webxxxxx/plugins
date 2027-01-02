@@ -105,6 +105,26 @@ const rows = [
     role: "operator",
   }),
   row({
+    id: "q-multi-1",
+    group_id: "g-multi",
+    run_id: "run-multi",
+    run: "run-multi",
+    work_unit_id: "wu-multi",
+    title: "第一问",
+    description: "这是第一问的补充说明。\n\n选项：\n- a: 选项甲\n- b: 选项乙",
+    schema: QUESTION_SCHEMA,
+  }),
+  row({
+    id: "q-multi-2",
+    group_id: "g-multi",
+    run_id: "run-multi",
+    run: "run-multi",
+    work_unit_id: "wu-multi",
+    title: "第二问",
+    description: "选项：\n- a: 选项甲\n- b: 选项乙",
+    schema: QUESTION_SCHEMA,
+  }),
+  row({
     id: "q-approval",
     group_id: "g-approval",
     run_id: "run-approval",
@@ -439,13 +459,13 @@ try {
   check(
     "工作台加载并自动打开待办",
     await waitFor(
-      `document.documentElement.dataset.workbenchReady === '1' && !document.getElementById('wb-todo-drawer').hidden && document.querySelectorAll('.wb-flow-request').length === 5`,
+      `document.documentElement.dataset.workbenchReady === '1' && !document.getElementById('wb-todo-drawer').hidden && document.querySelectorAll('.wb-flow-request').length === 6`,
       20000,
     ),
   );
   check(
-    "待办徽标统计 5 组",
-    await waitFor(`document.getElementById('wb-todo-badge').textContent === '5'`),
+    "待办徽标统计 6 组",
+    await waitFor(`document.getElementById('wb-todo-badge').textContent === '6'`),
   );
   await evaluate(`document.getElementById('wb-request-filter-history').click()`);
   check(
@@ -468,8 +488,14 @@ try {
       return pending.classList.contains('active') &&
         pending.getAttribute('aria-selected') === 'true' &&
         !history.classList.contains('active') &&
-        document.querySelectorAll('.wb-flow-request').length === 5;
+        document.querySelectorAll('.wb-flow-request').length === 6;
     })()`),
+  );
+  check(
+    "多问题组折叠标题为摘要",
+    await evaluate(
+      `[...document.querySelectorAll('.wb-flow-request')].find((card) => card.dataset.groupId === 'g-multi')?.querySelector('.wb-request-title')?.textContent === '待回答 2 个问题'`,
+    ),
   );
   check(
     "折叠卡片只显示操作摘要，超时期限可见",
@@ -556,6 +582,23 @@ try {
   await evaluate(`${cardExpr("g-question")}.querySelector('[data-request-action="submit"]').click()`);
   check("提交问题组", await waitGroupGone("g-question"));
 
+  await openGroup("g-multi");
+  check(
+    "多问题组题号、自定义题干与推荐徽标",
+    await waitFor(`(() => {
+      const card = ${cardExpr("g-multi")};
+      const items = [...(card?.querySelectorAll('.wb-request-item') ?? [])];
+      return items.length === 2 &&
+        items[0]?.querySelector('.wb-request-description')?.textContent === '这是第一问的补充说明。' &&
+        !items[1]?.querySelector('.wb-request-description') &&
+        items.map((item) => item.querySelector('.wb-request-question-index')?.textContent).join(',') === '1/2,2/2' &&
+        !items[0]?.querySelector('legend .wb-badge') &&
+        Boolean(items[0]?.querySelector('.wb-option-recommended'));
+    })()`),
+  );
+  await evaluate(`${cardExpr("g-multi")}.querySelector('[data-request-action="submit"]').click()`);
+  check("提交多问题组", await waitGroupGone("g-multi"));
+
   await openGroup("g-approval");
   check(
     "审批详情只显示工具名，参数在默认折叠技术信息",
@@ -633,7 +676,13 @@ try {
   await evaluate(`document.getElementById('wb-request-filter-history').click()`);
   check(
     "历史页加载已处理/已关闭组",
-    await waitFor(`document.querySelectorAll('#wb-flow-requests .wb-flow-request').length === 5`, 20000),
+    await waitFor(`document.querySelectorAll('#wb-flow-requests .wb-flow-request').length === 6`, 20000),
+  );
+  check(
+    "历史多问题组标题使用数量摘要",
+    await evaluate(
+      `[...document.querySelectorAll('.wb-flow-request')].find((card) => card.dataset.groupId === 'g-multi')?.querySelector('.wb-request-title')?.textContent === '2 个问题'`,
+    ),
   );
   await openGroup("g-string");
   check(

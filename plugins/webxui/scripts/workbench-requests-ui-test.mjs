@@ -218,6 +218,7 @@ test("groupRequests groups by run/group, preserves titles, projections and deadl
   assert.equal(groups[0].groupId, "g-2");
   assert.equal(groups[0].owner, "alice");
   assert.equal(groups[0].role, "operator");
+  assert.equal(groups[0].title, "第二问");
   const pending = groups.find((group) => group.key === requestGroupKey(question({ id: "q-1a" })));
   assert.equal(pending.requests.length, 2);
   assert.equal(pending.title, "待回答 2 个问题");
@@ -225,7 +226,48 @@ test("groupRequests groups by run/group, preserves titles, projections and deadl
   assert.equal(pending.kind, "question");
   assert.equal(pending.template, "question");
   assert.equal(pendingGroupCount(groups), 2);
-  assert.equal(groups.find((group) => group.groupId === "g-old").answerable, false);
+  const old = groups.find((group) => group.groupId === "g-old");
+  assert.equal(old.answerable, false);
+  assert.equal(old.title, "选择部署方式");
+  const historical = groupRequests([
+    question({
+      id: "q-h1",
+      group_id: "g-history",
+      run_id: "r-history",
+      run: "r-history",
+      status: "resolved",
+      state: "resolved",
+      group_state: "resolved",
+    }),
+    question({
+      id: "q-h2",
+      group_id: "g-history",
+      run_id: "r-history",
+      run: "r-history",
+      title: "第二问",
+      status: "resolved",
+      state: "resolved",
+      group_state: "resolved",
+    }),
+  ]);
+  assert.equal(historical[0].title, "2 个问题");
+  const approvals = groupRequests([
+    approval({
+      id: "a-1",
+      group_id: "g-approvals",
+      group_kind: "approval",
+      run_id: "r-approvals",
+      run: "r-approvals",
+    }),
+    approval({
+      id: "a-2",
+      group_id: "g-approvals",
+      group_kind: "approval",
+      run_id: "r-approvals",
+      run: "r-approvals",
+    }),
+  ]);
+  assert.equal(approvals[0].title, "批准工具调用：write_file 等 2 项");
 });
 
 test("template classification covers question, approval, gate, recovery and generic", () => {

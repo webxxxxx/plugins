@@ -32,6 +32,6 @@
 ## 实现事实（#291）
 
 - `workbench-requests-model.mjs`：`groupRequests` 对多 question 组标题改为「待回答 N 个问题」（open）/「N 个问题」（历史）；单 question 与非 question 标题逻辑不变。
-- `workbench-request-schema.mjs`：新增 `questionDescriptionIntro`（截到首个 `选项：` 生成块前，保留自定义题干）；`describeRequestSchema` 对 question 模板将 `schema.default` 标记为 `recommended`；`workbench-request-fields.mjs` 在推荐选项文本后渲染「推荐」徽标；`workbench-requests-view.mjs` 的 question 可编辑/只读详情改用 intro（无自定义题干则不显示），多 question 组 fieldset 显示 `1/N` 序号并去掉重复的“问题”badge；`workbench.css` 增加序号与推荐徽标布局。
-- 测试：`workbench-requests-ui-test.mjs` **22 passed**（多 question 组摘要标题、`questionDescriptionIntro`、推荐选项）；`workbench-ui-test.mjs` **52 passed**；`flow-requests-smoke.mjs` 真实浏览器 + 假宿主 **29/29 passed**（新增题干不重复、推荐徽标；原有 tab、成功提示、审批等技术信息回归保持通过）；`node --check` 通过。
-- 真实宿主（2027-01-02，部署 WebXUI 0.3.211，安装 JS 与 main 哈希一致）：真实待办 5 题组（`11-q1..q5`）折叠卡片显示「待回答 5 个问题」，展开后仅显示 5 条题目标题/自定义题干、无重复 `选项：`；选项只渲染一次，`schema.default` 推荐项带「推荐」徽标，题号 `1/5`…`5/5` 可见；无控制台异常。
+- `workbench-request-schema.mjs`：新增 `questionDescriptionIntro`（截到首个 `选项：` 生成块前，保留自定义题干）；`describeRequestSchema` 对 question 模板将 `schema.default` 标记为 `recommended`；`workbench-request-fields.mjs` 在推荐选项文本后渲染「推荐」徽标（超过 4 项的 enum 下拉选项文字追加“（推荐）”）；`workbench-requests-view.mjs` 的 question 可编辑/只读详情改用 intro（无自定义题干则不显示），多 question 组 fieldset 显示 `1/N` 序号并去掉重复的“问题”badge；`workbench.css` 增加序号与推荐徽标布局。
+- 测试：`workbench-requests-ui-test.mjs` **22 passed**（多 question 组 open/历史摘要标题、单 question 与非 question 标题、`questionDescriptionIntro`、推荐选项）；`workbench-ui-test.mjs` **52 passed**；`flow-requests-smoke.mjs` 真实浏览器 + 假宿主 **33/33 passed**（新增多问题组摘要标题/1/N 序号/自定义题干/无重复问题badge/推荐徽标/历史摘要；原有 tab、成功提示、审批等技术信息回归保持通过）；`node --check` 通过。
+- 真实宿主验证：待合并部署后回填。
