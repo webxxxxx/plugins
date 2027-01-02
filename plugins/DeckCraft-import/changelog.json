@@ -1,0 +1,24 @@
+{
+  "id": "deckcraft",
+  "releases": [
+    {
+      "changes": [
+        "自带 UI 入口：上游 WebASM 静态站（deckcraft-web-0.21.0.zip）摊平在 package/payload/web 根，manifest 声明 ui = {type: web, entry: index.html} 与上游 app 图标 icons.ico",
+        "能力面 30 项：package/manifest.json 的 capabilities 声明模板 ping / state / bootstrap；桥 tools（上游 27 工具）/ call（通用透传）/ batch（插件侧串行批量，上限 256 步、非原子、continueOnError 与 stoppedAt）",
+        "24 个上游同名薄封装（参数就是上游同名工具的参数），清单由无头实测裁定；screenshot 与 call_app 需要桌面窗口、无头不可用，只保留经 call 可达并在 README 标注替代路径",
+        "上游无头 MCP 会话：deckcraft-cli mcp --headless + 每个读根一个 --automation-read-root + 一个 --automation-write-root；不做插件侧越界判定，只把相对 path 按根解成绝对路径，越界错误原样透传",
+        "错误语义：只读调用在会话坏掉后重试一次、写类不重试并提示可能已执行、超时不重试且报出 timeout_ms 与能力名；结果 >900 KiB 与图像内容块走 $blobPath；停止时终止子进程不留孤儿",
+        "state 的 recent：new/open/save_presentation 后记 {path, opened_at, root}，最多 20 条、倒序、同 path+root 去重置顶；写失败只带 stateWarning 不阻塞主能力",
+        "prebuild 摘要钉死与 payload 准备脚本：prebuild.json 钉 v0.21.0 四份资产的 sha256 与 size；scripts/prepare_payload.py 支持缓存命中 → 七牛镜像 → 显式回退上游 release，校验 sha256+size，--pin 回写，DECKCRAFT_SKIP_PREBUILD=1 写最小提示页",
+        "七牛 prebuild 镜像：scripts/prebuild_mirror.py 五子命令（manifest / plan / local / upload / verify）+ scripts/qiniu_prebuild.py 副本 + .github/workflows/deckcraft-prebuild.yml（缺 QINIU_* secrets 时上传任务明确跳过）",
+        "build.sh 回归：顺序固定为 prepare_payload → 跳过 Vite（不删 payload/web）→ cargo build → out/；build.json 未改；运行时不依赖 Node/pnpm",
+        "平台矩阵 4 个：x86_64-pc-windows-msvc、x86_64-unknown-linux-gnu、x86_64-apple-darwin、aarch64-apple-darwin",
+        "文档：README 能力表与配置、GLOSSARY.md 术语表、docs/adr/0001-deckcraft-prebuild-and-ui.md、docs/acceptance-0.1.0.md 实测与验收记录"
+      ],
+      "date": "2027-01-02",
+      "notes": "上游版本锚定 storytold/deckcraft v0.21.0（本插件版本是从 0.1.0 起的 svcd 插件版本号，别与上游 v0.21.0 混）。上游产物不 vendor：package/payload/web、package/payload/bin 与 .cache 都被忽略，构建时按 prebuild.json 校验后落位。",
+      "version": "0.1.0"
+    }
+  ],
+  "schema": 1
+}

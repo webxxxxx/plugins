@@ -1,0 +1,38 @@
+{
+  "cli": [
+    {
+      "name": "deckcraft-0.21.0-windows-x64-portable.zip",
+      "platforms": [
+        "x86_64-pc-windows-msvc"
+      ],
+      "sha256": "9944088af847e7a94fba365bc5665849037db074f34556d161e3612ceb1a1661",
+      "size": 137621570
+    },
+    {
+      "name": "deckcraft-0.21.0-linux-x86_64.tar.gz",
+      "platforms": [
+        "x86_64-unknown-linux-gnu"
+      ],
+      "sha256": "d2a1687892d614aa22e727b9b90d459ce563fc2709c7a3f47462cf70e164a65e",
+      "size": 137773799
+    },
+    {
+      "name": "deckcraft-cli-0.21.0-macos-universal.zip",
+      "platforms": [
+        "x86_64-apple-darwin",
+        "aarch64-apple-darwin"
+      ],
+      "sha256": "a757ee8e2c6abbe29ceff53d4b2945511dd8a2bb27c3772d4602fab63fb082a3",
+      "size": 98293888
+    }
+  ],
+  "release_base": "https://github.com/storytold/deckcraft/releases/download/v0.21.0",
+  "sums_asset": "SHA256SUMS.txt",
+  "sums_sha256": "6e0088a2005db2dd2f00e949de6aa89651b433e1a4901b32e6e00ac934fe9788",
+  "version": "v0.21.0",
+  "web": {
+    "name": "deckcraft-web-0.21.0.zip",
+    "sha256": "d23f0dc62b087b09fbed2c8cecd2428117efda5f81abfc7efac32fb8e168ef62",
+    "size": 26288979
+  }
+}

@@ -1,0 +1,139 @@
+{
+  "appId": "deckcraft",
+  "attachments": [
+    {
+      "kind": "app",
+      "name": "deckcraft-0.1.1-x86_64-pc-windows-msvc.spk",
+      "path": "d:\\svcd\\data\\catalog\\packages\\deckcraft-0.1.1-x86_64-pc-windows-msvc.spk",
+      "platform": "x86_64-pc-windows-msvc",
+      "sha256": "6c5e884ab995d6727c1af9d84326db23a4c83618df9e7e60402f5e8367cab66d",
+      "size": 184178688
+    }
+  ],
+  "completedTicketCount": 9,
+  "completedTickets": [
+    {
+      "effort": "deckcraft-req-0001",
+      "id": "1",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "DeckCraft",
+      "title": "工程元数据与仓库卫生：4 平台收缩、ignore 补项、NOTICE、版本一致性"
+    },
+    {
+      "effort": "deckcraft-req-0001",
+      "id": "2",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "DeckCraft",
+      "title": "prebuild 摘要钉死与 payload 准备脚本（prebuild.json + prepare_payload.py + 离线单测）"
+    },
+    {
+      "effort": "deckcraft-req-0001",
+      "id": "3",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "DeckCraft",
+      "title": "build.sh 回归 + manifest ui 入口 + 真装箱 .spk 全链路验证"
+    },
+    {
+      "effort": "deckcraft-req-0001",
+      "id": "4",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "DeckCraft",
+      "title": "Rust 桥地基：配置解析 + 无头上游 MCP 会话 + 错误语义 + blob 大结果"
+    },
+    {
+      "effort": "deckcraft-req-0001",
+      "id": "5",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "DeckCraft",
+      "title": "七牛 prebuild 镜像脚本与 workflow（qiniu_prebuild 副本 + prebuild_mirror 5 子命令 + 离线单测）"
+    },
+    {
+      "effort": "deckcraft-req-0001",
+      "id": "6",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "DeckCraft",
+      "title": "能力面：tools / call / 插件侧 batch + state recent + manifest capabilities 与 drift 测试"
+    },
+    {
+      "effort": "deckcraft-req-0001",
+      "id": "7",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "DeckCraft",
+      "title": "headless 实测裁定薄封装清单 + 能力落地 manifest/README + 端到端链路与验收记录"
+    },
+    {
+      "effort": "deckcraft-req-0001",
+      "id": "8",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "DeckCraft",
+      "title": "文档与发布前一致性收尾（README / changelog 0.1.0 / GLOSSARY / ADR / 产物核对）"
+    },
+    {
+      "effort": "deckcraft-req-0001",
+      "id": "9",
+      "kind": "bug",
+      "requirement_id": "req-0001",
+      "requirement_title": "DeckCraft",
+      "title": "deckcraft安装后启动失败"
+    }
+  ],
+  "components": [],
+  "flowDependencies": [],
+  "flows": [],
+  "gitHead": "69ec6499727f0e22918eb58e85e27b971995e30f",
+  "mode": "fat",
+  "openTicketCount": 0,
+  "openTickets": [],
+  "packaging": "standard",
+  "platform": "x86_64-pc-windows-msvc",
+  "pluginDependencies": [],
+  "previous_release": "0.1.0",
+  "publishedAtMs": 1798892318359,
+  "releasedAt": 1798892318359,
+  "result": {
+    "appId": "deckcraft",
+    "catalog": "d:\\svcd\\data\\catalog\\index.json",
+    "changelog": "d:\\svcd\\data\\catalog\\changelog\\deckcraft.json",
+    "detail": "d:\\svcd\\data\\catalog\\details\\deckcraft.md",
+    "existingVersion": "0.1.0",
+    "ok": true,
+    "packages": [
+      {
+        "device": null,
+        "file": "deckcraft-0.1.1-x86_64-pc-windows-msvc.spk",
+        "path": "d:\\svcd\\data\\catalog\\packages\\deckcraft-0.1.1-x86_64-pc-windows-msvc.spk",
+        "platform": "x86_64-pc-windows-msvc",
+        "sha256": "6c5e884ab995d6727c1af9d84326db23a4c83618df9e7e60402f5e8367cab66d",
+        "size": 184178688
+      }
+    ],
+    "signed": true,
+    "target": {
+      "branch": "main",
+      "kind": "local",
+      "official": true,
+      "officialRepo": null,
+      "path": "d:\\svcd\\data\\catalog",
+      "repo": null
+    },
+    "version": "0.1.1"
+  },
+  "sourceRevision": "69ec6499727f0e22918eb58e85e27b971995e30f",
+  "target": {
+    "branch": "main",
+    "kind": "local",
+    "official": true,
+    "officialRepo": null,
+    "path": "d:\\svcd\\data\\catalog",
+    "repo": null
+  },
+  "version": "0.1.1"
+}
