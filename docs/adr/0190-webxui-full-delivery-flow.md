@@ -177,3 +177,7 @@
 ## 后续修订（#305：删除项目时移除 Agent 项目登记）
 
 - ADR-0209 调整上文“wb_project_delete 不再联动清理 Agent 项目登记”的表述：删除复杂项目登记后，按规范化工作区路径匹配 Agent 已登记项目并调用 `agent.project_delete {name, delete_scratch:false}`，响应 `agent_cleanup`；不删除 Agent 会话、`.scratch`、工作区文件、deck 历史与 flow run。Agent 不可用或清理失败不阻塞 WebXUI 项目登记删除并写入 `errors`。简单项目仍不触发 Agent 清理。
+
+## 后续修订（#308：删除会话并增加活跃流程保护）
+
+- ADR-0212 进一步修订：删除复杂项目前若存在匹配的 Agent 运行中会话/子代理或活跃 delivery/bugfix flow，则拒绝删除并保留项目；否则按项目根与 `.worktrees` 子树删除对应 Agent 会话，再移除 Agent 项目登记。`.scratch`、工作区文件、deck 历史与 flow run 仍保留；简单项目不触发清理。

@@ -45,3 +45,7 @@
 - 版本：WebXUI 0.3.215（Cargo.toml/Cargo.lock/manifest/changelog）。
 - 验证（分支 `feat/305`，2027-01-02）：WebXUI Rust 全量 `cargo test --offline -- --test-threads=1` **225 passed / 0 failed**；`node scripts/workbench-ui-test.mjs` **52 passed**；`node --check app.js`、`node --check workbench.js`、manifest/changelog/flow JSON、`flow.exe validate workbench.delivery.json`、`git diff --check` 通过。
 - 部署与真实宿主（2027-01-02）：构建安装 WebXUI 0.3.215（`plugin list` running，PID 20076）；安装后的 `webxui.exe`、`projects/app.js` 与分支源码/构建 SHA-256 一致；安装 manifest 版本 0.3.215。用临时复杂项目 `verify305proj`（workspace `target/verify-305/workspace`）调用 `agent.project_open` 登记 Agent 项目（name=`workspace`，existing=false），确认 Agent `projects_list` 包含该工作区；调用 `wb_project_delete` 返回 `deleted=true, agent_cleanup={matched:1, removed:["workspace"], errors:[], sessions_kept:true}`；随后 WebXUI `wb_project_list` 不再包含 `verify305proj`，Agent `projects_list` 不再包含该工作区；工作区目录、`.scratch` 与 `.workbench/project.json` 仍存在。验证未创建 Agent 会话（会话保留语义来自 `delete_scratch:false` 与 Agent 既有行为/测试）；验证后临时目录与登记已清理。
+
+## 后续修订（#308：会话不再保留）
+
+- ADR-0212 修订上述“不删除 Agent 会话”的决策：删除复杂项目时会先预检运行中会话与活跃 delivery/bugfix flow（有则拒绝删除），再按工作区匹配删除 Agent 会话并移除项目登记；`agent_cleanup` 不再返回 `sessions_kept`，改为 `sessions_matched/sessions_deleted/sessions_failed/sessions_skipped_running`。`.scratch`、工作区文件、deck 历史与 flow run 仍保留。

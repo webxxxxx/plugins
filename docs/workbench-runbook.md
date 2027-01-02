@@ -1429,3 +1429,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 版本/文档：WebXUI 0.3.217；ADR-0211、ADR-0208 后续修订、README、schema、changelog 同步。
 - 验证（分支 `feat/307`，2027-01-02）：WebXUI Rust 全量 **229 passed / 0 failed**；工作台 UI **52 passed**；`node --check`、JSON、`git diff --check` 通过。
 - 部署与真实宿主：构建安装 WebXUI 0.3.217（PID 19504，running）；安装的 `webxui.exe`、`config.schema.json` 与分支源码哈希一致；临时默认工作区下创建 `Verify 307` 得到 `workspace-root\verify-307`（无哈希），再次同名创建报 `默认工作区目录已存在`，未新增重复项目；现有 `PdfCraft` 工作区 `plugins\pdfcraft-6fe534ae` 保持不变，delivery run `run-1798898971209-6` 仍 parked/require；临时项目/目录已清理，活动配置恢复原字节。
+
+## 161. 删除 WebXUI 项目时同步删除 Agent 会话（#308，ADR-0212）
+
+- 背景：用户删除 WebXUI 项目后发现 Agent 仍保留大量会话并归入「未分组」；#305 只移除了 Agent 项目登记、保留了会话。本机现有 43 个未分组顶层会话来自已删除的 DeckCraft/GridCraft/WordCraft/zword/D:\test 等项目，其中含用户可能仍需的 PPT 会话，不自动批量清理。
+- 预检：删除复杂项目前调用 `flows::active_runs_for_project` 检查 delivery/bugfix 的 queued/running/paused/parked run；再用 `agent.sessions_list` 检查匹配会话 `running` 或 `running_subagents>0`。任一命中则拒绝删除并保留 WebXUI 项目；Agent 不可用时放行预检（清理阶段报告错误）。
+- 清理：删除 WebXUI 登记后，按规范化工作区匹配会话（项目根本身或 `.worktrees`/`.webxui/worktrees` 子树，Windows 大小写不敏感）；先 `session_delete` 非活动会话，再 `project_delete(delete_scratch:false)`，最后 `session_delete` 活动会话（Agent 在其它项目切换/新建活动会话）。不删除 `.scratch`、工作区文件、deck 历史与 flow run；无关/嵌套项目会话不删。
+- 响应/UI：`agent_cleanup` 字段为 `matched/removed/errors/sessions_matched/sessions_deleted/sessions_failed/sessions_skipped_running`；复杂项目删除确认/成功提示说明会删除 Agent 项目登记与该工作区会话（`.scratch` 与工作区文件保留）；清理失败错误 toast。
+- 版本/文档：WebXUI 0.3.218；ADR-0212、ADR-0209/0190 后续修订、README、REFERENCE、changelog 同步。
+- 验证（分支 `feat/308`，2027-01-02）：WebXUI Rust 全量 **233 passed / 0 failed**；工作台 UI **52 passed**；`node --check`、JSON、`git diff --check` 通过。
+- 部署与真实宿主：构建安装 WebXUI 0.3.218（PID 7460，running）；安装的 `webxui.exe`、`projects/app.js` 与分支源码哈希一致；临时 complex 项目 `Verify 308` 登记 Agent 项目 `verify-308` 后，用 `session_new {active:false}` 在项目根/`.worktrees\v1` 各建 1 个会话；`wb_project_delete` 返回 `sessions_matched=2`、两个会话 id 均在 `sessions_deleted`、`errors=[]`、`removed=["verify-308"]`；随后两会话与 Agent 项目登记均消失，Agent 会话总数回到验证前、活动会话不变，`pdfcraft-6fe534ae` 的 run 仍 parked/require；工作区与 `.scratch` 保留；临时目录清理、配置恢复原字节。运行中会话/活跃 flow 阻塞仅由单测覆盖。
