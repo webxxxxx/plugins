@@ -55,4 +55,5 @@
 - 发布：`publish_workspace`、`publish_plan`、`publish_app` 等标准工程发布能力。复杂项目按主工作区、已登记项目 id 或 linked worktree 解析；release 记录写回项目主工作区。`self_hosted_ui` 项目不需要 Svelte 页面；`publish_workspace` 与 `publish` 的 `project_id`、`packaging`、`frontend`、`platform` 都是显式参数。
 - flow 领域动作（ADR-0188、ADR-0190）：`wb_flow_worktree_prepare`、`wb_flow_worktree_integrate`、`wb_flow_main_commit`、`wb_flow_ticket_project`、`wb_flow_verify`、`wb_flow_build`、`wb_flow_publish` 由 flow Worker 领取执行，正常 AI 工作台流程不直接调用；契约与未解决项见插件 README 的「flow 领域动作 worker」。
 - 工作台（complex）：需求/票据/附件/发布历史与 Flow 请求待办；未列出的能力不要使用，以 manifest 为准。全链路步骤由需求详情的步骤条展示；人工门、Agent 问题、工具审批与 recovery 都在 Flow 请求中处理。实施票由拆票阶段创建，开发阶段逐票实施后通过 `deck_issue_patch` 关闭并写证据；不调用 `wb_work_item_implement`/旧分诊/旧 dev-run 入口。
+- 缺陷直接实施（ADR-0206）：开发页缺陷行的“实施”按钮由 UI 调用 `wb_bugfix_start` 启动单缺陷 `webxui.workbench.bugfix` flow；不检查关联需求是否完成，但仍检查票据自身 `blocked_by` 和活跃 delivery/bugfix run。只有未完成 bug 可直接实施；普通实施票仍走需求级全链路 flow。Agent 不直接调用这个 UI 写入口。
 - 简单项目：工作台页面入口直接打开 `editor/svelte.html`；页面编辑/预览不调用 `svelte_build`，不需要 Vite/Node/`webxui/package.json`。新建页面模板带 `data-wx-id`（标题为 `title`），旧自动生成空模板由 `svelte_file_read` 首次读取时迁移；用户改过的页面/组件不改写。完整构建/导出仍可选用 `svelte_build`。

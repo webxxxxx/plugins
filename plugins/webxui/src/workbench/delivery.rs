@@ -31,9 +31,29 @@ pub fn dev_segments(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         .and_then(Value::as_str)
         .unwrap_or("");
     let snapshot = tracker::snapshot(workbench, &project)?;
-    let open: Vec<Value> = tracker::ticket_rows_for_slug(&snapshot, &effort)
+    let all_tickets = tracker::ticket_rows_for_slug(&snapshot, &effort);
+    let ticket_filter = object
+        .get("ticket_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(ticket_id) = ticket_filter {
+        let ticket = all_tickets
+            .iter()
+            .find(|ticket| ticket.get("id").and_then(Value::as_str) == Some(ticket_id))
+            .ok_or_else(|| format!("deck tracker 里找不到票据：{ticket_id}"))?;
+        if ticket.get("status").and_then(Value::as_str) == Some("done") {
+            return Err(format!("票据 {ticket_id} 已完成，无需实施"));
+        }
+    }
+    let open: Vec<Value> = all_tickets
         .into_iter()
         .filter(|ticket| ticket.get("status").and_then(Value::as_str) != Some("done"))
+        .filter(|ticket| {
+            ticket_filter.is_none_or(|ticket_id| {
+                ticket.get("id").and_then(Value::as_str) == Some(ticket_id)
+            })
+        })
         .collect();
     let rows: BTreeMap<String, Value> = open
         .iter()
@@ -96,6 +116,11 @@ pub fn dev_segments(workbench: &Workbench, arguments: &Value) -> Result<Value, S
         return Err(format!("实施票依赖存在环，无法按票开发：{remaining}"));
     }
     let mut segments = Vec::with_capacity(ordered.len());
+    let requirement_label = if requirement_id.trim().is_empty() {
+        "(未关联需求)"
+    } else {
+        requirement_id
+    };
     for id in &ordered {
         let ticket = &rows[id];
         let title = ticket
@@ -109,7 +134,7 @@ pub fn dev_segments(workbench: &Workbench, arguments: &Value) -> Result<Value, S
                 "name": "delivery-development",
                 "variables": {
                     "project_id": project.id,
-                    "requirement_id": requirement_id,
+                    "requirement_id": requirement_label,
                     "effort": effort,
                     "workspace": workspace,
                     "ticket_id": id,
@@ -139,14 +164,18 @@ pub fn dev_segments(workbench: &Workbench, arguments: &Value) -> Result<Value, S
 
 /// Agent 托管的 `managed_turn` 只把 workspace 解析到已登记项目；旧 pipeline 在
 /// 创建会话前登记项目，新链路在真正启动 run 前补上同一幂等登记。
-fn ensure_agent_project(workbench: &Workbench, project: &Project) -> Result<(), String> {
+pub(super) fn ensure_agent_project_for(
+    workbench: &Workbench,
+    project: &Project,
+    action: &str,
+) -> Result<(), String> {
     let opened = workbench
         .agent
         .call(
             "project_open",
             json!({ "path": project.workspace.to_string_lossy() }),
         )
-        .map_err(|error| format!("Agent 项目登记失败，未启动全链路流程：{error}"))?;
+        .map_err(|error| format!("Agent 项目登记失败，未启动{action}：{error}"))?;
     if opened
         .get("project")
         .and_then(|project| project.get("name"))
@@ -154,10 +183,14 @@ fn ensure_agent_project(workbench: &Workbench, project: &Project) -> Result<(), 
         .is_none()
     {
         return Err(format!(
-            "agent.project_open 没有返回项目名，未启动全链路流程：{opened}"
+            "agent.project_open 没有返回项目名，未启动{action}：{opened}"
         ));
     }
     Ok(())
+}
+
+fn ensure_agent_project(workbench: &Workbench, project: &Project) -> Result<(), String> {
+    ensure_agent_project_for(workbench, project, "全链路流程")
 }
 
 /// 启动（或幂等重试）一条需求的全链路 flow；已有活跃 run 时返回该 run。
@@ -361,8 +394,31 @@ pub fn check(workbench: &Workbench, arguments: &Value) -> Result<Value, String> 
                 "tracker": "deck",
             }))
         }
+        "ticket" => {
+            let ticket_id = require_string(object, "ticket_id")?.to_string();
+            let tickets = tracker::ticket_rows_for_effort(workbench, &project, &effort)?;
+            let ticket = tickets
+                .iter()
+                .find(|ticket| ticket.get("id").and_then(Value::as_str) == Some(ticket_id.as_str()))
+                .ok_or_else(|| format!("deck tracker 里找不到票据：{ticket_id}"))?;
+            let status = ticket
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            if status != "done" {
+                return Err(format!("缺陷 {ticket_id} 尚未完成（status={status}）"));
+            }
+            Ok(json!({
+                "ok": true,
+                "stage": "ticket",
+                "ticket_id": ticket_id,
+                "status": "done",
+                "revision": revision,
+                "tracker": "deck",
+            }))
+        }
         other => Err(format!(
-            "stage 必须是 requirement/prototype/tickets/development/quality，收到 {other}"
+            "stage 必须是 requirement/prototype/tickets/development/quality/ticket，收到 {other}"
         )),
     }
 }

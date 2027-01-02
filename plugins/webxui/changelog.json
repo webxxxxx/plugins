@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2026-12-28T20:20:54Z",
+  "generated_at": "2027-01-02T12:08:20Z",
   "releases": [
+    {
+      "version": "0.3.212",
+      "released": "2027-01-02T12:08:20Z",
+      "notes": "- feat(webxui): 缺陷列表直接实施单条缺陷，不检查关联需求是否完成\n- feat(flow): 新增 webxui.workbench.bugfix 单缺陷实施 flow 与 wb_bugfix_start\n- feat(workbench): 活跃缺陷实施 run 在票据列表投影为实施中"
+    },
     {
       "version": "0.3.211",
       "released": "2026-12-28T19:00:23Z",
