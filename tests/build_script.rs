@@ -146,6 +146,7 @@ fn a_skip_prebuild_build_keeps_the_placeholder_ui_and_the_plugin_binary() {
     if !pre_existing_backend {
         fs::write(&backend_in_payload, b"pretend-this-is-the-plugin-backend").unwrap();
     }
+    let backend_bytes_before = fs::read(&backend_in_payload).unwrap();
 
     let _payload_guard = PayloadGuard::new(&root);
     let built = run_build(&[("DECKCRAFT_SKIP_PREBUILD", "1")]);
@@ -184,7 +185,7 @@ fn a_skip_prebuild_build_keeps_the_placeholder_ui_and_the_plugin_binary() {
     );
     assert_eq!(
         fs::read(&backend_in_payload).unwrap(),
-        b"pretend-this-is-the-plugin-backend",
+        backend_bytes_before,
         "prepare_payload 不该覆写插件后端二进制"
     );
     let built_backend = root.join("out").join(format!("deckcraft{}", exe_suffix()));
