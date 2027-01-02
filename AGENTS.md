@@ -23,6 +23,7 @@ Single-context: one root `GLOSSARY.md` plus ADRs in `docs/adr/`. See `docs/agent
 1. **先落 ADR 与事实文档**：在 `docs/adr/` 写或更新 ADR，记录背景、当前代码/运行事实（文件、路径、行为与约束）、决策、取舍和验证方式；同步相关文档（runbook、能力/接口说明、README、GLOSSARY 等）。ADR 和相关文档必须留事实依据，不能只写方案或愿望；不得先写代码再补文档。
 2. **再开票**：在 issue tracker 建票，写明范围、验收、依赖和 ADR/文档链接；没有票不开工。
 3. **最后实现**：在票的 worktree/分支里按 ADR 契约实现并补测试；合并前回写验证结果、未解决次要项和事实变化。
+4. **代码审查按需**：只有用户明确要求时才执行 code review/两轴 review；未要求时不自动派子代理做审查，也不把审查作为合并前必经步骤。测试、构建和仓库规定的自检照常完成。
 
 ## 仓库结构
 
