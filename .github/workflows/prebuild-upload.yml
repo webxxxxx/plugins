@@ -1,0 +1,155 @@
+name: prebuild-upload
+
+on:
+  workflow_call:
+    inputs:
+      project_path:
+        description: "Project directory relative to the caller checkout"
+        type: string
+        default: "."
+      cache_dir:
+        description: "prebuild cache directory relative to the project"
+        type: string
+        default: ".cache/prebuild"
+      manifest:
+        description: "Optional generic upload manifest (prefix/version/files)"
+        type: string
+        default: ""
+      manifest_command:
+        description: "Command that writes PREBUILD_UPLOAD_MANIFEST"
+        type: string
+        default: ""
+      prepare_command:
+        description: "Run on the runner before the container (gh/curl/downloads)"
+        type: string
+        default: ""
+      upload_command:
+        description: "Project-specific upload command executed in the container"
+        type: string
+        default: ""
+      dry_run:
+        description: "Validate and print the plan without uploading"
+        type: boolean
+        default: false
+      image:
+        description: "prebuild-upload container image"
+        type: string
+        default: ""
+    secrets:
+      QINIU_ACCESS_KEY:
+        required: false
+      QINIU_SECRET_KEY:
+        required: false
+      QINIU_BUCKET:
+        required: false
+      QINIU_DOMAIN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      project_path:
+        description: "Project directory relative to this checkout"
+        type: string
+        default: "."
+      cache_dir:
+        type: string
+        default: ".cache/prebuild"
+      manifest:
+        type: string
+        default: ""
+      manifest_command:
+        type: string
+        default: ""
+      prepare_command:
+        type: string
+        default: ""
+      upload_command:
+        type: string
+        default: ""
+      dry_run:
+        type: boolean
+        default: false
+      image:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: prebuild-upload-${{ github.repository }}-${{ inputs.project_path }}
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: upload prebuild with ${{ inputs.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Prepare project assets
+        if: ${{ inputs.prepare_command != '' }}
+        shell: bash
+        working-directory: ${{ inputs.project_path }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
+          QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
+          QINIU_BUCKET: ${{ secrets.QINIU_BUCKET }}
+          QINIU_DOMAIN: ${{ secrets.QINIU_DOMAIN }}
+          PREPARE_COMMAND: ${{ inputs.prepare_command }}
+        run: bash -lc "$PREPARE_COMMAND"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Require Qiniu secrets for a real upload
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
+          QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
+          QINIU_BUCKET: ${{ secrets.QINIU_BUCKET }}
+          QINIU_DOMAIN: ${{ secrets.QINIU_DOMAIN }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for name in QINIU_ACCESS_KEY QINIU_SECRET_KEY QINIU_BUCKET QINIU_DOMAIN; do
+            if [ -z "${!name:-}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::missing Qiniu secrets:$missing"
+            exit 1
+          fi
+
+      - name: Upload prebuild
+        shell: bash
+        env:
+          QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
+          QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
+          QINIU_BUCKET: ${{ secrets.QINIU_BUCKET }}
+          QINIU_DOMAIN: ${{ secrets.QINIU_DOMAIN }}
+          INPUT_IMAGE: ${{ inputs.image || format('ghcr.io/{0}/prebuild-upload:latest', github.repository_owner) }}
+          INPUT_PROJECT: ${{ inputs.project_path }}
+          INPUT_CACHE: ${{ inputs.cache_dir }}
+          INPUT_MANIFEST: ${{ inputs.manifest }}
+          INPUT_MANIFEST_COMMAND: ${{ inputs.manifest_command }}
+          INPUT_UPLOAD_COMMAND: ${{ inputs.upload_command }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=(--project "/workspace/${INPUT_PROJECT}" --cache-dir "$INPUT_CACHE")
+          if [ -n "$INPUT_MANIFEST" ]; then args+=(--manifest "$INPUT_MANIFEST"); fi
+          if [ -n "$INPUT_MANIFEST_COMMAND" ]; then args+=(--manifest-command "$INPUT_MANIFEST_COMMAND"); fi
+          if [ -n "$INPUT_UPLOAD_COMMAND" ]; then args+=(--upload-command "$INPUT_UPLOAD_COMMAND"); fi
+          if [ "$INPUT_DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            -e QINIU_ACCESS_KEY -e QINIU_SECRET_KEY -e QINIU_BUCKET -e QINIU_DOMAIN \
+            "$INPUT_IMAGE" "${args[@]}"

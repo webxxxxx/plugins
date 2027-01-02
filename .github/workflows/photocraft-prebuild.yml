@@ -1,8 +1,9 @@
 name: photocraft prebuild mirror
 
-# Mirrors PhotoCraft's prebuilt assets to the Qiniu `prebuild/photocraft`
-# prefix. The plugin build uses the mirror when PHOTOCRAFT_PREBUILD_BASE is
-# set, and falls back to the GitHub release.
+# PhotoCraft is the first caller of the generic reusable `prebuild-upload`
+# workflow. The reusable workflow owns checkout, secret checks, the upload
+# container and the Qiniu SDK; this file only keeps the PhotoCraft-specific
+# release-asset selection and upload command.
 on:
   workflow_dispatch:
     inputs:
@@ -21,6 +22,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: photocraft-prebuild
@@ -28,49 +30,32 @@ concurrency:
 
 jobs:
   upload:
-    name: upload ${{ inputs.version }} to qiniu
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install qiniu SDK
-        run: python3 -m pip install --disable-pip-version-check --quiet qiniu==7.18.0
-
-      - name: Download release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-          VERSION: ${{ inputs.version }}
-          ALL: ${{ inputs.all }}
-        run: |
-          set -euo pipefail
-          mkdir -p .cache/prebuild
-          if [ "$ALL" = "true" ]; then
-            gh release download "$TAG" -R storytold/photocraft --dir .cache/prebuild --clobber
-          else
-            gh release download "$TAG" -R storytold/photocraft --dir .cache/prebuild --clobber \
-              -p "photocraft-${VERSION}-windows-x64-portable.zip" \
-              -p "photocraft-${VERSION}-linux-x86_64.tar.gz" \
-              -p "photocraft-${VERSION}-linux-aarch64.tar.gz" \
-              -p "photocraft-cli-${VERSION}-macos-universal.zip" \
-              -p "photocraft-web-${VERSION}.zip"
-          fi
-          ls -lh .cache/prebuild
-
-      - name: Upload to Qiniu
-        env:
-          QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
-          QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
-          QINIU_BUCKET: ${{ secrets.QINIU_BUCKET }}
-          VERSION: ${{ inputs.version }}
-          ALL: ${{ inputs.all }}
-        run: |
-          set -euo pipefail
-          args=(--dir .cache/prebuild --version "$VERSION")
-          if [ "$ALL" = "true" ]; then args+=(--all); fi
-          python3 plugins/photocraft/scripts/upload_prebuild.py "${args[@]}"
+    uses: ./.github/workflows/prebuild-upload.yml
+    with:
+      project_path: .
+      prepare_command: |
+        set -euo pipefail
+        mkdir -p .cache/prebuild
+        if [ "${{ inputs.all }}" = "true" ]; then
+          gh release download "${{ inputs.tag }}" -R storytold/photocraft \
+            --dir .cache/prebuild --clobber
+        else
+          gh release download "${{ inputs.tag }}" -R storytold/photocraft \
+            --dir .cache/prebuild --clobber \
+            -p "photocraft-${{ inputs.version }}-windows-x64-portable.zip" \
+            -p "photocraft-${{ inputs.version }}-linux-x86_64.tar.gz" \
+            -p "photocraft-${{ inputs.version }}-linux-aarch64.tar.gz" \
+            -p "photocraft-cli-${{ inputs.version }}-macos-universal.zip" \
+            -p "photocraft-web-${{ inputs.version }}.zip"
+        fi
+        ls -lh .cache/prebuild
+      upload_command: |
+        set -euo pipefail
+        args=(--dir .cache/prebuild --version "${{ inputs.version }}")
+        if [ "${{ inputs.all }}" = "true" ]; then args+=(--all); fi
+        python3 plugins/photocraft/scripts/upload_prebuild.py "${args[@]}"
+    secrets:
+      QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
+      QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
+      QINIU_BUCKET: ${{ secrets.QINIU_BUCKET }}
+      QINIU_DOMAIN: ${{ secrets.QINIU_DOMAIN }}
