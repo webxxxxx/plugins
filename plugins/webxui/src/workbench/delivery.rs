@@ -3,6 +3,8 @@
 //! flow 负责阶段顺序、durable activity 与 Request；这里只做领域入口和只读校验，
 //! 不创建旧 execution、Decision 或 watcher 状态。
 
+use std::collections::BTreeMap;
+
 use serde_json::{json, Value};
 
 use super::flows::FlowHost;
@@ -12,6 +14,128 @@ use super::tasks::Workbench;
 use super::tracker;
 
 pub const DELIVERY_FLOW_ID: &str = "webxui.workbench.delivery";
+
+/// 按依赖顺序生成开发票队列；每票渲染一份独立的 delivery-development 任务。
+pub fn dev_segments(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+    let paths = workbench.paths();
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project_id = require_string(object, "project_id")?.to_string();
+    let project = project(paths, &project_id)?;
+    require_complex(&project)?;
+    let effort = requirements::scope_effort(&project, object)?;
+    let workspace = require_string(object, "workspace")?.to_string();
+    let requirement_id = object
+        .get("requirement_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let snapshot = tracker::snapshot(workbench, &project)?;
+    let open: Vec<Value> = tracker::ticket_rows_for_slug(&snapshot, &effort)
+        .into_iter()
+        .filter(|ticket| ticket.get("status").and_then(Value::as_str) != Some("done"))
+        .collect();
+    let rows: BTreeMap<String, Value> = open
+        .iter()
+        .filter_map(|ticket| {
+            let id = ticket.get("id").and_then(Value::as_str)?.to_string();
+            Some((id, ticket.clone()))
+        })
+        .collect();
+    if rows.is_empty() {
+        return Err("开发阶段没有可开发的未完成实施票".to_string());
+    }
+    let mut indegree: BTreeMap<String, usize> = BTreeMap::new();
+    let mut dependents: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, ticket) in &rows {
+        let deps: Vec<String> = ticket
+            .get("blocked_by")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|dep| rows.contains_key(*dep))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        indegree.insert(id.clone(), deps.len());
+        for dep in deps {
+            dependents.entry(dep).or_default().push(id.clone());
+        }
+    }
+    let mut ready: Vec<String> = indegree
+        .iter()
+        .filter(|(_, count)| **count == 0)
+        .map(|(id, _)| id.clone())
+        .collect();
+    let mut ordered = Vec::with_capacity(rows.len());
+    while !ready.is_empty() {
+        ready.sort_by(|left, right| tracker::compare_ticket_ids(left, right));
+        let id = ready.remove(0);
+        ordered.push(id.clone());
+        if let Some(next) = dependents.get(&id) {
+            for dependent in next {
+                if let Some(count) = indegree.get_mut(dependent) {
+                    *count = count.saturating_sub(1);
+                }
+                if indegree.get(dependent).copied() == Some(0) {
+                    ready.push(dependent.clone());
+                }
+            }
+        }
+    }
+    if ordered.len() != rows.len() {
+        let remaining = rows
+            .keys()
+            .filter(|id| !ordered.contains(id))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("、");
+        return Err(format!("实施票依赖存在环，无法按票开发：{remaining}"));
+    }
+    let mut segments = Vec::with_capacity(ordered.len());
+    for id in &ordered {
+        let ticket = &rows[id];
+        let title = ticket
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or(id)
+            .to_string();
+        let rendered = super::prompts::render(
+            workbench,
+            &json!({
+                "name": "delivery-development",
+                "variables": {
+                    "project_id": project.id,
+                    "requirement_id": requirement_id,
+                    "effort": effort,
+                    "workspace": workspace,
+                    "ticket_id": id,
+                    "ticket_title": title,
+                }
+            }),
+        )?;
+        let task = rendered
+            .get("prompt")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "delivery-development 没有返回 prompt".to_string())?
+            .to_string();
+        segments.push(json!({
+            "ticket_id": id,
+            "ticket_title": title,
+            "task": task,
+        }));
+    }
+    Ok(json!({
+        "segments": segments,
+        "count": ordered.len(),
+        "ticket_ids": ordered,
+        "effort": effort,
+        "revision": current_revision(&project.workspace),
+    }))
+}
 
 /// Agent 托管的 `managed_turn` 只把 workspace 解析到已登记项目；旧 pipeline 在
 /// 创建会话前登记项目，新链路在真正启动 run 前补上同一幂等登记。

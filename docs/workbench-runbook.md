@@ -45,6 +45,7 @@
 - 待办历史（#293/ADR-0198）：只读审批显示已通过/已拒绝/部分通过与可读决定文案；只读 question 显示完整题目、自定义题干、全部选项（已选/推荐）和自由填写答案。
 - 待办历史 gate（#294/ADR-0199）：`kind=gate`（例如 G1「需求与规格确认」）同样按选择型请求渲染完整题目、`approve/rework` 选项、已选项与 `feedback` 返工意见，不再显示 `{"decision":"approve"}` JSON；选项标签优先采用 description 中的可读文案，approval 仍使用默认「批准/拒绝」。
 - 待办历史顺序与完整渲染（#295/ADR-0200）：历史页拉全宿主请求后按 `(deadline, run_id, request_id/group_id)` 整体倒序，取消“加载更多历史”；question/approval/gate/recovery 四类均有明确只读分支，question/gate/recovery 的生成选项块不重复，recovery 的 command 选项与 output 可读展示，approval 的决定只在状态徽标出现，单请求组不重复标题/类型/状态。宿主不提供请求时间，旧 run 删除后的历史不能由插件恢复。
+- 开发按票分回合（#296/ADR-0201）：`dev` 节点改为 `wb_flow_dev_segments` 生成当前 effort 未完成实施票的有序 `segments`（按 `blocked_by` 拓扑，已关闭票不进入），每票在同一共享 worktree/session 内各起一个模型回合；单回合 `max_model_steps=128` 不再累计全部票。Agent 在步数上限时比较 worktree 指纹，有文件/提交进展才自动续跑（每票最多 4 次），无进展或耗尽续跑次数仍交回 flow recovery；不提高 128 上限、不修改宿主 flow 引擎。
 - 阶段产物检查能力为 `wb_flow_delivery_check`（`project_id` + `requirement_id`/`effort` + stage），stage 可为 `requirement`、`prototype`、`tickets`、`development`、`quality`。它只读 deck/spec/页面与票据，不读取旧 execution/Decision/watcher。
 - 开发阶段使用 `scope: "effort"` 的共享 worktree；此前由 `wb_flow_main_commit` activity 提交主工作区中的需求/原型/拆票改动。质量阶段在主工作区修复并提交，`wb_flow_delivery_check stage=quality` 要求工作区干净，G4 批准后由 flow 的 `wb_flow_build`/`wb_flow_publish` 写入发布记录。真实宿主端到端证据由 `#284` 回填。
 - 需求状态由最近一条 delivery run 投影，支持 pending/blocked/queued/running/waiting（parked）/paused/stopped_failed/completed；`wb_requirement_run_action` 可暂停/继续/取消活跃 run（parked 可取消）。手动发布只保留在选择发布页，不创建旧待发布记录。

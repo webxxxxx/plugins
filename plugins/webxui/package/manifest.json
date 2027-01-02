@@ -2884,6 +2884,33 @@
       }
     },
     {
+      "name": "wb_flow_dev_segments",
+      "effect": "read",
+      "desc": "按依赖顺序为当前 effort 的未完成实施票生成开发 segments：每票渲染 delivery-development 提示词，供 managed_turn 按票分回合执行；不修改票据或工作区",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "workspace"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "wb_flow_delivery_check",
       "effect": "read",
       "desc": "全链路 flow 的阶段硬产物检查：requirement 查需求存在、deck map/spec，prototype 查 Svelte 页面与组件清单，tickets/development/quality 查实施票完成情况，quality 另要求主工作区干净",

@@ -285,7 +285,7 @@ const FLOW_STEPS: [FlowStepDef; 7] = [
         nodes: &[
             "commit",
             "dev_worktree",
-            "dev_prompt",
+            "dev_segments",
             "dev",
             "integrate",
             "dev_check",

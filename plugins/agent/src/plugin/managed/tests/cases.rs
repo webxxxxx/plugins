@@ -6,6 +6,7 @@ use crate::plugin::*;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::process::Command;
 use std::time::Duration;
 
 fn base_input(prompt: &Value, task: &str) -> Value {
@@ -14,6 +15,24 @@ fn base_input(prompt: &Value, task: &str) -> Value {
         "vars": {"task": task},
         "project": "demo",
     })
+}
+
+fn init_git_workspace(project: &std::path::Path) {
+    let run = |args: &[&str]| {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(project)
+            .args(args)
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?}");
+    };
+    run(&["init", "-q"]);
+    run(&["config", "user.email", "agent@example.test"]);
+    run(&["config", "user.name", "Agent Test"]);
+    std::fs::write(project.join("seed.txt"), "seed\n").expect("seed");
+    run(&["add", "seed.txt"]);
+    run(&["commit", "-q", "-m", "seed"]);
 }
 
 fn with(extra: Value, base: Value) -> Value {
@@ -1264,5 +1283,134 @@ fn interrupted_answer_attempt_does_not_resubmit_answers() {
         managed_session_id(&env, &unit).as_deref(),
         Some(session_before.as_str()),
         "回答 Attempt 的恢复必须复用同一托管 session"
+    );
+}
+
+#[test]
+fn managed_turn_runs_one_model_turn_per_segment_and_continues_after_progress() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_model(move |_index, request| {
+        let (role, content) = last_message(request);
+        if role == "user" && content.contains("TICKET-ONE") {
+            return tool_call_sse(
+                "call_one",
+                "write_file",
+                &json!({"path": "one.txt", "content": "one"}).to_string(),
+            );
+        }
+        if role == "user" && content.contains("TICKET-TWO") {
+            return tool_call_sse(
+                "call_two",
+                "write_file",
+                &json!({"path": "two.txt", "content": "two"}).to_string(),
+            );
+        }
+        if role == "system" && content.contains("单回合步数上限") {
+            return text_sse(if content.contains("TICKET-ONE") { "done-one" } else { "done-two" });
+        }
+        text_sse("unexpected")
+    });
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    init_git_workspace(&env.project);
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let auto_policy = json!({
+        "stage": "development",
+        "policy": {"tools": {"auto_approve": true}},
+    });
+    let input = with(
+        json!({
+            "segments": [
+                {"task": "TICKET-ONE"},
+                {"task": "TICKET-TWO"},
+            ],
+            "max_model_steps": 1,
+        }),
+        with(auto_policy, base_input(&prompt, "BASE")),
+    );
+    let (unit, _) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    wait_until("segmented unit completed", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let output = env.flow.unit(&unit).output.expect("output");
+    assert_eq!(output["text"], json!("done-two"));
+    assert_eq!(output["segments"], json!(2));
+    assert_eq!(env.flow.unit(&unit).groups.len(), 0);
+    assert_eq!(
+        std::fs::read_to_string(env.project.join("one.txt")).expect("one"),
+        "one"
+    );
+    assert_eq!(
+        std::fs::read_to_string(env.project.join("two.txt")).expect("two"),
+        "two"
+    );
+    let requests = model_requests(&model);
+    assert_eq!(
+        requests.len(),
+        4,
+        "two segments x (first turn + one continuation)"
+    );
+    assert!(requests
+        .iter()
+        .any(|request| last_message(request).1.contains("TICKET-ONE")));
+    assert!(requests
+        .iter()
+        .any(|request| last_message(request).1.contains("TICKET-TWO")));
+    assert!(requests.iter().any(|request| {
+        let (role, content) = last_message(request);
+        role == "system" && content.contains("单回合步数上限")
+    }));
+    assert_eq!(
+        env.plugin
+            .managed
+            .unit_snapshot(&unit)
+            .expect("unit state")
+            .segment_index,
+        1
+    );
+}
+
+#[test]
+fn managed_turn_step_limit_without_workspace_progress_opens_recovery() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_model(move |_index, request| {
+        let (role, _content) = last_message(request);
+        if role == "user" {
+            return tool_call_sse("call_noop", "exec", &exec_tool_arguments());
+        }
+        text_sse("unexpected")
+    });
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    init_git_workspace(&env.project);
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let auto_policy = json!({
+        "stage": "development",
+        "policy": {"tools": {"auto_approve": true}},
+    });
+    let input = with(
+        json!({"max_model_steps": 1}),
+        with(auto_policy, base_input(&prompt, "NO-PROGRESS")),
+    );
+    let (unit, _) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    let recovery = wait_open_group(&env, &unit);
+    assert_eq!(recovery.kind, "recovery");
+    assert_eq!(env.flow.unit_state(&unit), "waiting");
+    assert_eq!(
+        model_requests(&model).len(),
+        1,
+        "a step-limit failure without workspace progress must not auto-continue"
+    );
+    let recovery_request = env.flow.request(&unit, &recovery.requests[0]);
+    assert!(
+        recovery_request
+            .description
+            .as_deref()
+            .is_some_and(|text| text.contains("max model steps")),
+        "{recovery_request:?}"
     );
 }

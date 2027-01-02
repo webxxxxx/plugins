@@ -5,6 +5,7 @@ use super::attempt_state::{mark_attempt_interrupted, record_turn_started};
 use super::finish::{completed_finish, needs_input_finish};
 use super::gate::ManagedApprovalGate;
 use super::policy::question_auto_allowed;
+use super::progress::workspace_fingerprint;
 use super::protocol::{finish_arguments, truncate_output_text, Grant};
 use super::requests::{build_request_group, parse_pending_questions};
 use super::stage_gate::build_gate_group;
@@ -14,6 +15,10 @@ use super::worker::{send_finish, FinishOutcome};
 use crate::interactions::InteractionResponse;
 use crate::plugin::*;
 use agent_core::{Message, ToolCall};
+
+const MAX_STEP_CONTINUATIONS: usize = 4;
+const STEP_CONTINUATION_CONTEXT: &str =
+    "上一模型回合达到单回合步数上限，但工作区出现了新的文件改动或提交。请从当前进度继续完成这张票；不要重新开始已经完成的票，不要重复已经验证过的改动。";
 
 pub(crate) enum TurnStart {
     Prompt {
@@ -67,12 +72,13 @@ pub(crate) fn run_turns_for_attempt(
     plugin: &AgentPlugin,
     lease: &ActiveLease,
     grant: &Grant,
-    unit: ManagedWorkUnit,
+    mut unit: ManagedWorkUnit,
     policy: ManagedPolicy,
     retained_pending: Option<PendingRequests>,
     session_id: SessionId,
     first: TurnStart,
     max_model_steps: usize,
+    segment_prompts: &[String],
 ) -> Option<PreparedFinish> {
     let work_unit_id = grant.work_unit_id.as_str();
     let attempt_id = grant.attempt_id.as_str();
@@ -109,10 +115,15 @@ pub(crate) fn run_turns_for_attempt(
     };
     let mut auto_rounds = 0u32;
     let mut turns = 0u32;
+    let mut step_continuations = 0usize;
     let mut last_turn_id: Option<String> = None;
     loop {
         gate.clear_pending();
         turns += 1;
+        let before_progress = unit
+            .workspace
+            .as_deref()
+            .and_then(workspace_fingerprint);
         let started = plugin.runtime.block_on(plugin.managed_start_turn(request));
         let started = match started {
             Ok(started) => started,
@@ -182,6 +193,33 @@ pub(crate) fn run_turns_for_attempt(
                 turn_id: last_turn_id,
             });
         }
+        if done.status != "completed"
+            && done
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("turn exceeded max model steps"))
+            && step_continuations < MAX_STEP_CONTINUATIONS
+        {
+            let after_progress = unit
+                .workspace
+                .as_deref()
+                .and_then(workspace_fingerprint);
+            if let (Some(before), Some(after)) = (&before_progress, &after_progress) {
+                if before != after {
+                    step_continuations += 1;
+                    request = ManagedTurnRequest {
+                        session_id,
+                        prompt: String::new(),
+                        interaction_responses: Vec::new(),
+                        retry_last_step: false,
+                        max_model_steps: Some(max_model_steps),
+                        hidden_context: vec![Message::system(STEP_CONTINUATION_CONTEXT)],
+                        replay_calls: Vec::new(),
+                    };
+                    continue;
+                }
+            }
+        }
         let approvals = gate.take_pending();
         let questions = parse_pending_questions(&done.pending_questions);
         if !approvals.is_empty() || (done.status == "completed" && !questions.is_empty()) {
@@ -243,6 +281,24 @@ pub(crate) fn run_turns_for_attempt(
         }
         match done.status {
             "completed" => {
+                let next_segment = unit.segment_index.saturating_add(1);
+                if next_segment < segment_prompts.len() {
+                    unit.segment_index = next_segment;
+                    plugin.managed.update_unit(work_unit_id, |stored| {
+                        stored.segment_index = next_segment;
+                    });
+                    request = ManagedTurnRequest {
+                        session_id,
+                        prompt: segment_prompts[next_segment].clone(),
+                        interaction_responses: Vec::new(),
+                        retry_last_step: false,
+                        max_model_steps: Some(max_model_steps),
+                        hidden_context: Vec::new(),
+                        replay_calls: Vec::new(),
+                    };
+                    step_continuations = 0;
+                    continue;
+                }
                 let (text, truncated) = truncate_output_text(&done.final_text);
                 plugin.bridge.remove_managed_gate(session_id);
                 return Some(completed_finish(
@@ -255,6 +311,7 @@ pub(crate) fn run_turns_for_attempt(
                         "text_truncated": truncated,
                         "turn_id": last_turn_id.clone(),
                         "turns": turns,
+                        "segments": segment_prompts.len(),
                     }),
                     last_turn_id,
                 ));

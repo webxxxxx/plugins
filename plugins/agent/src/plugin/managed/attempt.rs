@@ -61,6 +61,61 @@ fn parse_max_steps(input: &serde_json::Map<String, Value>) -> Result<usize, Fail
     }
 }
 
+pub(super) fn parse_segments(
+    input: &serde_json::Map<String, Value>,
+) -> Result<Option<Vec<Value>>, Failure> {
+    match input.get("segments") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) if !items.is_empty() => {
+            let mut segments = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                if !item.is_object() {
+                    return Err(Failure::new(
+                        "invalid_input",
+                        format!("segments[{index}] 必须是对象"),
+                    ));
+                }
+                segments.push(item.clone());
+            }
+            Ok(Some(segments))
+        }
+        Some(Value::Array(_)) => Err(Failure::new("invalid_input", "segments 不能为空")),
+        Some(_) => Err(Failure::new("invalid_input", "segments 必须是对象数组")),
+    }
+}
+
+pub(super) fn render_segment_prompts(
+    prompt_content: &str,
+    vars: &Value,
+    segments: Option<&[Value]>,
+) -> Result<Vec<String>, Failure> {
+    let Some(segments) = segments else {
+        return render_prompt(prompt_content, vars)
+            .map(|prompt| vec![prompt])
+            .map_err(|error| Failure::new(error.class, error.detail));
+    };
+    let Some(base) = vars.as_object() else {
+        return Err(Failure::new("invalid_input", "vars 必须是对象"));
+    };
+    let mut prompts = Vec::with_capacity(segments.len());
+    for (index, segment) in segments.iter().enumerate() {
+        let Some(overrides) = segment.as_object() else {
+            return Err(Failure::new(
+                "invalid_input",
+                format!("segments[{index}] 必须是对象"),
+            ));
+        };
+        let mut merged = base.clone();
+        for (key, value) in overrides {
+            merged.insert(key.clone(), value.clone());
+        }
+        let prompt = render_prompt(prompt_content, &Value::Object(merged))
+            .map_err(|error| Failure::new(error.class, error.detail))?;
+        prompts.push(prompt);
+    }
+    Ok(prompts)
+}
+
 /// 当前 pending 里所有 question 的 interaction_responses 是否已写进会话 transcript。
 fn question_answers_present(
     plugin: &AgentPlugin,
@@ -244,6 +299,70 @@ pub(crate) fn execute_attempt(
             }
         }
     };
+    let prompts_from_input = input.contains_key("vars") || input.contains_key("segments");
+    let segment_prompts = if prompts_from_input {
+        let vars = match input.get("vars") {
+            None | Some(Value::Null) => json!({}),
+            Some(Value::Object(fields)) => Value::Object(fields.clone()),
+            Some(_) => {
+                return Some(setup_failure(
+                    &unit,
+                    Failure::new("invalid_input", "vars 必须是对象"),
+                    retained_pending,
+                    existing_session.clone(),
+                ))
+            }
+        };
+        let segments = match parse_segments(input) {
+            Ok(segments) => segments,
+            Err(failure) => {
+                return Some(setup_failure(
+                    &unit,
+                    failure,
+                    retained_pending,
+                    existing_session.clone(),
+                ))
+            }
+        };
+        let prompts = match render_segment_prompts(&prompt_content, &vars, segments.as_deref()) {
+            Ok(prompts) => prompts,
+            Err(failure) => {
+                return Some(setup_failure(
+                    &unit,
+                    failure,
+                    retained_pending,
+                    existing_session.clone(),
+                ))
+            }
+        };
+        plugin.managed.update_unit(work_unit_id, |stored| {
+            stored.segment_prompts = prompts.clone();
+        });
+        prompts
+    } else if unit.segment_prompts.is_empty() {
+        if input.get("answers").is_some() {
+            // 旧版本创建的分段/单回合 WorkUnit 没有持久化 prompt；回答 Attempt 只补充答案。
+            vec![String::new()]
+        } else {
+            let prompts = match render_segment_prompts(&prompt_content, &json!({}), None) {
+                Ok(prompts) => prompts,
+                Err(failure) => {
+                    return Some(setup_failure(
+                        &unit,
+                        failure,
+                        retained_pending,
+                        existing_session.clone(),
+                    ))
+                }
+            };
+            plugin.managed.update_unit(work_unit_id, |stored| {
+                stored.segment_prompts = prompts.clone();
+            });
+            prompts
+        }
+    } else {
+        unit.segment_prompts.clone()
+    };
     let max_steps = match parse_max_steps(input) {
         Ok(steps) => steps,
         Err(failure) => {
@@ -311,6 +430,7 @@ pub(crate) fn execute_attempt(
                 session_id,
                 start,
                 max_steps,
+                &segment_prompts,
             );
         }
         // 回答已在本 WorkUnit 内被消费（transcript 已有 interaction metadata，或上一次回答
@@ -376,6 +496,7 @@ pub(crate) fn execute_attempt(
                         replay_calls: Vec::new(),
                     },
                     max_steps,
+                    &segment_prompts,
                 );
             }
             if responses_present {
@@ -401,6 +522,7 @@ pub(crate) fn execute_attempt(
                         replay_calls: Vec::new(),
                     },
                     max_steps,
+                    &segment_prompts,
                 );
             }
         } else if let Some(record) = &previous_record {
@@ -432,6 +554,7 @@ pub(crate) fn execute_attempt(
                     session_id,
                     start,
                     max_steps,
+                    &segment_prompts,
                 );
             }
             if responses_present {
@@ -457,6 +580,7 @@ pub(crate) fn execute_attempt(
                         replay_calls: Vec::new(),
                     },
                     max_steps,
+                    &segment_prompts,
                 );
             }
         } else if responses_present {
@@ -482,6 +606,7 @@ pub(crate) fn execute_attempt(
                     replay_calls: Vec::new(),
                 },
                 max_steps,
+                &segment_prompts,
             );
         }
         // 回答尚未写入 transcript（例如审批答案已写 grant 但 turn 未启动）：重新规划回答，
@@ -516,6 +641,7 @@ pub(crate) fn execute_attempt(
             session_id,
             start,
             max_steps,
+            &segment_prompts,
         );
     }
     let previous = unit.previous_attempt(attempt_id);
@@ -582,6 +708,7 @@ pub(crate) fn execute_attempt(
                         replay_calls: Vec::new(),
                     },
                     max_steps,
+                    &segment_prompts,
                 );
             }
         }
@@ -612,6 +739,7 @@ pub(crate) fn execute_attempt(
                 session_id,
                 TurnStart::RetryLastStep,
                 max_steps,
+                &segment_prompts,
             );
     }
     let session_id = match existing_session {
@@ -640,30 +768,10 @@ pub(crate) fn execute_attempt(
             }
         }
     };
-    let vars = match input.get("vars") {
-        None | Some(Value::Null) => json!({}),
-        Some(value) if value.is_object() => value.clone(),
-        Some(_) => {
-            return Some(setup_failure(
-                &unit,
-                Failure::new("invalid_input", "vars 必须是对象"),
-                retained_pending,
-                Some(session_id),
-            ))
-        }
-    };
-    let rendered = match render_prompt(&prompt_content, &vars) {
-        Ok(rendered) => rendered,
-        Err(error) => {
-            unit.session_id = session_id.to_string();
-            return Some(setup_failure(
-                &unit,
-                Failure::new(error.class, error.detail),
-                retained_pending,
-                Some(session_id),
-            ));
-        }
-    };
+    let rendered = segment_prompts
+        .get(unit.segment_index)
+        .cloned()
+        .unwrap_or_else(|| segment_prompts[0].clone());
     unit.session_id = session_id.to_string();
     unit.prompt = Some(reference.clone());
     unit.policy = Some(policy.clone());
@@ -683,5 +791,6 @@ pub(crate) fn execute_attempt(
             replay_calls: Vec::new(),
         },
         max_steps,
+        &segment_prompts,
     )
 }

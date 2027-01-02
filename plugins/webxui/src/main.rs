@@ -159,6 +159,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_flow_publish",
     "wb_delivery_start",
     "wb_flow_delivery_check",
+    "wb_flow_dev_segments",
     "wb_releases_list",
     "wb_release_prepare",
     "wb_release_rollback_plan",

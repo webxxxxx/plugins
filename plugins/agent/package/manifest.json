@@ -1465,7 +1465,7 @@
     },
     {
       "name": "managed_turn",
-      "desc": "flow managed-turn activity 的绑定契约能力（effect write，非幂等），由 flow.worker.* 协议执行；支持强制 stage gate；直接调用只预检固定 prompt 引用/输入并写 prompt pin 快照，不创建会话或启动回合",
+      "desc": "flow managed-turn activity 的绑定契约能力（effect write，非幂等），由 flow.worker.* 协议执行；可选 segments 在同一会话内按票/分段逐项渲染并启独立模型回合；支持强制 stage gate；直接调用只预检固定 prompt 引用/输入并写 prompt pin 快照，不创建会话或启动回合",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1475,6 +1475,13 @@
           },
           "vars": {
             "type": "object"
+          },
+          "segments": {
+            "type": "array",
+            "description": "可选变量覆盖数组；每项启动一个独立模型回合，按顺序执行并共享同一 session/worktree",
+            "items": {
+              "type": "object"
+            }
           },
           "workspace": {
             "type": "string"

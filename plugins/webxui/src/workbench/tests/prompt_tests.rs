@@ -99,6 +99,8 @@ fn delivery_prompts_render_through_the_workbench_capability() {
                     "requirement_id": "req-0001",
                     "effort": "demo-app-req-0001",
                     "workspace": workspace.to_string_lossy(),
+                    "ticket_id": "ticket-1",
+                    "ticket_title": "实现第一张票",
                 }
             }),
         );

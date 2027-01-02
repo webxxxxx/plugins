@@ -21,6 +21,9 @@
     "webxui.wb_prompt_render@0": {
       "provider": "webxui"
     },
+    "webxui.wb_flow_dev_segments@0": {
+      "provider": "webxui"
+    },
     "webxui.wb_flow_delivery_check@0": {
       "provider": "webxui"
     },
@@ -366,24 +369,21 @@
         }
       },
       {
-        "id": "dev_prompt",
+        "id": "dev_segments",
         "kind": "task",
-        "uses": "webxui.wb_prompt_render@0",
+        "uses": "webxui.wb_flow_dev_segments@0",
         "in": {
-          "name": "delivery-development",
-          "variables": {
-            "project_id": {
-              "$from": "/input/project_id"
-            },
-            "requirement_id": {
-              "$from": "/input/requirement_id"
-            },
-            "effort": {
-              "$from": "/input/effort"
-            },
-            "workspace": {
-              "$from": "/nodes/dev_worktree/out/workspace"
-            }
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "workspace": {
+            "$from": "/nodes/dev_worktree/out/workspace"
           }
         }
       },
@@ -396,9 +396,21 @@
             "$from": "/nodes/agent_prompt/out/prompt"
           },
           "vars": {
-            "task": {
-              "$from": "/nodes/dev_prompt/out/prompt"
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
+            },
+            "workspace": {
+              "$from": "/nodes/dev_worktree/out/workspace"
             }
+          },
+          "segments": {
+            "$from": "/nodes/dev_segments/out/segments"
           },
           "workspace": {
             "$from": "/nodes/dev_worktree/out/workspace"
@@ -692,10 +704,10 @@
       },
       {
         "from": "dev_worktree",
-        "to": "dev_prompt"
+        "to": "dev_segments"
       },
       {
-        "from": "dev_prompt",
+        "from": "dev_segments",
         "to": "dev"
       },
       {

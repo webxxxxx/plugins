@@ -99,6 +99,7 @@
 - 托管审批挂起与重放（#289，ADR-0194）：托管 gate 等待操作员时返回 `Defer`，core 记录等待审批的非错误工具结果并发 `ToolCallCompleted(kind="awaiting_approval")`，Agent 页面不显示“工具调用被拒绝”红色错误；回合状态为 `paused`/flow `needs_input`。操作员批准后 worker 从同一 session transcript 按 `tool_call_id + tool_name` 找到原顶层工具调用，用原 arguments 构造新的唯一 `tool_call_id` 在下一 Attempt 由 core 直接执行（消费一次性 grant 或 remember），再继续模型循环，不让模型重写参数；审批/拒绝结果通过 `run_with_hidden_context` 作为内部 system 上下文，不显示为用户输入也不回显工具参数。同组含 question、调用来自 `batch`/`tools_call` 代理或历史不可定位时回退旧的提示重发 + 精确 grant 路径；拒绝操作员答案仍把原因交给模型调整。
 - 运行中策略同步（#292，ADR-0197）：新增 `managed_policy_update {workspace, auto_approval}` 宿主能力，按项目根（含 worktree）匹配未终态托管 WorkUnit，保留 `stage` 更新并持久化 policy，同时更新已注册受管 gate 的 `tools.auto_approve`；`apply_snapshot` 在本地已有 policy 时不再用旧 flow 快照覆盖。已 pending 的 approval Request 不被自动回答；question 自动回答阶段变化从下一 Attempt 生效；模型侧 `agent.*` 宿主工具仍禁用。
 - 强制 stage gate（#281，ADR-0190）：`managed_turn` 可选输入 `gate {id,title,description,approve,options}`；`approve` 固定为 `approve`，`options` 恰有 `approve`/`rework` 两个 id（label 自定义）。模型回合正常结束且没有待答问题/审批时，Worker 若尚未看到操作员批准，返回 kind=gate 的 `needs_input` RequestGroup；`decision=approve` 才批准，`decision=rework` 作为返工。批准记录与 gate 配置写入 `worker_context`，回答后在同一 session 续跑；未批准前绝不标 completed，gate 不参与推荐答案自动回答。返工把 `feedback` 作为同 session 的用户输入，修改完成后再次打开 gate。
+- 分段托管与步数检查点（#296，ADR-0201）：`managed_turn` 可选 `segments` 数组（每项是 prompt 变量覆盖对象）；Agent 用一个固定 prompt 模板逐项渲染，在同一 session/worktree 内按顺序为每个 segment 启动独立模型回合，`segment_index` 与已渲染 prompt 跨 Attempt 持久化（回答 Attempt 只带 `answers` 时仍能续当前票）。`max_model_steps` 只约束单个模型回合；达到上限后比较回合前后 git worktree 指纹（HEAD、`git diff HEAD --binary`、`git status --porcelain -z --untracked-files=all` 与未跟踪文件内容），有变化且该段自动续跑少于 4 次时以隐藏系统上下文继续，否则按 `turn_failed` 交回 flow recovery；没有 `segments` 时保持旧的单回合行为。
 
 - 受管会话前端只读（#278，ADR-0189；入口收口 #286/ADR-0191）：Agent 页面从当前会话行读取 `managed`，受管会话显示「Flow 托管 · 只读」，禁用输入区并把 question 卡片渲染为只读；header 的「打开 Flow 待办」调用 `POST /api/v1/plugins/webxui/ui-token` 后打开 `workbench.html?todo=1&workspace=<当前会话工作区>`（关闭待办后回 WebXUI 首页并打开对应项目）。直接 Agent 会话没有该标记，仍使用原有聊天/交互路径。
 
@@ -148,7 +149,7 @@
 | `retry_turn` | 原地重试上一回合失败/中断的模型步骤，不新增 user 消息；可选 `session_id`（active 或后台会话）与 `max_model_steps`；带 `session_id` 时后台/非 active 会话也可重试，UI `/retry` 不传参数仍作用于当前会话 |
 | `cancel` | 取消当前活动会话的运行中回合 |
 | `approve` | 批准/拒绝等待中的工具调用（`tool_call_id` + `approve`/`deny`） |
-| `managed_turn` | flow activity 绑定契约能力（effect `write`，非幂等）；直接调用只预检输入（含 gate 配置）并解析/固定 prompt，不创建会话或启动回合 |
+| `managed_turn` | flow activity 绑定契约能力（effect `write`，非幂等）；支持 `segments` 按票/分段逐项启动回合；直接调用只预检输入（含 gate 配置与 segments）并解析/固定 prompt，不创建会话或启动回合 |
 | `prompt_resolve` | `{name, plugin?}` 解析 Agent SPK `payload/prompts/<name>.md`，返回 `{plugin, name, version, sha256}` 并写 prompt pin 快照 |
 | `managed_status` | 读取 flow worker 注册状态、provider session/capacity、活跃 Attempt 租约与受管会话摘要（只读） |
 | `managed_policy_update` | 把项目最新 `auto_approval` 同步到匹配 workspace 的运行中托管 WorkUnit 与活动 gate；仅受信宿主/插件调用（write） |
