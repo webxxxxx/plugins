@@ -103,7 +103,8 @@
 - 分段开工确定性动作（#312，ADR-0216）：`segments[]` 可带 `on_start {tool, arguments}`；Agent 在每段模型回合前经 `host_client.call` 执行（`tool` 为 `<plugin>.<capability>`，拒绝 `svcd`/`flow`/`agent`/`mcp` 保留服务；`arguments` 必须是对象）。动作与 `segment_prompts` 对齐持久化为 `segment_starts`，回答 Attempt 从本地状态恢复；步数续跑、自动回答、审批重放不重复执行，恢复/重试 Attempt 在开始时重跑当前段（hook 必须幂等）；动作失败在模型回合前以 `segment_start_failed` 失败，不执行该段代码工作。
 
 - 托管会话直接交互（#313，ADR-0217；修订 #278/ADR-0189 的只读；#315 移除常驻状态横幅；#317 顶栏按钮改为图标；#318 改用独立 `inbox` 图标避免与 Deck `taskList` 重复）：允许直接对话与运行中 `steer` 插话；顶栏仅托管主会话显示图标按钮（title/aria-label「打开 Flow 待办」），G1–G4 gate 与 recovery 仍去 WebXUI。Worker 启动回合前等待会话空闲（lease lost / cancel 有确定收尾）。纯 question 待办沿用 question 卡片，回答经 `flow.requests.answer` 写回同一个 flow RequestGroup，不启动额外普通回合；含 approval 的待办组（含混合组）在会话内轻量「Flow 待办」面板整组提交；普通用户回合的 `approve` 照旧可用；`cancel` 仍拒绝托管会话。WebXUI 作为同一 RequestGroup 的另一入口无需改动。
-- 托管中断恢复记录最新 turn（#314，ADR-0218）：`record_turn_started` 每次以当前 turn 覆盖 `AttemptRecord.turn_id`；`mark_attempt_interrupted` / `run_attempt` 优先写最新已知 turn。恢复判定 Final 前校验传入 turn 是最近 transcript 中最大 turn，否则返回 Partial 走 `RECOVERY_CONTINUATION_PROMPT` 续跑；旧 turn 的 final 不再让多段 WorkUnit 提前完成。单 turn、finish 丢失且 transcript 已有 final 的免模型恢复保持。
+- 托管中断恢复记录最新 turn（#314，ADR-0218）：`record_turn_started` 每次以当前 turn 覆盖 `AttemptRecord.turn_id`；`mark_attempt_interrupted` / `run_attempt` 优先写最新已知 turn。恢复判定 Final 前校验传入 turn 是最近 transcript 中最大 turn，否则返回 Partial；旧 turn 的 final 不再让多段 WorkUnit 提前完成。单 turn、finish 丢失且 transcript 已有 final 的免模型恢复保持。
+- 未完成中断恢复走 `RetryLastStep`（#320，ADR-0221）：Partial 恢复按 `/retry` 语义原地重试上一个模型步骤，不把恢复说明追加成新的 user 消息；session 仍复用，用户消息数不变。问题/审批回答与已有失败 Attempt 的恢复路径不变。
 
 ## 能力
 
