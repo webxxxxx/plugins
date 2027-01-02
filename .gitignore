@@ -7,4 +7,8 @@ dist/
 .vite/
 node_modules/
 sdk/
+.cache/
+__pycache__/
 package/payload/bin/
+package/payload/web/
+.probe/
