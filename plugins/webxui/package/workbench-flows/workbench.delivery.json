@@ -433,6 +433,25 @@
         }
       },
       {
+        "id": "dev_commit",
+        "kind": "activity",
+        "uses": "webxui.wb_flow_main_commit@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "message": {
+            "$concat": [
+              "chore: record development tickets ",
+              {
+                "$from": "/input/requirement_id"
+              },
+              " before integration"
+            ]
+          }
+        }
+      },
+      {
         "id": "integrate",
         "kind": "activity",
         "uses": "webxui.wb_flow_worktree_integrate@0",
@@ -712,6 +731,10 @@
       },
       {
         "from": "dev",
+        "to": "dev_commit"
+      },
+      {
+        "from": "dev_commit",
         "to": "integrate"
       },
       {

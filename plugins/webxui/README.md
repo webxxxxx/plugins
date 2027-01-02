@@ -42,6 +42,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 - G1/G2/G4 是 Agent Worker 在模型回合结束且无待答问题时打开的 `gate` RequestGroup（`managed_turn.gate`，固定 approve/rework 选项）；返工反馈在同一 Agent session 继续，批准前 activity 不完成。Flow Request 待办是唯一人工待办 UI，人工门不参与自动审批。
 - 开发按票分段（#296，ADR-0201）：`dev` 不再用一次性 `delivery-development` prompt 让 Agent 在一个回合里做完全部票；`wb_flow_dev_segments` 读取当前 effort 的未完成实施票，按 `blocked_by` 稳定拓扑排序，逐票渲染 `delivery-development`（含 `ticket_id`/`ticket_title`/`task`）为 `segments`，交给同一个 `managed_turn`。Agent 在共享 worktree 内每票一个模型回合，每票仍限制 128 步；达到上限时只有 worktree 指纹出现真实变化才自动续跑（每票最多 4 次），否则交回 recovery；已关闭票不会再生成 segment。
+- 集成前票据提交（#297，ADR-0202）：Agent 关闭票据写的是项目主工作区 `.scratch`；`dev` 与 `integrate` 之间的 `dev_commit` activity 使用 `wb_flow_main_commit@0` 提交主工作区票据元数据，再执行 `integrate`，避免“主工作区有未提交改动”误阻塞共享 worktree 集成。`integrate` 的干净工作区门禁不变。
 - G1 后路由的 prototype 分支与 spec 直达分支在 `tickets_prompt` 汇合；该节点声明 `join: "any"`，两条分支任一满足即可继续拆票/开发，不能使用默认 `all`（#293/ADR-0198）。
 - 开发 worktree 创建前由 durable activity `wb_flow_main_commit` 提交主工作区中需求/原型/拆票阶段产生的全部改动，避免 worktree 看不到未提交的 spec/票据；质量阶段 `wb_flow_delivery_check stage=quality` 要求主工作区干净后才会进入 G4 后的构建/发布。
 - 工作台保存新需求时给 `wb_requirements_create` 传 `start_flow: true`，用同一次调用分配 effort 并启动新 flow；`wb_delivery_start` 是显式启动/重试入口，已有 active/parked run 时返回该 run。被未完成前置需求阻塞或已完成的需求不能重新启动。
