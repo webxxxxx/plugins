@@ -562,9 +562,43 @@ fn state_warning(state_hint: &str, reason: &str) -> String {
     )
 }
 
-/// 能力清单：3 个模板能力 + `tools` / `call` / `batch`（+ 票 7 的薄封装）。
+/// 能力清单：3 个模板能力 + `tools` / `call` / `batch` + 24 个上游同名薄封装。
 /// 必须与 `package/manifest.json` 的 capabilities 逐项一致（有 drift 测试盯着）。
-const CAPABILITIES: &[&str] = &["ping", "state", "bootstrap", "tools", "call", "batch"];
+///
+/// 上限 32 项（3 模板 + 3 桥 + 26 候选薄封装）；这里的 30 项是 26 候选去掉无头实测
+/// 跑不通的 `screenshot` 与 `call_app` 之后的结果。
+const CAPABILITIES: &[&str] = &[
+    "ping",
+    "state",
+    "bootstrap",
+    "tools",
+    "call",
+    "batch",
+    "list_commands",
+    "run_command",
+    "new_presentation",
+    "open_presentation",
+    "save_presentation",
+    "export",
+    "inspect_document",
+    "inspect_slide",
+    "list_presentations",
+    "render_slide",
+    "add_slide",
+    "go_to_slide",
+    "add_shape",
+    "add_text_box",
+    "set_text",
+    "insert_picture",
+    "insert_table",
+    "insert_chart",
+    "select",
+    "pointer",
+    "select_tool",
+    "key",
+    "type_text",
+    "agent_folders",
+];
 
 impl Plugin for DeckCraft {
     const CAPABILITIES: &'static [&'static str] = CAPABILITIES;

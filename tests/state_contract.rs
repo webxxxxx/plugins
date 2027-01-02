@@ -207,6 +207,7 @@ fn a_state_write_failure_warns_but_never_fails_the_capability() {
     // 把 state 目录堵成文件：state 写不进去（state patch 回 persisted:false 或报错）
     let state_dir = data_root().join("data").join("state");
     let _ = fs::remove_dir_all(&state_dir);
+    fs::create_dir_all(state_dir.parent().unwrap()).unwrap();
     fs::write(&state_dir, b"blocked").unwrap();
 
     let payload = call_tool(&mut app, "save_presentation", json!({ "path": "deck.pptx" }));

@@ -1,4 +1,4 @@
-//! 集成测试共用的夹具：临时读写根 + 测试替身 CLI + 桥/插件构造。
+﻿//! 集成测试共用的夹具：临时读写根 + 测试替身 CLI + 桥/插件构造。
 //!
 //! 只在 `tests/` 内用；不放被测逻辑。替身见 `tests/fixtures/fake_cli.rs`。
 //! 每个测试二进制只用到其中一部分，所以整个模块允许 dead_code。
@@ -7,10 +7,10 @@
 use deckcraft::bridge::{Bridge, CliSearch, ToolReply};
 use deckcraft::config::Settings;
 use deckcraft::DeckCraft;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use webxui_app_runtime::{Context, ToolOutcome};
+use webxui_app_runtime::{Context, Plugin, ToolOutcome};
 
 /// 上游 v0.21.0 的 27 个 MCP 工具（含上游自己的 `batch`）。
 pub const ALL_TOOLS: &str = "list_commands,run_command,new_presentation,open_presentation,save_presentation,export,inspect_document,inspect_slide,list_presentations,render_slide,add_slide,go_to_slide,add_shape,add_text_box,set_text,insert_picture,insert_table,insert_chart,select,pointer,select_tool,key,type_text,screenshot,call_app,agent_folders,batch";
@@ -190,6 +190,11 @@ pub fn json_of(outcome: ToolOutcome) -> Value {
 }
 
 /// 桥层调用：成功给 `ToolReply`，失败给可读错误文本。
+/// 走 `call` 透传（测试里常用的一组快捷方式）。
+pub fn call_of(app: &mut DeckCraft, tool: &str, arguments: Value) -> ToolOutcome {
+    app.call("call", &json!({ "tool": tool, "arguments": arguments }))
+}
+
 pub fn bridge_call(
     bridge: &mut Bridge,
     tool: &str,

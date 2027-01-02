@@ -87,6 +87,62 @@ fn the_manifest_declares_no_config_form_schema() {
 }
 
 #[test]
+fn manifest_declares_a_self_hosted_ui_entry() {
+    let ui = manifest()
+        .get("ui")
+        .cloned()
+        .expect("manifest 缺少 ui 声明（自带 UI 项目必须有 ui.entry）");
+    assert_eq!(
+        ui["type"],
+        json!("web"),
+        "上游 WebASM 静态站用宿主认识的可打开类型 web（static 打包器能过但宿主不认）"
+    );
+    assert_eq!(
+        ui["entry"],
+        json!("index.html"),
+        "ui.entry 是相对 payload/web/ 的入口文件名（宿主拼成 payload/web/<entry>）"
+    );
+}
+
+#[test]
+fn exec_path_keeps_the_payload_prefix_and_ui_entry_is_a_flat_filename() {
+    let manifest = manifest();
+    let exec_path = manifest["exec"]["path"].as_str().expect("exec.path 必须是字符串");
+    let ui_entry = manifest["ui"]["entry"].as_str().expect("ui.entry 必须是字符串");
+    assert_eq!(
+        exec_path, "payload/bin/deckcraft",
+        "插件后端二进制落在 payload/bin/deckcraft（Windows 打包时由宿主补 .exe）"
+    );
+    assert!(
+        !ui_entry.contains('/') && !ui_entry.contains('\\'),
+        "ui.entry 是 payload/web/ 下的入口文件名，不应带目录前缀，实际是 {ui_entry}"
+    );
+    assert!(
+        !ui_entry.starts_with("payload/"),
+        "写 payload/web/index.html 会被宿主再拼一次，实际是 {ui_entry}"
+    );
+}
+
+#[test]
+fn the_manifest_declares_an_icon_the_console_can_serve() {
+    // 控制台的插件列表只认 manifest.icons；图标取自上游 web zip 里的 app 图标（未修改）。
+    let icons = manifest()
+        .get("icons")
+        .cloned()
+        .expect("manifest 缺 icons：控制台列表会显示不出图标");
+    let ico = icons["ico"]
+        .as_str()
+        .expect("icons.ico 必须是 payload 相对路径");
+    assert_eq!(ico, "payload/icons/deckcraft.ico");
+    assert!(ico.starts_with("payload/"), "图标要落在 payload/ 下，实际是 {ico}");
+    let bytes = include_bytes!("../package/payload/icons/deckcraft.ico");
+    assert!(
+        bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]),
+        "package/payload/icons/deckcraft.ico 要是真的 ICO 文件"
+    );
+}
+
+#[test]
 fn the_manifest_keeps_the_template_protocol_and_metadata() {
     let manifest = manifest();
     assert_eq!(manifest["id"], json!("deckcraft"));

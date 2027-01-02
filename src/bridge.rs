@@ -78,8 +78,40 @@ pub const WRAPPER_CANDIDATES: &[&str] = &[
 /// 实际交付的同名薄封装清单：由 headless 实测裁定（票 `7`），必须与
 /// `package/manifest.json` 的 capabilities 逐项一致。
 ///
-/// 票 `6` 还没接薄封装：这里空着，所有上游工具都经 `call` 与 `batch` 可达。
-pub const WRAPPER_TOOLS: &[&str] = &[];
+/// 实测结论（上游 v0.21.0 + 自带 `deckcraft-cli` + `--headless`）：26 个候选里 24 个可用；
+/// `screenshot` 与 `call_app` 明确要「打开的 DeckCraft 窗口」，无头不可用，**不做薄封装**，
+/// 只保留经 `call` 的可达性（`call` 报什么就透传什么；原文见 README 与验收记录）。
+///
+/// 若以后实测发现某个工具跑不通了，从这里删掉并同步 manifest —— 有 drift 测试盯着。
+pub const WRAPPER_TOOLS: &[&str] = &[
+    "list_commands",
+    "run_command",
+    "new_presentation",
+    "open_presentation",
+    "save_presentation",
+    "export",
+    "inspect_document",
+    "inspect_slide",
+    "list_presentations",
+    "render_slide",
+    "add_slide",
+    "go_to_slide",
+    "add_shape",
+    "add_text_box",
+    "set_text",
+    "insert_picture",
+    "insert_table",
+    "insert_chart",
+    "select",
+    "pointer",
+    "select_tool",
+    "key",
+    "type_text",
+    "agent_folders",
+];
+
+/// 无头实测跑不通、只留 `call` 可达性的候选（窗口专属工具）。
+pub const HEADLESS_UNAVAILABLE_TOOLS: &[&str] = &["screenshot", "call_app"];
 
 /// 上游会报在工具面里、但答案本来就是插件配置的能力：由插件直接回答（不起进程）。
 ///

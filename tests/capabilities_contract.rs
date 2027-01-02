@@ -5,7 +5,9 @@
 mod common;
 
 use common::{error_of, json_of, text_of, upstream_payload, Fixture};
-use deckcraft::bridge::{LOCAL_CAPABILITIES, WRAPPER_TOOLS};
+use deckcraft::bridge::{
+    HEADLESS_UNAVAILABLE_TOOLS, LOCAL_CAPABILITIES, WRAPPER_CANDIDATES, WRAPPER_TOOLS,
+};
 use serde_json::{json, Value};
 use webxui_app_runtime::{Plugin, ToolOutcome};
 
@@ -376,9 +378,22 @@ fn a_wrapper_batch_capability_still_answers_with_json_text() {
 }
 
 #[test]
-fn the_wrapper_list_is_empty_until_headless_measurement_decides_it() {
-    // 票 6 不预设薄封装清单：一切都经 call / batch 可达；票 7 实测后再填充。
-    assert!(WRAPPER_TOOLS.is_empty(), "票 6 的薄封装清单应当为空：{WRAPPER_TOOLS:?}");
+fn the_wrapper_list_is_the_measured_headless_surface() {
+    // 票 7 的实测裁定：26 个候选里 24 个可用，screenshot / call_app 要打开的窗口。
+    assert_eq!(WRAPPER_TOOLS.len(), 24, "{WRAPPER_TOOLS:?}");
+    for name in HEADLESS_UNAVAILABLE_TOOLS {
+        assert!(
+            !WRAPPER_TOOLS.contains(name),
+            "{name} 无头不可用，不该做薄封装（只留 call 可达）"
+        );
+        assert!(
+            WRAPPER_CANDIDATES.contains(name),
+            "{name} 本来是候选之一"
+        );
+    }
+    assert_eq!(HEADLESS_UNAVAILABLE_TOOLS, &["screenshot", "call_app"]);
+    let declared = <deckcraft::DeckCraft as svcd_plugin::Plugin>::CAPABILITIES;
+    assert_eq!(declared.len(), 30, "3 模板 + 3 桥 + 24 薄封装，上限 32：{declared:?}");
 }
 
 #[test]
