@@ -19,6 +19,7 @@ import {
   describeRequestSchema,
   initialDraft,
   parseOptionLabels,
+  questionDescriptionIntro,
   validateSchemaValue,
 } from "../package/payload/web/workbench-request-schema.mjs";
 import { createFlowRequestsController } from "../package/payload/web/workbench-requests-controller.mjs";
@@ -219,7 +220,7 @@ test("groupRequests groups by run/group, preserves titles, projections and deadl
   assert.equal(groups[0].role, "operator");
   const pending = groups.find((group) => group.key === requestGroupKey(question({ id: "q-1a" })));
   assert.equal(pending.requests.length, 2);
-  assert.equal(pending.title, "选择部署方式 等 2 项");
+  assert.equal(pending.title, "待回答 2 个问题");
   assert.equal(pending.answerable, true);
   assert.equal(pending.kind, "question");
   assert.equal(pending.template, "question");
@@ -248,7 +249,7 @@ test("schema fields describe question options, labels, multi-select and free tex
   assert.equal(selected.kind, "enum-array");
   assert.equal(selected.multiple, false);
   assert.deepEqual(selected.options, [
-    { value: "a", label: "Docker 部署" },
+    { value: "a", label: "Docker 部署", recommended: true },
     { value: "b", label: "原生二进制" },
   ]);
   assert.equal(freeText.kind, "string");
@@ -269,6 +270,16 @@ test("schema fields describe question options, labels, multi-select and free tex
   assert.equal(multi.fields[0].multiple, true);
   assert.deepEqual(initialDraft(question()).fields.selected, ["a"]);
   assert.equal(initialDraft(question()).fields.freeText, "");
+});
+
+test("question description intro keeps custom text and drops generated options", () => {
+  assert.equal(questionDescriptionIntro("选项：\n- a: Docker 部署\n- b: 原生二进制"), "");
+  assert.equal(
+    questionDescriptionIntro("需要确认部署方式。\n\n选项：\n- a: Docker 部署\n\n推荐：a"),
+    "需要确认部署方式。",
+  );
+  assert.equal(questionDescriptionIntro("只有自定义说明"), "只有自定义说明");
+  assert.equal(questionDescriptionIntro(null), "");
 });
 
 test("root scalar and unsupported schemas fall back to scalar/JSON fields", () => {

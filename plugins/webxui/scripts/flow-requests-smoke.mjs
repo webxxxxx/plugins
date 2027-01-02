@@ -536,6 +536,17 @@ try {
       `Boolean(${cardExpr("g-question")}?.querySelector('[data-request-field="freeText"]')) && Boolean(${cardExpr("g-question")}?.querySelector('input[data-request-field="selected"][value="b"]'))`,
     ),
   );
+  check(
+    "question 题干不重复显示生成块",
+    await waitFor(`(() => {
+      const description = ${cardExpr("g-question")}?.querySelector('.wb-request-description');
+      return !description || !description.textContent.includes('选项：');
+    })()`),
+  );
+  check(
+    "推荐选项就地显示推荐徽标",
+    await waitFor(`Boolean(${cardExpr("g-question")}?.querySelector('.wb-option-recommended'))`),
+  );
   if (process.env.SMOKE_FORM_SCREENSHOT) {
     await evaluate(`${cardExpr("g-question")}?.scrollIntoView({ block: "center" })`);
     const shot = await send("Page.captureScreenshot", { format: "png" });

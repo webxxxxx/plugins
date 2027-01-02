@@ -1,6 +1,10 @@
 // Flow Request 待办 DOM 渲染（ADR-0189）：只读 controller 状态与回调，不直接请求。
 
-import { describeRequestSchema, templateForRequest } from "./workbench-request-schema.mjs";
+import {
+  describeRequestSchema,
+  questionDescriptionIntro,
+  templateForRequest,
+} from "./workbench-request-schema.mjs";
 import {
   deadlineInfo,
   formatAnswer,
@@ -25,6 +29,16 @@ function isApprovalRequest(request) {
   return request?.kind === "approval";
 }
 
+function isQuestionRequest(request) {
+  return request?.kind === "question";
+}
+
+function visibleRequestDescription(request) {
+  if (isApprovalRequest(request)) return "";
+  if (isQuestionRequest(request)) return questionDescriptionIntro(request.description);
+  return request.description || "";
+}
+
 function decodeGroupKey(value) {
   try {
     return decodeURIComponent(value || "");
@@ -33,16 +47,22 @@ function decodeGroupKey(value) {
   }
 }
 
-function renderRequestItem(detail, request) {
+function renderRequestItem(detail, request, position = null) {
   const item = document.createElement("fieldset");
   item.className = "wb-request-item";
   item.dataset.requestItem = request.id;
   const legend = document.createElement("legend");
+  if (position) {
+    legend.append(
+      el("span", "wb-request-question-index", `${position.index}/${position.total}`),
+    );
+  }
   legend.append(el("span", "wb-request-item-title", request.title || request.id));
-  if (request.kind) legend.append(badge(requestKindLabel(request)));
+  if (request.kind && !isQuestionRequest(request)) legend.append(badge(requestKindLabel(request)));
   item.append(legend);
-  if (request.description && !isApprovalRequest(request)) {
-    item.append(el("p", "wb-meta wb-request-description", request.description));
+  const description = visibleRequestDescription(request);
+  if (description) {
+    item.append(el("p", "wb-meta wb-request-description", description));
   }
   const draft = detail.drafts.get(request.id);
   const form = describeRequestSchema(request);
@@ -72,8 +92,9 @@ function renderReadOnlyItem(request) {
   const item = el("section", "wb-request-readonly");
   item.append(el("h5", "wb-request-item-title", request.title || request.id));
   item.append(el("p", "wb-meta", `状态：${requestStatusLabel(request)}${request.kind ? ` · ${requestKindLabel(request)}` : ""}`));
-  if (request.description && !isApprovalRequest(request)) {
-    item.append(el("p", "wb-meta wb-request-description", request.description));
+  const description = visibleRequestDescription(request);
+  if (description) {
+    item.append(el("p", "wb-meta wb-request-description", description));
   }
   const answer = el("pre", "wb-request-answer");
   answer.textContent = request.answer === undefined || request.answer === null
@@ -165,7 +186,15 @@ function renderDetail(detail, group) {
   }
   if (group.answerable) {
     wrap.append(el("p", "wb-meta", "整组一次提交。确认后 flow 会原子写入答案，并在同一 WorkUnit 排队下一次 Attempt。"));
-    for (const request of group.requests) wrap.append(renderRequestItem(detail, request));
+    const questionTotal = group.requests.filter(isQuestionRequest).length;
+    let questionIndex = 0;
+    for (const request of group.requests) {
+      const position =
+        isQuestionRequest(request) && questionTotal > 1
+          ? { index: ++questionIndex, total: questionTotal }
+          : null;
+      wrap.append(renderRequestItem(detail, request, position));
+    }
     if (detail.submitError) {
       const error = el("p", "wb-request-error");
       error.setAttribute("role", "alert");

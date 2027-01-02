@@ -134,6 +134,11 @@ function optionInput(requestId, field, option, checked, type, disabled) {
   input.dataset.requestFieldKind = field.kind;
   if (field.multiple) input.dataset.multiple = "1";
   label.append(input, el("span", "wb-option-text", option.label));
+  if (option.recommended) {
+    const tag = el("span", "wb-badge wb-option-recommended", "推荐");
+    tag.setAttribute("aria-label", "推荐选项");
+    label.append(tag);
+  }
   return label;
 }
 
