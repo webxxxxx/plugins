@@ -339,7 +339,8 @@ export function createAgentFlowRequestsPanel({
     const title = document.createElement("strong");
     title.textContent = "Flow 待办";
     const hint = document.createElement("span");
-    hint.textContent = "审批与混合待办可直接在这里处理；G1–G4 门禁与恢复裁决仍打开 Flow 待办。";
+    hint.textContent =
+      "审批与混合待办可直接在这里处理；G1–G4 门禁与恢复裁决请到 WebXUI 工作台处理。";
     head.append(title, hint);
     node.append(head);
     if (loadError) {

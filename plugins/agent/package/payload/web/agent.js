@@ -20,7 +20,7 @@ import { createPresetToolPickers } from './agent-preset-tools.js';
 import { createChildSessionLoader } from './agent-child-session.js';
 import { ICON_PATHS, iconSvg } from './agent-icons.js';
 import { summarizeBackgroundTasks } from './agent-task-summary.js';
-import { managedSessionInfo, openFlowRequestsTodo } from './agent-managed-session.js';
+import { managedSessionInfo } from './agent-managed-session.js';
 import { createAgentFlowRequestsPanel } from './agent-flow-requests.js';
 import { showAgentToast } from './agent-toast.js';
 
@@ -2810,8 +2810,6 @@ function updateChrome() {
   if (readonlyActive || createSessionView) hideSlashMenu();
   if (compact) compact.disabled = view.running || readonlyActive || createSessionView;
   if (newSession) newSession.disabled = false;
-  const managedTodo = byId('managed_open_todo');
-  if (managedTodo) managedTodo.hidden = !view.managed || view.activeTab !== 'main';
   flowRequestsPanel?.setContext(view.managedWorkUnitId, view.activeTab === 'main');
   updateHeaderControls();
   panelHost.setRegions(ensurePanelRegions());
@@ -8002,7 +8000,6 @@ function setupToolbarIcons() {
   configure('send_button', 'send', '发送', true);
   configure('compact_button', 'compact', '压缩上下文');
   configure('refresh_button', 'refresh', '刷新');
-  configure('managed_open_todo', 'inbox', '打开 Flow 待办（G1–G4 门禁与 recovery）');
   const input = promptInput();
   if (input) input.title = '输入指令，Enter 发送，Shift+Enter 换行';
   ensureComposerToolbar();
@@ -9594,15 +9591,6 @@ function handleMessage(method, params) {
   }
 }
 function bindEvents() {
-  byId('managed_open_todo')?.addEventListener('click', () => {
-    void openFlowRequestsTodo({
-      ui,
-      showToast,
-      location,
-      window,
-      workspace: workspaceFromSessions(view.sessions, view.sessionId),
-    });
-  });
   document.addEventListener('mouseup', () => {
     window.setTimeout(handleTextSelection, 0);
   });
