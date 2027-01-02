@@ -5,6 +5,7 @@
 - 关联 issue：#320
 - 关联代码：`plugins/agent/src/plugin/managed/attempt.rs`、`recovery.rs`、`runner.rs`、`managed/tests/cases.rs`
 - 关联 ADR：ADR-0218
+- 后续修订：任务失败（`finished_failed` / previous_failed）的重试语义由 ADR-0223（#322）拆分；本 ADR 的 `interrupted + Partial -> RetryLastStep` 决定继续有效，README 中“问题/审批回答与已有失败 Attempt 的恢复路径不变”一句由 ADR-0223 修订。
 
 ## 背景与事实
 
