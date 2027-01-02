@@ -10,6 +10,7 @@ import {
   pendingGroupCount,
   requestGroupKey,
   requestGroupPayload,
+  sortHistoryGroups,
 } from "./workbench-requests-model.mjs";
 
 function defaultSubmissionId() {
@@ -206,7 +207,7 @@ export function createFlowRequestsController({
         seen.add(key);
         return true;
       });
-      const nextGroups = groupRequests(deduped, { order: "desc" });
+      const nextGroups = sortHistoryGroups(groupRequests(deduped, { order: "desc" }));
       state.historyRows = deduped;
       state.historyGroups = nextGroups;
       state.historyLoaded = true;

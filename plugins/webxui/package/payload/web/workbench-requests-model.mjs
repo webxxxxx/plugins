@@ -32,6 +32,38 @@ export function requestKindLabel(row) {
   return REQUEST_KIND_LABELS[row?.kind] || row?.kind || "请求";
 }
 
+const DELIVERY_NODE_LABELS = {
+  require: "需求与规格",
+  proto: "原型",
+  tickets: "拆票",
+  dev: "开发",
+  integrate: "集成",
+  quality: "质量检查",
+  build: "构建",
+  publish: "发布",
+};
+
+const DELIVERY_STAGE_RANK = {
+  require: 0,
+  proto: 1,
+  tickets: 2,
+  dev: 3,
+  integrate: 4,
+  quality: 5,
+  build: 6,
+  publish: 7,
+};
+
+/** 固定英文恢复标题的展示中文；不改写宿主保存的原始标题。 */
+export function requestTitleLabel(request) {
+  const raw = String(request?.title || request?.id || "请求");
+  const match = /^Recovery decision for activity (.+)$/.exec(raw);
+  if (!match) return raw;
+  const node = String(request?.node || match[1]);
+  const stage = DELIVERY_NODE_LABELS[node];
+  return stage ? `${stage}阶段恢复裁决` : `恢复裁决：${match[1]}`;
+}
+
 export function templateLabel(template) {
   return REQUEST_TEMPLATE_LABELS[template] || template || "通用表单";
 }
@@ -119,7 +151,7 @@ export function groupRequests(rows, { order = "asc" } = {}) {
           ? "open"
           : "closed";
     const kind = String(first.group_kind ?? first.kind ?? "question");
-    const firstTitle = String(first.title || group.groupId || "请求组");
+    const firstTitle = requestTitleLabel(first) || group.groupId || "请求组";
     const title =
       kind === "question" && group.requests.length > 1
         ? state === "open"
@@ -161,6 +193,88 @@ export function groupRequests(rows, { order = "asc" } = {}) {
 
 export function pendingGroupCount(groups) {
   return (Array.isArray(groups) ? groups : []).filter((group) => group.state === "open").length;
+}
+
+function runStartedAt(runId) {
+  const match = /^run-(\d+)(?:-|$)/.exec(String(runId ?? ""));
+  return match ? Number(match[1]) : null;
+}
+
+function finiteTime(...values) {
+  for (const value of values) {
+    const number = Number(value);
+    if (value !== null && value !== undefined && Number.isFinite(number) && number > 0) {
+      return number;
+    }
+  }
+  return null;
+}
+
+function groupTimeline(group) {
+  const first = group?.first ?? {};
+  return {
+    resolved: finiteTime(
+      first.resolved_at_ms,
+      first.resolvedAtMs,
+      first.answered_at_ms,
+      first.answeredAtMs,
+      group?.resolvedAtMs,
+    ),
+    created: finiteTime(
+      first.created_at_ms,
+      first.createdAtMs,
+      first.opened_at_ms,
+      first.openedAtMs,
+      group?.createdAtMs,
+    ),
+  };
+}
+
+function groupAttempt(group) {
+  const attempt = String(group?.attemptId ?? group?.first?.attempt_id ?? "");
+  const parts = attempt.split(":");
+  const last = Number(parts[parts.length - 1]);
+  return Number.isFinite(last) ? last : 0;
+}
+
+function compareHistoryGroups(left, right) {
+  const leftTime = groupTimeline(left);
+  const rightTime = groupTimeline(right);
+  const leftEvent = leftTime.resolved ?? leftTime.created;
+  const rightEvent = rightTime.resolved ?? rightTime.created;
+  if (leftEvent !== null && rightEvent !== null && leftEvent !== rightEvent) {
+    return rightEvent - leftEvent;
+  }
+
+  const leftRun = runStartedAt(left.runId);
+  const rightRun = runStartedAt(right.runId);
+  if (leftRun !== null && rightRun !== null && leftRun !== rightRun) {
+    return rightRun - leftRun;
+  }
+
+  if (
+    left.flow === "webxui.workbench.delivery" &&
+    right.flow === "webxui.workbench.delivery" &&
+    leftRun !== null &&
+    rightRun !== null &&
+    leftRun === rightRun
+  ) {
+    const leftRank = DELIVERY_STAGE_RANK[left.node];
+    const rightRank = DELIVERY_STAGE_RANK[right.node];
+    if (leftRank !== undefined && rightRank !== undefined && leftRank !== rightRank) {
+      return rightRank - leftRank;
+    }
+    const attempt = groupAttempt(right) - groupAttempt(left);
+    if (attempt !== 0) return attempt;
+  }
+
+  // 缺少可推导时间线时保留调用方传入的宿主/旧顺序，不猜测先后。
+  return 0;
+}
+
+/** 历史可推导时间线倒序；优先真实时间字段，delivery 回退到阶段/attempt。 */
+export function sortHistoryGroups(groups) {
+  return Array.isArray(groups) ? [...groups].sort(compareHistoryGroups) : [];
 }
 
 export function deadlineInfo(value, now = Date.now()) {

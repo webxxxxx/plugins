@@ -14,6 +14,8 @@ import {
   requestGroupKey,
   requestGroupPayload,
   requestOutcomeLabel,
+  requestTitleLabel,
+  sortHistoryGroups,
   templateForRequest,
   templateLabel,
 } from "../package/payload/web/workbench-requests-model.mjs";
@@ -292,6 +294,90 @@ test("groupRequests can reverse the whole host order for history", () => {
   assert.deepEqual(
     descending[2].requests.map((request) => request.id),
     ["q-1a", "q-1b"],
+  );
+});
+
+test("recovery titles are localized without changing stored request titles", () => {
+  const build = recovery({
+    title: "Recovery decision for activity build",
+    node: "build",
+  });
+  assert.equal(requestTitleLabel(build), "构建阶段恢复裁决");
+  assert.equal(
+    requestTitleLabel(recovery({
+      title: "Recovery decision for activity dev",
+      node: "dev",
+    })),
+    "开发阶段恢复裁决",
+  );
+  assert.equal(requestTitleLabel({ title: "选择部署方式" }), "选择部署方式");
+  assert.equal(build.title, "Recovery decision for activity build");
+});
+
+test("history order follows run, delivery stage and attempt instead of request id", () => {
+  const run = "run-1798861256506-3";
+  const rowFor = (kind, node, groupId, attempt) =>
+    question({
+      id: `${node}-${attempt}`,
+      group_id: groupId,
+      run_id: run,
+      run,
+      flow: "webxui.workbench.delivery",
+      kind,
+      group_kind: kind,
+      node,
+      attempt_id: `att-wu-${run}:${node}:1:${attempt}`,
+      title:
+        kind === "recovery"
+          ? `Recovery decision for activity ${node}`
+          : `${node} gate`,
+      status: "resolved",
+      state: "resolved",
+      group_state: "resolved",
+    });
+  const rows = [
+    rowFor("gate", "require", "g-require", 1),
+    rowFor("recovery", "dev", "g-dev1", 1),
+    rowFor("recovery", "dev", "g-dev2", 2),
+    rowFor("recovery", "integrate", "g-integrate", 1),
+    rowFor("gate", "quality", "g-quality", 1),
+    rowFor("recovery", "build", "g-build", 1),
+  ];
+  const history = sortHistoryGroups(groupRequests(rows, { order: "desc" }));
+  assert.deepEqual(
+    history.map((group) => group.groupId),
+    ["g-build", "g-quality", "g-integrate", "g-dev2", "g-dev1", "g-require"],
+  );
+  assert.equal(
+    history.find((group) => group.groupId === "g-build").title,
+    "构建阶段恢复裁决",
+  );
+
+  const oldRun = question({
+    id: "old",
+    group_id: "g-old",
+    run_id: "run-1798800000000-1",
+    run: "run-1798800000000-1",
+    flow: "webxui.workbench.delivery",
+    node: "publish",
+    status: "resolved",
+    state: "resolved",
+    group_state: "resolved",
+  });
+  const newerRun = question({
+    id: "new",
+    group_id: "g-new",
+    run_id: "run-1798861256506-3",
+    run: "run-1798861256506-3",
+    flow: "webxui.workbench.delivery",
+    node: "require",
+    status: "resolved",
+    state: "resolved",
+    group_state: "resolved",
+  });
+  assert.equal(
+    sortHistoryGroups(groupRequests([newerRun, oldRun]))[0].groupId,
+    "g-new",
   );
 });
 
