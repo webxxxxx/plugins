@@ -49,6 +49,46 @@ sys.exit(qiniu_prebuild.main(["--manifest", "prebuild.json", "--dir", ".cache/pr
 
 （`SECRET_EXE` / `SECRET_ENV` 怎么定：组件装在 `<data>/cores/secret/<version>/payload/bin/secret`，调用时给 `SVCD_PLUGIN_DIR=<version 目录>` 与 `SVCD_CONFIG=<组件目录>/config`，能力名当第一个参数，JSON 参数走 stdin。）
 
+### 0.2 svcd HTTP 能力面的已验证取法
+
+没有独立的 `secret` 可执行文件时，用宿主 operator HTTP 面取同一组凭据，仍然只注入子进程环境：
+
+```python
+import json, os, subprocess, sys, urllib.request
+
+BASE = "http://127.0.0.1:8787"
+body = json.dumps({"name": "secret.get", "arguments": {"id": "qiniu"}}).encode()
+req = urllib.request.Request(
+    BASE + "/api/v1/call",
+    data=body,
+    headers={"content-type": "application/json", "X-Svcd-Csrf": "1", "Origin": BASE},
+    method="POST",
+)
+resp = json.loads(urllib.request.urlopen(req).read())
+# svcd 0.2.x 的 secret.get 直接返回组对象（顶层有 items 和 ak/sk/bucket/domain）；
+# 兼容旧版 result.content[0].text 包一层 JSON 的形状。
+data = resp if isinstance(resp.get("items"), dict) else json.loads(resp["result"]["content"][0]["text"])
+items = data["items"]
+
+env = os.environ.copy()
+env.update({
+    "QINIU_ACCESS_KEY": items["ak"],
+    "QINIU_SECRET_KEY": items["sk"],
+    "QINIU_BUCKET": items["bucket"],
+    "QINIU_DOMAIN": items["domain"],
+})
+# 先派生上传清单（示例：DeckCraft 的 prebuild_mirror.py）
+subprocess.run(
+    [sys.executable, "scripts/prebuild_mirror.py", "manifest",
+     "--out", ".cache/prebuild/upload-manifest.json"],
+    check=True, env=env,
+)
+# 项目 wrapper 会再次自行派生清单；有它时优先直接运行它
+subprocess.run([sys.executable, "scripts/prebuild_mirror.py", "upload"], check=True, env=env)
+```
+
+要点：`secret.get` 的响应同时有顶层平铺的 `ak/sk/bucket/domain`，也有 `items` 子对象；`prebuild_upload.py` 两种形状都兼容，优先取顶层 `items`。不要在命令输出、issue、日志或文档里回显这些值。若没有项目 wrapper，使用 §3.2 的通用 `qiniu_prebuild.py`，并把派生清单交给它的 `--manifest`。
+
 ## 1. 什么时候用
 
 适用：
@@ -123,6 +163,8 @@ python3 scripts/qiniu_prebuild.py --manifest prebuild.json --dir .cache/prebuild
 
 ### 3.2 真正上传
 
+先确认 `--manifest` 的形状：本文的 `--manifest` 是 `qiniu_prebuild.py` 的**镜像清单**（至少 `prefix`、`version`、`files`），不是所有项目自己的 `prebuild.json`。有的项目 `prebuild.json` 是 pin 文件（如 DeckCraft 的 `web`/`cli` 分组），形状不同；先运行项目自带的派生脚本（DeckCraft：`python scripts/prebuild_mirror.py manifest --out .cache/prebuild/upload-manifest.json`），再把派生清单交给 `qiniu_prebuild.py`，或直接运行项目 wrapper 的 `upload`（它负责派生、上传和逐对象回读）。
+
 ```bash
 export QINIU_ACCESS_KEY=...
 export QINIU_SECRET_KEY=...
@@ -154,6 +196,29 @@ cp <plugins-repo>/skills/qiniu-prebuild/scripts/qiniu_prebuild.py scripts/qiniu_
 ```
 
 然后把项目的 `prebuild.json` 按上面格式放好，按 §3.1/§3.2 调用。若只想从本仓库直接运行，使用仓库里的路径即可；工具不会读取仓库内其它文件。测试也可以随工具一起复制（`test_qiniu_prebuild.py` 只用标准库和假 `qiniu` 模块）。
+
+### 3.4 封装入口：本地与 GitHub CI 用同一个脚本
+
+`scripts/prebuild_upload.py` 把“取凭据 → 准备资产 → 推导上传清单 → 校验 → 上传 → 回读”封在 skill 里。两种运行方式只差 `--mode`，`--mode` 必填：
+
+```bash
+# 本地直接上传：从本机 svcd 的 secret 组 qiniu 取凭据，或使用已导出的 QINIU_* 环境变量
+python skills/qiniu-prebuild/scripts/prebuild_upload.py \
+  --mode local --project plugins/DeckCraft
+
+# GitHub CI / 容器：只读 runner 注入的 QINIU_* 环境变量，不访问本机 secret
+python3 skills/qiniu-prebuild/scripts/prebuild_upload.py \
+  --mode githubci --project . --manifest prebuild.json
+```
+
+- `--mode local`：如果 `QINIU_ACCESS_KEY`、`QINIU_SECRET_KEY`、`QINIU_BUCKET`、`QINIU_DOMAIN` 已在环境中，直接使用；否则通过 svcd operator HTTP（默认 `http://127.0.0.1:8787/api/v1/call`，`secret.get` + 组 `qiniu`）注入变量，不落盘、不打印明文。可用 `--secret-url` / `--secret-group` 覆盖地址和组名。
+- `--mode githubci`：不访问 svcd/本机 secret；真实上传缺任一 `QINIU_*` 就失败，dry-run 不需要凭据。Docker 镜像的 ENTRYPOINT 已固定为 `--mode githubci`。
+- 清单来源优先级（从高到低）：`--upload-command`（项目自己的上传命令，上传与校验由项目脚本负责）→ 显式 `--manifest` → `--manifest-command`（把输出路径放在环境变量 `PREBUILD_UPLOAD_MANIFEST`，临时文件写在 `<cache-dir>` 内、用后删除）→ 项目 `scripts/prebuild_mirror.py`（有该脚本时跑它的 `plan` / `upload`）→ generic `prebuild.json`（必须含 `prefix`/`version`/`files`）。
+- generic 路径的资产目录是 `<cache-dir>/<version>/`（不是 `<cache-dir>` 本身）；`qiniu_prebuild.py` 只负责这个目录内的文件，生成并上传 `SHA256SUMS` 与 `manifest.json`。
+- `--prepare-command` 在项目根执行；本地直接在脚本里执行，GitHub workflow 里由 runner 在拉起容器前执行（可用 `gh`、`curl` 下载上游资产）。
+- `--upload-command` 在容器/项目根用 `bash -lc` 执行（镜像显式装了 bash），适合 PhotoCraft 这类清单形状不同、已有自校验上传脚本的项目。它不能和 `--dry-run` 同用（会明确失败，避免误上传）；需要预演时用项目自己的 `--dry-run` 或 generic/wrapper 路径。
+- generic 路径真实上传后会从 `QINIU_DOMAIN` 逐文件回读并核对 `manifest.json`、`SHA256SUMS` 和每个资产的 size/sha256；`--skip-verify` 只跳过这一步，不跳过凭据检查。wrapper 路径的回读由项目脚本自己完成。
+- `--mode` 必填。CI 容器和 `.github/workflows/prebuild-upload.yml` 已经固定走 `githubci`，不需要在 workflow 里再传凭据之外的参数。
 
 ## 4. 构建期怎么消费镜像
 
@@ -229,6 +294,40 @@ jobs:
 - 若项目把工具放在别处，改 `scripts/qiniu_prebuild.py` 路径即可；不需要复制本仓库的 workflow。
 - 只读/PR 场景跑 dry-run 或 `--out-dir`；真实上传用受保护分支、手动触发或 environment。
 
+### 5.1 通用上传容器与可复用 workflow
+
+根仓库提供：
+
+- `tools/docker/prebuild-upload.Dockerfile`：Python 3.12 slim + `qiniu==7.18.0` + curl/git；凭据只从环境注入；入口固定 `--mode githubci`。
+- `.github/workflows/prebuild-upload-image.yml`：main 上 Dockerfile/脚本变更或手动触发，构建并推送 `ghcr.io/<owner>/prebuild-upload:latest` 与 `:sha-<sha>`。
+- `.github/workflows/prebuild-upload.yml`：`workflow_call` + `workflow_dispatch` 的可复用上传 workflow。输入：`project_path`、`cache_dir`、`manifest`、`manifest_command`、`prepare_command`、`upload_command`、`dry_run`、`image`；secrets：`QINIU_ACCESS_KEY`、`QINIU_SECRET_KEY`、`QINIU_BUCKET`、`QINIU_DOMAIN`。真实上传缺 secrets 会直接失败，不会静默跳过。
+
+调用方只需提供项目差异：
+
+```yaml
+jobs:
+  upload:
+    uses: ./.github/workflows/prebuild-upload.yml
+    with:
+      project_path: plugins/my-plugin
+      # 不写 manifest/manifest_command 时，若有 scripts/prebuild_mirror.py 会自动走它的 plan/upload
+      prepare_command: |
+        set -euo pipefail
+        mkdir -p .cache/prebuild
+        gh release download "$TAG" -R owner/repo --dir .cache/prebuild --clobber
+    secrets:
+      QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
+      QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
+      QINIU_BUCKET: ${{ secrets.QINIU_BUCKET }}
+      QINIU_DOMAIN: ${{ secrets.QINIU_DOMAIN }}
+```
+
+- `prepare_command` 在 GitHub runner 上执行（checkout 后、容器前），可使用 `gh`/`curl`；`upload_command` 在容器内项目目录执行；两者都别把 secret 写进命令文本。
+- workflow 会登录 GHCR 并用 `docker run` 挂载 checkout，Qiniu secrets 只经 `-e` 注入。`packages: read` 权限和 GHCR 登录已配好；跨仓库复用时还需让目标仓库有该 GHCR 包的读权限（或把包设为 public）。
+- 通用 workflow 的默认镜像按 `github.repository_owner` 生成 `ghcr.io/<owner>/prebuild-upload:latest`；镜像发布 workflow 必须先在 main 上跑过一次。
+- 本仓库的 `.github/workflows/photocraft-prebuild.yml` 已是第一个 caller：runner 负责 `gh release download`，容器内运行 `plugins/photocraft/scripts/upload_prebuild.py`，并显式传递四项 Qiniu secrets。它没有引入 `dry_run` 输入（`--upload-command` 路径不做 dry-run）。
+- 现有 DeckCraft/GridCraft/WordCraft/zword 的项目 workflow 保持原样；它们仍可各自运行，但新项目优先复用上面的通用 workflow。
+
 ## 6. 回读验证
 
 上传后至少做一次回读（用真实域名；不要把域名写死）：
@@ -263,7 +362,9 @@ printf '%s  %s\n' '<manifest 中的 sha256>' 'my-plugin-v1.2.3-x86_64-unknown-li
 ## 8. 现有案例与边界
 
 - `plugins/zword/scripts/upload_prebuild.py`：预构建镜像的完整案例，支持从上游 release 取缺失归档（`--fetch`）、`docs`/`members` 元数据与独立 manifest 结构；`plugins/zword/.github/workflows/mirror-prebuild.yml` 是 CI 示例，`test_upload_prebuild.py` 是假 SDK 测试。
-- `plugins/photocraft/scripts/upload_prebuild.py` + `.github/workflows/photocraft-prebuild.yml`：从 `assets`/`web` 清单上传资产和 `_upload` 元数据的案例。
+- `plugins/photocraft/scripts/upload_prebuild.py` + `.github/workflows/photocraft-prebuild.yml`：从 `assets`/`web` 清单上传资产和 `_upload` 元数据的案例；该 workflow 现已改为通用 `prebuild-upload` workflow 的 caller（见 §5.1）。
+- `skills/qiniu-prebuild/scripts/prebuild_upload.py` + `test_prebuild_upload.py`：本 Skill 的 local/githubci 封装入口与离线测试；根仓库 `.github/workflows/prebuild-upload.yml` / `prebuild-upload-image.yml` 和 `tools/docker/prebuild-upload.Dockerfile` 是通用 CI 容器实现。
+- 已验证案例：DeckCraft `v0.21.0` 用 `--mode local --project plugins/DeckCraft` 上传 4 个平台资产 + `SHA256SUMS.txt` + 生成的 `SHA256SUMS` / `manifest.json`（共 7 个对象）到 `prebuild/deckcraft/v0.21.0/`，项目 wrapper 的 size + sha256 回读校验通过；本机 svcd 0.2.20 的 `secret.get` 顶层 `items` 形状已实测。`githubci` 路径的容器镜像需等 main 上镜像 workflow 构建后验证。
 - 这两个插件的既有上传脚本**没有**在本 Skill 引入时被重写（它们的 manifest/下载/工作流语义不同）；新项目用本 Skill 的通用工具，旧项目需要迁移时另立票并保留既有行为测试。
 - `plugins/WordCraft/scripts/prebuild_mirror.py` + `scripts/prepare_payload.py` + `.github/workflows/wordcraft-prebuild.yml`：现行完整案例，覆盖本 Skill 里几条硬要求 —— 从 `prebuild.json` 反推上传清单、`--pin` 回写 `sha256`/`size`、**版本目录不可变**（`manifest.json` 已存在就非零退出、一个对象都不写）、**上传后逐对象回读**（比 `size` + `sha256`，并核对 `manifest.json`/`SHA256SUMS` 的 `version`/`prefix`/`files` 集合）、凭据取自宿主 `secret` 组 `qiniu`、CI 在缺 secrets 时跳过而不是失败。
 - 相关：[ADR-0164](../../docs/adr/0164-qiniu-prebuild-skill-and-tool.md)、[docs/release.md](../../docs/release.md)、[reference/prebuild.example.json](reference/prebuild.example.json)。

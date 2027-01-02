@@ -1,0 +1,41 @@
+name: prebuild-upload-image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "tools/docker/prebuild-upload.Dockerfile"
+      - "skills/qiniu-prebuild/scripts/prebuild_upload.py"
+      - "skills/qiniu-prebuild/scripts/qiniu_prebuild.py"
+      - ".github/workflows/prebuild-upload-image.yml"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    name: prebuild-upload / multi-platform
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: tools/docker/prebuild-upload.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/prebuild-upload:latest
+            ghcr.io/${{ github.repository_owner }}/prebuild-upload:sha-${{ github.sha }}
