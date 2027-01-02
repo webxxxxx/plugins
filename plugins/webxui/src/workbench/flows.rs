@@ -54,11 +54,11 @@ pub trait FlowHost {
     }
 }
 
-/// 列出某项目在指定 flow 下的全部活跃 run；返回完整 RunView。
-pub(super) fn active_runs_for_project(
+fn runs_for_project(
     host: &dyn FlowHost,
     flow: &str,
     project_id: &str,
+    active_only: bool,
 ) -> Result<Vec<Value>, String> {
     let listed = host.list_runs(json!({ "flow": flow, "limit": 1000 }))?;
     let runs = listed
@@ -69,7 +69,7 @@ pub(super) fn active_runs_for_project(
     let mut active = Vec::new();
     for run in runs {
         let status = run.get("status").and_then(Value::as_str).unwrap_or("");
-        if !matches!(status, "queued" | "running" | "paused" | "parked") {
+        if active_only && !matches!(status, "queued" | "running" | "paused" | "parked") {
             continue;
         }
         let Some(run_id) = run
@@ -90,6 +90,24 @@ pub(super) fn active_runs_for_project(
         }
     }
     Ok(active)
+}
+
+/// 列出某项目在指定 flow 下的全部活跃 run；返回完整 RunView。
+pub(super) fn active_runs_for_project(
+    host: &dyn FlowHost,
+    flow: &str,
+    project_id: &str,
+) -> Result<Vec<Value>, String> {
+    runs_for_project(host, flow, project_id, true)
+}
+
+/// 列出某项目在指定 flow 下的全部 run（所有状态）；返回完整 RunView。
+pub(super) fn all_runs_for_project(
+    host: &dyn FlowHost,
+    flow: &str,
+    project_id: &str,
+) -> Result<Vec<Value>, String> {
+    runs_for_project(host, flow, project_id, false)
 }
 
 /// 查找同 flow 的活跃 run；可按项目与需求过滤，返回完整 RunView。

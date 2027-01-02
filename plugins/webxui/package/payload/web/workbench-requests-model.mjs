@@ -14,6 +14,7 @@ export const REQUEST_STATUS_LABELS = {
   resolved: "已处理",
   cancelled: "已取消",
   closed: "已关闭",
+  skipped: "已跳过",
 };
 
 export { REQUEST_KIND_LABELS, REQUEST_TEMPLATE_LABELS, templateForRequest };
@@ -73,26 +74,62 @@ export function requestStatusLabel(row) {
 }
 
 export function requestOutcomeLabel(request) {
-  if (
-    request?.kind === "approval" &&
-    request.answer &&
-    typeof request.answer === "object" &&
-    !Array.isArray(request.answer)
-  ) {
-    if (request.answer.decision === "approve") return "已通过";
-    if (request.answer.decision === "deny") return "已拒绝";
+  const kind = request?.kind;
+  const status = requestStatus(request);
+  if (isPendingRequest(request)) return requestStatusLabel(request);
+  const answer = request?.answer;
+  const hasAnswer =
+    answer !== undefined &&
+    answer !== null &&
+    answer !== "" &&
+    !(typeof answer === "object" && !Array.isArray(answer) && Object.keys(answer).length === 0);
+  if (hasAnswer && typeof answer === "object" && !Array.isArray(answer)) {
+    if (kind === "approval") {
+      if (answer.decision === "approve") return "已批准";
+      if (answer.decision === "deny") return "已拒绝";
+      if (answer.decision === "skip") return "已跳过";
+    }
+    if (kind === "gate") {
+      if (answer.decision === "approve") return "已批准";
+      if (answer.decision === "rework") return "已返工";
+      if (answer.decision === "deny") return "已拒绝";
+    }
+    if (kind === "recovery") {
+      const recovery = {
+        retry: "已重试",
+        fail: "已标记失败",
+        mark_success: "已标记成功",
+        cancel: "已取消",
+      };
+      if (recovery[answer.command]) return recovery[answer.command];
+    }
+    if (kind === "question") return "已回答";
+    return "已处理";
   }
+  if (kind === "question" && hasAnswer) return "已回答";
+  if (status === "cancelled") return "已取消";
+  if (status === "closed") return "已关闭";
+  if (status === "skipped") return "已跳过";
+  if (status === "resolved") return "已处理";
   return requestStatusLabel(request);
 }
 
 export function groupOutcomeLabel(requests) {
-  const rows = Array.isArray(requests) ? requests : [];
-  if (rows.length === 0 || rows.some((row) => row?.kind !== "approval")) return "";
-  const decisions = rows.map((row) => row?.answer?.decision);
-  if (decisions.some((decision) => decision !== "approve" && decision !== "deny")) return "";
-  if (decisions.every((decision) => decision === "approve")) return "已通过";
-  if (decisions.every((decision) => decision === "deny")) return "已拒绝";
-  return "部分通过";
+  const rows = Array.isArray(requests) ? requests.filter(Boolean) : [];
+  if (rows.length === 0) return "";
+  if (rows.every(isPendingRequest)) return "待处理";
+  const labels = rows.map(requestOutcomeLabel);
+  if (labels.every((label) => label === labels[0])) return labels[0];
+  if (rows.every((row) => row?.kind === "approval")) {
+    const decisions = rows.map((row) => row?.answer?.decision);
+    if (
+      decisions.some((decision) => decision === "approve") &&
+      decisions.some((decision) => decision === "deny")
+    ) {
+      return "部分批准";
+    }
+  }
+  return "部分已处理";
 }
 
 function groupIdOf(row) {

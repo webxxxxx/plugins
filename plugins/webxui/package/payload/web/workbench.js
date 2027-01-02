@@ -98,6 +98,11 @@ const flowRequests = createFlowRequestsController({
     renderFlowRequestList();
     updateTodoBadge();
   },
+  resolveRunScope: async () => {
+    if (!state.selected) return null;
+    const scope = await call("wb_flow_request_scope", { project_id: state.selected });
+    return Array.isArray(scope?.run_ids) ? scope.run_ids : [];
+  },
 });
 
 function renderFlowRequestList() {

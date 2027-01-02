@@ -1215,6 +1215,53 @@ fn delete_simple_project_does_not_clean_agent_projects() {
 }
 
 #[test]
+fn flow_request_scope_lists_project_runs_across_delivery_and_bugfix() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    host.runs.lock().unwrap().extend([
+        json!({"run_id":"run-delivery-p1","flow":"webxui.workbench.delivery","status":"parked"}),
+        json!({"run_id":"run-delivery-p2","flow":"webxui.workbench.delivery","status":"succeeded"}),
+        json!({"run_id":"run-bugfix-p1","flow":"webxui.workbench.bugfix","status":"cancelled"}),
+        json!({"run_id":"run-bugfix-p2","flow":"webxui.workbench.bugfix","status":"cancelled"}),
+    ]);
+    for (id, flow, project) in [
+        ("run-delivery-p1", "webxui.workbench.delivery", "p1"),
+        ("run-delivery-p2", "webxui.workbench.delivery", "p2"),
+        ("run-bugfix-p1", "webxui.workbench.bugfix", "p1"),
+        ("run-bugfix-p2", "webxui.workbench.bugfix", "p2"),
+    ] {
+        host.run_views.lock().unwrap().insert(
+            id.to_string(),
+            json!({
+                "run_id": id,
+                "flow": flow,
+                "status": "parked",
+                "input": { "project_id": project },
+            }),
+        );
+    }
+    let scope = call_ok(
+        &wb,
+        &host,
+        "wb_flow_request_scope",
+        json!({ "project_id": "p1" }),
+    );
+    assert_eq!(
+        scope["run_ids"],
+        json!(["run-delivery-p1", "run-bugfix-p1"])
+    );
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_flow_request_scope",
+        json!({ "project_id": "missing" }),
+    );
+    assert!(error.contains("项目不存在"), "{error}");
+}
+
+#[test]
 fn default_workspace_directory_uses_project_name_without_hash() {
     let paths = paths();
     let mut wb = workbench(&paths);

@@ -1439,3 +1439,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 版本/文档：WebXUI 0.3.218；ADR-0212、ADR-0209/0190 后续修订、README、REFERENCE、changelog 同步。
 - 验证（分支 `feat/308`，2027-01-02）：WebXUI Rust 全量 **233 passed / 0 failed**；工作台 UI **52 passed**；`node --check`、JSON、`git diff --check` 通过。
 - 部署与真实宿主：构建安装 WebXUI 0.3.218（PID 7460，running）；安装的 `webxui.exe`、`projects/app.js` 与分支源码哈希一致；临时 complex 项目 `Verify 308` 登记 Agent 项目 `verify-308` 后，用 `session_new {active:false}` 在项目根/`.worktrees\v1` 各建 1 个会话；`wb_project_delete` 返回 `sessions_matched=2`、两个会话 id 均在 `sessions_deleted`、`errors=[]`、`removed=["verify-308"]`；随后两会话与 Agent 项目登记均消失，Agent 会话总数回到验证前、活动会话不变，`pdfcraft-6fe534ae` 的 run 仍 parked/require；工作区与 `.scratch` 保留；临时目录清理、配置恢复原字节。运行中会话/活跃 flow 阻塞仅由单测覆盖。
+
+## 162. Flow 请求历史按项目过滤与具体状态（#309，ADR-0213）
+
+- 背景：PdfCraft 只审批了 3 个问题，但历史显示宿主全部 10 组请求（含旧项目/旧 run 的 gate/recovery/approval）；关闭的工具审批因为 `answer=null` 显示“（无答案）”；历史状态只有“已处理/已关闭”。
+- 项目范围：新增 `wb_flow_request_scope {project_id}` 返回项目 delivery/bugfix 全部 run_id（按 `input.project_id` 过滤）；controller 新增 `resolveRunScope`，pending/history 每次刷新都按 run_id 过滤；独立 `todo=1` 无选中项目时不过滤（保持全局）；切项目/新 run 后自动更新。
+- 无答案与状态：无 answer 的只读请求显示 `（未提交答案 · 已取消/已关闭/已处理）`，整组无答案提示“已结束且未提交答案”；历史徽标按 kind+answer/status 输出已批准/已拒绝/已跳过/已回答/已返工/已重试/已标记成功/已取消/已关闭/部分批准/部分已处理。
+- 数据事实：被取消的 triage 工具审批请求实际是 `status=cancelled, group_state=closed, answer=null`，不是投影丢失；本次只改展示，不改宿主历史。
+- 版本/文档：WebXUI 0.3.219；ADR-0213、README、runbook、changelog 同步。
+- 验证（分支 `feat/309`，2027-01-02）：WebXUI Rust 全量 **234 passed / 0 failed**；`workbench-requests-ui-test.mjs` **29 passed**；`flow-requests-smoke.mjs` **46/46 passed**；`workbench-ui-test.mjs` **52 passed**；`node --check`、JSON、`git diff --check` 通过。
+- 部署与真实宿主：构建安装 WebXUI 0.3.219（PID 20524，running）；安装二进制与请求 UI 三个模块、`workbench.js` 哈希与分支源码一致；manifest 0.3.219 含 `wb_flow_request_scope`；真实 PdfCraft 项目历史只剩当前 run `run-1798898971209-6` 的 2 组（已重试、3 个问题已回答），不再出现旧项目/旧 run 请求；独立 `todo=1` 历史仍全局显示 10 组，取消的 exec 工具审批徽标“已取消”，详情“（未提交答案 · 已取消）”，提示“该请求组已结束且未提交答案（已取消）”；无 console error。截图 `target/verify-309/history-pdfcraft.png`、`cancelled-approval.png`。
