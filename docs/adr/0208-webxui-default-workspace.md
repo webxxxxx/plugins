@@ -45,3 +45,7 @@
 - 单测：`workbench_config.rs` 7 项（含 `accepts_default_workspace_and_treats_blank_as_unset`）；`workbench/tests.rs` 新增 4 项覆盖默认目录创建（simple/complex）、显式 workspace 优先、未配置 complex 报错、非绝对/损坏配置报错且显式 workspace 仍可用。
 - 验证（分支 `feat/304`，2027-01-02）：WebXUI Rust 全量 `cargo test --offline -- --test-threads=1` **221 passed / 0 failed**；`node scripts/workbench-ui-test.mjs` **52 passed**；`node --check workbench.js`、`node --check workbench-model.mjs`、manifest/config schema/config/changelog JSON、`flow.exe validate workbench.delivery.json`、`git diff --check` 通过。
 - 部署与真实宿主（2027-01-02）：构建并安装 WebXUI 0.3.214（`plugin list` running，PID 2388）；安装后的 `webxui.exe`、`workbench.html`、`workbench-model.mjs`、`config.schema.json` 与分支源码/构建 SHA-256 一致；安装 manifest 版本 0.3.214，schema 含 `workbench.default_workspace`（string，默认空）。临时把宿主活动配置 `D:\svcd\data\plugins\webxui\config` 的 `workbench.default_workspace` 设为 `target\verify-304\workspace-root` 后调用真实 `wb_project_create`：complex（不传 workspace）落到 `...\workspace-root\verify-304-default-e1e0d32b` 且有 `.workbench/project.json`；simple（不传 workspace）落到 `...\workspace-root\verify-304-simple-47970289` 且有 `webxui/pages/home.svelte`；显式 workspace 项目仍落到显式目录；默认根下恰有 2 个项目目录。验证后临时项目已通过 `wb_project_delete` 删除、工作区目录已移除、活动配置恢复原字节（SHA-256 与备份一致）。用户活动配置原本不含 `default_workspace`，验证未改变其设置。
+
+## 后续修订（#307：默认工作区目录直接使用项目名）
+
+- ADR-0211 修订上述第 3 条：配置了 `workbench.default_workspace` 时，目录不再使用 `<slug>-<8位hash>`，改为清理后的项目标题（`PdfCraft` → `pdfcraft`，中文保留）；同名目录已存在时创建报错，不静默加后缀或复用已有目录/已有项目。未配置默认工作区时的 simple 用户目录默认仍为 `<slug>-<hash>`；显式 workspace 不变。

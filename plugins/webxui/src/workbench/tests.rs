@@ -971,6 +971,93 @@ fn delete_simple_project_does_not_clean_agent_projects() {
 }
 
 #[test]
+fn default_workspace_directory_uses_project_name_without_hash() {
+    let paths = paths();
+    let mut wb = workbench(&paths);
+    let config = temp_dir("default-workspace-config");
+    let root = temp_dir("default-workspace-root").join("projects");
+    let config_file = config.join("config.json");
+    fs::write(
+        &config_file,
+        serde_json::to_vec(&json!({
+            "workbench": { "default_workspace": root.to_string_lossy() }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    wb.set_config_path(Some(config_file));
+    let host = FakeHost::default();
+
+    let first = call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({ "title": "PdfCraft", "kind": "complex" }),
+    );
+    let expected = root.join("pdfcraft");
+    assert_eq!(first["created"], json!(true));
+    assert_eq!(
+        first["project"]["workspace"],
+        json!(expected.to_string_lossy())
+    );
+    assert!(expected.join(".workbench").join("project.json").is_file());
+    let duplicate = call_err(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({ "title": "PdfCraft", "kind": "complex" }),
+    );
+    assert!(duplicate.contains("默认工作区目录已存在"), "{duplicate}");
+
+    let chinese = call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({ "title": "我的项目", "kind": "simple" }),
+    );
+    let expected_chinese = root.join("我的项目");
+    assert_eq!(
+        chinese["project"]["workspace"],
+        json!(expected_chinese.to_string_lossy())
+    );
+    assert!(expected_chinese
+        .join("webxui")
+        .join("pages")
+        .join("home.svelte")
+        .is_file());
+}
+
+#[test]
+fn default_workspace_rejects_existing_directory_without_silent_suffix() {
+    let paths = paths();
+    let mut wb = workbench(&paths);
+    let config = temp_dir("default-workspace-config");
+    let root = temp_dir("default-workspace-root");
+    let config_file = config.join("config.json");
+    fs::write(
+        &config_file,
+        serde_json::to_vec(&json!({
+            "workbench": { "default_workspace": root.to_string_lossy() }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    wb.set_config_path(Some(config_file));
+    fs::create_dir_all(root.join("taken")).unwrap();
+    let host = FakeHost::default();
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({ "title": "Taken", "kind": "complex" }),
+    );
+    assert!(error.contains("默认工作区目录已存在"), "{error}");
+    assert!(error.contains("taken"), "{error}");
+    let listed = call_ok(&wb, &host, "wb_project_list", json!({}));
+    assert_eq!(listed["total"], json!(0));
+}
+
+#[test]
 fn startup_migration_removes_untouched_default_page_from_complex_project() {
     let paths = paths();
     let wb = workbench(&paths);

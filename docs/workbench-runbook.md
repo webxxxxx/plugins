@@ -1420,3 +1420,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 文档/版本：WebXUI 0.3.216；ADR-0210、README、manifest 描述、changelog 同步。
 - 验证（分支 `feat/306`，2027-01-02）：WebXUI Rust 全量 **226 passed / 0 failed**；工作台 UI **52 passed**；`node --check`、JSON、flow validate、`git diff --check` 通过。
 - 部署与真实宿主：构建安装 WebXUI 0.3.216（PID 11372，running）；安装的 `webxui.exe`、`projects/app.js`、`workbench.js` 与分支源码哈希一致；临时配置默认工作区为 `target\verify-306\workspace-root` 后，真实主应用弹窗 placeholder 显示该路径，复杂项目留空工作区提交后创建于 `verify-306-dialog-0f685796`（`.workbench/project.json` 存在），无 console error；临时项目已删除、目录清理、活动配置按备份原字节恢复（保留用户已设置的 `default_workspace=D:\learn\harmess_workspace\plugins\plugins`）。截图 `target/verify-306/dialog.png`。
+
+## 160. 默认工作区目录直接使用项目名（#307，ADR-0211）
+
+- 背景：用户创建 `PdfCraft` 后发现目录变成 `pdfcraft-6fe534ae`；#304 沿用了 simple 默认的 `<slug>-<8位hash>`，Agent 项目名又继承目录名。用户要求去掉防重后缀，重复创建直接报错。
+- 实现：`workbench/store.rs` 的 `default_workspace_under` 改用 `workspace_dir_name(title)`：ASCII 字母数字小写、空格/符号折 `-`、中文等非 ASCII 保留、最长 60 字符、空回退 `project`、Windows 保留名追加 `-project`，不带 hash。目标目录已存在（已登记或未登记）时在创建/登记前报错 `默认工作区目录已存在：...`；重复创建同名项目也报错，不再返回已有项目。
+- 保留：未配置默认工作区的 simple 用户目录仍为 `.webxui/projects/<slug>-<hash>`；显式 workspace 逻辑不变；现有项目（含运行中 delivery 的 `pdfcraft-6fe534ae`）不改名、不迁移。
+- 版本/文档：WebXUI 0.3.217；ADR-0211、ADR-0208 后续修订、README、schema、changelog 同步。
+- 验证（分支 `feat/307`，2027-01-02）：WebXUI Rust 全量 **229 passed / 0 failed**；工作台 UI **52 passed**；`node --check`、JSON、`git diff --check` 通过。
+- 部署与真实宿主：构建安装 WebXUI 0.3.217（PID 19504，running）；安装的 `webxui.exe`、`config.schema.json` 与分支源码哈希一致；临时默认工作区下创建 `Verify 307` 得到 `workspace-root\verify-307`（无哈希），再次同名创建报 `默认工作区目录已存在`，未新增重复项目；现有 `PdfCraft` 工作区 `plugins\pdfcraft-6fe534ae` 保持不变，delivery run `run-1798898971209-6` 仍 parked/require；临时项目/目录已清理，活动配置恢复原字节。
