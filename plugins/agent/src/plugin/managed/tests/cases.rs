@@ -80,7 +80,7 @@ fn prompt_resolve_pins_version_hash_and_bundled_asset() {
     let resolved = resolve_prompt(&env, "triage");
     assert_eq!(resolved["plugin"], json!("agent"));
     assert_eq!(resolved["name"], json!("triage"));
-    assert_eq!(resolved["version"], json!("0.41.153"));
+    assert_eq!(resolved["version"], json!(env!("CARGO_PKG_VERSION")));
     let sha = resolved["sha256"].as_str().expect("sha");
     assert_eq!(sha.len(), 64);
     let expected = agent_core::sha256_hex("# triage\n任务：{{task}}\n".as_bytes());
@@ -90,7 +90,7 @@ fn prompt_resolve_pins_version_hash_and_bundled_asset() {
         .join("prompts")
         .join("agent")
         .join("triage")
-        .join("0.41.153")
+        .join(env!("CARGO_PKG_VERSION"))
         .join(format!("{expected}.md"));
     assert!(snapshot.is_file(), "pin snapshot should exist");
     assert_eq!(
@@ -116,7 +116,7 @@ fn prompt_resolve_pins_version_hash_and_bundled_asset() {
     env.plugin.set_prompts_root(bundled_root);
     let bundled = resolve_prompt(&env, "managed-turn");
     assert_eq!(bundled["name"], json!("managed-turn"));
-    assert_eq!(bundled["version"], json!("0.41.153"));
+    assert_eq!(bundled["version"], json!(env!("CARGO_PKG_VERSION")));
     assert_eq!(bundled["sha256"].as_str().map(str::len), Some(64));
 
     // managed_turn 预检：固定 prompt + 变量渲染；不创建会话/回合。
@@ -1322,8 +1322,20 @@ fn managed_turn_runs_one_model_turn_per_segment_and_continues_after_progress() {
     let input = with(
         json!({
             "segments": [
-                {"task": "TICKET-ONE"},
-                {"task": "TICKET-TWO"},
+                {
+                    "task": "TICKET-ONE",
+                    "on_start": {
+                        "tool": "webxui.wb_flow_ticket_project",
+                        "arguments": {"ticket_id": "1", "status": "doing"}
+                    }
+                },
+                {
+                    "task": "TICKET-TWO",
+                    "on_start": {
+                        "tool": "webxui.wb_flow_ticket_project",
+                        "arguments": {"ticket_id": "2", "status": "doing"}
+                    }
+                },
             ],
             "max_model_steps": 1,
         }),
@@ -1362,6 +1374,23 @@ fn managed_turn_runs_one_model_turn_per_segment_and_continues_after_progress() {
         let (role, content) = last_message(request);
         role == "system" && content.contains("单回合步数上限")
     }));
+    let start_calls: Vec<_> = env
+        .host_calls
+        .lock()
+        .expect("host calls")
+        .iter()
+        .filter(|call| {
+            call["service"] == "webxui" && call["capability"] == "wb_flow_ticket_project"
+        })
+        .cloned()
+        .collect();
+    assert_eq!(
+        start_calls.len(),
+        2,
+        "步数续跑不应重复执行开工动作：{start_calls:?}"
+    );
+    assert_eq!(start_calls[0]["arguments"]["ticket_id"], json!("1"));
+    assert_eq!(start_calls[1]["arguments"]["ticket_id"], json!("2"));
     assert_eq!(
         env.plugin
             .managed
@@ -1416,6 +1445,90 @@ fn managed_turn_step_limit_without_workspace_progress_opens_recovery() {
 }
 
 #[test]
+fn segment_on_start_failure_stops_before_model_turn() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_model(|_index, _request| text_sse("should-not-run"));
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    init_git_workspace(&env.project);
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let auto_policy = json!({
+        "stage": "development",
+        "policy": {"tools": {"auto_approve": true}},
+    });
+    let input = with(
+        json!({
+            "segments": [
+                {
+                    "task": "TICKET-ONE",
+                    "on_start": {
+                        "tool": "webxui.wb_flow_ticket_project",
+                        "arguments": {"ticket_id": "1", "status": "doing"}
+                    }
+                },
+            ],
+            "max_model_steps": 4,
+        }),
+        with(auto_policy, base_input(&prompt, "BASE")),
+    );
+    *env.fail_host.lock().expect("fail host") =
+        Some("webxui.wb_flow_ticket_project".to_string());
+    let (unit, _) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    let recovery = wait_open_group(&env, &unit);
+    assert_eq!(recovery.kind, "recovery");
+    let recovery_request = env.flow.request(&unit, &recovery.requests[0]);
+    assert!(
+        recovery_request
+            .description
+            .as_deref()
+            .is_some_and(|text| text.contains("segment_start_failed")),
+        "{recovery_request:?}"
+    );
+    assert!(
+        model_requests(&model).is_empty(),
+        "on_start 失败时不能启动模型回合"
+    );
+}
+
+#[test]
+fn segment_on_start_rejects_reserved_services_before_model_turn() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_model(|_index, _request| text_sse("should-not-run"));
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let input = with(
+        json!({
+            "segments": [
+                {
+                    "task": "TICKET-ONE",
+                    "on_start": {"tool": "svcd.restart", "arguments": {}}
+                }
+            ]
+        }),
+        base_input(&prompt, "BASE"),
+    );
+    let (unit, _) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    let recovery = wait_open_group(&env, &unit);
+    let recovery_request = env.flow.request(&unit, &recovery.requests[0]);
+    assert!(
+        recovery_request
+            .description
+            .as_deref()
+            .is_some_and(|text| text.contains("保留服务")),
+        "{recovery_request:?}"
+    );
+    assert!(
+        model_requests(&model).is_empty(),
+        "非法 on_start 不能启动模型回合"
+    );
+}
+
+#[test]
 fn segmented_turn_answer_attempt_keeps_remaining_segments() {
     let temp = tempfile::tempdir().expect("tempdir");
     let question = question_text(
@@ -1453,8 +1566,20 @@ fn segmented_turn_answer_attempt_keeps_remaining_segments() {
     let input = with(
         json!({
             "segments": [
-                {"task": "TICKET-ASK"},
-                {"task": "TICKET-SECOND"},
+                {
+                    "task": "TICKET-ASK",
+                    "on_start": {
+                        "tool": "webxui.wb_flow_ticket_project",
+                        "arguments": {"ticket_id": "1", "status": "doing"}
+                    }
+                },
+                {
+                    "task": "TICKET-SECOND",
+                    "on_start": {
+                        "tool": "webxui.wb_flow_ticket_project",
+                        "arguments": {"ticket_id": "2", "status": "doing"}
+                    }
+                },
             ],
             "max_model_steps": 8,
         }),
@@ -1501,4 +1626,22 @@ fn segmented_turn_answer_attempt_keeps_remaining_segments() {
         last_message(&requests[2]).1.contains("TICKET-SECOND"),
         true
     );
+    let start_calls: Vec<_> = env
+        .host_calls
+        .lock()
+        .expect("host calls")
+        .iter()
+        .filter(|call| {
+            call["service"] == "webxui" && call["capability"] == "wb_flow_ticket_project"
+        })
+        .cloned()
+        .collect();
+    assert_eq!(
+        start_calls.len(),
+        3,
+        "回答 Attempt 重跑当前段，进入下一段再执行一次：{start_calls:?}"
+    );
+    assert_eq!(start_calls[0]["arguments"]["ticket_id"], json!("1"));
+    assert_eq!(start_calls[1]["arguments"]["ticket_id"], json!("1"));
+    assert_eq!(start_calls[2]["arguments"]["ticket_id"], json!("2"));
 }

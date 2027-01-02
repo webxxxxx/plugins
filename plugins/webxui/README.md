@@ -44,7 +44,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 - G1/G2/G4 是 Agent Worker 在模型回合结束且无待答问题时打开的 `gate` RequestGroup（`managed_turn.gate`，固定 approve/rework 选项）；返工反馈在同一 Agent session 继续，批准前 activity 不完成。Flow Request 待办是唯一人工待办 UI，人工门不参与自动审批。
 - 开发按票分段（#296，ADR-0201）：`dev` 不再用一次性 `delivery-development` prompt 让 Agent 在一个回合里做完全部票；`wb_flow_dev_segments` 读取当前 effort 的未完成实施票，按 `blocked_by` 稳定拓扑排序，逐票渲染 `delivery-development`（含 `ticket_id`/`ticket_title`/`task`）为 `segments`，交给同一个 `managed_turn`。Agent 在共享 worktree 内每票一个模型回合，每票仍限制 128 步；达到上限时只有 worktree 指纹出现真实变化才自动续跑（每票最多 4 次），否则交回 recovery；已关闭票不会再生成 segment。
-- 交付开发票开工投影（#311，ADR-0215）：`delivery-development` 提示词要求每票确认未关闭后、开始实现前，通过 `tools_search` / `tools_call` 调用 `webxui.wb_flow_ticket_project` 置 `status=doing`；WebXUI 把 deck 的 `claimed` 显示为“实施中”，完成后仍由 `deck_issue_patch` 关闭并写证据，避免开发期间一直显示“待实施”。
+- 交付开发票开工投影（#312，ADR-0216，取代 ADR-0215 的提示词触发）：`wb_flow_dev_segments` 为每段附带 `on_start`（`webxui.wb_flow_ticket_project`，`status=doing`），Agent `managed_turn` 在每段模型回合前确定性执行；WebXUI 把 deck 的 `claimed` 显示为“实施中”，完成后仍由 `deck_issue_patch` 关闭并写证据；已 `done` 票不会被 doing 投影重新打开。
 - 集成前票据提交（#297，ADR-0202）：Agent 关闭票据写的是项目主工作区 `.scratch`；`dev` 与 `integrate` 之间的 `dev_commit` activity 使用 `wb_flow_main_commit@0` 提交主工作区票据元数据，再执行 `integrate`，避免“主工作区有未提交改动”误阻塞共享 worktree 集成。`integrate` 的干净工作区门禁不变。
 - G1 后路由的 prototype 分支与 spec 直达分支在 `tickets_prompt` 汇合；该节点声明 `join: "any"`，两条分支任一满足即可继续拆票/开发，不能使用默认 `all`（#293/ADR-0198）。
 - 开发 worktree 创建前由 durable activity `wb_flow_main_commit` 提交主工作区中需求/原型/拆票阶段产生的全部改动，避免 worktree 看不到未提交的 spec/票据；质量阶段 `wb_flow_delivery_check stage=quality` 要求主工作区干净后才会进入 G4 后的构建/发布。
@@ -75,7 +75,7 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 | `wb_flow_worktree_prepare` | 按 `scope`（tickets/effort）创建或复用 worktree；effort 作用域共享 `<effort>-serial-session` worktree 且 `ticket_id` 可省略；`scope=tickets` 才读取 `workbench.serial_development`/`fast_mode`。不读取 deck 票据顺序做门禁、不创建 Agent session、不改票据状态 |
 | `wb_flow_dev_segments` | 按 `blocked_by` 生成当前 effort 未完成实施票的稳定拓扑顺序，并逐票渲染开发提示词；返回 `segments/ticket_ids/count`，不创建会话、不改票据或工作区 |
 | `wb_flow_main_commit` | 持项目资源键提交主工作区当前全部改动（git add -A + commit），返回是否产生提交与提交号；无改动时幂等，不推送 |
-| `wb_flow_ticket_project` | 把列出的状态（todo/doing/blocked/done）、标签增删与评论投影到 deck；状态/标签无变化时跳过 |
+| `wb_flow_ticket_project` | 把列出的状态（todo/doing/blocked/done）、标签增删与评论投影到 deck；状态/标签无变化时跳过，已 done 票不接受非 done 状态降级 |
 | `wb_flow_verify` | 在项目主工作区或受管 worktree 内按显式 `commands` 执行验证，限制相对 cwd、超时与取消，返回有界 stdout/stderr 与退出码 |
 | `wb_flow_build` | 标准复杂项目 `prepare_build` + `template.build`（临时 stage、`verify: true`），返回平台/前端模式/包摘要，不写 store 版本 |
 | `wb_flow_publish` | 同步执行现有发布闭环（`publish` 语义），写入 `releases/<version>.json`，不额外创建 `workbench.publish` 后台任务 |

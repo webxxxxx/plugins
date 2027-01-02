@@ -1318,6 +1318,7 @@ pub(crate) struct TestEnv {
     pub plugin: Arc<AgentPlugin>,
     pub flow: FakeFlow,
     pub host_calls: Arc<Mutex<Vec<Value>>>,
+    pub fail_host: Arc<Mutex<Option<String>>>,
     pub data: PathBuf,
     pub project: PathBuf,
     pub prompts: PathBuf,
@@ -1343,10 +1344,26 @@ pub(crate) fn make_env(temp: &Path, flow: FakeFlow, base_url: String) -> TestEnv
     let calls = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&calls);
     let flow_client = flow.clone();
+    let fail_host = Arc::new(Mutex::new(None::<String>));
+    let fail_host_in_client = Arc::clone(&fail_host);
     let client = Arc::new(SvcdPluginClient::new().with_host_caller(
         move |service, capability, arguments| {
             if let Ok(mut recorded) = recorded.lock() {
-                recorded.push(json!({"service": service, "capability": capability}));
+                recorded.push(json!({
+                    "service": service,
+                    "capability": capability,
+                    "arguments": arguments.clone(),
+                }));
+            }
+            let full = format!("{service}.{capability}");
+            if fail_host_in_client
+                .lock()
+                .ok()
+                .and_then(|failed| failed.clone())
+                .as_deref()
+                == Some(full.as_str())
+            {
+                return Err(PluginError::Failed(format!("injected failure for {full}")));
             }
             if service == "flow" {
                 flow_client.call(capability, &arguments)
@@ -1376,6 +1393,7 @@ pub(crate) fn make_env(temp: &Path, flow: FakeFlow, base_url: String) -> TestEnv
         plugin,
         flow,
         host_calls: calls,
+        fail_host,
         data,
         project,
         prompts,

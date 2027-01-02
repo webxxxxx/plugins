@@ -3638,6 +3638,27 @@ fn flow_ticket_project_projects_status_labels_and_comments_idempotently() {
         }),
     );
     assert_eq!(repeated["changed"], json!(false), "{repeated}");
+    let reopen_attempt = call_ok(
+        &wb,
+        &host,
+        "wb_flow_ticket_project",
+        json!({
+            "project_id": "p1",
+            "ticket_id": "1",
+            "effort": "demo-app",
+            "status": "doing"
+        }),
+    );
+    assert_eq!(
+        reopen_attempt["changed"],
+        json!(false),
+        "done 票不得被 doing 重新打开：{reopen_attempt}"
+    );
+    assert_eq!(
+        reopen_attempt["ticket"]["status"],
+        json!("done"),
+        "{reopen_attempt}"
+    );
     let invalid = call_err(
         &wb,
         &host,
@@ -4418,9 +4439,27 @@ fn dev_segments_order_open_tickets_by_dependencies_and_render_one_prompt_per_tic
     let task = rows[0]["task"].as_str().expect("rendered task");
     assert!(task.contains("依赖已完成票"), "{task}");
     assert!(task.contains("deck_issue_patch"), "{task}");
-    assert!(task.contains("wb_flow_ticket_project"), "{task}");
-    assert!(task.contains("status=doing"), "{task}");
+    assert!(!task.contains("status=doing"), "{task}");
     assert!(!task.contains("{{"), "{task}");
+    assert_eq!(
+        rows[0]["on_start"]["tool"],
+        json!("webxui.wb_flow_ticket_project")
+    );
+    assert_eq!(rows[0]["on_start"]["arguments"]["project_id"], json!("p1"));
+    assert_eq!(
+        rows[0]["on_start"]["arguments"]["effort"],
+        json!("demo-app")
+    );
+    assert_eq!(rows[0]["on_start"]["arguments"]["ticket_id"], json!("2"));
+    assert_eq!(rows[0]["on_start"]["arguments"]["status"], json!("doing"));
+    for row in rows {
+        assert_eq!(
+            row["on_start"]["arguments"]["ticket_id"],
+            row["ticket_id"],
+            "每段开工动作必须指向当前票：{row}"
+        );
+        assert_eq!(row["on_start"]["arguments"]["status"], json!("doing"));
+    }
     assert!(rows.iter().all(|row| row["ticket_id"] != json!("1")));
 
     tracker.set_snapshot(deck_snapshot(

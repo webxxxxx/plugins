@@ -151,6 +151,15 @@ pub fn dev_segments(workbench: &Workbench, arguments: &Value) -> Result<Value, S
             "ticket_id": id,
             "ticket_title": title,
             "task": task,
+            "on_start": {
+                "tool": "webxui.wb_flow_ticket_project",
+                "arguments": {
+                    "project_id": project.id,
+                    "effort": effort,
+                    "ticket_id": id,
+                    "status": "doing"
+                }
+            }
         }));
     }
     Ok(json!({

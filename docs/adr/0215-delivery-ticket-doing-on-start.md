@@ -1,7 +1,7 @@
 # 0215 交付开发票在开工时投影为实施中
 
 - 日期：2027-01-02
-- 状态：Accepted
+- 状态：Superseded by ADR-0216（doing 的触发方式改为 Agent 确定性分段 hook；其余内容保留）
 - 关联代码：`templates/webxui/common/prompts/delivery-development.md`、`plugins/webxui/src/workbench/tracker.rs`、`plugins/webxui/src/workbench/flow_actions.rs`、`plugins/webxui/src/workbench/delivery.rs`、`plugins/webxui/src/workbench/tests.rs`、`plugins/webxui/src/workbench/tests/prompt_tests.rs`；issue #311
 
 ## 背景

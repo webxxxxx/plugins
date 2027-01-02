@@ -67,6 +67,29 @@ fn wait_for_turn(
     }
 }
 
+fn run_segment_start(
+    plugin: &AgentPlugin,
+    unit: &ManagedWorkUnit,
+    segment_index: usize,
+) -> Result<(), Failure> {
+    let Some(Some(action)) = unit.segment_starts.get(segment_index) else {
+        return Ok(());
+    };
+    plugin
+        .runtime
+        .block_on(plugin.host_client.call(&action.tool, action.arguments.clone()))
+        .map(|_| ())
+        .map_err(|error| {
+            Failure::new(
+                "segment_start_failed",
+                format!(
+                    "segment {segment_index} 的 on_start 动作 {} 失败：{error}",
+                    action.tool
+                ),
+            )
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_turns_for_attempt(
     plugin: &AgentPlugin,
@@ -88,6 +111,17 @@ pub(crate) fn run_turns_for_attempt(
         unit.remembered_tools.clone(),
     ));
     plugin.bridge.set_managed_gate(session_id, Arc::clone(&gate));
+    if let Err(failure) = run_segment_start(plugin, &unit, unit.segment_index) {
+        plugin.bridge.remove_managed_gate(session_id);
+        return Some(prepared_failure(
+            &unit,
+            &gate,
+            failure,
+            retained_pending,
+            Some(session_id),
+            None,
+        ));
+    }
     let mut request = match first {
         TurnStart::Prompt {
             prompt,
@@ -287,6 +321,17 @@ pub(crate) fn run_turns_for_attempt(
                     plugin.managed.update_unit(work_unit_id, |stored| {
                         stored.segment_index = next_segment;
                     });
+                    if let Err(failure) = run_segment_start(plugin, &unit, next_segment) {
+                        plugin.bridge.remove_managed_gate(session_id);
+                        return Some(prepared_failure(
+                            &unit,
+                            &gate,
+                            failure,
+                            retained_pending,
+                            Some(session_id),
+                            last_turn_id.clone(),
+                        ));
+                    }
                     request = ManagedTurnRequest {
                         session_id,
                         prompt: segment_prompts[next_segment].clone(),

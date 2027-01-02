@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2026-12-28T20:20:54Z",
+  "generated_at": "2027-01-02T16:12:34Z",
   "releases": [
+    {
+      "version": "0.41.154",
+      "released": "2027-01-02T16:12:34Z",
+      "notes": "- feat(agent): managed_turn 支持 segments[].on_start 确定性开工动作；在每段模型回合前经宿主能力执行并持久化，失败以 segment_start_failed 在模型回合前中止（ADR-0216）"
+    },
     {
       "version": "0.41.152",
       "released": "2026-12-27T18:13:14Z",

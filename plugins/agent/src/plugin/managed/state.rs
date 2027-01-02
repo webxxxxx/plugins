@@ -1,6 +1,7 @@
 //! 托管回合 worker 的持久状态与 worker_context 快照（ADR-0187）。
 
 use crate::plugin::*;
+use serde_json::Value;
 
 pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
@@ -23,6 +24,14 @@ impl Failure {
             detail: detail.into(),
         }
     }
+}
+
+/// 分段开始前由 Agent 确定性执行的一次插件能力调用（ADR-0216）。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SegmentStartAction {
+    pub tool: String,
+    #[serde(default)]
+    pub arguments: Value,
 }
 
 /// WorkUnit 输入里固定的 prompt 引用：插件 id + prompt 文件名 + 解析时版本与内容哈希。
@@ -208,6 +217,9 @@ pub(crate) struct ManagedWorkUnit {
     /// 已渲染的分段 prompt；回答 Attempt 的输入可能只有 answers，需要从这里恢复分段列表。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub segment_prompts: Vec<String>,
+    /// 与 `segment_prompts` 对齐的开工动作；回答 Attempt 从本地持久状态恢复。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segment_starts: Vec<Option<SegmentStartAction>>,
     #[serde(default)]
     pub created_at_ms: u64,
     #[serde(default)]
