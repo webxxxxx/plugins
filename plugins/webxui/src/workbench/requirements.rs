@@ -329,6 +329,7 @@ pub(super) fn flow_run_view(run: &Value) -> Value {
     let pause_node = run.get("pause_node").and_then(Value::as_str);
     let parked_node = run.get("parked_node").and_then(Value::as_str);
     let nodes = run.get("nodes").and_then(Value::as_object);
+    let failed_node = failed_top_level_node(run);
     let prototype_skipped = nodes
         .and_then(|map| map.get("route"))
         .and_then(|node| node.get("output"))
@@ -407,6 +408,7 @@ pub(super) fn flow_run_view(run: &Value) -> Value {
         "pause_reason": pause_reason,
         "pause_node": pause_node,
         "parked_node": parked_node,
+        "failed_node": failed_node,
         "wait_id": run.get("wait_id").cloned().unwrap_or(Value::Null),
         "error": run.get("error").cloned().unwrap_or(Value::Null),
         "started_at": run.get("started_at").cloned().unwrap_or(Value::Null),
@@ -418,6 +420,22 @@ pub(super) fn flow_run_view(run: &Value) -> Value {
             "state": state,
         })).collect::<Vec<_>>(),
     })
+}
+
+/// 失败节点必须能在宿主 `flow.runs.retry` 中按顶层节点重试；这里只从交付图的
+/// 顶层节点里找，避免把嵌套/展示用 key 当成可重试节点。
+fn failed_top_level_node(run: &Value) -> Option<&'static str> {
+    let nodes = run.get("nodes").and_then(Value::as_object)?;
+    FLOW_STEPS
+        .iter()
+        .flat_map(|step| step.nodes.iter().copied())
+        .find(|node| {
+            nodes
+                .get(*node)
+                .and_then(|entry| entry.get("state"))
+                .and_then(Value::as_str)
+                == Some("failed")
+        })
 }
 
 fn run_error_detail(run: &Value) -> Option<&str> {
@@ -1098,11 +1116,42 @@ pub fn run_action(
     require_complex(&project)?;
     let requirement_id = require_string(object, "requirement_id")?.to_string();
     let action = require_string(object, "action")?.to_string();
-    if !matches!(action.as_str(), "pause" | "continue" | "cancel") {
+    if !matches!(action.as_str(), "pause" | "continue" | "cancel" | "retry") {
         return Err(format!("不支持的流程操作：{action}"));
     }
     if action != "cancel" && object.get("reason").is_some() {
         return Err("只有取消流程支持 reason".to_string());
+    }
+    if action == "retry" {
+        let run = latest_runs_for_project(host, &project.id)?
+            .get(&requirement_id)
+            .cloned()
+            .ok_or_else(|| format!("需求 {requirement_id} 没有可重试的流程"))?;
+        let run_id = run
+            .get("run_id")
+            .or_else(|| run.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let input = run.get("input").cloned().unwrap_or(json!({}));
+        if input.get("project_id").and_then(Value::as_str) != Some(project.id.as_str())
+            || input.get("requirement_id").and_then(Value::as_str) != Some(requirement_id.as_str())
+        {
+            return Err(format!("流程 run {run_id} 不属于需求 {requirement_id}"));
+        }
+        let status = run.get("status").and_then(Value::as_str).unwrap_or("");
+        if status != "failed" {
+            return Err(format!("只有失败的流程可以重试（当前 {status}）"));
+        }
+        let node = failed_top_level_node(&run)
+            .ok_or_else(|| format!("流程 {run_id} 没有可重试的失败节点"))?;
+        host.retry_run(json!({ "id": run_id, "node": node }))?;
+        return Ok(json!({
+            "accepted": true,
+            "run_id": run_id,
+            "action": "retry",
+            "node": node,
+        }));
     }
     let Some(run_id) = super::active_run_for(host, &project.id, &requirement_id)? else {
         return Err(format!("需求 {requirement_id} 当前没有运行中的流程"));

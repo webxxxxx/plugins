@@ -408,6 +408,10 @@ test("flow run status and actions follow run state without polling", () => {
   for (const status of ["succeeded", "failed", "cancelled"]) {
     assert.deepEqual(flowRunActions({ status }), []);
   }
+  assert.deepEqual(
+    flowRunActions({ status: "failed", failed_node: "dev_check" }).map((action) => action.id),
+    ["retry"],
+  );
   assert.equal(flowStepStateLabel("waiting"), "等待中");
   assert.equal(
     flowRunPauseHint({ status: "paused", pause_reason: "gate" }),
@@ -462,6 +466,26 @@ test("requirement detail start control exposes pending, failed, active and block
   assert.equal(failed.disabled, false);
   assert.equal(failed.label, "重新启动全链路流程");
   assert.match(failed.title, /重新从需求开始全链路流程/);
+  const retryable = requirementRetryControl({
+    status: "stopped_failed",
+    flow_active: false,
+    blocked: false,
+    flow_error: { status: "failed" },
+    flow_run: { status: "failed", failed_node: "dev_check" },
+  });
+  assert.equal(retryable.label, "继续全链路流程");
+  assert.equal(retryable.retry, true);
+  assert.match(retryable.title, /dev_check/);
+  assert.match(retryable.title, /不重跑/);
+  const cancelled = requirementRetryControl({
+    status: "stopped_failed",
+    flow_active: false,
+    blocked: false,
+    flow_error: { status: "cancelled" },
+    flow_run: { status: "cancelled" },
+  });
+  assert.equal(cancelled.label, "重新启动全链路流程");
+  assert.equal(cancelled.retry, false);
   const pending = requirementRetryControl({ status: "pending", flow_active: false });
   assert.equal(pending.visible, true);
   assert.equal(pending.label, "启动全链路流程");
@@ -509,6 +533,19 @@ test("requirement list and detail start/restart buttons use the provided onStart
     (app.match(/\bonStart\(requirement\)/g) ?? []).length >= 2,
     "workbench.js 的需求列表与详情处理器都必须提供 onStart",
   );
+});
+
+test("failed requirement continue retries the failed run node instead of starting a new run", () => {
+  const app = fs.readFileSync(
+    new URL("../package/payload/web/workbench.js", import.meta.url),
+    "utf8",
+  );
+  const start =
+    app.match(/async function startRequirementFlow\(requirement\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(start, /wb_requirement_run_action/);
+  assert.match(start, /action: "retry"/);
+  assert.match(start, /flow_run\?\.failed_node/);
+  assert.match(start, /wb_delivery_start/);
 });
 
 test("detail stack returns to the originating detail", () => {

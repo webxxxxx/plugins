@@ -580,6 +580,20 @@ function startNewRequirement() {
 }
 
 async function startRequirementFlow(requirement) {
+  const failedNode = String(requirement?.flow_run?.failed_node || "");
+  if (requirement?.flow_run?.status === "failed" && failedNode) {
+    const result = await call("wb_requirement_run_action", {
+      project_id: state.selected,
+      requirement_id: requirement.id,
+      action: "retry",
+    });
+    await loadSelected();
+    const meta = $("wb-requirement-detail-meta");
+    if (meta) {
+      meta.textContent = `已从失败节点 ${result.node || failedNode} 继续流程`;
+    }
+    return;
+  }
   const result = await call("wb_delivery_start", {
     project_id: state.selected,
     requirement_id: requirement.id,

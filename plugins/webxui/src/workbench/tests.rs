@@ -507,6 +507,7 @@ struct FakeHost {
     calls: Mutex<Vec<String>>,
     signals: Mutex<Vec<Value>>,
     cancels: Mutex<Vec<Value>>,
+    retries: Mutex<Vec<Value>>,
     starts: Mutex<Vec<Value>>,
     runs: Mutex<Vec<Value>>,
     run_views: Mutex<BTreeMap<String, Value>>,
@@ -598,6 +599,16 @@ impl FlowHost for FakeHost {
             "continue_run:{}",
             arguments["id"].as_str().unwrap_or("")
         ));
+        Ok(json!({ "accepted": true }))
+    }
+
+    fn retry_run(&self, arguments: Value) -> Result<Value, String> {
+        self.calls.lock().unwrap().push(format!(
+            "retry_run:{}:{}",
+            arguments["id"].as_str().unwrap_or(""),
+            arguments["node"].as_str().unwrap_or("")
+        ));
+        self.retries.lock().unwrap().push(arguments);
         Ok(json!({ "accepted": true }))
     }
 
@@ -2694,6 +2705,7 @@ fn flow_run_view_projects_steps_for_running_paused_failed_and_skipped_states() {
         }),
     );
     assert_eq!(failed["current_step"], json!("prototype"));
+    assert_eq!(failed["failed_node"], json!("proto"));
     assert_eq!(failed["steps"][0]["state"], json!("done"));
     assert_eq!(failed["steps"][1]["state"], json!("failed"));
     assert_eq!(failed["steps"][2]["state"], json!("pending"));
@@ -2861,6 +2873,100 @@ fn requirement_run_action_calls_host_pause_continue_cancel() {
         json!({"project_id": "p1", "requirement_id": req2, "action": "pause"}),
     );
     assert!(no_run.contains("当前没有运行中的流程"), "{no_run}");
+}
+
+#[test]
+fn requirement_run_action_retries_failed_run_from_its_failed_node() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "失败流程重试"}),
+    );
+    let req_id = created["requirement"]["id"]
+        .as_str()
+        .expect("req id")
+        .to_string();
+    host.runs.lock().unwrap().push(json!({
+        "run_id": "run-fail",
+        "flow": "webxui.workbench.delivery",
+        "status": "failed",
+        "started_at": "2026-01-01T00:00:00Z"
+    }));
+    let failed_view = json!({
+        "run_id": "run-fail",
+        "status": "failed",
+        "started_at": "2026-01-01T00:00:00Z",
+        "input": {"project_id": "p1", "requirement_id": req_id},
+        "nodes": {
+            "require": {"state": "succeeded"},
+            "dev_worktree": {"state": "succeeded"},
+            "dev": {"state": "succeeded"},
+            "dev_check": {"state": "failed"}
+        }
+    });
+    host.run_views
+        .lock()
+        .unwrap()
+        .insert("run-fail".to_string(), failed_view.clone());
+
+    let retried = call_ok(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "retry"}),
+    );
+    assert_eq!(retried["accepted"], json!(true));
+    assert_eq!(retried["action"], json!("retry"));
+    assert_eq!(retried["run_id"], json!("run-fail"));
+    assert_eq!(retried["node"], json!("dev_check"));
+    let retry = host.retries.lock().unwrap().last().cloned().expect("retry");
+    assert_eq!(retry["id"], json!("run-fail"));
+    assert_eq!(retry["node"], json!("dev_check"));
+    assert!(
+        host.starts.lock().unwrap().is_empty(),
+        "failed run 的继续不得新建 run"
+    );
+
+    let mut cancelled_view = failed_view;
+    cancelled_view["status"] = json!("cancelled");
+    host.run_views
+        .lock()
+        .unwrap()
+        .insert("run-fail".to_string(), cancelled_view);
+    let cancelled = call_err(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "retry"}),
+    );
+    assert!(cancelled.contains("只有失败的流程可以重试"), "{cancelled}");
+    assert_eq!(host.retries.lock().unwrap().len(), 1);
+
+    host.run_views
+        .lock()
+        .unwrap()
+        .insert(
+            "run-fail".to_string(),
+            json!({
+                "run_id": "run-fail",
+                "status": "failed",
+                "started_at": "2026-01-01T00:00:00Z",
+                "input": {"project_id": "p1", "requirement_id": req_id},
+                "nodes": {"unknown_node": {"state": "failed"}}
+            }),
+        );
+    let no_node_err = call_err(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "retry"}),
+    );
+    assert!(no_node_err.contains("没有可重试的失败节点"), "{no_node_err}");
 }
 
 

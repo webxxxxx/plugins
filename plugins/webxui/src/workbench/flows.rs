@@ -35,6 +35,11 @@ pub trait FlowHost {
     fn continue_run(&self, _arguments: Value) -> Result<Value, String> {
         Err("当前 flow 宿主不支持 continue_run（测试/未接线）".to_string())
     }
+    /// 重试一条 failed run 的失败节点及其下游（走宿主 `svcd.flow_run_retry`）。
+    /// 不新建 run，已成功的上游节点保持不重跑。
+    fn retry_run(&self, _arguments: Value) -> Result<Value, String> {
+        Err("当前 flow 宿主不支持 retry_run（测试/未接线）".to_string())
+    }
     /// 取消一条 run（退回/过期重算/暂不发布；走 `svcd.flow_cancel`）。
     fn cancel_run(&self, _arguments: Value) -> Result<Value, String> {
         Err("当前 flow 宿主不支持 cancel_run（测试/未接线）".to_string())

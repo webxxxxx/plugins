@@ -189,23 +189,33 @@ export function requirementRetryControl(requirement) {
   const active = requirement?.flow_active === true;
   const visible = requirement?.status !== "completed" && !active;
   const disabled = requirementRetryDisabled(requirement, active);
+  const failed = requirement?.flow_error?.status === "failed";
+  const failedNode = String(requirement?.flow_run?.failed_node || "");
+  const retry = failed && failedNode.length > 0;
   const label =
     requirement?.status === "stopped_failed"
-      ? "重新启动全链路流程"
+      ? retry
+        ? "继续全链路流程"
+        : "重新启动全链路流程"
       : requirement?.status === "pending"
         ? "启动全链路流程"
         : "继续全链路流程";
   let title = label;
   if (requirement?.blocked === true) {
     title = "被前置需求阻塞，暂无启动";
+  } else if (retry) {
+    title = `从失败节点 ${failedNode} 继续当前流程；已完成阶段不重跑`;
   } else if (requirement?.status === "stopped_failed") {
-    title = "流程失败或取消，重新从需求开始全链路流程";
+    title =
+      requirement?.flow_error?.status === "cancelled"
+        ? "流程已取消，重新从需求开始全链路流程"
+        : "流程失败且无法定位失败节点，重新从需求开始全链路流程";
   } else if (requirement?.status === "pending") {
     title = "启动从需求确认到发布的全链路流程";
   } else if (!disabled) {
     title = "继续运行全链路流程";
   }
-  return { visible, disabled, label, title };
+  return { visible, disabled, label, title, retry };
 }
 
 const FLOW_RUN_STATUS_LABELS = {
@@ -294,6 +304,13 @@ export function flowRunStepText(step, requirement) {
 export function flowRunActions(run) {
   if (!run) return [];
   const actions = [];
+  if (run.status === "failed" && run.failed_node) {
+    actions.push({
+      id: "retry",
+      label: "重试失败节点",
+      title: `从失败节点 ${run.failed_node} 继续当前流程；已完成阶段不重跑`,
+    });
+  }
   if (run.status === "running") {
     actions.push({
       id: "pause",
