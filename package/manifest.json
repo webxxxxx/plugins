@@ -59,6 +59,83 @@
         "type": "object"
       },
       "name": "bootstrap"
+    },
+    {
+      "desc": "列出上游 deckcraft-cli mcp 的工具面：名称 / 描述 / inputSchema（运行期以这里返回的为准）",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "tools"
+    },
+    {
+      "desc": "通用透传：把任意上游 MCP 工具（含上游自己的 batch 与窗口专属工具）转给 deckcraft-cli mcp 的 tools/call",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "description": "上游那个工具的参数对象",
+            "type": "object"
+          },
+          "timeout_ms": {
+            "description": "本次调用的超时毫秒（1..300000，默认用配置的 timeout_ms）",
+            "maximum": 300000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "tool": {
+            "description": "上游 MCP 工具名（先用 tools 看清单）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "type": "object"
+      },
+      "name": "call"
+    },
+    {
+      "desc": "插件侧批量：一次会话内按顺序串行转发最多 256 步，逐项返回（非原子；continueOnError 默认 true）",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "description": "步骤数组，每项 {\"tool\": 上游工具名, \"arguments\": {...}}",
+            "items": {
+              "properties": {
+                "arguments": {
+                  "type": "object"
+                },
+                "tool": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool"
+              ],
+              "type": "object"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "type": "array"
+          },
+          "continueOnError": {
+            "default": true,
+            "description": "false 时遇到第一个失败项就短路，并在返回体里回填 stoppedAt",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "calls"
+        ],
+        "type": "object"
+      },
+      "name": "batch"
     }
   ],
   "dependencies": [],
