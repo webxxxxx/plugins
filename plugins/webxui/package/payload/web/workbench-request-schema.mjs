@@ -81,6 +81,14 @@ export function parseOptionLabels(description) {
   return labels;
 }
 
+/** 只保留 question 自定义题干，去掉 Agent 拼在 description 里的选项与推荐块。 */
+export function questionDescriptionIntro(description) {
+  const text = String(description ?? "");
+  const match = text.match(/(^|\n)选项：\s*\n/);
+  if (!match) return text.trim();
+  return text.slice(0, match.index).trim();
+}
+
 function fieldBase(name, schema, context) {
   const title =
     isObject(schema) && typeof schema.title === "string" && schema.title.trim()
@@ -108,10 +116,11 @@ function fieldBase(name, schema, context) {
 }
 
 function optionsFor(name, values, context) {
-  return values.map((value) => ({
-    value,
-    label: optionLabel(name, value, context.optionLabels),
-  }));
+  return values.map((value) => {
+    const option = { value, label: optionLabel(name, value, context.optionLabels) };
+    if (context.recommended?.has?.(value)) option.recommended = true;
+    return option;
+  });
 }
 
 function describeValueField(name, schema, context) {
@@ -131,10 +140,16 @@ function describeValueField(name, schema, context) {
     if (isObject(items) && !hasUnsupportedKeywords(items) && rawType(items) === "string") {
       const itemEnum = stringEnum(items.enum);
       if (itemEnum) {
+        const recommended = Array.isArray(schema.default)
+          ? new Set(schema.default.filter((value) => typeof value === "string"))
+          : new Set();
         return {
           ...field,
           kind: "enum-array",
-          options: optionsFor(name, itemEnum, context),
+          options: optionsFor(name, itemEnum, {
+            ...context,
+            recommended: context.markRecommended ? recommended : new Set(),
+          }),
           multiple: schema.maxItems !== 1,
           minItems: schema.minItems,
           maxItems: schema.maxItems,
@@ -144,7 +159,17 @@ function describeValueField(name, schema, context) {
     return field;
   }
   if ((type === "string" || (!type && enumValues)) && enumValues) {
-    return { ...field, kind: "enum", options: optionsFor(name, enumValues, context) };
+    return {
+      ...field,
+      kind: "enum",
+      options: optionsFor(name, enumValues, {
+        ...context,
+        recommended:
+          context.markRecommended && typeof schema.default === "string"
+            ? new Set([schema.default])
+            : new Set(),
+      }),
+    };
   }
   if (!type && typeof schema.const === "string") {
     return {
@@ -216,6 +241,7 @@ export function describeRequestSchema(request) {
       return { mode: "json", fields: [rootJsonField(label, description)], schema };
     }
     const optionLabels = parseOptionLabels(description);
+    const markRecommended = templateForRequest(request) === "question";
     const required = new Set(Array.isArray(schema.required) ? schema.required : []);
     const properties = isObject(schema.properties) ? schema.properties : {};
     const fields = Object.entries(properties).map(([name, property]) =>
@@ -223,6 +249,7 @@ export function describeRequestSchema(request) {
         required: required.has(name),
         label: name,
         optionLabels,
+        markRecommended,
       }),
     );
     return { mode: "object", fields, required, schema };
@@ -235,6 +262,7 @@ export function describeRequestSchema(request) {
     required: true,
     label,
     optionLabels,
+    markRecommended: templateForRequest(request) === "question",
   });
   return { mode: "scalar", fields: [field], schema };
 }

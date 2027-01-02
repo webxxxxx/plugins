@@ -86,9 +86,16 @@ export function groupRequests(rows) {
         : allPending
           ? "open"
           : "closed";
+    const kind = String(first.group_kind ?? first.kind ?? "question");
     const firstTitle = String(first.title || group.groupId || "请求组");
     const title =
-      group.requests.length > 1 ? `${firstTitle} 等 ${group.requests.length} 项` : firstTitle;
+      kind === "question" && group.requests.length > 1
+        ? state === "open"
+          ? `待回答 ${group.requests.length} 个问题`
+          : `${group.requests.length} 个问题`
+        : group.requests.length > 1
+          ? `${firstTitle} 等 ${group.requests.length} 项`
+          : firstTitle;
     result.push({
       ...group,
       first,
@@ -97,7 +104,7 @@ export function groupRequests(rows) {
       answerable: state === "open" && allPending,
       allPending,
       title,
-      kind: String(first.group_kind ?? first.kind ?? "question"),
+      kind,
       template: templateForRequest(first),
       templateLabel: templateLabel(templateForRequest(first)),
       flow: String(first.flow ?? ""),

@@ -134,6 +134,9 @@ function optionInput(requestId, field, option, checked, type, disabled) {
   input.dataset.requestFieldKind = field.kind;
   if (field.multiple) input.dataset.multiple = "1";
   label.append(input, el("span", "wb-option-text", option.label));
+  if (option.recommended) {
+    label.append(el("span", "wb-badge wb-option-recommended", "推荐"));
+  }
   return label;
 }
 
@@ -160,7 +163,11 @@ function renderEnumControl(requestId, field, value, disabled) {
     select.dataset.requestField = field.name;
     select.dataset.requestFieldKind = "enum";
     if (!field.required) select.append(new Option("（未选择）", ""));
-    for (const option of field.options) select.append(new Option(option.label, option.value));
+    for (const option of field.options) {
+      select.append(
+        new Option(option.recommended ? `${option.label}（推荐）` : option.label, option.value),
+      );
+    }
     select.value = value ?? "";
     wrap.append(select);
   } else {
