@@ -5,12 +5,15 @@ import {
   buildGroupAnswers,
   deadlineInfo,
   formatAnswer,
+  formatApprovalAnswer,
+  groupOutcomeLabel,
   groupRequests,
   initialGroupDrafts,
   normalizeRequestError,
   pendingGroupCount,
   requestGroupKey,
   requestGroupPayload,
+  requestOutcomeLabel,
   templateForRequest,
   templateLabel,
 } from "../package/payload/web/workbench-requests-model.mjs";
@@ -498,6 +501,40 @@ test("deadline, answer formatting and operation errors have stable UI text", () 
     }, { operation: "list" }).message.includes("升级 svcd"),
     true,
   );
+});
+
+test("approval history labels distinguish approve, deny and mixed groups", () => {
+  const approved = approval({
+    id: "a-approved",
+    group_id: "g-outcome",
+    status: "resolved",
+    state: "resolved",
+    group_state: "resolved",
+    answer: { decision: "approve", remember: true, note: "可以执行" },
+  });
+  const denied = approval({
+    id: "a-denied",
+    group_id: "g-outcome",
+    status: "resolved",
+    state: "resolved",
+    group_state: "resolved",
+    answer: { decision: "deny", note: "不要执行" },
+  });
+  assert.equal(requestOutcomeLabel(approved), "已通过");
+  assert.equal(requestOutcomeLabel(denied), "已拒绝");
+  assert.equal(groupOutcomeLabel([approved]), "已通过");
+  assert.equal(groupOutcomeLabel([denied]), "已拒绝");
+  assert.equal(groupOutcomeLabel([approved, denied]), "部分通过");
+  assert.equal(groupOutcomeLabel([question({ status: "resolved" })]), "");
+  assert.equal(groupOutcomeLabel([approved, question({ status: "resolved" })]), "");
+  const grouped = groupRequests([approved, denied]);
+  assert.equal(grouped[0].outcomeLabel, "部分通过");
+  assert.match(formatApprovalAnswer(approved.answer), /决定：通过/);
+  assert.match(formatApprovalAnswer(approved.answer), /记住本工作单元授权：是/);
+  assert.match(formatApprovalAnswer(approved.answer), /备注：可以执行/);
+  assert.match(formatApprovalAnswer(denied.answer), /决定：拒绝/);
+  assert.match(formatApprovalAnswer(denied.answer), /备注：不要执行/);
+  assert.equal(formatApprovalAnswer({}), "{}");
 });
 
 async function makeController(host) {

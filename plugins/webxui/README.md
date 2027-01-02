@@ -41,6 +41,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 创建需求到发布的完整链路使用随包 flow `webxui.workbench.delivery`（flow/2.0）：需求/规格与 G1 → 原型与 G2（`project.skips_prototype()` 项目跳过）→ 拆实施票 → 需求级共享 worktree 开发 → 集成/验证 → 质量检查与 G4 → 完整构建 → 发布并写 `releases/<version>.json`。每个阶段是一个根级 durable activity（Agent 用 `managed_turn`，WebXUI 用 flow 领域动作），不再创建旧 execution、Decision 或 watcher。阶段完成后由 `wb_flow_delivery_check` 只读检查 spec、原型页面/组件、实施票完成情况。
 
 - G1/G2/G4 是 Agent Worker 在模型回合结束且无待答问题时打开的 `gate` RequestGroup（`managed_turn.gate`，固定 approve/rework 选项）；返工反馈在同一 Agent session 继续，批准前 activity 不完成。Flow Request 待办是唯一人工待办 UI，人工门不参与自动审批。
+- G1 后路由的 prototype 分支与 spec 直达分支在 `tickets_prompt` 汇合；该节点声明 `join: "any"`，两条分支任一满足即可继续拆票/开发，不能使用默认 `all`（#293/ADR-0198）。
 - 开发 worktree 创建前由 durable activity `wb_flow_main_commit` 提交主工作区中需求/原型/拆票阶段产生的全部改动，避免 worktree 看不到未提交的 spec/票据；质量阶段 `wb_flow_delivery_check stage=quality` 要求主工作区干净后才会进入 G4 后的构建/发布。
 - 工作台保存新需求时给 `wb_requirements_create` 传 `start_flow: true`，用同一次调用分配 effort 并启动新 flow；`wb_delivery_start` 是显式启动/重试入口，已有 active/parked run 时返回该 run。被未完成前置需求阻塞或已完成的需求不能重新启动。
 - 真正启动新 delivery run 前，`delivery::start` 会幂等调用 `agent.project_open {path: <项目主工作区>}` 登记 Agent 项目，新工作台项目无需先在 Agent 面板手工添加。登记失败时不启动 flow 并返回错误（保存需求时落在 `flow_start_error`）；Agent `managed_turn` 仍要求 workspace 位于已登记项目根内，项目下 `.worktrees/<key>` 会自动匹配。已有活跃 run 的幂等返回不重复登记。
@@ -78,6 +79,7 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 - 折叠的 Flow 请求卡片只显示标题、类型与处理按钮（待处理时仅在设置了期限时显示期限，历史模式显示状态）；`flow/run/node/provider/工作单元/Attempt`、模板、负责人/角色与提交标识收进展开详情内默认折叠的「技术信息」区，卡片不再显示模板徽标与“无期限”。
 - 工具审批（kind=approval）的展开详情只显示标题（Agent 的标题约定为“批准工具调用：<工具名>”）、类型和批准/拒绝/remember/备注控件；只读历史显示同样的标题与答案摘要，不显示控件。`request.description` 里的工具参数 JSON 不再直接铺开，移入默认折叠的「技术信息」区（ADR-0192）。
 - question（kind=question）：多问题组折叠卡片显示「待回答 N 个问题」，展开后每题只显示题目标题与自定义题干，不重复渲染 Agent 拼在 description 里的选项/推荐块；选项只渲染一次，`schema.default` 推荐项带「推荐」徽标，多题显示 `1/N` 序号（ADR-0196）。
+- 历史（只读）审批卡片与详情按 `answer.decision` 显示「已通过」/「已拒绝」（同组混合为「部分通过」），答案以决定/remember/note 可读文案展示；历史 question 显示完整题目、自定义题干、全部选项（已选与推荐标记）和自由填写答案（ADR-0198）。
 - 待办/历史两个 tab 的 `.active` 与 `aria-selected` 由当前 mode 同步，点击刷新走后台任务，不被全局忙碌态拦截；提交成功提示为简短「已提交，等待 workflow 继续。」（不显示内部 group id）并在约 4 秒后自动消失，切换模式或打开请求组会清空提示；迟到答案等错误提示保留（ADR-0195）。
 - 上方「Flow 请求」通过同源 `hostRequest` 调用宿主 operator HTTP 面：`GET /api/v1/flow/requests`（pending 按游标翻页拉全；历史按页加载，底部「加载更多历史」继续取下一页）、`GET /api/v1/flow/requests/{id}?run=`（打开组时刷新每个成员）、`POST /api/v1/flow/requests/answer`（整组一次提交）。不按 provider 过滤，也不经插件保留服务 `flow`；Worker 仍只访问自己的 provider，recovery 只能 operator 回答。
 - 每个组按 `run_id + group_id` 合并；展开详情展示可编辑/只读答案摘要与默认折叠的「技术信息」（flow、run、node、provider、work_unit、attempt、模板、状态/期限、负责人/角色、submission_id 等）。打开组时按 `run + work_unit_id` 拉全该组全部成员并逐个 GET 刷新；只有组 `open` 且全体 `pending` 才允许提交。

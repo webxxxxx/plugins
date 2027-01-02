@@ -148,6 +148,23 @@ const rows = [
     deadline: NOW + 3600000,
   }),
   row({
+    id: "q-denied",
+    group_id: "g-denied",
+    run_id: "run-denied",
+    run: "run-denied",
+    work_unit_id: "wu-denied",
+    kind: "approval",
+    group_kind: "approval",
+    title: "批准工具调用：exec",
+    description: "工具：exec\n参数：{}",
+    schema: { type: "string" },
+    status: "resolved",
+    state: "resolved",
+    group_state: "resolved",
+    answer: { decision: "deny", note: "验证拒绝展示" },
+    submission_id: "sub-denied",
+  }),
+  row({
     id: "q-recovery",
     group_id: "g-recovery",
     run_id: "run-recovery",
@@ -676,7 +693,15 @@ try {
   await evaluate(`document.getElementById('wb-request-filter-history').click()`);
   check(
     "历史页加载已处理/已关闭组",
-    await waitFor(`document.querySelectorAll('#wb-flow-requests .wb-flow-request').length === 6`, 20000),
+    await waitFor(`document.querySelectorAll('#wb-flow-requests .wb-flow-request').length === 7`, 20000),
+  );
+  check(
+    "历史审批卡片区分通过与拒绝",
+    await evaluate(`(() => {
+      const approved = [...document.querySelectorAll('.wb-flow-request')].find((card) => card.dataset.groupId === 'g-approval');
+      const denied = [...document.querySelectorAll('.wb-flow-request')].find((card) => card.dataset.groupId === 'g-denied');
+      return approved?.textContent.includes('已通过') && denied?.textContent.includes('已拒绝');
+    })()`),
   );
   check(
     "历史多问题组标题使用数量摘要",
@@ -707,6 +732,42 @@ try {
         Boolean(tech) &&
         !tech.open &&
         tech.querySelector('.wb-request-answer')?.textContent.includes('参数：{}');
+    })()`),
+  );
+  check(
+    "历史审批详情显示已通过与可读答案",
+    await waitFor(`(() => {
+      const readonly = ${cardExpr("g-approval")}?.querySelector('.wb-request-readonly');
+      return readonly?.textContent.includes('已通过') &&
+        readonly?.textContent.includes('决定：通过') &&
+        readonly?.textContent.includes('记住本工作单元授权：是');
+    })()`),
+  );
+  await openGroup("g-denied");
+  check(
+    "历史拒绝审批详情显示已拒绝",
+    await waitFor(`(() => {
+      const readonly = ${cardExpr("g-denied")}?.querySelector('.wb-request-readonly');
+      return readonly?.textContent.includes('已拒绝') &&
+        readonly?.textContent.includes('决定：拒绝') &&
+        readonly?.textContent.includes('备注：验证拒绝展示');
+    })()`),
+  );
+  await openGroup("g-question");
+  check(
+    "历史 question 渲染完整题目与选项",
+    await waitFor(`(() => {
+      const readonly = ${cardExpr("g-question")}?.querySelector('.wb-request-readonly');
+      const options = [...(readonly?.querySelectorAll('.wb-option-readonly') ?? [])];
+      const selected = options.filter((option) => option.classList.contains('is-selected'));
+      return readonly?.textContent.includes('选择发布节奏') &&
+        options.length === 2 &&
+        options.some((option) => option.textContent.includes('立即发布')) &&
+        options.some((option) => option.textContent.includes('等测试完成')) &&
+        selected.length === 1 &&
+        selected[0].textContent.includes('等测试完成') &&
+        selected[0].textContent.includes('已选') &&
+        !options.some((option) => option.textContent.includes('选项：'));
     })()`),
   );
   check("无控制台异常", consoleErrors.length === 0, consoleErrors);
