@@ -41,4 +41,5 @@
 - `workbench-request-schema.mjs`：recovery 的 `command` 字段标签归一为「恢复动作」，`output` 归一为「输出」；question/gate/approval 的字段标签保持原 schema。
 - `workbench.js`/`workbench.html`/`workbench.css`：删除更多历史按钮与抽屉滚动加载监听；资源版本升到 `0.3.211.9`。
 - 测试：`workbench-requests-ui-test.mjs` **25 passed**（含 groupRequests 升序/倒序与多页拉全）；`workbench-ui-test.mjs` **52 passed**；`flow-requests-smoke.mjs` 真实浏览器 + 假宿主 **44/44 passed**（四类请求、倒序、recovery 选项/输出、单请求去重、多问题保留逐题标题）。`node --check` 通过。
-- 真实宿主验证：待部署后回填。
+- 真实宿主验证（2027-01-02，部署 WebXUI 0.3.211，安装后的 model/controller/view/schema/html/js/css 哈希与 main 一致）：headless Edge 打开真实 `workbench.html?todo=1` **9/9 passed**。页面资源确认加载 `workbench.js?v=0.3.211.9` 且无旧版本；历史只显示宿主实际存在的 **2 条**（恢复裁决 `recovery-attempt-...:dev:1:1` 在前、G1 gate 在后），计数为「共 2 组」且无“加载更多历史”；recovery 只读显示失败原因、「恢复动作」四个命令选项与已选「重试 Attempt」，无 `{"command"` JSON；gate 只读显示题干/两个选项/已选且不重复标题、类型、状态；当前待办只有一条新的 recovery（max model steps 失败），展开后仅一个「恢复裁决」徽标、无重复标题/图例，并保留失败原因。
+- 本次核对同时确认旧 run `run-1798831779492-0` 的 journal/flow/snapshot 文件均不存在，宿主 `requests --limit 200` 只有当前 run 的 G1 gate 与早期 recovery 两条已完成记录（另有一条当前 pending recovery），旧 question/approval 历史无法从宿主数据恢复；不重建、不伪造。
