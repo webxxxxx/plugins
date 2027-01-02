@@ -19,13 +19,13 @@ function asText(value) {
  */
 export function projectCreateArgs(form) {
   const workspace = asText(form?.workspace);
-  if (!workspace) throw new Error('工作区路径不能为空');
-  if (!/^([A-Za-z]:[\\/]|\/)/.test(workspace)) {
+  if (workspace && !/^([A-Za-z]:[\\/]|\/)/.test(workspace)) {
     throw new Error('工作区必须是绝对路径');
   }
   const kind = form?.kind === 'complex' ? 'complex' : 'simple';
   const title = asText(form?.title) || '未命名项目';
-  const args = { workspace, title, kind };
+  const args = { title, kind };
+  if (workspace) args.workspace = workspace;
   const frontend = asText(form?.frontend);
   const backend = asText(form?.backend);
   if (frontend) args.frontend = frontend;

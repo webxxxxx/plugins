@@ -695,6 +695,157 @@ fn complex_project_creates_workspace_files_and_lists() {
 }
 
 #[test]
+fn create_project_without_workspace_uses_configured_default_workspace() {
+    let paths = paths();
+    let mut wb = workbench(&paths);
+    let config = temp_dir("default-workspace-config");
+    let root = temp_dir("default-workspace-root").join("projects");
+    let config_file = config.join("config.json");
+    fs::write(
+        &config_file,
+        serde_json::to_vec(&json!({
+            "workbench": { "default_workspace": root.to_string_lossy() }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    wb.set_config_path(Some(config_file));
+    let host = FakeHost::default();
+
+    for (id, kind, title) in [
+        ("p-complex", "complex", "Complex App"),
+        ("p-simple", "simple", "Simple App"),
+    ] {
+        let created = call_ok(
+            &wb,
+            &host,
+            "wb_project_create",
+            json!({ "project_id": id, "title": title, "kind": kind }),
+        );
+        let expected = store::default_workspace_under(&root, title);
+        assert_eq!(created["created"], json!(true));
+        assert_eq!(created["project"]["kind"], json!(kind));
+        assert_eq!(
+            created["project"]["workspace"],
+            json!(expected.to_string_lossy())
+        );
+        assert!(expected.is_dir(), "{}", expected.display());
+    }
+    let complex = store::default_workspace_under(&root, "Complex App");
+    assert!(complex.join(".workbench").join("project.json").is_file());
+    let simple = store::default_workspace_under(&root, "Simple App");
+    assert!(simple
+        .join("webxui")
+        .join("pages")
+        .join("home.svelte")
+        .is_file());
+}
+
+#[test]
+fn explicit_workspace_takes_precedence_over_configured_default() {
+    let paths = paths();
+    let mut wb = workbench(&paths);
+    let config = temp_dir("default-workspace-config");
+    let root = temp_dir("default-workspace-root");
+    let explicit = temp_dir("explicit-workspace");
+    let config_file = config.join("config.json");
+    fs::write(
+        &config_file,
+        serde_json::to_vec(&json!({
+            "workbench": { "default_workspace": root.to_string_lossy() }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    wb.set_config_path(Some(config_file));
+    let host = FakeHost::default();
+
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p1",
+            "workspace": explicit.to_string_lossy(),
+            "title": "Explicit App",
+            "kind": "complex"
+        }),
+    );
+    assert_eq!(
+        created["project"]["workspace"],
+        json!(explicit.to_string_lossy())
+    );
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+}
+
+#[test]
+fn create_complex_project_without_workspace_requires_default_when_unconfigured() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let error = call_err(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({ "project_id": "p1", "title": "Demo App", "kind": "complex" }),
+    );
+    assert!(error.contains("复杂项目需要 workspace"), "{error}");
+    assert!(error.contains("workbench.default_workspace"), "{error}");
+}
+
+#[test]
+fn create_project_reports_bad_default_workspace_config_but_explicit_workspace_still_works() {
+    let paths = paths();
+    let mut wb = workbench(&paths);
+    let config = temp_dir("default-workspace-config");
+    let config_file = config.join("config.json");
+    wb.set_config_path(Some(config_file.clone()));
+    let host = FakeHost::default();
+
+    fs::write(
+        &config_file,
+        r#"{"workbench":{"default_workspace":"relative/projects"}}"#,
+    )
+    .unwrap();
+    let relative = call_err(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({ "project_id": "p1", "title": "Demo App", "kind": "simple" }),
+    );
+    assert!(
+        relative.contains("workbench.default_workspace 必须是绝对路径"),
+        "{relative}"
+    );
+
+    fs::write(&config_file, "not json").unwrap();
+    let broken = call_err(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({ "project_id": "p1", "title": "Demo App", "kind": "simple" }),
+    );
+    assert!(broken.contains("配置"), "{broken}");
+
+    let explicit = temp_dir("explicit-workspace");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_project_create",
+        json!({
+            "project_id": "p1",
+            "workspace": explicit.to_string_lossy(),
+            "title": "Demo App",
+            "kind": "complex"
+        }),
+    );
+    assert_eq!(
+        created["project"]["workspace"],
+        json!(explicit.to_string_lossy())
+    );
+}
+
+#[test]
 fn startup_migration_removes_untouched_default_page_from_complex_project() {
     let paths = paths();
     let wb = workbench(&paths);

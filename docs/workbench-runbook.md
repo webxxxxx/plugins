@@ -1392,3 +1392,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 部署：WebXUI 0.3.213 构建、安装并启动（running）；安装后的二进制、`workbench.js`、`workbench-workitems.mjs`、`workbench.bugfix.json` 与构建/源码 SHA-256 一致；安装 manifest 版本 0.3.213；flow 含 triage 节点；真实宿主 `wb_prompt_render delivery-triage` 渲染成功、无未替换变量。
 - 真实宿主（临时项目 `verify303proj`）：创建信息明显不足的 bug #1 “verify303 软件打开后不能用”，页面点击“实施”后 before/after 截图显示“实施”→“分诊中”（按钮禁用、toast 出现，无 console error）。flow run `run-1798892992183-5` 停在 `parked_node=triage`：`triage_prompt` succeeded、`triage` state=started，`worktree`/`dev` 未创建；pending 是 triage 的工具审批而不是问题，因此本 run 尚未走到问题/ready 标签结论。标签门与自动继续 dev 由 Rust 测试覆盖。
 - 清理：临时 run 已 cancel（cancelled）；临时项目从 WebXUI/Agent 注册表删除、workspace 移走、无 pending flow request。截图保留 `target/verify-303/before.png`、`after.png` 作为证据。真实 #9 已完成，不受影响。
+
+## 157. WebXUI 默认工作区配置（#304，ADR-0208）
+
+- 背景：用户要求 WebXUI 配置增加默认工作区地址；配置后新建项目未填写 workspace 时自动落在默认目录下。
+- 配置：`workbench.default_workspace` 字符串，默认 `""`（未配置）；模板与 `package/config.schema.json` 增加字段，`WorkbenchConfig` 校验类型并 trim，空白等价未配置；`--check-config` summary 同时输出 `workbench.default_workspace`。
+- 创建：`wb_project_create` 只在 `workspace` 缺省/null/空白时读取默认工作区；项目目录为 `<default_workspace>/<slug>-<8位hash>`，simple 与 complex 都适用；显式 workspace 优先且不读取默认配置；默认值非绝对路径或配置损坏时仅影响省略工作区的创建；未配置时保持原行为。
+- 前端：创建表单 `#wb-workspace` 去掉 `required`，placeholder/提示说明留空使用默认工作区；`projectCreateArgs` 空白时省略 `workspace` 字段，非空仍校验绝对路径。其他 `store::create_project` 调用方（归档导入、selftest）行为不变。
+- 版本与文档：WebXUI 0.3.214；README 配置表、ADR-0208、changelog 同步。
+- 验证（分支 `feat/304`，2027-01-02）：WebXUI Rust 全量 **221 passed / 0 failed**；工作台 UI **52 passed**；`node --check`、JSON、flow validate、`git diff --check` 通过。
+- 部署与真实宿主：构建安装 WebXUI 0.3.214（PID 2388，running）；安装的二进制、`workbench.html`、`workbench-model.mjs`、`config.schema.json` 与分支源码哈希一致；临时将活动配置的 `workbench.default_workspace` 指向 `target\verify-304\workspace-root` 后，真实 `wb_project_create` 不写 workspace 的 complex/simple 项目分别落到 `verify-304-default-e1e0d32b` / `verify-304-simple-47970289`，显式 workspace 仍落到指定目录；验证后临时项目删除、目录清理、活动配置按备份原字节恢复（哈希一致）。

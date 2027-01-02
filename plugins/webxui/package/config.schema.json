@@ -65,6 +65,13 @@
           "type": "bool",
           "default": false,
           "description": "仅影响显式调用 wb_flow_worktree_prepare/integrate 且 scope=tickets 的按票流程：开启后同一 effort 的按票调用复用 serial-session worktree。全链路 delivery flow 固定使用 scope=effort 的共享 worktree，不读取此开关。"
+        },
+        {
+          "key": "default_workspace",
+          "label": "默认工作区根目录",
+          "type": "string",
+          "default": "",
+          "description": "新建项目未填写工作区时使用的默认根目录（绝对路径）。留空则保持原行为：简单项目放到用户目录 .webxui/projects，复杂项目必须填写工作区。配置后新项目目录为 <默认根目录>/<项目名>-<8位哈希>。"
         }
       ]
     }

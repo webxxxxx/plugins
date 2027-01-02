@@ -647,8 +647,6 @@ fn validate_project_id(id: &str) -> Result<(), String> {
 
 /// 默认项目目录：用户目录下 `.webxui/projects/<slug>-<hash>`。
 pub(crate) fn default_project_workspace(title: &str) -> Result<PathBuf, String> {
-    let slug = slugify(title, "work");
-    let suffix = &stable_hash(&format!("{title}|{slug}"))[..8];
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
@@ -656,7 +654,18 @@ pub(crate) fn default_project_workspace(title: &str) -> Result<PathBuf, String> 
     Ok(home
         .join(".webxui")
         .join("projects")
-        .join(format!("{slug}-{suffix}")))
+        .join(project_dir_name(title)))
+}
+
+/// 在配置的默认工作区根目录下为尚未指定 workspace 的新项目分配目录。
+pub(crate) fn default_workspace_under(root: &Path, title: &str) -> PathBuf {
+    root.join(project_dir_name(title))
+}
+
+fn project_dir_name(title: &str) -> String {
+    let slug = slugify(title, "work");
+    let suffix = &stable_hash(&format!("{title}|{slug}"))[..8];
+    format!("{slug}-{suffix}")
 }
 
 fn fnv1a(seed: u64, bytes: &[u8]) -> u64 {
@@ -999,6 +1008,16 @@ pub fn resources(paths: &Paths, arguments: &Value) -> Result<Value, String> {
 }
 
 pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String> {
+    create_project_with_default(paths, arguments, || Ok(None))
+}
+
+/// `wb_project_create` 入口：`workspace` 缺省（`null` 或空白同缺省）时，
+/// 由调用方提供配置的默认工作区根目录。
+pub fn create_project_with_default(
+    paths: &Paths,
+    arguments: &Value,
+    default_workspace: impl FnOnce() -> Result<Option<PathBuf>, String>,
+) -> Result<Value, String> {
     let object = arguments
         .as_object()
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
@@ -1048,8 +1067,21 @@ pub fn create_project(paths: &Paths, arguments: &Value) -> Result<Value, String>
         });
     let workspace = match requested_workspace {
         Some(raw) => PathBuf::from(raw),
-        None if kind == "simple" => default_project_workspace(&title)?,
-        None => return Err("复杂项目需要 workspace（绝对路径）".to_string()),
+        None => match default_workspace()? {
+            Some(root) => {
+                if !root.is_absolute() {
+                    return Err("workbench.default_workspace 必须是绝对路径".to_string());
+                }
+                default_workspace_under(&root, &title)
+            }
+            None if kind == "simple" => default_project_workspace(&title)?,
+            None => {
+                return Err(
+                    "复杂项目需要 workspace（绝对路径），或在 WebXUI 配置中设置 workbench.default_workspace"
+                        .to_string(),
+                )
+            }
+        },
     };
     if !workspace.is_absolute() {
         return Err("workspace 必须是绝对路径".to_string());

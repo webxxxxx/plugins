@@ -71,7 +71,9 @@ pub fn call(
     let paths = workbench.paths();
     match name {
         "wb_project_templates" => crate::project_templates::catalog(),
-        "wb_project_create" => store::create_project(paths, arguments),
+        "wb_project_create" => {
+            store::create_project_with_default(paths, arguments, || workbench.default_workspace())
+        }
         "wb_project_list" => store::list_projects(paths),
         "wb_project_get" => {
             let project = store::project(paths, require_string(object, "project_id")?)?;

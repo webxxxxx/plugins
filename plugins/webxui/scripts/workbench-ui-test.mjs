@@ -72,7 +72,11 @@ test("project create validates workspace and defaults kind/title", () => {
     projectCreateArgs({ workspace: "/tmp/x", kind: "complex", headless: true }).headless,
     true,
   );
-  assert.throws(() => projectCreateArgs({ workspace: "" }), /不能为空/);
+  assert.deepEqual(projectCreateArgs({ workspace: "" }), { title: "未命名项目", kind: "simple" });
+  assert.deepEqual(projectCreateArgs({ workspace: "   ", kind: "complex" }), {
+    title: "未命名项目",
+    kind: "complex",
+  });
   assert.throws(() => projectCreateArgs({ workspace: "relative/path" }), /绝对路径/);
 });
 

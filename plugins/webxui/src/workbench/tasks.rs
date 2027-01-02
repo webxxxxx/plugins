@@ -76,6 +76,14 @@ impl Workbench {
             .serial_development
     }
 
+    /// 读取 `workbench.default_workspace`；未配置返回 `None`，配置损坏返回错误。
+    pub(crate) fn default_workspace(&self) -> Result<Option<PathBuf>, String> {
+        Ok(
+            crate::workbench_config::WorkbenchConfig::load(self.config_path.as_deref())?
+                .default_workspace,
+        )
+    }
+
     #[cfg(test)]
     pub fn set_config_path(&mut self, path: Option<PathBuf>) {
         self.config_path = path;
