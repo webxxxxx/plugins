@@ -712,12 +712,9 @@ pub(crate) fn execute_attempt(
                     policy,
                     retained_pending,
                     session_id,
-                    TurnStart::Prompt {
-                        prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
-                        responses: Vec::new(),
-                        hidden_context: Vec::new(),
-                        replay_calls: Vec::new(),
-                    },
+                    // 任务未完成的中断恢复与 `/retry` 同义：原地重试上一个模型步骤，
+                    // 不把恢复说明追加成新的用户消息（#320）。
+                    TurnStart::RetryLastStep,
                     max_steps,
                     &segment_prompts,
                 );

@@ -749,9 +749,9 @@ fn restart_interrupts_turn_without_rerun_then_recovery_continues_same_session() 
     let temp = tempfile::tempdir().expect("tempdir");
     let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
     let gate_thread = Arc::clone(&gate);
-    let model = start_model(move |_index, request| {
+    let model = start_model(move |index, request| {
         let (_role, content) = last_message(request);
-        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+        if index == 1 {
             return text_sse("recovered-done");
         }
         if content.contains("CRASH-TASK") {
@@ -778,6 +778,7 @@ fn restart_interrupts_turn_without_rerun_then_recovery_continues_same_session() 
         lock.lock().expect("gate").0
     });
     let session_before = managed_session_id(&env, &unit).expect("session before restart");
+    let users_before = transcript_user_messages(&env, &session_before);
 
     env.flow.restart();
     wait_until("worker marks active attempt lost", || {
@@ -827,8 +828,17 @@ fn restart_interrupts_turn_without_rerun_then_recovery_continues_same_session() 
     assert_eq!(requests.len(), 2, "恢复续跑只应新增一个 turn");
     let (_role, content) = last_message(&requests[1]);
     assert!(
-        content.contains("上一次回合因插件/宿主重启或租约过期被中断"),
-        "恢复 Attempt 不应重发原始 prompt：{content}"
+        content.contains("CRASH-TASK"),
+        "恢复 Attempt 应原地重试上一条用户任务：{content}"
+    );
+    assert!(
+        !content.contains("上一次回合因插件/宿主重启或租约过期被中断"),
+        "未完成恢复不应追加新的恢复说明用户消息：{content}"
+    );
+    assert_eq!(
+        transcript_user_messages(&env, &session_before),
+        users_before,
+        "重试上一回合不得新增 user 消息"
     );
     assert_eq!(
         managed_session_id(&env, &unit).as_deref(),
@@ -847,14 +857,34 @@ fn wait_open_group(env: &TestEnv, unit: &str) -> FakeGroup {
     panic!("timed out waiting for open group of {unit}");
 }
 
+fn transcript_user_messages(env: &TestEnv, session_id: &str) -> Vec<String> {
+    let id = agent_core::SessionId::from(
+        session_id
+            .strip_prefix("session-")
+            .expect("session prefix")
+            .parse::<u64>()
+            .expect("session number"),
+    );
+    env.plugin
+        .runtime
+        .block_on(env.plugin.store.load_session(id))
+        .expect("load session")
+        .expect("session")
+        .messages
+        .into_iter()
+        .filter(|message| message.role == Role::User)
+        .map(|message| message.content)
+        .collect()
+}
+
 #[test]
 fn lease_expiry_cancels_turn_without_rerun_and_recovery_continues() {
     let temp = tempfile::tempdir().expect("tempdir");
     let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
     let gate_thread = Arc::clone(&gate);
-    let model = start_model(move |_index, request| {
+    let model = start_model(move |index, request| {
         let (_role, content) = last_message(request);
-        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+        if index == 1 {
             return text_sse("expired-recovered");
         }
         if content.contains("EXPIRE-TASK") {
@@ -881,6 +911,7 @@ fn lease_expiry_cancels_turn_without_rerun_and_recovery_continues() {
         lock.lock().expect("gate").0
     });
     let session_before = managed_session_id(&env, &unit).expect("session");
+    let users_before = transcript_user_messages(&env, &session_before);
     env.flow.expire_lease(&attempt_id);
     wait_until("worker drops expired lease", || {
         status_json(&env)["active_attempts"]
@@ -926,9 +957,14 @@ fn lease_expiry_cancels_turn_without_rerun_and_recovery_continues() {
     );
     let requests = model_requests(&model);
     assert_eq!(requests.len(), 2);
-    assert!(last_message(&requests[1])
-        .1
-        .contains("上一次回合因插件/宿主重启或租约过期被中断"));
+    let (_role, content) = last_message(&requests[1]);
+    assert!(content.contains("EXPIRE-TASK"), "{content}");
+    assert!(!content.contains("上一次回合因插件/宿主重启或租约过期被中断"));
+    assert_eq!(
+        transcript_user_messages(&env, &session_before),
+        users_before,
+        "租约过期后的重试不得新增 user 消息"
+    );
     assert_eq!(
         managed_session_id(&env, &unit).as_deref(),
         Some(session_before.as_str())
@@ -940,7 +976,7 @@ fn completed_turn_transcript_recovers_without_rerunning_model() {
     let temp = tempfile::tempdir().expect("tempdir");
     let model = start_model(move |_index, request| {
         let (_role, content) = last_message(request);
-        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+        if _index > 0 {
             return text_sse("should-not-rerun");
         }
         text_sse("finish-lost-done")
@@ -985,9 +1021,9 @@ fn interrupted_multiturn_attempt_records_latest_turn_and_continues_recovery() {
     let temp = tempfile::tempdir().expect("tempdir");
     let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
     let gate_thread = Arc::clone(&gate);
-    let model = start_model(move |_index, request| {
+    let model = start_model(move |index, request| {
         let (_role, content) = last_message(request);
-        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+        if index == 2 {
             return text_sse("recovered-latest-turn");
         }
         if content.contains("SEGMENT-TWO") {
@@ -1027,6 +1063,7 @@ fn interrupted_multiturn_attempt_records_latest_turn_and_continues_recovery() {
         lock.lock().expect("gate").0
     });
     let session_before = managed_session_id(&env, &unit).expect("session");
+    let users_before = transcript_user_messages(&env, &session_before);
     wait_until("attempt records the latest turn", || {
         let stored = env
             .plugin
@@ -1087,12 +1124,13 @@ fn interrupted_multiturn_attempt_records_latest_turn_and_continues_recovery() {
     );
     let requests = model_requests(&model);
     assert_eq!(requests.len(), 3, "续跑必须重新调用模型");
-    assert!(
-        last_message(&requests[2])
-            .1
-            .contains("上一次回合因插件/宿主重启或租约过期被中断"),
-        "{:?}",
-        last_message(&requests[2])
+    let (_role, content) = last_message(&requests[2]);
+    assert!(content.contains("SEGMENT-TWO"), "{content}");
+    assert!(!content.contains("上一次回合因插件/宿主重启或租约过期被中断"));
+    assert_eq!(
+        transcript_user_messages(&env, &session_before),
+        users_before,
+        "多段恢复不得追加 user 消息"
     );
     assert_eq!(
         managed_session_id(&env, &unit).as_deref(),
@@ -1105,9 +1143,9 @@ fn recovery_rejects_stale_recorded_turn_when_newer_transcript_turn_exists() {
     let temp = tempfile::tempdir().expect("tempdir");
     let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
     let gate_thread = Arc::clone(&gate);
-    let model = start_model(move |_index, request| {
+    let model = start_model(move |index, request| {
         let (_role, content) = last_message(request);
-        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+        if index == 2 {
             return text_sse("recovered-stale-guard");
         }
         if content.contains("SEGMENT-TWO") {
@@ -1147,6 +1185,7 @@ fn recovery_rejects_stale_recorded_turn_when_newer_transcript_turn_exists() {
         lock.lock().expect("gate").0
     });
     let session_before = managed_session_id(&env, &unit).expect("session");
+    let users_before = transcript_user_messages(&env, &session_before);
     env.flow.expire_lease(&attempt_id);
     wait_until("worker drops expired lease", || {
         status_json(&env)["active_attempts"]
@@ -1196,12 +1235,13 @@ fn recovery_rejects_stale_recorded_turn_when_newer_transcript_turn_exists() {
     );
     let requests = model_requests(&model);
     assert_eq!(requests.len(), 3, "stale turn 必须走续跑并调用模型");
-    assert!(
-        last_message(&requests[2])
-            .1
-            .contains("上一次回合因插件/宿主重启或租约过期被中断"),
-        "{:?}",
-        last_message(&requests[2])
+    let (_role, content) = last_message(&requests[2]);
+    assert!(content.contains("SEGMENT-TWO"), "{content}");
+    assert!(!content.contains("上一次回合因插件/宿主重启或租约过期被中断"));
+    assert_eq!(
+        transcript_user_messages(&env, &session_before),
+        users_before,
+        "stale turn 恢复不得追加 user 消息"
     );
     assert_eq!(
         managed_session_id(&env, &unit).as_deref(),

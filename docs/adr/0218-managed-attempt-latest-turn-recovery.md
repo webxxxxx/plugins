@@ -4,6 +4,7 @@
 - 状态：Accepted
 - 关联 issue：#314
 - 关联代码：`plugins/agent/src/plugin/managed/attempt_state.rs`、`attempt.rs`、`recovery.rs`、`runner.rs`
+- 后续修订：Partial 恢复的用户输入语义由 ADR-0221（#320）改为 `RetryLastStep`；本 ADR 关于最新 turn 判定与免模型 Final 收口的决策继续有效。
 
 ## 背景与事实
 
